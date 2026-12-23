@@ -349,6 +349,9 @@ function moveSentence(why: string): string {
 /** The shape of a ferret's id (`mxko2u9z-c3d4b16d`). */
 const FERRET_ID_SHAPE = /\b[a-z0-9]{8}-[0-9a-f]{8}\b/u;
 
+/** The first line of a notice saved before the update, when it is delivered after it. */
+const OLD_NOTICE_LINE = 'This is an older notice. All it said is below.';
+
 /** A report stored before the words were shortened: its title is long or holds an id. */
 const hasOldWords = (subject: string): boolean => subject.length > NOTICE_TITLE_LENGTH || FERRET_ID_SHAPE.test(subject);
 
@@ -364,11 +367,10 @@ function ownerWordsOf(
   const kind = payload.anomalyKind.replace(/^lead_/u, '');
   const title = ownerTitleOf(kind as Parameters<typeof ownerTitleOf>[0], name);
   const subject = title.length <= NOTICE_TITLE_LENGTH ? title : clipAtWord(title, NOTICE_TITLE_LENGTH);
-  const [first = '', ...rest] = payload.why.split('\n');
-  const line = clipAtWord(first, NOTICE_LINE_LENGTH);
+  // The old first line is the old prose, often longer than a line and in words that are not ours: it stays whole in the details.
   return {
     subject,
-    why: [line, ...(line === first ? [] : [first]), ...rest, `The title was: ${payload.subject}`].join('\n'),
+    why: [OLD_NOTICE_LINE, ...payload.why.split('\n'), `The title was: ${payload.subject}`].join('\n'),
   };
 }
 

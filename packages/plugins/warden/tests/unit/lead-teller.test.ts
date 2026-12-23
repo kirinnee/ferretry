@@ -1848,6 +1848,7 @@ describe('a report that falls back to the owner keeps the reason and the way out
     should(note?.subject).equal('A ferret died');
     should(note?.subject).not.match(/[a-z0-9]{8}-[0-9a-f]{8}/u);
     should(note?.why.split('\n')[0]?.length).be.belowOrEqual(160);
+    should(note?.why.split('\n')[0]).equal('This is an older notice. All it said is below.');
     should(note?.why).containEql(
       'No other login of the same harness is set up on this machine, so it stays and resumes on its own.',
     );
