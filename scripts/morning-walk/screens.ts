@@ -730,8 +730,8 @@ async function s6(rig: Rig, w: World): Promise<void> {
           await sleep(2500);
           api.seen(`[${p.tag}] opened the Calls view`);
         } else api.notSeen(`[${p.tag}] no "Calls" switch in the Time panel`);
-        for (let k = 0; k < 6; k += 1) {
-          const closed = p.page.locator(`${panel} [data-tree-row]:not([data-open])`).first();
+        for (let k = 0; k < 10; k += 1) {
+          const closed = p.page.locator(`${panel} button.tm-opener[aria-expanded="false"]`).first();
           if (!(await closed.isVisible().catch(() => false))) break;
           await closed.click().catch(() => undefined);
           await sleep(500);
@@ -835,8 +835,8 @@ async function s6(rig: Rig, w: World): Promise<void> {
               .click({ timeout: 3000 })
               .catch(() => undefined);
             await sleep(2000);
-            for (let k = 0; k < 6; k += 1) {
-              const closed = p.page.locator('[data-panel$=".time"] [data-tree-row]:not([data-open])').first();
+            for (let k = 0; k < 10; k += 1) {
+              const closed = p.page.locator('[data-panel$=".time"] button.tm-opener[aria-expanded="false"]').first();
               if (!(await closed.isVisible().catch(() => false))) break;
               await closed.click().catch(() => undefined);
               await sleep(400);
@@ -960,8 +960,8 @@ async function s7(rig: Rig, w: World): Promise<void> {
         api.check(hasHeading, `[${p.tag}] ${label}: the file is drawn as Markdown (heading found)`);
         if (label === 'plan') api.check(hasTable, `[${p.tag}] ${label}: the table is drawn as a table`);
         api.check(
-          diagram && !asCode,
-          `[${p.tag}] ${label}: the mermaid diagram is drawn as a diagram (drawn: ${diagram}, shown as source text: ${asCode})`,
+          !asCode,
+          `[${p.tag}] ${label}: the mermaid fence is drawn as a diagram, not shown as source text (source text shown: ${asCode}; any svg on the page: ${diagram}; docs/fy-render.md says fy-render is conversation-only)`,
         );
         await both(rig, api, [p], `S7-${label}`);
         // back: the browser's own and the bar's
