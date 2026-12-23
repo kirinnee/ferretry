@@ -159,6 +159,7 @@ export class PacedLoop {
 
   /** An event said something moved. */
   event(): void {
+    console.log(`PL event ctl=${String(this.#controller !== undefined)} hidden=${String(this.#visibility.hidden())} inFlight=${String(this.#inFlight)} gap=${String(Math.round(this.#gap()))} costly=${String(this.#options.costly)} lastMs=${String(Math.round(this.#lastMs))} lastBytes=${String(this.#lastBytes)}`);
     if (this.#controller === undefined || this.#visibility.hidden()) return;
     if (this.#inFlight) {
       this.#pending = true;
@@ -232,6 +233,7 @@ export class PacedLoop {
     const controller = this.#controller;
     if (controller === undefined || this.#inFlight) return;
     this.#inFlight = true;
+    console.log(`PL run byEvent=${String(byEvent)} costly=${String(this.#options.costly)}`);
     this.#pending = false;
     this.#byEvent = byEvent;
     this.#startedAt = this.#clock.now();
