@@ -41,3 +41,10 @@ export interface AgendaSnoozeOptions extends AgendaCommandOptions {
   /** `--until`: when it comes back, as typed (ISO, "in 3h", "17:00"). */
   readonly until?: string;
 }
+
+/** Flags of `put`: the file, and the fields left as they were that still hold. */
+export interface AgendaPutOptions extends AgendaCommandOptions {
+  readonly file?: string;
+  /** `--still-true premise,context`: names the unchanged fields that still hold; never "all". */
+  readonly stillTrue?: string;
+}

@@ -520,18 +520,13 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     const by = actorId(call);
     requireOwnBoard(call, ferret);
     const meta = { requestId: requestIdOf(call), by };
-    // The ferret's own words to the owner (`fy agenda answer`): the one thing an `edit` may still carry.
-    if (raw.action === 'edit') {
-      const words = Object.keys(raw).filter(key => key !== 'action' && key !== 'id');
-      const said = raw as { id?: unknown; questionAnswer?: unknown };
-      if (
-        words.length === 1 &&
-        words[0] === 'questionAnswer' &&
-        typeof said.id === 'string' &&
-        typeof said.questionAnswer === 'string'
-      )
-        return await say(call, ferret, said.id, said.questionAnswer, meta);
-    }
+    // `fy agenda answer` is gone: the answer travels with the rewrite (`answer:` in the item file, `fy agenda put`).
+    if (raw.action === 'edit' && typeof (raw as { questionAnswer?: unknown }).questionAnswer === 'string')
+      throw new NoEffectError(
+        410,
+        '`fy agenda answer` is gone: answer the owner by rewriting the item. Put `answer: "<text>"` in the file: fy agenda show <id> --yaml > f, edit f, fy agenda put <id> --file f',
+        'gone',
+      );
     // A removed verb is 410 whatever its body says: an old client's fields must not turn "gone" into "invalid".
     if (raw.action !== undefined && (GONE_ACTIONS as readonly string[]).includes(raw.action))
       return gone(`"${raw.action}"`);
@@ -579,22 +574,6 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     }
     return jsonResponse(await snapshotFor(call, ferret));
   });
-
-  /** The ferret's own words on the ask it raised: a message the owner reads above the ask; nothing else changes. */
-  async function say(
-    call: Call,
-    ferret: string,
-    id: string,
-    words: string,
-    meta: { requestId: string; by: string },
-  ): Promise<ApiResponse> {
-    const found = await readable(ctx, call, ferret, await service.row(id));
-    if (found === undefined) return notThere();
-    const text = words.trim();
-    if (text === '') throw new NoEffectError(400, 'say the answer: a few words, not nothing', 'invalid');
-    await service.say(id as never, text, meta);
-    return jsonResponse(await snapshotFor(call, ferret));
-  }
 
   async function add(
     call: Call,
@@ -668,7 +647,14 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     requireOwnBoard(call, ferret);
     const id = pathAsk(call);
     if ((await readable(ctx, call, ferret, await service.row(id))) === undefined) return notThere();
-    const { etag, changed } = await service.patch('asks', id as never, document, { requestId: requestIdOf(call), by });
+    const { etag, changed } = await service.patch(
+      'asks',
+      id as never,
+      document,
+      { requestId: requestIdOf(call), by },
+      undefined,
+      { ferret: ferretOf(call) !== undefined },
+    );
     const after = await service.row(id);
     const warnings =
       after === undefined || ferretOf(call) === undefined || after.state !== 'open'

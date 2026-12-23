@@ -61,10 +61,11 @@ describe('the verbs Agenda owns for the items on a board', () => {
     expect(t.calls).toEqual([]);
   });
 
-  test('V-0032 fy agenda answer sends the ferret’s answer as an edit', async () => {
+  test('V-0032 fy agenda answer is gone: it says to put the answer in the rewritten item', async () => {
     const t = run();
-    expect(await t.verb('agenda answer <id> <text...>', ['A3', 'It', 'is', 'eu-west'])).toBe(0);
-    expect(t.posted()[0]).toMatchObject({ action: 'edit', id: 'A3', questionAnswer: 'It is eu-west' });
+    expect(await t.verb('agenda answer <id> <text...>', ['A3', 'It', 'is', 'eu-west'])).toBe(1);
+    expect(t.err.join('')).toContain('fy agenda put <id> --file f');
+    expect(t.posted()).toEqual([]);
   });
 
   test('V-0035 fy agenda dismiss dismisses with the note', async () => {
