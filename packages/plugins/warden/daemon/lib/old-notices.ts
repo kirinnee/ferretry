@@ -64,10 +64,14 @@ export async function closeOldNotices(ports: OldNoticePorts): Promise<number> {
   for (const notice of open) {
     if (over.length >= OLD_NOTICE_BATCH) break;
     const rule = ports.rules.find(candidate => candidate.matches(notice));
-    // A ferret that is no longer in the live list is removed or archived; an unreadable or empty list proves nothing.
-    if (rule?.ignoresGone !== true && notice.ferret !== undefined && live !== undefined && !live.has(notice.ferret)) {
-      over.push(notice.id);
-      continue;
+    // A notice about a ferret is closed only on a roster that was read COMPLETE: no ferret is taken for gone from an unread one, and
+    // no rule about a ferret runs on it either. A machine-wide notice (no ferret, or a pause that is the machine's) still may.
+    if (rule?.ignoresGone !== true && notice.ferret !== undefined) {
+      if (live === undefined) continue;
+      if (!live.has(notice.ferret)) {
+        over.push(notice.id);
+        continue;
+      }
     }
     if (rule !== undefined && (await rule.isOver(notice, context).catch(() => undefined)) === true)
       over.push(notice.id);

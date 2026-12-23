@@ -22,6 +22,11 @@ export interface AutoMoveFacts {
   ): Promise<{ readonly agent: string; readonly name?: string; readonly midTurn?: boolean } | undefined>;
   /** The login the Warden's own candidate logic would move this ferret to now, or `undefined` when none can take it. */
   candidate(sessionId: string): Promise<string | undefined>;
+  /**
+   * Whether the Warden resumes this ferret by itself at the reset, NOW: automatic, resuming allowed and not held. `undefined` when it
+   * cannot be read. Absent: the fact stored with the ferret is used.
+   */
+  resumes?(sessionId: string): Promise<boolean | undefined>;
 }
 
 /**
@@ -62,6 +67,8 @@ export const entryOf = (agent: string, detail: string, facts: FailedFacts | unde
   facts?.looked ?? '',
 ];
 
+type Resumes = 'yes' | 'no' | 'unknown';
+
 interface FailedRow {
   readonly id: string;
   readonly name?: string;
@@ -70,6 +77,8 @@ interface FailedRow {
   readonly kind: FailedKind;
   readonly resetAtMs?: number;
   readonly resumesItself: boolean;
+  /** Whether it is resumed by itself, asked again at this refresh: yes, surely not, or not known. */
+  readonly resumes: Resumes;
   readonly episode: string;
   readonly trigger: string;
   readonly looked: string;
@@ -79,7 +88,7 @@ interface FailedRow {
   readonly unread?: boolean;
 }
 
-const listedOf = (id: string, entry: readonly string[]): Omit<FailedRow, 'name' | 'midTurn' | 'candidate'> => {
+const listedOf = (id: string, entry: readonly string[]): Omit<FailedRow, 'name' | 'midTurn' | 'candidate' | 'resumes'> => {
   const kind = KINDS.find(candidate => candidate === entry[2]) ?? 'failed';
   const reset = Number(entry[3]);
   return {
@@ -94,6 +103,13 @@ const listedOf = (id: string, entry: readonly string[]): Omit<FailedRow, 'name' 
     looked: entry[7] ?? '',
   };
 };
+
+/** The ferret's id replaced by its name everywhere but inside a code span: a command in backticks stays exact. */
+const outsideCode = (text: string, name: string): string =>
+  text
+    .split(/(`[^`]*`)/u)
+    .map((part, index) => (index % 2 === 1 ? part : part.replaceAll(FERRET_ID, name)))
+    .join('');
 
 /** A note that names no episode is the same matter as the held one of the same login: it keeps that episode, reset time and trigger. */
 const keepOf = (held: ReturnType<typeof listedOf>, facts: FailedFacts): FailedFacts => ({
@@ -157,12 +173,14 @@ function autoMoveFailedWords(
   const timed = (row: FailedRow): string => dayTimeOf(row.resetAtMs ?? nowMs, zone);
   let why: string;
   if (failed) {
-    const switchable = rows.some(row => row.candidate !== undefined);
+    const switchable = rows.some(row => row.candidate !== undefined && !row.midTurn);
     const turn = rows.some(row => row.midTurn);
     why =
       count === 1
         ? turn
-          ? 'It stays where it is until its turn ends. Then it can switch.'
+          ? only?.candidate === undefined
+            ? 'It stays where it is until its turn ends.'
+            : 'It stays where it is until its turn ends. Then it can switch.'
           : switchable
             ? 'It stays where it is. Switch it with the command below, or wait.'
             : 'It stays where it is. The reason is below.'
@@ -180,23 +198,26 @@ function autoMoveFailedWords(
   } else if (rows.some(passed)) {
     why = 'Some reset times have passed. Each ferret is described below.';
   } else {
-    const itself = rows.filter(row => row.resumesItself);
-    if (itself.length === count) {
-      const times = new Set(rows.map(row => ahead(row)));
-      const [one] = [...times];
-      if (times.size === 1 && one !== undefined)
-        why = `Nothing to do. ${count === 1 ? 'It goes' : 'They go'} on ${dayTimeOf(one, zone)}.`;
-      else if (count === 1) why = 'Nothing to do. It goes on when its login resets.';
-      else why = 'Nothing to do. They go on when their login resets.';
-    } else if (itself.length === 0) {
-      const times = new Set(rows.map(row => ahead(row)));
-      const [one] = [...times];
-      if (count === 1)
-        why =
-          one === undefined ? 'Start it again when its login resets.' : `Start it again after ${dayTimeOf(one, zone)}.`;
-      else why = 'Start them again when their login resets.';
+    // "Nothing to do" only with a yes for ALL of them; "Start it again" only when it is surely not resumed; else only the fact.
+    const times = new Set(rows.map(row => ahead(row)));
+    const [one] = [...times];
+    const at = times.size === 1 && one !== undefined ? dayTimeOf(one, zone) : undefined;
+    if (rows.every(row => row.resumes === 'yes')) {
+      why =
+        at !== undefined
+          ? `Nothing to do. ${count === 1 ? 'It goes' : 'They go'} on ${at}.`
+          : count === 1
+            ? 'Nothing to do. It goes on when its login resets.'
+            : 'Nothing to do. They go on when their login resets.';
+    } else if (rows.every(row => row.resumes === 'no')) {
+      why =
+        count === 1
+          ? at === undefined
+            ? 'Start it again when its login resets.'
+            : `Start it again after ${at}.`
+          : 'Start them again when their login resets.';
     } else {
-      why = 'Some go on by themselves. Start the others again when their login resets.';
+      why = count === 1 && at !== undefined ? `Its login resets ${at}.` : 'Each ferret is described below.';
     }
   }
   // One block per ferret (whole lines): as many whole blocks as fit the cap, then how many are left out.
@@ -205,23 +226,29 @@ function autoMoveFailedWords(
     const name = row.name === undefined ? `A ferret (\`${row.id}\`)` : ferretInTitle(row.name);
     const lead = `${name} on \`${row.agent}\`:`;
     if (row.kind === 'waiting') {
-      const when =
-        row.resumesItself && ahead(row) !== undefined
-          ? `It goes on ${timed(row)}.`
-          : passed(row)
-            ? 'Its reset time has passed. Start it again if it has not gone on.'
-            : ahead(row) !== undefined
+      const when = passed(row)
+        ? 'Its reset time has passed. Start it again if it has not gone on.'
+        : ahead(row) !== undefined
+          ? row.resumes === 'yes'
+            ? `It goes on ${timed(row)}.`
+            : row.resumes === 'no'
               ? `Start it again after ${timed(row)}.`
-              : row.resumesItself
-                ? 'It goes on when its limit resets.'
-                : 'Start it again when its limit resets.';
+              : `Its login resets ${timed(row)}.`
+          : row.resumes === 'yes'
+            ? 'It goes on when its limit resets.'
+            : row.resumes === 'no'
+              ? 'Start it again when its limit resets.'
+              : 'Its login resets later.';
       lines.push(`${lead} ${waitingOn(row.trigger, row.candidate !== undefined)} ${when}`);
-      if (row.looked === NO_OTHER_LOGIN) lines.push('No other login is set up.');
-      else if (row.looked !== '') lines.push(`Looked at: ${clipAtWord(row.looked, REASON_LENGTH)}`);
+      // A login that can take it NOW contradicts "no other login is set up" and the logins that were looked at earlier.
+      if (row.candidate === undefined) {
+        if (row.looked === NO_OTHER_LOGIN) lines.push('No other login is set up.');
+        else if (row.looked !== '') lines.push(`Looked at: ${clipAtWord(row.looked, REASON_LENGTH)}`);
+      }
     } else {
-      const reason = clipAtWord(reasonOf(row.detail).replaceAll(FERRET_ID, name), REASON_LENGTH);
+      const reason = clipAtWord(reasonOf(outsideCode(row.detail, name)), REASON_LENGTH);
       lines.push(`${lead} ${reason}`);
-      if (row.midTurn) lines.push('It can switch when its turn ends.');
+      if (row.midTurn && row.candidate !== undefined) lines.push('It can switch when its turn ends.');
     }
     if (row.candidate !== undefined && !row.midTurn)
       lines.push(`Switch it now: \`fy move ${row.id} -a ${row.candidate}\``);
@@ -261,10 +288,16 @@ export class AutoMoveFailures {
   ) {}
 
   /** The Warden could not move `sessionId`, or it waits for a login; `detail` says why. `quiet` raises without a push (the boot folding). */
-  note(sessionId: string, detail: string, quiet = false, facts?: FailedFacts): Promise<boolean> {
+  note(sessionId: string, detail: string, quiet = false, facts?: FailedFacts): Promise<boolean | undefined> {
     return this.queue.run(async () => {
-      // `true` only when the ferret is on the list now; stopped, gone or unread: `false` and nothing is written.
-      const now = await this.facts.current(sessionId).catch(() => undefined);
+      // `true`: the ferret is on the list now. `false`: it is stopped or gone (read), nothing is written. `undefined`: it could not be
+      // read, so nothing is known and nothing is written.
+      let now: Awaited<ReturnType<AutoMoveFacts['current']>>;
+      try {
+        now = await this.facts.current(sessionId);
+      } catch {
+        return undefined;
+      }
       if (now === undefined) return false;
       const held = await this.store.read();
       const before = held[sessionId];
@@ -294,6 +327,13 @@ export class AutoMoveFailures {
     return this.queue.run(async () => await this.refresh());
   }
 
+  /** Whether the Warden resumes the ferret by itself now: asked again each time the words are made; the stored fact when nothing can be asked. */
+  private async resumesNow(id: string, stored: boolean): Promise<Resumes> {
+    if (this.facts.resumes === undefined) return stored ? 'yes' : 'no';
+    const now = await this.facts.resumes(id).catch(() => undefined);
+    return now === undefined ? 'unknown' : now ? 'yes' : 'no';
+  }
+
   private async refresh(quiet = false): Promise<void> {
     const held = await this.store.read();
     const nowMs = Date.parse(this.nowIso());
@@ -306,7 +346,7 @@ export class AutoMoveFailures {
       } catch {
         // Not read: the ferret stays on the list as it was stored, and the stored list is not rewritten without it.
         kept[id] = entry;
-        rows.push({ ...listedOf(id, entry), midTurn: false, unread: true });
+        rows.push({ ...listedOf(id, entry), resumes: 'unknown', midTurn: false, unread: true });
         continue;
       }
       if (now === undefined || now.agent !== entry[0]) continue;
@@ -316,6 +356,7 @@ export class AutoMoveFailures {
       kept[id] = entry;
       rows.push({
         ...listed,
+        resumes: await this.resumesNow(id, listed.resumesItself),
         ...(now.name === undefined ? {} : { name: now.name }),
         midTurn: now.midTurn === true,
       });
@@ -328,8 +369,9 @@ export class AutoMoveFailures {
     rows.sort((a, b) => a.id.localeCompare(b.id));
     const shown: FailedRow[] = [];
     for (const row of rows) {
-      // A command is offered only for a ferret that can switch now.
-      const candidate = row.midTurn || row.unread === true ? undefined : await this.facts.candidate(row.id);
+      // The login that could take it is read for every ferret that was read (its words depend on it); the command is offered only to a
+      // ferret that can switch now.
+      const candidate = row.unread === true ? undefined : await this.facts.candidate(row.id);
       shown.push(candidate === undefined ? row : { ...row, candidate });
     }
     const words = autoMoveFailedWords(shown, Number.isFinite(nowMs) ? nowMs : 0, this.zone() ?? OWNER_ZONE);
