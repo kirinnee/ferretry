@@ -148,7 +148,8 @@ export async function runAcpAgent(io: AgentIo, env: AgentEnv, session: AgentSess
         limit: { context: config.contextTokens ?? UNKNOWN_WINDOW },
       }),
       ...(config.compactAt === undefined ? {} : { compactAt: config.compactAt }),
-      facts: async cwd => workFacts(home, cwd),
+      facts: async cwd => workFacts(home, cwd, env.readable),
+      handoffs: env.readable,
       instructions: async cwd => readInstructionFiles(home, cwd),
       openTools: async ({ cwd, mcpServers, signal, note, readableRoots }): Promise<ToolSession> => {
         const servers: AcpMcpServerSpec[] = [];

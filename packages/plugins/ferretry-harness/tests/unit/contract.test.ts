@@ -91,8 +91,19 @@ describe('the agent environment', () => {
     const parsed = parseAgentEnv({ [AGENT_ENV.mode]: 'strict', [AGENT_ENV.home]: '/h/home', OTHER: 'x' });
     expect(parsed).toEqual({
       ok: true,
-      env: { mode: 'strict', home: '/h/home', vars: { FY_AGENT_MODE: 'strict', FY_AGENT_HOME: '/h/home', OTHER: 'x' } },
+      env: {
+        mode: 'strict',
+        home: '/h/home',
+        readable: [],
+        vars: { FY_AGENT_MODE: 'strict', FY_AGENT_HOME: '/h/home', OTHER: 'x' },
+      },
     });
+  });
+  test('reads the hand-off folders, and refuses one that is not absolute', () => {
+    const launch = { FY_AGENT_MODE: 'free', FY_AGENT_HOME: '/h' };
+    const parsed = parseAgentEnv({ ...launch, FY_AGENT_READABLE: '/s/turns:/s/channel' });
+    expect(parsed.ok && parsed.env.readable).toEqual(['/s/turns', '/s/channel']);
+    expect(parseAgentEnv({ ...launch, FY_AGENT_READABLE: '/s/turns:channel' }).ok).toBe(false);
   });
   test('refuses a bad mode and a relative home with one sentence', () => {
     for (const vars of [
