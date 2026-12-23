@@ -1,7 +1,9 @@
 import '../../../../support/app/dom.ts';
 import { describe, expect, it } from 'bun:test';
 import { InstantSchema } from '@ferretry/std';
-import { NeedsBoard, useNeedsTotal } from '@ferretry/app';
+import { NeedsBoard, useNeedsTotal, type ViewPlace } from '@ferretry/app';
+import { WithViewPlace } from '@ferretry/app/testing';
+import { useState } from 'react';
 import { FULL_DEVICE_GRANTS } from '@ferretry/core-gate/contract';
 import type { PairedDevice, PairedDevicesView } from '../../../../../contract/index.ts';
 import {
@@ -607,6 +609,67 @@ describe('the new-device lines on a computer’s first page', () => {
       'That was me',
       'Remove it',
     ]);
+    await shown.unmount();
+  });
+});
+
+describe('the new-device notice when the computer comes back', () => {
+  const place = (online: boolean): ViewPlace => ({
+    daemon: 'alpha',
+    machine: 'workstation',
+    online,
+    authority: () => ({ kind: 'open' }),
+    authorityOf: () => ({ kind: 'open' }),
+    press: act => act(),
+  });
+  /** A device paired during the gap: the page reads on the return, not at the next five minutes. */
+  const page = () => {
+    const alphaMachine = machine([device('old', ago(60 * MINUTE))]);
+    const storage = memory(seenAlpha('old'));
+    const state = { down: false };
+    const { schedule } = manualSchedule();
+    const base = pool({ alpha: alphaMachine });
+    const clients: NewDeviceNoticeClients = {
+      client: async connection => {
+        if (state.down) throw new Error('unreachable');
+        return base.client(connection);
+      },
+    };
+    let set: (online: boolean) => void = () => undefined;
+    function Page() {
+      const [online, setOnline] = useState(true);
+      set = setOnline;
+      return (
+        <WithViewPlace place={place(online)}>
+          <NewDeviceNotices connections={[alpha]} clients={clients} storage={storage} now={now} schedule={schedule} />
+        </WithViewPlace>
+      );
+    }
+    return { alphaMachine, state, Page, setOnline: (online: boolean) => interact(async () => set(online)) };
+  };
+
+  it('a device paired during the gap is named on the return', async () => {
+    const p = page();
+    const shown = await mount(<p.Page />);
+    await until(() => p.alphaMachine.reads.count === 1, 'the first read');
+    p.alphaMachine.view = {
+      ...p.alphaMachine.view,
+      devices: [device('old', ago(60 * MINUTE)), device('phone', ago(MINUTE), 'Pixel')],
+    };
+    await p.setOnline(false);
+    await p.setOnline(true);
+    await until(() => shown.container.querySelector('[data-new-device]') !== null, 'the notice after the return');
+    expect(p.alphaMachine.reads.count).toBe(2);
+    await shown.unmount();
+  });
+
+  it('a normal opening and a feed that stays up read once', async () => {
+    const p = page();
+    const shown = await mount(<p.Page />);
+    await until(() => p.alphaMachine.reads.count === 1, 'the first read');
+    await p.setOnline(true);
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(p.alphaMachine.reads.count).toBe(1);
     await shown.unmount();
   });
 });

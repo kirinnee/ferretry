@@ -4,7 +4,7 @@
  *
  * It reads when the first panel mounts, again when Logins says a login changed or a sign-in finished, and again when the page is
  * shown again after being hidden. There is no timer. A burst of events is one read (`ListRefresh`'s trailing read), and the last
- * panel to leave stops the subscriptions. A failed read keeps the last good list: it is only "failed" while nothing was ever read.
+ * panel to leave stops the subscriptions. A failed read keeps the last good list but says so (`newestFailed`): the list may stand, the all-clear may not.
  */
 import {
   browserListRefreshEnvironment,
@@ -24,7 +24,8 @@ export type HomeLoginsClient = Pick<PluginClient, 'call'> & Partial<Pick<PluginC
 /** What the first page knows of the logins: not yet, the list, or that it could not be read. */
 export type HomeLoginsRead =
   | { readonly kind: 'reading' }
-  | { readonly kind: 'ready'; readonly list: LoginList }
+  /** `newestFailed`: the read after this list failed, so the list is old and may be missing a change: lines may stay, an all-clear may not. */
+  | { readonly kind: 'ready'; readonly list: LoginList; readonly newestFailed?: true }
   | { readonly kind: 'failed' };
 
 /** The shortest gap between two reads: events that arrive together are one read. */
@@ -110,6 +111,7 @@ export class HomeLogins {
       this.#set({ kind: 'ready', list });
     } catch {
       if (this.#read.kind !== 'ready') this.#set({ kind: 'failed' });
+      else if (this.#read.newestFailed !== true) this.#set({ ...this.#read, newestFailed: true });
     }
   }
 

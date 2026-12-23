@@ -4,7 +4,7 @@
  * One store per client (a `WeakMap`): the first panel drawn reads `GET /v1/daemon/update` once, there is no timer, and it
  * reads again when the daemon says a release is out or an update finished, and once when the computer comes back after a gap
  * (only if the read failed or is older than the gap). A read that fails after a good one keeps the
- * good one; one that never worked is `failed`, never "up to date".
+ * good one but says it failed (`newestFailed`); one that never worked is `failed`, never "up to date".
  */
 import { staleAfterGap, useComputerBack } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
@@ -19,7 +19,8 @@ import {
 export type UpdatesHomeRead =
   | { readonly kind: 'reading' }
   | { readonly kind: 'failed' }
-  | { readonly kind: 'ok'; readonly view: DaemonUpdateView };
+  /** `newestFailed`: the read after this one failed, so it is old: the line may stand, "up to date" may not be said. */
+  | { readonly kind: 'ok'; readonly view: DaemonUpdateView; readonly newestFailed?: true };
 
 export interface UpdatesHomeStore {
   readonly subscribe: (listener: () => void) => () => void;
@@ -38,6 +39,10 @@ export function createUpdatesHomeStore(client: PluginClient): UpdatesHomeStore {
   let live = false;
   let lastOkAt: number | undefined;
   let inFlight = false;
+  /** The computer came back while a read was out: that read left before the return, so one more is made after it. */
+  let again = false;
+  /** Both places hear the return in the same moment: what they ask is gathered into one decision. */
+  let returning = false;
   const set = (next: UpdatesHomeRead): void => {
     held = next;
     for (const listener of [...listeners]) listener();
@@ -50,8 +55,13 @@ export function createUpdatesHomeStore(client: PluginClient): UpdatesHomeStore {
       if (live) set({ kind: 'ok', view });
     } catch {
       if (live && held.kind !== 'ok') set(FAILED);
+      else if (live && held.kind === 'ok' && held.newestFailed !== true) set({ ...held, newestFailed: true });
     } finally {
       inFlight = false;
+      if (again && live) {
+        again = false;
+        void read();
+      }
     }
   };
   return {
@@ -78,7 +88,14 @@ export function createUpdatesHomeStore(client: PluginClient): UpdatesHomeStore {
     snapshot: () => held,
     back: before => {
       // Both of this plugin's places hear the computer come back: the one read is made once, whoever asks first.
-      if (live && !inFlight && staleAfterGap(lastOkAt, before)) void read();
+      if (!live || returning) return;
+      returning = true;
+      queueMicrotask(() => {
+        returning = false;
+        if (!live) return;
+        if (inFlight) again = true;
+        else if (staleAfterGap(lastOkAt, before)) void read();
+      });
     },
   };
 }

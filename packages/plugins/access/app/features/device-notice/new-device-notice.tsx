@@ -27,7 +27,7 @@
  * away is the same as before — "That was me" remembers the device as seen, "Remove it" removes it.
  */
 
-import { NeedLine, useNeeds } from '@ferretry/app';
+import { NeedLine, staleAfterGap, useComputerBack, useNeeds } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import { ShieldAlert } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -102,6 +102,13 @@ function MachineNewDevices({
   /** The set as last remembered, so a look can add to it without waiting for a render. */
   const seenNow = useRef(seen);
   seenNow.current = seen;
+  /** When a read of this machine last answered (a refusal is an answer), and the read itself, for the computer coming back. */
+  const lastOkAt = useRef<number | undefined>(undefined);
+  const readAgain = useRef<() => void>(() => undefined);
+  // A device paired during a gap is missed until the next five minutes: the computer coming back reads now, once.
+  useComputerBack(before => {
+    if (staleAfterGap(lastOkAt.current, before)) readAgain.current();
+  });
 
   const remember = useCallback(
     (next: ReadonlySet<string>) => {
@@ -113,14 +120,19 @@ function MachineNewDevices({
 
   useEffect(() => {
     let current = true;
+    /** Only the newest read counts: one that hung through an outage must not overwrite the answer of the read made after the return. */
+    let newest = 0;
     const read = (): void => {
+      newest += 1;
+      const mine = newest;
       void clients
         .client(connection)
         .then(async next => {
           // Parsed again HERE because a malformed answer from any one machine must leave the notice silent.
           // QUIET: this notice reads on its own, so a step-up the machine wants is not asked for here.
           const answer = PairedDevicesViewSchema.parse(await readPairedDevices(next, 'quiet'));
-          if (!current) return;
+          if (!current || mine !== newest) return;
+          lastOkAt.current = Date.now();
           latest.current = answer;
           setClient(next);
           setView(answer);
@@ -135,9 +147,13 @@ function MachineNewDevices({
           });
         })
         .catch(cause => {
-          if (current) setUnread(isRefusedRead(cause) ? 'refused' : 'failed');
+          if (!current || mine !== newest) return;
+          const refused = isRefusedRead(cause);
+          if (refused) lastOkAt.current = Date.now();
+          setUnread(refused ? 'refused' : 'failed');
         });
     };
+    readAgain.current = read;
     read();
     const stop = schedule(read);
     return () => {
