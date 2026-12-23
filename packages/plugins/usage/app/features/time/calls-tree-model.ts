@@ -65,7 +65,11 @@ const WORD_LABEL: Partial<Record<string, string>> = {
   short: 'Programs too quick to see, and the last seconds of ended ones',
 };
 export const wordLabel = (word: string): string => WORD_LABEL[word] ?? word;
+/** The meter's own words: never folded into "N more", never named in the sentence (they are no program a person can act on). */
 const REST: ReadonlySet<string> = new Set(['other', 'short']);
+/** The one word with NO time of its own: "other" (programs the list does not name) is measured like any program. */
+const NO_TIME = 'short';
+const hasTime = (word: string): boolean => word !== NO_TIME;
 
 const joinNames = (names: readonly string[]): string =>
   names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
@@ -307,6 +311,7 @@ export function treeTable(
   const by = (time: number, cpu: number): number => (order === 'time' ? time : cpu);
   const base = sum(tree.groups.map(group => by(group.wallMs, group.cpuMs)));
   const share = (value: number): string => pct(base <= 0 ? 0 : Math.min(1, value / base));
+  const NO_BAR = { ownFrac: 0, waitFrac: 0 };
   const bar = (selfPart: number, startedPart: number): Pick<TreeRow, 'ownFrac' | 'waitFrac'> => {
     const ownFrac = part(selfPart, base);
     return { ownFrac, waitFrac: Math.min(1 - ownFrac, part(startedPart, base)) };
@@ -340,7 +345,7 @@ export function treeTable(
         if (match(lastWord(node)))
           for (let n = 1; n < node.words.length; n++) above.add(`${group.group}|${node.words.slice(0, n).join('>')}`);
     const told = match === undefined ? notTold(group) : 0; // a program typed: the part nobody was told about is not its
-    const dash = (item: Built, text: string): string => (item.measured && !REST.has(lastOf(item.words)) ? text : '–');
+    const dash = (item: Built, text: string): string => (item.measured && hasTime(lastOf(item.words)) ? text : '–');
     const isOpen = openAll || open.has(id) || match !== undefined;
     const kindValue = by(group.wallMs, group.cpuMs);
     rows.push({
@@ -370,6 +375,8 @@ export function treeTable(
       const shown = folded.length >= 2 ? sorted.filter(item => !small(item)) : sorted;
       const barOf = (selfMs: number, seenMs: number, cpu: number, under: number) =>
         order === 'time' ? bar(selfMs, Math.max(0, seenMs - selfMs)) : bar(cpu, under);
+      // "Too quick to see" has no time of its own, so by time it has no share and no bar (not "0%").
+      const noShare = (item: Built): boolean => order === 'time' && !hasTime(lastOf(item.words));
       const emit = (item: Built): void => {
         const rowId = `${group.group}|${item.words.join('>')}`;
         const isItemOpen = item.kids.length > 0 && (openAll || open.has(rowId) || above.has(rowId));
@@ -381,14 +388,14 @@ export function treeTable(
           openable: item.kids.length > 0,
           open: isItemOpen,
           forced: above.has(rowId),
-          time: REST.has(lastOf(item.words)) || item.selfMs > item.seenMs ? '–' : callTime(item.seenMs),
+          time: !hasTime(lastOf(item.words)) || item.selfMs > item.seenMs ? '–' : callTime(item.seenMs),
           own: dash(item, callTime(item.selfMs)),
           cpu: item.measured ? callTime(item.cpuMs) : '–',
           memory: memoryText(item.peak),
           runs: String(item.runs),
           cpuMs: item.cpuMs,
-          ...barOf(item.selfMs, item.seenMs, item.cpuMs, item.underCpuMs),
-          sharePct: share(key(item)),
+          ...(noShare(item) ? NO_BAR : barOf(item.selfMs, item.seenMs, item.cpuMs, item.underCpuMs)),
+          sharePct: noShare(item) ? '–' : share(key(item)),
         });
         if (isItemOpen) walk(item.kids, depth + 1, rowId);
       };
@@ -488,14 +495,14 @@ export function programTable(
   const ranked = [...words].sort((a, b) => key(b[1]) - key(a[1]) || a[0].localeCompare(b[0]));
   const kindsCpu = sum(tree.groups.map(group => group.cpuMs));
   // One base for the table: all the time programs had alone, or all the processor time of the kinds (what no program was told for too).
-  const total = order === 'time' ? sum(ranked.map(([, acc]) => key(acc))) : kindsCpu;
+  const total = order === 'time' ? sum(ranked.filter(([word]) => hasTime(word)).map(([, acc]) => key(acc))) : kindsCpu;
   const NONE = { ownFrac: 0, waitFrac: 0 };
   const bar = (item: One): Pick<TreeRow, 'ownFrac' | 'waitFrac'> => ({ ownFrac: part(key(item), total), waitFrac: 0 });
   const rows: TreeRow[] = [];
   for (const [word, acc] of ranked) {
     if (match !== undefined && !match(word)) continue; // a program typed: only the programs that match, with their full numbers
     const id = `word:${word}`;
-    const rest = REST.has(word); // the meter's own words have no time of their own to say
+    const rest = !hasTime(word); // "too quick to see" has no time of its own to say
     const isOpen = openAll || open.has(id);
     rows.push({
       id,
