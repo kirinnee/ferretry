@@ -56,6 +56,8 @@ interface Gap {
   readonly down: (frame: object) => void;
   /** The send stops waiting for the last key's answer. */
   readonly endWait: () => void;
+  /** Only the oldest wait ends: another send may still be waiting. */
+  readonly endFirstWait: () => void;
   readonly attach: () => void;
 }
 
@@ -95,6 +97,7 @@ const openPage = async (
     endWait: () => {
       for (const end of waits.splice(0)) end();
     },
+    endFirstWait: () => waits.shift()?.(),
     attach: () => shared?.changeItems({ add: [shot] }),
   };
   const restoreStore = new DaemonDraftStore({ getItem: () => null, setItem: () => undefined }, 'restore');
@@ -134,6 +137,7 @@ const openPage = async (
     frames,
     drawn,
     box: () => drawn.at(-1),
+    endFirstWait: () => run(gap.endFirstWait),
     enter: (text: string) => run(() => setBox(text)),
     /** The other ferret and its own words, in one render, as the composer switches. */
     show: async (ferret: string, text: string) => {
@@ -370,4 +374,19 @@ test('words typed after Enter that begin like the sent ones, or are the same, st
 
     expect({ next, box: page.box() }).toEqual({ next, box: next });
   }
+});
+
+test('two messages sent while the line is slow: the end of the first wait does not bring the second one back', async () => {
+  const page = await openPage();
+  page.enter('yes');
+  page.enter('yes!');
+  page.send('send-1');
+  page.enter('go on');
+  page.send('send-2');
+  const before = page.drawn.length;
+
+  page.endFirstWait();
+  await settle();
+
+  expect({ redrawn: page.drawn.slice(before), box: page.box() }).toEqual({ redrawn: [], box: '' });
 });

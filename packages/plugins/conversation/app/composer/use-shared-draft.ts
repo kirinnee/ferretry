@@ -644,7 +644,8 @@ export function useSharedDraft({
         waiting.push(() => {
           // Words entered since the tap and not yet an edit go first: the clear is drawn over the box.
           publish();
-          emptiedByTap.current = null;
+          // Another send that still waits owns the emptied box now.
+          if (clearing.current.size === 0) emptiedByTap.current = null;
           // A send that failed meanwhile gave its words back (`abandonSend`): nothing is taken out of the draft.
           if (marked.current?.mark === mark) {
             // As it stands NOW: what another device added during the wait has moved the sent words.
