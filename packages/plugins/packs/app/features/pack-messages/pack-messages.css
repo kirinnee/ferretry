@@ -5,7 +5,7 @@
 .fy-pm {
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
-  margin: 18px 12px 0;
+  margin: 18px 0 0;
   min-width: 0;
 }
 .fy-pm-h {
@@ -145,7 +145,7 @@
 /* A halo in the page colour keeps a time readable where its text crosses a lifeline. */
 .fy-pm-time {
   fill: var(--muted);
-  font-size: 10px;
+  font-size: var(--text-sm);
   paint-order: stroke;
   stroke: var(--bg);
   stroke-linejoin: round;
