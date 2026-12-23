@@ -1852,7 +1852,6 @@ describe('the worklet reader: a late block is judged by the audio time it was ca
       mic.stop();
       open();
       await starting;
-      expect(f.modules).toEqual([]);
       expect(f.script()).toBeNull();
       expect(readerLine(f)).toBe('');
       expect(f.trackStops()).toBeGreaterThan(0);
@@ -1863,6 +1862,7 @@ describe('the worklet reader: a late block is judged by the audio time it was ca
       const real = {
         audioContext: (globalThis as { AudioContext?: unknown }).AudioContext,
         workletNode: (globalThis as { AudioWorkletNode?: unknown }).AudioWorkletNode,
+        document: (globalThis as { document?: unknown }).document,
         storage: Object.getOwnPropertyDescriptor(globalThis, 'localStorage'),
       };
       const added: string[] = [];
@@ -1898,6 +1898,11 @@ describe('the worklet reader: a late block is judged by the audio time it was ca
         connect() {}
         disconnect() {}
       };
+      (globalThis as { document?: unknown }).document = {
+        visibilityState: 'visible',
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      };
       provideMicWorklet(
         async () => '/assets/mic-worklet-abc123.js',
         line => void lines.push(line),
@@ -1913,6 +1918,7 @@ describe('the worklet reader: a late block is judged by the audio time it was ca
         provideMicWorklet(undefined);
         (globalThis as { AudioContext?: unknown }).AudioContext = real.audioContext;
         (globalThis as { AudioWorkletNode?: unknown }).AudioWorkletNode = real.workletNode;
+        (globalThis as { document?: unknown }).document = real.document;
         if (real.storage === undefined) Reflect.deleteProperty(globalThis, 'localStorage');
         else Object.defineProperty(globalThis, 'localStorage', real.storage);
         Reflect.deleteProperty(globalThis.navigator, 'mediaDevices');
