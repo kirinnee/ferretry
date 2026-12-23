@@ -177,6 +177,56 @@ describe('a send that has landed in the transcript before the daemon confirmed i
     });
   });
 
+  describe('an owner message sent in ONE turn with ferret messages', () => {
+    const queue = { state: 'delivered', stateAt: iso(2_000), revision: 1 } as const;
+    const banner = (name: string, id: string) =>
+      `[message · action from ferret ${name} (session ${id}) — not from the owner] To reply: fy send ${name} "<reply>"\n`;
+    const fromA = `${banner('jovana', 'mxzls1ic-64a787eb')}helper-a is done`;
+    const fromB = `${banner('jacobo', 'mxzls32b-65656005')}helper-b is done`;
+    const own = send({
+      sendId: 'own',
+      message: 'status please',
+      senderKind: 'human',
+      fate: 'delivered',
+      queue: { ...queue, deliveredAs: 'lead' },
+    });
+    /** The chat an hour later on a fresh page: nothing is remembered, only the transcript and the daemon's records. */
+    const chat = (...parts: readonly string[]) => {
+      const message = parts.join('\n\n');
+      const lead = send({ sendId: 'lead', message, fromName: 'jovana', senderKind: 'human', fate: 'delivered', queue });
+      const rows = [
+        timedRow(1, 'user', message, iso(1_000)),
+        timedRow(2, 'assistant-text', 'I look.', iso(1_500)),
+        timedRow(3, 'assistant-text', 'All is green.', iso(2_000)),
+        timedRow(4, 'user', 'Thanks', iso(9_000)),
+      ];
+      return placeLedgerRows(conversationEntries(rows), [own, lead], T0 + 3_600_000).map(row => [
+        row.peer?.name ?? row.kind,
+        row.text.split('\n')[0],
+      ]);
+    };
+
+    test('stands above the answer it got, also when a ferret message came after it', () => {
+      const drawn = chat(fromA, 'status please', fromB);
+      expect(drawn.slice(0, 2)).toEqual([
+        ['jovana', 'helper-a is done'],
+        ['ledger', 'status please'],
+      ]);
+      expect(drawn.slice(-2)).toEqual([
+        ['assistant', 'All is green.'],
+        ['user', 'Thanks'],
+      ]);
+    });
+
+    test('is never drawn as the words of the ferret it was sent with', () => {
+      const drawn = chat(fromA, 'status please');
+      expect(drawn.slice(0, 2)).toEqual([
+        ['jovana', 'helper-a is done'],
+        ['user', 'status please'],
+      ]);
+    });
+  });
+
   test('a member of a combined turn whose lead is not on screen still gets its own bubble', () => {
     const rows = placeLedgerRows(
       [],
