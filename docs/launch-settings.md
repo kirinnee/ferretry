@@ -574,9 +574,9 @@ ferret" is "sweep now".
 The report hooks are in the `fixed-layer` fingerprint, so a ferret launched before them reads as **Restart needed**.
 Declared gaps: no `toolUseId` (Claude's `Notification` hook carries none, and `PermissionRequest` and `UserPromptSubmit`
 are not used yet), nothing is stored, and the Warden's detectors do not yet read the report as proof (it only brings the
-sweep forward). **Codex's hooks are the next slice**: Codex asks once per login to trust Ferretry's hooks
-(`codex-hooks-review`), so that slice also owns the trust question; the route, the kinds and the Warden side here are the
-shared half.
+sweep forward). **Codex sends none of these signals today**: its reporters are built but no launch adds them until the owner
+has said yes to trusting them ([harness-dialogs.md](harness-dialogs.md)). The route, the kinds and the Warden side here are
+the shared half.
 
 ## Declared gaps
 

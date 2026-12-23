@@ -49,6 +49,8 @@ export type MeterRead =
       readonly cells: SessionWindows;
       /** When the read these cells come from BEGAN (epoch ms). Absent: not known, so a stopped ferret is never settled on it. */
       readonly readAtMs?: number | undefined;
+      /** The read went to the END of what there is to read, even when its figures are a floor (`partial`): a finished ferret is then settled. */
+      readonly toEnd?: boolean | undefined;
     };
 
 export interface SpendMeterPorts {
@@ -127,6 +129,8 @@ interface FerretTrack {
   status: 'whole' | 'partial' | 'unread';
   /** A stopped ferret read whole that has not changed since: not asked for again. */
   settledAt: number | undefined;
+  /** A stopped ferret read to its end after its stop (exact or a floor): not asked for again, and a floor is still said. */
+  settledEnd: boolean;
 }
 
 export class SpendMeter {
@@ -194,7 +198,7 @@ export class SpendMeter {
     for (const id of archived) {
       if (liveIds.has(id) || this.#archiveDone.has(id)) continue;
       const track = this.#tracks.get(id);
-      if (track !== undefined && track.status === 'whole') {
+      if (track !== undefined && (track.status === 'whole' || track.settledEnd)) {
         this.#archiveDone.add(id);
         continue;
       }
@@ -238,6 +242,7 @@ export class SpendMeter {
         lostThrough: Number.NEGATIVE_INFINITY,
         status: 'unread',
         settledAt: undefined,
+        settledEnd: false,
       };
       this.#tracks.set(ferret.id, track);
     }
@@ -257,7 +262,7 @@ export class SpendMeter {
     // A stopped ferret read whole once and not changed since is not asked for again.
     return !(
       !track.running &&
-      track.status === 'whole' &&
+      track.settledEnd &&
       track.settledAt !== undefined &&
       track.settledAt === ferret.changedAtMs
     );
@@ -291,7 +296,9 @@ export class SpendMeter {
     const nowCalls = callsByGroup(Object.entries(windows));
     // After a corrected history, read whole: a file read in bites holds BOTH logins for a quarter hour, so the new read could never
     // have as many requests as both together. Only what the whole read no longer has is weighed against it.
-    const afterCorrection = track.correcting && read.status === 'read';
+    // READ TO ITS END is not EXACT: a read that went to the end with a floor (a cache write with no split) settles a stopped ferret.
+    const reachedEnd = read.status === 'read' || read.toEnd === true;
+    const afterCorrection = track.correcting && reachedEnd;
     const keptCalls = callsByGroup(
       afterCorrection ? [...track.cells].filter(([key]) => windows[key] === undefined) : track.cells,
     );
@@ -311,7 +318,7 @@ export class SpendMeter {
       if (bucket > track.heldThrough) track.heldThrough = bucket;
     }
     // A whole read that states a login for every call drops the cells that had none.
-    if (read.status === 'read' && !sawUnknownLogin)
+    if (reachedEnd && !sawUnknownLogin)
       for (const key of track.cells.keys()) if (cellOf(key).login === '') track.cells.delete(key);
     // A stopped ferret is whole only on a read that BEGAN after its last change: one begun before it may have missed the last
     // minute (the ferret may have spent most of its money then), so it is partial, and asked again until a read follows.
@@ -324,7 +331,8 @@ export class SpendMeter {
     const whole = read.status === 'read' && (track.running || afterChange || inGrace);
     if (track.running) track.wholeWhileRunning = read.status === 'read';
     track.status = whole ? 'whole' : 'partial';
-    track.settledAt = !track.running && read.status === 'read' && afterChange ? track.changedAtMs : undefined;
+    track.settledEnd = !track.running && reachedEnd && afterChange;
+    track.settledAt = track.settledEnd ? track.changedAtMs : undefined;
   }
 
   /** What the ferrets on `logins` cost in `[startMs, endMs)`. */

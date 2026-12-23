@@ -4,9 +4,13 @@ import {
   type TimeCalls,
   TimeCallsSchema,
   type TimePack,
+  type TimePackCalls,
+  TimePackCallsSchema,
   TimePackSchema,
 } from '../../../contract/index.ts';
 import type { UsageClient } from '../../shell.ts';
+import { readTagged } from '../held-read.ts';
+import { growLive } from './pack-model.ts';
 
 /** The part of a ferret's timeline to read finely: offsets in ms from its start. Absent means all of it. */
 export interface TimeWindowQuery {
@@ -44,12 +48,32 @@ export const fetchPack = async (
   client: UsageClient,
   ferret: string,
   signal?: AbortSignal,
+  press = false,
+  /** Ask for each lane's exact sum too: only while a section that draws it is open. It is part of the held read's key. */
   breakdown = false,
-): Promise<TimePack> =>
-  TimePackSchema.parse(
-    await client.call('GET /v1/ferrets/:ferretId/time/pack', {
+): Promise<TimePack> => {
+  // A poll asks "has it changed?" with the tag it holds; a read a person pressed (Try again) is whole. An unchanged pack is the same
+  // object, except while a lane is live: its last bars grow from the page's own clock, since the daemon says nothing new for minutes.
+  // With the breakdown asked, a lane carries its exact sum and is never grown (growLive leaves it): the daemon's own numbers stand.
+  const read = await readTagged(
+    client,
+    'GET /v1/ferrets/:ferretId/time/pack',
+    { params: { ferretId: ferret }, ...(breakdown ? { query: { breakdown: '1' } } : {}), signal },
+    TimePackSchema,
+    press,
+  );
+  return read.unchanged ? growLive(read.value, Date.now() - read.wholeAt) : read.value;
+};
+
+/** One read of `GET /v1/ferrets/:ferretId/time/pack/calls`: the command tree over the pack, parsed against the contract like the rest. */
+export const fetchPackCalls = async (
+  client: UsageClient,
+  ferret: string,
+  signal?: AbortSignal,
+): Promise<TimePackCalls> =>
+  TimePackCallsSchema.parse(
+    await client.call('GET /v1/ferrets/:ferretId/time/pack/calls', {
       params: { ferretId: ferret },
-      query: breakdown ? { breakdown: '1' } : {},
       quiet: true,
       ...(signal === undefined ? {} : { signal }),
     }),

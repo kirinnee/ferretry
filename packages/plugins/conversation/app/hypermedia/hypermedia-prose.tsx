@@ -9,9 +9,10 @@ import { PENDING_READING_ATTRIBUTE, PLAIN_TEXT_NOTE, PlainFallback, TOO_LARGE_NO
 import { HYPERMEDIA_COMPONENT_BLOCKS, HYPERMEDIA_PART_SLOTS, HYPERMEDIA_PARTS } from './parts.tsx';
 import { PLUGIN_TEXT_INLINE_DEF, usePluginProse } from './plugin-text.tsx';
 import { ReferenceChip } from './reference-chip.tsx';
+import { fileKeyPath } from './file-link.ts';
 import { ReferenceProofProvider } from './reference-proof.tsx';
 import { useDurianReading, useWarmedDurianReader } from './use-durian-reading.ts';
-import { hypermediaUrlPolicy } from './url-policy.ts';
+import { fileUrlPolicy, hypermediaUrlPolicy } from './url-policy.ts';
 import { REFERENCE_INLINE } from './with-references.ts';
 import { VoicePieces } from './voice-pieces.tsx';
 
@@ -107,7 +108,7 @@ const HypermediaDocument = memo(function HypermediaDocument({
   const { inlines, rich: read } = useGlossaryDocument(reading, idPrefix, terms, INLINES);
   const { rich, box, line } = usePluginProse(read, plugins, arriving);
   return (
-    <ReferenceProofProvider text={text}>
+    <ReferenceProofProvider text={text} fileBase={fileKeyPath(fileKey)}>
       <div
         className={`fy-hm min-w-0 max-w-full ${className ?? ''}`}
         data-fy-hypermedia=""
@@ -124,7 +125,7 @@ const HypermediaDocument = memo(function HypermediaDocument({
               inlines={inlines}
               slots={HYPERMEDIA_PART_SLOTS}
               theme={mode}
-              urlPolicy={hypermediaUrlPolicy}
+              urlPolicy={fileKey === undefined ? hypermediaUrlPolicy : fileUrlPolicy}
               variant={variantOf(shape)}
             />
           </DrawableFyRenderBodies>

@@ -860,8 +860,9 @@ The same switch also turns on the hourly scratch cleanup for Claude Code's `/tmp
 ([docs/scratch-cleanup.md](scratch-cleanup.md)); it has no Tidy, Projects or Pulls dependency.
 
 **Tidy's own scratch sweep (`tidy.yaml` › `scratch.enabled`) is off by default.** It deletes a stopped ferret's folder for good (no
-trash), and until it checks every parent folder for a `.git` and the live ferrets around it, a folder inside a git
-worktree could lose edited and untracked files. Switching it on is a loosening, held for the owner; `fy gc` clears nothing while it is off, and
+trash). It keeps any folder with a `.git` or a bare repository in a parent or inside it, a parent it cannot read, and a folder with a
+live ferret above or below it, and looks again right before it deletes. A folder that is a link, or sits behind one, is
+kept. Switching it on is a loosening, held for the owner; `fy gc` clears nothing while it is off, and
 Settings › Tidy › Clear now (a forced sweep) still clears on an explicit ask, but now keeps any folder inside a git repository.
 
 **A silent ferret climbs a ladder: watch, nudge, interrupt, stop.** A ferret the reflex nudged that still shows no strong

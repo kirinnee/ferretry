@@ -127,6 +127,24 @@ describe('agendaReferenceSurface @file', () => {
     expect(shown).toBe(1);
   });
 
+  test('hands the line and the range of a reference to the opener, and none for a plain file', () => {
+    const asked: unknown[][] = [];
+    const surface = agendaReferenceSurface(
+      {},
+      facts({
+        client: client(listed),
+        fileOpen: { open: (...args: unknown[]) => (asked.push(args), true) } as never,
+        ferret: ferretPage({}),
+      }),
+    );
+    surface.onCodeReferenceOpen?.({ path: 'src/a.ts', line: 4, endLine: 8 });
+    surface.onCodeReferenceOpen?.({ path: 'src/a.ts' });
+    expect(asked).toEqual([
+      ['f1', 'src/a.ts', { line: 4, endLine: 8 }],
+      ['f1', 'src/a.ts'],
+    ]);
+  });
+
   test('does not show Files when the opener refused the path', () => {
     let shown = 0;
     const surface = agendaReferenceSurface(

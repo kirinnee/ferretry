@@ -35,3 +35,18 @@ function forgesReference(fragment: string): boolean {
   const squeezed = decoded.replace(/[\p{Cc}\p{Cf}\p{Z}]/gu, '');
   return /^#fy-reference/iu.test(squeezed) || /^#fy-reference/iu.test(fragment.replace(/[\p{Cc}\p{Z}]/gu, ''));
 }
+
+/**
+ * THE DOOR FOR A LINK IN A FILE (`fileKey` set): everything the message door lets through, plus a RELATIVE path to another
+ * file (`./other.md`, `../x.ts#L10`, `other.md#heading`). It is still no destination by itself: the link slot turns it into
+ * a link only after the file it names is proved by a folder listing, and the click goes through the same opener as an `@file`.
+ * An app route (`/d/…`), an absolute path, a protocol-relative address and a path with a backslash stay dropped.
+ */
+export const fileUrlPolicy: UrlPolicy = (url, kind) => {
+  const door = hypermediaUrlPolicy(url, kind);
+  if (door !== null || kind === 'image') return door;
+  const address = url.trim();
+  if (address === '' || address.length > 2048 || /^[a-z][a-z\d+.-]*:|^[/\\#?]/iu.test(address)) return null;
+  // A control character or a backslash is not part of a path a browser would read as one.
+  return /[\p{Cc}\p{Cf}\\]/u.test(address) ? null : address;
+};

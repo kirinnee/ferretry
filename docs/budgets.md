@@ -114,6 +114,24 @@ they are older than the week. **After a restart the meter holds nothing and the 
 this week too, newest archived first), so a transcript that was cut meanwhile is then gone; keeping the cells on disk is a
 later change.
 
+**Every tool is counted, whether or not it keeps a transcript.** Claude Code and Codex keep a transcript Conversation reads. OpenCode,
+Copilot, Kiro, dsh and the Ferretry harness keep none that Conversation can read; each reports what it spent through its own
+usage report (Ferrets' `turnUsage`), and that report is read as one page of requests by the SAME fold, so these tools are
+counted by the same rule, in the same 15-minute cells, and priced from the same list. Three things are done for the report, each
+said where it applies: OpenCode names a model `provider/model`, so the provider is taken off **only** when the whole name is not
+in the price list and the rest is (a near name is never guessed); the ACP tools (Kiro, dsh, the Ferretry harness) name no model
+at all, so the model the ferret was selected with stands in (Ferrets keeps no history of a model change, so a ferret that
+switched mid-way prices its earlier requests on the later model); and a cache write that comes with no split by lifetime is priced
+as the 5-minute one, the cheaper, so the amount is a floor ("at least"). A tool whose report is missing, empty or unreadable
+(Antigravity reports no usage at all) is **unreadable**: its login is "at least", never a clean $0, and nothing it spent is
+counted. A report is always the whole list of requests, so a report that changed anywhere but its end (a request that finished
+late, one that is still growing) is counted again from the start, never twice and never half. A ferret's report is read once a
+minute at most, by every reader together, and read again at once when the ferret changes state.
+
+**Read to its end is not the same as exact.** A finished ferret whose figures are a floor for good (a cache write with no split, a
+record that could not be read) is read to its end once after its stop and then not asked for again; the login goes on saying "at
+least" for as long as a figure is not exact.
+
 **Which ferrets are read.** Once a minute the meter asks the reader about each ferret whose login history holds a budgeted
 login, and asks it to read the ones it lacks. A ferret whose history cannot be read is read too, and every budgeted login is
 then partial. A stopped ferret is counted **whole only on a read that began after it stopped** (a read made while it ran may
