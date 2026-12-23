@@ -9,17 +9,17 @@
  * Nothing here is the owner's: every figure is made up by the unit-test fixtures.
  */
 import { createRoot } from 'react-dom/client';
-import { ContextPanel } from '../../../app/features/context/context-panel.tsx';
-import { AnalyticsOverviewPage } from '../../../app/features/analytics/analytics-overview-page.tsx';
-import { TimePanel } from '../../../app/features/time/time-panel.tsx';
-import type { UsageClient } from '../../../app/shell.ts';
-import { daemonConnection } from '../../unit/app/support/shell.ts';
-import { rawResponse, rawRow } from '../../unit/app/support/analytics-rows.ts';
-import { commandCost, SEVEN_KINDS } from '../../unit/app/support/command-cost.ts';
-import { contextAnalysis, IDS } from '../../unit/app/support/context-analysis.ts';
-import { FERRET, timeAnalysis } from '../../unit/app/support/time-analysis.ts';
-import { timeCalls } from '../../unit/app/support/time-calls.ts';
-import { timePack } from '../../unit/app/support/time-pack.ts';
+import { ContextPanel } from '../../../../app/features/context/context-panel.tsx';
+import { AnalyticsOverviewPage } from '../../../../app/features/analytics/analytics-overview-page.tsx';
+import { TimePanel } from '../../../../app/features/time/time-panel.tsx';
+import type { UsageClient } from '../../../../app/shell.ts';
+import { daemonConnection } from '../../../unit/app/support/shell.ts';
+import { rawResponse, rawRow } from '../../../unit/app/support/analytics-rows.ts';
+import { commandCost, SEVEN_KINDS } from '../../../unit/app/support/command-cost.ts';
+import { contextAnalysis, IDS } from '../../../unit/app/support/context-analysis.ts';
+import { FERRET, timeAnalysis } from '../../../unit/app/support/time-analysis.ts';
+import { timeCalls } from '../../../unit/app/support/time-calls.ts';
+import { timePack } from '../../../unit/app/support/time-pack.ts';
 
 const params = new URLSearchParams(window.location.search);
 const html = document.documentElement;
