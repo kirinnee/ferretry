@@ -20,6 +20,16 @@
    ============================================================================ */
 :root[data-style='genz'],
 [data-swatch][data-style='genz'] {
+  /* OUTER ROOM: how far this style paints beyond a box, per side, from its shadows and focus ring (soft shadows by half their blur).
+     A box that cuts gives it back inside itself (`.fy-outer-room`); `theme-outer-room.test.ts` fails when these are smaller than what is drawn. */
+  --room-control-top: 2px;
+  --room-control-right: 4px;
+  --room-control-bottom: 4px;
+  --room-control-left: 2px;
+  --room-panel-top: 3px;
+  --room-panel-right: 8px;
+  --room-panel-bottom: 8px;
+  --room-panel-left: 3px;
   /* ═══ structural token layer ═══ */
   --font-display: 'Bagel Fat One', system-ui, sans-serif;
   --font-body: 'Bricolage Grotesque', 'Inter var', Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;

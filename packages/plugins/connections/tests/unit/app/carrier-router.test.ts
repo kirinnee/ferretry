@@ -3,7 +3,7 @@
  * shell's `connector` and sealed sessions, Connections' socket walk, and the REAL kernel session layer, with a paired
  * device the kernel admits. Only the network and the timers are scripted.
  */
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, onTestFinished, test } from 'bun:test';
 import {
   CONTROL_UNREACHABLE,
   type ConnectPorts,
@@ -312,6 +312,18 @@ describe('hosted relay discovery (R580)', () => {
 });
 
 const pause = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 15));
+/**
+ * Waits until `done` holds, or the test is over (then it says what it was waiting for). A fixed `pause()` is a guess about how
+ * long sealing and delivery take, and a busy server outlasts it.
+ */
+const until = async (done: () => boolean, what: string): Promise<void> => {
+  let over = false;
+  onTestFinished(() => {
+    over = true;
+  });
+  while (!over && !done()) await new Promise(resolve => setTimeout(resolve, 1));
+  if (over && !done()) console.warn(`carrier-router: the test ended while waiting for ${what}`);
+};
 const DIRECT_HOST = new URL(DIRECT).host;
 const RELAY_HOST = new URL(RELAY).host;
 const DIRECT_AND_RELAY = [
@@ -509,7 +521,7 @@ describe('a winner that fails under a write is forgotten (connections-app R1 fin
     const put = transport
       .request({ method: 'PUT', path: '/v1/example', body: { enabled: true } })
       .catch(error => error);
-    await pause();
+    await until(() => r.fx.requests.some(request => request.method === 'PUT'), 'the PUT to reach the daemon');
     sockets.get(RELAY_HOST)?.close(1011, 'carrier failed');
     const failure = await put;
     const choiceAfterLoss = r.router.choice(r.fx.daemonId);
@@ -1005,7 +1017,7 @@ describe('the walk’s deadlines, winner and failures (R195 R196 R200 R212)', ()
     const put = transport
       .request({ method: 'PUT', path: '/v1/example', body: { enabled: true } })
       .catch(error => error);
-    await pause();
+    await until(() => r.fx.requests.some(request => request.method === 'PUT'), 'the PUT to reach the daemon');
     sockets.get(RELAY_HOST)?.close(1011, 'carrier failed');
     expect(await put).toBeInstanceOf(Error);
     expect(r.router.choice(r.fx.daemonId)?.ok).not.toBe(true);
