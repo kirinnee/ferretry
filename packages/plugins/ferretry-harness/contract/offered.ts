@@ -11,4 +11,4 @@ export const FERRETRY_HARNESS_OFFERED: boolean = false;
 
 /** The one sentence a person reads while the harness is built in but not offered. */
 export const FERRETRY_HARNESS_NOT_OFFERED =
-  'Ferretry’s own agent is paused until its safety fix lands. Use Claude Code or Codex.';
+  'Ferretry’s own agent is paused until its safety fix lands. Use Claude Code or Codex';

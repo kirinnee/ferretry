@@ -3,6 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { type FreshDaemon, startFreshDaemon } from '../../../runtimes/tests/support/fresh-daemon.ts';
+import { FERRETRY_HARNESS_NOT_OFFERED, FERRETRY_HARNESS_OFFERED } from '@ferretry/plugin-ferretry-harness/contract';
 import { ensureBuiltinRuntimes } from '../../app/features/sign-in/builtin-runtimes.ts';
 
 setDefaultTimeout(240_000);
@@ -149,7 +150,7 @@ afterAll(async () => {
 });
 
 describe('a machine with only the built-in agent, first run (SIT)', () => {
-  it('lists the built-in agent as found, with its mode and the strong-model list, and no runtime yet', async () => {
+  it('lists the built-in agent as found (only while it is offered), with its mode and the strong-model list, and no runtime yet', async () => {
     // The first answer after the daemon starts only begins the read of what is installed; a later one carries it.
     let view = await daemon.call('GET', '/v1/onboarding');
     for (
@@ -171,8 +172,8 @@ describe('a machine with only the built-in agent, first run (SIT)', () => {
     }[];
     const builtin = harnesses.filter(tool => tool.builtin !== undefined);
     expect(builtin.map(tool => [tool.key, tool.builtin?.mode, tool.install?.found])).toEqual([
-      ['ferretry-free', 'free', true],
-      ['ferretry-strict', 'strict', true],
+      ['ferretry-free', 'free', FERRETRY_HARNESS_OFFERED],
+      ['ferretry-strict', 'strict', FERRETRY_HARNESS_OFFERED],
     ]);
     expect(builtin[0]?.builtin?.strongModels.length).toBeGreaterThan(0);
     expect(await runtimeNames()).toEqual([]);
@@ -201,19 +202,41 @@ describe('a machine with only the built-in agent, first run (SIT)', () => {
     expect(await runtimeNames()).toEqual(['ferretry-strict']);
   });
 
-  it('the runtime can launch: this is what the first-ferret page needs to offer Start', async () => {
-    const listed = await daemon.call('GET', '/v1/runtimes');
-    const runtime = (
-      listed.json.runtimes as { name: string; harness: string; launch: { available: boolean; reason?: string } }[]
-    ).find(item => item.name === 'ferretry-strict');
-    expect([runtime?.harness, runtime?.launch.available, runtime?.launch.reason ?? null]).toEqual([
-      'ferretry-strict',
-      true,
-      null,
-    ]);
-  });
+  it.skipIf(FERRETRY_HARNESS_OFFERED)(
+    'while the agent is held back its runtime starts nothing, and says why',
+    async () => {
+      const row = (
+        (await daemon.call('GET', '/v1/runtimes')).json.runtimes as { name: string; launch: unknown }[]
+      ).find(item => item.name === 'ferretry-strict');
+      expect(row?.launch).toMatchObject({ available: false, reason: FERRETRY_HARNESS_NOT_OFFERED });
+      const refused = await daemon.call('POST', '/v1/ferrets', {
+        folder: daemon.project,
+        mode: 'auto',
+        prompt: 'Say hello.',
+        runtime: 'ferretry-strict',
+      });
+      expect([refused.status, refused.text]).toEqual([409, expect.stringContaining(FERRETRY_HARNESS_NOT_OFFERED)]);
+      // The key was never spent: the only thing asked of the provider is which models it can use.
+      expect(providerHits.filter(hit => hit.startsWith('POST'))).toEqual([]);
+    },
+  );
 
-  it('a ferret started on it reaches ready', async () => {
+  it.skipIf(!FERRETRY_HARNESS_OFFERED)(
+    'the runtime can launch: this is what the first-ferret page needs to offer Start',
+    async () => {
+      const listed = await daemon.call('GET', '/v1/runtimes');
+      const runtime = (
+        listed.json.runtimes as { name: string; harness: string; launch: { available: boolean; reason?: string } }[]
+      ).find(item => item.name === 'ferretry-strict');
+      expect([runtime?.harness, runtime?.launch.available, runtime?.launch.reason ?? null]).toEqual([
+        'ferretry-strict',
+        true,
+        null,
+      ]);
+    },
+  );
+
+  it.skipIf(!FERRETRY_HARNESS_OFFERED)('a ferret started on it reaches ready', async () => {
     const listed = await daemon.call('GET', '/v1/runtimes');
     const wrapper = (listed.json.runtimes as { name: string; wrapper: string }[]).find(
       item => item.name === 'ferretry-strict',

@@ -29,7 +29,7 @@ describe('the offered gate', () => {
   test('the shipped constant is false: the agent is held back, and the sentence says why and what to use', () => {
     expect(FERRETRY_HARNESS_OFFERED).toBe(false);
     expect(FERRETRY_HARNESS_NOT_OFFERED).toBe(
-      'Ferretry’s own agent is paused until its safety fix lands. Use Claude Code or Codex.',
+      'Ferretry’s own agent is paused until its safety fix lands. Use Claude Code or Codex',
     );
   });
 

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { type FreshDaemon, startFreshDaemon } from '../../../runtimes/tests/support/fresh-daemon.ts';
+import { FERRETRY_HARNESS_OFFERED } from '../../contract/index.ts';
 
 setDefaultTimeout(240_000);
 
@@ -199,7 +200,9 @@ afterAll(async () => {
   await provider?.stop(true);
 });
 
-describe.each(['strict', 'free'] as const)('a %s ferret on a fresh machine (SIT)', mode => {
+// While the agent is held back no daemon starts it (builtin-first-run.sit.test.ts proves the refusal): these run again with it.
+const MODES = FERRETRY_HARNESS_OFFERED ? (['strict', 'free'] as const) : [];
+describe.each(MODES)('a %s ferret on a fresh machine (SIT)', mode => {
   let runtime = '';
   let ferret = '';
 
@@ -256,7 +259,7 @@ describe.each(['strict', 'free'] as const)('a %s ferret on a fresh machine (SIT)
   });
 });
 
-describe('what a strict ferret may read with its tools (SIT)', () => {
+describe.skipIf(!FERRETRY_HARNESS_OFFERED)('what a strict ferret may read with its tools (SIT)', () => {
   it('its own turns, and neither its own launch files nor another ferret’s turns', async () => {
     const runtime = await runtimeOf('strict');
     const other = await start(runtime, 'The other ferret’s private task.');
