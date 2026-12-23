@@ -47,8 +47,9 @@ type Read =
 /**
  * THE PACK VIEW (`ferret.side`, id `pack`): one ferret and its family as one page — who started it above, "You are here", and the
  * ferrets it started as cards, each folding the ones it started — with a ledger of what each spent, what each last reported
- * and the state changes. The page is a Graph (lines between the cards) or the same cards as a List; a narrow column is always
- * the List. It is an instance tab: it opens from "+" and from the ferret's menu, never from a fixed tab.
+ * and the state changes. The page is a Graph (a tree drawn downwards, in as many columns as the canvas is wide, one column on a
+ * phone) or the same cards as a List; the Graph is the default at every width. It stands in the default side panels
+ * (`layouts/default.yaml`) and also opens from "+" and from the ferret's menu.
  *
  * It makes two reads for the whole pack (the table and the state-changes log), never one per ferret, and re-reads both every
  * ten seconds. A pack with many members starts with its ended ferrets hidden and says how many; every long list is paged.
