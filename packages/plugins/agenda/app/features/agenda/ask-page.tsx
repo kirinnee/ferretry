@@ -32,7 +32,7 @@ import { AGENDA_CONVERSATION_SLOT, type AgendaConversationSlotProps } from '../.
 import { useAgendaReferenceFacts } from '../../hooks/use-agenda-reference-facts.ts';
 import { useAsk } from '../../hooks/use-ask.ts';
 import { useAskTabs } from '../../hooks/use-ask-tabs.ts';
-import { useKept } from '../../hooks/use-kept.ts';
+import { keepText, useKept } from '../../hooks/use-kept.ts';
 import { agendaReferenceSurface } from '../../lib/agenda-references.ts';
 import { type AgendaRound, type AgendaRoundReply, answerAgendaRound } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
@@ -65,6 +65,10 @@ import {
   WorkProse,
 } from '../../shell.ts';
 import { WhatChanged } from '../changes/what-changed.tsx';
+import type { AskDeckSeam } from '../deck/deck-seam.ts';
+import { DeckReporter } from '../deck/deck-reporter.tsx';
+import { type DeckFacts, swipeKind, swipeMap } from '../deck/swipe-rules.ts';
+import type { SendOutcome } from '../deck/undo-hold.ts';
 import { AgendaRoundWords, roundChoices, roundIsOpen, useAgendaRound } from './agenda-round.tsx';
 import { AskHead } from './ask-head.tsx';
 import { type AskChoice, AskNeed, SNOOZES } from './ask-need.tsx';
@@ -88,6 +92,8 @@ export interface AskPageProps {
   readonly onBack: () => void;
   /** What the X is called: where it goes ("Back to the chat"). */
   readonly closeLabel?: string;
+  /** Sort quickly: the deck this page is the card of (`features/deck`). Without it the page is exactly the page. */
+  readonly deck?: AskDeckSeam | undefined;
 }
 
 /** What the ask's words may link to: the ferrets this machine names, the projects it holds and, for an ask from a ferret, that ferret's files. */
@@ -139,7 +145,7 @@ const HOLDS_MORE =
 const ownsKeys = (target: EventTarget): boolean =>
   target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable]') !== null;
 
-export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the agenda' }: AskPageProps) {
+export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the agenda', deck }: AskPageProps) {
   const { row, read, reload } = useAsk(runtime, id);
   const names = useSyncExternalStore(runtime.names.subscribe, runtime.names.getSnapshot, runtime.names.getSnapshot);
   useEffect(() => {
@@ -236,10 +242,38 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
   );
   const onAsk = canType ? askAbout : undefined;
 
+  /** Sort quickly: whether an answer on this card goes into the deck's undo window, and whether the last press was held. */
+  const mayHold = useRef(false);
+  const heldNow = useRef(false);
+  /**
+   * HOLD AN ANSWER in the deck's undo window instead of sending it. The words typed with it leave the message box NOW (the composer is
+   * gone when the card is), and come back through `restore` on Undo, on a refusal and when nobody knows whether it arrived.
+   */
+  const holdIt = (seam: AskDeckSeam, send: () => Promise<SendOutcome>, said: string): void => {
+    const box = composer();
+    if (said !== '' && box?.draft().trim() === said) box.replaceDraft('', { focus: false });
+    setText(typed => (typed.trim() === said ? '' : typed));
+    setDraftIs(() => '');
+    setHint(null);
+    heldNow.current = true;
+    seam.hold(id, {
+      sentence: `Sent: ${seam.where}`,
+      send,
+      restore: () => {
+        if (said !== '') keepText(runtime.store, `${daemon}/${id}/words`, said);
+        keepText(runtime.store, `${daemon}/${id}/draft`, '');
+      },
+    });
+  };
+
   /** Set the moment a press starts, so a second press in the same frame (before the page redraws) sends nothing. */
   const giving = useRef(false);
   const give = async (key: string, body: ReturnType<AskAnswer['body']>, said = ''): Promise<void> => {
     if (subject === undefined || giving.current) return;
+    if (deck !== undefined && mayHold.current) {
+      holdIt(deck, () => runtime.answers.give(daemon, subject, body), said);
+      return;
+    }
     giving.current = true;
     setHint(null);
     setPressed(key);
@@ -252,6 +286,7 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
       if (outcome === 'sent') setText(typed => (typed.trim() === said ? '' : typed));
       setPhase({ kind: 'sent', maybe: outcome === 'maybe' });
       reload();
+      deck?.onSent(id);
     } catch (failure) {
       setPhase({ kind: 'refused', message: wordsOf(failure) });
       // A changed ask is a usual reason for a refusal: what is on screen is read afresh.
@@ -287,6 +322,10 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
       return;
     }
     setHeldPick(null);
+    if (deck !== undefined && mayHold.current) {
+      holdIt(deck, () => answerAgendaRound(runtime.client, held, reply).then((): SendOutcome => 'sent'), '');
+      return;
+    }
     giving.current = true;
     setHint(null);
     setPressed(reply.type === 'choice' ? reply.choice : reply.type);
@@ -295,6 +334,7 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
       await answerAgendaRound(runtime.client, held, reply);
       setPhase({ kind: 'sent', maybe: false });
       reload();
+      deck?.onSent(id);
       setRoundTurn(turn => turn + 1);
     } catch (failure) {
       // Nothing is in flight any more: the same button can be pressed again, and the round is read afresh (a stale etag is why a reply is refused).
@@ -381,6 +421,36 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
             primary: recommended.label === undefined && shown?.type !== 'choice' && answer.primary,
             onPress: () => press(answer),
           }));
+  // ---- SORT QUICKLY: what the deck may do with this card ---------------------------------------------------------------
+  const deckFacts: DeckFacts | undefined =
+    deck === undefined
+      ? undefined
+      : {
+          ask: shown === undefined ? undefined : { type: shown.type, state: shown.state },
+          notesReady: tabs.state === 'ready' || tabs.state === 'none',
+          // Nothing is swiped while an answer is on its way, a pick waits for the words in the box, or a round is not open.
+          answers:
+            !sendable || heldPick !== null
+              ? []
+              : choices.map(choice => ({
+                  key: choice.key,
+                  label: choice.label,
+                  needsText: answers.find(answer => answer.key === choice.key)?.needsText ?? false,
+                })),
+          ownedByPlugin: owned,
+          round: readyRound,
+          asking,
+        };
+  const deckKind = deckFacts === undefined ? 'none' : swipeKind(deckFacts);
+  mayHold.current = deckKind !== 'none';
+  /** Each swipeable answer shows the way a finger gives it. */
+  const ARROWS = { left: '←', up: '↑', right: '→' } as const;
+  const arrowed = new Map(
+    Object.entries(deckFacts === undefined ? {} : swipeMap(deckKind, deckFacts.answers)).map(([direction, answer]) => [
+      answer.key,
+      ARROWS[direction as keyof typeof ARROWS],
+    ]),
+  );
   const need = shown === undefined ? undefined : needOf(shown);
   const about = shown === undefined || readyRound !== undefined ? undefined : aboutOf(shown);
   const background = shown === undefined || owned || agenda ? undefined : backgroundOf(shown.context);
@@ -589,7 +659,9 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
               </>
             ) : (
               <AskNeed
-                choices={choices}
+                choices={
+                  arrowed.size === 0 ? choices : choices.map(choice => ({ ...choice, arrow: arrowed.get(choice.key) }))
+                }
                 disabled={!sendable || (readyRound !== undefined && !roundIsOpen(readyRound))}
                 later={
                   putOff && !agenda
@@ -656,6 +728,17 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
           </div>
         </AskReferences>
       </article>
+      {deck !== undefined && deckFacts !== undefined ? (
+        <DeckReporter
+          choices={choices}
+          deck={deck}
+          facts={deckFacts}
+          giving={giving}
+          heldNow={heldNow}
+          id={id}
+          mayHold={mayHold}
+        />
+      ) : null}
       {drawsComposer && slot !== undefined ? (
         <div className="fy-ask-reply" data-ask-reply="">
           <PanelSlot daemon={daemon} props={{ ...slot }} slot={AGENDA_CONVERSATION_SLOT} subject={ferret} />

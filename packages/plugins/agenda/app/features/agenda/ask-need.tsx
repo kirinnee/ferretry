@@ -17,6 +17,8 @@ export interface AskChoice {
   readonly recommended?: boolean;
   /** The main answer of an ask that recommends nothing (Done, Got it): drawn filled. */
   readonly primary?: boolean;
+  /** Sort quickly: the way a finger (or arrow key) gives this answer, drawn on its button so the direction is never a guess. */
+  readonly arrow?: '←' | '↑' | '→' | undefined;
   readonly onPress: () => void;
 }
 
@@ -146,6 +148,11 @@ export function AskNeed({
                   <span className="fy-ask-choice__top">
                     <span className="fy-ask-choice__label">{choice.label}</span>
                     {choice.recommended === true ? <span className="fy-ask-choice__mark">Recommended</span> : null}
+                    {choice.arrow === undefined ? null : (
+                      <span aria-hidden="true" className="fy-ask-choice__arrow" data-arrow={choice.arrow}>
+                        {choice.arrow}
+                      </span>
+                    )}
                   </span>
                   {choice.detail === undefined ? null : <span className="fy-ask-choice__detail">{choice.detail}</span>}
                 </span>
