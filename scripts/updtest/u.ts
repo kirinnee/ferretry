@@ -112,7 +112,7 @@ await sleep(14_000);
 
 const start = async (harness: 'claude-code' | 'codex', name: string, prompt: string): Promise<string> => {
   for (let i = 0; i < 4; i++) {
-    const r = await call('POST', '/v1/ferrets', { folder: PROJ, harness, mode: 'auto', runtime: harness === 'codex' ? 'cx-host' : 'cc-host', ...(harness === 'claude-code' ? { login: 'cc-env' } : {}), name, prompt });
+    const r = await call('POST', '/v1/ferrets', { folder: PROJ, harness, mode: 'auto', runtime: harness === 'codex' ? 'cx-host' : 'cc-env', name, prompt });
     if (r.status < 300) return String(r.json?.id ?? '');
     out(`  start ${name} refused: ${r.status} ${r.text.slice(0, 160)}`);
     await sleep(5000);
