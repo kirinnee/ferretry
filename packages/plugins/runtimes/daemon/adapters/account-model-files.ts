@@ -69,6 +69,10 @@ export async function readConfigAccountDocument(
   const loaded = fresh ? await config.load() : await config.inEffect();
   const { evaluation } = loaded;
   const model = evaluation.effective.model;
+  // Which runtimes only exist because Ferretry derives them (no file holds them): a removal of one keeps it removed.
+  const derived = (
+    loaded.files as { derived?: { runtimes?: ReadonlySet<string>; profiles?: ReadonlySet<string> } } | undefined
+  )?.derived;
   return {
     format: evaluation.fleetFiles === 0 ? 'none' : 'present',
     model,
@@ -76,6 +80,8 @@ export async function readConfigAccountDocument(
     unreadable: loaded.unreadable,
     ...(loaded.notices === undefined || loaded.notices.length === 0 ? {} : { notices: loaded.notices }),
     stoodInLogins: loaded.stoodInLogins,
+    ...(derived?.runtimes === undefined ? {} : { derivedRuntimes: derived.runtimes }),
+    ...(derived?.profiles === undefined ? {} : { derivedProfiles: derived.profiles }),
     documents: (next: AccountModel, rename?: RuntimeRename): readonly FleetDocumentWrite[] =>
       [
         ...config.editsFor(loaded, next, runtimeFileMoves(rename)),
