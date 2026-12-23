@@ -5699,6 +5699,18 @@ async function s44(rig: Rig, w: World): Promise<void> {
             await dismissNotNow(p);
             api.seen(`[${tag}] first page: ${await bodyOf(p, 520)}`);
             await snap(p, 'first-page', dark, true);
+            const mine = p.page.getByText(/^This computer$/u).first();
+            await mine.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => undefined);
+            await sleep(700);
+            api.seen(
+              `[${tag}] "This computer" card: ${flat(
+                await mine
+                  .locator('xpath=ancestor::*[self::section or self::div][2]')
+                  .innerText()
+                  .catch(() => ''),
+              ).slice(0, 200)}`,
+            );
+            await snap(p, 'first-page-computer', dark);
           }
         }
       }
