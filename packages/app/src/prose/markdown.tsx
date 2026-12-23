@@ -83,9 +83,10 @@ import {
 } from '../references/grammar.ts';
 import { useScreenHref } from '../router/screen-href.ts';
 import { trustedHighlight } from '../security/trusted-types.ts';
+import { type ReferenceAnswers, useReferenceAnswers } from '../references/reference-demand.ts';
 import { LOCATION_FENCE_LANGUAGE, parseLocationBlock } from '../shared/location-share.ts';
 import { LocationChip } from '../shared/location-chip.tsx';
-import { type ClipboardWriter } from '../ui/copy-button.tsx';
+import type { ClipboardWriter } from '../ui/copy-button.tsx';
 import { ExternalLink } from '../ui/external-link.tsx';
 import { fenceLanguage, highlightToHtml } from './highlight.ts';
 import { CopyableFence, CopyableSpan } from './markdown-copy.tsx';
@@ -200,6 +201,8 @@ export interface MarkdownProps {
    * plain click is still taken by `onTaskOpen` after the task is proved again. Absent: the reference envelope.
    */
   readonly taskHref?: (id: string) => string | undefined;
+  /** Where a proved `^ask` points as an ordinary address (the item's own page), so a new tab or a middle click opens the item and not the chat again. */
+  readonly agendaHref?: (id: string) => string | undefined;
   /** Where a proved `+project` points as an ordinary address (its page on the machine it was proved on), so a new tab or a middle click opens it. */
   readonly projectHref?: (handle: string) => string | undefined;
   /** Opens a proved project; the handle is the project's CURRENT one (the live index is asked for its address when the link is drawn and again when it is followed). */
@@ -213,6 +216,11 @@ export interface MarkdownProps {
   readonly onSkillOpen?: (name: string, opener?: HTMLElement | null) => void;
   /** In-app navigation for a proved agent reference. */
   readonly onNavigate?: (to: string) => void;
+  /**
+   * The answers behind this text's tokens (`reference-demand.ts`): the reads its kinds need start while it is on screen, and it
+   * draws again only when one of its own tokens' answers changed. Without it the proofs above are read as they are.
+   */
+  readonly referenceAnswers?: ReferenceAnswers;
 }
 
 /**
@@ -427,6 +435,7 @@ export const Markdown = memo(function Markdown({
   resolveFilePaths,
   onTaskOpen,
   taskHref,
+  agendaHref,
   projectHref,
   onProjectOpen,
   onCodeReferenceOpen,
@@ -434,7 +443,10 @@ export const Markdown = memo(function Markdown({
   onSurfaceOpen,
   onSkillOpen,
   onNavigate,
+  referenceAnswers,
 }: MarkdownProps) {
+  // Moves only when an answer to one of THIS text's tokens does, so the proofs below are read again for it alone.
+  useReferenceAnswers(referenceAnswers, text);
   const screenHref = useScreenHref();
   const agentPath = (target: { readonly daemonId: string; readonly sessionId: string }): string | undefined =>
     screenHref(target.daemonId, 'conversation', 'chat', { ferret: target.sessionId });
@@ -553,9 +565,11 @@ export const Markdown = memo(function Markdown({
       ? (agentPath(target) ?? referenceHref(target))
       : target.kind === 'task'
         ? (taskHref?.(target.id) ?? referenceHref(target))
-        : target.kind === 'project'
-          ? (projectHref?.(target.handle) ?? referenceHref(target))
-          : referenceHref(target);
+        : target.kind === 'attention'
+          ? (agendaHref?.(target.id) ?? referenceHref(target))
+          : target.kind === 'project'
+            ? (projectHref?.(target.handle) ?? referenceHref(target))
+            : referenceHref(target);
 
   /**
    * THE one click behaviour, shared by prose links and code decorations. A

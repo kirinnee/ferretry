@@ -1210,6 +1210,96 @@ describe('RemoteBrowserViewer input', () => {
     if (previousResizeObserver === undefined) Reflect.deleteProperty(globals, 'ResizeObserver');
     else globals.ResizeObserver = previousResizeObserver;
   });
+
+  it('places the pointer from where the picture really is when it is drawn larger than its size to fill the panel', async () => {
+    const globals = globalThis as typeof globalThis & { ResizeObserver?: unknown };
+    const previousResizeObserver = globals.ResizeObserver;
+    Reflect.deleteProperty(globals, 'ResizeObserver');
+    const socket = new FakeSocket();
+    const mounted = await mount(
+      <RemoteBrowserViewer
+        daemon={daemonA}
+        scope={daemonSessionScope(daemonA, 'session-a')}
+        status={running('session-a')}
+        interactive
+        fit
+        socketFactory={() => socket}
+        createObjectUrl={() => 'blob:fit-frame'}
+        revokeObjectUrl={() => undefined}
+      />,
+    );
+    try {
+      await interact(() => {
+        socket.readyState = 1;
+        socket.emit('open', new Event('open'));
+        socket.emit('message', new MessageEvent('message', { data: frame('page-a') }));
+      });
+      const container = must(
+        mounted.container.querySelector<HTMLElement>('.fy-remote-browser-canvas'),
+        'the container',
+      );
+      const image = must(
+        mounted.container.querySelector<HTMLImageElement>('img[alt="Live remote browser frame"]'),
+        'the image',
+      );
+      const surface = must(
+        mounted.container.querySelector<HTMLCanvasElement>('.fy-remote-browser-input'),
+        'the surface',
+      );
+      const rect = (left: number, top: number, width: number, height: number): DOMRect =>
+        ({
+          bottom: top + height,
+          height,
+          left,
+          right: left + width,
+          top,
+          width,
+          x: left,
+          y: top,
+          toJSON: () => ({}),
+        }) as DOMRect;
+      // The image element fills its 800x400 panel; the picture is 320x240 (4:3), so it covers 533.3x400 in the middle, scaled up from 320x240.
+      container.getBoundingClientRect = () => rect(0, 0, 800, 400);
+      image.getBoundingClientRect = () => rect(0, 0, 800, 400);
+      Object.defineProperty(image, 'naturalWidth', { configurable: true, value: 320 });
+      Object.defineProperty(image, 'naturalHeight', { configurable: true, value: 240 });
+      await interact(() => image.dispatchEvent(new Event('load')));
+      expect(Number.parseFloat(surface.style.left)).toBeCloseTo(133.33, 1);
+      expect(Number.parseFloat(surface.style.width)).toBeCloseTo(533.33, 1);
+      expect(surface.style.top).toBe('0px');
+      expect(surface.style.height).toBe('400px');
+
+      surface.setPointerCapture = () => undefined;
+      surface.hasPointerCapture = () => false;
+      surface.releasePointerCapture = () => undefined;
+      // The middle of the picture is the middle of the page (640x480), and its top-left corner is the page's.
+      for (const [clientX, clientY, x, y] of [
+        [400, 200, 320, 240],
+        [133.34, 0, 0, 0],
+      ] as const) {
+        await interact(() =>
+          surface.dispatchEvent(
+            new PointerEvent('pointerdown', {
+              bubbles: true,
+              button: 0,
+              buttons: 1,
+              clientX,
+              clientY,
+              pointerId: 3,
+              pointerType: 'mouse',
+            }),
+          ),
+        );
+        const sent = socket.inputs().at(-1);
+        expect(sent).toMatchObject({ type: 'mousePressed' });
+        expect((sent as { x: number }).x).toBeCloseTo(x, 0);
+        expect((sent as { y: number }).y).toBeCloseTo(y, 0);
+      }
+    } finally {
+      await mounted.unmount();
+      if (previousResizeObserver !== undefined) globals.ResizeObserver = previousResizeObserver;
+    }
+  });
 });
 
 describe('RemoteBrowserViewer fit without a ResizeObserver', () => {

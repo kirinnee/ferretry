@@ -393,7 +393,15 @@ export interface SessionGit {
    * the cooperative {@link WorkBudget} cannot reach inside a spawn once it is running.
    */
   listFiles(cwd: GitWorkingDirectory, maxBytes: number, budget?: SpawnBudget): Promise<SessionFileList>;
-  ignoredPaths(cwd: GitWorkingDirectory, rels: readonly string[]): Promise<ReadonlySet<string>>;
+  /**
+   * `noIndex` asks as if nothing were tracked (`check-ignore --no-index`): a folder that holds one tracked file is still "ignored" by its
+   * rule. Only the questions about FOLDERS and made-up names use it (a tracked file under an ignored folder must not open the folder).
+   */
+  ignoredPaths(
+    cwd: GitWorkingDirectory,
+    rels: readonly string[],
+    options?: { readonly noIndex?: true },
+  ): Promise<ReadonlySet<string>>;
   /**
    * The rule Git applies to the first of these paths it ignores, as `<source>:<line>: <pattern>`, or
    * `undefined` when none is ignored. Asked only after a refusal, so the reader can be told which rule.

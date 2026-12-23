@@ -24,6 +24,16 @@ describe('files model', () => {
     expect(entryRefusal({ name: '.env', type: 'dir', denied: true })).toContain('denylisted');
   });
 
+  it('opens an ignored Markdown FILE and keeps every other ignored row closed', () => {
+    for (const name of ['NOTES.md', 'a.mdx', 'b.markdown', 'C.MD'])
+      expect(entryRefusal({ name, type: 'file', ignored: true })).toBeNull();
+    expect(entryRefusal({ name: 'out.txt', type: 'file', ignored: true })).toContain('gitignored');
+    expect(entryRefusal({ name: 'docs.md', type: 'dir', ignored: true })).toContain('gitignored');
+    expect(entryRefusal({ name: 'x.md', type: 'symlink', ignored: true })).toContain('symlink');
+    // Denied wins over everything.
+    expect(entryRefusal({ name: 'a.md', type: 'file', ignored: true, denied: true })).toContain('denylisted');
+  });
+
   it('keeps tree/list ordering, crumbs, markdown detection and byte formatting stable', () => {
     expect(
       sortFsEntries([
