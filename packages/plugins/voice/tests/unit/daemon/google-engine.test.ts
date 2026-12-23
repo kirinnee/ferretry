@@ -479,6 +479,61 @@ describe("Google cannot run here: today's engine runs, and the reason is said on
     );
   });
 
+  describe("Google's engine already works here, and Install is pressed again", () => {
+    /** The second Install, its library check under `check`. */
+    const again = async (check: (engine: SpeechEngine) => void, script: Script = {}) => {
+      const files = new Files();
+      const { engine, requested } = rig({ native: true, nativeRuns: true, files, script });
+      expect((await install(engine)).runtime?.kind).toBe('google');
+      const before = [...files.held.keys()].sort();
+      requested.length = 0;
+      const verify = files.verify.bind(files);
+      let checks = 0;
+      files.verify = async wanted => {
+        checks += 1;
+        if (checks === 1) check(engine);
+        return await verify(wanted);
+      };
+      const view = await install(engine);
+      return { view, engine, requested, kept: [...files.held.keys()].sort(), before };
+    };
+
+    test('another engine takes the shared voice process down: Google stays, with every file, and nothing else is fetched', async () => {
+      const { view, engine, requested, kept, before } = await again(() => {
+        throw new ChildStopped('The voice host stopped.');
+      });
+      expect(kept).toEqual(before);
+      expect(view.state).toBe('ready');
+      expect(view.runtime?.kind).toBe('google');
+      expect(requested).toEqual([]);
+      expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('hello there');
+    });
+
+    test('Cancel in the moment the process stops: Google stays, and it is still the one that runs', async () => {
+      const { view, requested, kept, before } = await again(engine => {
+        void engine.cancelInstall();
+        throw new ChildStopped('The voice host stopped.');
+      });
+      expect(kept).toEqual(before);
+      expect(view).toMatchObject({ state: 'ready', runtime: { kind: 'google' } });
+      expect(view.runtime?.sentence).toContain('You cancelled it');
+      expect(requested).toEqual([]);
+    });
+
+    test('Cancel as its test fails, before its files would be deleted: Google stays', async () => {
+      const script: Script = {};
+      const { view, kept, before } = await again(engine => {
+        script.onCall = request => {
+          if (request.kind !== 'probe') return;
+          void engine.cancelInstall();
+          throw new Error('libEGL.so.1: cannot open shared object file');
+        };
+      }, script);
+      expect(kept).toEqual(before);
+      expect(view).toMatchObject({ state: 'ready', runtime: { kind: 'google' } });
+    });
+  });
+
   test('a file the disk would not take is still the disk, and Google is not given up for it', async () => {
     const files = new Files();
     files.put = async () => {
