@@ -205,7 +205,7 @@ function SpecTab({
       {newer && live !== null ? (
         <p className="fy-item-work__newer" data-newer={live.version} role="status">
           Version {live.version} came while you read version {shown.version}.{' '}
-          <button className="kt-btn" data-variant="ghost" onClick={() => readNewer(live)} type="button">
+          <button className="kt-btn" onClick={() => readNewer(live)} type="button">
             Read version {live.version}
           </button>
         </p>

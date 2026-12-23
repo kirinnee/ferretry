@@ -144,8 +144,8 @@ export const noteRead = (
     keeper.setItem(key, JSON.stringify(next));
     keep(keeper, key);
   } catch {
-    // A full or refused store keeps nothing, so nothing is said about earlier reads ("first time" would not be known to be true).
-    return NONE;
+    // A full or refused store keeps nothing, so "first time" is not known to be true; but an older copy that IS there still compares.
+    return entry === null ? NONE : { kind: 'newer', before: entry.read };
   }
   if (entry === null) return mayHaveBeenRead ? NONE : { kind: 'first' };
   return { kind: 'newer', before: entry.read };
