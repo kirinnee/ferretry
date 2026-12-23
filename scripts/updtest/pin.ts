@@ -49,7 +49,7 @@ for (const [preset, info] of Object.entries(PRESETS)) {
   fy(tree, ['secret', 'set', info.secret], `sk-made-up-${crypto.randomUUID()}`);
   const id = `L-${preset}`;
   const r = fy(tree, ['login', 'add', preset, '--id', id, '--yes']);
-  console.log(`login add ${preset} -> ${r.code} ${r.code === 0 ? '' : r.out.slice(0, 1200)}`);
+  console.log(`login add ${preset} -> ${r.code} ${r.code === 0 ? '' : (r.out + ' ' + r.err).slice(0, 1200)}`);
   const runtimes = (await call('GET', '/v1/runtimes')).json?.runtimes as { name: string; credential: { id: string }; profile?: string; launch?: { available: boolean; reason?: string } }[] | undefined;
   const derived = (runtimes ?? []).filter(x => x.credential.id === id);
   console.log(`runtimes made for it: ${derived.map(x => `${x.name} (profile ${x.profile ?? '?'}, startable ${x.launch?.available})`).join('; ')}`);
