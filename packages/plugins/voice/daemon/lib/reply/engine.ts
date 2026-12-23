@@ -114,11 +114,18 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
   /** Bumped by every {@link unload}: a load that began before it is superseded and ends its own thread. */
   private generation = 0;
   /** Why the native library is not what runs, once this process saw it fail; forgotten at a restart (the files are then gone or tried again). */
-  private nativeFailure: string | undefined;
+  private get nativeFailure(): string | undefined {
+    return this.nativeReason;
+  }
+  /** A new reason is a start that failed until its site says otherwise (`nativeCause`, set right after). */
+  private set nativeFailure(reason: string | undefined) {
+    this.nativeReason = reason;
+    this.nativeCause = 'start';
+  }
+  private nativeReason: string | undefined;
+  private nativeCause: 'start' | 'stopped' = 'start';
   /** Why the fast engine would not start during the Install that is running now: only the failure detail of THAT Install reads it. */
   private nativeUnavailable: string | undefined;
-  /** WHY the fast engine is out, by the reason text it carries (nativeFailure): it would not start, or it stopped too often in a row. */
-  private readonly causes = new Map<string, 'start' | 'stopped'>();
   /** Which engine the last self-test proved: a measurement of another engine is never shown beside the one that runs now. */
   private selfTestKind: RuntimeKind | undefined;
   /** The native host's stops since a call last succeeded: a few in a row give the voice up for the WebAssembly one. */
@@ -213,7 +220,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
       kind,
       threads: 1,
       sentence: slowVoice({
-        gaveUp: this.nativeFailure === undefined ? undefined : (this.causes.get(this.nativeFailure) ?? 'start'),
+        gaveUp: this.nativeFailure === undefined ? undefined : this.nativeCause,
         installable: upgradeBytes !== undefined,
         nothingHere: native === undefined || native.target === undefined,
       }),
@@ -547,7 +554,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     this.parts.log.warn('voice.reply.native_stopped', { reason });
     if (this.stops.note(reason)) {
       this.nativeFailure = `it stopped ${MAX_CONSECUTIVE_STOPS} times in a row; the last time ${reason}`;
-      this.causes.set(this.nativeFailure, 'stopped');
+      this.nativeCause = 'stopped';
       this.parts.log.warn('voice.reply.native_given_up', { reason: this.nativeFailure });
     }
   }

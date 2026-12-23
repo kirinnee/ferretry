@@ -8,7 +8,7 @@ import type { ReplyVoiceView, VoiceEngineView } from '../../../contract/index.ts
 /** Memory as people read it: whole mebibytes, with the thousands separated. */
 const mebibytes = (memoryMb: number): string => `${Math.round(memoryMb).toLocaleString('en-US')} MiB`;
 
-export interface SpeechMemory {
+interface SpeechMemory {
   /** What the figure belongs to, for the row's data attribute: the model picked for Google's engine, or the engine that runs. */
   readonly of: 'default' | 'small' | 'measured' | 'unknown';
   /** The words after "Installing downloads N MB once, and". */

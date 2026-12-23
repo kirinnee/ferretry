@@ -185,18 +185,31 @@ export class SpeechEngine implements VoiceEngineApi {
   /** Bumped by every {@link unload}: a load that began before it is superseded and ends its own thread. */
   private generation = 0;
   /** Why the native library is not what runs, once this process saw it fail; forgotten at a restart. */
-  private nativeFailure: string | undefined;
+  private get nativeFailure(): string | undefined {
+    return this.nativeReason;
+  }
+  /** A new reason is a start that failed until its site says otherwise (`nativeCause`, set right after); no reason has no cause. */
+  private set nativeFailure(reason: string | undefined) {
+    this.nativeReason = reason;
+    this.nativeCause = 'start';
+  }
+  private nativeReason: string | undefined;
+  private nativeCause: 'start' | 'stopped' = 'start';
   /** Why Google's engine is not what runs, once this process saw it fail (said once here and once in the log); forgotten at a restart or a new Install. */
-  private googleFailure: string | undefined;
+  private get googleFailure(): string | undefined {
+    return this.googleReason;
+  }
+  /** As {@link nativeFailure}: assigning a reason resets its cause to a start that failed; `googleCause` is set right after where it is another. */
+  private set googleFailure(reason: string | undefined) {
+    this.googleReason = reason;
+    this.googleCause = 'start';
+  }
+  private googleReason: string | undefined;
+  private googleCause: 'start' | 'stopped' | 'install' = 'start';
   /** Why the last Install did not finish, when an installed engine kept carrying speech anyway: said beside that engine, never a failed state. */
   private installFailure: string | undefined;
   /** Why the fast engine would not start during the Install that is running now: only the failure detail of THAT Install reads it. */
   private nativeUnavailable: string | undefined;
-  /**
-   * WHY each engine is out, by the reason text it carries (googleFailure / nativeFailure): it would not start, it stopped too often in a
-   * row, or its files could not be installed. The slow voice says which; a reason nobody marked is a start that failed.
-   */
-  private readonly causes = new Map<string, 'start' | 'stopped' | 'install'>();
   /** Which engine the last self-test proved: a measurement of another engine is never shown beside the one that runs now. */
   private selfTestKind: EngineKind | undefined;
   /** The engine that made the ledger's latest stop, so the line never blames another engine for it. */
@@ -369,8 +382,8 @@ export class SpeechEngine implements VoiceEngineApi {
 
   /** Why the fast engine is not what runs: the cause of the failure of the engine that was given up last (the fast native one, else Google's). */
   private slowCause(): 'start' | 'stopped' | 'install' | undefined {
-    const why = this.nativeFailure ?? this.googleFailure;
-    return why === undefined ? undefined : (this.causes.get(why) ?? 'start');
+    if (this.nativeFailure !== undefined) return this.nativeCause;
+    return this.googleFailure === undefined ? undefined : this.googleCause;
   }
 
   private planOf(kind: EngineKind): readonly EngineFile[] {
@@ -388,8 +401,10 @@ export class SpeechEngine implements VoiceEngineApi {
     if (google === undefined) return undefined;
     const machine = this.parts.machine();
     if (google.target === undefined) return `There is no Google speech engine for ${google.platform}`;
-    return this.googleFailure === undefined
-      ? undefined
+    if (this.googleFailure === undefined) return undefined;
+    // Files that would not download, verify or save never got as far as starting.
+    return this.googleCause === 'install'
+      ? `Google's speech engine could not be installed on ${machine} (${this.googleFailure})`
       : `Google's speech engine could not start on ${machine} (${this.googleFailure})`;
   }
 
@@ -806,7 +821,7 @@ export class SpeechEngine implements VoiceEngineApi {
         // that, and that engine stays ready. Otherwise it is the person's to see (the Install's own handler proves what is saved).
         if (!(await this.carriesFallback())) throw error;
         this.googleFailure = reasonOf(error);
-        this.causes.set(this.googleFailure, 'install');
+        this.googleCause = 'install';
         this.parts.log.warn('voice.engine.google_unavailable', { reason: this.googleFailure });
         return true;
       }
@@ -1116,9 +1131,13 @@ export class SpeechEngine implements VoiceEngineApi {
     this.stoppedBy = kind;
     if (this.stops.note(reason)) {
       const why = `it stopped ${MAX_CONSECUTIVE_STOPS} times in a row; the last time ${reason}`;
-      this.causes.set(why, 'stopped');
-      if (kind === 'google') this.googleFailure = why;
-      else this.nativeFailure = why;
+      if (kind === 'google') {
+        this.googleFailure = why;
+        this.googleCause = 'stopped';
+      } else {
+        this.nativeFailure = why;
+        this.nativeCause = 'stopped';
+      }
       this.parts.log.warn('voice.engine.native_given_up', { reason: why, engine: kind });
     }
   }

@@ -8,7 +8,7 @@
 export const FAST_VOICE = 'Fast voice.';
 
 /** What is known about why the slow engine is the one that runs. */
-export interface SlowFacts {
+interface SlowFacts {
   /** The fast engine was tried here and is not what runs: it would not start, or it stopped too often in a row. */
   readonly gaveUp: 'start' | 'stopped' | 'install' | undefined;
   /** The fast engine can be fetched now (a button offers it). */
