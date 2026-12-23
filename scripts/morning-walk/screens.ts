@@ -5133,6 +5133,58 @@ async function s40(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S41 TRAIN B/C V7: the new first page (4509): an empty machine, one ferret waiting, many working; 390, 700 (a fold's width), 1280; light and dark ───────────
+async function s41(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S41',
+    'TRAIN C V7: the first page with an empty machine, one ferret waiting for the owner, many ferrets working; 390, 700 and 1280, light and dark',
+    async api => {
+      api.seen(STAND_IN);
+      const sha = (process.env.MW_SHA10 ?? 'unknownsha').slice(0, 10);
+      const dir = join(process.env.MW_OUT ?? '.', 'pictures');
+      mkdirSync(dir, { recursive: true });
+      const { m } = w;
+      const shoot = async (scene: string): Promise<void> => {
+        for (const look of [null, LOOKS[0]] as const) {
+          const dark = look !== null;
+          for (const [p, width] of [
+            [w.phone, 390],
+            [w.desk, 700],
+            [w.desk, 1280],
+          ] as const) {
+            await setLook(p, look);
+            await p.page
+              .setViewportSize({ width, height: width === 1280 ? 800 : width === 700 ? 900 : 844 })
+              .catch(() => undefined);
+            await p.page.goto(`${APP}/d/${m.daemonId}/`, { waitUntil: 'domcontentloaded' });
+            await sleep(5000);
+            await dismissNotNow(p);
+            const f = join(dir, `${sha}-V7-first-page-${scene}-${String(width)}${dark ? '-dark' : ''}.jpg`);
+            await p.page.screenshot({ path: f, type: 'jpeg', quality: 90 }).catch(() => undefined);
+            rig.log(`picture ${f}`);
+            api.picture(f);
+          }
+        }
+        await w.desk.page.setViewportSize({ width: 1280, height: 800 }).catch(() => undefined);
+      };
+      // 1. an empty machine (no ferret yet)
+      await shoot('empty');
+      api.seen('first page, empty machine: taken at 390, 700, 1280 in light and dark');
+      // 2. one ferret waiting for the owner
+      const waiting = await newFerret(rig, m, 'Waiter', 'ASK: Which of the two made-up options should the walk take?');
+      await sleep(25_000);
+      api.seen(`one ferret waiting started (${waiting.slice(0, 8)})`);
+      await shoot('one-waiting');
+      // 3. many working
+      const names = ['Alder', 'Birch', 'Cedar', 'Dune', 'Ember', 'Fjord', 'Grove', 'Heath'];
+      for (const nm of names) await newFerret(rig, m, nm, 'SLEEP: 600');
+      await sleep(30_000);
+      api.seen(`many ferrets working started (${String(names.length)} more)`);
+      await shoot('many-working');
+    },
+  );
+}
+
 async function s27(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S27',
@@ -5553,6 +5605,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S38')) await s38(rig, w);
     if (only?.includes('S39')) await s39(rig, w);
     if (only?.includes('S40')) await s40(rig, w);
+    if (only?.includes('S41')) await s41(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
     if (only?.includes('S33')) await s33(rig, w);
@@ -5588,6 +5641,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S38')) await s38(rig, w);
     if (only?.includes('S39')) await s39(rig, w);
     if (only?.includes('S40')) await s40(rig, w);
+    if (only?.includes('S41')) await s41(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
     if (only?.includes('S33')) await s33(rig, w);
