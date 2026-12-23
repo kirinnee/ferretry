@@ -12,7 +12,10 @@
  * - `accounts` → `ask:sign-in-approval` (its cards are read from the key by Accounts' own renderer).
  * - `vault` → `ask:input`: the owner of input requests draws the form; where Vault is not installed an input card shows its
  *   words and the answer row only.
- * - `mcp` → `ask:overnight-sign-ins`: supplemental rows; Agenda keeps its ordinary Done, Skip and Snooze controls.
+ * - `mcp` → `ask:overnight-sign-ins`: supplemental rows; Agenda keeps its ordinary Done, Skip and Snooze controls. Within raiser
+ *   `mcp` and only there, the raise key chooses the SLOT: a key of the repository-files approval (`mcp.repo-files:`) is drawn in the
+ *   `plan` slot, which replaces the generic answer row (its Approve and Reject would approve nothing: the approval is MCP's own
+ *   route). The renderer key stays the one; MCP's half dispatches on the raise key it is handed.
  *
  * An ask whose raiser draws nothing keeps the page's own words and buttons: nothing extra is drawn.
  */
@@ -37,6 +40,17 @@ const RENDERERS: Readonly<Record<string, { readonly key: string; readonly slot: 
   vault: { key: INPUT_RENDERER, slot: 'input' },
   mcp: { key: 'ask:overnight-sign-ins', slot: 'details' },
 };
+
+/** The raise-key prefix of MCP's repository-files approval asks (`mcp.repo-files:<hash>`). */
+const MCP_REPO_FILES_PREFIX = 'mcp.repo-files:';
+
+/** Where a raiser's renderer is drawn: its own slot, except that one raiser (MCP) lets the raise key pick the plan slot. */
+const slotFor = (
+  raiser: string,
+  slot: 'plan' | 'input' | 'details',
+  raiseKey: string | undefined,
+): 'plan' | 'input' | 'details' =>
+  raiser === 'mcp' && raiseKey?.startsWith(MCP_REPO_FILES_PREFIX) === true ? 'plan' : slot;
 
 /** An input request's id: 32 hex digits, the id the input form routes by. */
 const REQUEST_ID = /^[0-9a-f]{32}$/u;
@@ -94,7 +108,7 @@ export const askRendererFor = (
   const request = renderer.slot === 'input' ? inputRequestOf(ask.raiseKey) : undefined;
   return {
     key: renderer.key,
-    slot: renderer.slot,
+    slot: slotFor(raiser ?? '', renderer.slot, ask.raiseKey),
     value: {
       ask: ask.id,
       ref: { kind: renderer.slot === 'input' ? 'input' : 'ask', ...(request === undefined ? {} : { request }) },
