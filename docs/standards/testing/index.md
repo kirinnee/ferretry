@@ -616,6 +616,9 @@ never in `tests/unit/`.
   not the answer (it is forbidden below). Cost: about 0.3 s a file (the sweep and stall watch around each `bun` start,
   measured 0.22-0.34 s), so ~18 s a share of ~60 files, against ~600 s of tests. The blocking re-run of failing files on
   `main` is unchanged.
+  Each file prints a start and an end line to the job log as it runs, has a hard wall cap (`FY_PERF_FILE_SECONDS`, 360 s in the nightly) and is killed
+  naming itself when it passes it, so a hang names its file; the nightly runs the tier as six parts and the re-run phase has a time budget
+  (see [CI/CD](../ci-cd/index.md), "Why the nightly performance tier is six parts").
 - **The clock is shared, and what it cannot see is declared** (`packages/std/testing/slice-clock.ts`). A gap, a call and a slice are all read from
   the one slice clock: wall time minus run-queue wait (always), minus cgroup v2 `cpu.stat` `throttled_usec` (this cgroup and
   its ancestors that have a quota (`cpu.max` not `max`), read at most every 2 ms; never below the CPU the thread really used, because the counter is the cgroup's, summed over its CPUs).

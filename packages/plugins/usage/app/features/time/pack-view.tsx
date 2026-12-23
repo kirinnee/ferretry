@@ -34,6 +34,8 @@ import {
   zoomView,
 } from './flame-model.ts';
 import { clockStyle, clockText, formatDuration } from './format.ts';
+import { packInputs, scopeWords } from './sankey-model.ts';
+import { SankeySection } from './sankey-section.tsx';
 import { packHow } from './time-preferences.ts';
 import {
   costHeadline,
@@ -187,12 +189,13 @@ export function PackView({
   const zoomId = zoom?.ids.length === 1 ? zoom.ids[0] : undefined;
   // Each lane's exact sum is the biggest part of the answer: asked for only while the section that draws it is open.
   const lanesDrawn = useFoldDrawn(PACK_FOLD_PAGE, 'lanes');
+  const sankeyDrawn = useFoldDrawn(PACK_FOLD_PAGE, 'pack-sankey');
   const { read, reload } = usePackAnalysis(
     client,
     subject,
     shown,
     pollMs,
-    unit === 'time' && how === 'added' && lanesDrawn,
+    unit === 'time' && ((how === 'added' && lanesDrawn) || sankeyDrawn),
   );
   const pack = read.kind === 'ready' ? read.analysis : read.kind === 'loading' ? read.previous : undefined;
   const cool = useDataView() === 'cool';
@@ -402,6 +405,17 @@ export function PackView({
             />
           )}
         </Fold>
+        {unit === 'time' ? (
+          <SankeySection
+            id="pack-sankey"
+            inputs={pack.lanes.every(lane => lane.breakdown !== undefined) ? packInputs(pack.lanes) : undefined}
+            left={left}
+            onLeft={onLeft}
+            scope={scopeWords(pack.cut.includes('time'), pack.lanes.length, pack.lanesTotal)}
+            summary={`${String(pack.lanes.length)} ferrets, side by side`}
+            title="Where the pack's time flows"
+          />
+        ) : null}
         {cool && unit === 'time' ? (
           <Fold
             className="mt-2 border-t border-border"
