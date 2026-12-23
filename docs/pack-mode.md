@@ -472,6 +472,13 @@ failed, stalled or stopped. A plain `fy start` refused here answers `409 limit_r
   asks for a person (`fy signal help`: the question is printed on stderr and journaled as `interaction.help`);
   a question journaled before the wait began is not re-raised. The other exits: 0 finished, 1 ended without done,
   69 daemon lost, 124 `--timeout`.
+- A **daemon restart** does not end a wait that has already read its ferret: it keeps looking for up to 3 minutes from the
+  first failed look (never past `--timeout`) and goes on, with its journal cursor kept, so a `fy signal help` raised around
+  the restart still ends it with exit 3. Away longer than that, or back on another build, it exits **69**: the last state
+  line is on stdout, and stderr says that the machine was restarted, that the wait does not know `<id>` to be finished, and
+  to run `fy wait <id>` again. If the single read of the words meets the restart, the state and exit code stay and stderr says
+  that `fy wait <id>` prints the result once the machine is back. A wait whose first read fails ends as before
+  ([updating](updating.md#calls-made-while-the-daemon-is-down)).
 - A sub-ferret that signals done is stopped by that signal. A wait settled by `--until-marker` on a ferret that is
   still running stops nothing in 5.0, and `--keep` is accepted but nothing reads it: a lead stops such a helper
   itself (`fy stop <id>`).

@@ -72,14 +72,25 @@ async function answer<Schema extends z.ZodType>(schema: Schema, work: () => Prom
 export function fleetSetupRoutes(
   subsystem: FleetSetupSubsystem,
   installProgress: () => z.infer<typeof ToolInstallProgressSchema> = () => ({ running: false, items: [] }),
+  /** A tool may have come: no file moved, yet a login saved before it has a runtime now. Never rejects. */
+  publishMissing: () => Promise<void> = async () => {},
+  /** The same for one who does not wait. */
+  publishMissingSoon: () => void = () => {},
 ) {
   return {
     // `?fresh=1` is an explicit "Check again": the tools are looked up now, not answered from the last ten seconds.
-    'GET /v1/runtimes/setup/scan': async call =>
-      await answer(SetupScanSchema, () => subsystem.scan({ fresh: queryValue(call.request, 'fresh') === '1' })),
+    'GET /v1/runtimes/setup/scan': async call => {
+      const fresh = queryValue(call.request, 'fresh') === '1';
+      const scanned = await answer(SetupScanSchema, () => subsystem.scan({ fresh }));
+      if (fresh) publishMissingSoon();
+      return scanned;
+    },
     'POST /v1/runtimes/machine/tools/install': async call => {
       const request = await parseBody(call.request, ToolInstallRequestSchema);
-      return await answer(ToolInstallResultSchema, () => subsystem.installTools(request, call.governance));
+      const installed = await answer(ToolInstallResultSchema, () => subsystem.installTools(request, call.governance));
+      // Before the answer: whoever installed starts the first ferret next.
+      await publishMissing();
+      return installed;
     },
     // What the install now running is doing, read while it runs: the install route answers only when it has finished.
     'GET /v1/runtimes/machine/tools/install/progress': async () =>
