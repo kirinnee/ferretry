@@ -319,8 +319,15 @@ describe('what a picture stopped and could not set going again', () => {
       lets();
       expect(await picture(on, 0)).toBe('sent');
     });
-    it(`withholds the pictures of the page that lives and refuses, and of no other, until it answers: ${command}`, async () => {
-      const { on, lets } = await refusing(command, 'Internal error');
+  }
+  for (const [command, reason] of [
+    ['Animation.setPlaybackRate', 'Internal error'],
+    ['Animation.setPlaybackRate', 'Protocol error: Inspected target navigated or closed'],
+    ['Animation.disable', 'Target crashed'],
+    ['Page.setWebLifecycleState', 'the page did not answer in time'],
+  ] as const) {
+    it(`withholds the pictures of the page that lives and refuses, and of no other, until it answers: ${command}, ${reason}`, async () => {
+      const { on, lets } = await refusing(command, reason);
       expect(await picture(on, 0)).toContain('did not answer when it was set going again');
       const taken = on.pictures.length;
       expect(await picture(on, 0)).toContain('did not answer when it was set going again');

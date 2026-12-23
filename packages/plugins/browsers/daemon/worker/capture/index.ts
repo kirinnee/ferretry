@@ -7,7 +7,6 @@ import { CaptureFields, type CaptureRect, type CaptureScan } from './fields.ts';
 import { CapturePixels } from './pixels.ts';
 import { CaptureValues } from './values.ts';
 import { CaptureFrameWindow } from './frame-window.ts';
-import { nodeGone } from './inserted-blocks.ts';
 import { PictureCover } from './cover.ts';
 import { PictureWatch } from './picture-watch.ts';
 
@@ -57,6 +56,9 @@ interface SetBack {
   readonly page: Page;
   readonly run: () => Promise<unknown>;
 }
+/** The session itself ended. "Navigated or closed" and "crashed" are not that: such a page can go on in the same session, still stopped. */
+const sessionGone = (error: unknown): boolean =>
+  /has been closed|session closed|already detached/iu.test(String(error));
 /** The fields of a page and where they are: a picture is only good while neither changes. */
 const placesOf = (scan: CaptureScan): string => JSON.stringify([scan.rects, scan.hides]);
 
@@ -321,7 +323,7 @@ export class BrowserCapture {
       return true;
     } catch (error) {
       if (each.page.isClosed()) return true;
-      if (!nodeGone(error)) this.owed.set(each.page, [...(this.owed.get(each.page) ?? []), each]);
+      if (!sessionGone(error)) this.owed.set(each.page, [...(this.owed.get(each.page) ?? []), each]);
       return false;
     }
   }
