@@ -7,7 +7,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
-import { BIN, PROJ, USER_HOME, call, fy, prepWorld, say, sleep, startDaemon, stopDaemon } from './lib.ts';
+import { BIN, HOME, PROJ, USER_HOME, call, fy, prepWorld, say, sleep, startDaemon, stopDaemon } from './lib.ts';
 
 const TREE = process.env.UT_TREE_KEY ?? 'f5-base';
 const WALK = process.env.UT_WALK ?? 'b'; // a = his home today (2 runtimes, no ferret), then one new ferret of each program; b = ferrets mid-turn, an ask raised by a ferret, queued messages
@@ -214,6 +214,20 @@ if (process.env.UT_REFUSE === '1') {
 }
 await sleep(10_000);
 await snap('right after the swap');
+if (process.env.UT_VOICE === '1') {
+  const vf = join(HOME, 'config', 'voice.yaml');
+  mkdirSync(join(HOME, 'config'), { recursive: true });
+  writeFileSync(vf, 'keywordSpotter: false\ncontextTerms: false\nsendShortWords: true\n');
+  await sleep(12_000);
+  const chk = fy(TREE, ['config', 'check']);
+  const dr = fy(TREE, ['doctor']);
+  out('\n=== VOICE TRAP, step 1 (on the NEW build): voice.yaml written with keywordSpotter:false contextTerms:false sendShortWords:true (made-up values)');
+  out('  fy config check -> exit ' + chk.code + ': ' + (chk.out + chk.err).replace(/\s+/g, ' ').slice(0, 500));
+  out('  doctor lines naming voice/config: ' + (dr.out + dr.err).split('\n').filter(l => /voice|config|held|refus/i.test(l)).join(' | ').replace(/\s+/g, ' ').slice(0, 500));
+  const rd = fy(TREE, ['config', 'read', 'voice']);
+  out('  fy config read voice -> ' + rd.code + ': ' + (rd.out + rd.err).replace(/\s+/g, ' ').slice(0, 300));
+}
+
 for (let i = 0; i < (WALK === 'b' ? 80 : 0); i++) { const t = transcript(ferrets.m1 as string); if (['MK-m1', 'MK-q1', 'MK-q2', 'MK-q3'].every(m => t.includes(`REPLY(${m})`)) && transcript(ferrets.m2 as string).includes('REPLY(MK-m2)')) break; await sleep(4000); }
 await snap('after the mid-turn ferrets and the 3 queued messages had time (new build)');
 if (WALK === 'b') {
@@ -272,6 +286,17 @@ up = await startDaemon('u-back', TREE);
 out(`\n=== U2 WAY BACK new -> old: old daemon ready=${up.ready}`);
 await sleep(10_000);
 await snap('after the way back (old build reads the folder the new build wrote)');
+if (process.env.UT_VOICE === '1') {
+  const vf2 = join(HOME, 'config', 'voice.yaml');
+  const dr2 = fy(TREE, ['doctor']);
+  const chk2 = fy(TREE, ['config', 'check']);
+  const rd2 = fy(TREE, ['config', 'read', 'voice']);
+  out('\n=== VOICE TRAP, step 2 (WAY BACK on the OLD build): file now: ' + (existsSync(vf2) ? readFileSync(vf2, 'utf8').replace(/\n/g, ' / ') : '(gone)'));
+  out('  fy config check -> exit ' + chk2.code + ': ' + (chk2.out + chk2.err).replace(/\s+/g, ' ').slice(0, 600));
+  out('  doctor (voice/config lines): ' + (dr2.out + dr2.err).split('\n').filter(l => /voice|config|held|refus|last good/i.test(l)).join(' | ').replace(/\s+/g, ' ').slice(0, 600));
+  out('  fy config read voice -> ' + rd2.code + ': ' + (rd2.out + rd2.err).replace(/\s+/g, ' ').slice(0, 400));
+}
+
 ferrets.b1 = await start('claude-code', 'b1', 'MK-b1 hello');
 ferrets.b2 = await start('codex', 'b2', 'MK-b2 hello');
 await sleep(25_000);
