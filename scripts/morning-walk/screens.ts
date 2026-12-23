@@ -1296,7 +1296,7 @@ const RECORDER = `(() => {
   const tick = () => {
     const all = Array.from(root.querySelectorAll(SEL));
     const own = all.filter(el => !all.some(o => o !== el && o.contains(el)));
-    const rows = own.map(el => { const r = el.getBoundingClientRect(); const t = visText(el); return { id: idOf(el), top: Math.round(r.top), h: Math.round(r.height), w: Math.round(r.width), len: t.length, head: t.slice(0, 24), look: lookOf(el), kind: el.getAttribute('data-transcript-kind') || (el.hasAttribute('data-live-elapsed') ? 'status' : 'row') }; });
+    const rows = own.map(el => { const r = el.getBoundingClientRect(); const t = visText(el); return { id: idOf(el), top: Math.round(r.top), h: Math.round(r.height), w: Math.round(r.width), len: t.length, head: t.slice(0, 24), pre: t.slice(0, 150), look: lookOf(el), kind: el.getAttribute('data-transcript-kind') || (el.hasAttribute('data-live-elapsed') ? 'status' : 'row') }; });
     rec.frames.push({ t: Math.round(performance.now() - rec.t0), n: rows.length, st: 0, sh: 0, rows });
     if (rec.frames.length < 6000) requestAnimationFrame(tick);
   };
@@ -1305,6 +1305,7 @@ const RECORDER = `(() => {
 })()`;
 
 interface Row {
+  pre: string;
   id: number;
   top: number;
   h: number;
@@ -1401,25 +1402,30 @@ function flickers(rec: Recording): string[] {
   }
   if (blank > 0) found.push(`${blank} frame(s) with no message at all`);
   // the SAME words in two reply rows at once (a second copy of a reply)
+  // a COPY is a row whose words are the beginning of (or all of) another reply row on the page in the same frame; two rows that
+  // only START alike (a few words, even 80 characters) and then differ are two replies, not a copy
   const copies = new Map<string, { from: number; to: number; frames: number; len: number }>();
   for (const fr of f) {
-    const seen = new Map<string, number>();
-    for (const r of fr.rows) {
-      if (r.len < 40 || r.kind === 'tool' || r.kind === 'command' || STATUS_ROW.test(r.head)) continue;
-      seen.set(r.head, (seen.get(r.head) ?? 0) + 1);
-    }
-    for (const [head, n] of seen) {
-      if (n < 2) continue;
-      const c = copies.get(head);
-      if (c === undefined) copies.set(head, { from: fr.t, to: fr.t, frames: 1, len: n });
-      else {
-        c.to = fr.t;
-        c.frames += 1;
+    const rows = fr.rows.filter(
+      r => r.len >= 40 && r.kind !== 'tool' && r.kind !== 'command' && !STATUS_ROW.test(r.head),
+    );
+    for (let i = 0; i < rows.length; i += 1)
+      for (let j = i + 1; j < rows.length; j += 1) {
+        const x = rows[i] as Row;
+        const y = rows[j] as Row;
+        const n = Math.min(x.pre.length, y.pre.length);
+        if (n < 40 || x.pre.slice(0, n) !== y.pre.slice(0, n)) continue;
+        const key = x.pre.slice(0, 24);
+        const c = copies.get(key);
+        if (c === undefined) copies.set(key, { from: fr.t, to: fr.t, frames: 1, len: 2 });
+        else {
+          c.to = fr.t;
+          c.frames += 1;
+        }
       }
-    }
   }
   for (const [head, c] of copies)
-    if (c.frames > 2)
+    if (c.frames >= 1)
       found.push(
         `the same words were in ${c.len} reply rows at once ("${head.trim()}"): from ${c.from} to ${c.to} ms (${c.frames} frames)`,
       );
@@ -1686,6 +1692,87 @@ async function s18b(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S18c MANY SHORT TURNS: 24 answers after one another in one chat: each reply once, whole, in order ─────────────────────────
+async function s18c(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S18c',
+    '24 SHORT TURNS in one chat (Paint light, then Paint dark): each reply once and whole, no copy of its words, even for one frame',
+    async api => {
+      api.seen(
+        `${STAND_IN}; each answer has its own words, a tool call and a second text block; every 4th turn starts with "Done. " like the one before (sort 1: only the first words shared), every 6th turn's second block starts with the same 80 characters as its first (sort 2: more than 60 shared)`,
+      );
+      const { m } = w;
+      for (const p of [w.phone, w.desk]) {
+        const chat = await newFerret(rig, m, `Quick-${p.tag}`, 'Hello. You answer quickly.');
+        await sleep(8000);
+        const faultsAll: string[] = [];
+        const smalls: string[] = [];
+        for (const [look, from, to] of [
+          [null, 1, 12],
+          [LOOKS[0], 13, 24],
+        ] as const) {
+          const lookId = look === null ? 'paint-light' : look.id;
+          await setLook(p, look);
+          await go(p, m, chatPath(chat), 4000);
+          await p.page.evaluate(RECORDER);
+          for (let i = from; i <= to; i += 1) {
+            const sort = i % 6 === 0 ? 'pair' : i % 4 === 0 ? 'few' : '';
+            await rig.sayAs(m, chat, `STREAM: 8 ${sort} #c${String(i)}`.replace('  ', ' '));
+            await sleep(9500);
+          }
+          await sleep(12_000);
+          const rec = (await p.page
+            .evaluate(() => (window as unknown as { __rec: unknown }).__rec)
+            .catch(() => null)) as Recording | null;
+          if (rec === null || rec.frames.length < 30) {
+            api.notSeen(`[${p.tag} ${lookId}] no recording`);
+            continue;
+          }
+          const faults = flickers(rec);
+          for (const x of faults) faultsAll.push(`[${lookId}] ${x}`);
+          for (const x of rec.small ?? []) smalls.push(`[${lookId}] ${x}`);
+          api.seen(
+            `[${p.tag} ${lookId}] turns ${from}-${to}: ${rec.frames.length} frames recorded, ${faults.length} fault line(s)`,
+          );
+          writeFileSync(
+            join(rig.out, `s18c-${p.tag}-${lookId}.json`),
+            JSON.stringify({ frames: rec.frames.filter((_, i) => i % 6 === 0) }),
+          );
+          api.picture(await rig.shot(p, `S18c-${lookId}`));
+        }
+        // every landed block once and whole: the tags [c<n>a] and [c<n>b] on the page
+        const text = await p.page.evaluate(() =>
+          Array.from(
+            document.querySelectorAll('[data-chat-messages] .fy-message, [data-chat-messages] [data-transcript-kind]'),
+          )
+            .map(e => (e as HTMLElement).innerText || '')
+            .join('\n'),
+        );
+        const missing: string[] = [];
+        const twice: string[] = [];
+        for (let i = 1; i <= 24; i += 1)
+          for (const ab of ['a', 'b']) {
+            const n = text.split(`[c${String(i)}${ab}]`).length - 1;
+            if (n === 0) missing.push(`c${String(i)}${ab}`);
+            if (n > 1) twice.push(`c${String(i)}${ab}x${String(n)}`);
+          }
+        api.check(
+          missing.length === 0,
+          `[${p.tag}] every landed reply block is on the page (${48 - missing.length} of 48; missing: ${missing.slice(0, 12).join(',')})`,
+        );
+        api.check(
+          twice.length === 0,
+          `[${p.tag}] no reply block is on the page twice (${twice.length}: ${twice.slice(0, 12).join(',')})`,
+        );
+        for (const x of Array.from(new Set(smalls)).slice(0, 4)) api.seen(`[${p.tag}] SMALL: ${x}`);
+        if (faultsAll.length === 0) api.seen(`[${p.tag}] 24 turns: no copy, no vanishing, no jump, no new look`);
+        else for (const x of faultsAll.slice(0, 20)) api.broken(`[${p.tag}] ${x}`);
+      }
+      for (const p of [w.phone, w.desk]) await setLook(p, null);
+    },
+  );
+}
+
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
@@ -1707,6 +1794,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
   if (wanted('S6')) await s6(rig, w);
   if (wanted('S18')) await s18(rig, w);
   if (wanted('S18b')) await s18b(rig, w);
+  if (wanted('S18c')) await s18c(rig, w);
   if (wanted('S20')) await s20(rig, w);
   if (wanted('S11')) await s11(rig, w);
   if (wanted('S9')) await s9(rig, w);

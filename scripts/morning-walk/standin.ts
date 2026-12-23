@@ -312,25 +312,41 @@ const words = (n: number, from: number): string =>
  * The transcript gets each block only when it ENDS (a text record, a tool_use, its tool_result); the growing part is on the pane only.
  */
 let streamNo = 0;
-const stream = async (messageId: string, seconds: number, alone = false): Promise<void> => {
+/**
+ * `variant`: `few` = the replies of this turn START with the same few words as other turns ("Done. …"), `pair` = the turn's second
+ * block starts with the same 80 characters as its first. `tag` is put at the end of each block, so a landed block can be counted whole.
+ */
+const stream = async (
+  messageId: string,
+  seconds: number,
+  alone = false,
+  variant: 'unique' | 'few' | 'pair' = 'unique',
+  tag = '',
+): Promise<void> => {
   // every streamed answer has its OWN words (a counter shifts the sentence), so the same words in two rows at once is a copy, never an earlier turn
   streamNo += 1;
   const base = streamNo * 7;
   const part = (seconds * 1000) / 4;
-  const growth = async (total: number, from: number, ms: number): Promise<string> => {
+  const growth = async (total: number, from: number, ms: number, prefix = '', suffix = ''): Promise<string> => {
     const end = Date.now() + ms;
     let count = 0;
     while (Date.now() < end) {
       count = Math.min(total, count + 5);
-      liveRows = wrapped('● ', words(count, from));
+      liveRows = wrapped('● ', prefix + words(count, from));
       status = '✻ Writing… (5s · esc to interrupt)';
       paint();
       await sleep(550);
     }
     liveRows = [];
-    return words(total, from);
+    return prefix + words(total, from) + suffix;
   };
-  const first = await growth(60, base, part);
+  const first = await growth(
+    60,
+    base,
+    part,
+    variant === 'few' ? `Done. ${streamNo} ` : `Answer ${streamNo}. `,
+    tag === '' ? '' : ` [${tag}a]`,
+  );
   sayBlock(messageId, first, 'tool_use');
   const tool = `toolu_${crypto.randomUUID().replaceAll('-', '').slice(0, 20)}`;
   assistant(
@@ -363,7 +379,17 @@ const stream = async (messageId: string, seconds: number, alone = false): Promis
   );
   toolResult(tool2, 'Made-up README text');
   pushRows(['● Read(README.md)', '  ⎿  Read 1 line']);
-  const second = await growth(70, base + 20, part);
+  const second = await growth(
+    70,
+    base + 20,
+    part,
+    variant === 'pair'
+      ? `${first.slice(0, 80)} then ${streamNo} `
+      : variant === 'few'
+        ? `Done. ${streamNo}b `
+        : `Then ${streamNo}. `,
+    tag === '' ? '' : ` [${tag}b]`,
+  );
   sayBlock(messageId, second, 'end_turn');
 };
 
@@ -464,7 +490,13 @@ const turn = async (message: string): Promise<void> => {
         );
       }
     } else if (kind === 'STREAM') {
-      await stream(messageId, Math.max(20, Number(body.split(' ')[0]) || 24), /\balone\b/u.test(body));
+      await stream(
+        messageId,
+        Math.max(6, Number(body.split(' ')[0]) || 24),
+        /\balone\b/u.test(body),
+        /\bpair\b/u.test(body) ? 'pair' : /\bfew\b/u.test(body) ? 'few' : 'unique',
+        /#(\S+)/u.exec(body)?.[1] ?? '',
+      );
     } else if (kind === 'SAY') {
       said = body;
     } else if (kind === 'ASK') {
