@@ -69,5 +69,13 @@ export default definePlugin({
       }),
     ],
   },
-  permissions: { roots: ['agent-homes'], spawn: [], secrets: [], network: [], which: true, updateHost: true },
+  permissions: {
+    roots: ['agent-homes'],
+    spawn: [],
+    secrets: [],
+    network: [],
+    which: true,
+    checkDirectory: true,
+    updateHost: true,
+  },
 });
