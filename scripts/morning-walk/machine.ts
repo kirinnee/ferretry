@@ -463,6 +463,31 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         await sleep(5000);
         await dump(rig, desk, 'list with three ferrets');
         await shotBoth(rig, api, both, 'S3-list');
+        // 390: the ferret list is behind the menu button: open it and take the picture of the list itself
+        {
+          const tryButtons = [
+            phone.page
+              .getByRole('button', { name: /open (the )?(side ?bar|menu|navigation)|^menu$|side ?bar/iu })
+              .first(),
+            phone.page.locator('header button').first(),
+            phone.page.locator('button').first(),
+          ];
+          let opened = false;
+          for (const [i, btn] of tryButtons.entries()) {
+            if (opened) break;
+            await btn.click({ timeout: 5000 }).then(
+              () => {
+                opened = true;
+                rig.log(`phone menu opened with candidate ${i}`);
+              },
+              () => undefined,
+            );
+          }
+          await sleep(2500);
+          await dump(rig, phone, 'phone menu open');
+          api.picture(await rig.shot(phone, 'S3-ferret-list-open'));
+          await phone.page.keyboard.press('Escape').catch(() => undefined);
+        }
         // the "All" tab with the lead opened (its helpers shown), at both widths
         for (const page of [desk, phone]) {
           await page.page
@@ -541,26 +566,22 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         await phone.page.goto(desk.page.url(), { waitUntil: 'domcontentloaded' });
         await sleep(3500);
         api.picture(await rig.shot(phone, 'S4-agenda-item-open'));
-        await desk.page
-          .getByRole('radio', { name: /Blue/u })
+        // the owner answers on the PHONE (390): one click on the choice is the answer; picture right after it
+        await phone.page
+          .getByRole('button', { name: 'Blue', exact: true })
           .first()
-          .click({ timeout: 6000 })
+          .click({ timeout: 8000 })
           .catch(async () => {
-            await desk.page
+            await phone.page
               .getByText('Blue', { exact: true })
               .first()
               .click({ timeout: 6000 })
               .catch(e => rig.log(`choice click: ${String(e).slice(0, 100)}`));
           });
-        await sleep(1000);
-        api.picture(await rig.shot(desk, 'S4-agenda-chosen'));
-        await desk.page
-          .getByRole('button', { name: /^(Send|Submit)/u })
-          .first()
-          .click({ timeout: 8000 })
-          .catch(e => rig.log(`send click: ${String(e).slice(0, 100)}`));
-        await sleep(3000);
-        await dump(rig, desk, 'after Send');
+        await sleep(1500);
+        api.picture(await rig.shot(phone, 'S4-agenda-answered'));
+        await sleep(2500);
+        await dump(rig, desk, 'after the answer');
         api.picture(await rig.shot(desk, 'S4-agenda-sent'));
         // the lead's pane gets exactly that answer, once
         const got = await rig.waitFor(
@@ -1875,4 +1896,16 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         api.check(touched.length === 0, 'no other ferret was touched');
       },
     );
+
+  // ── END: the first page at 1280 at the end of the run (what does "Spend today" say) ───────────────────────────────────────────
+  if (only === undefined || wanted('END'))
+    await rig.step('END', `FIRST PAGE AT THE END of the run, 1280: what "Spend today" says (${STANDIN})`, async api => {
+      await desk.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/`, { waitUntil: 'domcontentloaded' });
+      await sleep(6000);
+      const text = await bodyText(desk);
+      const spend =
+        /Spend today[^A-Za-z]{0,40}([^ ]+(?: [^ ]+){0,3})/u.exec(text)?.[0] ?? '(no Spend today on the page)';
+      api.seen(`first page text near 'Spend today': ${spend.slice(0, 120)}`);
+      api.picture(await rig.shot(desk, 'END-first-page'));
+    });
 });
