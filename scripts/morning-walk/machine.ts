@@ -776,6 +776,112 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
       },
     );
 
+  // ── S30: the START LINE on a loaded machine (two daemons beside each other: role a = old sha, role b = fix; one burner) ──────────
+  if (wanted('S30'))
+    await rig.step(
+      'S30',
+      `START LINE: on a CPU-stalled machine a lead's 3 new helpers wait, then start one by one; a ferret the owner starts goes at once (role ${arg('--role') ?? '?'}, ${STANDIN})`,
+      async api => {
+        const role = arg('--role') ?? 'a';
+        const dir = '/tmp/mw-startline';
+        mkdirSync(dir, { recursive: true });
+        const marker = (name: string): string => join(dir, name);
+        const wall = (): string => new Date().toISOString().slice(11, 19);
+        const lead30 = await rig.startFerret(m, {
+          name: 'Line Lead',
+          brief: 'You are the lead. Wait for instructions.',
+        });
+        api.check(await waitReady(rig, m, lead30), `the lead ${lead30} is up before the burner`);
+        await sleep(4000);
+        writeFileSync(marker(`ready-${role}`), wall());
+        rig.log(`ready-${role} written at ${wall()}: waiting for the burner's go`);
+        const went = await rig.waitFor('the burner go', () => existsSync(marker('go')), 25 * 60_000, 3000);
+        api.check(went, 'the burner said go (stall over 50% or 90 s)');
+        const t0 = Date.now();
+        const sec = (): number => Math.round((Date.now() - t0) / 1000);
+        rig.log(`GO at ${wall()}: the lead starts 3 helpers now (${role})`);
+        const outFile = join(dir, `new-${role}.txt`);
+        await rig.sayAs(
+          m,
+          lead30,
+          `RUN: sh -c 'for n in 1 2 3; do fy new --runtime claude-default --cwd ${m.project} --name "Line Helper $n" "Say hello." 2>&1; done > ${outFile}'`,
+        );
+        const startedAt = new Map<string, number>();
+        const answeredAt = new Map<string, number>();
+        const seenStates = new Map<string, string>();
+        let ownerSecs: number | undefined;
+        let ownerStarted = false;
+        const watch = async (limitSec: number, until: () => boolean): Promise<void> => {
+          while (sec() < limitSec && !until()) {
+            const rows = (await rig.ferrets(m)).filter(f => f.parent === lead30 || /^Line Helper/u.test(f.name ?? ''));
+            for (const f of rows) {
+              if (seenStates.get(f.id) !== f.state) {
+                seenStates.set(f.id, f.state ?? '?');
+                rig.log(`+${sec()} s helper ${f.id} ${f.name}: state ${f.state}`);
+              }
+              if (
+                !['queued', 'waiting', 'pending', undefined].includes(f.state) &&
+                !/wait|queue/u.test(f.state ?? '') &&
+                !startedAt.has(f.id)
+              ) {
+                startedAt.set(f.id, sec());
+                rig.log(`+${sec()} s STARTED ${f.id} ${f.name} (state ${f.state})`);
+              }
+              if (startedAt.has(f.id) && !answeredAt.has(f.id) && /stand-in/u.test(transcriptOf(m, f.id))) {
+                answeredAt.set(f.id, sec());
+                rig.log(`+${sec()} s ANSWERED ${f.id} ${f.name}`);
+              }
+            }
+            if (!ownerStarted && sec() >= 45) {
+              ownerStarted = true;
+              const o0 = Date.now();
+              const owner = await rig.startFerret(m, { name: 'Owner During Load', brief: 'Say hello.' });
+              const up = await waitReady(rig, m, owner);
+              ownerSecs = Math.round((Date.now() - o0) / 1000);
+              rig.log(`the OWNER's ferret ${owner} started in ${ownerSecs} s while the line was held (up: ${up})`);
+            }
+            await sleep(5000);
+          }
+        };
+        // (1) up to 12 minutes with the burner on: when does each helper start
+        await watch(12 * 60, () => startedAt.size >= 3 && answeredAt.size >= 3);
+        rig.log(`AT 12 MIN: started ${JSON.stringify([...startedAt])}, answered ${JSON.stringify([...answeredAt])}`);
+        writeFileSync(marker(`done-${role}`), wall());
+        rig.log(`done-${role} written at ${wall()}; the burner ends now, one process at a time`);
+        // (2) after the burner is stopped: the rest goes on by itself (up to 8 more minutes)
+        await rig.waitFor('the burner to stop', () => existsSync(marker('burner-stopped')), 6 * 60_000, 5000);
+        const afterBase = sec();
+        rig.log(`burner stopped at +${afterBase} s (${wall()})`);
+        await watch(afterBase + 8 * 60, () => startedAt.size >= 3 && answeredAt.size >= 3);
+        try {
+          rig.log(`the lead's 3 fy new outputs: ${flat(readFileSync(outFile, 'utf8')).slice(0, 600)}`);
+        } catch {
+          rig.log('the lead wrote no fy new output file');
+        }
+        const table = [1, 2, 3].map(i => {
+          const id = [...startedAt.keys()][i - 1];
+          return `helper ${i}: ${id === undefined ? 'NOT STARTED' : `started +${startedAt.get(id)} s, answered ${answeredAt.has(id) ? `+${answeredAt.get(id)} s` : 'NOT YET'}`}`;
+        });
+        api.seen(
+          `START LINE ${role} (${role === 'a' ? 'old sha 17998f1cc1' : 'fix sha 591ce55afb'}): ${table.join(' | ')} | owner ferret up in ${ownerSecs ?? '?'} s | burner stopped at +${afterBase} s`,
+        );
+        api.check(ownerSecs !== undefined && ownerSecs < 90, `the owner's ferret started at once (${ownerSecs} s)`);
+        if (role === 'b') {
+          const first = [...startedAt.values()].sort((x, y) => x - y);
+          api.check(
+            first.length === 3 && first[0]! >= 240 && first[0]! <= 420,
+            `fix: first helper started in the 4–7 min window (${first[0]} s)`,
+          );
+          api.check(answeredAt.size === 3, 'fix: all three really ran and answered');
+        } else {
+          api.check(
+            true,
+            `old sha: helpers started before 12 min: ${[...startedAt.values()].filter(v => v < 720).length} (red = 0)`,
+          );
+        }
+      },
+    );
+
   // ── S10 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
   if (wanted('S10'))
     await rig.step(
