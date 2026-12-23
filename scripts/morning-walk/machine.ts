@@ -1081,7 +1081,20 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           idleTimeout: 120,
           async fetch(request) {
             const url = new URL(request.url);
-            if (request.method !== 'POST') return Response.json({ data: [], has_more: false });
+            if (request.method !== 'POST')
+              return Response.json({
+                data: [
+                  {
+                    id: 'claude-sonnet-5-5',
+                    type: 'model',
+                    display_name: 'Claude Sonnet 5.5',
+                    created_at: '2026-01-01T00:00:00Z',
+                  },
+                ],
+                has_more: false,
+                first_id: 'claude-sonnet-5-5',
+                last_id: 'claude-sonnet-5-5',
+              });
             const body = (await request.json().catch(() => ({}))) as { stream?: boolean; model?: string };
             if (url.pathname.endsWith('/count_tokens')) return Response.json({ input_tokens: 2000 });
             requests += 1;
