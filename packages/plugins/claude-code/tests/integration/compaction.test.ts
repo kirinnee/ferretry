@@ -38,6 +38,11 @@ describe('the compaction hooks in the fixed layer', () => {
       'session sess-42',
       'fy logs sess-42 --turn 1',
       'Your assignment',
+      'Your topics',
+      'fy topic ls',
+      'fy topic show <id>',
+      'fy topic agenda show <id>',
+      'Your other open agenda items',
       'fy agenda ls',
       'fy agenda show <id>',
       'owe a reply',
@@ -62,7 +67,7 @@ describe('the compaction hooks in the fixed layer', () => {
     const { code, out, err } = await run(CLAUDE_KEEP_COMMAND, { FY_SESSION_ID: 'sess-42', FY_TOKEN: SECRET });
     should(code).equal(0);
     should(err).equal('');
-    for (const needle of ['your assignment', 'agenda item ids', 'owe a reply', 'PR links'])
+    for (const needle of ['your assignment', 'your topic ids and open agenda item ids', 'owe a reply', 'PR links'])
       should(out).containEql(needle);
     should(out).not.containEql('task');
     should(out).not.containEql('card');
@@ -76,13 +81,14 @@ const BASE_REABSORB = [
   'Before you continue, take back in everything you still owe:',
   '1. Your assignment: read your first turn again with `fy logs sess-42 --turn 1`; it names the turn file to read and follow.',
   '2. Your board task, if you have one: `fy task show <task id>` (add --yaml for the editable form); if you do not know the id, `fy board status` says whether the board is on.',
-  '3. Your open agenda items: `fy agenda ls`, then `fy agenda show <id>` for each.',
-  '4. Messages you still owe a reply to: `fy transcript sess-42 --tail`, then answer with `fy reply <id> <text>`.',
+  '3. Your topics: `fy topic ls` marks yours and the items open on them; `fy topic show <id>` for each of yours, `fy topic agenda show <id>` for each item.',
+  '4. Your other open agenda items: `fy agenda ls`, then `fy agenda show <id>` for each.',
+  '5. Messages you still owe a reply to: `fy transcript sess-42 --tail`, then answer with `fy reply <id> <text>`.',
   'Then carry on with your next step. Do not ask the owner for what your assignment or agenda already says.',
 ].join('\n');
 
 const BASE_KEEP =
-  'When you summarise this conversation, keep: your assignment and how far you are; your task id and its status (now, done so far, next); your open agenda item ids; every message you still owe a reply to and who sent it; and the branch and PR links you own. After the compaction you will be told to read the assignment, the task, the agenda and the owed messages again, so the summary must name where each one is.';
+  'When you summarise this conversation, keep: your assignment and how far you are; your task id and its status (now, done so far, next); your topic ids and open agenda item ids; every message you still owe a reply to and who sent it; and the branch and PR links you own. After the compaction you will be told to read the assignment, the task, the agenda and the owed messages again, so the summary must name where each one is.';
 
 /** What Board hands a launch while it is on, in the words Board owns (its own test pins the same words). */
 const BOARD_ADDS = {
@@ -130,7 +136,7 @@ describe('the compaction hooks a launch writes, with the work switch on and off'
     const reabsorb = await run(hooks.SessionStart[0]?.hooks[0]?.command ?? '', { FY_SESSION_ID: 'sess-42' });
     const keep = await run(hooks.PreCompact[0]?.hooks[0]?.command ?? '', {});
     should(reabsorb.out).not.match(/\bfy (?:task|board)\b/u);
-    should(reabsorb.out).containEql('3. Messages you still owe');
+    should(reabsorb.out).containEql('4. Messages you still owe');
     should(keep.out).not.containEql('task');
   });
 });
