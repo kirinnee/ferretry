@@ -214,7 +214,7 @@ describe('the apply_patch shims, through a plain program, a nix-like script and 
     const big = `${'x'.repeat(140_000)}\n`;
     const { code, err, out } = call(shimFor(program), [], big);
     expect(code).toBe(1);
-    expect(err).toContain('patch too long for one call, split it');
+    expect(err).toContain('this patch is longer than 128 KiB, send it in smaller parts');
     expect(out).toBe('');
   });
 });

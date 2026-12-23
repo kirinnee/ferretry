@@ -79,7 +79,7 @@ export function applyPatchShim(executable: string): string {
     "# Written by Ferretry for this ferret: Codex's own apply_patch for a command typed in a shell.",
     "case $# in 0) p=$(cat; printf x); p=${p%x} ;; 1) p=$1 ;; *) echo 'apply_patch: one patch at a time, as the argument or on standard input' >&2; exit 2 ;; esac",
     '[ -n "$p" ] || { echo \'apply_patch: no patch given\' >&2; exit 2; }',
-    `[ "$(printf %s "$p" | wc -c)" -le ${LARGEST_PATCH_BYTES} ] || { echo 'apply_patch: patch too long for one call, split it' >&2; exit 1; }`,
+    `[ "$(printf %s "$p" | wc -c)" -le ${LARGEST_PATCH_BYTES} ] || { echo 'apply_patch: this patch is longer than 128 KiB, send it in smaller parts' >&2; exit 1; }`,
     `exec ${shellWord(executable)} --codex-run-as-apply-patch "$p"`,
     '',
   ].join('\n');

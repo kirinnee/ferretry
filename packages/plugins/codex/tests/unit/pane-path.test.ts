@@ -71,7 +71,7 @@ describe('the shim text', () => {
   test('no patch ends 2 and a patch over 131000 bytes gets a sentence and ends 1', () => {
     expect(text).toContain(`[ -n "$p" ] || { echo 'apply_patch: no patch given' >&2; exit 2; }`);
     expect(text).toContain(
-      `[ "$(printf %s "$p" | wc -c)" -le 131000 ] || { echo 'apply_patch: patch too long for one call, split it' >&2; exit 1; }`,
+      `[ "$(printf %s "$p" | wc -c)" -le 131000 ] || { echo 'apply_patch: this patch is longer than 128 KiB, send it in smaller parts' >&2; exit 1; }`,
     );
   });
 
