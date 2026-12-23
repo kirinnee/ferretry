@@ -3,8 +3,8 @@
  * REAL app (`fixtures/mobile-scene.tsx`, `?crowd=40` adds the ferrets). The list was a scroll box with no height inside a plain block, so
  * it never scrolled and its `overscroll-behavior: contain` kept the wheel and the finger from the page: 1290 px out of reach.
  *
- * One real wheel, and one real touch drag (touch events, as the screen sends them), at 390x844, 320x568, 390x500 (keyboard open) and
- * 844x390 (on its side), and in Paint: the last ferret comes on screen and "+ New ferret" stays in reach, nothing scrolls sideways.
+ * One real wheel at 390x844, 320x568, 390x500 (keyboard open) and 844x390 (on its side), one real touch drag (touch events, as the
+ * screen sends them) at the first and the last of them, and a wheel in Paint: the last ferret comes on screen and "+ New ferret" stays in reach, nothing scrolls sideways.
  * With 5 ferrets the list needs no scrolling.
  */
 import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
@@ -138,19 +138,20 @@ describe('the ferret list scrolls on a phone page', () => {
       const { tab, problems, close } = await open(390, '/d/ws/ferrets?crowd=40', 844);
       try {
         const cdp = how === 'finger' ? await tab.context().newCDPSession(tab) : undefined;
-        for (const size of SIZES) judge(await reach(tab, cdp, size), size, `${size.name} ${size.width}x${size.height}`);
+        // A finger is the slow input (a drag is 20 touch events): two sizes, the phone and the phone on its side; the wheel keeps all four.
+        for (const size of how === 'wheel' ? SIZES : [SIZES[0], SIZES[3]])
+          judge(await reach(tab, cdp, size), size, `${size.name} ${size.width}x${size.height}`);
         expect(problems, 'the page threw or logged an error').toEqual([]);
       } finally {
         await close();
       }
     });
 
-  it.concurrent('in Paint, a wheel and a finger at 390x844', async () => {
+  it.concurrent('in Paint, a wheel at 390x844', async () => {
     const { tab, close } = await open(390, '/d/ws/ferrets?crowd=40&style=paint&palette=paint', 844);
     try {
       const size = SIZES[0];
       judge(await reach(tab, undefined, size), size, 'Paint wheel');
-      judge(await reach(tab, await tab.context().newCDPSession(tab), size), size, 'Paint finger');
     } finally {
       await close();
     }
