@@ -30,7 +30,7 @@ const said = (text: string): Response => stream([{ block: { type: 'text', text: 
 type Block = { type: string; text?: string; content?: unknown };
 const textOf = (m: { content: string | Block[] } | undefined): string => m === undefined ? '' : typeof m.content === 'string' ? m.content : m.content.map(b => b.text ?? (b.content === undefined ? '' : JSON.stringify(b.content))).join('\n');
 const resultsIn = (messages: { role: string; content: string | Block[] }[]): string[] => messages.flatMap(m => typeof m.content === 'string' ? [] : m.content.filter(b => b.type === 'tool_result').map(b => JSON.stringify(b.content ?? '').slice(0, 1600)));
-const ENV_CHECK = `for v in FY_SESSION_TOKEN FY_HOME FY_TOKEN FY_URL FY_SESSION_BOARD_CAPABILITY ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_BASE_URL; do eval "x=\\\${$v-}"; if [ -n "$x" ]; then echo "$v: set"; else echo "$v: not set"; fi; done; if [ "$FY_HOME" = "${HOME}" ]; then echo "FY_HOME is the right home"; else echo "FY_HOME is NOT the right home (length \${#FY_HOME})"; fi; echo "HOME is $HOME"`;
+const ENV_CHECK = `for v in FY_SESSION_TOKEN FY_HOME FY_TOKEN FY_URL FY_SESSION_BOARD_CAPABILITY ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_BASE_URL; do eval "x=\\\${$v-}"; if [ -n "$x" ]; then echo "$v: set"; else echo "$v: not set"; fi; done; if [ "$FY_HOME" = "${HOME}" ]; then echo "FY_HOME is the right home"; else echo "FY_HOME is NOT the right home (length \${#FY_HOME})"; fi; echo "HOME is $HOME"; echo "fy found first: $(command -v fy)"; echo "all fy on PATH: $(type -a fy 2>/dev/null | awk '{print $NF}' | tr '\\n' ' ')"`;
 const model = Bun.serve({
   hostname: '127.0.0.1', port: 0,
   async fetch(request) {
@@ -48,9 +48,9 @@ const model = Bun.serve({
     }
     if (all.includes('CHILD-TASK')) {
       if (n === 0) return shell(ENV_CHECK);
-      if (n === 1) return shell(`fy secret ls; echo "owner-only command exit code: $?"; fy device ls; echo "owner-only 2 exit code: $?"`);
-      if (n === 2) return shell(`env | grep -E '^(FY_SESSION_TOKEN|FY_HOME|ANTHROPIC_AUTH_TOKEN)=' | cut -c1-40`);
-      if (n === 3) return shell(`sleep 3; echo "saved files holding the token value: $(grep -rlF -- "$FY_SESSION_TOKEN" "$FY_HOME/state/ferrets/sessions" 2>/dev/null | wc -l)"; echo "saved files holding the provider key: $(grep -rlF -- '${PROVIDER_KEY}' "$FY_HOME/state" 2>/dev/null | wc -l)"`);
+      if (n === 1) return shell(`fy device ls 2>&1 | head -3; echo "device ls (owner-only) exit code: \${PIPESTATUS[0]}"; fy daemon audit 2>&1 | head -2; echo "daemon audit (owner-only) exit code: \${PIPESTATUS[0]}"; fy secret set ZZ_PROBE </dev/null 2>&1 | head -2; echo "secret set exit code: \${PIPESTATUS[0]}"`);
+      if (n === 2) return shell(`T="$FY_SESSION_TOKEN"; echo "TOKEN_LEN=\${#T}"; env | grep -E '^(FY_SESSION_TOKEN|FY_HOME)='`);
+      if (n === 3) return shell(`sleep 4; echo "saved files holding the token value: $(grep -rlF -- "$FY_SESSION_TOKEN" "$FY_HOME/state" 2>/dev/null | sed "s|$FY_HOME/||" | head -5 | tr '\\n' ' ')"; echo "saved files holding the provider key: $(grep -rlF -- '${PROVIDER_KEY}' "$FY_HOME" 2>/dev/null | sed "s|$FY_HOME/||" | head -5 | tr '\\n' ' ')"`);
       if (n === 4) return shell('fy signal done "CHILD-OK from its own shell"; echo "signal exit code: $?"');
       return said('child done');
     }
@@ -63,11 +63,18 @@ const one = (r: { code: number; out: string; err: string }, n = 300): string => 
 // the decoy: an admin token for a daemon that is NOT this one, in the throwaway HOME's own ~/.ferretry
 mkdirSync(join(USER_HOME, '.ferretry/state/gate'), { recursive: true });
 writeFileSync(join(USER_HOME, '.ferretry/state/gate/admin-token'), `${DECOY}\n`, { mode: 0o600 });
+if (process.env.UT_DECOY === '1') {
+  mkdirSync(join(USER_HOME, 'decoybin'), { recursive: true });
+  writeFileSync(join(USER_HOME, 'decoybin/fy'), '#!/bin/sh\necho "DECOY fy: unauthorized" >&2\nexit 1\n', { mode: 0o755 });
+  for (const p of ['.profile', '.bash_profile', '.bashrc']) writeFileSync(join(USER_HOME, p), `export PATH="${join(USER_HOME, 'decoybin')}:$PATH"\n`);
+  say('a DECOY fy (says unauthorized, exit 1) sits first on PATH from the bash login profile');
+}
 let up = await startDaemon('ae', tree);
 if (!up.ready) { say('DAEMON DID NOT START'); process.exit(2); }
 say(`FY_HOME of this rig: ${HOME} (not ~/.ferretry = ${USER_HOME}/.ferretry); a decoy admin token sits in ${USER_HOME}/.ferretry/state/gate/admin-token`);
 fy(tree, ['secret', 'set', 'AE_KEY'], PROVIDER_KEY);
 const rows: string[] = [];
+const oldIds = new Set<string>();
 let first = true;
 for (const mode of ['strict', 'free'] as const) {
   const lid = `ae-${mode}`;
@@ -92,20 +99,24 @@ for (const mode of ['strict', 'free'] as const) {
       if (held != null) { await call('POST', `/v1/ferrets/${id}/permission`, { kind: 'choice', requestId: held.id, number: 1 }); allowed += 1; }
     }
     const ids = await ferretIds();
-    childId = ids.find(i => i !== leadId) ?? '';
+    childId = ids.find(i => i !== leadId && !oldIds.has(i)) ?? '';
     if (childId !== '') { const c = (await call('GET', `/v1/ferrets/${childId}`)).json; if (c?.finishedAt !== undefined) break; }
     await sleep(250);
   }
-  await sleep(2500);
+  await sleep(15_000);
   const child = childId === '' ? undefined : (await call('GET', `/v1/ferrets/${childId}`)).json;
   const res = childId === '' ? { text: '' } : await call('GET', `/v1/ferrets/${childId}/result`);
   const toolResults = seen.flatMap(s => s.results);
   const lastSeen = [...new Set(toolResults)];
   say(`[${mode}] helper started: ${childId !== ''}; person's "Allow once" answered by the rig: ${allowed} times; helper finishedAt: ${child?.finishedAt ?? 'NOT FINISHED'}`);
   say(`[${mode}] helper result text: ${String(res.text).slice(0, 160)}`);
-  const leadWords = seen.filter(s => /CHILD-OK|done/iu.test(s.last)).map(s => s.last.slice(0, 160));
+  const leadTr = fy(tree, ['transcript', leadId, '--json', '--limit', '80']).out;
+  const leadWords = [...(leadTr.match(/.{0,80}CHILD-OK.{0,80}/gu) ?? []).slice(0, 2), ...seen.filter(s => /CHILD-OK/u.test(s.last)).map(s => s.last.slice(0, 160))];
+  for (const i of await ferretIds()) oldIds.add(i);
   say(`[${mode}] lead heard: ${leadWords.join(' | ') || '(nothing seen by the lead\'s model)'}`);
-  for (const r of lastSeen) say(`[${mode}] tool result the MODEL saw: ${r.slice(0, 900)}`);
+  for (const r of lastSeen) say(`[${mode}] tool result the MODEL saw: ${r.slice(0, 1400)}`);
+  const tokenResult = lastSeen.find(r => r.includes('TOKEN_LEN='));
+  if (tokenResult !== undefined) { const len = Number(/TOKEN_LEN=(\d+)/u.exec(tokenResult)?.[1] ?? '0'); const val = /FY_SESSION_TOKEN=([^\\\s"]*)/u.exec(tokenResult)?.[1] ?? ''; say(`[${mode}] MASKING of the ferret's own token in what the model saw: real length ${len}; shown value length ${val.length}, starts '${val.slice(0, 3)}', ${val.length === len && !val.includes('*') && !/mask|redact|hidden/iu.test(val) ? 'LOOKS UNMASKED' : 'masked/different'}`); }
   rows.push(`${mode}: helper ${childId !== '' ? 'started' : 'NOT started'}, done ${child?.finishedAt !== undefined ? 'ARRIVED' : 'did NOT arrive'}, Allow-once answers ${allowed}, lead heard ${leadWords.length > 0 ? 'yes' : 'no'}`);
 }
 async function ferretIds(): Promise<string[]> { const l = await call('GET', '/v1/ferrets'); return ((l.json?.ferrets ?? l.json) as { id: string }[] | undefined ?? []).map(f => f.id); }
