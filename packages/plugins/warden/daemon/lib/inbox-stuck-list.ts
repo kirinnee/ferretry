@@ -55,7 +55,6 @@ export class StuckInboxList {
       return;
     }
     const rows = ids.slice(0, MAX_LISTED).map(id => `- ${waitingRow(held[id]?.[0] ?? id, held[id]?.[1] ?? id)}`);
-    const more = ids.length > MAX_LISTED ? [`…and ${ids.length - MAX_LISTED} more.`] : [];
     const since = ids.map(id => held[id]?.[2] ?? '').sort()[0] ?? this.nowIso();
     const only = held[ids[0] ?? ''];
     const who = rowName(only?.[0] ?? ids[0] ?? '');
@@ -78,9 +77,9 @@ export class StuckInboxList {
             'Nothing is resent or deleted for you.',
             'A ferret leaves this list once its messages move again.',
             'A report is on the Warden page.',
-            ...rows,
-            ...more,
-          ].join('\n'),
+          ],
+          rows,
+          ids.length,
         ),
         howToResolve:
           'Open the ferret: a draft in its box that is a person’s can be sent or cleared there, a dialog needs answering, and a message held for a revive needs the ferret revived. Restarting Ferretry also checks every send again.',

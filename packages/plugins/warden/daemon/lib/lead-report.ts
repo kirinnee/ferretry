@@ -756,11 +756,33 @@ const OWNER_PREDICATE: Readonly<Record<Exclude<LeadCauseKind, 'ci_wait' | 'spend
   slow_start: 'is slow to start',
 };
 
-/** The owner's title for a report: the ferret by callsign and what went wrong, never its id; a report about a login or a check names neither. */
-function leadOwnerTitle(report: LeadReport): string {
-  if (report.kind === 'ci_wait') return 'A check looks stuck';
-  if (report.kind === 'spend_cap') return 'A login hit its spend limit';
-  return `${ferretInTitle(report.ferret.name)} ${OWNER_PREDICATE[report.kind]}`;
+/** The owner's title for a report of this kind: the ferret by callsign and what went wrong, never its id; a report about a login or a check names neither. */
+export function ownerTitleOf(kind: LeadCauseKind, name: string | undefined): string {
+  if (kind === 'ci_wait') return 'A check looks stuck';
+  if (kind === 'spend_cap') return 'A login hit its spend limit';
+  return `${ferretInTitle(name)} ${OWNER_PREDICATE[kind]}`;
+}
+
+const leadOwnerTitle = (report: LeadReport): string => ownerTitleOf(report.kind, report.ferret.name);
+
+/** The line that opens the options in an owner notice's reason. */
+const OPTIONS_MARK = 'You can:';
+
+/**
+ * A report's reason as the owner notice stored it, read back: the cause (the line just before `You can:`, which is the reason in
+ * an older report too, where it was the first line), and the options without their numbers. A text that holds no options gives the
+ * first line as the cause and no options.
+ */
+export function readOwnerReason(why: string): { readonly cause: string; readonly options: readonly string[] } {
+  const lines = why.split('\n');
+  const at = lines.indexOf(OPTIONS_MARK);
+  if (at < 0) return { cause: lines[0] ?? '', options: [] };
+  const tail = new Set([NO_LEAD_TAIL, UNREAD_TAIL]);
+  const options = lines
+    .slice(at + 1)
+    .filter(line => !tail.has(line) && /^\d+\. /u.test(line))
+    .map(line => line.replace(/^\d+\. /u, ''));
+  return { cause: lines[Math.max(at - 1, 0)] ?? '', options };
 }
 
 /**

@@ -37,6 +37,7 @@ export function hooksTrustAsk(login: string): MachineRaise {
     subject: `Login: \`${clipAtWord(login, 60)}\``,
     why: "Open the ferret's terminal and answer it. Until then Ferretry cannot hear that ferret.",
     context: [
+      `Login: \`${login}\``,
       "Codex wants to know whether you trust Ferretry's hooks (the small programs that tell Ferretry a turn ended or a ferret is waiting).",
       'Until then the signals the hooks send (a turn ended, a ferret is waiting for you) are lost.',
       'Ferretry never answers that screen with a yes for you.',

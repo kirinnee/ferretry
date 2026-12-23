@@ -46,9 +46,23 @@ function hideIds(text: string): string {
   return text.replaceAll(ID_IN_PARENS, '').replaceAll(/\b[a-z0-9]{8}-[0-9a-f]{8}\b/gu, id => `\`${id}\``);
 }
 
-/** The details as they are when they fit an item; else whole lines from the end are left off (never a line cut, never its line breaks lost). */
-export function fitDetail(text: string): string {
-  const lines = text.split('\n');
-  while (lines.length > 1 && lines.join('\n').length > MAX_AGENDA_DETAIL_LENGTH) lines.pop();
-  return lines.join('\n');
+/**
+ * The details: the lines that open them, then as many whole rows as fit an item. Rows left out (for length, or because the caller
+ * listed only some of `total`) are counted on a last line, `…and 5 more.`, which always has room and is never itself cut.
+ */
+export function fitDetail(head: readonly string[], rows: readonly string[], total: number = rows.length): string {
+  const room = (line: string): number => line.length + 1;
+  const base = head.reduce((sum, line) => sum + room(line), 0);
+  let shown = 0;
+  let used = base;
+  for (const row of rows) {
+    // Room for the closing line is kept unless this row is the last one there is and fits whole.
+    const last = shown + 1 === total;
+    const reserve = last ? 0 : room(`…and ${total - shown - 1} more.`);
+    if (used + room(row) + reserve > MAX_AGENDA_DETAIL_LENGTH) break;
+    used += room(row);
+    shown += 1;
+  }
+  const more = total > shown ? [`…and ${total - shown} more.`] : [];
+  return [...head, ...rows.slice(0, shown), ...more].join('\n');
 }

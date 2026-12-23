@@ -57,7 +57,6 @@ export class StuckInputList {
     const rows = ids
       .slice(0, MAX_LISTED)
       .map(id => `- ${unsentRow(held[id]?.[0] ?? id, held[id]?.[1] ?? id, held[id]?.[2] ?? this.nowIso())}`);
-    const more = ids.length > MAX_LISTED ? [`…and ${ids.length - MAX_LISTED} more.`] : [];
     const since = ids.map(id => held[id]?.[2] ?? '').sort()[0] ?? this.nowIso();
     const only = held[ids[0] ?? ''];
     const who = rowName(only?.[0] ?? ids[0] ?? '');
@@ -80,9 +79,9 @@ export class StuckInputList {
             'Ferretry pressed Enter again and it did not send.',
             'Messages sent after it wait behind it.',
             'A ferret leaves this list once it takes a turn again.',
-            ...rows,
-            ...more,
-          ].join('\n'),
+          ],
+          rows,
+          ids.length,
         ),
         howToResolve:
           'Open the ferret and press Enter on the message in its box (or the message’s ⋯ → Press Enter), or clear it and send it again.',
