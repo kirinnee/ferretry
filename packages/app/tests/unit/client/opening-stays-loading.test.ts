@@ -15,7 +15,8 @@ function opened(list: (ask: number) => TransportAnswer | Promise<TransportAnswer
     asks += 1;
     return list(asks);
   });
-  const client = new DaemonClient({ transport, surfaces: CORE });
+  // A slow link's deadline (60 s), so an ask that never answers does not end inside the test.
+  const client = new DaemonClient({ transport, surfaces: CORE, linkClass: () => 'B' });
   /** Every verdict the app was told, in order. */
   const told: (string | undefined)[] = [];
   client.onChange(() => told.push(client.inventory?.kind));
