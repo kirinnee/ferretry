@@ -59,6 +59,8 @@ export function useContextAnalysis(client: UsageClient, ferret: string, scope: C
     // One loop reads for this page: the daemon's "something moved" event asks for the next read (one at a time, at most one per
     // 2.5 s, 5 s once two in a row found nothing new) brings the next read forward; the timer keeps today's 5 s, feed or no feed.
     const loop = new PacedLoop({
+      // An event read that found nothing new may have come before the daemon re-read the file: one more read (a 304), a gap later.
+      confirmUnchanged: true,
       // Events only make the page FASTER: the timer keeps today's 5 s (a held read that finds nothing new is a 304, 3 to 23 ms).
       fallbackMs: () => 5_000,
       read: async signal => {
