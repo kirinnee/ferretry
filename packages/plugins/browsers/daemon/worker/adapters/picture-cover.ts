@@ -1,7 +1,7 @@
 import type { CDPSession } from 'playwright-core';
 
 /** A cover ends by itself after this, so a page is never left changed by a worker that died. Longer than any picture may take. */
-export const COVER_MS = 5_000;
+const COVER_MS = 5_000;
 const WORLD = 'ferretry-capture-cover';
 const CLIP = 'inset(50%)';
 const UNCOVERED =
