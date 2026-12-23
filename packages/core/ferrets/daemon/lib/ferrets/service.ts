@@ -27,6 +27,7 @@ import {
   launchFastOf,
   launchOptions,
   movedLaunchOptions,
+  unusedCompactAtDetails,
 } from './launch-options.ts';
 import { launchRecordOf, type LaunchFileSize } from './launch-record.ts';
 import { collectLaunchParts, harnessProgram, prepareLaunchHome, type PreparedLaunch } from './launch-preparation.ts';
@@ -2795,6 +2796,8 @@ export class FerretsService
         : { harnessConversation: started.value.harnessConversation }),
       stateAt: this.ports.now(),
     };
+    // The ferret runs either way: words that could not be kept never fail its launch.
+    await this.updateDetails(record.id, current => unusedCompactAtDetails(current, spec)).catch(() => undefined);
     await this.write(working, record.state, 'state');
     return ok(record.id);
   }
