@@ -109,6 +109,28 @@ describe('the one notice of ferrets that wait for a login', () => {
     should(request.why).equal('It stays where it is. Switch it with the command below, or wait.');
   });
 
+  it('should say a spend budget is what it waits on, when that is the matter', async () => {
+    const { failures, raised } = list({ a: { agent: 'claude-a', name: 'willow' } });
+    await failures.note('a', 'x', false, waiting({ trigger: 'budget_exceeded' }));
+    should(raised.at(-1)!.request.context).containEql('its login passed its spend budget and no other login is free.');
+  });
+
+  it('should say a ferret in a turn stays until the turn ends, and offer the command for several at once', async () => {
+    const busy = list({ a: { agent: 'claude-a', name: 'willow', midTurn: true } });
+    await busy.failures.note('a', 'Not moved: a turn is running.', false, { kind: 'failed' });
+    should(busy.raised.at(-1)!.request.why).equal('It stays where it is until its turn ends.');
+
+    const two = list(
+      { a: { agent: 'claude-a', name: 'willow' }, b: { agent: 'claude-a', name: 'finch' } },
+      { a: 'claude-b' },
+    );
+    await two.failures.note('a', 'Not moved: y.', false, { kind: 'failed' });
+    await two.failures.note('b', 'Not moved: z.', false, { kind: 'failed' });
+    should(two.raised.at(-1)!.request.why).equal(
+      'They stay where they are. Switch any of them with the command below, or wait.',
+    );
+  });
+
   it('should call a list with one waiting ferret a waiting list, and "could not switch" only when all failed', async () => {
     const { failures, raised } = list({
       a: { agent: 'claude-a', name: 'willow' },
@@ -232,6 +254,18 @@ describe('a ferret that cannot be read stays on the list, and the answer says wh
     should(await failures.note('f2', 'waits', false, waiting())).equal(false);
   });
 
+  it('should answer undefined, and write nothing, when the ferret cannot be read', async () => {
+    const { failures, store, ferrets, raised } = list({});
+    Object.defineProperty(ferrets, 'f1', {
+      get: () => {
+        throw new Error('the roster could not be read');
+      },
+    });
+    should(await failures.note('f1', 'waits', false, waiting())).equal(undefined);
+    should(store.value).eql({});
+    should(raised).have.length(0);
+  });
+
   it('should keep an unread member and not rewrite the stored list without it', async () => {
     // Arrange: two listed ferrets; the second one cannot be read this time
     const { failures, store, ferrets, raised } = list({ f1: { agent: 'claude-a' }, f2: { agent: 'claude-a' } });
@@ -291,7 +325,7 @@ describe('a command in the details stays exact', () => {
 });
 
 describe('the words promise only what is true when they are written', () => {
-  const build = (resumes: () => Promise<boolean | undefined>, candidate?: string) => {
+  const build = (resumes: (id: string) => Promise<boolean | undefined>, candidate?: string) => {
     const raised: { request: MachineRaise }[] = [];
     const machine: MachineAgendaPort = {
       raiseOrUpdate: async (_ref, request) => void raised.push({ request }),
@@ -337,6 +371,29 @@ describe('the words promise only what is true when they are written', () => {
     should(one.raised.at(-1)!.request.why).equal(
       'Their reset times are not known. Start them again if they do not go on.',
     );
+  });
+
+  it('should say that several reset times have passed, all of them or some, and promise nothing', async () => {
+    const past = Date.parse(NOW) - 60_000;
+    const { failures, raised } = build(async () => true);
+    await failures.note('f1', 'waits', false, waiting({ resetAtMs: past }));
+    await failures.note('f2', 'waits', false, waiting({ resetAtMs: past }));
+    should(raised.at(-1)!.request.why).equal(
+      'Their reset times have passed. Start them again if they have not gone on.',
+    );
+    await failures.note('f2', 'waits', false, waiting());
+    should(raised.at(-1)!.request.why).equal('Some reset times have passed. Each ferret is described below.');
+  });
+
+  it('should tell several to be started again when none is resumed by itself, and only describe them when that is mixed', async () => {
+    const { failures, raised } = build(async () => false);
+    await failures.note('f1', 'waits', false, waiting());
+    await failures.note('f2', 'waits', false, waiting());
+    should(raised.at(-1)!.request.why).equal('Start them again when their login resets.');
+    const mixed = build(async id => id === 'f1');
+    await mixed.failures.note('f1', 'waits', false, waiting());
+    await mixed.failures.note('f2', 'waits', false, waiting());
+    should(mixed.raised.at(-1)!.request.why).equal('Each ferret is described below.');
   });
 
   it('should leave "Then it can switch" and "No other login is set up" out when they are not true', async () => {
