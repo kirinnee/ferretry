@@ -185,6 +185,21 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           ).slice(0, 700)}`,
         );
         api.picture(await rig.shot(desk, 'S2-choose-folder'));
+        // the runtime is chosen on the form (the owner's default is not picked for him here)
+        const runtime = desk.page.getByRole('button', { name: /^Claude/u }).first();
+        if (await runtime.isVisible().catch(() => false)) {
+          await runtime.click({ timeout: 5000 }).catch(() => undefined);
+          await sleep(1000);
+          await dump(rig, desk, 'after runtime click');
+          rig.log(
+            `BLOCKER2: ${flat(
+              await desk.page
+                .locator('#fy-new-ferret-create-blocker')
+                .innerText()
+                .catch(() => '(none)'),
+            )}`,
+          );
+        }
         const box = desk.page.locator('textarea, [contenteditable=true], input[type=text]').first();
         await box.fill('Say hello and tell me which folder you are in.', { timeout: 15_000 });
         const start = desk.page.getByRole('button', { name: /^Start/u }).first();

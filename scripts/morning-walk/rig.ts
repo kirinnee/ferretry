@@ -519,6 +519,8 @@ export async function startRig(options: RigOptions): Promise<Rig> {
       const named = await api(machine, 'PUT', '/v1/config/file', { path: 'host.yaml', text: `name: ${name}\n` });
       log(`naming ${name}: ${named.status}`);
       await configureHarness(machine, opts?.extraFiles ?? {});
+      // plugins are read at boot: the plugin list written above counts only after one restart (a daemon with git-accounts on and no GitHub client refuses every ferret launch)
+      await rig.restartMachine(machine);
       front(machine);
       machines.push(machine);
       log(
