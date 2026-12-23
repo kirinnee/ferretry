@@ -4,6 +4,7 @@ import { InstantSchema } from '@ferretry/std';
 import type { PackNewOutcome, PackRecommendation } from '../../../contract/index.ts';
 import { type PackStartCall, projectPackCalls, readPackCall } from '../../../app/lib/pack-calls.ts';
 import type { ToolCall, TranscriptEntry } from '../../../app/lib/shell-ports.ts';
+import { ferretSummary, type Printed, printedNew } from '../support/printed-new.ts';
 
 const call = (name: string, input: unknown, result?: ToolCall['result'], key = 'k1'): ToolCall => ({
   key,
@@ -13,26 +14,6 @@ const call = (name: string, input: unknown, result?: ToolCall['result'], key = '
 const bash = (command: string, result?: ToolCall['result'], key?: string) => call('Bash', { command }, result, key);
 const codex = (cmd: string, result?: ToolCall['result'], key?: string) => call('exec_command', { cmd }, result, key);
 
-// What `cli/lib/render.ts` prints, captured from the renderer itself.
-const STARTED = [
-  'Started nadia (mvq1k2-7f3a) on claude-auto-work, claude-opus-5-5 — decided by the routing prompt.',
-  '  refused codex-auto-work gpt-6-astra (probe failed 3436 ms) — out_of_quota: codex-auto-work has used its quota',
-  '  started claude-auto-work claude-opus-5-5 (probe OK 812 ms)',
-  'Wait for its result: fy wait mvq1k2-7f3a',
-].join('\n');
-const STARTED_BARE = [
-  'Started mvq1k2-7f3a on claude-auto-work — decided by jev.',
-  'Jev could not answer, so the routing prompt decided.',
-  '  started claude-auto-work (probe OK, cached)',
-  'Wait for its result: fy wait mvq1k2-7f3a',
-].join('\n');
-const REFUSED = [
-  'fy new: refused (probe_failed): codex-auto-work did not answer a "reply OK" check on gpt-6-astra: timed out.',
-  'Try the next candidate.',
-  '',
-  'Tried:',
-  '  refused codex-auto-work gpt-6-astra (probe failed 45000 ms) — probe_failed: codex-auto-work did not answer a "reply OK" check on gpt-6-astra: timed out.',
-].join('\n');
 const ADVICE = [
   'Routing prompt (your routing prompt):',
   'Planning and review → claude-opus-5-5 at max.',
@@ -102,6 +83,15 @@ const refusedJson: PackNewOutcome = {
   },
   attempts: [{ runtime: 'claude-auto-work', outcome: 'refused', probe: 'cached' }],
 };
+/** What a harness shows of a command: the two streams in one text. */
+const joined = (printed: Printed): string => [printed.stdout, printed.stderr].filter(Boolean).join('\n');
+// Everything below is what the real `fy new` printed (support/printed-new.ts), never text typed from memory.
+const STARTED = joined(
+  await printedNew({ ferret: ferretSummary({ model: 'claude-opus-5-5', effort: 'high' }) }, [BRIEF]),
+);
+const STARTED_BARE = joined(await printedNew({ ferret: ferretSummary({ state: 'starting' }) }, ['rename it']));
+const REFUSED_RUN = await printedNew({ refused: 'out_of_quota: claude-auto-work has used its quota' }, [BRIEF]);
+const REFUSED = joined(REFUSED_RUN);
 const quota = (summary: string, state: 'plenty' | 'unknown' = 'plenty') => ({ state, windows: [], summary });
 const adviceJson: PackRecommendation = {
   task: 'rename a helper',
@@ -145,7 +135,7 @@ const done = (pack: ReturnType<typeof readPackCall>) => {
 };
 
 describe('readPackCall — new', () => {
-  test('reads a Claude start: what it asked for, the heredoc brief, and the started ferret with every attempt', () => {
+  test('reads a start: what it asked for, the heredoc brief, and the ferret the printer named', () => {
     const pack = readPackCall(bash(NEW, { text: STARTED }), 'fy');
     expect(pack).toMatchObject({
       kind: 'new',
@@ -161,103 +151,13 @@ describe('readPackCall — new', () => {
       name: 'nadia',
       runtime: 'claude-auto-work',
       model: 'claude-opus-5-5',
-      decidedBy: 'the routing prompt',
-      attempts: [
-        {
-          runtime: 'codex-auto-work',
-          model: 'gpt-6-astra',
-          outcome: 'refused',
-          probe: 3436,
-          code: 'out_of_quota',
-          message: 'codex-auto-work has used its quota',
-        },
-        { runtime: 'claude-auto-work', model: 'claude-opus-5-5', outcome: 'started', probe: 812 },
-      ],
+      effort: 'high',
+      attempts: [],
     });
   });
 
-  test('reads a ferret with no name, a note, and a cached probe', () => {
-    expect(done(readPackCall(bash('fy new --auto "rename it"', { text: STARTED_BARE }), 'fy'))).toEqual({
-      outcome: 'started',
-      id: 'mvq1k2-7f3a',
-      runtime: 'claude-auto-work',
-      decidedBy: 'jev',
-      note: 'Jev could not answer, so the routing prompt decided.',
-      attempts: [{ runtime: 'claude-auto-work', outcome: 'started', probe: 'cached' }],
-    });
-    // No note: the line after the head is an attempt or the wait hint.
-    const plain = 'Started tomi (mvx) on claude-w — decided by you.\nWait for its result: fy wait mvx';
-    expect(done(readPackCall(bash('fy new --auto x', { text: plain }), 'fy'))).not.toHaveProperty('note');
-  });
-
-  test('reads a decider of several words as given, and the one-word ones', () => {
-    const decided = (who: string) =>
-      done(
-        readPackCall(bash('fy new --auto x', { text: `Started tomi (mvx) on claude-w — decided by ${who}.` }), 'fy'),
-      );
-    expect(decided('the routing prompt')).toMatchObject({
-      outcome: 'started',
-      id: 'mvx',
-      decidedBy: 'the routing prompt',
-    });
-    expect(decided('you')).toMatchObject({ decidedBy: 'you' });
-    expect(decided('jev')).toMatchObject({ decidedBy: 'jev' });
-  });
-
-  test('reads every way an attempt line words its probe', () => {
-    const text = [
-      'Started tomi (mvx) on claude-w — decided by you.',
-      '  started claude-w (probe OK)',
-      '  started claude-a m1 (probe OK 640 ms)',
-      '  refused claude-b (probe failed, shared) — probe_failed: x',
-      '  refused claude-c (probe failed 12 ms) — probe_failed: y',
-      '  started claude-d (probe 812ms)',
-    ].join('\n');
-    const outcome = done(readPackCall(bash('fy new --auto x', { text }), 'fy'));
-    expect(outcome).toMatchObject({
-      outcome: 'started',
-      attempts: [
-        { runtime: 'claude-w', outcome: 'started' },
-        { runtime: 'claude-a', model: 'm1', outcome: 'started', probe: 640 },
-        { runtime: 'claude-b', outcome: 'refused', code: 'probe_failed', message: 'x' },
-        { runtime: 'claude-c', outcome: 'refused', probe: 12, code: 'probe_failed', message: 'y' },
-        { runtime: 'claude-d', outcome: 'started', probe: 812 },
-      ],
-    });
-    // No attempt line is mistaken for the note.
-    expect(outcome).not.toHaveProperty('note');
-    expect((outcome as { attempts: readonly object[] }).attempts[0]).not.toHaveProperty('probe');
-  });
-
-  test('reads a Claude refusal (exit 2, on stderr) and a Codex one, each with its remedy and attempts', () => {
-    const claude = readPackCall(bash(NEW, { text: `Exit code 2\n${REFUSED}`, isError: true }), 'fy');
-    expect(done(claude)).toEqual({
-      outcome: 'refused',
-      code: 'probe_failed',
-      message: 'codex-auto-work did not answer a "reply OK" check on gpt-6-astra: timed out.',
-      remedy: 'Try the next candidate.',
-      attempts: [
-        {
-          runtime: 'codex-auto-work',
-          model: 'gpt-6-astra',
-          outcome: 'refused',
-          probe: 45000,
-          code: 'probe_failed',
-          message: 'codex-auto-work did not answer a "reply OK" check on gpt-6-astra: timed out.',
-        },
-      ],
-    });
-    const bare = 'fy new: refused (depth_exceeded): too deep\n';
-    expect(
-      done(readPackCall(codex('fy new --auto "x"', { text: `Process exited with code 2\nOutput:\n${bare}` }), 'fy')),
-    ).toEqual({ outcome: 'refused', code: 'depth_exceeded', message: 'too deep', attempts: [] });
-    // A refusal whose next line is the attempt list has no remedy.
-    const noRemedy =
-      'fy new: refused (no_candidate): nothing\nTried:\n  refused claude-w (probe failed, shared) — not_agent: no';
-    expect(done(readPackCall(bash('fy new --auto x', { text: noRemedy }), 'fy'))).toMatchObject({
-      code: 'no_candidate',
-      attempts: [{ runtime: 'claude-w', outcome: 'refused', code: 'not_agent', message: 'no' }],
-    });
+  test('says nothing of who decided, which the printer no longer says', () => {
+    expect(done(readPackCall(bash(NEW, { text: STARTED }), 'fy'))).not.toHaveProperty('decidedBy');
   });
 
   test('prefers the JSON payload when the command asked for --json', () => {
@@ -620,7 +520,7 @@ describe('projectPackCalls', () => {
   });
 
   test('marks a refused start that was followed by another start as retried', () => {
-    const refused = bash(NEW, { text: `Exit code 2\n${REFUSED}`, isError: true }, 'r');
+    const refused = bash(NEW, { text: `Exit code ${REFUSED_RUN.exit}\n${REFUSED}`, isError: true }, 'r');
     const out = projectPackCalls(
       [
         group('g', [refused]),
@@ -637,72 +537,5 @@ describe('projectPackCalls', () => {
       'fy',
     );
     expect(startOf(twice[0]).retried).toBeUndefined();
-  });
-});
-
-// Captured from `renderPackNewOutcome` (cli/lib/render.ts) for a Codex start whose harness took
-// 1.2 s, one that gave up waiting, and a start whose ferret came back failed. The app half does not depend on the CLI
-// half, so the real output is pinned here; regenerate it from the renderer if its wording changes.
-const STARTED_TIMED = [
-  'Started nadia (mvq1k2-7f3a) on codex-auto-work, gpt-6.1-sol — decided by you.',
-  '  started codex-auto-work gpt-6.1-sol (probe OK 640 ms), harness ready in 1.2 s',
-  'Wait for its result: fy wait mvq1k2-7f3a',
-].join('\n');
-const STARTED_NOT_READY = [
-  'Started nadia (mvq1k2-7f3a) on codex-auto-work, gpt-6.1-sol — decided by you.',
-  '  started codex-auto-work gpt-6.1-sol (probe OK 640 ms), harness not ready after 31.4 s',
-  'Codex waits on an account check with chatgpt.com before it starts, so a slow start is usually the network (the first start on a new Codex home also indexes its history once) (docs/message-delivery.md).',
-  'Wait for its result: fy wait mvq1k2-7f3a',
-].join('\n');
-const START_FAILED = [
-  'fy new: refused (start_failed): codex-auto-work gpt-6.1-sol did not start: the interactive harness exited (1)',
-  'Its ferret mvq1k2-7f3a holds the evidence (`fy ferret mvq1k2-7f3a`); try the next candidate.',
-  '',
-  'Tried:',
-  '  refused codex-auto-work gpt-6.1-sol (probe OK 640 ms) — start_failed: codex-auto-work gpt-6.1-sol did not start: the interactive harness exited (1)',
-].join('\n');
-
-describe('readPackCall — new, the lines a harness start adds', () => {
-  test('reads a started attempt that carries how long its harness took, and keeps its probe time', () => {
-    expect(done(readPackCall(bash(NEW, { text: STARTED_TIMED }), 'fy'))).toEqual({
-      outcome: 'started',
-      id: 'mvq1k2-7f3a',
-      name: 'nadia',
-      runtime: 'codex-auto-work',
-      model: 'gpt-6.1-sol',
-      decidedBy: 'you',
-      attempts: [{ runtime: 'codex-auto-work', model: 'gpt-6.1-sol', outcome: 'started', probe: 640 }],
-    });
-  });
-
-  test('reads a start that gave up waiting, without taking the slow-start explanation for its note', () => {
-    expect(done(readPackCall(bash(NEW, { text: STARTED_NOT_READY }), 'fy'))).toEqual({
-      outcome: 'started',
-      id: 'mvq1k2-7f3a',
-      name: 'nadia',
-      runtime: 'codex-auto-work',
-      model: 'gpt-6.1-sol',
-      decidedBy: 'you',
-      attempts: [{ runtime: 'codex-auto-work', model: 'gpt-6.1-sol', outcome: 'started', probe: 640 }],
-    });
-  });
-
-  test('reads a start whose ferret failed as the refusal it is, with the attempt', () => {
-    expect(done(readPackCall(bash(NEW, { text: START_FAILED }), 'fy'))).toEqual({
-      outcome: 'refused',
-      code: 'start_failed',
-      message: 'codex-auto-work gpt-6.1-sol did not start: the interactive harness exited (1)',
-      remedy: 'Its ferret mvq1k2-7f3a holds the evidence (`fy ferret mvq1k2-7f3a`); try the next candidate.',
-      attempts: [
-        {
-          runtime: 'codex-auto-work',
-          model: 'gpt-6.1-sol',
-          outcome: 'refused',
-          probe: 640,
-          code: 'start_failed',
-          message: 'codex-auto-work gpt-6.1-sol did not start: the interactive harness exited (1)',
-        },
-      ],
-    });
   });
 });

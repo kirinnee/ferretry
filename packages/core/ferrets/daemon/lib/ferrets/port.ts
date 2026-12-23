@@ -166,6 +166,7 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
       const install = readingsOf(service).read(key);
       return { accepts: [...harness.accepts], ...(install === undefined ? {} : { install }) };
     },
+    rereadHarnessInstall: async key => await readingsOf(service).reread(key),
     importConversation: async (harness, input) => {
       if (consumer !== CONVERSATION_PLUGIN)
         throw new ApiError(403, 'only the Conversation plugin copies a conversation into a harness pool', 'forbidden');

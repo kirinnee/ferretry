@@ -2861,6 +2861,7 @@ export class FerretsService
         handle,
         {
           text: turn.instruction,
+          starting: true,
           beforeWrite: async () => {
             admission = await admit(ferret, turn.prompt);
             // `settled` aborts this delivery at the exact pre-write boundary: a replay, never a second typing.

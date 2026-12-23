@@ -1,9 +1,10 @@
-import { expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { HarnessKeySchema } from '@ferretry/core-ferrets/contract';
 import { ModelCatalogSourcesSchema, type ModelListView } from '@ferretry/plugin-logins/contract';
 import { fakeLogins } from '@ferretry/plugin-logins/contract/testing';
 import type { Wire } from '../../contract/index.ts';
-import { loginModelIds } from '../../daemon/lib/models.ts';
+import { loginModelIds, modelsFromLogin } from '../../daemon/lib/models.ts';
+import { ferretryStartRefusal } from '../../daemon/lib/start.ts';
 
 const plan = (defaultModel?: string, wire: Wire = 'anthropic-messages') => ({
   wire,
@@ -242,5 +243,65 @@ test('with no default in the plan, the catalog’s own default stays, but only f
   // A catalog with no default row names none.
   expect(await loginModelIds(fixture({ claude: { models: [model('glm-5.4')] } }), 'glm', plan())).toEqual({
     ids: ['glm-5.4'],
+  });
+});
+
+/** A key of each company as `fy login add <preset>` leaves it: its own address, no Test pressed, no model named. */
+describe('a new key login that was never tested has its company’s models', () => {
+  const COMPANIES = [
+    ['zai-glm', 'https://api.z.ai/api/anthropic', 'glm-5.4'],
+    ['deepseek', 'https://api.deepseek.com/anthropic', 'deepseek-flash'],
+    ['minimax', 'https://api.minimax.io/anthropic', 'MiniMax-M3.1-Flash-Preview'],
+    ['kimi', 'https://api.moonshot.ai/anthropic', 'kimi-k3'],
+    ['openrouter', 'https://openrouter.ai/api', '~anthropic/claude-sonnet-latest'],
+  ] as const;
+  const machine = (preset: string, baseUrl: string, first: string, live?: readonly string[]) => {
+    const f = fixture({ preset, baseUrl, claude: half(first, 'second'), ...(live === undefined ? {} : { live }) });
+    const sources = f.modelSources;
+    return {
+      ...f,
+      modelSources: async () => ({ ...(await sources()), presets: [{ id: preset, catalog: 'zai', variables: {} }] }),
+    } as never;
+  };
+
+  test.each(COMPANIES)('%s', async (preset, baseUrl, first) => {
+    const listed = await loginModelIds(machine(preset, baseUrl, first), 'glm', plan());
+    expect(listed).toEqual({ ids: [first, 'second'], defaultModel: first });
+    expect(modelsFromLogin(listed.ids, listed.defaultModel).default).toBe(first);
+  });
+
+  test.each(COMPANIES)(
+    '%s: after a Test the list is the company’s own, and it still knows its default',
+    async (preset, baseUrl, first) => {
+      const listed = await loginModelIds(machine(preset, baseUrl, first, ['another', first]), 'glm', plan());
+      expect(listed).toEqual({ ids: ['another', first], defaultModel: first });
+    },
+  );
+
+  test.each(COMPANIES)('%s on somebody else’s address lends nothing', async (preset, _own, first) => {
+    const f = machine(preset, 'https://llm.example.test/x', first);
+    expect(await loginModelIds(f, 'glm', plan())).toEqual({ ids: [] });
+  });
+});
+
+describe('a start with no model on a login that knows none', () => {
+  const ask = async (more: Record<string, unknown>, defaultModel?: string) =>
+    await ferretryStartRefusal(
+      { harness: HarnessKeySchema.parse('ferretry-strict'), login: 'glm', by: 'owner', ...more } as never,
+      { launchRefusal: async () => undefined },
+      async () => ({ ok: true, plan: plan(defaultModel) as never }),
+    );
+
+  test('says so in one sentence instead of asking the company for no model at all', async () => {
+    expect(await ask({})).toEqual({
+      code: 'unservable_model',
+      reason: 'No model is known for login glm. Pick a model, then start again',
+    });
+  });
+
+  test('starts with a model named, with a default known, and on a resume', async () => {
+    expect(await ask({ model: 'team-chat' })).toBeUndefined();
+    expect(await ask({}, 'team-chat')).toBeUndefined();
+    expect(await ask({ by: 'resume' })).toBeUndefined();
   });
 });
