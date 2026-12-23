@@ -51,7 +51,7 @@ function fill(db: SqliteHandle): void {
     ["INSERT INTO cursors (source, version) VALUES ('s', 3)", []],
     ["INSERT INTO halt (id, at, by) VALUES (1, 5, 'me')", []],
     ["INSERT INTO blocks (scope, reason, since) VALUES ('p', 'r', 1)", []],
-    ["INSERT INTO rounds (task, n, head_sha, state, started_at) VALUES ('F1', 1, 'abc', 'open', 1)", []],
+    ["INSERT INTO rounds (task, n, head_sha, state, started_at) VALUES ('F1', 1, 'abc', 'building', 1)", []],
     [
       "INSERT INTO round_roles (task, round, ferret, role, lead, started_at) VALUES ('F1', 1, 'f', 'reviewer', 'lead', 1)",
       [],

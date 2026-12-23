@@ -52,6 +52,25 @@ Every `add`, backfill and appended CREATE is ONE statement with no comment: a `;
 The backfill must be exactly `UPDATE <table> SET … WHERE rowid IN (SELECT rowid FROM <table> WHERE rowid > ? AND <column> IS NULL ORDER BY rowid LIMIT ?) RETURNING rowid` (first parameter the cursor, second the batch size), matched at both ends: the SET list has no `?` and no WHERE of its own, and `<column>` is one `add` creates. Bounded, resumable, and a row is never updated twice. The table needs a rowid. At open the statement is only compiled (`EXPLAIN`), never run.
 A plain `sqlite` file opened outside worker-db gets no step: a def that carries one is refused there.
 
+## An EDITED statement in a worker-db list (`earlier`)
+
+The list is append-only, so editing one statement (a CHECK list that grew, because a contract list feeds it) makes every
+file built before the edit `damaged`: its stored hash is the old list's. SQLite cannot widen a CHECK, and `add` cannot
+DROP or RENAME, so the format step does not cover it. The one other door is `serveWorkerDb({ …, earlier })`:
+`earlier: [{ list, rebuild }]`.
+
+- `list` is the plugin list the earlier release built files with (written out, not derived from the live contract list:
+  that is what the release built). Its `schemaHash` is the hash such a file carries; pin that hash in the plugin's own test.
+- `rebuild` is the SQLite "create new, copy, drop old, rename, recreate indexes" recipe as statements. They run in ONE
+  transaction **together with the write of the current hash**: a crash leaves the old file whole with its old hash; a second
+  open finds the current hash and does nothing. A file built AFTER the edit already has the current hash and never meets it.
+- It runs **inside the open** (10 s, main thread of the worker only): for a table that stays small (a row per task). A big
+  table needs a format step and a backfill, not this.
+- Any other hash is `damaged` as before, never wiped.
+- The proof is the plugin's test: a file built from `list` with rows in every table opens, keeps every row and takes the new
+  value; a failing `rebuild` leaves it whole; a file of the current list opens untouched. Example: Loops (`LOOPS_EARLIER`,
+  `round_runs` gained `'completed'`).
+
 ## What a step failing looks like
 
 `upgrade_failed`: the file is named (and the line, for a journal), and it is exactly as it was.
