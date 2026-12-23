@@ -12,6 +12,7 @@ const base = {
   nowMs: NOW,
   ttlMs: 24 * HOUR,
   gitWorktree: false,
+  insideRepository: false,
   sharedWithLive: false,
 };
 
@@ -115,6 +116,80 @@ describe('ScratchCollector', () => {
     expect(result).toEqual({ ferrets: 1, bytes: 10, failures: 1 });
     expect(folders.nodes.has(`${ROOT}/other/precious`)).toBe(true);
     expect(folders.nodes.has(`${ROOT}/f1/out`)).toBe(true);
+  });
+
+  test('keeps a folder inside a repository: a parent holds .git, a file or a folder, even when forced', async () => {
+    const { folders, collector, stopped } = world();
+    stopped('sub', `${ROOT}/p/repo/feature/packages/app`);
+    folders
+      .dir(`${ROOT}/p/repo/feature`)
+      .file(`${ROOT}/p/repo/feature/.git`, 1)
+      .dir(`${ROOT}/p/repo/feature/packages/app`)
+      .file(`${ROOT}/p/repo/feature/packages/app/edited.ts`, 9);
+    expect((await collector.plan())[0]?.reason).toMatch(/inside a git repository/u);
+    expect(await collector.sweep(true)).toEqual({ ferrets: 0, bytes: 0, failures: 0 });
+    expect(folders.removed).toEqual([]);
+  });
+
+  test('keeps a folder when a parent cannot be read', async () => {
+    const { folders, collector, stopped } = world();
+    stopped('sub', `${ROOT}/p/q`);
+    folders.dir(`${ROOT}/p/q`).file(`${ROOT}/p/q/n`, 3);
+    const list = folders.list.bind(folders);
+    folders.list = async path => {
+      if (path === `${ROOT}/p`) throw new Error('EACCES');
+      return await list(path);
+    };
+    expect(await collector.sweep(true)).toEqual({ ferrets: 0, bytes: 0, failures: 0 });
+    expect(folders.removed).toEqual([]);
+  });
+
+  test('keeps a folder holding a bare repository, and a live ferret above or below it keeps it too', async () => {
+    const bare = world();
+    bare.stopped('b', `${ROOT}/b`);
+    bare.folders.dir(`${ROOT}/b`).dir(`${ROOT}/b/m`);
+    for (const name of ['HEAD', 'objects', 'refs']) bare.folders.file(`${ROOT}/b/m/${name}`, 1);
+    expect(await bare.collector.sweep(true)).toEqual({ ferrets: 0, bytes: 0, failures: 0 });
+
+    for (const live of [`${ROOT}/p`, `${ROOT}/p/q/deep`]) {
+      const { folders, ferrets, collector, stopped } = world();
+      stopped('s', `${ROOT}/p/q`);
+      ferrets.add({ id: ferretId('lead'), state: 'working', folder: live });
+      folders.dir(`${ROOT}/p/q`).file(`${ROOT}/p/q/n`, 3);
+      expect(await collector.sweep(true)).toEqual({ ferrets: 0, bytes: 0, failures: 0 });
+      expect(folders.removed).toEqual([]);
+    }
+  });
+
+  test('looks again right before deleting: a repository or a ferret that appeared after the plan keeps the folder', async () => {
+    const { folders, ferrets, stopped } = world();
+    stopped('s', `${ROOT}/p/q`);
+    folders.dir(`${ROOT}/p/q`).file(`${ROOT}/p/q/n`, 3);
+    let reads = 0;
+    const list = ferrets.list.bind(ferrets);
+    const late = new ScratchCollector({
+      ferrets: {
+        list: async () => {
+          reads += 1;
+          if (reads === 2) ferrets.add({ id: ferretId('lead'), state: 'working', folder: `${ROOT}/p` });
+          return await list();
+        },
+      },
+      worktrees: folders,
+      nowMs: () => NOW,
+      config: () => ({ ...SCRATCH_DEFAULTS, enabled: true }),
+      record: async () => undefined,
+    });
+    expect(await late.sweep(true)).toEqual({ ferrets: 0, bytes: 0, failures: 0 });
+    expect(folders.removed).toEqual([]);
+    expect(reads).toBe(2);
+  });
+
+  test('a folder with no repository above or around it is still reclaimed, forced or not', async () => {
+    const { folders, collector, stopped } = world();
+    stopped('f', `${ROOT}/p/q`);
+    folders.dir(`${ROOT}/p/q`).file(`${ROOT}/p/q/n`, 3);
+    expect(await collector.sweep(true)).toEqual({ ferrets: 1, bytes: 3, failures: 0 });
   });
 
   test('a switched-off sweep does nothing unless forced', async () => {
