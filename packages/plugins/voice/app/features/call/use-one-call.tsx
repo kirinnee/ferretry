@@ -9,6 +9,7 @@ import { useReadAloudController } from '../../hooks/use-read-aloud.ts';
 import type { VoiceModeStore } from '../../lib/voice-mode/voice-mode-state.ts';
 import type { CallBoard } from './call-board.ts';
 import { EndCallAsk } from './end-call-ask.tsx';
+import { useCallName } from './use-call.ts';
 
 export function useOneCall({
   board,
@@ -25,6 +26,8 @@ export function useOneCall({
   /** The ferret of the call that is on, while the person is asked whether to end it for this one. */
   const [other, setOther] = useState<string | null>(null);
   const reader = useReadAloudController();
+  // Live, so a name that arrives or changes while the question is open is the one it shows.
+  const otherName = useCallName(board, other ?? ferretId);
   const start = (): void => {
     const live = board?.live();
     if (live !== undefined && live.ferretId !== ferretId) setOther(live.ferretId);
@@ -40,6 +43,9 @@ export function useOneCall({
   const ask =
     other === null
       ? null
-      : createPortal(<EndCallAsk onCancel={() => setOther(null)} onConfirm={confirm} other={other} />, document.body);
+      : createPortal(
+          <EndCallAsk name={otherName} onCancel={() => setOther(null)} onConfirm={confirm} other={other} />,
+          document.body,
+        );
   return { start, ask };
 }

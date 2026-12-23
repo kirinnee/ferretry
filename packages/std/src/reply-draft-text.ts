@@ -9,9 +9,18 @@
 /** How many normalized characters of the front of a reply decide that a draft and a landed message are the same one. */
 export const DRAFT_COVER_CHARS = 60;
 
+/** A Markdown link or picture, or the front of one the text ends in: a TUI draws its words and not its address. */
+const LINK = /!?\[([^\]\n]{0,400})\]\([^)\n]{0,2000}(?:\)|$)/gu;
+/** A fence row: a TUI draws neither the marks nor the language after them. */
+const FENCE_ROW = /^[ \t]*(?:```|~~~)[^`\n]*$/gmu;
+
 /** `text` reduced to its lowercase letters and digits: what survives a TUI turning markdown into drawn text. */
 export function normalizeForCover(text: string): string {
-  return text.toLowerCase().replaceAll(/[^a-z0-9]/gu, '');
+  return text
+    .replaceAll(FENCE_ROW, '')
+    .replaceAll(LINK, '$1')
+    .toLowerCase()
+    .replaceAll(/[^a-z0-9]/gu, '');
 }
 
 /**
@@ -46,7 +55,12 @@ export interface ReplyTurn {
   /** How many assistant messages with words the turn holds. */
   readonly landed: number;
   readonly newest?: string | undefined;
+  /** The newest replies the records hold, oldest first, of this turn and the ones before it ({@link REPLIES_KEPT} at most). */
+  readonly recent?: readonly string[] | undefined;
 }
+
+/** How many of the newest replies a {@link ReplyTurn} keeps: more than land between two looks at a screen. */
+const REPLIES_KEPT = 8;
 
 /** The newest turn of `records` (oldest first): its start (the last user message with words) and the replies after it. */
 export function replyTurnOf(records: readonly ReplyRecord[]): ReplyTurn | undefined {
@@ -62,7 +76,33 @@ export function replyTurnOf(records: readonly ReplyRecord[]): ReplyTurn | undefi
     landed += 1;
     newest = record.text;
   }
-  return { turn: first.at, landed, newest };
+  const recent = records
+    .flatMap(({ role, text = '' }) => (role === 'assistant' && text.trim() !== '' ? [text] : []))
+    .slice(-REPLIES_KEPT);
+  return { turn: first.at, landed, newest, ...(recent.length === 0 ? {} : { recent }) };
+}
+
+/** What a look at a ferret's screen was under: which draft id, and whether its words were a new reply's. */
+export interface ScreenLook {
+  readonly id: string;
+  readonly fresh: boolean;
+}
+
+/**
+ * One look at the screen, beside the look before it. THE SCREEN MAY BE OLDER THAN THE TRANSCRIPT: replies can land
+ * after it was painted, and then an old reply, or the half of one, stands on it while the id already names the next. So
+ * under a new id the words are `fresh` only once they are neither one of the newest landed replies
+ * ({@link draftIsCovered}) nor the beginning of one, and from then on until the id changes. A new reply that opens like
+ * one of them waits for its first word that differs; one that repeats it shows when it lands.
+ */
+export function lookAtScreen(text: string, turn: ReplyTurn, before: ScreenLook | undefined): ScreenLook {
+  const id = `${turn.turn}:${turn.landed}`;
+  if (before?.id === id && before.fresh) return before;
+  const words = normalizeForCover(text);
+  const late = (turn.recent ?? []).some(
+    reply => draftIsCovered(text, reply) || normalizeForCover(reply).startsWith(words),
+  );
+  return { id, fresh: !late };
 }
 
 /** Whether one character takes two terminal cells (CJK, full-width forms, most emoji). */

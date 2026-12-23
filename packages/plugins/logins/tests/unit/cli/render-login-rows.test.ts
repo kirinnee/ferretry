@@ -85,10 +85,10 @@ describe('renderLoginRow — the budget lines', () => {
     const over = (level: string) =>
       rowOf({ budget: budget({ level, weekly: period({ trigger: 9, hard: 10, spentUsd: 11, level }) }) });
     should(over('over_trigger')).containEql(
-      '  Over its trigger: nothing new starts on it until Sat 00:00; ferrets already on it keep running.',
+      '  Over its trigger: nothing new starts on it until Sat, Nov 7, 12:00 AM UTC; ferrets already on it keep running.',
     );
     should(over('over_hard')).containEql(
-      '  Over its hard limit: its ferrets were stopped and nothing new starts on it until Sat 00:00. Move one with `fz ferret move <id>`.',
+      '  Over its hard limit: its ferrets were stopped and nothing new starts on it until Sat, Nov 7, 12:00 AM UTC. Move one with `fz ferret move <id>`.',
     );
   });
 });

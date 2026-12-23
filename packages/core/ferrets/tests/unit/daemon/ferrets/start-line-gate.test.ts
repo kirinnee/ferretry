@@ -6,6 +6,7 @@ import { ferretId, T0 } from '../../../../contract/testing/index.ts';
 import { createStartGate } from '../../../../daemon/lib/ferrets/start-gate.ts';
 import type { Reservation, ReservationStore } from '../../../../daemon/lib/ferrets/reservations.ts';
 import { StartLine } from '../../../../daemon/lib/ferrets/start-line.ts';
+import { FerretsService } from '../../../../daemon/lib/ferrets/service.ts';
 import { additivesFixture } from './additives-fixture.ts';
 
 const HELD: MachineHold = { reason: 'memory', holdStarts: true, shedOptional: true };
@@ -34,7 +35,7 @@ function reservations(): ReservationStore {
 }
 
 describe('a replayed request id and the start line', () => {
-  test('a retry of a start that is waiting in line answers its ferret and never launches it past the line', async () => {
+  test('a retry while queued or while a restored release is deciding never launches it independently', async () => {
     const f = additivesFixture({ state: 'working' });
     f.ports.stateHomeHolding = async () => undefined;
     // The helper has its own id and callsign: `fern` (the fixture's) is its lead.
@@ -57,8 +58,9 @@ describe('a replayed request id and the start line', () => {
     });
     f.service.bindStartLine(line);
     // A new process: nothing is "launching here", exactly the state after a daemon restart.
+    const store = reservations();
     const gate = createStartGate({
-      reservations: reservations(),
+      reservations: store,
       service: f.service,
       newId: () => kid,
       record: id => f.registry.get(id),
@@ -74,6 +76,47 @@ describe('a replayed request id and the start line', () => {
     expect(await gate.start(request, AGENT_ORIGIN, call)).toEqual(ok({ ferret: kid, replayed: true }));
     expect(f.runner.starts).toBe(0);
     expect(line.size()).toBe(1);
+
+    // A recovery attempt can choose a new free callsign; a name collision must not hide a competing launch.
+    f.ports.newName = () => 'recovered-name';
+    const restored = new FerretsService(f.registry, f.tokens, f.ports);
+    restored.bindStartLine(line);
+    const recovered = createStartGate({
+      reservations: store,
+      service: restored,
+      newId: () => kid,
+      record: id => f.registry.get(id),
+      runnerOf: () => f.runner,
+      queued: id => line.has(id),
+    });
+    const deciding = Promise.withResolvers<void>();
+    const unblock = Promise.withResolvers<void>();
+    let decisions = 0;
+    let probes = 0;
+    f.ports.decide = async () => {
+      if (++decisions === 1) {
+        deciding.resolve();
+        await unblock.promise;
+      }
+      return { allow: true };
+    };
+    f.runner.paneOf = async () => {
+      probes += 1;
+      return 'gone';
+    };
+    const released = restored.releaseQueued(kid);
+    await deciding.promise;
+    const replay = await recovered.start(request, AGENT_ORIGIN, call);
+    const startsDuringDecision = f.runner.starts;
+    unblock.resolve();
+    const outcome = await released;
+    expect(replay).toEqual(ok({ ferret: kid, replayed: true }));
+    expect(startsDuringDecision).toBe(0);
+    expect(probes).toBe(0);
+    expect(decisions).toBe(1);
+    expect(outcome?.result.ok).toBe(true);
+    expect(f.runner.starts).toBe(1);
+    expect(line.has(kid)).toBe(false);
   });
 });
 

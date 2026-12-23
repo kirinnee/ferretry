@@ -117,6 +117,16 @@ export function advance(state: RunState, pages: readonly FlowStep[], answered: R
   return { ...state, at, trail: [...state.trail, state.at], direction: 'forward', visit: state.visit + 1 };
 }
 
+/** The run is over and nothing more is asked: every page without an answer is passed over (rule 7), and the run stands at its end. */
+export const finishRun = (state: RunState, pages: readonly FlowStep[], answered: ReadonlySet<string>): RunState => ({
+  ...state,
+  at: END,
+  trail: [],
+  notNeeded: new Set([...state.notNeeded, ...pages.map(page => page.key).filter(key => !answered.has(key))]),
+  direction: 'forward',
+  visit: state.visit + 1,
+});
+
 /** Goes back to the page the person came from, passing none that has gone since. At the first page it stays. */
 export function retreat(state: RunState): RunState {
   const trail = [...state.trail];

@@ -38,7 +38,7 @@ export type StopKind =
   | 'not-paired';
 
 /** What the page's one main button does. */
-type StopAction = 'pair-again' | 'reload' | 'pair-new';
+type StopAction = 'pair-again' | 'reload' | 'look' | 'pair-new';
 
 export interface StopFacts {
   readonly kind: StopKind;
@@ -58,6 +58,8 @@ export interface StopFacts {
   readonly sameVersion?: string;
   /** For `needs-reload`: both sides are ONE build (equal stamps) yet disagree on a contract: a bug, not fixed by reload or update. */
   readonly sameBuild?: true;
+  /** For `needs-reload`: a reload was seen to bring the app this page runs again (`newer-app.ts`). */
+  readonly newerApp?: 'not-yet' | 'still-not-yet';
 }
 
 export interface MachineStop {
@@ -187,10 +189,19 @@ export function describeStop(facts: StopFacts): MachineStop {
           primary: { action: 'reload', label: 'Reload' },
           reference: buildReference(facts.detail),
         };
+      if (facts.newerApp !== undefined)
+        return {
+          kind: 'needs-reload',
+          headline: 'The new app is not here yet',
+          why: `${name} is newer than this app, and a reload would bring this same app again for now.`,
+          next: `${facts.newerApp === 'still-not-yet' ? 'Looked just now: still not here. ' : ''}This page keeps looking and opens the new app when it is there. If that takes longer than half an hour, ${name} may run a build that has no app on this site.`,
+          primary: { action: 'look', label: 'Look now' },
+          reference: buildReference(facts.detail),
+        };
       return {
         kind: 'needs-reload',
         headline: `This app needs a reload to use ${name}`,
-        why: 'That machine is newer than this app. Reloading gets the new one.',
+        why: 'That machine is newer than this app. A reload gets the new app as soon as this site has it.',
         primary: { action: 'reload', label: 'Reload' },
         reference: buildReference(facts.detail),
       };
@@ -259,6 +270,13 @@ export function stopOf(runtime: ShellRuntime, daemon: string): StopFacts | undef
  * link named (the stop belongs to a machine other than the selected one).
  */
 export const STOP_SETTINGS_HREF = '/settings?from=stop';
+
+/**
+ * Whether these facts are the machine being newer than this app, which a newer app from this site repairs. Not when both
+ * are one build, and not when nothing says which side is older: no newer app need ever come then.
+ */
+export const waitsForNewerApp = (facts: StopFacts): boolean =>
+  facts.kind === 'needs-reload' && facts.sameBuild === undefined && facts.sameVersion === undefined;
 
 /** Whether this address is the stop page's own link, which the recovery page must not redirect away from. */
 export const cameFromStop = (search: string): boolean => new URLSearchParams(search).get('from') === 'stop';

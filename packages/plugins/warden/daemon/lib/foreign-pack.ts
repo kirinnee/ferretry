@@ -4,6 +4,7 @@
  * drift apart unnoticed). The fleet shapes are the smallest structural ones these functions touch.
  */
 import type { RecordedFamily } from '@ferretry/core-ferrets/contract';
+import { zonedWords } from '@ferretry/std';
 import { DEFAULT_WARDEN_STALE_AFTER_MS } from '../../contract/wire.ts';
 import { type PaneLimit, paneLimitHolds } from './foreign-pane-limit.ts';
 
@@ -74,6 +75,8 @@ export interface FleetCredentialView {
   readonly environment?: { readonly missingSecrets?: readonly string[] };
   readonly budget?: {
     readonly level: string;
+    /** The zone the budget's days are counted in (the end is worded in it, named). */
+    readonly timeZone?: string;
     readonly weekly?: BudgetPeriod;
     readonly daily?: BudgetPeriod;
     readonly partial?: true;
@@ -393,7 +396,7 @@ export function runtimeRefusal(
 }
 
 /**
- * "spent $41.20 of its $40.00 daily trigger on this machine; back at 2026-10-31T07:00:00.000Z" — or
+ * "spent $41.20 of its $40.00 daily trigger on this machine; back at Sat 12:00 AM PDT" — or
  * `undefined` when the login's budget holds nothing. The worse period speaks; a tie goes to the longer.
  */
 function overBudget(credential: FleetCredentialView | undefined): string | undefined {
@@ -410,7 +413,7 @@ function overBudget(credential: FleetCredentialView | undefined): string | undef
   const limit = (hard ? view.hard : view.trigger) ?? 0;
   // A floor is said as one: the same rule as the budget page's (Logins' `budgetIsFloor`).
   const floor = budget.partial === true || (budget.unpriced ?? 0) > 0;
-  return `spent ${floor ? 'at least ' : ''}${usdWords(view.spentUsd)} of its ${usdWords(limit)} ${period} ${hard ? 'hard limit' : 'trigger'} on this machine; back at ${view.resetsAt}`;
+  return `spent ${floor ? 'at least ' : ''}${usdWords(view.spentUsd)} of its ${usdWords(limit)} ${period} ${hard ? 'hard limit' : 'trigger'} on this machine; back at ${zonedWords(Date.parse(view.resetsAt), budget.timeZone ?? 'UTC', period === 'weekly')}`;
 }
 
 /** Whether a runtime offers a model, from its catalog when its login reads one, else its model set. */
