@@ -426,10 +426,18 @@
   border-color: var(--warn);
   box-shadow: 0 0 0 2px var(--warn);
 }
+/* On a touch screen the button is still drawn 24 px; the 44 px is its PRESS area: 10 px to each side and over it, but not further under it
+   than the card below begins (28 px under a card with ferrets under it), so it never steals a tap from that card. */
 @media (pointer: coarse) {
   .fy-pk-fold {
-    height: 44px;
-    min-width: 44px;
+    height: 24px;
+    min-height: 24px;
+    min-width: 24px;
+  }
+  .fy-pk-fold::before {
+    content: '';
+    inset: -10px -10px -2px;
+    position: absolute;
   }
 }
 .fy-pk-sr {
@@ -518,10 +526,12 @@
 /* The zoom buttons stand in a strip UNDER the canvas, right, never on a card; the legend is on the left, one short line. */
 .fy-pk-bar {
   align-items: center;
-  background: var(--bg, var(--surface));
-  bottom: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  bottom: 8px;
   display: flex;
-  padding: 6px 0;
+  padding: 6px 10px;
   position: sticky;
   z-index: 2;
   flex-wrap: wrap;
