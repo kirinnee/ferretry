@@ -10,6 +10,8 @@ import { ensureDom, interact, type Mounted, mount, ShellContext } from '@ferretr
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { type ReactNode, useEffect } from 'react';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
+import type { AskDeckSeam } from '../../../../app/features/deck/deck-seam.ts';
+import type { HeldAnswer } from '../../../../app/features/deck/undo-hold.ts';
 import { AGENDA_QUERY } from '../../../../app/lib/ask-find.ts';
 import { AGENDA_CONVERSATION_SLOT } from '../../../../contract/index.ts';
 import { click, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
@@ -49,7 +51,10 @@ const open = async (
     renderers = {},
     before,
     table = tableOf(askWorld()),
+    deck,
   }: {
+    /** Sort quickly: the deck this page is a card of. */
+    deck?: AskDeckSeam;
     /** What the composer says of itself; `null`: it never says anything. */
     usable?: boolean | null;
     renderers?: Record<string, () => ReactNode>;
@@ -121,6 +126,7 @@ const open = async (
           onBack={() => {
             box.closed += 1;
           }}
+          deck={deck}
           runtime={table.runtime}
         />
       </RouterProvider>
@@ -428,6 +434,65 @@ describe('the composer under an open ask', () => {
     expect(root.querySelector('[data-ask-skip]')).not.toBeNull();
   });
 
+  describe('Skip and Not needed', () => {
+    const NOT_NEEDED = { action: 'dismiss', id: 'A1', askVersion: 1 };
+
+    it('Skip goes back and sends nothing: the item stays open, and the words stay in the box', async () => {
+      const { root, box, posts } = await open({ type: 'yesno' });
+      box.draft = 'half a thought';
+      await click(root, '[data-ask-skip]');
+      expect(box.closed).toBe(1);
+      await mounted?.unmount();
+      mounted = null;
+      expect(posts()).toEqual([]);
+      expect(box.draft).toBe('half a thought');
+    });
+
+    it('Not needed asks once more, with the focus on the harmless answer, and sends nothing when it is kept or left', async () => {
+      const { root, posts } = await open({ type: 'yesno' });
+      await interact(() => {
+        const button = root.querySelector<HTMLButtonElement>('[data-ask-not-needed]');
+        button?.click();
+        button?.click();
+      });
+      expect(root.querySelector('[data-ask-closing]')?.textContent).toContain('Close it without an answer?');
+      expect(document.activeElement).toBe(root.querySelector('[data-ask-keep]'));
+      await click(root, '[data-ask-keep]');
+      expect(root.querySelector('[data-ask-closing]')).toBeNull();
+      expect(root.querySelector('[data-ask-not-needed]')).not.toBeNull();
+      await click(root, '[data-ask-not-needed]');
+      await mounted?.unmount();
+      mounted = null;
+      await spin();
+      expect(posts()).toEqual([]);
+    });
+
+    it('closes it once, with the words that were typed', async () => {
+      const { root, box, posts } = await open({ type: 'yesno' });
+      box.draft = 'we moved on';
+      await click(root, '[data-ask-not-needed]');
+      await interact(() => {
+        const button = root.querySelector<HTMLButtonElement>('[data-ask-close-it]');
+        button?.click();
+        button?.click();
+        root.querySelector<HTMLButtonElement>('[data-answer]')?.click();
+      });
+      await spin();
+      expect(posts().map(each => each.body)).toEqual([{ ...NOT_NEEDED, note: 'we moved on' }]);
+      expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Closed as not needed.');
+      expect(box.draft).toBe('');
+    });
+
+    it('takes the question away when the item is rewritten: only words on screen are ever closed', async () => {
+      const { root, posts, world } = await open({ type: 'yesno' });
+      await click(root, '[data-ask-not-needed]');
+      world.daemon.asks.A1 = full(1, { from: FERRET, type: 'yesno', version: 2, title: 'Another question' });
+      await interact(() => world.changed());
+      await waitFor(() => root.querySelector('[data-ask-closing]') === null, 'the question taken away');
+      expect(posts()).toEqual([]);
+    });
+  });
+
   it('still says what was asked once the ask is closed', async () => {
     const { root } = await open({ type: 'reply', state: 'answered', howToResolve: 'What should it be called?' });
     expect(root.querySelector('[data-ask-part="needed"]')?.textContent).toContain('What should it be called?');
@@ -478,5 +543,50 @@ describe('the composer under an open ask', () => {
     await interact(() => (box.props.onReplied as () => void)());
     expect(root.querySelector('[data-ask-hint]')?.textContent).toContain('This stays open until you answer it.');
     expect(posts()).toEqual([]);
+  });
+});
+
+describe('as a card of the sort-quickly deck, with the real composer', () => {
+  const seamOf = () => {
+    const held: HeldAnswer[] = [];
+    const seam: AskDeckSeam = {
+      facts: () => undefined,
+      handle: { current: null },
+      where: 'Home server',
+      hold: (_id, answer) => void held.push(answer),
+      flush: () => undefined,
+      onSending: () => undefined,
+      onSent: () => undefined,
+      onRefused: () => undefined,
+    };
+    return { seam, held };
+  };
+  const BLUE: Parameters<typeof full>[1] = { type: 'choice', options: [{ label: 'Blue' }, { label: 'Red' }] };
+
+  it('swipes a card with an empty box, and a swipe sends nothing while words are in the box', async () => {
+    const { seam, held } = seamOf();
+    const { box, posts, type } = await open(BLUE, undefined, { deck: seam });
+    // Words in the box: the swipe does nothing, nothing is held or sent, and the words are still there.
+    await type('Use the blue one');
+    await spin();
+    expect(seam.handle.current?.answer('choice-0', 'Blue')).toBe(false);
+    expect(held).toHaveLength(0);
+    expect(posts()).toHaveLength(0);
+    expect(box.draft).toBe('Use the blue one');
+    // Emptied: now it is held, still sends nothing, and carries no words.
+    await type('');
+    await spin();
+    expect(seam.handle.current?.answer('choice-0', 'Blue')).toBe(true);
+    expect(held).toHaveLength(1);
+    expect(posts()).toHaveLength(0);
+  });
+
+  it('never swipes with a file or a place in the box, and presses only the answer the finger saw', async () => {
+    const { seam, held } = seamOf();
+    const { box } = await open(BLUE, undefined, { deck: seam });
+    expect(seam.handle.current?.answer('choice-0', 'Red')).toBe(false);
+    box.more = true;
+    expect(seam.handle.current?.answer('choice-0', 'Blue')).toBe(false);
+    expect(held).toHaveLength(0);
   });
 });

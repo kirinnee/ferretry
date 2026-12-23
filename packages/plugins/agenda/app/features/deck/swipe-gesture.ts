@@ -4,7 +4,7 @@
  * - TOUCH ONLY ({@link isTouch}): decided by the gesture's `pointerType`, never by width. A mouse uses the buttons.
  * - NEVER ON A CONTROL ({@link startsOnInteractive}) and never inside a field that is being typed in.
  * - THE DIRECTION LOCKS ONCE, after {@link LOCK_PX} ({@link lockOf}): mostly sideways is a swipe; up or down is the reader
- *   scrolling and is handed to the browser — except a pull DOWN from a body that is already at its top, which is Next,
+ *   scrolling and is handed to the browser — except a pull DOWN from a body that is already at its top, which is Skip,
  *   and anything from the card's head (it does not scroll).
  * - A DRAG MUST TRAVEL {@link swipeThreshold} to commit: a clear distance, never a flick.
  */
@@ -35,7 +35,9 @@ export const startsOnInteractive = (target: EventTarget | null): boolean =>
 export const ownsKeys = (target: EventTarget | null): boolean =>
   target instanceof HTMLElement &&
   (target.isContentEditable ||
-    target.closest('input, textarea, select, [contenteditable="true"], [role="menu"], [role="listbox"]') !== null);
+    target.closest(
+      'input, textarea, select, [contenteditable="true"], [role="menu"], [role="menuitem"], [role="listbox"], [role="dialog"], [role="slider"]',
+    ) !== null);
 
 export type Lock = 'sideways' | 'vertical';
 
