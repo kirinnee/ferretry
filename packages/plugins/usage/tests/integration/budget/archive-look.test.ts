@@ -132,7 +132,16 @@ const settle = async (h: TestHost): Promise<void> => {
     await h.clock.advance(0);
     await Bun.sleep(0);
   }
-  await h.settle();
+  // The background reads (the budget's and the Insights index's) sleep on the test clock: keep it turning until they have settled.
+  let done = false;
+  const settled = h.settle().finally(() => {
+    done = true;
+  });
+  for (let turn = 0; turn < 3_000 && !done; turn += 1) {
+    await h.clock.advance(0);
+    await Bun.sleep(1);
+  }
+  await settled;
 };
 
 const endedFerret = async (h: TestHost, name: string): Promise<FerretId> => {
