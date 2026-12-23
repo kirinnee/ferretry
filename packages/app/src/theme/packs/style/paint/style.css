@@ -343,3 +343,131 @@
     background: var(--pp-fill);
   }
 }
+
+/* ============================================================================
+   PAINT, THE FIRST RUN (owner, 2026-12-23: "make sure the onboarding has the ferret and is the painted grainy feel too").
+   The step pages' own parts wear the paper: the choice cards and lists, the main button, the progress bar. The rules are the paper's:
+   - every edge lies INSIDE its box (a transparent border of the box's own width, the brush drawn from the border-box edge), so nothing
+     moves by a pixel and no outer room is asked for;
+   - under words the fill is calm: no tile, only the colour the part has today; the main button is the one filled brush-stroke button of the parts slice, and the grain is on the bar;
+   - the plain control edge is the floor under the brush, which keeps the edge at about 3:1 or more in every palette (uriel measured 2.9 to 3.3 in three light ones);
+   - CHOSEN stays recognisable with no colour: the fill, the heavier ink and the tick (a filled circle with a check) all stay;
+   - a disabled part, a pill, a field and the focus ring are left exactly as they are.
+   ========================================================================== */
+[data-style='paint']
+:is(.fy-cc__card, .fy-cl__list):not([aria-disabled='true']):where(:not([data-swatch]:not([data-style='paint']) *)) {
+  --pp-fill: linear-gradient(var(--surface-2), var(--surface-2));
+  background:
+    var(--pp-fill) padding-box,
+    var(--pp-bt) 0 0 / 100% var(--pp-ew) no-repeat border-box,
+    var(--pp-bb) 0 100% / 100% var(--pp-ew) no-repeat border-box,
+    var(--pp-bl) 0 0 / var(--pp-ew) 100% no-repeat border-box,
+    var(--pp-br) 100% 0 / var(--pp-ew) 100% no-repeat border-box,
+    linear-gradient(var(--border-strong), var(--border-strong)) border-box;
+  background-blend-mode: normal;
+  border-color: transparent;
+  border-radius: var(--pp-cut-lg);
+}
+[data-style='paint']
+  .fy-cc__card:not([aria-disabled='true']):hover:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  --pp-fill: linear-gradient(var(--surface-3), var(--surface-3));
+}
+[data-style='paint']
+  .fy-cc__card[data-selected='true']:not([aria-disabled='true']):where(
+    :not([data-swatch]:not([data-style='paint']) *)
+  ) {
+  --pp-fill: linear-gradient(var(--accent-soft), var(--accent-soft));
+  background:
+    var(--pp-fill) padding-box,
+    var(--pp-bt) 0 0 / 100% var(--pp-ew) no-repeat border-box,
+    var(--pp-bb) 0 100% / 100% var(--pp-ew) no-repeat border-box,
+    var(--pp-bl) 0 0 / var(--pp-ew) 100% no-repeat border-box,
+    var(--pp-br) 100% 0 / var(--pp-ew) 100% no-repeat border-box,
+    linear-gradient(var(--accent), var(--accent)) border-box;
+  background-blend-mode: normal;
+}
+
+/* THE MAIN BUTTON: abhinav's one filled button (feat/paint-parts, "4. THE ONE FILLED BUTTON"), word for word, scoped to the step pages' foot. One look in
+   the app, not two: when the parts slice lands, this copy goes. No grain under the words; a disabled or busy one is untouched. */
+[data-style='paint']
+  .fy-spf__footer
+  .kt-btn[data-variant='primary']:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']):where(
+    :not([data-swatch]:not([data-style='paint']) *)
+  ) {
+  border-radius: var(--pp-stroke);
+  background-image:
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 20%, transparent), transparent 72%),
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 20%, transparent), transparent 72%),
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 20%, transparent), transparent 72%),
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 20%, transparent), transparent 72%),
+    linear-gradient(
+      172deg,
+      color-mix(in srgb, var(--surface) 9%, transparent),
+      transparent 55%,
+      color-mix(in srgb, var(--fg) 17%, transparent)
+    );
+  background-size:
+    44% 2px,
+    30% 1.5px,
+    52% 2px,
+    20% 1.5px,
+    auto;
+  background-position:
+    9% 13%,
+    40% 87%,
+    3% 91%,
+    62% 9%,
+    0 0;
+  background-repeat: no-repeat;
+}
+/* The inner shade is the button's own shadow; a keyboard focus and a press have their own (the surface band inside the ring, the pressed shadow), so it stays out of their way. */
+[data-style='paint']
+  .fy-spf__footer
+  .kt-btn[data-variant='primary']:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']):not(
+    :focus-visible
+  ):not(:active):where(:not([data-swatch]:not([data-style='paint']) *)) {
+  box-shadow: inset 0 0 8px color-mix(in srgb, var(--fg) 24%, transparent);
+}
+
+/* THE PROGRESS BAR: the filled steps carry the grain (they hold no words); the unfilled ones stay the plain hairline colour. */
+[data-style='paint']
+.fy-sp-progress__segment:is([data-state='done'], [data-state='current']):where(
+  :not([data-swatch]:not([data-style='paint']) *)
+) {
+  background-image: var(--pp-grain);
+  background-size: var(--pp-grain-size);
+  background-blend-mode: overlay;
+}
+
+/* PLAIN WHERE ASKED: less transparency, more contrast, forced colours. The plain edge and fill, no tiles. Last in the file on purpose:
+   a rule above this line cannot win over it by position. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  [data-style='paint']
+    :is(.fy-cc__card, .fy-cl__list):not([aria-disabled='true']):where(:not([data-swatch]:not([data-style='paint']) *)) {
+    background: var(--surface-2);
+    background-image: none;
+    border-color: var(--border-strong);
+  }
+  [data-style='paint']
+    .fy-cc__card:not([aria-disabled='true']):hover:where(:not([data-swatch]:not([data-style='paint']) *)) {
+    background: var(--surface-3);
+    border-color: var(--muted);
+  }
+  [data-style='paint']
+    .fy-cc__card[data-selected='true']:not([aria-disabled='true']):where(
+      :not([data-swatch]:not([data-style='paint']) *)
+    ) {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+  }
+  [data-style='paint']
+    .fy-spf__footer
+    .kt-btn[data-variant='primary']:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']):where(
+      :not([data-swatch]:not([data-style='paint']) *)
+    ) {
+    background-image: none;
+  }
+  [data-style='paint'] .fy-sp-progress__segment:where(:not([data-swatch]:not([data-style='paint']) *)) {
+    background-image: none;
+  }
+}
