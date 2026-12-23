@@ -29,20 +29,26 @@ describe('mcpServers refuses what it cannot hand an agent, in one sentence each'
 
 describe('agentCommand takes only canonical absolute words', () => {
   test('a relative or dotted path is refused, a canonical one is the closed command', () => {
-    expect(() => agentCommand('free', 'relative/home', '/opt/fy')).toThrow('canonical absolute private home');
-    expect(() => agentCommand('free', '/home/x', '/opt/../fy')).toThrow('canonical absolute fy program path');
-    expect(agentCommand('strict', '/home/x', '/opt/fy').slice(-4)).toEqual([
+    expect(() => agentCommand('free', 'relative/home', '/opt/fy', [], '/five')).toThrow(
+      'canonical absolute private home',
+    );
+    expect(() => agentCommand('free', '/home/x', '/opt/fy', [], '../five')).toThrow('canonical absolute state home');
+    expect(() => agentCommand('free', '/home/x', '/opt/../fy', [], '/five')).toThrow(
+      'canonical absolute fy program path',
+    );
+    expect(agentCommand('strict', '/home/x', '/opt/fy', [], '/five').slice(-5)).toEqual([
+      'FY_HOME=/five',
       'FY_AGENT_MODE=strict',
       'FY_AGENT_HOME=/home/x',
       '/opt/fy',
       'acp',
     ]);
-    expect(agentCommand('strict', '/home/x', '/opt/fy', ['/s/turns', '/s/channel']).slice(-3)).toEqual([
+    expect(agentCommand('strict', '/home/x', '/opt/fy', ['/s/turns', '/s/channel'], '/five').slice(-3)).toEqual([
       'FY_AGENT_READABLE=/s/turns:/s/channel',
       '/opt/fy',
       'acp',
     ]);
-    expect(() => agentCommand('free', '/home/x', '/opt/fy', ['/s/a:/etc'])).toThrow(
+    expect(() => agentCommand('free', '/home/x', '/opt/fy', ['/s/a:/etc'], '/five')).toThrow(
       'canonical absolute hand-off folder',
     );
   });

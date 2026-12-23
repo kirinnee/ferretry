@@ -52,11 +52,15 @@ describe('the masker', () => {
       FY_TOKEN: 'fy-token-value-1',
       OTHER_TOKEN: 'other-token-value',
     };
-    expect(bashEnvironment({ shellEnv })).toEqual({
-      FY_SESSION_TOKEN: 'session-token-value',
-      FY_TOKEN: 'fy-token-value-1',
-    });
-    expect(bashEnvironment({ shellEnv, secretEnvNames: ['FY_TOKEN'] }).FY_TOKEN).toBeUndefined();
+    const own = { FY_SESSION_TOKEN: 'session-token-value' };
+    expect(bashEnvironment({ shellEnv })).toEqual(own);
+    // The agent names every credential variable a secret, so each is masked; the ferret's own one stays all the same.
+    expect(bashEnvironment({ shellEnv, secretEnvNames: ['FY_TOKEN', 'FY_SESSION_TOKEN'] })).toEqual(own);
+    const older = { FY_SESSION_BOARD_CAPABILITY: 'fys_board-value' };
+    expect(bashEnvironment({ shellEnv: older, secretEnvNames: Object.keys(older) })).toEqual(older);
+    expect(createMasker({ shellEnv: older, secretEnvNames: Object.keys(older) }).apply('a fys_board-value')).toBe(
+      'a [redacted:FY_SESSION_BOARD_CAPABILITY]',
+    );
     expect(createMasker({ shellEnv }).apply('a session-token-value b fy-token-value-1')).toBe(
       'a [redacted:FY_SESSION_TOKEN] b [redacted:FY_TOKEN]',
     );

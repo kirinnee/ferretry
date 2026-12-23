@@ -26,7 +26,9 @@ describe('the masker', () => {
     expect(isDroppedFromShell('PLAIN', { secretEnvNames: ['PLAIN'] })).toBe(true);
     expect(isDroppedFromShell('MY_SERVICE_SECRET', {})).toBe(true);
     expect(isDroppedFromShell('FY_SESSION_TOKEN', {})).toBe(false);
-    expect(isDroppedFromShell('FY_TOKEN', {})).toBe(false);
+    // The ferret's own credential stays though the agent names it a secret (so that it is masked); the owner's never does.
+    expect(isDroppedFromShell('FY_SESSION_TOKEN', { secretEnvNames: ['FY_SESSION_TOKEN'] })).toBe(false);
+    expect(isDroppedFromShell('FY_TOKEN', {})).toBe(true);
     expect(isDroppedFromShell('FY_TOKEN', { secretEnvNames: ['FY_TOKEN'] })).toBe(true);
   });
 
