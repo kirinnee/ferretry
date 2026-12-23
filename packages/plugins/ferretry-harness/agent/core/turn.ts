@@ -6,6 +6,7 @@
  * Per tool: announce (`tool-call`) → ask the person when its kind can change something → `tool-start` (fsync) → run →
  * `tool-result` (fsync). A crash after `tool-start` leaves the tool's effect unknown; a resume says so and never runs it again.
  */
+import { withoutPictures } from './handoff.ts';
 import { historyBody } from './history-diff.ts';
 import { allowed, needsAsk, titleOf } from './permission.ts';
 import { boundInput } from './updates.ts';
@@ -19,6 +20,8 @@ import type {
   Effort,
   ModeDriver,
   ModelEvent,
+  ModelMessage,
+  ModelRequest,
   PrepareCallInput,
   ProviderAdapter,
   ProviderError,
@@ -65,7 +68,13 @@ const TOOL_CANCELLED = 'cancelled before it ran';
 const TURN_CANCELLED = 'not run — the turn was cancelled first';
 const REJECTED = 'the person did not allow this tool call';
 
-export async function runTurn(deps: TurnDeps, prompt: string, signal: AbortSignal): Promise<TurnResult> {
+/** `opened` is what the model is given instead of `prompt` (`openHandoff`); the chat and the runner's record keep the prompt as sent. */
+export async function runTurn(
+  deps: TurnDeps,
+  prompt: string,
+  signal: AbortSignal,
+  opened?: ModelMessage,
+): Promise<TurnResult> {
   const { log, driver, limits } = deps;
   const totals = { inputTokens: 0, outputTokens: 0, costUsd: 0 };
   const startedAt = deps.now();
@@ -80,6 +89,8 @@ export async function runTurn(deps: TurnDeps, prompt: string, signal: AbortSigna
   log.emit({ kind: 'turn', state: 'started' }, false);
   // The person's words are durable before anything else happens.
   log.emit({ kind: 'user', text: prompt }, true);
+  if (opened !== undefined)
+    log.emit({ kind: 'history', keep: log.conversation.messages.length - 1, append: [opened as never] }, true);
   const emergency = { compacted: false };
 
   for (let step = 1; step <= limits.maxSteps; step += 1) {
@@ -139,6 +150,8 @@ async function modelStep(
 ): Promise<ModelStepOutcome> {
   const { log, driver, provider } = deps;
   let offered = false;
+  /** The refused request again, its pictures taken out. The history loses them only when THIS call is accepted. */
+  let bare: ModelRequest | undefined;
   for (;;) {
     const input = log.conversation.messages;
     const buffer = new ChunkBuffer(log, deps.flushMs ?? FLUSH_MS);
@@ -146,31 +159,34 @@ async function modelStep(
     let stopped: { readonly reason: ModelStop; readonly message: readonly AssistantPart[] } | undefined;
     let text = '';
     let startedAt = log.nextSeq;
+    let asked = bare;
     try {
       // A mode that throws here ends the turn like a provider failure does: journaled `ended`, with its sentence.
-      const prepared = await driver.prepareCall({
-        messages: input,
-        step,
-        maxSteps: deps.limits.maxSteps,
-        signal,
-        ...counts(log),
-      });
-      // Only what CHANGED is journaled: a mode hands back a fresh array every call, and writing it whole each step is quadratic.
-      const changed = historyBody(input, prepared.messages, prepared.compaction);
-      if (changed !== undefined) log.emit(changed, true);
-      // A retry is allowed only while nothing of THIS attempt reached the chat: the history line above is not part of it.
-      startedAt = log.nextSeq;
-      const request = {
-        system: prepared.system ?? (await driver.system(deps.env)),
-        // A snapshot: the live view grows as the turn goes on, and a request already handed to a provider must not.
-        messages: [...log.conversation.messages],
-        tools: deps.tools.list(),
-        model: deps.env.model,
-        sessionId: deps.env.sessionId,
-        ...(prepared.toolChoice === undefined ? {} : { toolChoice: prepared.toolChoice }),
-        ...(deps.env.effort === undefined ? {} : { effort: deps.env.effort as Effort }),
-      };
-      for await (const event of provider.stream(request, signal)) {
+      if (asked === undefined) {
+        const prepared = await driver.prepareCall({
+          messages: input,
+          step,
+          maxSteps: deps.limits.maxSteps,
+          signal,
+          ...counts(log),
+        });
+        // Only what CHANGED is journaled: a mode hands back a fresh array every call, and writing it whole each step is quadratic.
+        const changed = historyBody(input, prepared.messages, prepared.compaction);
+        if (changed !== undefined) log.emit(changed, true);
+        // A retry is allowed only while nothing of THIS attempt reached the chat: the history line above is not part of it.
+        startedAt = log.nextSeq;
+        asked = {
+          system: prepared.system ?? (await driver.system(deps.env)),
+          // A snapshot: the live view grows as the turn goes on, and a request already handed to a provider must not.
+          messages: [...log.conversation.messages],
+          tools: deps.tools.list(),
+          model: deps.env.model,
+          sessionId: deps.env.sessionId,
+          ...(prepared.toolChoice === undefined ? {} : { toolChoice: prepared.toolChoice }),
+          ...(deps.env.effort === undefined ? {} : { effort: deps.env.effort as Effort }),
+        };
+      }
+      for await (const event of provider.stream(asked, signal)) {
         if (signal.aborted) break;
         const done = absorb(event, buffer, seen, startedAt, log, deps.env, totals);
         if (done !== undefined) stopped = done;
@@ -180,7 +196,7 @@ async function modelStep(
       buffer.flush();
       if (signal.aborted) return { cancelled: true, text };
       // Only an attempt that put nothing in the chat may be run again: a retry after text would say it twice.
-      if (log.nextSeq === startedAt) {
+      if (log.nextSeq === startedAt && bare === undefined) {
         const kind = (error as { kind?: unknown } | null)?.kind;
         if (kind === 'bad-request' && !offered && driver.onProviderError !== undefined) {
           offered = true;
@@ -197,6 +213,15 @@ async function modelStep(
             continue;
           }
         }
+        // The mode had no answer. A model that takes no pictures, or a request they make too large, is refused whole: ask once without them.
+        const plain =
+          asked !== undefined && (kind === 'bad-request' || kind === 'not-found' || kind === 'context-length')
+            ? withoutPictures(asked.messages)
+            : undefined;
+        if (asked !== undefined && plain !== undefined) {
+          bare = { ...asked, messages: plain };
+          continue;
+        }
       }
       const sentence = oneSentence(error);
       log.emit({ kind: 'text', text: `\n[error] ${sentence}\n` }, false);
@@ -205,6 +230,9 @@ async function modelStep(
     }
     buffer.flush();
     if (signal.aborted) return { cancelled: true, text };
+    // Accepted without the pictures: every later request would be refused with them, so now they leave the history.
+    const kept = bare === undefined ? undefined : historyBody(log.conversation.messages, bare.messages, undefined);
+    if (kept !== undefined) log.emit(kept, true);
     const { parts, calls } = seen.settle(stopped?.message, text);
     return { cancelled: false, text, parts, calls, stop: stopped?.reason ?? (calls.length > 0 ? 'tool-use' : 'end') };
   }

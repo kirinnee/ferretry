@@ -86,6 +86,8 @@ export function createVoiceModeStore(mint: () => string = newVoiceSession): Voic
         was.outcome?.turn === status.outcome?.turn &&
         was.outcome?.sentence === status.outcome?.sentence &&
         was.reconnecting === status.reconnecting &&
+        was.micStarting === status.micStarting &&
+        was.micPaused === status.micPaused &&
         was.behind === status.behind
       )
         return;

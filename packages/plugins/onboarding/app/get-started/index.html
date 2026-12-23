@@ -143,6 +143,23 @@
         color: var(--lime-deep);
         font-style: italic;
       }
+      /* The ferret waves beside the heading, as it does on every first-run page of the app: one drawing the landing page already
+         serves, no script. It sits at the end of the heading's row and never adds a row. */
+      .hero-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .hero-head h1 {
+        min-width: 0;
+      }
+      .hero-ferret {
+        flex: none;
+        width: clamp(64px, 17vw, 150px);
+        height: auto;
+        margin-top: clamp(4px, 1vw, 12px);
+      }
       .intro {
         max-width: 640px;
         margin-bottom: 0;
@@ -563,7 +580,10 @@
       <section class="hero" aria-labelledby="title">
         <div class="frame">
           <p class="eyebrow">Get started</p>
-          <h1 id="title">One command to <span>your fleet</span></h1>
+          <div class="hero-head">
+            <h1 id="title">One command to <span>your fleet</span></h1>
+            <img class="hero-ferret" src="/landing/f-wave.svg" alt="" width="136" height="150" decoding="async" />
+          </div>
           <p class="intro">
             Install Ferretry where Claude Code or Codex runs, then run <code>fy onboard</code> to check the first-run
             steps. Use <code>fy runtime scan</code> to inspect your setup, then <code>fy runtime link claude</code> or

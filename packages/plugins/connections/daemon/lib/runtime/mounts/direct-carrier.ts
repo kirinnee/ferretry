@@ -45,6 +45,7 @@ import { ApiError } from '@ferretry/kernel/contract';
 import type { Arrival, CarrierKey, SocketRoute } from '@ferretry/kernel/contract';
 import {
   DIRECT_GUESTS_PER_PEER,
+  DIRECT_PROVED_PER_PEER,
   DIRECT_UPGRADE_WINDOW_MS,
   DIRECT_UPGRADES_PER_PEER,
   type DirectCarrierDependencies,
@@ -78,6 +79,8 @@ interface Reservation {
   /** What the guest bounds key by: the address's network, so an IPv6 /64 is one address. */
   readonly network: string;
   proved: boolean;
+  /** The window this upgrade spent one place of: the place goes back when the session proves a device. */
+  readonly window: PeerWindow;
   /** Admitted by the kernel as a public-registry guest: held on the guest bounds, not the unproven ones. */
   guest: boolean;
   released: boolean;
@@ -132,6 +135,8 @@ function boundedRoute(deps: DirectCarrierDependencies, carrier: CarrierKey): Soc
   const guests: Reservation[] = [];
   const guestsByNetwork = new Map<string, number>();
   const peers = new Map<string, PeerWindow>();
+  /** The sessions each address proved in a window: counted at the proof, on a roof of their own. */
+  const provedWindows = new Map<string, PeerWindow>();
   /** The guests each address's network was admitted in a window: decided at the claim, never at the upgrade. */
   const guestWindows = new Map<string, PeerWindow>();
 
@@ -142,15 +147,17 @@ function boundedRoute(deps: DirectCarrierDependencies, carrier: CarrierKey): Soc
   };
 
   /** Spends one of this peer's allowance. Called only for an upgrade (or guest) that was admitted. */
-  const spend = (windows: Map<string, PeerWindow>, peer: string, now: number): void => {
+  const spend = (windows: Map<string, PeerWindow>, peer: string, now: number): PeerWindow => {
     const window = windows.get(peer);
     if (window !== undefined && now - window.startedAtMs < DIRECT_UPGRADE_WINDOW_MS) {
       window.upgrades += 1;
-      return;
+      return window;
     }
     if (windows.size >= MAX_REMEMBERED_PEERS)
       for (const [key, value] of windows) if (now - value.startedAtMs >= DIRECT_UPGRADE_WINDOW_MS) windows.delete(key);
-    windows.set(peer, { startedAtMs: now, upgrades: 1 });
+    const opened = { startedAtMs: now, upgrades: 1 };
+    windows.set(peer, opened);
+    return opened;
   };
 
   /** No longer counted against this address's unproven sockets (a guest has its own per-address bound). */
@@ -281,10 +288,13 @@ function boundedRoute(deps: DirectCarrierDependencies, carrier: CarrierKey): Soc
         throw new ApiError(429, 'this address already has sessions waiting to prove a device', 'rendezvous_busy');
       if (live >= MAX_DIRECT_SESSIONS && unproven.length === 0)
         throw new ApiError(429, 'this daemon is carrying as many direct sessions as it allows', 'rendezvous_busy');
-      if (!mayUpgrade(peers, peer, now, DIRECT_UPGRADES_PER_PEER))
+      if (
+        !mayUpgrade(peers, peer, now, DIRECT_UPGRADES_PER_PEER) ||
+        !mayUpgrade(provedWindows, peer, now, DIRECT_PROVED_PER_PEER)
+      )
         throw new ApiError(429, 'too many direct sessions from this address; wait a minute', 'rendezvous_busy');
       // Admitted. Only now is the peer's budget spent and room made.
-      spend(peers, peer, now);
+      const window = spend(peers, peer, now);
       // A guest sits in the same list as every socket that proved nothing, so the oldest of them, guest or not, gives way.
       if (live >= MAX_DIRECT_SESSIONS || unproven.length >= MAX_DIRECT_UNPROVEN_SESSIONS) evictOldest();
       const reservation: Reservation = {
@@ -292,6 +302,7 @@ function boundedRoute(deps: DirectCarrierDependencies, carrier: CarrierKey): Soc
         bounded,
         network: ipNetwork(peer) ?? peer,
         proved: false,
+        window,
         guest: false,
         released: false,
         evicted: false,
@@ -304,6 +315,11 @@ function boundedRoute(deps: DirectCarrierDependencies, carrier: CarrierKey): Soc
       const prove = (): void => {
         if (reservation.proved || reservation.released) return;
         reservation.proved = true;
+        // The upgrade window is for arrivals nobody vouched for: the kernel checked this one's signature, so the place it
+        // spent goes back, to the window it was spent in, and it counts under the roof for proved sessions instead. Without
+        // this a few reloads of a paired browser used the window up, and every session was refused until the minute ended.
+        reservation.window.upgrades -= 1;
+        spend(provedWindows, reservation.peer, deps.clock.now());
         leaveUnproven(reservation);
       };
       let attached = false;

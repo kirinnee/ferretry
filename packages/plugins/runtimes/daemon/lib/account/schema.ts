@@ -33,6 +33,7 @@ import { RUNTIME_CHANNELS } from '@ferretry/core-ferrets/contract';
 import { SECRET_REFERENCE_SOURCE } from '@ferretry/core-vault/contract';
 import { z } from 'zod';
 import { ITEM_NAME_PATTERN } from '../../../contract/config.ts';
+import { RuntimeLabelSchema } from '../../../contract/label.ts';
 import { AliasSchema, EnvSchema, SafeNameSchema, UsageSchema } from '../config.ts';
 import { isLoopbackHost } from '../foreign.ts';
 import { kindOrUndefined } from '../harness-kind.ts';
@@ -155,6 +156,11 @@ const MACHINE_SHAPE = {
    * stay stopped. Read when the daemon starts.
    */
   autoResume: z.boolean().default(true),
+  /**
+   * Logins whose runtime the owner removed (`runtimes.yaml` `withoutRuntime`): nothing is derived for them until a runtime is
+   * added on one. Left out is none.
+   */
+  withoutRuntime: z.array(NonEmptyString).optional(),
   /**
    * "Agenda check" (docs/agenda.md): when a top-level ferret's turn ends on a
    * reply that asks the owner to act and the turn raised no agenda item or notice for it, the daemon sends the
@@ -744,6 +750,8 @@ const RuntimeSchema = z.strictObject({
   compactAt: CompactAtSchema.optional(),
   /** How this runtime's ferrets are talked to (CORE-43 reads it). Left out is `default`. */
   channel: z.enum(RUNTIME_CHANNELS).optional(),
+  /** The name shown for this runtime (the file's `label`); the file name stays its id. */
+  label: RuntimeLabelSchema.optional(),
   /** Set when the owner typed this runtime's name (not one an import or the app made); it is then shown as typed. */
   namedByOwner: z.literal(true).optional(),
   /** The source's origin key for this runtime, set by Clone: how a repeat copy finds it again. */

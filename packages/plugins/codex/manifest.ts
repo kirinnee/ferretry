@@ -18,7 +18,7 @@ import {
 import { cap } from '@ferretry/core-gate/contract';
 import { FerretsChanged, FerretsPort, Harnesses, StartDecide } from '@ferretry/core-ferrets/contract';
 import { CODEX_LAUNCH_RECORD_KEY, LaunchRecords } from '@ferretry/plugin-conversation/contract';
-import { LoginChanged, LoginsPort } from '@ferretry/plugin-logins/contract';
+import { LoginChanged, LoginsHarnessPrograms, LoginsPort } from '@ferretry/plugin-logins/contract';
 import {
   PROFILE_COMPONENTS_KEY,
   ProfileCodexHooksSource,
@@ -169,6 +169,8 @@ export default definePlugin({
       { hook: StartDecide },
       // Conversation reads this launch's record for a pane ferret's pending call (it names no harness plugin: a `uses` edge would be a cycle).
       { hook: LaunchRecords, key: CODEX_LAUNCH_RECORD_KEY },
+      // Logins runs `codex` for a sign-in and a renewal and asks here where it is: the same lookup every start uses.
+      { hook: LoginsHarnessPrograms, key: CODEX },
       { hook: ProfileCodexSettingsSource, key: PROFILE_COMPONENTS_KEY },
       { hook: ProfileCodexHooksSource, key: PROFILE_COMPONENTS_KEY },
       // The Warden clears the screens this plugin draws by rules that live here (`daemon/dialog-rules.ts`).

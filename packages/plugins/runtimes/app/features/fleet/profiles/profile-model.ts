@@ -26,6 +26,7 @@ import {
   type ProfileScope,
   type ResolvedEntry,
   type RuntimeView,
+  modelWords,
 } from '../../../../contract/index.ts';
 import type { AccountCatalog } from '../components/account-catalog.ts';
 import { type CatalogHarness, COMPONENT_KINDS, counted, listed, SCOPE_WORDS } from '../components/component-model.ts';
@@ -61,6 +62,8 @@ export interface ProfileItem {
   readonly scope: HarnessScope | 'mixed';
   /** A component's: how many runtimes use it through a profile. A profile in the library has none. */
   readonly usedByRuntimes?: number;
+  /** A list of models: the one a ferret starts on, in words. */
+  readonly startsOn?: string;
 }
 
 const COMPONENT_KIND_SET: ReadonlySet<string> = new Set(COMPONENT_KINDS);
@@ -90,6 +93,7 @@ export function libraryItems(catalog: AccountCatalog, editing?: string): readonl
       name: component.name,
       scope: component.scope,
       usedByRuntimes: component.usedBy.runtimes.length,
+      ...(component.detail.kind === 'modelSets' ? { startsOn: modelWords(component.detail.default) } : {}),
     })),
     ...catalog.profiles.profiles
       .filter(profile => profile.name !== editing)
@@ -102,15 +106,20 @@ export function libraryItems(catalog: AccountCatalog, editing?: string): readonl
   ];
 }
 
-/** The library narrowed by what was typed (name or kind) and by the kind menu. */
+/**
+ * The library narrowed by what was typed (name or kind) and by the kind menu. `kinds` is a section's own
+ * kinds (an empty or absent list means no narrowing), so a section's Add shows only what belongs to it.
+ */
 export function filterLibrary(
   items: readonly ProfileItem[],
   query: string,
   kind: ItemKind | 'all',
+  kinds?: readonly ItemKind[],
 ): readonly ProfileItem[] {
   const needle = query.trim().toLowerCase();
   return items.filter(
     item =>
+      (kinds === undefined || kinds.length === 0 || kinds.includes(item.kind)) &&
       (kind === 'all' || item.kind === kind) &&
       (needle === '' ||
         item.name.toLowerCase().includes(needle) ||
@@ -267,6 +276,141 @@ export const RESOLVED_FIELD_WORDS: Readonly<Record<ResolvedEntry['field'], strin
 
 /** The name a reference is shown by: the component's or profile's own name. */
 export const itemName = (reference: string): string => parseItem(reference).name;
+
+// ── The first view: plain sections ───────────────────────────────────────────────────────────────
+
+type SectionKey = 'model' | 'instructions' | 'tools' | 'settings' | 'profiles';
+
+/** One section of the first view: its words, and the kinds its Add offers. */
+export interface ProfileSectionDef {
+  readonly key: SectionKey;
+  readonly title: string;
+  readonly blurb: string;
+  readonly empty: string;
+  readonly addLabel: string;
+  readonly kinds: readonly ItemKind[];
+}
+
+/** The sections, always in this order. An item the library does not know sits under Settings and hooks, where it can still be removed. */
+export const PROFILE_SECTIONS: readonly ProfileSectionDef[] = [
+  {
+    key: 'model',
+    title: 'Model',
+    blurb: 'Which model the ferret runs on.',
+    empty: 'The tool picks the model.',
+    addLabel: 'Add a model',
+    kinds: ['modelSets'],
+  },
+  {
+    key: 'instructions',
+    title: 'Instructions',
+    blurb: 'What the ferret is told before it starts.',
+    empty: 'None. Ferrets work without extra instructions.',
+    addLabel: 'Add instructions',
+    kinds: ['instructions'],
+  },
+  {
+    key: 'tools',
+    title: 'Tools',
+    blurb: 'What the ferret can reach and use.',
+    empty: 'None.',
+    addLabel: 'Add a tool',
+    kinds: ['mcp', 'skills'],
+  },
+  {
+    key: 'settings',
+    title: 'Settings and hooks',
+    blurb: 'How the tool behaves, and what runs on its events.',
+    empty: 'None.',
+    addLabel: 'Add a setting or hook',
+    kinds: ['settings', 'hooks'],
+  },
+  {
+    key: 'profiles',
+    title: 'Taken from another profile',
+    blurb: 'Everything in another profile, added as it is.',
+    empty: 'None.',
+    addLabel: 'Add another profile',
+    kinds: ['profile'],
+  },
+];
+
+/** One row of a section: the item, and where it sits in the contents (what Remove takes out). */
+interface SectionRow {
+  readonly item: ProfileItem;
+  readonly index: number;
+}
+
+export interface SectionView {
+  readonly section: ProfileSectionDef;
+  readonly rows: readonly SectionRow[];
+}
+
+const sectionOf = (kind: ItemKind): SectionKey =>
+  PROFILE_SECTIONS.find(each => each.kinds.includes(kind))?.key ?? 'settings';
+
+/**
+ * The contents filed under their sections. The last section is left out unless it holds something or the
+ * library has another profile to take from.
+ */
+export function sectionViews(items: readonly ProfileItem[], library: readonly ProfileItem[]): readonly SectionView[] {
+  const views = PROFILE_SECTIONS.map(section => ({
+    section,
+    rows: items.flatMap((item, index) => (sectionOf(item.kind) === section.key ? [{ item, index }] : [])),
+  }));
+  const offersProfiles = library.some(each => each.kind === 'profile');
+  return views.filter(view => view.section.key !== 'profiles' || view.rows.length > 0 || offersProfiles);
+}
+
+const KIND_QUIET: Readonly<Partial<Record<ItemKind, string>>> = {
+  mcp: 'MCP server',
+  skills: 'Skill',
+  settings: 'Settings',
+  hooks: 'Hook',
+  unknown: 'Not in the library',
+};
+
+const TOOL_QUIET: Readonly<Record<string, string>> = {
+  'claude-code': 'Claude only',
+  codex: 'Codex only',
+  mixed: 'Mixed',
+};
+
+/** The quiet words after an item's name: what it is where the section does not say, and the one tool it is bound to. */
+export const quietWords = (item: ProfileItem): string =>
+  [
+    KIND_QUIET[item.kind],
+    item.startsOn === undefined ? undefined : `starts on ${item.startsOn}`,
+    TOOL_QUIET[item.scope],
+  ]
+    .filter(each => each !== undefined)
+    .join(' · ');
+
+/** "‹A› wins over ‹B› for ‹key›": one plain line per pair, from the overrides the daemon reported. */
+export function winLines(
+  items: readonly ProfileItem[],
+  chips: ReadonlyMap<string, readonly OverrideChip[]>,
+): readonly string[] {
+  return items.flatMap(item => {
+    const own = chips.get(item.reference) ?? [];
+    const losers = [...new Set(own.map(chip => chip.over))];
+    return losers.map(
+      over =>
+        `${item.name} wins over ${itemName(over)} for ${listed(own.filter(chip => chip.over === over).map(chip => chip.key))}`,
+    );
+  });
+}
+
+/** The closed Order fold's one line: "7 items, 2 override another". */
+export function orderSummary(
+  items: readonly ProfileItem[],
+  chips: ReadonlyMap<string, readonly OverrideChip[]>,
+): string {
+  if (items.length === 0) return 'No items';
+  const winners = items.filter(item => chips.has(item.reference)).length;
+  const base = counted(items.length, 'item');
+  return winners === 0 ? base : `${base}, ${winners} ${winners === 1 ? 'overrides' : 'override'} another`;
+}
 
 // ── Saving ───────────────────────────────────────────────────────────────────────────────────────
 

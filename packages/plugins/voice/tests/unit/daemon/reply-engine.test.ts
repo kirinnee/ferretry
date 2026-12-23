@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { REPLY_SPEAKER_ID, ReplyVoiceViewSchema, VoiceEngineError } from '../../../contract/index.ts';
+import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
 import { REPLY_FILES, REPLY_ROLES, type ReplyFile } from '../../../daemon/lib/reply/catalog.ts';
 import { REPLY_IDLE_UNLOAD, ReplyVoiceEngine } from '../../../daemon/lib/reply/engine.ts';
 import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
@@ -190,6 +191,19 @@ describe('the reply voice: install', () => {
     await engine.settled();
     expect((await engine.view()).state).toBe('failed');
     expect(threads[0]?.terminated).toBe(true);
+  });
+
+  test('the voice process stops during the download: the failure says that, never the disk', async () => {
+    const { engine, files } = build();
+    files.put = async () => {
+      throw new VoiceEngineError('write_failed', 'not saved', { cause: new ChildStopped('The voice host stopped.') });
+    };
+    await engine.install();
+    await engine.settled();
+    expect((await engine.view()).failure).toMatchObject({
+      code: 'write_failed',
+      sentence: 'The reply voice could not be saved, because the voice process on this machine stopped. Try again.',
+    });
   });
 
   test('too little free disk fails with no_disk and the installer’s own sentence, and downloads nothing', async () => {
@@ -402,6 +416,20 @@ describe('the reply voice: use', () => {
     const thread = threads[1] as FakeThread;
     thread.call = async () => ({ id: 1, ok: true as const, kind: 'load' as const, loadMs: 1, memoryMb: 1 });
     await expect(engine.speak('One.')).rejects.toMatchObject({ code: 'load_failed' });
+  });
+});
+
+describe('the reply voice: a voice that will not start', () => {
+  test('says what to do in the line and keeps what the engine said behind the (i)', async () => {
+    const { engine } = build({ failLoad: true });
+    await engine.install();
+    await engine.settled();
+    const view = await engine.view();
+    expect(view.state).toBe('failed');
+    expect(view.failure?.code).toBe('load_failed');
+    expect(view.failure?.sentence).toContain('Try again');
+    expect(view.failure?.sentence).not.toContain('would not load');
+    expect(view.failure?.detail).toContain('the voice would not load');
   });
 });
 

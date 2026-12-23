@@ -134,7 +134,7 @@ describe('turns the runner holds', () => {
     expect(await w.methods()).not.toContain('session/cancel');
     await w.runner.deliver(handle, { text: 'go' });
     expect(await w.runner.stopTurn?.(handle, { key: 'Escape', whenIdle: false })).toMatchObject({ pressed: true });
-    await until(async () => JSON.stringify((await w.records()).at(-1)).includes('"aborted"'));
+    await until(async () => JSON.stringify(await w.records()).includes('"aborted"'));
     expect((await w.records()).at(-1)).toMatchObject({ kind: 'turn', state: 'aborted', stopReason: 'cancelled' });
     expect(await w.methods()).toContain('session/cancel');
     await w.runner.stop(handle, 'now');

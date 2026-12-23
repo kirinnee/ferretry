@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { ConversationRowEntry } from '@ferretry/plugin-conversation/contract';
 import { packCardsOf } from '../../../app/lib/pack-row-cards.ts';
+import { ferretSummary, printedNew } from '../support/printed-new.ts';
 
 const row = (
   tools: ConversationRowEntry['tools'],
@@ -14,7 +15,8 @@ const row = (
   ...overrides,
 });
 
-const STARTED = 'Started nadia (mvnadia-1) on claude-auto-work — decided by you.';
+// What the real `fy new` printed for it, never a sentence typed from memory.
+const STARTED = (await printedNew({ ferret: ferretSummary({ id: 'mvnadia-1' }) }, ['go'])).stdout;
 
 describe('the Pack cards of one slot row', () => {
   test('a row with a Pack start is a "new" card carrying its command and answer', () => {

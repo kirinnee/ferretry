@@ -7,6 +7,8 @@ import {
   FerretLiveReadSchema,
   type FerretSummary,
   FerretSummarySchema,
+  type FerretResultRead,
+  FerretResultReadSchema,
   type FyEvent,
   FyEventListSchema,
   SubtreeViewSchema,
@@ -46,6 +48,8 @@ export const FERRET_ROUTES = {
   subtree: 'GET /v1/ferrets/:ferretId/subtree',
   /** The STORED last screen (`FerretsApi.lastSnapshot`): gated, and masked again on every read. */
   lastScreen: 'GET /v1/ferrets/:ferretId/last-screen',
+  /** What a finished ferret reported (`signal done`): masked and bounded by the daemon. */
+  result: 'GET /v1/ferrets/:ferretId/result',
   get: 'GET /v1/ferrets/:ferretId',
   events: 'GET /v1/ferrets/:ferretId/events',
   live: 'GET /v1/ferrets/:ferretId/live',
@@ -223,6 +227,12 @@ export class ClientSessionApi
 
   async subtree(reference: string): Promise<SubtreeView> {
     return SubtreeViewSchema.parse(await this.client.call<unknown>(FERRET_ROUTES.subtree, at(reference)));
+  }
+
+  /** What a finished ferret reported, read once at the end of a wait. Rejects when the daemon cannot say. */
+  async result(reference: string, signal?: AbortSignal): Promise<FerretResultRead> {
+    const call = this.client.call<unknown>(FERRET_ROUTES.result, { ...at(reference), quiet: true });
+    return FerretResultReadSchema.parse(signal === undefined ? await call : await abandonOnAbort(call, signal));
   }
 
   async suggestNames(count: number): Promise<string[]> {

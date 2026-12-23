@@ -32,25 +32,40 @@ const EXPAND_HINT = /\(ctrl\+o to expand\)/u;
 /** What a tool group counts: the nouns measured on 2.1.353 (`2 patterns`, `1 file`, `1 shell command`), never any word. */
 const COUNTED =
   '\\d+ (?:patterns?|files?|shell commands?|commands?|searches|directories|directory|URLs?|pages?|MCP tools?)';
+/** Thinking folded into a group (`Thought for 2s, read 1 file, ran 2 shell commands`), or folded alone. */
+const THOUGHT = 'Thought for (?:\\d+[hms] ?)+';
 /**
  * A tool group Claude collapsed to one row of counted clauses (`Searched for 2 patterns, read 1 file, ran 1 shell command ·
  * 3 failed`): the measured verbs and nouns only, so `Found 3 viable options` is a sentence.
  */
 const COLLAPSED_GROUP = new RegExp(
-  `^(?:Searched for|Read|Ran|Listed|Fetched|Wrote|Edited|Updated) ${COUNTED}(?:, (?:searched for|read|ran|listed|fetched|wrote|edited|updated) ${COUNTED})*(?: · .+)?$`,
+  `^(?:${THOUGHT}|(?:Searched for|Read|Ran|Listed|Fetched|Wrote|Edited|Updated) ${COUNTED})(?:, (?:searched for|read|ran|listed|fetched|wrote|edited|updated) ${COUNTED})*(?: · .+)?$`,
   'u',
 );
-/** A live group (`Searching for 2 patterns, reading 1 file · 2s…`, `Reading 2 files…`, `Searching for 2 patterns… · 2s…`): the measured clauses and a tail. */
+/**
+ * A live group (`Searching for 2 patterns, reading 1 file · 2s…`, `Reading 2 files…`, `Searching for 2 patterns… · 2s…`,
+ * `Thinking for 12s, running 1 shell command…`, `Thinking for 1s…`): the measured clauses and a tail.
+ */
 const LIVE_GROUP = new RegExp(
-  `^(?:Searching for|Reading|Running|Fetching|Listing|Writing|Updating) ${COUNTED}(?:, (?:searching for|reading|running|fetching|listing|writing|updating) ${COUNTED})*(?:(?:…|\\.\\.\\.)(?: · (?:\\d+[hms] ?)+…?)?| · (?:\\d+[hms] ?)+…?)$`,
+  `^(?:Thinking for (?:\\d+[hms] ?)+|(?:Searching for|Reading|Running|Fetching|Listing|Writing|Updating) ${COUNTED})(?:, (?:searching for|reading|running|fetching|listing|writing|updating) ${COUNTED})*(?:(?:…|\\.\\.\\.)(?: · (?:\\d+[hms] ?)+…?)?| · (?:\\d+[hms] ?)+…?)$`,
   'u',
 );
 /** The two other measured one-row statuses: `Waiting · 7s` and `Calling deploy…`. */
 const STATUS_ROW = /^(?:Waiting · (?:\d+[hms] ?)+|Calling \S+…)$/u;
+/**
+ * Claude's own news, drawn with the same marker as a reply: `Background command "Wait" completed (exit code 0)`, `Agent "Explore
+ * the repo" finished · 4s`, `2 background agents launched (↓ to manage)`. Such a block holds no words of the ferret.
+ */
+const NOTICE =
+  /^(?:Background command ".+" (?:completed|failed|stopped|killed|was)\b|Agent ".+" (?:finished|completed|failed|stopped|was stopped)(?:$|:| · | \()|\d+ background agents? launched\b)/u;
 /** The columns Claude indents a block's rows by (the marker and its space). */
 const BLOCK_INDENT = 2;
 
-/** The rows above the composer (its top rule is the second flush rule from the bottom), or `undefined` with no composer. */
+/**
+ * The rows above the composer (its top rule is the second flush rule from the bottom), or `undefined` with no composer. The
+ * row right above that rule is Claude's own notice row (blank, `⚠ …`, `◐ medium · /effort`) in every frame measured, so it is
+ * never part of the conversation.
+ */
 function conversationRows(lines: readonly string[]): readonly string[] | undefined {
   const rules: number[] = [];
   for (const [index, line] of lines.entries()) if (FLUSH_RULE.test(line)) rules.push(index);
@@ -58,7 +73,7 @@ function conversationRows(lines: readonly string[]): readonly string[] | undefin
   const bottom = rules.at(-1);
   if (top === undefined || bottom === undefined) return undefined;
   const between = lines.slice(top + 1, bottom).filter(line => line.trim() !== '');
-  return between.length > 0 && PROMPT_ROW.test(between[0] as string) ? lines.slice(0, top) : undefined;
+  return between.length > 0 && PROMPT_ROW.test(between[0] as string) ? lines.slice(0, Math.max(0, top - 1)) : undefined;
 }
 
 /** Paragraphs of a block's rows: runs of rows between blank rows. */
@@ -81,19 +96,24 @@ function paragraphsOf(rows: readonly string[]): readonly (readonly string[])[] {
 const isStatusRow = (row: string): boolean =>
   EXPAND_HINT.test(row) || STATUS_ROW.test(row) || LIVE_GROUP.test(row) || COLLAPSED_GROUP.test(row);
 
+/** A paragraph's rows as the one line Claude wrapped them from. */
+const unwrapped = (paragraph: readonly string[]): string => paragraph.map(row => row.trim()).join(' ');
+
 /**
  * The rows of a paragraph that are the assistant's words, and whether a tool's own rows ended it. THE BLOCK RULE: a row that
- * opens like a call (`Web Search(`, `Bash(`, `server - tool (MCP)(`) begins a tool's heading, and a `⎿` row its result; from
- * that row on nothing of the block is words, however the heading wraps and whatever quotes or parentheses it holds. Claude
+ * opens like a call (`Web Search(`, `Bash(`, `server - tool (MCP)(`) begins a tool's heading; from that row on nothing of the
+ * block is words, however the heading wraps and whatever quotes or parentheses it holds. Claude
  * blinks the `●` of a running call, so a heading can be drawn as an indented row right under the words above it, in the same
  * block: the words above stay. A status row (a live group, a collapsed group, an expand hint) is dropped alone and the words
  * after it stay. Unsure means no draft: the final reply still lands from the transcript.
  */
 function splitToolRows(paragraph: readonly string[]): { readonly words: readonly string[]; readonly tool: boolean } {
+  // A group longer than the pane is wide wraps, so the paragraph is also read as the one row it was.
+  if (isStatusRow(unwrapped(paragraph))) return { words: [], tool: false };
   const words: string[] = [];
   for (const line of paragraph) {
     const row = line.trim();
-    if (RESULT_ROW.test(row) || TOOL_OPENING.test(row)) return { words, tool: true };
+    if (TOOL_OPENING.test(row)) return { words, tool: true };
     if (!isStatusRow(row)) words.push(line);
   }
   return { words, tool: false };
@@ -102,7 +122,7 @@ function splitToolRows(paragraph: readonly string[]): { readonly words: readonly
 /**
  * The words of the reply Claude Code is painting on `screen` (a capture of the pane with its scrollback, drawn
  * `columns` wide), or `undefined` when the screen shows none: no composer, no assistant block after the last user
- * prompt, the last block is a tool call, or it has no words yet. Hard wraps are re-joined; paragraph breaks stay.
+ * prompt, the last block is or holds a tool call with its `⎿` row, or it has no words yet. Hard wraps are re-joined; paragraph breaks stay.
  */
 export function parseClaudeReply(screen: string, columns: number): string | undefined {
   const rows = conversationRows(screen.replaceAll('\r\n', '\n').split('\n'));
@@ -119,8 +139,15 @@ export function parseClaudeReply(screen: string, columns: number): string | unde
     if (row.trim() !== '' && !row.startsWith(' ')) break;
     block.push(row.startsWith('  ') ? row.slice(BLOCK_INDENT) : row.trim());
   }
+  // A `⎿` row is a tool's result, so the block is a tool's, whatever the row above it says: Claude heads a call with the
+  // call's own description (`Listing project directory · 2s`), which reads like a sentence. While the call runs its marker
+  // blinks, so the same call is a block of its own in one frame and rows of the words block above it in the next. Both read
+  // as nothing: a call starts only after those words are finished, and a finished block is the transcript's to show.
+  if (block.some(row => RESULT_ROW.test(row))) return undefined;
+  const paragraphs = paragraphsOf(block);
+  if (paragraphs[0] !== undefined && NOTICE.test(unwrapped(paragraphs[0]))) return undefined;
   const words: string[] = [];
-  for (const paragraph of paragraphsOf(block)) {
+  for (const paragraph of paragraphs) {
     const { words: kept, tool } = splitToolRows(paragraph);
     if (kept.length > 0) {
       if (words.length > 0) words.push('');

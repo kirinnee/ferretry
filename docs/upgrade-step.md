@@ -111,3 +111,82 @@ A `sqlite-cache` needs none: it is dropped and rebuilt.
 4. `one-format` stays: the **reader** accepts exactly one format.
 
 Design: `docs/design/redesign.md` §9.1 rule 3 and §9.3.
+
+## The schema record: a changed schema without a step is red
+
+`scripts/validate/store-schemas.ts` runs in `fy check` (so in the `a-rebuild-checks` hook and preflight). The incident it
+exists for: a word added to `ROUND_RUN_STATES` changed a CHECK inside `loops.sqlite`'s schema list, the stored schema hash
+no longer matched, and every existing file was `damaged` (`StoreDamagedError`), because no step was written. From the day the
+owner's data is never wiped, that cannot reach a release.
+
+`config/store-schemas.tsv` has one row per declared stored file: `id` (`<package id>:<path>` of its `defineState`; the path, not
+the def's name, so a rename keeps its history), `kind`, `format`, `statements`, `hash`, and `covered` (how the last change was
+covered). The hash is **computed**, never typed:
+
+- **sqlite:** the kernel's own `schemaHash` (the value stored in the file's `meta` and compared on open) over the list the file's
+  worker serves with, plus the step's `add`. The worker modules are read through the kernel's `takeServed`, so a CHECK built
+  from a contract list is in the hash exactly as it is in the file.
+- **`json` / `jsonl` with a zod `schema`:** sha-256 of the canonical JSON Schema of the reader's input side (`.strict()`, enums,
+  literals, defaults, `format` fields). There is no kernel hash for a document, so this is the one hash the check defines. The
+  conversation `*.jsonl` files carry no `schema` on their defs (a schema there would change the reader), so the check hashes the
+  line schema `LINE_SCHEMAS` names for each.
+
+The check says:
+
+1. **The record is the code.** A new store, a changed hash or a changed `format` with the row left behind is red, naming the
+   store, the recorded and the new hash. `bun scripts/validate/store-schemas.ts --write` rewrites the record.
+2. **A change must be covered, judged against the base branch's record** (the merge-base with `origin/rebuild/5.0-after`, or
+   `FY_CHECK_BASE`; a shallow clone reads the ref's tip; a base the checkout does not hold compares nothing locally and
+   **fails the job in GitHub Actions**; a base with no record yet, the change that introduced the file, compares nothing).
+   - **A sqlite file is covered only if the KERNEL opens the old file.** The check builds the old file in memory (the recorded
+     list is a prefix of the new one, or an `earlier` list) and runs the kernel's own `openSchema` on it with the new list, then
+     every deferred statement. What the kernel refuses is red here with the kernel's sentence. So: `tail` is statements
+     APPENDED at the same format that the kernel builds (CREATE TABLE/INDEX/VIEW/TRIGGER, one statement, no comment; an `ALTER`,
+     an `INSERT` or a commented CREATE is refused); `step <from>→<format>` is the format up by one, a real `upgrade: { from, add }`
+     and the old list a PREFIX of the new one (an edited CHECK with a format bump and an `add` is refused: the kernel says
+     `damaged`); `earlier` is an edit whose old plugin list the worker registers, matched by the hash of that list ALONE (never
+     with the step's `add`), with a non-empty `rebuild`, a test in the worker's package that names the old hash, and a rebuild
+     that leaves the tables, columns and indexes a fresh file has. `upgrade: { none }` is refused on a sqlite file: it has no wipe
+     path.
+   - **A document** needs `format` up by one and the def's `upgrade` (`{ from, run }`, or `{ none }` which a reviewer reads).
+   - Anything else is red. **There is no "compatible" marker and no escape hatch**: adding an optional field to a document is a
+     hash change too and takes a format bump with a step (an identity `run` is a step). `--write` refuses a change this rule
+     refuses, so it cannot be used to launder one. A row may not leave the record while its store is declared.
+3. **A store the check cannot hash is a recorded gap, never silence.** Its row has kind `uncovered` and the reason; a NEW such
+   store is red until the row is committed on purpose, a hashed store that stops being hashable (a worker module no longer
+   readable) is red, and so is one the base had hashed. `bun scripts/validate/store-schemas.ts --list` prints them. **Declared
+   gap:** a change to the shape of an `uncovered` file is not caught. Giving its def a zod `schema` (or exporting it) closes it.
+   `sqlite-cache` (dropped and rebuilt), `secret` and `opaque` files carry nothing an upgrade could keep and have no row.
+
+**Declared gap, document hash:** the hash is of the JSON Schema, so a `.refine()`, `.superRefine()`, `.transform()` or
+`z.custom()` is invisible to it: a change to only such a check does not move the hash. A step is still needed when it narrows what
+old files hold; the check cannot see that.
+
+Way forward only: old data read by new code. Nothing checks that an old release can read a newer file; the product does not
+support that. The two sqlite files the Tail host keeps (`tails.sqlite`, `launches.sqlite`) are declared in the check itself because
+no `defineState` names them; they have no `format`, so only appending (columns included, as the host opens them) is covered.
+A step upgrades from `format - 1` only: a record at format 1 and code at 3 is refused (`too_old`), unless the def says `{ none }`.
+
+**A store cannot leave the record by vanishing from the code.** A row the base recorded whose store no def declares now (a `sqlite`
+def turned into a `sqlite-cache`, whose opener WIPES the file on a format change; a path or package that moved; a def the scan can
+no longer name) is red until the record says it was deleted and why:
+`bun scripts/validate/store-schemas.ts --write --deleted '<id>=<reason>'` (a `deleted` row stays in the record). A `defineState`
+whose name is not a literal or a same-file constant is itself a recorded gap (`<package>:unnamed@<file>#<n>`), unless it
+states a `sqlite-cache`, `secret` or `opaque` store (the sealed-document and stuck-frame factories).
+The same hash with the format moved is judged like any other change: a sqlite file needs `upgrade: { from, add }`, a document its
+`upgrade`; `{ none }` on a sqlite file is refused.
+
+**Declared limits.** (1) A base commit that holds no record (a pull request into a branch before this file existed, or the
+`check-base.sh` ANCHOR fallback) compares nothing: only rule 1 runs there. (2) The probe file is empty, so a `UNIQUE` index added
+over rows that already hold duplicates passes the check and fails on the owner's file; a new `UNIQUE` index needs a reviewer's
+eye. (3) The `earlier` check proves the rebuild's SQL runs and leaves the same tables, columns, CHECKs and indexes as a fresh file;
+it does not copy rows, which is what the test the row requires is for.
+
+**The join step.** After merging a change that adds an `earlier` entry or a step (loops' `earlier-schema`, or any later one), run
+`bun scripts/validate/store-schemas.ts --write` and commit `config/store-schemas.tsv`: the row moves to the new hash with its cover
+(`earlier`, `step <from>→<format>`, `tail`). Until then the check is red on that store, which is the point.
+
+**What a reviewer must read.** The check proves a cover is real; it cannot judge it. A reviewer reads every row whose `covered` is
+`none` (data dropped on purpose), `earlier` (the `rebuild` SQL and whether it keeps every row) and `deleted` (the reason), and every
+new `uncovered` row. A step removed later at the same hash and format is not seen by the check (the package's own tests guard it), and a
+file that changes from `json` to `jsonl` with the same schema is hashed the same: say so in review.

@@ -74,3 +74,41 @@
     justify-self: end;
   }
 }
+
+/* One part of "how its ferrets work" (profile-sections.tsx): its name over what is in it; from 640px beside it. */
+.fy-profile-part {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px 24px;
+  padding: 10px 8px 10px 16px;
+}
+.fy-profile-part__rows {
+  grid-column: 1 / -1;
+}
+.fy-profile-part + .fy-profile-part,
+.fy-profile-wins {
+  border-top: 1px solid var(--border-soft);
+}
+.fy-profile-part__rows,
+.fy-profile-wins {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fy-profile-wins {
+  padding: 12px 16px;
+}
+@container fleet (min-width: 640px) {
+  .fy-profile-part {
+    grid-template-columns: 220px minmax(0, 1fr) auto;
+  }
+  .fy-profile-part__head {
+    padding-top: 10px;
+  }
+  .fy-profile-part__rows {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}

@@ -36,15 +36,28 @@ describe('a transcript of a harness the daemon has no family for', () => {
     expect(inputObserverFor('codex').harness).toBe('codex');
   });
 
-  it('proves no send: the tracker’s evidence reads it as unreadable, never as Codex', async () => {
+  it('proves a send by a user record under its own name, never as Codex, and never that a send is missing', async () => {
     const entries: TranscriptEntry[] = [
       { id: 'u1', role: 'user', text: 'FIXTURE the send', at: '2026-11-09T10:00:30.000Z' as Instant },
+      { id: 'a1', role: 'assistant', text: 'FIXTURE the answer', at: '2026-11-09T10:00:31.000Z' as Instant },
     ];
     const evidence = new EntriesSendEvidence(async () => ({
       harness: THIRD,
       reader: { read: async () => entries },
     }));
 
-    expect(await evidence.read('f1', '2026-11-09T10:00:00.000Z')).toEqual({ readable: false, inputs: [] });
+    expect(await evidence.read('f1', '2026-11-09T10:00:00.000Z')).toEqual({
+      readable: false,
+      inputs: [
+        {
+          harness: THIRD,
+          proof: 'normal-user-record',
+          proofKey: 'u1',
+          shapeVersion: 1,
+          text: 'FIXTURE the send',
+          observedAt: '2026-11-09T10:00:30.000Z',
+        },
+      ],
+    });
   });
 });

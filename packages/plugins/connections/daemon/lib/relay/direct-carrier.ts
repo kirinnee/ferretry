@@ -30,7 +30,17 @@ const TUNNEL_CARRIER = 'tunnel' as CarrierKey;
 
 export const MAX_DIRECT_SESSIONS = 64;
 export const MAX_DIRECT_UNPROVEN_SESSIONS = 16;
+/**
+ * Upgrades one address may make in a window without proving who it is. A session whose paired device, member or linked
+ * machine the kernel checked hands its place back.
+ */
 export const DIRECT_UPGRADES_PER_PEER = 30;
+/**
+ * Sessions one address may PROVE in a window. An app opens one session per live stream, so a person reloading a page or
+ * holding several tabs makes many; this is only the roof over a page that dials in a loop. Checked at the upgrade and
+ * counted at the proof, so sockets still proving can pass it, by at most {@link MAX_DIRECT_UNPROVEN_SESSIONS}.
+ */
+export const DIRECT_PROVED_PER_PEER = 300;
 export const MAX_DIRECT_UNPROVEN_PER_PEER = 2;
 /** Admitted public-registry guests one remote address (an IPv6 /64 is one) may hold at once; a newer guest ends its oldest. */
 export const MAX_DIRECT_GUESTS_PER_PEER = 2;

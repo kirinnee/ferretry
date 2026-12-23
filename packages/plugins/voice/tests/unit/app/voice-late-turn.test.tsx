@@ -31,6 +31,7 @@ const calm: StatusInput = {
   echoPassed: false,
   interrupted: false,
   working: false,
+  hearing: 'open',
   state: 'hearing',
   shown: 'hearing',
 };

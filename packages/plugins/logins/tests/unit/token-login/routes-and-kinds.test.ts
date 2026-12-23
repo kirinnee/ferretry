@@ -2,7 +2,7 @@ import { describe, it } from 'bun:test';
 import { ApiError } from '@ferretry/kernel/contract';
 import should from 'should';
 import { LOGINS_AUDIT, type LoginFile } from '../../../contract/index.ts';
-import { PTY_ARGV } from '../../../daemon/adapters/token-login/pty-child.ts';
+import { ptyArgv } from '../../../daemon/adapters/token-login/pty-child.ts';
 import { CLAUDE_TOKEN_HANDOFF_ENV, kindOf, loginKinds } from '../../../daemon/lib/kinds.ts';
 import { tokenRoutes } from '../../../daemon/lib/token-login/routes.ts';
 import { TokenLoginRefusal } from '../../../daemon/lib/token-login/service.ts';
@@ -136,9 +136,12 @@ describe('a Claude token login in the kinds', () => {
 
 describe('the pty command', () => {
   it('should run setup-token on util-linux script with a wide pty', () => {
-    should(PTY_ARGV[0]).equal('-qefc');
-    should(PTY_ARGV[1]).containEql('stty cols 300');
-    should(PTY_ARGV[1]).containEql('exec claude setup-token');
-    should(PTY_ARGV[2]).equal('/dev/null');
+    const argv = ptyArgv('/fy/downloads/claude-code/1/package/claude');
+    should(argv[0]).equal('-qefc');
+    should(argv[1]).containEql('stty cols 300');
+    should(argv[1]).endWith('exec /fy/downloads/claude-code/1/package/claude setup-token');
+    should(argv[2]).equal('/dev/null');
+    // A path a shell would split or expand is one word, whatever is in it.
+    should(ptyArgv("/home/a b/it's $HOME/claude")[1]).endWith(`exec '/home/a b/it'\\''s $HOME/claude' setup-token`);
   });
 });

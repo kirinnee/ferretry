@@ -6,8 +6,8 @@ import {
   limitLiftsAt,
   noneCanStartLine,
   OLD_READING,
+  foldedWords,
   readingIsOld,
-  tileFacts,
   tileOrder,
   usageIsFresh,
 } from '../../../app/lib/runtime-tile-model.ts';
@@ -103,7 +103,8 @@ describe('a usage reading blocks a tile only while it is fresh', () => {
     for (const option of [limited, signedOut]) {
       expect(blockedReason(option, NOW, timeOf, old)).toBeNull();
       expect(readingIsOld(option, NOW, timeOf, old)).toBe(true);
-      expect(tileFacts(option, NOW, true).map(part => [part.text, part.tone])).toEqual([[OLD_READING, 'muted']]);
+      // What the tile says in place of its figures.
+      expect(OLD_READING).toBe('Quota reading is old');
     }
   });
 
@@ -113,7 +114,6 @@ describe('a usage reading blocks a tile only while it is fresh', () => {
     const missing = optionOf(null);
     expect(blockedReason(missing, NOW, timeOf, FRESH)).toBeNull();
     expect(readingIsOld(missing, NOW, timeOf, null), 'no reading at all: no words').toBe(false);
-    expect(tileFacts(missing, NOW)).toEqual([]);
   });
 
   it('never says a reading is old when it would not have blocked anything', () => {
@@ -200,22 +200,26 @@ describe('limitLiftsAt', () => {
   });
 });
 
-describe('tileFacts', () => {
-  const words = (row: Partial<UsageAccountView> | null): string[] =>
-    tileFacts(optionOf(row), NOW).map(part => part.text);
+describe('foldedWords', () => {
+  const setup = (wrapper: string) => optionOf(null, { wrapper, available: false, unavailableReason: 'Not installed' });
+  const spent = (wrapper: string) => optionOf({ atLimit: true, retryAt: NOW + HOUR }, { wrapper });
+  const signedOut = (wrapper: string) => optionOf({ authOk: false, atLimit: true }, { wrapper });
 
-  it('says "used" once, after the last window', () => {
-    expect(words({ fiveHourPercent: 10, weeklyPercent: 20 })).toEqual(['5h 10%', 'wk 20% used']);
-    expect(words({ weeklyPercent: 20 })).toEqual(['wk 20% used']);
+  it('counts what needs setup apart from what is out of quota', () => {
+    expect(foldedWords([setup('a'), setup('b'), spent('c')])).toBe('2 need setup, 1 out of quota');
+    expect(foldedWords([setup('a'), setup('b'), setup('c'), setup('d'), spent('e')])).toBe(
+      '4 need setup, 1 out of quota',
+    );
   });
 
-  it('says nothing for a runtime with no reading, and no "used" without a window', () => {
-    expect(words(null)).toEqual([]);
-    expect(words({ balance: { amount: 5, currency: 'USD' } })).toEqual(['$5.00 left']);
+  it('says "needs" for one and drops a part that has none', () => {
+    expect(foldedWords([setup('a')])).toBe('1 needs setup');
+    expect(foldedWords([spent('a'), spent('b')])).toBe('2 out of quota');
+    expect(foldedWords([])).toBe('');
   });
 
-  it('never says "at limit" on a tile that can be chosen: a limit that has lifted is not news', () => {
-    expect(words({ atLimit: true, retryAt: NOW - HOUR, fiveHourPercent: 100 })).toEqual(['5h 100% used']);
+  it('counts a signed-out login as setup, even when its reading also says "at limit"', () => {
+    expect(foldedWords([signedOut('a')])).toBe('1 needs setup');
   });
 });
 
@@ -223,18 +227,44 @@ describe('tileOrder', () => {
   const options = ['a', 'b', 'c', 'd'].map(wrapper => optionOf(null, { wrapper }));
   const usable = (blocked: readonly string[]) => (option: AccountPickerOption) => !blocked.includes(option.wrapper);
 
-  it('puts the runtimes that can be chosen first and keeps the daemon’s order otherwise', () => {
-    expect(tileOrder(options, usable(['a', 'c']), [])).toEqual(['b', 'd', 'a', 'c']);
-    expect(tileOrder(options, usable([]), [])).toEqual(['a', 'b', 'c', 'd']);
+  it('puts the runtimes that can be chosen first and keeps the daemon’s order among those with equal left', () => {
+    expect(tileOrder(options, usable(['a', 'c']), [], NOW)).toEqual(['b', 'd', 'a', 'c']);
+    expect(tileOrder(options, usable([]), [], NOW)).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('puts the one with the most left first, the tighter window deciding, and an unmeasured one between a fresh and a half-used one', () => {
+    const spread = [
+      optionOf({ fiveHourPercent: 90 }, { wrapper: 'a' }),
+      optionOf(null, { wrapper: 'b' }),
+      optionOf({ fiveHourPercent: 10, weeklyPercent: 70 }, { wrapper: 'c' }),
+      optionOf({ fiveHourPercent: 0, weeklyPercent: 0 }, { wrapper: 'd' }),
+    ];
+    // d: 100 left, c: 30 left (the week), b: nothing measured (49), a: 10 left.
+    expect(tileOrder(spread, () => true, [], NOW)).toEqual(['d', 'b', 'c', 'a']);
+  });
+
+  it('judges a window that rolled over since the reading as full again', () => {
+    const rolled = optionOf({ fiveHourPercent: 100, fiveHourResetAt: NOW - HOUR }, { wrapper: 'a' });
+    const half = optionOf({ fiveHourPercent: 50 }, { wrapper: 'b' });
+    expect(tileOrder([half, rolled], () => true, [], NOW)).toEqual(['a', 'b']);
   });
 
   it('never moves an order already drawn: a runtime that runs out greys in place', () => {
-    const first = tileOrder(options, usable([]), []);
-    expect(tileOrder(options, usable(['a']), first)).toEqual(['a', 'b', 'c', 'd']);
+    const first = tileOrder(options, usable([]), [], NOW);
+    expect(tileOrder(options, usable(['a']), first, NOW)).toEqual(['a', 'b', 'c', 'd']);
   });
 
-  it('puts a runtime that is new since last time last, and drops one that is gone', () => {
-    expect(tileOrder(options, usable([]), ['c', 'x', 'a'])).toEqual(['c', 'a', 'b', 'd']);
-    expect(tileOrder(options, usable(['b']), ['c', 'a'])).toEqual(['c', 'a', 'd', 'b']);
+  it('does not re-rank an order already drawn when the figures change', () => {
+    const drawn = tileOrder(options, usable([]), [], NOW);
+    const changed = [
+      optionOf({ fiveHourPercent: 95 }, { wrapper: 'a' }),
+      ...['b', 'c', 'd'].map(wrapper => optionOf({ fiveHourPercent: 1 }, { wrapper })),
+    ];
+    expect(tileOrder(changed, () => true, drawn, NOW)).toEqual(drawn);
+  });
+
+  it('puts a runtime that is new since last time last of the usable ones, and drops one that is gone', () => {
+    expect(tileOrder(options, usable([]), ['c', 'x', 'a'], NOW)).toEqual(['c', 'a', 'b', 'd']);
+    expect(tileOrder(options, usable(['b']), ['c', 'a'], NOW)).toEqual(['c', 'a', 'd', 'b']);
   });
 });
