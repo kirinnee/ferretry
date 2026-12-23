@@ -65,8 +65,27 @@ const VIEWPORTS = [
 const GRID = [{ viewport: VIEWPORTS[1], scheme: 'light' as const }];
 
 const STATES = [
-  { state: 'refused', headline: "This browser isn't connected to pebox any more", main: 'Pair again', other: true },
-  { state: 'ferretry-4', headline: 'pebox runs Ferretry 4', main: 'See how to install 5.0', other: false },
+  {
+    state: 'refused',
+    kind: 'refused',
+    headline: "This browser isn't connected to pebox any more",
+    main: 'Pair again',
+    other: true,
+  },
+  {
+    state: 'ferretry-4',
+    kind: 'ferretry-4',
+    headline: 'pebox runs Ferretry 4',
+    main: 'See how to install 5.0',
+    other: false,
+  },
+  {
+    state: 'app-not-here-yet',
+    kind: 'needs-reload',
+    headline: 'The new app is not here yet',
+    main: 'Look now',
+    other: false,
+  },
 ] as const;
 
 const open = async (
@@ -95,10 +114,12 @@ const open = async (
 
 describe('every machine the browser cannot use at all is one full page', () => {
   for (const { viewport, scheme } of GRID)
-    for (const { state, headline, main, other } of STATES)
+    for (const { state, kind, headline, main, other } of STATES)
       it(`${state}: one page, no chrome, focus on the headline (${viewport.name}, ${scheme})`, async () => {
-        const { tab, close } = await open(viewport, scheme, state);
+        const { tab, close } = await open(viewport, scheme, state, kind);
         try {
+          // The words may follow an answer of the site, so the headline is waited for.
+          await tab.getByRole('heading', { name: headline }).waitFor({ timeout: 15_000 });
           expect(await tab.locator('h1').allTextContents()).toEqual([headline]);
           // The shell's chrome is gone: no drawer, find box, nav icons or title bar.
           expect(

@@ -62,7 +62,7 @@ type OpenTime = (target: { readonly daemon: string; readonly ferret: string }) =
 const openTimePanel: OpenTime = ({ daemon, ferret }) => requestSidePanel({ daemon, ferret, panelId: 'time' });
 
 /** The query "Open in Insights" carries: cost by model across this session's whole tree. */
-export const sessionAnalyticsLinkQuery = (session: Pick<AnalyticsRawSession, 'id' | 'tree'>): string =>
+export const sessionAnalyticsLinkQuery = (session: Pick<AnalyticsRawSession, 'id'>): string =>
   `sum by (model) ${sessionTreeMatcher(session)}`;
 
 export interface SessionAnalyticsSurfaceProps {
