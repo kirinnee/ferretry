@@ -51,6 +51,7 @@ describe('Paint on the parts', () => {
     const widths = css.match(/[^}]*border(-width)?:\s*var\(--pp-ew\)[^}]*\}/gu) ?? [];
     expect(widths.length).toBe(1);
     expect(widths[0]).toContain('.fy-composer-row');
+    expect(widths[0]).toContain('linear-gradient(var(--border-strong), var(--border-strong)) border-box');
     expect(widths[0]).toMatch(/padding:\s*calc\(var\(--composer-inset-y\) - var\(--pp-ew\)/u);
   });
 
