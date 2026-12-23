@@ -79,8 +79,11 @@ export const ENGINE_FILES: readonly EngineFile[] = [
 /**
  * THE KEYWORD SPOTTER'S FILES (`daemon/lib/stream/keyword-spotter.ts`): the k2-fsa `sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01`
  * streaming zipformer (English, BPE-500, chunk 16 / left 64), the int8 encoder and joiner and the fp32 decoder, fetched one file at a
- * time from the model's ModelScope repository at ONE commit (the same bytes are the `kws-models` release tarball at
- * https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models). They live in a folder of their own, so a machine that installed
+ * time from ONE release of the project's own litert-torch repository on GitHub (https://github.com/kirinnee/litert-torch/releases/tag/sherpa-kws-zipformer-gigaspeech-3.3m-v1;
+ * the same bytes, under their own names, are inside the `kws-models` release tarball at https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models). ModelScope
+ * was the first source and never worked: it sends the file from a CDN host the manifest does not name, so every fetch was refused. The release's own
+ * host (github.com, answered by release-assets.githubusercontent.com) is one Install already declares; a download that is refused, or an address that
+ * answers nothing, is a spotter that is not there and today's way to stop, with no error. They live in a folder of their own, so a machine that installed
  * speech before they existed is still ready, and the stream never needs them (no file, no spotter: today's path runs alone).
  * `keywords` is the model's own sample keyword file: the library insists on a keyword file that exists, and ours are given per stream.
  *
@@ -89,8 +92,7 @@ export const ENGINE_FILES: readonly EngineFile[] = [
  * "non-commercial research and educational purposes" (https://huggingface.co/datasets/speechcolab/gigaspeech; the GigaSpeech code is
  * Apache-2.0). Whether a data term reaches weights trained on the data is unsettled; the weights' own stated licence is Apache-2.0.
  */
-const KWS =
-  'https://www.modelscope.cn/models/pkufool/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01/resolve/1fbfe6c5d370fa6c8d3b85b227133c1e16b19ff9';
+const KWS = 'https://github.com/kirinnee/litert-torch/releases/download/sherpa-kws-zipformer-gigaspeech-3.3m-v1';
 
 /** `state/voice/models/<KWS_DIR>/<role>`. */
 export const KWS_DIR = 'kws-zipformer-gigaspeech-3.3m';
@@ -135,4 +137,4 @@ export const KWS_FILES: readonly EngineFile[] = [
 
 /** The credit and licence of the keyword model, said wherever the model is named (docs/voice/host.md carries the same words). */
 export const KWS_NOTICE =
-  'Keyword spotting uses k2-fsa sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01 (https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models; model page https://www.modelscope.cn/models/pkufool/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01), weights licensed Apache-2.0. It was trained on GigaSpeech, whose audio is gated to non-commercial research and educational use (https://huggingface.co/datasets/speechcolab/gigaspeech); whether that term reaches the weights is unsettled; the owner ruled the licence fine for Ferretry as it is, to be revisited if it is ever sold.';
+  'Keyword spotting uses k2-fsa sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01 (https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models; the same files, fetched by Ferretry from https://github.com/kirinnee/litert-torch/releases/tag/sherpa-kws-zipformer-gigaspeech-3.3m-v1), weights licensed Apache-2.0. It was trained on GigaSpeech, whose audio is gated to non-commercial research and educational use (https://huggingface.co/datasets/speechcolab/gigaspeech); whether that term reaches the weights is unsettled; the owner ruled the licence fine for Ferretry as it is, to be revisited if it is ever sold.';

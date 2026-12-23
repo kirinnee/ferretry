@@ -79,6 +79,8 @@ export class KeywordEngine {
 
   /** A port for one stream's audio, or `undefined` when this machine has no spotter ready (a download still running counts as not ready). */
   async open(): Promise<KeywordPort | undefined> {
+    // The person's switch is read at each call and is the whole rule: off is no port, no load and no download.
+    if (!this.parts.enabled()) return undefined;
     const loaded = await this.ensureLoaded();
     if (loaded === undefined) return undefined;
     this.touch();
