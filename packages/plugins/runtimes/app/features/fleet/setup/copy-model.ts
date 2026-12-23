@@ -295,6 +295,12 @@ export interface CopyDoneReport {
   readonly missingKeys: readonly string[];
 }
 
+/** The logins to sign in to here. One made from a key brings all it is made of but the key, and that is named by itself. */
+export const signInsOf = (review: CloneReview): readonly string[] =>
+  review.logins
+    .filter(login => login.outcome !== 'matched' && login.runnable === undefined)
+    .map(login => login.sourceId);
+
 export const doneReport = (input: {
   readonly review: CloneReview;
   readonly request: CloneReviewRequest;
@@ -312,9 +318,9 @@ export const doneReport = (input: {
     did: input.did,
     notWritten: (input.notWritten ?? (review.mode === 'first' ? offered : [])).map(path => SETTINGS_LABEL[path]),
     ...(input.settingsProblem === undefined ? {} : { settingsProblem: input.settingsProblem }),
-    leftOutItems: input.skipped,
+    leftOutItems: input.skipped.filter(ref => !review.items.some(item => item.ref === ref && item.stays === true)),
     leftOutFiles: input.leftOut.map(entry => entry.path),
-    signIns: review.logins.filter(login => login.outcome !== 'matched').map(login => login.sourceId),
+    signIns: signInsOf(review),
     missingKeys: review.keys.filter(key => key.outcome === 'missing').map(key => key.name),
   };
 };

@@ -117,6 +117,31 @@ describe('the folder of an installed skill, for a copy to another machine', () =
     expect(folder?.skipped.map(file => file.path)).toEqual(['id', '.netrc', 'db.sh']);
   });
 
+  it('leaves a token however it is written: with dots in a settings file, in a script, as a flag', async () => {
+    const part = (of: string) =>
+      new Bun.CryptoHasher('sha256')
+        .update(of)
+        .digest('base64')
+        .replaceAll(/[^A-Za-z0-9]/gu, '')
+        .slice(0, 30);
+    const dotted = `ya29.${part('one')}.${part('two')}`;
+    const web = `eyJ${part('head')}.${part('body')}.${part('sign')}`;
+    const folder = await installedFolder(
+      storeOf({
+        'SKILL.md': 'Run it with --token YOUR_TOKEN, or set "access_token": "your.token.goes.here".',
+        'data/credentials.json': JSON.stringify({ access_token: dotted }),
+        'settings.yaml': `access_token: ${dotted}\n`,
+        'run.sh': `tool --api-token ${part('three')} go`,
+        'client.ts': `const accessToken = '${dotted}';`,
+        'notes.md': `It answered ${web} once.`,
+      }),
+      'tidy',
+    );
+
+    expect(folder?.files.map(file => file.path)).toEqual(['SKILL.md']);
+    expect(folder?.skipped).toHaveLength(5);
+  });
+
   it('is bounded: a file that is too large stays, and past the file limit nothing more is read', async () => {
     const many = Object.fromEntries(
       Array.from({ length: MAX_INSTALLED_FILES + 1 }, (_, at) => [`f${String(at).padStart(4, '0')}.md`, 'x']),

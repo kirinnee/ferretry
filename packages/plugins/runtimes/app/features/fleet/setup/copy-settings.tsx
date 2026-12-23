@@ -41,6 +41,7 @@ import {
   type LeftOutSettings,
   keyOutcomeSentence,
   runnableRefs,
+  signInsOf,
   SETTINGS_FILES,
   settingsTexts,
   type SourceSettingsRead,
@@ -313,6 +314,7 @@ export function CopySettings({
     const { bundle, review, request, source, leftOut } = phase;
     const counts = outcomeCounts(review);
     const running = runnableRefs(review);
+    const signIns = signInsOf(review).length;
     const updating = review.mode === 'update' && mode === 'update';
     /** A first copy, or a repeat copy that starts over: everything is copied, and settings follow as a second step. */
     const showSettings = updating || review.mode === 'first';
@@ -381,11 +383,11 @@ export function CopySettings({
             , {plural(review.same.count, 'thing')} already the same here.
           </p>
         </SetupSection>
-        {review.logins.length === 0 ? null : (
+        {signIns === 0 ? null : (
           <SetupNote tone="warn" name="copy-logins" title="Sign-ins stay behind">
             <span>
-              A sign-in never leaves {source.name}: {plural(review.logins.length, 'login')}{' '}
-              {review.logins.length === 1 ? 'arrives' : 'arrive'} as an empty slot to sign in to here.
+              A sign-in never leaves {source.name}: {plural(signIns, 'login')} {signIns === 1 ? 'arrives' : 'arrive'} as
+              an empty slot to sign in to here.
             </span>
           </SetupNote>
         )}

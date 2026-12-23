@@ -16,6 +16,7 @@ import {
   knownShapeRanges,
   looksLikeRawSecret,
   netrcPasswordRanges,
+  rawTextHoldsSecret,
   urlPasswordCuts,
 } from '@ferretry/std/credential-words';
 import type { SkillsItem } from '../../contract/index.ts';
@@ -25,11 +26,22 @@ import { MAX_INSTALLED_BYTES, MAX_INSTALLED_FILE_BYTES, MAX_INSTALLED_FILES, typ
 const NOT_THE_SKILL = new Set(['.git', '.system', 'node_modules']);
 
 /**
- * A name and the plain word a script, a note or a settings file gives it: `API_KEY=…`, `token: …`, `"apiKey": "…"`. A word
- * with a digit and nothing code is made of, so `key = item.get(…)` in a script is no key. Linear: one class, bounded.
+ * A name and the word a script or a note gives it, in the ways a key is written: bare (`API_KEY=…`), in quotes
+ * (`"apiKey": "…"`, where a token may have dots) and as a flag (`--token …`). Only a word with a digit and nothing code is
+ * made of, so `key = item.get(…)` is no key; the credential rule then judges name and word. Linear: one bounded class each.
  */
-const GIVEN =
-  /([\w.-]{1,80})["']?\s{0,4}[:=]\s{0,4}["']?(?=[A-Za-z0-9+/_=-]{0,512}\d)([A-Za-z0-9+/_=-]{16,512})(?=["'`;,\s]|$)/gu;
+const GIVEN: readonly RegExp[] = [
+  /([\w.-]{1,80})["']?\s{0,4}[:=]\s{0,4}([A-Za-z0-9+/_=-]{16,512})(?=["'`;,\s]|$)/gu,
+  /([\w.-]{1,80})["']?\s{0,4}[:=]\s{0,4}["']([A-Za-z0-9+/_=.~-]{16,4096})["']/gu,
+  /--([\w-]{1,80})\s{1,4}["']?([A-Za-z0-9+/_=.~-]{16,4096})(?=["'`;,\s]|$)/gu,
+];
+
+/** A signed web token, wherever it stands: two or three base64url parts, the first a JSON object. */
+const WEB_TOKEN = /\beyJ[\w-]{8,4096}\.[\w-]{8,}/u;
+
+/** A file of settings and not of prose or code: there the write rule's own reading of every line holds too. */
+const SETTINGS_FILE =
+  /(?:^|\/)(?:\.env[^/]*|\.[^/.]+rc|credentials|[^/]+\.(?:json|jsonc|ya?ml|toml|ini|env|conf|cfg|properties))$/iu;
 
 /** The text of a file, or nothing when its bytes are not text. */
 function textOf(bytes: Uint8Array): string | undefined {
@@ -47,12 +59,16 @@ const NETRC = /\bmachine\s{1,20}\S{1,255}\s{1,20}login\s/u;
  * Whether a file holds a key. Precise on purpose: what is found is left out of the copy, so the scanner that hides text on a
  * page, which stars a word too many rather than one too few, would leave out whole skills for a sentence about passwords.
  */
-const holdsKey = (text: string): boolean =>
+const holdsKey = (path: string, text: string): boolean =>
+  (SETTINGS_FILE.test(path) && rawTextHoldsSecret(text)) ||
+  WEB_TOKEN.test(text) ||
   knownShapeRanges(text).length > 0 ||
   urlPasswordCuts(text).length > 0 ||
   (NETRC.test(text) && netrcPasswordRanges(text).length > 0) ||
   text.split('\n').some(isPemBegin) ||
-  [...text.matchAll(GIVEN)].some(([, name, value]) => looksLikeRawSecret(name, value ?? ''));
+  GIVEN.some(given =>
+    [...text.matchAll(given)].some(([, name, value = '']) => /\d/u.test(value) && looksLikeRawSecret(name, value)),
+  );
 
 /**
  * One installed skill's folder as text, within the bounds the store installs with. What cannot go along is named with its
@@ -86,7 +102,7 @@ export async function installedFolder(
     else {
       const content = textOf(bytes);
       if (content === undefined) leave('it is not text');
-      else if (holdsKey(content)) leave('it looks like it holds a key, and a key never travels');
+      else if (holdsKey(path, content)) leave('it looks like it holds a key, and a key never travels');
       else {
         total += size;
         files.push({ path, content });

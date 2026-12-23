@@ -327,14 +327,21 @@ describe('copy settings: a first copy writes the settings in a second reviewed s
   it('shows the executor’s own sentence, the sign-ins and the missing keys', async () => {
     const answer = review({
       ...FIRST,
-      logins: [{ sourceId: 'work-login', outcome: 'slot' }],
+      logins: [
+        { sourceId: 'work-login', outcome: 'slot' },
+        { sourceId: 'glm-key', outcome: 'slot', runnable: { entries: [] } },
+      ],
       keys: [{ name: 'OPENAI_KEY', outcome: 'missing' }],
     });
     const { root } = await toReview(answer);
+    // A login made from a key is no sign-in: it brings its settings, and the key is named by itself.
+    expect(root.querySelector('[data-setup-note="copy-logins"]')?.textContent).toContain('1 login arrives');
+    expect(root.querySelector('[data-copy-login="glm-key"]')?.textContent).toContain('its key is added here');
     await stage(root);
     await apply(root, '[data-copy-done]');
     expect(root.textContent).toContain('Copied 2 items from work-mac.');
     expect(root.querySelector('[data-setup-note="copy-sign-ins"]')?.textContent).toContain('work-login');
+    expect(root.querySelector('[data-setup-note="copy-sign-ins"]')?.textContent).not.toContain('glm-key');
     expect(root.querySelector('[data-setup-note="copy-missing-keys"]')?.textContent).toContain('OPENAI_KEY');
   });
 });

@@ -287,9 +287,11 @@ export function LoginRows({
             <span className="text-meta text-muted">
               {login.outcome === 'matched'
                 ? `uses ${login.target ?? 'a login here'}`
-                : login.outcome === 'slot'
-                  ? 'an empty slot to sign in to'
-                  : 'arrives as an empty slot to sign in to'}
+                : login.runnable !== undefined
+                  ? 'arrives with its settings; its key is added here'
+                  : login.outcome === 'slot'
+                    ? 'an empty slot to sign in to'
+                    : 'arrives as an empty slot to sign in to'}
             </span>
             {login.runnable === undefined ? null : <RunnableEntries entries={login.runnable.entries} />}
             {onPick === undefined || login.candidates === undefined || login.candidates.length === 0 ? null : (
@@ -333,8 +335,7 @@ export function DoneReport({
         <SetupNote tone="warn" name="copy-not-written" title="Not copied by this step">
           <span className="[overflow-wrap:anywhere]">
             {report.notWritten.join(', ')}: a first copy brings the logins, components, profiles and runtimes, and these
-            were not written. Once this machine has its setup, copy again from Settings › Export &amp; copy: a repeat
-            copy merges these settings.
+            were not written. Set them here yourself.
           </span>
         </SetupNote>
       )}
