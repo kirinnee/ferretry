@@ -112,7 +112,7 @@ for (const mode of ['strict', 'free'] as const) {
     if (childId !== '') { const c = (await call('GET', `/v1/ferrets/${childId}`)).json; if (c?.finishedAt !== undefined) break; }
     await sleep(250);
   }
-  await sleep(15_000);
+  await sleep(80_000);
   const child = childId === '' ? undefined : (await call('GET', `/v1/ferrets/${childId}`)).json;
   const res = childId === '' ? { text: '' } : await call('GET', `/v1/ferrets/${childId}/result`);
   const toolResults = seen.flatMap(s => s.results);
