@@ -88,12 +88,18 @@ const context = await browser.newContext({ viewport: { width: 390, height: 844 }
 const page = await context.newPage();
 const logs: string[] = [];
 page.on('console', m => { if (['error', 'warning'].includes(m.type())) logs.push(`[${m.type()}] ${m.text().slice(0, 220)}`); });
+page.on('requestfailed', r => logs.push(`[requestfailed] ${r.method()} ${r.url().replace(/code=[^&;]*/u, 'code=…').slice(0, 120)} ${r.failure()?.errorText ?? ''}`));
+page.on('response', r => { if (r.url().includes(`:${PORT}`)) logs.push(`[daemon ${r.status()}] ${r.request().method()} ${new URL(r.url()).pathname}`); });
 page.on('pageerror', e => logs.push(`[pageerror] ${String(e).slice(0, 220)}`));
 const text = async (): Promise<string> => (await Promise.race([page.evaluate(() => (document.body?.innerText ?? '').replace(/\s+/g, ' ').trim()).catch(() => 'the page could not be read'), sleep(4000).then(() => 'the page did not answer')])).slice(0, 700) || 'a blank page';
 const shot = async (name: string): Promise<void> => { await page.screenshot({ path: join(out, `${name}.png`) }).catch(() => undefined); };
 await page.goto(`${siteOrigin}/pair`);
 await page.evaluate(f => { window.location.hash = f; }, `v1;url=${encodeURIComponent(daemonOrigin)};code=${body.code};fp=${fp}`);
-await page.getByRole('button', { name: 'Connect' }).click();
+await page.getByRole('button', { name: 'Connect', exact: true }).waitFor({ timeout: 30_000 });
+await sleep(1500);
+await page.getByRole('button', { name: 'Connect', exact: true }).click();
+await sleep(4000);
+console.log(`  4 s after Connect the page says: ${await text()}`);
 const offer = page.locator('[data-first-passkey-offer]');
 try {
   await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 });
