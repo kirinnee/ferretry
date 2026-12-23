@@ -38,17 +38,18 @@ export function HomeNeeds({ daemon }: { readonly daemon: string | undefined }) {
       ? unexplainedBy(read.cards, asked.others)
       : 0;
   const waiting = `${daemon === undefined ? '' : daemonHomeHref(daemon)}/asks`;
+  const drawn = lines.length + (questions > 0 ? 1 : 0) + (unexplained > 0 ? 1 : 0) + (unchecked > 0 ? 1 : 0);
   useNeeds(
     HOME_NEEDS_ID,
     agendaOn
       ? 0
       : read.status === 'failed'
-        ? { failed: 'requests' }
+        ? { failed: 'requests', drawn }
         : asked.status === 'failed'
-          ? { failed: 'questions' }
+          ? { failed: 'questions', drawn }
           : read.status === 'reading' || asked.status === 'reading'
             ? undefined
-            : lines.length + (questions > 0 ? 1 : 0) + (unexplained > 0 ? 1 : 0) + (unchecked > 0 ? 1 : 0),
+            : drawn,
   );
   if (daemon === undefined || agendaOn) return null;
   return (

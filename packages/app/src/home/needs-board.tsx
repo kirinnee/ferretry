@@ -53,8 +53,11 @@ interface Fold {
 }
 const FoldContext = createContext<Fold | undefined>(undefined);
 
-/** `undefined`: still reading. A number: that many lines are drawn. `failed`: it could not be read, in the owner's words. */
-export type NeedsAnswer = undefined | number | { readonly failed: string };
+/**
+ * `undefined`: still reading. A number: that many lines are drawn. `failed`: it could not be read, in the owner's words; `drawn` is how
+ * many lines stand all the same, so the number beside the title is always the number of lines under it.
+ */
+export type NeedsAnswer = undefined | number | { readonly failed: string; readonly drawn?: number };
 
 export interface NeedsTotal {
   readonly count: number;
@@ -85,7 +88,10 @@ export function totalOf(
   for (const answer of new Map([...expected, ...answers]).values()) {
     if (answer === undefined) reading = true;
     else if (typeof answer === 'number') count += answer;
-    else if (!failed.includes(answer.failed)) failed.push(answer.failed);
+    else {
+      count += answer.drawn ?? 0;
+      if (!failed.includes(answer.failed)) failed.push(answer.failed);
+    }
   }
   return { count, reading, failed };
 }
@@ -136,10 +142,10 @@ export function NeedsBoard({
 export function useNeeds(id: string, answer: NeedsAnswer): void {
   const say = useContext(SayContext);
   const failed = typeof answer === 'object' ? answer.failed : undefined;
-  const count = typeof answer === 'number' ? answer : undefined;
+  const count = typeof answer === 'number' ? answer : answer?.drawn;
   useEffect(() => {
     if (say === undefined) return undefined;
-    say(id, failed === undefined ? count : { failed });
+    say(id, failed === undefined ? count : { failed, ...(count === undefined ? {} : { drawn: count }) });
     return () => say(id, null);
   }, [say, id, count, failed]);
 }

@@ -229,6 +229,17 @@ describe('the count of what needs the person', () => {
     ).toEqual({ count: 3, reading: true, failed: ['sign-ins'] });
   });
 
+  test('counts the lines that stand although something could not be checked', () => {
+    expect(
+      totalOf(
+        new Map<string, NeedsAnswer>([
+          ['a', 1],
+          ['b', { failed: 'requests', drawn: 2 }],
+        ]),
+      ),
+    ).toEqual({ count: 3, reading: false, failed: ['requests'] });
+  });
+
   test('one that should speak and has not is never "none", and its own word wins', () => {
     const expected = new Map<string, NeedsAnswer>([
       ['a', undefined],
