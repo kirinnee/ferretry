@@ -1087,10 +1087,11 @@ async function s8(rig: Rig, w: World): Promise<void> {
             const toggle = p.page.locator('[data-side-toggle][aria-expanded="false"]').first();
             if (await toggle.isVisible().catch(() => false)) await toggle.click().catch(() => undefined);
             await sleep(1000);
+            // the TAB called walkpage (the transcript also names the page: a text match would hit that first)
             await p.page
-              .locator('text=walkpage')
+              .getByRole('tab', { name: /walkpage/i })
               .first()
-              .click({ force: true, timeout: 4000 })
+              .click({ timeout: 4000 })
               .catch(() => undefined);
             await sleep(2500);
           }
