@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import type { SocketDownstream } from '@ferretry/kernel/contract';
 import { startShaper, type LinkProfile, type Shaper } from '../../../../../../scripts/test/shaper/index.ts';
-import { decodeDownlinkUnit, type LinkClass } from '../../../contract/index.ts';
+import { decodeDownlinkUnit, downlinkUnitBytesOf, type LinkClass } from '../../../contract/index.ts';
 import { realCodecs } from '../../support/daemon/stream-codec.ts';
 import type { KeywordThread, ReplyThread, SpeechThread } from '../../../daemon/lib/engine/ports.ts';
 import { SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
@@ -182,7 +182,11 @@ export const newNonce = (): string =>
 const RIG_CLASS: LinkClass = 'a';
 
 /** Reads a downlink frame of the class: its snapshot and the Opus packets of its audio area. */
-export const snapshotOf = (frame: Uint8Array, linkClass: LinkClass = RIG_CLASS) => decodeDownlinkUnit(linkClass, frame);
+export const snapshotOf = (frame: Uint8Array, linkClass?: LinkClass) =>
+  decodeDownlinkUnit(
+    linkClass ?? (['clean', 'a'] as const).find(known => downlinkUnitBytesOf(known) === frame.byteLength) ?? RIG_CLASS,
+    frame,
+  );
 
 /** What the stream logs (its own codes and counts, never a word), for a rig that keeps a log. */
 export type StreamLog = (message: string, fields?: Record<string, string | number | boolean>) => void;
@@ -212,6 +216,11 @@ export function startBridge(
         return Response.json({ rows: rows.filter(row => row.n > after) }, { headers: cors });
       }
       if (url.pathname === '/app.js') return new Response(scene.js, { headers: { 'content-type': 'text/javascript' } });
+      // The microphone's worklet, built from the shipped source by the rig's runner, under the name the page's Trusted Types allowance accepts.
+      if (url.pathname === '/assets/mic-worklet-rig.js')
+        return new Response((globalThis as unknown as { __rigWorklet?: string }).__rigWorklet ?? '', {
+          headers: { 'content-type': 'text/javascript' },
+        });
       const config = (globalThis as unknown as { __rigConfig?: string }).__rigConfig ?? '{}';
       return new Response(
         `<!doctype html><html><head><meta charset="utf-8"><style>${scene.css}</style></head><body><div id="root"></div><script>window.__cfg=${config}</script><script type="module" src="/app.js"></script></body></html>`,
@@ -352,12 +361,27 @@ export async function runPage(options: {
   readonly seconds: number;
   readonly beforeEnd?: () => Promise<void>;
   readonly onMicOpen: () => void;
+  /** Which microphone reader the page uses (the shipped switch `localStorage['fy-voice-reader']`); unset = the shipped choice. */
+  readonly reader?: 'script' | 'worklet';
+  /** Hold the page's main thread `ms` long, every `everyMs`, from the first unit it sends (a busy page). */
+  readonly hold?: { readonly ms: number; readonly everyMs: number };
+  /** The page's processor slowed this many times (a phone's, by the browser's own throttle); unset = not slowed. */
+  readonly cpuSlowdown?: number;
+  /** Press the microphone's Mute button this long after the first unit left the page (a real mouse press, queued while a hold lasts). */
+  readonly pressMuteAfterFirstUnitMs?: number;
+  /** The worklet's address is one the server does not have. */
+  readonly brokenWorklet?: boolean;
+  /** Told every console line the page writes. */
+  readonly onConsole?: (text: string) => void;
 }): Promise<RigLog> {
   const executablePath = Bun.which('google-chrome') ?? Bun.which('chromium');
   if (executablePath === null) throw new Error('no Chrome on PATH');
   (globalThis as unknown as { __rigConfig: string }).__rigConfig = JSON.stringify({
     ws: `ws://127.0.0.1:${String(options.links.stream.port)}/stream`,
     transcript: `http://127.0.0.1:${String(options.links.http.port)}/transcript`,
+    ...(options.reader === undefined ? {} : { reader: options.reader }),
+    ...(options.hold === undefined ? {} : { hold: options.hold }),
+    ...(options.brokenWorklet === true ? { brokenWorklet: true } : {}),
   });
   const browser = await chromium.launch({
     executablePath,
@@ -371,13 +395,50 @@ export async function runPage(options: {
   });
   try {
     const tab = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+    if (options.cpuSlowdown !== undefined) {
+      const session = await tab.context().newCDPSession(tab);
+      await session.send('Emulation.setCPUThrottlingRate', { rate: options.cpuSlowdown });
+    }
+    tab.on('console', message => options.onConsole?.(message.text()));
+    tab.on('pageerror', error => options.onConsole?.(`pageerror: ${error.message}`));
+    tab.on('websocket', socket => {
+      options.onConsole?.(`websocket opened ${socket.url()}`);
+      socket.on('close', () => options.onConsole?.('websocket closed'));
+      socket.on('socketerror', message => options.onConsole?.(`websocket error ${message}`));
+    });
     await tab.goto(`http://127.0.0.1:${String(options.bridgePort)}/`);
     await tab.locator('[data-fake-composer]').waitFor({ state: 'visible' });
     await tab.locator('[data-voice-mode-start]').click();
     await tab.locator('[data-voice-mode-controls]').waitFor({ state: 'visible', timeout: 180_000 });
     options.onMicOpen();
-    await Bun.sleep(options.seconds * 1000);
+    const opened = Date.now();
+    if (options.pressMuteAfterFirstUnitMs !== undefined) {
+      // The first unit is read before any hold starts; the button is measured then, and pressed with a real mouse event at its time.
+      let firstAt: number | undefined;
+      while (firstAt === undefined && Date.now() - opened < 8_000) {
+        firstAt = (await tab.evaluate(
+          () => (globalThis as unknown as { __rig: { uplink: { at: number }[] } }).__rig.uplink[0]?.at,
+        )) as number | undefined;
+        if (firstAt === undefined) await Bun.sleep(10);
+      }
+      const box = await tab.locator('[data-voice-mode-mic-mute]').boundingBox();
+      if (firstAt !== undefined && box !== null) {
+        await Bun.sleep(Math.max(0, firstAt + options.pressMuteAfterFirstUnitMs - Date.now()));
+        await tab.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      }
+    }
+    await Bun.sleep(Math.max(0, options.seconds * 1000 - (Date.now() - opened)));
     await options.beforeEnd?.();
+    options.onConsole?.(
+      `panel: ${(
+        await tab
+          .locator('[data-voice-mode-controls]')
+          .innerText()
+          .catch(() => '(none)')
+      )
+        .replaceAll('\n', ' / ')
+        .slice(0, 200)}`,
+    );
     const log = (await tab.evaluate(() => (globalThis as unknown as { __rig: unknown }).__rig)) as RigLog;
     await tab
       .locator('[data-voice-mode-start]')

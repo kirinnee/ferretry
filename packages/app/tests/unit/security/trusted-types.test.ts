@@ -228,6 +228,27 @@ describe('isWorkerScriptUrl', () => {
     }
   });
 
+  it('accepts the microphone worklet the build emits, and its dev-server address, and nothing near them', () => {
+    expect(isWorkerScriptUrl('/assets/mic-worklet-Bq2x9Lk_.js')).toBe(true);
+    expect(isWorkerScriptUrl(DEV('mic').replace('mic-worker.ts', 'mic-worklet.ts'))).toBe(true);
+    for (const url of [
+      '/assets/mic-worklet-.js',
+      '/assets/mic-worklet-abc.js?x=1',
+      '/assets/mic-worklet-abc.js#x',
+      '/assets/mic-worklet-a/b.js',
+      '/assets/mic-worker-abc.js',
+      '/assets/mic-abc.js',
+      'https://evil.test/assets/mic-worklet-abc.js',
+      '//evil.test/assets/mic-worklet-abc.js',
+      '/other/assets/mic-worklet-abc.js',
+      DEV('mic').replace('mic-worker.ts', 'mic-worklet.ts').replace('?worker_file&type=module', ''),
+      DEV('mic').replace('mic-worker.ts', 'mic-worklet.ts').replace('/voice/', '/../voice/'),
+      DEV('mic').replace('mic-worker.ts', 'mic-worklet.ts').replace('/worker/', '/worker/x/'),
+    ]) {
+      expect(isWorkerScriptUrl(url)).toBe(false);
+    }
+  });
+
   it('accepts only the app’s own worker, under its base path, with a machine label at most', () => {
     expect(isWorkerScriptUrl('/sw.verified.js')).toBe(true);
     expect(isWorkerScriptUrl('/app/sw.verified.js')).toBe(true);

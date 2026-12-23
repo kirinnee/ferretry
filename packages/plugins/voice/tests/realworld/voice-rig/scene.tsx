@@ -11,9 +11,16 @@
 import { createRoot } from 'react-dom/client';
 import { publishLinkMode } from '@ferretry/plugin-connections/contract';
 import { splitVoice } from '@ferretry/plugin-conversation/contract';
-import { decodeDownlinkUnit, decodeUplinkUnit, uplinkUnitBytesOf } from '../../../contract/index.ts';
+import {
+  decodeDownlinkUnit,
+  decodeUplinkUnit,
+  downlinkUnitBytesOf,
+  type LinkClass,
+  uplinkUnitBytesOf,
+} from '../../../contract/index.ts';
 import { createPacketDecoder, type PacketDecoder } from '../../../app/lib/stream/opus-decoder.ts';
 import { VoiceModeButton } from '../../../app/components/voice-mode-button.tsx';
+import { provideMicWorklet } from '../../../app/lib/stream/mic-source.ts';
 import { VoiceModeSlot } from '../../../app/components/voice-mode-panel.tsx';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 
@@ -24,11 +31,15 @@ const POLL_MS = 500;
 interface Cfg {
   readonly ws: string;
   readonly transcript: string;
+  readonly reader?: 'script' | 'worklet';
+  readonly hold?: { readonly ms: number; readonly everyMs: number };
+  /** The worklet's address is one the server does not have: the load fails. */
+  readonly brokenWorklet?: boolean;
 }
 
 export interface RigLog {
   /** Every unit the phone SENT up: when, and how loud (RMS 0..1). */
-  uplink: { at: number; rms: number }[];
+  uplink: { at: number; rms: number; control?: string }[];
   /** Every downlink frame: when it arrived, the stream's state, and whether (and where) it holds a non-zero sample. */
   frames: { at: number; state: string; turn: number; bytes: number; firstNonZero: number }[];
   /** `AudioBufferSourceNode.start/stop`: the moment of the call, and (start) when the sound is scheduled to be HEARD. */
@@ -47,11 +58,34 @@ export interface RigLog {
 }
 
 const now = (): number => performance.timeOrigin + performance.now();
-/** The class the page opens its stream in (see `world.ts`: a cold link is class A). */
-const RIG_CLASS = 'a' as const;
+/** The classes a page opens its stream in: a frame's size tells which one it is in (the page decides; the shipped build opens in `clean`). */
+const CLASSES: readonly LinkClass[] = ['clean', 'a'];
+const upClassOf = (bytes: number): LinkClass | undefined => CLASSES.find(c => uplinkUnitBytesOf(c) === bytes);
+const downClassOf = (bytes: number): LinkClass | undefined => CLASSES.find(c => downlinkUnitBytesOf(c) === bytes);
 /** The page's own Opus decoder, to read how loud each unit it sent was. */
 const listener: Promise<PacketDecoder> = createPacketDecoder();
 const cfg = (globalThis as unknown as { __cfg: Cfg }).__cfg;
+// The shipped reader switch, and where the build would have put the worklet (the rig serves it under the allowed name).
+if (cfg.reader !== undefined) localStorage.setItem('fy-voice-reader', cfg.reader);
+provideMicWorklet(
+  async () => (cfg.brokenWorklet === true ? '/assets/mic-worklet-gone.js' : '/assets/mic-worklet-rig.js'),
+  line => console.info(line),
+);
+/** A busy page: from the first unit it sends, the main thread is held `hold.ms` every `hold.everyMs`. */
+let holding = false;
+const holdPage = (): void => {
+  const hold = cfg.hold;
+  if (hold === undefined || holding) return;
+  holding = true;
+  const tick = (): void => {
+    const end = performance.now() + hold.ms;
+    while (performance.now() < end) {
+      // held
+    }
+    setTimeout(tick, Math.max(0, hold.everyMs - hold.ms));
+  };
+  setTimeout(tick, Math.max(0, hold.everyMs - hold.ms));
+};
 const log: RigLog = {
   uplink: [],
   frames: [],
@@ -73,17 +107,31 @@ const rmsOf = (pcm: Int16Array): number => {
 
 // The microphone's units as they LEAVE the phone: this is the rig's own "when was the last word said".
 const send = WebSocket.prototype.send;
+let sendsLogged = 0;
 WebSocket.prototype.send = function patched(this: WebSocket, data: string | ArrayBufferLike | Blob | ArrayBufferView) {
+  if (sendsLogged < 6) {
+    sendsLogged += 1;
+    const size =
+      typeof data === 'string'
+        ? `text ${String(data.length)}`
+        : data instanceof Blob
+          ? `blob ${String(data.size)}`
+          : `bytes ${String(ArrayBuffer.isView(data) ? data.byteLength : data.byteLength)}`;
+    console.info(`rig: send ${size} (units are ${CLASSES.map(c => String(uplinkUnitBytesOf(c))).join(' or ')} bytes)`);
+  }
   if (typeof data !== 'string' && !(data instanceof Blob)) {
     const bytes = ArrayBuffer.isView(data)
       ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
       : new Uint8Array(data);
-    if (bytes.byteLength === uplinkUnitBytesOf(RIG_CLASS)) {
+    const upClass = upClassOf(bytes.byteLength);
+    if (upClass !== undefined) {
       try {
         // The unit leaves now; how loud it was is read back from its Opus packet by the page's own decoder (a moment later).
-        const entry = { at: now(), rms: 0 };
+        const entry: RigLog['uplink'][number] = { at: now(), rms: 0 };
         log.uplink.push(entry);
-        const { packet } = decodeUplinkUnit(RIG_CLASS, bytes);
+        holdPage();
+        const { packet, control } = decodeUplinkUnit(upClass, bytes);
+        entry.control = control;
         if (packet.length > 0)
           void listener
             .then(decoder => decoder.decode(packet))
@@ -140,11 +188,20 @@ const client = {
     const ws = new WebSocket(cfg.ws);
     ws.binaryType = 'arraybuffer';
     ws.onopen = () => listeners.onOpen?.();
+    let received = 0;
     ws.onmessage = event => {
+      if (received < 4) {
+        received += 1;
+        console.info(
+          `rig: got ${typeof event.data === 'string' ? `text ${event.data.slice(0, 80)}` : `bytes ${String((event.data as ArrayBuffer).byteLength)}`}`,
+        );
+      }
       if (typeof event.data === 'string') return listeners.onFrame(event.data);
       const frame = new Uint8Array(event.data as ArrayBuffer);
       try {
-        const { snapshot, packets } = decodeDownlinkUnit(RIG_CLASS, frame);
+        const downClass = downClassOf(frame.byteLength);
+        if (downClass === undefined) throw new Error('not a unit');
+        const { snapshot, packets } = decodeDownlinkUnit(downClass, frame);
         const firstNonZero = packets.length === 0 ? -1 : 0;
         log.frames.push({
           at: now(),
