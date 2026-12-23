@@ -385,6 +385,12 @@ export async function runPage(options: {
   try {
     const tab = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
     tab.on('console', message => options.onConsole?.(message.text()));
+    tab.on('pageerror', error => options.onConsole?.(`pageerror: ${error.message}`));
+    tab.on('websocket', socket => {
+      options.onConsole?.(`websocket opened ${socket.url()}`);
+      socket.on('close', () => options.onConsole?.('websocket closed'));
+      socket.on('socketerror', message => options.onConsole?.(`websocket error ${message}`));
+    });
     await tab.goto(`http://127.0.0.1:${String(options.bridgePort)}/`);
     await tab.locator('[data-fake-composer]').waitFor({ state: 'visible' });
     await tab.locator('[data-voice-mode-start]').click();

@@ -81,7 +81,9 @@ export async function main(): Promise<void> {
   if (!built.success) throw new Error(`the worklet did not build: ${built.logs.join('\n')}`);
   (globalThis as unknown as { __rigWorklet: string }).__rigWorklet = await (built.outputs[0] as Blob).text();
   log('scene: building');
-  const scene = await buildScene(work);
+  const sceneBuilt = await buildScene(work);
+  // The rig's bundle is not Vite's: `import.meta.env` does not exist in it, and the policy's development allowance reads `import.meta.env.DEV`.
+  const scene = { ...sceneBuilt, js: sceneBuilt.js.replaceAll('import.meta.env', '({ DEV: false })') };
   log('engines: install + load');
   const engines = await startEngines();
   const speech = JSON.stringify(await engines.speech.view());
@@ -98,6 +100,7 @@ export async function main(): Promise<void> {
         for (let n = 1; n <= tries; n += 1) {
           const behind: string[] = [];
           const lines: string[] = [];
+          const everything: string[] = [];
           const bridge = startBridge(engines, scene, undefined, (message, fields) => {
             const text = `${message} ${JSON.stringify(fields ?? {})}`;
             if (/engine_behind/u.test(text)) behind.push(text);
@@ -116,6 +119,7 @@ export async function main(): Promise<void> {
               onMicOpen: () => undefined,
               onConsole: text => {
                 if (text.includes('voice microphone reader')) lines.push(text);
+                if (everything.length < 30) everything.push(text.slice(0, 200));
               },
             });
           } finally {
@@ -126,6 +130,8 @@ export async function main(): Promise<void> {
           const messages = stamps.sent.map(sent => sent.message);
           const seen = `units ${String(page.uplink.length)} (loud ${String(loud)}), states ${[...new Set(page.frames.map(frame => frame.state))].join('>')}, closed ${JSON.stringify(page.closed)}`;
           const verdict = judge(messages, behind.length > 0);
+          if (verdict === 'missing' && process.env.FY_VOICE_RIG_DEBUG === '1')
+            console.log(`  page said: ${JSON.stringify(everything)}`);
           list.push({ verdict, text: messages.join(' | '), readerLine: lines[0] ?? '(no reader line)' });
           log(
             `${row.name} / ${reader} / try ${String(n)}: ${verdict} — "${messages.join(' | ')}" — ${lines[0] ?? '(no reader line)'} — ${seen}`,
