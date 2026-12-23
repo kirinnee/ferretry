@@ -85,7 +85,7 @@ export function HomeLeftPanel({
         </ul>
       )}
       {!all && card.rows.length > LEFT_VISIBLE ? (
-        <Button onClick={() => setAll(true)} size="sm" variant="quiet">
+        <Button onClick={() => setAll(true)} variant="quiet">
           {`Show all ${String(card.rows.length)}`}
         </Button>
       ) : null}

@@ -4,8 +4,11 @@
  *
  * Unknown is not zero. A day with no session is a true "$0". A day whose sessions carry no price says so in its words and has no
  * bar; a day where only some sessions are priced is "at least" what they cost. The week's total is "at least" whenever a day is.
+ *
+ * While the daemon's index is still filling (just started), what it lists is a lower bound and a day it lists nothing for is not a
+ * quiet day: a listed day is "at least", an unlisted one is unknown. An answer that is not an aggregate is a failure, never a zero.
  */
-import type { AnalyticsAggregateResult, AnalyticsResponse } from '../../contract/index.ts';
+import type { AnalyticsAggregateResult, AnalyticsIndexStatus, AnalyticsResponse } from '../../contract/index.ts';
 
 export type DayCost =
   /** The day's cost, exact; `0` when the day had no session. */
@@ -13,7 +16,9 @@ export type DayCost =
   /** Some sessions had no price: the priced ones cost at least this. */
   | { readonly kind: 'atLeast'; readonly usd: number }
   /** There were sessions and none could be priced. */
-  | { readonly kind: 'unpriced' };
+  | { readonly kind: 'unpriced' }
+  /** The index was still filling and holds nothing for this day yet. */
+  | { readonly kind: 'unknown' };
 
 export interface SpentDay {
   readonly key: string;
@@ -53,10 +58,19 @@ export const dayWords = (day: string): string => {
   return `${parts['weekday']} ${parts['month']} ${parts['day']}`;
 };
 
-const costOf = (row: AnalyticsAggregateResult | undefined): DayCost => {
-  if (row === undefined || row.sessions === 0) return { kind: 'exact', usd: 0 };
+/** The daemon's own index has not read every transcript yet, so what it lists is a lower bound. */
+export const indexFilling = (index: AnalyticsIndexStatus): boolean =>
+  index.refreshing === true ||
+  (index.pendingTranscriptSources ?? 0) > 0 ||
+  index.indexedTranscriptSources < index.transcriptSources;
+
+const costOf = (row: AnalyticsAggregateResult | undefined, filling: boolean): DayCost => {
+  if (row === undefined || row.sessions === 0) return filling ? { kind: 'unknown' } : { kind: 'exact', usd: 0 };
   const measure = row.equivalentApiCostUsdMicros;
-  if (measure.value !== null) return { kind: 'exact', usd: measure.value / 1_000_000 };
+  if (measure.value !== null)
+    return filling
+      ? { kind: 'atLeast', usd: measure.value / 1_000_000 }
+      : { kind: 'exact', usd: measure.value / 1_000_000 };
   if (measure.knownSum !== undefined && measure.knownSum > 0)
     return { kind: 'atLeast', usd: measure.knownSum / 1_000_000 };
   return { kind: 'unpriced' };
@@ -66,35 +80,41 @@ const wordsOf = (day: string, cost: DayCost): string => {
   const head = `${dayWords(day)}:`;
   if (cost.kind === 'exact') return `${head} ${figureWords(cost.usd)}`;
   if (cost.kind === 'atLeast') return `${head} at least ${usdWordsCents(cost.usd)}`;
+  if (cost.kind === 'unknown') return `${head} not available yet`;
   return `${head} no price for its sessions`;
 };
 
 /** The answers of every month read folded into one row per requested day, today last. */
 export function spentWeek(answers: readonly AnalyticsResponse[], days: readonly string[]): SpentWeek {
   const byDay = new Map<string, AnalyticsAggregateResult>();
-  for (const answer of answers)
-    if (answer.kind === 'aggregate')
-      for (const row of answer.results) {
-        const day = row.labels['day'];
-        if (typeof day === 'string') byDay.set(day, row);
-      }
+  let filling = false;
+  for (const answer of answers) {
+    // A raw answer says nothing about a day's cost: reading it as "no session" would draw a false $0.
+    if (answer.kind !== 'aggregate') throw new Error('expected a sum by day');
+    if (indexFilling(answer.index)) filling = true;
+    for (const row of answer.results) {
+      const day = row.labels['day'];
+      if (typeof day === 'string') byDay.set(day, row);
+    }
+  }
   const spent: SpentDay[] = days.map(key => {
-    const cost = costOf(byDay.get(key));
+    const cost = costOf(byDay.get(key), filling);
     return {
       key,
       letter: LETTERS[new Date(`${key}T00:00:00Z`).getUTCDay()] ?? '',
       words: wordsOf(key, cost),
-      value: cost.kind === 'unpriced' ? 0 : cost.usd,
+      value: cost.kind === 'unpriced' || cost.kind === 'unknown' ? 0 : cost.usd,
       cost,
     };
   });
   const today = spent.at(-1)?.cost;
-  const known = spent.filter(day => day.cost.kind !== 'unpriced');
+  const known = spent.filter(day => day.cost.kind !== 'unpriced' && day.cost.kind !== 'unknown');
   const lower = spent.some(day => day.cost.kind !== 'exact');
   const total = spent.reduce((sum, day) => sum + day.value, 0);
   return {
     days: spent,
-    figure: today === undefined || today.kind === 'unpriced' ? null : figureWords(today.usd),
+    figure:
+      today === undefined || today.kind === 'unpriced' || today.kind === 'unknown' ? null : figureWords(today.usd),
     figureAtLeast: today?.kind === 'atLeast',
     weekWords:
       known.length === 0 ? null : `${lower ? 'at least ' : ''}${usdWordsCents(total)} in ${String(days.length)} days`,

@@ -160,3 +160,62 @@ export function signedOutLines(logins: readonly LoginView[]): readonly SignedOut
     { kind: 'more', count: more, title: `${String(more)} more logins are signed out` },
   ];
 }
+
+/** One login its own budget holds: the period that holds it, the limit it reached and when it starts again. */
+export interface PausedLine {
+  readonly id: string;
+  readonly title: string;
+  readonly period: 'daily' | 'weekly';
+  /** What the owner set and the spend reached, in dollars. */
+  readonly limitUsd: number;
+  readonly resetsAtMs: number;
+}
+
+const LEVEL_RANK = { ok: 0, over_trigger: 1, over_hard: 2 } as const;
+
+/**
+ * The logins that their budget holds ("X is paused by your limit"), from the budget each row of `GET /v1/logins` already carries.
+ * Of two periods the worse level speaks, and between equals the one that lasts longer (the same rule the daemon pauses by).
+ * A login whose meter has not read yet (`measured: false`) is held by nothing.
+ */
+export function pausedLines(logins: readonly LoginView[]): readonly PausedLine[] {
+  const names = chipNames(logins);
+  const lines: PausedLine[] = [];
+  logins.forEach((login, index) => {
+    const budget = login.budget;
+    if (budget === undefined || !budget.measured || budget.level === 'ok') return;
+    const held = (['daily', 'weekly'] as const)
+      .flatMap(period => {
+        const view = budget[period];
+        if (view === undefined || view.level === 'ok') return [];
+        const limit = view.level === 'over_hard' ? view.hard : view.trigger;
+        return limit === undefined ? [] : [{ period, level: view.level, limit, resetsAtMs: Date.parse(view.resetsAt) }];
+      })
+      .filter(entry => !Number.isNaN(entry.resetsAtMs))
+      .sort((a, b) => LEVEL_RANK[b.level] - LEVEL_RANK[a.level] || b.resetsAtMs - a.resetsAtMs)[0];
+    if (held === undefined) return;
+    lines.push({
+      id: login.id,
+      title: `${names[index] ?? login.id} is paused by your limit`,
+      period: held.period,
+      limitUsd: held.limit,
+      resetsAtMs: held.resetsAtMs,
+    });
+  });
+  return lines;
+}
+
+/** "$20", "$12.50": a whole amount drops its cents. */
+const dollars = (usd: number): string => (Number.isInteger(usd) ? `$${String(usd)}` : `$${usd.toFixed(2)}`);
+
+/** When it starts again, in the viewer's own zone: "12:00 AM" within a day, "Mon 12:00 AM" after that. */
+export function startsAgain(resetsAtMs: number, nowMs: number, zone?: string): string {
+  const options = zone === undefined ? {} : { timeZone: zone };
+  const time = new Intl.DateTimeFormat('en-US', { ...options, hour: 'numeric', minute: '2-digit' }).format(resetsAtMs);
+  if (resetsAtMs - nowMs < DAY_MS) return time;
+  return `${new Intl.DateTimeFormat('en-US', { ...options, weekday: 'short' }).format(resetsAtMs)} ${time}`;
+}
+
+/** "You set $20 a day and it is spent. It starts again at 12:00 AM." */
+export const pausedWhy = (line: PausedLine, nowMs: number, zone?: string): string =>
+  `You set ${dollars(line.limitUsd)} a ${line.period === 'daily' ? 'day' : 'week'} and it is spent. It starts again at ${startsAgain(line.resetsAtMs, nowMs, zone)}.`;

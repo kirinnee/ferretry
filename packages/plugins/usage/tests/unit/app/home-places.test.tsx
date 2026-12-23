@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import { NeedsBoard, useNeedsTotal } from '@ferretry/app';
 import { noteClientDaemon } from '@ferretry/app/testing';
 import { interact, mount } from '@ferretry/app/testing';
-import type { AnalyticsResponse, BudgetsView, SystemView } from '../../../contract/index.ts';
-import { PausedPanel } from '../../../app/home/paused-panel.tsx';
-import { pausedLines, pausedWhy, startsAgain } from '../../../app/home/paused-model.ts';
+import type { AnalyticsResponse, SystemView } from '../../../contract/index.ts';
 import { dayWords, spentWeek } from '../../../app/home/spent-model.ts';
 import { readSpentWeek, SpentTodayPanel } from '../../../app/home/spent-today-panel.tsx';
 import { computerFacts, ThisComputerPanel } from '../../../app/home/this-computer-panel.tsx';
@@ -89,6 +86,40 @@ describe('spentWeek (the words)', () => {
   });
 });
 
+/** The same answer while the daemon's index is still reading its transcripts. */
+const whileFilling = (answer: AnalyticsResponse): AnalyticsResponse => ({
+  ...answer,
+  index: {
+    ...answer.index,
+    refreshing: true,
+    pendingTranscriptSources: 4,
+    indexedTranscriptSources: 6,
+    transcriptSources: 10,
+  },
+});
+
+describe('spentWeek: a false $0 is never drawn', () => {
+  it('throws on an answer that is not a sum by day, instead of reading every day as quiet', () => {
+    expect(() => spentWeek([rawResponse([rawRow({ id: 'a', day: '2026-12-23' })])], DAYS)).toThrow();
+  });
+
+  it('while the index is still filling, a listed day is "at least" and a day it lists nothing for is not available, not $0', () => {
+    const week = spentWeek([whileFilling(WEEK)], DAYS);
+    expect(week.days[6]?.cost).toEqual({ kind: 'atLeast', usd: 4.18 });
+    expect(week.days[6]?.words).toBe('Wed Dec 23: at least $4.18');
+    expect(week.days[2]?.cost).toEqual({ kind: 'unknown' });
+    expect(week.days[2]?.words).toBe('Sat Dec 19: not available yet');
+    expect(week.weekWords).toBe('at least $18.90 in 7 days');
+    const empty = spentWeek([whileFilling(sumByDay([]))], DAYS);
+    expect(empty.figure).toBeNull();
+    expect(empty.weekWords).toBeNull();
+  });
+
+  it('a settled index still reads a day with no session as a true $0', () => {
+    expect(spentWeek([WEEK], DAYS).days[2]?.cost).toEqual({ kind: 'exact', usd: 0 });
+  });
+});
+
 describe('Spent today (home.today)', () => {
   const panel = async (client: ReturnType<typeof fakeClient> | ReturnType<typeof refusingClient>) =>
     mount(<SpentTodayPanel client={client} now={() => NOW} refreshMs={60_000} />);
@@ -102,6 +133,9 @@ describe('Spent today (home.today)', () => {
     await settle();
     expect(view.container.querySelector('.fy-spend__figure')?.textContent).toBe('$4.18');
     expect(view.container.textContent).toContain('$18.90 in 7 days');
+    // The index holds only ferrets that have ended: the card says what the figure leaves out, above the week.
+    expect(view.container.querySelector('[data-spent-scope]')?.textContent).toBe('Finished ferrets only');
+    expect(view.container.textContent).toContain('Finished ferrets only$18.90 in 7 days');
     expect(view.container.querySelectorAll('.fy-week__bar')).toHaveLength(7);
     expect(view.container.querySelector('[aria-label="Mon Dec 21: $6.02"]')).not.toBeNull();
     expect(client.calls).toHaveLength(1);
@@ -124,6 +158,23 @@ describe('Spent today (home.today)', () => {
     expect(view.container.querySelector('.fy-spend__figure')?.textContent).toBe('—');
     expect(view.container.textContent).toContain('not available');
     expect(view.container.querySelectorAll('.fy-week__bar')).toHaveLength(0);
+    await view.unmount();
+  });
+
+  it('says "not available" when the daemon answers with something that is not a sum by day, never $0', async () => {
+    const view = await panel(fakeClient({ 'GET /v1/usage/insights': rawResponse([]) }));
+    await settle();
+    expect(view.container.querySelector('.fy-spend__figure')?.textContent).toBe('—');
+    expect(view.container.textContent).toContain('not available');
+    expect(view.container.textContent).not.toContain('$0');
+    await view.unmount();
+  });
+
+  it('draws no $0 while the daemon index is still filling', async () => {
+    const view = await panel(fakeClient({ 'GET /v1/usage/insights': whileFilling(sumByDay([])) }));
+    await settle();
+    expect(view.container.querySelector('.fy-spend__figure')?.textContent).toBe('—');
+    expect(view.container.textContent).not.toContain('$0');
     await view.unmount();
   });
 
@@ -211,126 +262,5 @@ describe('This computer (home.today)', () => {
     await settle();
     expect(silent.container.textContent).toContain('not known');
     await silent.unmount();
-  });
-});
-
-const budgets = (
-  pauses: readonly { login: string; period?: 'daily' | 'weekly'; limitUsd?: number; resetsAtMs?: number }[],
-): BudgetsView =>
-  ({
-    budgets: pauses.map(pause => ({
-      login: pause.login,
-      budget: { timeZone: 'UTC', timeZoneSet: true, level: 'over_trigger', unpriced: 0, measured: true },
-      pause: {
-        login: pause.login,
-        phrase: 'x',
-        pause: {
-          period: pause.period ?? 'daily',
-          level: 'over_trigger',
-          limitUsd: pause.limitUsd ?? 20,
-          resetsAtMs: pause.resetsAtMs ?? NOW.getTime() + 3_600_000,
-          timeZone: 'UTC',
-        },
-      },
-    })),
-    limits: {},
-    etag: 'e',
-  }) as unknown as BudgetsView;
-
-function Count() {
-  const total = useNeedsTotal();
-  return <p data-count>{`${String(total.count)}|${total.reading ? 'reading' : 'done'}|${total.failed.join(',')}`}</p>;
-}
-const withBoard = (client: ReturnType<typeof fakeClient> | ReturnType<typeof refusingClient>) => (
-  <NeedsBoard>
-    <PausedPanel client={client} now={() => NOW.getTime()} />
-    <Count />
-  </NeedsBoard>
-);
-const count = (container: HTMLElement): string | null | undefined =>
-  container.querySelector('[data-count]')?.textContent;
-
-describe('Paused by your limit (home.needs)', () => {
-  it('puts a hold in words, in the viewer’s zone, with the day when it is not today', () => {
-    const [line] = pausedLines(budgets([{ login: 'openrouter', limitUsd: 20 }]));
-    expect(line).toBeDefined();
-    if (line === undefined) return;
-    expect(pausedWhy(line, NOW.getTime(), 'UTC')).toBe(
-      'You set $20 a day and it is spent. It starts again at 1:00 PM.',
-    );
-    expect(
-      pausedWhy(
-        { ...line, period: 'weekly', limitUsd: 12.5, resetsAtMs: NOW.getTime() + 3 * 86_400_000 },
-        NOW.getTime(),
-        'UTC',
-      ),
-    ).toBe('You set $12.50 a week and it is spent. It starts again at Sat 12:00 PM.');
-    expect(startsAgain(Date.parse('2026-12-24T00:00:00.000Z'), Date.parse('2026-12-23T20:00:00.000Z'), 'UTC')).toBe(
-      '12:00 AM',
-    );
-  });
-
-  it('counts nothing before the first read, then one line per held login, named as Logins names it', async () => {
-    let release: (() => void) | undefined;
-    const client = fakeClient({
-      'GET /v1/usage/budgets': () =>
-        new Promise(resolve => {
-          release = () => resolve(budgets([{ login: 'openrouter' }]));
-        }),
-      'GET /v1/logins': { format: 1, machine: 'box', logins: [] },
-    });
-    noteClientDaemon(client, 'alpha');
-    const view = await mount(withBoard(client));
-    await settle();
-    expect(count(view.container)).toBe('0|reading|');
-    release?.();
-    await settle();
-    expect(count(view.container)).toBe('1|done|');
-    expect(view.container.textContent).toContain('openrouter is paused by your limit');
-    expect(view.container.textContent).toContain('You set $20 a day and it is spent.');
-    expect(view.container.textContent).toContain('Change');
-    await view.unmount();
-  });
-
-  it('draws nothing and reads no names when no login is held', async () => {
-    const client = fakeClient({ 'GET /v1/usage/budgets': budgets([]) });
-    const view = await mount(withBoard(client));
-    await settle();
-    expect(count(view.container)).toBe('0|done|');
-    expect(view.container.querySelector('.fy-need')).toBeNull();
-    expect(client.calls.map(call => call.route)).toEqual(['GET /v1/usage/budgets']);
-    await view.unmount();
-  });
-
-  it('says it could not check when the first read fails', async () => {
-    const view = await mount(withBoard(refusingClient(503, 'daemon_unreachable', 'offline')));
-    await settle();
-    expect(count(view.container)).toBe('0|done|limits');
-    await view.unmount();
-  });
-
-  it('reads again when Usage says a login was resumed, and stops listening when it leaves', async () => {
-    let held = true;
-    const heard = new Map<string, () => void>();
-    const base = fakeClient({
-      'GET /v1/usage/budgets': () => budgets(held ? [{ login: 'openrouter' }] : []),
-      'GET /v1/logins': { format: 1, machine: 'box', logins: [] },
-    });
-    const client = {
-      ...base,
-      subscribe: (event: { name: string }, listener: () => void) => {
-        heard.set(event.name, listener);
-        return () => heard.delete(event.name);
-      },
-    } as never;
-    const view = await mount(withBoard(client));
-    await settle();
-    expect(count(view.container)).toBe('1|done|');
-    held = false;
-    heard.get('usage.login-resumed')?.();
-    await settle();
-    expect(count(view.container)).toBe('0|done|');
-    await view.unmount();
-    expect(heard.size).toBe(0);
   });
 });

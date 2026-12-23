@@ -6,6 +6,7 @@ import { harnessSignIn } from './features/harness-sign-in-embed.tsx';
 import { actSinkOf } from './features/step-act.ts';
 import { addRuntimeLoginPanel, addRuntimeSignInPanel } from './features/add-runtime-slots.tsx';
 import { HomeLeftPanel } from './home/home-left-panel.tsx';
+import { HomePausedPanel } from './home/home-paused-panel.tsx';
 import { HomeSignedOutPanel } from './home/home-signed-out-panel.tsx';
 import { tokenLoginPanels } from './views/token-login.tsx';
 import { AddLoginPanel, LocalModelsSurface, LoginSignInPanel, SignInsTab } from './views.tsx';
@@ -60,6 +61,7 @@ export default implementApp(manifest, {
       // A computer's first page (HOME_SLOTS): what is left on every login, and the logins that are signed out.
       left: () => createElement(HomeLeftPanel, { client }),
       'signed-out': () => createElement(HomeSignedOutPanel, { client }),
+      paused: () => createElement(HomePausedPanel, { client }),
       // A harness's first-run "Sign in" page offers a slot each; the sign-in drawn there is this one.
       'claude-code-sign-in': props => harnessSignIn(client, 'claude-code', { ...props }),
       'codex-sign-in': props => harnessSignIn(client, 'codex', { ...props }),
