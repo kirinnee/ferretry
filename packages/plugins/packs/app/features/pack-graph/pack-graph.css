@@ -474,9 +474,6 @@
   position: sticky;
   top: 8px;
 }
-.fy-tc-l1,
-.fy-tc-l2,
-.fy-tc-l3,
 /* The full words of a narrow card's last line stay for a screen reader and take no room. */
 .fy-tc-sr {
   clip-path: inset(50%);
@@ -486,6 +483,9 @@
   white-space: nowrap;
   width: 1px;
 }
+.fy-tc-l1,
+.fy-tc-l2,
+.fy-tc-l3,
 .fy-tc-l4 {
   display: block;
   align-items: baseline;
