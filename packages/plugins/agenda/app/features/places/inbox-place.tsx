@@ -20,7 +20,7 @@ import {
   inboxCounts,
   inboxRows,
   inPlaceAnswer,
-  opensForReview,
+  opensInstead,
   requestsOf,
 } from '../../lib/places.ts';
 import type { TopicsSnapshot } from '../../lib/topic-index.ts';
@@ -72,11 +72,14 @@ export function InboxPlace({
 
   /** What a row offers on its face: an old ask's one-tap answer, or an agenda's got-it or recommended option. */
   const offered = (row: AskRow): { readonly key: string; readonly label: string } | undefined => {
-    if (opensForReview(row)) return { key: 'review', label: 'Review' };
     const ask = inPlaceAnswer(row);
     if (ask !== undefined) return { key: ask.key, label: ask.label };
-    const agenda = agendaInPlace(row, topics.shown.get(row.id));
-    return agenda === undefined ? undefined : { key: 'agenda', label: agenda.label };
+    const shown = topics.shown.get(row.id);
+    const agenda = agendaInPlace(row, shown);
+    if (agenda !== undefined) return { key: 'agenda', label: agenda.label };
+    // A raiser that does not act on the answer: the row opens the item instead of giving a button that changes nothing.
+    const opens = opensInstead(row, shown !== undefined);
+    return opens === undefined ? undefined : { key: 'open', label: opens };
   };
 
   const answer = useCallback(
@@ -146,7 +149,7 @@ export function InboxPlace({
             from={ferretLabel(open.names, row.from)}
             held={showing.list.held}
             key={row.id}
-            onAnswer={opensForReview(row) ? onOpen : answer}
+            onAnswer={opensInstead(row, topics.shown.has(row.id)) === undefined ? answer : onOpen}
             reserve={filter !== 'done' && row.type === 'agenda' && row.state === 'open' && row.waiting === 'owner'}
             onOpen={onOpen}
             onOpenTopic={onOpenTopic}

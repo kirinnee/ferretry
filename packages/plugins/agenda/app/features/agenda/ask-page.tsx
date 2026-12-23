@@ -38,6 +38,7 @@ import { type AgendaRound, type AgendaRoundReply, answerAgendaRound } from '../.
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { type AskAnswer, askAnswers, descriptionTextTarget, notNeededBody, snoozeBody } from '../../lib/ask-answer.ts';
 import { pacificMoment } from '../../lib/ask-time.ts';
+import { heldChangeHref, isHeldChange, OPEN_HELD_LABEL } from '../../lib/held-change.ts';
 import {
   aboutOf,
   backgroundOf,
@@ -141,6 +142,7 @@ const ownsKeys = (target: EventTarget): boolean =>
 
 export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the agenda' }: AskPageProps) {
   const { row, read, reload } = useAsk(runtime, id);
+  const { navigate } = useRouter();
   const names = useSyncExternalStore(runtime.names.subscribe, runtime.names.getSnapshot, runtime.names.getSnapshot);
   useEffect(() => {
     void runtime.names.read(runtime.client);
@@ -367,8 +369,12 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
   );
   const details = new Map((shown?.options ?? []).map(option => [option.label, option.description]));
   const readyRound = agenda && round.kind === 'ready' ? round.round : undefined;
-  const choices: readonly AskChoice[] =
-    readyRound !== undefined && open
+  /** A held configuration change is opened, never answered here: one button, to its card in Settings › Files. */
+  const heldChange =
+    open && subject !== undefined && isHeldChange({ raiser: subject.raiser, raiseKey: shown?.raiseKey });
+  const choices: readonly AskChoice[] = heldChange
+    ? [{ key: 'open-held', label: OPEN_HELD_LABEL, primary: true, onPress: () => navigate(heldChangeHref(daemon)) }]
+    : readyRound !== undefined && open
       ? roundChoices(readyRound, reply => void choose(readyRound, reply))
       : inWords !== undefined && !ownBox
         ? []
@@ -389,7 +395,8 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
   /** A notice is read, never put off; a plugin that takes the answer itself offers its own No (MCP's cards have none). */
   const putOff =
     open && shown !== undefined && shown.type !== 'notice' && (forms.planForm === undefined || shown.raiser === 'mcp');
-  const after = readyRound?.agenda.rounds.at(-1)?.after;
+  // Nothing is replied to a held change, so no "After you reply" line.
+  const after = heldChange ? undefined : readyRound?.agenda.rounds.at(-1)?.after;
   const note = (
     <>
       {inWords !== undefined && !ownBox && sendable ? (

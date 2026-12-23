@@ -128,4 +128,4 @@ export const displayCallsign = (raw: string | null | undefined): string => {
 };
 
 /** A machine's own pages (`/d/<id>`): the notification paths' root. */
-export { daemonHomeHref } from '@ferretry/app';
+export { daemonHomeHref, daemonSettingsHref } from '@ferretry/app';

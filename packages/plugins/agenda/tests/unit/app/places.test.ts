@@ -7,7 +7,7 @@ import {
   inboxCounts,
   inboxRows,
   inPlaceAnswer,
-  opensForReview,
+  opensInstead,
   isRequest,
   opensRequestModal,
   PLACE_LABELS,
@@ -15,6 +15,7 @@ import {
   placeHref,
   requestsOf,
 } from '../../../app/lib/places.ts';
+import { RAISERS_THAT_ACT } from '../../../app/lib/answer-acts.ts';
 import { row } from '../../support/app/ask-world.ts';
 
 const ids = (rows: readonly { readonly id: string }[]): string[] => rows.map(each => each.id);
@@ -115,18 +116,50 @@ describe('the answer a row gives in place', () => {
     expect(inPlaceAnswer(row(3, { type: 'task' }))?.label).toBe('Done');
   });
 
-  it('is nothing for the approval of a repository’s commands: its row opens the page that shows them', () => {
-    const asked = row(1, { type: 'permission', raiser: 'mcp' });
+  it('is nothing for the approval of a repository’s commands: its row says Review and opens the page that shows them', () => {
+    const asked = row(1, { type: 'permission', raiser: 'mcp', raisedBy: 'daemon' });
     expect(inPlaceAnswer(asked)).toBeUndefined();
-    expect(opensForReview(asked)).toBe(true);
-    expect(opensForReview({ ...asked, state: 'answered' })).toBe(false);
-    // Every other row answers as before: MCP's own tasks and notices, Accounts' and a ferret's permissions.
-    expect(inPlaceAnswer(row(2, { type: 'task', raiser: 'mcp' }))?.label).toBe('Done');
-    expect(inPlaceAnswer(row(3, { type: 'notice', raiser: 'mcp' }))?.label).toBe('Got it');
-    for (const raiser of ['accounts', 'ferret-1']) {
-      expect(inPlaceAnswer(row(4, { type: 'permission', raiser }))?.label).toBe('Approve');
-      expect(opensForReview(row(4, { type: 'permission', raiser }))).toBe(false);
-    }
+    expect(opensInstead(asked)).toBe('Review');
+    expect(opensInstead({ ...asked, state: 'answered' })).toBeUndefined();
+    // A notice keeps Got it from anybody; MCP's own task says Open (Done changed nothing); a ferret's own ask answers in place.
+    expect(inPlaceAnswer(row(3, { type: 'notice', raiser: 'mcp', raisedBy: 'daemon' }))?.label).toBe('Got it');
+    expect(opensInstead(row(2, { type: 'task', raiser: 'mcp', raisedBy: 'daemon' }))).toBe('Open');
+    expect(inPlaceAnswer(row(4, { type: 'permission', raiser: 'ferret-1', raisedBy: 'agent' }))?.label).toBe('Approve');
+  });
+
+  describe('over every raiser of an ask (an allow list: a raiser nobody thought of says Open)', () => {
+    // Plugin ids that raise asks today (rg "asks.raise" under packages/plugins and core), each with the proof it acts or not.
+    const ACTING = ['tools', 'warden', 'board', 'conversation', 'git-accounts', 'create'];
+    const NOT_ACTING = ['accounts', 'mcp', 'plugin-host', 'loops', 'browsers', 'access', 'vault', 'a-new-plugin'];
+
+    it('answers in place for a raiser that acts, with the proof named', () => {
+      for (const raiser of ACTING) {
+        expect(RAISERS_THAT_ACT[raiser]).toMatch(/\.ts:\d+/u);
+        expect(inPlaceAnswer(row(1, { type: 'permission', raiser, raisedBy: 'daemon' }))?.label).toBe('Approve');
+        expect(opensInstead(row(1, { type: 'permission', raiser, raisedBy: 'daemon' }))).toBeUndefined();
+      }
+    });
+
+    it('says Review for an approval and Open for a task from every other raiser, never Approve or Done', () => {
+      for (const raiser of NOT_ACTING) {
+        expect(Object.keys(RAISERS_THAT_ACT)).not.toContain(raiser);
+        expect(inPlaceAnswer(row(1, { type: 'permission', raiser, raisedBy: 'daemon' }))).toBeUndefined();
+        expect(opensInstead(row(1, { type: 'permission', raiser, raisedBy: 'daemon' }))).toBe('Review');
+        expect(inPlaceAnswer(row(2, { type: 'task', raiser, raisedBy: 'daemon' }))).toBeUndefined();
+        expect(opensInstead(row(2, { type: 'task', raiser, raisedBy: 'daemon' }))).toBe('Open');
+        expect(inPlaceAnswer(row(3, { type: 'notice', raiser, raisedBy: 'daemon' }))?.label).toBe('Got it');
+      }
+    });
+
+    it('says Open for conversation’s terminal question (its task kind) though its questions act', () => {
+      expect(opensInstead(row(1, { type: 'task', raiser: 'conversation', raisedBy: 'daemon' }))).toBe('Open');
+    });
+
+    it('says Review for a held change, even where its round has a recommended default', () => {
+      const held = row(1, { type: 'agenda', raiser: 'kernel', raisedBy: 'daemon' });
+      expect(opensInstead(held, true)).toBe('Review');
+      expect(opensInstead(held, false)).toBeUndefined();
+    });
   });
 
   it('is nothing for a kind that needs the owner’s words, a closed row or a secure entry', () => {
