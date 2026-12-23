@@ -6,17 +6,21 @@
  * Unit tests alone missed exactly these.
  */
 import { expect, test } from 'bun:test';
-import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
-import type { FerretId } from '@ferretry/core-ferrets/contract';
-import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
-import { FakeMailbox } from '@ferretry/core-mailbox/contract/testing';
-import { FakeVault } from '@ferretry/core-vault/contract/testing';
-import { fixedClock, testHost } from '@ferretry/kernel/testing';
-import conversation from '@ferretry/plugin-conversation/daemon';
-import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
-import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
+import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
+import type { FerretId } from '../../../../ferrets/contract/index.ts';
+import { FakeFerrets, ferretId } from '../../../../ferrets/contract/testing/index.ts';
+import { FakeVault } from '../../../../vault/contract/testing/index.ts';
+import { fixedClock, testHost } from '../../../testing/index.ts';
+import type { ModelPriceCatalog } from '../../../../../plugins/logins/contract/index.ts';
+import { fakeLogins, sampleLogin } from '../../../../../plugins/logins/contract/testing/index.ts';
 import { instantFromEpochMs } from '@ferretry/std';
-import usage from '../../../daemon/index.ts';
+import { daemonImplementations } from '../../../src/generated/plugins.ts';
+
+const real = (id: string) => {
+  const found = daemonImplementations.find(implementation => implementation.manifest.id === id);
+  if (found === undefined) throw new Error(`the generated registry has no ${id} half`);
+  return found;
+};
 
 const stamp = (n: number) => instantFromEpochMs(Date.UTC(2026, 11, 20, 9) + n * 1_000);
 
@@ -140,9 +144,9 @@ async function world(
   logins.setModelPrices(prices);
   const clock = fixedClock(instantFromEpochMs(nowMs));
   const h = await testHost({
-    plugins: [conversation, usage],
+    plugins: [real('mailbox'), real('conversation'), real('usage')],
     clock,
-    fakes: { ferrets, logins, vault: new FakeVault(), asks: new StubAsksV2(), mailbox: new FakeMailbox() },
+    fakes: { ferrets, logins, vault: new FakeVault(), asks: new StubAsksV2() },
     config: { 'usage.yaml': { budgets: { work: budgets }, timeZone: 'UTC' } },
   });
   const view = async () => (await h.request('GET', '/v1/usage/budgets')).json<{ budgets: unknown[] }>().budgets[0];
