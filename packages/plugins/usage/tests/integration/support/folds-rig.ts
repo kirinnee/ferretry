@@ -23,7 +23,7 @@ export const LOOKS = [
 export const PAGES = ['time', 'calls', 'pack', 'context', 'insights'] as const;
 export const WIDTHS = [390, 1_280] as const;
 // A window as tall as the page, so a picture is the whole page and nothing below the first screen goes unpainted.
-export const TALL = { 390: 3_200, 1_280: 2_600 } as const;
+const TALL = { 390: 3_200, 1_280: 2_600 } as const;
 
 /** How far the page runs sideways (0 = it does not). */
 export const sideways = (page: Page): Promise<number> =>
