@@ -5,6 +5,7 @@ import { FakeHarness, FakeRunner } from '@ferretry/core-ferrets/contract/testing
 import {
   ArchiveKeeps,
   type ArchiveKeepSource,
+  FerretFiles,
   Harnesses,
   Runners,
   type FerretId,
@@ -153,23 +154,143 @@ const archivedFive = async (h: TestHost): Promise<FerretId[]> => {
   return ids;
 };
 
+/** Asks every archived ferret through `ask`, then says what stands: the answers come last, so a refusal never hides what the reads did. */
+const afterReading = async (
+  h: TestHost,
+  ids: readonly FerretId[],
+  ask: (id: FerretId) => Promise<{ readonly status: number; json<T>(): T }>,
+) => {
+  const answers = [];
+  for (const id of ids) answers.push(await ask(id));
+  await settle(h);
+  return { answers, archived: await archivedCount(h), live: await liveIds(h), revived: revivals(h) };
+};
+const nothingBack = { archived: 5, live: [], revived: 0 };
+
 describe('a read of an archived ferret’s transcript brings nothing back', () => {
   test('one Context read of each of five archived ferrets: still archived, nothing revived, the figures right', async () => {
     const h = await world();
     try {
       const ids = await archivedFive(h);
-      for (const id of ids) {
-        const answer = await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } });
-        // The answer's own words when it is not a 200: a refusal here is what the fault looks like.
+      const seen = await afterReading(
+        h,
+        ids,
+        async id => await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } }),
+      );
+      expect({ archived: seen.archived, live: seen.live, revived: seen.revived }).toEqual(nothingBack);
+      for (const answer of seen.answers) {
+        // The answer's own words when it is not a 200.
         if (answer.status !== 200) throw new Error(`${String(answer.status)} ${JSON.stringify(answer.json())}`);
         const body = answer.json<ContextAnalysis>();
         expect(body.partial).toBeNull();
         expect(body.kpis).toMatchObject({ ferrets: 1, calls: 1 });
       }
+    } finally {
+      await h.stop();
+    }
+  }, 120_000);
+
+  test('one chat read of each: still archived, nothing revived, the messages there', async () => {
+    const h = await world();
+    try {
+      const ids = await archivedFive(h);
+      const seen = await afterReading(h, ids, async id => await h.request('GET', `/v1/ferrets/${id}/messages`));
+      expect({ archived: seen.archived, live: seen.live, revived: seen.revived }).toEqual(nothingBack);
+      for (const answer of seen.answers) {
+        if (answer.status !== 200) throw new Error(`${String(answer.status)} ${JSON.stringify(answer.json())}`);
+        expect(JSON.stringify(answer.json())).toContain('x');
+      }
+    } finally {
+      await h.stop();
+    }
+  }, 120_000);
+
+  test('the commands filler over the five archived sessions: all counted, none brought back', async () => {
+    const h = await world();
+    try {
+      const ids = await archivedFive(h);
+      await h.runJob('usage-ingest');
+      for (let pass = 0; pass < 6; pass += 1) {
+        await h.runJob('usage-command-costs');
+        await settle(h);
+      }
+      const day = (offsetDays: number): string =>
+        new Date(h.clock.nowMs() + offsetDays * 86_400_000).toISOString().slice(0, 10);
+      const answer = await h.request('GET', '/v1/usage/insights/commands', {
+        query: { from: day(-6), to: day(1), tz: 'UTC' },
+      });
+      if (answer.status !== 200) throw new Error(`${String(answer.status)} ${JSON.stringify(answer.json())}`);
+      expect({ archived: await archivedCount(h), live: await liveIds(h), revived: revivals(h) }).toEqual(nothingBack);
+      expect(answer.json<{ sessions: { counted: number; notCounted: number } }>().sessions).toEqual({
+        counted: ids.length,
+        notCounted: 0,
+      });
+    } finally {
+      await h.stop();
+    }
+  }, 180_000);
+
+  test('a purged ferret stays gone, and its read answers that it is', async () => {
+    const h = await world();
+    try {
+      const ids = await archivedFive(h);
+      const [gone, ...kept] = ids as [FerretId, ...FerretId[]];
+      expect(await h.retention.remove('ferret', gone)).toEqual({ done: true });
       await settle(h);
+      const answer = await h.request('GET', `/v1/ferrets/${gone}/context`, { query: { scope: 'self' } });
+      expect([404, 410]).toContain(answer.status);
+      const seen = await afterReading(
+        h,
+        kept,
+        async id => await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } }),
+      );
+      expect({ archived: seen.archived, live: seen.live, revived: seen.revived }).toEqual({
+        archived: 4,
+        live: [],
+        revived: 0,
+      });
+    } finally {
+      await h.stop();
+    }
+  }, 120_000);
+
+  test('a WRITE to an archived ferret still brings it back', async () => {
+    const h = await world();
+    try {
+      const [id] = await archivedFive(h);
+      const renamed = await h.request('POST', `/v1/ferrets/${id}/rename`, { body: { name: 'back-again' } });
+      expect(renamed.status).toBeLessThan(300);
+      await settle(h);
+      expect(await liveIds(h)).toEqual([id]);
+      expect(await archivedCount(h)).toBe(4);
+      expect(revivals(h)).toBe(1);
+    } finally {
+      await h.stop();
+    }
+  }, 120_000);
+
+  test('the record on disk decides what counts: a ferret whose spend starts after its first request counts only the later one', async () => {
+    const h = await world();
+    try {
+      const ids = await archivedFive(h);
+      const [id] = ids as [FerretId, ...FerretId[]];
+      const first = requestLine(1, h.clock.nowMs());
+      HARNESS.bytes.set(id, bytesOf(first, requestLine(2, h.clock.nowMs() + 1_000)));
+      const record = JSON.parse(h.state('ferrets').raw(FerretFiles, id) ?? '{}') as { harnessConversation?: string };
+      const conversation = record.harnessConversation ?? `conv-${id}`;
+      h.state('ferrets').plant(
+        FerretFiles,
+        JSON.stringify({
+          ...record,
+          harnessConversation: conversation,
+          spendFrom: { conversation, offset: new TextEncoder().encode(`${first}\n`).length },
+        }),
+        id,
+      );
+      const answer = await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } });
+      if (answer.status !== 200) throw new Error(`${String(answer.status)} ${JSON.stringify(answer.json())}`);
+      expect(answer.json<ContextAnalysis>().kpis).toMatchObject({ calls: 1 });
       expect(await archivedCount(h)).toBe(5);
-      expect(await liveIds(h)).toEqual([]);
-      expect(revivals(h)).toBe(0);
     } finally {
       await h.stop();
     }
