@@ -488,6 +488,18 @@ export interface FerretSessionPort extends SessionLaunchReads {
    * together with {@link settleFirstTurn}.
    */
   admitFirstTurn?(ferret: FerretId, prompt: string): Promise<SessionEffectAdmission>;
+  /**
+   * What a restart needs to finish a first turn it lost: the assigned task as written (turn 1), the pointer to type for it,
+   * and where the `turn-1` effect stands (`unclaimed`: never begun, so nothing was typed). `undefined`: no readable turn 1.
+   */
+  firstTurnRecovery?(ferret: FerretId): Promise<
+    | {
+        readonly standing: 'unclaimed' | 'settled' | 'unsettled' | 'conflict';
+        readonly prompt: string;
+        readonly instruction: string;
+      }
+    | undefined
+  >;
   /** The first turn landed: its effect is settled, so a replay of this start never types it again. */
   settleFirstTurn?(ferret: FerretId, prompt: string): Promise<void>;
   /**
@@ -613,6 +625,28 @@ export interface ReviveTurn {
 type PendingTurn =
   | { readonly kind: 'first'; readonly prompt: string; readonly instruction: string }
   | { readonly kind: 'revive'; readonly turn: ReviveTurn };
+
+/**
+ * What a restart did about one ferret's possibly lost first task: `typed` it, `failed` to (the admission or the pane refused),
+ * found it `settled` already, `begun` and never settled (never typed again), `too-old`, `not-first` (a resume, revive or
+ * fork), `unreadable` (the read threw), `no-task` (no first task of the start's own to recover: none, a later turn, or a turn
+ * with an author), `stopping` (the daemon is stopping, nothing typed), or `skipped` (not a working
+ * ferret with a pane, or no recovery port bound).
+ */
+export type FirstTaskRecovery =
+  | 'typed'
+  | 'failed'
+  | 'settled'
+  | 'begun'
+  | 'too-old'
+  | 'not-first'
+  | 'unreadable'
+  | 'no-task'
+  | 'stopping'
+  | 'skipped';
+
+/** How long after the `working` write a restart may still finish a first turn the ledger never began (the harness start-up is seconds; a crash and a restart are minutes). */
+const FIRST_TURN_RECOVERY_WINDOW_MS = 15 * 60_000;
 
 /** The ledger did not admit the first turn's write; thrown from `beforeWrite`, so the runner types no key. */
 class FirstTurnNotPerformed extends Error {}
@@ -2882,6 +2916,59 @@ export class FerretsService
   }
 
   /**
+   * After a daemon restart: a ferret recorded `working` whose first task the effect ledger NEVER began (the daemon died between
+   * the `working` write and the typing) is at an idle prompt with its task file written and no pointer typed, and nothing
+   * else would type it. The pointer is typed ONCE through the same admission as a start (so a second pass, or a race with a
+   * send, types nothing twice), only while the record is recent (the crash window is the harness start-up; an old ferret
+   * with no ledger record is not one that lost its task), only the ferret's FIRST launch of a NEW conversation (never a resume,
+   * revive or fork) and the ledger says `unclaimed`. A first turn that BEGAN but never
+   * settled may have been typed: it is never typed again. Runs inside the ferret's own lifecycle section (the caller holds it).
+   * Answers what it did, for the log.
+   */
+  async recoverFirstTurn(
+    ferret: FerretId,
+    runner: Runner,
+    stopping: () => boolean = () => false,
+  ): Promise<FirstTaskRecovery> {
+    const record = this.registry.get(ferret);
+    const recovery = this.ports.session?.firstTurnRecovery;
+    if (record === undefined || record.state !== 'working' || record.handle === undefined || recovery === undefined)
+      return 'skipped';
+    // Positive proof that this record is the ONE launch that opened a NEW conversation for this task: a resume or revive
+    // is a later launch (its task was a numbered turn of its own), a fork continues a conversation that already ran its
+    // inherited turn one. Neither may be handed a first task by inference.
+    if (record.launchCount !== 1 || record.launches?.[0]?.fresh !== true) return 'not-first';
+    let found: Awaited<ReturnType<typeof recovery>>;
+    try {
+      found = await recovery.call(this.ports.session, ferret);
+    } catch {
+      // A read that threw: said. (A ferret that simply has no first task of its own to recover answers nothing below.)
+      return 'unreadable';
+    }
+    if (found === undefined) return 'no-task';
+    if (found.standing === 'settled') return 'settled';
+    if (found.standing !== 'unclaimed') return 'begun';
+    const since = Date.parse(record.stateAt);
+    if (!Number.isFinite(since) || Date.parse(this.ports.now()) - since > FIRST_TURN_RECOVERY_WINDOW_MS)
+      return 'too-old';
+    // Asked again at the write boundary (after the pane's readiness wait, right before the ledger admits): a send that landed
+    // meanwhile, or provenance that cannot be read now, refuses the typing and leaves the ledger untouched.
+    // A daemon that is stopping never starts the typing: a stop between the ledger's admission and the settle would leave the
+    // first task begun and never typed, and nothing types a begun one again.
+    const stillUntouched = async (): Promise<boolean> =>
+      !stopping() && (await recovery.call(this.ports.session, ferret).catch(() => undefined))?.standing === 'unclaimed';
+    const typed = await this.deliverFirstTurn(
+      ferret,
+      runner,
+      { kind: 'first', prompt: found.prompt, instruction: found.instruction },
+      {},
+      stillUntouched,
+    );
+    if (typed.ok) return 'typed';
+    return stopping() ? 'stopping' : 'failed';
+  }
+
+  /**
    * Today's `deliverFirstTurn`: the start's pointer to its assigned task is typed into the new pane, for EVERY
    * harness (today put no prompt on any harness's argv), through the runner's own `deliver` (not wrapped in a second
    * act). The effect ledger admits the write at the runner's last step before its first composer write: `perform`
@@ -2895,6 +2982,7 @@ export class FerretsService
     runner: Runner,
     turn: Extract<PendingTurn, { kind: 'first' }>,
     said: LaunchSaid,
+    stillFirst?: () => Promise<boolean>,
   ): Promise<Result<FerretId, StartFailure>> {
     const session = this.ports.session;
     const admit = session?.admitFirstTurn;
@@ -2911,6 +2999,8 @@ export class FerretsService
           text: turn.instruction,
           starting: true,
           beforeWrite: async () => {
+            // A recovery re-proves its premise here, the last step before the ledger admits: nothing else reaches this ferret.
+            if (stillFirst !== undefined && !(await stillFirst())) throw new FirstTurnNotPerformed();
             admission = await admit(ferret, turn.prompt);
             // `settled` aborts this delivery at the exact pre-write boundary: a replay, never a second typing.
             if (admission !== 'perform') throw new FirstTurnNotPerformed();
