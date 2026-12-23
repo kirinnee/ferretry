@@ -1,0 +1,86 @@
+import { expect, test } from 'bun:test';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+async function step(directory: string, action: string, harness: string) {
+  const child = Bun.spawn(
+    [process.execPath, join(import.meta.dir, '../../support/queued-launch-process.ts'), directory, action, harness],
+    {
+      stdout: 'pipe',
+      stderr: 'pipe',
+      timeout: 30_000,
+    },
+  );
+  const [out, err, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  expect(code, err).toBe(0);
+  return JSON.parse(out) as {
+    pid: number;
+    decides: number;
+    reads: number;
+    starts: number;
+    state: string;
+    queue: number;
+    result?: { ok: boolean; error?: { code: string; reason: string } };
+    history: { type: string; data: { reason?: string } }[];
+  };
+}
+
+for (const harness of ['claude-code', 'codex', 'other-harness']) {
+  test(`${harness}: a queued start crosses a process restart and checks today's publication before launching`, async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'fy-queued-launch-'));
+    try {
+      const first = await step(directory, 'queue', harness);
+      expect(first).toMatchObject({ decides: 1, starts: 0, state: 'starting', queue: 1 });
+      const stored = JSON.parse(await readFile(join(directory, 'start-queue.json'), 'utf8'));
+      expect(Object.keys(stored).sort()).toEqual(['format', 'name', 'origin', 'request', 'since', 'waitingFor']);
+      const second = await step(directory, 'release', harness);
+      expect(second.pid).not.toBe(first.pid);
+      expect(second).toMatchObject({ decides: 1, reads: 1, starts: 1, queue: 0, result: { ok: true } });
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  test(`${harness}: after restart a current refusal keeps decide's own sentence and starts nothing`, async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'fy-queued-refusal-'));
+    try {
+      await step(directory, 'queue', harness);
+      const second = await step(directory, 'refuse', harness);
+      const reason =
+        harness === 'claude-code'
+          ? 'the published runtimes could not be read, so runtime work was not started: its compaction trigger cannot be checked against its model'
+          : "200k is larger than this model's 128k window, so it could never trigger. Pick 128k or less.";
+      expect(second).toMatchObject({
+        decides: 1,
+        reads: 1,
+        starts: 0,
+        state: 'stopped',
+        queue: 0,
+        result: { ok: false, error: { code: 'refused', reason } },
+      });
+      expect(second.history).toContainEqual({ type: 'start.failed', data: { code: 'refused', reason, settled: true } });
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  test(`${harness}: a start decided by this process is not decided twice`, async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'fy-queued-same-process-'));
+    try {
+      expect(await step(directory, 'same-process', harness)).toMatchObject({
+        decides: 1,
+        reads: 1,
+        starts: 1,
+        queue: 0,
+        result: { ok: true },
+      });
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+}
