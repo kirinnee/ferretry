@@ -33,7 +33,7 @@ const spoken = (id: string, words: string, at: number, extra: object = {}) => ({
 });
 const lines = (): string[] =>
   [...(mounted?.container.querySelectorAll('[data-live-draft]') ?? [])].map(node => node.textContent ?? '');
-const tree = (props: LiveDraftProps): ReactElement => <LiveDraftBubbles {...props} />;
+const tree = (props: LiveDraftProps): ReactElement => <LiveDraftBubbles now={() => T0 + 1_000} {...props} />;
 
 describe('a grey line goes the moment its message is in the chat', () => {
   test('a message with the same words, tied to no send, takes the line away (a harness the chat cannot tie)', async () => {
