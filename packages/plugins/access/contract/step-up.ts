@@ -236,6 +236,12 @@ export const PasskeysViewSchema = z.strictObject({
     .max(64)
     .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/u, 'not one shell-safe word')
     .optional(),
+  /**
+   * The app address THIS machine takes a passkey for: the very value its own check compares with, so a page at another
+   * address says so before a press. A page never works it out from its own build: that names the page's address, not the
+   * machine's. Absent from an older machine; then the page says nothing about an address.
+   */
+  appOrigin: z.string().min(1).max(200).optional(),
 });
 export type PasskeysView = z.infer<typeof PasskeysViewSchema>;
 
@@ -246,6 +252,8 @@ export type PasskeysView = z.infer<typeof PasskeysViewSchema>;
  */
 export const PasskeysViewReadSchema = PasskeysViewSchema.extend({
   passkeys: z.array(PasskeyViewSchema.strip()).max(MAX_PASSKEYS_PER_DEVICE),
+  // An address this app cannot read is an address nobody said, never a view that fails.
+  appOrigin: PasskeysViewSchema.shape.appOrigin.catch(undefined),
 }).strip();
 
 /**

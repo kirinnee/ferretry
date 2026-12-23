@@ -426,10 +426,13 @@ export class StepUpService {
     const registration = await this.#registration(device, passkeys, now);
     const stepUpUntil = this.deps.registry.expiresAt(device, now);
     const record = await this.deps.devices.device(device.deviceId);
+    // Said only when there is ONE: with several, a page at the second would be told it is at the wrong address.
+    const [appOrigin, ...others] = this.deps.allowedOrigins();
     return {
       ok: true,
       value: {
         passkeys: passkeys.map(passkeyView),
+        ...(appOrigin === undefined || others.length > 0 ? {} : { appOrigin }),
         ...(record === undefined ? {} : { deviceName: record.name }),
         ...(this.deps.clientName === undefined ? {} : { clientName: this.deps.clientName }),
         registration: registration.kind,

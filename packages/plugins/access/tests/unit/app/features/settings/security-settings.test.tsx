@@ -234,6 +234,32 @@ describe('SecuritySurface', () => {
     run(() => surface.unmount());
   });
 
+  it("leads to the machine's own address from another one: no button and no command, whatever the window", async () => {
+    for (const registration of ['first-window', 'reopened', 'closed', 'confirm-existing'] as const) {
+      // Arrange / Act
+      const surface = await mountSurface(
+        machine([view({ registration, deviceName: 'Phone', appOrigin: 'https://app.example.test' })]),
+      );
+
+      // Assert
+      should(marked(surface, 'data-security-add')).be.empty();
+      should(marked(surface, 'data-passkey-owner-command')).be.empty();
+      expect(text(surface)).not.toContain('passkey window');
+      expect(text(surface)).toContain('work only at https://app.example.test');
+      should(marked(surface, 'data-passkey-other-address').map(link => link.props.href)).eql([
+        'https://app.example.test',
+      ]);
+      run(() => surface.unmount());
+    }
+  });
+
+  it("keeps the button at the machine's own address", async () => {
+    const surface = await mountSurface(machine([view({ appOrigin: ORIGIN })]));
+    should(marked(surface, 'data-security-add')).have.length(1);
+    should(marked(surface, 'data-passkey-other-address')).be.empty();
+    run(() => surface.unmount());
+  });
+
   it('prints the command with the device name the machine sent, as one quoted word', async () => {
     // Arrange / Act
     const surface = await mountSurface(machine([view({ registration: 'closed', deviceName: "Ann's phone" })]));

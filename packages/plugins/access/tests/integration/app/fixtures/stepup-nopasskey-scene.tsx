@@ -12,6 +12,7 @@
  * `demand` is the refusal's own demand (the default is a plain terminal use); the words come from the REAL `stepUpAct`.
  */
 
+import { SecuritySurface } from '../../../../app/features/settings/security-settings.tsx';
 import { createRoot } from 'react-dom/client';
 import { StepUpDialog } from '../../../../app/features/step-up/step-up-dialog.tsx';
 import { stepUpAct } from '../../../../app/lib/grants.ts';
@@ -35,6 +36,7 @@ const gate = new StepUpGate({
   ceremony: async () => undefined,
   describe: () => 'The passkey confirmation did not finish. Try again.',
   firstPasskey: async () => windowOpen && !hasPasskey,
+  otherAddress: async () => (params.get('other') === '1' ? 'https://app.example.test' : undefined),
   ownerCommand: async () => (windowOpen || hasPasskey ? undefined : "fy5 passkey window 'Fake Browser'"),
 });
 const [capability = 'terminal', axis = 'use', act] = (params.get('demand') ?? 'terminal:use').split(':');
@@ -42,4 +44,8 @@ void gate.require(machine, stepUpAct({ capability, axis, ...(act === undefined ?
 
 const root = document.getElementById('root');
 if (root === null) throw new Error('the scene page has no #root');
-createRoot(root).render(<StepUpDialog gate={gate} machineName={() => 'fake-machine'} />);
+createRoot(root).render(
+  params.get('page') === 'settings' ? (
+    <SecuritySurface connection={machine} machineName="fake-machine" origin={() => 'https://preview.example.test'} supported={() => true}
+      createClient={async () => ({ request: async (path: string, schema: { parse: (v: unknown) => unknown }) => { if (path === '/v1/passkeys') return schema.parse({ passkeys: [], registration: 'closed', deviceName: 'Fake Browser', appOrigin: 'https://app.example.test' }); throw new Error('none'); } }) as never} />
+  ) : <StepUpDialog gate={gate} machineName={() => 'fake-machine'} />);
