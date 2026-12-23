@@ -80,7 +80,7 @@ fy(OLD, ['login', 'add', 'claude-code', '--id', 'page-env', '--no-sign-in', '--y
 await call('POST', '/v1/config/confirm', {}).catch(() => undefined);
 const started = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: 'page-env', mode: 'auto', name: 'AskFerret', prompt: 'hi from the ask test' });
 const ferretId = String(started.json?.id ?? '');
-say(`ferret ${ferretId} start HTTP ${started.status}`);
+say(`ferret ${ferretId} start HTTP ${started.status} ${started.status >= 300 ? started.text.slice(0, 300) : ''}`);
 await sleep(8000);
 // ── pair a phone-sized page with the OLD daemon
 const identity = JSON.parse((await call('GET', '/v1/pair/identity')).text) as { daemonId: string };
@@ -136,6 +136,7 @@ const probe = async (): Promise<string> => page.evaluate(() => {
 }).catch(() => 'probe failed');
 const buttonsOf = async (): Promise<string> => page.evaluate(() => [...document.querySelectorAll('button, [role=button]')].map(b => (b.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 30)).filter(Boolean).slice(0, 40).join(' | ')).catch(() => '');
 const report = async (label: string): Promise<void> => {
+  await shot(`${VW}-${label.replace(/[^a-z0-9]+/gi, '_').slice(0, 40)}`);
   console.log(`\n== ${label} (${VW} px)\n  page says: ${(await text()).slice(0, 700)}\n  buttons: ${await buttonsOf()}\n  marks/badges: ${await probe()}\n  LAYOUT: ${await layout()}`);
 };
 await page.goto(base);
