@@ -324,6 +324,21 @@ const until = async (done: () => boolean, what: string): Promise<void> => {
   while (!over && !done()) await new Promise(resolve => setTimeout(resolve, 1));
   if (over && !done()) console.warn(`carrier-router: the test ended while waiting for ${what}`);
 };
+/** True once a deadline of exactly `ms` is armed `count` times: the walk is parked on it. */
+const armed = (timers: { pending: readonly { ms: number }[] }, ms: number, count = 1): (() => boolean) => {
+  return () => timers.pending.filter(timer => timer.ms === ms).length >= count;
+};
+/** Reports, after the browser's own close handler ran, that the carrier's close reached it. */
+const closeSeen = (socket: BrowserSocket | undefined): (() => boolean) => {
+  let seen = false;
+  const handler = socket?.onclose ?? null;
+  if (socket !== undefined)
+    socket.onclose = event => {
+      handler?.(event);
+      seen = true;
+    };
+  return () => seen;
+};
 const DIRECT_HOST = new URL(DIRECT).host;
 const RELAY_HOST = new URL(RELAY).host;
 const DIRECT_AND_RELAY = [
@@ -370,7 +385,7 @@ describe('acceptance decides, not the first frame (connections-app R1 finding 1)
 
     // Act — a write while direct holds the session; then direct's 4 s acceptance deadline passes.
     const put = transport.request({ method: 'PUT', path: '/v1/example', body: { enabled: true } });
-    await pause();
+    await until(armed(r.timers, DIRECT_SESSION_DEADLINE_MS), "direct's acceptance deadline to be armed");
     const choiceBeforeDeadline = r.router.choice(r.fx.daemonId);
     r.timers.fireExactly(4_000);
     const answer = await put;
@@ -423,6 +438,7 @@ describe('retired generations (connections-app R1 finding 2)', () => {
   test('an unpair while the walk waits on discovery stops it: the relay is never dialled and no winner is recreated', async () => {
     // Arrange — direct is dead and the walk then waits on the hosted relay directory.
     let release: (url: string) => void = () => undefined;
+    let asked = false;
     const fx = await kernelFixture();
     const network = new BrowserNetwork(fx, { 'hosted.example': { kind: 'carries', carrier: 'relay' } });
     const router = new CarrierRouter({
@@ -432,6 +448,7 @@ describe('retired generations (connections-app R1 finding 2)', () => {
       preference: () => 'auto',
       hostedRelay: () =>
         new Promise<string>(resolve => {
+          asked = true;
           release = resolve;
         }),
     });
@@ -450,11 +467,13 @@ describe('retired generations (connections-app R1 finding 2)', () => {
       onText: () => undefined,
       onClose: (_code, reason) => closes.push(reason),
     });
-    await pause();
+    await until(() => asked, 'the walk to ask for the hosted relay directory');
 
     // Act — the pairing goes away, then the directory answers.
     router.clearDaemon(fx.daemonId);
     release('wss://hosted.example');
+    await until(() => closes.length > 0, 'the session to be ended');
+    // What must NOT happen next (the discovered relay dialled) cannot be waited for: one short grace for the negative.
     await pause();
 
     // Assert — the session was ended saying why; the discovered relay was never dialled; nothing was remembered.
@@ -467,6 +486,7 @@ describe('retired generations (connections-app R1 finding 2)', () => {
   test('a new preference closes the session on the excluded carrier: the next request walks the new order', async () => {
     // Arrange — Auto, with direct and the relay both working: the first request crosses direct.
     let preference: CarrierPreference = 'auto';
+    const sockets = new Map<string, BrowserSocket>();
     const r = await rig(
       {
         [DIRECT_HOST]: { kind: 'carries', carrier: 'direct' },
@@ -474,15 +494,22 @@ describe('retired generations (connections-app R1 finding 2)', () => {
       },
       DIRECT_AND_RELAY,
       () => preference,
+      null,
+      network => url => {
+        const socket = network.openSocket(url);
+        sockets.set(new URL(url).host, socket);
+        return socket;
+      },
     );
     const transport = await r.connect();
     if (transport === undefined) throw new Error('no transport');
     await transport.request({ method: 'GET', path: '/v1/first' });
 
     // Act — the person picks "Relay only".
+    const directClosed = closeSeen(sockets.get(DIRECT_HOST));
     preference = 'relay';
     r.router.rewalk(r.fx.daemonId);
-    await pause();
+    await until(directClosed, 'the session on the excluded direct carrier to close');
     await transport.request({ method: 'GET', path: '/v1/second' });
 
     // Assert — the request after the change crossed the relay, not the session already open over direct.
@@ -652,9 +679,9 @@ describe('a republish fences by entry and keeps only still-published sessions (c
     const put = before
       .request({ method: 'PUT', path: '/v1/example', body: { enabled: true } })
       .catch((error: unknown) => error);
-    await pause();
+    await until(armed(r.timers, 4_000), "the PUT's walk to park on direct's deadline");
     const read = after.request({ method: 'GET', path: '/v1/usage' });
-    await pause();
+    await until(armed(r.timers, 4_000, 2), "the read's walk to park on direct's deadline too");
     r.timers.fireExactly(4_000);
 
     // Assert — the PUT was refused unsent and relay-A was never dialled; the read crossed relay-B, the winner now.
@@ -751,7 +778,7 @@ describe('an idle drop keeps the winner (connections-app R2 finding 2)', () => {
     const transport = await r.connect();
     if (transport === undefined) throw new Error('no transport');
     const first = transport.request({ method: 'GET', path: '/v1/first' });
-    await pause();
+    await until(armed(r.timers, 4_000), "direct's deadline to be armed");
     r.timers.fireExactly(4_000);
     await first;
     let announced = 0;
@@ -760,8 +787,9 @@ describe('an idle drop keeps the winner (connections-app R2 finding 2)', () => {
     });
 
     // Act — the relay evicts the idle socket while it stays available; then the next read.
+    const relayDropped = closeSeen(sockets.get(RELAY_HOST));
     sockets.get(RELAY_HOST)?.close(1011, 'evicted');
-    await pause();
+    await until(relayDropped, 'the evicted relay socket to reach the browser');
     const choiceAfterDrop = r.router.choice(r.fx.daemonId);
     const second = await Promise.race([transport.request({ method: 'GET', path: '/v1/second' }), sleep(500)]);
 
@@ -802,7 +830,7 @@ describe('a request lost under a session forgets the winner only when the carrie
 
     // Act — the daemon seals its real refusal while the read waits.
     const read = transport.request({ method: 'GET', path: '/v1/slow' }).catch((error: unknown) => error);
-    await pause();
+    await until(() => r.fx.requests.some(request => request.path === '/v1/slow'), 'the GET to reach the daemon');
     r.fx.layer.endMode('device');
     const failure = await read;
 
@@ -819,7 +847,7 @@ describe('a request lost under a session forgets the winner only when the carrie
     if (relay === undefined) throw new Error('no relay socket');
     const held = holdingDelivery(relay);
     const read = transport.request({ method: 'GET', path: '/v1/slow' }).catch((error: unknown) => error);
-    await pause();
+    await until(() => r.fx.requests.some(request => request.path === '/v1/slow'), 'the GET to reach the daemon');
 
     // Act — the daemon seals its refusal and hangs up; then the verdict and the hang-up reach the browser in the same
     // turn, so the close arrives before the browser has finished opening the verdict.
@@ -845,7 +873,7 @@ describe('a request lost under a session forgets the winner only when the carrie
     const read = transport
       .request({ method: 'GET', path: '/v1/slow', signal: controller.signal })
       .catch((error: unknown) => error);
-    await pause();
+    await until(() => r.fx.requests.some(request => request.path === '/v1/slow'), 'the GET to reach the daemon');
     controller.abort(gaveUp);
     sockets.get(RELAY_HOST)?.onclose?.({ code: 1011, reason: 'carrier dropped' });
     const failure = await read;
@@ -971,7 +999,7 @@ describe('the walk’s deadlines, winner and failures (R195 R196 R200 R212)', ()
 
     // Act — the request waits on direct; only its short deadline passes, and nothing else is fired.
     const pending = transport.request({ method: 'GET', path: '/v1/carriers' });
-    await pause();
+    await until(armed(r.timers, DIRECT_SESSION_DEADLINE_MS), "direct's acceptance deadline to be armed");
     const armedWhileWaiting = r.timers.pending.map(timer => timer.ms);
     r.timers.fireExactly(DIRECT_SESSION_DEADLINE_MS);
     await pending;
