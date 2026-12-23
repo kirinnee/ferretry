@@ -991,7 +991,10 @@ export class SpeechEngine implements VoiceEngineApi {
       // A native proof starts from nothing loaded: models woken meanwhile (they would be WebAssembly) are not the engine on trial.
       // A turn that is open is never cut off for it: the swap waits for the turn to end.
       if (kind !== 'wasm') await this.unloadWhenFree();
-      const loadedAt = await this.ensureLoaded(pin);
+      const loadedAt = await this.ensureLoaded(pin).catch((error: unknown) => {
+        // The slower engine beside it was tried inside that load and failed as well: this proof still answers for the native one.
+        throw kind === 'native' && this.nativeError !== undefined ? this.nativeError : error;
+      });
       if (kind !== 'wasm' && loadedAt.kind !== kind)
         throw new NativeUnavailable(
           (kind === 'google' ? this.googleFailure : this.nativeFailure) ?? `the ${kind} engine did not start`,

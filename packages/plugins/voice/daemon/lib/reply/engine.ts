@@ -476,7 +476,10 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     try {
       // A native proof starts from nothing loaded: a voice woken meanwhile (it would be WebAssembly) is not the engine on trial.
       if (kind === 'native') await this.unload();
-      const loaded = await this.ensureLoaded();
+      const loaded = await this.ensureLoaded().catch((error: unknown) => {
+        // The slower engine beside it was tried inside that load and failed as well: this proof still answers for the native one.
+        throw kind === 'native' && this.nativeError !== undefined ? this.nativeError : error;
+      });
       if (kind === 'native' && loaded.kind !== 'native')
         throw new NativeUnavailable(this.nativeFailure ?? 'the native engine did not start', {
           cause: this.nativeError,

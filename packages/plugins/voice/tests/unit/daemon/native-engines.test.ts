@@ -97,6 +97,8 @@ interface Script {
   nativeSpeakFails?: boolean;
   /** A native load fails for a reason that is not the library's: the voice host opened no thread, the disk would not read. */
   nativeLoadBreaks?: boolean;
+  /** What a load of the slower engine is refused with. */
+  wasmLoadError?: string;
   releaseFails?: boolean;
   /** How many probes, and how many native loads, the voice host stops under (ended, crashed, ran out of memory) before one answers. */
   probeStops?: number;
@@ -159,6 +161,8 @@ class ReplyThreadFake implements ReplyThread {
         return { id: 1, ok: true as const, kind: 'release' as const };
       case 'load':
         if (request.engine === 'native') stopUnder(this.script, 'load');
+        if (request.engine === 'wasm' && this.script.wasmLoadError !== undefined)
+          throw new Error(this.script.wasmLoadError);
         if (request.engine === 'native' && this.script.nativeLoadBreaks)
           throw new Error('the voice host opened no thread');
         if (request.engine === 'native' && this.script.nativeLoadFails)
@@ -503,6 +507,8 @@ class SpeechThreadFake implements SpeechThread {
         return { id: 1, ok: true as const, kind: 'release' as const };
       case 'load':
         if (request.engine === 'native') stopUnder(this.script, 'load');
+        if (request.engine === 'wasm' && this.script.wasmLoadError !== undefined)
+          throw new Error(this.script.wasmLoadError);
         if (request.engine === 'native' && this.script.nativeLoadBreaks)
           throw new Error('the voice host opened no thread');
         if (request.engine === 'native' && this.script.nativeLoadFails)
@@ -960,6 +966,42 @@ describe('the voice host stops while the fast engine is installed', () => {
         expect(view.runtime?.detail).toContain('the graph would not build');
         expect(view.runtime?.sentence).not.toContain('did not finish');
         expect([...files.held.keys()].sort()).toEqual(before);
+      });
+
+      test.each([
+        ['refuses too', 'The speech engine could not load: the runtime is broken.', 'the runtime is broken'],
+        ['cannot be started', 'no thread for the slower engine', 'no thread for the slower engine'],
+      ])(
+        'its library refuses to load and the slower engine beside it %s: failed with both reasons, no file goes, the next start tries it again',
+        async (_what, wasmLoadError, second) => {
+          const { engine, files, script, before } = await working('with the slower engine beside it');
+          Object.assign(script, { nativeLoadFails: true, wasmLoadError });
+          await engine.install();
+          await engine.settled();
+          const view = await engine.view();
+          expect(view).toMatchObject({ state: 'failed', failure: { code: 'load_failed' } });
+          expect(view.failure?.detail).toContain('the graph would not build');
+          expect(view.failure?.detail).toContain(second);
+          expect([...files.held.keys()].sort()).toEqual(before);
+          const later = make({}, files);
+          await use(later.engine);
+          expect(asked(later.requests)).toEqual(['load:native']);
+        },
+      );
+
+      test('its load fails for a reason that is not its own and the slower engine refuses: that refusal is not blamed on it', async () => {
+        const { engine, files, requests, script, before } = await working('with the slower engine beside it');
+        Object.assign(script, {
+          nativeLoadBreaks: true,
+          wasmLoadError: 'The speech engine could not load: the runtime is broken.',
+        });
+        await engine.install();
+        await engine.settled();
+        expect(await engine.view()).toMatchObject({ state: 'ready', runtime: { kind: 'native' } });
+        expect([...files.held.keys()].sort()).toEqual(before);
+        script.nativeLoadBreaks = false;
+        await use(engine);
+        expect(asked(requests).at(-1)).toBe('load:native');
       });
 
       test('Cancel while its library refuses to load: it is as it was, and is tried at the next use', async () => {
