@@ -13,7 +13,7 @@ import { readChangeRecovery } from '../../../app/features/fleet/shell/apply-chan
 import type { RuntimesClient } from '../../../app/lib/client.ts';
 import type { AccountChange } from '../../../contract/index.ts';
 import { parseAccountModel } from '../../../daemon/lib/account/schema.ts';
-import type { RuntimeIds } from '../../../daemon/lib/account/ids.ts';
+import { RuntimeIdsMovedAsideError, type RuntimeIds } from '../../../daemon/lib/account/ids.ts';
 import { unavailableCatalogDeps } from '../../../daemon/lib/service/assembly.ts';
 import {
   FleetCatalogRefusal,
@@ -412,6 +412,28 @@ describe('staging a change', () => {
       code: 'fleet_change_refused',
       message: 'the runtime ids could not be read: ids are unreadable',
     });
+  });
+
+  it('should keep every read answering and every planner refusing while an interrupted apply left ids.json moved aside', async () => {
+    const movedAside = `ids.json is missing; an original sits beside it (mv .fy-fleet-backup-x ids.json)`;
+    const { service } = world({
+      overrides: {
+        modelCatalogs: sources,
+        ids: async () => {
+          throw new RuntimeIdsMovedAsideError(movedAside);
+        },
+      },
+    });
+
+    // The reads show what they showed before (no ids), they never answer a 500.
+    should((await service.runtimes()).runtimes.every(runtime => typeof runtime.name === 'string')).be.true();
+    should(await service.currentRuntimeName('former-second')).be.undefined();
+    // The planners refuse, in the sentence that names the original and the command.
+    should(await rejection(service.propose(REMOVE))).match({
+      code: 'fleet_change_refused',
+      message: new RegExp(`the runtime ids could not be read: .*${movedAside.replaceAll(/[()]/gu, '\\$&')}`, 'u'),
+    });
+    should(await rejection(service.republish())).match({ code: 'fleet_change_refused', message: movedAside });
   });
 
   it('should let a failure that is not a refusal of the change through', async () => {

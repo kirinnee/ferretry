@@ -11,7 +11,7 @@
 import { join, relative } from 'node:path';
 import { z } from 'zod';
 import type { AccountModel } from '../lib/account/schema.ts';
-import { parseRuntimeIds, type RuntimeIds, runtimeIdsPath } from '../lib/account/ids.ts';
+import { parseRuntimeIds, RuntimeIdsMovedAsideError, type RuntimeIds, runtimeIdsPath } from '../lib/account/ids.ts';
 import type { AccountDocumentReading, FleetCatalogServiceDeps } from '../lib/service/catalog-service.ts';
 import { type RuntimeRename, SESSION_STATUSES, type SessionStatus } from '../lib/service/foreign.ts';
 import type { FleetPublication } from '../lib/service/publication.ts';
@@ -55,7 +55,7 @@ async function refuseWhenMovedAside(host: AdapterHost, fleet: string, manifestPa
   if (!named) return;
   const originals = (await host.disk.entries(fleet)).map(entry => entry.name).filter(isOriginalsName);
   if (originals.length === 0) return;
-  throw new Error(
+  throw new RuntimeIdsMovedAsideError(
     `the runtime ids file ${fleet}/ids.json is missing while the published fleet names runtimes, and an interrupted apply left originals beside it (${originals.toSorted().join(', ')}): one of them is the ids.json it moved aside; put it back (mv <that original> ${fleet}/ids.json) and run the change again, because planning without it would give every runtime a new id and an empty home`,
   );
 }

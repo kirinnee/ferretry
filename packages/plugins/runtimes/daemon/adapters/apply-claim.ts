@@ -20,8 +20,10 @@
  * **A claim whose holder is provably gone is taken over, and only that.** Every claim names the RUN that made it: one id
  * minted when this process started. Only ONE daemon process serves a state home (the home lock is an operating-system
  * lock, released with the process), so a claim made by a run that is not this one was made by a process that has ended;
- * a claim made by this run is a live holder in this process and is always respected. No clock and no process table is
- * read, so a clock set back, a recycled process id or an unreadable `/proc` cannot make a live claim look dead. A claim
+ * a claim made by this run is a live holder in this process and is always respected. The claim's own time is never compared and no process table is
+ * read, so a clock set back, a recycled process id or an unreadable `/proc` cannot make a live claim look dead (the
+ * grace below is the one place the clock is read, and only to delay: a clock set back delays a takeover, a jump forward
+ * shortens the grace, neither takes a live claim, because the run id decides). A claim
  * written before runs were recorded names none and counts as a dead run's too, for the same reason.
  *
  * **The home lock is released a moment before the old process exits** (a job it gave up on may still be running while it
@@ -307,7 +309,8 @@ class FleetApplyClaim implements ApplyLock {
       }
       return await this.#removeEmptied(token);
     } catch {
-      return this.path;
+      // A taker that removed the emptied folder first leaves nothing of ours behind: not a residue.
+      return (await this.#exists(this.path)) === false ? undefined : this.path;
     } finally {
       this.#published.delete(token);
       const left = (RELEASING.get(this.path) ?? 1) - 1;

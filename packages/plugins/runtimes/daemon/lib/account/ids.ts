@@ -84,6 +84,24 @@ export function serializeRuntimeIds(ids: RuntimeIds): string {
   return `${JSON.stringify({ version: ids.version, runtimes }, null, 2)}\n`;
 }
 
+/**
+ * Raised while `ids.json` is missing, the published fleet names runtimes and an interrupted apply left an original beside it
+ * (it moved `ids.json` aside): the ids are not "absent", and planning without them would give every runtime a new id.
+ * A reader that only SHOWS ids treats it as "none" (as before); every planner refuses with its sentence.
+ */
+export class RuntimeIdsMovedAsideError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'RuntimeIdsMovedAsideError';
+  }
+}
+
+/** A reader that only shows ids: ids moved aside by an interrupted apply read as "none", as before; anything else is raised. */
+export const shownAsNone = (error: unknown): undefined => {
+  if (error instanceof RuntimeIdsMovedAsideError) return undefined;
+  throw error;
+};
+
 /** Raised when the injected generator keeps producing ids that are already taken. */
 export class RuntimeIdExhaustedError extends Error {
   constructor(readonly runtime: string) {

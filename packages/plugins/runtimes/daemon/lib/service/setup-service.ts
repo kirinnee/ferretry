@@ -80,7 +80,7 @@ import {
   planClone,
 } from '../account/clone.ts';
 import { CloneRefusal } from '../account/clone-parts.ts';
-import { EMPTY_RUNTIME_IDS } from '../account/ids.ts';
+import { EMPTY_RUNTIME_IDS, RuntimeIdsMovedAsideError, type RuntimeIds } from '../account/ids.ts';
 import type { FleetDocumentWrite, FleetModelApplyPlan } from '../provisioning.ts';
 import { notingLanded } from './apply-bracket.ts';
 import { type ApplyLedger, namingWhatLanded } from './apply-ledger.ts';
@@ -534,7 +534,10 @@ export class FleetSetupService {
       bundle,
       previous: parseExportKeys(remembered.text),
       runtimeIds: Object.fromEntries(
-        Object.entries(((await catalog.ids()) ?? EMPTY_RUNTIME_IDS).runtimes).map(([name, entry]) => [name, entry.id]),
+        Object.entries(((await this.#idsForClone(catalog)) ?? EMPTY_RUNTIME_IDS).runtimes).map(([name, entry]) => [
+          name,
+          entry.id,
+        ]),
       ),
       randomBytes: length => this.deps.randomBytes(length),
     });
@@ -555,6 +558,16 @@ export class FleetSetupService {
       }
     }
     return { ...bundle, daemon, keys };
+  }
+
+  /** The ids a clone export keys its origins by; ids an interrupted apply moved aside are refused in its own sentence. */
+  async #idsForClone(catalog: { ids(): Promise<RuntimeIds | undefined> }): Promise<RuntimeIds | undefined> {
+    try {
+      return await catalog.ids();
+    } catch (error) {
+      if (error instanceof RuntimeIdsMovedAsideError) throw new FleetSetupRefusal('fleet_setup_refused', error.message);
+      throw error;
+    }
   }
 
   async #storedKeys(path: string): Promise<{ readonly text: string | undefined; readonly readable: boolean }> {
