@@ -182,7 +182,7 @@ if (WALK === 'b') {
   const aid = /\^[A-Z]\d+/.exec(open0.out)?.[0] ?? /\b[A-Z]\d+\b/.exec(open0.out)?.[0] ?? '';
   out('\n=== OPEN ASK made on the OLD build, now on the NEW: agenda open = ' + (open0.out + open0.err).replace(/\s+/g, ' ').slice(0, 300) + ' | id ' + aid);
   const alphaBefore = asked.get('Alpha') ?? 0;
-  const dn = fy(TREE, ['agenda', 'done', aid, '--choice', 'Alpha']);
+  const dn = fy(TREE, ['agenda', 'done', aid, '--session', ferrets.m1 as string, '--choice', 'Alpha']);
   out('  answer Alpha -> exit ' + dn.code + ' ' + (dn.out + dn.err).replace(/\s+/g, ' ').slice(0, 200));
   await sleep(30_000);
   out('  model asked with the answer word Alpha: ' + ((asked.get('Alpha') ?? 0) - alphaBefore) + ' time(s) (exactly 1 wanted); m1 transcript has Alpha ' + (transcript(ferrets.m1 as string).split('Alpha').length - 1) + ' time(s); agenda open after: ' + (fy(TREE, ['agenda', 'open']).out).replace(/\s+/g, ' ').slice(0, 120));

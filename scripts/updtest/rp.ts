@@ -609,7 +609,7 @@ if (ROWS.includes('a1')) {
     out('  [' + tag + '] agenda open: ' + (open.out + open.err).replace(/\s+/g, ' ').slice(0, 400));
     const itemId = /\^?([A-Z]\d+)\b/.exec(raise + ' ' + open.out)?.[0] ?? '';
     const before = userLog.length;
-    const done = fy(TREE, ['agenda', 'done', itemId, ...answerFlags]);
+    const done = fy(TREE, ['agenda', 'done', itemId, '--session', id, ...answerFlags]);
     out('  [' + tag + '] answer: fy agenda done ' + itemId + ' ' + answerFlags.join(' ') + ' -> exit ' + done.code + ' ' + (done.out + done.err).replace(/\s+/g, ' ').slice(0, 160));
     await sleep(25_000);
     const fresh = userLog.slice(before);
