@@ -45,7 +45,9 @@ export interface BuiltSite {
 export const buildSite = async (relayDirectory = 'off', cacheDir?: string): Promise<BuiltSite> => {
   const work = await mkdtemp(join(tmpdir(), 'fy-bad-network-'));
   // A finished build for this sha is reused (cacheDir/index.html); otherwise it is built into cacheDir so the next run reuses it.
-  let dist = process.env.FY_BAD_NETWORK_DIST ?? (cacheDir !== undefined && (await Bun.file(join(cacheDir, 'index.html')).exists()) ? cacheDir : '');
+  let dist =
+    process.env.FY_BAD_NETWORK_DIST ??
+    (cacheDir !== undefined && (await Bun.file(join(cacheDir, 'index.html')).exists()) ? cacheDir : '');
   if (dist === '') {
     dist = cacheDir ?? join(work, 'dist');
     run(['bun', 'run', 'build:fy-render-shell']);

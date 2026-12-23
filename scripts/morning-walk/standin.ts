@@ -453,7 +453,13 @@ const turn = async (message: string): Promise<void> => {
   }
   if (signal !== undefined) {
     sayBlock(messageId, `I am ${MODEL} (a stand-in for the morning walk, not a real model).`, 'tool_use');
-    await bash(messageId, signal, 'Signal done');
+    // `fy signal` wants the ferret's own id: the pane's FY_SESSION_ID when it has one, else the id in the brief's path
+    const own = process.env.FY_SESSION_ID ?? /sessions\/([a-z0-9]+-[a-f0-9]+)\/turns\//u.exec(message)?.[1];
+    await bash(
+      messageId,
+      own !== undefined && !signal.includes('--session') ? `${signal} --session ${own}` : signal,
+      'Signal done',
+    );
     status = '';
     paint();
     return;
@@ -521,25 +527,23 @@ const onLine = (line: string): void => {
 if (process.stdin.isTTY) {
   // Raw keys: the stand-in draws the box itself (a typed or pasted message, bracketed paste honoured), Enter submits.
   process.stdin.setRawMode(true);
+  // Claude asks the terminal for bracketed paste, so tmux wraps a pasted (multi-line) message in markers and its newlines are not Enter
+  process.stdout.write('\x1b[?2004h');
   let pasting = false;
   process.stdin.on('data', (chunk: Buffer) => {
-    let text = chunk.toString('utf8');
-    for (;;) {
-      const start = text.indexOf('\x1b[200~');
-      const end = text.indexOf('\x1b[201~');
-      if (start >= 0) {
+    const text = chunk.toString('utf8');
+    for (let i = 0; i < text.length; i += 1) {
+      if (text.startsWith('\x1b[200~', i)) {
         pasting = true;
-        text = text.slice(0, start) + text.slice(start + 6);
+        i += 5;
         continue;
       }
-      if (end >= 0) {
+      if (text.startsWith('\x1b[201~', i)) {
         pasting = false;
-        text = text.slice(0, end) + text.slice(end + 6);
+        i += 5;
         continue;
       }
-      break;
-    }
-    for (const ch of text) {
+      const ch = text[i] as string;
       if (ch === '\r' || ch === '\n') {
         if (pasting) typed += ' ';
         else {
