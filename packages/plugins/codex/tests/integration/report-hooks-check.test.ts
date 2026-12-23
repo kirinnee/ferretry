@@ -19,7 +19,7 @@ afterAll(async () => {
  */
 const STAND_IN = (behaviour: string) => `#!${process.execPath}
 const { appendFileSync, existsSync } = require('node:fs');
-appendFileSync(process.env.HOME + '/../seen.jsonl', JSON.stringify({ args: process.argv.slice(2), env: process.env, cwd: process.cwd(), codexHome: existsSync(process.env.CODEX_HOME) }) + '\\n');
+appendFileSync(process.env.HOME + '/../seen.jsonl', JSON.stringify({ pid: process.pid, args: process.argv.slice(2), env: process.env, cwd: process.cwd(), codexHome: existsSync(process.env.CODEX_HOME) }) + '\\n');
 const behaviour = ${JSON.stringify(behaviour)};
 if (behaviour === 'dies') process.exit(1);
 const hooks = Bun.TOML.parse(process.argv.at(-1)).hooks;
@@ -50,7 +50,7 @@ async function world(behaviour: string, ports: Partial<ReportHooksCheckPorts> = 
   await chmod(binary, 0o700);
   const warnings: string[] = [];
   const check = new HostReportHooksCheck({
-    spawn: bunSpawn({ PATH: process.env.PATH ?? '/usr/bin:/bin' }),
+    spawn: bunSpawn({ PATH: process.env.PATH ?? '/usr/bin:/bin', OF_THE_DAEMON: 'must not reach the child' }),
     clock: realClock(),
     workspace: {
       resolve: (relative: string) => ok(join(base, relative) as FencedPath),
@@ -68,10 +68,34 @@ async function world(behaviour: string, ports: Partial<ReportHooksCheckPorts> = 
       .split('\n')
       .filter(line => line !== '')
       .map(
-        line => JSON.parse(line) as { args: string[]; env: Record<string, string>; cwd: string; codexHome: boolean },
+        line =>
+          JSON.parse(line) as {
+            pid: number;
+            args: string[];
+            env: Record<string, string>;
+            cwd: string;
+            codexHome: boolean;
+          },
       );
   return { base, binary, check, warnings, seen };
 }
+
+/** The child really ended: a check that only gave up on it would leave one more Codex running after every daemon start. */
+const gone = async (pid: number | undefined): Promise<void> => {
+  if (pid === undefined) throw new Error('no child was started');
+  const alive = () => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  for (let waited = 0; alive(); waited += 10) {
+    if (waited > 5_000) throw new Error(`the child ${String(pid)} still runs`);
+    await Bun.sleep(10);
+  }
+};
 
 describe('asking a Codex whether it trusts exactly our report hooks', () => {
   test('is a yes for a Codex that trusts the four places we name and not the stranger', async () => {
@@ -87,6 +111,8 @@ describe('asking a Codex whether it trusts exactly our report hooks', () => {
     expect(child?.env.CODEX_HOME).toBe(join(w.base, 'home/.codex'));
     expect(child?.codexHome).toBe(true);
     expect(child?.env.HTTPS_PROXY).toBe('http://127.0.0.1:9');
+    expect(child?.env).not.toHaveProperty('OF_THE_DAEMON');
+    await gone(child?.pid);
   });
 
   for (const behaviour of ['another-hash', 'trusts-all'])
@@ -107,17 +133,22 @@ describe('asking a Codex whether it trusts exactly our report hooks', () => {
 
   test('gives up on a Codex that never answers at its deadline, and at a stop', async () => {
     const deadlines: (() => void)[] = [];
+    let cancelled = 0;
     const clock: Pick<Clock, 'after'> = {
       after: (_delay, fire) => {
         deadlines.push(() => fire());
-        return () => undefined;
+        return () => {
+          cancelled++;
+        };
       },
     };
     const slow = await world('silent', { clock });
     const pending = slow.check.trusted(slow.binary, '0.174.0');
-    while (deadlines.length === 0) await Bun.sleep(5);
+    while (deadlines.length === 0 || (await slow.seen()).length === 0) await Bun.sleep(5);
     deadlines[0]?.();
     expect(await pending).toBeUndefined();
+    expect(cancelled).toBe(1);
+    await gone((await slow.seen())[0]?.pid);
 
     const controller = new AbortController();
     const stopped = await world('silent', { signal: controller.signal });
@@ -125,6 +156,7 @@ describe('asking a Codex whether it trusts exactly our report hooks', () => {
     while ((await stopped.seen()).length === 0) await Bun.sleep(5);
     controller.abort();
     expect(await held).toBeUndefined();
+    await gone((await stopped.seen())[0]?.pid);
     // After the stop nothing is started at all.
     expect(await stopped.check.trusted(stopped.binary, '0.174.0')).toBeUndefined();
     expect(await stopped.seen()).toHaveLength(1);

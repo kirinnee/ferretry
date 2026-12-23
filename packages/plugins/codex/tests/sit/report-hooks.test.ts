@@ -257,11 +257,10 @@ describe('what this Codex trusts', () => {
   test.skipIf(skipSit)(
     'an approval holds for its own text only: one character changed and Codex asks again',
     async () => {
+      // The first of the four texts in the flag is the one of `Stop`; its approval stays the old text's.
       const changed = overlay().map(word => word.replace('--max-time 2', '--max-time 3'));
       expect(changed).not.toEqual(overlay());
-      expect((await hooksOf(changed)).hooks).toEqual(
-        Object.fromEntries(Object.keys(FOUR).map(place => [place, 'modified'])),
-      );
+      expect((await hooksOf(changed)).hooks).toEqual({ ...FOUR, [`${ours}:stop:0:0`]: 'modified' });
     },
   );
 

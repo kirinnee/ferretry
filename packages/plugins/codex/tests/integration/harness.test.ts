@@ -767,6 +767,28 @@ describe('the Codex harness: the channel a launch runs on', () => {
       should([...world.written.values()].some(text => text.includes('hook-event'))).be.false();
     });
 
+    it(`a typed ${name} keeps a settings item's "off" for one of our hooks in the home, and still carries all four`, async () => {
+      const off = { '/<session-flags>/config.toml:stop:0:0': { enabled: false } };
+      const world = harnessOver(
+        LOCATED,
+        'auto',
+        undefined,
+        new Map([['quiet', { settings: { hooks: { state: off } } }]]),
+        undefined,
+        undefined,
+        undefined,
+        async () => ({ state: 'ok', version: '0.170.0' }),
+        () => true,
+      );
+      const run = fakeRunner();
+      await world.harness.prepareHome(specOf());
+      await launch(world.harness, run.runner);
+      const overlay = run.seen[0]?.spec.command.find(word => word.startsWith('hooks=')) ?? '';
+      should(Bun.TOML.parse(overlay)).eql({ hooks: OUR_HOOKS });
+      const configs = [...world.written].filter(([path]) => path.endsWith('config.toml')).map(([, text]) => text);
+      should(configs.map(text => (Bun.TOML.parse(text) as { hooks?: unknown }).hooks)).eql([{ state: off }]);
+    });
+
     for (const channel of ['typed', 'protocol'] as const) {
       it(`a ${channel} ${name} keeps file-only hook commands out of argv and combines only session hooks`, async () => {
         const own = { hooks: [{ type: 'command', command: 'printf owner' }] };

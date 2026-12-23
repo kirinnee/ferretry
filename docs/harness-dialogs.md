@@ -27,8 +27,8 @@ mode, trust, notices, the tools server, the instruction — no `hooks` key, no `
 Ferretry Codex runtime asks about is a **person's** hooks component — typically imported from a
 `~/.codex-<name>` home — which materialisation links into the runtime as `<runtime>/hooks.json`. The person
 may have trusted that very hook in their own home, but that trust is keyed by the OLD path, so in the
-runtime it is "new". Codex writes the answer into the runtime's `config.toml`, which every re-apply keeps
-(`preserveExisting`), so it is asked once per runtime and again only when the hook changes.
+runtime it is "new". Codex writes the answer into the ferret's own `config.toml`, which every launch writes anew, so it is
+asked again at the next launch.
 
 Imported hooks are **not** trusted for the person: the dialog is shown to them as a box instead. Not used, on purpose:
 
@@ -49,17 +49,19 @@ into each launch on Codex 0.170 or newer as one `-c hooks={…}` flag, and the s
   starts never sees it. Codex takes trust entries from the user's own `config.toml` and from launch flags, never from a project.
 - **The person's own answer stays.** Only the hash is sent, never `enabled`, so an "off" of theirs for one of the four holds.
   An "off" set in `/hooks` is written into the ferret's home, which every launch writes anew, so it lasts until the next
-  launch; a Codex settings item with `enabled = false` under that place lasts (read from the code, not tried).
+  launch. To keep one off, put `enabled = false` for that place into the **settings** of a Codex settings item: it is written
+  into every home, and the other three go on. (As a launch **flag** it would leave out all four, see the next point.)
 - **Their hooks are never approved and never hidden.** Hooks passed as launch flags of a settings item stay in front of ours,
   unapproved. If such flags carry `hooks.state` themselves, or cannot be read, ours are left out.
 - **Asked first, per Codex executable.** The entry's form is Codex's own and undocumented. So once per executable, in the
-  background (`daemon/adapters/report-hooks-check.ts`), Ferretry asks it (`hooks/list`, an empty home, no login, no network)
-  whether it trusts exactly our four and not a stranger's hook beside them. Until the answer is yes a launch carries none of
-  the four; a no is said once in the log and is final for that executable. So the first Codex ferret after a daemon start or a Codex
-  update starts without them.
+  background (`daemon/adapters/report-hooks-check.ts`), Ferretry asks it (`hooks/list`, a home of the check's own with no
+  login in it, every proxy pointed at nothing) whether it trusts exactly our four and not a stranger's hook beside them. Until
+  the answer is yes a launch carries none of the four; a no is said once in the log and is final for that executable. So the
+  first Codex ferret after a daemon start or a Codex update starts without them.
 
-Declared limit: the hash covers our text, not the `curl` it finds on the ferret's `PATH` (a full path would differ per machine
-and move with every update of it). Whoever can put a program in front of `curl` there can already run commands as that ferret.
+Declared limit: the hash covers our text, not the `curl` it runs. The text looks in `/usr/bin`, `/bin` and NixOS's system folder
+first, which only an administrator can write, and then on the ferret's `PATH`. On a machine with no `curl` in those folders, a
+ferret that can write to a folder on its `PATH` could put its own there, and a hook runs outside the sandbox of Auto mode.
 
 ## What is recognised
 

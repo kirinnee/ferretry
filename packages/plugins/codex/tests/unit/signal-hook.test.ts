@@ -82,6 +82,9 @@ describe('Codex native Warden readings', () => {
       [`--config=hooks.Stop=${tomlInline([own])}`],
       ['-chooks.Stop=[]', `-chooks.Stop=${tomlInline([own])}`],
       ['-c=hooks.Stop=[]', `-chooks.Stop=${tomlInline([own])}`],
+      // Codex reads both as `hooks.Stop`: unseen here, the person's hook would be replaced by ours and never asked about.
+      ['-c', `=hooks.Stop=${tomlInline([own])}`],
+      [`-c=hooks.Stop=${tomlInline([own])}`],
     ]) {
       expect(overlay(flags).hooks).toEqual({
         ...CODEX_SIGNAL_HOOKS,
@@ -133,6 +136,7 @@ describe('Codex native Warden readings', () => {
       'hooks."Stop"=[]',
       '"hooks"={Stop=[]}',
       'hooks . Stop=[]',
+      '\u0085hooks.Stop=[]',
       'hooks={}\nother=[]',
       'hooks.Stop=[]\nhooks.SessionStart=[]',
     ]) {
@@ -146,6 +150,11 @@ describe('Codex native Warden readings', () => {
         }),
       ).toEqual(['codex', `-c${assignment}`]);
     }
+    // A float would come back as an integer, which is another hook to Codex. Digits and dots inside a text are no float.
+    const input = 'hooks.PreToolUse=[{hooks=[{type="mcp_tool",server="s",tool="t",input={ratio=1.0}}]}]';
+    expect(codexSignalArguments('0.170.0', ['-c', input])).toEqual([]);
+    const words = 'hooks.PreToolUse=[{hooks=[{type="command",command="run \\"v1.0\\" 2e3"}]}]';
+    expect(codexSignalArguments('0.170.0', ['-c', words])).toHaveLength(2);
     expect(codexSignalArguments('0.170.0', ['-chooks.Stop=[{date=2026-01-01}]'])).toEqual([]);
     expect(codexSignalArguments('0.170.0', ['-chooks.Stop=[{timeout=9007199254740992.0}]'])).toEqual([]);
     expect(codexSignalArguments('0.170.0', ['-chooks.Stop=[{timeout=9223372036854775807}]'])).toEqual([]);

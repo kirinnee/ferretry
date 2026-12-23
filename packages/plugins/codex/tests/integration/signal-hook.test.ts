@@ -20,6 +20,12 @@ const run = async (command: string, env: Record<string, string>) => {
   };
 };
 const quiet = { code: 0, out: '', err: '' };
+/** The report with its system folders moved to `folder`, so that what "the system" holds is the test's to say. */
+const withSystem = (folder: string, command: string): string => {
+  const moved = command.replace('/usr/bin:/bin:/run/current-system/sw/bin', folder);
+  if (moved === command) throw new Error('the report names no system folders');
+  return moved;
+};
 const withinDeadline = async (event: Promise<void>): Promise<void> => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -95,6 +101,8 @@ describe('Codex report command against a private daemon socket', () => {
       { FY_HOME: '/missing', FY_SESSION_TOKEN: 'bad\\token' },
     ];
     for (const env of cases) expect(await run(command, env)).toEqual(quiet);
+    const nowhere = { FY_HOME: '/missing', FY_SESSION_TOKEN: TOKEN, PATH: '/missing' };
+    expect(await run(withSystem('/missing', command), nowhere)).toEqual(quiet);
   });
 
   test('malformed credentials never reach curl', async () => {
@@ -106,7 +114,7 @@ describe('Codex report command against a private daemon socket', () => {
     await chmod(curl, 0o700);
     try {
       // The EXIT trap joins any background child, so absence of the marker is a deterministic refusal proof.
-      const command = `trap wait EXIT\n${codexSignalCommand('waiting-permission')}`;
+      const command = `trap wait EXIT\n${withSystem('/missing', codexSignalCommand('waiting-permission'))}`;
       for (const token of ['', 'bad"\nurl="https://invalid.example', 'bad\\token']) {
         // Act
         expect(
@@ -120,6 +128,31 @@ describe('Codex report command against a private daemon socket', () => {
         // Assert
         expect(await Bun.file(marker).exists()).toBe(false);
       }
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test("a curl the ferret put on its PATH never comes before the system's", async () => {
+    // Arrange: each stand-in says which one ran.
+    const home = await mkdtemp(join(tmpdir(), 'codex-hook-'));
+    const marker = join(home, 'ran');
+    for (const name of ['system', 'planted']) {
+      await mkdir(join(home, name));
+      await writeFile(join(home, name, 'curl'), `#!/bin/sh\nprintf '${name} ' >> "$HOOK_MARKER"\n`);
+      await chmod(join(home, name, 'curl'), 0o700);
+    }
+    const env = { FY_HOME: home, FY_SESSION_TOKEN: TOKEN, HOOK_MARKER: marker };
+    const command = `trap wait EXIT\n${codexSignalCommand('turn-done')}`;
+    try {
+      // Act: the planted one first on the ferret's PATH, then no PATH at all with the planted one in the working folder.
+      expect(await run(withSystem(join(home, 'system'), command), { ...env, PATH: join(home, 'planted') })).toEqual(
+        quiet,
+      );
+      const inFolder = `cd '${join(home, 'planted')}'\n${withSystem('/missing', command)}`;
+      expect(await run(inFolder, { ...env, PATH: '' })).toEqual(quiet);
+      // Assert
+      expect(await Bun.file(marker).text()).toBe('system ');
     } finally {
       await rm(home, { recursive: true, force: true });
     }
@@ -149,7 +182,7 @@ describe('Codex report command against a private daemon socket', () => {
     await chmod(curl, 0o700);
     try {
       // Act: join the detached child only in this test, to inspect the stand-in curl's complete inputs.
-      const command = `trap wait EXIT\n${codexSignalCommand('turn-done')}`;
+      const command = `trap wait EXIT\n${withSystem('/missing', codexSignalCommand('turn-done'))}`;
       expect(
         await run(command, {
           FY_HOME: home,

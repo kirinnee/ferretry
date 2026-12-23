@@ -68,7 +68,7 @@ const screen = (ferret: string, login: string | undefined, autonomous = true): H
 });
 const WORK = 'warden:hooks-trust:work';
 
-describe('the notice about Codex trusting Ferretry’s hooks', () => {
+describe('the notice about hooks in Codex that are not Ferretry’s', () => {
   it('should raise ONE notice for the login and let the autonomous ferret’s screen be declined once it stands', async () => {
     const w = world();
     should(await w.trust.look([screen('f1', 'work')])).eql(['f1']);
@@ -76,7 +76,7 @@ describe('the notice about Codex trusting Ferretry’s hooks', () => {
     const [ask] = w.raised;
     should(ask?.ref).equal(WORK);
     should(ask?.episode).equal('2026-12-21');
-    should(ask?.request.howToResolve).match(/press 2/u);
+    should(ask?.request.howToResolve).match(/press 1, "Review hooks"/u);
     should(ask?.request.notice).be.true();
     should(w.journal).eql(['warden.hooks_trust_asked']);
   });
@@ -87,7 +87,7 @@ describe('the notice about Codex trusting Ferretry’s hooks', () => {
     should(ask.why).match(/Look at the hooks Codex shows before you trust them/u);
     // The screen can only be about somebody else's hooks now: the notice must never ask for a yes in Ferretry's name.
     should(ask.title).match(/not Ferretry's/u);
-    should(ask.why).match(/Ferretry's own hooks are already approved/u);
+    should(ask.why).match(/Ferretry's own hooks are not in this question/u);
     should(ask.howToResolve).match(/read each one\. Trust only a hook you know/u);
     should(ask.howToResolve).not.match(/press 2/u);
     should(ask.howToResolve).match(/stays until you dismiss it/u);

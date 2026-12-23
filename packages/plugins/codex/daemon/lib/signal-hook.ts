@@ -13,10 +13,18 @@ import { launchFlagsKept } from '../../contract/index.ts';
 import { tomlInline } from './toml.ts';
 import { compareVersions } from './update/version.ts';
 
+/**
+ * Where the report looks for `curl` first: folders only the system's own administrator can write. A hook runs outside the sandbox
+ * a ferret's own commands may be in, so a `curl` the ferret put somewhere on its `PATH` must not come before the system's. One fixed
+ * text, the same on every machine: the approval is of the text.
+ */
+const SYSTEM_FOLDERS = '/usr/bin:/bin:/run/current-system/sw/bin';
+
 /** A silent best-effort report: bounded background curl, no event input read, credential only on stdin, never argv. */
 export const codexSignalCommand = (kind: FerretSignalKind): string =>
   [
     'set +x',
+    `PATH="${SYSTEM_FOLDERS}\${PATH:+:$PATH}"`,
     'token="${FY_SESSION_TOKEN:-}"; home="${FY_HOME:-}"',
     '[ -n "$token" ] && [ -n "$home" ] && command -v curl >/dev/null 2>&1 || exit 0',
     // A credential containing curl-config syntax is not a credential we can safely transmit. Refuse without output.
@@ -88,12 +96,16 @@ function settingsHooks(flags: readonly string[]): Record<string, unknown> | unde
     const assignment = word.startsWith('--config=')
       ? word.slice('--config='.length)
       : word.startsWith('-c')
-        ? word.slice(2)
+        ? // Codex's argument parser takes `-c=key=value` as `-ckey=value`.
+          word.slice(2).replace(/^=/u, '')
         : '';
-    const key = assignment.split('=', 1)[0]?.replace(/["'\s]/gu, '') ?? '';
+    // U+0085 is blank to Codex and not to `\s`.
+    const key = assignment.split('=', 1)[0]?.replace(/["'\s\u0085]/gu, '') ?? '';
     if (key !== 'hooks' && !key.startsWith('hooks.')) continue;
     // Codex splits CLI paths on literal dots; TOML key unquoting would give an ignored key a different meaning.
     if (assignment.slice(0, assignment.indexOf('=')).trim() !== key) return undefined;
+    // `1.0` reads as `1` here and would be written back as an integer: another hook to Codex, so the person's yes to it is lost.
+    if (/\d[.eE]/u.test(assignment.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/gu, ''))) return undefined;
     try {
       const parsed = Bun.TOML.parse(assignment) as Record<string, unknown>;
       if (Object.keys(parsed).length !== 1 || !table(parsed.hooks)) return undefined;

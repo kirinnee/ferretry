@@ -24,8 +24,8 @@ export interface ReportHooksCheckPorts {
 /**
  * Asks a Codex executable itself, before any launch carries our report hooks, whether it trusts exactly those four. The form of a
  * trust entry is Codex's own and undocumented, so a release may change it; a launch that carried hooks such a release does not trust
- * would stop at "Hooks need review" before it took the ferret's task. `hooks/list` runs no hook, and the child has an empty home of
- * its own, no login and no network ({@link probeEnvironment}).
+ * would stop at "Hooks need review" before it took the ferret's task. `hooks/list` runs no hook, and the child sees only
+ * {@link probeEnvironment}: a home of this check's own that no login is ever put in, and every proxy pointed at nothing.
  */
 export class HostReportHooksCheck implements ReportHooksCheck {
   constructor(private readonly ports: ReportHooksCheckPorts) {}
@@ -65,6 +65,7 @@ export class HostReportHooksCheck implements ReportHooksCheck {
     const child = spawn.start(binary, ['app-server', '--stdio', ...overlay], {
       cwd: work,
       env: probeEnvironment(binary, home, { PATH: path, LANG: lang }),
+      inheritEnv: false,
       ownGroup: true,
     });
     const reader = child.stdout.getReader();
