@@ -4,6 +4,7 @@ import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { AsksWardenAgenda, NoticeEntries } from '../../daemon/asks.ts';
 import { findAll } from '../../daemon/ask-reads.ts';
 import { closeOldNotices, type OldNoticePorts, type OldNoticeRule } from '../../daemon/lib/old-notices.ts';
+import { oldNoticeRules } from '../../daemon/lib/old-notice-rules.ts';
 import { proposalWords } from '../../daemon/lib/move-proposal.ts';
 import type { ListedNoticesStore } from '../../daemon/lib/machine-notices.ts';
 import { wardenAsks } from '../support/asks.ts';
@@ -220,7 +221,9 @@ describe('old piles by day close themselves', () => {
 
     // Act
     const closed = await closeOldNotices(
-      portsOf(agenda, { rules: (await import('../../daemon/lib/old-notice-rules.ts')).OLD_NOTICE_RULES }),
+      portsOf(agenda, {
+        rules: oldNoticeRules({ breakerUntilMs: async () => null, ferretRuns: async () => undefined }),
+      }),
     );
 
     // Assert: two older daily lines and one older notice for `work` are over; the newest of each stays
@@ -230,5 +233,57 @@ describe('old piles by day close themselves', () => {
     should(after).containEql('Warden’s day: 2026-12-23');
     should(after).containEql('Codex asks you one question (home)');
     should(after).containEql('Codex asks you one question (work)');
+  });
+});
+
+describe('auto-revive notices end by a fact that was read', () => {
+  const NOW = Date.parse('2026-12-23T18:00:00.000Z');
+  const raiseBoth = async () => {
+    const { asks } = wardenAsks();
+    const agenda = new AsksWardenAgenda(asks, new NoticeEntries());
+    await agenda.notice('s1', {
+      sourceRef: 'warden-revive-breaker',
+      subject: 'Auto-revive is paused',
+      why: 'Nothing to do.',
+      howToResolve: 'Nothing to answer.',
+      context: '',
+    });
+    await agenda.notice('s2', {
+      sourceRef: 'warden-revive-cap',
+      subject: 'S2 was left stopped',
+      why: 'Resume it yourself.',
+      howToResolve: 'Nothing to answer.',
+      context: '',
+    });
+    return { asks, agenda };
+  };
+  const pass = async (
+    agenda: AsksWardenAgenda,
+    facts: { readonly until: () => Promise<number | null>; readonly runs: () => Promise<boolean | undefined> },
+  ) =>
+    await closeOldNotices({
+      ...portsOf(agenda),
+      nowMs: () => NOW,
+      rules: oldNoticeRules({ breakerUntilMs: facts.until, ferretRuns: facts.runs }),
+    });
+
+  it('should close the pause once its stored time has passed (or none is stored), and the stopped notice once the ferret runs again', async () => {
+    const { asks, agenda } = await raiseBoth();
+    should(await pass(agenda, { until: async () => NOW + 60_000, runs: async () => false })).equal(0);
+    should(await openTitles(asks)).have.length(2);
+    should(await pass(agenda, { until: async () => NOW - 1, runs: async () => true })).equal(2);
+    should(await openTitles(asks)).have.length(0);
+  });
+
+  it('should keep both when the stored time or the ferret cannot be read', async () => {
+    const { asks, agenda } = await raiseBoth();
+    const closed = await pass(agenda, {
+      until: async () => {
+        throw new Error('the Warden’s memory is unreadable');
+      },
+      runs: async () => undefined,
+    });
+    should(closed).equal(0);
+    should(await openTitles(asks)).have.length(2);
   });
 });

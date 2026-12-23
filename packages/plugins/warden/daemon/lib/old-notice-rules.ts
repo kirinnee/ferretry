@@ -35,4 +35,42 @@ const DAILY_LINE = supersededByNewerDay(new RegExp(`^(warden:daily-line):${DAY}$
 /** The review-screen notice (`warden:hooks-trust:<login>:<day>`): a newer day's notice for the same login closes the older one. */
 const HOOKS_TRUST = supersededByNewerDay(new RegExp(`^(warden:hooks-trust:.+):${DAY}$`, 'u'));
 
-export const OLD_NOTICE_RULES: readonly OldNoticeRule[] = [DAILY_LINE, HOOKS_TRUST];
+const RULES_BY_DAY: readonly OldNoticeRule[] = [DAILY_LINE, HOOKS_TRUST];
+
+/** What the rules that read a fact beyond the notices themselves need. */
+export interface OldNoticeFacts {
+  /**
+   * When the auto-revive pause the Warden stored ends, in epoch milliseconds; `null` when it stored none (none open, or it lapsed);
+   * THROWS when the Warden's memory cannot be read.
+   */
+  breakerUntilMs(): Promise<number | null>;
+  /** Whether the ferret runs again (it is not stopped); `undefined` when that cannot be read. */
+  ferretRuns(ferret: string): Promise<boolean | undefined>;
+}
+
+const REVIVE_BREAKER = /^f\.[A-Za-z0-9_-]+\.warden-revive-breaker$/u;
+const REVIVE_CAP = /^f\.[A-Za-z0-9_-]+\.warden-revive-cap$/u;
+
+/**
+ * "Auto-revive is paused until …" ends when the pause the Warden STORED has ended (or it stored none): the time is read from its own
+ * memory, never from the notice's words. "… was left stopped" ends when the ferret runs again.
+ */
+const reviveRules = (facts: OldNoticeFacts): readonly OldNoticeRule[] => [
+  {
+    matches: notice => REVIVE_BREAKER.test(notice.key),
+    isOver: async (_notice, context) => {
+      const until = await facts.breakerUntilMs();
+      return until === null || until <= context.nowMs;
+    },
+  },
+  {
+    matches: notice => REVIVE_CAP.test(notice.key),
+    isOver: async notice => (notice.ferret === undefined ? undefined : await facts.ferretRuns(notice.ferret)),
+  },
+];
+
+/** Every rule the clean-up knows. */
+export const oldNoticeRules = (facts: OldNoticeFacts): readonly OldNoticeRule[] => [
+  ...RULES_BY_DAY,
+  ...reviveRules(facts),
+];

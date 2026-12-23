@@ -336,7 +336,11 @@ describe('the warden moving a ferret whose login hit its limit', () => {
     await w.reject(asked!.ref);
     await w.sweep();
     const notices = await daemonNotices(w.asks);
-    should(notices.some(notice => notice.title.includes('was not moved'))).equal(true);
+    // The ferret is on the ONE list notice of ferrets that could not be moved, not on a card of its own.
+    should(notices.some(notice => notice.title.includes('was not moved'))).equal(false);
+    should(JSON.stringify(await Promise.all(notices.map(n => w.asks.show(n.id as AskRef))))).containEql(
+      'warden:auto-move-failed',
+    );
   });
   it('should PROPOSE moving a ferret over its quota to a login that has room, and move nothing until the owner approves', async () => {
     // Arrange

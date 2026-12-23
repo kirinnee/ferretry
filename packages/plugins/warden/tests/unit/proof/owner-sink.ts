@@ -9,6 +9,7 @@ import type {
 } from '../../../daemon/lib/index.ts';
 import type { MachineAgendaPort, MachineRaise } from '../../../daemon/lib/machine-notices.ts';
 import type { MoveProposal } from '../../../daemon/lib/move-proposal.ts';
+import { reviveNoticeWords } from '../../../daemon/lib/revive-notice.ts';
 
 /**
  * The owner-path checker ("sink checker") of the proof suite (docs: site-warden `proof.mdx`, "Who heard").
@@ -214,12 +215,13 @@ export class OwnerSink {
       notifyOwner: async notice => {
         this.touch();
         const kind = notice.kind === 'cap' ? 'warden-revive-cap' : 'warden-revive-breaker';
+        const words = reviveNoticeWords(notice, undefined);
         this.record({
           path: 'raise',
           key: `${kind}|${notice.sessionId}`,
           kind,
           buzz: 'quiet',
-          text: `${notice.title}: ${notice.subject}`,
+          text: `${words.subject}: ${words.why}`,
         });
       },
     };

@@ -662,7 +662,7 @@ describe('who is told', () => {
     should(h.nudges.map(sent => sent.lead)).eql(['top']);
   });
 
-  it('should say the id when the fleet does not know the ferret', async () => {
+  it('should not say the id when the fleet does not know the ferret', async () => {
     // Arrange
     const h = harness([]);
 
@@ -670,7 +670,8 @@ describe('who is told', () => {
     await h.tell(request({ sessionId: 'ghost', causeKey: 'ghost@1' }));
 
     // Assert
-    should(h.notes[0]?.subject).containEql('ghost');
+    should(h.notes[0]?.subject).startWith('A ferret');
+    should(h.notes[0]?.subject).not.containEql('ghost');
   });
 });
 
@@ -1513,7 +1514,7 @@ describe('N: transcript-loop words through the durable outbox', () => {
       const sentence =
         'child seems to repeat the same failing step: Bash [MASKED], 5 times since 10:00; Warden did nothing.';
       if (destination === 'lead') should(h.nudges[0]?.message).equal(sentence);
-      else should(h.notes[0]?.why).containEql(sentence);
+      else should(h.notes[0]?.why).containEql(sentence.replace('child', 'A ferret'));
       const replacement = new WardenLeadTeller(h.ports);
       should(await replacement.tell(loop)).equal('already');
       await replacement.reconcile();

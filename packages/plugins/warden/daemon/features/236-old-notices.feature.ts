@@ -1,6 +1,10 @@
 import { milliseconds, minutes } from '@ferretry/std';
 import { closeOldNotices } from '../lib/old-notices.ts';
-import { OLD_NOTICE_RULES } from '../lib/old-notice-rules.ts';
+import type { FerretId } from '@ferretry/core-ferrets/contract';
+import { StateWardenStateStore } from '../adapters/index.ts';
+import { oldNoticeRules } from '../lib/old-notice-rules.ts';
+import { parseWardenRuntimeState } from '../lib/state.ts';
+import { instantMs } from '../lib/time.ts';
 import type { WardenFeature } from './types.ts';
 
 /** How soon after the Warden starts the first clean-up runs: Asks and Ferrets are up by then, and nothing waits for it. */
@@ -15,6 +19,18 @@ export default {
   id: 'old-notices',
   register: ({ kernel, ferrets, agenda }) => {
     let running: Promise<void> | undefined;
+    const memory = new StateWardenStateStore(kernel.state);
+    const rules = oldNoticeRules({
+      // The pause auto-revive stored in the Warden's own memory; unreadable memory throws, so its notice stays.
+      breakerUntilMs: async () => {
+        const until = parseWardenRuntimeState(await memory.read()).revive?.breaker?.until;
+        return until === undefined ? null : (instantMs(until) ?? Number.POSITIVE_INFINITY);
+      },
+      ferretRuns: async ferret => {
+        const view = await ferrets.get(ferret as FerretId).catch(() => undefined);
+        return view === undefined ? undefined : view.state !== 'stopped';
+      },
+    });
     const look = (stopped: () => boolean): void => {
       if (running !== undefined || stopped()) return;
       running = (async () => {
@@ -28,7 +44,7 @@ export default {
             },
             close: async ids => await agenda.closeOldNotices(ids),
             nowMs: () => kernel.clock.nowMs(),
-            rules: OLD_NOTICE_RULES,
+            rules,
           });
           if (closed > 0) kernel.log.info('warden.old_notices_closed', { closed });
         } catch (error) {

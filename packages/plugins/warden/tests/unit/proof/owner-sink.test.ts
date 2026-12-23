@@ -322,8 +322,8 @@ describe('the ports the sink hands the services', () => {
 
     // Act
     await moverPorts.failed?.('s1', 'it is mid-turn', true);
-    await revive.notifyOwner({ kind: 'breaker', sessionId: 's2', title: 'paused', subject: 'revives', why: 'w' });
-    await revive.notifyOwner({ kind: 'cap', sessionId: 's3', title: 'capped', subject: 'one ferret', why: 'w' });
+    await revive.notifyOwner({ kind: 'breaker', sessionId: 's2', seen: 'revives', until: '2026-12-24T18:00:00.000Z' });
+    await revive.notifyOwner({ kind: 'cap', sessionId: 's3', times: 3 });
 
     // Assert
     should(sink.heard.map(entry => [entry.path, entry.kind, entry.buzz])).eql([
