@@ -6,6 +6,7 @@ import {
   Bot,
   Boxes,
   ChartColumn,
+  ClipboardList,
   CodeXml,
   Coins,
   Columns3,
@@ -65,6 +66,7 @@ const ICONS: Readonly<Record<string, LucideIcon>> = {
   // destinations (nav targets)
   list: List,
   inbox: Inbox,
+  'clipboard-list': ClipboardList,
   columns: Columns3,
   folder: Folder,
   'git-pull-request': GitPullRequest,

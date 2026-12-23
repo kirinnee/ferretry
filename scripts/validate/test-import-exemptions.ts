@@ -22,6 +22,7 @@ import { tailHostExemption } from './tail-host-exemption.ts';
 import { wardenBootRecoveryExemption } from './warden-boot-recovery-exemption.ts';
 import { wardenWorktreeTrashExemption } from './warden-worktree-trash-exemption.ts';
 import { wardenMoveApprovalExemption } from './warden-move-approval-exemption.ts';
+import { packStartPrinterExemption } from './pack-start-printer-exemption.ts';
 import { usageArchivedExemption } from './usage-archived-exemption.ts';
 
 /**
@@ -445,6 +446,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => secureCopyOriginExemption(edge), // Secure copy's page-host proof over the Vault's real input service (W2-4a2)
   ({ edge }) => modelSwitchOwnerPathExemption(edge), // The owner's model-switch path: control, Claude's switch and the tmux runner together
   ({ edge }) => usageArchivedExemption(edge), // Insights keep an archived ferret: the real Ferrets archive beside the real Usage half
+  ({ edge }) => packStartPrinterExemption(edge), // the Pack card reads what the real `fy new` printed
   ({ edge }) => heldWholeSaveExemption(edge), // A waiting config change is not released by a whole-text save: real route, admission, step-up and savers
   ({ edge }) => wardenWorktreeTrashExemption(edge), // The hourly worktree cleanup's data-safety proof: Warden's feature over Tidy's verdict and Core's trash
 ];
