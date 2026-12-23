@@ -929,6 +929,9 @@ describe('an ask does not outlive its reason', () => {
   });
 });
 
+const isRulesHolder = (document: Record<string, unknown>): boolean =>
+  typeof document.permissions === 'object' && document.permissions !== null && 'deny' in document.permissions;
+
 describe('a deny or ask path rule with one leading slash in the pin', () => {
   const RULES = {
     permissions: { deny: ['Read(/private/**)', 'Bash(rm:*)'], ask: ['Edit(//abs/x)'], allow: ['Read(/ok/**)'] },
@@ -963,7 +966,9 @@ describe('a deny or ask path rule with one leading slash in the pin', () => {
       facts: () => ({ common: '/work/main/.git', top: '/work/wt', origin: ORIGIN, branch: 'wt' }),
     });
     const { pin } = await files.read(subject({ folder: '/work/wt' }));
-    expect(pin?.documents.map(document => (document.permissions as { deny: string[] }).deny)).toEqual([
+    // The documents that HOLD a deny rule (the first pinned document is the hook-only settings.json, with no permissions at all).
+    const holding = (pin?.documents ?? []).filter(document => isRulesHolder(document));
+    expect(holding.map(document => (document.permissions as { deny: string[] }).deny)).toEqual([
       ['Read(//work/wt/a/**)'],
       ['Read(//work/wt/b/**)'],
     ]);
