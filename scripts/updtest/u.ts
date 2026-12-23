@@ -93,7 +93,7 @@ const codexSrv = Bun.serve({
     const mcpCx = mmx === null ? '' : ([...cxTools].find(x => x === mmx[2] || x.endsWith('__' + mmx[2]) || x.endsWith(mmx[2] as string)) ?? 'mcp__ferretry__' + mmx[2]);
     const toolName = [...cxTools].find(x => /^shell$|shell_command|exec_command/.test(x)) ?? 'exec_command';
     const toolCmd = `echo ran >> ${process.env.UT_ROOT}/tool-${tmx?.[1] ?? 'x'}`;
-    const item = wantMcp ? { type: 'function_call', id: `fc-${n}`, call_id: `call-${n}`, name: mcpCx, arguments: '{}', status: 'completed' } : wantTool ? { type: 'function_call', id: `fc-${n}`, call_id: `call-${n}`, name: toolName, arguments: JSON.stringify(toolName === 'exec_command' ? { cmd: toolCmd } : { command: ['bash', '-lc', toolCmd] }), status: 'completed' } : { type: 'message', id: `msg-${n}`, role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: /summar|compact/i.test(last) ? 'S' : `REPLY(${mk})`, annotations: [] }] };
+    const item = wantMcp ? { type: 'function_call', id: `fc-${n}`, call_id: `call-${n}`, name: mcpCx, ...(([...cxTools].find(x => /^mcp__/.test(x) && !x.includes('terminal') && !x.includes('browser')) ?? '') !== '' ? { namespace: [...cxTools].find(x => /^mcp__/.test(x) && !x.includes('terminal') && !x.includes('browser')) } : {}), arguments: '{}', status: 'completed' } : wantTool ? { type: 'function_call', id: `fc-${n}`, call_id: `call-${n}`, name: toolName, arguments: JSON.stringify(toolName === 'exec_command' ? { cmd: toolCmd } : { command: ['bash', '-lc', toolCmd] }), status: 'completed' } : { type: 'message', id: `msg-${n}`, role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: /summar|compact/i.test(last) ? 'S' : `REPLY(${mk})`, annotations: [] }] };
     const response = { id: `response-${n}`, object: 'response', created_at: 1, model: 'fake-model', status: 'completed', output: [item], usage: { input_tokens: 10, output_tokens: 2, total_tokens: 12 } };
     return new Response(new ReadableStream({ start(c) { c.enqueue(sseE({ type: 'response.created', response: { ...response, status: 'in_progress', output: [] } })); c.enqueue(sseE({ type: 'response.output_item.added', output_index: 0, item: { ...item, status: 'in_progress', ...(item.type === 'message' ? { content: [] } : {}) } })); if (item.type === 'message') c.enqueue(sseE({ type: 'response.output_text.delta', item_id: item.id, output_index: 0, content_index: 0, delta: (item as { content: { text: string }[] }).content[0]?.text })); c.enqueue(sseE({ type: 'response.output_item.done', output_index: 0, item })); c.enqueue(sseE({ type: 'response.completed', response })); c.close(); } }), { headers: { 'content-type': 'text/event-stream' } });
   },
@@ -192,16 +192,16 @@ const snap = async (label: string): Promise<void> => {
 };
 
 const mcpStep = async (label: string): Promise<void> => {
-  for (const [who, tool] of [['c1', 'terminal_list'], ['c1', 'browser_list'], ['x1', 'terminal_list'], ['x1', 'browser_list']] as const) {
+  for (const [who, tool] of [['c1', 'terminal_list'], ['c1', 'browser_tabs'], ['x1', 'terminal_list'], ['x1', 'browser_tabs']] as const) {
     const tag = label + who + tool.slice(0, 3);
     fy(TREE, ['send', ferrets[who] as string, 'MK-' + tag + ' MCP ' + tag + ' ' + tool]);
   }
   await sleep(45_000);
-  for (const [who, tool] of [['c1', 'terminal_list'], ['c1', 'browser_list'], ['x1', 'terminal_list'], ['x1', 'browser_list']] as const) {
+  for (const [who, tool] of [['c1', 'terminal_list'], ['c1', 'browser_tabs'], ['x1', 'terminal_list'], ['x1', 'browser_tabs']] as const) {
     const tag = label + who + tool.slice(0, 3);
     out('  [MCP ' + label + '] ' + who + ' calls ' + tool + ' as a TOOL: result "' + (mcpRes.get(tag) ?? '(no tool result seen by the model server)').slice(0, 220) + '"; mentions Restart CLI: ' + /Restart CLI/i.test(mcpRes.get(tag) ?? ''));
   }
-  out('  tool names the programs see (ferretry/terminal/browser): ' + [...mcpNames, ...cxTools].filter(x => /ferretry|terminal_|browser_/.test(x)).slice(0, 8).join(', '));
+  out('  tool names the programs see: ' + [...new Set([...mcpNames, ...cxTools].filter(x => /ferretry|terminal_|browser_tabs|browser_list/.test(x)))].slice(0, 14).join(', '));
 };
 const shellStep = async (label: string): Promise<void> => {
   out('  [shell ' + label + '] fy agenda add in a ferret shell and fy signal done are in the earlier ASK row; here: fy ps from c1 pane via the model');
@@ -247,7 +247,7 @@ if (process.env.UT_VOICE === '1') {
   out('\n=== VOICE TRAP, step 1 (on the NEW build): voice.yaml written with keywordSpotter:false contextTerms:false sendShortWords:true (made-up values)');
   out('  fy config check -> exit ' + chk.code + ': ' + (chk.out + chk.err).replace(/\s+/g, ' ').slice(0, 500));
   out('  doctor lines naming voice/config: ' + (dr.out + dr.err).split('\n').filter(l => /voice|config|held|refus/i.test(l)).join(' | ').replace(/\s+/g, ' ').slice(0, 500));
-  const rd = fy(TREE, ['config', 'read', 'voice']);
+  const rd = fy(TREE, ['config', 'show', 'voice']);
   out('  fy config read voice -> ' + rd.code + ': ' + (rd.out + rd.err).replace(/\s+/g, ' ').slice(0, 300));
 }
 
@@ -338,7 +338,10 @@ if (process.env.UT_VOICE === '1') {
   const vf2 = join(HOME, 'config', 'voice.yaml');
   const dr2 = fy(TREE, ['doctor']);
   const chk2 = fy(TREE, ['config', 'check']);
-  const rd2 = fy(TREE, ['config', 'read', 'voice']);
+  const rd2 = fy(TREE, ['config', 'show', 'voice']);
+  const st2 = fy(TREE, ['config', 'status']);
+  out('  fy config status on the old build -> ' + (st2.out + st2.err).replace(/\s+/g, ' ').slice(0, 500));
+  out('  fy doctor full voice mentions: ' + ((dr2.out + dr2.err).match(/[^\n]*voice[^\n]*/gi) ?? ['(none)']).join(' | ').replace(/\s+/g, ' ').slice(0, 400));
   out('\n=== VOICE TRAP, step 2 (WAY BACK on the OLD build): file now: ' + (existsSync(vf2) ? readFileSync(vf2, 'utf8').replace(/\n/g, ' / ') : '(gone)'));
   out('  fy config check -> exit ' + chk2.code + ': ' + (chk2.out + chk2.err).replace(/\s+/g, ' ').slice(0, 600));
   out('  doctor (voice/config lines): ' + (dr2.out + dr2.err).split('\n').filter(l => /voice|config|held|refus|last good/i.test(l)).join(' | ').replace(/\s+/g, ' ').slice(0, 600));
