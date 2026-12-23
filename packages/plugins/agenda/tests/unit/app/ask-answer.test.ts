@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { askAnswers, boardOf, isMachineAsk, skipBody, snoozeBody } from '../../../app/lib/ask-answer.ts';
+import { askAnswers, boardOf, isMachineAsk, notNeededBody, snoozeBody } from '../../../app/lib/ask-answer.ts';
 import { full, row } from '../../support/app/ask-world.ts';
 
 const labels = (source: Parameters<typeof askAnswers>[0]) => askAnswers(source).map(answer => answer.label);
@@ -67,11 +67,11 @@ describe('what an ask offers', () => {
 
   it('sends no version when the ask was not read whole', () => {
     expect(askAnswers(row(7))[0]?.body('')).toEqual({ action: 'resolve', id: 'A7' });
-    expect(skipBody(row(7))).toEqual({ action: 'dismiss', id: 'A7' });
+    expect(notNeededBody(row(7))).toEqual({ action: 'dismiss', id: 'A7' });
   });
 
-  it('skips and snoozes', () => {
-    expect(skipBody(full(7, { version: 2 }), ' no ')).toEqual({
+  it('closes as not needed, and snoozes', () => {
+    expect(notNeededBody(full(7, { version: 2 }), ' no ')).toEqual({
       action: 'dismiss',
       id: 'A7',
       note: 'no',
@@ -91,7 +91,7 @@ describe('what an ask offers', () => {
     expect(labels(machine)).toEqual(['Done']);
     expect(labels({ ...machine, type: 'notice' })).toEqual(['Got it']);
     expect(askAnswers(machine)[0]?.body(' k ')).toEqual({ action: 'resolve', id: 'A4', note: 'k' });
-    expect(skipBody(machine)).toEqual({ action: 'dismiss', id: 'A4' });
+    expect(notNeededBody(machine)).toEqual({ action: 'dismiss', id: 'A4' });
     expect(boardOf(machine)).toBe('machine-agenda');
   });
 
