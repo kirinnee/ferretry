@@ -7,7 +7,7 @@
  */
 
 import { type StepUpAct, type StepUpRefusal, stepUpRefusalCode } from '@ferretry/core-gate/contract';
-import { HOSTED_APP_ORIGIN, type PasskeyView } from '../../contract/index.ts';
+import type { PasskeyView } from '../../contract/index.ts';
 import { type DaemonConnection, FyHttpError } from '../shell-grants.ts';
 import {
   assertPasskey,
@@ -16,6 +16,7 @@ import {
   PasskeyCeremonyError,
   passkeySentence,
 } from '@ferretry/app';
+import { otherAppAddress, REFUSED_ADDRESS_SENTENCE } from './machine-address.ts';
 import { passkeyWindowCommand, stillClosedSentence } from './passkey-panel.ts';
 import {
   fetchPasskeys,
@@ -116,6 +117,15 @@ export const ownerCommandOffer =
   };
 
 /**
+ * The address this machine takes passkeys at, when this page (`origin`) is at another one: no button and no command
+ * helps here, so the prompt leads there instead. Nothing when the address is right, or the machine did not say.
+ */
+export const otherAddressOffer =
+  (client: (daemon: DaemonConnection) => Promise<StepUpClient>, origin: string) =>
+  async (daemon: DaemonConnection): Promise<string | undefined> =>
+    otherAppAddress(await fetchPasskeys(await client(daemon)), origin);
+
+/**
  * Add a passkey in ONE ceremony. A device that already holds a passkey must first answer the options'
  * `confirm` with it (an assertion), then create the new one; the registration carries that assertion so
  * the daemon can bind the two. A first passkey carries no `confirm` and so asks for no assertion.
@@ -161,8 +171,7 @@ export const describeStepUpFailure =
     if (reason instanceof PasskeyCeremonyError) return passkeySentence(reason.kind, origin, reason.browser);
     if (refusalWith(reason, 'no-passkey') || refusalWith(reason, 'registration-closed'))
       return passkeySentence('no-passkey', origin);
-    if (refusalWith(reason, 'origin-not-allowed'))
-      return `This machine serves only the hosted copy of the app, at ${HOSTED_APP_ORIGIN}, and this one is at ${origin}. Open Ferretry at ${HOSTED_APP_ORIGIN}.`;
+    if (refusalWith(reason, 'origin-not-allowed')) return REFUSED_ADDRESS_SENTENCE;
     if (refusalWith(reason, 'not-verified')) return 'That passkey confirmation did not check out. Try again.';
     return reason instanceof Error ? reason.message : 'The passkey confirmation did not finish. Try again.';
   };

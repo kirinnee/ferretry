@@ -42,7 +42,8 @@ import type { CredentialsPort } from '@ferretry/app';
 import { addPasskeyCeremony, browserCredentials } from '../../lib/step-up-ceremony.ts';
 import { fetchPasskeys, type StepUpClient } from '../../lib/step-up-client.ts';
 import { type DaemonConnection, useDaemonClient } from '../../shell-grants.ts';
-import { OwnerCommand } from '../step-up/step-up-dialog.tsx';
+import { otherAddressSentence, otherAppAddress } from '../../lib/machine-address.ts';
+import { OtherAddressLink, OwnerCommand } from '../step-up/step-up-dialog.tsx';
 import { SecuritySettingsBlock } from './security-settings-block.tsx';
 
 export type PasskeyClientFactory = (connection: DaemonConnection) => Promise<StepUpClient>;
@@ -72,7 +73,9 @@ function SecurityCard({ view, supported, origin, machine, deviceId, busy, failur
     id: deviceId,
     ...(view.clientName === undefined ? {} : { clientName: view.clientName }),
   });
-  const canAdd = supported && view.registration !== 'closed';
+  // A page at another address than the machine's can add nothing, and the command at the machine does not change that.
+  const elsewhere = otherAppAddress(view, origin);
+  const canAdd = supported && elsewhere === undefined && view.registration !== 'closed';
   const closes =
     view.registration === 'first-window' || view.registration === 'reopened'
       ? registrationClosesSentence(view.registrationClosesAt)
@@ -135,7 +138,12 @@ function SecurityCard({ view, supported, origin, machine, deviceId, busy, failur
             dataAttributes={{ 'data-security-unavailable': '' }}
           >
             <div className="fy-acc-body">
-              {supported && view.passkeys.length === 0 ? (
+              {elsewhere !== undefined ? (
+                <>
+                  <p className="fy-acc-fine">{otherAddressSentence(elsewhere)}</p>
+                  <OtherAddressLink address={elsewhere} />
+                </>
+              ) : supported && view.passkeys.length === 0 ? (
                 <>
                   <p className="fy-acc-fine">{NO_WINDOW_SENTENCE}</p>
                   <OwnerCommand command={windowCommand} />
