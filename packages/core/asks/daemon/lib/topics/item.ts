@@ -67,6 +67,6 @@ export const toCompared = (name: string): string => TO_COMPARED[name] ?? name;
 /** The compare's sentence said back in the item's words. */
 export const inItemWords = (sentence: string): string =>
   sentence
-    .replace(/\bpremise\b/gu, 'about')
-    .replace(/\bwhereWeAre\b/gu, 'where')
-    .replace(/\bcontext\b/gu, 'need');
+    .replace(/(?<!tab:)\bpremise\b/gu, 'about')
+    .replace(/(?<!tab:)\bwhereWeAre\b/gu, 'where')
+    .replace(/(?<!tab:)\bcontext\b/gu, 'need');
