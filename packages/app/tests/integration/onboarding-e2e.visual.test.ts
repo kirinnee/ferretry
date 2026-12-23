@@ -227,6 +227,7 @@ describe('the first run, end to end', () => {
           deviceScaleFactor: phone ? 2 : 1,
           hasTouch: phone,
           isMobile: phone,
+          ...(process.env.FY_FIRSTRUN_MORE === '1' ? { contrast: 'more' as const } : {}),
         });
         // No network: only the scene's own origin answers.
         await context.route('**/*', async route =>
