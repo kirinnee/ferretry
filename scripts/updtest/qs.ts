@@ -13,11 +13,12 @@ const NEW = process.argv[3] ?? '';
 const cbOld = process.env.UT_CBIN_OLD as string;
 const cbNew = process.env.UT_CBIN_NEW as string;
 const ccBin = process.env.UT_CC_BIN ?? '/home/kirin/updtest/cc/node_modules/.bin/claude';
-const SLOWSEC = Number(process.env.UT_SLOWSEC ?? '100');
+const SLOWSEC = Number(process.env.UT_SLOWSEC ?? '4');
 const REPLY = 'SYNTHETIC-REPLY-QS';
 interface Seen { at: number; stream: boolean; model: string; tools: number; messages: { role?: string; content?: unknown }[] }
 const seen: Seen[] = [];
-let toolHanded = 0; let toolDone = 0;
+let toolHanded = 0; let toolDone = 0; let rounds = 0;
+const NR = Number(process.env.UT_ROUNDS ?? '40');
 const flat = (c: unknown): string => (typeof c === 'string' ? c : Array.isArray(c) ? c.map(b => (b?.type === 'text' ? String(b.text) : '')).join('\n') : '');
 const server = Bun.serve({
   hostname: '127.0.0.1', port: 0, idleTimeout: 0,
@@ -35,10 +36,11 @@ const server = Bun.serve({
     const toolResult = lastText.includes('tool_result');
     const message = { id: `msg_${seen.length}`, type: 'message', role: 'assistant', model: body.model ?? 'fake', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 5 } };
     if (body.stream !== true) return Response.json({ ...message, content: [{ type: 'text', text: REPLY }], stop_reason: 'end_turn' });
-    if (toolResult && lastText.includes('QS-SLOW-DONE') && toolDone === 0) toolDone = Date.now();
+    if (toolResult && rounds >= NR && toolDone === 0) toolDone = Date.now();
     const hasAssistant = msgs.some(m => m.role === 'assistant');
     let command = '';
-    if (tools > 0 && !toolResult && !hasAssistant && toolHanded === 0) { toolHanded = Date.now(); command = `echo QS-SLOW-START; sleep ${SLOWSEC}; echo QS-SLOW-DONE`; }
+    if (tools > 0 && !toolResult && !hasAssistant && toolHanded === 0) { toolHanded = Date.now(); rounds = 1; command = `echo QS-R1; sleep ${SLOWSEC}`; }
+    else if (tools > 0 && toolResult && rounds >= 1 && rounds < NR) { rounds++; command = `echo QS-R${rounds}; sleep ${SLOWSEC}`; }
     const ev: [string, unknown][] = [['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }]];
     if (command !== '') {
       ev.push(
@@ -98,7 +100,7 @@ const up2 = await startDaemon('qs-new', NEW);
 console.log(`new daemon ready ${up2.ready} in ${up2.ms} ms; version ${show(fy(NEW, ['--version']))}`);
 console.log(`queue right AFTER the swap: ${show(fy(NEW, ['queue', id]))}`);
 console.log(`ferret state right after the swap: ${show(fy(NEW, ['status', id]))}`);
-await waitFor(() => toolDone > 0, SLOWSEC * 1000 + 120_000);
+await waitFor(() => toolDone > 0, NR * (SLOWSEC + 4) * 1000 + 120_000);
 console.log(`the model saw the tool result at +${toolDone === 0 ? 'never' : Math.round((toolDone - toolHanded) / 1000) + ' s'}`);
 // wait until the queue is empty and nothing new arrives for 40 s
 let lastN = -1; let lastAt = Date.now();
@@ -112,11 +114,11 @@ if (existsSync(turnsDir)) for (const f of readdirSync(turnsDir)) { const t = rea
 const finals = seen.filter(s => s.stream && s.tools > 0);
 const final = finals[finals.length - 1];
 console.log(`model requests: ${seen.length} (main ${finals.length}); models: ${[...new Set(seen.map(s => s.model))].join(',')}`);
-const posOf = (mk: string): number[] => { const out: number[] = []; if (final === undefined) return out; final.messages.forEach((m, i) => { if (m.role === 'user' && fileOf[mk] !== undefined && flat(m.content).includes(fileOf[mk] as string)) out.push(i); }); return out; };
-const first = (mk: string): string => { const f = finals.find(s => s.messages.some(m => m.role === 'user' && fileOf[mk] !== undefined && flat(m.content).includes(fileOf[mk] as string))); return f === undefined ? 'never' : `+${Math.round((f.at - toolHanded) / 1000)} s`; };
+const posOf = (mk: string): number[] => { const out: number[] = []; if (final === undefined) return out; final.messages.forEach((m, i) => { if (JSON.stringify(m.content).includes(mk + ' please')) out.push(i); }); return out; };
+const first = (mk: string): string => { const f = finals.find(s => JSON.stringify(s.messages).includes(mk + ' please')); return f === undefined ? 'never' : `+${Math.round((f.at - toolHanded) / 1000)} s`; };
 const res: string[] = [];
 const idx: number[] = [];
-for (const k of [1, 2, 3]) { const mk = `QMSG-${k}`; const p = posOf(mk); idx.push(p[0] ?? -1); res.push(`${mk}: turn file ${fileOf[mk] ?? '(none!)'}; user messages in the final conversation pointing to it: ${p.length} at index ${p.join(',') || '-'}; first seen by the model ${first(mk)}`); }
+for (const k of [1, 2, 3]) { const mk = `QMSG-${k}`; const p = posOf(mk); idx.push(p[0] ?? -1); res.push(`${mk}: messages of the final conversation holding its text: ${p.length} at index ${p.join(',') || '-'}; first seen by the model ${first(mk)}`); }
 console.log(`ROW RESULT:\n  ${res.join('\n  ')}`);
 const ordered = idx.every(i => i >= 0) && idx[0]! < idx[1]! && idx[1]! < idx[2]!;
 const once = [1, 2, 3].every(k => posOf(`QMSG-${k}`).length === 1);
