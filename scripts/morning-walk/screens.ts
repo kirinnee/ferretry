@@ -4859,6 +4859,97 @@ async function s38(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S39 TRAIN A P3: Logins list and one login's page (the line is gone), the link to Settings > Secrets, Paint ──────────────────────────────────────
+async function s39(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S39',
+    'TRAIN A P3: Logins list, one login page, where the Secrets link stands; 390 and 1280, light and dark',
+    async api => {
+      api.seen(STAND_IN);
+      const sha = (process.env.MW_SHA10 ?? 'unknownsha').slice(0, 10);
+      const dir = join(process.env.MW_OUT ?? '.', 'pictures');
+      mkdirSync(dir, { recursive: true });
+      const { m } = w;
+      for (const look of [null, LOOKS[0]] as const) {
+        const dark = look !== null;
+        for (const p of [w.phone, w.desk]) {
+          const wd = p.tag.includes('1280') ? '1280' : '390';
+          await setLook(p, look);
+          const snap = async (scene: string): Promise<void> => {
+            const file = join(dir, `${sha}-P3-${scene}-${wd}${dark ? '-dark' : ''}.jpg`);
+            await p.page.screenshot({ path: file, type: 'jpeg', quality: 90 }).catch(() => undefined);
+            rig.log(`picture ${file}`);
+            api.picture(file);
+          };
+          await go(p, m, 'settings/logins', 4500);
+          await snap('logins-list');
+          const listText = flat(
+            await p.page
+              .locator('body')
+              .innerText()
+              .catch(() => ''),
+          );
+          api.seen(`[${p.tag}] ${dark ? 'dark' : 'light'} Logins list: ${listText.slice(0, 380)}`);
+          const links = await p.page
+            .locator('a')
+            .evaluateAll(els =>
+              els
+                .map(e => `${(e.textContent ?? '').trim()}->${e.getAttribute('href') ?? ''}`)
+                .filter(t => /secret|login/iu.test(t)),
+            )
+            .catch(() => [] as string[]);
+          api.seen(`[${p.tag}] links with secret/login on the list page: ${links.join(' | ').slice(0, 300) || 'none'}`);
+          // one login's own page: the "Open" button of the first login
+          await p.page
+            .getByRole('button', { name: /^Open$/u })
+            .first()
+            .click({ timeout: 3000 })
+            .catch(() => undefined);
+          await sleep(2500);
+          await snap('login-page');
+          const pageText = flat(
+            await p.page
+              .locator('body')
+              .innerText()
+              .catch(() => ''),
+          );
+          api.seen(`[${p.tag}] ${dark ? 'dark' : 'light'} one login's page: ${pageText.slice(0, 520)}`);
+          const sec = await p.page
+            .getByText(/secrets?/iu)
+            .evaluateAll(els => els.slice(0, 6).map(e => `${e.tagName}:${(e.textContent ?? '').trim().slice(0, 80)}`))
+            .catch(() => [] as string[]);
+          api.seen(
+            `[${p.tag}] ${dark ? 'dark' : 'light'} the word Secrets on the login page: ${sec.join(' | ') || 'nowhere'}`,
+          );
+          const link = p.page.getByRole('link', { name: /secrets/iu }).first();
+          if ((await link.count().catch(() => 0)) > 0 && !dark) {
+            await link.click({ timeout: 3000 }).catch(() => undefined);
+            await sleep(2500);
+            api.seen(`[${p.tag}] the Secrets link goes to ${p.page.url().replace(/fy_daemon_[^/]+/u, '<daemon>')}`);
+            await snap('secrets-link-target');
+          }
+          // "Add a login": the other place the link may stand
+          await go(p, m, 'settings/logins', 3500);
+          await p.page
+            .getByRole('button', { name: /add a login/iu })
+            .first()
+            .click({ timeout: 3000 })
+            .catch(() => undefined);
+          await sleep(2500);
+          await snap('add-a-login');
+          const addSec = await p.page
+            .getByText(/secrets?/iu)
+            .count()
+            .catch(() => 0);
+          api.seen(
+            `[${p.tag}] ${dark ? 'dark' : 'light'} the word Secrets on the Add a login page: ${String(addSec)} time(s)`,
+          );
+        }
+      }
+    },
+  );
+}
+
 async function s27(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S27',
@@ -5277,6 +5368,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S36')) await s36(rig, w);
     if (only?.includes('S37')) await s37(rig, w);
     if (only?.includes('S38')) await s38(rig, w);
+    if (only?.includes('S39')) await s39(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
     if (only?.includes('S33')) await s33(rig, w);
@@ -5310,6 +5402,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S36')) await s36(rig, w);
     if (only?.includes('S37')) await s37(rig, w);
     if (only?.includes('S38')) await s38(rig, w);
+    if (only?.includes('S39')) await s39(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
     if (only?.includes('S33')) await s33(rig, w);
