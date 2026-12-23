@@ -197,7 +197,9 @@ cannot read: the upgrade is accepted and the socket closed `4404` ("this daemon 
 fingerprint"), holding no slot and naming nothing of this daemon's own identity — the words the `404` carried.
 The client reads that as proof of a replaced daemon (§13, "A replaced daemon"). An upgrade is
 ADMITTED before any public-key work is done for it. At most 30 admitted upgrades a minute from one
-peer address (a refused upgrade spends none of them) and at most 2 unproven sockets per remote
+peer address (a refused upgrade spends none of them; a session that PROVED a device or a member hands its place back, and at
+most 300 proved sessions a minute are admitted from one address — an unproven, refused, revoked, guest or pairing session
+keeps the place it spent) and at most 2 unproven sockets per remote
 address — the host's own loopback address is exempt, because every tab on it shares one — each answer
 `429`. At most 16 sockets may be unproven and 64 open in all; when either is full the OLDEST unproven
 socket is closed `4429` to make room, rather than the newcomer refused, so squatting needs to out-race
