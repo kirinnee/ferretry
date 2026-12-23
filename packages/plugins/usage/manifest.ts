@@ -321,7 +321,7 @@ export default definePlugin({
       // The account's quota on a ferret's row in the list (v4 shows no quota in a top bar), and a ferret's own insights.
       panel('ferrets.list-row-mark', { id: 'quota', order: 70 }),
       panel('ferret.side', { id: 'insights', order: 70 }),
-      // Info › Usage (context, turns, tokens, cost and the login's quota), and the machine home's "Spend today" tile.
+      // Info › Usage (context, turns, tokens, cost and the login's quota), and, on a computer's first page, its Usage places.
       panel('ferret.side', { id: 'usage', order: 65 }),
       // Context: where a ferret's, or its pack's, tokens went, turn by turn; an instance tab from "+" and the ferret menu's "Open Context".
       panel('ferret.side', { id: 'context', order: 66 }),
@@ -329,7 +329,10 @@ export default definePlugin({
       // Time: where one ferret's time and token cost went, as a timeline; opened like Context (from "+" and the ferret menu's "Open Time").
       panel('ferret.side', { id: 'time', order: 67 }),
       panel(ACTIONS_ROW_SLOT, { id: 'time-row', order: 67 }),
-      panel('daemon.status', { id: 'spend-today', order: 70 }),
+      // A computer's first page (HOME_SLOTS): what was spent, how the computer is, and the logins held by their budget.
+      panel('home.today', { id: 'spent', order: 10 }),
+      panel('home.today', { id: 'computer', order: 20 }),
+      panel('home.needs', { id: 'paused', order: 25 }),
       // Under a login's quota bars in Logins' Sign-ins tab: where it stands against its spend budget (`logins.login-meter`).
       panel(LOGIN_METER_SLOT, { id: 'login-budget', order: 10 }),
       // The account's quota on the composer's context row.
