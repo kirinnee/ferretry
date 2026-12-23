@@ -6,6 +6,8 @@
  * credential at all.
  */
 
+import { FERRET_MARKS } from '@ferretry/kernel/contract';
+
 /** Every ferret session credential is minted with this prefix. */
 export const SESSION_BEARER_PREFIX = 'fys_';
 
@@ -34,19 +36,9 @@ export function ownFerretId(environment: Environment): string | undefined {
 }
 
 /**
- * What a launch leaves in every ferret's environment, whatever its harness. A harness may drop some of them from the shell it
- * gives its agent (each has its own rule for which names a command may see), so any ONE that is left says "inside a ferret".
+ * Whether this process runs inside a ferret's pane: at least one mark of its launch is there; a blank value is absent. One is
+ * enough because a harness may drop some of them from the shell it gives its agent (each has its own rule for the names).
  */
-const FERRET_MARKS = [
-  'FY_SESSION_ID',
-  'FY_SESSION_MODE',
-  'FY_SUB_FERRET',
-  'FY_QUESTION_FILE',
-  'FY_MEDIA_DIR',
-  ...SESSION_TOKEN_VARIABLES,
-] as const;
-
-/** Whether this process runs inside a ferret's pane: at least one mark of its launch is there. A blank value is absent. */
 export function inPane(environment: Environment): boolean {
   return FERRET_MARKS.some(name => (environment[name]?.trim() ?? '') !== '');
 }
@@ -76,7 +68,7 @@ export function credentialPlan(environment: Environment, options: { readonly asO
 
 /** Said, with nothing sent, when a command runs inside a ferret whose own credential did not reach it. */
 export const LOST_CREDENTIAL_REFUSAL =
-  'this ferret’s own session credential is missing here (FY_SESSION_TOKEN, starting with fys_), so nothing was sent. The program that runs this shell may have dropped it; the host admin token is not used in its place';
+  'this ferret’s own session credential is missing here (FY_SESSION_TOKEN, starting with fys_), so nothing was sent. The host admin token is not used in its place. Restart this ferret; if it stays, its harness drops the variable from its shell';
 
 /**
  * Said on stderr when `--as-owner` sets the ferret's own credential aside: the daemon cannot tell the result from

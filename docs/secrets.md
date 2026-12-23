@@ -702,7 +702,7 @@ admin token. In order:
   token this way (`fy mcp serve`) reads the daemon's health again at most every 30 s, and moves to its own
   credential as soon as the daemon offers it or another daemon instance (a new pid) answers at that address.
 - **A pane from before the `fys_` prefix** holds an unprefixed value. It is never sent as a bearer — only on
-  the agent tools' own `x-fy-session-capability` header, as before — and that pane's `fy` uses the admin token
+  the agent tools' own `x-fy-session-capability` header, as before — and that pane's `fy` refuses (step 3)
   until the pane restarts.
 - **Never off this machine.** Neither credential goes to a non-loopback `FY_URL` (that needs `FY_TOKEN`), and
   each goes only to a listener this user owns.
@@ -728,8 +728,8 @@ admin token. In order:
 - **Codex shells.** Codex's `shell_environment_policy` default excludes, when a config turns them on
   (`ignore_default_excludes = false`), strip every variable whose name contains `TOKEN`, `KEY` or `SECRET`
   from the shell its commands run in — `FY_SESSION_TOKEN` included. Ferretry does not override that choice.
-  `FY_SESSION_BOARD_CAPABILITY`, which `fy` reads too, survives it, so a Codex ferret's `fy` still finds its
-  credential (measured on Codex 0.156.1, whose default strips neither); that name stays while Codex runs ferrets.
+  A launch hands a ferret only that name, so with those excludes on a Codex ferret's `fy` refuses (step 3): leave them
+  off (measured on Codex 0.156.1, whose default strips nothing).
 - **The yaml log switches are cleared, and the daemon's workers are told so.** The `yaml` library prints every token it
   parses when `LOG_TOKENS` or `LOG_STREAM` is set, and a config text can hold a credential, so `fy`, `fyd` and the
   converter delete both first. That deletion does not reach a `new Worker(url)` given no options object or a
