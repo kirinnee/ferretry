@@ -3,6 +3,7 @@ import { implementApp } from '@ferretry/kernel/manifest';
 import { CONVERSATION_READING_MARK_HOOK } from '@ferretry/plugin-conversation/contract';
 import manifest from '../manifest.ts';
 import { provideOpusWorker } from './lib/stream/opus-env.ts';
+import { provideMicWorklet } from './lib/stream/mic-source.ts';
 import { createCallBoard } from './features/call/call-board.ts';
 import { callHostView } from './features/call/call-host.tsx';
 import { createVoiceModeStore } from './lib/voice-mode/voice-mode-store.ts';
@@ -42,6 +43,8 @@ const voiceApp = implementApp(manifest, {
     });
     // The WebAssembly Opus worker's built URL, read only when a browser without WebCodecs Opus needs it.
     provideOpusWorker(async () => (await import('./opus-assets.ts')).opusWorkerUrl);
+    // The microphone's AudioWorklet script's built URL, read only when voice mode opens the microphone in Chrome or Edge.
+    provideMicWorklet(async () => (await import('./mic-worklet-assets.ts')).micWorkletUrl);
     return {
       settings: {
         voice: VoiceTab,

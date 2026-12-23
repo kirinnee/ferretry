@@ -5,6 +5,7 @@ import {
   STREAM_SAMPLE_RATE,
   UNIT_SAMPLES,
 } from '../../../contract/index.ts';
+import { trustedWorkerUrl } from '../../shell-voice.ts';
 import { echoReference, type MicEcho } from './echo-reference.ts';
 import { reopenVoiceOutput } from './media-output.ts';
 import { createPacketEncoder, type PacketEncoder } from './opus-encoder.ts';
@@ -25,7 +26,55 @@ export interface MicEnvironment {
   now(): number;
   /** Runs `run` every `ms` until the returned call is made. */
   repeat(run: () => void, ms: number): () => void;
+  /**
+   * The worklet reader's module address, through the `fy-worker` policy; `undefined` when this build has none. Absent on an
+   * environment that has no worklet at all (a suite's stand-in): it reads with a ScriptProcessor.
+   */
+  workletUrl?(): Promise<string | undefined>;
+  /** Makes the worklet reader's node on `context`, once its module is loaded. */
+  workletNode?(context: AudioContext): MicWorkletNode;
+  /** Is this browser's engine Chromium (Chrome, Edge, Android), not a WebKit one (Safari, every browser on an iPhone) nor Firefox? */
+  chromium?(): boolean;
+  /** The one-browser switch (`localStorage['fy-voice-reader']`): `script`, `worklet` or nothing. */
+  readerSwitch?(): string | undefined;
+  /** One line to the page's console. */
+  log?(line: string): void;
 }
+
+/** One block of the microphone as the worklet posts it: 2048 samples, and the audio time at which the block ENDED. */
+export interface MicWorkletBlock {
+  readonly samples: Float32Array;
+  readonly end: number;
+}
+
+/** The worklet node as this file uses it: a node that posts blocks. */
+export interface MicWorkletNode extends AudioNode {
+  readonly port: { onmessage: ((event: { readonly data: MicWorkletBlock }) => void) | null };
+}
+
+/**
+ * WHICH READER (the one constant that undoes the worklet): `'worklet'` reads the microphone off the page's main thread
+ * (`worker/mic-worklet.ts`), `'script'` is the ScriptProcessor this file always had. Set to `'script'`, the app is as before. One
+ * browser can be switched without a new version: `localStorage['fy-voice-reader'] = 'script' | 'worklet'`.
+ */
+export const MIC_READER: 'worklet' | 'script' = 'worklet';
+
+/** The block length both readers use (samples): `echo-reference.ts` counts back two of them from a block's playback time. */
+const BLOCK = 2048;
+/** A block that arrives later than this after it was captured is a LATE block: nothing said of when it was heard is believed. */
+const LATE_S = 0.1;
+/** A block older than this is dropped and handled like a pause (the daemon closes a silent stream after 5 s anyway). */
+const STALE_S = 5;
+/** No block this long after the start, while the audio context runs: the worklet is given up for today's reader. */
+const FIRST_BLOCK_MS = 1_000;
+/** What is blanked after an Unmute or a reopen, in audio seconds: one block, as the first block after it always was. */
+const AFTER_MS = (BLOCK / STREAM_SAMPLE_RATE) * 1_000;
+
+/** Where the build put the worklet's script; the page's entry (`app/index.ts`) gives a loader for `mic-worklet-assets.ts`. */
+let workletUrlLoader: (() => Promise<string>) | undefined;
+export const provideMicWorklet = (load: (() => Promise<string>) | undefined): void => {
+  workletUrlLoader = load;
+};
 
 /** A hidden page whose microphone has delivered no samples for this long is paused (V-11). */
 const STALL_MS = 1_500;
@@ -75,8 +124,15 @@ export function resampler(from: number, to: number): (block: Float32Array) => Fl
  * given `echo` (voice mode only, {@link voiceModeMic}) the page's own on top of it (`echo-reference.ts`: each unmuted block less
  * the reply the page was playing, BEFORE the units are made, so the encoder and barge-in both get the cancelled sound and each unit
  * says how much echo may be left in it; nothing held by it crosses a mute, a reopen or a stream's start or end), 16 kHz mono, in
- * 640-sample units, each encoded to its constant-size Opus packet here, before it goes anywhere (the stream only frames it). A ScriptProcessor, not an AudioWorklet, on purpose: a worklet is a second script the page policy would
- * have to allow, and this one runs on the same schedule the whole time the mic is open, which is what the stream needs.
+ * 640-sample units, each encoded to its constant-size Opus packet here, before it goes anywhere (the stream only frames it).
+ *
+ * TWO READERS, one use of a block ({@link MIC_READER}). A ScriptProcessor runs on the page's main thread and holds two blocks of
+ * 128 ms: a page held longer than about 130 ms has sound written over before it is read (a sentence is then sent with wrong words and
+ * logged as `sent`). The AudioWorklet (`worker/mic-worklet.ts`, Chrome and Edge only) copies the microphone off the main thread in the
+ * same 2048-sample blocks and posts each with the audio time at which it ended, so a block that arrives late is still whole, and is
+ * judged by when it was CAPTURED: sound captured while muted, or while the page's own voice spoke (local only), never leaves the
+ * page however late it arrives; a late block is never said to be "heard" (the reply's echo is a thing of the moment). Today's reader
+ * stays: it is used for the rest of a call when there is no worklet, loading it fails, or no block comes in the first second.
  */
 export function browserMic(
   environment: MicEnvironment = browserEnvironment(),
@@ -89,7 +145,30 @@ export function browserMic(
   let stream: MediaStream | undefined;
   let context: AudioContext | undefined;
   let source: MediaStreamAudioSourceNode | undefined;
-  let node: ScriptProcessorNode | undefined;
+  /** What the capture is wired into: the worklet's node, or the ScriptProcessor. */
+  let node: AudioNode | undefined;
+  /** Audio time before which a block holds sound that may have been captured while muted (or away): it is zeros however late it comes. */
+  let silenceUntil = 0;
+  /** The audio times at which the microphone was local only (`to` is infinite while it is). A block captured in one is never sent live. */
+  let localSpans: { from: number; to: number }[] = [];
+  /** The capture context's own clock, which a worklet block's time is on. */
+  const audioNow = (): number => context?.currentTime ?? 0;
+  const setLocal = (value: boolean): void => {
+    if (value === localOnly) return;
+    localOnly = value;
+    if (value) localSpans.push({ from: audioNow(), to: Number.POSITIVE_INFINITY });
+    else {
+      const last = localSpans.at(-1);
+      if (last !== undefined) last.to = audioNow();
+      localSpans = localSpans.filter(span => span.to > audioNow() - STALE_S - 1);
+    }
+  };
+  /** A block dropped as too old is a pause until a fresh one comes. */
+  let stalePaused = false;
+  let scriptNode: ScriptProcessorNode | undefined;
+  let workletNode: MicWorkletNode | undefined;
+  /** Set by `start`: leaves the worklet for today's reader, with the reason for the console. */
+  let fallbackToScript: (why: string) => void = ignore;
   /**
    * PAUSED, NOT ENDED (V-11). The system took the capture (the track went `mute` or `ended`), or the page is hidden and no sample
    * has come for `STALL_MS`. Nothing here ends: the stream stays open, the person (the panel) mutes it so what is sent is what a
@@ -151,6 +230,7 @@ export function browserMic(
     lastBlockAt = environment.now();
     // The first block after a reopen may hold what was captured while away: it goes as zeros, like the first one after Unmute.
     straddles = true;
+    silenceUntil = Math.max(silenceUntil, audioNow() + AFTER_MS / 1_000);
     report({ paused: false });
   };
   /** Listens to the capture's own pauses; returns the call that stops. */
@@ -220,7 +300,7 @@ export function browserMic(
     setLocalOnly(next) {
       if (releasing) afterRelease = next;
       else {
-        localOnly = next;
+        setLocal(next);
         // Leaving local-only without a release (the voice ended on its own): what was kept is never sent.
         if (!next) kept = [];
       }
@@ -238,6 +318,9 @@ export function browserMic(
       // Nothing captured before a mute leaves the device, the kept units included.
       kept = [];
       straddles = !next;
+      // A worklet block that comes late holds sound captured while muted (or before the mute, and not yet read): zeros, whenever it
+      // arrives. Everything that began before this audio time, and one block after it, is blanked.
+      if (!next) silenceUntil = Math.max(silenceUntil, audioNow() + AFTER_MS / 1_000);
       reset();
     },
     async start(onUnit, linkClass, onFailed, onState) {
@@ -285,6 +368,7 @@ export function browserMic(
       const emit = (
         samples: Int16Array,
         mutedAtCapture: boolean,
+        localAtCapture: boolean,
         heard: boolean,
         place: SampleCut | undefined,
         echo: number,
@@ -298,9 +382,9 @@ export function browserMic(
             // `heard` is what it was at CAPTURE, carried through the encode (and the keep below), never read again here.
             const stamp = place === undefined ? {} : { place };
             if (muted) onUnit({ samples: new Int16Array(UNIT_SAMPLES), packet: silence, heard, ...stamp });
-            else if (localOnly) {
+            else if (localOnly || localAtCapture) {
               // The page hears the real sound; the machine is sent silence, and the real unit is kept for a barge-in.
-              if (!mutedAtCapture) {
+              if (!mutedAtCapture && localOnly) {
                 kept.push({ samples, packet, heard, echo, ...stamp, ...(raw === undefined ? {} : { raw }) });
                 if (kept.length > PRE_ROLL_UNITS) kept.shift();
               }
@@ -315,7 +399,7 @@ export function browserMic(
         encoding = encoding.then(() => {
           const burst = kept;
           kept = [];
-          localOnly = afterRelease;
+          setLocal(afterRelease);
           releasing = false;
           if (wanted !== generation || muted) return;
           // The kept sound goes first, in the order it was heard; live audio follows it.
@@ -326,19 +410,30 @@ export function browserMic(
       const captureContext = environment.createContext(STREAM_SAMPLE_RATE);
       context = captureContext;
       source = captureContext.createMediaStreamSource(stream);
-      node = captureContext.createScriptProcessor(2048, 1, 1);
       rate = captureContext.sampleRate;
       reset();
-      node.onaudioprocess = event => {
+      silenceUntil = 0;
+      localSpans = localOnly ? [{ from: 0, to: Number.POSITIVE_INFINITY }] : [];
+      /**
+       * ONE USE OF A BLOCK, for both readers. `playbackTime` is the audio time the echo canceller places the block by; the flags are what
+       * the block was when it was CAPTURED (a ScriptProcessor block is read as it is captured, a late worklet block is judged by its time).
+       */
+      const takeBlock = (
+        raw: Float32Array,
+        playbackTime: number | undefined,
+        at: {
+          readonly mutedAtCapture: boolean;
+          readonly localAtCapture: boolean;
+          readonly heard: boolean;
+          readonly place: SampleCut | undefined;
+        },
+      ): void => {
         // Zeros stand in for a muted block, so the unit cadence goes on and no muted sample is ever buffered or interpolated.
         lastBlockAt = environment.now();
-        const raw = event.inputBuffer.getChannelData(0);
-        const mutedAtCapture = muted || straddles;
-        const heardAtCapture = heardNow();
-        const placeAtCapture = placeNow();
+        const { mutedAtCapture, localAtCapture, heard: heardAtCapture, place: placeAtCapture } = at;
         const resampled = resample(mutedAtCapture ? new Float32Array(raw.length) : raw);
         // A muted or straddling block is zeros and stays so: it is never cancelled, never encoded as sound.
-        const cancelled = mutedAtCapture ? undefined : echo?.cancel(resampled, captureContext, event.playbackTime);
+        const cancelled = mutedAtCapture ? undefined : echo?.cancel(resampled, captureContext, playbackTime);
         const fresh = cancelled?.out ?? resampled;
         const blockEcho = cancelled?.echo ?? 0;
         straddles = false;
@@ -352,17 +447,18 @@ export function browserMic(
           rawJoined.set(rawQueue, 0);
           rawJoined.set(resampled, rawQueue.length);
         }
-        let at = 0;
+        let from = 0;
         let carried = queueEcho;
-        for (; at + UNIT_SAMPLES <= joined.length; at += UNIT_SAMPLES) {
-          const unitSamples = toUnit(joined, at);
+        for (; from + UNIT_SAMPLES <= joined.length; from += UNIT_SAMPLES) {
+          const unitSamples = toUnit(joined, from);
           const rawUnit =
-            rawJoined !== undefined && at + UNIT_SAMPLES <= rawJoined.length ? toUnit(rawJoined, at) : undefined;
+            rawJoined !== undefined && from + UNIT_SAMPLES <= rawJoined.length ? toUnit(rawJoined, from) : undefined;
           // `raw` only where the canceller changed the unit: an unchanged unit is the microphone already.
           const changed = rawUnit !== undefined && rawUnit.some((sample, index) => sample !== unitSamples[index]);
           emit(
             unitSamples,
             mutedAtCapture,
+            localAtCapture,
             heardAtCapture,
             placeAtCapture,
             Math.max(carried, blockEcho),
@@ -370,17 +466,99 @@ export function browserMic(
           );
           carried = 0;
         }
-        queueEcho = at < joined.length ? Math.max(carried, blockEcho) : 0;
-        queue = joined.slice(at);
+        queueEcho = from < joined.length ? Math.max(carried, blockEcho) : 0;
+        queue = joined.slice(from);
         // Uncancelled (muted, or no canceller), the raw sound IS the queue.
-        rawQueue = rawJoined === undefined ? queue : rawJoined.slice(at);
+        rawQueue = rawJoined === undefined ? queue : rawJoined.slice(from);
       };
       // The node only runs while it is connected to an output; a gain of zero keeps the person from hearing themselves.
-      const silent = context.createGain();
+      const silent = captureContext.createGain();
       silent.gain.value = 0;
-      source.connect(node);
-      node.connect(silent);
-      silent.connect(context.destination);
+      silent.connect(captureContext.destination);
+      /** Today's reader: a block is used when it is read. */
+      const wireScript = (): void => {
+        const processor = captureContext.createScriptProcessor(BLOCK, 1, 1);
+        scriptNode = processor;
+        node = processor;
+        processor.onaudioprocess = event =>
+          takeBlock(event.inputBuffer.getChannelData(0), event.playbackTime, {
+            mutedAtCapture: muted || straddles,
+            localAtCapture: false,
+            heard: heardNow(),
+            place: placeNow(),
+          });
+        source?.connect(processor);
+        processor.connect(silent);
+      };
+      /** The worklet reader: a block is judged by the audio time it was captured at, however late it arrives. */
+      const wireWorklet = (worklet: MicWorkletNode): void => {
+        workletNode = worklet;
+        node = worklet;
+        worklet.port.onmessage = event => {
+          if (wanted !== generation || workletNode !== worklet) return; // a block of an old capture never reaches the new one
+          const { samples, end } = event.data;
+          const length = samples.length;
+          const startAt = end - length / captureContext.sampleRate;
+          const age = captureContext.currentTime - end;
+          gotBlock = true;
+          if (age > STALE_S) {
+            // Too old to be the person's present: dropped, and handled like a pause until a fresh block comes.
+            reset();
+            if (!paused) {
+              stalePaused = true;
+              pause();
+            }
+            return;
+          }
+          if (stalePaused) {
+            stalePaused = false;
+            back();
+          }
+          const late = age > LATE_S;
+          takeBlock(
+            samples,
+            // The canceller counts back two blocks from the playback time to find where the block began: hand it the block's own time.
+            end - length / captureContext.sampleRate + (2 * length) / STREAM_SAMPLE_RATE,
+            {
+              mutedAtCapture: muted || straddles || startAt < silenceUntil,
+              localAtCapture: localSpans.some(span => startAt < span.to && end > span.from),
+              // What was playing, and where the reply's sound was, belong to the moment of capture: a late block cannot say.
+              heard: late ? false : heardNow(),
+              place: late ? undefined : placeNow(),
+            },
+          );
+        };
+        source?.connect(worklet);
+        worklet.connect(silent);
+      };
+      /** Back to today's reader for the rest of the call (never leaves the call without a microphone). */
+      fallbackToScript = (why: string): void => {
+        if (wanted !== generation || workletNode === undefined) return;
+        const gone = workletNode;
+        workletNode = undefined;
+        gone.port.onmessage = null;
+        source?.disconnect(gone);
+        gone.disconnect();
+        reset();
+        wireScript();
+        (environment.log ?? defaultLog)(`voice microphone reader: script (${why})`);
+      };
+      let gotBlock = false;
+      const startedAt = environment.now();
+      const wantsWorklet = await chooseWorklet(environment, captureContext);
+      if (wanted !== generation) {
+        opened.close();
+        for (const track of granted.getTracks()) track.stop();
+        void captureContext.close();
+        return;
+      }
+      if (wantsWorklet.kind === 'worklet') {
+        wireWorklet(wantsWorklet.node);
+        (environment.log ?? defaultLog)('voice microphone reader: worklet');
+      } else {
+        wireScript();
+        (environment.log ?? defaultLog)(`voice microphone reader: script (${wantsWorklet.why})`);
+      }
       report = onState ?? ignore;
       paused = false;
       lastBlockAt = environment.now();
@@ -391,6 +569,14 @@ export function browserMic(
         }),
         environment.repeat(() => {
           if (!paused && !environment.visible() && environment.now() - lastBlockAt > STALL_MS) pause();
+          // A worklet that has not delivered a block a second after the start, in a context that runs, is given up for today's reader.
+          if (
+            workletNode !== undefined &&
+            !gotBlock &&
+            environment.now() - startedAt >= FIRST_BLOCK_MS &&
+            captureContext.state === 'running'
+          )
+            fallbackToScript('no block came in the first second');
         }, STALL_CHECK_MS),
       ];
     },
@@ -399,12 +585,18 @@ export function browserMic(
       echo?.drop();
       kept = [];
       localOnly = false;
+      localSpans = [];
       releasing = false;
+      stalePaused = false;
       for (const off of unwatch) off();
       unwatch = [];
       paused = false;
       report = ignore;
-      if (node !== undefined) node.onaudioprocess = null;
+      if (scriptNode !== undefined) scriptNode.onaudioprocess = null;
+      if (workletNode !== undefined) workletNode.port.onmessage = null;
+      scriptNode = undefined;
+      workletNode = undefined;
+      fallbackToScript = ignore;
       source?.disconnect();
       node?.disconnect();
       for (const track of stream?.getTracks() ?? []) track.stop();
@@ -417,6 +609,34 @@ export function browserMic(
       encoder = undefined;
     },
   };
+}
+
+const defaultLog = (line: string): void => console.info(line);
+
+/** Which reader this call uses, and (for the worklet) its node, loaded: or why today's. */
+async function chooseWorklet(
+  environment: MicEnvironment,
+  context: AudioContext,
+): Promise<
+  { readonly kind: 'worklet'; readonly node: MicWorkletNode } | { readonly kind: 'script'; readonly why: string }
+> {
+  const choice = environment.readerSwitch?.();
+  if (choice === 'script') return { kind: 'script', why: "switched to it by localStorage['fy-voice-reader']" };
+  if (choice !== 'worklet') {
+    if (MIC_READER !== 'worklet') return { kind: 'script', why: 'this build uses it' };
+    if (environment.chromium?.() !== true) return { kind: 'script', why: "this browser's engine is not Chromium" };
+  }
+  if (environment.workletUrl === undefined || environment.workletNode === undefined)
+    return { kind: 'script', why: 'this page has no worklet reader' };
+  if (context.audioWorklet === undefined) return { kind: 'script', why: 'this browser has no audioWorklet' };
+  try {
+    const url = await environment.workletUrl();
+    if (url === undefined) return { kind: 'script', why: 'this build has no worklet script' };
+    await context.audioWorklet.addModule(url);
+    return { kind: 'worklet', node: environment.workletNode(context) };
+  } catch {
+    return { kind: 'script', why: 'loading the worklet failed' };
+  }
 }
 
 /** One 640-sample unit of `joined` from `at`, as 16-bit samples. */
@@ -435,8 +655,33 @@ function toUnit(joined: Float32Array, at: number): Int16Array {
 export const voiceModeMic = (): MicSource & { resume(): Promise<void> } =>
   browserMic(undefined, undefined, echoReference, reopenVoiceOutput);
 
+/** Chromium's engine (Chrome and Edge, desktop and Android), not a WebKit one: every browser on an iPhone or iPad is Safari inside. */
+function chromiumEngine(): boolean {
+  const agent = navigator.userAgent;
+  if (/iPhone|iPad|iPod|CriOS|EdgiOS|FxiOS/u.test(agent)) return false;
+  if (/Macintosh/u.test(agent) && navigator.maxTouchPoints > 1) return false; // an iPad that says it is a Mac
+  const brands = (navigator as { userAgentData?: { brands?: readonly { brand: string }[] } }).userAgentData?.brands;
+  return brands?.some(({ brand }) => brand === 'Chromium') ?? /Chrome\/|Edg\//u.test(agent);
+}
+
 function browserEnvironment(): MicEnvironment {
   return {
+    workletUrl: async () => (workletUrlLoader === undefined ? undefined : trustedWorkerUrl(await workletUrlLoader())),
+    workletNode: context =>
+      new AudioWorkletNode(context, 'fy-mic', {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        channelCount: 1,
+      }) as MicWorkletNode,
+    chromium: chromiumEngine,
+    readerSwitch: () => {
+      try {
+        return localStorage.getItem('fy-voice-reader') ?? undefined;
+      } catch {
+        return undefined;
+      }
+    },
+    log: line => console.info(line),
     getUserMedia: async constraints => await navigator.mediaDevices.getUserMedia(constraints),
     createContext: sampleRate => new AudioContext({ sampleRate }),
     visible: () => document.visibilityState !== 'hidden',

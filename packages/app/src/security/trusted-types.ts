@@ -86,6 +86,20 @@ const SPEECH_WORKER_SCRIPT = /^\/assets\/(?:sherpa|google|opus)-worker-[A-Za-z0-
 const DEV_SPEECH_WORKER_SCRIPT =
   /^\/@fs(?:\/(?!\.{1,2}(?:\/|$))(?:[A-Za-z0-9._ -]|%20)+)+\/packages\/plugins\/voice\/app\/worker\/(?:sherpa|google|opus)-worker\.ts\?worker_file&type=module$/u;
 
+/**
+ * Voice's microphone AudioWorklet (`plugins/voice/app/worker/mic-worklet.ts`): the ONE chunk the build emits under this name,
+ * content-hashed (`/assets/mic-worklet-<hash>.js`), loaded by `audioWorklet.addModule()`. It widens the policy by exactly that file.
+ */
+const MIC_WORKLET_SCRIPT = /^\/assets\/mic-worklet-[A-Za-z0-9_-]+\.js$/u;
+
+/** The dev server's address of the same file (same rules as {@link DEV_SPEECH_WORKER_SCRIPT}: plain path segments, that one file). */
+const DEV_MIC_WORKLET_SCRIPT =
+  /^\/@fs(?:\/(?!\.{1,2}(?:\/|$))(?:[A-Za-z0-9._ -]|%20)+)+\/packages\/plugins\/voice\/app\/worker\/mic-worklet\.ts\?worker_file&type=module$/u;
+
+/** Whether a URL is the app's own microphone worklet script: the chunk the build emits, or (in development only) the dev server's address. */
+export const isMicWorkletScriptUrl = (url: string): boolean =>
+  MIC_WORKLET_SCRIPT.test(url) || (!!import.meta.env.DEV && DEV_MIC_WORKLET_SCRIPT.test(url));
+
 /** Whether a URL is one of the app's own SPEECH worker scripts (not the service worker). */
 export const isSpeechWorkerScriptUrl = (url: string): boolean =>
   SPEECH_WORKER_SCRIPT.test(url) || (!!import.meta.env.DEV && DEV_SPEECH_WORKER_SCRIPT.test(url));
@@ -108,7 +122,7 @@ export const isDurianWorkerScriptUrl = (url: string): boolean =>
 
 /** Whether a URL is one of the app's own worker scripts: the service worker, a speech worker or the Durian worker. */
 export const isWorkerScriptUrl = (url: string): boolean =>
-  WORKER_SCRIPT.test(url) || isSpeechWorkerScriptUrl(url) || isDurianWorkerScriptUrl(url);
+  WORKER_SCRIPT.test(url) || isSpeechWorkerScriptUrl(url) || isDurianWorkerScriptUrl(url) || isMicWorkletScriptUrl(url);
 
 export interface TrustedTypes {
   /** Highlighter output as a value `innerHTML` accepts; anything not highlighter-shaped is escaped first. */
