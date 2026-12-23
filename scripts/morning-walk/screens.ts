@@ -4870,6 +4870,40 @@ async function s39(rig: Rig, w: World): Promise<void> {
       const dir = join(process.env.MW_OUT ?? '.', 'pictures');
       mkdirSync(dir, { recursive: true });
       const { m } = w;
+      for (const args of [
+        [
+          'login',
+          'add',
+          'claude',
+          '--label',
+          'needs a secret',
+          '--id',
+          'claude-needs-secret',
+          '--no-sign-in',
+          '--env',
+          'ANTHROPIC_AUTH_TOKEN=${secret:MADE_UP_WALK_KEY}',
+          '--yes',
+        ],
+        [
+          'login',
+          'add',
+          'deepseek',
+          '--label',
+          'needs a secret',
+          '--id',
+          'deepseek-needs-secret',
+          '--env',
+          'DEEPSEEK_API_KEY=${secret:MADE_UP_WALK_KEY}',
+          '--yes',
+        ],
+      ]) {
+        const r = await rig.fy(m, args);
+        rig.log(
+          `fy ${args.join(' ').replace(/\$\{secret:[A-Z_]+\}/u, '<secret ref>')}: exit ${String(r.code)} ${flat(r.out + r.err).slice(0, 200)}`,
+        );
+        api.seen(`login add (${args[2]}): exit ${String(r.code)} ${flat(r.out + r.err).slice(0, 160)}`);
+      }
+      await sleep(4000);
       for (const look of [null, LOOKS[0]] as const) {
         const dark = look !== null;
         for (const p of [w.phone, w.desk]) {
@@ -4899,30 +4933,29 @@ async function s39(rig: Rig, w: World): Promise<void> {
             )
             .catch(() => [] as string[]);
           api.seen(`[${p.tag}] links with secret/login on the list page: ${links.join(' | ').slice(0, 300) || 'none'}`);
-          // one login's own page: the "Open" button of the first login
+          // the list with the login that needs a secret, then its own page (the last Open button)
+          await go(p, m, 'settings/logins', 4000);
+          await snap('logins-list-with-needs');
           await p.page
             .getByRole('button', { name: /^Open$/u })
-            .first()
+            .last()
             .click({ timeout: 3000 })
             .catch(() => undefined);
           await sleep(2500);
           await snap('login-page');
-          const pageText = flat(
-            await p.page
-              .locator('body')
-              .innerText()
-              .catch(() => ''),
-          );
-          api.seen(`[${p.tag}] ${dark ? 'dark' : 'light'} one login's page: ${pageText.slice(0, 520)}`);
-          const sec = await p.page
-            .getByText(/secrets?/iu)
-            .evaluateAll(els => els.slice(0, 6).map(e => `${e.tagName}:${(e.textContent ?? '').trim().slice(0, 80)}`))
-            .catch(() => [] as string[]);
+          const needs = await p.page
+            .locator('[data-login-needs]')
+            .first()
+            .innerText()
+            .catch(() => 'none');
+          api.seen(`[${p.tag}] ${dark ? 'dark' : 'light'} the login's \"needs\" line: ${flat(needs).slice(0, 200)}`);
+          const link = p.page.locator('[data-login-secrets-link]').first();
+          const hasLink = (await link.count().catch(() => 0)) > 0;
           api.seen(
-            `[${p.tag}] ${dark ? 'dark' : 'light'} the word Secrets on the login page: ${sec.join(' | ') || 'nowhere'}`,
+            `[${p.tag}] ${dark ? 'dark' : 'light'} link to Settings > Secrets on the login page: ${hasLink ? 'yes' : 'NO'}`,
           );
-          const link = p.page.getByRole('link', { name: /secrets/iu }).first();
-          if ((await link.count().catch(() => 0)) > 0 && !dark) {
+          if (hasLink && !dark) {
+            await snap('login-page-secrets-link');
             await link.click({ timeout: 3000 }).catch(() => undefined);
             await sleep(2500);
             api.seen(`[${p.tag}] the Secrets link goes to ${p.page.url().replace(/fy_daemon_[^/]+/u, '<daemon>')}`);
