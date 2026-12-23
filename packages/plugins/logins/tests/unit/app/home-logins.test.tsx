@@ -3,7 +3,8 @@ import { NeedsBoard, useNeedsTotal } from '@ferretry/app';
 import { noteClientDaemon } from '@ferretry/app/testing';
 import { HomeLeftPanel } from '../../../app/home/home-left-panel.tsx';
 import { HomeSignedOutPanel } from '../../../app/home/home-signed-out-panel.tsx';
-import { chipNames, quotaOf } from '../../../app/lib/login-glance.ts';
+import { chipNames } from '../../../contract/index.ts';
+import { quotaOf } from '../../../app/lib/login-glance.ts';
 import {
   fullAgain,
   leftCard,
@@ -115,7 +116,7 @@ describe('leftCard: what is left', () => {
     expect(card.kind).toBe('rows');
     if (card.kind !== 'rows') return;
     expect(card.rows.map(row => row.id)).toEqual(['full', 'tight-week', 'mid', 'plenty', 'cash']);
-    expect(card.rows[0]).toMatchObject({ state: 'at its limit', fiveHour: { left: 0 } });
+    expect(card.rows[0]).toMatchObject({ state: 'Out of quota', fiveHour: { left: 0 } });
     expect(card.rows[1]?.week).toMatchObject({ left: 10 });
     expect(card.rows[1]?.week?.resets).toMatch(/^full /);
     expect(card.rows[4]).toMatchObject({ money: '$102.82 left' });

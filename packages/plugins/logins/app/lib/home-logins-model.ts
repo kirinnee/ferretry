@@ -10,7 +10,8 @@
  *   - Names are `chipNames`: the harness or provider, and the owner's own label. Never an email.
  */
 import type { LoginView } from '../../contract/index.ts';
-import { chipNames, quotaOf } from './login-glance.ts';
+import { chipNames } from '../../contract/index.ts';
+import { quotaOf } from './login-glance.ts';
 import { formatQuotaMoney } from './quota-text.ts';
 
 /** The most logins "What is left" draws before "Show all N". */
@@ -51,7 +52,7 @@ export interface LeftRow {
   readonly fiveHour?: LeftWindow;
   readonly week?: LeftWindow;
   readonly money?: string;
-  /** Said at the end of the name's line where the login is not simply fine: "at its limit", "paused by your limit". */
+  /** Said at the end of the name's line where the login is not simply fine: "Out of quota", "paused by your limit". */
   readonly state?: string;
 }
 
@@ -113,7 +114,7 @@ export function leftCard(logins: readonly LoginView[], now: number): LeftCard {
       weekUsed === undefined
         ? undefined
         : { left: percentLeft(weekUsed), ...(weekResets === undefined ? {} : { resets: weekResets }) };
-    const state = paused ? 'paused by your limit' : atLimit ? 'at its limit' : undefined;
+    const state = paused ? 'paused by your limit' : atLimit ? 'Out of quota' : undefined;
     const row: LeftRow = {
       id: login.id,
       name,
