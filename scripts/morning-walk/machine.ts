@@ -491,178 +491,106 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
       },
     );
 
-  // ── S4 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  // ── S4: a lead asks THROUGH THE AGENDA (ferrets may not open a question form); I answer in the app; the lead's pane gets it once ──
   if (wanted('S4'))
     await rig.step(
       'S4',
-      `QUESTION: ferret asks (chat + one agenda item), I answer by clicking, ferret receives it (${STANDIN})`,
+      `QUESTION VIA THE AGENDA: the lead runs fy agenda add (two choices), I open the item in the app, choose, send; the lead gets exactly that answer once (${STANDIN})`,
       async api => {
-        const asker = helpers[0] ?? lead;
-        await rig.sayAs(m, asker, 'ASK: Which colour should the badge be, blue or green?');
-        await sleep(10_000);
-        const open = await rig.api(m, 'GET', '/v1/asks');
-        rig.log(`GET /v1/asks: ${open.status} ${open.text.slice(0, 500)}`);
-        await openChat(rig, desk, m, 'Helper One');
-        await sleep(5000);
-        await dump(rig, desk, 'asker chat');
-        api.picture(await rig.shot(desk, 'S4-chat-question'));
-        api.check(
-          /Which colour should the badge be/u.test(await bodyText(desk)),
-          'the question shows in the ferret chat',
-        );
-        // The agenda shows it as one item BEFORE the answer; then I answer in the chat by clicking.
-        await desk.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`, {
-          waitUntil: 'domcontentloaded',
+        const asker = await rig.startFerret(m, {
+          name: 'Agenda Asker',
+          brief: 'You are the lead. Wait for instructions.',
         });
-        await sleep(4000);
-        api.check(
-          /Which colour should the badge be/u.test(await bodyText(desk)),
-          'the question is one agenda item (before the answer)',
+        api.check(await waitReady(rig, m, asker), `the lead ${asker} is up`);
+        await sleep(8000);
+        await rig.sayAs(
+          m,
+          asker,
+          'RUN: fy agenda add --title "Badge colour" --premise "The badge needs a colour before the release" --context "Blue is calmer, green is louder" --option Blue --option Green "Which colour should the badge be?"',
         );
-        api.picture(await rig.shot(desk, 'S4-agenda'));
-        await phone.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`, {
-          waitUntil: 'domcontentloaded',
-        });
-        await sleep(3000);
-        api.picture(await rig.shot(phone, 'S4-agenda'));
-        await openChat(rig, desk, m, 'Helper One');
-        await sleep(2000);
-        // the question at 390 too (the judge wants it)
-        await phone.page.goto(desk.page.url(), { waitUntil: 'domcontentloaded' });
-        await sleep(4000);
-        api.picture(await rig.shot(phone, 'S4-chat-question'));
-        // A person answers where the answer bar is, at the bottom of the chat (the card above it is only the record)
-        const bar = desk.page.locator('.fy-question-drawer-line').first();
-        await bar.click({ timeout: 10_000 }).catch(e => rig.log(`answer bar click: ${String(e).slice(0, 140)}`));
-        await sleep(2500);
-        await dump(rig, desk, 'answer bar open');
-        api.picture(await rig.shot(desk, 'S4-answer-open'));
-        await phone.page.goto(desk.page.url(), { waitUntil: 'domcontentloaded' });
-        await sleep(3000);
-        await phone.page
-          .locator('.fy-question-drawer-line')
-          .first()
-          .click({ timeout: 8000 })
-          .catch(() => undefined);
-        await sleep(2000);
-        api.picture(await rig.shot(phone, 'S4-answer-open'));
+        await sleep(12_000);
+        const home = `${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`;
+        for (const [page, label] of [
+          [desk, '1280'],
+          [phone, '390'],
+        ] as const) {
+          await page.page.goto(home, { waitUntil: 'domcontentloaded' });
+          await sleep(4000);
+          if (label === '1280') {
+            api.check(
+              /Badge colour|Which colour should the badge be/u.test(await bodyText(page)),
+              'the item shows up in the agenda, waiting on me',
+            );
+            api.check(
+              /needs? (you|an answer)|Waiting on you|Needs you/iu.test(await bodyText(page)),
+              'the agenda says it waits for me',
+            );
+          }
+          api.picture(await rig.shot(page, 'S4-agenda-waiting'));
+        }
+        // open it (1280) and answer: the choice, then Send
         await desk.page
-          .getByRole('radio', { name: 'Yes' })
+          .getByText(/Badge colour|Which colour should the badge be/u)
           .first()
           .click({ timeout: 10_000 })
-          .catch(e => rig.log(`radio click: ${String(e).slice(0, 140)}`));
-        await sleep(1000);
-        api.picture(await rig.shot(desk, 'S4-chosen'));
-        await desk.page
-          .getByRole('button', { name: 'Submit answer' })
-          .first()
-          .click({ timeout: 10_000 })
-          .catch(e => rig.log(`submit click: ${String(e).slice(0, 140)}`));
-        await sleep(2500);
-        await dump(rig, desk, 'after Submit answer');
-        await desk.page
-          .getByText('Details', { exact: true })
-          .first()
-          .click({ timeout: 4000 })
-          .catch(() => undefined);
-        await sleep(1000);
-        const afterSubmit = await bodyText(desk);
-        rig.log(
-          `AFTER SUBMIT page text: ${afterSubmit.slice(Math.max(0, afterSubmit.indexOf("Couldn't answer") - 120), afterSubmit.indexOf("Couldn't answer") + 700)}`,
-        );
-        await sleep(3000);
-        api.picture(await rig.shot(desk, 'S4-answered'));
-        const got = await rig.waitFor(
-          'the ferret to receive the answer',
-          () => askAnswerOf(transcriptOf(m, asker)) !== undefined,
-          60_000,
-          1500,
-        );
-        api.check(
-          got,
-          `the ferret received the answer (its AskUserQuestion has a result: ${askAnswerOf(transcriptOf(m, asker))?.slice(0, 80)})`,
-        );
-        await desk.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`, {
-          waitUntil: 'domcontentloaded',
-        });
-        await sleep(4000);
-        const after = await bodyText(desk);
-        api.check(
-          !/Needs an answer\s*1\b/u.test(after),
-          'the agenda item is settled (no longer under "Needs an answer")',
-        );
-        api.picture(await rig.shot(desk, 'S4-agenda-after'));
-        await phone.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`, {
-          waitUntil: 'domcontentloaded',
-        });
-        await sleep(3000);
-        api.picture(await rig.shot(phone, 'S4-agenda-after'));
-        // Second way: a second question, answered in the agenda item's own form
-        const asker2 = helpers[1] ?? lead;
-        await rig.sayAs(m, asker2, 'ASK: Which size should the badge be, small or large?');
-        await sleep(15_000);
-        await desk.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`, {
-          waitUntil: 'domcontentloaded',
-        });
-        await sleep(4000);
-        api.check(
-          /Which size should the badge be/u.test(await bodyText(desk)),
-          'the second question is an agenda item',
-        );
-        api.picture(await rig.shot(desk, 'S4-agenda-second'));
-        await desk.page
-          .getByText(/Which size should the badge be/u)
-          .first()
-          .click({ timeout: 8000 })
           .catch(e => rig.log(`item click: ${String(e).slice(0, 100)}`));
         await sleep(2500);
         await dump(rig, desk, 'agenda item open');
         api.picture(await rig.shot(desk, 'S4-agenda-item-open'));
+        await phone.page.goto(desk.page.url(), { waitUntil: 'domcontentloaded' });
+        await sleep(3500);
+        api.picture(await rig.shot(phone, 'S4-agenda-item-open'));
         await desk.page
-          .getByText('small', { exact: false })
-          .last()
+          .getByRole('radio', { name: /Blue/u })
+          .first()
+          .click({ timeout: 6000 })
+          .catch(async () => {
+            await desk.page
+              .getByText('Blue', { exact: true })
+              .first()
+              .click({ timeout: 6000 })
+              .catch(e => rig.log(`choice click: ${String(e).slice(0, 100)}`));
+          });
+        await sleep(1000);
+        api.picture(await rig.shot(desk, 'S4-agenda-chosen'));
+        await desk.page
+          .getByRole('button', { name: /^(Send|Submit)/u })
+          .first()
           .click({ timeout: 8000 })
-          .catch(e => rig.log(`agenda option click: ${String(e).slice(0, 100)}`));
-        await sleep(1200);
-        for (const label of [/^Send/u, /^Submit/u, /^Answer/u, /^Done$/u]) {
-          const b = desk.page.getByRole('button', { name: label }).last();
-          if (await b.isVisible().catch(() => false)) {
-            rig.log(`agenda: pressing ${String(label)}`);
-            await b.click({ timeout: 5000 }).catch(() => undefined);
-            break;
-          }
-        }
+          .catch(e => rig.log(`send click: ${String(e).slice(0, 100)}`));
         await sleep(3000);
-        api.picture(await rig.shot(desk, 'S4-agenda-second-answered'));
-        const got2 = await rig.waitFor(
-          'the second ferret to receive the answer',
-          () => askAnswerOf(transcriptOf(m, asker2)) !== undefined,
-          60_000,
-          1500,
+        await dump(rig, desk, 'after Send');
+        api.picture(await rig.shot(desk, 'S4-agenda-sent'));
+        // the lead's pane gets exactly that answer, once
+        const got = await rig.waitFor(
+          'the lead to receive the answer',
+          () => userTurnsOf(m, asker).some(t => /Blue/u.test(t) && !/RUN: fy agenda add/u.test(t)),
+          90_000,
+          2000,
         );
+        const times = userTurnsOf(m, asker).filter(t => /Blue/u.test(t) && !/--option Blue/u.test(t)).length;
+        api.check(got && times === 1, `the lead's pane received the answer "Blue" exactly once (found ${times})`);
+        // the item is settled
+        await desk.page.goto(home, { waitUntil: 'domcontentloaded' });
+        await sleep(4000);
+        const after = await bodyText(desk);
         api.check(
-          got2,
-          `the second ferret received the answer from the agenda form (${askAnswerOf(transcriptOf(m, asker2))?.slice(0, 80)})`,
+          !/Needs you\s*[1-9]|NEEDS YOU\s*[1-9]/u.test(after),
+          'the item is settled (nothing left under "Needs you")',
+        );
+        api.picture(await rig.shot(desk, 'S4-agenda-after'));
+        await phone.page.goto(home, { waitUntil: 'domcontentloaded' });
+        await sleep(3500);
+        api.picture(await rig.shot(phone, 'S4-agenda-after'));
+        rig.log(
+          `lead pane turns mentioning Blue: ${JSON.stringify(
+            userTurnsOf(m, asker)
+              .filter(t => /Blue/u.test(t))
+              .map(t => t.slice(0, 160)),
+          )}`,
         );
       },
     );
-
-  // ── helpers for the steps below ───────────────────────────────────────────────────────────────────────────────────────
-  const sizeOf = (m2: Machine, id: string): number => transcriptOf(m2, id).length;
-  const alive = (state: string | undefined): boolean =>
-    state !== undefined && !/stop|end|fail|exit|lost|error|archiv/iu.test(state);
-  const logText = (m2: Machine): string => {
-    const parts: string[] = [];
-    for (const f of new Glob('logs/*.log').scanSync({ cwd: m2.home, absolute: true })) {
-      try {
-        parts.push(readFileSync(f, 'utf8'));
-      } catch {
-        /* gone */
-      }
-    }
-    return parts.join('\n');
-  };
-  const DAMAGE = /damaged|corrupt|unreadable|quarantin|not built from this schema|left untouched|could not be read/iu;
 
   // ── S10 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
   if (wanted('S10'))
