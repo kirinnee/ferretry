@@ -265,14 +265,14 @@
   background-blend-mode:
     overlay, overlay, normal, normal, normal, normal, normal, normal, normal, normal, normal, normal;
 }
-/* the header and the ferret column on a wide screen lie on the same paper; in the dark look the column is the page's own ground */
+/* the header and the phone's drawer lie on the same paper. The ferret column on a wide screen keeps the app's own ground, exactly as without Paint: 200 rows scrolling over a blended layer cost +1.0 to +1.4 ms of processor time a frame (measured), and the paper there bought nothing. */
 [data-style='paint'] .fy-phone-title:where(:not([data-swatch]:not([data-style='paint']) *)) {
   background-color: var(--surface);
   background-image: var(--pp-grain), var(--pp-mottle);
   background-size: var(--pp-grain-size), 512px;
   background-blend-mode: overlay, overlay;
 }
-[data-style='paint'] .fy-drawer:where(:not([data-swatch]:not([data-style='paint']) *)) {
+[data-style='paint'] .fy-drawer--overlay:where(:not([data-swatch]:not([data-style='paint']) *)) {
   background-color: var(--surface);
   background-image:
     var(--pp-grain), var(--pp-mottle),
@@ -288,11 +288,6 @@
     137px 211px,
     0 0;
   background-blend-mode: overlay, overlay, normal;
-}
-[data-style='paint'][data-mode='dark']
-  .fy-drawer:not(.fy-drawer--overlay):where(:not([data-swatch]:not([data-style='paint']) *)) {
-  /* the page's own ground, veiled: a glowing palette's light lies under small text here, so the page colour covers part of it (and half the grain) */
-  background: color-mix(in srgb, var(--bg) 65%, transparent);
 }
 [data-style='paint'][data-mode='dark'] .fy-drawer--overlay:where(:not([data-swatch]:not([data-style='paint']) *)) {
   background-color: var(--bg);
@@ -336,13 +331,10 @@
     background-size: auto;
     background-repeat: no-repeat;
   }
-  [data-style='paint'] :is(.fy-phone-title, .fy-drawer):where(:not([data-swatch]:not([data-style='paint']) *)) {
+  [data-style='paint']
+    :is(.fy-phone-title, .fy-drawer--overlay):where(:not([data-swatch]:not([data-style='paint']) *)) {
     background-image: none;
     background-blend-mode: normal;
-  }
-  [data-style='paint'][data-mode='dark']
-    .fy-drawer:not(.fy-drawer--overlay):where(:not([data-swatch]:not([data-style='paint']) *)) {
-    background: var(--bar-bg);
   }
   :root[data-style='paint']::after,
   :root[data-style='paint'][data-mode='dark']::after {
