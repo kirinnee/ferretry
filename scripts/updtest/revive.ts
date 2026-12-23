@@ -28,7 +28,10 @@ const model = Bun.serve({
     if (body.stream !== true) return Response.json(message);
     const head = `event: message_start\ndata: ${JSON.stringify({ type: 'message_start', message: { ...message, content: [], stop_reason: null } })}\n\n`;
     const tail = [['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: REPLY } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 5 } }], ['message_stop', { type: 'message_stop' }]].map(([n, d]) => `event: ${n as string}\ndata: ${JSON.stringify(d)}\n\n`).join('');
-    const long = raw.includes('LONGCALL') && !String(body.model ?? '').includes('haiku');
+    // only the LAST message of the conversation decides (the history keeps the word, so the later messages must not be slow)
+    const msgs = ((JSON.parse(raw || '{}') as { messages?: { content?: unknown }[] }).messages ?? []);
+    const lastText = JSON.stringify(msgs[msgs.length - 1]?.content ?? '');
+    const long = lastText.includes('LONGCALL') && !String(body.model ?? '').includes('haiku');
     if (!long) return new Response(head + tail, { headers: { 'content-type': 'text/event-stream' } });
     longStarted += 1;
     const enc = new TextEncoder();
