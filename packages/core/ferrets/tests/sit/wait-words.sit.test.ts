@@ -42,7 +42,10 @@ beforeAll(async () => {
               harness: 'claude-code',
               runner: 'tmux',
               folder,
-              state: 'working',
+              state: 'stopped',
+              // The done-stop landed and its finishedAt write did not: a helper's own `signal done` finishes it (a pane cannot be
+              // started here, and a record with no pane is ended at boot). The others were stopped by a person.
+              cause: { kind: id.startsWith('kid-') && id !== 'kid-2' ? 'completed' : 'stopped' },
               createdAt: AT,
               stateAt: AT,
             }),

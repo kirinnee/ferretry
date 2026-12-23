@@ -174,11 +174,12 @@ describe('what a finished ferret reported, through the route', () => {
     const h = await boot();
     expect((await read(h, 'kid')).json<FerretResultRead>()).toMatchObject({ state: 'working', finished: false });
 
-    await done(h, 'twin', 'first report');
-    const resumed = await h.request('POST', '/v1/ferrets/twin/resume', { body: {} });
+    // A lead: a helper's revival is admitted by Packs, which this host has none of.
+    await done(h, 'stranger', 'first report');
+    const resumed = await h.request('POST', '/v1/ferrets/stranger/resume', { body: {} });
     expect(resumed.status, resumed.body).toBe(200);
     await h.settle();
-    const revived = (await read(h, 'twin')).json<FerretResultRead>();
+    const revived = (await read(h, 'stranger')).json<FerretResultRead>();
     expect([revived.finished, revived.summary]).toEqual([false, undefined]);
 
     await h.request('POST', '/v1/ferrets/quiet/stop', { body: {} });
