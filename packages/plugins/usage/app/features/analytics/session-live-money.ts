@@ -190,7 +190,8 @@ export const routeWithOwn = (cost: LiveCost, id: string, ownMicros: number | nul
     state: 'stopped',
     status: 'read',
     windows,
-    total: ownMicros === null ? null : { usdMicros: ownMicros, calls: 1, unpricedCalls: 0 },
+    // A ferret whose calls had no price HAS been read: it is counted, with no price to count with (never "not read yet", which is read again).
+    total: { usdMicros: ownMicros ?? 0, calls: 1, unpricedCalls: ownMicros === null ? 1 : 0 },
   };
   return { ...cost, sessions: [own, ...cost.sessions] };
 };

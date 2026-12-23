@@ -135,7 +135,8 @@ export function SessionAnalyticsSurface({
 
 type CostState =
   | { readonly status: 'loading' }
-  | { readonly status: 'error'; readonly error: string }
+  /** `refused`: a right was taken away (403): not a failed read, so it is not read again by itself. */
+  | { readonly status: 'error'; readonly error: string; readonly refused?: true }
   /** Not in the index and no figure from the cost route. `ferret`: running, ended, or that this page could not tell. */
   | {
       readonly status: 'not-counted';
@@ -302,7 +303,7 @@ function SessionCostBody({
           : state.ferret === 'ended'
             ? liveMs * 3
             : undefined
-        : state.status === 'error'
+        : state.status === 'error' && state.refused !== true
           ? liveMs * 3
           : undefined;
   // biome-ignore lint/correctness/useExhaustiveDependencies: `settled` is the trigger: the timer starts again from the END of every read.
@@ -423,7 +424,13 @@ function SessionCostBody({
         if (before?.money !== undefined)
           return {
             ...before,
-            money: { ...before.money, ownFloor: before.money.ownMicros !== null, totalFloor: true, settling: true },
+            money: {
+              ...before.money,
+              ownFloor: before.money.ownMicros !== null,
+              totalFloor: true,
+              childrenPartial: true,
+              settling: true,
+            },
           };
         if (shown === undefined)
           return { status: 'not-counted', ferret: await ferretStateOf(client, sessionId), routeAnswered: false };
@@ -466,7 +473,7 @@ function SessionCostBody({
             lastReady.current = undefined;
             lastMicros.current.clear();
             treeHeld.current = undefined;
-            setState({ status: 'error', error: analyticsErrorMessage(reason) });
+            setState({ status: 'error', error: analyticsErrorMessage(reason), refused: true });
             return;
           }
           // A read that fails leaves what is on screen, but as a floor ("at least") and read again soon.
@@ -479,6 +486,7 @@ function SessionCostBody({
                       ...shown.money,
                       ownFloor: shown.money.ownMicros !== null,
                       totalFloor: true,
+                      childrenPartial: true,
                       settling: true,
                     },
                   }

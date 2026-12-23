@@ -785,6 +785,75 @@ describe('SessionAnalyticsSurface', () => {
         expect(text(page.renderer)).toContain('$3.70');
       });
 
+      const NO_PRICE = { ...ENDED_ROW, equivalentApiCostUsdMicros: null, costGap: 'unknown_pricing_model' };
+      const costReads = (page: { readonly calls: readonly { readonly route: string }[] }) =>
+        page.calls.filter(call => call.route === COST).length;
+
+      it('K an archived ferret whose calls have no price is not "not counted yet" and is not read for ever', async () => {
+        const page = live({ row: NO_PRICE, members: [] }, { liveMs: 15 });
+        await settle();
+        const then = costReads(page);
+        await pause(300);
+        expect(text(page.renderer)).not.toContain('not counted yet');
+        expect(costReads(page)).toBe(then);
+      });
+
+      it('K2 the same with a priced archived child: at least its price, not counted yet nowhere, read once', async () => {
+        const page = live({ row: NO_PRICE, members: [] }, { liveMs: 15, requestFleetAnalytics: fleet([kidRow]) });
+        await settle();
+        const then = costReads(page);
+        await pause(300);
+        expect(text(page.renderer)).toContain('At least $1.80');
+        expect(text(page.renderer)).not.toContain('not counted yet');
+        expect(costReads(page)).toBe(then);
+      });
+
+      it('L a refused right (403) takes the figures away and is not read again by itself', async () => {
+        let reads = 0;
+        live(
+          { row: ENDED_ROW, members: [ROOT_ENDED] },
+          {
+            liveMs: 15,
+            requestAnalytics: async () => {
+              reads += 1;
+              throw new DaemonResponseError(403, 'no grant', 'grant_denied');
+            },
+          },
+        );
+        await settle();
+        const then = reads;
+        await pause(300);
+        expect(reads).toBe(then);
+      });
+
+      it('M the route fails after a sum was shown: the last sum stays as at least and the last number of children gets a +', async () => {
+        const world = {
+          row: ENDED_ROW as ReturnType<typeof rawRow> | undefined,
+          members: [ROOT_ENDED, KID_ENDED] as readonly Member[],
+          failCost: false,
+        };
+        const page = live(world, { requestFleetAnalytics: fleet([kidRow]) });
+        await settle();
+        world.failCost = true;
+        page.heard.emit(InsightsChanged, {});
+        await until(() => text(page.renderer).includes('At least $4.50'));
+        expect(text(page.renderer)).toContain('At least $4.50');
+        expect(text(page.renderer)).toContain('1+ child');
+      });
+
+      it('O a cut tree of an archived pack says at least and N+ children and is not read again', async () => {
+        const page = live(
+          { row: ENDED_ROW, members: [] },
+          { liveMs: 15, requestFleetAnalytics: fleet([kidRow], [], true) },
+        );
+        await settle();
+        const then = costReads(page);
+        await pause(300);
+        expect(text(page.renderer)).toContain('At least $4.50');
+        expect(text(page.renderer)).toContain('1+ child');
+        expect(costReads(page)).toBe(then);
+      });
+
       it('G1 an archived ferret with a final row and no child is said exactly and is not read for ever', async () => {
         const page = live({ row: ENDED_ROW, members: [] }, { liveMs: 15 });
         await settle();
@@ -813,10 +882,7 @@ describe('SessionAnalyticsSurface', () => {
           {
             liveMs: 15,
             requestAnalytics: async () => {
-              if (fail) {
-                fail = false;
-                throw new DaemonResponseError(503, 'busy');
-              }
+              if (fail) throw new DaemonResponseError(503, 'busy');
               return rawResponse([ENDED_ROW], undefined);
             },
             requestFleetAnalytics: async () => rawResponse(rows, undefined),
@@ -826,8 +892,12 @@ describe('SessionAnalyticsSurface', () => {
         rows.push(kidRow);
         fail = true;
         page.heard.emit(InsightsChanged, {});
+        await until(() => text(page.renderer).includes('At least $3.70'));
+        // While the read fails the LAST sum stands, said as at least (never the rows alone, which can be lower).
+        expect(text(page.renderer)).toContain('At least $3.70');
+        fail = false;
         await until(() => text(page.renderer).includes('$4.50'));
-        expect(text(page.renderer)).toContain('$4.50');
+        expect(text(page.renderer)).toContain('With children$4.50');
       });
 
       it('I the tree read fails once for an ended pack: it is read again and then says the exact sum', async () => {
@@ -970,7 +1040,7 @@ describe('SessionAnalyticsSurface', () => {
       page.heard.emit(FerretsChanged, { ferret: 'root', generation: 1 });
       await pause();
       expect(text(page.renderer)).toContain('At least $3.50');
-      expect(text(page.renderer)).toContain('1 child');
+      expect(text(page.renderer)).toContain('1+ child');
       expect(text(page.renderer)).toContain('With children so far');
       // The parent has ended and a child still runs: the page goes on saying so, and goes on reading.
       const ended: { row: ReturnType<typeof rawRow> | undefined; members: readonly Member[]; failCost?: boolean } = {
