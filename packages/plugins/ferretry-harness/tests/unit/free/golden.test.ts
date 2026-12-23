@@ -53,13 +53,17 @@ describe('the placeholders are filled', () => {
 describe('the bash tool schema is the pinned one', () => {
   const golden = JSON.parse(readFileSync(here('../../fixtures/free/bash-tool.root.json'), 'utf8')) as unknown;
 
-  test('matches the committed golden (upstream tool_specs("root"))', () => {
-    expect(bashFunctionSpec('root')).toEqual(golden as never);
+  // One word differs from upstream on purpose: ours is not a login shell (`bash-runner.ts`), and the model is told what is true.
+  const asUpstream = (spec: unknown): unknown => JSON.parse(JSON.stringify(spec).replace('(bash -c)', '(bash -lc)'));
+
+  test('matches the committed golden (upstream tool_specs("root")) but for the login shell', () => {
+    expect(JSON.stringify(bashFunctionSpec('root'))).toContain('(bash -c)');
+    expect(asUpstream(bashFunctionSpec('root'))).toEqual(golden as never);
   });
 
   test.skipIf(!upstreamPresent())('and the golden is what upstream builds', () => {
     expect(golden).toEqual(upstreamBashSpec('root') as never);
-    expect(bashFunctionSpec('root')).toEqual(upstreamBashSpec('root') as never);
+    expect(asUpstream(bashFunctionSpec('root'))).toEqual(upstreamBashSpec('root') as never);
   });
 
   test('description is required, command is required, nothing else is allowed', () => {

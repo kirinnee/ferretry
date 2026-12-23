@@ -170,6 +170,8 @@ async function fixture(
     launchRefusal?: string;
     /** What Logins answers for the login: a plan, or the one sentence it refuses with (a Result, as the real port gives). */
     plan?: Result<unknown, string> | string;
+    /** The Ferretry home the kernel names for the ferret's folder; `null`: it can name none. */
+    stateHome?: null;
     noAcp?: boolean;
     noLogins?: boolean;
     acp?: Parameters<typeof fakeAcp>[0];
@@ -185,6 +187,7 @@ async function fixture(
     clock: fixedClock('2026-12-02T09:00:00Z'),
     executables: options.noFy === true ? [] : [FY],
     searchPath: '/opt/ferretry/bin',
+    stateHomeHolding: async () => (options.stateHome === null ? undefined : '/homes/five'),
     bindProgram: async path => ({
       program: path,
       check: { argv: [], expected: '' },
@@ -342,6 +345,8 @@ for (const [key, mode, name, permissions] of [
       expect(run.command.slice(0, 1)).toEqual(['env']);
       expect(run.command.slice(-3)).toEqual([`FY_AGENT_HOME=${spec.home}`, FY, 'acp']);
       expect(run.command).toContain(`FY_AGENT_MODE=${mode}`);
+      // On the command line, after the environment a login or a plugin filled: neither can move the ferret to another home.
+      expect(run.command).toContain('FY_HOME=/homes/five');
       expect(run.acp).toEqual({
         mcpServers: [],
         resume: 'session/resume',
@@ -350,7 +355,7 @@ for (const [key, mode, name, permissions] of [
       });
       expect(result.harnessConversation).toBe(SESSION);
       expect(f.acp.trusted).toEqual([FY]);
-      expect(f.acp.environment.sort()).toEqual(['FY_AGENT_HOME', 'FY_AGENT_MODE', 'FY_AGENT_READABLE']);
+      expect(f.acp.environment.sort()).toEqual(['FY_AGENT_HOME', 'FY_AGENT_MODE', 'FY_AGENT_READABLE', 'FY_HOME']);
       // The child's own environment is the one the Vault composed, handed through untouched.
       expect(run.env).toBe(env);
       await f.host.stop();
@@ -372,6 +377,8 @@ for (const [key, mode, name, permissions] of [
         expect(unset).not.toContain(kept);
       expect(unset).toContain('FY_TOKEN');
       expect(unset).toContain('GH_TOKEN');
+      // What a development shell could set to move the ferret to another daemon, or run before its every command.
+      for (const moved of ['FY_URL', 'FY_SESSION_BOARD_CAPABILITY', 'BASH_ENV']) expect(unset).toContain(moved);
       // Every `-u` is followed by a bare name, and every word before the program is `env`, a `-u` pair or an assignment.
       const program = command.indexOf(FY);
       for (const [index, word] of command.slice(1, program).entries())
@@ -465,7 +472,13 @@ for (const [key, mode, name, permissions] of [
       await expect(p.harness.start(p.spec, p.runner, emptyChildEnvironment())).rejects.toMatchObject({
         message: expect.stringContaining('could not be found'),
       });
-      expect(o.runner.starts + p.runner.starts).toBe(0);
+      // No home to name: its client would look in the default one, so nothing is started.
+      const h = await fixture({ stateHome: null });
+      const q = await h.open(key);
+      await expect(q.harness.start(q.spec, q.runner, emptyChildEnvironment())).rejects.toMatchObject({
+        message: expect.stringContaining('home this ferret belongs to could not be named'),
+      });
+      expect(o.runner.starts + p.runner.starts + q.runner.starts).toBe(0);
     });
   });
 
