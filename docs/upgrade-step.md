@@ -140,8 +140,8 @@ A step upgrades from `format - 1` only: a record at format 1 and code at 3 is re
 def turned into a `sqlite-cache`, whose opener WIPES the file on a format change; a path or package that moved; a def the scan can
 no longer name) is red until the record says it was deleted and why:
 `bun scripts/validate/store-schemas.ts --write --deleted '<id>=<reason>'` (a `deleted` row stays in the record). A `defineState`
-whose name is not a literal or a same-file constant is itself a recorded gap (`<package>:unnamed@<file>#<n>`); the sealed-document
-factory in the Vault is one, and holds only `secret` files.
+whose name is not a literal or a same-file constant is itself a recorded gap (`<package>:unnamed@<file>#<n>`), unless it
+states a `sqlite-cache`, `secret` or `opaque` store (the sealed-document and stuck-frame factories).
 The same hash with the format moved is judged like any other change: a sqlite file needs `upgrade: { from, add }`, a document its
 `upgrade`; `{ none }` on a sqlite file is refused.
 

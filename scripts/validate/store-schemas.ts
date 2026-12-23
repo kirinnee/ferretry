@@ -210,6 +210,15 @@ export const LINE_SCHEMAS: Readonly<Record<string, { readonly file: string; read
   'conversation:*/inbox.jsonl': { file: 'packages/plugins/conversation/contract/lines.ts', name: 'InboxLineSchema' },
   'conversation:*/outbox.jsonl': { file: 'packages/plugins/conversation/contract/lines.ts', name: 'OutboxLineSchema' },
   'conversation:*/answers.jsonl': { file: 'packages/plugins/conversation/contract/lines.ts', name: 'AnswerLineSchema' },
+  // Whole-document readers of json files whose defs carry no schema either (each reader parses with exactly this).
+  'accounts:identity-links.json': {
+    file: 'packages/plugins/accounts/contract/routes/identity-links.ts',
+    name: 'IdentityLinksDocumentSchema',
+  },
+  'accounts:sign-in-rules.json': {
+    file: 'packages/plugins/accounts/contract/routes/sign-in-rules.ts',
+    name: 'SignInRulesDocumentSchema',
+  },
 };
 
 /** The pure part: what the code declares + what each worker serves → computed stores, the gaps and the id collisions. */
@@ -648,8 +657,10 @@ function testFiles(folder: string): string[] {
 }
 
 /** The text of `defineState({ … })` calls in a source: each one's name and path, read as written. */
-export function namedIn(source: string): { name: string | undefined; path: string | undefined }[] {
-  const found: { name: string | undefined; path: string | undefined }[] = [];
+export function namedIn(
+  source: string,
+): { name: string | undefined; path: string | undefined; store: string | undefined }[] {
+  const found: { name: string | undefined; path: string | undefined; store: string | undefined }[] = [];
   const constant = (word: string): string | undefined =>
     new RegExp(`\\bconst\\s+${word}\\s*=\\s*['"]([^'"]+)['"]`, 'u').exec(source)?.[1];
   const read = (body: string, key: string): string | undefined => {
@@ -658,9 +669,13 @@ export function namedIn(source: string): { name: string | undefined; path: strin
     const word = new RegExp(`\\b${key}:\\s*([A-Za-z_][\\w]*)\\s*[,}]`, 'u').exec(body)?.[1];
     return word === undefined ? undefined : constant(word);
   };
-  for (const match of source.matchAll(/defineState\(\s*\{/gu)) {
-    const body = source.slice((match.index ?? 0) + match[0].length, (match.index ?? 0) + match[0].length + 700);
-    found.push({ name: read(body, 'name'), path: read(body, 'path') });
+  const starts = [...source.matchAll(/defineState\(\s*\{/gu)];
+  for (const [at, match] of starts.entries()) {
+    const from = (match.index ?? 0) + match[0].length;
+    // A call's text ends where the next call begins: a later def's literal name is never this one's.
+    const to = Math.min(from + 700, starts[at + 1]?.index ?? Number.POSITIVE_INFINITY);
+    const body = source.slice(from, to);
+    found.push({ name: read(body, 'name'), path: read(body, 'path'), store: read(body, 'store') });
   }
   return found;
 }
@@ -696,7 +711,8 @@ export async function load(root: string): Promise<Loaded> {
         const own = new Set(named.flatMap(entry => (entry.name === undefined ? [] : [entry.name])));
         // A call the text cannot name (a computed or imported name) is a gap, never a store the check forgets.
         named.forEach((entry, at) => {
-          if (entry.name === undefined)
+          // a factory of cache, secret or opaque files holds nothing an upgrade could keep: no row, no gap
+          if (entry.name === undefined && !['sqlite-cache', 'secret', 'opaque'].includes(entry.store ?? ''))
             gaps.push({
               id: `${idOf(pkg)}:unnamed@${where}#${at + 1}`,
               where,

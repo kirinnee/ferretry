@@ -431,9 +431,9 @@ describe('N2: a store cannot leave the record by vanishing from the code', () =>
     const source =
       "const NAME = 'x'; defineState({ name: NAME, path: 'x.json', store: 'json', format: 1 }); defineState({ name: compute(), path: 'y.json' }); defineState({ name: 'z', path: 'z.json' })";
     expect(namedIn(source)).toEqual([
-      { name: 'x', path: 'x.json' },
-      { name: undefined, path: 'y.json' },
-      { name: 'z', path: 'z.json' },
+      { name: 'x', path: 'x.json', store: 'json' },
+      { name: undefined, path: 'y.json', store: undefined },
+      { name: 'z', path: 'z.json', store: undefined },
     ]);
   });
 });
