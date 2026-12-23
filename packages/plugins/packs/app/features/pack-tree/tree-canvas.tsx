@@ -32,8 +32,6 @@ import { Button } from '../../ui.ts';
 import {
   belowOf,
   cardInView,
-  DOWN_BELOW,
-  type Direction,
   fitView,
   holdCard,
   keepInView,
@@ -97,17 +95,17 @@ export function TreeCanvas({
   readonly onSelect: (id: string) => void;
   readonly limit: number;
 }) {
-  const [direction, setDirection] = useState<Direction>('across');
   const [touch, setTouch] = useState(false);
+  // The canvas's own width decides how many columns of helpers stand under "you are here" (one on a phone).
+  const [width, setWidth] = useState(0);
   const layout = useMemo(
-    () => layoutTree(root, nodes, open, limit, here, direction),
-    [root, nodes, open, limit, here, direction],
+    () => layoutTree(root, nodes, open, limit, here, width),
+    [root, nodes, open, limit, here, width],
   );
   const counts = useMemo(() => belowOf(nodes), [nodes]);
   const frame = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(420);
-  const [width, setWidth] = useState(0);
   const [view, setView] = useState<View>({ x: 0, y: 0, scale: 1 });
   const viewRef = useRef(view);
   viewRef.current = view;
@@ -129,13 +127,6 @@ export function TreeCanvas({
       const touch = window.matchMedia?.('(pointer: coarse), (any-pointer: coarse)').matches === true;
       const phone = window.innerWidth < 600 || touch;
       const width = frame.current?.getBoundingClientRect().width ?? 0;
-      const next: Direction = width > 0 && width < DOWN_BELOW ? 'down' : 'across';
-      if (next !== measuredDirection.current) {
-        // The view of the other drawing means nothing in this one: open again.
-        measuredDirection.current = next;
-        opened.current = false;
-        setDirection(next);
-      }
       setTouch(touch);
       setWidth(Math.round(width));
       setHeight(
@@ -159,30 +150,29 @@ export function TreeCanvas({
     [size],
   );
   const opened = useRef(false);
-  const measuredDirection = useRef<Direction>('across');
   // Open once when the tree first has a size; later reads keep wherever the reader moved to.
   useEffect(() => {
     // Not for a drawing the measuring has already outdated (across, drawn before the canvas was found to be narrow): the next one is opened.
-    if (opened.current || layout.nodes.length === 0 || measuredDirection.current !== direction) return;
+    if (opened.current || layout.nodes.length === 0 || width === 0) return;
     opened.current = true;
-    setView(openView(layout, size(), here, direction));
-  }, [layout, size, here, direction]);
+    setView(openView(layout, size(), here));
+  }, [layout, size, here, width]);
   // A fresh drawing that leaves no card in the window (a read with fewer ferrets, Fold all after a long drag) opens again.
   useLayoutEffect(() => {
     const box = size();
     if (box.width <= 0 || layout.nodes.length === 0 || !opened.current) return;
-    setView(current => (cardInView(layout, current, box) ? current : openView(layout, box, here, direction)));
-  }, [layout, size, here, direction]);
+    setView(current => (cardInView(layout, current, box) ? current : openView(layout, box, here)));
+  }, [layout, size, here]);
   // The height is measured after the first drawing, so the opening view is made again, once it has settled, until the reader moves.
   useEffect(() => {
-    if (!opened.current || userMoved.current || measuredDirection.current !== direction) return;
+    if (!opened.current || userMoved.current || width === 0) return;
     // The new height is the state, not yet the DOM: the view is made for it.
-    setView(openView(layoutRef.current, { width: width > 0 ? width : size().width, height }, here, direction));
-  }, [height, width, size, here, direction]);
+    setView(openView(layoutRef.current, { width, height }, here));
+  }, [height, width, here]);
   const back = useCallback(() => {
     userMoved.current = true;
-    setView(openView(layoutRef.current, size(), here, direction));
-  }, [size, here, direction]);
+    setView(openView(layoutRef.current, size(), here));
+  }, [size, here]);
   const fit = useCallback(() => {
     userMoved.current = true;
     setView(fitView(layoutRef.current, size()));
@@ -424,7 +414,7 @@ export function TreeCanvas({
             </marker>
           </defs>
           {layout.rails.map(rail => (
-            <path d={rail.d} key={`rail-${rail.from}`} />
+            <path d={rail.d} key={`rail-${rail.from}-${rail.d}`} />
           ))}
           {layout.links.map(link => (
             <path d={link.d} key={`${link.from}-${link.to}`} markerEnd={`url(#${arrowId})`} />
