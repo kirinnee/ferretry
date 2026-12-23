@@ -114,6 +114,8 @@ export default definePlugin({
       'www.minimax.io',
       'api.moonshot.ai',
       'api.z.ai',
+      'api.mistral.ai',
+      'api.github.com',
       'localhost',
       '127.0.0.1',
     ],
