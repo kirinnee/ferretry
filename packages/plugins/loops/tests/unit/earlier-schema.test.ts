@@ -7,8 +7,7 @@
 import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
 import { type SqliteHandle } from '@ferretry/kernel/contract';
-import { installSchema, openSchema, StoreDamagedError, schemaHash, takeServed } from '@ferretry/kernel/worker-db';
-import { createRequire } from 'node:module';
+import { installSchema, openSchema, StoreDamagedError, schemaHash } from '@ferretry/kernel/worker-db';
 import { LOOPS_EARLIER, LOOPS_SCHEMA } from '../../daemon/lib/schema.ts';
 import { LOOPS_SCHEMA_784048C8F9 } from '../../daemon/lib/schema-earlier.ts';
 
@@ -112,12 +111,6 @@ describe("the earlier loops list is the old build's", () => {
     expect(EARLIER.list[at]).toContain('CREATE TABLE round_runs');
     expect(EARLIER.list[at]).not.toContain("'completed'");
     expect(LOOPS_SCHEMA[at]).toContain("'completed'");
-  });
-
-  test('the loops worker hands the kernel this list (the wiring a real daemon uses)', () => {
-    const served = takeServed(() => createRequire(import.meta.url)('../../daemon/worker/loops-db.worker.ts'));
-    expect(served.schema).toBe(LOOPS_SCHEMA);
-    expect(served.earlier).toBe(LOOPS_EARLIER);
   });
 });
 

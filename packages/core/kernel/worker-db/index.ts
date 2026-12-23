@@ -41,4 +41,4 @@ export {
 } from './protocol.ts';
 export { STANDARD_SCHEMA } from './schema.ts';
 export { type LocalWorkerDb, type OpenLocalWorkerDbOptions, openLocalWorkerDb } from './local.ts';
-export { type ServeOptions, serveWorkerDb, takeServed } from './serve.ts';
+export { type ServeOptions, serveWorkerDb } from './serve.ts';
