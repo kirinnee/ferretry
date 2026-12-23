@@ -89,7 +89,7 @@ const signalHookTrust = (
 const table = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value) && !(value instanceof Date);
 
-/** Reproduce the settings override layer before adding anything: a repeated key replaces, dotted keys set a child. */
+/** Reproduce the settings override layer before adding anything: a repeated key replaces, dotted keys set a child. Throws on no TOML. */
 function settingsHooks(flags: readonly string[]): Record<string, unknown> | undefined {
   let hooks: unknown = {};
   for (const word of launchFlagsKept(flags)) {
@@ -106,19 +106,15 @@ function settingsHooks(flags: readonly string[]): Record<string, unknown> | unde
     if (assignment.slice(0, assignment.indexOf('=')).trim() !== key) return undefined;
     // `1.0` reads as `1` here and would be written back as an integer: another hook to Codex, so the person's yes to it is lost.
     if (/\d[.eE]/u.test(assignment.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/gu, ''))) return undefined;
-    try {
-      const parsed = Bun.TOML.parse(assignment) as Record<string, unknown>;
-      if (Object.keys(parsed).length !== 1 || !table(parsed.hooks)) return undefined;
-      if (key === 'hooks') hooks = parsed.hooks;
-      else {
-        // Deeper paths or quoted dotted names cannot be reproduced as an event-array replacement safely.
-        if (!/^hooks\.[A-Za-z_]+$/u.test(key) || !table(hooks)) return undefined;
-        const event = key.slice('hooks.'.length);
-        if (Object.keys(parsed.hooks).length !== 1 || !Object.hasOwn(parsed.hooks, event)) return undefined;
-        hooks = { ...hooks, [event]: parsed.hooks[event] };
-      }
-    } catch {
-      return undefined;
+    const parsed = Bun.TOML.parse(assignment) as Record<string, unknown>;
+    if (Object.keys(parsed).length !== 1 || !table(parsed.hooks)) return undefined;
+    if (key === 'hooks') hooks = parsed.hooks;
+    else {
+      // Deeper paths or quoted dotted names cannot be reproduced as an event-array replacement safely.
+      if (!/^hooks\.[A-Za-z_]+$/u.test(key) || !table(hooks)) return undefined;
+      const event = key.slice('hooks.'.length);
+      if (Object.keys(parsed.hooks).length !== 1 || !Object.hasOwn(parsed.hooks, event)) return undefined;
+      hooks = { ...hooks, [event]: parsed.hooks[event] };
     }
   }
   return table(hooks) && Object.values(hooks).every(Array.isArray) ? hooks : undefined;
@@ -129,26 +125,23 @@ export const codexSignalArguments = (version: string | undefined, flags: readonl
   // All four events are verified in 0.170. Older/unknown binaries keep launching without unsupported overrides.
   const comparison = version === undefined ? undefined : compareVersions(version, '0.170.0');
   if (comparison !== 0 && comparison !== 1) return [];
-  // 0.170 discovers each config layer independently (hooks/src/engine/discovery.rs:156-216).
-  // File hooks already run from their own layer; copying them here leaks commands into argv and runs them twice.
-  const hooks = settingsHooks(flags);
-  if (hooks === undefined) return [];
-  const theirs = (event: SignalEvent) => (hooks[event] as readonly unknown[] | undefined) ?? [];
-  const combined: Record<string, unknown> = { ...hooks };
-  for (const event of signalEvents) combined[event] = [...theirs(event), ...CODEX_SIGNAL_HOOKS[event]];
-  // Inside the one `hooks` table: `-c hooks.state."…"` would be split at every dot of the key.
-  combined.state = signalHookTrust(event => theirs(event).length);
   try {
+    // 0.170 discovers each config layer independently (hooks/src/engine/discovery.rs:156-216).
+    // File hooks already run from their own layer; copying them here leaks commands into argv and runs them twice.
+    const hooks = settingsHooks(flags);
+    if (hooks === undefined) return [];
+    const theirs = (event: SignalEvent) => (hooks[event] as readonly unknown[] | undefined) ?? [];
+    const combined: Record<string, unknown> = { ...hooks };
+    for (const event of signalEvents) combined[event] = [...theirs(event), ...CODEX_SIGNAL_HOOKS[event]];
+    // Inside the one `hooks` table: `-c hooks.state."…"` would be split at every dot of the key.
+    combined.state = signalHookTrust(event => theirs(event).length);
     const assignment = `hooks=${tomlInline(combined)}`;
-    // The inline writer accepts JSON values; TOML dates/large integers and other opaque values must stay untouched.
-    const original = JSON.stringify(combined, (_key, value: unknown) => {
-      if (typeof value === 'number' && Number.isInteger(value) && !Number.isSafeInteger(value))
-        throw new Error('a hook integer cannot be represented unchanged');
-      return value;
-    });
-    if (JSON.stringify((Bun.TOML.parse(assignment) as Record<string, unknown>).hooks) !== original) return [];
-    return ['-c', assignment];
+    // The inline writer accepts JSON values; TOML dates and other opaque values must stay untouched. An integer too large to hold
+    // exactly is refused by the parser itself.
+    const written = (Bun.TOML.parse(assignment) as Record<string, unknown>).hooks;
+    return JSON.stringify(written) === JSON.stringify(combined) ? ['-c', assignment] : [];
   } catch {
+    // Whatever a settings item holds, it never stops a launch.
     return [];
   }
 };
