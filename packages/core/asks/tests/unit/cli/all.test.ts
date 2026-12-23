@@ -236,7 +236,7 @@ describe('fy agenda all', () => {
     expect(Buffer.byteLength(page)).toBeLessThanOrEqual(ALL_MAX_BYTES);
     expect(page).toContain('200 open topics, 200 open items');
     const shown = (page.match(/^A1\d{3} {2}/gmu) ?? []).length;
-    const hidden = Number(/Not shown: (\d+) topics with/u.exec(page)?.[1]);
+    const hidden = Number(/Not shown: (\d+) topics/u.exec(page)?.[1]);
     expect(shown).toBeGreaterThan(10);
     expect(shown + hidden).toBe(200);
     expect(page).toContain('`fy topic ls`');
@@ -389,6 +389,7 @@ describe('what the daemon really gives, and what is left out', () => {
       resolved: [
         resolvedItem('A9', 'approve the deploy', {
           resolvedAt: '2026-12-23T21:00:00.000Z',
+          ask: { kind: 'multiple-choice', options: [{ label: 'Yes' }, { label: 'No' }] },
           response: { kind: 'multiple-choice', choice: 'Yes' },
         }),
       ],
@@ -398,27 +399,29 @@ describe('what the daemon really gives, and what is left out', () => {
     expect(page).toContain('A9  approve the deploy  · he chose "Yes" · answered 2026-12-23 21:00Z');
   });
 
-  test('what he answered on the old board is not lost: a form with its answers, a task marked Done, an input, own words; before the topics, in the header', async () => {
+  test('what he answered on the old board is not lost: a form with its answers, a task marked Done, own words; before the topics, in the header', async () => {
     const answered = (id: string, subject: string, over: Record<string, unknown>) =>
       ({ ...resolvedItem(id, subject, { resolvedAt: '2026-12-23T21:10:00.000Z' }), ...over }) as never;
     const board = snapshot([], {
       sessionId: ME,
       resolved: [
         answered('A21', 'Pick the region', {
+          kind: 'form',
+          ask: { kind: 'open-question' },
           fields: [{ id: 'region', type: 'text', label: 'Which region?' }],
           response: { kind: 'form', answers: [{ id: 'region', picked: 'EU' }] },
         }),
-        answered('A22', 'Do the cleanup', {}),
-        answered('A23', 'Give the key', { kind: 'input' }),
-        answered('A24', 'Choose one', { response: { kind: 'other', answer: 'none of those, use the third' } }),
+        answered('A22', 'Do the cleanup', { kind: 'task', ask: { kind: 'task' } }),
+        answered('A24', 'Choose one', {
+          ask: { kind: 'multiple-choice', options: [{ label: 'Yes' }, { label: 'No' }] },
+          response: { kind: 'other', answer: 'none of those, use the third' },
+        }),
       ],
     });
     const page = await agendaAll(world(SIX, board).client, options());
-    expect(page).toContain('4 old-kind items he answered');
+    expect(page).toContain('3 old-kind items he answered');
     expect(page).toMatch(/A21 .*he form answered: 1\. Which region: EU/u);
-    expect(page).toMatch(/A22 .*he answered; his words: `fy transcript ferret-1 --tail`/u);
-    expect(page).toMatch(/A23 .*he filled it in/u);
-    expect(page).not.toMatch(/A23 .*he (?:chose|answered:)/u);
+    expect(page).toMatch(/A22 .*he marked it done, or answered in his own words: `fy transcript ferret-1 --tail`/u);
     expect(page).toMatch(/A24 .*none of those, use the third/u);
     expect(page.indexOf('A21')).toBeLessThan(page.indexOf('A101'));
   });
@@ -440,6 +443,18 @@ describe('what the daemon really gives, and what is left out', () => {
     expect(page).toContain('Done with an answered item? Add the round that says so: `fy topic agenda put <id>`');
   });
 
+  test('with eight answered and none open, no line says "more open": the answered ones have their own line and command', async () => {
+    const answeredItems: Item[] = Array.from({ length: 8 }, (_, at) => ({
+      id: `A7${String(10 + at)}`,
+      title: `Handled ${at}`,
+      waiting: 'ferret' as const,
+      answer: { effect: 'choose', choice: 'go' },
+    }));
+    const page = await agendaAll(world(topic(answeredItems)).client, options());
+    expect(page).not.toContain('more open');
+    expect(page).toContain('…and 2 more answered by him, not listed: fy topic agenda ls --topic A400 --state answered');
+  });
+
   test('older closed items are pointed to with the command that lists them', async () => {
     const { client } = world(topic([{ id: 'A401', title: 'One', waiting: 'owner' }]));
     const more: AllClient = {
@@ -452,24 +467,49 @@ describe('what the daemon really gives, and what is left out', () => {
     expect(page).toContain('older closed items are not listed: fy topic agenda ls --topic A400 --state closed');
   });
 
-  test('at the deadline the page prints what it has and names what it has not: one slow topic', async () => {
+  /** A client that answers like the daemon but leaves the reads `hangs` names without an answer, and ends the deadline soon after. */
+  const hanging = (hangs: (route: string, id: string | undefined) => boolean) => {
     const { client } = world(SIX);
     const reads = new AbortController();
-    // The deadline comes when every other item has been read: the topic A103 never answers.
-    let itemsRead = 0;
+    setTimeout(() => reads.abort(), 20);
     const slow: AllClient = {
-      call: async (route, request) => {
-        if (route === 'GET /v1/topics/:id' && request?.params?.id === 'A103') return await new Promise(() => undefined);
-        const answer = await client.call(route, request);
-        if (route === 'GET /v1/agendas/:id' && ++itemsRead === 7) reads.abort();
-        return answer;
-      },
+      call: async (route, request) =>
+        hangs(route, request?.params?.id) ? await new Promise(() => undefined) : await client.call(route, request),
     };
-    const page = await agendaAll(slow, options({ signal: reads.signal }));
-    expect(page).toContain('The time allowed for reading ran out');
-    expect(page).toContain('Not read in time: 1 topic');
+    return { slow, signal: reads.signal };
+  };
+
+  test('at the deadline one slow topic is named and the rest stands: "5 of 6 open topics read"', async () => {
+    const { slow, signal } = hanging((route, id) => route === 'GET /v1/topics/:id' && id === 'A103');
+    const page = await agendaAll(slow, options({ signal }));
+    expect(page).toContain('5 of 6 open topics read');
+    expect(page).toContain('Not read in time: 1 topic: A103.');
     expect(page).toContain('A107');
-    expect(page).toContain('5 open topics');
+    expect(page).not.toContain('A112');
+    // The time sentence stands right under the record sentence, not at the bottom.
+    expect(page.indexOf('The time allowed for reading ran out')).toBeLessThan(page.indexOf('5 of 6'));
+  });
+
+  test('at the deadline one hanging item does not take its topic, or the answered item beside it, with it', async () => {
+    const { slow, signal } = hanging((route, id) => route === 'GET /v1/agendas/:id' && id === 'A111');
+    const page = await agendaAll(slow, options({ signal }));
+    expect(page).toContain('6 open topics');
+    expect(page).not.toContain('open topics read');
+    expect(page).toMatch(/A107 {2}\[choice\] {2}ANSWERED by him, your turn/u);
+    expect(page).toContain('his answer: choose "keep" "but only for a week"');
+    expect(page).toContain('A111');
+    expect(page).toContain('1 item shown by title only');
+  });
+
+  test('at the deadline with every item hanging all six topics stay, the answered item too, and the count matches the page', async () => {
+    const { slow, signal } = hanging(route => route === 'GET /v1/agendas/:id');
+    const page = await agendaAll(slow, options({ signal }));
+    expect(page).toContain('6 open topics');
+    expect(page).toMatch(/A107 {2}\[choice\] {2}ANSWERED by him, your turn/u);
+    const listed = (page.match(/^ {4}A\d+ {2}\[/gmu) ?? []).length;
+    expect(listed).toBe(9);
+    expect(page).toContain('9 items shown by title only');
+    expect(page).not.toContain('his answer:');
   });
 
   test('a daemon that gave nothing before the deadline is an error, so the hook prints today’s sentence', async () => {

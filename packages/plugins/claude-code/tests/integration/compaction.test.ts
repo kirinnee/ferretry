@@ -201,15 +201,15 @@ describe('the re-read hook hands over `fy agenda all`, and falls back to todayâ€
             .catch(() => '')
         ).trim(),
       );
-      if (Number.isInteger(pid) && pid > 0) {
-        let alive = true;
-        try {
-          process.kill(pid, 0);
-        } catch {
-          alive = false;
-        }
-        should(alive).equal(false);
+      // The stand-in must have run: a missing pid file is a failure, not a pass.
+      should(Number.isInteger(pid) && pid > 0).equal(true);
+      let alive = true;
+      try {
+        process.kill(pid, 0);
+      } catch {
+        alive = false;
       }
+      should(alive).equal(false);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
