@@ -12,6 +12,7 @@ const TrySchema = z.object({
   secret: z.string().optional(),
   flow: z.string().optional(),
   ferret: z.string().optional(),
+  start: z.object({ requestId: z.string(), payload: z.string() }).optional(),
 });
 export type Try = z.infer<typeof TrySchema>;
 

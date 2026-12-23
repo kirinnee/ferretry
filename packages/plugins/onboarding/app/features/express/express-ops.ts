@@ -10,7 +10,7 @@
  *
  * THE KEY goes in the body of one request, `POST /v1/secrets`, and nowhere else: not in an error, a sentence, a log or the kept place.
  */
-import { FerretStateSchema } from '@ferretry/core-ferrets/contract';
+import { FerretStateSchema, startFingerprintText } from '@ferretry/core-ferrets/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import {
   LoginChangeOutcomeSchema,
@@ -72,17 +72,39 @@ const FerretSchema = z.object({ name: z.string().optional(), state: FerretStateS
 /** The question a ferret waits on, its words only. */
 const QuestionSchema = z.object({ question: z.object({ text: z.string() }).nullable() });
 
-/** The work, or a failure once `ms` are over. Nothing here waits for ever on a machine that went silent. */
-export async function within<T>(work: Promise<T>, ms: number, words = NO_ANSWER): Promise<T> {
+/** A piece of work on the machine that is given a time, and can be stopped. */
+export interface Run<T> {
+  /** What it came to, or a failure once the time is over. */
+  readonly answer: Promise<T>;
+  /** Asks the machine for nothing more. What was asked already may still land: `settled` says when that is over. */
+  readonly stop: () => void;
+  /** The work itself has ended, also after its time. Never fails. Only then can what it made be taken away for good. */
+  readonly settled: Promise<void>;
+}
+/** Nothing here waits for ever on a machine that went silent, and nothing it does late goes unseen. */
+export function runFor<T>(client: Client, ms: number, work: (client: Client) => Promise<T>): Run<T> {
+  let open = true;
+  const stop = (): void => {
+    open = false;
+  };
+  const line: Client = {
+    call: ((...asked: Parameters<Client['call']>) =>
+      open ? client.call(...asked) : Promise.reject(new Error(NO_ANSWER))) as Client['call'],
+  };
+  const working = work(line);
+  const settled = working.then(
+    () => undefined,
+    () => undefined,
+  );
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(words)), ms);
+    timer = setTimeout(() => {
+      stop();
+      reject(new Error(NO_ANSWER));
+    }, ms);
   });
-  try {
-    return await Promise.race([work, late]);
-  } finally {
-    clearTimeout(timer);
-  }
+  void settled.then(() => clearTimeout(timer));
+  return { answer: Promise.race([working, late]), stop, settled };
 }
 
 const NO_ANSWER = 'This computer did not answer. Check that it is awake, then try again.';
@@ -160,37 +182,63 @@ export interface Made {
   readonly secret?: string | undefined;
   readonly flow?: string | undefined;
   readonly ferret?: string | undefined;
+  /** The start that was asked for, and the proof that it was ours: how its ferret is found when the answer was lost. */
+  readonly start?: { readonly requestId: string; readonly payload: string } | undefined;
 }
 const secretsOf = async (client: Client): Promise<readonly string[]> =>
   SecretNamesSchema.parse(await client.call('GET /v1/secrets')).secrets.map(item => item.name);
 
-/** How long one clean-up may take before it is put off. */
-const UNDO_MS = 20_000;
+const codeOf = (cause: unknown): unknown => (cause as { readonly code?: unknown } | null)?.code;
+const statusOf = (cause: unknown): unknown => (cause as { readonly status?: unknown } | null)?.status;
+/** The one ferret a try started: by its id, or by the start whose answer never came. Any other ferret is somebody's own. */
+async function ferretOf(client: Client, made: Made): Promise<string | undefined> {
+  if (made.ferret !== undefined || made.start === undefined) return made.ferret;
+  const { requestId, payload } = made.start;
+  try {
+    const found = await client.call('GET /v1/ferrets/by-request/:requestId', {
+      params: { requestId },
+      query: { payload },
+      quiet: true,
+    });
+    return StartedSchema.parse(found).id;
+  } catch (cause) {
+    if (statusOf(cause) === 404) return undefined;
+    throw cause;
+  }
+}
+
 /**
  * Takes away what a try made; what is gone already counts as taken away. False when the machine could not do it now (it did not answer, or it
  * refused): nothing is taken for gone that was not seen to be.
  */
 export async function undo(client: Client, made: Made): Promise<boolean> {
-  const all = async (): Promise<boolean> => {
-    // The first read also proves that the machine answers.
-    const logins = await loginsOf(client);
-    // A sign-in the machine no longer knows has ended by itself.
+  try {
     if (made.flow !== undefined)
-      await client.call('DELETE /v1/logins/sign-in/:flowId', { params: { flowId: made.flow } }).catch(() => undefined);
-    // A ferret whose start was never answered is found by its login: nobody but Express has used that one yet.
-    const mine = (ferret: { id: string; login?: string | undefined }): boolean =>
-      ferret.id === made.ferret || (made.login !== undefined && ferret.login === made.login);
-    for (const ferret of FerretsSchema.parse(await client.call('GET /v1/ferrets', { quiet: true })))
-      if (mine(ferret) && ferret.state !== 'stopped')
-        await client.call('POST /v1/ferrets/:ferretId/stop', { params: { ferretId: ferret.id }, body: {} });
-    // The key goes only once its login is gone: a login left without its key could not even say why.
-    if (logins.some(login => login.id === made.login))
-      await changeLogin(client, { kind: 'login.remove', id: made.login ?? '' });
+      await client
+        .call('DELETE /v1/logins/sign-in/:flowId', { params: { flowId: made.flow } })
+        .catch((cause: unknown) => {
+          // Only a sign-in the machine no longer knows has ended by itself.
+          if (codeOf(cause) !== 'fleet_login_unknown') throw cause;
+        });
+    const ferret = await ferretOf(client, made);
+    if (ferret !== undefined)
+      await client.call('POST /v1/ferrets/:ferretId/stop', { params: { ferretId: ferret }, body: {} });
+    if (made.login !== undefined) {
+      const others = FerretsSchema.parse(await client.call('GET /v1/ferrets', { quiet: true })).some(
+        other => other.id !== ferret && other.login === made.login && other.state !== 'stopped',
+      );
+      // The person already works with this login somewhere else: it is theirs now, and so is its key.
+      if (others) return true;
+      // The key goes only once its login is gone: a login left without its key could not even say why.
+      if ((await loginsOf(client)).some(login => login.id === made.login))
+        await changeLogin(client, { kind: 'login.remove', id: made.login });
+    }
     if (made.secret !== undefined && (await secretsOf(client)).includes(made.secret))
       await client.call('DELETE /v1/secrets/:name', { params: { name: made.secret } });
     return true;
-  };
-  return within(all(), UNDO_MS).catch(() => false);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -457,6 +505,11 @@ export interface FirstAnswer {
 /** The first ferret itself said it cannot go on: trying again needs a NEW ferret, where a lost connection finds the same one. */
 export class FirstFerretFailed extends Error {}
 
+const sha256 = async (text: string): Promise<string> =>
+  Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))), byte =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('');
+
 /** How long the first words may take before Express says so: a cold start and a slow model, not a hang. */
 const ANSWER_MS = 180_000;
 /** How long each small thing after the answer may take. */
@@ -468,8 +521,8 @@ const askedOf = async (client: Client, ferret: string): Promise<string | undefin
   ).question?.text.trim();
 
 /**
- * Starts the first ferret on the login and waits for its first words. `requestId` makes a repeat answer the same ferret; `started` hears
- * which one it is as soon as it is there, so a try that is given up can end it.
+ * Starts the first ferret on the login and waits for its first words. `requestId` makes a repeat answer the same ferret; `noting` hears
+ * of the start before it is asked for and of its ferret as soon as it is there, so a try that is given up can end exactly that one.
  */
 export async function sayHello(
   client: Client,
@@ -477,24 +530,18 @@ export async function sayHello(
   tool: ExpressTool,
   login: string,
   requestId: string,
-  started: (ferret: string) => void = () => undefined,
+  noting: (made: Made) => void = () => undefined,
 ): Promise<FirstAnswer> {
   const runtime = await until(() => runtimeOf(client, login, tool), 500, 15_000);
   if (runtime === undefined)
     throw new Error(`${TOOL_NAME[tool]} is here, but it cannot start with ${have.name} yet. Try again.`);
   const folder = await projectFolder(client);
+  const body = { runtime: runtime.wrapper, folder, mode: 'interactive', prompt: HELLO };
+  noting({ start: { requestId, payload: await sha256(startFingerprintText(JSON.stringify(body))) } });
   const ferret = StartedSchema.parse(
-    await client.call('POST /v1/ferrets', {
-      body: {
-        runtime: runtime.wrapper,
-        folder,
-        mode: 'interactive',
-        prompt: HELLO,
-      },
-      headers: { 'x-fy-request-id': requestId },
-    }),
+    await client.call('POST /v1/ferrets', { body, headers: { 'x-fy-request-id': requestId } }),
   ).id;
-  started(ferret);
+  noting({ ferret });
   const ferretNow = async () =>
     FerretSchema.parse(await client.call('GET /v1/ferrets/:ferretId', { params: { ferretId: ferret }, quiet: true }));
   const tooLong = `${have.name} did not answer within 3 minutes. It may be busy. Try again.`;
@@ -527,8 +574,8 @@ export async function sayHello(
   );
   if (words === undefined) throw new Error(tooLong);
   // Only a runtime that answered becomes the default. The answer is there: neither this nor the name may spoil it or hold it up.
-  await within(keepDefault(client, runtime.name), AFTER_MS).catch(() => undefined);
-  const name = await within(ferretNow(), AFTER_MS).then(
+  await runFor(client, AFTER_MS, line => keepDefault(line, runtime.name)).answer.catch(() => undefined);
+  const name = await runFor(client, AFTER_MS, ferretNow).answer.then(
     now => now.name,
     () => undefined,
   );

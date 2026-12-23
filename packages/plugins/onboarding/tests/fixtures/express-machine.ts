@@ -74,16 +74,19 @@ export function helloMachine({
   defaultRuntime = null,
   others = [],
   folderTaken = false,
+  busy = false,
 }: {
   readonly hello?: Hello;
   readonly defaultRuntime?: string | null;
   readonly others?: readonly { readonly name: string; readonly available: boolean }[];
   readonly folderTaken?: boolean;
+  /** Somebody already works on the login Express made. */
+  readonly busy?: boolean;
 } = {}) {
   const starts: { body: unknown; requestId: string | undefined }[] = [];
   const defaults: unknown[] = [];
   const stops: string[] = [];
-  const running = new Set<string>();
+  const running = new Set<string>(busy ? ['theirs-too'] : []);
   const machine = expressMachine('ok');
   let installed = false;
   const words = {
@@ -106,7 +109,12 @@ export function helloMachine({
     subscribe: () => () => undefined,
     call: async (
       route: string,
-      init: { params?: Record<string, string>; body?: unknown; headers?: Record<string, string> } = {},
+      init: {
+        params?: Record<string, string>;
+        query?: Record<string, string>;
+        body?: unknown;
+        headers?: Record<string, string>;
+      } = {},
     ): Promise<unknown> => {
       switch (route) {
         case 'GET /v1/runtimes/setup/scan':
@@ -162,6 +170,12 @@ export function helloMachine({
           starts.push({ body: init.body, requestId: init.headers?.['x-fy-request-id'] });
           running.add(`f${starts.length}`);
           return { id: `f${starts.length}` };
+        case 'GET /v1/ferrets/by-request/:requestId': {
+          const at = starts.findIndex(start => start.requestId === init.params?.requestId);
+          if (at < 0 || (init.query?.payload ?? '').length !== 64)
+            throw Object.assign(new Error('none'), { status: 404 });
+          return { id: `f${at + 1}`, name: 'juniper' };
+        }
         case 'GET /v1/ferrets':
           // Another ferret, on another login: nobody may stop it.
           return [
