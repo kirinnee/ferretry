@@ -16,7 +16,7 @@ import { breakdownRows } from './breakdown.ts';
 import type { CostRead } from './assemble.ts';
 import type { TimeAnalyzer } from './analyzer.ts';
 import { finishedTime, foldState, splitTotalKey, type TimeFold } from './fold.ts';
-import { failuresOf, foldSpans, type Span } from './spans.ts';
+import { failuresOf, foldSpans, replayEnd, type Round, type Span } from './spans.ts';
 
 /**
  * THE PACK TIMELINE: a lead and everything under it, one lane per ferret. Each lane is the ferret's own Time fold (the very read
@@ -45,8 +45,8 @@ interface Lane {
 
 /**
  * A live ferret's folded lane, worked out from ONE state of its fold. Between two looks at a ferret that did not move only its newest
- * span grows (to the clock), so the rest of the fold is the same as long as that span was never joined to its neighbour: its pair is
- * then never picked in any round, the pairs before it keep their order, and only the newest span itself is new.
+ * span grows (to the clock). The fold records, per round, where that span's pair sorted; the next look replays just that chain
+ * ({@link replayEnd}) and the rest of the lane is the same, as long as the pair would still sort in the same place.
  */
 interface Memo {
   readonly key: string;
@@ -56,8 +56,11 @@ interface Memo {
   readonly length: number;
   readonly before: Span | undefined;
   readonly end: Span;
-  /** The folded lane; its last span is `end` itself. */
+  /** The folded lane. */
   readonly spans: readonly Span[];
+  /** The rounds of the strict fold and, when the lane was cut again, of the second one. */
+  readonly strict: readonly Round[];
+  readonly loose: readonly Round[] | undefined;
   readonly bytes: number;
 }
 
@@ -185,9 +188,11 @@ interface LaneRead {
 }
 
 /** Folds strictly first (waiting is never joined with working); what is still over its share is folded as Time folds: the longest kind wins, failures are kept. */
-function foldLane(spans: readonly Span[], cap: number): Span[] {
-  const strict = foldSpans(spans, 0, cap, false, true);
-  return strict.length <= cap ? strict : foldSpans(strict, 0, cap, false);
+function foldLane(spans: readonly Span[], cap: number, rounds?: { strict: Round[]; loose?: Round[] }): Span[] {
+  const strict = foldSpans(spans, 0, cap, false, true, rounds?.strict);
+  if (strict.length <= cap) return strict;
+  if (rounds !== undefined) rounds.loose = [];
+  return foldSpans(strict, 0, cap, false, false, rounds?.loose);
 }
 
 const UNREAD_COST = 'Not read yet, so its cost is not known.';
@@ -413,12 +418,12 @@ export class TimePackAnalyzer {
   }
 
   /** The lane's spans folded to what a lane keeps; a running ferret whose fold did not move since the last look is not folded again. */
-  #folded_(ferret: string, key: string, fold: TimeFold, spans: readonly Span[]): Span[] {
+  #laneSpans(ferret: string, key: string, fold: TimeFold, spans: readonly Span[]): Span[] {
     const cap = TIME_PACK_LIMITS.lanePieces;
     const end = spans.at(-1);
     const state = foldState(fold);
     const memo = this.#cache.memo(ferret, key, state);
-    if (
+    const same =
       memo !== undefined &&
       end !== undefined &&
       memo.length === spans.length &&
@@ -426,12 +431,16 @@ export class TimePackAnalyzer {
       end.kind === memo.end.kind &&
       end.waiting === memo.end.waiting &&
       end.from === memo.end.from &&
-      end.to >= memo.end.to
-    )
-      return [...memo.spans.slice(0, -1), end];
+      end.to >= end.from;
+    if (same) {
+      const first = replayEnd(memo.strict, true, end);
+      const newest = first === undefined || memo.loose === undefined ? first : replayEnd(memo.loose, false, first);
+      if (newest !== undefined) return [...memo.spans.slice(0, -1), newest];
+    }
     this.#folded += 1;
-    const folded = foldLane(spans, cap);
-    if (end !== undefined && spans.length > cap && folded.at(-1) === end)
+    const rounds: { strict: Round[]; loose?: Round[] } = { strict: [] };
+    const folded = foldLane(spans, cap, rounds);
+    if (end !== undefined && spans.length > cap)
       this.#cache.remember(ferret, {
         key,
         state,
@@ -439,6 +448,8 @@ export class TimePackAnalyzer {
         before: spans.at(-2),
         end,
         spans: folded,
+        strict: rounds.strict,
+        loose: rounds.loose,
         bytes: 1_024 + SPAN_BYTES * folded.length,
       });
     return folded;
@@ -495,7 +506,7 @@ export class TimePackAnalyzer {
       const lane: Lane = {
         startedAt: fold.startedAt,
         clock: fold.clock,
-        spans: this.#folded_(member.id, key, advanced.fold, fold.spans),
+        spans: this.#laneSpans(member.id, key, advanced.fold, fold.spans),
         totals: Object.entries(fold.totals)
           .map(([totalKey, ms]) => ({ ...splitTotalKey(totalKey), ms }))
           .filter(row => row.ms > 0)

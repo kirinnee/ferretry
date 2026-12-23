@@ -55,6 +55,47 @@ function joined(a: Span, b: Span): Span {
   };
 }
 
+/** The sort key of a pair that may join: a pair of two kinds, then its width, then its place. */
+type PairKey = readonly [unlike: number, size: number, index: number];
+
+const keyBefore = (a: PairKey, b: PairKey): boolean =>
+  a[0] < b[0] || (a[0] === b[0] && (a[1] < b[1] || (a[1] === b[1] && a[2] < b[2])));
+
+/**
+ * What one round of {@link foldSpans} did with the pair that holds the NEWEST span, the only one whose key moves while that span
+ * grows: the span before it, where it sorted (the pairs just before and after it), and whether it was joined. Every other pair keeps
+ * its key, so while the newest span's pair stays between the same two neighbours the round picks exactly the same pairs.
+ */
+export interface Round {
+  readonly left: Span;
+  /** The pair was a candidate at all (strict folds skip a waiting span next to a working one). */
+  readonly eligible: boolean;
+  readonly picked: boolean;
+  readonly index: number;
+  readonly low: PairKey | undefined;
+  readonly high: PairKey | undefined;
+}
+
+/**
+ * The newest span of a fold again, after it grew, as the rounds that were recorded would have made it: the span itself, or the one it
+ * was joined into by the last round. `undefined` when any round would now have ordered its pair differently (then fold again).
+ */
+export function replayEnd(rounds: readonly Round[], strict: boolean, end: Span): Span | undefined {
+  let newest = end;
+  for (const round of rounds) {
+    const { left } = round;
+    const eligible = !strict || left.waiting === newest.waiting;
+    if (eligible !== round.eligible) return undefined;
+    if (eligible) {
+      const key: PairKey = [sameKind(left, newest) ? 0 : 1, width(left) + width(newest), round.index];
+      if (round.low !== undefined && !keyBefore(round.low, key)) return undefined;
+      if (round.high !== undefined && !keyBefore(key, round.high)) return undefined;
+    }
+    if (round.picked) newest = joined(left, newest);
+  }
+  return newest;
+}
+
 /**
  * Folds neighbours until every span is at least `minWidth` wide where a neighbour of its own kind allows it, then until at most
  * `cap` remain. A pair of one kind is always merged before a pair of two; the totals live apart and never change, so folding
@@ -67,6 +108,8 @@ export function foldSpans(
   keepLast: boolean,
   /** Never join a waiting span with a working one: past the cap rather than that (Pack's lanes). */
   strict = false,
+  /** Filled with what each round did with the newest span's pair (see {@link Round}); only for a fold that keeps no span apart. */
+  rounds?: Round[],
 ): Span[] {
   const out: Span[] = [];
   for (const [index, span] of spans.entries()) {
@@ -110,6 +153,20 @@ export function foldSpans(
       merge[index] = 1;
       merged += 1;
       excess -= 1;
+    }
+    if (rounds !== undefined && !keepLast && count >= 2) {
+      const at = count - 2;
+      const eligible = !strict || (current[at] as Span).waiting === (current[count - 1] as Span).waiting;
+      const place = eligible ? order.indexOf(at) : -1;
+      const keyAt = (index: number): PairKey => [unlike[index] as number, size[index] as number, index];
+      rounds.push({
+        left: current[at] as Span,
+        eligible,
+        picked: merge[at] === 1,
+        index: at,
+        low: place > 0 ? keyAt(order[place - 1] as number) : undefined,
+        high: place >= 0 && place < order.length - 1 ? keyAt(order[place + 1] as number) : undefined,
+      });
     }
     if (merged === 0) break;
     const next: Span[] = [];
