@@ -45,7 +45,8 @@ describe('every settings tab says something while its machine fails to answer', 
       for (const tab of TABS) {
         const app = await bootApp({ surfaces: generated.surfaces, machines: [MACHINE], path: pathOf(tab), reads });
         try {
-          await settle();
+          // A tab whose view loads on first use (a dynamic import) needs a few more turns before it draws anything of its own.
+          for (let turn = 0; turn < 8 && !says(app.view.container); turn += 1) await settle();
           if (!says(app.view.container)) empty.push(`${tab.plugin}/${tab.id} (${tab.label})`);
         } finally {
           await app.view.unmount();
