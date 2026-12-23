@@ -155,7 +155,6 @@ export function ferretsAdapter(ferrets: FerretsApi): RoundFerrets {
     stop: async (ferret, reason) => {
       await ferrets.stop(ferret as FerretId, 'polite', reason);
     },
-    leadExists: async lead => (await ferrets.get(lead as FerretId)) !== undefined,
     leadStanding: lead => leadStandingOf(ferrets, lead),
   };
 }

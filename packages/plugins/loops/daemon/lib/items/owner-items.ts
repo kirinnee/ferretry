@@ -227,14 +227,15 @@ export class OwnerItems {
         if (full === undefined || card?.kind !== 'watch') return;
         if (wanted.has(`${card.task}:${card.digest}`)) return;
         const now = await this.deps.watches.read(card.task);
-        // The folder cannot be read now (records still loading, a lead archived): neither the approved one nor another one. The item
-        // is left exactly as it is; nobody is told anything false.
-        if (now?.state === 'active' && now.folder === undefined) return;
-        // A watch still waiting for a yes whose lead is gone: nobody is asked for it any more and nobody is told; the item closes. A lead not known yet leaves it alone.
+        // The lead is asked FIRST: a watch still waiting for a yes whose lead is gone (in a complete roster) is asked about by nobody: its item
+        // closes silently. A lead not known yet leaves the item exactly as it is.
         const leadNow =
           now?.state === 'active' && now.approval === 'pending' ? await this.deps.leadStanding(now.lead) : 'live';
         if (leadNow === 'unknown') return;
         if (leadNow === 'gone') return await this.close(asks, row, { reason: 'withdrawn' }, 'closed-watch');
+        // Then the folder: one that cannot be read now is neither the approved one nor another one. The item is left exactly as it is;
+        // nobody is told anything false.
+        if (now?.state === 'active' && now.folder === undefined) return;
         // The message follows the state NOW: an approved watch is approved whichever digest this item was for (A, then B, then A again).
         const how =
           now === undefined || now.state !== 'active'
