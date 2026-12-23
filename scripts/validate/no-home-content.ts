@@ -182,6 +182,9 @@ export const loadHome = (home: string): HomeLines => {
 
 export const MIN_NAME = 4;
 
+/** What a name is compared as: lower case, and a space, `-`, `_` or `.` between words all the same (a label `Zebrafish Main` and a file `zebrafish-main.json`). */
+export const canon = (text: string): string => text.toLowerCase().replace(/[\s_.-]+/gu, ' ');
+
 /** The value after `label:`: quoted (`"` or `'`) or plain up to a comment. Nothing else of the line is kept. */
 const fieldValue = (rest: string): string | undefined => {
   const text = rest.trim();
@@ -215,7 +218,7 @@ const NAME_FOLDERS = [
 export const loadNames = (home: string): string[] => {
   const names = new Set<string>();
   const add = (raw: string | undefined): void => {
-    const text = raw?.trim().toLowerCase().replace(/\s+/gu, ' ');
+    const text = raw === undefined ? undefined : canon(raw.trim()).trim();
     if (text === undefined || text.length < MIN_NAME || text.length > 80 || /\p{Cc}/u.test(text)) return;
     if (
       (text.match(/[\p{L}\p{N}]/gu)?.length ?? 0) < MIN_NAME ||
@@ -254,16 +257,14 @@ export const nameRegex = (names: readonly string[]): RegExp | undefined =>
     : new RegExp(
         `(?<![\\p{L}\\p{N}])(?:${[...names]
           .sort((a, b) => b.length - a.length)
-          .map(name => name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&').replace(/ /gu, '[ \\t]+'))
+          .map(name => name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&').replace(/ /gu, '[\\s_.-]+'))
           .join('|')})(?![\\p{L}\\p{N}])`,
         'iu',
       );
 
 /** Every different name a line holds, lower case (the line is never kept). */
 export const namesIn = (text: string, names: RegExp): string[] => [
-  ...new Set(
-    [...text.matchAll(new RegExp(names.source, 'giu'))].map(found => found[0].toLowerCase().replace(/\s+/gu, ' ')),
-  ),
+  ...new Set([...text.matchAll(new RegExp(names.source, 'giu'))].map(found => canon(found[0]))),
 ];
 
 /** Where a made-up key belongs to the story: scenes, fixtures, tests and docs. A key-shaped line elsewhere is not looked at. */
@@ -632,12 +633,23 @@ const baseLinesOf = async (trees: readonly string[], forms_: readonly string[]):
 /** Which of the names stand anywhere in the base trees (an ordinary word of the product): one `git grep -o`, names on stdin. */
 const namesInBase = async (trees: readonly string[], names: readonly string[]): Promise<Set<string>> => {
   if (trees.length === 0 || names.length === 0) return new Set();
+  // A name stands in the base when its words appear in a file, written with a space, `-`, `_` or `.` between them, or in a path.
+  const patterns = [...new Set(names.flatMap(name => [' ', '-', '_', '.'].map(sep => name.replaceAll(' ', sep))))];
   const { lines, code } = await gitLines(
     ['grep', '-o', '-h', '-w', '-i', '-F', '-I', '--no-color', '-f', '-', ...trees, '--'],
-    `${names.join('\n')}\n`,
+    `${patterns.join('\n')}\n`,
   );
   if (code > 1) throw new Error(`git grep failed (exit ${code})`);
-  return new Set(lines.map(line => line.trim().toLowerCase()));
+  const found = new Set(lines.map(line => canon(line.trim())));
+  const missing = names.filter(name => !found.has(name));
+  const first = trees[0];
+  const asPath = missing.length === 0 || first === undefined ? undefined : nameRegex(missing);
+  if (asPath !== undefined && first !== undefined) {
+    const listed = await gitLines(['ls-tree', '-r', '--name-only', first]);
+    if (listed.code !== 0) throw new Error(`git ls-tree failed (exit ${listed.code})`);
+    for (const path of listed.lines) for (const name of namesIn(path, asPath)) found.add(name);
+  }
+  return found;
 };
 
 const isCommit = async (rev: string): Promise<boolean> =>
@@ -869,6 +881,7 @@ export const judgeSources = async (
       : [
           ...new Set([
             ...warnings.map(warning => warning.name),
+            ...found.notCompared.flatMap(skipped => namesIn(skipped.path, pattern)),
             ...[...all.map(hit => hit.label), ...homeTexts].flatMap(text => namesIn(text, pattern)),
           ]),
         ];

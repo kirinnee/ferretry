@@ -795,13 +795,14 @@ test('REAL push: a file named after a login says "a file whose name holds one", 
   expect(run.code).toBe(0); // a warning, never red
   expect(run.out).toContain('a file whose name holds one of your logins or runtimes:1');
   expect(run.out.toLowerCase()).not.toContain('zebrafish');
-  // a picture cannot be read: it is said, and still without the name
+  // a picture cannot be read: it is said, and still without the name (in a world where no path with the name is public yet)
+  const other = namesWorld();
   commit(
-    w,
+    other,
     { 'scenes/zebrafish-main.png': new Uint8Array([137, 80, 78, 71, 0, 1, 2, 3, 0, 0, 255, 0]) },
     'add a picture',
   );
-  const second = push(w, 'origin', 'HEAD:refs/heads/tmp/scene2');
+  const second = push(other, 'origin', 'HEAD:refs/heads/tmp/scene2');
   expect(second.out).toContain('not compared: a file whose name holds one of your logins or runtimes (binary)');
   expect(second.out.toLowerCase()).not.toContain('zebrafish');
 });
@@ -906,9 +907,13 @@ test('pure parts: keyShaped says yes only for key shapes and long random runs th
 
 /** A login file as the app writes it: built, checked and written through the schema the daemon reads it with. */
 const loginFile = (label: string): string =>
-  Bun.YAML.stringify(JSON.parse(JSON.stringify(LoginFileSchema.parse({ harness: 'claude-code', label }))));
+  Bun.YAML.stringify(JSON.parse(JSON.stringify(LoginFileSchema.parse({ harness: 'claude-code', label }))), null, 2);
 const runtimeFile = (label: string): string =>
-  Bun.YAML.stringify(JSON.parse(JSON.stringify(RuntimeFileSchema.parse({ login: 'main', profile: 'default', label }))));
+  Bun.YAML.stringify(
+    JSON.parse(JSON.stringify(RuntimeFileSchema.parse({ login: 'main', profile: 'default', label }))),
+    null,
+    2,
+  );
 
 test('the label of a real login or runtime file is looked for, with @, + and a middle dot in it, in a REAL push', () => {
   const w = world();
