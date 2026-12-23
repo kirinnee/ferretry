@@ -3821,3 +3821,47 @@ describe('the voice stream: the time from the last word to the send is the pause
     expect(r.transcribed.at(-1)).toBeGreaterThanOrEqual(44_000);
   });
 });
+
+// ─── ECHO SHIFT: "near the reply" is read from the page's own `heard` marks, so sound the phone lost while the reply played
+// cannot move it. The same answer, said the same time after the reply ends, ends the same way whatever was lost. ──────────────
+describe('near the reply, from the page’s own marks (a device on the audio timeline)', () => {
+  const LINE = 'Shall I repaint the small shed in dark green, or would you rather keep the plain grey boards?';
+  const ANSWER = 'Keep the plain grey boards.';
+  const machine = (): NonNullable<StreamParts['reply']> => ({
+    view: async () => ({ state: 'ready' }) as Awaited<ReturnType<NonNullable<StreamParts['reply']>['view']>>,
+    warm: async () => undefined,
+    speak: async text => ({ samples: new Float32Array(text.length * 1_600).fill(0.5), speakMs: 10 }),
+  });
+  /** The person says ANSWER `gapMs` after the reply's last heard unit; the phone lost `lostMs` of sound while it played. */
+  const ended = async (gapMs: number, lostMs: number, timeline = true) => {
+    const r = await rig({
+      engine: { transcribe: async () => ({ text: ANSWER, decodeMs: 1, realTimeFactor: 0 }) },
+      reply: machine(),
+    });
+    r.start({ ...chat, reply: 'machine', ...(timeline ? { timeline: 1 } : {}) });
+    await r.talk(600);
+    r.stream.fromClient(encodeSpeakFrame({ t: 'speak', id: 0, text: LINE }));
+    await r.talk(2_000, { heard: true });
+    for (let at = 0; at < lostMs; at += 40) await r.clock.advance(40); // the clock runs, the phone makes no unit
+    await r.talk(LINE.length * 100 - 2_000 - lostMs, { heard: true });
+    await r.talk(gapMs);
+    await r.talk(1_500, { loud: true });
+    await r.talk(3_000);
+    return r.snapshot().last;
+  };
+  const GAPS = [500, 1_000, 1_500, 2_500, 3_500, 4_500] as const;
+
+  test.each(GAPS)('after %i ms, every amount of lost sound gives the same end', async gap => {
+    const ends = [];
+    for (const lost of [0, 1_000, 2_000, 3_000]) {
+      const last = await ended(gap, lost);
+      ends.push(`${last?.outcome}${last?.code === undefined ? '' : ` ${last.code}`}`);
+    }
+    expect(ends).toEqual(Array(4).fill(gap <= 1_500 ? 'dropped echo' : 'sent'));
+  });
+
+  test('a device with no timeline keeps today’s way: the daemon’s own projection', async () => {
+    const last = await ended(500, 0, false);
+    expect(last).toMatchObject({ outcome: 'dropped', code: 'echo' });
+  });
+});
