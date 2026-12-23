@@ -4,6 +4,7 @@
  * Claude is a STAND-IN (scripts/morning-walk/standin.ts): every result says so.
  */
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Glob } from 'bun';
@@ -1672,6 +1673,94 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         }
       },
     );
+
+  // ── S50: the approval of a repository's files shows its commands BEFORE Approve (4576) ───────────────────────────────────────────
+  if (wanted('S50'))
+    await rig.step('S50', `REPO FILES APPROVAL: commands shown before Approve (${STANDIN})`, async api => {
+      const repo = join(m.parent, 'made-up-repo');
+      mkdirSync(join(repo, '.claude'), { recursive: true });
+      spawnSync('git', ['init', '-q', repo]);
+      writeFileSync(
+        join(repo, '.claude', 'settings.json'),
+        JSON.stringify({
+          hooks: {
+            PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'echo made-up-hook-one' }] }],
+            Stop: [{ hooks: [{ type: 'command', command: 'echo made-up-hook-two' }] }],
+          },
+        }),
+      );
+      const r = await rig.fy(m, [
+        'new',
+        '--runtime',
+        'claude-default',
+        '--cwd',
+        repo,
+        '--name',
+        'Repo Ferret',
+        'Say hello.',
+      ]);
+      api.seen(`fy new in a folder with hooks: exit ${r.code}: ${flat(r.out + r.err).slice(0, 400)}`);
+      await sleep(5000);
+      for (const ph of both) {
+        await ph.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`, { waitUntil: 'domcontentloaded' });
+        await sleep(4500);
+        const t = flat(await bodyText(ph));
+        api.seen(`[${ph.tag}] agenda: ${t.slice(t.indexOf('Requests'), t.indexOf('Requests') + 500)}`);
+        api.picture(await rig.shot(ph, 'S50-agenda'));
+        await ph.page
+          .getByText(/Approve .*commands?|repository|commands in/iu)
+          .first()
+          .click({ timeout: 6000 })
+          .catch(e => rig.log(`open ask: ${String(e).slice(0, 80)}`));
+        await sleep(3500);
+        const t2 = flat(await bodyText(ph));
+        const iCmd = t2.search(/made-up-hook-one/u);
+        const iBtn = t2.search(/Approve|Allow/u);
+        api.seen(
+          `[${ph.tag}] ask open (${ph.page.url().replace(m.daemonId, '<d>')}): commands shown: ${iCmd >= 0}; position of first command ${iCmd}, of the first Approve/Allow word ${iBtn}; text: ${t2.slice(Math.max(0, t2.indexOf('Approve') - 300), t2.indexOf('Approve') + 500)}`,
+        );
+        api.picture(await rig.shot(ph, 'S50-ask-open'));
+      }
+    });
+
+  // ── S51: Allow on a held change asks for the passkey and the change takes effect (4553) ─────────────────────────────────────────
+  if (wanted('S51'))
+    await rig.step('S51', `ALLOW ON A HELD CHANGE: one passkey, then in effect (${STANDIN})`, async api => {
+      const tight = await rig.fy(m, ['login', 'budget', 'walk', '--daily-trigger', '5', '--daily-hard', '10']);
+      api.seen(`budget set (a tightening): exit ${tight.code} ${flat(tight.out + tight.err).slice(0, 160)}`);
+      await sleep(3000);
+      const loose = await rig.fy(m, ['login', 'budget', 'walk', '--clear']);
+      api.seen(`budget cleared (a loosening, held): exit ${loose.code} ${flat(loose.out + loose.err).slice(0, 260)}`);
+      await sleep(4000);
+      const st0 = await rig.api(m, 'GET', '/v1/config/status');
+      api.seen(`held before Allow: ${flat(st0.text).slice(0, 260)}`);
+      for (const ph of [desk]) {
+        for (const path of ['/agenda', '/']) {
+          await ph.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}${path}`, {
+            waitUntil: 'domcontentloaded',
+          });
+          await sleep(4500);
+          const t = flat(await bodyText(ph));
+          api.seen(
+            `[${ph.tag}] page ${path}: ${/Allow/u.test(t)} (an Allow button word on it); text: ${t.slice(0, 500)}`,
+          );
+          api.picture(await rig.shot(ph, 'S51-held-card'));
+          const allow = ph.page.getByRole('button', { name: /^Allow/u }).first();
+          if (await allow.isVisible().catch(() => false)) {
+            await allow.click({ timeout: 5000 }).catch(e => rig.log(`allow click: ${String(e).slice(0, 80)}`));
+            await sleep(2500);
+            api.seen(`[${ph.tag}] right after Allow: ${flat(await bodyText(ph)).slice(0, 700)}`);
+            api.picture(await rig.shot(ph, 'S51-after-allow'));
+            await sleep(6000);
+            break;
+          }
+        }
+      }
+      const st1 = await rig.api(m, 'GET', '/v1/config/status');
+      api.seen(`held after Allow: ${flat(st1.text).slice(0, 260)}`);
+      const bud = await rig.api(m, 'GET', '/v1/usage/budgets');
+      api.seen(`budget in effect after Allow: ${flat(bud.text).slice(0, 300)}`);
+    });
 
   // ── S12 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
   if (wanted('S12'))
