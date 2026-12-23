@@ -9,6 +9,8 @@ export interface TestResult {
   /** `describe > … > it`, exactly as Bun prints it after `(fail)`. */
   readonly name: string;
   readonly failed: boolean;
+  /** A skipped or todo test (a `<skipped/>` child): it did NOT run, and is never counted as passed. */
+  readonly skipped: boolean;
 }
 
 export const decode = (text: string): string =>
@@ -32,8 +34,8 @@ export const attribute = (tag: string, name: string): string | undefined => {
 export function parseJunit(xml: string): TestResult[] {
   const results: TestResult[] = [];
   const suites: string[] = [];
-  let open: { file: string; name: string; failed: boolean } | null = null;
-  for (const match of xml.matchAll(/<(\/?)(testsuite|testcase|failure|error)\b([^>]*?)(\/?)>/gu)) {
+  let open: { file: string; name: string; failed: boolean; skipped: boolean } | null = null;
+  for (const match of xml.matchAll(/<(\/?)(testsuite|testcase|failure|error|skipped)\b([^>]*?)(\/?)>/gu)) {
     const [, closing, tag, body = '', selfClosing] = match;
     if (tag === 'testsuite') {
       if (closing) suites.pop();
@@ -46,10 +48,11 @@ export function parseJunit(xml: string): TestResult[] {
       }
       const name = [...suites.slice(1), attribute(body, 'name') ?? ''].join(' > ');
       const file = attribute(body, 'file') ?? '';
-      if (selfClosing) results.push({ file, name, failed: false });
-      else open = { file, name, failed: false };
+      if (selfClosing) results.push({ file, name, failed: false, skipped: false });
+      else open = { file, name, failed: false, skipped: false };
     } else if (!closing && open) {
-      open.failed = true;
+      if (tag === 'skipped') open.skipped = true;
+      else open.failed = true;
     }
   }
   return results;

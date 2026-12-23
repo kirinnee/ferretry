@@ -434,6 +434,8 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
   for (const part of parts) if (part.command === undefined) options.log(`➖ ${part.id}: ${part.skipped ?? ''}`);
 
   const results = new Map<string, Result>();
+  /** Parts that could not even start: they leave no result, and count as ended for the preflight that waits to be alone. */
+  const notStarted = new Set<string>();
   const running = new Map<string, Promise<void>>();
   let loadMax = 0;
   let memMin: number | undefined;
@@ -472,6 +474,7 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
       // A part that cannot even start leaves no result: the table says NOT RUN and the run is red.
       closeSync(fd);
       options.log(`❌ ${part.id} could not start: ${error instanceof Error ? error.message : String(error)}`);
+      notStarted.add(part.id);
       return;
     }
     running.set(
@@ -569,7 +572,9 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
   const watcher = setInterval(() => {
     if (!existsSync(quietWaits) || existsSync(quiet)) return;
     const others = parts.filter(part => part.command !== undefined && part.id !== first?.id);
-    if (waiting.length === 0 && others.every(part => results.has(part.id))) writeFileSync(quiet, '');
+    // A part that could not even start is as ended as one that ran to its end: waiting for it would hold the preflight for its whole limit.
+    if (waiting.length === 0 && others.every(part => results.has(part.id) || notStarted.has(part.id)))
+      writeFileSync(quiet, '');
   }, 500);
   while (waiting.length > 0) {
     const load = options.load();

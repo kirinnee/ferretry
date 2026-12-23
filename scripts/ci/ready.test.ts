@@ -309,6 +309,20 @@ describe('a preflight that must be alone', () => {
     expect(run.verdict.ok).toBe(true);
   });
 
+  test('a part that could not even start counts as ended: the preflight is told it is alone, it does not wait for its whole limit', async () => {
+    const parts: Part[] = [
+      part(
+        'preflight',
+        `touch "$FY_READY_QUIET_DIR/preflight-waits"; for i in $(seq 1 400); do [ -e "$FY_READY_QUIET_DIR/quiet" ] && break; sleep 0.05; done; test -e "$FY_READY_QUIET_DIR/quiet" && echo "✅ READY"`,
+        { mustSay: /✅ READY/u },
+      ),
+      // a command that does not exist: Bun.spawn throws, the part leaves no result
+      { id: 'sit', title: 'SIT', start: 'beside', command: ['/no/such/ready-test-command'] },
+    ];
+    const run = await runParts(parts, { ...rig(), load: () => 99 });
+    expect(run.verdict.red).toEqual(['sit']);
+  });
+
   test('a check whose preflight never asks writes neither file: it adds no second', async () => {
     const run = await runParts(allGreen(), rig());
     expect(run.verdict.ok).toBe(true);

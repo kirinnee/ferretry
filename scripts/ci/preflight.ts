@@ -679,6 +679,8 @@ const main = async (): Promise<number> => {
     branchesLeft -= 1;
     if (branchesLeft === 0) allEnded();
   };
+  /** Every red group of the run (`<tier>:<group>`), so that a run with more than a few red groups is red at once, not load. */
+  const redGroups: string[] = [];
   /** What load alone made red: `green alone, red beside others: ...`, printed again at the end of the run. */
   const greenAlone: string[] = [];
   const tierBranch = async (tier: Tier): Promise<string[]> => {
@@ -706,6 +708,7 @@ const main = async (): Promise<number> => {
           finished.add(g);
           if (code !== 0) {
             failed.push(g);
+            redGroups.push(`${tier}:${g}`);
             // At once: a run that is killed later still keeps what it had.
             const to = keep(log, `${tier}-${g}.log`);
             if (to !== undefined) keptGroups.set(`${tier}:${g}`, to);
@@ -724,7 +727,7 @@ const main = async (): Promise<number> => {
     // A red group is run once more, alone, with the same bunfig and flags; BOTH results are printed (rules and refusals: rerun-alone.ts).
     const again = new Map<string, string>();
     for (const g of [...failed]) {
-      const out = rerunAlone({ tier, group: g, consoleLog: `coverage/preflight/${tier}-${g}.log` });
+      const out = rerunAlone({ tier, group: g, consoleLog: `coverage/preflight/${tier}-${g}.log` }, redGroups.length);
       console.log(
         `${out.verdict.kind === 'green-alone' ? '🔁' : '❌'} ${tier} group ${g}, run again alone:\n   ${out.verdict.words}`,
       );
