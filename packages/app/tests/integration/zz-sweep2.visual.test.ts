@@ -54,6 +54,7 @@ const collect = (): Item[] => {
   const width = window.innerWidth;
   const height = window.innerHeight;
   for (const el of document.body.querySelectorAll<HTMLElement>('*')) {
+    if (el.closest('.fy-main') === null) continue;
     if (el.closest('svg') !== null || el.matches(':disabled, [aria-disabled="true"], [aria-hidden="true"], .sr-only'))
       continue;
     const own = [...el.childNodes]
