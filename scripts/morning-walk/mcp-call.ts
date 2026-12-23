@@ -43,7 +43,17 @@ if (mode === 'list') {
   const want = new Set((rest[0] ?? '').split(','));
   const all = (await rpc('tools/list')) as { result?: { tools?: { name: string; inputSchema?: unknown }[] } };
   for (const t of all.result?.tools ?? [])
-    if (want.has(t.name)) console.log(`MCP schema ${t.name} ${JSON.stringify(t.inputSchema)}`);
+    if (want.has(t.name)) {
+      const sc = t.inputSchema as {
+        properties?: Record<string, { type?: string; enum?: unknown[] }>;
+        required?: string[];
+      };
+      console.log(
+        `MCP schema ${t.name} props=${Object.entries(sc.properties ?? {})
+          .map(([k, v]) => `${k}:${v.enum ? v.enum.join('|') : v.type}`)
+          .join(',')} required=${(sc.required ?? []).join(',')}`,
+      );
+    }
   console.log(`MCP tools ${(all.result?.tools ?? []).map(t => t.name).join(',')}`);
 }
 if (mode === 'file') {
