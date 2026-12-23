@@ -214,6 +214,7 @@ class HostProcess {
   private finish(reason: string | undefined): void {
     if (this.over) return;
     this.over = true;
+    this.unsent.length = 0;
     this.cancelKill?.();
     // The engines are told first, each in its own words (a channel rejects the calls it has waiting); what is left is the bulk lane's.
     this.events.ended(reason);
@@ -409,6 +410,8 @@ export class VoiceHost {
   private process: HostProcess | undefined;
   /** The newest host made, also once it is on its way out: the next one starts only when it is gone. */
   private last: HostProcess | undefined;
+  /** The daemon is stopping: no new host is started any more. */
+  private stopping = false;
   private readonly channels = new Map<number, ChannelState>();
   private nextChannel = 1;
   private misses = 0;
@@ -532,6 +535,7 @@ export class VoiceHost {
   async terminate(): Promise<void> {
     this.cancelIdle?.();
     this.cancelIdle = undefined;
+    this.stopping = true;
     await this.process?.terminate();
     await this.last?.gone;
   }
@@ -552,6 +556,7 @@ export class VoiceHost {
 
   private ensure(): HostProcess {
     if (this.process !== undefined && !this.process.over) return this.process;
+    if (this.stopping) throw new ChildStopped('The voice host was stopped.');
     const proc: HostProcess = new HostProcess(
       this.parts,
       {
