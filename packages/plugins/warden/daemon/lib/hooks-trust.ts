@@ -18,7 +18,6 @@
  */
 import type { DialogInventory } from './dialog-watch.ts';
 import { SerialQueue } from './serial-queue.ts';
-import { clipAtWord } from './protocol.ts';
 import { pacificDayOf } from './time.ts';
 import type { MachineEpisodePort, MachineRaise } from './machine-notices.ts';
 
@@ -34,7 +33,7 @@ export const hooksTrustRef = (login: string): string => `${REF_PREFIX}${login.re
 export function hooksTrustAsk(login: string): MachineRaise {
   return {
     title: 'Codex asks you one question before it starts',
-    subject: `Login: \`${clipAtWord(login, 60)}\``,
+    subject: 'Codex asks you one question before it starts',
     why: "Open the ferret's terminal and answer it. Until then Ferretry cannot hear that ferret.",
     context: [
       `Login: \`${login}\``,

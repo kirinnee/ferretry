@@ -1618,6 +1618,13 @@ export class WardenAutoMoveService {
     };
   }
 
+  /** Whether the Warden resumes this ferret by itself at its reset, now: automatic, resuming allowed, not held. `undefined`: not read. */
+  async resumesItself(sessionId: string, mode: string, config: WardenConfig): Promise<boolean | undefined> {
+    if (mode !== 'auto' || !config.mayActAlone.resume) return false;
+    const held = await this.holdNow(sessionId).catch(() => 'unread' as const);
+    return held === undefined;
+  }
+
   /** The facts with the text they carry masked the way the detail is; text that cannot be masked is dropped, never shown raw. */
   private async maskedFacts(facts: FailedFacts): Promise<FailedFacts> {
     if (facts.looked === undefined || facts.looked === '' || this.ports.mask === undefined) return facts;
