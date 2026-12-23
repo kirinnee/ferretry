@@ -543,10 +543,19 @@ export async function startRig(options: RigOptions): Promise<Rig> {
     log(`instructions write: ${wrote.status}`);
     // The owner's machine has a model list (the catalog downloaded); a test server has no network. A model set gives the runtime the
     // same: a list with one model, so the New-ferret form can offer the runtime (no model list = "Start ferret" stays off).
+    const msCur = await api(machine, 'GET', '/v1/config/file?path=model-sets/walk-models.yaml');
+    const msEtag = (() => {
+      try {
+        return (JSON.parse(msCur.text) as { etag?: string }).etag ?? '';
+      } catch {
+        return '';
+      }
+    })();
+    log(`model set read: ${msCur.status} ${msCur.text.slice(0, 120)}`);
     const ms = await api(machine, 'PUT', '/v1/config/file', {
       path: 'model-sets/walk-models.yaml',
       text: 'models:\n  - claude-sonnet-5-5\ndefault: claude-sonnet-5-5\n',
-      etag: '',
+      etag: msEtag,
     });
     log(`model set write: ${ms.status} ${ms.text.slice(0, 120)}`);
     for (const args of [
@@ -557,13 +566,18 @@ export async function startRig(options: RigOptions): Promise<Rig> {
         '--layer',
         'instructions/walk-main',
         '--layer',
-        'model-sets/walk-models',
+        'modelSets/walk-models',
         '--yes',
       ],
       ['runtime', 'add', 'claude-default', '--login', 'walk', '--profile', 'walk-plain', '--yes'],
     ]) {
-      const done = await fy(machine, args);
+      let done = await fy(machine, args);
       log(`fy ${args.slice(0, 2).join(' ')}: exit ${done.code} ${flat(done.out + done.err).slice(0, 260)}`);
+      if (done.code !== 0 && args[0] === 'profile') {
+        // the model set is only there so the New-ferret form can offer the runtime: the walk goes on without it
+        done = await fy(machine, ['profile', 'build', 'walk-plain', '--layer', 'instructions/walk-main', '--yes']);
+        log(`fy profile build (without the model set): exit ${done.code} ${flat(done.out + done.err).slice(0, 200)}`);
+      }
     }
     await confirmPending();
     // the confirm starts a fleet apply: wait until the runtime is listed (never restart before then)

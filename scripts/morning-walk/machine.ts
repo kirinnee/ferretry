@@ -1344,7 +1344,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           'walk-plain-2',
           'instructions/walk-main',
           '--layer',
-          'model-sets/walk-models',
+          'modelSets/walk-models',
           'instructions/walk-main',
           '--yes',
         ]);
