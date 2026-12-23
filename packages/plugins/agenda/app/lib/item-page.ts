@@ -47,7 +47,7 @@ export type ItemTab =
   | { readonly kind: 'topic'; readonly id: string; readonly topicTab: string }
   | { readonly kind: 'work'; readonly id: string; readonly work: 'spec' | 'cards'; readonly task: string }
   /** A tab of a kind a newer daemon wrote: the page says so instead of hiding that it exists. */
-  | { readonly kind: 'unknown'; readonly id: string };
+  | { readonly kind: 'unknown'; readonly id: string; readonly title?: string };
 
 type ItemType = z.infer<typeof PageSchema>['type'];
 
@@ -68,18 +68,20 @@ export interface ItemPageView {
 const tabOf = (raw: unknown): ItemTab | undefined => {
   const parsed = TabSchema.safeParse(raw);
   if (!parsed.success) {
-    const id = (raw as { readonly id?: unknown } | null)?.id;
-    return typeof id === 'string' ? { kind: 'unknown', id } : undefined;
+    const loose = raw as { readonly id?: unknown; readonly title?: unknown } | null;
+    return typeof loose?.id === 'string'
+      ? { kind: 'unknown', id: loose.id, ...(typeof loose.title === 'string' ? { title: loose.title } : {}) }
+      : undefined;
   }
   const tab = parsed.data;
   if (tab.fromTopic !== undefined) return { kind: 'topic', id: tab.id, topicTab: tab.fromTopic };
   if (tab.fromWork !== undefined)
     return (tab.fromWork === 'spec' || tab.fromWork === 'cards') && tab.task !== undefined
       ? { kind: 'work', id: tab.id, work: tab.fromWork, task: tab.task }
-      : { kind: 'unknown', id: tab.id };
+      : { kind: 'unknown', id: tab.id, ...(tab.title === undefined ? {} : { title: tab.title }) };
   if (tab.title !== undefined && tab.body !== undefined)
     return { kind: 'own', id: tab.id, title: tab.title, body: tab.body };
-  return { kind: 'unknown', id: tab.id };
+  return { kind: 'unknown', id: tab.id, ...(tab.title === undefined ? {} : { title: tab.title }) };
 };
 
 /** The round an agenda is in now: the thread's length (the first round is 1). */
@@ -166,6 +168,6 @@ export const isStaleTick = (failure: unknown): boolean =>
 export const tickRefusal = (failure: unknown): string =>
   isStaleTick(failure)
     ? 'This step has changed. The list is read again.'
-    : failure instanceof Error && failure.message !== ''
+    : failure instanceof DaemonResponseError && failure.status >= 400 && failure.message !== ''
       ? `That tick was not kept: ${failure.message}`
-      : 'That tick was not kept. Try again.';
+      : 'No answer from the machine, so the tick may not be kept. The list is read again when the line is back.';

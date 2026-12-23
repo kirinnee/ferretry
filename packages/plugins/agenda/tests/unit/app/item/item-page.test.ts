@@ -119,7 +119,8 @@ describe('a tick', () => {
     expect(tickRefusal(new DaemonResponseError(409, 'This round was rewritten.'))).toBe(
       'That tick was not kept: This round was rewritten.',
     );
-    expect(tickRefusal('boom')).toBe('That tick was not kept. Try again.');
+    expect(tickRefusal('boom')).toContain('No answer from the machine');
+    expect(tickRefusal(new DaemonResponseError(0, 'The line dropped.'))).toContain('No answer from the machine');
   });
 
   it('knows a tick for a step whose words changed (409 stale) and says so', () => {

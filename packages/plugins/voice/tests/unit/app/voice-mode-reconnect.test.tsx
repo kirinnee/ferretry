@@ -44,6 +44,7 @@ const player: ReplyPlayer = {
 const machine = (speech: 'ready' | 'not_installed' | 'unreachable' = 'ready') => {
   const starts: { session: string; class: string }[] = [];
   const asked: string[] = [];
+  let warmed = 0;
   let listeners: PluginSocketListeners | undefined;
   let sockets = 0;
   const socket: PluginSocket = {
@@ -54,6 +55,10 @@ const machine = (speech: 'ready' | 'not_installed' | 'unreachable' = 'ready') =>
   };
   const client = {
     call: async (route: string) => {
+      if (route === 'POST /v1/voice/warm') {
+        warmed += 1;
+        throw new Error('a machine from before this route');
+      }
       asked.push(route);
       if (speech === 'unreachable') throw new Error('offline');
       return {
@@ -75,6 +80,7 @@ const machine = (speech: 'ready' | 'not_installed' | 'unreachable' = 'ready') =>
     client,
     starts,
     asked,
+    warmed: () => warmed,
     sockets: () => sockets,
     frame: () =>
       interact(() =>
@@ -152,6 +158,8 @@ describe('a lost machine stream is reopened, never handed to the phone', () => {
     expect(store.get('ferret-1').status.sentence).not.toBe(RECONNECTING_SENTENCE);
     expect(store.get('ferret-1')).toMatchObject({ active: true, notice: null, session });
     expect('engine' in store.get('ferret-1')).toBe(false);
+    // The load is asked for once per call, not once per stream; that the machine refused it changed nothing.
+    expect(r.warmed()).toBe(1);
   });
 
   test('a close for a refused permission (4403) is NOT reopened: voice mode ends with the sentence and no phone engine', async () => {

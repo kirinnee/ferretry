@@ -185,6 +185,38 @@ describe('an item on the ask page', () => {
   });
 });
 
+describe('one lost read (read 2, block 1)', () => {
+  it('keeps the steps and the true ticks, says so with Try again, and keeps listening', async () => {
+    const { root, world } = await open(agendaOf(todoPage()));
+    expect(root.querySelectorAll('[data-step]')).toHaveLength(2);
+    const good = world.daemon.agendas.A9;
+    // The line drops: the next read of the round fails.
+    delete world.daemon.agendas.A9;
+    world.changed();
+    await spin();
+    expect(root.querySelectorAll('[data-step]')).toHaveLength(2);
+    expect(root.querySelector('[data-round-lost]')).not.toBeNull();
+    expect(root.textContent).not.toContain('Couldn’t read this agenda’s round.');
+    // It is back: Try again reads it, and the page is whole and its line is gone.
+    world.daemon.agendas.A9 = good;
+    await click(root, '[data-round-lost] button');
+    expect(root.querySelector('[data-round-lost]')).toBeNull();
+    expect(root.querySelectorAll('[data-step]')).toHaveLength(2);
+  });
+
+  it('keeps listening: a later event after the lost read brings the new state', async () => {
+    const { root, world } = await open(agendaOf(todoPage()));
+    delete world.daemon.agendas.A9;
+    world.changed();
+    await spin();
+    world.daemon.agendas.A9 = agendaOf(todoPage({ ticks: { round: 1, done: { water: '2026-01-01T00:00:00Z' } } }));
+    world.changed();
+    await spin();
+    expect((root.querySelector('[data-step="water"] input') as HTMLInputElement).checked).toBe(true);
+    expect(root.querySelector('[data-round-lost]')).toBeNull();
+  });
+});
+
 describe('a page of the topic inside an item', () => {
   const read = (() => {
     const base = agendaOf(todoPage({ tabs: [{ id: 'garden', fromTopic: 'status' }] })) as unknown as Parameters<

@@ -14,7 +14,7 @@ export interface ItemTicks {
   readonly isDone: (step: string) => boolean;
   /** Flips one step. */
   readonly toggle: (step: string) => void;
-  /** Ticks every step not yet done; true when the machine kept all of them. */
+  /** Ticks every step not yet done and waits for every step's requests; true only when the machine HOLDS every step as done. */
   readonly tickAll: () => Promise<boolean>;
   /** The sentence of the last refused tick, until the next one. */
   readonly refused: string | null;
@@ -35,16 +35,17 @@ export function useItemTicks(args: {
   const [refused, setRefused] = useState<string | null>(null);
   /** What the machine last said for each step (from a read, or a tick it kept). */
   const confirmed = useRef(new Map<string, boolean>());
-  /** The newest wish per step, and how many requests of a step are queued or on their way, and the tail of its queue. */
-  const wish = useRef(new Map<string, boolean>());
+  /** The newest wish per step, with the words and the round he SAW when he tapped, and how many requests of a step are queued or on their way. */
+  const wish = useRef(new Map<string, { readonly done: boolean; readonly text: string; readonly round: number }>());
   const pending = useRef(new Map<string, number>());
   const queue = useRef(new Map<string, Promise<boolean>>());
   const live = useRef({ page, round, onTick, onRefresh });
   live.current = { page, round, onTick, onRefresh };
 
-  const confirmedOf = useCallback(
-    (step: string): boolean => confirmed.current.get(step) ?? page.done.has(step),
-    [page.done],
+  /** What the machine holds for a step right now: the last thing it confirmed, else the read. */
+  const held = useCallback(
+    (step: string): boolean => confirmed.current.get(step) ?? live.current.page.done.has(step),
+    [],
   );
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new read (`stamp`) is the signal; the rest is read from `live`
@@ -60,26 +61,29 @@ export function useItemTicks(args: {
   }, [stamp]);
 
   const isDone = useCallback(
-    (step: string): boolean => (Object.hasOwn(local, step) ? (local[step] as boolean) : confirmedOf(step)),
-    [local, confirmedOf],
+    (step: string): boolean => (Object.hasOwn(local, step) ? (local[step] as boolean) : held(step)),
+    [local, held],
   );
 
-  /** One request of a step: sends the newest wish when the machine does not hold it yet. */
+  /**
+   * One request of a step: sends the newest wish when the machine does not hold it yet. True only when the machine holds what was wished;
+   * a wish an earlier refusal threw away is not held (false), so nothing downstream counts it as kept.
+   */
   const run = useCallback(async (step: string): Promise<boolean> => {
-    const { page: current, round: now, onTick: send, onRefresh: refresh } = live.current;
+    const { onTick: send, onRefresh: refresh } = live.current;
     const target = wish.current.get(step);
-    const held = confirmed.current.get(step) ?? current.done.has(step);
-    if (target === undefined || target === held) return true;
+    if (target === undefined) return false;
+    const current = confirmed.current.get(step) ?? live.current.page.done.has(step);
+    if (target.done === current) return true;
     try {
-      // The words of the step as drawn: the machine refuses a tick for a step that reads otherwise by now.
-      const text = current.steps.find(each => each.id === step)?.text ?? '';
-      await send({ round: now, step, text, done: target });
-      confirmed.current.set(step, target);
+      // The words and the round are the ones he saw when he TAPPED: the machine refuses a tick for a step that reads otherwise by now.
+      await send({ round: target.round, step, text: target.text, done: target.done });
+      confirmed.current.set(step, target.done);
       return true;
     } catch (failure) {
       // Back to what the machine last confirmed, and the round is read again: the tick may have been kept and only its answer lost.
       wish.current.delete(step);
-      const back = confirmed.current.get(step) ?? current.done.has(step);
+      const back = confirmed.current.get(step) ?? live.current.page.done.has(step);
       setLocal(prev => ({ ...prev, [step]: back }));
       setRefused(tickRefusal(failure));
       refresh?.();
@@ -89,7 +93,8 @@ export function useItemTicks(args: {
 
   const request = useCallback(
     (step: string, done: boolean): Promise<boolean> => {
-      wish.current.set(step, done);
+      const { page: now, round } = live.current;
+      wish.current.set(step, { done, text: now.steps.find(each => each.id === step)?.text ?? '', round });
       setLocal(prev => ({ ...prev, [step]: done }));
       pending.current.set(step, (pending.current.get(step) ?? 0) + 1);
       const tail = queue.current.get(step) ?? Promise.resolve(true);
@@ -114,10 +119,12 @@ export function useItemTicks(args: {
   const tickAll = useCallback(async (): Promise<boolean> => {
     if (!canTick) return false;
     setRefused(null);
-    const open = page.steps.filter(step => !isDone(step.id));
-    const kept = await Promise.all(open.map(step => request(step.id, true)));
-    return kept.every(Boolean);
-  }, [canTick, isDone, page.steps, request]);
+    const steps = live.current.page.steps;
+    for (const step of steps) if (!isDone(step.id)) void request(step.id, true);
+    // Every step's queue is waited for, also a tick still on its way that already LOOKS done: the answer never overtakes a tick.
+    await Promise.all(steps.map(step => queue.current.get(step.id) ?? Promise.resolve(true)));
+    return live.current.page.steps.every(step => held(step.id));
+  }, [canTick, isDone, request, held]);
 
   return { isDone, toggle, tickAll, refused };
 }

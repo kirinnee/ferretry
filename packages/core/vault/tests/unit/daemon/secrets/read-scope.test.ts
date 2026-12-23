@@ -255,6 +255,7 @@ describe('what the types refuse', () => {
     const methods = Object.getOwnPropertyNames(SecretDirectory.prototype).filter(name => name !== 'constructor');
     should(methods.filter(name => !name.startsWith('#')).sort()).deepEqual(
       // `putIdentified` and `writeIdentity` answer a write's random seal nonce (a mint ledger's identity), never a value;
+      // `putNew` answers the name and two instants, as `put` does, or nothing when the name was held;
       // `keep` and `dropFerret` change a scoped entry's life without opening it, `listAll` names scopes, never values, and `roomFor` answers whether names would fit.
       [
         'claimExport',
@@ -268,6 +269,7 @@ describe('what the types refuse', () => {
         'putIdentified',
         'putIf',
         'putMissing',
+        'putNew',
         'putNewIdentified',
         'remove',
         'roomFor',
