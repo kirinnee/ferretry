@@ -554,7 +554,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
           putOff && (!agenda || readyRound !== undefined) && sendable ? () => setSureOf(shown.version) : undefined
         }
         onOwnTime={() => setOwn(true)}
-        onSkip={onSkip ?? onBack}
+        onSkip={shown.type === 'notice' ? undefined : (onSkip ?? onBack)}
       />
     ) : undefined;
   // Nothing is replied to a held change, so no "After you reply" line.
@@ -784,6 +784,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
               </>
             ) : (
               <AskNeed
+                asksNothing={shown.type === 'notice'}
                 // ONE Later per item, with a time, Change and Undo: the clock's on the page, the deck's own in a deck. A round's own Later button is not drawn beside it.
                 choices={readyRound?.action.type === 'later' && (deck !== undefined || canLater) ? [] : choices}
                 disabled={!sendable || (readyRound !== undefined && !roundIsOpen(readyRound))}
