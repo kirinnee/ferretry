@@ -5,6 +5,10 @@
  */
 import { type BoardApi, type TaskView, livePrs } from '@ferretry/plugin-board/contract';
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
+<<<<<<< HEAD
+=======
+import { type AsksApiV2, clipLines } from '@ferretry/core-asks/contract/v2';
+>>>>>>> c411f954182d0fe778d84bb2766c96a9a252b73a
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
@@ -51,6 +55,7 @@ export const factsOf = (view: TaskView): TaskFacts => {
   const deadline = work?.deadline === undefined ? undefined : Date.parse(work.deadline);
   return {
     task: view.id,
+    title: view.title,
     project: view.projectId,
     stage: work?.stage,
     kind: work?.kind,
@@ -123,7 +128,7 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
       };
     },
     note: async (task, by, text) => {
-      await board()?.act(by as FerretId, task as never, { action: 'note', text: text.slice(0, 2000) });
+      await board()?.act(by as FerretId, task as never, { action: 'note', text: clipLines(text, 2000) });
     },
   };
 }

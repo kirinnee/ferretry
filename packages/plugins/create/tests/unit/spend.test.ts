@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import { checkNoticeWords, StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import { CreateConfigSchema, SPEND_DECISIONS } from '../../contract/index.ts';
 import { requestDigest } from '../../daemon/lib/paid-call.ts';
@@ -164,4 +164,29 @@ describe('how an ask closed decides whether it asks again', () => {
       expect(await w.open()).toHaveLength(1);
     },
   );
+});
+
+test('the ask to spend reads well with the worst input: a long description, a long model and a long prompt of many lines', async () => {
+  const w = world();
+  const worst = {
+    ...details,
+    what: 'a very detailed picture of a fox that goes on and on',
+    model: 'a-model-with-a-very-long-name-from-a-maker',
+    prompt: `${'a fox in the snow\n'.repeat(60)}the end`,
+  };
+  await approvalFor(w.asks, worst, w.ledger);
+  const [open] = await w.open();
+  const shown = await w.store.view('create').show(open!.id);
+  expect(shown!.title.length).toBeLessThanOrEqual(50);
+  expect(shown!.title).toStartWith('Spend $1.20 on ');
+  checkNoticeWords({
+    title: shown!.title,
+    why: shown!.why ?? '',
+    ...(shown!.context === undefined ? {} : { context: shown!.context }),
+  });
+  // The prompt is cut at a whole line, and the cut says so.
+  expect(shown!.context).toContain('a fox in the snow\n…');
+  // What the page draws is `why`: the model stands there, under the first line, and is not repeated in the details.
+  expect(shown!.why?.split('\n')[1]).toBe('- Made with a-model-with-a-very-long-name-from-a-maker');
+  expect(shown!.context).not.toContain('Made with');
 });

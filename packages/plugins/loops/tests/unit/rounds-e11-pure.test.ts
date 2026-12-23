@@ -1,4 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+<<<<<<< HEAD
+=======
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
+>>>>>>> c411f954182d0fe778d84bb2766c96a9a252b73a
 import type { PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
 import {
   type BreakerTrip,
@@ -189,6 +194,7 @@ describe('what a trip does (pure)', () => {
       choices: OWNER_CHOICES,
       board: { moved: true },
     });
+<<<<<<< HEAD
     expect(ask.why).toContain('Use the buttons on the item (More rounds, New spec, Drop it)');
     expect(ask.why).toContain('fy task stage F12 work');
     expect(ask.why).not.toContain('Your answer records your choice');
@@ -201,6 +207,21 @@ describe('what a trip does (pure)', () => {
     expect([...OFFERED_CHOICES]).toEqual(['more-rounds', 'change-spec', 'drop']);
     expect(OWNER_CHOICES).toContain('split');
     expect(CHOICE_WORDS['change-spec'].label).toBe('New spec');
+=======
+    expect(ask.context).toContain(
+      'Your answer records your choice; to free the task for more rounds run `fy task stage F12 work` first',
+    );
+    expect(ask.context).not.toContain('--stage');
+    const failed = tripAsk({
+      task: 'F12',
+      generation: 2,
+      round: 0,
+      outcome: tripOutcome(trip(['deadline-passed'])),
+      choices: OWNER_CHOICES,
+      board: { moved: true },
+    });
+    expect(failed.context).not.toContain('fy task stage');
+>>>>>>> c411f954182d0fe778d84bb2766c96a9a252b73a
   });
 });
 
@@ -352,5 +373,47 @@ describe('fy round rule', () => {
     expect(renderRuling({ finding: finding('fnd-1'), round: 3, ruledBy: 'x', reason: 'y', evidenceSeen: [] })).toBe(
       'ruled on issue iss-1 in round 3: it does not block. It re-opens only with new proof.\n',
     );
+  });
+});
+
+describe('the owner’s item for a stopped loop reads well with the worst input', () => {
+  const all = [
+    'deadline-passed',
+    'same-needs-open',
+    'repeat-need',
+    'round-cap',
+    'missed-rounds',
+    'budget-used',
+  ] as const;
+
+  test('a long task title is cut at a word and the title stays within a title’s length; the ref is only in the details', () => {
+    const ask = tripAsk({
+      task: 'F12',
+      generation: 2,
+      round: 12,
+      outcome: tripOutcome(trip([...all])),
+      choices: OWNER_CHOICES,
+      board: { moved: true },
+      taskTitle: 'Make the long running rounds of the very long named task stop in a clear way',
+    });
+    expect(ask.title.length).toBeLessThanOrEqual(50);
+    expect(ask.title.endsWith('… stopped after round 12')).toBe(true);
+    expect(ask.title).not.toContain('F12');
+    expect(ask.context).toContain('Task: F12');
+    checkNoticeWords({ title: ask.title, why: ask.why, context: ask.context });
+  });
+
+  test('without a title the ref names the task, and a refusal of the Board is said in words', () => {
+    const ask = tripAsk({
+      task: 'F12',
+      generation: 2,
+      round: 0,
+      outcome: tripOutcome(trip(['deadline-passed'])),
+      choices: OWNER_CHOICES,
+      board: { moved: false, reason: 'the Board is off' },
+    });
+    expect(ask.title).toBe('F12 stopped before its first round');
+    expect(ask.why).toStartWith('The deadline has passed.');
+    checkNoticeWords({ title: ask.title, why: ask.why, context: ask.context });
   });
 });

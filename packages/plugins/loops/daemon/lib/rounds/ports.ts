@@ -24,6 +24,8 @@ export interface TaskPr {
 /** What the runner reads of a make task: only what it decides on. */
 export interface TaskFacts {
   readonly task: string;
+  /** The task's own title, for the words the owner reads. */
+  readonly title?: string | undefined;
   readonly project: string;
   /** The task's own stage (`work`, `built`, `superseded`...); `undefined` for a task with no work block (a legacy task). */
   readonly stage: string | undefined;

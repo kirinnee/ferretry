@@ -11553,6 +11553,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/voice/warm",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "voice",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "voice",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/warden/command-overrule",
       "minimum": "operator",
       "caller": "person",

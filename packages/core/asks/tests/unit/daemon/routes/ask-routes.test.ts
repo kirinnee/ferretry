@@ -5,7 +5,12 @@ import { GONE_ACTIONS } from '../../../../daemon/lib/routes/gone.ts';
 import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { ZodError } from 'zod';
-import { type AskKind, AskRefusedError, NOTICE_BUZZ_URGENCY } from '../../../../contract/v2/index.ts';
+import {
+  type AskKind,
+  AskRefusedError,
+  DEFAULT_HOW_TO_RESOLVE,
+  NOTICE_BUZZ_URGENCY,
+} from '../../../../contract/v2/index.ts';
 import { AskUnavailableError } from '../../../../daemon/lib/store/ports.ts';
 import { AsksRetentionDb } from '../../../../daemon/adapters/store/retention-db.ts';
 import { write } from '../../../support/daemon/find-rig.ts';
@@ -97,6 +102,25 @@ describe('the list is the snapshot the app reads', () => {
       .view('asks')
       .show(raised?.id as never);
     expect([shown?.state, shown?.answeredBy]).toEqual(['answered', 'host']);
+  });
+
+  test('an option keeps the words the command line gave it (optionDetails), for the page to draw', async () => {
+    const made = await send(FERRET, agentIn(FERRET), {
+      ...ADD,
+      subject: 'Which login?',
+      ask: { kind: 'multiple-choice', options: [{ label: 'Work' }, { label: 'Home' }] },
+      optionDetails: [{ label: 'Work', detail: 'The company plan.\nBilled monthly.' }],
+    });
+    expect(made.status).toBe(200);
+    const id = AgendaSnapshotSchema.parse(jsonBody(made)).items.find(item => item.subject === 'Which login?')?.id;
+    const shown = await rig
+      .service()
+      .view('asks')
+      .show(id as never);
+    expect(shown?.options).toEqual([
+      { label: 'Work', description: 'The company plan. Billed monthly.' },
+      { label: 'Home' },
+    ]);
   });
 
   test('a device answers as itself, a snoozed ask is parked, unsnooze brings it back, and a ferret withdraws its own', async () => {
@@ -296,6 +320,42 @@ describe('a Vault input card (the same test as the v1 path, on the real store)',
 });
 
 describe('the brief, the focus and the ferret’s own words', () => {
+  test('the short title is the heading, the one-line ask opens what the owner is to do, and a notice keeps its words', async () => {
+    const raise = async (over: Record<string, unknown>) => {
+      const board = AgendaSnapshotSchema.parse(jsonBody(await send(FERRET, agentIn(FERRET), { ...ADD, ...over })));
+      const made = board.items.toSorted((a, b) => Number(b.id.slice(1)) - Number(a.id.slice(1)))[0];
+      return await rig
+        .service()
+        .view('asks')
+        .show(made?.id as never);
+    };
+    const titled = await raise({ title: 'Release 5', subject: 'Ship the release before the weekend?' });
+    expect([titled?.title, titled?.howToResolve]).toEqual([
+      'Release 5',
+      'Ship the release before the weekend?\n\nAnswer yes or no.',
+    ]);
+    const stock = await raise({ title: 'Release 6', subject: 'Ship that too?', howToResolve: DEFAULT_HOW_TO_RESOLVE });
+    expect(stock?.howToResolve).toBe('Ship that too?');
+    const long = 'Step by step. '.repeat(146).trim();
+    const full = await raise({ title: 'Release 7', subject: 'Ship the third one?', howToResolve: long });
+    expect([full?.title, full?.howToResolve]).toEqual(['Ship the third one?', long]);
+    const notice = await raise({
+      title: 'Relay',
+      subject: 'The relay is back',
+      howToResolve: 'Nothing to do.',
+      ask: undefined,
+      source: 'agent-raised',
+      kind: 'info',
+      surface: true,
+      notice: true,
+    });
+    expect([notice?.type, notice?.title, notice?.howToResolve]).toEqual([
+      'notice',
+      'The relay is back',
+      'Nothing to do.',
+    ]);
+  });
+
   test('the situation and the facts land in the context, the full picture in a tab, and the ferret’s answer is a message', async () => {
     const added = await send(FERRET, agentIn(FERRET), {
       ...ADD,

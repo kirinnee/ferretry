@@ -174,9 +174,25 @@ describe('a breaker trip is applied to the Board once, whatever is delivered aga
     });
     await trip(run);
     expect(await stage()).toBe('built');
+<<<<<<< HEAD
     const told = run.fakes.sent.find(each => each.sendId.endsWith(':trip'))?.message;
     expect(told).toContain('F12 was NOT moved to stalled');
     expect(told).not.toContain('held for the owner');
+=======
+    const ask = [...run.fakes.asked.values()][0];
+    expect(ask?.why).not.toContain('fy task stage');
+    expect(ask?.context).not.toContain('The task is stalled');
+    expect(ask?.context).toContain('at built');
+    expect(run.fakes.asked.size).toBe(1);
+  });
+
+  test('the trip tells the owner how to free the task, with the real task id', async () => {
+    const { run } = await composed();
+    await trip(run);
+
+    const ask = [...run.fakes.asked.values()][0];
+    expect(ask?.context).toContain('run `fy task stage F12 work`');
+>>>>>>> c411f954182d0fe778d84bb2766c96a9a252b73a
   });
 });
 

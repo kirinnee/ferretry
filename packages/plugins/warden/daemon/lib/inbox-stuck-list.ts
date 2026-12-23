@@ -1,11 +1,6 @@
-import {
-  AGENDA_PUSH_TITLE_LENGTH,
-  clipAtWord,
-  MAX_AGENDA_DETAIL_LENGTH,
-  MAX_AGENDA_SUBJECT_LENGTH,
-} from './protocol.ts';
 import type { MachineAgendaPort, MachineMembersStore } from './machine-notices.ts';
 import { SerialQueue } from './serial-queue.ts';
+import { fitDetail, rowName, waitingRow } from './stuck-rows.ts';
 
 /** The ref of the one machine item every ferret whose inbox is stuck is listed on. */
 export const INBOX_STUCK_REF = 'warden:inbox-stuck';
@@ -56,38 +51,38 @@ export class StuckInboxList {
     const held = await this.store.read();
     const ids = Object.keys(held).sort();
     if (ids.length === 0) {
-      await this.machine.resolve(INBOX_STUCK_REF, 'No ferret’s inbox is flagged stuck any more.');
+      await this.machine.resolve(INBOX_STUCK_REF, 'No ferret’s messages are flagged stuck any more.');
       return;
     }
-    const lines = ids.slice(0, MAX_LISTED).map(id => `- ${held[id]?.[1] ?? id}`);
-    const more = ids.length > MAX_LISTED ? [`…and ${ids.length - MAX_LISTED} more.`] : [];
+    const rows = ids.slice(0, MAX_LISTED).map(id => `- ${waitingRow(held[id]?.[0] ?? id, held[id]?.[1] ?? id)}`);
     const since = ids.map(id => held[id]?.[2] ?? '').sort()[0] ?? this.nowIso();
     const only = held[ids[0] ?? ''];
+    const who = rowName(only?.[0] ?? ids[0] ?? '');
     await this.machine.raiseOrUpdate(
       INBOX_STUCK_REF,
       {
-        title: clipAtWord(
-          ids.length === 1 ? `${only?.[0] ?? 'A ferret'}’s inbox is stuck` : `${ids.length} ferrets have stuck inboxes`,
-          AGENDA_PUSH_TITLE_LENGTH,
-        ),
-        subject: clipAtWord(
+        title: ids.length === 1 ? `${who}’s messages are stuck` : `${ids.length} ferrets have stuck messages`,
+        subject:
           ids.length === 1
-            ? (only?.[1] ?? '')
-            : 'Each has messages waiting in Ferretry’s queue long past due, and the Warden’s safe re-check did not move them.',
-          MAX_AGENDA_SUBJECT_LENGTH,
-        ),
+            ? 'Its messages were due long ago and have not arrived.'
+            : 'Each has messages that were due long ago and have not arrived.',
         why:
-          'Messages sent to these ferrets have not been delivered long after they were due: something at the head of ' +
-          'each queue is not moving, and every later message waits behind it. The Warden re-checked each one safely — ' +
-          'it re-proves a send from the transcript and the screen, and types one again only when proven never to have ' +
-          'arrived — and the queue is still stuck. An investigation has been asked to look; its report is on the ' +
-          'Warden page.',
-        premise: 'The Warden read it from each ferret’s message queue and its send ledger.',
-        context: clipAtWord([...lines, ...more].join('\n'), MAX_AGENDA_DETAIL_LENGTH),
+          ids.length === 1
+            ? `Messages for ${who} were due long ago and have not arrived. Have a look at it.`
+            : `Messages for ${ids.length} ferrets were due long ago and have not arrived. Have a look at each.`,
+        premise: 'Read from each ferret’s message queue and its send ledger.',
+        context: fitDetail(
+          [
+            'Ferretry checked each one safely and the messages still did not move.',
+            'Nothing is resent or deleted for you.',
+            'A ferret leaves this list once its messages move again.',
+            'A report is on the Warden page.',
+          ],
+          rows,
+          ids.length,
+        ),
         howToResolve:
-          'Open the ferret: a draft in its box that is a person’s can be sent or cleared there; a dialog needs answering; ' +
-          'a message held for a revive needs the ferret revived. Restarting the daemon also re-checks every send. Nothing ' +
-          'is resent or deleted for you. A ferret leaves this list once its queue moves again.',
+          'Open the ferret: a draft in its box that is a person’s can be sent or cleared there, a dialog needs answering, and a message held for a revive needs the ferret revived. Restarting Ferretry also checks every send again.',
         waitingSince: since,
         notice: true,
         kind: 'info',

@@ -63,7 +63,7 @@ import {
 import type { WardenFocusTask } from './focus-task.ts';
 import type { LeadCause, LeftWhy } from './lead-report.ts';
 import type { TellLead } from './lead-teller.ts';
-import { fitOwnerNotice } from './owner-notice.ts';
+import type { WardenReviveFact } from './revive-notice.ts';
 import { instantMs, isoFromMs } from './time.ts';
 import { WARDEN_LABEL, type WardenSessionView } from './types.ts';
 
@@ -93,14 +93,8 @@ export type WardenMoveAttempt =
   | { readonly kind: 'none'; readonly reason: string }
   | { readonly kind: 'held'; readonly reason: string };
 
-export interface WardenReviveNotice {
-  /** Which owner-facing sentence this is: the breaker's pause, or one ferret left dead at the hourly cap. */
-  readonly kind?: 'breaker' | 'cap';
-  readonly sessionId: string;
-  readonly title: string;
-  readonly subject: string;
-  readonly why: string;
-}
+/** What the owner is told: the facts only. The words (title, sentence, details) are `reviveNoticeWords`, said in the feature that knows the ferret's name. */
+export type WardenReviveNotice = WardenReviveFact;
 
 export interface WardenRevivePorts {
   readonly events: WardenReviveEvents;
@@ -300,11 +294,8 @@ export class WardenReviveService {
         await this.ports.notifyOwner({
           kind: 'breaker',
           sessionId: subject.id,
-          title: 'Auto-revive paused',
-          ...fitOwnerNotice({
-            subject: `Auto-revive is paused until ${tripped.until}: ${tripped.why}.`,
-            why: `Ferretry started sessions again after they died, and they died again (${tripped.why}). It will not revive anything else until ${tripped.until}. Turn auto-revive off in config/warden.yaml (revive.enabled: false) to stop it altogether.`,
-          }),
+          seen: tripped.why,
+          until: tripped.until,
         });
     }
 
@@ -564,15 +555,7 @@ export class WardenReviveService {
     const told = record.capNoticedAt === undefined ? undefined : instantMs(record.capNoticedAt);
     if (told !== undefined && nowMs - told < REVIVE_CAP_WINDOW_MS) return state;
     const times = revivesInCapWindow(record, nowMs).length;
-    await this.ports.notifyOwner({
-      kind: 'cap',
-      sessionId: subject.id,
-      title: 'Ferret left stopped',
-      ...fitOwnerNotice({
-        subject: `Ferretry started ${subject.id} again ${times} times in the last hour and it died again, so it is left stopped.`,
-        why: `Auto-revive brings one ferret back at most ${REVIVE_HOURLY_CAP} times an hour so a crash cannot become a loop. Look at why it keeps dying, then resume it yourself.`,
-      }),
-    });
+    await this.ports.notifyOwner({ kind: 'cap', sessionId: subject.id, times });
     return { ...state, sessions: { ...state.sessions, [subject.id]: { ...record, capNoticedAt: isoFromMs(nowMs) } } };
   }
 

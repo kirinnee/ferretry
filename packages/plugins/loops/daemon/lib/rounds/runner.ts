@@ -507,6 +507,19 @@ export class RoundRunner {
         await ledger.progress(entry, { built });
         current = { ...entry, built };
       }
+<<<<<<< HEAD
+=======
+      const ask = tripAsk({
+        task: entry.task,
+        taskTitle: (await board.facts(entry.task).catch((): undefined => undefined))?.title,
+        generation: entry.generation,
+        round: entry.round,
+        outcome: { stage: message.stage, reasons: message.reasons, text: message.text },
+        choices: message.choices,
+        board: JSON.parse(built) as { moved: boolean; reason?: string },
+      });
+      await this.deps.inbox.raise(ask);
+>>>>>>> c411f954182d0fe778d84bb2766c96a9a252b73a
       text = this.tripText(entry, JSON.parse(built) as { moved: boolean; reason?: string }, message);
     }
     if ((message.type !== 'text' || message.note) && !entry.noted) {

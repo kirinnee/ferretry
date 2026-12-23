@@ -110,24 +110,24 @@ const connectProvider = {
   ),
 };
 
-/** nitroso-shaped: repos checked out many times, a long address that must wrap, one off GitHub, one local only. */
+/** lantern-shaped: repos checked out many times, a long address that must wrap, one off GitHub, one local only. */
 const REPOS = {
   repos: [
     {
       path: 'zinc',
-      remote: 'https://github.com/AtomiCloud/nitroso.zinc',
+      remote: 'https://github.com/AcmeHarbor/lantern.zinc',
       provider: 'github',
-      via: 'github-atomi',
+      via: 'github-acorn',
       checkouts: 4,
     },
     {
       path: 'helium',
-      remote: 'https://github.com/AtomiCloud/nitroso.helium.with-a-very-long-name-that-has-to-wrap',
+      remote: 'https://github.com/AcmeHarbor/lantern.helium.with-a-very-long-name-that-has-to-wrap',
       provider: 'github',
-      via: 'github-atomi',
+      via: 'github-acorn',
       checkouts: 2,
     },
-    { path: 'docs', remote: 'https://gitlab.com/atomi/docs' },
+    { path: 'docs', remote: 'https://gitlab.com/acorn/docs' },
     { path: 'scratch' },
   ],
   truncated: true,
@@ -249,7 +249,7 @@ function Flow() {
         ? {
             existing: {
               ...project,
-              name: 'nitroso',
+              name: 'lantern',
               contains: [ProjectRefSchema.parse({ id: '99999999-9999-4999-8999-999999999999', name: 'zinc' })],
             },
           }
@@ -306,9 +306,9 @@ function CloneProgressScene() {
     ...emptyCreateDraft,
     source: 'clone' as const,
     folder: `${HOME}/work`,
-    url: 'https://github.com/AtomiCloud/nitroso.zinc.git',
+    url: 'https://github.com/AcmeHarbor/lantern.zinc.git',
   };
-  const request = { kind: 'clone' as const, url: draft.url, path: `${HOME}/work/nitroso.zinc` };
+  const request = { kind: 'clone' as const, url: draft.url, path: `${HOME}/work/lantern.zinc` };
   const job = ProjectJobSchema.parse({
     id: '66666666-6666-4666-8666-666666666666',
     kind: 'clone',

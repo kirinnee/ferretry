@@ -5,7 +5,7 @@ import { proposalOfKey, proposalWords } from '../lib/move-proposal.ts';
 import { StateMachineMembers, StateAutoMoveLedger } from '../adapters/index.ts';
 import { WardenFleetFacts } from '../adapters/fleet-facts.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
-import { AUTO_MOVE_FAILED_REF, AutoMoveFailures } from '../lib/auto-move-failures.ts';
+import { AUTO_MOVE_FAILED_REF, AutoMoveFailures, type FailedFacts } from '../lib/auto-move-failures.ts';
 import { WARDEN_SWEEP_ORIGIN } from '../lib/remedy.ts';
 import { EMPTY_AUTO_MOVE_MEMORY, parseAutoMoveMemory, waitingFerrets } from '../lib/auto-move.ts';
 import { WardenAutoMoveService } from '../lib/auto-move-service.ts';
@@ -78,13 +78,24 @@ function register({
     {
       // A stopped or gone ferret needs no move: `undefined`.
       current: async sessionId => {
-        const ferret = await ferrets.get(sessionId as FerretId).catch(() => undefined);
+        // THREE answers: there, stopped or gone, and not read (it throws). A thrown read, or a roster Ferrets does not say is
+        // complete, is never "gone".
+        const ferret = await ferrets.get(sessionId as FerretId);
+        if (ferret === undefined && (await ferrets.rosterComplete?.()) !== true)
+          throw new Error('the roster is not complete');
         if (ferret === undefined || ferret.state === 'stopped') return undefined;
         return {
           agent: ferret.runtime ?? ferret.harness,
           name: ferret.name,
           midTurn: ferret.state === 'working',
         };
+      },
+      // Whether it is resumed by itself at the reset, asked again every time the words are made (a hold can appear between two looks).
+      resumes: async sessionId => {
+        const ferret = await ferrets.get(sessionId as FerretId).catch(() => undefined);
+        if (ferret === undefined || autoMoveService === undefined) return undefined;
+        const config = parseStoredWardenConfig(await configStore.read()).config;
+        return await autoMoveService.resumesItself(sessionId, ferret.mode ?? 'interactive', config);
       },
       // The login the mover's own ranking would pick for it now (the first ready one), or none.
       candidate: async sessionId => {
@@ -109,15 +120,17 @@ function register({
       },
     },
     nowIso,
+    () => host.usage()?.reportedTimeZone?.(),
   );
+  const maskText = async (text: string): Promise<string> =>
+    await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text));
+  const maskedFacts = async (facts: FailedFacts | undefined): Promise<FailedFacts | undefined> =>
+    facts?.looked === undefined || facts.looked === '' ? facts : { ...facts, looked: await maskText(facts.looked) };
   const autoMove = new WardenAutoMoveService({
     mask: async text => await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text)),
-    failed: async (sessionId, detail, quiet) =>
-      await autoMoveFailures.note(
-        sessionId,
-        await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(detail)),
-        quiet,
-      ),
+    failed: async (sessionId, detail, quiet, facts) => {
+      await autoMoveFailures.note(sessionId, await maskText(detail), quiet, await maskedFacts(facts));
+    },
     settled: async () => await autoMoveFailures.reconcile(),
     proposed: async sessionId => await autoMoveFailures.forget(sessionId),
     lead: async request => await late.leadTeller.tell(request),
@@ -185,23 +198,11 @@ function register({
         return { refused: error instanceof Error ? error.message : String(error) };
       }
     },
+    // A ferret that waits for a login, or whose move failed, goes on the ONE machine notice (`auto-move-failures.ts`), never a notice
+    // of its own. A refusal (Asks said no: a full board) is thrown, so the Warden knows the owner was NOT told and tries again;
+    // a notice the owner closed is raised again only for a ferret or an episode it did not list.
     notifyOwner: async notice => {
-      // A refusal (Asks said no: a full board) is thrown, so the Warden knows the owner was NOT told and tries again.
-      // A keyed notice (an episode with no login left to try) is ONE raise per key: it is not raised again while it stands,
-      // nor after the owner dismissed it. A different episode is a different key, so it is its own item.
-      const sourceRef = notice.key === undefined ? 'warden-auto-move' : `warden-auto-move:${notice.key}`;
-      if (notice.key !== undefined && (await agenda.noticeStanding(notice.sessionId, sourceRef)) !== 'none') return;
-      const outcome = await agenda.noticeOutcome(notice.sessionId, {
-        sourceRef,
-        subject: `${notice.title}: ${notice.subject}`,
-        why: notice.why,
-        context:
-          notice.trigger === 'login_ended'
-            ? 'A ferret whose login ended waits until that login is signed in again, or until you approve moving it to another login.'
-            : 'A ferret whose login hit a limit waits, or you approve moving it to another login. The Warden moves it by itself only between two logins you marked "Allow automatic moves".',
-        howToResolve: 'Nothing to answer. Move the ferret yourself if you want it on another login now.',
-      });
-      if (outcome.write === 'rejected') throw new Error(outcome.reason ?? 'the owner notice was refused');
+      await autoMoveFailures.note(notice.sessionId, notice.subject, false, await maskedFacts(notice.facts));
     },
     emit: async (sessionId, type, data) => kernel.log.info(type, { ferret: sessionId, ...scalars(data) }),
     journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },
@@ -222,7 +223,7 @@ function register({
     },
   });
 
-  return { bindings: { facts, waitingForReset, autoMove } };
+  return { bindings: { facts, waitingForReset, autoMove, moveList: autoMoveFailures } };
 }
 
 export default {

@@ -46,10 +46,12 @@ export const fetchSessionAnalytics = async (
   client: UsageClient,
   scope: DaemonSessionScope,
   query?: string,
+  ask?: { readonly running?: boolean },
 ): Promise<AnalyticsResponse> => {
   assertScopeDaemon(daemon, scope);
   const search: Record<string, string> = {};
   if (query?.trim()) search.q = query.trim();
   search.session = scope.sessionId;
+  if (ask?.running === true) search.running = 'true';
   return await insightsRead(client, search);
 };

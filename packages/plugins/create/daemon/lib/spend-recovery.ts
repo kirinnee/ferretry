@@ -72,8 +72,13 @@ export async function showRecovery(
       {
         ...base,
         kind: 'task',
-        title: 'Paid call blocked — mark done to cancel',
-        why: `The paid call for ${record.ferret} is blocked because its original approval (^${original}) could not be checked. Nothing was sent or reserved.`,
+        title: 'A paid call is blocked',
+        why: `Nothing was spent. Mark this done to cancel the call.\n- Its first approval, \`^${original}\`, could not be checked.`,
+        context: [
+          'Nothing was sent or reserved.',
+          'This item cannot approve spending.',
+          ...(base.context === undefined ? [] : ['', base.context]),
+        ].join('\n'),
         howToResolve: 'Mark this recovery ask done to cancel this exact paid call. It cannot approve spending.',
       },
       { requestId: askRequestId(entry), raiseKey: askKey(entry), mode: 'standing' },

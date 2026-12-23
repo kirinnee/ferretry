@@ -2,10 +2,13 @@ import {
   type AsksApiV2,
   AskIdSchema,
   type AskId,
+  NOTICE_LINE_LENGTH,
+  NOTICE_TITLE_LENGTH,
   RaiseKeySchema,
   RequestIdSchema,
   RequestLine,
-  clipText,
+  clipAtWord,
+  clipLines,
   unstorablePath,
   UNSTORABLE_TEXT_MESSAGE,
   oneOffRows,
@@ -100,20 +103,46 @@ const familyOf = (key: string): string | undefined => {
   return request === undefined ? undefined : inputRaiseKey(request);
 };
 
-const desiredOf = (sessionId: string, card: InputCard): DesiredOneOff => ({
-  key: inputRaiseKey(card.requestId, card.generation ?? 0),
-  input: {
-    kind: 'input',
-    title: clipText(oneLine(card.ask), 240) || 'Input request',
-    why: clipText(card.ask.trim(), 2_048) || 'Input request',
-    context: contextOf(card),
-    howToResolve: 'Open the input and type the value in its form. Nothing is sent until you press Send.',
-    about: { kind: 'ferret', ref: sessionId },
-    urgency: card.blocking ? BLOCKING_URGENCY : 1,
-    raisedBy: 'daemon',
-  },
-  after: 'Nothing happens until you type the value in the input; Ferretry closes this when the request ends.',
-});
+/**
+ * What the owner reads first: the card's own title (cut at a word) and the first sentence of the ask, at a word. An ask that is
+ * longer than that line (a paste names its source and its target) is said whole as the first line of the details, so nothing
+ * the owner needs to judge is ever cut.
+ */
+/** The card's own title says what is needed ("Needs a login"); the list needs who: "A ferret needs a login". Another title is kept, cut at a word. */
+const titleOf = (title: string): string => {
+  const line = oneLine(title);
+  const need = /^(Needs|Wants) (.*)$/u.exec(line);
+  const said = need === null ? line : `A ferret ${need[1]?.toLowerCase() ?? ''} ${need[2] ?? ''}`;
+  return clipAtWord(said, NOTICE_TITLE_LENGTH) || 'Input request';
+};
+
+const wordsOf = (card: Pick<InputCard, 'title' | 'ask'>): { title: string; why: string; whole?: string } => {
+  const ask = oneLine(card.ask);
+  const why = clipAtWord(ask, NOTICE_LINE_LENGTH);
+  return {
+    title: titleOf(card.title),
+    why: why || 'Input request',
+    ...(why === ask ? {} : { whole: clipAtWord(ask, 2_048) }),
+  };
+};
+
+const desiredOf = (sessionId: string, card: InputCard): DesiredOneOff => {
+  const words = wordsOf(card);
+  return {
+    key: inputRaiseKey(card.requestId, card.generation ?? 0),
+    input: {
+      kind: 'input',
+      title: words.title,
+      why: words.why,
+      context: contextOf(card, words.whole),
+      howToResolve: 'Open the input and type the value in its form. Nothing is sent until you press Send.',
+      about: { kind: 'ferret', ref: sessionId },
+      urgency: card.blocking ? BLOCKING_URGENCY : 1,
+      raisedBy: 'daemon',
+    },
+    after: 'Nothing happens until you type the value in the input; Ferretry closes this when the request ends.',
+  };
+};
 
 export class InputAsksAdapter implements InputAgendaPort {
   readonly #line = new RequestLine();
@@ -170,7 +199,8 @@ export class InputAsksAdapter implements InputAgendaPort {
       await this.asks.notify?.(
         {
           title: HAND_OVER_TITLE,
-          why: clipText(line.trim(), 2_048),
+          why: clipAtWord(line, NOTICE_LINE_LENGTH),
+          ...(clipAtWord(line, NOTICE_LINE_LENGTH) === oneLine(line) ? {} : { context: clipLines(line, 2_048) }),
           about: { kind: 'ferret', ref: sessionId },
           urgency: BLOCKING_URGENCY,
           raisedBy: 'daemon',
