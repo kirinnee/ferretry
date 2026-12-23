@@ -37,7 +37,7 @@ const model = Bun.serve({
     if (hasResult) console.log('  [model] tool result the ferret got: ' + lastUser.replace(/\\n/g, ' ').slice(0, 1200));
     const message = { id: 'msg_ask', type: 'message', role: 'assistant', model: body.model ?? 'fake', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 5 } };
     if (body.stream !== true) return Response.json({ ...message, content: [{ type: 'text', text: REPLY }], stop_reason: 'end_turn' });
-    const asks = !hasResult && !askedOnce && (lastUser.includes('RUN-ASK') || /turn-\d+\.md/.test(lastUser) || lastUser.includes('hi from the ask test'));
+    const asks = !hasResult && !askedOnce && !String(body.model ?? '').includes('haiku') && (lastUser.includes('RUN-ASK') || /turn-\d+\.md/.test(lastUser) || lastUser.includes('hi from the ask test'));
     if (asks) askedOnce = true;
     const ev: [string, unknown][] = [['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }]];
     if (asks) {
