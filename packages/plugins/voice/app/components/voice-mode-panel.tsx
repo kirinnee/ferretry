@@ -55,7 +55,6 @@ import { Mic } from 'lucide-react';
 import './voice-mode.css';
 import { SpeechInstallNotice } from './speech-install-offer.tsx';
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import type { ConversationComposerProps } from '@ferretry/plugin-conversation/contract';
 import type { ReplyState, StreamSnapshot, StreamState } from '../../contract/index.ts';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../hooks/use-live-voice-settings.ts';
@@ -75,7 +74,7 @@ import {
 } from '../lib/stream/voice-stream.ts';
 import { createRefusalWatch } from '../lib/voice-mode/ferret-stopped.ts';
 import type { CallBoard } from '../features/call/call-board.ts';
-import { useCall } from '../features/call/use-call.ts';
+import { useCall, useCallName } from '../features/call/use-call.ts';
 import { CallViewAnchor } from '../features/call/call-view.tsx';
 import { SESSION_DEFAULTS } from '../features/call/session-defaults.ts';
 import { noteRejected, RejectedChips } from '../features/speaker-lock/rejected-chips.tsx';
@@ -240,7 +239,15 @@ export function VoiceModeSlot({
 function OwnCall({ call, ...session }: SessionProps & { readonly call: VoiceModeSlotProps['call'] }) {
   const { store, ferretId } = session;
   const { active } = useVoiceMode(store, ferretId);
-  useBackgroundVoice(store, ferretId, displayCallsign(ferretId));
+  const name = useCallName(call?.board, ferretId);
+  useBackgroundVoice(store, ferretId, name);
+  // With no host to follow it, this composer keeps the name current for as long as its call is on.
+  const board = call?.board;
+  const { client } = session;
+  useEffect(
+    () => (active && board !== undefined ? board.followName(ferretId, client) : undefined),
+    [active, board, ferretId, client],
+  );
   useEffect(
     () => () => {
       // A host that has since arrived has taken the call over: leaving this composer is not leaving the call.

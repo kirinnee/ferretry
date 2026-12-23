@@ -11,3 +11,7 @@ export function useCall<T>(board: CallBoard | undefined, read: (board: CallBoard
     () => read(board),
   );
 }
+
+/** Who the call is with, in words, live (callsign, else task, else id). With no board it is the id. */
+export const useCallName = (board: CallBoard | undefined, ferretId: string): string =>
+  useCall(board, b => b?.name(ferretId) ?? ferretId);

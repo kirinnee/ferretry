@@ -501,7 +501,8 @@ describe('the microphone paused, not ended (V-11, B-3)', () => {
     const r = rig();
     mounted = await mount(tree(r));
     await warm(r);
-    expect((session.metadata as { init: { artist: string } }).init.artist).toBe('Ferret-1');
+    // A surface with no call board has no name to give: the id as it is, never a title-cased id.
+    expect((session.metadata as { init: { artist: string } }).init.artist).toBe('ferret-1');
     await interact(() => handlers.get('stop')?.());
     expect(r.store.get('ferret-1').active).toBe(false);
     Reflect.deleteProperty(navigator, 'mediaSession');
