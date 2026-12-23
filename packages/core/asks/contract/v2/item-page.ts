@@ -458,7 +458,14 @@ const itemTab = (tab: z.infer<typeof StoredTabSchema>): ItemTab =>
 
 const firstLine = (text: string, max: number): string => {
   const line = (text.split('\n', 1)[0] ?? '').trim();
-  return line.length <= max ? line : `${line.slice(0, max - 1)}…`;
+  // cut on whole characters: a cut inside an emoji would leave half of one, which is not storable text
+  const chars = Array.from(line);
+  return line.length <= max
+    ? line
+    : `${chars
+        .slice(0, max - 1)
+        .join('')
+        .slice(0, max - 1)}…`;
 };
 
 /**
@@ -606,19 +613,22 @@ export function eitherBody<Old extends z.ZodType, Item extends z.ZodType>(
   }) as never;
 }
 
-/** What a rewrite does to his ticks: the ticks that stay, what refuses the rewrite, and the words of the ticked steps it takes out. */
+/** What a rewrite does to his ticks: the ticks that stay, what refuses the rewrite, and what the answer of the put must say. */
 export interface TickMerge {
   readonly ticks: PageTicks;
   /** Sentences that refuse the rewrite, each naming the step ids and the way out. */
   readonly problems: readonly string[];
-  /** The words of the steps he had ticked that the rewrite takes out (allowed, and said in the answer). */
+  /** The words of the steps he had ticked that the rewrite takes out or rewords (allowed, and said in the answer). */
   readonly hadTicked: readonly string[];
+  /** The ticked steps whose id and words stayed but whose detail changed: the tick stays and the answer names them. */
+  readonly detailChanged: readonly string[];
 }
 
 /**
- * The ticks of a page after a put. A tick never moves to another job and is never lost without a word: kept for the same round, the same id AND the same
- * words; refused when the words of a stored step sit under another id, or the words of a TICKED step changed (unless `sameJob` names its id: the ferret
- * says it is the same job reworded); a ticked step taken out goes, and its words are returned so the answer can say so.
+ * The ticks of a page after a put. His order: the status of the to-do list stays across rewrites, a new round included. A tick follows the id
+ * AND the words: kept for the same id with the same words (in this round and in the next); within a round it is refused when the words of a stored
+ * step sit under another id or the words of a TICKED step changed (unless `sameJob` names its id: the ferret says it is the same job reworded);
+ * a ticked step taken out, or reworded in a new round, goes and its words are returned so the answer can say so.
  */
 export function mergeTicks(
   stored: PageTicks | undefined,
@@ -628,33 +638,45 @@ export function mergeTicks(
   sameJob: ReadonlySet<string> = new Set(),
 ): TickMerge {
   const empty: PageTicks = { round, done: {} };
-  if (stored === undefined || stored.round !== round) return { ticks: empty, problems: [], hadTicked: [] };
+  if (stored === undefined) return { ticks: empty, problems: [], hadTicked: [], detailChanged: [] };
+  const sameRound = stored.round === round;
   const next = steps ?? [];
   const problems: string[] = [];
   const hadTicked: string[] = [];
+  const detailChanged: string[] = [];
   const done: Record<string, PageTicks['done'][string]> = {};
   for (const old of storedSteps ?? []) {
     const ticked = Object.hasOwn(stored.done, old.id);
     const sameId = next.find(step => step.id === old.id);
-    const elsewhere = next.find(step => step.text === old.text && step.id !== old.id);
-    if (elsewhere !== undefined && sameId?.text !== old.text)
-      problems.push(
-        `the words «${old.text}» of step ${old.id} now sit under ${elsewhere.id}: keep the id ${old.id} for those words (a tick follows the id)`,
-      );
+    if (sameRound) {
+      const elsewhere = next.find(step => step.text === old.text && step.id !== old.id);
+      if (elsewhere !== undefined && sameId?.text !== old.text)
+        problems.push(
+          `the words «${old.text}» of step ${old.id} now sit under ${elsewhere.id}: keep the id ${old.id} for those words (a tick follows the id)`,
+        );
+    }
     if (!ticked) continue;
     if (sameId === undefined) {
       hadTicked.push(old.text);
       continue;
     }
     if (sameId.text !== old.text && !sameJob.has(old.id)) {
-      problems.push(
-        `step ${old.id} («${old.text}») is ticked and now says «${sameId.text}»: if it is the same job, say \`--still-true step:${old.id}\`; if it is another job, give it a new id`,
-      );
+      if (sameRound)
+        problems.push(
+          `step ${old.id} («${old.text}») is ticked and now says «${sameId.text}»: if it is the same job, say \`--still-true step:${old.id}\`; if it is another job, give it a new id`,
+        );
+      else hadTicked.push(old.text);
       continue;
     }
+    if ((sameId.detail ?? '') !== (old.detail ?? '')) detailChanged.push(old.text);
     done[old.id] = stored.done[old.id] as PageTicks['done'][string];
   }
-  return { ticks: { round, ...(stored.at === undefined ? {} : { at: stored.at }), done }, problems, hadTicked };
+  return {
+    ticks: { round, ...(stored.at === undefined || Object.keys(done).length === 0 ? {} : { at: stored.at }), done },
+    problems,
+    hadTicked,
+    detailChanged,
+  };
 }
 
 /** The page as stored: the projection's page with its ticks. */
