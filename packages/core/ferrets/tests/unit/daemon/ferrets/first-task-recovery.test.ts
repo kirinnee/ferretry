@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { writeFile } from 'node:fs/promises';
 import { PERSON_ORIGIN, type FerretId, type FerretRecord } from '../../../../contract/index.ts';
 import { T0 } from '../../../../contract/testing/index.ts';
 import type { SessionEffectAdmission } from '../../../../daemon/lib/session/effects/types.ts';
@@ -41,6 +42,27 @@ describe('recoverFirstTurn: the service decides, the ledger admits', () => {
     answering(w, { standing: 'unclaimed', prompt: 'Build the thing.', instruction: POINTER }, 'perform');
     expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('typed');
     expect(w.runner.deliveries.slice(typed).map(delivery => delivery.delivery.text)).toEqual([POINTER]);
+  });
+
+  test('a send that lands before the write boundary refuses the typing and leaves the ledger untouched', async () => {
+    const w = await world();
+    const id = await working(w);
+    const typed = w.runner.deliveries.length;
+    const found = { standing: 'unclaimed' as const, prompt: 'Build the thing.', instruction: POINTER };
+    let asked = 0;
+    const session = w.ports.session;
+    (w.ports as { session: unknown }).session = {
+      ...session,
+      admitFirstTurn: async () => 'perform',
+      // First look: untouched. At the write boundary: a later turn exists, so the premise is gone.
+      firstTurnRecovery: async () => {
+        asked += 1;
+        return asked === 1 ? found : undefined;
+      },
+    };
+    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('failed');
+    expect(asked).toBe(2);
+    expect(w.runner.deliveries).toHaveLength(typed);
   });
 
   test('a first turn the admission refuses is reported failed and types nothing', async () => {
@@ -146,6 +168,13 @@ describe('firstTurnRecovery: only the start’s own assigned task counts', () =>
         kind: 'owner',
       });
     expect(await recovery(w, authored)).toBeUndefined();
+  });
+
+  test('a turn record that cannot be read refuses recovery instead of passing for no later turn', async () => {
+    const w = await world();
+    const id = await started(w, 'Build the thing.');
+    await writeFile(`${w.folderOf(id)}/turns/turn-001.by.json`, '{ not json');
+    await expect(recovery(w, id)).rejects.toThrow();
   });
 
   test('a turn one that is not an assigned-task document answers nothing', async () => {

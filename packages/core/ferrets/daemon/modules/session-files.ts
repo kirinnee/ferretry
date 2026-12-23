@@ -264,8 +264,9 @@ export class SessionFiles {
       },
       firstTurnRecovery: async ferret => {
         const id = parseSessionId(ferret);
-        const turns = await this.turnStore(id).list(id, { strict: false });
-        // Only the start's own assigned task: turn one, written by no author, with no later turn after it (a later turn
+        const turns = await this.turnStore(id).list(id, { strict: true });
+        // A STRICT read: a later turn or an author record that cannot be read refuses recovery (the caller skips on any error)
+        // rather than being taken for "no later turn". Only the start's own assigned task: turn one, written by no author, with no later turn after it (a later turn
         // is a revive or a send that ran, and a person's turn one is never the start's task).
         const first = turns.find(document => document.turn === 1);
         const prompt =

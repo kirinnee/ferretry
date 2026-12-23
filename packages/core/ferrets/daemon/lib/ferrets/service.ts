@@ -2888,11 +2888,16 @@ export class FerretsService
     const since = Date.parse(record.stateAt);
     if (!Number.isFinite(since) || Date.parse(this.ports.now()) - since > FIRST_TURN_RECOVERY_WINDOW_MS)
       return 'too-old';
+    // Asked again at the write boundary (after the pane's readiness wait, right before the ledger admits): a send that landed
+    // meanwhile, or provenance that cannot be read now, refuses the typing and leaves the ledger untouched.
+    const stillUntouched = async (): Promise<boolean> =>
+      (await recovery.call(this.ports.session, ferret).catch(() => undefined))?.standing === 'unclaimed';
     const typed = await this.deliverFirstTurn(
       ferret,
       runner,
       { kind: 'first', prompt: found.prompt, instruction: found.instruction },
       {},
+      stillUntouched,
     );
     return typed.ok ? 'typed' : 'failed';
   }
@@ -2911,6 +2916,7 @@ export class FerretsService
     runner: Runner,
     turn: Extract<PendingTurn, { kind: 'first' }>,
     said: LaunchSaid,
+    stillFirst?: () => Promise<boolean>,
   ): Promise<Result<FerretId, StartFailure>> {
     const session = this.ports.session;
     const admit = session?.admitFirstTurn;
@@ -2927,6 +2933,8 @@ export class FerretsService
           text: turn.instruction,
           starting: true,
           beforeWrite: async () => {
+            // A recovery re-proves its premise here, the last step before the ledger admits: nothing else reaches this ferret.
+            if (stillFirst !== undefined && !(await stillFirst())) throw new FirstTurnNotPerformed();
             admission = await admit(ferret, turn.prompt);
             // `settled` aborts this delivery at the exact pre-write boundary: a replay, never a second typing.
             if (admission !== 'perform') throw new FirstTurnNotPerformed();
