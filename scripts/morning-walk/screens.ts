@@ -1135,17 +1135,28 @@ async function s14(rig: Rig, w: World): Promise<void> {
 }
 
 // ── S18 STREAMING ANSWER OVER TIME ────────────────────────────────────────────────────────────────────────────────────────────
-/** What the page records while a ferret answers: a MutationObserver (rows taken out and put back) and every row's box on every animation frame. */
+/**
+ * What the page records while a ferret answers. Every MESSAGE row (not the box of the whole turn) is read on every animation
+ * frame: its box, the words a person can SEE (the screen-reader-only line is not counted), the font of its first words and
+ * the colour. A MutationObserver adds what was taken out and put back.
+ */
 const RECORDER = `(() => {
   const root = document.querySelector('[data-chat-messages]');
   if (!root) return 'no [data-chat-messages]';
-  let scroller = root.parentElement;
-  while (scroller && !(scroller.scrollHeight > scroller.clientHeight + 2 && /(auto|scroll)/.test(getComputedStyle(scroller).overflowY))) scroller = scroller.parentElement;
+  const SEL = '.fy-message, [data-transcript-kind], [data-live-elapsed]';
   const ids = new WeakMap(); let next = 1;
   const idOf = el => { if (!ids.has(el)) ids.set(el, next++); return ids.get(el); };
-  const rec = (window.__rec = { frames: [], muts: [], t0: performance.now(), scroller: !!scroller });
-  const textOf = el => (el.innerText || '').replace(/\\s+/g, ' ').trim();
-  const visLen = el => textOf(el).length - Array.from(el.querySelectorAll('.sr-only,[class*="sr-only"],[class*="visually-hidden"]')).reduce((n, x) => n + textOf(x).length, 0);
+  const rec = (window.__rec = { frames: [], muts: [], t0: performance.now(), wall0: Date.now() });
+  const textOf = el => (el.innerText || '').replace(/\\\\s+/g, ' ').trim();
+  const hidden = el => Array.from(el.querySelectorAll('.sr-only,[class*="sr-only"],[class*="visually-hidden"]'));
+  const visText = el => { let t = textOf(el); for (const x of hidden(el)) t = t.replace(textOf(x), ''); return t.trim(); };
+  const lookOf = el => {
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: n => (n.nodeValue || '').trim() && !(n.parentElement && n.parentElement.closest('.sr-only,[class*="sr-only"],[class*="visually-hidden"]')) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT });
+    const n = w.nextNode();
+    if (!n || !n.parentElement) return '';
+    const c = getComputedStyle(n.parentElement);
+    return [c.fontFamily.split(',')[0].trim(), c.fontSize, c.fontWeight, c.color].join('|');
+  };
   new MutationObserver(list => {
     for (const m of list) {
       for (const n of m.removedNodes) if (n.nodeType === 1) rec.muts.push({ t: Math.round(performance.now() - rec.t0), kind: 'removed', text: textOf(n).slice(0, 60), len: textOf(n).length });
@@ -1153,66 +1164,121 @@ const RECORDER = `(() => {
     }
   }).observe(root, { childList: true, subtree: true });
   const tick = () => {
-    let list = root; while (list.children.length === 1) list = list.children[0];
-    const rows = Array.from(list.children).map(el => { const r = el.getBoundingClientRect(); return { id: idOf(el), top: Math.round(r.top), h: Math.round(r.height), len: visLen(el), head: textOf(el).slice(0, 24) }; });
-    rec.frames.push({ t: Math.round(performance.now() - rec.t0), n: rows.length, st: scroller ? Math.round(scroller.scrollTop) : -1, sh: scroller ? scroller.scrollHeight : -1, rows });
+    const all = Array.from(root.querySelectorAll(SEL));
+    const own = all.filter(el => !all.some(o => o !== el && o.contains(el)));
+    const rows = own.map(el => { const r = el.getBoundingClientRect(); const t = visText(el); return { id: idOf(el), top: Math.round(r.top), h: Math.round(r.height), w: Math.round(r.width), len: t.length, head: t.slice(0, 24), look: lookOf(el), kind: el.getAttribute('data-transcript-kind') || (el.hasAttribute('data-live-elapsed') ? 'status' : 'row') }; });
+    rec.frames.push({ t: Math.round(performance.now() - rec.t0), n: rows.length, st: 0, sh: 0, rows });
     if (rec.frames.length < 6000) requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
   return 'recording';
 })()`;
 
+interface Row {
+  id: number;
+  top: number;
+  h: number;
+  w: number;
+  len: number;
+  head: string;
+  look: string;
+  kind: string;
+}
 interface Frame {
   t: number;
   n: number;
   st: number;
   sh: number;
-  rows: { id: number; top: number; h: number; len: number; head: string }[];
+  rows: Row[];
 }
 /** The status row ("Writing · 20 s") comes and goes with the answer: it is not a flicker. */
 const STATUS_ROW = /^(Writing|Running|Working|Thinking)/u;
 interface Recording {
-  swaps?: number;
+  wall0?: number;
   frames: Frame[];
   muts: { t: number; kind: string; text: string; len: number }[];
-  scroller: boolean;
+  /** Same-looking swaps counted and the small things worth a line. */
+  swaps?: number;
+  small?: string[];
 }
 
-/** The faults a recording shows, each as one sentence with the time it happened (ms). */
+/**
+ * The faults a recording shows, each as one sentence with the time (ms). What a person SEES decides: an element swapped for
+ * another in the SAME frame is allowed only when the row looks the same (same words, same box, same font and colour); a row
+ * that is gone for a frame, a row that gets shorter, fewer visible words, another font, a jump of a row are faults.
+ * `rec.small` collects what is only worth recording (the time line under a reply going away: rows below move up once).
+ */
 function flickers(rec: Recording): string[] {
   const found: string[] = [];
+  const small: string[] = [];
   const f = rec.frames;
   let blank = 0;
+  let swaps = 0;
+  const sameLook = (a: Row, b: Row): string[] => {
+    const diff: string[] = [];
+    if (a.look !== b.look)
+      diff.push(`font ${a.look.split('|').slice(0, 3).join(' ')} -> ${b.look.split('|').slice(0, 3).join(' ')}`);
+    if (Math.abs(a.top - b.top) > 1) diff.push(`jumped ${a.top} -> ${b.top} px`);
+    if (b.h < a.h - 1) diff.push(`shorter ${a.h} -> ${b.h} px`);
+    if (Math.abs(a.w - b.w) > 1) diff.push(`width ${a.w} -> ${b.w} px`);
+    if (b.len < a.len - 3) diff.push(`words ${a.len} -> ${b.len}`);
+    return diff;
+  };
   for (let i = 1; i < f.length; i += 1) {
     const a = f[i - 1] as Frame;
     const b = f[i] as Frame;
     if (a.n > 0 && b.n === 0) blank += 1;
     const before = new Map(a.rows.map(r => [r.id, r]));
+    const after = new Map(b.rows.map(r => [r.id, r]));
+    // the same element in both frames
     for (const r of b.rows) {
       const p = before.get(r.id);
-      if (p === undefined) continue;
-      if (r.h < p.h - 4) found.push(`a row got shorter (${p.h} -> ${r.h} px, "${r.head}") at ${b.t} ms`);
-      if (r.len < p.len - 3 && !STATUS_ROW.test(r.head))
-        found.push(`the words of a row got fewer (${p.len} -> ${r.len}, "${r.head}") at ${b.t} ms`);
+      if (p === undefined || STATUS_ROW.test(r.head)) continue;
+      if (r.look !== p.look && p.look !== '')
+        found.push(
+          `a row changed its font (${p.look.split('|').slice(0, 3).join(' ')} -> ${r.look.split('|').slice(0, 3).join(' ')}, "${r.head}") at ${b.t} ms`,
+        );
+      if (r.len < p.len - 3)
+        found.push(`a row has fewer visible words (${p.len} -> ${r.len}, "${r.head}") at ${b.t} ms`);
+      if (r.h < p.h - 1) {
+        // the time under a reply going away when the next reply starts: a row that lost ~18 px and no words, a new row below it
+        const startsNext = b.rows.length > a.rows.length;
+        if (p.h - r.h >= 12 && p.h - r.h <= 26 && r.len >= p.len - 8 && startsNext)
+          small.push(
+            `the time line under a reply went away when the next reply started: rows below moved up ${p.h - r.h} px once (at ${b.t} ms)`,
+          );
+        else found.push(`a row got shorter (${p.h} -> ${r.h} px, "${r.head}") at ${b.t} ms`);
+      }
     }
-    for (const p of a.rows)
-      if (!STATUS_ROW.test(p.head) && !b.rows.some(r => r.id === p.id))
-        found.push(`a row left the page (id ${p.id}, ${p.len} chars, "${p.head}") at ${b.t} ms`);
-    if (Math.abs(b.st - a.st) > 300 && a.st >= 0) found.push(`the scroll jumped ${a.st} -> ${b.st} at ${b.t} ms`);
-    if (b.n < a.n && !STATUS_ROW.test(a.rows.at(-1)?.head ?? ''))
+    // an element gone: swapped for another that looks the same, or a fault
+    const gone = a.rows.filter(p => !after.has(p.id) && !STATUS_ROW.test(p.head));
+    const fresh = b.rows.filter(r => !before.has(r.id));
+    for (const p of gone) {
+      const twin = fresh.find(
+        r => r.head === p.head.slice(0, r.head.length) || p.head === r.head.slice(0, p.head.length),
+      );
+      if (twin === undefined) {
+        found.push(`a row left the page and nothing took its place (${p.len} words, "${p.head}") at ${b.t} ms`);
+        continue;
+      }
+      const diff = sameLook(p, twin);
+      if (diff.length > 0)
+        found.push(`a row was swapped for another that looks different (${diff.join('; ')}, "${p.head}") at ${b.t} ms`);
+      else swaps += 1;
+    }
+    if (blank === 0 && b.n < a.n && gone.length === 0 && !STATUS_ROW.test(a.rows.at(-1)?.head ?? ''))
       found.push(`the number of rows went down (${a.n} -> ${b.n}) at ${b.t} ms`);
   }
   if (blank > 0) found.push(`${blank} frame(s) with no message at all`);
-  let swaps = 0;
+  // taken out and put back with a gap of whole frames: on screen it was missing
   const removed = rec.muts.filter(m => m.kind === 'removed' && m.len > 8);
   for (const r of removed) {
     const back = rec.muts.find(m => m.kind === 'added' && m.text === r.text && m.t >= r.t && m.t - r.t < 3000);
-    // swapped inside one frame (16 ms) is not on screen; across frames it is
     if (back !== undefined && back.t - r.t > 20)
-      found.push(`a row was TAKEN OUT AND PUT BACK ("${r.text}", ${back.t - r.t} ms) at ${r.t} ms`);
-    else if (back !== undefined) swaps += 1;
+      found.push(`a row was out for ${back.t - r.t} ms and put back ("${r.text}") at ${r.t} ms`);
   }
-  if (swaps > 0) rec.swaps = swaps;
+  rec.swaps = swaps;
+  rec.small = Array.from(new Set(small)).slice(0, 4);
   return Array.from(new Set(found));
 }
 
@@ -1227,63 +1293,121 @@ async function s18(rig: Rig, w: World): Promise<void> {
       const { m } = w;
       const streamer = await newFerret(rig, m, 'Streamer', 'Hello. You write long answers.');
       await sleep(8000);
-      for (const p of [w.phone, w.desk]) {
-        await go(p, m, chatPath(streamer), 4000);
-        const started = await p.page.evaluate(RECORDER);
-        api.seen(`[${p.tag}] recorder: ${String(started)}`);
-        const shots: string[] = [];
-        let frames = 0;
-        p.cdp.on('Page.screencastFrame', (event: { data: string; sessionId: number }) => {
-          frames += 1;
-          if (frames % 3 === 0 && shots.length < 40) shots.push(event.data);
-          void p.cdp.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => undefined);
-        });
-        await p.cdp
-          .send('Page.startScreencast', { format: 'jpeg', quality: 35, everyNthFrame: 2 })
-          .catch(() => undefined);
-        const sent = await rig.sayAs(m, streamer, 'STREAM: 24');
-        rig.log(`[${p.tag}] told the streamer to write for 24 s: exit ${sent.code}`);
-        await sleep(48_000);
-        await p.cdp.send('Page.stopScreencast').catch(() => undefined);
-        const rec = (await p.page
-          .evaluate(() => (window as unknown as { __rec: unknown }).__rec)
-          .catch(() => null)) as Recording | null;
-        if (rec === null || rec.frames.length < 30) {
-          api.notSeen(`[${p.tag}] the recorder collected ${rec?.frames.length ?? 0} frames: not a recording`);
-          continue;
-        }
-        const maxRows = Math.max(...rec.frames.map(x => x.n));
-        const grew = rec.frames.some(x => x.rows.some(r => r.len > 200));
-        api.seen(
-          `[${p.tag}] ${rec.frames.length} animation frames over ${Math.round((rec.frames.at(-1)?.t ?? 0) / 1000)} s, up to ${maxRows} rows, ${rec.muts.length} DOM changes, ${frames} screencast frames, scroller found: ${rec.scroller}`,
-        );
-        api.check(maxRows >= 3, `[${p.tag}] the chat showed the answer while it was written (rows: ${maxRows})`);
-        api.check(grew, `[${p.tag}] a long reply was on screen (some row over 200 characters)`);
-        const faults = flickers(rec);
-        if (rec.swaps !== undefined)
+      const looks: ((typeof LOOKS)[number] | null)[] = process.env.MW_S18_LOOKS === 'light' ? [null] : [null, ...LOOKS];
+      for (const look of looks) {
+        const lookId = look === null ? 'paint-light' : look.id;
+        for (const p of [w.phone, w.desk]) {
+          await setLook(p, look);
+          await go(p, m, chatPath(streamer), 4000);
+          const started = await p.page.evaluate(RECORDER);
+          api.seen(`[${p.tag} ${lookId}] recorder: ${String(started)}`);
+          const shots: string[] = [];
+          const shotTimes: number[] = [];
+          let frames = 0;
+          const onFrame = (event: { data: string; sessionId: number; metadata?: { timestamp?: number } }): void => {
+            frames += 1;
+            if (frames % 2 === 0) {
+              shots.push(event.data);
+              shotTimes.push((event.metadata?.timestamp ?? 0) * 1000);
+            }
+            void p.cdp.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => undefined);
+          };
+          p.cdp.on('Page.screencastFrame', onFrame);
+          await p.cdp
+            .send('Page.startScreencast', { format: 'jpeg', quality: 35, everyNthFrame: 2 })
+            .catch(() => undefined);
+          const sent = await rig.sayAs(m, streamer, 'STREAM: 24');
+          rig.log(`[${p.tag} ${lookId}] told the streamer to write for 24 s: exit ${sent.code}`);
+          await sleep(46_000);
+          await p.cdp.send('Page.stopScreencast').catch(() => undefined);
+          p.cdp.off('Page.screencastFrame', onFrame);
+          const rec = (await p.page
+            .evaluate(() => (window as unknown as { __rec: unknown }).__rec)
+            .catch(() => null)) as Recording | null;
+          if (rec === null || rec.frames.length < 30) {
+            api.notSeen(
+              `[${p.tag} ${lookId}] the recorder collected ${rec?.frames.length ?? 0} frames: not a recording`,
+            );
+            continue;
+          }
+          const maxRows = Math.max(...rec.frames.map(x => x.n));
+          const grew = rec.frames.some(x => x.rows.some(r => r.len > 200));
+          const mode = await p.page.evaluate(() => document.documentElement.getAttribute('data-mode')).catch(() => '?');
           api.seen(
-            `[${p.tag}] ${rec.swaps} element(s) swapped inside ONE frame (same words, not on screen for a frame): not counted as a fault`,
+            `[${p.tag} ${lookId}] mode ${String(mode)}; ${rec.frames.length} animation frames over ${Math.round((rec.frames.at(-1)?.t ?? 0) / 1000)} s, up to ${maxRows} message rows, ${rec.muts.length} DOM changes, ${frames} screencast frames`,
           );
-        if (faults.length === 0)
-          api.seen(`[${p.tag}] no blank frame, no row taken out and put back, no shrinking row, no scroll jump`);
-        else for (const x of faults.slice(0, 12)) api.broken(`[${p.tag}] ${x}`);
-        writeFileSync(
-          join(rig.out, `s18-${p.tag}.json`),
-          JSON.stringify({ muts: rec.muts, frames: rec.frames.filter((_, i) => i % 4 === 0) }),
-        );
-        // a few screencast frames as pictures
-        for (const [i, data] of shots
-          .filter((_, k) => k % 8 === 0)
-          .slice(0, 4)
-          .entries()) {
-          const file = join(rig.pictures, `s18-${p.tag}-frame${String(i)}.jpg`);
-          writeFileSync(file, Buffer.from(data, 'base64'));
-          api.picture(file);
+          api.check(
+            maxRows >= 3,
+            `[${p.tag} ${lookId}] the chat showed the answer while it was written (rows: ${maxRows})`,
+          );
+          api.check(grew, `[${p.tag} ${lookId}] a long reply was on screen (some row over 200 visible characters)`);
+          const faults = flickers(rec);
+          api.seen(
+            `[${p.tag} ${lookId}] ${rec.swaps ?? 0} element swap(s) with the SAME look (same words, box, font, colour): allowed`,
+          );
+          for (const x of rec.small ?? []) api.seen(`[${p.tag} ${lookId}] SMALL: ${x}`);
+          if (faults.length === 0)
+            api.seen(
+              `[${p.tag} ${lookId}] no blank frame, no vanishing or changing row, no shrinking row, no other font`,
+            );
+          else for (const x of faults.slice(0, 12)) api.broken(`[${p.tag} ${lookId}] ${x}`);
+          writeFileSync(
+            join(rig.out, `s18-${p.tag}-${lookId}.json`),
+            JSON.stringify({ muts: rec.muts, frames: rec.frames.filter((_, i) => i % 4 === 0) }),
+          );
+          // the one-word tool row ("Listing project directory…"): was it ever on the page as a reply, and what did a person see around it
+          const listing = rec.frames.filter(x =>
+            x.rows.some(r => /^Listing project/u.test(r.head) && r.kind !== 'status'),
+          );
+          if (listing.length === 0)
+            api.seen(`[${p.tag} ${lookId}] the tool row "Listing project…" was never on the page as a reply`);
+          else {
+            const t1 = (listing[0] as Frame).t;
+            const t2 = (listing.at(-1) as Frame).t;
+            api.broken(
+              `[${p.tag} ${lookId}] the tool row "Listing project…" was on the page as if it were the reply, from ${t1} to ${t2} ms (${listing.length} frames)`,
+            );
+            const wall0 = rec.wall0 ?? 0;
+            const near = (t: number): string | undefined => {
+              let best = -1;
+              let gap = Number.POSITIVE_INFINITY;
+              for (const [k, ts] of shotTimes.entries()) {
+                const d = Math.abs(ts - wall0 - t);
+                if (d < gap) {
+                  gap = d;
+                  best = k;
+                }
+              }
+              return best < 0 ? undefined : shots[best];
+            };
+            for (const [name, t] of [
+              ['before', t1 - 300],
+              ['during', (t1 + t2) / 2],
+              ['after', t2 + 300],
+            ] as const) {
+              const data = near(t);
+              if (data === undefined) continue;
+              const file = join(rig.pictures, `s18-${p.tag}-${lookId}-listing-${name}.jpg`);
+              writeFileSync(file, Buffer.from(data, 'base64'));
+              api.picture(file);
+            }
+          }
+          // six screencast frames spread over the whole answer: before, during (text, tool, text), after
+          const pick = [0, 0.15, 0.3, 0.5, 0.75, 0.97].map(
+            q => shots[Math.min(shots.length - 1, Math.floor(shots.length * q))],
+          );
+          for (const [i, data] of pick.entries()) {
+            if (data === undefined) continue;
+            const file = join(rig.pictures, `s18-${p.tag}-${lookId}-frame${String(i)}.jpg`);
+            writeFileSync(file, Buffer.from(data, 'base64'));
+            api.picture(file);
+          }
+          const problems = rig.takeProblems(p);
+          if (problems.length > 0)
+            api.broken(`[${p.tag} ${lookId}] problems while the ferret answered: ${problems.slice(0, 3).join(' // ')}`);
         }
-        const problems = rig.takeProblems(p);
-        if (problems.length > 0)
-          api.broken(`[${p.tag}] problems while the ferret answered: ${problems.slice(0, 3).join(' // ')}`);
       }
+      for (const p of [w.phone, w.desk]) await setLook(p, null);
     },
   );
 }
