@@ -1930,14 +1930,14 @@ describe('a report that falls back to the owner keeps the reason and the way out
     should(note?.subject).equal('A ferret died');
     should(note?.subject).not.match(/[a-z0-9]{8}-[0-9a-f]{8}/u);
     should(note?.why.split('\n')[0]?.length).be.belowOrEqual(160);
+    should(note?.why.split('\n')[0]).equal('This is an older notice. All it said is below.');
     should(note?.why).containEql(
       'No other login of the same harness is set up on this machine, so it stays and resumes on its own.',
     );
     should(note?.why).containEql('mxko2u9z-c3d4b16d could not be moved');
-    // The old text itself is kept whole in the details, so only the title and the first line are held to the words.
-    // The old text is a record and stays whole (it says "harness"), so only the TITLE is held to the words here; the first line is
-    // held to its length above.
-    if (note !== undefined) checkNoticeWords({ title: note.subject, why: 'Nothing to do.', context: '' });
+    // The old text is a record and stays whole in the details (it says "harness"); the title and the first line are held to the words.
+    if (note !== undefined)
+      checkNoticeWords({ title: note.subject, why: note.why.split('\n')[0] ?? '', context: '' });
     should(Object.values(h.stored())[0]?.payload?.subject).equal(old.subject);
   });
 });
