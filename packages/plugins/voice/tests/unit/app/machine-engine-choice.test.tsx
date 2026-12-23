@@ -173,6 +173,9 @@ const renderPanel = async (client: unknown) => {
   return mounted.container;
 };
 
+const openInfo = (panel: HTMLElement): void =>
+  (panel.querySelector('[data-setting-row="Speech on this machine"] [data-setting-info]') as HTMLElement).click();
+
 describe('the speech model row', () => {
   test('shows both models with the selected one’s plain line (measured numbers, said as measured), the larger one selected by default', async () => {
     const { client } = machine(FILE);
@@ -183,7 +186,15 @@ describe('the speech model row', () => {
     const labels = [...(choice?.querySelectorAll('label') ?? [])].map(label => label.textContent);
     expect(labels).toEqual(['Google', 'Google, small']);
     expect(choice?.textContent).toContain('615 MB');
-    expect(choice?.textContent).toContain('measured on this box');
+    // To choose by: words. The percentages and where they were measured are behind the row's (i), complete.
+    expect(choice?.textContent).not.toMatch(/word errors|measured/u);
+    expect(panel.querySelector('[data-voice-engine-credit]')).toBeNull();
+    await interact(() => openInfo(panel));
+    const measured = [...panel.querySelectorAll('[data-voice-engine-measured]')]
+      .map(line => line.textContent)
+      .join(' ');
+    expect(measured).toContain('12.6% word errors');
+    expect(measured).toContain('27.9% word errors');
   });
 
   test('picking Google, small writes machineEngine into voice.yaml (comments kept) and then shows what the machine now says', async () => {
@@ -199,9 +210,12 @@ describe('the speech model row', () => {
     const choice = panel.querySelector('[data-voice-engine-choice]');
     expect(choice?.getAttribute('data-voice-engine-choice')).toBe('google-small');
     expect(choice?.textContent).toContain('116 MB');
-    expect(choice?.textContent).toContain('about 440 MiB');
-    // CC-BY-4.0 credit and who built the file, shown with the model: the small one is said to be unofficial.
-    const credit = panel.querySelector('[data-voice-engine-credit]')?.textContent ?? '';
+    expect(choice?.textContent).not.toContain('440 MiB');
+    // CC-BY-4.0 credit and who built the file, kept complete behind the (i): the small one is said to be unofficial.
+    await interact(() => openInfo(panel));
+    const credit = [...panel.querySelectorAll('[data-voice-engine-option="google-small"] [data-voice-engine-credit]')]
+      .map(line => line.textContent)
+      .join(' ');
     expect(credit).toContain('NVIDIA');
     expect(credit).toContain('CC-BY-4.0');
     expect(credit).toContain('unofficial');

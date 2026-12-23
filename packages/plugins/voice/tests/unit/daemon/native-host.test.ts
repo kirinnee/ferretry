@@ -138,7 +138,9 @@ describe('the reply voice over a native host that crashes', () => {
     await expect(engine.speak('SEGV')).rejects.toThrow(/stopped: it crashed \(SIGSEGV\)/u);
     const stopped = await engine.view();
     expect(stopped.runtime?.kind).toBe('native');
-    expect(stopped.runtime?.sentence).toMatch(/stopped on Studio Mac: it crashed \(SIGSEGV\)\. It starts again/u);
+    expect(stopped.runtime?.sentence).toMatch(/stopped on Studio Mac for a moment\. It starts again/u);
+    expect(stopped.runtime?.sentence).not.toContain('SIGSEGV');
+    expect(stopped.runtime?.detail).toContain('it crashed (SIGSEGV)');
 
     // The next use respawns: a new host, a new pid, the same engine; and it says it is running again.
     const again = await engine.speak('back again');
@@ -157,7 +159,8 @@ describe('the reply voice over a native host that crashes', () => {
     expect(started).toEqual(['native', 'native', 'native', 'wasm']);
     const view = await engine.view();
     expect(view.runtime?.kind).toBe('wasm');
-    expect(view.runtime?.sentence).toMatch(
+    expect(view.runtime?.sentence).not.toContain('SIGSEGV');
+    expect(view.runtime?.detail).toMatch(
       /could not start on Studio Mac \(it stopped 3 times in a row; the last time it crashed \(SIGSEGV\)\)/u,
     );
   });
@@ -216,9 +219,7 @@ describe('the speech engine over a native host that crashes', () => {
     const { engine, started } = speechOverHost();
     expect((await engine.transcribe(new Float32Array(5))).text).toBe('heard 5');
     await expect(engine.transcribe(new Float32Array(7))).rejects.toThrow(/stopped: it crashed \(SIGSEGV\)/u);
-    expect((await engine.view()).runtime?.sentence).toMatch(
-      /stopped on Studio Mac: it crashed \(SIGSEGV\)\. It starts again/u,
-    );
+    expect((await engine.view()).runtime?.sentence).toMatch(/stopped on Studio Mac for a moment\. It starts again/u);
     expect((await engine.transcribe(new Float32Array(5))).text).toBe('heard 5');
     expect((await engine.view()).runtime?.sentence).not.toMatch(/stopped on/u);
     expect(started).toEqual(['native', 'native']);
@@ -233,7 +234,8 @@ describe('the speech engine over a native host that crashes', () => {
     expect(started).toEqual(['native', 'native', 'native', 'wasm']);
     const view = await engine.view();
     expect(view.runtime?.kind).toBe('wasm');
-    expect(view.runtime?.sentence).toMatch(/it stopped 3 times in a row; the last time it crashed \(SIGSEGV\)/u);
+    expect(view.runtime?.sentence).not.toContain('SIGSEGV');
+    expect(view.runtime?.detail).toMatch(/it stopped 3 times in a row; the last time it crashed \(SIGSEGV\)/u);
     await engine.remove();
     expect((await engine.view()).runtime).toBeUndefined();
   });
