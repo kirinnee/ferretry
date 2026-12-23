@@ -579,7 +579,7 @@ describe('a fault in the library ends the child, never the daemon', () => {
       await turn.push(new Float32Array(10)).catch(() => undefined);
     }
     // Google is given up; the fast native engine takes over, and its line does not blame it for Google's stops.
-    await engine.transcribe(new Float32Array(16_000));
+    const open = await engine.openTurn(); // loads the native engine; no call has been answered yet, so nothing has cleared the count
     const native = await engine.view();
     expect(native.runtime).toMatchObject({ kind: 'native' });
     expect(native.runtime?.sentence).not.toContain('stopped');
@@ -589,6 +589,7 @@ describe('a fault in the library ends the child, never the daemon', () => {
     expect(after.runtime).toMatchObject({ kind: 'wasm' });
     expect(after.runtime?.sentence).not.toContain('stopped');
     expect(after.runtime?.detail).toContain('it crashed (SIGBUS)');
+    open.cancel();
   });
 
   test('V-B38 RED→GREEN: a stuck turn that is cancelled ends its child at once, and the next turn is served by a new one with no wait', async () => {
