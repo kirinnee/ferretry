@@ -17,9 +17,13 @@ import { ChevronRight } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { requestSidePanel, useOptionalRouter, useSlotPanels } from '@ferretry/app';
+import { isGrantRefusal } from '@ferretry/kernel/manifest';
 import { DataViewSwitch, Loading, RouteLink, useDataView, useDocumentVisible } from '@ferretry/app/ui';
 import { FerretsChanged, FerretStateSchema } from '@ferretry/core-ferrets/contract';
 import type { LiveUsageClient } from '../../hooks/use-config-file-changes.ts';
+import { fetchLiveCost } from '../../lib/live-cost.ts';
+import { useContextPanelVisible } from '../context/use-context.ts';
+import { type SessionMoney, sessionMoney } from './session-live-money.ts';
 
 import {
   browserClock,
@@ -49,12 +53,8 @@ export type SessionAnalyticsRequest = (
   ask?: SessionAnalyticsAsk,
 ) => Promise<AnalyticsResponse>;
 
-/** Injectable read of the session's tree (a fleet query). */
-export type SessionFleetRequest = (
-  daemon: DaemonConnection,
-  query?: string,
-  ask?: SessionAnalyticsAsk,
-) => Promise<AnalyticsResponse>;
+/** Injectable read of the session's tree (a fleet query), used only when the cost route cannot answer. */
+export type SessionFleetRequest = (daemon: DaemonConnection, query?: string) => Promise<AnalyticsResponse>;
 
 /** Shows this ferret's Time panel beside its chat: `daemon` is the machine, `ferret` the one this pane is about. */
 type OpenTime = (target: { readonly daemon: string; readonly ferret: string }) => void;
@@ -86,8 +86,8 @@ export interface SessionAnalyticsSurfaceProps {
 
 /** At most one read per this long on events: a burst of them is one read. */
 const REREAD_MS = 2_500;
-/** A ferret that is running is read again this often, as the Time panel does; one that ended but is not indexed yet, less often. */
-const LIVE_POLL_MS = 5_000;
+/** A ferret that is running is read again this long AFTER the last read ended; one that ended but is not indexed yet, less often. */
+const LIVE_POLL_MS = 10_000;
 const ENDING_POLL_MS = 30_000;
 
 /** The scrolling content only; the side pane owns the titlebar and close chrome. */
@@ -110,7 +110,7 @@ export function SessionAnalyticsSurface({
     [client, injected],
   );
   const requestFleet = useMemo<SessionFleetRequest>(
-    () => injectedFleet ?? ((_daemon, query, ask) => fetchAnalytics(client, query, undefined, ask)),
+    () => injectedFleet ?? ((_daemon, query) => fetchAnalytics(client, query)),
     [client, injectedFleet],
   );
   return (
@@ -135,13 +135,19 @@ export function SessionAnalyticsSurface({
 type CostState =
   | { readonly status: 'loading' }
   | { readonly status: 'error'; readonly error: string }
-  /** Not in the index. `ferret` says what the registry says of it: running, ended, or that this page could not tell. */
+  /** Not in the index and no figure from the cost route. `ferret`: running, ended, or that this page could not tell. */
   | { readonly status: 'not-counted'; readonly ferret: 'running' | 'ended' | 'unknown' }
   /**
-   * Counted. `live`: the ferret is still running, so every figure is "so far". `unseen`: running ferrets of its tree that are not
-   * counted yet or only read in part, so a total over the tree is a floor ("at least").
+   * Counted. `row` is the ferret's own row of the index (its tokens, model split and context; absent while it has none).
+   * `money` is the money of the ferret and everything under it, ONE source per id (see `sessionMoney`); absent only when the
+   * cost route could not answer, and then the figures are the row's and the tree's, as before. `live`: something of it still runs.
    */
-  | { readonly status: 'ready'; readonly cost: SessionCost; readonly live: boolean; readonly unseen: number };
+  | {
+      readonly status: 'ready';
+      readonly cost: SessionCost | undefined;
+      readonly money: SessionMoney | undefined;
+      readonly live: boolean;
+    };
 
 /**
  * What the registry says of this ferret: running (any state but stopped), ended, or unknown when the read fails or the
@@ -161,12 +167,16 @@ const ferretStateOf = async (client: UsageClient, ferretId: string): Promise<'ru
 /** The daemon's word for a cost it could not state because the transcript was not read to its end. */
 const NOT_READ_GAP = 'transcript_incomplete';
 
-/** One read of the ferret's cost, which fills the cache a running ferret's row is made from. A failure is no news: the next read tries again. */
-const warmCost = async (client: UsageClient, ferretId: string): Promise<void> => {
+/** Machines whose daemon refused the `running` question (an old one): not asked again for the life of this page. */
+const refusesRunning = new Set<string>();
+
+/** The cost route's answer, or undefined when it could not be read. A right taken away is not "could not be read": it throws. */
+const readMoney = async (client: UsageClient, ferretId: string) => {
   try {
-    await client.call('GET /v1/usage/cost', { query: { under: ferretId }, quiet: true });
-  } catch {
-    /* the answer is read again anyway */
+    return await fetchLiveCost(client, ferretId);
+  } catch (reason) {
+    if (isGrantRefusal(reason)) throw reason;
+    return undefined;
   }
 };
 
@@ -194,36 +204,52 @@ function SessionCostBody({
   readonly daemonId: DaemonSessionScope['daemonId'];
   readonly sessionId: string;
   readonly requestAnalytics: SessionAnalyticsRequest;
-  readonly requestFleet: AnalyticsRequest;
+  readonly requestFleet: SessionFleetRequest;
 }) {
   const [state, setState] = useState<CostState>({ status: 'loading' });
   const router = useOptionalRouter();
 
-  // READ AGAIN when this ferret changes (it ended, it was resumed) or the index took a row: the old text stays while reading,
-  // a burst of events is one read, and nothing is read while the page is hidden (one read when it is shown again).
+  // WHEN IT READS: on an event for this ferret or the index (at most one per `rereadMs`: a burst is one read), and while something
+  // runs, `liveMs` after the LAST READ ENDED. One read at a time; an event that comes during one is read once it has ended.
+  // Nothing is read while the browser tab is hidden or the side pane is closed or on another tab (one read when it is shown again).
   const [round, setRound] = useState(0);
+  const [settled, setSettled] = useState(0);
   const visible = useDocumentVisible();
-  const visibleNow = useRef(visible);
-  visibleNow.current = visible;
+  const pane = useContextPanelVisible(sessionId);
+  const onScreen = visible && (pane.ref.current === null || pane.shown);
+  const onScreenNow = useRef(onScreen);
+  onScreenNow.current = onScreen;
   const missed = useRef(false);
   const waiting = useRef<(() => void) | undefined>(undefined);
+  const reading = useRef(false);
+  const again = useRef(false);
+  const readAgain = useCallback(() => {
+    if (!onScreenNow.current) {
+      missed.current = true;
+      return;
+    }
+    if (reading.current) {
+      again.current = true;
+      return;
+    }
+    setRound(previous => previous + 1);
+  }, []);
   const wake = useCallback(() => {
-    if (!visibleNow.current) {
+    if (!onScreenNow.current) {
       missed.current = true;
       return;
     }
     if (waiting.current !== undefined) return;
     waiting.current = browserClock.after(() => {
       waiting.current = undefined;
-      if (visibleNow.current) setRound(previous => previous + 1);
-      else missed.current = true;
+      readAgain();
     }, rereadMs);
-  }, [rereadMs]);
+  }, [readAgain, rereadMs]);
   useEffect(() => {
-    if (!visible || !missed.current) return;
+    if (!onScreen || !missed.current) return;
     missed.current = false;
-    setRound(previous => previous + 1);
-  }, [visible]);
+    readAgain();
+  }, [onScreen, readAgain]);
   useEffect(() => {
     const live = client as LiveUsageClient;
     const stopFerret = live.subscribe?.(FerretsChanged, change => {
@@ -238,7 +264,6 @@ function SessionCostBody({
     };
   }, [client, sessionId, wake]);
 
-  // While the ferret runs the page is read again at the Time panel's rhythm, and nothing is read while it is hidden.
   const pollMs =
     state.status === 'ready' && state.live
       ? liveMs
@@ -248,76 +273,136 @@ function SessionCostBody({
           ? ENDING_POLL_MS
           : undefined;
   useEffect(() => {
-    if (pollMs === undefined || !visible) return;
-    return browserClock.after(() => setRound(previous => previous + 1), pollMs);
-  }, [pollMs, round, state, visible]);
+    if (pollMs === undefined || !onScreen) return;
+    return browserClock.after(readAgain, pollMs);
+  }, [pollMs, settled, onScreen, readAgain]);
+
+  // What the page showed last, so a figure never falls to nothing when a read cannot state it (said as "at least").
+  const lastRow = useRef<AnalyticsRawSession | undefined>(undefined);
+  const lastMicros = useRef(new Map<string, number>());
 
   useEffect(() => {
     let current = true;
+    reading.current = true;
     const load = async (): Promise<CostState> => {
       const target = { daemonId, sessionId };
       const query = analyticsIdQuery(sessionId);
-      // Ask for the ferrets running now. A daemon from before the parameter refuses it (400): then the read is made without it and
-      // a running ferret has only the sentence, never a figure.
-      let askRunning = true;
-      const readOwn = async (): Promise<AnalyticsResponse> => {
-        if (!askRunning) return await requestAnalytics(connection, target, query);
+      // The ferret's own row of the index. Ask for the ferrets running now unless this machine's daemon refused that once.
+      // The ended rows below this ferret (archived ones too, once the daemon fills the tree label): one query by its tree.
+      const readTree = async (): Promise<AnalyticsResponse | undefined> => {
         try {
-          return await requestAnalytics(connection, target, query, { running: true });
+          return await requestFleet(connection, sessionTreeMatcher({ id: sessionId, tree: null }));
         } catch (reason) {
-          if ((reason as { readonly status?: unknown } | null)?.status !== 400) throw reason;
-          askRunning = false;
-          return await requestAnalytics(connection, target, query);
+          if (isGrantRefusal(reason)) throw reason;
+          return undefined;
         }
       };
-      let own = await readOwn();
-      let session = rawRows(own).find(row => row.id === sessionId);
-      // A running ferret nobody has read yet is not counted: one read of its cost fills the cache the answer is made from, once.
-      if (session === undefined && askRunning && (own.running?.notCounted ?? 0) > 0) {
-        await warmCost(client, sessionId);
-        own = await readOwn();
-        session = rawRows(own).find(row => row.id === sessionId);
-      }
-      if (session === undefined) return { status: 'not-counted', ferret: await ferretStateOf(client, sessionId) };
-      // Ended and not indexed yet: a row stands for it with its figures unknown; it is said as not counted, never as zero.
-      if (session.state === 'ended' && session.tokens === null && session.costGap === NOT_READ_GAP)
-        return { status: 'not-counted', ferret: 'ended' };
-      const tree = await requestFleet(
-        connection,
-        sessionTreeMatcher(session),
-        askRunning ? { running: true } : undefined,
+      const readOwnRow = async (): Promise<AnalyticsRawSession | undefined> => {
+        if (!refusesRunning.has(daemonId)) {
+          try {
+            return rawRows(await requestAnalytics(connection, target, query, { running: true })).find(
+              row => row.id === sessionId,
+            );
+          } catch (reason) {
+            if ((reason as { readonly status?: unknown } | null)?.status !== 400) throw reason;
+            refusesRunning.add(daemonId);
+          }
+        }
+        return rawRows(await requestAnalytics(connection, target, query)).find(row => row.id === sessionId);
+      };
+      const [row, cost, tree] = await Promise.all([readOwnRow(), readMoney(client, sessionId), readTree()]);
+      const below = new Map(
+        (tree === undefined ? [] : rawRows(tree))
+          .filter(each => each.id !== sessionId && each.state !== 'running')
+          .map(each => [each.id, each.equivalentApiCostUsdMicros] as const),
       );
+      // Ended and not indexed yet: a row stands for it with its figures unknown. It is no figure: the last one stays.
+      const ending = row?.state === 'ended' && row.tokens === null && row.costGap === NOT_READ_GAP;
+      const usable = row !== undefined && !ending ? row : undefined;
+      if (usable !== undefined) lastRow.current = usable;
+      const shown = usable ?? lastRow.current;
+      // ONE SOURCE PER ID: this ferret's final row of the index when it has one, else the cost route's total, else the last figure.
+      // A ferret the cost route says runs again (a resume) has an old ended row in the index until its next pass: that row is not final.
+      const resumed =
+        cost?.sessions.some(member => String(member.id) === sessionId && member.state !== 'stopped') === true;
+      const final = usable !== undefined && usable.state !== 'running' && !resumed;
+      const money =
+        cost === undefined
+          ? undefined
+          : sessionMoney(
+              cost,
+              sessionId,
+              final ? { micros: usable.equivalentApiCostUsdMicros, floor: false } : undefined,
+              lastMicros.current,
+              below,
+            );
+      if (money !== undefined)
+        for (const [id, micros] of money.micros) if (micros !== null) lastMicros.current.set(id, micros);
+      if (money === undefined) {
+        // The cost route could not answer: the row and its tree, as the page always read them.
+        if (shown === undefined) return { status: 'not-counted', ferret: await ferretStateOf(client, sessionId) };
+        return {
+          status: 'ready',
+          cost: sessionCost(
+            shown,
+            tree === undefined ? [] : rawRows(tree),
+            tree !== undefined && tree.kind === 'raw' && tree.truncated,
+          ),
+          money: undefined,
+          live: shown.state === 'running',
+        };
+      }
+      if (shown === undefined && money.ownMicros === null)
+        return { status: 'not-counted', ferret: money.ownRunning ? 'running' : 'ended' };
       return {
         status: 'ready',
-        cost: sessionCost(session, rawRows(tree), tree.kind === 'raw' && tree.truncated),
-        live: session.state === 'running',
-        unseen: (tree.running?.notCounted ?? 0) + (tree.running?.partlyRead ?? 0),
+        cost: shown === undefined ? undefined : sessionCost(shown, [], false),
+        money,
+        live: money.running || shown?.state === 'running',
       };
     };
-    load().then(
-      next => {
-        if (current) setState(next);
-      },
-      (reason: unknown) => {
-        // A read made again that fails leaves what is on screen; only a first read that fails says so.
-        if (current)
+    load()
+      .then(
+        next => {
+          if (current) setState(next);
+        },
+        (reason: unknown) => {
+          if (!current) return;
+          // A right TAKEN AWAY removes the figures (as the Time panel does). Any other failure leaves what is on screen; only a
+          // first read that fails says so.
+          if (isGrantRefusal(reason)) {
+            lastRow.current = undefined;
+            lastMicros.current.clear();
+            setState({ status: 'error', error: analyticsErrorMessage(reason) });
+            return;
+          }
           setState(shown =>
             shown.status === 'ready' || shown.status === 'not-counted'
               ? shown
               : { status: 'error', error: analyticsErrorMessage(reason) },
           );
-      },
-    );
+        },
+      )
+      .finally(() => {
+        reading.current = false;
+        if (current) setSettled(previous => previous + 1);
+        if (current && again.current) {
+          again.current = false;
+          setRound(previous => previous + 1);
+        }
+      });
     return () => {
       current = false;
+      reading.current = false;
     };
   }, [client, connection, daemonId, requestAnalytics, requestFleet, round, sessionId]);
 
-  const linkSession = state.status === 'ready' ? state.cost.session : { id: sessionId, tree: null };
+  const linkSession =
+    state.status === 'ready' && state.cost !== undefined ? state.cost.session : { id: sessionId, tree: null };
   const link = daemonInsightsQueryPath(daemonId, sessionAnalyticsLinkQuery(linkSession));
 
   return (
-    <section aria-label="Session cost" className="grid min-w-0 gap-md" data-session-cost={state.status}>
+    <section ref={pane.ref} aria-label="Session cost" className="grid min-w-0 gap-md" data-session-cost={state.status}>
       <div className="justify-self-end">
         <DataViewSwitch />
       </div>
@@ -350,7 +435,7 @@ function SessionCostBody({
             )}
           </>
         )}
-        {state.status === 'ready' && <SessionCostFigures cost={state.cost} live={state.live} unseen={state.unseen} />}
+        {state.status === 'ready' && <SessionCostFigures cost={state.cost} money={state.money} live={state.live} />}
       </div>
       <RouteLink
         to={link}
@@ -388,69 +473,104 @@ function CostFigure({
   );
 }
 
+/** A sum of money in words: "At least" when it leaves something out, "Not known yet" when no priced call stands behind it. */
+const moneyWords = (micros: number | null, floor: boolean): string =>
+  micros === null ? 'Not known yet' : `${floor ? 'At least ' : ''}${formatUsd(micros)}`;
+
 function SessionCostFigures({
   cost,
+  money,
   live,
-  unseen,
 }: {
-  readonly cost: SessionCost;
+  /** The ferret's own row, with the model split and context. Absent while the index has no row for it. */
+  readonly cost: SessionCost | undefined;
+  /** The money of the ferret and everything under it, one source per id. Absent when the cost route could not answer. */
+  readonly money: SessionMoney | undefined;
   readonly live: boolean;
-  readonly unseen: number;
 }) {
   const cool = useDataView() === 'cool';
-  const own = cost.session.equivalentApiCostUsdMicros;
-  // A running ferret's figures are "so far"; a total over its tree is a FLOOR ("at least") when a child has no price or is not
-  // counted yet. Unknown is never shown as 0.
-  const atLeast = live && (cost.unpriced > 0 || unseen > 0);
-  const so = live ? ' so far' : '';
+  const session = cost?.session;
+  // "So far" while anything of the tree runs. "At least" whenever a member has no figure yet, in part or none, running or not.
+  const ownSo = money === undefined ? live : money.ownRunning;
+  const treeSo = money === undefined ? live : money.running;
+  const own = money === undefined ? (session?.equivalentApiCostUsdMicros ?? null) : money.ownMicros;
+  const childrenCount = money?.children ?? cost?.children ?? 0;
+  const childrenPartial = money?.childrenPartial ?? cost?.childrenPartial ?? false;
+  const unseen = money?.unseen ?? 0;
   const facts = [
-    ...(cost.session.contextEndPercent === null ? [] : [`Context at ${Math.round(cost.session.contextEndPercent)}%`]),
-    ...(cost.session.turns === null ? [] : [`${cost.session.turns} turns`]),
-    ...(cost.cacheReadPercent === null ? [] : [`cache reads ${Math.round(cost.cacheReadPercent)}%`]),
+    ...(session === undefined || session.contextEndPercent === null
+      ? []
+      : [`Context at ${Math.round(session.contextEndPercent)}%`]),
+    ...(session === undefined || session.turns === null ? [] : [`${session.turns} turns`]),
+    ...(cost === undefined || cost.cacheReadPercent === null
+      ? []
+      : [`cache reads ${Math.round(cost.cacheReadPercent)}%`]),
   ];
   return (
     <>
       <div className="grid grid-cols-2 gap-px overflow-hidden rounded-panel border border-border bg-border">
         <CostFigure
-          label={`This session${so}`}
-          value={own === null ? (live ? 'Not known yet' : 'Unpriced') : formatUsd(own)}
+          label={`This session${ownSo ? ' so far' : ''}`}
+          value={
+            money === undefined
+              ? own === null
+                ? live
+                  ? 'Not known yet'
+                  : 'Unpriced'
+                : formatUsd(own)
+              : moneyWords(own, money.ownFloor)
+          }
           note={
-            cost.session.tokens === null ? 'Tokens not counted' : `${formatTokens(cost.session.tokens)} tokens${so}`
+            session === undefined || session.tokens === null
+              ? 'Tokens not counted'
+              : `${formatTokens(session.tokens)} tokens${ownSo ? ' so far' : ''}`
           }
           unpriced={0}
         />
         <CostFigure
-          label={`With children${so}`}
-          value={`${atLeast ? 'At least ' : ''}${formatUsd(cost.withChildrenMicros)}`}
-          note={`${cost.children}${cost.childrenPartial ? '+' : ''} child${cost.children === 1 ? '' : 'ren'}${
-            unseen > 0 ? `, ${unseen} running not counted yet` : ''
+          label={`With children${treeSo ? ' so far' : ''}`}
+          value={
+            money === undefined
+              ? formatUsd(cost?.withChildrenMicros ?? 0)
+              : moneyWords(money.totalMicros, money.totalFloor)
+          }
+          note={`${childrenCount}${childrenPartial ? '+' : ''} child${childrenCount === 1 ? '' : 'ren'}${
+            unseen > 0 ? `, ${unseen} not counted yet` : ''
           }`}
-          unpriced={cost.unpriced}
+          unpriced={money === undefined ? (cost?.unpriced ?? 0) : 0}
         />
       </div>
-      {cool ? (
-        <>
-          <CostDonut
-            childrenPartial={cost.childrenPartial}
-            label="Equivalent cost by model"
-            shares={cost.models}
-            unpriced={cost.unpriced}
-          />
-          <TokensDonut
-            parts={[
-              { key: 'input', label: 'Input', value: cost.session.inputTokens },
-              { key: 'output', label: 'Output', value: cost.session.outputTokens },
-              { key: 'cacheRead', label: 'Cache read', value: cost.session.cachedInputTokens },
-              { key: 'cacheWrite', label: 'Cache write', value: cost.session.cacheWriteInputTokens },
-            ]}
-          />
-        </>
-      ) : (
-        <CostSplit label="Equivalent cost by model" shares={cost.models} unpriced={cost.unpriced} />
-      )}
-      {live && (
+      {cost !== undefined &&
+        (cool ? (
+          <>
+            <CostDonut
+              childrenPartial={cost.childrenPartial}
+              label="Equivalent cost by model"
+              shares={cost.models}
+              unpriced={cost.unpriced}
+            />
+            <TokensDonut
+              parts={[
+                { key: 'input', label: 'Input', value: cost.session.inputTokens },
+                { key: 'output', label: 'Output', value: cost.session.outputTokens },
+                { key: 'cacheRead', label: 'Cache read', value: cost.session.cachedInputTokens },
+                { key: 'cacheWrite', label: 'Cache write', value: cost.session.cacheWriteInputTokens },
+              ]}
+            />
+          </>
+        ) : (
+          <CostSplit label="Equivalent cost by model" shares={cost.models} unpriced={cost.unpriced} />
+        ))}
+      {treeSo && (
         <p className="m-0 text-meta text-muted" data-live-note="">
-          This ferret is still running, so these figures grow. They update by themselves.
+          {ownSo
+            ? 'This ferret is still running, so these figures grow. They are read again by themselves.'
+            : 'A ferret under this one is still running, so the total grows. It is read again by itself.'}
+        </p>
+      )}
+      {money !== undefined && (
+        <p className="m-0 text-2xs text-muted" data-archived-note="">
+          Helpers archived earlier are not counted here.
         </p>
       )}
       {facts.length > 0 && <p className="m-0 text-meta text-muted">{facts.join(' · ')}</p>}
