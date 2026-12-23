@@ -22,7 +22,7 @@ async function answered(voice: Float32Array, options: { speaker?: 'on' | 'off' }
   const fake = new FakeEmbedder();
   let heard = 'please check the build';
   const r = await rig({ speaker: fake, reply: machine(), words: () => heard });
-  r.start({ ...chat, reply: 'machine', timeline: 1, speaker: options.speaker ?? 'on' });
+  r.start({ ...chat, reply: 'machine', speaker: options.speaker ?? 'on' });
   await r.talk(1_500);
   await turn(r, fake, CALLER);
   r.stream.fromClient(encodeSpeakFrame({ t: 'speak', id: 0, text: LINE }));

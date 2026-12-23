@@ -101,6 +101,7 @@ import {
   reconnectFailedSentence,
   RESTART_SENTENCE,
   lostATurn,
+  lostSentence,
   shouldReconnect,
   turnInFlight,
   withRestartNote,
@@ -616,7 +617,7 @@ export function VoiceModeSession({
             }
             if (lost) {
               setOutcomeTurn(turnNumber);
-              setOutcome(RESTART_SENTENCE);
+              setOutcome(lostSentence(ended.code));
             }
             setReconnecting(true);
             // The same session opens a new stream. First ask the machine whether it has speech at all: one that does not gets the

@@ -625,7 +625,7 @@ describe('the call bar: every refused turn, its 6 s, its press, and a dropped co
     await frame(r, {
       state: 'listening',
       turn: 1,
-      last: { turn: 0, outcome: 'dropped', code },
+      last: { turn: 0, outcome: 'dropped', code, ...(code === 'echo' ? { claimable: true as const } : {}) },
       ...words(text, 1, true),
     });
   };

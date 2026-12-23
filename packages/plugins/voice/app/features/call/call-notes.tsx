@@ -153,6 +153,10 @@ export function CallNotes({ board, call }: { readonly board: CallBoard; readonly
     .find(draft => draft.notSent !== undefined && draft.text !== '' && draft.sendId === undefined && !over.has(draft));
   const outcome = status.outcome ?? null;
   const key = outcome === null ? null : `${outcome.turn}:${outcome.sentence}`;
+  // A dismissal belongs to the outcome it was made on: when the outcome goes, a new stream may fail the same way (its turns count from 0 again).
+  useEffect(() => {
+    if (outcome === null) setDismissed(null);
+  }, [outcome]);
   // The chip of a turn says more than "No words that time." about the same turn.
   const sentence =
     outcome === null || key === dismissed || (refused !== undefined && refused.turn >= outcome.turn)
