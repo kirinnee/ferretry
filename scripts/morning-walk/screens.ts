@@ -5279,6 +5279,189 @@ async function s42(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S43 TRAIN D D7: SORT QUICKLY, THE ITEM PAGE AND THE SETTINGS OF THE SWIPES (4629 / the deck) ──────────────────────────────────────────────────────────
+async function s43(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S43',
+    'TRAIN D D7: Sort quickly (first card, after a swipe left, after a swipe right), the item page, the settings of the swipes: 390 first, then 1280, light and dark',
+    async api => {
+      api.seen(STAND_IN);
+      const sha = (process.env.MW_SHA10 ?? 'unknownsha').slice(0, 10);
+      const dir = join(process.env.MW_OUT ?? '.', 'pictures');
+      mkdirSync(dir, { recursive: true });
+      const { m } = w;
+      if (!(await pack(rig, w)) || w.helperA === undefined) {
+        api.notSeen('NOT TESTED: no ferret to ask from');
+        return;
+      }
+      const helperA = w.helperA;
+      const snap = async (p: Phone, scene: string, dark: boolean, full = false): Promise<void> => {
+        const width = p.tag.includes('1280') ? '1280' : '390';
+        const file = join(dir, `${sha}-D7-${scene}-${width}${dark ? '-dark' : ''}.jpg`);
+        await p.page.screenshot({ path: file, type: 'jpeg', quality: 90, fullPage: full }).catch(() => undefined);
+        rig.log(`picture ${file}`);
+        api.picture(file);
+      };
+      const add = async (title: string, extra: string[]): Promise<void> => {
+        const r = await rig.fy(m, [
+          'agenda',
+          'add',
+          '--title',
+          title,
+          '--session',
+          helperA,
+          '--premise',
+          'made up for the walk',
+          '--context',
+          'nothing real, a made-up fact',
+          ...extra,
+        ]);
+        rig.log(`agenda add "${title}": exit ${String(r.code)} ${flat(r.out + r.err).slice(0, 160)}`);
+      };
+      await add('Walk question', ['--kind', 'yesno', '--ask', 'Should the walk go on?']);
+      await add('Walk approval', ['--kind', 'permission', '--ask', 'May the walk run a made-up command?']);
+      await add('Walk choice', [
+        '--kind',
+        'choice',
+        '--ask',
+        'Which of the three made-up colours?',
+        '-o',
+        'Blue: calm',
+        '-o',
+        'Green: fresh',
+        '-o',
+        'Red: loud',
+        '--recommend',
+        'Blue',
+        '--recommend-why',
+        'it reads best',
+      ]);
+      await add('Walk reply', ['--kind', 'reply', '--ask', 'Tell the walk what to call the made-up thing']);
+      await add('Walk long one', [
+        '--kind',
+        'yesno',
+        '--ask',
+        'A long made-up question: should the walk read the whole of it before it answers?',
+      ]);
+      await sleep(6000);
+      for (const look of [null, LOOKS[0]] as const) {
+        const dark = look !== null;
+        for (const p of [w.phone, w.desk]) {
+          await setLook(p, look);
+          await go(p, m, 'agenda', 4500);
+          const listText = flat(
+            await p.page
+              .locator('body')
+              .innerText()
+              .catch(() => ''),
+          );
+          api.seen(`[${p.tag}${dark ? ' dark' : ''}] the Inbox says: ${listText.slice(0, 260)}`);
+          await snap(p, 'inbox-with-sort-button', dark);
+          const sort = p.page.locator('[data-sort-quickly]').first();
+          if ((await sort.count().catch(() => 0)) === 0) {
+            api.broken(`[${p.tag}${dark ? ' dark' : ''}] no "Sort quickly" button on the Inbox with five open items`);
+            continue;
+          }
+          await sort.click({ timeout: 3000 }).catch(() => undefined);
+          await sleep(2500);
+          const cardText = flat(
+            await p.page
+              .locator('body')
+              .innerText()
+              .catch(() => ''),
+          );
+          api.seen(`[${p.tag}${dark ? ' dark' : ''}] first card: ${cardText.slice(0, 380)}`);
+          await snap(p, 'sort-card-1', dark);
+          if (!dark) await snap(p, 'sort-card-1-whole', dark, true);
+          const box = await p.page
+            .locator('main, [role="main"], body')
+            .first()
+            .boundingBox()
+            .catch(() => null);
+          const cx = (box?.x ?? 0) + (box?.width ?? 390) / 2;
+          const cy = (box?.y ?? 0) + Math.min(420, (box?.height ?? 800) / 2);
+          // a swipe LEFT must only skip (nothing sent): a real drag with the pointer
+          await p.page.mouse.move(cx + 90, cy);
+          await p.page.mouse.down();
+          await p.page.mouse.move(cx - 60, cy, { steps: 12 });
+          await p.page.mouse.move(cx - 160, cy, { steps: 8 });
+          await snap(p, 'sort-swipe-left-held', dark);
+          await p.page.mouse.up();
+          await sleep(1800);
+          const afterLeft = flat(
+            await p.page
+              .locator('body')
+              .innerText()
+              .catch(() => ''),
+          );
+          api.seen(`[${p.tag}${dark ? ' dark' : ''}] after a swipe left: ${afterLeft.slice(0, 300)}`);
+          await snap(p, 'sort-after-swipe-left', dark);
+          await sleep(900);
+          // a swipe RIGHT is Later (the page's own snooze, with Change and Undo)
+          await p.page.mouse.move(cx - 90, cy);
+          await p.page.mouse.down();
+          await p.page.mouse.move(cx + 60, cy, { steps: 12 });
+          await p.page.mouse.move(cx + 160, cy, { steps: 8 });
+          await p.page.mouse.up();
+          await sleep(1800);
+          const afterRight = flat(
+            await p.page
+              .locator('body')
+              .innerText()
+              .catch(() => ''),
+          );
+          api.seen(`[${p.tag}${dark ? ' dark' : ''}] after a swipe right: ${afterRight.slice(0, 300)}`);
+          await snap(p, 'sort-after-swipe-right-later', dark);
+          // the deck to its end and out
+          await p.page.keyboard.press('Escape').catch(() => undefined);
+          await sleep(800);
+          // THE ITEM PAGE: one row opened from the list
+          await go(p, m, 'agenda', 4000);
+          const row = p.page.getByText(/Should the walk go on|Walk question/u).first();
+          if ((await row.count().catch(() => 0)) > 0) {
+            await row.click({ timeout: 3000 }).catch(() => undefined);
+            await sleep(2500);
+            api.seen(
+              `[${p.tag}${dark ? ' dark' : ''}] the item page: ${flat(
+                await p.page
+                  .locator('body')
+                  .innerText()
+                  .catch(() => ''),
+              ).slice(0, 320)}`,
+            );
+            await snap(p, 'item-page', dark);
+            if (!dark) await snap(p, 'item-page-whole', dark, true);
+          } else api.notSeen(`[${p.tag}${dark ? ' dark' : ''}] the first item was not on the list to open`);
+        }
+      }
+      // THE SETTINGS OF THE SWIPES (Settings > this device > Agenda)
+      for (const look of [null, LOOKS[0]] as const) {
+        const dark = look !== null;
+        for (const p of [w.phone, w.desk]) {
+          await setLook(p, look);
+          await go(p, m, 'settings', 4500);
+          const line = p.page.getByText(/In Sort quickly, show Skip and Later as/u).first();
+          if ((await line.count().catch(() => 0)) > 0) {
+            await line.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => undefined);
+            await sleep(800);
+            await snap(p, 'settings-swipes', dark);
+            api.seen(
+              `[${p.tag}${dark ? ' dark' : ''}] the settings of the swipes: ${flat(
+                await line
+                  .locator('xpath=ancestor::*[self::section or self::div][3]')
+                  .innerText()
+                  .catch(() => ''),
+              ).slice(0, 420)}`,
+            );
+          } else api.notSeen(`[${p.tag}${dark ? ' dark' : ''}] the settings line for Sort quickly was not on Settings`);
+        }
+      }
+      await setLook(w.phone, null);
+      await setLook(w.desk, null);
+    },
+  );
+}
+
 async function s27(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S27',
@@ -5701,6 +5884,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S40')) await s40(rig, w);
     if (only?.includes('S41')) await s41(rig, w);
     if (only?.includes('S42')) await s42(rig, w);
+    if (only?.includes('S43')) await s43(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
     if (only?.includes('S33')) await s33(rig, w);
@@ -5738,6 +5922,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S40')) await s40(rig, w);
     if (only?.includes('S41')) await s41(rig, w);
     if (only?.includes('S42')) await s42(rig, w);
+    if (only?.includes('S43')) await s43(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
     if (only?.includes('S33')) await s33(rig, w);
