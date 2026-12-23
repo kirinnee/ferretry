@@ -361,6 +361,24 @@ describe("one running ferret's own page (GET /v1/usage/insights?session=<id>&run
       await w.h.request('GET', '/v1/usage/cost', { query: { under: 'run-0' } });
       return performance.now() - started;
     };
+    // The page keeps the ended rows between looks (asked again on an event, a changed member, or every 2 minutes): an ordinary poll is its own row
+    // and the cost route only; the full chain above is the worst case, one look in twelve at most.
+    const cachedChain = async (): Promise<number> => {
+      const started = performance.now();
+      await own(w, 'run-0', true);
+      await w.h.request('GET', '/v1/usage/cost', { query: { under: 'run-0' } });
+      return performance.now() - started;
+    };
+    const ownOnly = async (): Promise<number> => {
+      const started = performance.now();
+      await own(w, 'run-0', true);
+      return performance.now() - started;
+    };
+    const costOnly = async (): Promise<number> => {
+      const started = performance.now();
+      await w.h.request('GET', '/v1/usage/cost', { query: { under: 'run-0' } });
+      return performance.now() - started;
+    };
     const timeRead = async (): Promise<number> => {
       const started = performance.now();
       await w.h.request('GET', '/v1/ferrets/run-0/time');
@@ -374,6 +392,12 @@ describe("one running ferret's own page (GET /v1/usage/insights?session=<id>&run
     const indexed = (await insights(w, 'sum(tokens)', false)).scope.indexed;
     const page = await median(chain);
     const time = await median(timeRead);
+    const cached = await median(cachedChain);
+    const ownMs = await median(ownOnly);
+    const costMs = await median(costOnly);
+    console.log(
+      `@@ ${String(running)} running + ${String(indexed)} ended rows, CACHED poll (own row + cost route): ${cached.toFixed(1)} ms per poll = ${(cached * 6).toFixed(0)} ms per minute; with the full read every 2 minutes ${(cached * 6 + page / 2).toFixed(0)} ms per minute (the full read alone is the worst case: ${page.toFixed(1)} ms; own row alone ${ownMs.toFixed(1)} ms, cost route alone ${costMs.toFixed(1)} ms)`,
+    );
     console.log(
       `@@ ${String(running)} running + ${String(indexed)} ended rows, 10 s rhythm: the page's chain ${page.toFixed(1)} ms per poll = ${(page * 6).toFixed(0)} ms per minute; Time's read ${time.toFixed(1)} ms per poll = ${(time * 6).toFixed(0)} ms per minute (medians of 21)`,
     );
