@@ -20,7 +20,7 @@ const REPLY = 'SYNTHETIC-REPLY-SWAP';
 interface Seen { at: number; model: string; marks: string[]; big: boolean }
 const seen: Seen[] = [];
 let helperCommand = '';
-const MARKS = ['hi-A', 'hi-B', 'again-A', 'RUN-HELPER', 'helper-hi'];
+const MARKS = ['hi-A', 'hi-B', 'again-A', 'again-R', 'RUN-HELPER', 'helper-hi'];
 const server = Bun.serve({
   hostname: '127.0.0.1',
   port: 0,
@@ -128,6 +128,14 @@ for (const preset of Object.keys(PRESETS)) {
   await waitFor(() => seen.some(x => x.at >= at && x.marks.includes('again-A')), 40_000);
   await sleep(2500);
   rows[preset].resume = `stop ${stop.status}, resume ${resume.status}${resume.status >= 300 ? ' ' + resume.text.slice(0, 160) : ''}, send ${send.code}: all requests since the resume: ${tally(at + 2500, [])}`;
+  // 2b. Restart CLI of the same ferret, then a message
+  at = Date.now();
+  const rs = await call('POST', '/v1/restarts', { scope: 'ids', ids: [a], when: 'now' });
+  await sleep(8000);
+  const send2 = fy(NEW, ['send', a, 'again-R']);
+  await waitFor(() => seen.some(x => x.at >= at && x.marks.includes('again-R')), 40_000);
+  await sleep(2500);
+  rows[preset].restart = `restart ${rs.status}${rs.status >= 300 ? ' ' + rs.text.slice(0, 160) : ''}, send ${send2.code}: ${tally(at + 8000, ['again-R'])}`;
   // 3. a HELPER: the ferret runs `fy new` itself
   at = Date.now();
   const h = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: name, mode: 'auto', prompt: 'RUN-HELPER please' });
@@ -138,7 +146,7 @@ for (const preset of Object.keys(PRESETS)) {
 }
 console.log(`\nSWAP TABLE (old ${OLD} -> new ${NEW}; real Claude Code 2.1.353, made-up server, no model chosen by the person, every login Tested):`);
 for (const [preset, r] of Object.entries(rows)) {
-  console.log(`\n## ${preset}\n  runtime made by OLD: ${r.runtime}\n  runtime after swap: ${r.runtimeAfter}\n  OLD start (hi-A):  ${r.oldStart}\n  NEW start (hi-B):  ${r.newStart}\n  RESUME (old ferret, then a message): ${r.resume}\n  HELPER: ${r.helper}`);
+  console.log(`\n## ${preset}\n  runtime made by OLD: ${r.runtime}\n  runtime after swap: ${r.runtimeAfter}\n  OLD start (hi-A):  ${r.oldStart}\n  NEW start (hi-B):  ${r.newStart}\n  RESUME (old ferret, then a message): ${r.resume}\n  RESTART CLI (same ferret, then a message): ${r.restart}\n  HELPER: ${r.helper}`);
 }
 console.log(`\nhelper command the made-up model asked the ferret's Bash tool to run: ${helperCommand || '(never asked)'}`);
 console.log(`elapsed ${Math.round((Date.now() - t0) / 1000)} s`);
