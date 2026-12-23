@@ -901,6 +901,10 @@ describe('an ask does not outlive its reason', () => {
     expect(w.w.state.waiting['ferret-1']).toBeUndefined();
     expect(w.w.state.waiting['ferret-2']).toBeDefined();
     expect(w.w.closed).toEqual([]);
+    // A ferret that cannot be read here (no folder) keeps its row: nothing is judged about it.
+    w.w.status = { stopped: false, stoppedOnPurpose: false };
+    await w.files.changed('ferret-2', 'state', false);
+    expect(w.w.state.waiting['ferret-2']).toBeDefined();
     await w.files.changed('ferret-2', 'removed', false);
     expect(w.w.closed).toEqual([['ask-of-ferret-1', 'The ferret is gone, so there is nothing left to approve.']]);
   });
