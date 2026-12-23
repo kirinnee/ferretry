@@ -50,17 +50,33 @@ const wordsOf = (reason: string | undefined): string | undefined => {
   return labelled === null ? reason : labelled[1]?.trim() === '' ? undefined : labelled[1];
 };
 
-/** What a lead is told when the item of its stopped loop closes, by where the task stands now and WHO moved it; `undefined` says nothing. */
-export const heldClosedWords = (
-  task: string,
-  stage: string | undefined,
-  reason?: string,
-  by?: MovedBy,
-): string | undefined => {
-  const person = by?.kind === 'owner';
+/** One message of the lead's ending of a stopped loop: to whom, and what. */
+export interface HeldClosedMessage {
+  readonly to: string;
+  readonly text: string;
+}
+
+/**
+ * What is told when the item of a stopped loop closes, by where the task stands now and WHO moved it. The holder (the ferret that runs
+ * the rounds) starts them again after More rounds; after New spec only the task's OWNER ferret may write the new spec (a holder is
+ * refused `fy task supersede`), so it is told the command and the holder is told who writes it. Nothing is said for any other ending.
+ */
+export const heldClosedMessages = (input: {
+  readonly task: string;
+  readonly stage: string | undefined;
+  readonly reason?: string | undefined;
+  readonly by?: MovedBy | undefined;
+  /** The ferret that runs the rounds. */
+  readonly holder: string;
+  /** The task's owner ferret, when it is a ferret. */
+  readonly ownerFerret?: string | undefined;
+}): readonly HeldClosedMessage[] => {
+  const { task, stage, holder, ownerFerret } = input;
+  const person = input.by?.kind === 'owner';
+  const by = input.by;
   const who =
     by === undefined ? 'someone' : by.kind === 'owner' ? 'the owner' : by.kind === 'ferret' ? by.name : 'the daemon';
-  const text = wordsOf(reason);
+  const text = wordsOf(input.reason);
   // His words only for a person's own act; a ferret's reason is given as that ferret's.
   const tail = person
     ? text === undefined
@@ -70,11 +86,32 @@ export const heldClosedWords = (
       ? 'No reason was given.'
       : `${who}'s reason: “${text}”.`;
   if (stage === 'work')
-    return `${task}: ${person ? 'the owner chose More rounds' : `${who} moved the task back to work`}; the task is back at work. ${tail} Start the rounds again with \`${SHOWN_COMMANDS.roundStart(task)}\`.`;
-  if (stage === 'parked')
-    return `${task}: ${person ? 'the owner chose New spec' : `${who} parked the task`}; the task is parked. ${tail} Write the new spec with \`${SHOWN_COMMANDS.taskSupersede(task)}\`.`;
-  if (stage === 'dropped') return `${task}: ${person ? 'the owner' : who} dropped the task. ${tail}`;
-  return undefined;
+    return [
+      {
+        to: holder,
+        text: `${task}: ${person ? 'the owner chose More rounds' : `${who} moved the task back to work`}; the task is back at work. ${tail} Start the rounds again with \`${SHOWN_COMMANDS.roundStart(task)}\`.`,
+      },
+    ];
+  if (stage === 'parked') {
+    const parked = `${task}: ${person ? 'the owner chose New spec' : `${who} parked the task`}; the task is parked.`;
+    if (ownerFerret === undefined || ownerFerret === holder)
+      return [
+        { to: holder, text: `${parked} ${tail} Write the new spec with \`${SHOWN_COMMANDS.taskSupersede(task)}\`.` },
+      ];
+    return [
+      {
+        to: ownerFerret,
+        text: `${parked} ${tail} You own it: write the new spec with \`${SHOWN_COMMANDS.taskSupersede(task)}\`.`,
+      },
+      {
+        to: holder,
+        text: `${parked} ${tail} Its owner ferret ${ownerFerret} writes the new spec; a ferret that only holds the task may not.`,
+      },
+    ];
+  }
+  if (stage === 'dropped')
+    return [{ to: holder, text: `${task}: ${person ? 'the owner' : who} dropped the task. ${tail}` }];
+  return [];
 };
 
 /** Said to the owner when something answers an item through the generic path: the item stays, and what he typed is kept in the sentence. */

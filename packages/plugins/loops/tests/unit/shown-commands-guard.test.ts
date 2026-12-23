@@ -13,7 +13,7 @@ import { heldAskKey, watchAskKey } from '../../contract/ask-keys.ts';
 import { SHOWN_COMMANDS } from '../../contract/shown-commands.ts';
 import { loopsAskRenderer } from '../../app/features/ask-cards/renderer.tsx';
 import { tripAsk } from '../../daemon/lib/rounds/breaker.ts';
-import { heldClosedWords, heldItemWhy, watchItemWhy } from '../../daemon/lib/items/texts.ts';
+import { heldClosedMessages, heldItemWhy, watchItemWhy } from '../../daemon/lib/items/texts.ts';
 import { buildWatchVerbs } from '../../cli/lib/watch-commands.ts';
 import { DIGEST, fakeClient, flush, heldTask, refused, watchRow } from './app/ask-cards-rig.ts';
 
@@ -31,7 +31,7 @@ const SHOWN = new Set(Object.values(SHOWN_COMMANDS).flatMap(build => [build(TASK
 
 /** Every `fy watch|round|task <verb> <task>` with its flags, as written in a text (backticked or not). */
 const COMMAND =
-  /\bfy (?:watch|round|task) [a-z]+ (?:F\d+|<task>)(?: work)?(?: --[a-z]+ (?:"[^"]*"|<[^>\s]+>|[^\s`"<]+))*/gu;
+  /\bfy (?:(?:watch|round|task) [a-z]+ (?:F\d+|<task>)(?: work)?(?: <issue>)?|loop halt)(?: --clear\b| --[a-z]+ (?:"[^"]*"|<[^>\s]+>|[^\s`"<-][^\s`"<]*))*/gu;
 const commandsIn = (text: string): string[] => [...text.matchAll(COMMAND)].map(found => found[0]);
 
 /** Commands found in `text`, each of which must be the table's. */
@@ -65,7 +65,16 @@ describe('the text Loops produces shows only the table’s commands', () => {
     const movers = [undefined, { kind: 'owner' }, { kind: 'ferret', name: 'maple' }, { kind: 'daemon' }] as const;
     let shown = 0;
     for (const stage of ['work', 'parked', 'dropped', 'done', undefined])
-      for (const by of movers) shown += expectShown(heldClosedWords(TASK, stage, 'why not', by) ?? '').length;
+      for (const by of movers)
+        for (const message of heldClosedMessages({
+          task: TASK,
+          stage,
+          reason: 'why not',
+          by,
+          holder: 'maple',
+          ownerFerret: 'rowan',
+        }))
+          shown += expectShown(message.text).length;
     expect(shown).toBeGreaterThan(0);
   });
 
@@ -156,9 +165,25 @@ describe('no source file that produces a shown text holds a command of its own',
   });
 });
 
+describe('rounds and loop texts', () => {
+  // Lines that show a command today (they must move to SHOWN_COMMANDS, and each command must be run by the real-daemon test):
+  //   cli/lib/round-commands.ts:227  (usage of `fy round rule`)       -> SHOWN_COMMANDS.roundRule
+  //   cli/lib/render.ts:29           (`fy loop halt --clear` banner)   -> SHOWN_COMMANDS.loopHalt
+  //   daemon/lib/reconcile.ts:127    (`fy loop halt --clear` reason)   -> SHOWN_COMMANDS.loopHalt
+  //   (daemon/lib/rounds/prompts.ts, the helper role prompts, is out of this scan by ruling.)
+  const SOURCES = ['cli/lib/round-commands.ts', 'cli/lib/render.ts', 'daemon/lib/reconcile.ts'];
+  test.each(SOURCES)('%s has no literal `fy <word> <word>` outside comments', source => {
+    const code = readFileSync(path.join(PACKAGE, source), 'utf8')
+      .split('\n')
+      .filter(line => !/^\s*(?:\/\/|\/\*|\*)/u.test(line));
+    const hits = code.filter(line => /\bfy [a-z][a-z-]* [a-z][a-z-]*/u.test(line));
+    expect(hits, `${source} shows a command of its own: build it in contract/shown-commands.ts`).toEqual([]);
+  });
+});
+
 describe('every command of the table is run against a real daemon', () => {
-  test('each key is named in the real-daemon test', () => {
+  test('the real-daemon test exists (its last test says every key ran, as the one it is for)', () => {
     const run = readFileSync(path.join(PACKAGE, 'tests/integration/shown-commands-run.test.ts'), 'utf8');
-    for (const key of Object.keys(SHOWN_COMMANDS)) expect(run, `${key} is never run`).toContain(`'${key}'`);
+    expect(run).toContain('every key of the table was run');
   });
 });

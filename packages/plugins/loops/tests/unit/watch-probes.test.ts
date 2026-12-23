@@ -354,6 +354,37 @@ describe('http and file probes keep to their own doors (rule 5)', () => {
     expect(read).toBe(0);
   });
 
+  test('the approval is asked again directly before the file is read: taken back after the stat, nothing is read', async () => {
+    let read = 0;
+    let stats = 0;
+    const root = folderRoot('/w', {
+      stat: async () => {
+        stats += 1;
+        return { kind: 'file', size: 10 };
+      },
+      read: async () => {
+        read += 1;
+        return 'a\nERROR';
+      },
+    });
+    const file = approve(spec({ probe: { kind: 'file', target: 'logs/app.log', timeoutSec: 5 } }));
+    // the approval stands for the first question (before the stat) and is gone for the second (before the read)
+    let asks = 0;
+    const run = probeRunner({
+      spawn: recorder().port,
+      folder: '/w',
+      root,
+      confirm: async () => {
+        asks += 1;
+        return asks < 2;
+      },
+    });
+    expect((await run.run(file, signal)).observation.status).toBe('error');
+    expect(stats).toBe(1);
+    expect(asks).toBe(2);
+    expect(read).toBe(0);
+  });
+
   test('a file over the cap and a directory are failed probes; a github probe with no reader is a failed probe', async () => {
     const big = folderRoot('/w', { stat: async () => ({ kind: 'file', size: 99_000_000 }), read: async () => 'x' });
     const file = approve(spec({ probe: { kind: 'file', target: 'huge.log', timeoutSec: 5 } }));

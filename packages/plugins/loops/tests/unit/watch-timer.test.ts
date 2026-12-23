@@ -401,3 +401,31 @@ describe('the watch timer: a place is taken only by a watch that can run now', (
     expect((await r.store.get('F1'))?.state).toBe('stopped');
   });
 });
+
+describe('the watch timer: one machine through start, loading and loaded', () => {
+  test('an approved watch and its approval survive a restart that is still loading the Ferrets records, then run once they are', async () => {
+    const r = await timerRig({ leadExists: 'unknown' });
+    await r.start('F1', spec(), true);
+    await r.fire();
+    await r.fire();
+    expect(r.ran).toEqual([]);
+    expect((await r.store.get('F1'))?.state).toBe('active');
+    expect((await r.store.get('F1'))?.approvedDigest).not.toBeNull();
+    r.setLead('live');
+    r.time.advance(MIN);
+    await r.fire();
+    expect(r.ran).toEqual(['F1']);
+    expect((await r.store.get('F1'))?.state).toBe('active');
+  });
+
+  test('only a lead that is gone in a COMPLETE roster ends the watch', async () => {
+    const r = await timerRig({ leadExists: 'unknown' });
+    await r.start('F1', spec(), true);
+    await r.fire();
+    expect((await r.store.get('F1'))?.state).toBe('active');
+    r.setLead('gone');
+    r.time.advance(MIN);
+    await r.fire();
+    expect((await r.store.get('F1'))?.state).toBe('stopped');
+  });
+});

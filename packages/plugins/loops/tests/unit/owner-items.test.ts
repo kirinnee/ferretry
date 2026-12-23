@@ -402,6 +402,8 @@ describe('the owner items: a roster that is not loaded yet knows nothing', () =>
   test('a pending watch whose lead is GONE has its item closed, silently; one not known yet is left exactly as it is', async () => {
     const r = withWatch();
     await r.items.reconcile();
+    // a lead that is gone has no folder either: the lead is asked FIRST
+    r.world.watches.set('F12', watchFacts({ folder: undefined }));
     r.world.alive.clear();
     r.world.rosterComplete = false;
     await r.items.reconcile();
@@ -443,5 +445,35 @@ describe('the owner items: who moved the task decides whose words they are', () 
     expect(typed.told[0]?.message).toContain(
       'fy round start F12 --folder <path> --builder <builder-runtime> --reviewer <reviewer-runtime>',
     );
+  });
+});
+
+describe('the owner items: after New spec, the ferret that MAY write the spec is told how', () => {
+  test('a holder that is not the task’s owner ferret is told who writes it; the owner ferret gets the command', async () => {
+    const r = withHeld();
+    await r.items.reconcile();
+    r.world.holds.set('F12', {
+      stage: 'parked',
+      hold: undefined,
+      lastBy: { kind: 'owner' },
+      lastReason: 'new spec: split it',
+      owner: 'fy-maker',
+    });
+    await r.items.reconcile();
+    const toOwner = r.told.find(t => t.ferret === 'fy-maker');
+    const toHolder = r.told.find(t => t.ferret === 'fy-lead');
+    expect(toOwner?.message).toContain('fy task supersede F12 --words "<what changed>"');
+    expect(toHolder?.message).toContain('fy-maker writes the new spec');
+    expect(toHolder?.message).not.toContain('fy task supersede');
+    expect(r.itemsList()[0]?.state).not.toBe('open');
+  });
+
+  test('a holder that owns the task is told the command itself', async () => {
+    const r = withHeld();
+    await r.items.reconcile();
+    r.world.holds.set('F12', { stage: 'parked', hold: undefined, lastBy: { kind: 'owner' }, owner: 'fy-lead' });
+    await r.items.reconcile();
+    expect(r.told).toHaveLength(1);
+    expect(r.told[0]?.message).toContain('fy task supersede F12 --words "<what changed>"');
   });
 });
