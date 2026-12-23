@@ -73,8 +73,13 @@ const exists = async (target: string) =>
   );
 
 async function world() {
+  let remote = '';
   const w = await worktreeRouteWorld('t23-trash-proof', undefined, undefined, {
-    repository: label => tempRepositoryWithOrigin(label, IGNORED),
+    repository: async label => {
+      const made = await tempRepositoryWithOrigin(label, IGNORED);
+      remote = made.remote;
+      return made;
+    },
   });
   const owners = new Map<string, string>();
   const keptReasons: string[] = [];
@@ -119,7 +124,7 @@ async function world() {
     await setupGit(target, 'push', '-qu', 'origin', branch);
     return target;
   };
-  return { ...w, built, rows, rowOf, make, keptReasons };
+  return { ...w, built, rows, rowOf, make, keptReasons, remote };
 }
 
 /** Core's port exactly as `worktrees.feature.ts` builds it (the same calls, the same request parsing). */
@@ -171,7 +176,7 @@ test('hourly cleanup: unpushed, dirty, valuable-ignored and foreign folders stay
   const e = await w.make('finished');
   // (d) a linked worktree of ANOTHER checkout of the same repository (a second clone), merged, pushed and clean.
   const clone = await tempDirectory('t23-second-clone');
-  await setupGit(clone, 'clone', '-q', w.repository.remote, 'second');
+  await setupGit(clone, 'clone', '-q', w.remote, 'second');
   const second = path.join(clone, 'second');
   const d = path.join(clone, 'foreign-worktree');
   await setupGit(second, 'worktree', 'add', '-qb', 'foreign', d);
