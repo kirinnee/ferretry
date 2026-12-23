@@ -690,7 +690,23 @@ async function s6(rig: Rig, w: World): Promise<void> {
         );
         api.check((await count(p, `${panel} [data-flame-whole]`)) >= 0, `[${p.tag}] (flame-whole marker checked)`);
         await both(rig, api, [p], 'S6-open');
-        // the command tree: Calls and the tree table
+        // the command tree: Calls and the tree table. Calls is a view of the panel (a switch beside Duration)
+        const callsSwitch = p.page
+          .locator(panel)
+          .locator('button, [role="tab"], [role="radio"]')
+          .filter({ hasText: /^calls$/i })
+          .first();
+        if (await callsSwitch.isVisible().catch(() => false)) {
+          await callsSwitch.click().catch(() => undefined);
+          await sleep(2500);
+          api.seen(`[${p.tag}] opened the Calls view`);
+        } else api.notSeen(`[${p.tag}] no "Calls" switch in the Time panel`);
+        for (let k = 0; k < 6; k += 1) {
+          const closed = p.page.locator(`${panel} [data-tree-row]:not([data-open])`).first();
+          if (!(await closed.isVisible().catch(() => false))) break;
+          await closed.click().catch(() => undefined);
+          await sleep(500);
+        }
         const calls = p.page.locator(`${panel} [data-fold]`).filter({ hasText: /calls|commands/i });
         const callsCount = await calls.count();
         for (let i = 0; i < callsCount; i += 1) {
@@ -715,6 +731,13 @@ async function s6(rig: Rig, w: World): Promise<void> {
         // remembers what is open: reload
         await p.page.reload({ waitUntil: 'domcontentloaded' });
         await sleep(5000);
+        if (!(await visible(p, panel))) {
+          api.seen(
+            `[${p.tag}] after a reload the Time tab was not open any more (the chosen tab is not remembered): opened it again from "+"`,
+          );
+          await openSide(p, /^time/i);
+          await sleep(4000);
+        }
         const again = await p.page
           .locator(`${panel} [data-fold][data-open]`)
           .evaluateAll(els => els.map(e => e.getAttribute('data-fold')));
@@ -923,17 +946,23 @@ async function s8(rig: Rig, w: World): Promise<void> {
         for (const p of [w.phone, w.desk]) {
           await go(p, m, chatPath(driver), 5000);
           // an agent-opened page reveals its panel at once; else open it from "+"
-          // the agent's page is a tab of its own ("walkpage"): select it
-          await p.page
-            .getByText('walkpage', { exact: true })
-            .first()
-            .click({ timeout: 5000 })
-            .catch(() => undefined);
-          await sleep(1500);
-          if (!(await visible(p, '[data-panel$=".browser"]')) && !(await visible(p, 'section.fy-remote-browser'))) {
+          // the agent's page is a tab of its own ("walkpage"): open the side column, select the tab; try until the live frame section exists
+          for (let attempt = 0; attempt < 4; attempt += 1) {
+            if (await visible(p, 'section.fy-remote-browser')) break;
+            const toggle = p.page.locator('[data-side-toggle][aria-expanded="false"]').first();
+            if (await toggle.isVisible().catch(() => false)) await toggle.click().catch(() => undefined);
+            await sleep(1000);
+            await p.page
+              .locator('text=walkpage')
+              .first()
+              .click({ force: true, timeout: 4000 })
+              .catch(() => undefined);
+            await sleep(2500);
+          }
+          if (!(await visible(p, 'section.fy-remote-browser'))) {
             const o = await openSide(p, /browser/i);
             api.seen(
-              `[${p.tag}] panel did not appear by itself; New tab offers: ${o.offered.join(' | ').slice(0, 240)}`,
+              `[${p.tag}] the page tab did not show the live display by itself; New tab offers: ${o.offered.join(' | ').slice(0, 240)}`,
             );
           }
           const live = await p.page
