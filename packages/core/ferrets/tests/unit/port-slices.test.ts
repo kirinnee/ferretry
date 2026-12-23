@@ -181,6 +181,7 @@ const composedIsTheBaseInterface: Equal<
     | 'listTrashedScratch'
     | 'restoreScratch'
     | 'purgeScratch'
+    | 'reading'
   >
 > = true;
 

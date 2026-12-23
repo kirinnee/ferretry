@@ -1,5 +1,11 @@
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
-import type { ConversationStageSource, FerretId, FerretsApi, HarnessKey } from '@ferretry/core-ferrets/contract';
+import type {
+  ConversationStageSource,
+  FerretId,
+  FerretReading,
+  FerretsApi,
+  HarnessKey,
+} from '@ferretry/core-ferrets/contract';
 import { ApiError, type KernelPorts, type RouteHandler } from '@ferretry/kernel/contract';
 import type { ToolHandler } from '@ferretry/kernel/manifest';
 import { err, milliseconds, ok, type Result } from '@ferretry/std';
@@ -200,13 +206,22 @@ export function buildReading(deps: {
   const { kernel, ferrets, asks } = deps;
 
   /**
+   * The door to a ferret's transcript: Ferrets' READ-ONLY one (`reading`), which for an archived ferret answers from its
+   * record on disk and brings nothing back to the live list. `harness` is the door that does everything, and as a write it
+   * revives an archived ferret, so a read through it would bring back every session Context, the chat or the commands filler
+   * looked at. Only a Ferrets that offers no `reading` (a test world) is read through `harness`.
+   */
+  const transcriptDoor = async (id: FerretId): Promise<FerretReading | undefined> =>
+    ferrets.reading !== undefined ? await ferrets.reading(id) : await ferrets.harness?.(id);
+
+  /**
    * The ferret's own harness transcript as RAW bytes (G162): `undefined` while no transcript is proved, `unsupported`
    * for a harness that offers entries only. Rejects with the seam's 503 `plugin_unavailable` while the harness is off.
    * Conversation is the ONE consumer; every answer cut from these bytes is masked by the reader (`readRedactor`).
    */
   const bytes: TranscriptOpener = async ferret => {
     const id = tryParseSessionId(ferret);
-    const harness = id === undefined ? undefined : await ferrets.harness?.(id);
+    const harness = id === undefined ? undefined : await transcriptDoor(id);
     if (harness === undefined) return undefined;
     return harness.transcriptBytes === undefined ? 'unsupported' : await harness.transcriptBytes();
   };
@@ -214,7 +229,7 @@ export function buildReading(deps: {
   const entries: HarnessTranscripts = async ferret => {
     const id = tryParseSessionId(ferret);
     const summary = id === undefined ? undefined : await ferrets.get(id);
-    const harness = id === undefined ? undefined : await ferrets.harness?.(id);
+    const harness = id === undefined ? undefined : await transcriptDoor(id);
     // The format the harness declares for its own entries: Claude Code and Codex by family, any other harness by its facts.
     const family =
       summary === undefined

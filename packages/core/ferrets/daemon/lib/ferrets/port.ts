@@ -330,6 +330,7 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
     agentControl: ferret => service.agentControl(ferret),
     turnUsage: (ferret, since) => service.turnUsage(ferret, since),
     harness: (ferret, caller) => service.harness(ferret, caller),
+    reading: (ferret, caller) => service.reading(ferret, caller),
     turns: (ferret, caller) => service.turns(ferret, caller),
     prompt: (ferret, caller) => service.prompt(ferret, caller),
     compactAt: (ferret, caller) => service.compactAt(ferret, caller),

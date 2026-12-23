@@ -11,7 +11,7 @@ import { ApiError } from '@ferretry/kernel/contract';
 import { applicableInstructions } from './launch-sections.ts';
 import type { LaunchBasis } from './launch-basis.ts';
 import { err, type Instant, ok, type Result } from '@ferretry/std';
-import { harnessFacts, openHarness } from './harness-facade.ts';
+import { harnessFacts, openHarness, openReading } from './harness-facade.ts';
 import {
   type DecidedFast,
   decideResume,
@@ -67,6 +67,7 @@ import type {
   FerretChangedPayload,
   FerretEndCause,
   FerretHarness,
+  FerretReading,
   ConversationImport,
   FerretTurnAuthor,
   FerretTurnDocument,
@@ -190,6 +191,8 @@ export interface FerretsPorts {
   wholeRoster?(): boolean;
   /** An archived ferret's summary, read by id from its own documents (CORE-21); a read never brings it back. */
   archived?(ferret: FerretId): Promise<FerretSummary | undefined>;
+  /** An archived ferret's record, read by id from its own documents; `undefined` when it is not archived, purged or unreadable. */
+  archivedRecord?(ferret: FerretId): Promise<FerretRecord | undefined>;
   /** What an id or a name addresses among the ARCHIVED ferrets (asked only when no held ferret answers). */
   archivedAddress?(reference: string): FerretAddress;
   now(): Instant;
@@ -2162,6 +2165,15 @@ export class FerretsService
   private requireMayTouch(caller: FerretId | undefined, target: FerretId): void {
     if (caller !== undefined && !this.registry.mayTouch(caller, target))
       throw new ApiError(403, `a ferret acts only on itself and its helpers, and ${target} is neither`, 'forbidden');
+  }
+
+  /** The read-only door to a transcript (`FerretsApi.reading`): never brings an archived ferret back. */
+  async reading(ferret: FerretId, caller?: FerretId): Promise<FerretReading | undefined> {
+    return await openReading(
+      { ...this.core, archivedRecord: async id => await this.core.ports.archivedRecord?.(id) },
+      ferret,
+      caller,
+    );
   }
 
   /** The harness seam: the pane side of message delivery, built in `harness-facade.ts` from what Ferrets holds here. */

@@ -1,13 +1,18 @@
 import { describe, expect, test } from 'bun:test';
 import { ok } from '@ferretry/std';
 import type { ContextEventPage } from '@ferretry/plugin-conversation/contract';
+import {
+  CommandCostFiller,
+  type CommandCostEntry,
+  type CommandCostMarker,
+} from '../../../daemon/lib/analytics/command-costs.ts';
 import { FILL_FOLD_LIMITS, FillFoldStore } from '../../../daemon/lib/analytics/fill-fold-store.ts';
 import { foldCommandSource } from '../../../daemon/lib/analytics/command-cost-source.ts';
 import { commandCostOf } from '../../../daemon/lib/context/command-cost.ts';
 import { MemoryFoldCache } from '../../../daemon/lib/context/fold-cache.ts';
 import { FoldReads } from '../../../daemon/lib/context/fold-reads.ts';
 import { emptyFold } from '../../../daemon/lib/context/fold-state.ts';
-import { call, result, turn, usage } from '../../support/context-fixtures.ts';
+import { CATALOG, call, result, T0, turn, usage } from '../../support/context-fixtures.ts';
 
 const PAGE: ContextEventPage = {
   v: 1,
@@ -173,5 +178,73 @@ describe('a transcript larger than one bite, through the real reader and the fil
     expect(kinds).toEqual(['cut', 'cut', 'whole']);
     expect(last).toMatchObject({ kind: 'whole', cost: commandCostOf(once.fold) });
     expect((last as { cost: { inputUsdMicros: number } }).cost.inputUsdMicros).toBeGreaterThan(0);
+  });
+});
+
+describe('the filler and more large sessions than it keeps folds for', () => {
+  test('8 sessions of 100 MB are each read to their end, one after the other, and none is stored as a floor', async () => {
+    // Arrange: the real filler, reader and store over made-up pages; one MB takes 5 ms on a clock of its own.
+    const mb = 1024 * 1024;
+    const size = 100 * mb;
+    let now = T0 + 5 * 24 * 60 * 60_000;
+    let bytesRead = 0;
+    const reads = new FoldReads({
+      store: new FillFoldStore(),
+      nowMs: () => now,
+      yieldToLoop: async () => undefined,
+      pageBytes: mb,
+      events: async (ferret, options) => {
+        const from = options.from ?? 0;
+        const end = options.validateOnly === true ? from : Math.min(size, from + mb);
+        now += ((end - from) / mb) * 5;
+        bytesRead += end - from;
+        const events =
+          end === from ? [] : [usage(from / mb, { messageId: `${ferret}-${String(from / mb)}`, offset: from })];
+        return ok({ v: 1, spendFromOffset: 0, file: `f-${ferret}`, checkpoint: 'c', from, end, size, events });
+      },
+    });
+    const ids = Array.from({ length: 8 }, (_, index) => `s${String(index)}`);
+    const markers = new Map<string, CommandCostMarker>();
+    const stored: CommandCostEntry[] = [];
+    const filler = new CommandCostFiller({
+      clock: { nowMs: () => now },
+      yieldToLoop: async () => undefined,
+      source: foldCommandSource(
+        reads,
+        async () => CATALOG,
+        () => now,
+      ),
+      store: {
+        commandMarkers: () => markers,
+        commandCosts: () => new Map(),
+        commandSessions: () =>
+          ids.map((id, index) => ({
+            id,
+            createdAt: new Date(T0 - index * 1_000).toISOString(),
+            finishedAt: new Date(T0).toISOString(),
+          })),
+        writeCommandCosts: entries => {
+          for (const entry of entries) {
+            stored.push(entry);
+            markers.set(entry.session, {
+              rulesVersion: entry.rulesVersion,
+              state: entry.cost === undefined ? 'unread' : 'counted',
+              readAt: entry.readAt,
+              unpriced: false,
+              pricedWith: entry.pricedWith,
+            });
+          }
+        },
+      },
+    });
+
+    // Act
+    let passes = 0;
+    for (; passes < 40 && stored.length < ids.length; passes += 1) await filler.pass({ idle: true });
+
+    // Assert: every one whole, and no byte of any file read twice.
+    expect(stored.map(entry => entry.session).sort()).toEqual(ids);
+    expect(stored.map(entry => entry.cost?.partial)).toEqual(ids.map(() => null));
+    expect(bytesRead).toBe(8 * size);
   });
 });
