@@ -80,7 +80,7 @@ function MissingKeyForm({
       onDone(
         held
           ? replace
-            ? `${name} is no longer marked as refused, so the key you typed was not saved.`
+            ? `It is no longer sure that the provider refuses ${name}, so the key you typed was not saved. Open this page again in a moment.`
             : `${name} was already in the secret store, so the key you typed was not saved.`
           : testable
             ? 'Key saved. Press Test to check it with the provider.'

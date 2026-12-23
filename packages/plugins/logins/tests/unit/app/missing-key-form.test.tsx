@@ -134,7 +134,7 @@ describe('a login whose key the provider refused', () => {
     await save();
     await until(() => c.querySelector('[data-login-key-saved]') !== null, 'the answer');
     expect(c.querySelector('[data-login-key-saved]')?.textContent).toBe(
-      'GLM_WORK is no longer marked as refused, so the key you typed was not saved.',
+      'It is no longer sure that the provider refuses GLM_WORK, so the key you typed was not saved. Open this page again in a moment.',
     );
     expect(posts(calls)).toEqual([]);
     expect(c.innerHTML).not.toContain(KEY);

@@ -365,11 +365,67 @@ describe('ProviderQuotaService — in which order', () => {
     // Act & Assert
     await service.watch();
     should(asked).equal(2);
+    should(service.peek('glm')?.note).equal(PROVIDER_QUOTA_NOTES.changed);
     await service.watch();
     should(asked).equal(2);
     clock.now += PROVIDER_QUOTA_KEY_CHANGED_MS;
     await service.watch();
     should(asked).equal(3);
+  });
+
+  it('should not call a key refused once it changed, until the provider refuses the new one', async () => {
+    // Arrange — the early ask is spent on a second bad key.
+    let outcome: AuthorizedOutcome = { kind: 'status', status: 401 };
+    let asked = 0;
+    const { service, clock } = harness(
+      [GLM],
+      new ScriptedAuthorizer(() => {
+        asked += 1;
+        return outcome;
+      }),
+    );
+    await service.watch();
+    service.keysChanged();
+    should(service.peek('glm')?.note).equal(PROVIDER_QUOTA_NOTES.changed);
+    await service.watch();
+    should(service.peek('glm')?.note).equal(PROVIDER_QUOTA_NOTES.rejected);
+
+    // Act — a good key is stored inside the ten seconds, so nobody asks yet.
+    service.keysChanged();
+    outcome = { kind: 'completion', payload: ZAI_QUOTA };
+    await service.watch();
+
+    // Assert
+    should(asked).equal(2);
+    should(service.peek('glm')?.note).equal(PROVIDER_QUOTA_NOTES.changed);
+    clock.now += PROVIDER_QUOTA_KEY_CHANGED_MS;
+    await service.watch();
+    should(service.peek('glm')?.via).equal('endpoint');
+  });
+
+  it('should not trust a refusal saved before a restart, and ask at the first look', async () => {
+    // Arrange
+    const { service: first, clock } = harness([GLM], new ScriptedAuthorizer(() => ({ kind: 'status', status: 401 })));
+    await first.watch();
+    const reading = ProviderQuotaReadingSchema.parse(first.peek('glm'));
+    should(reading.note).equal(PROVIDER_QUOTA_NOTES.rejected);
+    const authorizer = new ScriptedAuthorizer();
+    const service = new ProviderQuotaService({
+      logins: async () => [GLM],
+      authorizer,
+      clock: { nowMs: () => clock.now },
+      saved: { read: async () => ({ readAt: instantFromEpochMs(clock.now), reading }), write: async () => undefined },
+    });
+
+    // Act
+    await service.lastAttempt('glm');
+    const restored = service.peek('glm')?.note;
+    await service.watch();
+
+    // Assert
+    should(restored).equal(PROVIDER_QUOTA_NOTES.changed);
+    should(authorizer.calls).have.length(1);
+    should(service.peek('glm')?.via).equal('endpoint');
   });
 
   it('should not ask again early for a changed secret when nothing was refused', async () => {

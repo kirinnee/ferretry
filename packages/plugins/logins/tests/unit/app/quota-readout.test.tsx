@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { noteClientDaemon } from '@ferretry/app/testing';
 import { QuotaReadout } from '../../../app/features/quota-readout.tsx';
 import { attentionRank, chipNames, fitCount, loginGlance, quotaOf } from '../../../app/lib/login-glance.ts';
+import { QUOTA_KEY_REFUSED_NOTE } from '../../../contract/index.ts';
 import { login, loginList } from '../cli/fakes.ts';
 import { interact, mount } from '../support/dom.ts';
 import { scripted } from './support/client.ts';
@@ -48,6 +49,23 @@ describe('loginGlance: one plain thing per login', () => {
 
   it('says "needs sign-in" for an auth problem, not a quota word', () => {
     expect(loginGlance(word('needs_sign_in'), NOW)).toMatchObject({ text: 'needs sign-in', tone: 'err' });
+  });
+
+  it('says "key refused" when the provider said no to the stored key', () => {
+    const provider = { source: 'zai', via: 'unknown', windows: [], exhausted: false, unverified: false };
+    const refused = login({
+      store: 'environment',
+      usage: {
+        fiveHour: {},
+        weekly: {},
+        provider: { ...provider, note: QUOTA_KEY_REFUSED_NOTE, at: '2026-11-01T09:59:00.000Z' },
+      },
+    });
+    expect(loginGlance(refused, NOW)).toEqual({
+      text: 'key refused',
+      tone: 'err',
+      detail: 'The provider refused its key. Change it under Settings › Logins.',
+    });
   });
 
   it('says "no usage data" for unknown, never 100% left, and never calls an unchecked login ready', () => {

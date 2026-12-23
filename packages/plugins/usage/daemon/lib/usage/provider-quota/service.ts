@@ -92,6 +92,7 @@ export const PROVIDER_QUOTA_KEY_CHANGED_MS = 10_000;
 export const PROVIDER_QUOTA_NOTES = {
   ...QUOTA_NO_NUMBERS_NOTES,
   rejected: QUOTA_KEY_REFUSED_NOTE,
+  changed: 'A key changed since the provider last refused one, so its quota is asked again at the next look.',
   missing: 'A secret this login needs is not in the secret store, so its quota could not be read.',
   unanswered: 'The provider’s quota endpoint did not answer, so its quota could not be read.',
   unreadable: 'The provider answered its quota endpoint with something Ferretry cannot read.',
@@ -99,7 +100,16 @@ export const PROVIDER_QUOTA_NOTES = {
 
 /** Whether a reading failed for want of a good key, which only a changed secret puts right. */
 const wantsGoodKey = (note: string | undefined): boolean =>
-  note === PROVIDER_QUOTA_NOTES.rejected || note === PROVIDER_QUOTA_NOTES.missing;
+  note === PROVIDER_QUOTA_NOTES.rejected ||
+  note === PROVIDER_QUOTA_NOTES.missing ||
+  note === PROVIDER_QUOTA_NOTES.changed;
+
+/**
+ * A refusal is about the key that was sent. Once a key may have changed it says nothing about the stored one, so it stops being
+ * called a refusal until the provider says so again: a screen offers to replace a key on the strength of that note.
+ */
+const afterKeyChange = (reading: ProviderQuotaReading): ProviderQuotaReading =>
+  reading.note === PROVIDER_QUOTA_NOTES.rejected ? { ...reading, note: PROVIDER_QUOTA_NOTES.changed } : reading;
 
 /** The first instant of this UTC calendar month. */
 export const monthStartMs = (nowMs: number): number => {
@@ -157,11 +167,13 @@ export class ProviderQuotaService {
           .then(saved => {
             if (saved !== undefined)
               this.#cache.set(id, {
-                reading: saved.reading,
+                // A key may have changed while nothing was watching.
+                reading: afterKeyChange(saved.reading),
                 attemptedAt: Date.parse(saved.readAt),
                 failed: false,
                 failures: 0,
                 retryMs: 0,
+                keyChanged: wantsGoodKey(saved.reading.note),
               });
           })
           .catch(() => undefined),
@@ -194,7 +206,8 @@ export class ProviderQuotaService {
   keysChanged(): void {
     this.#keyChanges += 1;
     for (const [id, entry] of this.#cache)
-      if (wantsGoodKey(entry.reading.note)) this.#cache.set(id, { ...entry, keyChanged: true });
+      if (wantsGoodKey(entry.reading.note))
+        this.#cache.set(id, { ...entry, reading: afterKeyChange(entry.reading), keyChanged: true });
   }
 
   /** Whether this login may be asked early for a changed key now; a yes is spent. */
@@ -274,12 +287,13 @@ export class ProviderQuotaService {
       ...(fields.note === undefined ? {} : { note: fields.note }),
       at: instantFromEpochMs(this.deps.clock.nowMs()),
     });
-    const settle = async (reading: ProviderQuotaReading, failed = false): Promise<void> => {
+    const settle = async (read: ProviderQuotaReading, failed = false): Promise<void> => {
       const completedAt = this.deps.clock.nowMs();
       const failures = failed ? (last?.failures ?? 0) + 1 : 0;
       const retryMs = failed ? Math.min(IDLE_USAGE_READ_MS, minimumIntervalMs * 2 ** failures) : 0;
       const readAt = failed ? completedAt : attemptedAt;
-      const keyChanged = wantsGoodKey(reading.note) && keyChanges !== this.#keyChanges;
+      const keyChanged = wantsGoodKey(read.note) && keyChanges !== this.#keyChanges;
+      const reading = keyChanged ? afterKeyChange(read) : read;
       this.#cache.set(login.id, { reading, attemptedAt: readAt, failed, failures, retryMs, keyChanged });
       await this.deps.saved?.write(login.id, { readAt: instantFromEpochMs(readAt), reading }).catch(() => undefined);
     };
