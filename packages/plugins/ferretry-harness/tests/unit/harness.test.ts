@@ -246,11 +246,11 @@ for (const [key, mode, name, permissions] of [
       await f.host.stop();
     });
 
-    test('discovery follows the offered gate: found as built in now that it is offered, and it starts nothing', async () => {
+    test('discovery follows the offered gate: not found while it is held back, and it starts nothing', async () => {
       const f = await fixture();
       const { harness } = await f.open(key);
-      expect(await harness.discover()).toMatchObject({ found: true, source: 'builtin' });
-      expect(await harness.runtime?.detect()).toMatchObject({ found: true });
+      expect(await harness.discover()).toMatchObject({ found: false });
+      expect(await harness.runtime?.detect()).toMatchObject({ found: false });
       await f.host.stop();
     });
 
