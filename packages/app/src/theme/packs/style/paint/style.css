@@ -629,6 +629,14 @@
   border-radius: 16px 11px 18px 9px / 12px 17px 10px 16px;
 }
 
+/* A hovered Needs-you row: the app's hover ground would show under the grey words of the right half now that the wash runs out by the middle (Studio dark: the folder name fell to 4.11 from 4.54), so the hover ground is weaker there (60%); the rest of the row is the warm run. */
+[data-style='paint']
+.fy-sbar__session[data-sbar-needs-you]:hover:not([aria-current]):where(
+  :not([data-swatch]:not([data-style='paint']) *)
+) {
+  background-color: color-mix(in srgb, var(--nav-hover, var(--surface-2)) 60%, transparent);
+}
+
 /* PLAIN WHERE ASKED, for the parts. */
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
   [data-style='paint']
