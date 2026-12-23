@@ -1,0 +1,324 @@
+/**
+ * THE DATA PAGE, READ (topic pages, plan 2): the table, the views block, every bound, and the promise that reading never throws and a
+ * page it cannot read is ONE sentence naming a line.
+ */
+
+import { describe, expect, it } from 'bun:test';
+import { cellPieces } from '../../../../app/lib/topic-cell-text.ts';
+import { DATA_LIMITS, isDate, parseDataPage } from '../../../../app/lib/topic-data.ts';
+import { boardOf, chartOf, niceTop, timelineOf } from '../../../../app/lib/topic-data-models.ts';
+
+const SPEED = `| Build | Go | Rust | Stage | Start | End |
+| --- | --: | --- | --- | --- | --- |
+| alpha | 9.4 | 7 | done | 2026-12-01 | 2026-12-05 |
+| beta | 8 | 6.5 | doing | 2026-12-04 | 2026-12-12 |
+| gamma | 7.25 |  | todo | 2026-12-10 | |
+`;
+
+const ok = (body: string) => {
+  const read = parseDataPage(body);
+  if (!read.ok) throw new Error(`expected data, got: ${read.sentence}`);
+  return read;
+};
+const sentence = (body: string): string => {
+  const read = parseDataPage(body);
+  if (read.ok) throw new Error('expected a sentence, got data');
+  return read.sentence;
+};
+
+describe('the table', () => {
+  it('reads columns, rows and what each column holds', () => {
+    const { table, views } = ok(SPEED);
+    expect(table.columns.map(column => `${column.name}:${column.kind}`)).toEqual([
+      'Build:text',
+      'Go:number',
+      'Rust:number',
+      'Stage:text',
+      'Start:date',
+      'End:date',
+    ]);
+    expect(table.rows).toHaveLength(3);
+    expect(table.rows[2]).toEqual(['gamma', '7.25', '', 'todo', '2026-12-10', '']);
+    expect(views).toEqual([]);
+  });
+
+  it('keeps an escaped pipe in its cell', () => {
+    const { table } = ok('| Name | Note |\n| --- | --- |\n| a | one \\| two |\n');
+    expect(table.rows[0]).toEqual(['a', 'one | two']);
+  });
+
+  it('reads CRLF, a lone CR and a byte order mark like a plain line break', () => {
+    const body = `\uFEFF${SPEED.replaceAll('\n', '\r\n')}`;
+    expect(ok(body).table.rows).toEqual(ok(SPEED).table.rows);
+    expect(ok('| A |\r| --- |\r| x |\r').table.rows).toEqual([['x']]);
+  });
+
+  it('reads a table with no frame pipes, and a header with no rows (0 rows is a page, not a failure)', () => {
+    expect(ok('A | B\n--- | ---\n1 | 2').table.rows).toEqual([['1', '2']]);
+    expect(ok('| A | B |\n| --- | --- |\n').table.rows).toEqual([]);
+  });
+
+  it('pads a short row and refuses a long one, naming its line', () => {
+    expect(ok('| A | B |\n| --- | --- |\n| 1 |\n').table.rows).toEqual([['1', '']]);
+    expect(sentence('| A | B |\n| --- | --- |\n| 1 | 2 |\n| 1 | 2 | 3 |\n')).toContain('Line 4');
+  });
+
+  it('names the line of every kind of break', () => {
+    expect(sentence('Some words\n| A |\n| --- |')).toContain('Line 1');
+    expect(sentence('| A | B |\n| x | y |\n')).toContain('Line 2');
+    expect(sentence('| A | B |\n| --- |\n')).toContain('Line 2');
+    expect(sentence('| A | A |\n| --- | --- |\n')).toContain('Line 1');
+    expect(sentence('| A | |\n| --- | --- |\n')).toContain('column 2 has no name');
+    expect(sentence('| A |\n| --- |\nnot a row\n')).toContain('Line 3');
+    expect(sentence('| A |\n| --- |\n| 1 |\n\nand then words\n')).toContain('Line 5');
+    expect(sentence('')).toContain('no table');
+    expect(sentence('\n\n   \n')).toContain('no table');
+  });
+
+  it('does not take a date that is not one, nor a number with words, for either', () => {
+    const { table } = ok('| A | B | C |\n| --- | --- | --- |\n| 2026-02-30 | 1,200 | 3 |\n| 2026-01-01 | 2 | x |\n');
+    expect(table.columns.map(column => column.kind)).toEqual(['text', 'text', 'text']);
+    expect(isDate('2026-12-31')).toBe(true);
+    expect(isDate('2026-13-01')).toBe(false);
+  });
+});
+
+describe('the bounds', () => {
+  const rows = (count: number) =>
+    `| A |\n| --- |\n${Array.from({ length: count }, (_, at) => `| ${String(at)} |`).join('\n')}\n`;
+  it('holds 500 rows and refuses 501 with a sentence', () => {
+    expect(ok(rows(DATA_LIMITS.rows)).table.rows).toHaveLength(500);
+    expect(sentence(rows(DATA_LIMITS.rows + 1))).toContain('500 rows');
+  });
+  it('holds 20 columns and refuses 21', () => {
+    const wide = (count: number) => {
+      const names = Array.from({ length: count }, (_, at) => `c${String(at)}`);
+      return `| ${names.join(' | ')} |\n| ${names.map(() => '---').join(' | ')} |\n`;
+    };
+    expect(ok(wide(20)).table.columns).toHaveLength(20);
+    expect(sentence(wide(21))).toContain('21 columns');
+  });
+  it('holds 8 views and refuses 9', () => {
+    const views = (count: number) =>
+      `${SPEED}\n\`\`\`views\n${Array.from({ length: count }, (_, at) => `- id: v${String(at)}\n  as: table`).join('\n')}\n\`\`\`\n`;
+    expect(ok(views(8)).views).toHaveLength(8);
+    expect(sentence(views(9))).toContain('9 views');
+  });
+  it('refuses a page over 100 KB, counting bytes not characters', () => {
+    expect(sentence(`| A |\n| --- |\n| ${'x'.repeat(DATA_LIMITS.bytes)} |\n`)).toContain('100 KB');
+    expect(sentence(`| A |\n| --- |\n| ${'é'.repeat(DATA_LIMITS.bytes / 2 - 5)} |\n`)).toContain('100 KB');
+  });
+});
+
+describe('the views block', () => {
+  const page = (block: string) => `${SPEED}\n\`\`\`views\n${block}\n\`\`\`\n`;
+
+  it('reads a list of views of every kind, as block or flow YAML', () => {
+    const { views } = ok(
+      page(`# how the rows are drawn
+- id: by-stage
+  as: board
+  title: By stage
+  by: Stage
+  columns: [Go, 'Rust']
+- id: plan
+  as: timeline
+  from: Start
+  to: End
+- {id: speed, as: chart, columns: [Go, Rust], unit: ms}
+- id: all
+  as: table
+  columns:
+    - Build
+    - Go`),
+    );
+    expect(views.map(view => `${view.id}:${view.as}:${view.title}`)).toEqual([
+      'by-stage:board:By stage',
+      'plan:timeline:Timeline',
+      'speed:chart:Chart',
+      'all:table:Table',
+    ]);
+    expect(views[0]).toMatchObject({ by: 3, label: 0, columns: [1, 2] });
+    expect(views[1]).toMatchObject({ from: 4, to: 5, label: 0 });
+    expect(views[2]).toMatchObject({ series: [1, 2], unit: 'ms' });
+    expect(views[3]).toMatchObject({ columns: [0, 1] });
+  });
+
+  it('matches a column name without caring about case', () => {
+    expect(ok(page('- id: b\n  as: board\n  by: stage')).views[0]).toMatchObject({ by: 3 });
+  });
+
+  it('names the line of an unknown column and what the table has', () => {
+    const text = sentence(page('- id: b\n  as: board\n  by: Phase'));
+    expect(text).toContain('Line 10');
+    expect(text).toContain('"Phase"');
+    expect(text).toContain('"Stage"');
+  });
+
+  it('refuses, naming the line: no id, a repeated id, a bad id, no kind, a wrong kind, a setting the kind does not use, an unknown setting', () => {
+    expect(sentence(page('- as: table'))).toContain('needs an id');
+    expect(sentence(page('- id: a\n  as: table\n- id: a\n  as: table'))).toContain(
+      'already used by the view on line 8',
+    );
+    expect(sentence(page('- id: Big\n  as: table'))).toContain('lowercase');
+    expect(sentence(page('- id: a'))).toContain('as:');
+    expect(sentence(page('- id: a\n  as: pie'))).toContain('"pie"');
+    expect(sentence(page('- id: a\n  as: chart\n  by: Stage'))).toContain('does not use "by"');
+    expect(sentence(page('- id: a\n  as: table\n  colour: red'))).toContain('"colour"');
+    expect(sentence(page('- id: a\n  as: board'))).toContain('needs  by:');
+    expect(sentence(page('- id: a\n  as: timeline'))).toContain('needs  from:');
+  });
+
+  it('refuses a chart of words and a timeline of non-dates', () => {
+    expect(sentence(page('- id: c\n  as: chart\n  columns: [Stage]'))).toContain('not a column of numbers');
+    expect(sentence(page('- id: t\n  as: timeline\n  from: Stage'))).toContain('not a column of dates');
+    expect(sentence(page('- id: c\n  as: chart\n  columns: [Go, Rust, Go, Rust, Go]'))).toContain('at most 4');
+  });
+
+  it('refuses YAML it does not read, with the line, and never runs anything', () => {
+    expect(sentence(page('- id: &a x\n  as: table'))).toContain('Line 8');
+    expect(sentence(page('- id: a\n\tas: table'))).toContain('tabs');
+    expect(sentence(page('id: a\nas: table'))).toContain('list');
+    expect(sentence(page('- id: a\n  as: "table'))).toContain('never ends');
+    expect(sentence(page('- id: a\n  as: table\n  title: x\n  title: y'))).toContain('written twice');
+    expect(sentence(`${SPEED}\n\`\`\`views\n- id: a\n  as: table\n`)).toContain('never closed');
+    expect(sentence(`${page('- id: a\n  as: table')}\ntrailing\n`)).toContain('nothing may come after');
+    expect(sentence(`${page('- id: a\n  as: table')}\n\`\`\`views\n- id: b\n  as: table\n\`\`\`\n`)).toContain(
+      'one views block',
+    );
+  });
+
+  it('is total: no input makes it throw', () => {
+    const noise = [
+      '|',
+      '||',
+      '| |\n|-|',
+      '```views',
+      '```views\n```',
+      '```views\n- {\n```',
+      '\\|',
+      '\u0000',
+      '😀|😀\n---|---\n😀|😀',
+      'a'.repeat(5000),
+      '|\n|\n|\n```views\n-\n```',
+    ];
+    for (const body of noise) expect(() => parseDataPage(body)).not.toThrow();
+    let seed = 7;
+    const next = (): number => {
+      seed = (seed * 48271) % 2147483647;
+      return seed;
+    };
+    const alphabet = [
+      '|',
+      '-',
+      ':',
+      ' ',
+      '\n',
+      '`',
+      'views',
+      'id',
+      'as',
+      '[',
+      ']',
+      '{',
+      '}',
+      ',',
+      '#',
+      '"',
+      "'",
+      'a',
+      '1',
+      '\r',
+      '\t',
+    ];
+    for (let run = 0; run < 400; run += 1) {
+      const body = Array.from({ length: 1 + (next() % 60) }, () => alphabet[next() % alphabet.length]).join('');
+      expect(() => parseDataPage(body)).not.toThrow();
+      expect(() => parseDataPage(`| A | B |\n| - | - |\n| 1 | 2 |\n\`\`\`views\n${body}\n\`\`\`\n`)).not.toThrow();
+    }
+  });
+});
+
+describe('what each view draws', () => {
+  const read = ok(
+    `${SPEED}\n\`\`\`views\n- id: b\n  as: board\n  by: Stage\n  columns: [Go]\n- id: t\n  as: timeline\n  from: Start\n  to: End\n- id: c\n  as: chart\n  columns: [Go, Rust]\n  unit: ms\n\`\`\`\n`,
+  );
+  const view = <K extends 'board' | 'timeline' | 'chart'>(as: K) =>
+    read.views.find(each => each.as === as) as Extract<(typeof read.views)[number], { as: K }>;
+
+  it('puts the rows in lanes by first appearance, an empty cell in "No value" last', () => {
+    const model = boardOf(read.table, view('board'));
+    if (!model.ok) throw new Error(model.sentence);
+    expect(model.lanes.map(lane => `${lane.name}:${String(lane.cards.length)}`)).toEqual([
+      'done:1',
+      'doing:1',
+      'todo:1',
+    ]);
+    expect(model.lanes[0]?.cards[0]).toMatchObject({ title: 'alpha', lines: ['9.4'] });
+    const blank = ok('| A | S |\n| --- | --- |\n| x |  |\n| y | s |\n');
+    const lanes = boardOf(blank.table, { id: 'b', title: 'B', as: 'board', by: 1, label: 0, columns: [] });
+    expect(lanes.ok && lanes.lanes.map(lane => lane.name)).toEqual(['s', 'No value']);
+  });
+
+  it('says so instead of drawing 13 lanes', () => {
+    const many = ok(
+      `| A | S |\n| --- | --- |\n${Array.from({ length: 13 }, (_, at) => `| r | s${String(at)} |`).join('\n')}\n`,
+    );
+    const model = boardOf(many.table, { id: 'b', title: 'B', as: 'board', by: 1, label: 0, columns: [] });
+    expect(model.ok).toBe(false);
+  });
+
+  it('places timeline bars on the whole span, a row with no end as a point, a row with no start left off', () => {
+    const model = timelineOf(read.table, view('timeline'));
+    expect(model.first).toBe('2026-12-01');
+    expect(model.last).toBe('2026-12-12');
+    expect(model.bars[0]).toMatchObject({ label: 'alpha', start: 0 });
+    expect(model.bars[2]?.width).toBe(0);
+    expect(model.left).toBe(0);
+    const none = ok('| A | S |\n| --- | --- |\n| x | 2026-01-01 |\n| y |  |\n');
+    const partial = timelineOf(none.table, { id: 't', title: 'T', as: 'timeline', from: 1, label: 0, to: undefined });
+    expect(partial.left).toBe(1);
+    expect(partial.bars).toHaveLength(1);
+  });
+
+  it('scales a chart from zero to a round top and keeps an empty cell as a gap, never a zero', () => {
+    const model = chartOf(read.table, view('chart'));
+    expect(model.shape).toBe('bars');
+    expect(model.min).toBe(0);
+    expect(model.max).toBe(10);
+    expect(model.series[1]?.points.map(point => point.value)).toEqual([7, 6.5, undefined]);
+    expect(niceTop(9.4)).toBe(10);
+    expect(niceTop(0.03)).toBe(0.05);
+    expect(niceTop(0)).toBe(1);
+  });
+
+  it('draws a line when the labels are dates or numbers, in the order of the labels, whatever the order of the rows', () => {
+    const dated = ok('| Day | N |\n| --- | --- |\n| 2026-12-03 | 3 |\n| 2026-12-01 | 1 |\n| 2026-12-02 | 2 |\n');
+    const model = chartOf(dated.table, { id: 'c', title: 'C', as: 'chart', label: 0, series: [1], unit: '' });
+    expect(model.shape).toBe('line');
+    expect(model.series[0]?.points.map(point => point.label)).toEqual(['2026-12-01', '2026-12-02', '2026-12-03']);
+  });
+
+  it('keeps negative values on the scale', () => {
+    const negative = ok('| A | N |\n| --- | --- |\n| a | -4 |\n| b | 3 |\n');
+    const model = chartOf(negative.table, { id: 'c', title: 'C', as: 'chart', label: 0, series: [1], unit: '' });
+    expect(model.min).toBe(-4);
+    expect(model.max).toBe(5);
+  });
+});
+
+describe('the words in a cell', () => {
+  it('cuts code, bold and italic and leaves everything else as the words it is', () => {
+    expect(cellPieces('a `b` **c** *d* <script>')).toEqual([
+      { kind: 'text', text: 'a ' },
+      { kind: 'code', text: 'b' },
+      { kind: 'text', text: ' ' },
+      { kind: 'bold', text: 'c' },
+      { kind: 'text', text: ' ' },
+      { kind: 'italic', text: 'd' },
+      { kind: 'text', text: ' <script>' },
+    ]);
+    expect(cellPieces('2 * 3 * 4')).toEqual([{ kind: 'text', text: '2 * 3 * 4' }]);
+    expect(cellPieces('')).toEqual([]);
+  });
+});

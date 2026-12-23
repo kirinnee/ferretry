@@ -69,6 +69,7 @@ import { AgendaRoundForm, AgendaRoundWords, roundChoices, roundIsOpen, useAgenda
 import { AskHead } from './ask-head.tsx';
 import { type AskChoice, AskNeed, SNOOZES } from './ask-need.tsx';
 import { askFormFor, askFromOf } from './ask-renderers.tsx';
+import { ItemRound } from './item/item-round.tsx';
 import { AskSection } from './ask-section.tsx';
 
 /** Where an answer stands on this page. */
@@ -552,6 +553,17 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
             )}
             {readyRound === undefined ? null : (
               <AgendaRoundWords daemon={daemon} id={id} onAsk={onAsk} round={readyRound} />
+            )}
+            {readyRound === undefined ? null : (
+              <ItemRound
+                disabled={!sendable || !roundIsOpen(readyRound)}
+                onAnswer={(held, reply) => void choose(held, reply, true)}
+                onAsk={onAsk}
+                onStale={() => setRoundTurn(turn => turn + 1)}
+                pressed={phase.kind === 'sending' ? pressed : null}
+                read={readyRound}
+                runtime={runtime}
+              />
             )}
             {agenda && round.kind === 'reading' ? <p role="status">Reading…</p> : null}
             {agenda && round.kind === 'failed' ? (

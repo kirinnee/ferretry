@@ -8,6 +8,7 @@
 import { useEffect, useState } from 'react';
 import { type AgendaRound, type AgendaRoundReply, readAgendaRound } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
+import { itemPageOf, partShown } from '../../lib/item-page.ts';
 import { isLong } from '../../lib/ask-view.ts';
 import { RendererView } from '../../shell.ts';
 import type { FormReply } from '../../lib/form-values.ts';
@@ -115,16 +116,21 @@ export function AgendaRoundWords({
   readonly onAsk?: ((label: string, text: string) => void) | undefined;
 }) {
   const { agenda } = round;
+  // An item (a round with a page) says what it leaves out in ONE place (`partShown`); its plain `context` only repeats the need and the tabs the
+  // item draws itself, so it is never drawn here. A round with no page is drawn exactly as before.
+  const page = itemPageOf(round);
   return (
     <div className="fy-ask-parts" data-agenda-round="" data-agenda-action={round.action.type}>
-      <AskSection
-        docKey={`agenda:${id}:premise`}
-        label="What this is about"
-        onAsk={onAsk}
-        part="about"
-        text={agenda.premise}
-      />
-      {agenda.context.trim() === '' ? null : (
+      {partShown(page, 'about') ? (
+        <AskSection
+          docKey={`agenda:${id}:premise`}
+          label="What this is about"
+          onAsk={onAsk}
+          part="about"
+          text={agenda.premise}
+        />
+      ) : null}
+      {agenda.context.trim() === '' || page !== undefined ? null : (
         <div data-agenda-context="">
           <AskSection
             docKey={`agenda:${id}:context`}
@@ -136,13 +142,15 @@ export function AgendaRoundWords({
           />
         </div>
       )}
-      <AskSection
-        docKey={`agenda:${id}:where`}
-        label="Where we are"
-        onAsk={onAsk}
-        part="where"
-        text={agenda.whereWeAre}
-      />
+      {partShown(page, 'where') ? (
+        <AskSection
+          docKey={`agenda:${id}:where`}
+          label="Where we are"
+          onAsk={onAsk}
+          part="where"
+          text={agenda.whereWeAre}
+        />
+      ) : null}
       {agenda.links.tasks.length === 0 ? null : (
         <div data-agenda-tasks="">
           <span className="fy-ask-part__label">Tasks</span>

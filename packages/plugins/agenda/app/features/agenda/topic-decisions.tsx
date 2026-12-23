@@ -20,6 +20,7 @@ import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
 import { askAge } from '../../lib/ask-time.ts';
 import { AGENDA_DECISION_ACTION_SLOT, type AgendaDecisionSlotProps } from '../../../contract/slots.ts';
+import { itemPageOf, partShown } from '../../lib/item-page.ts';
 import { answerChoices, isOldAsk, rankedWaiting } from '../../lib/topic-model.ts';
 import { type AgendaOpenRead, type AgendaSummaryRead, answerAgenda, readOpenAgenda } from '../../lib/topic-read.ts';
 import { Button, PanelSlot, RouteLink, useOptionalRouter, useSlotHasUsablePanels, WorkProse } from '../../shell.ts';
@@ -81,6 +82,7 @@ function Decision({
   stamp,
   frees,
   openIt,
+  itemTo,
   outcomes,
   onOutcome,
   onAnswered,
@@ -94,6 +96,8 @@ function Decision({
   readonly frees: number | undefined;
   /** Where an OLD ask is answered (and how to get there); absent for an agenda of the new kind. */
   readonly openIt: { readonly to: string; readonly go: (to: string) => void } | undefined;
+  /** Where this agenda's own page is: an item that is a form is answered there, and the row links to it. */
+  readonly itemTo: { readonly to: string; readonly go: (to: string) => void };
   /** What the panels said about presses on this agenda (kept by the tab). */
   readonly outcomes: readonly Outcome[];
   readonly onOutcome: (agenda: string, task: string, sentence: string | null) => void;
@@ -153,13 +157,23 @@ function Decision({
           Answering this frees {frees} {frees === 1 ? 'task' : 'tasks'}.
         </p>
       )}
-      {read === null ? null : <WorkProse docKey={`agenda:${summary.id}:where`} text={read.agenda.whereWeAre} />}
+      {read === null || !partShown(itemPageOf(read), 'where') ? null : (
+        <WorkProse docKey={`agenda:${summary.id}:where`} text={read.agenda.whereWeAre} />
+      )}
       {openIt === undefined && action?.type === 'choice' ? (
         <p className="fy-topic__why" data-why="">
           Recommended: {action.options.find(option => option.id === action.recommended)?.label}. {action.why}
         </p>
       ) : null}
-      {openIt === undefined && action?.type === 'form' ? (
+      {openIt === undefined && action?.type === 'form' && itemPageOf(read) !== undefined ? (
+        <p className="fy-topic__muted" data-form-note="">
+          This one is a form: answer it on its page.{' '}
+          <RouteLink data-open-form="" onNavigate={itemTo.go} to={itemTo.to}>
+            Open it
+          </RouteLink>
+        </p>
+      ) : null}
+      {openIt === undefined && action?.type === 'form' && itemPageOf(read) === undefined ? (
         <p className="fy-topic__muted" data-form-note="">
           This one is a form: answer it with <code>fy topic agenda answer {summary.id} --values file.yaml</code>.
         </p>
@@ -286,6 +300,10 @@ export function TopicDecisions({
             onAnswered={onAnswered}
             onOutcome={onOutcome}
             outcomes={outcomes.filter(each => each.agenda === summary.id)}
+            itemTo={{
+              to: lead === undefined ? links.agenda(daemon) : links.ask(daemon, lead, summary.id),
+              go: to => router?.navigate(to),
+            }}
             openIt={
               isOldAsk(summary, topic)
                 ? {
