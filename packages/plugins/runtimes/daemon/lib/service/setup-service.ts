@@ -102,6 +102,7 @@ import {
   withoutHookChanges,
   withoutOriginChanges,
 } from '../account/owner-components.ts';
+import { exportedModel } from '../account/clone-export-model.ts';
 import { parseImportRecord } from '../account/import-record.ts';
 import { composeOwned, handOver, type OwnedComponents, recordText, withoutHandedBodies } from './owner-hand-over.ts';
 import { displayNameOf, supportedKinds } from '../harness-kind.ts';
@@ -511,7 +512,8 @@ export class FleetSetupService {
         `${catalog.machineName()} can't be copied yet: ${standingIn.map(login => `the login "${login.id}" keeps its variables as ${login.because}`).join('; ')}, so the bundle would carry a stand-in in place of ${standingIn.length === 1 ? 'its' : 'their'} variables. Fix the login in Logins first, then copy again.`,
       );
     }
-    const sources = cloneSources(reading.model);
+    const model = exportedModel(reading);
+    const sources = cloneSources(model);
     const files: CloneFile[] = [];
     const notCopied: { path: string; reason: string }[] = sources.outside.map(path => ({
       path,
@@ -548,7 +550,7 @@ export class FleetSetupService {
       );
     }
     const bundle = buildCloneBundle({
-      model: reading.model,
+      model,
       machine: catalog.machineName(),
       exportedAt: new Date(catalog.now()).toISOString(),
       emails: await this.#emails(),

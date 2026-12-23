@@ -126,6 +126,21 @@ describe('copying a setup to an empty computer (SIT)', () => {
     }
   });
 
+  it('says that nothing changed when nothing did', async () => {
+    const exported = await ok(from, 'GET', '/v1/runtimes/export');
+    const bundle: CloneBundle = CloneBundleSchema.parse({ ...exported, machine: 'old-computer' });
+    const request = reviewRequest({
+      bundle,
+      source: { daemonId: bundle.daemon, name: 'old-computer' },
+      targetName: 'new-computer',
+      settings: [],
+    });
+    const review = CloneReviewSchema.parse(await ok(to, 'POST', '/v1/runtimes/clone/review', request));
+
+    // A runtime Ferretry made by itself lands on the profile it was sent on, so nobody is told that it was changed here.
+    expect(review.items.map(({ ref, note }) => [ref, note])).toEqual([]);
+  });
+
   it('lands a second time beside the first, with nothing signed in between', async () => {
     const exported = await ok(from, 'GET', '/v1/runtimes/export');
     const bundle: CloneBundle = CloneBundleSchema.parse({ ...exported, machine: 'old-computer' });
