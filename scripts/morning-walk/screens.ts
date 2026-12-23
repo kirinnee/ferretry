@@ -3350,6 +3350,226 @@ async function s30(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S31 PAINT (4418), ROUND TWO: full pictures of the main pages in Paint light and Paint dark, 390 and 1280 (everlee's list) ──────────────
+// MW_S31=A: first page with the list (one row chosen, one 'Needs you'), chat with the box at rest, box focused + close-ups of the box and a row at double size
+// MW_S31=B: a dialog over the page, Settings with cards (machine page + runtimes), Agenda, Work. Names: <sha10>-r2-<what>-<width>-<light|dark>.jpg
+async function s31(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S31',
+    `PAINT round two, group ${process.env.MW_S31 ?? 'A'}: full pictures in Paint light and dark at 390 and 1280`,
+    async api => {
+      api.seen(STAND_IN);
+      const group = process.env.MW_S31 ?? 'A';
+      const sha = (process.env.MW_SHA10 ?? 'unknownsha').slice(0, 10);
+      const dir = join(process.env.MW_OUT ?? '.', 'pictures');
+      mkdirSync(dir, { recursive: true });
+      const { m } = w;
+      if (!(await pack(rig, w)) || w.lead === undefined || w.helperA === undefined || w.helperB === undefined) {
+        api.notSeen('NOT TESTED: no lead with two helpers');
+        return;
+      }
+      const { lead, helperA, helperB } = { lead: w.lead, helperA: w.helperA, helperB: w.helperB };
+      // one ferret NEEDS YOU: a real question from helper-b; cards and agenda items for the Work and Agenda pages
+      await rig.sayAs(m, helperB, 'ASK: Which colour should the walk use for the button?');
+      const names = new Map((await rig.ferrets(m)).map(f => [f.id, f.name ?? '']));
+      const leadName = names.get(lead) ?? '';
+      if (group === 'B') {
+        for (const n of ['one', 'two']) {
+          await rig.fy(m, [
+            'task',
+            'new',
+            '--title',
+            `Walk card ${n}`,
+            '--ask',
+            'made up for the walk',
+            '--ask-source',
+            'walk',
+            '--kind',
+            'chore',
+            '--assignee',
+            names.get(helperA) ?? 'marker',
+            '--summary',
+            'made up',
+            '--brief',
+            'made up for the walk',
+            '--session',
+            helperA,
+          ]);
+          await rig.fy(m, [
+            'agenda',
+            'add',
+            '--title',
+            `Walk question ${n}`,
+            '--todo',
+            '--premise',
+            'made up for the walk',
+            '--context',
+            'nothing real',
+            '--session',
+            helperA,
+          ]);
+        }
+      }
+      await sleep(15_000);
+      const shotAt = async (
+        p: Phone,
+        what: string,
+        mode: string,
+        clip?: { x: number; y: number; width: number; height: number },
+        zoom = false,
+      ): Promise<string> => {
+        const file = join(dir, `${sha}-r2-${what}-${p.tag.includes('1280') ? '1280' : '390'}-${mode}.jpg`);
+        if (zoom && clip !== undefined) {
+          const cdp = await p.page.context().newCDPSession(p.page);
+          const vp = p.page.viewportSize() ?? { width: 390, height: 844 };
+          await cdp.send('Emulation.setDeviceMetricsOverride', {
+            width: vp.width,
+            height: vp.height,
+            deviceScaleFactor: 2,
+            mobile: false,
+          });
+          await sleep(600);
+          await p.page
+            .screenshot({ path: file, type: 'jpeg', quality: 92, clip, scale: 'device' })
+            .catch(() => undefined);
+          await cdp.send('Emulation.clearDeviceMetricsOverride').catch(() => undefined);
+          await cdp.detach().catch(() => undefined);
+        } else {
+          await p.page
+            .screenshot({ path: file, type: 'jpeg', quality: 92, ...(clip === undefined ? {} : { clip }) })
+            .catch(() => undefined);
+        }
+        rig.log(`picture ${file}`);
+        api.picture(file);
+        return file;
+      };
+      const boxClip = async (
+        p: Phone,
+      ): Promise<{ x: number; y: number; width: number; height: number } | undefined> => {
+        const b = await p.page
+          .getByRole('textbox')
+          .last()
+          .boundingBox()
+          .catch(() => null);
+        if (b === null) return undefined;
+        const vp = p.page.viewportSize() ?? { width: 390, height: 844 };
+        const x = Math.max(0, b.x - 24);
+        const y = Math.max(0, b.y - 24);
+        return { x, y, width: Math.min(vp.width - x, b.width + 48), height: Math.min(vp.height - y, b.height + 60) };
+      };
+      const rowClip = async (
+        p: Phone,
+      ): Promise<{ x: number; y: number; width: number; height: number } | undefined> => {
+        const h = await p.page
+          .getByText(leadName, { exact: true })
+          .first()
+          .elementHandle()
+          .catch(() => null);
+        if (h === null) return undefined;
+        const row = await h.evaluateHandle(
+          el => el.closest('a, button, li, [role="row"], [role="listitem"]') ?? el.parentElement ?? el,
+        );
+        const b = await row
+          .asElement()
+          ?.boundingBox()
+          .catch(() => null);
+        if (b === null || b === undefined) return undefined;
+        return { x: Math.max(0, b.x - 8), y: Math.max(0, b.y - 8), width: b.width + 16, height: b.height + 16 };
+      };
+      for (const look of [null, LOOKS[0]] as const) {
+        const mode = look === null ? 'light' : 'dark';
+        for (const p of [w.phone, w.desk]) {
+          try {
+            await setLook(p, look);
+            await p.page.goto(`${APP}/d/${m.daemonId}/`, { waitUntil: 'domcontentloaded' });
+            await sleep(5000);
+            await dismissNotNow(p);
+            const dm = await p.page.evaluate(() => document.documentElement.getAttribute('data-mode')).catch(() => '?');
+            api.check(
+              dm === (look === null ? 'light' : 'dark'),
+              `[${p.tag}] ${mode}: the page says data-mode=${String(dm)}`,
+            );
+            if (group === 'A') {
+              if (p === w.phone) await shotAt(p, 'first-page-list', mode);
+              await go(p, m, chatPath(lead), 5000);
+              await dismissNotNow(p);
+              await shotAt(p, p === w.desk ? 'first-page-with-chosen-row' : 'chat-box-at-rest', mode);
+              if (p === w.desk) await shotAt(p, 'chat-box-at-rest', mode);
+              const rc = await rowClip(p);
+              if (rc !== undefined && p === w.desk) await shotAt(p, 'closeup-row-2x', mode, rc, true);
+              else if (p === w.desk)
+                api.notSeen(`[${p.tag}] ${mode}: no list row for "${leadName}" to take a close-up of`);
+              const bc0 = await boxClip(p);
+              if (bc0 !== undefined) await shotAt(p, 'closeup-box-at-rest-2x', mode, bc0, true);
+              await p.page
+                .getByRole('textbox')
+                .last()
+                .click({ timeout: 5000 })
+                .catch(() => undefined);
+              await sleep(1200);
+              await shotAt(p, 'box-focused', mode);
+              const bc1 = await boxClip(p);
+              if (bc1 !== undefined) await shotAt(p, 'closeup-box-focused-2x', mode, bc1, true);
+              const needs =
+                (
+                  await p.page
+                    .locator('body')
+                    .innerText()
+                    .catch(() => '')
+                ).match(/needs you/iu)?.length ?? 0;
+              api.seen(`[${p.tag}] ${mode}: the words "Needs you" stand ${String(needs)} time(s) on the chat page`);
+            } else {
+              // a dialog over the page: the Find palette first, then the list's menu; the picture is taken only when a dialog is on screen
+              await go(p, m, chatPath(lead), 4000);
+              await dismissNotNow(p);
+              let dialog = false;
+              for (const tryOpen of [
+                async () => p.page.keyboard.press('Control+k'),
+                async () =>
+                  p.page
+                    .getByRole('button', { name: /find|search/i })
+                    .first()
+                    .click({ timeout: 3000 }),
+                async () =>
+                  p.page
+                    .getByRole('button', { name: /more|menu|options/i })
+                    .first()
+                    .click({ timeout: 3000 }),
+              ]) {
+                await tryOpen().catch(() => undefined);
+                await sleep(1500);
+                dialog =
+                  (await p.page
+                    .locator('[role="dialog"], dialog[open]')
+                    .count()
+                    .catch(() => 0)) > 0;
+                if (dialog) break;
+                await p.page.keyboard.press('Escape').catch(() => undefined);
+              }
+              if (dialog) await shotAt(p, 'dialog', mode);
+              else api.notSeen(`[${p.tag}] ${mode}: no dialog opened (Find, list menu): no picture`);
+              await p.page.keyboard.press('Escape').catch(() => undefined);
+              for (const [what, path] of [
+                ['settings-machine', 'settings'],
+                ['settings-runtimes', 'settings/runtimes'],
+                ['agenda', 'agenda'],
+                ['work', 'board'],
+              ] as const) {
+                await p.page.goto(`${APP}/d/${m.daemonId}/${path}`, { waitUntil: 'domcontentloaded' });
+                await sleep(4500);
+                await dismissNotNow(p);
+                await shotAt(p, what, mode);
+              }
+            }
+          } finally {
+            await setLook(p, null);
+          }
+        }
+      }
+    },
+  );
+}
+
 async function s27(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S27',
@@ -3764,6 +3984,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S5c')) await s5c(rig, w);
     if (only?.includes('S6b')) await s6b(rig, w);
     if (only?.includes('S29')) await s29(rig, w);
+    if (only?.includes('S31')) await s31(rig, w);
     if (only?.includes('S30')) await s30(rig, w);
     if (only?.includes('S20b')) await s20b(rig, w);
     if (only?.includes('S20e')) await s20e(rig, w);
@@ -3789,6 +4010,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S5c')) await s5c(rig, w);
     if (only?.includes('S6b')) await s6b(rig, w);
     if (only?.includes('S29')) await s29(rig, w);
+    if (only?.includes('S31')) await s31(rig, w);
     if (only?.includes('S30')) await s30(rig, w);
     if (only?.includes('S20b')) await s20b(rig, w);
     if (only?.includes('S20e')) await s20e(rig, w);
