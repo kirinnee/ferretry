@@ -36,7 +36,7 @@
 
 import type { ClaudeLoginFlow, HarnessLoginLastCode } from '../../contract/index.ts';
 import { CheckCircle2, KeyRound, Link2, RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react';
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 import { cn, SecretInput, useSecretField } from '../ui.ts';
 import { Button } from '../ui.ts';
 import { browserClipboardWriter, type ClipboardWriter } from '../ui.ts';
@@ -64,6 +64,8 @@ export interface ClaudeLoginPanelProps {
    * finished but whose login was not found (`recheck`): it may have landed late.
    */
   readonly onRecheck?: () => void;
+  /** Set when the tool itself is not on the machine: how it gets there. A new sign-in is then "Look again". */
+  readonly install?: ReactNode;
   readonly copy?: ClipboardWriter;
   /** What one sign-in covers, and what to say once it is done. */
   readonly wording: LoginPanelWording;
@@ -105,6 +107,7 @@ export function ClaudeLoginPanel({
   onCancel,
   onStartOver,
   onRecheck,
+  install,
   copy = browserClipboardWriter(),
   wording,
   className,
@@ -283,6 +286,7 @@ export function ClaudeLoginPanel({
               {codeEnding(flow.lastCode)?.sentence ?? flow.reason}
             </p>
             <p className="m-0 text-meta leading-base">{codeEnding(flow.lastCode)?.next ?? flow.remedy}</p>
+            {install}
             <div className="flex flex-wrap items-center gap-2">
               {onRecheck === undefined ? null : (
                 <Button type="button" variant="primary" onClick={onRecheck} disabled={busy} data-sign-in-recheck="">
@@ -291,8 +295,12 @@ export function ClaudeLoginPanel({
                 </Button>
               )}
               <Button type="button" variant="outline" onClick={onStart} disabled={busy}>
-                <Link2 size={16} aria-hidden="true" />
-                {codeEnding(flow.lastCode)?.action ?? 'Start a new sign-in'}
+                {install === undefined ? (
+                  <Link2 size={16} aria-hidden="true" />
+                ) : (
+                  <RefreshCw size={16} aria-hidden="true" />
+                )}
+                {install === undefined ? (codeEnding(flow.lastCode)?.action ?? 'Start a new sign-in') : 'Look again'}
               </Button>
             </div>
           </div>

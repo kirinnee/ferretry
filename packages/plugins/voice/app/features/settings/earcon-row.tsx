@@ -6,7 +6,7 @@
 import { useEffect, useRef } from 'react';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../../hooks/use-live-voice-settings.ts';
 import { sharedOutputContext } from '../../lib/stream/media-output.ts';
-import { createEarcons } from '../../lib/voice-mode/earcon.ts';
+import { createEarcons, createReadyLimit } from '../../lib/voice-mode/earcon.ts';
 import { type PanelSlotProps, voiceModeSettingsRows, voiceModeSlots } from '../../lib/voice-mode/slots.tsx';
 import { type VoiceModeStore, useVoiceMode } from '../../lib/voice-mode/voice-mode-store.ts';
 import { SettingRow, SettingSwitch } from '../../shell-voice.ts';
@@ -18,8 +18,8 @@ function EarconRow() {
     <SettingRow
       settingId="voice-mode-sounds"
       name="Sounds"
-      hint="A soft tick when your ferret starts on what you said"
-      explanation="Two short, quiet sounds: one when the machine has heard you and starts working, and one when the first spoken line starts. They never play while you are muted. This is this device's choice only."
+      hint="A soft tick when you can talk, and when your ferret starts on what you said"
+      explanation="Short, quiet sounds: one when a call can hear you, one when the machine has heard you and starts working, and one when the first spoken line starts. They never play while you are muted. This is this device's choice only."
       control={labelId => (
         <SettingSwitch
           checked={settings.voiceModeSounds}
@@ -51,37 +51,46 @@ function SpeakProgressRow() {
   );
 }
 
-/** Draws nothing: while a stream is open for the panel it listens for the two moments and sounds them. */
-function EarconListener({ ferretId, stream, store }: PanelSlotProps & { readonly store: VoiceModeStore }) {
+/** Draws nothing: while a stream is open for the panel it listens for the three moments and sounds them. */
+function EarconListener({
+  ferretId,
+  stream,
+  store,
+  mayTickReady,
+}: PanelSlotProps & { readonly store: VoiceModeStore; readonly mayTickReady: (call: string) => boolean }) {
   const { settings } = useLiveVoiceSettings(useDeviceVoiceSettingsStore());
-  const muted = useVoiceMode(store, ferretId).muted;
+  const { muted, session } = useVoiceMode(store, ferretId);
   // Read at the moment of the sound, not at the render that set the listener up.
-  const live = useRef({ enabled: settings.voiceModeSounds, muted });
-  live.current = { enabled: settings.voiceModeSounds, muted };
+  const live = useRef({ enabled: settings.voiceModeSounds, muted, session });
+  live.current = { enabled: settings.voiceModeSounds, muted, session };
   useEffect(() => {
     if (stream === null) return;
     const earcons = createEarcons({
       context: sharedOutputContext,
       enabled: () => live.current.enabled,
       muted: () => live.current.muted,
+      mayTickReady: () => mayTickReady(live.current.session),
     });
     const offState = stream.onTurnState(earcons.turnState);
+    const offHearing = stream.onHearing(earcons.micHearing);
     const offLine = stream.onFirstLine(() => earcons.firstLine());
     return () => {
       offState();
+      offHearing();
       offLine();
     };
-  }, [stream]);
+  }, [stream, mayTickReady]);
   return null;
 }
 
 /** Puts the Sounds row in Settings and the listener in the voice-mode panel. Returns the call that takes both out again. */
-export function registerEarcons(store: VoiceModeStore): () => void {
+export function registerEarcons(store: VoiceModeStore, now: () => number = () => performance.now()): () => void {
+  const mayTickReady = createReadyLimit(now);
   const offRow = voiceModeSettingsRows.register('earcons', () => <EarconRow />, 100);
   const offProgress = voiceModeSettingsRows.register('speak-progress', () => <SpeakProgressRow />, 110);
   const offListener = voiceModeSlots.banner.register(
     'earcons',
-    props => <EarconListener {...props} store={store} />,
+    props => <EarconListener {...props} mayTickReady={mayTickReady} store={store} />,
     100,
   );
   return () => {

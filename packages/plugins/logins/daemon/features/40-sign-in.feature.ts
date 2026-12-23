@@ -7,7 +7,7 @@ import { tokenLoginRoutes } from '../adapters/token-login/wire.ts';
 import { HarnessLoginService } from '../lib/harness-login/service.ts';
 import { signInRoutes } from '../lib/routes/sign-in.ts';
 import { sanitizeHarnessEnv } from '../lib/shared/harness-env.ts';
-import { PROGRAMS } from './programs.ts';
+import { harnessProgram } from './programs.ts';
 import { type LoginsFeature, built } from './types.ts';
 
 /** THE SIGN-IN FLOWS: one per harness (no shared abstraction), and the Claude 1-year token login. */
@@ -19,7 +19,7 @@ export default {
     const catalog = built(late.catalog, 'logins catalog');
     const harnessLogin = new HarnessLoginService({
       credentialTargets: { target: async id => catalog.signInTarget(await catalog.entry(id)) },
-      locate: harness => PROGRAMS[harness],
+      locate: harnessProgram(f.hooks),
       clock: { now: () => clock.nowMs() },
       mintId: () => String(kernel.ids.mint('signin')),
       spawn: spawnHarnessLoginChild(kernel.spawn),
@@ -51,6 +51,11 @@ export default {
     lifecycle.onStop(async () => {
       await harnessLogin.shutdown();
     });
-    return { routes: { ...tokenLoginRoutes(f.daemon), ...signInRoutes(harnessLogin) } };
+    return {
+      routes: {
+        ...tokenLoginRoutes(f.daemon, async () => await harnessProgram(f.hooks)('claude')),
+        ...signInRoutes(harnessLogin),
+      },
+    };
   },
 } satisfies LoginsFeature;

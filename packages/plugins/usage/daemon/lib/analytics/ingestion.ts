@@ -195,6 +195,8 @@ export interface AnalyticsIngestSummary {
   readonly postponed: number;
   /** Rows stored with a token total this daemon could not prove. Never stored as zero. */
   readonly usageRefused: number;
+  /** Stored rows WITH figures whose re-read was refused this pass: each stays exactly as it was (and is not read again for a while). */
+  readonly keptProven: number;
   /** Transcript reads that raised rather than answering. */
   readonly sourceErrors: number;
   /** Rows dropped because the daemon no longer holds a durable record for that session. */
@@ -267,6 +269,11 @@ const READ_REFUSALS: ReadonlySet<string> = new Set([
 
 export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
   private pass: AnalyticsIngestSummary | undefined;
+  /**
+   * The sessions whose stored figures were kept the last time they were read again, because the read was refused (their conversation
+   * is gone or cannot be read now). Memory only: a daemon that restarts finds them again on its first pass, which is refused again.
+   */
+  private readonly keptOld = new Set<string>();
   /**
    * An ingest pass asked for and not yet started. A second ask while one is waiting joins it instead
    * of queueing another: the waiting pass will read everything the second would have, and a timer that
@@ -403,7 +410,11 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     const now = this.parts.clock.now();
     return {
       now,
-      rows: this.parts.store.rows().map(row => withCostEvidence(row, this.catalog, now)),
+      rows: this.parts.store
+        .rows()
+        .map(row => withCostEvidence(row, this.catalog, now))
+        // A row that keeps its old figures because its conversation cannot be read now says so, never as a current figure.
+        .map(row => (this.keptOld.has(row.id) ? { ...row, keepsOldPrice: true } : row)),
       status: {
         schemaVersion: status.schemaVersion,
         sessions: status.sessions,
@@ -533,19 +544,24 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     for (const id of kept) live.add(id);
     this.admitted = live;
     if (forgotten.length > 0) this.parts.store.forget(forgotten);
+    for (const id of forgotten) this.keptOld.delete(id);
 
     const stale = admitted.filter(entry => {
       const marker = stored.get(entry.session.id);
       return !(marker?.signature === entry.signature && marker.hasUsage);
     });
+    // A row that is no longer stale (its price went back, its session ran again) keeps nothing.
+    const staleIds = new Set(stale.map(entry => entry.session.id));
+    for (const id of this.keptOld) if (!staleIds.has(id)) this.keptOld.delete(id);
     // Read only when something could be deferred, so a pass with nothing stale reads the clock once.
     const nowMs = stale.length === 0 ? 0 : passNowMs();
     const pending = stale.filter(entry => {
       const marker = stored.get(entry.session.id);
       const refused = this.refusals.get(entry.session.id);
-      // A row carried from schema 4 never matches the new signature, yet a refused re-fold of it stands for the same wait.
+      // A row that holds figures never matches a NEW signature (a price edit moves them all), yet a refused re-read of it stands for
+      // the same wait: it is not read on every pass.
       return !(
-        (marker?.signature === entry.signature || (marker !== undefined && isCarriedSignature(marker.signature))) &&
+        (marker?.signature === entry.signature || marker?.hasUsage === true) &&
         refused?.signature === entry.signature &&
         nowMs - refused.atMs < REFUSAL_RETRY_MS
       );
@@ -554,6 +570,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     const due = pending.slice(0, Math.max(1, this.parts.readsPerPass ?? pending.length));
     let sourceErrors = 0;
     let usageRefused = 0;
+    let keptProven = 0;
     const rows: AnalyticsStoredSession[] = [];
     // At least one per batch, so a misconfigured concurrency is a slow pass rather than a loop that
     // never advances.
@@ -565,12 +582,16 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
       for (const [index, result] of batch.entries()) {
         if (result.sourceError) sourceErrors += 1;
         const entry = due[start + index];
-        // A row carried over from schema 4 is the only evidence left of what that session spent: a re-fold that
-        // is refused leaves it exactly as it is, and only a fold that succeeds replaces it.
+        // A stored row WITH figures (a proven total, or one carried over from schema 4) is the only evidence left of what that session
+        // spent: a read that is refused (a price edit sent it to be read again and Claude has cleaned its transcript up, a harness that
+        // is not loaded yet) leaves it exactly as it is, whatever its signature, and only a read that succeeds replaces it.
         const kept =
-          entry !== undefined &&
-          result.row.usageRefusal !== null &&
-          isCarriedSignature(stored.get(entry.session.id)?.signature ?? '');
+          entry !== undefined && result.row.usageRefusal !== null && stored.get(entry.session.id)?.hasUsage === true;
+        if (kept) keptProven += 1;
+        if (entry !== undefined) {
+          if (kept) this.keptOld.add(entry.session.id);
+          else this.keptOld.delete(entry.session.id);
+        }
         if (result.row.usageRefusal !== null && !kept) usageRefused += 1;
         if (!kept) {
           const historical =
@@ -593,7 +614,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
           rows.push(row);
         }
         if (entry === undefined) continue;
-        if (result.row.usageRefusal !== null && READ_REFUSALS.has(result.row.usageRefusal))
+        if (result.row.usageRefusal !== null && (kept || READ_REFUSALS.has(result.row.usageRefusal)))
           this.refusals.set(entry.session.id, { signature: entry.signature, atMs: nowMs });
         else this.refusals.delete(entry.session.id);
       }
@@ -611,6 +632,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
       deferred: stale.length - pending.length,
       postponed: pending.length - due.length + brought.left,
       usageRefused,
+      keptProven,
       sourceErrors,
       forgotten: forgotten.length,
       completedAt: this.parts.clock.now(),

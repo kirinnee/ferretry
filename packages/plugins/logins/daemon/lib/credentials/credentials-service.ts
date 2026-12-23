@@ -69,6 +69,7 @@ import { credentialHarnesses, credentialHarnessKeys } from '../shared/halves.ts'
 import { ferretryHarnessKeys } from '../provider-plan/index.ts';
 import type { FleetUsageWindow } from './usage.ts';
 import { type HarnessKind, harnessKey, isHarness, isKind } from '../shared/harness.ts';
+import type { LocatedProgram } from '../shared/located-program.ts';
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
 import type { ProviderPreset } from '../presets/schema.ts';
 import {
@@ -541,8 +542,10 @@ export interface FleetCredentialsServiceDeps {
   organizationType?(source: CredentialEmailSource): Promise<string | undefined>;
   /** This machine's name, as the sign-out sentence says it. */
   machineName(): string;
-  /** The harness command, located by this daemon's one rule. `undefined` when it is not installed. */
+  /** Whether a login's row may say its harness has a command here: a name, never looked up (a list read starts nothing). */
   locate(harness: HarnessKind): string | undefined;
+  /** The harness's program, asked afresh by the one rule its starts use, for the sign-out that runs it. */
+  program(harness: HarnessKind): Promise<LocatedProgram>;
   /** Runs one harness child to completion; its exit code, or the signal's name when a signal ended it. */
   run(spec: CredentialHarnessRun): Promise<number | string>;
   /** The environment a harness child starts from, already sanitized of inherited provider state. */
@@ -886,11 +889,11 @@ export class FleetCredentialsService {
     }
     const answer = async (): Promise<LoginView> =>
       this.#row(entry, await this.deps.status.view(subjectOf(entry)), await this.#emails(entries), entries);
-    const binary = this.deps.locate(resolution.harness);
-    if (binary === undefined) {
+    const program = await this.deps.program(resolution.harness);
+    if (!program.found) {
       return {
         outcome: 'failed',
-        reason: `the ${resolution.harness} command is not installed on this machine, so its login could not be signed out`,
+        reason: `${program.reason} Its own command signs a login out, so nothing was changed. ${program.remedy}`,
         credential: await answer(),
       };
     }
@@ -899,7 +902,7 @@ export class FleetCredentialsService {
       resolution,
       async () =>
         await this.deps.run({
-          command: [binary, ...launch.arguments, ...LOGOUT_ARGV[resolution.harness]],
+          command: [program.path, ...launch.arguments, ...LOGOUT_ARGV[resolution.harness]],
           environment: { ...this.deps.baseEnvironment(), ...launch.environment },
         }),
     );
