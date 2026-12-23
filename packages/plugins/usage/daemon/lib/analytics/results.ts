@@ -310,6 +310,7 @@ export function queryAnalyticsRecords(
       allSessions: true as const,
       indexed: options.running === undefined ? options.index.sessions : records.length,
       matched: matched.length,
+      keepsOldPrice: matched.filter(record => record.keepsOldPrice === true).length,
       ...(window === undefined
         ? {}
         : { window: { from: new Date(window.from).toISOString(), to: new Date(window.to).toISOString() } }),

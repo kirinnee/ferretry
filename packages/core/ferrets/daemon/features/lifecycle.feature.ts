@@ -7,7 +7,7 @@ import {
   jsonResponse,
   queryValue,
 } from '@ferretry/kernel/contract';
-import { type FerretId, startFingerprintText } from '../../contract/index.ts';
+import { type FerretId, START_NEVER_RAN, startFingerprintText } from '../../contract/index.ts';
 import { agentAddressName, ambiguousAgentAddressMessage } from '../../contract/agent-address.ts';
 import { confirmRestore } from '../lib/route-security/restore.ts';
 import { conversationCopyRefusal } from '../lib/route-security/conversation-copy.ts';
@@ -62,7 +62,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   /** SHA-256 hex of the exact body text, matching the digest the protocol client computes (today's `payloadDigests`). */
   const payloadDigest = (text: string): string =>
     createHash('sha256').update(startFingerprintText(text), 'utf8').digest('hex');
-  const startFailure = (failure: { readonly code: string; readonly reason: string }): never => {
+  const startFailure = (failure: { readonly code: string; readonly reason: string; readonly over?: true }): never => {
     const status =
       failure.code === 'refused' || failure.code === 'unservable_model'
         ? 409
@@ -73,7 +73,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
             : failure.code === 'state_home'
               ? 403
               : 503;
-    throw new ApiError(status, failure.reason, failure.code);
+    throw new ApiError(status, failure.reason, failure.over === true ? START_NEVER_RAN : failure.code);
   };
 
   return {

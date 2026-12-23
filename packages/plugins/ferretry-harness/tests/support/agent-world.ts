@@ -150,6 +150,8 @@ export function world(options: {
   readonly tools: ToolHost;
   readonly driver?: ModeDriver;
   readonly limits?: AgentDeps['limits'];
+  /** The ferret's own hand-off folders. */
+  readonly handoffs?: readonly string[];
   /** Replaces the default tool opening (a test that needs the `note` it is handed). */
   readonly openTools?: AgentDeps['openTools'];
   /** Which option to pick when the agent asks; default allow. */
@@ -170,6 +172,7 @@ export function world(options: {
       provider: options.model.provider,
       defaultModel: 'test-model',
       modelInfo: () => ({ providerId: 'test', limit: { context: 1000 } }),
+      ...(options.handoffs === undefined ? {} : { handoffs: options.handoffs }),
       facts: async () => ({ skills: [], readableRoots: [home] }),
       instructions: async () => [],
       openTools: options.openTools ?? (async () => ({ host: options.tools, dispose: async () => undefined })),

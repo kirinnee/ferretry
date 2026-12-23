@@ -7,6 +7,7 @@ import {
 import type { ConfigCollectionDef, ConfigFileDef } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { milliseconds, seconds } from '@ferretry/std';
+import { harnessProgramOf } from '@ferretry/plugin-logins/contract';
 import { selectedComponents } from '@ferretry/plugin-runtimes/contract';
 import manifest from '../manifest.ts';
 import {
@@ -411,6 +412,7 @@ export default implementDaemon(manifest, {
           );
         },
         'harnesses:codex': harness,
+        'logins.harness-programs:codex': { locate: async () => harnessProgramOf(await locate()) },
       },
       // A ferret that stopped, or a login that was revoked, takes the sign-in out of the home it was linked into.
       subscribers: followCredentialEnds(harness.credentials),

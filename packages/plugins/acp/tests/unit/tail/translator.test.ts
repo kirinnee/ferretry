@@ -84,8 +84,8 @@ const rowSays = (record: UnifiedRecord) => ({
 });
 
 describe('the ACP record file as log rows', () => {
-  test('parity with today’s reader: the same entries in the same order, none lost and none doubled', async () => {
-    const entries = await acpTranscriptEntries(EVERY);
+  test('parity with today’s reader: the same entries in the same order, none lost and none doubled, but no row for a tool the launch allowed by itself', async () => {
+    const entries = (await acpTranscriptEntries(EVERY)).filter(entry => !entry.text?.startsWith('Allowed once'));
     expect(shown(read(all)).map(rowSays)).toEqual(
       entries.map(entry => ({
         role: entry.role,
@@ -104,7 +104,6 @@ describe('the ACP record file as log rows', () => {
       'tool-call',
       'tool-result',
       'tool-result',
-      'note',
       'note',
       'note',
       'error',

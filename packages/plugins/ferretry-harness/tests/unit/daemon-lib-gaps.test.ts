@@ -37,6 +37,14 @@ describe('agentCommand takes only canonical absolute words', () => {
       '/opt/fy',
       'acp',
     ]);
+    expect(agentCommand('strict', '/home/x', '/opt/fy', ['/s/turns', '/s/channel']).slice(-3)).toEqual([
+      'FY_AGENT_READABLE=/s/turns:/s/channel',
+      '/opt/fy',
+      'acp',
+    ]);
+    expect(() => agentCommand('free', '/home/x', '/opt/fy', ['/s/a:/etc'])).toThrow(
+      'canonical absolute hand-off folder',
+    );
   });
 });
 

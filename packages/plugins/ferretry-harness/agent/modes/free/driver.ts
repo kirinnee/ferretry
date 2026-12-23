@@ -147,12 +147,8 @@ export class FreeDriver implements ModeDriver {
       writeLastGood(this.layout, this.sent);
       this.state = { ...this.state, editedPending: false };
     }
-    const retry = this.failed;
     this.failed = false;
     const messages = !this.started ? await this.begin(input.messages) : this.adopt(input.messages);
-    const anchor = input.messages.at(-1);
-    // A retry's last message may be this mode's own note, which no journal holds.
-    if (anchor && !retry) writeAnchor(this.layout, messageDigest(anchor));
     this.started = true;
     return { messages: this.finish(messages, input) };
   }
@@ -249,6 +245,11 @@ export class FreeDriver implements ModeDriver {
     const items = lines.length > 0 ? [...messages, noteMessage(lines.join('\n'))] : messages;
     this.state = { ...this.state, items, notes: [] };
     this.sent = items;
+    // What is handed back is what the loop journals (the `<context>` block, a note and all), so its last message is the one a
+    // rebuilt history can be matched on; the message as it came in may be in no journal. Before the file: a kill between the two
+    // may then miss a step in the file, never hold it twice.
+    const anchor = items.at(-1);
+    if (anchor) writeAnchor(this.layout, messageDigest(anchor));
     this.write(items, false);
     return items;
   }
