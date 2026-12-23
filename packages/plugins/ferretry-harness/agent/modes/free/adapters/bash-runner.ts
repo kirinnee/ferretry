@@ -90,7 +90,8 @@ function lane(write: (text: string) => void, mask: Masker): Lane {
 }
 
 /**
- * One command in a fresh `bash -lc`, in its own process group, stdin closed. The command's stdout and stderr come back
+ * One command in a fresh `bash -c`, in its own process group, stdin closed. Not a login shell: a person's profile would put another
+ * install's client first on the path, or name another home, after the launch set the ferret's own. The command's stdout and stderr come back
  * through pipes and are masked BEFORE they reach the output file, so a job the command left running (`nohup … &`) that
  * writes later is masked too; the file is only ever written by this function. The group is killed (SIGKILL) when the
  * timeout runs out or the signal aborts; a job the command left running is not touched when the command ends by itself.
@@ -105,9 +106,9 @@ export async function runBash(input: BashRunInput): Promise<BashRun> {
   };
   write(`$ ${input.mask.apply(input.command)}\n`);
   const started = input.now();
-  // stderr joins stdout inside bash, so the two come back in the order they were written; bash's own start-up noise
-  // (a login profile) still arrives on the second pipe.
-  const child = spawn(Bun.which('bash') ?? Bun.which('sh') ?? 'bash', ['-lc', `exec 2>&1; ${input.command}`], {
+  // stderr joins stdout inside bash, so the two come back in the order they were written; what bash itself
+  // says before that still arrives on the second pipe.
+  const child = spawn(Bun.which('bash') ?? Bun.which('sh') ?? 'bash', ['-c', `exec 2>&1; ${input.command}`], {
     cwd: input.cwd,
     env: input.env,
     stdio: ['ignore', 'pipe', 'pipe'],

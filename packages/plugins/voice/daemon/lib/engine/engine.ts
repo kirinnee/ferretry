@@ -143,9 +143,14 @@ const reasonFor = (error: unknown): string =>
     ? 'its saved files were not the pinned ones, so they were deleted'
     : reasonOf(error);
 
+const STOPPED_WHILE_SAVING =
+  'The speech files could not be saved, because the voice process on this machine stopped. Try again.';
+
 /** What Settings says when an Install ends on this error: its own code, or a failed download when it is none of ours. */
 function failureOf(error: unknown): VoiceFailure {
   const code = error instanceof VoiceEngineError && error.code !== 'not_ready' ? error.code : 'download_failed';
+  // A download whose voice process stopped is not the disk's fault.
+  if (code === 'write_failed' && wasStopped(error)) return { code, sentence: STOPPED_WHILE_SAVING };
   return {
     code,
     sentence: code === 'no_disk' && error instanceof Error ? error.message : SENTENCES[code],
@@ -733,6 +738,7 @@ export class SpeechEngine implements VoiceEngineApi {
    * nothing else is fetched then, so a follow-on download or disk failure can never gate out the engine that works; that holds when
    * Google's library would not even load as much as when a file would not verify). A machine that
    * could not start it with nothing installed keeps the reason and answers false, so the install goes on with today's engine.
+   * A voice process that STOPS on the way (its library crashed it as it was closed after a good probe) is a machine that cannot run it.
    * Anything else that fails (a download, a hash, the disk) with nothing installed is the person's to see and is thrown.
    */
   private async installGoogle(
@@ -758,7 +764,13 @@ export class SpeechEngine implements VoiceEngineApi {
       throwIfCancelled(signal);
       await this.proveItLoads('google', kit);
       return true;
-    } catch (error) {
+    } catch (thrown) {
+      // Asked first: a cancelled Install never deletes an engine, whatever failed in the same moment.
+      throwIfCancelled(signal);
+      // The voice host holds every engine: one that brings it down as it is first installed is given up, its library included, whichever
+      // step met the dead host. An engine that was ready before is not blamed: another engine may have ended the host.
+      const stopped = !this.carrying && !(thrown instanceof NativeUnavailable) && wasStopped(thrown);
+      const error = stopped ? new NativeUnavailable(reasonOf(thrown), { cause: thrown }) : thrown;
       // The person's Cancel is not Google failing: it ends the whole Install.
       if (error instanceof VoiceEngineError && error.code === 'cancelled') throw error;
       if (!(error instanceof NativeUnavailable)) {
@@ -774,9 +786,11 @@ export class SpeechEngine implements VoiceEngineApi {
       this.failure = undefined;
       this.parts.log.warn('voice.engine.google_unavailable', { reason: error.reason });
       await this.unloadIfFree();
+      if (signal.aborted) this.googleFailure = undefined; // its files stay, so it goes on being the engine
+      throwIfCancelled(signal);
       // A model that would not load is deleted; the library that PROVED it loads is shared with the other model, which still works with it.
       for (const file of set)
-        if (!VAD_ROLES.includes(file.role) && (file !== library || !libraryProved)) await files.remove(file);
+        if (!VAD_ROLES.includes(file.role) && (file !== library || !libraryProved || stopped)) await files.remove(file);
       // An engine that was ready stays the installed one: nothing else is fetched (a native plan's disk check could gate it out).
       // Saved files that were never proven are not one: the Install goes on to prove them.
       return await this.carriesFallback();

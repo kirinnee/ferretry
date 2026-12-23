@@ -63,6 +63,10 @@ const UNSPOKEN_WORDS = 'some words had no letter or digit the reply voice can sa
 /** A line of nothing the voice can say is not handed to it: the native engine crashes on a line with no word in it. */
 const UNSPOKEN_LINE = 'the line had no letter or digit the reply voice can say, so it was skipped';
 
+/** A download whose voice process stopped is not the disk's fault. */
+const STOPPED_WHILE_SAVING =
+  'The reply voice could not be saved, because the voice process on this machine stopped. Try again.';
+
 const SENTENCES: Record<VoiceEngineFailureCode, string> = {
   download_failed: 'The reply voice could not be downloaded. Check this machine’s internet and try again.',
   hash_mismatch: 'A downloaded voice file was not the file this version expects, so nothing was kept. Try again.',
@@ -269,7 +273,12 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
           const code = error instanceof VoiceEngineError && error.code !== 'not_ready' ? error.code : 'download_failed';
           this.failure = {
             code,
-            sentence: code === 'no_disk' && error instanceof Error ? error.message : SENTENCES[code],
+            sentence:
+              code === 'no_disk' && error instanceof Error
+                ? error.message
+                : code === 'write_failed' && wasStopped(error)
+                  ? STOPPED_WHILE_SAVING
+                  : SENTENCES[code],
             // What the engine itself said (a library name, a path) waits behind the (i), with why the fast engine is not the one that runs.
             ...detailOf([
               error instanceof VoiceEngineError && error.cause === undefined ? undefined : reasonOf(error),

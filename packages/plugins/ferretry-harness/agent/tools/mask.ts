@@ -8,10 +8,11 @@ import type { StrictToolContext } from './types';
 /** Variable names that look like credentials; never handed to bash and always masked. */
 const SECRET_NAME = /(API_?KEY|_KEY$|^KEY$|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)/i;
 /**
- * The session's own token variables: KEPT in bash's environment so `fy` works from a command, so they are not dropped —
- * but the name looks like a credential, so the VALUE is masked in every output (an `env` call would otherwise journal it).
+ * The ferret's OWN credential, under both names the client reads: KEPT in bash's environment whoever else names it a secret, because
+ * a client without it is no ferret at all. The VALUE is masked in every output (an `env` call would otherwise journal it). The
+ * owner's `FY_TOKEN` is not here: it never reaches a command.
  */
-const KEPT_IN_SHELL = ['FY_SESSION_TOKEN', 'FY_TOKEN'];
+const KEPT_IN_SHELL: ReadonlySet<string> = new Set(['FY_SESSION_TOKEN', 'FY_SESSION_BOARD_CAPABILITY']);
 /** A value shorter than this is not masked: it would redact ordinary words and prove nothing. */
 const MIN_LENGTH = 8;
 
@@ -21,9 +22,9 @@ type Sources = Pick<StrictToolContext, 'shellEnv' | 'maskEnv' | 'secretEnvNames'
 export const isSecretName = (name: string, ctx: Named): boolean =>
   SECRET_NAME.test(name) || (ctx.secretEnvNames ?? []).includes(name);
 
-/** Whether bash's environment omits the variable: a named secret or a credential-looking name, except the session's own. */
+/** Whether bash's environment omits the variable: a named secret or a credential-looking name, except the ferret's own credential. */
 export const isDroppedFromShell = (name: string, ctx: Named): boolean =>
-  (ctx.secretEnvNames ?? []).includes(name) || (SECRET_NAME.test(name) && !KEPT_IN_SHELL.includes(name));
+  !KEPT_IN_SHELL.has(name) && isSecretName(name, ctx);
 
 interface Span {
   readonly start: number;

@@ -19,6 +19,7 @@ import {
   terminalSignInWords,
 } from '../../../../contract/index.ts';
 import { madeByFerretry, notChosen } from '../../../lib/chosen-runtimes.ts';
+import { harnessAbout } from '../../../lib/harness-about.ts';
 import { loginWords } from '../../../lib/login-words.ts';
 import { credentialHarnesses, HARNESSES, type HarnessKind } from '../../../lib/logins-view.ts';
 import { freshName, nameTaken, runtimeWords } from '../../../lib/runtime-words.ts';
@@ -134,15 +135,14 @@ export function AddRuntimeForm({
   const loginName = (item: PickableLogin): string => item.machine?.label ?? names.get(item.id)?.name ?? item.id;
 
   // Only the harnesses on this machine that can use this login: one nobody put here is not named (owner, 2026-12-22). With none of them
-  // here it says which it needs. The first of them this login has no runtime in is picked.
+  // here it says which it needs. With more than one nothing is chosen beforehand: which one is the person's choice, not ours.
   const installed = (key: HarnessKind): boolean => harnessInstalled(machine, key);
   const usable = credential === undefined ? [] : credentialHarnesses(credential).filter(key => registered.has(key));
   const here = usable.filter(installed);
   const harnesses = here.length === 0 ? usable : here;
-  const onLogin = (key: HarnessKind, all: readonly RuntimeView[] = listed) =>
+  const onLogin = (key: HarnessKind, all: readonly RuntimeView[]) =>
     all.find(item => item.credential.id === credential?.id && item.harness === key);
-  const harness =
-    harnesses.find(key => key === draft.harness) ?? harnesses.find(key => onLogin(key) === undefined) ?? harnesses[0];
+  const harness = harnesses.length === 1 ? harnesses[0] : harnesses.find(key => key === draft.harness);
   const harnessLabel = (key: HarnessKind): string =>
     machine?.tools.find(tool => tool.harness === key)?.label ?? harnessName(key);
   const native = harness !== undefined && !HARNESSES.includes(harness);
@@ -314,27 +314,39 @@ export function AddRuntimeForm({
         <AddLoginSlot machineName={machineName} open={adding} onOpenChange={setAdding} onAdded={added} />
       </Field>
 
-      {harness === undefined ? null : (
+      {harnesses.length === 0 ? null : (
         <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0" data-add-runtime-part="harness">
-          <legend className="mb-2 p-0 text-ui font-semibold text-fg">Harness</legend>
-          <div className="flex flex-wrap gap-2">
+          <legend className="mb-2 p-0 text-ui font-semibold text-fg">
+            {harnesses.length === 1 ? 'Harness' : 'Harness: pick one'}
+          </legend>
+          <div className="flex min-w-0 flex-col gap-2">
             {harnesses.map(key => (
               <label
                 key={key}
                 className={cn(
-                  'kt-panel flex min-h-[44px] min-w-0 cursor-pointer items-center gap-2 px-3 py-2',
+                  'kt-panel flex min-h-[44px] min-w-0 cursor-pointer items-start gap-3 px-3 py-3',
                   key === harness && 'border-accent',
                 )}
                 data-add-runtime-harness={key}
               >
                 <input
                   type="radio"
+                  className="mt-1 shrink-0"
                   name={`${id}-harness`}
                   checked={key === harness}
                   onChange={() => set({ harness: key, model: null, profile: null })}
                 />
-                <span className="text-ui font-medium text-fg">{harnessLabel(key)}</span>
-                {installed(key) ? null : <span className="text-ui text-warn">not installed</span>}
+                <span className="flex min-w-0 flex-col gap-0.5">
+                  <span className="text-ui font-medium text-fg">
+                    {harnessLabel(key)}
+                    {installed(key) ? null : <span className="font-normal text-warn"> not installed</span>}
+                  </span>
+                  {harnessAbout(key) === undefined ? null : (
+                    <span className="text-ui text-muted" data-add-runtime-harness-about="">
+                      {harnessAbout(key)}
+                    </span>
+                  )}
+                </span>
               </label>
             ))}
           </div>
