@@ -117,7 +117,7 @@ describe('a place of the upgrade window goes back only for a checked device sign
           // The kernel judged the credential and ended the session (its `4403` travels sealed, inside the session).
           if (how === 'wrong-key' || how === 'revoked') {
             expect(closed).toBeDefined();
-            expect(refusal()).toBe('a client presented a device this daemon does not accept');
+            expect(refusal()).toBe('session 4403: unknown device credential');
           }
           if (index % 6 === 0) await visit(HOME, carrier, 'device');
         }
