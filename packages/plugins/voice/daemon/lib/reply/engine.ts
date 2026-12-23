@@ -111,6 +111,8 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
   private generation = 0;
   /** Why the native library is not what runs, once this process saw it fail; forgotten at a restart (the files are then gone or tried again). */
   private nativeFailure: string | undefined;
+  /** Why the fast engine would not start during the Install that is running now: only the failure detail of THAT Install reads it. */
+  private nativeUnavailable: string | undefined;
   /** Whether the fast engine was given up because it stopped too often in a row (not because it would not start): the slow voice says which. */
   private gaveUpByStops = false;
   /** The native host's stops since a call last succeeded: a few in a row give the voice up for the WebAssembly one. */
@@ -171,9 +173,8 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
 
   /** Why the fast native engine is not the one that runs, when it was tried and failed here. */
   private nativeWhy(): string | undefined {
-    return this.nativeFailure === undefined
-      ? undefined
-      : `The fast native engine could not start on ${this.parts.machine()} (${this.nativeFailure})`;
+    const why = this.nativeFailure ?? this.nativeUnavailable;
+    return why === undefined ? undefined : `The fast native engine could not start on ${this.parts.machine()} (${why})`;
   }
 
   /** What runs, as ONE quiet sentence with no engine failure text in it; the raw reason is `detail` (behind the (i)) and in the log. */
@@ -301,6 +302,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
           this.parts.log.warn('voice.reply.install_failed', { code });
         })
         .finally(() => {
+          this.nativeUnavailable = undefined;
           this.installing = undefined;
           this.installKind = undefined;
           this.installAbort = undefined;
@@ -380,8 +382,9 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
       },
       retrying: reason => this.parts.log.warn('voice.reply.native_retry', { reason }),
       unavailable: reason => {
-        // Said NOW, before the built-in voice is fetched: a download that then fails must still carry why the fast one is not running.
-        this.nativeFailure = reason;
+        // Kept NOW, before the built-in voice is fetched: a download that then fails must still carry why the fast one is not running. It is not
+        // the engine's failure yet: a Cancel after this leaves the fast engine exactly as it was.
+        this.nativeUnavailable = reason;
         this.parts.log.warn('voice.reply.native_unavailable', { reason });
       },
       dropNative: async () => {

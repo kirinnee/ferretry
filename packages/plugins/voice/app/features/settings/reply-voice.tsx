@@ -30,6 +30,7 @@ import {
   type VoiceEngineClient,
 } from './voice-engine-api.ts';
 import { replyMemory } from './memory-line.ts';
+import { switchLabel } from './switch-label.ts';
 import { TechnicalDetail } from './small-print.tsx';
 import { useInstallPoll } from './use-install-poll.ts';
 
@@ -515,7 +516,8 @@ export function ReplyVoiceRow({ state, speechReady, hear, provider = 'kokoro' }:
               disabled={busy}
               onClick={state.install}
             >
-              <Zap size={14} aria-hidden="true" /> Switch to the fast voice ({megabytes(view.runtime.upgradeBytes)})
+              <Zap size={14} aria-hidden="true" />{' '}
+              {switchLabel(view.runtime.kind, megabytes(view.runtime.upgradeBytes))}
             </button>
           )}
           {(view.state === 'ready' || (view.state === 'failed' && view.doneBytes > 0)) && (

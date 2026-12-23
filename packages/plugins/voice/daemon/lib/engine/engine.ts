@@ -185,6 +185,8 @@ export class SpeechEngine implements VoiceEngineApi {
   private googleFailure: string | undefined;
   /** Why the last Install did not finish, when an installed engine kept carrying speech anyway: said beside that engine, never a failed state. */
   private installFailure: string | undefined;
+  /** Why the fast engine would not start during the Install that is running now: only the failure detail of THAT Install reads it. */
+  private nativeUnavailable: string | undefined;
   /** Whether the fast engine was given up because it stopped too often in a row (not because it would not start): the slow voice says which. */
   private gaveUpByStops = false;
   /** The engine that made the ledger's latest stop, so the line never blames another engine for it. */
@@ -334,9 +336,8 @@ export class SpeechEngine implements VoiceEngineApi {
 
   /** Why the fast native engine is not the one that runs, when it was tried and failed here. */
   private nativeWhy(): string | undefined {
-    return this.nativeFailure === undefined
-      ? undefined
-      : `The fast native engine could not start on ${this.parts.machine()} (${this.nativeFailure})`;
+    const why = this.nativeFailure ?? this.nativeUnavailable;
+    return why === undefined ? undefined : `The fast native engine could not start on ${this.parts.machine()} (${why})`;
   }
 
   /** What Settings says when an engine was given up on (Google's, or the fast one that stopped) and nothing else is installed to take over. */
@@ -580,6 +581,7 @@ export class SpeechEngine implements VoiceEngineApi {
           }
         })
         .finally(() => {
+          this.nativeUnavailable = undefined;
           this.installing = undefined;
           this.installKind = undefined;
           this.installAbort = undefined;
@@ -722,8 +724,9 @@ export class SpeechEngine implements VoiceEngineApi {
       },
       retrying: reason => this.parts.log.warn('voice.engine.native_retry', { reason }),
       unavailable: reason => {
-        // Said NOW, before the built-in engine is fetched: a download that then fails must still carry why the fast engine is not running.
-        this.nativeFailure = reason;
+        // Kept NOW, before the built-in engine is fetched: a download that then fails must still carry why the fast engine is not running. It is not
+        // the engine's failure yet: a Cancel after this leaves the fast engine exactly as it was.
+        this.nativeUnavailable = reason;
         this.parts.log.warn('voice.engine.native_unavailable', { reason });
       },
       dropNative: async () => {

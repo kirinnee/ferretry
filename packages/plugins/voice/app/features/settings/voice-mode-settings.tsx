@@ -18,6 +18,7 @@ import { SlotOutlet, voiceModeSettingsRows } from '../../lib/voice-mode/slots.ts
 import { HeldPick, MachineEngineChoice, saveMachineEngine } from './machine-engine-choice.tsx';
 import { EngineSmallPrint } from './small-print.tsx';
 import { speechMemory } from './memory-line.ts';
+import { switchLabel } from './switch-label.ts';
 import { ReplyVoiceSourceRow, type ReplyVoiceSourceState, useReplyVoiceSource } from './elevenlabs-voice.tsx';
 import { type HearItProps, ReplyVoiceRow, type ReplyVoiceState, useReplyVoice } from './reply-voice.tsx';
 import type { SpeedupClientFactory } from '../speedups/key-row.tsx';
@@ -214,7 +215,8 @@ function VoiceModePanel({
                 disabled={busy}
                 onClick={onInstall}
               >
-                <Zap size={14} aria-hidden="true" /> Switch to the fast voice ({megabytes(view.runtime.upgradeBytes)})
+                <Zap size={14} aria-hidden="true" />{' '}
+                {switchLabel(view.runtime.kind, megabytes(view.runtime.upgradeBytes))}
               </button>
             )}
             {(view.state === 'ready' || (view.state === 'failed' && view.doneBytes > 0)) && (

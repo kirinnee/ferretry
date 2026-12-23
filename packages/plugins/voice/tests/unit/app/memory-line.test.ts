@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { ReplyVoiceView, VoiceEngineView } from '../../../contract/index.ts';
 import { replyMemory, speechMemory } from '../../../app/features/settings/memory-line.ts';
+import { switchLabel } from '../../../app/features/settings/switch-label.ts';
 
 /** The memory line speaks for the engine that REALLY runs, never for the one the picker would choose. */
 
@@ -73,5 +74,12 @@ describe('the reply voice memory line', () => {
 
   test('the estimate it was sized by, before any test', () => {
     expect(replyMemory(reply({ state: 'not_installed' }))).toContain('0.8 GB');
+  });
+});
+
+describe('the switch button', () => {
+  test('on the slow voice it fetches the fast voice; on the fast voice only what was picked', () => {
+    expect(switchLabel('wasm', '700 MB')).toBe('Switch to the fast voice (700 MB)');
+    expect(switchLabel('native', '700 MB')).toBe('Switch to the picked voice (700 MB)');
   });
 });
