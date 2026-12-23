@@ -216,6 +216,7 @@ describe('claude and codex in the folders their installers write to, PATH held f
       '/h/.local/bin',
       '/h/.npm-global/bin',
       '/h/.bun/bin',
+      '/h/.claude/local',
       '/nix/var/nix/profiles/default/bin',
       '/h/.nix-profile/bin',
       '/h/.local/state/nix/profile/bin',

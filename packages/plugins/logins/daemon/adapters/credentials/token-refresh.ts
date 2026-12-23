@@ -3,6 +3,7 @@ import type { Clock, SpawnPort } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import { CODEX_CREDENTIAL_STORE_FILE, CODEX_CREDENTIAL_STORE_KEY } from '../../lib/credentials/credentials.ts';
 import { isKind } from '../../lib/shared/harness.ts';
+import type { LocatedProgram } from '../../lib/shared/located-program.ts';
 import { unsupportedHarnessSentence } from '../../../contract/harness-words.ts';
 import {
   mergeCodexRefreshEvidence,
@@ -43,8 +44,17 @@ async function scanRefreshStream(
   }
 }
 
-export function codexTokenRefresh(spawn: SpawnPort, clock: Clock): FleetTokenRefreshPort {
+export function codexTokenRefresh(
+  spawn: SpawnPort,
+  clock: Clock,
+  /** Where Codex is now (the rule its starts use); asked by `prepare`, ahead of the start. */
+  locate: () => Promise<LocatedProgram> = async () => ({ found: true, path: 'codex' }),
+): FleetTokenRefreshPort {
+  let program: LocatedProgram = { found: true, path: 'codex' };
   return {
+    prepare: async () => {
+      program = await locate();
+    },
     refresh: async (target, settled, signal) => {
       if (!isKind(target.kind, 'codex'))
         return {
@@ -53,12 +63,13 @@ export function codexTokenRefresh(spawn: SpawnPort, clock: Clock): FleetTokenRef
             ? 'Claude renews its own login on its next use'
             : unsupportedHarnessSentence(target.kind),
         };
+      if (!program.found) return { outcome: 'unavailable', reason: program.reason };
       try {
         signal?.throwIfAborted();
         // File storage is forced, as the sign-in forces it (credentials-service): a refresh must never move the credential into a
         // keyring, where no link in a ferret's home could reach it.
         const child = spawn.start(
-          'codex',
+          program.path,
           ['-c', `${CODEX_CREDENTIAL_STORE_KEY}="${CODEX_CREDENTIAL_STORE_FILE}"`, 'app-server'],
           {
             env: { CODEX_HOME: target.home },

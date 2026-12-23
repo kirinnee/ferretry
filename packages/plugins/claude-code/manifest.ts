@@ -31,6 +31,7 @@ import {
   ProfileClaudeSettingsSource,
   RuntimesPort,
 } from '@ferretry/plugin-runtimes/contract';
+import { LoginsHarnessPrograms } from '@ferretry/plugin-logins/contract';
 import { ProjectsPort } from '@ferretry/plugin-projects/contract';
 import { HARNESS_DIALOG_RULES_KEY, WardenDialogRulesClaude } from '@ferretry/plugin-warden/contract';
 
@@ -250,6 +251,8 @@ export default definePlugin({
     takes: [
       { hook: Harnesses, key: CLAUDE_CODE },
       { hook: StartDecide },
+      // Logins runs `claude` for a sign-in and asks here where it is: the same lookup every start uses.
+      { hook: LoginsHarnessPrograms, key: CLAUDE_CODE },
       { hook: ProfileClaudeSettingsSource, key: PROFILE_COMPONENTS_KEY },
       { hook: ProfileClaudeHooksSource, key: PROFILE_COMPONENTS_KEY },
       // The Warden clears the screens this plugin draws by rules that live here (`daemon/dialog-rules.ts`).

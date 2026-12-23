@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { isSlotName } from '@ferretry/app';
 import { dependenciesOf, panelsInSlot } from '@ferretry/app/testing';
-import { LOGINS_CONTRIBUTED_SLOTS } from '../../../contract/index.ts';
+import { isMissingToolSlotProps, LOGINS_CONTRIBUTED_SLOTS, MISSING_TOOL_SLOT } from '../../../contract/index.ts';
 
 /**
  * Logins fills the two slots Runtimes' Add runtime page offers. Logins imports nothing of Runtimes, so the names are
@@ -25,5 +25,20 @@ describe('the slots Runtimes’ Add runtime page offers and Logins fills', () =>
     expect(needs).not.toContain('runtimes');
     expect(uses).not.toContain('runtimes');
     expect(dependenciesOf('runtimes').needs).toContain('logins');
+  });
+});
+
+describe('the slot a sign-in offers when its tool is not on the machine', () => {
+  test('Runtimes, which owns the install, fills it', () => {
+    expect(isSlotName(MISSING_TOOL_SLOT)).toBe(true);
+    expect(panelsInSlot(MISSING_TOOL_SLOT)).toEqual(['runtimes.missing-tool']);
+  });
+
+  test('a panel is told the tool, its name and what to call, or draws nothing', () => {
+    const props = { harness: 'codex', label: 'Codex', onInstalled: () => undefined };
+    expect(isMissingToolSlotProps(props)).toBe(true);
+    for (const missing of Object.keys(props))
+      expect(isMissingToolSlotProps({ ...props, [missing]: undefined })).toBe(false);
+    expect(isMissingToolSlotProps(null)).toBe(false);
   });
 });

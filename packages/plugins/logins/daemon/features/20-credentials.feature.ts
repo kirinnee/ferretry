@@ -11,7 +11,7 @@ import { loginFoldersCheck } from '../lib/credentials/credential-folder.ts';
 import { loginRoutes } from '../lib/routes/logins.ts';
 import { registeredTools } from '../lib/registered-tools.ts';
 import { sanitizeHarnessEnv } from '../lib/shared/harness-env.ts';
-import { PROGRAMS } from './programs.ts';
+import { harnessProgram, PROGRAMS } from './programs.ts';
 import { type LoginsFeature, type SharedLoginsApi, built } from './types.ts';
 
 /**
@@ -49,7 +49,7 @@ export default {
         codex: new CodexUsageProbe({ fetch: quota, now: () => clock.nowMs() }),
         activeUsage: async resolution =>
           await housekeeping.activeUsage(resolution.harness, store.signInFile(resolution)),
-        refresh: codexTokenRefresh(kernel.spawn, clock),
+        refresh: codexTokenRefresh(kernel.spawn, clock, async () => await harnessProgram(hooks)('codex')),
         usageIntervalMs: 60_000,
         secretNames: vaultNames,
         // A login kept in the terminal is judged from its own file's expiry and shape (never a token kept).
@@ -64,6 +64,7 @@ export default {
       accountIds: async source => await store.accountIds(source),
       machineName: () => 'this machine',
       locate: harness => PROGRAMS[harness],
+      program: harnessProgram(hooks),
       run: async spec => {
         const [program, ...args] = spec.command as [string, ...string[]];
         const env: Record<string, string> = {};

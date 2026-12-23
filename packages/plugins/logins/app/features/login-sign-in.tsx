@@ -15,9 +15,15 @@
  * and is cleared from this tree before the request settles.
  */
 
+import { daemonOfClient, PanelSlot, useSlotHasUsablePanels } from '@ferretry/app';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { harnessName, isHarnessKey } from '../../contract/harness-words.ts';
-import type { HarnessLoginCodexMethod, HarnessLoginFlow, LoginView } from '../../contract/index.ts';
+import {
+  type HarnessLoginCodexMethod,
+  type HarnessLoginFlow,
+  type LoginView,
+  MISSING_TOOL_SLOT,
+} from '../../contract/index.ts';
 import { refusalSentence, type LoginsClient } from '../lib/client.ts';
 import type { LoginPanelWording } from '../lib/harness-login-model.ts';
 import {
@@ -66,6 +72,24 @@ const waiting = (flow: HarnessLoginFlow | null): boolean => flow !== null && WAI
 /** A Codex flow that is on its link sign-in, which its endings and its next start follow. */
 const onLink = (flow: HarnessLoginFlow | null): boolean =>
   flow !== null && isHarnessKey(flow, 'codex') && (flow.state === 'awaiting-callback' || flow.state === 'finishing');
+
+/** The install of the tool a sign-in did not find (Runtimes' panel, in `logins.missing-tool`); nothing where none is placed. */
+function InstallTool({
+  client,
+  harness,
+  onInstalled,
+}: {
+  readonly client: LoginsClient;
+  readonly harness: string;
+  readonly onInstalled: () => void;
+}) {
+  const daemon = daemonOfClient(client);
+  const usable = useSlotHasUsablePanels(daemon ?? '', MISSING_TOOL_SLOT);
+  if (daemon === undefined || !usable) return null;
+  return (
+    <PanelSlot daemon={daemon} slot={MISSING_TOOL_SLOT} props={{ harness, label: harnessName(harness), onInstalled }} />
+  );
+}
 
 export function LoginSignIn({
   login,
@@ -274,6 +298,9 @@ export function LoginSignIn({
     onCancel: () => void cancel(),
     ...(waiting(flow) ? { onStartOver: () => void start(true, flow.flowId) } : {}),
     ...(flow.state === 'failed' && flow.recheck === true ? { onRecheck: () => void recheck() } : {}),
+    ...(flow.state === 'failed' && flow.missingTool === true
+      ? { install: <InstallTool client={client} harness={login.harness} onInstalled={() => again()} /> }
+      : {}),
   };
   return (
     <div data-login-sign-in={flow.state}>
