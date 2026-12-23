@@ -181,6 +181,19 @@ export class HeldWords {
     this.proving = { text, turn };
   }
 
+  /**
+   * Words that are still being judged stand where the proof's do, the held ones they carry included, so a close meanwhile finds them all,
+   * once. The answer puts back what was held before: call it when the judging is over and the stream still open.
+   */
+  reserve(text: string, turn: number): () => void {
+    const before = this.held;
+    this.prove(text, turn);
+    return () => {
+      this.proving = undefined;
+      this.held = before;
+    };
+  }
+
   /** When the waiting words have waited their `holdMs` since the speech ended (stream clock); `undefined` when none wait. */
   deadline(holdMs: number): number | undefined {
     return this.held === undefined ? undefined : this.held.speechEndMs + holdMs;

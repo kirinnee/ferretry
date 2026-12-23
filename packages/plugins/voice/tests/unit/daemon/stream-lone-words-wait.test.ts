@@ -1,0 +1,139 @@
+import { describe, expect, test } from 'bun:test';
+import { encodeClaimFrame, encodeSpeakerFrame } from '../../../contract/index.ts';
+import type { FerretNow } from '../../../daemon/lib/stream/ferret-now.ts';
+import { CALLER, FakeEmbedder, OTHER, type Rig, chat, rig, turn } from '../../support/daemon/speaker-rig.ts';
+
+/**
+ * WHILE THE FERRET'S STATE IS ASKED ("okay": an answer or a nod?) nothing may get lost or go twice: the words are decoded and accepted,
+ * but not sent, held or dropped yet. A call that ends then keeps them for Send; "It's me" tapped then waits for the turn to go its way.
+ */
+
+/** An answer that comes when the test says so. */
+function later() {
+  const answers: ((now: FerretNow) => void)[] = [];
+  return {
+    ferret: async () => await new Promise<FerretNow>(resolve => void answers.push(resolve)),
+    asked: () => answers.length,
+    answer: (now: FerretNow) => {
+      for (const give of answers.splice(0)) give(now);
+    },
+  };
+}
+const spoken = (r: Rig) => r.sent.map(message => message.replace(/^.*\(voice\) /su, ''));
+
+describe('a call that ends while the ferret is asked about', () => {
+  async function call() {
+    let heard = '';
+    const wait = later();
+    const kept: { turn: number; words: string }[] = [];
+    const r = await rig({
+      words: () => heard,
+      shortWords: { sendAll: () => false, ferret: wait.ferret },
+      kept: { keep: (_ferret, { turn: of, words }) => kept.push({ turn: of, words }) > 0, peek: () => undefined },
+    });
+    r.start({ ...chat, speaker: 'off', style: 'quick' });
+    await r.talk(1_500);
+    const say = async (words: string): Promise<void> => {
+      heard = words;
+      await r.talk(1_000, true);
+      await r.talk(1_000);
+    };
+    return { r, wait, kept, say };
+  }
+
+  test('its words are kept for Send, once, and a late answer sends nothing', async () => {
+    const { r, wait, kept, say } = await call();
+    await say('Okay.');
+    expect(wait.asked()).toBe(1);
+    r.stream.close();
+    expect(kept).toEqual([{ turn: 1, words: 'Okay.' }]);
+    wait.answer('waits');
+    await r.talk(4_000);
+    expect(spoken(r)).toEqual([]);
+    expect(kept).toHaveLength(1);
+  });
+
+  test('the noise held before them is kept with them, as one', async () => {
+    const { r, wait, kept, say } = await call();
+    await say('Um.');
+    await say('Okay.');
+    expect(wait.asked()).toBe(1);
+    r.stream.close();
+    expect(kept).toEqual([{ turn: 2, words: 'Um. Okay.' }]);
+  });
+
+  test('an answer that comes in time puts everything back: held words wait on, and the next words take them along', async () => {
+    const { r, wait, kept, say } = await call();
+    await say('Um.');
+    await say('S.');
+    wait.answer('works'); // the letter is dropped, the noise before it still waits
+    await r.talk(200);
+    expect(r.snapshot().last).toMatchObject({ turn: 2, outcome: 'dropped' });
+    await say('fix the login');
+    expect(spoken(r)).toEqual(['Um. fix the login']);
+    expect(kept).toEqual([]);
+  });
+});
+
+describe('"It\'s me" tapped while the ferret is asked about, a too-short turn held before', () => {
+  const scoring = (score: number): Float32Array => Float32Array.of(score, Math.sqrt(1 - score * score), 0, 0);
+
+  /** A locked call with the lock's question open, a too-short "okay" held, and a second "okay" waiting for the ferret's state. */
+  async function call() {
+    const fake = new FakeEmbedder();
+    const wait = later();
+    let heard = 'please check the build';
+    const r = await rig({
+      speaker: fake,
+      words: () => heard,
+      shortWords: { sendAll: () => false, ferret: wait.ferret },
+    });
+    r.start({ ...chat, speaker: 'on' });
+    await r.talk(1_500);
+    await turn(r, fake, CALLER);
+    await turn(r, fake, OTHER, 3_000);
+    await turn(r, fake, OTHER, 3_000);
+    expect(r.snapshot().speaker).toMatchObject({ lock: 'locked', ask: 0 });
+    await r.talk(16_000);
+    fake.voice = scoring(0.43);
+    heard = 'okay';
+    await r.talk(600, true);
+    await r.talk(1_200);
+    fake.voice = CALLER;
+    heard = 'sure';
+    await r.talk(2_500, true);
+    await r.talk(1_200);
+    expect(wait.asked()).toBeGreaterThan(0);
+    const before = r.sent.length;
+    r.stream.fromClient(encodeSpeakerFrame({ t: 'speaker', ask: 0, answer: 'me' }));
+    const claimAll = async (): Promise<void> => {
+      for (let of = 0; of < 12; of += 1) r.stream.fromClient(encodeClaimFrame({ t: 'claim', turn: of }));
+      await r.talk(400);
+    };
+    const times = (): number =>
+      spoken(r)
+        .slice(before)
+        .filter(message => message.includes('okay')).length;
+    return { r, wait, claimAll, times };
+  }
+
+  test('the ferret waits: both words go as one message, and no claim sends the held one again', async () => {
+    const { r, wait, claimAll, times } = await call();
+    wait.answer('waits');
+    await r.talk(1_000);
+    expect(times()).toBe(1);
+    await claimAll();
+    expect(times()).toBe(1);
+  });
+
+  test('the ferret works: nothing goes by itself, also with later words, and one claim sends it once', async () => {
+    const { r, wait, claimAll, times } = await call();
+    wait.answer('works');
+    await r.talk(6_000);
+    expect(times()).toBe(0);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'speaker_unsure' });
+    await claimAll();
+    await claimAll();
+    expect(times()).toBe(1);
+  });
+});
