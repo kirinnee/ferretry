@@ -181,6 +181,7 @@ export function buildConnect(
     relayUndetermined: async () => relayReadFailed(await discovery.fallback()),
     ...(webrtc === undefined ? {} : { webrtc }),
     introduce: daemonId => introducers.request(daemonId),
+    stored: daemonId => ports.daemons.get(daemonId),
     introducerLock: daemonId => introducers.lock(daemonId),
     // What a "Tunnel only" walk learned by asking the daemon is kept exactly as a refresh's tunnel is.
     learned: (daemonId, tunnel) => void carrierSets.replaceTunnel(daemonId, tunnel),
@@ -360,13 +361,16 @@ export function buildConnectionsApp(
     // The page's first winner carries it until it reloads, so a tunnel that comes up later is walked to once, by itself.
     const onRelay = heard?.ok === true && heard.method.kind === 'relay';
     const up = tunnel?.kind === 'known' && tunnel.view.state === 'up';
-    const cameUp = useRef(false);
+    const seenDown = useRef(false);
+    const moves = onRelay && walksTunnel(setting);
     useEffect(() => {
-      if (coming) cameUp.current = true;
-      if (!up || !cameUp.current || daemonId === undefined) return;
-      cameUp.current = false;
-      if (onRelay && walksTunnel(setting)) measurements.rewalk?.(daemonId);
-    }, [coming, up, onRelay, setting]);
+      if (tunnel?.kind !== 'known' || daemonId === undefined) return;
+      if (!up) seenDown.current = true;
+      else if (seenDown.current) {
+        seenDown.current = false;
+        if (moves) measurements.rewalk?.(daemonId);
+      }
+    }, [tunnel, up, moves]);
     if (daemonId === undefined) return null;
     const relayFallback = relayLineSaid(measurements.relayFallback?.(daemonId), offReason);
     return createElement(
@@ -399,7 +403,7 @@ export function buildConnectionsApp(
                   switches[daemonId],
                   () => tunnelSwitch.set({ daemonId }, true),
                   () => tunnelSwitch.refresh({ daemonId }),
-                  onRelay && walksTunnel(setting) && measurements.rewalk !== undefined
+                  moves && measurements.rewalk !== undefined
                     ? () => measurements.rewalk?.(daemonId)
                     : undefined,
                 ),

@@ -80,14 +80,15 @@ function connectWith(
   list: ReturnType<typeof storedList>,
   webrtc?: WebRtcDialer,
   preferences?: Parameters<typeof buildConnect>[1],
+  openSocket: ConnectPorts['openSocket'] = () => {
+    throw new Error('nothing dials here');
+  },
 ) {
   const listeners: Array<(signal: ConnectionSignal) => void> = [];
   const caches: Array<{ clearDaemon(daemonId: string): void }> = [];
   const timers: Array<{ readonly delayMs: number; readonly run: () => void }> = [];
   const ports = {
-    openSocket: () => {
-      throw new Error('nothing dials here');
-    },
+    openSocket,
     after: (delayMs: number, run: () => void) => void timers.push({ delayMs, run }),
     now: () => 0,
     daemons: {
@@ -255,6 +256,31 @@ describe('the background view and the clients the router asks through', () => {
     expect(await connect.tunnelSwitch.refresh({ daemonId: DAEMON })).toEqual({ kind: 'known', view: UP });
     // The daemon saying the tunnel is up at a hostname is kept in the stored set.
     expect(list.carriers()).toEqual([DIRECT, TUNNEL]);
+  });
+
+  test('a tunnel the machine says is up is what an open page dials once it walks again', async () => {
+    const relayOnly = { kind: 'relay', url: 'wss://relay.example' } as const;
+    const list = storedList([relayOnly]);
+    const dialled: string[] = [];
+    const { connect } = connectWith(list, undefined, undefined, url => {
+      dialled.push(new URL(url).host);
+      throw new Error('scripted: nothing opens');
+    });
+    connect.introducers.attach(DAEMON, fakeClient({ 'GET /v1/tunnel': UP }).client);
+    // The transport of a page keeps the dial it was opened with.
+    const dial = connect.router.dial(list.get(DAEMON) as PairedDaemon);
+    const walk = () =>
+      new Promise<void>(resolve => {
+        dial({ onBinary: () => undefined, onText: () => undefined, onClose: () => resolve() });
+      });
+    await walk();
+    expect(dialled).toEqual(['relay.example']);
+
+    await connect.tunnelSwitch.refresh({ daemonId: DAEMON });
+    connect.router.rewalk(DAEMON);
+    dialled.length = 0;
+    await walk();
+    expect(dialled[0]).toBe('k3x9.tunnels.example.com');
   });
 
   test('R636 a "Tunnel only" walk names a switched-off tunnel when the machine said so, and the service when it said nothing', async () => {

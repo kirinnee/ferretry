@@ -95,8 +95,10 @@ test('while the tunnel is off "Turn on" is there under every setting, the defaul
 
 test('a machine without cloudflared says what is missing and how to get it, and offers to try again', async () => {
   const mounted = await mount(selector('default', MISSING));
-  expect(mounted.container.querySelector('[role="alert"]')?.textContent).toBe('cloudflared is missing on this machine');
+  expect(mounted.container.querySelector('[role="alert"]')?.textContent).toBe('cloudflared was not found on this machine');
   expect(text(mounted)).toContain('brew install cloudflared');
+  // Installed where the daemon does not look gives the same answer, so the way out of that is said too.
+  expect(text(mounted)).toContain('FY_CLOUDFLARED');
   expect(mounted.container.querySelector('a[href*="cloudflare-tunnel/downloads"]')).not.toBeNull();
   expect(buttonIn(mounted, 'Try again')).toBeDefined();
   await mounted.unmount();
@@ -124,14 +126,19 @@ async function page(options: {
   chosen?: CarrierPreference;
   carrying?: 'relay' | 'direct';
   answers: TunnelStatusView[];
+  /** The switch waits for the owner until `approve()` is called. */
+  held?: boolean;
 }) {
   clock = installManualClock();
   let last = OFF;
   const asked: string[] = [];
+  let held = options.held === true;
+  let approved = false;
   const tunnelSwitch = new TunnelSwitchStore({
     control: async (_daemon, _url, init) => {
       asked.push(init.method ?? 'GET');
-      if (init.method === 'PUT' || last.enabled) last = options.answers.shift() ?? last;
+      if (init.method === 'PUT' && held) return Response.json({ held: ['x'], view: OFF }, { status: 202 });
+      if (init.method === 'PUT' || last.enabled || approved) last = options.answers.shift() ?? last;
       return Response.json(last);
     },
   });
@@ -172,15 +179,20 @@ async function page(options: {
       for (let turn = 0; turn < 10; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
     });
   await later(0);
-  return { mounted, later, asked, walked, router };
+  const approve = (): void => {
+    held = false;
+    approved = true;
+  };
+  return { mounted, later, asked, walked, router, approve };
 }
 
 test('after "Turn on" the card says it is coming, asks until it is up, and the page on the relay moves over once', async () => {
   const p = await page({ answers: [view('provisioning'), view('connecting'), view('up')] });
   await press(p.mounted, 'Turn on');
-  expect(text(p.mounted)).toContain('Turning on the tunnel…');
+  expect(text(p.mounted)).toContain('The tunnel is connecting…');
   await p.later(2_000);
   expect(p.walked).toEqual([]);
+  expect(text(p.mounted)).toContain('This page changes over to it by itself.');
   await p.later(2_000);
   expect(p.walked).toEqual([DAEMON]);
   // Up: nothing asks any more, and a page that is still on the relay can be moved by hand.
@@ -200,6 +212,7 @@ test('a page that is not on the relay, or is set never to use a tunnel, is not m
   for (const options of [{ carrying: 'direct' }, { chosen: 'relay' }, { chosen: 'webrtc' }] as const) {
     const p = await page({ ...options, answers: [view('connecting'), view('up')] });
     await press(p.mounted, 'Turn on');
+    expect(text(p.mounted)).not.toContain('changes over to it by itself');
     await p.later(2_000);
     expect(p.walked).toEqual([]);
     expect(buttonIn(p.mounted, 'Use the tunnel')).toBeUndefined();
@@ -211,12 +224,25 @@ test('a page that is not on the relay, or is set never to use a tunnel, is not m
 test('a machine without cloudflared: "Turn on" ends in what is missing, and "Try again" asks the machine again', async () => {
   const p = await page({ answers: [MISSING, view('provisioning')] });
   await press(p.mounted, 'Turn on');
-  expect(text(p.mounted)).toContain('cloudflared is missing on this machine');
+  expect(text(p.mounted)).toContain('cloudflared was not found on this machine');
   await p.later(20_000);
   expect(p.asked.filter(each => each === 'PUT').length).toBe(1);
   await press(p.mounted, 'Try again');
   expect(p.asked.filter(each => each === 'PUT').length).toBe(2);
-  expect(text(p.mounted)).toContain('Turning on the tunnel…');
+  expect(text(p.mounted)).toContain('The tunnel is connecting…');
+  await p.mounted.unmount();
+});
+
+test('a switch the owner approves on another device is noticed while the card waits, and the page moves', async () => {
+  const p = await page({ answers: [view('up')], held: true });
+  await press(p.mounted, 'Turn on');
+  expect(p.mounted.container.querySelector('[data-tunnel-held]')).not.toBeNull();
+  await p.later(5_000);
+  expect(p.walked).toEqual([]);
+  p.approve();
+  await p.later(5_000);
+  expect(p.mounted.container.querySelector('[data-tunnel-held]')).toBeNull();
+  expect(p.walked).toEqual([DAEMON]);
   await p.mounted.unmount();
 });
 
