@@ -119,6 +119,10 @@ async function publishedFleet(
 /** The job that rebuilds an unreadable manifest: once after start, and whenever a launch reader meets the damage. */
 export const MANIFEST_REPAIR_JOB = 'runtimes.manifest-repair';
 
+/** The job that publishes the files once after start, and how long it leaves Logins to read the published model catalog. */
+export const BOOT_PUBLISH_JOB = 'runtimes.boot-publish';
+export const BOOT_PUBLISH_WAIT = milliseconds(3_000);
+
 /**
  * Who owns the manifest repair: the repair job, from the moment an attempt begins until one succeeds. It spans the
  * attempt that is RUNNING and the backoff that follows a failed one (the runner's retry timer is the job's own), so a

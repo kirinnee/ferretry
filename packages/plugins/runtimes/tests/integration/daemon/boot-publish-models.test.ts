@@ -362,6 +362,7 @@ test('a release that does not know the model a login runs on does not take its r
 
   await it.begin();
   expect(await offered()).toEqual({ rows: [true, true], wrapperRefuses: false });
+  expect((await it.start('glm')).env).toMatchObject(PUBLISHED);
 
   await it.publishedRead();
   await it.pass(3_000);

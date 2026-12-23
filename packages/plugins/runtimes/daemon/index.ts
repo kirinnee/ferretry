@@ -54,6 +54,8 @@ import {
   hostClaudeAccountText,
   hostMcpSource,
   launchFactsSource,
+  BOOT_PUBLISH_JOB,
+  BOOT_PUBLISH_WAIT,
   MANIFEST_REPAIR_JOB,
   manifestUnreadableProbe,
   RepairOwner,
@@ -577,9 +579,9 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           assembly.repair?.begin();
           if (!(await assembly.manifestUnreadable?.())) {
             assembly.repair?.release();
-            // A manifest that reads is still published from the files an owner wrote by hand (v4 published after the
-            // first load): a machine whose files were edited, or converted, has homes the moment it starts.
-            await fromFiles.now();
+            // A runtime with no row yet (an edited, converted or copied home) has one the moment the daemon starts. The rows
+            // that are there wait for `BOOT_PUBLISH_JOB`.
+            await publishMissing();
             return;
           }
           const failure = await assembly.catalog.republish?.({ rebuild: true }).then(
@@ -594,6 +596,15 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           ctx.kernel.log.warn(message);
           throw new Error(message);
         },
+      });
+      // The files are published once after start (v4 published after the first load), and not in the first moment: Logins answers
+      // the model catalogs built into this release until it has read the published one, so rows made then would replace good
+      // ones with models and slots the login does not have. When it has read it, `logins.models-changed` publishes at once; this
+      // is the latest, for a machine whose read finds nothing or hangs. Meanwhile the rows of the last run serve.
+      ctx.kernel.jobs.add({
+        id: BOOT_PUBLISH_JOB,
+        schedule: { onceAfterStart: true, delay: BOOT_PUBLISH_WAIT },
+        run: async () => await fromFiles.now(),
       });
       // A republish that cannot run (the model is not readable yet) is said once and never fails the event.
       const republishForBudget = async (): Promise<void> => {
@@ -828,6 +839,10 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           'logins.changed': async () => {
             fromFiles.soon();
             await expiry.rearm();
+          },
+          // Other model catalogs: the rows and wrappers follow (docs/model-catalog.md); the same rows are left as they are.
+          'logins.models-changed': () => {
+            fromFiles.soon();
           },
           // A login its budget starts or stops holding: the fleet is published again so its wrappers follow (docs/budgets.md).
           'usage.login-paused': async () => await republishForBudget(),

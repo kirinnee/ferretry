@@ -30,6 +30,7 @@ import {
   readPublishedManifest,
 } from '../../../daemon/adapters/manifest-file.ts';
 import {
+  BOOT_PUBLISH_JOB,
   launchFactsSource,
   MANIFEST_REPAIR_JOB,
   manifestUnreadableProbe,
@@ -781,7 +782,7 @@ describe('the composed daemon rebuilds an unreadable manifest after start', () =
     const { host, world } = await compose();
     expect(await readdir(world.fleet)).not.toContain('manifest.json');
 
-    await host.runJob(REPAIR);
+    await host.runJob(BOOT_PUBLISH_JOB);
 
     const published = JSON.parse(await readFile(manifestPathOf(world), 'utf8')) as FleetManifest;
     expect(published.runtimes.map(runtime => runtime.name)).toEqual(['claude-default']);
@@ -793,7 +794,7 @@ describe('the composed daemon rebuilds an unreadable manifest after start', () =
 
   it('a change to a runtime or profile file is published when it lands: the new runtime has its home with no config write', async () => {
     const { host, world } = await compose();
-    await host.runJob(REPAIR);
+    await host.runJob(BOOT_PUBLISH_JOB);
 
     host.setConfig('runtimes', {
       'claude-default': { login: 'claude-you', profile: 'default' },
