@@ -49,6 +49,16 @@ export const PAGE_SCAN_MS = 1500;
 const CHANGED = 'no picture: the page changed during capture, so it is withheld; try again';
 const FIELD_CHANGED =
   'no picture: a password or code field on this page moved or changed during capture, so it is withheld; try again, or read the page as text';
+const NOT_SET_BACK =
+  'no picture: this page did not answer when it was set going again after its last picture, so it is withheld; try again';
+/** What a picture stopped in a page or one of its frames, and the command that sets it going again. */
+interface SetBack {
+  readonly page: Page;
+  readonly run: () => Promise<unknown>;
+}
+/** The session itself ended. "Navigated or closed" and "crashed" are not that: such a page can go on in the same session, still stopped. */
+const sessionGone = (error: unknown): boolean =>
+  /has been closed|session closed|already detached/iu.test(String(error));
 /** The fields of a page and where they are: a picture is only good while neither changes. */
 const placesOf = (scan: CaptureScan): string => JSON.stringify([scan.rects, scan.hides]);
 
@@ -58,7 +68,8 @@ export class BrowserCapture {
   private readonly pixels: CapturePixels;
   private readonly pixelTurns = new WeakMap<BrowserContext, Promise<void>>();
   private readonly writers = new WeakMap<BrowserContext, number>();
-  private readonly failedContexts = new WeakSet<BrowserContext>();
+  /** What a picture could not set back in a page that lives. That page alone gives no picture until it is done. */
+  private readonly owed = new WeakMap<Page, SetBack[]>();
   private readonly masksByContext = new WeakMap<BrowserContext, CaptureValues>();
   private readonly protectedContexts = new WeakSet<BrowserContext>();
   private readonly contextEpochs = new WeakMap<BrowserContext, number>();
@@ -304,10 +315,31 @@ export class BrowserCapture {
     }
   }
 
+  /** Whether it is set back. A page or frame that went away has nothing to set back, but the picture it went away from does not count. */
+  private async setBack(each: SetBack): Promise<boolean> {
+    if (each.page.isClosed()) return true;
+    try {
+      await this.bounded(each.run);
+      return true;
+    } catch (error) {
+      if (each.page.isClosed()) return true;
+      if (!sessionGone(error)) this.owed.set(each.page, [...(this.owed.get(each.page) ?? []), each]);
+      return false;
+    }
+  }
+
+  /** Before anything else is asked of a page for a picture: what the last one left stopped is set back first, or there is no picture. */
+  private async settled(page: Page): Promise<void> {
+    const owed = this.owed.get(page);
+    if (owed === undefined) return;
+    this.owed.delete(page);
+    await Promise.all(owed.map(async each => await this.setBack(each)));
+    if (this.owed.has(page)) throw new Error(NOT_SET_BACK);
+  }
+
   private async frozen<T>(page: Page, work: (session: CDPSession, scan: CaptureScan) => Promise<T>): Promise<T> {
     return await this.pixelTurn(page.context(), async () => {
-      if (this.failedContexts.has(page.context()))
-        throw new Error("browser capture state could not be restored; restart this identity's browser");
+      await this.settled(page);
       const session = await this.session(page);
       this.watchContext(page.context());
       const epoch = this.contextEpochs.get(page.context());
@@ -318,18 +350,20 @@ export class BrowserCapture {
           .filter(each => !each.isClosed())
           .map(async page => ({ page, session: await this.session(page) })),
       );
+      const active = (each: { page: Page; session: CDPSession }): SetBack => ({
+        page: each.page,
+        run: () => each.session.send('Page.setWebLifecycleState', { state: 'active' }),
+      });
       const rates: { session: CDPSession; rate: number }[] = [];
       let result: T;
       let live = true;
+      let allSetBack = false;
       try {
         await this.bounded(async () => {
           for (const each of roots) {
             if (!live) return;
             await each.session.send('Page.setWebLifecycleState', { state: 'frozen' });
-            if (!live && !each.page.isClosed())
-              await each.session.send('Page.setWebLifecycleState', { state: 'active' }).catch(() => {
-                if (!each.page.isClosed()) this.failedContexts.add(page.context());
-              });
+            if (!live) await this.setBack(active(each));
           }
         });
         result = await this.bounded(async () => {
@@ -365,30 +399,22 @@ export class BrowserCapture {
         });
       } finally {
         live = false;
-        await Promise.allSettled(
-          rates.flatMap(each => [
-            this.bounded(() => each.session.send('Animation.setPlaybackRate', { playbackRate: each.rate })).catch(
-              () => {
-                if (!page.isClosed()) this.failedContexts.add(page.context());
-              },
-            ),
-            this.bounded(() => each.session.send('Animation.disable')).catch(() => {
-              if (!page.isClosed()) this.failedContexts.add(page.context());
-            }),
-          ]),
+        const animated = await Promise.all(
+          rates.map(async ({ session, rate }) => {
+            // All of it each time, so that trying again never depends on what already went through.
+            const run = async () =>
+              await Promise.all([
+                session.send('Animation.enable'),
+                session.send('Animation.setPlaybackRate', { playbackRate: rate }),
+                session.send('Animation.disable'),
+              ]);
+            return await this.setBack({ page, run });
+          }),
         );
-        await Promise.allSettled(
-          roots.map(each =>
-            each.page.isClosed()
-              ? Promise.resolve()
-              : this.bounded(() => each.session.send('Page.setWebLifecycleState', { state: 'active' })).catch(() => {
-                  if (!each.page.isClosed()) this.failedContexts.add(page.context());
-                }),
-          ),
-        );
+        const awake = await Promise.all(roots.map(async each => await this.setBack(active(each))));
+        allSetBack = [...animated, ...awake].every(Boolean);
       }
-      if (this.failedContexts.has(page.context()))
-        throw new Error("browser capture state could not be restored; restart this identity's browser");
+      if (!allSetBack) throw new Error(roots.some(each => this.owed.has(each.page)) ? NOT_SET_BACK : CHANGED);
       return result;
     });
   }
@@ -491,7 +517,7 @@ export class BrowserCapture {
   ): Promise<T | undefined> {
     const context = page.context();
     return await this.pixelTurn(context, async () => {
-      if (this.failedContexts.has(context)) throw new Error('browser capture state unavailable');
+      await this.settled(page);
       this.watchContext(context);
       const epoch = this.contextEpochs.get(context);
       const window = this.frameWindow(context);

@@ -1,8 +1,9 @@
 import { useDocumentVisible } from '@ferretry/app/ui';
+import { isGrantRefusal } from '@ferretry/kernel/manifest';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { TimeAnalysis, TimeCalls, TimePack } from '../../../contract/index.ts';
+import type { TimeAnalysis, TimeCalls, TimePack, TimePackCalls } from '../../../contract/index.ts';
 import { callRefusal, type UsageClient } from '../../shell.ts';
-import { fetchCalls, fetchPack, fetchTime, type TimeWindowQuery } from './time-api.ts';
+import { fetchCalls, fetchPack, fetchPackCalls, fetchTime, type TimeWindowQuery } from './time-api.ts';
 
 type Read<T> =
   | { readonly kind: 'loading'; readonly previous: T | undefined }
@@ -26,6 +27,8 @@ function timeRefusal(error: unknown): { why: string; busy: boolean } {
 /** A live ferret is read again this often, as Context does; one that has stopped is looked at less often. */
 const LIVE_POLL_MS = 5_000;
 const IDLE_POLL_MS = 30_000;
+/** The command tree over a pack is no live clock: it adds up every ferret's commands, so it is read again this often, running ferrets or not. */
+const PACK_CALLS_POLL_MS = 30_000;
 /** A window the person is still moving is not asked for until it has been still this long. */
 const WINDOW_SETTLE_MS = 350;
 
@@ -35,7 +38,7 @@ const WINDOW_SETTLE_MS = 350;
  */
 function useLiveRead<T>(
   key: string,
-  load: (signal: AbortSignal) => Promise<T>,
+  load: (signal: AbortSignal, press: boolean) => Promise<T>,
   isLive: (answer: T) => boolean,
   shown: boolean,
   pollMs: number | undefined = undefined,
@@ -45,6 +48,8 @@ function useLiveRead<T>(
   const [round, setRound] = useState(0);
   // Which round the last read was made for: "Try again" starts a new one, and the effect below is re-run by it.
   const readRound = useRef(0);
+  // The round whose first read was made: Try again is a read the person asked for, and is whole, once; polls are not.
+  const pressedRound = useRef(0);
   const visible = useDocumentVisible() && shown;
   useEffect(() => {
     if (!visible || key === '') return;
@@ -54,7 +59,9 @@ function useLiveRead<T>(
     setRead({ kind: 'loading', previous: latest.current?.key === key ? latest.current.analysis : undefined });
     const run = (): void => {
       let next = pollMs ?? LIVE_POLL_MS;
-      load(controller.signal)
+      const press = round !== pressedRound.current;
+      pressedRound.current = round;
+      load(controller.signal, press)
         .then(
           analysis => {
             if (controller.signal.aborted) return;
@@ -65,6 +72,13 @@ function useLiveRead<T>(
           (error: unknown) => {
             if (controller.signal.aborted) return;
             const refusal = timeRefusal(error);
+            // A right TAKEN AWAY (the grant) means what was read may not stay on screen: the sentence replaces it. A failure of any
+            // other kind, an unlock that ran out included, keeps the page and says since when.
+            if (isGrantRefusal(error)) {
+              latest.current = undefined;
+              setRead({ kind: 'refused', ...refusal });
+              return;
+            }
             const page = latest.current?.key === key ? latest.current : undefined;
             // A busy daemon is asked again; the page it had stays up meanwhile, unmarked: it is a moment, not a fault.
             if (refusal.busy && page !== undefined) return;
@@ -91,6 +105,17 @@ const timeLive = (analysis: TimeAnalysis): boolean => analysis.live;
 const packLive = (pack: TimePack): boolean => pack.lanes.some(lane => lane.live);
 /** The daemon says whether the ferret is still running; a stopped one is read rarely, as Time is. */
 const callsLive = (calls: TimeCalls): boolean => calls.live;
+
+const packCallsLive = (calls: TimePackCalls): boolean => calls.live;
+
+/** The command tree over the pack under one ferret, read only while the section that draws it is open (`shown`). */
+export function usePackCallsAnalysis(client: UsageClient, ferret: string, shown: boolean, pollMs?: number) {
+  const load = useCallback(
+    async (signal: AbortSignal) => await fetchPackCalls(client, ferret, signal),
+    [client, ferret],
+  );
+  return useLiveRead(`pack-calls:${ferret}`, load, packCallsLive, shown, pollMs ?? PACK_CALLS_POLL_MS);
+}
 
 /** The calls of one ferret, read only while the Calls view is shown. A ferret still running is read again as Time is. */
 export function useCallsAnalysis(client: UsageClient, ferret: string, shown: boolean, pollMs?: number) {
@@ -124,7 +149,7 @@ export function usePackAnalysis(
   breakdown = false,
 ) {
   const load = useCallback(
-    async (signal: AbortSignal) => await fetchPack(client, ferret, signal, breakdown),
+    async (signal: AbortSignal, press: boolean) => await fetchPack(client, ferret, signal, press, breakdown),
     [client, ferret, breakdown],
   );
   return useLiveRead(ferret, load, packLive, shown, pollMs);

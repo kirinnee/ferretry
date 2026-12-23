@@ -46,7 +46,7 @@ const PAGES = [
   { name: 'agenda', path: '/d/ws/agenda', ready: 'text=Invented question number 1?' },
   { name: 'board', path: '/d/ws/board', ready: 'text=Invented card number 1' },
   { name: 'projects', path: '/d/ws/projects', ready: '#projects-heading' },
-  { name: 'insights', path: '/d/ws/insights', ready: '[data-analytics-chart]' },
+  { name: 'insights', path: '/d/ws/insights', ready: '[data-fold-toggle]' },
   { name: 'insights-system', path: '/d/ws/insights/system', ready: '[data-tile="memory"]' },
   { name: 'insights-query', path: '/d/ws/insights/query', ready: 'main[aria-label="Insights query"]' },
   { name: 'warden', path: '/d/ws/warden', ready: '[data-warden-page]' },

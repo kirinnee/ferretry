@@ -83,10 +83,21 @@ export function createVoiceModeStore(mint: () => string = newVoiceSession): Voic
         was.state === status.state &&
         was.voice === status.voice &&
         was.sentence === status.sentence &&
+        was.outcome?.turn === status.outcome?.turn &&
+        was.outcome?.sentence === status.outcome?.sentence &&
+        was.reconnecting === status.reconnecting &&
         was.behind === status.behind
       )
         return;
       set(ferretId, { ...current, status });
+    },
+    setKept: (ferretId, kept) => {
+      const current = states.get(ferretId);
+      if (current === undefined || !current.active) return;
+      const was = current.kept;
+      if (was?.streamId === kept?.streamId && was?.turn === kept?.turn && was?.words === kept?.words) return;
+      const { kept: _old, ...rest } = current;
+      set(ferretId, kept === null ? rest : { ...rest, kept });
     },
     setDrafts: (ferretId, drafts) => {
       const current = states.get(ferretId);

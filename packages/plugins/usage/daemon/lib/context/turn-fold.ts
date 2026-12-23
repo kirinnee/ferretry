@@ -216,6 +216,7 @@ function onUsage(
   raw: Usage,
   catalog: readonly AnalyticsPricingRate[],
   timeline: LoginTimeline | undefined,
+  nowMs: number | undefined,
 ): void {
   if (raw.requestIdentityUnavailable) {
     fold.accountingDoubt = 'Usage is unknown: the exact request identity is unavailable.';
@@ -234,7 +235,7 @@ function onUsage(
     if (previous === undefined) fold.incompleteUsage = true;
     if (previous !== undefined && !previous.uncertain) {
       const uncertain = { ...previous, uncertain: true };
-      accountCall(fold, uncertain, previous);
+      accountCall(fold, uncertain, previous, nowMs);
       requestDoubted(fold, event.messageId);
       rememberCall(fold, event.messageId, uncertain);
       replacementContext(fold);
@@ -353,7 +354,7 @@ function onUsage(
     rebuilt,
   };
   if (!rememberCall(fold, event.messageId, contribution)) return;
-  accountCall(fold, contribution, canonical);
+  accountCall(fold, contribution, canonical, nowMs);
   const request = {
     id: event.messageId,
     billed,
@@ -672,13 +673,15 @@ export function foldEvents(
   catalog: readonly AnalyticsPricingRate[],
   /** Who the session ran on, and when it moved: each call is booked to the login in force at its own time. */
   timeline?: LoginTimeline,
+  /** The time now: a line dated after it never moves the week's edge the cost cells are pruned at (a ferret can write such a line itself). */
+  nowMs?: number,
 ): void {
   for (const event of events) {
     if (fold.accountingOverflow || fold.accountingDoubt !== undefined) break;
     const history = inheritedEvent(fold, event);
     switch (event.kind) {
       case 'usage':
-        onUsage(fold, event, catalog, timeline);
+        onUsage(fold, event, catalog, timeline, nowMs);
         break;
       case 'tool-call':
         onToolCall(fold, event, history);

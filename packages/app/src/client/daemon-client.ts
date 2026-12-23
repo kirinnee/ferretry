@@ -985,7 +985,12 @@ export class DaemonClient {
     const answer = await this.#answered(
       caller,
       route,
-      { params, ...(init.query === undefined ? {} : { query: init.query }) },
+      {
+        params,
+        ...(init.query === undefined ? {} : { query: init.query }),
+        ...(init.quiet === undefined ? {} : { quiet: init.quiet }),
+        ...(init.signal === undefined ? {} : { signal: init.signal }),
+      },
       headers,
       background,
     );

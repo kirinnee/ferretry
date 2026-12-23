@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { InstantSchema } from '@ferretry/std';
 import type { PackRow } from '../../../contract/index.ts';
-import { helperLive, helperModel, helperName, helperState, helpersOf } from '../../../app/lib/helper-state.ts';
+import { helperState, helperWord } from '../../../app/lib/helper-state.ts';
 
 const row = (id: string, overrides: Partial<PackRow> = {}): PackRow => ({
   id,
@@ -37,28 +37,11 @@ describe('helperState', () => {
     }
   });
 
-  test('only an ended helper is not live', () => {
-    expect(helperLive(helperState(row('c')))).toBe(true);
-    expect(helperLive(helperState(row('c', { state: 'waiting' })))).toBe(true);
-    expect(helperLive(helperState(row('c', { state: 'needs-you' })))).toBe(true);
-    expect(helperLive(helperState(row('c', { state: 'ended', ferretState: 'stopped' })))).toBe(false);
-  });
-});
-
-describe('a helper as its lead lists it', () => {
-  test('is named and modelled as the daemon’s table says', () => {
-    expect(helperName(row('c', { name: 'nadia' }))).toBe('nadia');
-    expect(helperModel(row('c', { model: 'opus[1m]' }))).toBe('opus[1m]');
-  });
-
-  test('a lead’s helpers are its own children in tree order, never itself or a grandchild’s row of another lead', () => {
-    const rows = [
-      row('lead', { parent: undefined, depth: 1 }),
-      row('b', { parent: 'lead' }),
-      row('b1', { parent: 'b', depth: 2 }),
-      row('a', { parent: 'lead' }),
-    ];
-    expect(helpersOf('lead', rows).map(each => each.id)).toEqual(['b', 'a']);
-    expect(helpersOf('b', rows).map(each => each.id)).toEqual(['b1']);
+  test('a card says the same word as every helper surface', () => {
+    expect(helperWord(row('c'))).toBe('Working');
+    expect(helperWord(row('c', { ferretState: 'starting' }))).toBe('Starting');
+    expect(helperWord(row('c', { state: 'waiting' }))).toBe('Waiting');
+    expect(helperWord(row('c', { state: 'needs-you' }))).toBe('Needs you');
+    expect(helperWord(row('c', { state: 'ended', ferretState: 'stopped' }))).toBe('Ended');
   });
 });

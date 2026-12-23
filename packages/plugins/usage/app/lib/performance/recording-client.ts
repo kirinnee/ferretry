@@ -9,7 +9,7 @@
  * carried (the transport's own bytes are the shell's), counted without copying a large body.
  */
 
-import type { PluginClient } from '@ferretry/kernel/manifest';
+import type { PluginClient, PluginConditionalAnswer, PluginConditionalInit } from '@ferretry/kernel/manifest';
 import { DaemonCallError } from '../../shell.ts';
 import type { PerformanceRecorder, RequestOutcome } from './recorder.ts';
 import { routePattern } from './route-pattern.ts';
@@ -43,7 +43,7 @@ export const jsonBytes = (value: unknown): number => {
 const outcomeOf = (error: unknown): RequestOutcome => (error instanceof DaemonCallError ? error.status : 'failed');
 
 /** `client`, with every call it makes recorded on `recorder` by route pattern. */
-export const recordingClient = <Client extends Pick<PluginClient, 'call'>>(
+export const recordingClient = <Client extends Pick<PluginClient, 'call' | 'conditional'>>(
   client: Client,
   recorder: PerformanceRecorder,
 ): Client =>
@@ -77,4 +77,40 @@ export const recordingClient = <Client extends Pick<PluginClient, 'call'>>(
         throw error;
       }
     },
+    // A tagged read is a request too, and the cheap one whose cost the report is for: its outcome is 200 or 304.
+    ...(client.conditional === undefined
+      ? {}
+      : {
+          conditional: async (
+            route: string,
+            params: Readonly<Record<string, string>>,
+            init?: PluginConditionalInit,
+          ) => {
+            const space = route.indexOf(' ');
+            const pattern = routePattern(route.slice(0, space), route.slice(space + 1));
+            const at = recorder.clock.now();
+            try {
+              const answer = await client.conditional?.(route, params, init);
+              recorder.recordRequest({
+                route: pattern,
+                at,
+                durationMs: recorder.clock.now() - at,
+                outcome: answer?.status ?? 'failed',
+                bytesIn: answer !== undefined && 'body' in answer ? jsonBytes(answer.body) : 0,
+                bytesOut: 0,
+              });
+              return answer as PluginConditionalAnswer;
+            } catch (error) {
+              recorder.recordRequest({
+                route: pattern,
+                at,
+                durationMs: recorder.clock.now() - at,
+                outcome: outcomeOf(error),
+                bytesIn: 0,
+                bytesOut: 0,
+              });
+              throw error;
+            }
+          },
+        }),
   }) as Client;

@@ -57,7 +57,7 @@ const PANEL_ICONS: Readonly<Record<string, Icon>> = {
   'ferret-runtime': Cpu,
   'ferret-warden': ShieldCheck,
   'mcp-servers': Plug,
-  helpers: Users,
+  pack: Users,
   skills: Sparkles,
   usage: Gauge,
   insights: ChartColumn,

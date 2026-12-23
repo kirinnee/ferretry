@@ -25,9 +25,11 @@
 import {
   type ClaimOutcome,
   SPEAKER_CLAIM_CODES,
+  ECHO_DROP_CODE,
+  type NotSentCode,
   SPEAKER_DROP_CODES,
-  type SpeakerDropCode,
   type StreamSnapshot,
+  type TurnOutcome,
 } from '../../../contract/index.ts';
 
 /** One turn's draft. */
@@ -40,7 +42,7 @@ export interface LiveDraft {
   /** Once the turn was sent: the id the chat row that replaces this draft carries. */
   readonly sendId?: string;
   /** Only a turn the speaker lock did not send: why. Its words are shown greyed and are never a message. */
-  readonly notSent?: SpeakerDropCode;
+  readonly notSent?: NotSentCode;
   /** Only a not-sent turn whose "That was me" came to nothing: `expired` (the machine no longer holds it) or `failed` (the send did not go). */
   readonly unclaimed?: 'expired' | 'failed';
   /** The machine holds these words (stream listening, no outcome): drawn as ONE "not sent yet" message. */
@@ -71,8 +73,13 @@ const MAX_DRAFTS = 4;
 /** The most not-sent (other voice) drafts shown: the last few, not all of what a television said. */
 export const MAX_NOT_SENT = 2;
 
-const isSpeakerDrop = (code: string | undefined): code is SpeakerDropCode =>
-  code === SPEAKER_DROP_CODES.other || code === SPEAKER_DROP_CODES.unsure;
+/** A refused turn the person can claim: the lock's two codes, and the reply's own words when the machine kept them. */
+const notSentCodeOf = (last: TurnOutcome): NotSentCode | undefined =>
+  last.code === SPEAKER_DROP_CODES.other || last.code === SPEAKER_DROP_CODES.unsure
+    ? last.code
+    : last.code === ECHO_DROP_CODE && last.claimable === true
+      ? ECHO_DROP_CODE
+      : undefined;
 
 /**
  * Keeps only the {@link MAX_NOT_SENT} not-sent drafts whose outcomes arrived LAST. The held words the daemon expires after two other
@@ -125,7 +132,7 @@ function dropped(
   turn: number,
   own: string,
   final: boolean,
-  notSent: SpeakerDropCode,
+  notSent: NotSentCode,
   joined: boolean,
 ): readonly LiveDraft[] {
   const lead = mine?.lead;
@@ -146,7 +153,7 @@ function dropped(
  * settles the stop turn, and an other voice's turn may sit in between, so `ended` is already past them): grey them, claimable, and
  * strip them from the turn that carried them so its settle can never give them back as a live hold. Whatever `ended` says.
  */
-function expireLead(drafts: readonly LiveDraft[], holder: LiveDraft, notSent: SpeakerDropCode): readonly LiveDraft[] {
+function expireLead(drafts: readonly LiveDraft[], holder: LiveDraft, notSent: NotSentCode): readonly LiveDraft[] {
   const lead = holder.lead;
   if (lead === undefined) return drafts;
   const own = holder.own ?? '';
@@ -216,19 +223,20 @@ function snapshotDrafts(state: DraftState, snapshot: StreamSnapshot): DraftState
       // the turn that sent has them in its text, so an earlier turn that never got its own outcome is joined in and its bubble goes.
       const joined = drafts.filter(draft => draft.turn < last.turn && draft.sendId === undefined);
       if (joined.length > 0) drafts = drafts.filter(draft => !joined.includes(draft));
-    } else if (last.outcome === 'dropped' && isSpeakerDrop(last.code)) {
+    } else if (last.outcome === 'dropped' && notSentCodeOf(last) !== undefined) {
+      const refusedAs = notSentCodeOf(last) as NotSentCode;
       // Another voice (or too little to tell): the words stay, greyed. Words still on their way are applied by `draftOnWords`.
       const mine = drafts.find(draft => draft.turn === last.turn);
       const holder = mine === undefined ? drafts.find(draft => draft.lead?.turn === last.turn) : undefined;
-      if (holder !== undefined) drafts = expireLead(drafts, holder, last.code);
-      else if (mine?.notSent !== last.code && (mine !== undefined || last.turn > ended))
+      if (holder !== undefined) drafts = expireLead(drafts, holder, refusedAs);
+      else if (mine?.sendId === undefined && mine?.notSent !== refusedAs && (mine !== undefined || last.turn > ended))
         drafts = dropped(
           drafts,
           mine,
           last.turn,
           mine?.own ?? (mine?.lead === undefined ? (mine?.text ?? '') : ''),
           mine?.final ?? false,
-          last.code,
+          refusedAs,
           state.heldTurns?.includes(last.turn) === true,
         );
     } else {
