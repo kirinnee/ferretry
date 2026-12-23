@@ -18,6 +18,7 @@ import {
 import { REPLY_FILES, REPLY_NATIVE_MODEL, REPLY_ROLES, type ReplyFile } from '../../../daemon/lib/reply/catalog.ts';
 import { ReplyVoiceEngine } from '../../../daemon/lib/reply/engine.ts';
 import type { ReplyCall } from '../../../daemon/lib/reply/protocol.ts';
+import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
 import { putHeld, verifyHeld } from '../../support/daemon/engine-files.ts';
 
 /**
@@ -95,7 +96,22 @@ interface Script {
   nativeLoadFails?: boolean;
   nativeSpeakFails?: boolean;
   releaseFails?: boolean;
+  /** How many probes, and how many native loads, the voice host stops under (ended, crashed, ran out of memory) before one answers. */
+  probeStops?: number;
+  loadStops?: number;
+  /** Called at each probe and each native load, before it answers. */
+  onNative?: (kind: 'probe' | 'load') => void;
 }
+
+/** The voice host stops under a call, as its client says it. */
+const stopUnder = (script: Script, kind: 'probe' | 'load'): void => {
+  script.onNative?.(kind);
+  const key = kind === 'probe' ? 'probeStops' : 'loadStops';
+  const left = script[key] ?? 0;
+  if (left === 0) return;
+  script[key] = left - 1;
+  throw new ChildStopped('The voice host stopped.');
+};
 
 function server(options: { tamper?: string } = {}) {
   const requested: string[] = [];
@@ -132,12 +148,14 @@ class ReplyThreadFake implements ReplyThread {
     if (this.terminated) throw new Error('stopped');
     switch (request.kind) {
       case 'probe':
+        stopUnder(this.script, 'probe');
         if (this.script.probeFails) throw new Error('libstdc++.so.6: cannot open shared object file');
         return { id: 1, ok: true as const, kind: 'probe' as const, version: NATIVE_VERSION };
       case 'release':
         if (this.script.releaseFails) throw new Error('the worker is gone');
         return { id: 1, ok: true as const, kind: 'release' as const };
       case 'load':
+        if (request.engine === 'native') stopUnder(this.script, 'load');
         if (request.engine === 'native' && this.script.nativeLoadFails) throw new Error('the graph would not build');
         return {
           id: 1,
@@ -470,12 +488,14 @@ class SpeechThreadFake implements SpeechThread {
     if (this.terminated) throw new Error('stopped');
     switch (request.kind) {
       case 'probe':
+        stopUnder(this.script, 'probe');
         if (this.script.probeFails) throw new Error('libstdc++.so.6: cannot open shared object file');
         return { id: 1, ok: true as const, kind: 'probe' as const, version: NATIVE_VERSION };
       case 'release':
         if (this.script.releaseFails) throw new Error('the worker is gone');
         return { id: 1, ok: true as const, kind: 'release' as const };
       case 'load':
+        if (request.engine === 'native') stopUnder(this.script, 'load');
         if (request.engine === 'native' && this.script.nativeLoadFails) throw new Error('the graph would not build');
         return {
           id: 1,
@@ -784,5 +804,137 @@ describe('every native load is hashed, and Switch works on a loaded WebAssembly 
     expect(view.runtime?.kind).toBe('native');
     expect(loadsOf(requests)).toEqual(['wasm', 'native']);
     for (const file of TARGET.files) expect(files.has(file.role)).toBe(true);
+  });
+});
+
+describe('the voice host stops while the fast engine is installed', () => {
+  /** What each engine was asked, in order: the probe, then the loads by engine. */
+  const asked = (requests: readonly { readonly kind: string; readonly engine?: string }[]): string[] =>
+    requests
+      .filter(r => r.kind === 'probe' || r.kind === 'load')
+      .map(r => (r.kind === 'load' ? `load:${r.engine}` : r.kind));
+  const engines = [
+    ['the reply voice', (script: Script) => replyEngine({ script })],
+    ['the speech engine', (script: Script) => speechEngine({ script })],
+  ] as const;
+
+  describe.each(engines)('%s', (_name, make) => {
+    test.each([
+      ['the probe', { probeStops: 1 }, ['probe', 'probe', 'load:native']],
+      ['the proof', { loadStops: 1 }, ['probe', 'load:native', 'load:native']],
+    ] as const)('stopped once under %s: tried once more, and the fast engine stays', async (_step, script, calls) => {
+      const { engine, files, requests } = make({ ...script });
+      await engine.install();
+      await engine.settled();
+      const view = await engine.view();
+      expect(view.state).toBe('ready');
+      expect(view.runtime?.kind).toBe('native');
+      expect(view.runtime?.sentence).not.toContain('could not start');
+      for (const file of TARGET.files) expect(files.has(file.role)).toBe(true);
+      expect(asked(requests)).toEqual([...calls]);
+    });
+
+    test.each([
+      ['twice under the probe', { probeStops: 2 }, ['probe', 'probe', 'load:wasm']],
+      ['twice under the proof', { loadStops: 2 }, ['probe', 'load:native', 'load:native', 'load:wasm']],
+      ['once under each', { probeStops: 1, loadStops: 1 }, ['probe', 'probe', 'load:native', 'load:wasm']],
+    ] as const)('stopped %s: the slower engine, with the reason', async (_step, script, calls) => {
+      const { engine, files, requests } = make({ ...script });
+      await engine.install();
+      await engine.settled();
+      const view = await engine.view();
+      expect(view.state).toBe('ready');
+      expect(view.runtime?.kind).toBe('wasm');
+      expect(view.runtime?.detail).toContain('The voice host stopped');
+      for (const file of TARGET.files) expect(files.has(file.role)).toBe(false);
+      expect(asked(requests)).toEqual([...calls]);
+    });
+
+    test.each([
+      ['the probe', 'probe'],
+      ['the proof', 'load'],
+    ] as const)(
+      'Cancel under the second try of %s, which stops too: the fast engine that was already here keeps its files',
+      async (_step, kind) => {
+        const script: Script = {};
+        const { engine, files, requests } = make(script);
+        await engine.install();
+        await engine.settled();
+        const before = [...files.held.keys()].sort();
+        requests.length = 0;
+        let tries = 0;
+        let cancelled: Promise<unknown> | undefined;
+        script[kind === 'probe' ? 'probeStops' : 'loadStops'] = 2;
+        script.onNative = asking => {
+          if (asking !== kind) return;
+          tries += 1;
+          if (tries === 2) cancelled = engine.cancelInstall();
+        };
+        await engine.install();
+        await engine.settled();
+        await cancelled;
+        expect(tries).toBe(2);
+        expect([...files.held.keys()].sort()).toEqual(before);
+        const view = await engine.view();
+        expect(view.state).toBe('ready');
+        expect(view.runtime?.kind).toBe('native');
+        expect(asked(requests)).not.toContain('load:wasm');
+      },
+    );
+
+    test('Cancel while the engine is unloaded, just before the fast files would be deleted: they stay', async () => {
+      const script: Script = {};
+      const { engine, files } = make(script);
+      await engine.install();
+      await engine.settled();
+      const before = [...files.held.keys()].sort();
+      let probes = 0;
+      let cancelled: Promise<unknown> | undefined;
+      script.probeStops = 2;
+      script.onNative = () => {
+        probes += 1;
+      };
+      const unload = engine.unload.bind(engine);
+      engine.unload = async () => {
+        await unload();
+        if (probes === 2) cancelled ??= engine.cancelInstall();
+      };
+      await engine.install();
+      await engine.settled();
+      await cancelled;
+      expect(cancelled).toBeDefined();
+      expect([...files.held.keys()].sort()).toEqual(before);
+      expect((await engine.view()).runtime?.kind).toBe('native');
+    });
+
+    test('a library that will not load is not tried again', async () => {
+      const { engine, requests } = make({ probeFails: true });
+      await engine.install();
+      await engine.settled();
+      expect((await engine.view()).runtime?.kind).toBe('wasm');
+      expect(asked(requests)).toEqual(['probe', 'load:wasm']);
+    });
+
+    test.each([
+      ['the first try', 1],
+      ['the second try', 2],
+    ] as const)('Cancel during %s ends the install: no slower engine is fetched', async (_try, at) => {
+      let tries = 0;
+      let cancelled: Promise<unknown> | undefined;
+      const { engine, files, requests } = make({
+        probeStops: 2,
+        onNative: () => {
+          tries += 1;
+          if (tries === at) cancelled = engine.cancelInstall();
+        },
+      });
+      await engine.install();
+      await engine.settled();
+      await cancelled;
+      const view = await engine.view();
+      expect(view.failure?.code).toBe('cancelled');
+      expect([...files.held.keys()]).toEqual([]);
+      expect(asked(requests)).toEqual(Array.from({ length: at }, () => 'probe'));
+    });
   });
 });

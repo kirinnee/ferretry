@@ -31,6 +31,11 @@ export default defineVerbs(({ api, clock, sleep, exists, verb, first }) => ({
     const controller = new WaitController(
       {
         get: async (reference, signal) => await api.get(reference, signal),
+        // Read once, when the wait settles; a daemon without the read, or an older fy API, is one line on stderr (the controller).
+        result: async (reference, signal) => {
+          if (api.result === undefined) throw new Error('this fy has no result read');
+          return await api.result(reference, signal);
+        },
         events: async (reference, after, signal) => await api.eventsAfter(reference, after, signal),
         // The deadline is the shell's cancellable sleep: its signal aborts when the time is up, and a finished wait drops it.
         startDeadline: milliseconds => {

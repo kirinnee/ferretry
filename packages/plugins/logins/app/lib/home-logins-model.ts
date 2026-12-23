@@ -25,7 +25,7 @@ const DAY_MS = 86_400_000;
 export const percentLeft = (used: number): number => Math.max(0, Math.min(100, Math.round(100 - used)));
 
 /**
- * When a window is full again, in short words: "full in 1 h 40 min" within a day, else "full Sat" (the weekday in the viewer's own
+ * When a window is full again, in short words: "refills in 1 h 40 min" within a day, else "refills Sat" (the weekday in the viewer's own
  * zone). `undefined` when the instant is unknown or already past: a stale reset time is not shown as a promise.
  */
 export function fullAgain(at: string | undefined, now: number): string | undefined {

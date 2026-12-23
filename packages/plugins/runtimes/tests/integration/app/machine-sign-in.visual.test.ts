@@ -77,7 +77,7 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-it('offers Antigravity with no login on the machine, makes one runtime with no login, and offers none again (390, light)', async () => {
+it('offers Antigravity with no login on the machine, makes one runtime with no login, and offers the tool again for a second (390, light)', async () => {
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 },
     colorScheme: 'light',
@@ -105,24 +105,19 @@ it('offers Antigravity with no login on the machine, makes one runtime with no l
     expect(await page.locator('[data-add-runtime-login-sub]').textContent()).toContain(
       'Signs in on this machine through agy',
     );
-    expect(await page.locator('[data-add-runtime-intro]').textContent()).toContain('signs in once');
-    expect(await page.locator('#add-runtime-login').textContent()).toContain('Antigravity');
-    await page.waitForSelector('[data-create-plain-profile]');
+    expect(await page.locator('[data-add-runtime-credential-select]').textContent()).toContain('Antigravity');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     const state = async () => await (await context.request.get(`${origin}/state?${query}`)).json();
     expect((await state()).runtimes).toEqual([]);
-    await page.check('[data-create-plain-profile]');
-    await page.click('[data-change-submit]');
-    await page.waitForSelector('[data-native-runtime-review]');
     await page.click('[data-change-submit]');
     await page.waitForSelector('[data-add-runtime-done]');
     const after = await state();
     expect(after.runtimes).toHaveLength(1);
     expect(after.loginChanges, 'no login was made or changed for it').toEqual([]);
-    // One per machine: the same page offers it no more.
+    // A second one is allowed: the same page offers the tool again.
     await page.reload();
-    await page.waitForSelector('[data-add-runtime-no-logins]');
-    expect(await page.locator('[data-add-runtime-login-sub]').count()).toBe(0);
+    await page.waitForSelector('[data-add-runtime-login-sub]');
+    expect(await page.locator('[data-add-runtime-no-logins]').count()).toBe(0);
     expect(errors, 'no console error').toEqual([]);
   } finally {
     await context.close();

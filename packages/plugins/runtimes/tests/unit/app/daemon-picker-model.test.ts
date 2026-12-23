@@ -21,6 +21,8 @@ type Account = PickerAccount;
 
 const claudeAccount = (overrides: Partial<Account> = {}): Account => ({
   id: CLAUDE_ID,
+  loginName: 'Claude',
+  toolName: 'Claude Code',
   name: 'claude-atelier',
   kind: 'claude-code',
   credentialId: 'claude-login',
@@ -35,6 +37,8 @@ const claudeAccount = (overrides: Partial<Account> = {}): Account => ({
 
 const codexAccount = (overrides: Partial<Account> = {}): Account => ({
   id: CODEX_ID,
+  loginName: 'ChatGPT',
+  toolName: 'Codex',
   name: 'codex-forge',
   kind: 'codex',
   credentialId: 'codex-login',

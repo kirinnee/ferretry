@@ -6,6 +6,7 @@
  * word one runtime two ways. It is display only: the stored id, name and wrapper are never changed, and nothing is
  * migrated.
  *
+ * - **A label the owner typed wins over everything** (the runtime file's `label`; the file name stays the id).
  * - **A name the owner chose wins** and is shown as typed. The record says so (`namedByOwner`, set when a person types a
  *   name: `fy runtime add`, a rename, a name given in setup), and that is the whole proof. A record without it is read the
  *   way it always was: machine-made when its name is its login's id (a runtime derived from a ready login) or starts with
@@ -47,6 +48,8 @@ export interface RuntimeNameSource {
   readonly harnessDisplayName?: string;
   /** Set when the owner typed the name: it is shown as typed. Absent: the name's own shape decides. */
   readonly namedByOwner?: true;
+  /** The name the owner gave the runtime (its file's `label`): shown first. The LOGIN's label is `credential.label`, a different thing. */
+  readonly label?: string | undefined;
   readonly credential: {
     readonly id: string;
     readonly store: CredentialStore;
@@ -61,8 +64,9 @@ export interface RuntimeNameSource {
 
 /** Whether a stored name is one the machine made: not typed by the owner, and its login's id or its own CLI word with plain suffixes. */
 export const isMachineMadeRuntimeName = (
-  source: Pick<RuntimeNameSource, 'name' | 'harness' | 'credential' | 'namedByOwner'>,
+  source: Pick<RuntimeNameSource, 'name' | 'harness' | 'credential' | 'namedByOwner' | 'label'>,
 ): boolean =>
+  source.label === undefined &&
   source.namedByOwner !== true &&
   (source.name === source.credential.id ||
     new RegExp(`^${cliWordOf(source.harness)}(-[a-z0-9]+)*$`, 'u').test(source.name));
@@ -141,6 +145,7 @@ export const runtimeDisplayName = (
   others: readonly RuntimeNameSource[] = [],
   accounts: RuntimeAccounts = NO_ACCOUNTS,
 ): string => {
+  if (source.label !== undefined) return source.label;
   if (!isMachineMadeRuntimeName(source)) return source.name;
   const base = baseName(source);
   const twins = others.filter(
@@ -225,3 +230,35 @@ export const modelDisplayName = (
  */
 export const terminalSignInWords = (store: CredentialStore, word: string): string | undefined =>
   store === 'host' && word === 'ready' ? 'Uses the sign-in on this machine' : undefined;
+
+/** The tool a runtime runs its ferrets in, as a person says it: "Claude Code", "OpenCode". */
+export const runtimeToolName = (source: Pick<RuntimeNameSource, 'harness' | 'harnessDisplayName'>): string =>
+  source.harnessDisplayName ?? harnessWords(source.harness)?.name ?? source.harness;
+
+/** The tools' own ids said as a person says them, for a login with no list of names: "opus[1m]", "claude-opus-5-5", "gpt-6-sol". */
+const FAMILY = /^(?:claude-)?(opus|sonnet|haiku|fable)((?:-\d{1,2}){0,2})(\[1m\])?$/u;
+const capital = (word: string): string => `${word.charAt(0).toUpperCase()}${word.slice(1)}`;
+
+/** A model in words: the name its login's list gives it, else the words its own id is made of; an id of any other shape stays. */
+export const modelWords = (
+  id: string,
+  choices: readonly { readonly id: string; readonly label?: string | undefined }[] = [],
+): string => {
+  const label = modelDisplayName(id, choices);
+  if (label !== id) return label;
+  const claude = FAMILY.exec(id);
+  if (claude?.[1] !== undefined) {
+    const version = (claude[2] ?? '').slice(1).replace('-', '.');
+    return `${capital(claude[1])}${version === '' ? '' : ` ${version}`}${claude[3] === undefined ? '' : ' (1M context)'}`;
+  }
+  const gpt = /^gpt-([\d.]+)((?:-[a-z]+)*)$/u.exec(id);
+  return gpt?.[1] === undefined
+    ? id
+    : [
+        `GPT-${gpt[1]}`,
+        ...(gpt[2] ?? '')
+          .split('-')
+          .filter(word => word !== '')
+          .map(capital),
+      ].join(' ');
+};

@@ -3,10 +3,11 @@
  * the server stands. Here stand-in panels draw what the page hands them (the subject and the props the contract names).
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { openOrder } from './order-fold.ts';
 import { type PlacedPanel, WithSlotPanels } from '@ferretry/app/testing';
 import { ProfilesTab } from '../../../../../../app/features/fleet/profiles/profiles-tab.tsx';
 import { COMPONENT_MCP_SLOT, isComponentMcpSlotProps } from '../../../../../../contract/index.ts';
-import { type Mounted } from '../../../../support/dom.ts';
+import type { Mounted } from '../../../../support/dom.ts';
 import { stack } from '../components/catalog-fixture.ts';
 import { click, mountSettled, scriptedMachine, TAB_PATH, tabProps } from '../components/view-support.tsx';
 
@@ -55,6 +56,7 @@ const open = async (
     ),
   );
   await click(mounted.container, '[data-profile-row="Default"]');
+  await openOrder(mounted.container);
   return mounted.container;
 };
 
