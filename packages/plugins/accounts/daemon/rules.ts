@@ -15,7 +15,13 @@
  * - the passkeys-changed signal and pairing's purge: Access's `DevicesChanged` subscriber is the one live path.
  */
 import { gateAuditSink } from './adapters/gate-audit.ts';
-import { boardProjectOf, homeProfileOfFerret, stampedProjectOfFerret, workFolderOf } from './adapters/pending-reads.ts';
+import {
+  boardProjectOf,
+  ferretNameOf,
+  homeProfileOfFerret,
+  stampedProjectOfFerret,
+  workFolderOf,
+} from './adapters/pending-reads.ts';
 import { machineName } from './adapters/host.ts';
 import { PhoneApprovalAuditAdapter } from './adapters/phone-approval/audit.ts';
 import { AsksPhoneApprovalNotifier } from './adapters/phone-approval/notifier.ts';
@@ -126,7 +132,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
   const id = (): string => randomUUID().replaceAll('-', '');
   const security = accountSecurity(ctx.uses.access);
   const terminalRules = () => TERMINAL_RULES_OFFERED;
-  const asks = new SignInApprovalAsks(ctx.needs.asks);
+  const asks = new SignInApprovalAsks(ctx.needs.asks, ferretNameOf(ctx.uses.ferrets));
 
   const pasteRules = new PasteRuleService({
     store: new FilePasteRuleStore(kernelStateDocument(kernel.state, stateFile(ctx, 'copy-rules'))),
@@ -343,7 +349,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     now: () => kernel.clock.nowMs(),
     pause: async ms => await kernel.clock.sleep(milliseconds(ms)),
     ids: () => randomUUID().replaceAll('-', '').slice(0, 24),
-    nameOf: async ferret => (await ctx.uses.ferrets.current()?.get(ferret as FerretId))?.name,
+    nameOf: ferretNameOf(ctx.uses.ferrets),
   });
   kernel.jobs.add({
     id: 'accounts.device-codes-restore',

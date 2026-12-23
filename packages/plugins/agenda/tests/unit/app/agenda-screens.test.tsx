@@ -159,6 +159,27 @@ describe('the ask screen', () => {
     expect(here()).toBe(`/d/${DAEMON}/conversation/chat/ferret-1`);
   });
 
+  it('goes back to the ferret’s chat by itself once an answer is in: no second press', async () => {
+    const w = world();
+    w.daemon.asks.A1 = full(1, { from: 'ferret-1', type: 'yesno' });
+    const table = tableOf(w, DAEMON);
+    goTo(`/d/${DAEMON}/agenda/ferret-1/A1?from=chat`);
+    const Screen = createAgendaAskScreen(table.runtime);
+    const href = (daemon: string, plugin: string, screen: string, params?: Readonly<Record<string, string>>) =>
+      `/d/${daemon}/${plugin}/${screen}/${params?.ferret ?? ''}`;
+    mounted = await mount(
+      <Shell screens={AGENDA_SCREENS}>
+        <ScreenHrefProvider href={href}>
+          <Screen {...props('ferret-1', 'A1')} />
+        </ScreenHrefProvider>
+      </Shell>,
+    );
+    await spin();
+    await click(mounted.container, '[data-answer="yes"]');
+    await spin();
+    expect(here()).toBe(`/d/${DAEMON}/conversation/chat/ferret-1`);
+  });
+
   it('says nothing is opened, and goes to the Agenda page, for an ask id that is not one', async () => {
     const table = tableOf(world(), DAEMON);
     const told: string[] = [];
@@ -189,7 +210,12 @@ describe('the surfaces', () => {
     const holder = {};
     const surfaces = createSurfaces(table.runtime.client as unknown as PluginClient, holder);
     expect(Object.keys(surfaces.screens)).toEqual(['agenda', 'agenda-ask', 'agenda-topic']);
-    expect(Object.keys(surfaces.panels)).toEqual(['ferret-agenda', 'ferret-agenda-line', 'ferret-agenda-mode']);
+    expect(Object.keys(surfaces.panels)).toEqual([
+      'ferret-agenda',
+      'ferret-agenda-line',
+      'ferret-agenda-mode',
+      'home-needs',
+    ]);
     expect(Object.keys(surfaces.settings)).toEqual(['agenda']);
     // Every machine built with the same holder shares one fleet: its runtime for this client is the one the views read.
     expect(fleetIn(holder).runtimeOf(table.runtime.client).client).toBe(table.runtime.client);

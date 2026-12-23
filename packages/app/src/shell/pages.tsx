@@ -3,6 +3,8 @@ import { useSetupHolder } from './banner-queue.ts';
 import { distinctDaemonName } from '../daemons/machine-names.ts';
 import { daemonHomeHref, daemonSettingsHref, DEVICE_SETTINGS_HREF, HOME_HREF } from '../router/routes.ts';
 import { destinationPath, useRouter } from '../router/router.tsx';
+import { useScreenHref } from '../router/screen-href.ts';
+import { HomePage } from '../home/home-page.tsx';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { firstRunEntry, PAIR_SCREEN } from './first-run.ts';
 import { useAskBeforeLeaving } from '../compose/unsaved-guard.tsx';
@@ -21,7 +23,7 @@ import {
 } from './settings-tab.ts';
 import { Loading } from '../ui/loading.tsx';
 import { ResizeHandle } from '../ui/resize-handle.tsx';
-import { PanelSlot, PluginView, ShellLine } from './views.tsx';
+import { PluginView, ShellLine } from './views.tsx';
 import { useEffect, useRef, type MouseEvent } from 'react';
 import { useListStacked } from './use-list-stacked.ts';
 
@@ -111,18 +113,21 @@ export function DaemonListPage() {
 /** A daemon's own page: its status panels (`daemon.status`), or the full-screen sentence. */
 export function DaemonHomePage({ daemon }: { readonly daemon: string }) {
   const { runtime } = useShell();
+  const router = useRouter();
+  const screenHref = useScreenHref();
   useRuntimeVersion(runtime);
   // While first-run setup holds the page, only the panel that holds it (the setup rail) is drawn: everything else waits.
   const holder = useSetupHolder(daemon);
   const paired = runtime.daemons.get(daemon);
   if (paired === undefined) return <ShellLine>This device is not paired with that daemon.</ShellLine>;
+  const compose = screenHref(daemon, 'ferrets', 'new-ferret');
   return (
     <section className="fy-page">
-      <h1>{daemonTitle(paired)}</h1>
-      <PanelSlot
+      <HomePage
         daemon={daemon}
-        slot="daemon.status"
-        {...(holder === undefined ? {} : { include: panel => `${panel.plugin}.${panel.id}` === holder })}
+        title={daemonTitle(paired)}
+        {...(holder === undefined ? {} : { holder })}
+        {...(compose === undefined ? {} : { newFerret: () => router.navigate(compose) })}
       />
     </section>
   );

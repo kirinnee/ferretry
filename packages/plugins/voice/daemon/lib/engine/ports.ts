@@ -40,11 +40,18 @@ export interface HttpPort {
   request(url: string, init?: RequestInit): Promise<Response>;
 }
 
+/**
+ * Why an engine let its thread go, for the one line the log says about it (`voice.host.let_go`): nobody used it for its idle time, an Install
+ * needed its place, another engine was picked, the person removed it, a call in it would not come back, or the daemon stops.
+ */
+export type LetGo = 'idle' | 'install' | 'pick' | 'removed' | 'stuck' | 'stopping';
+
 /** One running worker thread, as an engine drives it: a request in, its reply out, matched by the thread. */
 export interface RequestThread<Call, Reply> {
   /** Sends one request and answers its reply; rejects when the thread ends first. */
   call(request: Call, transfer?: readonly ArrayBuffer[]): Promise<Reply>;
-  terminate(): Promise<void>;
+  /** Ends the thread; `why` is only for the log. */
+  terminate(why?: LetGo): Promise<void>;
   /** Called once when the thread ends. A host that ended on its own says why in a plain sentence; one that was ended on purpose says nothing. */
   onEnd(listener: (stopped?: string) => void): void;
 }

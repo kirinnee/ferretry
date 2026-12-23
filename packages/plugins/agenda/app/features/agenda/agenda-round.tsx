@@ -5,7 +5,7 @@
  * round is answered in the page by {@link AgendaRoundForm} (`ask-form.tsx`), not by buttons.
  */
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { type AgendaRound, type AgendaRoundReply, readAgendaRound } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { itemPageOf, partShown } from '../../lib/item-page.ts';
@@ -15,27 +15,43 @@ import type { FormReply } from '../../lib/form-values.ts';
 import { AskForm } from './ask-form.tsx';
 import type { AskChoice } from './ask-need.tsx';
 import { AskSection } from './ask-section.tsx';
+import { squash } from '../../lib/ask-view.ts';
 
 export type RoundRead =
   | { readonly kind: 'reading' }
-  | { readonly kind: 'ready'; readonly round: AgendaRound }
+  | {
+      readonly kind: 'ready';
+      readonly round: AgendaRound;
+      /** The last good read is kept while a later read failed: the page says so and offers `retry`. */
+      readonly lost?: true;
+      readonly retry?: () => void;
+    }
   | { readonly kind: 'failed' };
 
 /** Reads the agenda's round; `again` changes to read it afresh (after an answer, or when the row says it moved). */
 export function useAgendaRound(runtime: AgendaRuntime, id: string, enabled: boolean, again: string): RoundRead {
   const [read, setRead] = useState<RoundRead>({ kind: 'reading' });
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `again` is the re-read signal
+  const [tries, setTries] = useState(0);
+  const retry = useCallback(() => setTries(count => count + 1), []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `again` and `tries` are the re-read signals
   useEffect(() => {
     if (!enabled) return;
     let live = true;
+    // One lost read never takes the item off the page: the last good round of THIS ask stays, with a line and a way to try again.
+    const failed = (): void =>
+      setRead(held =>
+        held.kind === 'ready' && held.round.id === id
+          ? { kind: 'ready', round: held.round, lost: true, retry }
+          : { kind: 'failed' },
+      );
     readAgendaRound(runtime.client, id).then(
-      round => live && setRead(round === undefined ? { kind: 'failed' } : { kind: 'ready', round }),
-      () => live && setRead({ kind: 'failed' }),
+      round => live && (round === undefined ? failed() : setRead({ kind: 'ready', round })),
+      () => live && failed(),
     );
     return () => {
       live = false;
     };
-  }, [runtime, id, enabled, again]);
+  }, [runtime, id, enabled, again, tries, retry]);
   return read;
 }
 
@@ -53,10 +69,8 @@ export const roundChoices = (round: AgendaRound, reply: (reply: AgendaRoundReply
       recommended: option.id === action.recommended,
       onPress: () => reply({ type: 'choice', choice: option.id }),
     }));
-  if (action.type === 'got-it')
-    return [{ key: 'got-it', label: 'Got it', primary: true, onPress: () => reply({ type: 'got-it' }) }];
-  if (action.type === 'later')
-    return [{ key: 'later', label: 'Later', primary: true, onPress: () => reply({ type: 'later' }) }];
+  if (action.type === 'got-it') return [{ key: 'got-it', label: 'Got it', onPress: () => reply({ type: 'got-it' }) }];
+  if (action.type === 'later') return [{ key: 'later', label: 'Later', onPress: () => reply({ type: 'later' }) }];
   return [];
 };
 
@@ -142,7 +156,8 @@ export function AgendaRoundWords({
           />
         </div>
       )}
-      {partShown(page, 'where') ? (
+      {/* The daemon copies the premise here for every machine request: said once, not twice. */}
+      {partShown(page, 'where') && squash(agenda.whereWeAre) !== squash(agenda.premise) ? (
         <AskSection
           docKey={`agenda:${id}:where`}
           label="Where we are"
