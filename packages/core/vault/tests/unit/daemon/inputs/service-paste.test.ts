@@ -148,8 +148,10 @@ describe('raising a paste', () => {
       source: { kind: 'sealed', name: 'vercel' },
     });
 
-    should(store.cards[0]?.ask).containEql('into the secret TOKEN on this machine, replacing its value.');
-    should(browser.cards[0]?.ask).containEql('from https://vercel.com) into a field on github.com.');
+    should(store.cards[0]?.ask).containEql('into the secret TOKEN on this machine, replacing its value. It is ');
+    should(browser.cards[0]?.ask)
+      .containEql('into a field on github.com. It is sealed:vercel, ')
+      .and.containEql(' characters, from https://vercel.com.');
   });
 
   it('should flag a copy the ferret had already seen, whatever else the terminal says', async () => {

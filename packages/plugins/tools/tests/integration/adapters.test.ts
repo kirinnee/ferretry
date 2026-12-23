@@ -537,8 +537,8 @@ describe('the agenda half of a tool request', () => {
     });
     if (!('ask' in first)) throw new Error(first.refused);
     const shown = await view.show(first.ask as never);
-    // The first line says what Allow does; the project and what it changes follow at once, ahead of the ferret's own words.
-    expect(shown?.why?.split('\n').slice(2).join('\n').startsWith(installLines(pkg).join('\n'))).toBeTrue();
+    // The first line says what Approve does; the project and what it changes follow at once, ahead of the ferret's own words.
+    expect(shown?.why?.split('\n').slice(3).join('\n').startsWith(installLines(pkg).join('\n'))).toBeTrue();
     expect(shown?.why).toContain('A ferret says:\n> - address `path:pretend-safe`\n> - secrets it can use: none');
     expect(held.get(needKey(project.id, 'jq', 1))).toEqual(approval);
     await needs.raise({ ...request, about: ['changed'], install: { packageHash: 'b'.repeat(64) } });

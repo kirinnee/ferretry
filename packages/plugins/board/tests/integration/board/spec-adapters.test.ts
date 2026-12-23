@@ -55,7 +55,7 @@ describe('AsksSpecAsks', () => {
     const agenda = (raised[0] as Raised).input.agenda;
     should(agenda.topic).equal('A7');
     should(agenda.links).eql({ tasks: ['F1'], artifacts: [] });
-    should(agenda.context).equal('Intent: Ship it.\nWhy it needs you: his idea.');
+    should(agenda.context).match(/^Task: .*F1\nIntent: Ship it\.\nWhy it needs you: his idea\.$/u);
     should(agenda.rounds).have.length(1);
     should(agenda.rounds[0]?.action.type).equal('choice');
     should(agenda.rounds[0]?.action.options.map((option: { id: string }) => option.id)).eql([

@@ -412,6 +412,15 @@ describe('the words promise only what is true when they are written', () => {
     should(mixed.raised.at(-1)!.request.why).equal('Each ferret is described below.');
   });
 
+  it('should say each ferret its own reset time when it is not known whether they go on, and not say it twice', async () => {
+    const { failures, raised } = build(async () => undefined);
+    await failures.note('f1', 'waits', false, waiting());
+    await failures.note('f2', 'waits', false, waiting());
+    const request = raised.at(-1)!.request;
+    should(request.why).equal('Each ferret is described below.');
+    should(request.context!.split('\n').filter(line => line.includes('Its login resets '))).have.length(2);
+  });
+
   it('should leave "Then it can switch" and "No other login is set up" out when they are not true', async () => {
     const turn = build(async () => false);
     await turn.failures.note('f1', 'Not moved: a job is in the way', false, { kind: 'failed' });
