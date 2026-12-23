@@ -3966,17 +3966,40 @@ async function s35(rig: Rig, w: World): Promise<void> {
         const again = await ctx.newPage();
         await again.goto(`${APP}/d/${m.daemonId}/${chatPath(a)}`, { waitUntil: 'domcontentloaded' });
         await sleep(6000);
-        const text = flat(
-          await again
-            .locator('body')
-            .innerText()
-            .catch(() => ''),
-        );
-        const count = text.split(`curetwo${String(k)} `).length - 1;
+        // the OWNER'S rows only: the stand-in's answer quotes the words, so the whole page would count them again
+        const rows = await again
+          .locator('[data-transcript-kind="user"]')
+          .evaluateAll(els => els.map(e => ((e as HTMLElement).innerText ?? '').replace(/\s+/gu, ' ').trim()));
+        const count = rows.filter(t => t.includes(`curetwo${String(k)} `)).length;
         if (count > 1) twice += 1;
         if (count === 0) missing += 1;
         await again.close().catch(() => undefined);
       }
+      // WHAT THE DAEMON HOLDS: how many sends of each round's words it recorded
+      let sendTwice = 0;
+      let sendOnce = 0;
+      let sendNone = 0;
+      let readNote = '';
+      try {
+        const sends = readFileSync(join(m.home, 'state', 'conversation', a, 'sends.jsonl'), 'utf8')
+          .split('\n')
+          .filter(l => l.trim() !== '')
+          .map(l => JSON.parse(l) as { message?: string });
+        for (let k = 1; k <= n; k += 1) {
+          const c2 = sends.filter(
+            r => typeof r.message === 'string' && r.message.includes(`curetwo${String(k)} `),
+          ).length;
+          if (c2 > 1) sendTwice += 1;
+          else if (c2 === 1) sendOnce += 1;
+          else sendNone += 1;
+        }
+        readNote = `sends.jsonl holds ${String(sends.length)} entries`;
+      } catch (error) {
+        readNote = `sends.jsonl could not be read: ${String(error).slice(0, 100)}`;
+      }
+      api.seen(
+        `4515: what the DAEMON recorded per round (${readNote}): once ${String(sendOnce)}, twice ${String(sendTwice)}, never ${String(sendNone)} of ${String(n)}`,
+      );
       api.seen(
         `4515 series (${String(n)} rounds, 1280): words on the page twice after the page closed at Enter: ${String(twice)} of ${String(n)}; not on the page at all: ${String(missing)}`,
       );
