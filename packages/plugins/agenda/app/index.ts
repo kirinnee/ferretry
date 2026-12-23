@@ -147,7 +147,12 @@ export default provideToShell(half, {
   // Ferrets' list gathers the ferrets that wait on the owner (`ferrets.needs-you`); which they are is this half's fact.
   hooks: {
     // Over the device's one ask store (the nav panel and the badge read the same list), so the list is read once.
-    'ferrets.needs-you': ({ client }) => needsYouOf(client, fleetIn(fleet).store),
+    'ferrets.needs-you': ({ client }) =>
+      needsYouOf(client, fleetIn(fleet).store, titles =>
+        fleetIn(fleet)
+          .runtimeOf(client as RuntimeClient)
+          .names.learn(titles),
+      ),
     ...referenceProofHooks,
   },
   // The count on the Agenda nav entry: this machine's share of the Inbox page's own number (`lib/inbox-count.ts`),

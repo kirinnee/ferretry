@@ -295,6 +295,8 @@ export class AskStore {
   /** Reads up to `pages` more pages after the first, stopping at the end or on a failure. Bounded; never in a `build()`. */
   async walk(daemon: DaemonId, client: AgendaCall, query: AskQuery, pages: number): Promise<void> {
     for (let page = 0; page < Math.min(pages, MAX_PAGES); page += 1) {
+      // A read of this list that is still out ends first (its page is what this walk goes on from, and `more` refuses while one is out).
+      await this.#inFlight.get(keyOf(daemon, query));
       const now = this.list(daemon, query);
       if (typeof now.next !== 'string') return;
       const before = now.next;

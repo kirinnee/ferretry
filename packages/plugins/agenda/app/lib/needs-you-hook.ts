@@ -41,6 +41,8 @@ export function createNeedsYou(
   lines: ChatLineMode = chatLineMode,
   /** The device's one ask store, when the half has it: the list is then read once for the nav panel, the badge and this. */
   store: AskStore = new AskStore(),
+  /** Takes the names Ferrets' list drew (`named`), so the first page can name a ferret with no read of its own. */
+  learn?: (titles: ReadonlyMap<string, string>) => void,
 ): AgendaNeedsYou {
   const connection = daemonConnection({ daemonId: daemonOfClient(client) ?? 'this-daemon' });
   const refresh = new ListRefresh(
@@ -115,16 +117,21 @@ export function createNeedsYou(
       };
     },
     needing: () => held,
+    ...(learn === undefined ? {} : { named: learn }),
   };
 }
 
 const SHARED = new WeakMap<object, FerretsNeedsYou>();
 
 /** One machine's needs-you value, made once per client: Ferrets' list (`ferrets.needs-you`) reads it. */
-export const needsYouOf = (client: Parameters<typeof createNeedsYou>[0], store?: AskStore): FerretsNeedsYou => {
+export const needsYouOf = (
+  client: Parameters<typeof createNeedsYou>[0],
+  store?: AskStore,
+  learn?: (titles: ReadonlyMap<string, string>) => void,
+): FerretsNeedsYou => {
   const known = SHARED.get(client);
   if (known !== undefined) return known;
-  const made = createNeedsYou(client, undefined, undefined, store);
+  const made = createNeedsYou(client, undefined, undefined, store, learn);
   SHARED.set(client, made);
   return made;
 };

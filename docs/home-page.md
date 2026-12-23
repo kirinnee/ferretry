@@ -40,7 +40,7 @@ once, at the top, with what was drawn before still below it.
 ## What a working ferret says it does
 
 A working ferret in "Ferrets now" says its last step, not just "Working". Core Ferrets asks the app hook `ferrets.doing`; Conversation
-answers it from the newest page of `GET /v1/ferrets/:id/conversation-rows` (`max=5`, about 5.7 KB measured on rows with long text
+answers it from the newest page of `GET /v1/ferrets/:id/conversation-rows` (`max=10`, about 11 KB measured on rows with long text
 and tool inputs): the ferret's own last sentence, or the chat's own collapsed words for a tool run ("Bash, Edit ×2"). Never a raw
 command, a machine path, thinking text, a system row or the person's own message. Conversation off: state and folder, as before.
 Reads: only the working rows on screen that do not wait on the person, at most four on opening, again only when the row changes or an
@@ -49,14 +49,30 @@ or if it fails.
 
 ## Questions with Agenda off
 
-With Agenda off Asks draws ONE line in "Needs you": "N questions wait for you", from the Device Sync object `agenda:summary` (counts of
-the owner's open asks by kind; no request, no timer, no names). Only the kinds a question is raised under count
-(`OWNER_QUESTION_KINDS`: choice, yesno, reply, form, review). `task`, `permission`, `input`, `notice`, `topic` and `agenda` are shared
-with the request cards (codes, passwords, sign-in approvals, held changes), so they are never counted, and nothing is said twice.
+With Agenda off Asks says what waits on the owner from the Device Sync object `agenda:summary` (counts of the owner's open asks by
+kind; no request, no timer, no names), beside the request cards (codes, passwords, sign-in approvals, held changes), in three kinds of
+line, none of them said twice:
+
+- "N questions wait for you": the kinds a question is raised under (`OWNER_QUESTION_KINDS`: choice, yesno, reply, form, review).
+- "N more things wait for you": every OTHER ask on the owner that is not a notice (a prompt or dialog a ferret stopped at is `task` or
+  `permission`, a code is `input`, a Request is `agenda`) **minus the asks the cards on this page carry**. The summary holds only counts,
+  so it cannot say which are ferrets: the words stay general. Never 0 while something is above what the cards explain. Notices ask nothing and are not counted.
+- "Some requests could not be checked": a kind of card that failed while others showed cards. With no card at all, a kind still being read is
+  "reading" and one that failed is `{ failed: 'requests' }`; "nothing" is only every kind answering with none.
+
 No object yet is "reading"; no Device Sync, or a refused object, is `{ failed: 'questions' }`, never an all-clear. "Need you" in
 Ferrets now cannot know which ferrets wait, so with Agenda off it shows a dash, unless a ferret is parked on a person.
+
+## Agenda's lines (Agenda on)
+
+A ferret's line is titled with the name Ferrets' own list shows (the list is read once on the page and hands its titles over through
+`ferrets.needs-you`'s `named`, so Agenda adds no read), and "A ferret asks you" until it has: never the raw id. A first page with
+nothing to draw and more pages behind it is not an all-clear: the panel walks on, with the nav badge's bound, and says
+`{ failed: 'questions' }` if pages are still unread. Logins' machine notice ("claude-4 needs signing in again") is left out where Logins
+draws its own line (its `signed-out` panel placed and allowed here), and kept where it cannot.
 
 ## Requests on opening
 
 The page must open in fewer than 38 requests. Panels of one plugin share reads: one `GET /v1/ferrets` per client (the list and the
-card), one read per request kind (the Requests modal and the Asks panel), and the Agenda panel adds no read of the asks list it shares with the nav.
+card; a reader that was told of a change never joins a read that began before it), one read per request kind (the Requests modal and the
+Asks panel), and the Agenda panel adds no read of the asks list it shares with the nav (it reads only when nobody has).

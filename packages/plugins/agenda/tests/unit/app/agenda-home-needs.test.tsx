@@ -6,7 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { NeedsBoard, useNeedsTotal } from '@ferretry/app';
-import { ensureDom, type Mounted } from '@ferretry/app/testing';
+import { ensureDom, interact as act, type Mounted } from '@ferretry/app/testing';
 import { createAgendaHomeNeedsPanel } from '../../../app/views/agenda-home-needs-panel.tsx';
 import { HOME_NEEDS_CAP, homeNeedLines, homeNeedsAnswer } from '../../../app/lib/home-needs.ts';
 import { askWorld, page, row } from '../../support/app/ask-world.ts';
@@ -41,16 +41,29 @@ const draw = async (
   configure?: (world: ReturnType<typeof askWorld>) => void,
   /** What another panel (the nav's Needs you) already did before this one drew. */
   before?: (table: ReturnType<typeof tableOf>) => Promise<void>,
+  options: {
+    /** Whether the names are known before the panel draws (they are, once Ferrets' list has handed them over). */
+    readonly names?: boolean;
+    /** The later pages the machine serves, by cursor. */
+    readonly pages?: Record<string, ReturnType<typeof page>>;
+    readonly firstNext?: string;
+  } = {},
 ) => {
-  const world = askWorld({ '': page(rows) });
+  const world = askWorld({ '': page(rows, options.firstNext ?? null), ...options.pages });
   configure?.(world);
   const table = tableOf(world, DAEMON);
   table.ferrets = [
     { id: 'ferret-1', name: 'ms-98' },
     { id: 'ferret-2', name: 'zoe' },
   ];
-  // The nav's Needs you panel reads the ferret names; this one only draws what it read.
-  await table.runtime.names.read(table.runtime.client);
+  // Ferrets' own list is read once on the page and hands its titles over; this panel never reads the names itself.
+  if (options.names !== false)
+    table.runtime.names.learn(
+      new Map([
+        ['ferret-1', 'Ms-98'],
+        ['ferret-2', 'Zoe'],
+      ]),
+    );
   await before?.(table);
   const Panel = createAgendaHomeNeedsPanel(table.runtime);
   mounted = await mountShell(
@@ -68,6 +81,11 @@ const draw = async (
     titles: () => [...root.querySelectorAll('.fy-need__title')].map(each => each.textContent),
     whys: () => [...root.querySelectorAll('.fy-need__why')].map(each => each.textContent),
   };
+};
+
+const settle = async (): Promise<void> => {
+  for (let turn = 0; turn < 6; turn += 1)
+    await act(async () => void (await new Promise(resolve => setTimeout(resolve, 0))));
 };
 
 const name = (ferret: string): string => ({ 'ferret-1': 'Ms-98', 'ferret-2': 'Zoe' })[ferret] ?? ferret;
@@ -120,6 +138,11 @@ describe('what the panel tells the page', () => {
     expect(homeNeedsAnswer({ held: false, failed: true, next: undefined }, 0)).toEqual({ failed: 'questions' });
     expect(homeNeedsAnswer({ held: true, failed: true, next: null }, 0)).toEqual({ failed: 'questions' });
     expect(homeNeedsAnswer({ held: false, failed: false, next: null }, 3)).toBe(3);
+    // Nothing drawn and more pages: reading while the walk goes on, failed when it ended short, 0 only at the real end.
+    expect(homeNeedsAnswer({ held: false, failed: false, next: 'p2' }, 0)).toBeUndefined();
+    expect(homeNeedsAnswer({ held: false, failed: false, next: 'p2' }, 0, 'done')).toEqual({ failed: 'questions' });
+    expect(homeNeedsAnswer({ held: false, failed: false, next: 'p2' }, 2, 'done')).toBe(2);
+    expect(homeNeedsAnswer({ held: false, failed: false, next: null }, 0, 'done')).toBe(0);
   });
 });
 
@@ -159,6 +182,64 @@ describe('the panel', () => {
     });
     expect(failed.total()).toBe('0|read|questions');
   });
+  it('names a ferret by what the list calls it, and "A ferret asks you" until it has: never the raw id', async () => {
+    const id = 'mxzjpc0z-3c708977';
+    const unnamed = await draw([row(1, { title: 'Pick a colour', from: id })], undefined, undefined, { names: false });
+    expect(unnamed.titles()).toEqual(['A ferret asks you']);
+    expect(unnamed.root.textContent).not.toContain('Mxzjpc0z');
+    // It read no names of its own to find out.
+    expect(unnamed.table.routes.filter(route => route === 'GET /v1/ferrets')).toHaveLength(0);
+    await act(async () => unnamed.table.runtime.names.learn(new Map([[id, 'Fix the login redirect loop']])));
+    expect(unnamed.titles()).toEqual(['Fix the login redirect loop']);
+  });
+
+  it('leaves out the Logins notice only where Logins draws its own line (and keeps it where it cannot)', () => {
+    const notice = row(1, {
+      title: 'claude-4 needs signing in again',
+      from: undefined,
+      type: 'notice',
+      raiser: 'logins',
+    });
+    expect(homeNeedLines([notice], name, { loginsDraws: true })).toEqual([]);
+    expect(homeNeedLines([notice], name, { loginsDraws: false }).map(line => line.title)).toEqual([
+      'claude-4 needs signing in again',
+    ]);
+    // The default is to keep what nobody else says.
+    expect(homeNeedLines([notice], name)).toHaveLength(1);
+  });
+
+  it('keeps the Logins notice on a page where Logins has no panel', async () => {
+    const view = await draw([
+      row(1, { title: 'claude-4 needs signing in again', from: undefined, type: 'notice', raiser: 'logins' }),
+    ]);
+    expect(view.titles()).toEqual(['claude-4 needs signing in again']);
+  });
+
+  it('is not an all-clear while a page behind holds an older question: it walks on and draws it', async () => {
+    const noise = Array.from({ length: 25 }, (_, at) => row(at + 1, { from: 'ferret-1', waiting: 'ferret' }));
+    const view = await draw(noise, undefined, undefined, {
+      firstNext: 'p2',
+      pages: { p2: page([row(90, { title: 'Pick a size', from: 'ferret-2' })]) },
+    });
+    await settle();
+    expect(view.titles()).toEqual(['Zoe']);
+    expect(view.total()).toBe('1|read|');
+  });
+
+  it('says it could not tell (never 0) when the walk ends with pages still unread', async () => {
+    const noise = (from: number) =>
+      Array.from({ length: 3 }, (_, at) => row(from + at, { from: 'ferret-1', waiting: 'ferret' }));
+    const view = await draw(noise(1), undefined, undefined, {
+      firstNext: 'p2',
+      pages: Object.fromEntries(
+        Array.from({ length: 20 }, (_, at) => [`p${String(at + 2)}`, page(noise(10 * at), `p${String(at + 3)}`)]),
+      ),
+    });
+    await settle();
+    expect(view.titles()).toEqual([]);
+    expect(view.total()).toBe('0|read|questions');
+  });
+
   it('adds NO request when the list was already read, and asks once when nobody has', async () => {
     const readOnce = await draw([row(1, { from: 'ferret-1' })], undefined, async table => {
       await table.runtime.store.read(table.runtime.connection.daemonId, table.runtime.client, ME_QUERY);
@@ -168,7 +249,7 @@ describe('the panel', () => {
     await mounted?.unmount();
     const unread = await draw([row(1, { from: 'ferret-1' })]);
     expect(listRequests(unread.table)).toBe(1);
-    // It never asks for the ferret names itself, and never walks further pages.
-    expect(unread.table.routes.filter(route => route === 'GET /v1/ferrets')).toHaveLength(1);
+    // It never asks for the ferret names itself, and a first page that draws a line walks no further.
+    expect(unread.table.routes.filter(route => route === 'GET /v1/ferrets')).toHaveLength(0);
   });
 });

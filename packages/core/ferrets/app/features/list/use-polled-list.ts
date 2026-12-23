@@ -82,20 +82,26 @@ export function usePolledList(client: LiveFerretsClient, enabled: boolean, gener
     let queued = false;
     let answered = false;
     let nextPress: ReadPress = {};
-    const run = async (press: ReadPress = {}): Promise<void> => {
+    // Whether the next read was asked for because something was HEARD to change: it must begin after that, so it joins no older read.
+    let nextTold = false;
+    const run = async (press: ReadPress = {}, told = false): Promise<void> => {
       if (inFlight) {
         queued = true;
+        if (told) nextTold = true;
         if (press.quiet === false) nextPress = press;
         return;
       }
       nextPress = press;
+      nextTold = told;
       inFlight = true;
       while (alive) {
         queued = false;
         try {
           const spent = nextPress;
+          const told = nextTold;
           nextPress = {};
-          const ferrets = await readFerretList(client, spent);
+          nextTold = false;
+          const ferrets = await readFerretList(client, spent, { fresh: told });
           if (!alive) break;
           answered = true;
           setRead({ kind: 'ready', ferrets, stale: false });
@@ -112,7 +118,7 @@ export function usePolledList(client: LiveFerretsClient, enabled: boolean, gener
       }
       inFlight = false;
     };
-    refresh.current = press => void run(press);
+    refresh.current = press => void run(press, true);
     // Draw what the device holds the moment it is read; a live answer that got there first is never overwritten by it.
     void peekFerretList(client).then(held => {
       if (!alive || answered || held === undefined) return;
@@ -132,11 +138,11 @@ export function usePolledList(client: LiveFerretsClient, enabled: boolean, gener
             : previous,
         );
       }
-      void run();
+      void run({}, true);
     });
     // A page that was asleep or offline missed the events that said what changed: one read when it is back.
     const wake = (): void => {
-      if (document.visibilityState !== 'hidden') void run();
+      if (document.visibilityState !== 'hidden') void run({}, true);
     };
     document.addEventListener('visibilitychange', wake);
     window.addEventListener('online', wake);

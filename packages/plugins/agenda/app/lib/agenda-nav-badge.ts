@@ -31,7 +31,7 @@ export interface InboxBadge {
 const BADGE_REFRESH_MIN_MS = 750;
 
 /** How many more pages are read to find the first ask on the owner's turn, when the first page holds none. */
-const BADGE_WALK_PAGES = 3;
+export const BADGE_WALK_PAGES = 3;
 
 export const inboxBadgeOf = (
   client: RuntimeClient,

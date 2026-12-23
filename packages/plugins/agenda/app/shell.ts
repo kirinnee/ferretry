@@ -30,6 +30,7 @@ export {
   useNeeds,
   useFerretWorkspace,
   useSlotHasUsablePanels,
+  useSlotPanelUsable,
   useReferenceSurface,
   useProjectReferences,
   useHarnessPromptCards,
