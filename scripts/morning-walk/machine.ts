@@ -1269,6 +1269,17 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
               });
               await sleep(3500);
               api.picture(await rig.shot(ph, 'S10C-agenda-notice'));
+              await ph.page
+                .getByText(/^Updates/u)
+                .first()
+                .click({ timeout: 5000 })
+                .catch(() => undefined);
+              await sleep(2500);
+              const upd = flat(await bodyText(ph));
+              api.seen(
+                `[${ph.tag}] agenda › Updates: ${upd.slice(upd.indexOf('Updates'), upd.indexOf('Updates') + 700)}`,
+              );
+              api.picture(await rig.shot(ph, 'S10C-agenda-updates'));
             }
             const own = await rig.api(m, 'GET', '/v1/asks');
             api.seen(`GET /v1/asks: ${own.status} ${flat(own.text).slice(0, 600)}`);
