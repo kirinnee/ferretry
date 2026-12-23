@@ -70,8 +70,16 @@ export class AgentChild {
     return this.child.pid;
   }
 
-  /** One request: its result, or why there is none. At most {@link MAX_PENDING_REQUESTS} are in flight. */
-  call(method: string, params: unknown, deadline?: Duration): Promise<Result<unknown, RpcFailure>> {
+  /**
+   * One request: its result, or why there is none. At most {@link MAX_PENDING_REQUESTS} are in flight. `written` is called once the
+   * request is in the child's stdin, before anything the child says to it can be read, and never when it was not written.
+   */
+  call(
+    method: string,
+    params: unknown,
+    deadline?: Duration,
+    written?: () => void,
+  ): Promise<Result<unknown, RpcFailure>> {
     if (this.#ended) return Promise.resolve(err({ kind: 'exited' }));
     if (this.#pending.size >= MAX_PENDING_REQUESTS) return Promise.resolve(err({ kind: 'busy' }));
     const id = this.#next++;
@@ -81,7 +89,8 @@ export class AgentChild {
           ? () => undefined
           : this.clock.after(deadline, () => this.#settle(id, err({ kind: 'timeout' })));
       this.#pending.set(id, { resolve, cancel });
-      if (!this.#write(encodeRequest(id, method, params))) this.#settle(id, err({ kind: 'exited' }));
+      if (this.#write(encodeRequest(id, method, params))) written?.();
+      else this.#settle(id, err({ kind: 'exited' }));
     });
   }
 

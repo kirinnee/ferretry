@@ -1,9 +1,9 @@
 /**
  * The exclusive claim over the fleet folder (F-0038..F-0054: `.fy-fleet-apply.lock/claim-<token>.json`, staged as
- * `.fy-fleet-apply.<uuid>`): one holder at a time, published whole, released by proof of its token, never taken over.
+ * `.fy-fleet-apply.<uuid>`): one holder at a time, published whole, released by proof of its token, taken over only when its process has ended.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { lstat, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { applyClaimFor } from '../../../daemon/adapters/apply-claim.ts';
 import type { FleetDisk } from '../../../daemon/adapters/fleet-disk.ts';
@@ -24,7 +24,7 @@ describe('the fleet apply claim', () => {
 
     expect(await readdir(lockOf(world.fleet))).toEqual([`claim-${token}.json`]);
     const body = JSON.parse(await readFile(join(lockOf(world.fleet), `claim-${token}.json`), 'utf8'));
-    expect(Object.keys(body).toSorted()).toEqual(['at', 'token']);
+    expect(Object.keys(body).toSorted()).toEqual(['at', 'run', 'token']);
     expect(await claim.release(token)).toBeUndefined();
     expect((await readdir(world.fleet)).filter(name => name.startsWith('.fy-fleet-apply'))).toEqual([]);
   });
@@ -75,16 +75,15 @@ describe('the fleet apply claim', () => {
     expect(await readdir(lockOf(world.fleet))).toEqual([`claim-${successor}.json`]);
   });
 
-  it('reports a claim it cannot read, and an empty folder at the name, rather than taking either over', async () => {
+  it('reports a claim it cannot read rather than taking it over', async () => {
     const world = await fleetWorld();
     await mkdir(lockOf(world.fleet));
+    await writeFile(join(lockOf(world.fleet), 'claim-x.json'), 'not json');
 
     const act = world.claimFor(manifestOf(world.fleet), 20).acquire();
 
     await expect(act).rejects.toThrow(/its claim could not be read; remove that folder once no apply is running/u);
-    expect(await lstat(lockOf(world.fleet))).toBeDefined();
-    await writeFile(join(lockOf(world.fleet), 'claim-x.json'), 'not json');
-    await expect(world.claimFor(manifestOf(world.fleet), 20).acquire()).rejects.toThrow(/could not be read/u);
+    expect(await readdir(lockOf(world.fleet))).toEqual(['claim-x.json']);
   });
 
   it('releasing a claim that is already gone is a release', async () => {
@@ -263,12 +262,18 @@ describe('the claim when the disk misbehaves', () => {
     const manifest = manifestOf(world.fleet);
     const racing = faulting(world.disk, async call => {
       // Another claimer lands on the name between this holder's look and its move.
-      if (call === 'rename') await mkdir(lockOf(world.fleet), { recursive: true });
+      if (call === 'rename') {
+        await mkdir(lockOf(world.fleet), { recursive: true });
+        await writeFile(
+          join(lockOf(world.fleet), 'claim-rival.json'),
+          `${JSON.stringify({ token: 'rival', at: 1, run: 'this-run' })}\n`,
+        );
+      }
     });
 
-    const act = applyClaimFor(racing, manifest, impatient).acquire();
+    const act = applyClaimFor(racing, manifest, { ...impatient, run: 'this-run' }).acquire();
 
-    await expect(act).rejects.toThrow(/its claim could not be read/u);
+    await expect(act).rejects.toThrow(/another fleet apply holds/u);
     expect(
       (await readdir(world.fleet)).filter(
         name => name.startsWith('.fy-fleet-apply.') && name !== '.fy-fleet-apply.lock',
@@ -459,13 +464,302 @@ describe('the claim’s names (F-0038, F-0039, F-0040, F-0053, F-0054)', () => {
     // The right shape: one file, named for the token its document carries.
     await writeFile(
       join(lockOf(world.fleet), 'claim-abc.json'),
-      `${JSON.stringify({ token: 'abc', at: 1_700_000_000_000 })}\n`,
+      `${JSON.stringify({ token: 'abc', at: 1_700_000_000_000, run: 'live' })}\n`,
     );
-    await expect(world.claimFor(manifestOf(world.fleet), 20).acquire()).rejects.toThrow(
+    await expect(world.claimFor(manifestOf(world.fleet), 20, 'live').acquire()).rejects.toThrow(
       /claimed at 2023-11-14T22:13:20\.000Z/u,
     );
     // A name that disagrees with the document is not a claim anyone published.
     await writeFile(join(lockOf(world.fleet), 'claim-abc.json'), `${JSON.stringify({ token: 'other', at: 1 })}\n`);
     await expect(world.claimFor(manifestOf(world.fleet), 20).acquire()).rejects.toThrow(/could not be read/u);
+  });
+});
+
+/**
+ * The stale fleet lock: an apply killed (SIGKILL or SIGTERM, no release) left its claim and the originals it moved aside,
+ * and every later boot refused ("another fleet apply holds …") for ever. A claim made by a run that has ended is taken
+ * over; a live one is respected; the originals are never touched. `world.claimFor(manifest, wait, run)` stands for a
+ * process with that run id: a killed process is a claim that was acquired and never released.
+ */
+describe('a claim whose process has ended', () => {
+  const originalsOf = async (fleet: string) =>
+    (await readdir(fleet)).filter(name => name.startsWith('.fy-fleet-backup-'));
+
+  it("is taken over at once, the lock is the new holder's, and the originals it left are untouched and named", async () => {
+    const world = await fleetWorld();
+    // Killed after the claim was published, with its apply half done: an original moved aside, nothing released.
+    await world.claimFor(manifestOf(world.fleet), 50, 'killed-run').acquire();
+    await writeFile(join(world.fleet, '.fy-fleet-backup-aaaa'), 'original manifest');
+    await mkdir(join(world.fleet, 'homes', 'one'), { recursive: true });
+    await writeFile(join(world.fleet, 'homes', 'one', '.fy-fleet-backup-bbbb'), 'original settings');
+
+    const next = world.claimFor(manifestOf(world.fleet), 50, 'next-run');
+    const token = await next.acquire();
+
+    expect(await readdir(lockOf(world.fleet))).toEqual([`claim-${token}.json`]);
+    expect(await originalsOf(world.fleet)).toEqual(['.fy-fleet-backup-aaaa']);
+    expect(await readFile(join(world.fleet, '.fy-fleet-backup-aaaa'), 'utf8')).toBe('original manifest');
+    expect(await readFile(join(world.fleet, 'homes', 'one', '.fy-fleet-backup-bbbb'), 'utf8')).toBe(
+      'original settings',
+    );
+    expect(world.reaped).toHaveLength(1);
+    expect(world.reaped[0]).toContain('by a process that has ended');
+    expect(world.reaped[0]).toContain('.fy-fleet-backup-aaaa');
+    expect(world.reaped[0]).toContain('homes/one/.fy-fleet-backup-bbbb');
+    expect(await next.release(token)).toBeUndefined();
+    expect((await readdir(world.fleet)).filter(name => name.startsWith('.fy-fleet-apply'))).toEqual([]);
+  });
+
+  it('is taken over when it was written before runs were recorded (the {token, at} shape the update test left)', async () => {
+    const world = await fleetWorld();
+    await mkdir(lockOf(world.fleet));
+    await writeFile(
+      join(lockOf(world.fleet), 'claim-fc71fe40.json'),
+      `${JSON.stringify({ token: 'fc71fe40', at: 1_797_986_958_976 })}\n`,
+    );
+    await writeFile(join(world.fleet, '.fy-fleet-backup-8ff38eba'), 'only copy');
+
+    const token = await world.claimFor(manifestOf(world.fleet)).acquire();
+
+    expect(await readdir(lockOf(world.fleet))).toEqual([`claim-${token}.json`]);
+    expect(await originalsOf(world.fleet)).toEqual(['.fy-fleet-backup-8ff38eba']);
+  });
+
+  it('is never taken from a live holder of this run, however old it is', async () => {
+    const world = await fleetWorld();
+    const live = world.claimFor(manifestOf(world.fleet), 50, 'live-run');
+    const token = await live.acquire();
+
+    await expect(world.claimFor(manifestOf(world.fleet), 30, 'live-run').acquire()).rejects.toThrow(
+      /another fleet apply holds/u,
+    );
+
+    expect(await readdir(lockOf(world.fleet))).toEqual([`claim-${token}.json`]);
+    expect(world.reaped).toEqual([]);
+  });
+
+  it("never removes a successor that took the name between the taker's look and its removal", async () => {
+    const world = await fleetWorld();
+    await world.claimFor(manifestOf(world.fleet), 50, 'killed-run').acquire();
+    let successor: string | undefined;
+    // The taker has removed the dead token file and is about to remove the (now empty) folder: another claimer of this
+    // process takes the empty folder over and publishes its own claim in that instant (a controlled interleaving).
+    const slow = faulting(world.disk, async (call, args) => {
+      if (call !== 'remove' || args[0] !== lockOf(world.fleet) || successor !== undefined) return;
+      successor = await world.claimFor(manifestOf(world.fleet), 50, 'next-run').acquire();
+    });
+
+    const taker = applyClaimFor(slow, manifestOf(world.fleet), {
+      now: () => 0,
+      sleep: async () => undefined,
+      waitMs: 0,
+      run: 'next-run',
+      graceMs: 0,
+    });
+
+    await expect(taker.acquire()).rejects.toThrow(/another fleet apply holds/u);
+
+    expect(successor).toBeDefined();
+    expect(await readdir(lockOf(world.fleet))).toEqual([`claim-${successor}.json`]);
+  });
+
+  it('never takes the empty folder from a release that is between its token file and its folder', async () => {
+    const world = await fleetWorld();
+    let armed = false;
+    let waiterSaid: string | undefined;
+    // The release has removed its token file and is about to remove the folder: another claimer looks at the empty folder.
+    const paused = faulting(world.disk, async (call, args) => {
+      if (call !== 'remove' || args[0] !== lockOf(world.fleet) || !armed) return;
+      armed = false;
+      waiterSaid = await world
+        .claimFor(manifestOf(world.fleet), 30, 'next-run')
+        .acquire()
+        .then(
+          () => 'took it',
+          error => (error as Error).message,
+        );
+    });
+    const live = applyClaimFor(paused, manifestOf(world.fleet), {
+      now: () => 0,
+      sleep: async () => undefined,
+      run: 'live-run',
+      graceMs: 0,
+    });
+    const token = await live.acquire();
+
+    armed = true;
+    const left = await live.release(token);
+
+    expect(waiterSaid).toMatch(/could not be read/u);
+    expect(left).toBeUndefined();
+    expect((await readdir(world.fleet)).filter(name => name.startsWith('.fy-fleet-apply'))).toEqual([]);
+  });
+
+  it('reports nothing and removes nothing when another taker already removed the dead token file', async () => {
+    const world = await fleetWorld();
+    await world.claimFor(manifestOf(world.fleet), 50, 'killed-run').acquire();
+    let raced = false;
+    // Between this taker's read and its removal of the dead token file, another taker removes it.
+    const racing = faulting(world.disk, async (call, args) => {
+      if (call === 'lstat' && String(args[0]).includes('/claim-') && !raced) {
+        raced = true;
+        for (const name of await readdir(lockOf(world.fleet))) await rm(join(lockOf(world.fleet), name));
+      }
+    });
+    const taker = applyClaimFor(racing, manifestOf(world.fleet), {
+      now: () => 0,
+      sleep: async () => undefined,
+      run: 'next-run',
+      graceMs: 0,
+      reaped: sentence => world.reaped.push(sentence),
+    });
+
+    const token = await taker.acquire();
+
+    expect(raced).toBe(true);
+    expect(await readdir(lockOf(world.fleet))).toEqual([`claim-${token}.json`]);
+    // The one line is the empty folder it took over afterwards, never a second "took over the claim" for the same one.
+    expect(world.reaped.filter(sentence => sentence.includes('by a process that has ended'))).toEqual([]);
+  });
+
+  it('a release whose folder removal meets a claim that arrived leaves it alone, and names only a folder it cannot read', async () => {
+    const world = await fleetWorld();
+    for (const [content, expected] of [
+      [`${JSON.stringify({ token: 'other', at: 1, run: 'other-run' })}\n`, 'undefined'],
+      ['not json', 'lock'],
+    ] as const) {
+      let armed = false;
+      const arriving = faulting(world.disk, async (call, args) => {
+        if (call !== 'remove' || args[0] !== lockOf(world.fleet) || !armed) return;
+        armed = false;
+        await writeFile(join(lockOf(world.fleet), 'claim-other.json'), content);
+      });
+      const live = applyClaimFor(arriving, manifestOf(world.fleet), {
+        now: () => 0,
+        sleep: async () => undefined,
+        run: 'live-run',
+        graceMs: 0,
+      });
+      const token = await live.acquire();
+      armed = true;
+
+      const left = await live.release(token);
+
+      expect(left === undefined ? 'undefined' : 'lock').toBe(expected);
+      expect(await readdir(lockOf(world.fleet))).toEqual(['claim-other.json']);
+      await rm(lockOf(world.fleet), { recursive: true });
+    }
+  });
+
+  it('leaves a dead claim as it is, and refuses, when the disk will not let it look at the token file', async () => {
+    const world = await fleetWorld();
+    const dead = await world.claimFor(manifestOf(world.fleet), 50, 'killed-run').acquire();
+    const broken = faulting(world.disk, async (call, args) => {
+      if (call === 'lstat' && String(args[0]).includes('/claim-')) throw new Error('the disk refused the look');
+    });
+    const taker = applyClaimFor(broken, manifestOf(world.fleet), {
+      now: () => 0,
+      sleep: async () => undefined,
+      waitMs: 0,
+      run: 'next-run',
+      graceMs: 0,
+    });
+
+    await expect(taker.acquire()).rejects.toThrow(/another fleet apply holds|could not be read/u);
+
+    expect(await readdir(lockOf(world.fleet))).toEqual([`claim-${dead}.json`]);
+    expect(world.reaped).toEqual([]);
+  });
+
+  it('two releases of one claim at once both finish, and the lock is gone after them', async () => {
+    const world = await fleetWorld();
+    const holder = world.claimFor(manifestOf(world.fleet), 50, 'live-run');
+    const token = await holder.acquire();
+
+    const both = await Promise.all([holder.release(token), holder.release(token)]);
+
+    expect(both.filter(left => left !== undefined).length).toBeLessThanOrEqual(1);
+    expect((await readdir(world.fleet)).filter(name => name.startsWith('.fy-fleet-apply'))).toEqual([]);
+  });
+
+  it("leaves a malformed lock exactly as it is: a link at the name, and a link as the claim's token file", async () => {
+    const world = await fleetWorld();
+    await mkdir(join(world.fleet, 'elsewhere'));
+    await symlink(join(world.fleet, 'elsewhere'), lockOf(world.fleet));
+
+    await expect(world.claimFor(manifestOf(world.fleet), 20).acquire()).rejects.toThrow(/could not be read/u);
+
+    expect((await lstat(lockOf(world.fleet))).isSymbolicLink()).toBe(true);
+    await rm(lockOf(world.fleet));
+    await mkdir(lockOf(world.fleet));
+    await writeFile(join(world.fleet, 'real-claim.json'), `${JSON.stringify({ token: 'abc', at: 1 })}\n`);
+    await symlink(join(world.fleet, 'real-claim.json'), join(lockOf(world.fleet), 'claim-abc.json'));
+
+    await expect(world.claimFor(manifestOf(world.fleet), 20).acquire()).rejects.toThrow(/could not be read/u);
+
+    expect(await readdir(lockOf(world.fleet))).toEqual(['claim-abc.json']);
+  });
+
+  it('waits until this process has run for the grace period before it takes a dead claim over', async () => {
+    const world = await fleetWorld();
+    await world.claimFor(manifestOf(world.fleet), 50, 'killed-run').acquire();
+    let clock = 0;
+    const waiting = applyClaimFor(world.disk, manifestOf(world.fleet), {
+      now: () => clock,
+      sleep: async ms => {
+        clock += ms;
+      },
+      waitMs: 60_000,
+      pollMs: 1_000,
+      run: 'next-run',
+      startedMs: 0,
+      graceMs: 30_000,
+    });
+
+    const token = await waiting.acquire();
+
+    // It took the claim only once 30 s had passed since the process started, polling in between.
+    expect(clock).toBeGreaterThanOrEqual(30_000);
+    expect(await readdir(lockOf(world.fleet))).toEqual([`claim-${token}.json`]);
+  });
+
+  it('takes a dead claim over without waiting or sleeping once the grace has passed', async () => {
+    const world = await fleetWorld();
+    await world.claimFor(manifestOf(world.fleet), 50, 'killed-run').acquire();
+    const slept: number[] = [];
+    const next = applyClaimFor(world.disk, manifestOf(world.fleet), {
+      now: () => 0,
+      sleep: async ms => {
+        slept.push(ms);
+      },
+      run: 'next-run',
+      graceMs: 0,
+    });
+
+    await next.acquire();
+
+    expect(slept).toEqual([]);
+  });
+
+  it('is taken over when the kill came after the token file went but before the emptied folder did', async () => {
+    const world = await fleetWorld();
+    await mkdir(lockOf(world.fleet));
+
+    const token = await world.claimFor(manifestOf(world.fleet)).acquire();
+
+    expect(await readdir(lockOf(world.fleet))).toEqual([`claim-${token}.json`]);
+    expect(world.reaped[0]).toContain('empty fleet apply claim folder');
+  });
+
+  it('is no obstacle when the kill came while the claim was still being built', async () => {
+    const world = await fleetWorld();
+    // Killed between making the staged folder and the move: a staged folder is left, the lock name never existed.
+    await mkdir(join(world.fleet, '.fy-fleet-apply.11111111-1111-4111-8111-111111111111'));
+    await writeFile(join(world.fleet, '.fy-fleet-apply.11111111-1111-4111-8111-111111111111', 'claim-x.json'), '{}');
+
+    const token = await world.claimFor(manifestOf(world.fleet)).acquire();
+
+    expect(await readdir(lockOf(world.fleet))).toEqual([`claim-${token}.json`]);
+    expect(world.reaped).toEqual([]);
   });
 });

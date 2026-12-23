@@ -21,7 +21,10 @@ type Work = (invocation: VerbInvocation, presenter: SessionPresenter, io: VerbIo
  */
 export interface VerbContext extends CliContext<typeof manifest> {
   readonly api: ClientSessionApi;
-  /** The folder `fy` was typed in: the shell hands it as `PWD` (its real working directory, never a parent's stale variable). */
+  /**
+   * The folder `fy` was typed in: the shell hands it as `PWD` (its real working directory, never a parent's stale variable), and
+   * the ferret it was typed in (`FY_SESSION_ID`): who `signal` speaks for and whose pack `status --subtree` shows.
+   */
   readonly environment: SessionEnvironment;
   /** Wraps a body in the guarded presenter/io every verb runs under, answering the exit code. */
   readonly verb: (work: Work) => VerbHandler;
@@ -42,7 +45,10 @@ export function verbContext(shell: CliContext<typeof manifest>): VerbContext {
   return {
     ...shell,
     api: new ClientSessionApi(shell.client),
-    environment: { cwd: shell.env?.PWD ?? process.cwd() },
+    environment: {
+      cwd: shell.env?.PWD ?? process.cwd(),
+      ...(shell.env?.FY_SESSION_ID === undefined ? {} : { callerSessionId: shell.env.FY_SESSION_ID }),
+    },
     verb,
     json: invocation => (on(invocation, 'json') ? { json: true } : {}),
     first: (invocation, what) => {

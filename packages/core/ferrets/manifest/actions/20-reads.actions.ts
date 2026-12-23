@@ -39,6 +39,13 @@ export default fragment({
         none: 'actor kinds and ids, instants, a boot id and one bounded reason sentence; no pane or vault text',
       },
     }),
+    // What a ferret reported with `signal done`, for `fy wait`: its words, masked WHOLE inside one redaction read before they are
+    // cut to the bound (a masking that fails is a 503 and no text). Words a ferret wrote are fleet data, so a remote device asks
+    // `fleet.use` like every ferret read; a ferret reads only its own and its helpers'.
+    ferretRead('GET /v1/ferrets/:ferretId/result', {
+      audit: { skip: 'a read of what a finished ferret reported records nothing' },
+      guard: 'secrets',
+    }),
     // A stopped ferret's STORED last screen (`FerretsApi.lastSnapshot`): what `fy status` and Info say a ferret that ended
     // on its own showed last. A screen is pane text, so it asks `terminal.use` of a remote device like the pane routes do,
     // is refused to a caller that may not touch the ferret before the file is opened, and is masked AGAIN on this read.

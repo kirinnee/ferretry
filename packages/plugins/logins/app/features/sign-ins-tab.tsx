@@ -12,10 +12,9 @@ import { Loading } from '@ferretry/app/ui';
 import { daemonOfClient, PanelSlot, useSlotHasUsablePanels } from '@ferretry/app';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useState } from 'react';
-import { LOGIN_METER_SLOT, type LoginView } from '../../contract/index.ts';
+import { LOGIN_METER_SLOT, type LoginView, WORKS_WITH_SLOT } from '../../contract/index.ts';
 import { renewalWords } from '../../contract/renewal-words.ts';
 import { AccountStatus, ProviderQuota } from '../components/account-status.tsx';
-import { LoginScopeChip } from '../components/login-scope-chip.tsx';
 import { harnessName } from '../../contract/harness-words.ts';
 import { type LoginsClient, refusalSentence } from '../lib/client.ts';
 import { OLLAMA_PRESET_ID } from '../lib/local-models.ts';
@@ -25,7 +24,7 @@ import {
   loginExplanation,
   loginGroups,
   loginHarnesses,
-  loginName,
+  loginTitles,
   loginUse,
   plural,
   signedInSentence,
@@ -183,14 +182,13 @@ function RenewalLine({ login, now }: { readonly login: LoginView; readonly now: 
   );
 }
 
-/** The badges a login carries: its scope, an environment login's preset, its label, a copied slot, the terminal. */
-/** `card`: a list card sits under its tool's heading and its name already says what kind of login it is, so those two chips are left out. */
+/** The badges a login carries: an environment login's preset, its label, a copied slot, the terminal. */
+/** `card`: a list card sits under its tool's heading and its name already says what kind of login it is, so that chip is left out. */
 function LoginBadges({ login, card = false }: { readonly login: LoginView; readonly card?: boolean }) {
   const terminal = terminalBadge(login);
   const slot = slotBadge(login);
   return (
     <span className="flex min-w-0 flex-wrap gap-1" data-login-badges="">
-      {card ? null : <LoginScopeChip harnesses={loginHarnesses(login)} />}
       {login.environment === undefined || card ? null : (
         <Badge tone="accent" className="max-w-full !whitespace-normal" data-login-environment-chip="">
           {environmentChip(login.environment)}
@@ -207,8 +205,30 @@ function LoginBadges({ login, card = false }: { readonly login: LoginView; reado
   );
 }
 
+/** Which account a login is, and what `fy` and its file call it, under its name. */
+function LoginIds({ login }: { readonly login: LoginView }) {
+  return (
+    <span className="flex min-w-0 flex-col gap-0.5 text-meta text-muted">
+      {login.email === undefined ? null : (
+        <span className="break-words" data-login-email="">
+          {breakAtAt(login.email)}
+        </span>
+      )}
+      <span
+        className="break-all font-mono"
+        data-login-file=""
+        title="The name of this login’s file, which fy commands use"
+      >
+        {login.id}
+      </span>
+    </span>
+  );
+}
+
 interface LoginPageProps {
   readonly login: LoginView;
+  /** What this page calls the login: Runtimes' words for it. */
+  readonly name: string;
   readonly machineName: string;
   readonly client: LoginsClient;
   readonly reload: () => Promise<void>;
@@ -218,7 +238,7 @@ interface LoginPageProps {
   readonly pollMs?: number;
 }
 
-function LoginPage({ login, machineName, client, reload, onBack, now, clock, pollMs }: LoginPageProps) {
+function LoginPage({ login, name, machineName, client, reload, onBack, now, clock, pollMs }: LoginPageProps) {
   const daemon = daemonOfClient(client);
   const changes = useLoginChanges(client);
   const [notice, setNotice] = useState<string | null>(null);
@@ -260,13 +280,16 @@ function LoginPage({ login, machineName, client, reload, onBack, now, clock, pol
           <ChevronLeft size={16} aria-hidden="true" />
           Logins
         </Button>
-        <h3 className="m-0 mt-2 font-display text-title font-semibold tracking-display text-fg">{loginName(login)}</h3>
-        <p className="m-0 mt-1 break-all text-meta text-faint" data-login-id="">
-          id <span className="font-mono">{login.id}</span>
-        </p>
+        <h3 className="m-0 mt-2 font-display text-title font-semibold tracking-display text-fg">{name}</h3>
+        <div className="mt-1" data-login-id="">
+          <LoginIds login={login} />
+        </div>
         <div className="mt-2">
           <LoginBadges login={login} />
         </div>
+        {daemon === undefined ? null : (
+          <PanelSlot daemon={daemon} slot={WORKS_WITH_SLOT} props={{ harnesses: login.harnesses }} />
+        )}
       </div>
 
       <div className="fy-lg-group" data-login-status={word}>
@@ -386,16 +409,19 @@ function LoginPage({ login, machineName, client, reload, onBack, now, clock, pol
   );
 }
 
-/** The one act a card can have open: its switch-off form, or its removal's confirmation. */
-type CardAct = 'disable' | 'remove';
+/** The one act a card can have open: its sign-in, its switch-off form, or its removal's confirmation. */
+type CardAct = 'sign-in' | 'disable' | 'remove';
 
 /**
- * One login's card: the row that opens its page, with the two things v4 kept on the card itself — the on/off switch
- * beside the name and a Remove button under it. Each opens its own confirmation under the card; the page keeps the
- * same acts for a login you are already looking at.
+ * One login's card: the row that opens its page, with what is done on the card itself — the on/off switch beside the
+ * name, and under it Remove and, for a login that needs one, its sign-in. Each opens under the card; the page keeps
+ * the same acts for a login you are already looking at.
  */
 function LoginRow({
   login,
+  name,
+  client,
+  pollMs,
   daemon,
   now,
   clock,
@@ -405,13 +431,20 @@ function LoginRow({
   open,
   elsewhere,
   onAct,
+  onSignedIn,
   onOpen,
 }: {
-  /** The act open on THIS card, if any: the switch-off form or the removal's confirmation. */
+  /** What the card calls this login: Runtimes' words for it. */
+  readonly name: string;
+  readonly client: LoginsClient;
+  readonly pollMs?: number;
+  /** The act open on THIS card, if any: its sign-in, the switch-off form or the removal's confirmation. */
   readonly open: CardAct | null;
   /** Another card has an act open: this card's controls wait for it (one at a time, so a refusal is never shared). */
   readonly elsewhere: boolean;
   readonly onAct: (act: CardAct | null) => void;
+  /** Its sign-in on the card worked: the list says so, since the card itself moves to its tool's group. */
+  readonly onSignedIn: () => void;
   readonly login: LoginView;
   readonly now: number;
   readonly clock: () => number;
@@ -424,6 +457,8 @@ function LoginRow({
 }) {
   const [refused, setRefused] = useState<string | null>(null);
   const refusal = authorityRefusal(changes);
+  const signedOut = login.status.word === 'needs_sign_in';
+  const canSignIn = signedOut && login.signIn.available;
   return (
     <div className="kt-panel flex min-w-0 flex-col gap-3 p-panel" data-login-card-wrap={login.id}>
       <div className="relative flex min-w-0 items-start gap-3">
@@ -436,13 +471,19 @@ function LoginRow({
         >
           <AccountStatus word={login.status.word} label={login.status.label} className="mt-1" />
           <span className="flex min-w-0 flex-1 flex-col gap-1">
-            <span className="block min-h-9 break-words pr-40 text-row text-fg" data-login-name="">
-              {breakAtAt(loginName(login))}
+            <span className="block min-h-9 break-words pr-40 text-row font-semibold text-fg" data-login-name="">
+              {name}
             </span>
+            <LoginIds login={login} />
             <LoginBadges login={login} card />
             <span className="text-cell text-muted">
               {login.status.label} · {loginUse(login)}
             </span>
+            {signedOut && !login.signIn.available ? (
+              <span className="text-meta text-warn" data-login-card-why="">
+                {loginExplanation(login)}
+              </span>
+            ) : null}
             <RenewalLine login={login} now={now} />
             <Quota login={login} now={now} daemon={daemon} machineName={machineName} />
           </span>
@@ -450,9 +491,10 @@ function LoginRow({
         <span className="absolute right-0 top-0 z-10 flex items-center gap-2" data-login-card-controls="">
           <CardSwitch
             login={login}
+            name={name}
             changes={changes}
             reload={reload}
-            blocked={elsewhere || open === 'remove'}
+            blocked={elsewhere || open === 'remove' || open === 'sign-in'}
             asking={open === 'disable'}
             onAsk={asking => onAct(asking ? 'disable' : null)}
             onRefused={setRefused}
@@ -460,7 +502,7 @@ function LoginRow({
           <button
             type="button"
             className="inline-flex min-h-[44px] min-w-[28px] shrink-0 items-center justify-center gap-1 border-0 bg-transparent p-0 text-meta text-muted"
-            aria-label={`Open ${loginName(login)}`}
+            aria-label={`Open ${name}`}
             onClick={onOpen}
           >
             Open
@@ -483,7 +525,21 @@ function LoginRow({
           onDone={() => onAct(null)}
         />
       ) : null}
-      {open === 'remove' ? (
+      {open === 'sign-in' ? (
+        <LoginSignIn
+          login={login}
+          machineName={machineName}
+          client={client}
+          {...(pollMs === undefined ? {} : { pollMs })}
+          autoStart
+          onClose={() => onAct(null)}
+          onSignedIn={() => {
+            onAct(null);
+            onSignedIn();
+            void reload();
+          }}
+        />
+      ) : open === 'remove' ? (
         <RemoveZone
           login={login}
           machineName={machineName}
@@ -499,7 +555,7 @@ function LoginRow({
         <div className="mt-auto flex flex-wrap items-center justify-end gap-2" data-login-card-footer="">
           {refusal === null ? null : (
             <span className="min-w-0 flex-1 text-meta leading-base text-muted" data-login-card-locked="">
-              Remove is off here: <InlineCode text={refusal} />
+              {canSignIn ? 'Sign in and Remove are off here' : 'Remove is off here'}: <InlineCode text={refusal} />
             </span>
           )}
           <Button
@@ -508,7 +564,7 @@ function LoginRow({
             size="sm"
             className="text-err"
             data-login-card-remove={login.id}
-            aria-label={`Remove ${loginName(login)}`}
+            aria-label={`Remove ${name}`}
             title={refusal ?? undefined}
             disabled={changes.busy || elsewhere || open === 'disable' || refusal !== null}
             onClick={() => {
@@ -519,6 +575,22 @@ function LoginRow({
           >
             Remove
           </Button>
+          {canSignIn ? (
+            <Button
+              type="button"
+              variant="primary"
+              data-login-card-sign-in={login.id}
+              aria-label={`Sign in to ${name}`}
+              title={refusal ?? undefined}
+              disabled={changes.busy || elsewhere || open === 'disable' || refusal !== null}
+              onClick={() => {
+                setRefused(null);
+                onAct('sign-in');
+              }}
+            >
+              Sign in
+            </Button>
+          ) : null}
         </div>
       )}
     </div>
@@ -559,6 +631,9 @@ function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browse
   // The ONE card act open on the list, by login: opening another card's act waits for this one to finish or be cancelled.
   const [cardAct, setCardAct] = useState<{ readonly id: string; readonly act: CardAct } | null>(null);
 
+  /** The login last signed in from its card, said above the groups until another card's act starts. */
+  const [signedIn, setSignedIn] = useState<string | null>(null);
+
   const reload = useCallback(async (): Promise<void> => {
     try {
       setState({ kind: 'ready', list: await readLogins(client) });
@@ -580,12 +655,14 @@ function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browse
     );
 
   const { list } = state;
+  const titles = loginTitles(list);
   const login = detail === null ? undefined : list.logins.find(item => item.id === detail);
   if (login !== undefined)
     return (
       <LoginPage
         key={login.id}
         login={login}
+        name={titles.get(login.id) ?? login.id}
         machineName={list.machine}
         client={client}
         reload={reload}
@@ -654,6 +731,11 @@ function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browse
               </Button>
             </div>
           </div>
+          {signedIn === null ? null : (
+            <p role="status" className="m-0 text-row font-semibold text-ok" data-login-signed-in="">
+              {signedIn}
+            </p>
+          )}
           {loginGroups(list).map(group => (
             <div key={group.scope} className="fy-lg-group" data-logins-group={group.scope}>
               <h4 className="m-0 text-meta font-semibold uppercase tracking-wide text-muted">{group.title}</h4>
@@ -662,6 +744,9 @@ function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browse
                   <li key={item.id} className="min-w-0">
                     <LoginRow
                       login={item}
+                      name={titles.get(item.id) ?? item.id}
+                      client={client}
+                      {...(pollMs === undefined ? {} : { pollMs })}
                       daemon={daemonOfClient(client)}
                       now={now()}
                       clock={now}
@@ -672,8 +757,13 @@ function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browse
                       elsewhere={cardAct !== null && cardAct.id !== item.id}
                       onAct={act => {
                         cardChanges.clear();
-                        setCardAct(act === null ? null : { id: item.id, act });
+                        if (act !== null) setSignedIn(null);
+                        // Only its own act: an answer that comes late never closes what another card opened meanwhile.
+                        setCardAct(held => (act !== null ? { id: item.id, act } : held?.id === item.id ? null : held));
                       }}
+                      onSignedIn={() =>
+                        setSignedIn(`${titles.get(item.id) ?? item.id}: ${signedInSentence(item.usedBy.length)}`)
+                      }
                       onOpen={() => {
                         setCardAct(null);
                         openDetail(item.id);

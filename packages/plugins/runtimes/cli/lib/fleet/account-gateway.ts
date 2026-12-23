@@ -15,6 +15,7 @@ import {
   ProposalApplyRequestSchema,
   type RuntimeCatalog,
   RuntimeCatalogSchema,
+  WITH_NAMES,
   type SetupScan,
   SetupScanSchema,
 } from '../../../contract/index.ts';
@@ -56,7 +57,7 @@ export class ClientRuntimesGateway implements IRuntimesGateway {
   }
 
   async runtimes(): Promise<RuntimeCatalog> {
-    return RuntimeCatalogSchema.parse(await this.client.call(ROUTES.runtimes));
+    return RuntimeCatalogSchema.parse(await this.client.call(ROUTES.runtimes, { query: WITH_NAMES }));
   }
 
   async stage(change: AccountChange): Promise<AccountChangeView> {

@@ -3,6 +3,7 @@
  * them as `body`). The text comes from the catalogue the page already reads; nothing here writes.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { openOrder } from './order-fold.ts';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
   InstructionTexts,
@@ -70,6 +71,7 @@ describe('a profile’s instructions text', () => {
       <ProfilesTab {...tabProps(scriptedMachine({ catalog: studioCatalog({ components: withCut }) }))} />,
     );
     await click(mounted.container, '[data-profile-row="Default"]');
+    await openOrder(mounted.container);
     const section = text(mounted.container, '[data-catalog-section="instruction-text"]');
     expect(section).toContain('replaced by ‹hidden›');
     expect(section).toContain('token ‹hidden›');
@@ -91,6 +93,7 @@ describe('a profile’s instructions text', () => {
     const catalog = studioCatalog({ profiles: profileCatalog([profile('Bare', ['mcp/github'])]) });
     mounted = await mountSettled(<ProfilesTab {...tabProps(scriptedMachine({ catalog }))} />);
     await click(mounted.container, '[data-profile-row="Bare"]');
+    await openOrder(mounted.container);
     expect(mounted.container.querySelector('[data-catalog-section="instruction-text"]')).toBeNull();
   });
 
