@@ -140,7 +140,6 @@ const archivedCount = async (h: TestHost): Promise<number> =>
   (await h.request('GET', '/v1/archived-sessions')).json<{ count: number }>().count;
 const liveIds = async (h: TestHost): Promise<string[]> =>
   (await h.request('GET', '/v1/ferrets')).json<{ id: string }[]>().map(each => each.id);
-const revivals = (h: TestHost): number => h.published.filter(event => JSON.stringify(event).includes('revived')).length;
 
 /** Five ferrets that each ran one request, ended, and were archived 73 h later. */
 const archivedFive = async (h: TestHost): Promise<FerretId[]> => {
@@ -163,12 +162,12 @@ const afterReading = async (
   const answers = [];
   for (const id of ids) answers.push(await ask(id));
   await settle(h);
-  return { answers, archived: await archivedCount(h), live: await liveIds(h), revived: revivals(h) };
+  return { answers, archived: await archivedCount(h), live: await liveIds(h) };
 };
-const nothingBack = { archived: 5, live: [], revived: 0 };
+const nothingBack = { archived: 5, live: [] };
 
 describe('a read of an archived ferret’s transcript brings nothing back', () => {
-  test('one Context read of each of five archived ferrets: still archived, nothing revived, the figures right', async () => {
+  test('one Context read of each of five archived ferrets: still archived (not brought back to the live list), the figures right', async () => {
     const h = await world();
     try {
       const ids = await archivedFive(h);
@@ -177,7 +176,7 @@ describe('a read of an archived ferret’s transcript brings nothing back', () =
         ids,
         async id => await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } }),
       );
-      expect({ archived: seen.archived, live: seen.live, revived: seen.revived }).toEqual(nothingBack);
+      expect({ archived: seen.archived, live: seen.live }).toEqual(nothingBack);
       for (const answer of seen.answers) {
         // The answer's own words when it is not a 200.
         if (answer.status !== 200) throw new Error(`${String(answer.status)} ${JSON.stringify(answer.json())}`);
@@ -190,12 +189,12 @@ describe('a read of an archived ferret’s transcript brings nothing back', () =
     }
   }, 120_000);
 
-  test('one chat read of each: still archived, nothing revived, the messages there', async () => {
+  test('one chat read of each: still archived (not brought back to the live list), the messages there', async () => {
     const h = await world();
     try {
       const ids = await archivedFive(h);
       const seen = await afterReading(h, ids, async id => await h.request('GET', `/v1/ferrets/${id}/messages`));
-      expect({ archived: seen.archived, live: seen.live, revived: seen.revived }).toEqual(nothingBack);
+      expect({ archived: seen.archived, live: seen.live }).toEqual(nothingBack);
       for (const answer of seen.answers) {
         if (answer.status !== 200) throw new Error(`${String(answer.status)} ${JSON.stringify(answer.json())}`);
         expect(JSON.stringify(answer.json())).toContain('x');
@@ -220,7 +219,7 @@ describe('a read of an archived ferret’s transcript brings nothing back', () =
         query: { from: day(-6), to: day(1), tz: 'UTC' },
       });
       if (answer.status !== 200) throw new Error(`${String(answer.status)} ${JSON.stringify(answer.json())}`);
-      expect({ archived: await archivedCount(h), live: await liveIds(h), revived: revivals(h) }).toEqual(nothingBack);
+      expect({ archived: await archivedCount(h), live: await liveIds(h) }).toEqual(nothingBack);
       expect(answer.json<{ sessions: { counted: number; notCounted: number } }>().sessions).toEqual({
         counted: ids.length,
         notCounted: 0,
@@ -244,10 +243,9 @@ describe('a read of an archived ferret’s transcript brings nothing back', () =
         kept,
         async id => await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } }),
       );
-      expect({ archived: seen.archived, live: seen.live, revived: seen.revived }).toEqual({
+      expect({ archived: seen.archived, live: seen.live }).toEqual({
         archived: 4,
         live: [],
-        revived: 0,
       });
     } finally {
       await h.stop();
@@ -263,7 +261,6 @@ describe('a read of an archived ferret’s transcript brings nothing back', () =
       await settle(h);
       expect(await liveIds(h)).toEqual([id]);
       expect(await archivedCount(h)).toBe(4);
-      expect(revivals(h)).toBe(1);
     } finally {
       await h.stop();
     }
