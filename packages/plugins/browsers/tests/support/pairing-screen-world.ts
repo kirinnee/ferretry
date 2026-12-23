@@ -165,7 +165,7 @@ export function pairingScreenWorld(): PairingScreenWorld {
         if (url.pathname === '/swap')
           return html(
             '',
-            `<p id="o">outer</p><iframe id="f" src="/plain"></iframe><script>
+            `<p id="o">outer</p>${'<div>filler</div>'.repeat(4_000)}<iframe id="f" src="/plain"></iframe><script>
           let shown = false;
           setInterval(() => { shown = !shown; document.getElementById('f').src = shown ? '/pair' : '/plain'; }, 60);
         </script>`,
@@ -180,7 +180,8 @@ export function pairingScreenWorld(): PairingScreenWorld {
         </script>`,
           );
         // A frame that answers 4 s late: the page's own load waits for it; `browser.open` does not (domcontentloaded).
-        if (url.pathname === '/late-frame') return html('', '<p id="o">outer</p><iframe id="f" src="/slow-pair"></iframe>');
+        if (url.pathname === '/late-frame')
+          return html('', '<p id="o">outer</p><iframe id="f" src="/slow-pair"></iframe>');
         if (url.pathname === '/slow-pair') {
           await new Promise(resolve => setTimeout(resolve, 4_000));
           return html(MARKED_HEAD, CODE_BODY);

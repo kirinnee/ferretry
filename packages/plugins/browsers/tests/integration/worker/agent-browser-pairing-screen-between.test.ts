@@ -16,22 +16,26 @@ describe('the agent browser, in a real Chrome, between the two looks of a call',
   it('should answer a read before a slow frame has a document without the code, and refuse all four once it has', async () => {
     // Arrange — `browser.open` returns at domcontentloaded, before the frame's document is there
     await call({ tool: 'browser.open', name: 'late', url: `${base}/late-frame` });
+    try {
+      // Act — the frame answers 4 s late
+      const early = await call({ tool: 'browser.read', name: 'late' });
+      await call({ tool: 'browser.wait_for', name: 'late', load: 'load' });
 
-    // Act — the frame answers 4 s late
-    const early = await call({ tool: 'browser.read', name: 'late' });
-    await call({ tool: 'browser.wait_for', name: 'late', load: 'load' });
-
-    // Assert — whatever the early read was (answered or refused), it did not hold the code
-    should(early.text ?? '').not.containEql(FAKE_CODE);
-    for (const request of [
-      { tool: 'browser.read', name: 'late' },
-      { tool: 'browser.read', name: 'late', mode: 'snapshot' },
-      { tool: 'browser.screenshot', name: 'late' },
-      { tool: 'browser.pdf', name: 'late' },
-    ] satisfies BrowserToolCall[]) {
-      const answer = await call(request);
-      should(answer.error).equal(PAIRING_SCREEN_REFUSAL);
-      should(answer.picture).be.undefined();
+      // Assert — whatever the early read was (answered or refused), it did not hold the code
+      should(early.text ?? '').not.containEql(FAKE_CODE);
+      for (const request of [
+        { tool: 'browser.read', name: 'late' },
+        { tool: 'browser.read', name: 'late', mode: 'snapshot' },
+        { tool: 'browser.screenshot', name: 'late' },
+        { tool: 'browser.pdf', name: 'late' },
+      ] satisfies BrowserToolCall[]) {
+        const answer = await call(request);
+        should(answer.error).equal(PAIRING_SCREEN_REFUSAL);
+        should(answer.picture).be.undefined();
+      }
+    } finally {
+      // The marked page left open would refuse every page after it on this origin.
+      await call({ tool: 'browser.close', name: 'late' });
     }
   }, 60_000);
 
