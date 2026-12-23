@@ -80,6 +80,8 @@ interface TunnelSwitchOffer {
   readonly state: TunnelStatusView['state'];
   /** Moves this page to the tunnel, present only while this page is on the relay and its setting dials a tunnel. */
   readonly useNow?: (() => void) | undefined;
+  /** The tunnel came up while this screen was open and carries this page now: the end of what "Turn on" began. */
+  readonly arrived?: boolean | undefined;
   /** Turns the tunnel on. Resolves `held` when it waits for the owner's approval; rejects with the daemon's own sentence when it refuses. */
   readonly turnOn: () => Promise<'applied' | 'held'>;
   /** Asks the machine again, once the owner has approved: resolves whether its tunnel is now on. */
@@ -94,14 +96,14 @@ export const tunnelSwitchOffer = (
   state: TunnelSwitchState | undefined,
   turnOn: () => Promise<{ readonly kind: 'applied' | 'held' }>,
   recheck: () => Promise<TunnelSwitchState | undefined>,
-  useNow?: () => void,
+  page: Pick<TunnelSwitchOffer, 'useNow' | 'arrived'> = {},
 ): TunnelSwitchOffer | undefined =>
   state?.kind === 'known'
     ? {
         sentence: state.view.sentence,
         off: !state.view.enabled,
         state: state.view.state,
-        useNow,
+        ...page,
         turnOn: async () => (await turnOn()).kind,
         recheck: async () => {
           const again = await recheck();
@@ -136,6 +138,7 @@ const TUNNEL_PROGRAM_ELSEWHERE =
   'Installed already? Then the daemon does not see it: set FY_CLOUDFLARED to its full path and restart the daemon.';
 const CLOUDFLARED_DOWNLOADS =
   'https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/';
+const TUNNEL_ARRIVED_TITLE = 'The tunnel is on, and this page uses it now';
 const TUNNEL_UNUSED_TITLE = 'The tunnel is on, but this page still uses the relay';
 
 /** The machine's sentence without the words the card's title already says. */
@@ -219,7 +222,18 @@ function TunnelOffer({ offer, unused }: { readonly offer: TunnelSwitchOffer; rea
   recheck.current = offer.recheck;
   useEffect(() => {
     if (phase !== 'held') return;
-    const timer = setInterval(() => void recheck.current().catch(() => undefined), HELD_ASK_MS);
+    // One at a time: on a slow link the last answer may still be on its way.
+    let asking = false;
+    const timer = setInterval(() => {
+      if (asking) return;
+      asking = true;
+      void recheck
+        .current()
+        .catch(() => undefined)
+        .finally(() => {
+          asking = false;
+        });
+    }, HELD_ASK_MS);
     return () => clearInterval(timer);
   }, [phase]);
   if (phase === 'held')
@@ -322,7 +336,7 @@ function TunnelProgress({ offer, unused }: { readonly offer: TunnelSwitchOffer; 
               target="_blank"
               rel="noreferrer noopener"
             >
-              Install it on another system
+              Other ways to install it
             </a>
           </p>
         ) : null}
@@ -347,6 +361,14 @@ function TunnelProgress({ offer, unused }: { readonly offer: TunnelSwitchOffer; 
       </section>
     );
   }
+  if (offer.state === 'up' && offer.arrived === true)
+    return (
+      <section className={CARD} data-tunnel-state="arrived">
+        <p role="status" className="m-0 text-ui font-semibold text-fg">
+          {TUNNEL_ARRIVED_TITLE}
+        </p>
+      </section>
+    );
   if (offer.state === 'up')
     return offer.useNow === undefined ? null : (
       <section className={CARD} data-tunnel-state="unused">

@@ -362,12 +362,14 @@ export function buildConnectionsApp(
     const onRelay = heard?.ok === true && heard.method.kind === 'relay';
     const up = tunnel?.kind === 'known' && tunnel.view.state === 'up';
     const seenDown = useRef(false);
+    const [cameUp, setCameUp] = useState(false);
     const moves = onRelay && walksTunnel(setting);
     useEffect(() => {
       if (tunnel?.kind !== 'known' || daemonId === undefined) return;
       if (!up) seenDown.current = true;
       else if (seenDown.current) {
         seenDown.current = false;
+        setCameUp(true);
         if (moves) measurements.rewalk?.(daemonId);
       }
     }, [tunnel, up, moves]);
@@ -394,7 +396,11 @@ export function buildConnectionsApp(
           // Without an RTCPeerConnection (a browser that switched WebRTC off) the walk passes WebRTC over untried and
           // says so.
           webrtc: webrtc !== undefined,
-          tunnelNote: carriers.some(c => c.kind === 'tunnel') ? undefined : 'This machine has no tunnel yet.',
+          // Before the machine has answered nothing is said: "no tunnel yet" would be a guess.
+          tunnelNote:
+            !published.heard() || carriers.some(c => c.kind === 'tunnel')
+              ? undefined
+              : 'This machine has no tunnel yet.',
           tunnelPublished: published.heard() ? carriers.some(c => c.kind === 'tunnel') : undefined,
           tunnel:
             tunnelSwitch === undefined
@@ -403,7 +409,11 @@ export function buildConnectionsApp(
                   switches[daemonId],
                   () => tunnelSwitch.set({ daemonId }, true),
                   () => tunnelSwitch.refresh({ daemonId }),
-                  moves && measurements.rewalk !== undefined ? () => measurements.rewalk?.(daemonId) : undefined,
+                  {
+                    useNow:
+                      moves && measurements.rewalk !== undefined ? () => measurements.rewalk?.(daemonId) : undefined,
+                    arrived: cameUp && heard?.ok === true && heard.method.kind === 'tunnel',
+                  },
                 ),
         },
       }),

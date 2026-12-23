@@ -76,7 +76,7 @@ const selector = (
         { kind: 'known', view: tunnel },
         async () => ({ kind: 'applied' }),
         async () => undefined,
-        extra.useNow,
+        extra,
       ),
     },
   });
@@ -130,9 +130,13 @@ async function page(options: {
   answers: TunnelStatusView[];
   /** The switch waits for the owner until `approve()` is called. */
   held?: boolean;
+  /** What the machine says at first. */
+  start?: TunnelStatusView;
+  /** The machine has not answered which carriers it publishes. */
+  silent?: boolean;
 }) {
   clock = installManualClock();
-  let last = OFF;
+  let last = options.start ?? OFF;
   const asked: string[] = [];
   let held = options.held === true;
   let approved = false;
@@ -160,7 +164,7 @@ async function page(options: {
     },
   };
   const client = {
-    call: async () => ({ carriers: [] }),
+    call: async () => (options.silent === true ? await new Promise(() => undefined) : { carriers: [] }),
     subscribe: () => () => undefined,
   } as unknown as PluginClient;
   noteClientDaemon(client, DAEMON);
@@ -205,8 +209,9 @@ test('after "Turn on" the card says it is coming, asks until it is up, and the p
   expect(text(p.mounted)).toContain('The tunnel is on, but this page still uses the relay');
   await press(p.mounted, 'Use the tunnel');
   expect(p.walked).toEqual([DAEMON, DAEMON]);
+  // The end is said where the button was pressed: on a phone "In use now" is above the fold by then.
   await interact(() => p.router.carry('tunnel'));
-  expect(p.mounted.container.querySelector('[data-tunnel-state]')).toBeNull();
+  expect(text(p.mounted)).toContain('The tunnel is on, and this page uses it now');
   await p.mounted.unmount();
 });
 
@@ -245,6 +250,14 @@ test('a switch the owner approves on another device is noticed while the card wa
   await p.later(5_000);
   expect(p.mounted.container.querySelector('[data-tunnel-held]')).toBeNull();
   expect(p.walked).toEqual([DAEMON]);
+  await p.mounted.unmount();
+});
+
+test('a tunnel that was up before the screen opened gets no card, and nothing is claimed before the machine answers', async () => {
+  const p = await page({ answers: [], start: view('up'), silent: true });
+  await interact(() => p.router.carry('tunnel'));
+  expect(p.mounted.container.querySelector('[data-tunnel-state]')).toBeNull();
+  expect(text(p.mounted)).not.toContain('This machine has no tunnel yet.');
   await p.mounted.unmount();
 });
 
