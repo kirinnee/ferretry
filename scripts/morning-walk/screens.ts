@@ -8,8 +8,19 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { APP, type Machine, type Phone, type Rig, type StepApi, flat, runWalk, sleep } from './rig.ts';
+import {
+  APP as PRODUCTION_APP,
+  type Machine,
+  type Phone,
+  type Rig,
+  type StepApi,
+  flat,
+  runWalk,
+  sleep,
+} from './rig.ts';
 
+/** The origin the app is served under in THIS run (the rig says: the preview build uses another one). */
+let APP = PRODUCTION_APP;
 const argv = process.argv.slice(2);
 const arg = (name: string): string | undefined => {
   const i = argv.indexOf(name);
@@ -765,9 +776,8 @@ async function s14(rig: Rig, w: World): Promise<void> {
 
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
-  // config/plugins.yaml is read at boot and the rig writes it after the first boot: boot again so ferrets can start (rig fault, told to joeseph)
-  await rig.restartMachine(m);
-  rig.log(`screens walk: sha ${rig.sha}; ${STAND_IN}`);
+  APP = rig.app;
+  rig.log(`screens walk: build ${rig.build}; sha ${rig.sha}; ${STAND_IN}`);
   const phone = await rig.openApp(m, 'phone');
   const desk = await rig.openApp(m, 'desktop');
   const w: World = { m, phone, desk };
