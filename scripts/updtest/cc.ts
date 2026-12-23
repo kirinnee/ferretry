@@ -100,10 +100,7 @@ r = fy(tree, ['runtime', 'link', 'claude-code', '--yes', '--name', 'cc-host']);
 say(`runtime link claude-code (a profile to build on) -> ${r.code}`);
 r = fy(tree, ['login', 'add', 'claude-code', '--id', 'cc-env', '--no-sign-in', '--yes', '--env', 'ANTHROPIC_AUTH_TOKEN=${secret:CC_MADE_UP_KEY}', '--env', `ANTHROPIC_BASE_URL=http://127.0.0.1:${model.port}`]);
 say(`login add cc-env -> ${r.code} ${(r.out + r.err).replace(/\s+/gu, ' ').slice(0, 200)}`);
-const lsProfiles = fy(tree, ['runtime', 'ls']);
-const profile = /Profile: ([\w-]+)/u.exec(lsProfiles.out)?.[1] ?? 'claude-default';
-r = fy(tree, ['runtime', 'add', 'cc-rt', '--login', 'cc-env', '--profile', profile, '--yes']);
-say(`runtime add cc-rt (profile ${profile}) -> ${r.code} ${(r.out + r.err).replace(/\s+/gu, ' ').slice(0, 200)}`);
+// adding the login made its runtime, named after it (cc-env)
 await call('POST', '/v1/config/confirm', {}).catch(() => undefined);
 const rts = fy(tree, ['runtime', 'ls']);
 say(`runtimes:\n${rts.out.trim().slice(0, 600)}`);
@@ -112,7 +109,7 @@ const transcriptText = (id: string): string => fy(tree, ['transcript', id, '--js
 const starts: { n: number; ms: number; status: string; replied: boolean; once: number }[] = [];
 for (let k = 1; k <= loopN; k++) {
   const t0 = Date.now();
-  const res = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', mode: 'auto', runtime: 'cc-rt', name: `CcLoop${k}`, prompt: 'hi' });
+  const res = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', mode: 'auto', runtime: 'cc-env', name: `CcLoop${k}`, prompt: 'hi' });
   const ms = Date.now() - t0;
   const id = String(res.json?.id ?? '');
   let replied = false;

@@ -169,7 +169,7 @@ export async function startDaemon(tag: string, tree: TreeKey): Promise<Started> 
 export async function stopDaemon(signal: 'SIGTERM' | 'SIGKILL'): Promise<{ pid: number; exited: boolean; ms: number }> {
   const pid = Number(readFileSync(pidFile(), 'utf8').trim());
   if (!alive(pid)) return { pid, exited: true, ms: 0 };
-  if (!cmdline(pid).includes('fyd.ts')) throw new Error(`pid ${pid} is not a fyd (${cmdline(pid).slice(0, 80)}): not signalling it`);
+  if (!/fyd(\.ts)?(\0| |$)/u.test(cmdline(pid))) throw new Error(`pid ${pid} is not a fyd (${cmdline(pid).slice(0, 80)}): not signalling it`);
   const started = Date.now();
   process.kill(pid, signal);
   while (alive(pid) && Date.now() - started < 90_000) await sleep(200);
