@@ -88,7 +88,9 @@ export async function main(): Promise<void> {
   log(`engine: ${process.env.FY_STT_ENGINE === 'wasm' ? 'wasm' : 'native'} (view ${speech.slice(0, 160)})`);
   const results: Record<string, Record<string, Try[]>> = {};
   try {
+    const onlyRow = process.env.FY_VOICE_RIG_ROW;
     for (const row of ROWS) {
+      if (onlyRow !== undefined && !row.name.startsWith(onlyRow)) continue;
       results[row.name] = {};
       for (const reader of ['script', 'worklet'] as const) {
         const list: Try[] = [];
@@ -103,7 +105,7 @@ export async function main(): Promise<void> {
           const links = startLinks(CLEAN, bridge.port);
           const stamps = bridge.begin(`reader-${reader}-${String(n)}`);
           try {
-            await runPage({
+            const page = await runPage({
               bridgePort: bridge.port,
               links,
               wavPath: await writeMic(work, wav),
@@ -119,11 +121,13 @@ export async function main(): Promise<void> {
             links.stop();
             bridge.stop();
           }
+          const loud = page.uplink.filter(unit => unit.rms > 0.02).length;
           const messages = stamps.sent.map(sent => sent.message);
+          const seen = `units ${String(page.uplink.length)} (loud ${String(loud)}), states ${[...new Set(page.frames.map(frame => frame.state))].join('>')}, closed ${JSON.stringify(page.closed)}`;
           const verdict = judge(messages, behind.length > 0);
           list.push({ verdict, text: messages.join(' | '), readerLine: lines[0] ?? '(no reader line)' });
           log(
-            `${row.name} / ${reader} / try ${String(n)}: ${verdict} — "${messages.join(' | ')}" — ${lines[0] ?? '(no reader line)'}`,
+            `${row.name} / ${reader} / try ${String(n)}: ${verdict} — "${messages.join(' | ')}" — ${lines[0] ?? '(no reader line)'} — ${seen}`,
           );
           await writeFile(join(out, 'raw.json'), JSON.stringify({ at: epoch(), results }, null, 2));
         }

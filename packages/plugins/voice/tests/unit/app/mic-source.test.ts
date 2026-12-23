@@ -1813,7 +1813,7 @@ describe('the worklet reader: a late block is judged by the audio time it was ca
       const units: MicUnit[] = [];
       await browserMic(f.environment, encoder).start(unit => void units.push(unit), 'clean', FAILED);
       expect(f.script()).not.toBeNull();
-      expect(readerLine(f)).toBe('voice microphone reader: script (loading the worklet failed)');
+      expect(readerLine(f)).toBe('voice microphone reader: script (loading the worklet failed: addModule failed)');
       f.script()?.({ inputBuffer: { getChannelData: () => level(0.5) } });
       await flush();
       expect(units.length).toBeGreaterThan(0);

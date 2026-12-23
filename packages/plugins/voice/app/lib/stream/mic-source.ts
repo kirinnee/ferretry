@@ -681,8 +681,11 @@ async function chooseWorklet(
     if (url === undefined) return { kind: 'script', why: 'this build has no worklet script' };
     await context.audioWorklet.addModule(url);
     return { kind: 'worklet', node: environment.workletNode(context) };
-  } catch {
-    return { kind: 'script', why: 'loading the worklet failed' };
+  } catch (cause) {
+    return {
+      kind: 'script',
+      why: `loading the worklet failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+    };
   }
 }
 
