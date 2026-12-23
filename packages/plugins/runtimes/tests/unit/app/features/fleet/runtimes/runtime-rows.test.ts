@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { QUOTA_KEY_REFUSED_NOTE } from '@ferretry/plugin-logins/contract';
 import { missingThing, runtimeRows } from '../../../../../../app/features/fleet/runtimes/runtime-rows.ts';
 import { credential, machine, runtime } from '../account-support.ts';
 import { credentialsOf } from './support-b.ts';
@@ -32,6 +33,32 @@ describe('missingThing: the one thing between a runtime and a start', () => {
   it('says a login that is a key needs a key, with Add key: there is nothing to sign in to', () => {
     const out = runtime({ name: 'a', credential: { id: 'x', store: 'environment', status: 'needs_sign_in' } });
     expect(missingThing(out, machine())).toEqual({ help: 'key', sentence: 'Needs a key' });
+  });
+
+  it('says a key the provider refused is refused, with Change key, and lets a real blocker speak first', () => {
+    const refused = credential({
+      id: 'glm',
+      store: 'environment',
+      usage: {
+        fiveHour: {},
+        weekly: {},
+        provider: {
+          source: 'zai-coding-plan',
+          via: 'unknown',
+          windows: [],
+          exhausted: false,
+          unverified: false,
+          note: QUOTA_KEY_REFUSED_NOTE,
+          at: '2026-10-13T07:59:00.000Z',
+        },
+      },
+    } as never);
+    const [login] = credentialsOf(refused).logins;
+    expect(missingThing(runtime({ name: 'a' }), machine(), login)).toEqual({
+      help: 'new-key',
+      sentence: 'Key refused',
+    });
+    expect(missingThing(broken('a', 'Profile Old does not exist'), machine(), login)?.help).toBe('look');
   });
 
   it('gives the daemon’s own sentence for anything else, with a link to look', () => {

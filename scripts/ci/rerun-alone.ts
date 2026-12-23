@@ -171,13 +171,20 @@ export interface Group {
   readonly group: string;
   /** The console log the preflight teed for the group (`coverage/preflight/<tier>-<group>.log`). */
   readonly consoleLog: string;
+  /** The environment every other spawn of the preflight passes (its `childEnv()`): the rerun gets the very same one. */
+  readonly env: Readonly<Record<string, string | undefined>>;
 }
 
 /** Runs `./scripts/ci/test.sh <tier> <group>` alone, writes everything it said to `logFile`, and says how it ended; replaced in the tests. */
-export type RunGroup = (tier: Tier, group: string, logFile: string) => { readonly exitCode: number };
+export type RunGroup = (
+  tier: Tier,
+  group: string,
+  logFile: string,
+  env: Readonly<Record<string, string | undefined>>,
+) => { readonly exitCode: number };
 
-const realRun: RunGroup = (tier, group, logFile) => {
-  const done = Bun.spawnSync(['./scripts/ci/test.sh', tier, group], { stdout: 'pipe', stderr: 'pipe' });
+const realRun: RunGroup = (tier, group, logFile, env) => {
+  const done = Bun.spawnSync(['./scripts/ci/test.sh', tier, group], { env, stdout: 'pipe', stderr: 'pipe' });
   writeFileSync(logFile, `${done.stdout.toString()}${done.stderr.toString()}`);
   return { exitCode: done.exitCode ?? 1 };
 };
@@ -234,6 +241,6 @@ export const rerunAlone = (g: Group, redGroups: number, run: RunGroup = realRun)
       `${String(redGroups)} groups of this run are red (more than ${String(MAX_RED_GROUPS)}): that is not load`,
     );
   keepFirst(dir);
-  const ran = run(g.tier, g.group, `coverage/preflight/${g.tier}-${g.group}.again.log`);
+  const ran = run(g.tier, g.group, `coverage/preflight/${g.tier}-${g.group}.again.log`, g.env);
   return { verdict: judgeRerun(plan, { exitCode: ran.exitCode, reports: readReports(dir) }) };
 };

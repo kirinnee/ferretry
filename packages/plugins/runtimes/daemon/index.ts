@@ -31,6 +31,7 @@ import {
   RuntimesChanged,
   RuntimesDefaultChanged,
   RuntimesLaunchFailed,
+  type InstructionsFile,
   type ModelSetFile,
   type ProfileFile,
   type RuntimeFile,
@@ -61,6 +62,8 @@ import {
 } from './host-assembly.ts';
 import { organizationTypeOfAccountDocument } from './lib/account-organization-type.ts';
 import { loginOrganizationType } from './lib/login-organization-type.ts';
+import { ownRuleParts } from './lib/own-rules.ts';
+import { profileInstructionParts } from './lib/profile-instructions.ts';
 import { factsByFormerName, LaunchGate, type RuntimeLaunchFactsSource } from './lib/launch-gate.ts';
 import { presetElsewhere, readsAnotherCatalog } from './lib/launch-model.ts';
 import { modelCatalogSourcesOf } from './adapters/model-sources.ts';
@@ -92,6 +95,7 @@ import { GenericRuntimes } from './lib/generic-runtime.ts';
 const runtimeItems = RUNTIME_ITEMS as unknown as ConfigCollectionDef<RuntimeFile>;
 const profileItems = PROFILE_ITEMS as unknown as ConfigCollectionDef<ProfileFile>;
 const modelSetItems = MODEL_SET_ITEMS as unknown as ConfigCollectionDef<ModelSetFile>;
+const instructionItems = INSTRUCTION_ITEMS as unknown as ConfigCollectionDef<InstructionsFile>;
 const runtimesFile = RUNTIMES_CONFIG as unknown as ConfigFileDef<RuntimesFile>;
 
 /** What the routes and the port stand on. */
@@ -760,7 +764,34 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
         // Logins asks which runtimes use a login before it removes one (`logins.used-by`).
         hooks: {
           // The login's compaction trigger, from the facts `start.decide` read (never its environment: docs/secrets.md).
-          'launch.parts': () => [{ id: 'runtimes-compact-at', item: launchGate.parts }],
+          'launch.parts': () => [
+            { id: 'runtimes-compact-at', item: launchGate.parts },
+            // Ferretry's own rules (tools, settings files, browser, hypermedia, Pack, a helper's reporting): before every plugin's own words (the default is 50) and the person's last.
+            {
+              id: 'runtimes-own-rules',
+              order: 20,
+              item: ownRuleParts(ctx.kernel.identity.binaries.client, {
+                warn: message => ctx.kernel.log.warn(message),
+                after: (ms, fn) => ctx.kernel.clock.after(milliseconds(ms), fn),
+              }),
+            },
+            // The person's own rules: the instruction items the launching runtime's profile names, read at every launch.
+            {
+              id: 'runtimes-profile-instructions',
+              // Last of every launch's parts (the default is 50): the person's words come after Ferretry's and every plugin's.
+              order: 90,
+              item: profileInstructionParts({
+                layers: async runtime => await layers.layers(runtime),
+                // A ferret recorded under a runtime's former name still gets its profile (the launch gate does the same).
+                currentName: async runtime => {
+                  const resolved = await api.resolve(runtime as RuntimeId).catch(() => undefined);
+                  return resolved?.ok === true ? resolved.runtime.id : undefined;
+                },
+                items: () => config.collection(instructionItems),
+                warn: sentence => ctx.kernel.log.warn(sentence),
+              }),
+            },
+          ],
           'logins.used-by:runtimes': loginUsers(
             () => config.collection(runtimeItems),
             async change => {

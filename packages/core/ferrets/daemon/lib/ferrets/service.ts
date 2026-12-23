@@ -3318,6 +3318,10 @@ export class FerretsService
   > {
     const env: Record<string, string> = { ...login, ...modeSwitchDefaults(mode) };
     for (const part of parts) if (part.kind === 'env' || part.kind === 'shell') Object.assign(env, part.env);
+    // Ferretry's own `FY_*` switches (set by a plugin's `env` part) win over a person's shell export of the same name.
+    for (const part of parts)
+      if (part.kind === 'env')
+        for (const [name, value] of Object.entries(part.env)) if (name.startsWith('FY_')) env[name] = value;
     // What a plugin gives THIS pane (the Git account's ssh-agent and git settings): judged by name, refused naming the plugin.
     // A `pathPrepend` goes in front of the PATH this pane ALREADY has (a login's, or a shell part's: the devshell's tools), and only
     // when it has none, in front of the daemon's own.

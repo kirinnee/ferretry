@@ -321,7 +321,7 @@ async function runPluginVerb(
   const [half, manifest] = await Promise.all([plugin.load(), plugin.manifest()]);
   if (half.skeleton === true || half.build === undefined) {
     const { skeletonSentence } = await import('@ferretry/kernel/contract');
-    io.err(`${skeletonSentence(plugin.facts.title)}\n`);
+    io.err(`${half.instead ?? skeletonSentence(plugin.facts.title)}\n`);
     return EXIT.unavailable;
   }
   const built = half.build({
