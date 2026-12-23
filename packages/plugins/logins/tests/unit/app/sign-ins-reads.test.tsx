@@ -94,9 +94,10 @@ describe('the Sign-ins list', () => {
     ).toEqual(['claude-personal', 'claude-work']);
 
     const row = must(c.querySelector('[data-login-row="claude-personal"]'), 'personal row');
-    // Named by who it is, with the owner's label in brackets; no separate tag, and never the stored id.
-    expect(row.textContent).toContain('you@example.com (personal)');
-    expect(row.textContent).not.toContain('claude-personal');
+    // Named as Runtimes names it, then whose account it is, then the file name `fy` uses.
+    expect(row.querySelector('[data-login-name]')?.textContent).toBe('Claude · personal');
+    expect(row.querySelector('[data-login-email]')?.textContent).toBe('you@example.com');
+    expect(row.querySelector('[data-login-file]')?.textContent).toBe('claude-personal');
     // A card sits under its tool's heading, so it carries no "Claude only" chip.
     expect(row.querySelector('[data-login-badges]')?.textContent).toBe('Shared with the claude command');
     expect(row.textContent).toContain('Ready · Used by 3 runtimes');
@@ -138,8 +139,9 @@ describe('the Sign-ins list', () => {
     const view = await open([slot, half]);
     const c = view.container;
     const slotRow = must(c.querySelector('[data-login-row="claude-slot"]'), 'slot row');
-    expect(slotRow.textContent).toContain('Claude · Claude.ai sign-in');
-    expect(slotRow.textContent).not.toContain('claude-slot');
+    expect(slotRow.querySelector('[data-login-name]')?.textContent).toBe('Claude');
+    expect(slotRow.querySelector('[data-login-email]')).toBeNull();
+    expect(slotRow.querySelector('[data-login-file]')?.textContent).toBe('claude-slot');
     expect(slotRow.querySelector('[data-login-badges]')?.textContent).toBe('Copied slot from laptop');
     expect(slotRow.textContent).toContain('Needs sign-in · Not used yet');
     const halfRow = must(c.querySelector('[data-login-row="claude-half"]'), 'half row');
@@ -165,7 +167,7 @@ describe('the Sign-ins list', () => {
     expect(both.querySelector('h4')?.textContent).toBe('Works with both');
     expect(c.querySelectorAll('[data-login-row="deepseek"]')).toHaveLength(1);
     await click(c.querySelector('[data-login-row="deepseek"]'), 'the row');
-    expect(text(c, 'h3')).toBe('Claude · API key');
+    expect(text(c, 'h3')).toBe('API key');
     await view.unmount();
   });
 
@@ -212,9 +214,10 @@ describe('a login’s page', () => {
     await click(c.querySelector('[data-login-row="claude-personal"]'), 'the row');
     expect(c.querySelector('[data-login-page]')?.getAttribute('data-login-page')).toBe('claude-personal');
     // The page's title is the login's own name, the same words its card uses.
-    expect(text(c, 'h3')).toBe('you@example.com (personal)');
-    // The stored id has its own small line, and nowhere else on the page reads as a name.
-    expect(text(c, '[data-login-id]')).toBe('id claude-personal');
+    expect(text(c, 'h3')).toBe('Claude · personal');
+    // The account and the file name have their own small lines under it.
+    expect(text(c, '[data-login-email]')).toBe('you@example.com');
+    expect(text(c, '[data-login-file]')).toBe('claude-personal');
     expect(text(c, '[data-login-page] [data-login-badges]')).toBe('Shared with the claude command');
     expect(c.querySelector('[data-login-status]')?.getAttribute('data-login-status')).toBe('ready');
     expect(c.querySelectorAll('[data-login-status] [role="img"]')).toHaveLength(2);
@@ -269,7 +272,7 @@ describe('an environment login', () => {
   const { preset: _preset, ...noPreset } = environment;
   const glm = login({ id: 'glm-env', store: 'environment', email: undefined, environment });
 
-  it('lists it by its provider with its scope and preset chips, never by its id', async () => {
+  it('lists it by its provider and shows its file name under that', async () => {
     const view = await open([
       glm,
       login({ id: 'hand-env', harness: 'codex', harnesses: ['codex'], store: 'environment', email: undefined }),
@@ -277,10 +280,10 @@ describe('an environment login', () => {
     ]);
     const c = view.container;
     const row = must(c.querySelector('[data-login-row="glm-env"]'), 'the GLM row');
-    expect(row.textContent).toContain('Claude · GLM / Z.ai');
-    expect(row.textContent).not.toContain('glm-env');
-    expect(c.querySelector('[data-login-row="hand-env"]')?.textContent).toContain('Codex · API key');
-    expect(c.querySelector('[data-login-row="hand-env"]')?.textContent).not.toContain('hand-env');
+    const named = (id: string, part: string) =>
+      c.querySelector(`[data-login-row="${id}"] [data-login-${part}]`)?.textContent;
+    expect([named('glm-env', 'name'), named('glm-env', 'file')]).toEqual(['GLM / Z.ai', 'glm-env']);
+    expect([named('hand-env', 'name'), named('hand-env', 'file')]).toEqual(['API key', 'hand-env']);
     expect(row.querySelector('[data-login-badges]')?.textContent).toBe('');
     expect(c.querySelector('[data-login-row="hand-made"] [data-login-environment-chip]')).toBeNull();
     expect(c.querySelector('[data-login-row="hand-env"] [data-login-badges]')?.textContent).toBe('');

@@ -10,7 +10,6 @@ import type { LoginChangeView, LoginView } from '../../contract/index.ts';
 import type { LoginChanges } from '../lib/login-changes.ts';
 import { Button, ChangeApplyPanel, Segmented } from '../ui.ts';
 import { harnessName } from '../../contract/harness-words.ts';
-import { loginName } from '../lib/logins-view.ts';
 
 const SIGN_OUT_VERSUS_REMOVE = 'Sign out keeps the login but it needs sign-in again. Remove deletes it.';
 
@@ -431,6 +430,7 @@ export function RemoveZone({
  */
 export function CardSwitch({
   login,
+  name,
   changes,
   reload,
   asking,
@@ -438,6 +438,8 @@ export function CardSwitch({
   onRefused,
   blocked = false,
 }: Omit<PanelProps, 'machineName'> & {
+  /** What the card calls this login. */
+  readonly name: string;
   /** Another card's act is open: this switch waits for it to finish or be cancelled. */
   readonly blocked?: boolean;
   readonly asking: boolean;
@@ -464,7 +466,7 @@ export function CardSwitch({
     >
       <Switch
         on={!off}
-        label={`${loginName(login)}: ${off ? 'off' : 'on'} for new starts`}
+        label={`${name}: ${off ? 'off' : 'on'} for new starts`}
         disabled={changes.busy || blocked || refusal !== null}
         title={refusal ?? undefined}
         onClick={() => void toggle()}

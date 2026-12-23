@@ -57,6 +57,8 @@ export interface LoginSignInProps {
   readonly autoStart?: boolean;
   /** A first-run page's footer takes the idle "Sign in to <tool>" press as its primary (`StepHost.act`); absent, the card draws the button. */
   readonly onAct?: ActSink;
+  /** The person cancelled, or chose not to start: a card that opened this folds it away again. Absent, there is nothing to fold. */
+  readonly onClose?: () => void;
 }
 
 const WAITING: ReadonlySet<HarnessLoginFlow['state']> = new Set([
@@ -99,6 +101,7 @@ export function LoginSignIn({
   pollMs = SIGN_IN_POLL_MS,
   autoStart = false,
   onAct,
+  onClose,
 }: LoginSignInProps) {
   const [flow, setFlow] = useState<LoginSignInFlow | null>(null);
   const [busy, setBusy] = useState(false);
@@ -224,6 +227,7 @@ export function LoginSignIn({
     } finally {
       setBusy(false);
       setFlow(null);
+      onClose?.();
     }
   };
 
@@ -280,6 +284,11 @@ export function LoginSignIn({
             </Button>
           </div>
         ) : null}
+        {onClose === undefined || busy ? null : (
+          <Button type="button" variant="ghost" className="self-start" data-login-sign-in-close="" onClick={onClose}>
+            Not now
+          </Button>
+        )}
       </section>
     );
 
