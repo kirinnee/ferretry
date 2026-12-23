@@ -7,7 +7,7 @@ import { EntriesSendEvidence } from '../../../daemon/delivery/adapters/entries-s
 const at = (value: string): Instant => value as Instant;
 const user = (id: string, text: string, when: string): TranscriptEntry => ({ id, role: 'user', text, at: at(when) });
 
-const evidenceOver = (entries: readonly TranscriptEntry[] | Error, harness: 'claude' | 'codex' = 'claude') => {
+const evidenceOver = (entries: readonly TranscriptEntry[] | Error, harness = 'claude') => {
   const reads: number[] = [];
   const evidence = new EntriesSendEvidence(async () => ({
     harness,
@@ -60,6 +60,26 @@ describe('#45 BG-052 the tracker’s evidence over the harness plugin’s entrie
     const reading = await evidence.read('f1', '2026-11-09T10:00:00.000Z');
 
     should(reading.inputs.map(input => input.harness)).eql(['codex']);
+  });
+
+  it('should prove what arrived from any other tool’s user entries, and never that something did not arrive', async () => {
+    const { evidence } = evidenceOver(
+      [
+        user('u0', 'FIXTURE long ago', '2026-11-09T08:00:00.000Z'),
+        user('u1', 'FIXTURE the send', '2026-11-09T10:00:30.000Z'),
+        user('u2', '  ', '2026-11-09T10:00:31.000Z'),
+        { id: 'a1', role: 'assistant', text: 'FIXTURE the answer', at: at('2026-11-09T10:00:32.000Z') },
+      ],
+      'ferretry-strict',
+    );
+
+    const reading = await evidence.read('f1', '2026-11-09T10:00:00.000Z');
+
+    should(reading.inputs.map(input => [input.harness, input.text, input.proof, input.proofKey])).eql([
+      ['ferretry-strict', 'FIXTURE the send', 'normal-user-record', 'u1'],
+    ]);
+    // Never readable: a message that is not there would be typed a second time.
+    should(reading.readable).be.false();
   });
 
   it('should say absence cannot be proven when the conversation cannot be read', async () => {

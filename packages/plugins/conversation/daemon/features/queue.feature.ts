@@ -168,11 +168,10 @@ export default {
             const id = tryParseSessionId(ferret);
             const summary = id === undefined ? undefined : await ferrets.get(id);
             const harness = id === undefined ? undefined : await ferrets.harness?.(id);
-            const family = summary === undefined ? undefined : harnessFamily(summary.harness);
-            // A harness this build does not know has no transcript reading: unreadable, so nothing is typed again on a guess.
-            return family === undefined || harness === undefined
+            // A harness outside the two known families goes by its own key: its evidence proves arrival, never absence.
+            return summary === undefined || harness === undefined
               ? undefined
-              : { harness: family, reader: harness.transcript };
+              : { harness: harnessFamily(summary.harness) ?? summary.harness, reader: harness.transcript };
           }),
           keepFrame: async (ferret, frame) => {
             const [newest, middle, oldest] = STUCK_FRAME_STATES;

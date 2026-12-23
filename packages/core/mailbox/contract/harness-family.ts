@@ -8,8 +8,8 @@ import {
 /**
  * Ferrets' harness PLUGIN KEY as the send policy and the transcript readers name the family: `claude-code` is `claude`. The
  * key must be a row of the family table (Ferrets' `records.ts`) EXACTLY: a harness the table has no row for is NO family, and
- * so is the family word `claude` itself, which is not a key (a third harness may register under it). It gets no inline paste
- * and no transcript evidence, so nothing is pasted whole or typed again on a guess.
+ * so is the family word `claude` itself, which is not a key (a third harness may register under it). It gets no inline paste,
+ * and its transcript proves what arrived but never what did not, so nothing is pasted whole or typed again on a guess.
  */
 export const harnessFamily = (key: string): RecordedFamily | undefined => {
   if (!isRecordedHarnessKey(key)) return undefined;
