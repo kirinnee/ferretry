@@ -344,7 +344,7 @@ const stream = async (messageId: string, seconds: number): Promise<void> => {
   liveRows = [];
   pushRows(['● Bash(ls -la)', `  ⎿  ${(out.split('\n')[0] ?? '').slice(0, 60)}`]);
   // a running tool Claude names with words, no parentheses
-  liveRows = ['● Listing project directory…'];
+  liveRows = ['● Listing project directory…', '  ⎿  $ ls -la'];
   status = '✻ Running… (3s · esc to interrupt)';
   paint();
   await sleep(part / 2);
