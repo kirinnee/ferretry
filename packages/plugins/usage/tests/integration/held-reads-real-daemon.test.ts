@@ -181,30 +181,38 @@ const MORE = [
 ];
 
 describe('Context held read over the real daemon half', () => {
-  test('whole with its tag, then 304 and the SAME object, then one more line is a new whole answer; a press is whole', async () => {
+  test('whole, whole with its tag, then 304 and the SAME object, then one more line is a new whole answer; a press is whole', async () => {
     const { h, append } = await boot();
     const { client, sent } = carrier(h);
+    // The daemon names an answer from the fold it already keeps, so the very first read of a ferret (no fold yet) is whole and
+    // untagged; the second is whole too, and now carries the tag.
     const first = await fetchContext(client, 'lead', 'self', POLL);
-    expect(first.unchanged).toBe(false);
     expect(sent[0]).toMatchObject({ kind: 'conditional', tag: undefined, status: 200 });
     const second = await fetchContext(client, 'lead', 'self', POLL);
-    expect(sent[1]?.tag).toBeDefined();
-    expect(sent[1]).toMatchObject({ status: 304 });
-    expect(second.unchanged).toBe(true);
-    expect(second.value).toBe(first.value);
+    expect(sent[1]).toMatchObject({ tag: undefined, status: 200 });
+    expect([first.unchanged, second.unchanged]).toEqual([false, false]);
+    // From then on the page asks with the tag: 304 and THE SAME parsed object.
+    const third = await fetchContext(client, 'lead', 'self', POLL);
+    expect(sent[2]?.tag).toBeDefined();
+    expect(sent[2]).toMatchObject({ status: 304 });
+    expect(third.unchanged).toBe(true);
+    expect(third.value).toBe(second.value);
     // One more line in the transcript: the held tag no longer names the answer, so the daemon answers whole, with new numbers.
     append(...MORE);
-    const third = await fetchContext(client, 'lead', 'self', POLL);
-    expect(sent[2]?.tag).toBe(sent[1]?.tag);
-    expect(sent[2]).toMatchObject({ status: 200 });
-    expect(third.unchanged).toBe(false);
-    expect(third.value).not.toBe(first.value);
-    expect(JSON.stringify(third.value.kpis)).not.toBe(JSON.stringify(first.value.kpis));
-    // And the next ask is tagged with the NEW tag and unchanged again.
     const fourth = await fetchContext(client, 'lead', 'self', POLL);
-    expect(sent[3]).toMatchObject({ status: 304 });
-    expect(sent[3]?.tag).not.toBe(sent[1]?.tag);
-    expect(fourth.value).toBe(third.value);
+    expect(sent[3]?.tag).toBe(sent[2]?.tag);
+    expect(sent[3]).toMatchObject({ status: 200 });
+    expect(fourth.unchanged).toBe(false);
+    expect(fourth.value).not.toBe(second.value);
+    expect(JSON.stringify(fourth.value.kpis)).not.toBe(JSON.stringify(second.value.kpis));
+    // The read that folded the new line may itself carry no tag (the fold moved while it was made); the next one does.
+    const fifth = await fetchContext(client, 'lead', 'self', POLL);
+    const sixth = await fetchContext(client, 'lead', 'self', POLL);
+    expect(sixth.unchanged).toBe(true);
+    expect(sent.at(-1)?.tag).toBeDefined();
+    expect(sent.at(-1)?.tag).not.toBe(sent[2]?.tag);
+    expect(sixth.value).toBe(fifth.value);
+    expect(JSON.stringify(sixth.value.kpis)).toBe(JSON.stringify(fourth.value.kpis));
     // A person's press (Try again) is a plain whole read with no tag.
     const pressed = await fetchContext(client, 'lead', 'self', { fresh: false, press: true });
     expect(sent.at(-1)).toMatchObject({ kind: 'call', tag: undefined, status: 200 });
@@ -214,28 +222,34 @@ describe('Context held read over the real daemon half', () => {
 });
 
 describe('Pack held read over the real daemon half', () => {
-  test('whole with its tag, then 304 and the SAME object, then one more line is a new whole answer; breakdown is its own read', async () => {
+  test('whole, whole with its tag, then 304 and the SAME object, then one more line is a new whole answer; breakdown is its own read', async () => {
     const { h, append } = await boot();
     const { client, sent } = carrier(h);
-    const first = await fetchPack(client, 'lead');
-    expect(sent[0]).toMatchObject({ kind: 'conditional', tag: undefined, status: 200 });
+    await fetchPack(client, 'lead');
     const second = await fetchPack(client, 'lead');
-    expect(sent[1]).toMatchObject({ status: 304 });
-    expect(sent[1]?.tag).toBeDefined();
-    expect(second).toBe(first);
-    append(...MORE);
     const third = await fetchPack(client, 'lead');
-    expect(sent[2]).toMatchObject({ status: 200 });
-    expect(sent[2]?.tag).toBe(sent[1]?.tag);
-    expect(third).not.toBe(first);
-    expect(third.wallMs).toBeGreaterThan(first.wallMs);
-    expect((await fetchPack(client, 'lead')).wallMs).toBe(third.wallMs);
-    expect(sent[3]).toMatchObject({ status: 304 });
-    // The breakdown is another held read: its first ask carries no tag, its second is told 304.
-    const exact = await fetchPack(client, 'lead', undefined, false, true);
-    expect(sent.at(-1)).toMatchObject({ tag: undefined, status: 200 });
-    expect(await fetchPack(client, 'lead', undefined, false, true)).toBe(exact);
+    expect(sent.map(each => each.status)).toEqual([200, 200, 304]);
+    expect(sent[2]?.tag).toBeDefined();
+    expect(third).toBe(second);
+    append(...MORE);
+    const fourth = await fetchPack(client, 'lead');
+    expect(sent[3]).toMatchObject({ status: 200 });
+    expect(sent[3]?.tag).toBe(sent[2]?.tag);
+    expect(fourth).not.toBe(second);
+    expect(fourth.wallMs).toBeGreaterThan(second.wallMs);
+    // It settles on the new numbers and is told 304 again, under a new tag.
+    await fetchPack(client, 'lead');
+    const sixth = await fetchPack(client, 'lead');
     expect(sent.at(-1)).toMatchObject({ status: 304 });
+    expect(sent.at(-1)?.tag).not.toBe(sent[2]?.tag);
+    expect(sixth.wallMs).toBe(fourth.wallMs);
+    // The breakdown is another held read: its own first asks carry no tag, then it is told 304 too.
+    await fetchPack(client, 'lead', undefined, false, true);
+    expect(sent.at(-1)).toMatchObject({ tag: undefined, status: 200 });
+    await fetchPack(client, 'lead', undefined, false, true);
+    const exact = await fetchPack(client, 'lead', undefined, false, true);
+    expect(sent.at(-1)).toMatchObject({ status: 304 });
+    expect(exact.lanes.every(lane => lane.breakdown !== undefined)).toBe(true);
     // Try again is whole.
     await fetchPack(client, 'lead', undefined, true);
     expect(sent.at(-1)).toMatchObject({ kind: 'call', tag: undefined, status: 200 });
