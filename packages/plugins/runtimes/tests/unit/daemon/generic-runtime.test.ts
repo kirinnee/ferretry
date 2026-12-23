@@ -680,7 +680,7 @@ test('login capability, sign-in and empty discovery prevent native launch, and i
   expect(await f.start()).toEqual({ allow: false, reason: 'Login key cannot be spent by Fourth' });
   const ready = sampleLogin('key', { store: 'environment', harnesses: ['fourth'] });
   f.logins.setLogins([{ ...ready, status: { ...ready.status, word: 'needs_sign_in' } }]);
-  expect(await f.start()).toEqual({ allow: false, reason: 'Login key needs sign-in' });
+  expect(await f.start()).toEqual({ allow: false, reason: 'Login key needs a key' });
   f.logins.setLogins([sampleLogin('key', { store: 'environment', harnesses: ['fourth'] })]);
   f.models({ choices: [] });
   expect(await f.start()).toEqual({ allow: false, reason: 'Fourth has no models available' });

@@ -142,3 +142,98 @@ test('a worker-rendered row pins before the next frame without waiting for resiz
     globalThis.cancelAnimationFrame = originalCancel;
   }
 });
+
+test('the message that replaces a live draft keeps its place on screen: the same row, never taken down and made again', async () => {
+  const before: TranscriptEntry[] = [{ id: 'u1', kind: 'user', text: 'Look' }];
+  const draw = (tail: TranscriptEntry) => <Transcript daemonId="d" sessionId="s" entries={[...before, tail]} />;
+  view = await mount(draw({ id: 'draft:t:0', kind: 'assistant', text: 'The folder' }));
+  const reply = () =>
+    must(view?.container.querySelector('[data-transcript-kind="assistant"]') ?? undefined, 'the reply row');
+  const live = reply();
+  await view.render(draw({ id: 'a2', kind: 'assistant', text: 'The folder holds nine repos.', speechId: 'draft:t:0' }));
+  expect(reply().textContent).toContain('nine repos.');
+  expect(reply()).toBe(live);
+});
+
+test('a draft that is the first row of its piece keeps the piece when its message lands', async () => {
+  const draw = (only: TranscriptEntry) => <Transcript daemonId="d" sessionId="s" entries={[only]} />;
+  view = await mount(draw({ id: 'draft:t:0', kind: 'assistant', text: 'The folder' }));
+  const piece = must(view.container.querySelector('[data-transcript-piece]') ?? undefined, 'the piece');
+  await view.render(draw({ id: 'a2', kind: 'assistant', text: 'The folder holds', speechId: 'draft:t:0' }));
+  expect(piece.isConnected).toBe(true);
+});
+
+/** Rows that land above a row whose piece they fill: the piece is opened once, so an older page never leaves copies behind. */
+for (const { name, waiting, landed } of [
+  {
+    name: 'a live draft and the message that takes its row',
+    waiting: { id: 'draft:t:1', kind: 'assistant', text: 'The folder' },
+    landed: { id: 'a200', kind: 'assistant', text: 'The folder holds nine repos.', speechId: 'draft:t:1' },
+  },
+  {
+    name: 'a send that waits while the turn goes on above it',
+    waiting: { id: 'send:s1', kind: 'user', text: 'And the logs?' },
+    landed: { id: 'send:s1', kind: 'user', text: 'And the logs?' },
+  },
+] satisfies readonly { name: string; waiting: TranscriptEntry; landed: TranscriptEntry }[])
+  test(`rows that land above it, then older pages, are each drawn once: ${name}`, async () => {
+    const some = (from: number, count: number): TranscriptEntry[] =>
+      Array.from({ length: count }, (_, index) => ({
+        id: `r${from + index}`,
+        kind: 'user',
+        text: `Row ${from + index}`,
+      }));
+    const drawn = async (entries: readonly TranscriptEntry[]) => {
+      const element = <Transcript daemonId="d" sessionId="s" entries={entries} />;
+      if (view === undefined) view = await mount(element);
+      else await view.render(element);
+      expect(view.container.querySelectorAll('[data-transcript-kind]').length).toBe(entries.length);
+    };
+    await drawn([...some(100, 31), waiting]);
+    await drawn([...some(100, 34), waiting]);
+    await drawn([...some(100, 34), landed]);
+    await drawn([...some(60, 74), landed]);
+    await drawn([...some(20, 114), landed]);
+  });
+
+test('while the ferret works no text’s time line comes and goes: the last one shows its time once the turn is over', async () => {
+  const at = Date.UTC(2026, 11, 23, 9, 0, 0);
+  const said = (count: number): TranscriptEntry[] => [
+    { id: 'ask', kind: 'user', text: 'Go on', at },
+    ...Array.from({ length: count }, (_, index) => ({
+      id: `a${index}`,
+      kind: 'assistant' as const,
+      text: `Step ${index}`,
+      at: at + 1_000 * (index + 1),
+    })),
+  ];
+  const timed = (): string[] =>
+    [...must(view, 'the chat').container.querySelectorAll('[data-transcript-kind="assistant"]')]
+      .filter(row => row.querySelector('.fy-receipt-line') !== null && row.querySelector('.fy-run-time') === null)
+      .map(row => row.textContent?.match(/Step \d/u)?.[0] ?? '');
+  const chat = (count: number, busy: boolean) => (
+    <Transcript busy={busy} daemonId="d" entries={said(count)} sessionId="s" />
+  );
+  view = await mount(chat(1, true));
+  expect(timed()).toEqual([]);
+  await view.render(chat(2, true));
+  expect(timed()).toEqual([]);
+  await view.render(chat(2, false));
+  expect(timed()).toEqual(['Step 1']);
+
+  // The next message is sent: the answer before it is over and keeps its time, until and after the new text comes. The rows
+  // keep their identity, as the page's do, so whatever the row caches compare is under test too.
+  const before = said(2);
+  const again: TranscriptEntry[] = [...before, { id: 'more', kind: 'user', text: 'And then?', at: at + 60_000 }];
+  const next: TranscriptEntry[] = [...again, { id: 'b', kind: 'assistant', text: 'Step 7', at: at + 63_000 }];
+  for (const [entries, busy, times] of [
+    [before, false, ['Step 1']],
+    [again, false, ['Step 1']],
+    [again, true, ['Step 1']],
+    [next, true, ['Step 1']],
+    [next, false, ['Step 1', 'Step 7']],
+  ] as const) {
+    await view.render(<Transcript busy={busy} daemonId="d" entries={entries} sessionId="s" />);
+    expect(timed()).toEqual([...times]);
+  }
+});

@@ -1,0 +1,227 @@
+import { describe, expect, it } from 'bun:test';
+import { REAL_PROVIDER_PRESET_CATALOG } from '@ferretry/plugin-logins/contract/testing';
+import { type ExpressTool, haveOf } from '../../../app/features/express/express-model.ts';
+import {
+  FirstFerretFailed,
+  finishSignIn,
+  freeName,
+  getTool,
+  HELLO,
+  leftWords,
+  loginEnvironment,
+  sayHello,
+  takeKey,
+  wordsOf,
+} from '../../../app/features/express/express-ops.ts';
+import { z } from 'zod';
+import { expressMachine as machine, helloMachine, KEY } from '../../fixtures/express-machine.ts';
+
+const AT = '2026-12-22T19:00:00.000Z' as never;
+const have = (id: string) => {
+  const found = haveOf(id);
+  if (found === undefined) throw new Error(id);
+  return found;
+};
+
+describe('takeKey', () => {
+  it('files the key, makes a login that only names it, and asks the provider', async () => {
+    const fake = machine('ok');
+    expect(await takeKey(fake.client, have('deepseek'), 'claude-code', KEY)).toEqual({
+      kind: 'works',
+      login: 'deepseek',
+      secret: 'DEEPSEEK_API_KEY',
+    });
+    expect([...fake.secrets]).toEqual(['DEEPSEEK_API_KEY']);
+    const holding = fake.calls.filter(call => JSON.stringify(call.body ?? '').includes(KEY)).map(call => call.route);
+    expect(holding).toEqual(['POST /v1/secrets']);
+  });
+  it('takes a refused key away again, login and secret', async () => {
+    const fake = machine('rejected');
+    expect(await takeKey(fake.client, have('deepseek'), 'claude-code', KEY)).toEqual({ kind: 'refused' });
+    expect([[...fake.secrets], [...fake.logins]]).toEqual([[], []]);
+  });
+  it('never writes over a key another login may use', async () => {
+    const fake = machine('rejected', ['DEEPSEEK_API_KEY']);
+    await takeKey(fake.client, have('deepseek'), 'claude-code', KEY);
+    expect([...fake.secrets]).toEqual(['DEEPSEEK_API_KEY']);
+  });
+  it('takes away a key whose saving was never answered, and names both before it writes', async () => {
+    const fake = machine('ok');
+    const { call } = fake.client;
+    const said: unknown[] = [];
+    const client = {
+      call: (async (route: string, init?: never) => {
+        const answer = await call(route as never, init as never);
+        if (route === 'POST /v1/secrets') throw new Error('the connection was lost');
+        return answer;
+      }) as unknown as typeof call,
+    };
+    const answer = await takeKey(client, have('deepseek'), 'claude-code', KEY, names => said.push(names));
+    expect(answer.kind).toBe('failed');
+    expect(said).toEqual([{ login: 'deepseek', secret: 'DEEPSEEK_API_KEY' }]);
+    expect([...fake.secrets]).toEqual([]);
+  });
+  it('never touches a login that was there before', async () => {
+    const fake = machine('rejected', ['DEEPSEEK_API_KEY']);
+    fake.logins.add('deepseek');
+    await takeKey(fake.client, have('deepseek'), 'claude-code', KEY);
+    expect([[...fake.logins], [...fake.secrets]]).toEqual([['deepseek'], ['DEEPSEEK_API_KEY']]);
+  });
+  it('a company that cannot be reached is not a bad key', async () => {
+    expect(await takeKey(machine('unreachable').client, have('glm'), 'claude-code', KEY)).toEqual({
+      kind: 'failed',
+      words: 'It could not be reached.',
+    });
+  });
+  it('a company with no free check goes on: the first answer is the check', async () => {
+    expect((await takeKey(machine('not_testable').client, have('kimi'), 'codex', KEY)).kind).toBe('unchecked');
+  });
+  it('never says the key, whoever wrote the sentence', async () => {
+    const answer = await takeKey(machine('ok', [], 'POST /v1/logins/changes').client, have('glm'), 'claude-code', KEY);
+    expect(answer.kind).toBe('failed');
+    expect(JSON.stringify(answer)).not.toContain(KEY);
+  });
+});
+
+describe('the login it makes', () => {
+  it('names the key by reference and carries only the one tool’s variables', () => {
+    for (const [id, tool] of [
+      ['openrouter', 'claude-code'],
+      ['openrouter', 'codex'],
+    ] as readonly [string, ExpressTool][]) {
+      const preset = REAL_PROVIDER_PRESET_CATALOG.presets.find(item => item.id === have(id).preset);
+      if (preset === undefined) throw new Error(id);
+      const env = loginEnvironment(preset, tool, 'OPENROUTER_API_KEY_2');
+      const wanted = preset.variables
+        .filter(variable => variable.harnesses.includes(tool))
+        .map(variable => variable.name);
+      expect(Object.keys(env).every(name => wanted.includes(name))).toBe(true);
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the reference as the machine writes it.
+      expect(Object.values(env)).toContain('${secret:OPENROUTER_API_KEY_2}');
+    }
+  });
+  it('takes the first free name', () => {
+    expect(freeName('glm', new Set(), '-')).toBe('glm');
+    expect(freeName('glm', new Set(['glm', 'glm-2']), '-')).toBe('glm-3');
+  });
+});
+
+describe('what is left', () => {
+  const usage = (provider: object) =>
+    ({
+      fiveHour: {},
+      weekly: {},
+      provider: {
+        source: 'none',
+        via: 'endpoint',
+        windows: [],
+        exhausted: false,
+        unverified: false,
+        at: AT,
+        ...provider,
+      },
+    }) as never;
+  it('is money, or a share of the plan, always what is LEFT, and nothing when nobody said', () => {
+    expect(leftWords(usage({ balance: { amount: 12.4, currency: 'USD' } }))).toBe('$12.40 left');
+    expect(leftWords(usage({ windows: [{ label: 'key', unit: 'usd', used: 7.5, limit: 50 }] }))).toBe('$42.50 left');
+    expect(
+      leftWords(
+        usage({
+          windows: [
+            { label: '5h', usedPercent: 4 },
+            { label: 'week', usedPercent: 15 },
+          ],
+        }),
+      ),
+    ).toBe('85% left');
+    expect(leftWords(usage({ via: 'transcript', balance: { amount: 1, currency: 'USD' } }))).toBeUndefined();
+    expect(leftWords(undefined)).toBeUndefined();
+  });
+});
+
+describe('the sentences', () => {
+  it('an answer nobody can read is one plain sentence, never the reader’s own complaint', () => {
+    const cause = z.object({ a: z.string() }).safeParse({}).error;
+    expect(wordsOf(cause)).not.toMatch(/invalid|expected|\[|\{/iu);
+  });
+});
+
+describe('finishSignIn', () => {
+  const flow = (state: string, more: object = {}) => ({
+    harness: 'claude-code',
+    flowId: 'f1',
+    loginId: 'claude',
+    identity: 'claude-code:claude',
+    startedAt: AT,
+    expiresAt: AT,
+    state,
+    ...more,
+  });
+  const url = 'https://claude.example.test/oauth';
+  const answering = (reads: object[]) =>
+    ({
+      call: async (route: string) =>
+        route.startsWith('POST')
+          ? { outcome: 'accepted', flow: flow('awaiting-code', { verificationUrl: url }) }
+          : reads.shift(),
+    }) as never;
+  it('waits past "still waiting for a code" until the tool has answered', async () => {
+    const client = answering([flow('awaiting-code', { verificationUrl: url }), flow('complete')]);
+    expect(await finishSignIn(client, 'f1', 'code', 0)).toEqual({ kind: 'signed-in', login: 'claude' });
+  });
+  it('a refused code asks for a new one', async () => {
+    const client = answering([flow('awaiting-code', { verificationUrl: url, lastCode: 'rejected' })]);
+    expect(await finishSignIn(client, 'f1', 'code')).toMatchObject({ kind: 'open', rejected: true });
+  });
+});
+
+describe('the first ferret', () => {
+  const hello = (fake: ReturnType<typeof helloMachine>) =>
+    sayHello(fake.client, have('deepseek'), 'claude-code', 'deepseek', 'request-1');
+
+  it('starts in the small project on the login’s own runtime, and its last words are the answer', async () => {
+    const fake = helloMachine({ folderTaken: true });
+    await getTool(fake.client, 'claude-code');
+    expect(await hello(fake)).toEqual({
+      ferret: 'f1',
+      name: 'juniper',
+      runtime: 'deepseek',
+      words: 'Hello! What should we build?',
+    });
+    expect(fake.starts).toEqual([
+      {
+        requestId: 'request-1',
+        body: {
+          runtime: '/bin/deepseek',
+          folder: '/home/sam/my-first-ferret-project',
+          mode: 'interactive',
+          prompt: HELLO,
+        },
+      },
+    ]);
+  });
+
+  it('becomes the default only when the default there cannot start', async () => {
+    const old = (available: boolean) => helloMachine({ defaultRuntime: 'mine', others: [{ name: 'mine', available }] });
+    const [working, broken, none] = [old(true), old(false), helloMachine()];
+    for (const fake of [working, broken, none]) await hello(fake);
+    expect([working.defaults, broken.defaults, none.defaults]).toEqual([[], ['deepseek'], ['deepseek']]);
+  });
+
+  it.each([
+    ['question', 'What should we build?'],
+    ['recovered', 'Hello!'],
+  ] as const)('a %s is an answer too', async (how, words) => {
+    expect((await hello(helloMachine({ hello: how }))).words).toBe(words);
+  });
+
+  it.each([
+    ['reported', 'There is no money left on your DeepSeek account.'],
+    ['error', 'DeepSeek answered with an error: the request was refused'],
+    ['stopped', 'Claude Code stopped before DeepSeek answered.'],
+  ] as const)('a first ferret that %s is a failure in one sentence, never an answer', async (how, words) => {
+    const failed = await hello(helloMachine({ hello: how })).catch((cause: unknown) => cause);
+    expect(failed).toBeInstanceOf(FirstFerretFailed);
+    expect((failed as Error).message).toContain(words);
+  });
+});

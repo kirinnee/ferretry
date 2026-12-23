@@ -303,10 +303,12 @@ export class SessionTransport implements DaemonTransport {
   /** The lane's live request session, or a new one when the last ended (a lease ran out, the carrier dropped). */
   #requestSession(lane: RequestLane): Promise<OpenedSession> {
     const current = this.#sessions.get(lane);
-    if (current !== undefined) {
-      return current.then(opened => (opened.session.live() ? opened : this.#fresh(lane)));
-    }
-    return this.#fresh(lane);
+    if (current === undefined) return this.#fresh(lane);
+    return current.then(opened => {
+      if (opened.session.live()) return opened;
+      // Every read that waited on the session that ended comes here at once: the first opens the next one, the rest share it.
+      return this.#sessions.get(lane) === current ? this.#fresh(lane) : this.#requestSession(lane);
+    });
   }
 
   /** The claim the next session proves: read again per session when a reader was given. */

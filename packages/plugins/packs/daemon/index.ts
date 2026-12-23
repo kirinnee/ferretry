@@ -436,7 +436,10 @@ export default implementDaemon(manifest, {
           );
           if (scratch !== undefined) return scratch;
           const parent = limitedParent(input);
-          return startDecision(parent === undefined ? undefined : await packFerrets.parent(parent), config().limits);
+          return startDecision(
+            parent === undefined ? undefined : await packFerrets.parent(parent, input.ferret),
+            config().limits,
+          );
         },
         // What a ferret is TOLD about Pack mode, decided at every launch. The learning miner, the clean-up ferret and a
         // warden's lineage are never told (today's `ordinaryFerret`), so none of them can start helpers unattended.

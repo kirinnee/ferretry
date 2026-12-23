@@ -43,7 +43,7 @@ function gated() {
     if (request.path === '/v1/board') return json({ cards: [] });
     return json({ error: 'No such thing.', code: 'not_found' }, 404);
   });
-  const client = new DaemonClient({ transport, surfaces: compiled });
+  const client = new DaemonClient({ transport, surfaces: compiled, openingGraceMs: 0 });
   return { gate, transport, client };
 }
 

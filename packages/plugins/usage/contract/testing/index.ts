@@ -52,6 +52,7 @@ export function fakeUsage(options: { readonly paused?: readonly LoginPause[] } =
   });
   return {
     reminderTimeZone: async () => 'UTC',
+    reportedTimeZone: () => undefined,
     headroomPercent: async () => undefined,
     feed: async (): Promise<UsageFeedView> => ({ stale: true, accounts: [] }),
     paneLimits: async () => [],

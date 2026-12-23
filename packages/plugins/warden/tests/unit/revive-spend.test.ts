@@ -17,12 +17,13 @@ describe('spend cap first', () => {
     // Arrange
     const held = facts({
       level: 'over_trigger',
+      timeZone: 'America/Los_Angeles',
       daily: { level: 'over_trigger', resetsAt: '2026-12-20T08:00:00.000Z' },
     });
 
     // Act / Assert
     should(spendHeldReason(held, 'work')).equal(
-      'its login cred-1 is over its daily budget, which resets at 2026-12-20T08:00:00.000Z',
+      'its login cred-1 is over its daily budget, which resets at Sun 12:00 AM PST',
     );
     should(spendHeldReason(held, 'work-w')).not.equal(undefined);
   });
@@ -31,12 +32,37 @@ describe('spend cap first', () => {
     // Arrange
     const held = facts({
       level: 'over_hard',
-      daily: { level: 'ok', resetsAt: 'd' },
-      weekly: { level: 'over_hard', resetsAt: 'w' },
+      daily: { level: 'ok', resetsAt: '2026-12-20T08:00:00.000Z' },
+      weekly: { level: 'over_hard', resetsAt: '2026-12-21T00:00:00.000Z' },
     });
 
     // Act / Assert
-    should(spendHeldReason(held, 'work')).equal('its login cred-1 is over its weekly budget, which resets at w');
+    should(spendHeldReason(held, 'work')).equal(
+      'its login cred-1 is over its weekly budget, which resets at Mon, Dec 21, 12:00 AM UTC',
+    );
+  });
+
+  it('should say the end in the owner’s reported zone, else the budget’s zone, else UTC (named)', () => {
+    // Arrange: a daily budget counted in Los Angeles, over its trigger, resetting 2026-12-20 08:00 UTC.
+    const held = facts({
+      level: 'over_trigger',
+      timeZone: 'America/Los_Angeles',
+      daily: { level: 'over_trigger', resetsAt: '2026-12-20T08:00:00.000Z' },
+    });
+    const noZone = facts({
+      level: 'over_trigger',
+      daily: { level: 'over_trigger', resetsAt: '2026-12-20T08:00:00.000Z' },
+    });
+
+    // Act / Assert
+    should(spendHeldReason({ ...held, reportedZone: 'Asia/Singapore' }, 'work')).equal(
+      'its login cred-1 is over its daily budget, which resets at Sun 4:00 PM GMT+8',
+    );
+    should(spendHeldReason(held, 'work')).endWith('which resets at Sun 12:00 AM PST');
+    should(spendHeldReason(noZone, 'work')).endWith('which resets at Sun 8:00 AM UTC');
+    should(spendHeldReason({ ...noZone, reportedZone: 'Asia/Singapore' }, 'work')).endWith(
+      'which resets at Sun 4:00 PM GMT+8',
+    );
   });
 
   it('should still hold when no period can be named', () => {

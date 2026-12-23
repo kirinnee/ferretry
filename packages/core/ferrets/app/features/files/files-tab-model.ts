@@ -43,6 +43,11 @@ export interface OpenFileTab {
    * remembered view is rendered Markdown or a diff. Clearing it restores `view`.
    */
   readonly selection?: FileLineSelection;
+  /**
+   * A heading a link asked for (`other.md#intro`): the rendered Markdown scrolls to it once drawn, ONCE per request. An object so
+   * that asking again for the same heading is a new request.
+   */
+  readonly heading?: { readonly id: string } | undefined;
 }
 
 /** A programmatic open request from whichever surface holds the Files pane. */

@@ -126,11 +126,20 @@ export const resolveFilePaths = async (
 export const openReferencedFile = (
   fileOpen: FerretsFileOpen,
   ferretId: string,
-  reference: { readonly path: string; readonly line?: number | undefined; readonly endLine?: number | undefined },
-): boolean =>
-  reference.line === undefined
+  reference: {
+    readonly path: string;
+    readonly line?: number | undefined;
+    readonly endLine?: number | undefined;
+    readonly heading?: string | undefined;
+  },
+): boolean => {
+  const selection =
+    reference.line === undefined
+      ? undefined
+      : { line: reference.line, ...(reference.endLine === undefined ? {} : { endLine: reference.endLine }) };
+  // Each argument is passed ONLY when there is one, so a provider from before it existed is called exactly as it always was.
+  if (reference.heading !== undefined) return fileOpen.open(ferretId, reference.path, selection, reference.heading);
+  return selection === undefined
     ? fileOpen.open(ferretId, reference.path)
-    : fileOpen.open(ferretId, reference.path, {
-        line: reference.line,
-        ...(reference.endLine === undefined ? {} : { endLine: reference.endLine }),
-      });
+    : fileOpen.open(ferretId, reference.path, selection);
+};
