@@ -32,6 +32,9 @@ const stateOf = (reply: ReplyVoiceView | null): ReplyVoiceState => ({
   recheck: () => undefined,
 });
 
+/** The route of a request: the path before its query (every call asks for the newer fields with ?detail=1). */
+const routeOf = (path: string): string => path.split('?')[0] ?? '';
+
 describe('<ReplyVoiceRow>', () => {
   it('says the model and where it runs: "Kokoro 82M · runs on <machine>"', async () => {
     const mounted = await mount(<ReplyVoiceRow state={stateOf(view())} speechReady={false} />);
@@ -81,7 +84,7 @@ describe('Voice mode settings with a stored ElevenLabs key', () => {
         asked.push(path);
         if (path.startsWith('/v1/config/file?'))
           return schema.parse({ text: 'replyVoice:\n  provider: elevenlabs\n', etag: 'one' });
-        if (path in answers) return schema.parse(answers[path]);
+        if (routeOf(path) in answers) return schema.parse(answers[routeOf(path)]);
         throw new Error('not in this fake');
       },
     };
@@ -131,7 +134,7 @@ describe('Voice mode settings: what the reply voice row says is in use', () => {
     const client = {
       request: async (path: string, schema: { parse: (value: unknown) => unknown }) => {
         if (path.startsWith('/v1/config/file?')) return schema.parse({ text: fileText, etag: 'one' });
-        if (path in answers) return schema.parse(answers[path]);
+        if (routeOf(path) in answers) return schema.parse(answers[routeOf(path)]);
         throw new Error('not in this fake');
       },
     };

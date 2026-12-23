@@ -342,18 +342,23 @@ function tierOf(record: SendRecord): SendEvidence['tier'] {
 }
 
 function kindOf(input: ObservedHumanInput): SendEvidence['kind'] {
+  if (!hasRecordShapes(input)) return 'chat.user';
   return byRecordedHarness(input.harness, {
     claude: () => (input.proof === 'native-queue-drain' ? 'queued_command' : 'chat.user'),
     codex: () => 'response_item',
   });
 }
 
+/** Whether the input's harness is one whose record shapes this policy knows (Claude's, Codex's). */
+const hasRecordShapes = (input: ObservedHumanInput): boolean => isRecordedHarness(recordedHarnessOf(input.harness));
+
 /**
- * An input proves a send only when its harness is one whose record shapes this policy knows. A third harness's parser
- * may emit one, and it is not read as Claude's: it proves nothing, so the send is judged on the inputs that do and an
- * unproven send ends unconfirmed (never "delivered" on a guess).
+ * A user record proves a send whichever harness wrote it: its reader said a person's words entered the conversation. Without
+ * that, every send to our own agent or dsh stayed unproven, and the next message waited for its deadline (60 s, measured
+ * 2026-12-22). The queue records are shapes of their own, so those of a harness this policy does not know prove nothing.
  */
-const isReadableInput = (input: ObservedHumanInput): boolean => isRecordedHarness(recordedHarnessOf(input.harness));
+const isReadableInput = (input: ObservedHumanInput): boolean =>
+  input.proof === 'normal-user-record' || hasRecordShapes(input);
 
 /**
  * The earliest instant a transcript input may count as this send's: a repair of text the harness took back sets a

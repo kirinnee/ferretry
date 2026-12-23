@@ -99,6 +99,12 @@ describe('the session fold', () => {
     });
   });
 
+  test('a prompt on its way makes the session busy and records nothing of it; what was being said is closed first', () => {
+    expect(fold([{ t: 'prompt-begun', at: AT }])).toMatchObject({ view: { phase: 'busy' }, records: [] });
+    const { records } = fold([chunk('half said'), { t: 'prompt-begun', at: AT }]);
+    expect(records.map(record => record.kind)).toEqual(['assistant']);
+  });
+
   test('an exited session stays exited when a late prompt result arrives', () => {
     const view = fold([
       { t: 'prompt-sent', at: AT, text: 'q' },

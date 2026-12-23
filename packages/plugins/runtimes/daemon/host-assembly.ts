@@ -46,6 +46,7 @@ import { writeAllConfigWriter } from './adapters/config-write-all.ts';
 import { credentialMounts, FleetDisk, sourceMounts } from './adapters/fleet-disk.ts';
 import { FleetManifestUnreadableError, manifestIsUnreadable, readFleetManifest } from './adapters/manifest-file.ts';
 import type { RuntimeLaunchFactsSource } from './lib/launch-gate.ts';
+import { launchModelEnvironment } from './lib/launch-model.ts';
 import type { AdapterHost } from './adapters/ports.ts';
 import { refuseBeforeWriting, runtimesConfigFiles } from './adapters/runtimes-config-files.ts';
 import { fleetMounts, harnessMounts, rootHostFiles } from './adapters/root-host-files.ts';
@@ -198,8 +199,9 @@ export function endedSeams(
 /**
  * What a launch of a published runtime needs of it (`lib/launch-gate.ts`): its kind, its compaction trigger and the
  * model windows that cap it, all from the published manifest in ONE publication read ({@link FleetPublication.reading}),
- * so an apply cannot land between two reads. A runtime matches by name or by id. It reads no login environment and no
- * `fixed.json`: a project's own Claude settings win over a login's variables (docs/secrets.md).
+ * so an apply cannot land between two reads. A runtime matches by name or by id. Of the login's environment it takes the
+ * model names alone (`lib/launch-model.ts`), and it reads no `fixed.json`: a project's own Claude settings win over a
+ * login's variables (docs/secrets.md).
  */
 export function launchFactsSource(
   kernel: Pick<KernelPorts, 'roots'>,
@@ -217,8 +219,10 @@ export function launchFactsSource(
           const published = manifest?.runtimes.find(row => row.name === runtime || row.id === runtime);
           const account = manifest?.accounts.find(row => row.id === published?.id);
           if (published === undefined || account === undefined) return undefined;
+          const modelEnv = launchModelEnvironment(account);
           return {
             kind: account.kind,
+            ...(modelEnv === undefined ? {} : { modelEnv }),
             ...(typeof account.compactAt === 'number' ? { compactAt: account.compactAt } : {}),
             ...(account.autoRefusal === undefined ? {} : { autoRefusal: account.autoRefusal }),
             windows: {

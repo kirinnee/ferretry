@@ -1,14 +1,26 @@
-import { type BoundTranscriptReader, isRecordedHarness, recordedHarnessOf } from '@ferretry/core-ferrets/contract';
+import {
+  type BoundTranscriptReader,
+  isRecordedHarness,
+  recordedHarnessOf,
+  type TranscriptEntry,
+} from '@ferretry/core-ferrets/contract';
 import { instantFromEpochMs } from '@ferretry/std';
-import { inputObserverFor, observedInputsOf } from '../../reader/adapters/input-proof.ts';
+import { inputObserverFor, observedInputsOf, userInputOf } from '../../reader/adapters/input-proof.ts';
 import type { TranscriptHarness } from '../../reader/lib/transcript/types.ts';
-import type { SendEvidenceReading, SendEvidenceSource } from '@ferretry/core-mailbox/contract';
+import { harnessFamily, type SendEvidenceReading, type SendEvidenceSource } from '@ferretry/core-mailbox/contract';
 
 /** A ferret's conversation as its harness plugin reads it: which harness wrote it, and the reader bound to the ferret. */
 interface EvidenceTranscript {
   readonly harness: TranscriptHarness;
   readonly reader: Pick<BoundTranscriptReader, 'read' | 'readCovering'>;
 }
+
+/**
+ * The name a harness's evidence goes by: its family, else its own key, whose evidence proves arrival and never absence. A key that
+ * is spelled as a family word it does not belong to has no evidence at all: read as that family, its absence would be proof.
+ */
+export const evidenceName = (key: string): TranscriptHarness | undefined =>
+  harnessFamily(key) ?? (isRecordedHarness(key) ? undefined : key);
 
 /** The ferret's transcript, or nothing when this daemon does not know the ferret. */
 export type EvidenceTranscripts = (ferret: string) => Promise<EvidenceTranscript | undefined>;
@@ -51,11 +63,17 @@ export class EntriesSendEvidence implements SendEvidenceSource {
     if (reading === undefined) return { readable: false, inputs: [] };
     const { entries, covered } = reading;
     if (entries.length === 0) return { readable: false, unbound: true, inputs: [] };
-    // A harness with no input observer proves nothing: the send is not called delivered or lost on a guess.
-    if (!isRecordedHarness(recordedHarnessOf(transcript.harness))) return { readable: false, inputs: [] };
+    const recent = (entry: TranscriptEntry): boolean => !Number.isFinite(from) || Date.parse(entry.at) >= from;
+    // A tool with no input observer: its user entries prove what ARRIVED (or every later message waits behind this one until
+    // the deadline). What is not there proves nothing: how the tool records an input is not known, so it is never typed again.
+    if (!isRecordedHarness(recordedHarnessOf(transcript.harness)))
+      return {
+        readable: false,
+        inputs: entries.flatMap(entry => (recent(entry) ? userInputOf(transcript.harness, entry) : [])),
+      };
     const observer = inputObserverFor(transcript.harness);
     const inputs = entries.flatMap((entry, ordinal) =>
-      Number.isFinite(from) && Date.parse(entry.at) < from ? [] : observedInputsOf(observer, entry, ordinal),
+      recent(entry) ? observedInputsOf(observer, entry, ordinal) : [],
     );
     return { readable: covered, inputs };
   }
