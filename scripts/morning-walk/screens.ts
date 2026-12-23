@@ -804,6 +804,15 @@ async function s6(rig: Rig, w: World): Promise<void> {
             .catch(() => ''),
         );
         api.seen(`[${p.tag}] command tree text: ${tree.slice(0, 400) || '(none)'}`);
+        {
+          const st = await rig
+            .fy(w.m, ['daemon', 'status'])
+            .catch(() => ({ out: '', err: 'fy daemon status failed', code: 1 }));
+          const load = existsSync('/proc/loadavg') ? readFileSync('/proc/loadavg', 'utf8').trim() : '?';
+          api.seen(
+            `[${p.tag}] at the tree: server load average ${load}; fy daemon status says: ${flat(`${st.out} ${st.err}`).slice(0, 360)}`,
+          );
+        }
         api.check(
           /nix|bun|tsc/u.test(tree),
           `[${p.tag}] the command tree, once unfolded, shows commands of the nested run (it names: ${['nix', 'bun', 'tsc'].filter(x => tree.includes(x)).join(', ') || 'none of nix, bun, tsc'}; word order not judged)`,
@@ -2226,6 +2235,21 @@ async function s28(rig: Rig, w: World): Promise<void> {
             }
           }
           const nG = Number(process.env.MW_S28_NG ?? (slow ? '10' : '40'));
+          // websocket opens and closes on the typing page, per round
+          let wsOpen = 0;
+          let wsClose = 0;
+          const hook = (p: typeof w.desk): void => {
+            p.page.on('websocket', ws => {
+              wsOpen += 1;
+              ws.on('close', () => {
+                wsClose += 1;
+              });
+            });
+          };
+          hook(w.desk);
+          const wsCount = (): string => `${String(wsOpen)}/${String(wsClose)}`;
+          let enterTested = 0;
+          const enterNotes: string[] = [];
           const beforeG = recorded().length;
           let back = 0;
           let backOther = 0;
@@ -2247,6 +2271,7 @@ async function s28(rig: Rig, w: World): Promise<void> {
             await w.desk.page.keyboard.press('Enter');
             let seenHere = '';
             let seenOther = '';
+            const wsBefore = wsCount();
             const t0 = Date.now();
             while (Date.now() - t0 < 2000) {
               await sleep(100);
@@ -2260,10 +2285,36 @@ async function s28(rig: Rig, w: World): Promise<void> {
             if (seenHere !== '') back += 1;
             if (seenOther !== '') backOther += 1;
             if (process.env.MW_S28_GLATE === '1' && twoG) {
-              // look again 8 s later: does it leave by itself?
-              await sleep(8000);
+              // look again at 5 s, 10 s and 15 s after the second Enter: does it leave by itself?
+              await sleep(3000);
+              const at5 = (await boxWords(w.phone)).trim();
+              await sleep(5000);
+              const at10 = (await boxWords(w.phone)).trim();
+              await sleep(5000);
               const lateOther = (await boxWords(w.phone)).trim();
               const lateHere = (await boxWords(w.desk)).trim();
+              if (seenOther !== '') {
+                if (oddG.length < 8)
+                  oddG.push(
+                    `#${String(n)} other page box: at 2 s "${seenOther.slice(0, 24)}", 5 s "${at5.slice(0, 24)}", 10 s "${at10.slice(0, 24)}", 15 s "${lateOther.slice(0, 24)}"; websockets opened/closed on the typing page since the first Enter: ${wsCount()} (before: ${wsBefore})`,
+                  );
+                if (enterTested < 5) {
+                  api.picture(await rig.shot(w.phone, `S28-G2-hit-${String(n)}-other`));
+                  api.picture(await rig.shot(w.desk, `S28-G2-hit-${String(n)}-typing`));
+                  if (lateOther !== '') {
+                    // would an Enter there send it? count the records of exactly those words before and after
+                    enterTested += 1;
+                    const countOf = (): number => recorded().filter(r => r.message.trim() === second).length;
+                    const before = countOf();
+                    await boxClick(w.phone);
+                    await w.phone.page.keyboard.press('Enter');
+                    await sleep(4000);
+                    enterNotes.push(
+                      `#${String(n)}: after an Enter on the other page the words "${second}" are recorded ${String(countOf())}x (before: ${String(before)}x)`,
+                    );
+                  }
+                }
+              }
               if ((seenOther !== '' || seenHere !== '') && oddG.length < 8)
                 oddG.push(
                   `#${String(n)} 10 s later: typing page "${lateHere.slice(0, 30)}", other page "${lateOther.slice(0, 30)}"`,
@@ -2296,7 +2347,7 @@ async function s28(rig: Rig, w: World): Promise<void> {
             } else if (oddRec.length < 5)
               oddRec.push(`"${first}" x${String(fi.length)}, "${second}" x${String(se.length)}`);
           }
-          const lineG = `S28 series ${series} (${twoG ? 'two pages' : 'one page'}${slow ? ', SLOW line (Chrome latency 1.5 s on every page request; reach to the daemon session not proved)' : ''}; two sends within one second: first words, Enter, second words, Enter; second words begin with the SAME letters in half of the rounds; ${String(nG)} rounds): box NOT empty 2 s after the second Enter (typing page): ${String(back)}${twoG ? `, other page: ${String(backOther)}` : ''}; both messages recorded once and whole: ${String(onceG)} of ${String(nG)}; in order: ${String(inOrder)} of ${String(nG)}${process.env.MW_S28_GLATE === '1' ? `; STILL there 10 s after the second Enter: ${String(backLate)}` : ''}${oddG.length > 0 ? `; first hits: ${oddG.join(' // ')}` : ''}${oddRec.length > 0 ? `; record odd: ${oddRec.join(' // ')}` : ''}`;
+          const lineG = `S28 series ${series} (${twoG ? 'two pages' : 'one page'}${slow ? ', SLOW line (Chrome latency 1.5 s on every page request; reach to the daemon session not proved)' : ''}; two sends within one second: first words, Enter, second words, Enter; second words begin with the SAME letters in half of the rounds; ${String(nG)} rounds): box NOT empty 2 s after the second Enter (typing page): ${String(back)}${twoG ? `, other page: ${String(backOther)}` : ''}; both messages recorded once and whole: ${String(onceG)} of ${String(nG)}; in order: ${String(inOrder)} of ${String(nG)}${process.env.MW_S28_GLATE === '1' ? `; STILL there 15 s after the second Enter: ${String(backLate)}; Enter tests on the other page: ${enterNotes.join(' // ') || 'none (no hit that stayed)'}` : ''}${oddG.length > 0 ? `; first hits: ${oddG.join(' // ')}` : ''}${oddRec.length > 0 ? `; record odd: ${oddRec.join(' // ')}` : ''}`;
           if (back > 0 || backOther > 0 || onceG < nG || inOrder < nG) api.broken(lineG);
           else api.seen(lineG);
           continue;
