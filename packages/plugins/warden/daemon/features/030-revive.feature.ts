@@ -69,9 +69,9 @@ function register({
         {
           title: 'Warden cannot read its restart notes',
           subject: 'The file that records which ferrets to bring back after a restart cannot be read.',
-          why: 'After a restart of this computer, ferrets are not started again by themselves for now.',
+          why: 'Some ferrets may stay stopped after a restart. Have a look at them.',
           context:
-            'Ferrets that crash are still brought back.\nThe file is `boot-recovery.json` in Warden’s state folder.\nNew restart recoveries are kept until it can be read.',
+            'The Warden cannot bring back the ferrets from its notes until it can read them.\nFerrets that crash are still brought back.\nThe file is `boot-recovery.json` in Warden’s state folder.',
           howToResolve: 'Repair or remove the unreadable `boot-recovery.json` in Warden’s state folder.',
         },
         ['boot-recovery'],
