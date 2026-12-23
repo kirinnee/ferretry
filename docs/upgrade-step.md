@@ -83,44 +83,55 @@ Design: `docs/design/redesign.md` §9.1 rule 3 and §9.3.
 
 ## The schema record: a changed schema without a step is red
 
-`scripts/validate/store-schemas.ts` runs in `fy check` (and so in the `a-rebuild-checks` hook and preflight). The incident it
-exists for: a word added to `ROUND_RUN_STATES` changed a CHECK inside `loops.sqlite`'s schema list, the stored schema hash no
-longer matched, and every existing file was `damaged` (`StoreDamagedError`), because no step was written. From the day the
+`scripts/validate/store-schemas.ts` runs in `fy check` (so in the `a-rebuild-checks` hook and preflight). The incident it
+exists for: a word added to `ROUND_RUN_STATES` changed a CHECK inside `loops.sqlite`'s schema list, the stored schema hash
+no longer matched, and every existing file was `damaged` (`StoreDamagedError`), because no step was written. From the day the
 owner's data is never wiped, that cannot reach a release.
 
-`config/store-schemas.tsv` has one row per stored file whose schema can be hashed: `id` (`<name>:<path>` of its `defineState`),
-`kind`, `format`, `statements`, `hash`, and `covered` (how the last change was covered). The hash is **computed**, never typed:
+`config/store-schemas.tsv` has one row per declared stored file: `id` (`<package id>:<path>` of its `defineState`; the path, not
+the def's name, so a rename keeps its history), `kind`, `format`, `statements`, `hash`, and `covered` (how the last change was
+covered). The hash is **computed**, never typed:
 
 - **sqlite:** the kernel's own `schemaHash` (the value stored in the file's `meta` and compared on open) over the list the file's
   worker serves with, plus the step's `add`. The worker modules are read through the kernel's `takeServed`, so a CHECK built
   from a contract list is in the hash exactly as it is in the file.
 - **`json` / `jsonl` with a zod `schema`:** sha-256 of the canonical JSON Schema of the reader's input side (`.strict()`, enums,
-  literals, defaults, `format` fields). There is no kernel hash for a document, so this is the one hash the check defines.
+  literals, defaults, `format` fields). There is no kernel hash for a document, so this is the one hash the check defines. The
+  conversation `*.jsonl` files carry no `schema` on their defs (a schema there would change the reader), so the check hashes the
+  line schema `LINE_SCHEMAS` names for each.
 
 The check says:
 
 1. **The record is the code.** A new store, a changed hash or a changed `format` with the row left behind is red, naming the
    store, the recorded and the new hash. `bun scripts/validate/store-schemas.ts --write` rewrites the record.
-2. **A change must be covered, judged against the base branch's record** (the same `origin/rebuild/5.0-after` merge-base as
-   `upgrade-fixture`; skipped, and said nowhere, when the base has no record yet). Covered is exactly one of:
-   - `tail`: a sqlite list that only APPENDED statements (the old list is a prefix of the new one, same format). The kernel builds
-     the tail in the worker after open.
-   - `earlier`: an edited statement whose old plugin list the worker registers as `earlier` (it rebuilds such a file at open).
-   - `step <from>→<format>` / `none`: `format` went up and the def carries `upgrade: { from, run | add }` or `{ none }`.
+2. **A change must be covered, judged against the base branch's record** (the merge-base with `origin/rebuild/5.0-after`, or
+   `FY_CHECK_BASE`; a shallow clone reads the ref's tip; a base the checkout does not hold compares nothing locally and
+   **fails the job in GitHub Actions**; a base with no record yet, the change that introduced the file, compares nothing).
+   - **A sqlite file is covered only if the KERNEL opens the old file.** The check builds the old file in memory (the recorded
+     list is a prefix of the new one, or an `earlier` list) and runs the kernel's own `openSchema` on it with the new list, then
+     every deferred statement. What the kernel refuses is red here with the kernel's sentence. So: `tail` is statements
+     APPENDED at the same format that the kernel builds (CREATE TABLE/INDEX/VIEW/TRIGGER, one statement, no comment; an `ALTER`,
+     an `INSERT` or a commented CREATE is refused); `step <from>→<format>` is the format up by one, a real `upgrade: { from, add }`
+     and the old list a PREFIX of the new one (an edited CHECK with a format bump and an `add` is refused: the kernel says
+     `damaged`); `earlier` is an edit whose old plugin list the worker registers, matched by the hash of that list ALONE (never
+     with the step's `add`), with a non-empty `rebuild`, a test in the worker's package that names the old hash, and a rebuild
+     that leaves the tables, columns and indexes a fresh file has. `upgrade: { none }` is refused on a sqlite file: it has no wipe
+     path.
+   - **A document** needs `format` up by one and the def's `upgrade` (`{ from, run }`, or `{ none }` which a reviewer reads).
+   - Anything else is red. **There is no "compatible" marker and no escape hatch**: adding an optional field to a document is a
+     hash change too and takes a format bump with a step (an identity `run` is a step). `--write` refuses a change this rule
+     refuses, so it cannot be used to launder one. A row may not leave the record while its store is declared.
+3. **A store the check cannot hash is a recorded gap, never silence.** Its row has kind `uncovered` and the reason; a NEW such
+   store is red until the row is committed on purpose, a hashed store that stops being hashable (a worker module no longer
+   readable) is red, and so is one the base had hashed. `bun scripts/validate/store-schemas.ts --list` prints them. **Declared
+   gap:** a change to the shape of an `uncovered` file is not caught. Giving its def a zod `schema` (or exporting it) closes it.
+   `sqlite-cache` (dropped and rebuilt), `secret` and `opaque` files carry nothing an upgrade could keep and have no row.
 
-   Anything else is red, with a sentence that points here. **There is no "compatible" marker and no escape hatch**: adding an
-   optional field to a document is a hash change too, and it takes a format bump with a step (an identity `run` is a step).
-   `--write` refuses a change this rule refuses, so it cannot be used to launder one.
+**Declared gap, document hash:** the hash is of the JSON Schema, so a `.refine()`, `.superRefine()`, `.transform()` or
+`z.custom()` is invisible to it: a change to only such a check does not move the hash. A step is still needed when it narrows what
+old files hold; the check cannot see that.
 
-3. **A store the check cannot hash is listed, never hidden.** `bun scripts/validate/store-schemas.ts --list` prints every
-   `UNCOVERED` store with its reason: a def with no zod `schema`, a def its module does not export, a sqlite file no worker serves.
-   These are a **declared gap**: a change to their shape is not caught. Giving the def a `schema` (or exporting it) closes the gap.
-   `sqlite-cache` (dropped and rebuilt), `secret` and `opaque` files carry nothing an upgrade could keep and are not listed.
-
-Way forward only: old data read by new code. Nothing checks that an old release can read a newer file; the product does not support that.
-The two sqlite files the Tail host keeps (`tails.sqlite`, `launches.sqlite`) are declared in the check itself because no
-`defineState` names them; they have no `format`, so only appending is covered.
-
-The base record is read from the merge-base with `origin/rebuild/5.0-after` (or `FY_CHECK_BASE`); a shallow clone has no merge-base, so
-the ref's own tip is read. A base the checkout does not hold compares nothing locally and **fails the job in GitHub Actions**. A step
-upgrades from `format - 1` only: a record at format 1 and code at 3 is refused (`too_old`), unless the def says `{ none }`.
+Way forward only: old data read by new code. Nothing checks that an old release can read a newer file; the product does not
+support that. The two sqlite files the Tail host keeps (`tails.sqlite`, `launches.sqlite`) are declared in the check itself because
+no `defineState` names them; they have no `format`, so only appending (columns included, as the host opens them) is covered.
+A step upgrades from `format - 1` only: a record at format 1 and code at 3 is refused (`too_old`), unless the def says `{ none }`.
