@@ -136,7 +136,7 @@ describe('the words come from the guard and follow the pressure', () => {
   test('what Ferretry did is read from the hold, never assumed', async () => {
     const { request } = await lasting({ shedOptional: false, holdStarts: false, reason: 'healthy' }, { disk: 0.03 });
     expect(request.why).not.toContain('holding new automatic ferret starts');
-    expect(request.why).toContain('Nothing was held back yet');
+    expect(request.why).toContain('New automatic starts are still allowed');
   });
 
   test('disk and memory together are one item that names both', async () => {

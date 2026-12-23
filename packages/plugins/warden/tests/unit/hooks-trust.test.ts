@@ -103,6 +103,9 @@ describe('the notice about Codex trusting Ferretry’s hooks', () => {
       context: [worst.subject, worst.context].join('\n\n'),
       howToResolve: worst.howToResolve,
     });
+    // The whole login is the first line of the details, however long it is.
+    const login = 'a-very-long-login-name-that-keeps-going@example.test-and-more-and-more';
+    should(worst.context?.split('\n')[0]).equal(`Login: \`${login}\``);
     should(hooksTrustRef('a b/c')).equal('warden:hooks-trust:a_b_c');
   });
 

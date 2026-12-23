@@ -92,7 +92,7 @@ function wordsOf(now: Reading): MachineRaise {
   }
   const did = now.holdStarts
     ? 'Ferretry is holding new automatic ferret starts. Free some room to get them going.'
-    : 'Nothing was held back yet. Free some room before it does.';
+    : 'New automatic starts are still allowed. Free some room before they stop.';
   const context = [
     now.holdStarts ? 'A ferret you start yourself still goes through.' : undefined,
     now.shedOptional ? 'Warden paused its extra checks.' : undefined,
