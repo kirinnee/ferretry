@@ -1,10 +1,13 @@
 /**
  * Native Codex readings for Warden (pieces 25/21), carried by the same caller-authenticated core route as Claude.
- * These are per-launch config overrides: no runtime component, owner home or project file is rewritten, and ordinary
- * Codex hook review still applies, so a launch adds them only once the owner said yes (`signalHooksTrusted`). Sources: codex rust-v0.170.0 hooks/src/lib.rs and learn.chatgpt.com/docs/hooks.
+ * These are per-launch config overrides: no runtime component, owner home or project file is rewritten.
+ * Codex runs a hook only once it is trusted, so the same override carries the trust entry of these four texts and of nothing
+ * else (owner's yes, 2026-12-22; docs/harness-dialogs.md). Ordinary Codex hook review still applies to every other hook.
+ * Sources: codex rust-v0.170.0 hooks/src/lib.rs, hooks/src/engine/discovery.rs, hooks/src/config_rules.rs and learn.chatgpt.com/docs/hooks.
  * Codex has no Notification/idle hook. Stop means turn-done, never a fabricated waiting-idle reading. Its PostCompact
  * is the exact completion event, unlike Claude's SessionStart:compact. The shared contract has no start/tool kind yet.
  */
+import { createHash } from 'node:crypto';
 import type { FerretSignalKind } from '@ferretry/core-ferrets/contract';
 import { launchFlagsKept } from '../../contract/index.ts';
 import { tomlInline } from './toml.ts';
@@ -22,7 +25,8 @@ export const codexSignalCommand = (kind: FerretSignalKind): string =>
     'exit 0',
   ].join('\n');
 
-const report = (kind: FerretSignalKind) => ({ hooks: [{ type: 'command', command: codexSignalCommand(kind) }] });
+const report = (kind: FerretSignalKind) =>
+  ({ hooks: [{ type: 'command', command: codexSignalCommand(kind) }] }) as const;
 
 /** Only native events: PermissionRequest observes the prompt and prints no approval decision. */
 export const CODEX_SIGNAL_HOOKS = {
@@ -31,6 +35,48 @@ export const CODEX_SIGNAL_HOOKS = {
   PreCompact: [report('compaction-start')],
   PostCompact: [report('compaction-done')],
 } as const;
+
+type SignalEvent = keyof typeof CODEX_SIGNAL_HOOKS;
+
+/** How Codex spells each event inside a trust entry (hooks/src/lib.rs, `hook_event_key_label`). */
+const EVENT_LABELS: Readonly<Record<SignalEvent, string>> = {
+  Stop: 'stop',
+  PermissionRequest: 'permission_request',
+  PreCompact: 'pre_compact',
+  PostCompact: 'post_compact',
+};
+
+/** Where Codex says a hook given on the command line was declared. */
+const SESSION_FLAGS = '/<session-flags>/config.toml';
+
+/**
+ * Codex's hash of one hook: SHA-256 of its normalised definition as JSON with sorted keys (config/src/fingerprint.rs), an absent
+ * timeout read as 600 s. Computed from OUR text, never copied from an answer of Codex's: a hash that was read back would approve
+ * whatever stood there.
+ */
+const trustedHash = (event: SignalEvent, command: string): string => {
+  const definition = {
+    event_name: EVENT_LABELS[event],
+    hooks: [{ async: false, command, timeout: 600, type: 'command' }],
+  };
+  return `sha256:${createHash('sha256').update(JSON.stringify(definition), 'utf8').digest('hex')}`;
+};
+
+const commandOf = (event: SignalEvent): string => CODEX_SIGNAL_HOOKS[event][0].hooks[0].command;
+
+const signalEvents = Object.keys(CODEX_SIGNAL_HOOKS) as SignalEvent[];
+
+/** The four trust entries, given how many hook groups of the person's stand before ours on each event. */
+const signalHookTrust = (
+  groupsBefore: (event: SignalEvent) => number,
+): Readonly<Record<string, { readonly trusted_hash: string }>> =>
+  Object.fromEntries(
+    signalEvents.map(event => [
+      `${SESSION_FLAGS}:${EVENT_LABELS[event]}:${String(groupsBefore(event))}:0`,
+      // Only the hash, never `enabled`: Codex merges the entry field by field, so a person's own "off" stays off.
+      { trusted_hash: trustedHash(event, commandOf(event)) },
+    ]),
+  );
 
 const table = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value) && !(value instanceof Date);
@@ -75,10 +121,11 @@ export const codexSignalArguments = (version: string | undefined, flags: readonl
   // File hooks already run from their own layer; copying them here leaks commands into argv and runs them twice.
   const hooks = settingsHooks(flags);
   if (hooks === undefined) return [];
-  const combined = { ...hooks };
-  for (const [event, groups] of Object.entries(CODEX_SIGNAL_HOOKS)) {
-    combined[event] = [...((hooks[event] as readonly unknown[] | undefined) ?? []), ...groups];
-  }
+  const theirs = (event: SignalEvent) => (hooks[event] as readonly unknown[] | undefined) ?? [];
+  const combined: Record<string, unknown> = { ...hooks };
+  for (const event of signalEvents) combined[event] = [...theirs(event), ...CODEX_SIGNAL_HOOKS[event]];
+  // Inside the one `hooks` table: `-c hooks.state."…"` would be split at every dot of the key.
+  combined.state = signalHookTrust(event => theirs(event).length);
   try {
     const assignment = `hooks=${tomlInline(combined)}`;
     // The inline writer accepts JSON values; TOML dates/large integers and other opaque values must stay untouched.
@@ -92,4 +139,31 @@ export const codexSignalArguments = (version: string | undefined, flags: readonl
   } catch {
     return [];
   }
+};
+
+/** A hook nobody approved, placed before ours in the check below: Codex must go on asking about it. */
+const STRANGER = { hooks: [{ type: 'command', command: 'exit 0' }] };
+
+/** The overlay {@link codexSignalHooksTrusted} judges: exactly what a launch carries, with a stranger's hook before ours. */
+export const codexSignalCheckArguments = (version: string): readonly string[] =>
+  codexSignalArguments(version, ['-c', `hooks.Stop=${tomlInline([STRANGER])}`]);
+
+/**
+ * Whether this Codex reads {@link codexSignalCheckArguments} as meant, from its answer to `hooks/list`: our four trusted and on,
+ * each at its place with our text, and the stranger's hook not trusted. Anything else, an answer in another shape included, is a no.
+ */
+export const codexSignalHooksTrusted = (result: unknown): boolean => {
+  const data = table(result) ? result.data : undefined;
+  if (!Array.isArray(data)) return false;
+  const listed = data.flatMap(entry => (table(entry) && Array.isArray(entry.hooks) ? entry.hooks : [])).filter(table);
+  const only = (key: string) => {
+    const found = listed.filter(hook => hook.key === key);
+    return found.length === 1 ? found[0] : undefined;
+  };
+  const before = (event: SignalEvent) => (event === 'Stop' ? 1 : 0);
+  const ours = signalEvents.every(event => {
+    const hook = only(`${SESSION_FLAGS}:${EVENT_LABELS[event]}:${String(before(event))}:0`);
+    return hook?.trustStatus === 'trusted' && hook.enabled === true && hook.command === commandOf(event);
+  });
+  return ours && only(`${SESSION_FLAGS}:${EVENT_LABELS.Stop}:0:0`)?.trustStatus === 'untrusted';
 };

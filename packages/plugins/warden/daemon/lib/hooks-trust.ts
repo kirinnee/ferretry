@@ -1,6 +1,7 @@
 /**
- * Codex runs none of Ferretry's hooks until a person trusts them in Codex's own screen ("Hooks need review"; design: screens ›
- * Case 14). Warden never answers that screen with a yes and never writes a trust mark. What it does, from the STATE of the fleet
+ * Codex runs no hook until a person trusts it in Codex's own screen ("Hooks need review"; design: screens › Case 14). Ferretry's
+ * own four come approved with the launch (docs/harness-dialogs.md), so a screen that stands is about SOMEBODY ELSE'S hooks: the
+ * owner's own, or a repository's. Warden never answers that screen with a yes and never writes a trust mark. What it does, from the STATE of the fleet
  * on each look (never from a hook report):
  *
  * - ONE notice per Codex login and Pacific day is raised when a ferret on that login shows the screen and the login has no notice
@@ -32,11 +33,11 @@ export const hooksTrustRef = (login: string): string => `${REF_PREFIX}${login.re
 /** What the owner is told: what is asked, why it matters, and the exact way to answer it in Codex itself. */
 export function hooksTrustAsk(login: string): MachineRaise {
   return {
-    title: `Trust Ferretry's hooks in Codex? (login ${login})`,
-    subject: `Codex is waiting for you to trust Ferretry's hooks on login ${login}`,
-    why: "Codex does not run Ferretry's hooks until a person trusts them in Codex's own screen. Until then the signals those hooks send (a turn ended, it is waiting for you) are lost. Warden never answers that screen with a yes for you. Your yes counts for that one Codex session only: Ferretry does not yet know whether it carries to the other ferrets on this login. Look at the hooks Codex shows before you trust them.",
+    title: `Codex found hooks that are not Ferretry's (login ${login})`,
+    subject: `Codex asks whether to trust hooks that are not Ferretry's on login ${login}`,
+    why: "A hook is a command Codex runs by itself. These come from your own Codex settings or from a repository; Ferretry's own hooks are already approved and are not in this question. Until you trust them they do not run, and the ferrets work on without them. Warden never answers that screen with a yes for you. Your yes counts for that one Codex session only: Ferretry does not yet know whether it carries to the other ferrets on this login. Look at the hooks Codex shows before you trust them.",
     howToResolve:
-      'Start a Codex ferret on this login that you drive yourself. At its start Codex shows "Hooks need review": read the hooks it lists, then press 2, "Trust all and continue", if you trust them. In a Codex that is already running, type /hooks to review them there. This stays until you dismiss it; if you dismiss it and a Codex ferret on this login shows that screen on a later day, it is raised again.',
+      'Start a Codex ferret on this login that you drive yourself. At its start Codex shows "Hooks need review": press 1, "Review hooks", and read each one. Trust only a hook you know; "Trust all and continue" lets every hook on the list run. If you do not know them, change nothing: they stay off. In a Codex that is already running, type /hooks to review them there. This stays until you dismiss it; if you dismiss it and a Codex ferret on this login shows that screen on a later day, it is raised again.',
     notice: true,
   };
 }

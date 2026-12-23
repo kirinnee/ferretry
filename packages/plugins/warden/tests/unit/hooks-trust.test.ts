@@ -85,7 +85,11 @@ describe('the notice about Codex trusting Ferretry’s hooks', () => {
     const ask = hooksTrustAsk('me@x');
     should(ask.why).match(/that one Codex session only/u);
     should(ask.why).match(/Look at the hooks Codex shows before you trust them/u);
-    should(ask.howToResolve).match(/read the hooks it lists/u);
+    // The screen can only be about somebody else's hooks now: the notice must never ask for a yes in Ferretry's name.
+    should(ask.title).match(/not Ferretry's/u);
+    should(ask.why).match(/Ferretry's own hooks are already approved/u);
+    should(ask.howToResolve).match(/read each one\. Trust only a hook you know/u);
+    should(ask.howToResolve).not.match(/press 2/u);
     should(ask.howToResolve).match(/stays until you dismiss it/u);
     should(ask.howToResolve).not.match(/closes by itself/u);
     should(hooksTrustRef('a b/c')).equal('warden:hooks-trust:a_b_c');

@@ -30,19 +30,36 @@ may have trusted that very hook in their own home, but that trust is keyed by th
 runtime it is "new". Codex writes the answer into the runtime's `config.toml`, which every re-apply keeps
 (`preserveExisting`), so it is asked once per runtime and again only when the hook changes.
 
-So there is nothing of Ferretry's own to pre-trust, and imported hooks are **not** trusted for the person:
-the dialog is shown to them as a box instead. Not used, on purpose:
+Imported hooks are **not** trusted for the person: the dialog is shown to them as a box instead. Not used, on purpose:
 
 - **`codex --bypass-hook-trust`** runs every enabled hook untrusted — it would silently trust the person's
   hooks for every agent.
 - **Copying the person's `hooks.state`** into the runtime under the new path would be the same thing done
   quietly; the box asks instead.
 
-**Ferretry's own report hooks are off.** The four native reporters (`Stop`, `PermissionRequest`, `PreCompact`, `PostCompact`;
-`packages/plugins/codex/daemon/lib/signal-hook.ts`) were added from 2026-12-20 to each launch on Codex 0.170 or newer (once
-its version was read) with no trust entry, so Codex stopped at this screen before it took the ferret's task. Whether to trust them is the owner's to say, so a
-launch adds them only when the harness is told the owner said yes (`signalHooksTrusted`), and nothing tells it that yet: no
-Codex ferret sends these signals today. A yes must come with a `hooks.state` entry for exactly those four texts.
+**Ferretry approves its own four report hooks, and only those** (owner's yes, 2026-12-22, for their own machines). The native
+reporters (`Stop`, `PermissionRequest`, `PreCompact`, `PostCompact`; `packages/plugins/codex/daemon/lib/signal-hook.ts`) go
+into each launch on Codex 0.170 or newer as one `-c hooks={…}` flag, and the same flag carries their four `hooks.state` entries:
+
+- **By place and text.** The place is `/<session-flags>/config.toml:<event>:<groups of the person's before ours>:0`; the hash is
+  computed from Ferretry's own text, never copied from what Codex reports. Codex needs both to match, so another hook at that
+  place, or our text changed by one character, is asked about as ever. A new Ferretry version that changes the text sends the
+  new hash with it; there is no old approval to clean up.
+- **In that one ferret's command only.** Nothing is written to a `config.toml` or a login's folder, so a `codex` the person
+  starts never sees it. Codex takes trust entries from the user's own `config.toml` and from launch flags, never from a project.
+- **The person's own answer stays.** Only the hash is sent, never `enabled`, so an "off" of theirs for one of the four holds.
+  An "off" set in `/hooks` is written into the ferret's home, which every launch writes anew, so it lasts until the next
+  launch; a Codex settings item with `enabled = false` under that place lasts (read from the code, not tried).
+- **Their hooks are never approved and never hidden.** Hooks passed as launch flags of a settings item stay in front of ours,
+  unapproved. If such flags carry `hooks.state` themselves, or cannot be read, ours are left out.
+- **Asked first, per Codex executable.** The entry's form is Codex's own and undocumented. So once per executable, in the
+  background (`daemon/adapters/report-hooks-check.ts`), Ferretry asks it (`hooks/list`, an empty home, no login, no network)
+  whether it trusts exactly our four and not a stranger's hook beside them. Until the answer is yes a launch carries none of
+  the four; a no is said once in the log and is final for that executable. So the first Codex ferret after a daemon start or a Codex
+  update starts without them.
+
+Declared limit: the hash covers our text, not the `curl` it finds on the ferret's `PATH` (a full path would differ per machine
+and move with every update of it). Whoever can put a program in front of `curl` there can already run commands as that ferret.
 
 ## What is recognised
 
@@ -384,7 +401,7 @@ makes, so it is a separate, narrowly typed path and not a dialog rule: the three
   session) has a list footer this reader does not name, so it is not read. Codex 0.170 draws its update as a banner above the
   composer, not a dialog, when it cannot self-update.
 
-- **Codex hooks review picks the refusing row.** The rule `codex-hooks-review` presses "Continue without trusting (hooks won't
+- **Codex hooks review picks the refusing row.** (Ferretry's own four are not in that question and go on running.) The rule `codex-hooks-review` presses "Continue without trusting (hooks won't
   run)" — the row that **refuses** trust, never "Trust all and continue" — so a ferret launched on a changed hook goes on
   without that hook rather than the hook being trusted for it. It is kept deliberately (accepted 2026-11-27): the alternative
   is a ferret parked on a screen nobody is watching. The consequence is that the hook does not run; the owner who wants it

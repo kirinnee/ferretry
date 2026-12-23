@@ -37,6 +37,7 @@ import { HostPrograms } from './adapters/host-programs.ts';
 import { NpmCodexLatest } from './adapters/npm-latest.ts';
 import { packageRunner } from './adapters/package-run.ts';
 import { HostCodexProbe } from './adapters/probe.ts';
+import { HostReportHooksCheck } from './adapters/report-hooks-check.ts';
 import { CodexAppServerCatalog } from './adapters/app-server-catalog.ts';
 import { HeldFastCatalog } from './adapters/held-catalog.ts';
 import {
@@ -124,7 +125,22 @@ export default implementDaemon(manifest, {
 
     const probeHome = kernel.roots.root('agent-homes', { subfolder: 'probe' }).resolve('');
     if (!probeHome.ok) throw new Error(`Codex's probe home could not be placed: ${probeHome.error}`);
-    const probe = new HostCodexProbe(kernel.spawn, host, probeHome.value, undefined, kernel.lifecycle.signal);
+    const probe = new HostCodexProbe(
+      kernel.spawn,
+      host,
+      probeHome.value,
+      undefined,
+      kernel.lifecycle.signal,
+      new HostReportHooksCheck({
+        spawn: kernel.spawn,
+        clock: kernel.clock,
+        workspace: kernel.roots.root('agent-homes', { subfolder: 'hooks-check' }),
+        environment: name => host.environment(name),
+        clientVersion: manifest.version,
+        warn: message => kernel.log.warn(message),
+        signal: kernel.lifecycle.signal,
+      }),
+    );
 
     const service = new HarnessUpdateService({
       homeDirectory,
@@ -316,6 +332,8 @@ export default implementDaemon(manifest, {
       },
       locate,
       probe,
+      // The owner's yes of 2026-12-22 to Ferretry's own four, approved by their exact text and place (docs/harness-dialogs.md).
+      signalHooksTrusted: () => true,
       permissionMode: () => paths().permissionMode,
       historyHome: async () => {
         const home = await homeDirectory();

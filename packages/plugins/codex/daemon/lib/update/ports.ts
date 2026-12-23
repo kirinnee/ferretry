@@ -29,9 +29,17 @@ export type HarnessStartupCheck = { readonly ok: true } | { readonly ok: false; 
  */
 export interface HarnessProbe {
   version(path: string): Promise<HarnessInstalledVersion>;
-  /** Launch capability: remembers this executable identity; an unknown version is read in the background. */
+  /**
+   * The version of an executable that may carry Ferretry's report hooks; remembered per executable identity and read in the
+   * background. `undefined` until it is known, and for good when that Codex does not read our trust entries as meant.
+   */
   launchVersion?(path: string, clock: Pick<Clock, 'nowMs' | 'after'>): Promise<string | undefined>;
   startup(path: string): Promise<HarnessStartupCheck>;
+}
+
+/** Whether one Codex executable trusts exactly Ferretry's own report hooks; `undefined` when it could not be asked. */
+export interface ReportHooksCheck {
+  trusted(binary: string, version: string): Promise<boolean | undefined>;
 }
 
 /** What this machine says about where a program is: lookups and stats only, nothing is launched to find out. */

@@ -2,7 +2,12 @@ import type { Duration } from '@ferretry/std';
 import { seconds } from '@ferretry/std';
 import type { Clock, FencedPath, SpawnPort } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
-import { type HarnessProbe, type HarnessStartupCheck, parseCodexVersion } from '../lib/update/index.ts';
+import {
+  type HarnessProbe,
+  type HarnessStartupCheck,
+  parseCodexVersion,
+  type ReportHooksCheck,
+} from '../lib/update/index.ts';
 import type { HostPrograms } from './host-programs.ts';
 
 /** How long `--version` or `--help` may take. A cold node start on a slow disk is a few seconds. */
@@ -13,6 +18,8 @@ const LAUNCH_RETRY_MS = seconds(60);
 
 interface LaunchVersion {
   version?: string;
+  /** This executable answered that it does not trust exactly our report hooks: it is not asked again. */
+  refused?: true;
   pending: boolean;
   retryAt: number;
 }
@@ -59,6 +66,7 @@ export class HostCodexProbe implements HarnessProbe {
   readonly #home: FencedPath;
   readonly #timeout: Duration;
   readonly #signal: AbortSignal | undefined;
+  readonly #reportHooks: ReportHooksCheck;
   readonly #launchVersions = new Map<string, LaunchVersion>();
   readonly #identities = new Map<string, Promise<string | undefined>>();
 
@@ -68,12 +76,15 @@ export class HostCodexProbe implements HarnessProbe {
     throwawayHome: FencedPath,
     timeout: Duration = PROBE_TIMEOUT,
     signal?: AbortSignal,
+    // Nobody to ask: no executable is known to trust our hooks, so no launch carries them.
+    reportHooks: ReportHooksCheck = { trusted: async () => undefined },
   ) {
     this.#spawn = spawn;
     this.#host = host;
     this.#home = throwawayHome;
     this.#timeout = timeout;
     this.#signal = signal;
+    this.#reportHooks = reportHooks;
   }
 
   async version(path: string): Promise<{ state: 'ok'; version: string } | { state: 'unreadable'; reason: string }> {
@@ -121,20 +132,24 @@ export class HostCodexProbe implements HarnessProbe {
     }
     const known = entry.version;
     const nowMs = clock.nowMs();
-    if (known === undefined && !entry.pending && nowMs >= entry.retryAt) {
+    if (known === undefined && entry.refused !== true && !entry.pending && nowMs >= entry.retryAt) {
       const reading = entry;
       reading.pending = true;
       reading.retryAt = nowMs + LAUNCH_RETRY_MS;
       // Never await the child on a start/resume/revive. The captured entry cannot teach a replacement its old version.
       void this.version(path)
         .then(async answer => {
+          if (answer.state !== 'ok' || this.#signal?.aborted) return;
+          const trusted = await this.#reportHooks.trusted(path, answer.version);
           if (
-            answer.state === 'ok' &&
-            !this.#signal?.aborted &&
-            (await this.#host.executableIdentity(path, this.#signal)) === identity &&
-            !this.#signal?.aborted
+            trusted === undefined ||
+            this.#signal?.aborted ||
+            (await this.#host.executableIdentity(path, this.#signal)) !== identity ||
+            this.#signal?.aborted
           )
-            reading.version = answer.version;
+            return;
+          if (trusted) reading.version = answer.version;
+          else reading.refused = true;
         })
         .catch(() => undefined)
         .finally(() => {
