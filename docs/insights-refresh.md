@@ -48,8 +48,16 @@ a ferret with no cost yet says "cost not known yet", a machine that did not answ
 says "not known". The Query page has "Include running ferrets", off at the start ("Ended ferrets only."); on, the question carries
 `running=true`, and the line under it says the running ferrets are in the answer only when the answer has them: from a daemon that
 cannot count them it says "This machine cannot count running ferrets yet: ended ferrets only." (several machines: each is named), and under an answer with a filter the not-counted line says its counts are over all running ferrets, not only those
-the filter names. A running ferret's rows are made when the question is asked, so each read is a little larger; the measured
-budget above is for ended sessions and was not re-measured with running rows (a guess: a few rows).
+the filter names. A running ferret's rows are made when the question is asked, so each read is a little larger. **Measured** (2026-12-23,
+`tests/realworld/insights-running-poll-cost.test.ts`: one whole 30-day poll through the page's own `readMachineWindow` over the real
+route, 60 requests, 60 running ferrets read into the cache and 3,000 ended rows all in the index, seven polls of each kind alternating,
+test-3, Intel, with other work running beside it): **with `running=true` on every request the median poll took 617 ms, without 516 ms,
+so running ferrets add about 100 ms per poll** (the worst poll with: 686 ms, without: 556 ms) — **about 100 ms of daemon and page work
+per minute** at the page's present 60 s rhythm. That is inside the 200 ms limit set for this change, so every request still makes its own
+running rows; one read shared by all the requests of a poll is not needed. **What the test cannot say:** the longest single stall of the
+daemon alone. The daemon and the page's reading run in one process there and never give the loop a turn, so the "longest hold" it prints is
+the whole poll (617 ms), which is an upper bound for a poll that on a real machine crosses a network between its requests; and a machine
+other than a loaded Intel test server, or a fleet other than 60 + 3,000 invented rows, may measure otherwise.
 
 ## The measurement
 

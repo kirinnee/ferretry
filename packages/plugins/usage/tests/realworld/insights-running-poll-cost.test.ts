@@ -18,6 +18,7 @@ import type { AnalyticsResponse } from '../../contract/index.ts';
 import { LiveCostSchema } from '../../contract/index.ts';
 import { analyticsRangeDays } from '../../app/features/analytics/analytics-overview.ts';
 import { readMachineWindow } from '../../app/features/analytics/analytics-overview-load.ts';
+import { OVERVIEW_REFRESH_MS } from '../../app/features/analytics/overview-refresh.ts';
 import usage from '../../daemon/index.ts';
 import { message, turn, usage as usageEvent } from '../support/context-fixtures.ts';
 
@@ -72,7 +73,16 @@ describe('what the running ferrets add to one whole poll of the page', () => {
         vault: new FakeVault(),
       },
     });
-    await h.runJob('usage-ingest');
+    // The index follows in passes: ask until every ended ferret is a stored row, so the poll reads a real index and not rows still "ending".
+    let indexed = 0;
+    for (let pass = 0; pass < 80 && indexed < 3_000; pass += 1) {
+      await h.runJob('usage-ingest');
+      const sum = (
+        await h.request('GET', '/v1/usage/insights', { query: { q: 'sum(tokens)' } })
+      ).json<AnalyticsResponse>();
+      indexed = sum.scope.indexed;
+    }
+    expect(indexed).toBe(3_000);
     // The cost route fills the cache the running rows are made from, as the page's own beside-read does.
     let cost = LiveCostSchema.parse((await h.request('GET', '/v1/usage/cost')).json());
     for (let tries = 0; tries < 600 && cost.coverage.pending > 0; tries += 1) {
@@ -83,23 +93,30 @@ describe('what the running ferrets add to one whole poll of the page', () => {
     const days = analyticsRangeDays(30, new Date(NOW), 'UTC');
     const poll = async (running: boolean) => {
       let requests = 0;
-      let longest = 0;
-      let inRoute = 0;
+      // The longest the loop was held: a ticker that asks to run again at once and notes the longest gap between its turns.
+      let ticking = true;
+      let stall = 0;
+      const ticker = (async () => {
+        while (ticking) {
+          const before = performance.now();
+          await new Promise(resolve => setTimeout(resolve, 0));
+          stall = Math.max(stall, performance.now() - before);
+        }
+      })();
       const started = performance.now();
       const read = async (query: string): Promise<AnalyticsResponse> => {
-        const at = performance.now();
         const answer = await h.request('GET', '/v1/usage/insights', {
           query: { q: query, ...(running ? { running: 'true' } : {}) },
         });
-        const took = performance.now() - at;
         expect(answer.status).toBe(200);
         requests += 1;
-        inRoute += took;
-        longest = Math.max(longest, took);
         return answer.json<AnalyticsResponse>();
       };
       const window = await readMachineWindow(read, days, { daemonId: 'd1', name: 'studio' });
-      return { ms: performance.now() - started, inRoute, longest, requests, rows: window.rows.length };
+      const ms = performance.now() - started;
+      ticking = false;
+      await ticker;
+      return { ms, longest: stall, requests, rows: window.rows.length };
     };
 
     await poll(true);
@@ -111,9 +128,9 @@ describe('what the running ferrets add to one whole poll of the page', () => {
       without.push(await poll(false));
     }
     const line = (name: string, each: typeof withRunning): string =>
-      `${name}: ${String(each[0]?.requests)} requests, ${String(each[0]?.rows)} rows, one poll median ${median(each.map(x => x.ms)).toFixed(0)} ms (daemon route ${median(each.map(x => x.inRoute)).toFixed(0)} ms, longest single request ${median(each.map(x => x.longest)).toFixed(0)} ms)`;
+      `${name}: ${String(each[0]?.requests)} requests, ${String(each[0]?.rows)} rows, one poll median ${median(each.map(x => x.ms)).toFixed(0)} ms (longest hold of the loop between two ticks ${median(each.map(x => x.longest)).toFixed(0)} ms, the worst of the seven ${Math.max(...each.map(x => x.longest)).toFixed(0)} ms)`;
     console.log(
-      `INSIGHTS POLL 30 days, 60 running and 3000 ended rows\n${line('with running=true', withRunning)}\n${line('without running', without)}`,
+      `INSIGHTS POLL 30 days, 60 running and 3000 ended rows\n${line('with running=true', withRunning)}\n${line('without running', without)}\nrunning adds ${(median(withRunning.map(x => x.ms)) - median(without.map(x => x.ms))).toFixed(0)} ms per poll, ${(((median(withRunning.map(x => x.ms)) - median(without.map(x => x.ms))) * 60_000) / OVERVIEW_REFRESH_MS).toFixed(0)} ms per minute (the page polls every ${String(OVERVIEW_REFRESH_MS / 1000)} s)`,
     );
     expect(median(withRunning.map(x => x.ms))).toBeLessThan(30_000);
     await h.stop();

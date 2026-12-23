@@ -250,7 +250,7 @@ index and never cached. The same query language filters and groups them; the `st
 - **A running row follows the rule of an ended one.** Both are made from the same fold (`foldFromSpend`) and derived the same
   way, so the same ferret one moment before and after its end shows the same figures. Tokens (total, cache read, cache write,
   uncached input, output), turns and the cost, priced at the list price in force at each call's time (the way Context prices it);
-  `cost_now_usd` is stated as the same number, which is wrong only if a price changed during the run; reasoning and the 5-minute and
+  `cost_now_usd` is the same tokens at today's list, as for an ended session (unknown when the ferret's one model is not known); reasoning and the 5-minute and
   1-hour cache-write split are null. Wall time is the time so far; active time and time to first output are null. **A floor says
   "at least":** some calls with no price keep the known dollars (`atLeast: true`), a second conversation not counted keeps what is
   counted (`atLeast: true`), and a read that went to its end with no usage record in it is unknown (gap `no_usage_evidence`), never

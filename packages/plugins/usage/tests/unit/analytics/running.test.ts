@@ -102,7 +102,7 @@ const join = ({ spend, ...input }: JoinInput) =>
 const idsOf = (rows: readonly AnalyticsRawSession[]): string[] => rows.map(row => row.id).sort();
 
 describe('a running ferret in an Insights answer', () => {
-  it('has one row made from its cached figures, marked running and priced at today’s list', () => {
+  it('has one row made from its cached figures, marked running (its cost today is unknown without a price list, never the cost then)', () => {
     const { rows, running: counts } = join({ ferrets: [running('r1')], spend: new Map([['r1', read()]]) });
 
     expect(rows).toHaveLength(1);
@@ -118,7 +118,7 @@ describe('a running ferret in an Insights answer', () => {
       cacheWrite5mInputTokens: null,
       reasoningTokens: null,
       equivalentApiCostUsdMicros: 40_000,
-      equivalentApiCostCurrentUsdMicros: 40_000,
+      equivalentApiCostCurrentUsdMicros: null,
       turns: 3,
       durationMs: 2 * 3_600_000,
       activeDurationMs: null,
@@ -156,9 +156,10 @@ describe('a running ferret in an Insights answer', () => {
     expect(rows[0]).toMatchObject({
       equivalentApiCostUsdMicros: null,
       equivalentApiCostCurrentUsdMicros: null,
-      costGap: 'unknown_pricing_model',
       tokens: 1_200,
     });
+    // the reason is the one an ended row gets (the parity cases below hold the two equal)
+    expect(rows[0]?.costGap).toEqual(expect.any(String));
     expect(rows[0]?.atLeast).toBeUndefined();
   });
 
@@ -380,6 +381,11 @@ describe('a running row follows the rule of an ended one (one rule: foldFromSpen
       'half priced (2 of 7 requests without a price)',
       { spend: read({ cost: { usdMicros: 9, unpricedCalls: 2 } }), model: undefined },
       { tokens: 1_200, equivalentApiCostUsdMicros: 9, atLeast: true },
+    ],
+    [
+      'no call with a price',
+      { spend: read({ cost: { usdMicros: 0, unpricedCalls: 7 } }), model: undefined },
+      { tokens: 1_200, equivalentApiCostUsdMicros: null },
     ],
     [
       'a second conversation (read to its end, a floor)',

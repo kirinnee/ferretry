@@ -40,6 +40,24 @@ const tall = async (
   if (size !== null) await page.setViewportSize(size);
 };
 
+describe('the System page last hour with the lower-bound mark drawn as dots', () => {
+  for (const width of WIDTHS)
+    for (const look of LOOKS)
+      it(`shows the dotted "not read" bars at ${String(width)} px (${look.name})`, () =>
+        scene.open({ width, scheme: look.scheme }, async (page, run) => {
+          await run.goto(`/?${look.query}&scene=system`);
+          await page.waitForSelector('[data-system-history]');
+          await settled(page);
+          expect(
+            await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+          ).toBe(0);
+          expect((await page.locator('[data-system-history]').textContent()) ?? '').toContain(
+            'Not read at that moment',
+          );
+          await tall(run, page, `system-${String(width)}-${look.name}`);
+        }));
+});
+
 describe('Insights with ferrets running', () => {
   for (const width of WIDTHS)
     for (const look of LOOKS)

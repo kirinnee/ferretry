@@ -3,11 +3,13 @@
  * machine's), mounted as the page mounts it.
  *
  *   ?theme=<palette>-<mode>            or ?look=<style>-<palette>-<mode> (the Paint style with Watercolour colours: paint-watercolour-light)
+ *   &scene=system                   the last hour on System, two readings missing (the dotted "not read" bar)
  *   &scene=live | none | old           running ferrets in the numbers | none running | a daemon that does not know the question
  */
 import { createRoot } from 'react-dom/client';
 import type { AnalyticsRawSession, AnalyticsResponse, LiveCost } from '../../../contract/index.ts';
 import { withRunningFallback } from '../../../app/features/analytics/analytics-running-ask.ts';
+import { LastHour } from '../../../app/features/system/last-hour.tsx';
 import { AnalyticsOverviewPage } from '../../../app/features/analytics/analytics-overview-page.tsx';
 import { DaemonCallError } from '../../../app/shell.ts';
 import { daemonConnection } from '../../unit/app/support/shell.ts';
@@ -151,6 +153,17 @@ const element = (
   />
 );
 
+/** The System page's last hour: 120 readings 30 s apart, three of them missing (a reading that was not there is dotted, never 0). */
+const history = Array.from({ length: 120 }, (_, index) => {
+  const missing = index === 40 || index === 41 || index === 90;
+  return {
+    at: new Date(Date.parse('2026-12-22T11:00:00Z') + index * 30_000).toISOString(),
+    load: missing ? null : 0.3 + 0.25 * Math.sin(index / 9),
+    memoryFree: missing ? null : 0.55 + 0.1 * Math.cos(index / 13),
+    diskFree: missing ? null : 0.72,
+  };
+});
+
 const mount = document.getElementById('root');
 if (mount !== null)
   createRoot(mount).render(
@@ -163,6 +176,6 @@ if (mount !== null)
         color: 'var(--fg)',
       }}
     >
-      {element}
+      {scene === 'system' ? <LastHour rows={history as never} zone="UTC" /> : element}
     </main>,
   );
