@@ -177,6 +177,8 @@ describe('Ferrets now', () => {
     // The ferret that asks is counted and its question is in Needs you: it only fills a place left over.
     expect(titles(root)).toEqual(['Newest', 'Fix the redirect']);
     expect(subs(root)[1]).toBe('Waits for your answer');
+    // Its state began 40 minutes ago, not its question: no time stands beside it.
+    expect([...root.querySelectorAll('.fy-hm-ferret__when')].map(each => each.textContent)).toEqual(['for 1 min', '']);
   });
 
   it('says it could not read, with a way to try again, when the list fails', async () => {
