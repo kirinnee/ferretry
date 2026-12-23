@@ -5,6 +5,8 @@
  */
 import type { ReviewTag } from '../../../contract/index.ts';
 import type { Result } from '@ferretry/std';
+import type { MovedBy } from '../items/texts.ts';
+import type { LeadStanding } from '../lead-standing.ts';
 import type { ChecksRead, RequiredChecks } from '@ferretry/plugin-pulls/contract';
 
 /** One live pull request of a task, as far as picking the run's own takes it (see `pull.ts`). */
@@ -75,6 +77,8 @@ export interface RoundBoard {
         readonly stage: string | undefined;
         /** The reason of its newest stage move or drop: what the owner's answer wrote. */
         readonly lastReason?: string | undefined;
+        /** Who wrote that move or drop: only a person's words are "his words". */
+        readonly lastBy?: MovedBy | undefined;
         readonly hold: { readonly ask: string; readonly words: string } | undefined;
       }
     | undefined
@@ -108,6 +112,8 @@ export interface RoundFerrets {
   stop(ferret: string, reason: string): Promise<void>;
   /** Whether the lead is a live or resumable ferret that exists: a run for a lead that is gone is stopped. */
   leadExists(lead: string): Promise<boolean>;
+  /** The same question for anything that STOPS, TELLS or CLOSES because a lead is gone: not found while the records load is `unknown`, not gone. */
+  leadStanding(lead: string): Promise<LeadStanding>;
 }
 
 export interface RoundGit {

@@ -15,6 +15,7 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { Clock } from '@ferretry/kernel/contract';
 import { epochMs, type Instant } from '@ferretry/std';
 import { stopWatch } from '../../../contract/index.ts';
+import type { LeadStanding } from '../lead-standing.ts';
 import { type ApprovedWatch, approvedWatch } from './approval.ts';
 import type { ProbeRunner } from './probes.ts';
 import type { WatchFilters } from './filters.ts';
@@ -40,7 +41,7 @@ export interface TimerDeps {
   /** The folder a lead's probes run in (`undefined`: unreadable): an approval is bound to it, so a lead whose folder moved is asked about again. */
   readonly folderOf: (lead: FerretId) => string | undefined;
   /** Whether the lead ferret still exists. */
-  readonly leadExists: (lead: FerretId) => Promise<boolean>;
+  readonly leadStanding: (lead: FerretId) => Promise<LeadStanding>;
   /** The settings in effect now (`config/watch.yaml`). */
   readonly settings: () => { readonly brokenAfter: number; readonly maxProbes: number };
   readonly warn: (what: string, detail: Readonly<Record<string, string>>) => void;
@@ -77,6 +78,10 @@ export class WatchTimer {
       // Rule 1: a watch nobody approved never runs. Whether the approval still stands for THIS spec, lead, folder and start is asked in
       // `check`, after the lead is looked at: a deleted lead stops its watch even when its folder can no longer be read.
       if (row.approvedDigest === null) continue;
+      // A place is taken only by a watch that can really run NOW: a lead that is gone stops its watch, one not known yet (records still
+      // loading) or a folder that cannot be read or no longer matches the approval costs nothing, so waiting or blocked watches never
+      // keep an approved one from running on time.
+      if (!(await this.eligible(row))) continue;
       if (this.#flying.size >= this.deps.settings().maxProbes) break;
       const control = new AbortController();
       this.#flying.set(row.task, control);
@@ -155,18 +160,27 @@ export class WatchTimer {
     );
   }
 
-  private async check(row: WatchRecord, tick: Instant, control: AbortController): Promise<void> {
-    // First the lead, then the folder: a lead that is gone stops its watch (nobody to wake), whatever can be read of its folder.
-    if (!(await this.deps.leadExists(row.lead as FerretId))) {
-      // Nobody to wake: the watch cannot do its one job. It stops, with the stop recorded (Part D's `stopWatch`).
-      // Nobody to wake: the board is still told (it finishes the watch task), and nobody is messaged.
+  /** Can this approved row run now? A lead that is gone stops its watch here (nothing to wake); everything else that stops it is silent. */
+  private async eligible(row: WatchRecord): Promise<boolean> {
+    // First the lead, then the folder: a lead that is gone stops its watch, whatever can be read of its folder.
+    const standing = await this.deps.leadStanding(row.lead as FerretId);
+    if (standing === 'unknown') return false;
+    if (standing === 'gone') {
+      // Nobody to wake: the watch cannot do its one job. It stops, with the stop recorded; the board is still told (it finishes the
+      // watch task) and nobody is messaged.
       const now = this.deps.clock.now();
       const stopped = stopWatch(row.stats, now);
       const facts = endFacts(row.spec, now, stopped);
       const end = facts === undefined ? undefined : { facts, lead: row.lead, notify: false, at: now };
       await this.deps.store.finish(row.task, row, 'stopped', stopped, end);
-      return;
+      return false;
     }
+    // An unreadable folder is neither the approved one nor another one: nothing runs and nothing is asked, and the approval stays.
+    const approved = this.approvedNow(row);
+    return approved !== undefined && approved.folder !== undefined;
+  }
+
+  private async check(row: WatchRecord, tick: Instant, control: AbortController): Promise<void> {
     // Rule 1, read again from the row: no approval for THIS spec, lead, folder and start, no probe. An unreadable folder is neither the
     // approved one nor another one: nothing runs and nothing is asked, and the approval stays.
     const approved = this.approvedNow(row);

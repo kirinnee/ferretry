@@ -154,6 +154,16 @@ describe('the watch card of ask:loops', () => {
     expect(root.querySelector('[data-ask-reject]')).not.toBeNull();
   });
 
+  test('an approved watch whose folder cannot be read says nothing runs, never "running", with no Approve and Reject kept', async () => {
+    const { client } = fakeClient({ [WATCH]: () => watchRow({ approval: 'approved', folder: undefined }) });
+    const root = await draw(client);
+    const text = root.textContent ?? '';
+    expect(text).toContain('Approved, but the folder cannot be read now: nothing runs until it can.');
+    expect(text).not.toMatch(/running/iu);
+    expect(root.querySelector('[data-ask-approve]')).toBeNull();
+    expect(root.querySelector('[data-ask-reject]')).not.toBeNull();
+  });
+
   test('a watch already approved, stopped or ended shows that state and no buttons', async () => {
     for (const [extra, settled] of [
       [{ approval: 'approved' }, 'approved'],
