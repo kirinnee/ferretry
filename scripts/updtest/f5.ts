@@ -157,6 +157,7 @@ else {
   const snapB = await snap(V);
   out(`ROW 1: what stays (A -> B):`); diff(snapA, snapB);
   out(`\nROW 2: the device that was paired under the TEST build, opening the ${VARIANT.toUpperCase()} build — ${Math.round((Date.now() - pairedAt) / 1000)} s after pairing (inside the 10-minute first window):\n${device(['probe'])}`);
+  out(`\nROW 2: acts that ask a passkey, from the same device (settings change, open a terminal):\n${device(['act'])}`);
   out(`\nROW 2: now wait until the pairing's 10-minute window has passed (${WAIT_MIN} min after pairing)`);
   const waitMs = Math.max(0, pairedAt + WAIT_MIN * 60_000 - Date.now());
   await sleep(waitMs);

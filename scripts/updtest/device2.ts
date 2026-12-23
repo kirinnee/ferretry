@@ -108,6 +108,15 @@ async function probe(): Promise<void> {
   } finally { t.close?.(); }
 }
 
+async function act(): Promise<void> {
+  const t = await open();
+  try {
+    await show(t, 'a settings change (the same the Settings screen makes)', 'PATCH', '/v1/security', { unlockValidityHours: 7 });
+    await show(t, 'open a terminal (needs a passkey)', 'POST', '/v1/terminals', { name: 'x' });
+    say('DEVICE-ACT-DONE');
+  } finally { t.close?.(); }
+}
+
 async function register(): Promise<void> {
   const t = await open();
   try {
@@ -141,6 +150,7 @@ async function unlock(): Promise<void> {
 try {
   if (cmd === 'pair') await pair();
   else if (cmd === 'probe') await probe();
+  else if (cmd === 'act') await act();
   else if (cmd === 'register') await register();
   else if (cmd === 'unlock') await unlock();
   else throw new Error('usage: device2.ts pair|probe|register|unlock <tree> [origin]');
