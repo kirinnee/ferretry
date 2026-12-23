@@ -589,11 +589,6 @@ export class AsksService {
    * (an agenda patch, a standing re-word) makes the stale close `consumed: false` and leaves the ask open. A replay of the
    * same request answers `false` too (its first result is not kept): the caller reads the ask, never assumes.
    */
-  /** Whether this caller already has a receipt for this request id: a repeat of a request that landed (a lost response), not a new one. */
-  async hasReceipt(caller: string, requestId: string): Promise<boolean> {
-    return (await this.#deps.store.seen(caller, requestId)) !== undefined;
-  }
-
   async closeIfRevision(
     caller: string,
     ref: AskRef,
@@ -602,8 +597,10 @@ export class AsksService {
     meta: RequestMeta,
   ): Promise<{ readonly consumed: boolean }> {
     const state = { consumed: false };
-    await this.#close(caller, ref, input, meta, { revision, state });
-    return { consumed: state.consumed };
+    const answer = (await this.#close(caller, ref, input, meta, { revision, state })) as
+      | { consumed?: boolean }
+      | undefined;
+    return { consumed: answer?.consumed === true };
   }
 
   async #close(
@@ -612,64 +609,73 @@ export class AsksService {
     input: CloseInput,
     meta: RequestMeta,
     only: { readonly revision: number; readonly state: { consumed: boolean } } | undefined,
-  ): Promise<void> {
+  ): Promise<unknown> {
     const closing = CloseInputSchema.parse(input);
     const { requestId } = RequestMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'close');
-    await this.#act(by, requestId, only === undefined ? 'close' : `close-if:${String(only.revision)}`, ref, closing, {
-      authorize: async row => {
-        // A lead may also dismiss its sub-ferret's ask (never a Request the owner is asked, or one whose default ran: that is the owner's to
-        // answer or close, its raiser ends it with `end`); every other reason is the owner's or the raiser's.
-        if (closing.reason === 'dismissed' && (await isOwnerOrLead(by, targetOf(row), this.#deps.lineage))) {
-          if (!isOwner(by) && (await this.#ownerHolds(row))) throw new AskForbiddenError(LEAD_CANNOT_CLOSE);
-          return;
-        }
-        requireOwnerOrRaiser(by, row.raiser);
+    return await this.#act(
+      by,
+      requestId,
+      only === undefined ? 'close' : `close-if:${String(only.revision)}`,
+      ref,
+      closing,
+      {
+        authorize: async row => {
+          // A lead may also dismiss its sub-ferret's ask (never a Request the owner is asked, or one whose default ran: that is the owner's to
+          // answer or close, its raiser ends it with `end`); every other reason is the owner's or the raiser's.
+          if (closing.reason === 'dismissed' && (await isOwnerOrLead(by, targetOf(row), this.#deps.lineage))) {
+            if (!isOwner(by) && (await this.#ownerHolds(row))) throw new AskForbiddenError(LEAD_CANNOT_CLOSE);
+            return;
+          }
+          requireOwnerOrRaiser(by, row.raiser);
+        },
+        decide: async row => {
+          // Reset on every attempt: a commit that lost to another writer is decided again from the row it now sees.
+          if (only !== undefined) only.state.consumed = false;
+          // An agenda the owner answered gains how it came out (once): the answer and the time it ended are the owner's and stay.
+          if (
+            only === undefined &&
+            row.kind === 'agenda' &&
+            row.state === 'answered' &&
+            row.close_reason === null &&
+            OUTCOME_REASONS.includes(closing.reason)
+          )
+            return { statements: [settleAnswered(row.id, row.version, closing.reason)], changes: [mark(row.id)] };
+          if (row.state !== 'open') return { statements: [], result: { consumed: false } };
+          // A finished item waits for the owner's Got it: the ferret's own withdraw (a retry of done, a stale Tidy plan) never removes it.
+          if (closing.reason === 'withdrawn' && row.kind === 'notice') {
+            const last = await this.#deps.store.rows<{ content_json: string }>(planLastVersion(row.id));
+            if (finishedOf(last[0]?.content_json) !== undefined) return { statements: [], result: { consumed: false } };
+          }
+          if (only !== undefined && row.version !== only.revision)
+            return { statements: [], result: { consumed: false } };
+          if (only !== undefined) only.state.consumed = true;
+          const at = this.#deps.clock.now();
+          const statements: Statement[] = [
+            moveAsk(row.id, row.version, {
+              state: 'dismissed',
+              closedAt: at,
+              closeReason: closing.reason,
+            }),
+            // The reason the closer gave is a message stamped with the close, last in it: history reads it back (`planCloseNotes`).
+            // Never on an input card: what a person types beside it may be the secret (I109).
+            ...(closing.note === undefined || closing.note.trim() === '' || row.kind === 'input'
+              ? []
+              : [insertMessage(row.id, by, clipText(closing.note.trim(), MAX_MESSAGE), at)]),
+          ];
+          const outbox: NonNullable<Decision['outbox']>[number][] = [];
+          // The owner's (or lead's) own clear is an act in the feed with its effect, never an answer.
+          if (closing.reason === 'dismissed' && (await isOwnerOrLead(by, targetOf(row), this.#deps.lineage))) {
+            const answer: AnswerInput = { effect: 'dismiss' };
+            const act = this.#act0(by, requestId, row, answer, at);
+            statements.push(...insertAct(act));
+            outbox.push(...this.#deliver(row, by, act.answerId, answer));
+          }
+          // The receipt keeps whether this request took effect, so an identical retry answers the same and a different request never borrows it.
+          return { statements, changes: [mark(row.id)], outbox, result: { consumed: true } };
+        },
       },
-      decide: async row => {
-        // Reset on every attempt: a commit that lost to another writer is decided again from the row it now sees.
-        if (only !== undefined) only.state.consumed = false;
-        // An agenda the owner answered gains how it came out (once): the answer and the time it ended are the owner's and stay.
-        if (
-          only === undefined &&
-          row.kind === 'agenda' &&
-          row.state === 'answered' &&
-          row.close_reason === null &&
-          OUTCOME_REASONS.includes(closing.reason)
-        )
-          return { statements: [settleAnswered(row.id, row.version, closing.reason)], changes: [mark(row.id)] };
-        if (row.state !== 'open') return { statements: [] };
-        // A finished item waits for the owner's Got it: the ferret's own withdraw (a retry of done, a stale Tidy plan) never removes it.
-        if (closing.reason === 'withdrawn' && row.kind === 'notice') {
-          const last = await this.#deps.store.rows<{ content_json: string }>(planLastVersion(row.id));
-          if (finishedOf(last[0]?.content_json) !== undefined) return { statements: [] };
-        }
-        if (only !== undefined && row.version !== only.revision) return { statements: [] };
-        if (only !== undefined) only.state.consumed = true;
-        const at = this.#deps.clock.now();
-        const statements: Statement[] = [
-          moveAsk(row.id, row.version, {
-            state: 'dismissed',
-            closedAt: at,
-            closeReason: closing.reason,
-          }),
-          // The reason the closer gave is a message stamped with the close, last in it: history reads it back (`planCloseNotes`).
-          // Never on an input card: what a person types beside it may be the secret (I109).
-          ...(closing.note === undefined || closing.note.trim() === '' || row.kind === 'input'
-            ? []
-            : [insertMessage(row.id, by, clipText(closing.note.trim(), MAX_MESSAGE), at)]),
-        ];
-        const outbox: NonNullable<Decision['outbox']>[number][] = [];
-        // The owner's (or lead's) own clear is an act in the feed with its effect, never an answer.
-        if (closing.reason === 'dismissed' && (await isOwnerOrLead(by, targetOf(row), this.#deps.lineage))) {
-          const answer: AnswerInput = { effect: 'dismiss' };
-          const act = this.#act0(by, requestId, row, answer, at);
-          statements.push(...insertAct(act));
-          outbox.push(...this.#deliver(row, by, act.answerId, answer));
-        }
-        return { statements, changes: [mark(row.id)], outbox };
-      },
-    });
+    );
   }
 
   async snooze(caller: string, ref: AskRef, input: SnoozeInput, meta: RequestMeta): Promise<void> {
@@ -728,9 +734,12 @@ export class AsksService {
         if (document.options !== undefined) {
           const kept = new Set((document.options as readonly { label: string }[]).map(o => o.label.toLowerCase()));
           const said = (document.recommendation ?? '').toLowerCase();
-          const gone = (JSON.parse(row.options_json ?? '[]') as readonly { label: string }[]).find(
-            o => !kept.has(o.label.toLowerCase()) && said.includes(o.label.toLowerCase()),
-          );
+          // A removed label counts only when the words name it by itself: "Ship later" names a kept option, not the removed "Ship".
+          const keptSaid = [...kept].filter(label => said.includes(label));
+          const gone = (JSON.parse(row.options_json ?? '[]') as readonly { label: string }[]).find(o => {
+            const label = o.label.toLowerCase();
+            return !kept.has(label) && said.includes(label) && !keptSaid.some(other => other.includes(label));
+          });
           if (gone !== undefined)
             throw new AskRefusedError(
               `the recommendation names "${gone.label}", which is no longer an option: rewrite the recommendation`,
@@ -923,6 +932,7 @@ export class AsksService {
             backfillVersionShape(row.id, row.kind, row.fields_json),
             finishAsk(row.id, row.version, words),
             deleteTabs(row.id),
+            ...insertTabs(row.id, words),
             ...insertVersion(row.id, row.version + 1, at, words, { finished: { answered } }),
           ],
           changes: [mark(row.id)],
@@ -1707,16 +1717,15 @@ export class AsksService {
    * Who dismissed each of these asks (the `by` of its `dismiss` act): what a board needs to say whether the OWNER cleared an ask
    * or a lead did. An ask with no entry was closed by its raiser, with no act. At most one chunk of 200 per call.
    */
-  /** The owner's last answer to this ask, as recorded when he gave it (the item's own copy is cleared when it is finished or re-asked). */
-  async lastAnswerAct(id: string): Promise<{ readonly at: string; readonly json: string } | undefined> {
+  /** Every answer the owner gave this ask, as recorded when he gave it, oldest first (the item's own copy is cleared when it is finished or re-asked). */
+  async answerActs(id: string): Promise<readonly { readonly at: string; readonly json: string }[]> {
     const parsed = AskIdSchema.safeParse(id);
-    if (!parsed.success) return undefined;
+    if (!parsed.success) return [];
     const found = await this.#deps.store.rows<{ at: string; answer_json: string }>({
-      sql: "SELECT at, answer_json FROM ask_acts WHERE ask_id = ? AND effect <> 'dismiss' ORDER BY seq DESC LIMIT 1",
+      sql: "SELECT at, answer_json FROM ask_acts WHERE ask_id = ? AND effect <> 'dismiss' ORDER BY seq LIMIT 200",
       params: [idNumber(parsed.data)],
     });
-    const row = found[0];
-    return row === undefined ? undefined : { at: row.at, json: row.answer_json };
+    return found.map(row => ({ at: row.at, json: row.answer_json }));
   }
 
   async dismissers(ids: readonly number[]): Promise<ReadonlyMap<number, string>> {
