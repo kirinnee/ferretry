@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import { fixedClock } from '@ferretry/kernel/testing';
 import should from 'should';
+import { SessionSendError } from '../../../daemon/lib/delivery/mounts/session-send.ts';
 import { CancellableTimers } from '../../../daemon/adapters/cancellable-timers.ts';
 import { ClockSendScheduler } from '../../../daemon/adapters/clock-send-scheduler.ts';
 import {
@@ -73,9 +74,15 @@ class World {
       transport: new SendPathQueueTransport(
         {
           type: async (_id, request: QueuedSend): Promise<SendResult> => {
-            // What the real pane did: no pane, nothing to type into, and the message failed for good.
+            // What the real pane did: no pane, nothing to type into, and the message failed for good. A stopped ferret
+            // refuses too: a message that waited never starts one (its sender is told to send it again).
             if (this.status === 'starting')
-              throw new Error('session session-1 has no live agent to type into; revive it first');
+              throw new SessionSendError(
+                'refused',
+                'session session-1 has no live agent to type into; revive it first',
+              );
+            if (this.status === 'stopped')
+              throw new SessionSendError('refused', 'it stopped before this message could be typed; send it again');
             this.keys.push({ words: request.message, at: (this.clock.nowMs() - this.began) / 1000 });
             return { ferret: ID, disposition: 'sent', sendId: request.sendId, fate: 'accepted' };
           },
@@ -125,7 +132,7 @@ describe('a message to a ferret that is still starting', () => {
           id: ID,
           sendId: 'q-1',
           message: 'after your task, report',
-          ...(kind === 'agent' ? { senderReference: LEAD } : {}),
+          ...(kind === 'agent' ? { senderReference: LEAD, label: 'blocker' as const } : {}),
         });
         await settle();
         // The start takes `startsAt` seconds: the message is held all that time, never failed, never typed.
@@ -138,8 +145,7 @@ describe('a message to a ferret that is still starting', () => {
         should(world.keys).eql([]);
         world.status = 'running';
         await world.deliverer.changed(ID);
-        // A ferret's message also keeps its own coalescing window (it is due after it, not before).
-        await world.at(startsAt + (kind === 'agent' ? 130 : 6));
+        await world.at(startsAt + 6);
         should(world.keys.map(key => key.words)).eql(['after your task, report']);
         should(world.state('q-1')).equal('delivered');
         // Typed once, and never before the start was done.
@@ -153,18 +159,18 @@ describe('a message to a ferret that is still starting', () => {
         id: ID,
         sendId: 'q-1',
         message: 'hello',
-        ...(kind === 'agent' ? { senderReference: LEAD } : {}),
+        ...(kind === 'agent' ? { senderReference: LEAD, label: 'blocker' as const } : {}),
       });
       await settle();
       await world.at(5);
       should(world.keys).eql([]);
       should(world.state('q-1')).equal('queued');
-      // The start failed: the ferret is stopped. Nothing holds the message for "launching" any more, so the send path
-      // (which never starts a stopped ferret for a lead, and tells it) is the one that answers it.
+      // The start failed: the ferret is stopped. Nothing holds the message for "launching" any more: the send path
+      // answers it (refused, nothing typed), so its sender hears of it and it is not left waiting.
       world.status = 'stopped';
       await world.deliverer.changed(ID);
       await world.at(10);
-      should(world.keys.map(key => key.words)).eql(['hello']);
-      should(world.state('q-1')).equal('delivered');
+      should(world.keys).eql([]);
+      should(world.state('q-1')).equal('failed');
     });
 });
