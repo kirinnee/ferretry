@@ -18,7 +18,8 @@ import { Button } from '@ferretry/app/ui';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { useState } from 'react';
 import { CircleHelp, HardDrive, ShieldAlert } from 'lucide-react';
-import { wardenFootFact, wardenHomeNeeds } from '../features/warden/warden-home-model.ts';
+import { titledNeed, wardenFootFact, wardenHomeNeeds } from '../features/warden/warden-home-model.ts';
+import { useFerretHomeTitles } from '../lib/ferret-home-titles.ts';
 import { type WardenHomeRead, useWardenHomeRead, wardenHomeStore } from '../lib/warden-home-read.ts';
 import { wardenWaitingNotices } from '../features/warden/warden-status-model.ts';
 
@@ -80,10 +81,15 @@ export function createWardenNeedsPanel(client: PluginClient) {
     const router = useOptionalRouter();
     const page = useWardenPageHref(daemon);
     const needs = read.kind === 'ok' ? wardenHomeNeeds(read.status) : [];
+    const titles = useFerretHomeTitles(
+      client,
+      needs.flatMap(need => ('ferret' in need ? [need.ferret] : [])),
+    );
     useNeeds('warden.warden-needs', wardenNeedsAnswer(read, needs.length));
     return (
       <>
-        {needs.map(need => {
+        {needs.map(each => {
+          const need = titledNeed(each, titles);
           const to =
             need.kind === 'ferret' || need.kind === 'ferret-notice'
               ? (href(daemon, 'conversation', 'chat', { ferret: need.ferret }) ?? page)

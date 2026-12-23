@@ -68,6 +68,8 @@ line, none of them said twice:
   `permission`, a code is `input`, a Request is `agenda`) **minus the asks the requests drawn on this page stand for** (one
   already answered, or raised as a notice, stands for none of them). The summary holds only counts,
   so it cannot say which are ferrets: the words stay general. Never 0 while something is above what the requests explain. Notices ask nothing and are not counted.
+  The small agenda of a one-off request (its raise key starts with `oneoff:`) is counted as a kind of its own, `oneoff`: the request has its own
+  line here, so it is said only when no line stands at all.
 - "Some requests could not be checked": a kind of request that failed while others showed some. With none at all, a kind still being read is
   "reading" and one that failed is `{ failed: 'requests' }`; "nothing" is only every kind answering with none.
 
@@ -85,7 +87,8 @@ about to end) always stay: nobody else says them.
 
 Warden's open notices about ONE ferret (a trust prompt, a ferret left dead at the revive cap) are Warden's own lines, with Agenda on or
 off: its status carries the newest 20 (`ferretNotices`), a flag or not, because a flag that is queued or left alone is not drawn. "Dismiss"
-closes one. A ferret has one line of Warden's, never two. Agenda draws Warden's notices only where Warden's panel cannot run.
+closes one. A ferret has one line of Warden's, never two. It is headed by the title the ferret list shows, with Warden's sentence and the
+callsign under it; the list is read only when there is such a line. Agenda draws Warden's notices only where Warden's panel cannot run.
 
 With Agenda off, a GitHub account that GitHub no longer accepts is Git accounts' line (`signed-out`); with Agenda on, Agenda draws its notice
 and Git accounts reads nothing. A phone approval or a sign-in code that waits is a line both ways: Agenda's when it is on, one of the

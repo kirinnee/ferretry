@@ -13,7 +13,7 @@
  */
 import { type DeviceSync, type ObjectView, useDeviceSync } from '@ferretry/app';
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
-import { OWNER_QUESTION_KINDS } from '../../../contract/v2/index.ts';
+import { ONE_OFF_COUNT, OWNER_QUESTION_KINDS } from '../../../contract/v2/index.ts';
 
 const AGENDA_SUMMARY = 'agenda:summary';
 
@@ -25,6 +25,8 @@ export type QuestionCount =
       readonly questions: number;
       /** Asks on the owner of any other kind but a notice (the cards of the Requests modal are among them). */
       readonly others: number;
+      /** The small agendas of one-off requests. Each request has a line of its own, so they are not among the `others`. */
+      readonly oneOffs: number;
       /**
        * The copy this device kept from last time, not yet confirmed by the machine: its counts may be drawn (a question that waited
        * is still worth a line), but it is never the machine's answer of NOW, so the page cannot say "nothing" from it.
@@ -38,18 +40,22 @@ const NOT_ASKING: readonly string[] = ['notice', 'topic'];
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0;
 
 /** What a summary document says of the owner's open asks, or `undefined` when it is not a summary this app can read. */
-export function countsOf(document: unknown): { readonly questions: number; readonly others: number } | undefined {
+export function countsOf(
+  document: unknown,
+): { readonly questions: number; readonly others: number; readonly oneOffs: number } | undefined {
   if (typeof document !== 'object' || document === null || Array.isArray(document)) return undefined;
   const { owner, kinds } = document as { readonly owner?: unknown; readonly kinds?: unknown };
   if (!isCount(owner) || typeof kinds !== 'object' || kinds === null || Array.isArray(kinds)) return undefined;
   let questions = 0;
   let others = 0;
+  let oneOffs = 0;
   for (const [kind, n] of Object.entries(kinds as Readonly<Record<string, unknown>>)) {
     if (!isCount(n)) return undefined;
     if ((OWNER_QUESTION_KINDS as readonly string[]).includes(kind)) questions += n;
+    else if (kind === ONE_OFF_COUNT) oneOffs += n;
     else if (!NOT_ASKING.includes(kind)) others += n;
   }
-  return { questions, others };
+  return { questions, others, oneOffs };
 }
 
 /**
@@ -68,7 +74,7 @@ function countOf(
   const counts = view.value === undefined ? undefined : countsOf(view.value);
   if (counts === undefined) return { status: view.status === 'unreadable' ? 'failed' : 'reading' };
   if (view.status === 'stale')
-    return counts.questions + counts.others > 0
+    return counts.questions + counts.others + counts.oneOffs > 0
       ? { status: 'ready', ...counts, stale: true }
       : { status: connection === 'offline' ? 'failed' : 'reading' };
   return { status: 'ready', ...counts };

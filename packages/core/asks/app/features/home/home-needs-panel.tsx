@@ -53,10 +53,16 @@ export function HomeNeeds({ daemon }: { readonly daemon: string | undefined }) {
     unchecked === 0 &&
     stillReadingKinds === 0 &&
     !othersPending;
-  const counted =
+  const known =
     sure && read.status === 'ready' && asked.status === 'ready'
       ? Math.max(0, unexplainedBy(read.cards, asked.others) - standFor)
       : undefined;
+  // The small agenda of a one-off request is said by that request's own line. When NO line stands anywhere (this device may not read the
+  // codes, say) nobody says it, so it is said here: the page is never empty while the machine counts something.
+  const somethingStands =
+    lines.length + questions > 0 ||
+    others.some(([, said]) => (typeof said === 'object' ? (said.drawn ?? 0) : (said ?? 0)) > 0);
+  const counted = known === 0 && !somethingStands && asked.status === 'ready' ? asked.oneOffs : known;
   // While any place reads again the last sure number stays on screen (the answer below says it is not final), so the line does not go
   // and come back on every return to the tab. It is never more than the machine counts now.
   // A kind of card that registered since then may explain some of them, so the number holds for the same kinds only.
@@ -66,7 +72,7 @@ export function HomeNeeds({ daemon }: { readonly daemon: string | undefined }) {
     if (counted !== undefined) lastSure.current = { count: counted, kinds };
   }, [counted, kinds]);
   const kept = lastSure.current.kinds === kinds ? lastSure.current.count : 0;
-  const unexplained = counted ?? (asked.status === 'ready' ? Math.min(kept, asked.others) : 0);
+  const unexplained = counted ?? (asked.status === 'ready' ? Math.min(kept, asked.others + asked.oneOffs) : 0);
   const cannotCheck = read.status === 'failed';
   const waiting = `${daemon === undefined ? '' : daemonHomeHref(daemon)}/asks`;
   const drawn =

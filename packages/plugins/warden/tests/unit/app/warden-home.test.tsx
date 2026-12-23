@@ -3,7 +3,12 @@ import { InstantSchema } from '@ferretry/std';
 import { ensureDom, interact, mount } from '@ferretry/app/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { describe, expect, it } from 'bun:test';
-import { agoWords, wardenFootFact, wardenHomeNeeds } from '../../../app/features/warden/warden-home-model.ts';
+import {
+  agoWords,
+  titledNeed,
+  wardenFootFact,
+  wardenHomeNeeds,
+} from '../../../app/features/warden/warden-home-model.ts';
 import { createWardenFootPanel, createWardenNeedsPanel } from '../../../app/views/warden-home.tsx';
 import { createWardenHomeStore, wardenHomeStore } from '../../../app/lib/warden-home-read.ts';
 import { FLAG_CHIPS } from '../../../app/features/warden/warden-vocabulary.ts';
@@ -328,6 +333,47 @@ describe('a notice about a ferret on the first page', () => {
     const lines = wardenHomeNeeds(wardenStatus({ ferretNotices } as never));
     expect(lines).toHaveLength(9);
     expect(lines.some(line => line.kind === 'more')).toBe(false);
+  });
+
+  it('is headed by the title the ferret list shows, with the Warden’s sentence under it', async () => {
+    const asked: string[] = [];
+    const client = {
+      call: async (route: string) => {
+        asked.push(route);
+        if (route === 'GET /v1/warden/status') return wardenStatus({ ferretNotices: [notice] } as never);
+        return [
+          {
+            id: 'zoe',
+            name: 'zoe',
+            title: 'Fix the login loop',
+            role: 'lead',
+            harness: 'claude-code',
+            runner: 'tmux',
+            folder: '/work/login',
+            state: 'working',
+            createdAt: '2026-07-31T10:00:00.000Z',
+            stateAt: '2026-07-31T10:00:00.000Z',
+          },
+        ];
+      },
+    } as never;
+    const view = await draw(client);
+    try {
+      await settle();
+      const line = view.container.querySelector('.fy-need')?.textContent ?? '';
+      expect(line).toStartWith('Fix the login loop');
+      expect(line).toContain('Zoe is waiting on a trust prompt. Open its terminal and choose.');
+      expect(asked.filter(route => route === 'GET /v1/ferrets')).toHaveLength(1);
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('keeps the callsign when the list has no title for it, and never says the name twice', () => {
+    const [line] = wardenHomeNeeds(wardenStatus({ ferretNotices: [notice] } as never));
+    if (line === undefined) throw new Error('no line');
+    expect(titledNeed(line, new Map())).toBe(line);
+    expect(titledNeed(line, new Map([['zoe', 'Zoe']]))).toBe(line);
   });
 
   it('is closed by Dismiss, which then reads the status again; a refusal offers another try', async () => {

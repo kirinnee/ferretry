@@ -43,6 +43,9 @@ export const ASK_KINDS = [
   'agenda',
 ] as const;
 type AskKindName = (typeof ASK_KINDS)[number];
+/** What `agenda:summary` counts the small agenda of a one-off request under (a code to type, an approval on the phone, a login to sign in again): the request has a line of its own. */
+export const ONE_OFF_COUNT = 'oneoff';
+
 /**
  * The kinds a QUESTION is raised under, for the first page's one line "N questions wait for you" (`agenda:summary` counts open asks
  * on the owner by kind): a ferret's choice, yes/no, reply, form (the way Conversation raises a question) and review.

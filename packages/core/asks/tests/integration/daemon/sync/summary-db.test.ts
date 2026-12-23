@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from 'bun:test';
 import { AGENDA_COUNT_SQL, AsksSummaryDb } from '../../../../daemon/adapters/store/summary-db.ts';
 import { AgendaSummarySource, AGENDA_OBJECT } from '../../../../daemon/lib/sync/agenda-summary.ts';
+import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { countsOf } from '../../../../app/features/home/use-question-count.ts';
 import { asksRig } from '../../../support/daemon/asks-db-rig.ts';
 
@@ -90,6 +91,20 @@ test("the first page counts only the owner's QUESTIONS: a card, a sign-in task, 
   await raise(4, { kind: 'permission' });
   await raise(5, { kind: 'task' });
   await raise(6, { kind: 'notice' });
+  // A one-off request (an approval on the phone): the notice it is, and its own small agenda.
+  const topics = new TopicsService({
+    store: rig.store(),
+    asks: rig.service(),
+    clock: { now: () => clock },
+    publish: { changed: () => undefined },
+    activity: () => 'unavailable',
+  });
+  await topics.oneOff('plugin-b', {
+    key: 'plugin-b.approval:1',
+    title: 'Approve',
+    premise: 'It waits',
+    after: 'It closes',
+  });
   const source = new AgendaSummarySource({
     count: async () => await new AsksSummaryDb(rig.store()).count(clock),
     epoch: 1,
@@ -102,8 +117,8 @@ test("the first page counts only the owner's QUESTIONS: a card, a sign-in task, 
   await source.load();
   const page = source.snapshot(AGENDA_OBJECT, 10_000)?.page as { kinds: Record<string, number> };
   // Conversation raises a question as a form (or a reply when no form holds it); a prompt it stopped at is a task.
-  expect(page.kinds).toMatchObject({ form: 1, reply: 1, yesno: 3, permission: 1, task: 1, notice: 2 });
+  expect(page.kinds).toMatchObject({ form: 1, reply: 1, yesno: 3, permission: 1, task: 1, notice: 2, oneoff: 1 });
   // What the first page makes of it: questions (form, reply, yesno here) and the other asks that are not notices (a prompt a
   // ferret stopped at is `task`, a permission is `permission`): never 0 while those wait.
-  expect(countsOf({ owner: 8, kinds: page.kinds })).toEqual({ questions: 5, others: 2 });
+  expect(countsOf({ owner: 9, kinds: page.kinds })).toEqual({ questions: 5, others: 2, oneOffs: 1 });
 });

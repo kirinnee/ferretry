@@ -351,6 +351,23 @@ describe('the questions of the ferrets (Agenda off)', () => {
     expect(phone.total()).toBe('2|read|');
   });
 
+  it('says a one-off request once: its own line stands, so its small agenda is not one more thing', async () => {
+    const phone = () => listing([card('1', { title: 'Approve on your phone', raisedAsNotice: true })]);
+    const once = await draw(phone(), {}, summaryOf({ oneoff: 1, notice: 1 }));
+    expect(once.titles()).toEqual(['Approve on your phone']);
+    expect(once.total()).toBe('1|read|');
+    await mounted?.unmount();
+    // Nothing else is hidden by it: a ferret's permission and another agenda are still said.
+    const beside = await draw(phone(), {}, summaryOf({ oneoff: 1, agenda: 1, permission: 1, notice: 1 }));
+    expect(beside.titles()).toEqual(['2 more things wait for you', 'Approve on your phone']);
+  });
+
+  it('is no all-clear when a one-off request waits and no line says it (a device that may not read the codes)', async () => {
+    const view = await draw(listing([]), {}, summaryOf({ oneoff: 1, notice: 1 }));
+    expect(view.titles()).toEqual(['1 more thing waits for you']);
+    expect(view.total()).toBe('1|read|');
+  });
+
   it('counts nothing when the only asks are cards that the page draws and notices that ask nothing', async () => {
     const view = await draw(listing([card('1')]), {}, summaryOf({ input: 1, notice: 2 }));
     expect(view.titles()).toEqual(['Card 1']);

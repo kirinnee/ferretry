@@ -181,6 +181,18 @@ export const wardenHomeNeeds = (status: WardenStatusView, now: number = Date.now
   ];
 };
 
+/**
+ * A line about a ferret as the page's other lines say it: the title the ferret list shows on top (so the person finds it there), the
+ * Warden's sentence with the callsign under it. Without a title, or when the title is the callsign itself, the line stays as it is.
+ */
+export const titledNeed = (need: WardenHomeNeed, titles: ReadonlyMap<string, string>): WardenHomeNeed => {
+  if (need.kind !== 'ferret' && need.kind !== 'ferret-notice') return need;
+  const title = titles.get(need.ferret);
+  if (title === undefined || need.title.toLowerCase().startsWith(title.toLowerCase())) return need;
+  const said = /[.!?]$/u.test(need.title) ? need.title : `${need.title}.`;
+  return { ...need, title, why: `${said} ${need.why}`.trim() };
+};
+
 /** How long ago, in a few words: "just now", "1 min ago", "3 h ago", "2 days ago". */
 export const agoWords = (at: string, now: number): string | undefined => {
   const then = Date.parse(at);
