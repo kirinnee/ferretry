@@ -11,6 +11,18 @@ interface Handle {
   readonly store: Promise<AttemptStateStore>;
 }
 
+/** The failure in its own words: the text a log line or a refusal keeps, so a reader can tell which step failed. */
+const causeText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** Runs one step of opening a ledger; a failure keeps its own text and says which step it was. */
+const step = async <T>(what: string, work: () => Promise<T>): Promise<T> => {
+  try {
+    return await work();
+  } catch (error) {
+    throw new Error(`${what}: ${causeText(error)}`, { cause: error });
+  }
+};
+
 const live = (handle: Handle): void => {
   if (handle.closed) throw new Error('the attempt ledger belongs to a purged ferret');
 };
@@ -18,6 +30,7 @@ const live = (handle: Handle): void => {
 /** One store per ferret: a second reader must never compact a stale snapshot over a live writer. */
 export class AttemptStores {
   private readonly handles = new Map<string, Handle>();
+  /** One line per ferret AND cause: a second, different failure is still said, a repeat of the same one is not. */
   private readonly warned = new Set<string>();
   private cleanup: Promise<void> | undefined;
 
@@ -46,12 +59,16 @@ export class AttemptStores {
       store: Promise.resolve().then(() => this.load(ferret, handle)),
     };
     this.handles.set(ferret, handle);
-    void handle.store.catch(() => {
+    void handle.store.catch((error: unknown) => {
       if (this.handles.get(ferret) === handle) this.handles.delete(ferret);
-      if (!this.warned.has(ferret)) {
-        this.warned.add(ferret);
+      const cause = causeText(error);
+      const said = `${ferret}\n${cause}`;
+      if (!this.warned.has(said)) {
+        this.warned.add(said);
         try {
-          this.deps.warn(`the attempt ledger for ${ferret} could not be read; its Tail sends and purge stay closed`);
+          this.deps.warn(
+            `the attempt ledger for ${ferret} could not be read (${cause}); its Tail sends and purge stay closed`,
+          );
         } catch {
           /* Reporting must not turn an already handled storage refusal into a rejected promise. */
         }
@@ -125,13 +142,20 @@ export class AttemptStores {
 
   private async load(ferret: string, handle: Handle): Promise<AttemptStateStore> {
     const purged = await this.deps.purgeDone(ferret);
-    if (purged !== false) throw new Error('the ferret is purged or its purge status is unavailable');
+    if (purged === undefined) throw new Error('its purge status is not known yet');
+    if (purged) throw new Error('the ferret is purged');
     live(handle);
     // A failed creation flush may have left a readable name. Establish its durability once per checked open before
     // any prepared/handed attempt can reach the executor. A failure evicts this promise and the next send retries.
-    await this.deps.state.makeDurable(AttemptsFile, ferret);
+    await step(
+      'its file name could not be made durable',
+      async () => await this.deps.state.makeDurable(AttemptsFile, ferret),
+    );
     live(handle);
-    let read = await this.deps.state.checkedRecords(AttemptsFile, { name: ferret, maxBytes: MAX_STATE_TAIL_BYTES });
+    let read = await step(
+      'its file could not be read',
+      async () => await this.deps.state.checkedRecords(AttemptsFile, { name: ferret, maxBytes: MAX_STATE_TAIL_BYTES }),
+    );
     if (!read.ok && ((await this.deps.state.version(AttemptsFile, ferret))?.size ?? 0) > MAX_STATE_TAIL_BYTES) {
       // An intact file past the checked-read limit (no writer of this version makes one): read it whole once, check it
       // the same way, and let the open rewrite it from the live sends. It is never reported as merely unreadable.
@@ -144,7 +168,9 @@ export class AttemptStores {
     }
     if (!read.ok) throw new Error(`the attempt ledger could not be read: ${read.error.sentence}`);
     if (read.value !== undefined && read.value.unreadable - Number(read.value.tornTail === true) !== 0)
-      throw new Error('the attempt ledger has unreadable records');
+      throw new Error(
+        `the attempt ledger has ${read.value.unreadable - Number(read.value.tornTail === true)} unreadable records`,
+      );
     live(handle);
     let durable = true;
     const writeChecked = <T>(work: () => Promise<T>): Promise<T> =>
