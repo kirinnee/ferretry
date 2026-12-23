@@ -3,9 +3,9 @@
  *
  * One column, always in this order (`ask-view.ts` decides the words, this file only places them):
  *
- *   head    the topic (short; two lines at most) and an X; under it who asks, since when, its number
+ *   head    the topic (short; two lines at most) and an X; under it only a state that matters (snoozed until, answered), never who, when or its number
  *   about · background (closed when long) · where we are, each with a quiet "Ask" that quotes it into the composer
- *   need    WHAT I NEED FROM YOU: the ask, then the options BELOW it with the recommended one marked, then Skip and "Later"
+ *   need    WHAT I NEED FROM YOU: the ask, then the options BELOW it with the recommended one marked, then Skip (it stays open), "Later" and "Not needed"
  *   more    the ferret's further tabs, closed until opened
  *   reply   that ferret's own composer (Conversation's panel in the `agenda.conversation` slot), always on screen, never scrolled away
  *
@@ -36,8 +36,8 @@ import { useKept } from '../../hooks/use-kept.ts';
 import { agendaReferenceSurface } from '../../lib/agenda-references.ts';
 import { type AgendaRound, type AgendaRoundReply, answerAgendaRound } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
-import { type AskAnswer, askAnswers, descriptionTextTarget, skipBody, snoozeBody } from '../../lib/ask-answer.ts';
-import { askAge, pacificMoment } from '../../lib/ask-time.ts';
+import { type AskAnswer, askAnswers, descriptionTextTarget, notNeededBody, snoozeBody } from '../../lib/ask-answer.ts';
+import { pacificMoment } from '../../lib/ask-time.ts';
 import {
   aboutOf,
   backgroundOf,
@@ -445,7 +445,11 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
       ) : null}
       {phase.kind === 'sent' ? (
         <p className="fy-ask-page__sent" data-ask-sent="" role="status">
-          {phase.maybe ? 'Sent — the machine may already have had it.' : 'Sent'}
+          {phase.maybe
+            ? 'Sent — the machine may already have had it.'
+            : pressed === 'not-needed'
+              ? 'Closed as not needed.'
+              : 'Sent'}
         </p>
       ) : null}
       {phase.kind === 'refused' ? (
@@ -504,15 +508,13 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
     >
       <article className="kt-panel fy-ask-sheet">
         <AskHead closeLabel={closeLabel} onClose={onBack} title={plainTitle(subject.title)}>
-          <p className="fy-ask-page__meta">
-            {who === undefined ? null : <span>from {who}</span>}
-            <span>{askAge(subject.at)}</span>
-            <span>{subject.ref}</span>
-            {subject.waiting === 'snoozed' && subject.snoozedUntil !== undefined ? (
-              <span>snoozed until {pacificMoment(subject.snoozedUntil)}</span>
-            ) : null}
-            {open ? null : <span data-ask-closed="">{subject.state}</span>}
-          </p>
+          {!open ? (
+            <p className="fy-ask-page__meta" data-ask-closed="">
+              {subject.state}
+            </p>
+          ) : subject.waiting === 'snoozed' && subject.snoozedUntil !== undefined ? (
+            <p className="fy-ask-page__meta">snoozed until {pacificMoment(subject.snoozedUntil)}</p>
+          ) : null}
         </AskHead>
         <AskReferences ferret={subject.from} runtime={runtime}>
           <div className="fy-ask-parts">
@@ -603,15 +605,18 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
                 }
                 note={note}
                 onAsk={onAsk === undefined ? undefined : () => onAsk('What I need from you', need ?? subject.title)}
-                onSkip={
-                  putOff
+                onSkip={onBack}
+                version={shown.version}
+                // An agenda's round is what is asked: nothing is closed before it has been read.
+                onNotNeeded={
+                  putOff && (!agenda || readyRound !== undefined)
                     ? () => {
                         if (composer()?.holdsMore?.() === true) {
                           setHint(HOLDS_MORE);
                           return;
                         }
                         const said = shown.type === 'input' ? '' : words();
-                        void give('skip', skipBody(shown, said), said);
+                        void give('not-needed', notNeededBody(shown, said), said);
                       }
                     : undefined
                 }
