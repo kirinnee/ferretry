@@ -313,6 +313,16 @@ describe('the Anthropic Messages request', () => {
     });
   });
 
+  test('Z.ai is told which session a call belongs to, so it finds the cached prompt again; nobody else is', () => {
+    const header = (baseUrl: string, sessionId?: string) =>
+      buildAnthropic(request({ sessionId }), opts({ baseUrl, model: 'glm-5.4' })).headers['x-session-id'];
+    expect(header('https://api.z.ai/api/anthropic', 'sess-1')).toBe('sess-1');
+    expect(header('https://open.bigmodel.cn/api/anthropic', 'sess-1')).toBe('sess-1');
+    expect(header('https://api.z.ai/api/anthropic')).toBeUndefined();
+    expect(header('https://api.deepseek.com/anthropic', 'sess-1')).toBeUndefined();
+    expect(header('https://api.z.ai.example.test/anthropic', 'sess-1')).toBeUndefined();
+  });
+
   test('cache marks: tools, system, the end of the last request and the last message — four at most', () => {
     const b = buildAnthropic(
       request({

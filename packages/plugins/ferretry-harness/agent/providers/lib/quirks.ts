@@ -61,6 +61,8 @@ export const isMistral = (t: Target): boolean =>
   t.host.endsWith('mistral.ai') || MISTRAL_MODELS.some(m => t.slug.startsWith(m));
 export const isClaudeName = (model: string): boolean => model.toLowerCase().includes('claude-');
 export const isAnthropicHost = (t: Target): boolean => t.host === 'api.anthropic.com';
+/** Z.ai (GLM), whose cache is found again only by calls that name one session. */
+export const isZaiHost = (t: Target): boolean => hostIs(t.host, 'z.ai', 'bigmodel.cn');
 
 /**
  * The two first-party APIs, whose wires are known to take `tool_choice: none`. A compatible service (DeepSeek, GLM, MiniMax, a local server)
