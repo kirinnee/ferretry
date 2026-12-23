@@ -126,6 +126,8 @@ describe('launchStartModel', () => {
   test('names nothing on another company, on a cloud, with no list, and where the model is a secret', () => {
     expect(launchStartModel(DEEPSEEK)).toBeUndefined();
     expect(launchStartModel({ ...CLAUDE, launchEnv: { CLAUDE_CODE_USE_BEDROCK: '1' } })).toBeUndefined();
+    for (const off of ['', '0', 'false'])
+      expect(launchStartModel({ ...CLAUDE, launchEnv: { CLAUDE_CODE_USE_BEDROCK: off } })).toBe('claude-opus-5-6');
     expect(launchStartModel({ ...CLAUDE, modelCatalog: undefined })).toBeUndefined();
     expect(launchStartModel({ ...CLAUDE, defaultModel: null })).toBeUndefined();
     expect(launchStartModel({ ...CLAUDE, secretEnv: { ANTHROPIC_MODEL: '${secret:M}' } })).toBeUndefined();

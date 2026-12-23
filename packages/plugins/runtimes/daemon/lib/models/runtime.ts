@@ -19,7 +19,7 @@
  * Pure.
  */
 import type { LocalModels } from '@ferretry/plugin-logins/contract';
-import { displayNameOf, signInCatalogOf } from '../harness-kind.ts';
+import { displayNameOf, modelOwnerOf, signInCatalogOf } from '../harness-kind.ts';
 import { credentialVariables } from '../account/halves.ts';
 import { builtinProfileName } from '../account/builtin-autonomous.ts';
 import type { ResolvedModelSet, ResolvedProfile } from '../account/layering.ts';
@@ -40,8 +40,6 @@ import {
 
 /** A `[1m]`-style selector at the end of a model name. */
 const WINDOW_SELECTOR = /\[[^\]]*\]$/u;
-/** The model a `--model` among the harness flags names; the last one counts. */
-const MODEL_FLAG = /.*(?:^| )--model(?:=| +)(\S+)/u;
 /** What `[1m]` asks for, in tokens. */
 const LONG_WINDOW = 1_000_000;
 /** One word a CLI takes after `--model`: the catalog's own grammar, with an optional selector. Anything else is no model name. */
@@ -214,37 +212,66 @@ export function noModelReason(
 const modelName = (value: unknown): string | undefined =>
   typeof value === 'string' && value !== 'default' && CLI_MODEL.test(value) ? value : undefined;
 
+type OwnProfile = Pick<ResolvedProfile, 'settings' | 'env' | 'flags' | 'conflicts'>;
+
+/**
+ * What the settings say at `path` once the harness has merged them: it merges the items in NAME order, whatever order the profile
+ * layers them in, so where two items differ the one later in the alphabet counts.
+ */
+function settingAt(resolved: OwnProfile, path: readonly string[]): unknown {
+  const setters = resolved.conflicts
+    .filter(conflict => conflict.field === 'settings' && conflict.path.join('\0') === path.join('\0'))
+    .flatMap(conflict => [conflict.winner, ...conflict.overridden]);
+  if (setters.length > 0) return setters.reduce((a, b) => (b.layer.name > a.layer.name ? b : a)).value;
+  return path.reduce<unknown>((at, key) => (at as Record<string, unknown> | undefined)?.[key], resolved.settings.value);
+}
+
+/** The model the items' launch flags name: every flag is its own word, items in name order, and Claude Code takes the last one. */
+function flagModel(flags: OwnProfile['flags']): string | undefined {
+  const words = flags.toSorted((a, b) => (a.layer.name < b.layer.name ? -1 : Number(a.layer.name > b.layer.name)));
+  return words.reduce<string | undefined>((named, { flag }, at) => {
+    if (flag.startsWith('--model=')) return flag.slice('--model='.length);
+    const next = words[at + 1]?.flag;
+    return flag === '--model' && next !== undefined && !next.startsWith('-') ? next : named;
+  }, undefined);
+}
+
 /**
  * The models the person's own configuration names, as `runtimeModels` takes them. The fixed one is what the launch really obeys: a
- * `--model` flag, then the `env` of the settings document, then the profile's variables, then the login's.
+ * `--model` flag, then the `env` of the settings document, then the profile's variables, then the login's (measured).
  */
 export const ownModelsOf = (
-  resolved: Pick<ResolvedProfile, 'settings' | 'env' | 'flags'> | undefined,
+  resolved: OwnProfile | undefined,
   credential?: Parameters<typeof credentialVariables>[0],
 ): Pick<RuntimeModelsInput, 'fixedModel' | 'settingsModel'> => {
-  const settings = resolved?.settings.value;
-  const inSettings = settings?.env as Readonly<Record<string, unknown>> | undefined;
-  const flags = (resolved?.flags ?? []).map(({ flag }) => flag).join(' ');
   const fixedModel = modelName(
-    MODEL_FLAG.exec(flags)?.[1] ??
-      inSettings?.[CLAUDE_MODEL] ??
-      resolved?.env[CLAUDE_MODEL]?.value ??
+    (resolved === undefined
+      ? undefined
+      : (flagModel(resolved.flags) ??
+        settingAt(resolved, ['env', CLAUDE_MODEL]) ??
+        resolved.env[CLAUDE_MODEL]?.value)) ??
       (credential === undefined ? undefined : credentialVariables(credential)[CLAUDE_MODEL]),
   );
-  const settingsModel = modelName(settings?.model);
+  const settingsModel = resolved === undefined ? undefined : modelName(settingAt(resolved, ['model']));
   return {
     ...(fixedModel === undefined ? {} : { fixedModel }),
     ...(settingsModel === undefined ? {} : { settingsModel }),
   };
 };
 
-/** Whether a model set is the one Ferretry ships for the harness: nobody's choice, so the person's own settings come before it. */
-export const isShippedSet = (set: ResolvedModelSet, harness: HarnessKind): boolean =>
-  set.source === 'model-set' && set.layer?.name === builtinProfileName(harness);
+/**
+ * Whether a model set is the one Ferretry ships for the harness: its name AND its one model, the `starter`. It is nobody's choice, so
+ * the person's own settings come before it. It is never written as a file, so a file of that name with another model is theirs.
+ */
+export const isShippedSet = (set: ResolvedModelSet, harness: HarnessKind, starter: string | undefined): boolean =>
+  set.source === 'model-set' &&
+  set.layer?.name === builtinProfileName(harness) &&
+  set.models.length === 1 &&
+  set.declaredDefault === starter;
 
-/** Whether a catalog is the harness maker's own list for Claude Code (the one half with tiers): only there do Claude names count. */
+/** Whether a catalog is the own list of the harness that Claude's names belong to: only there does a Claude name mean something. */
 export const isOwnClaudeCatalog = (catalog: ModelCatalog, harness: HarnessKind): boolean =>
-  catalogHalf(catalog, harness)?.tiers !== undefined && catalog.id === signInCatalogOf(harness);
+  modelOwnerOf('opus') === harness && catalog.id === signInCatalogOf(harness);
 
 /** The runtime's models, default and pinned variables (module doc). */
 export function runtimeModels(input: RuntimeModelsInput): RuntimeModels {
@@ -262,7 +289,10 @@ export function runtimeModels(input: RuntimeModelsInput): RuntimeModels {
   // own default stands as before.
   const set = input.modelSet?.source === 'model-set' ? input.modelSet : undefined;
   const own = isOwnClaudeCatalog(input.catalog, input.harness);
-  const chosenSet = set === undefined || isShippedSet(set, input.harness) ? undefined : modelName(set.declaredDefault);
+  const chosenSet =
+    set === undefined || isShippedSet(set, input.harness, catalogDefault(half).id)
+      ? undefined
+      : modelName(set.declaredDefault);
   const asked = own ? (chosenSet ?? input.settingsModel) : undefined;
   const { models, value } =
     own && input.fixedModel !== undefined

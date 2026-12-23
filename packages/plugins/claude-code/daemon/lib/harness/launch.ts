@@ -146,6 +146,12 @@ export const TOKEN_LAUNCH_SETTINGS_ENV: Readonly<Record<string, string>> = {
 /** The top-level keys a token launch's overlay pins besides `env`: a repo's `apiKeyHelper` would replace the token with its own key. */
 export const TOKEN_LAUNCH_SETTINGS_KEYS: Readonly<Record<string, string>> = { apiKeyHelper: '' };
 
+/** Whether a settings document's own `env` turns a cloud on (`CLAUDE_CODE_USE_BEDROCK` and its kind); empty or off does not. */
+const onACloud = (document: Readonly<Record<string, unknown>>): boolean =>
+  Object.entries((document.env ?? {}) as Record<string, unknown>).some(
+    ([name, value]) => name.startsWith('CLAUDE_CODE_USE_') && !/^(?:|0|false|no|off)$/iu.test(String(value)),
+  );
+
 /** The text of every file a launch writes into the home. */
 export function homeText(inputs: HomeInputs): HomeText {
   // The compaction hooks carry what a plugin added to them for THIS launch (Board's task lines, while Board is on).
@@ -164,12 +170,13 @@ export function homeText(inputs: HomeInputs): HomeText {
     [FERRETRY_MCP_SERVER]: toolsServer(inputs.fyCommand ?? 'fy', inputs.channels === true) as never,
   };
   // The runtime's default model (a `model` part) stands where the person's own `model` would: the runtime was published with
-  // that one already weighed (`runtimeModels`), and here a project's settings and a resumed conversation still win over it.
-  const model = inputs.parts.flatMap(part => (part.kind === 'model' ? [part.model] : [])).at(-1);
-  const settings = deepMergeSettings(
-    { ...settingsDocument(inputs), ...(model === undefined ? {} : { model }) },
-    fixed.settings,
-  );
+  // that one already weighed (`runtimeModels`), and here a project's settings and a resumed conversation still win over it. Where
+  // the settings themselves send Claude to a cloud it is left out: a cloud's model names are the person's own.
+  const own = settingsDocument(inputs);
+  const model = onACloud(own)
+    ? undefined
+    : inputs.parts.flatMap(part => (part.kind === 'model' ? [part.model] : [])).at(-1);
+  const settings = deepMergeSettings({ ...own, ...(model === undefined ? {} : { model }) }, fixed.settings);
   // The compaction trigger a login publishes (a `compact` part), where Claude reads it: `autoCompactWindow`.
   const compactAt = inputs.parts.flatMap(part => (part.kind === 'compact' ? [part.at] : [])).at(-1);
   const ownOverlay = {

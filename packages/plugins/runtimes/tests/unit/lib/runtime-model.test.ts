@@ -1,7 +1,8 @@
 /** "Start it on this model" when a runtime is added: what is refused, and when the choice must be written down. */
 import { describe, expect, test } from 'bun:test';
 import { type AccountModelDocument, parseAccountModel } from '../../../daemon/lib/account/schema.ts';
-import { modelProfileFor, unknownModelSentence } from '../../../daemon/lib/service/runtime-model.ts';
+import { starterModelsOf } from '../../../daemon/lib/models/catalog.ts';
+import { type OwnSettings, modelProfileFor, unknownModelSentence } from '../../../daemon/lib/service/runtime-model.ts';
 import { builtInModelCatalogs, builtInPresets } from './fixtures/built-ins.ts';
 
 const SOURCES = { catalogs: builtInModelCatalogs(), presets: builtInPresets() };
@@ -16,6 +17,18 @@ describe('unknownModelSentence', () => {
     expect(claude('claude-nobody-1[1m]')).toContain('is not a model me offers');
   });
 
+  test('takes a model whose own list name carries the ending', () => {
+    const list = SOURCES.catalogs.anthropic as never as { claude: { models: { id: string }[] } };
+    const models = list.claude.models.map(entry =>
+      entry.id === 'claude-haiku-5-5' ? { ...entry, suffix: '[1m]' } : entry,
+    );
+    const sources = {
+      ...SOURCES,
+      catalogs: { ...SOURCES.catalogs, anthropic: { ...list, claude: { ...list.claude, models } } },
+    } as never;
+    expect(unknownModelSentence('claude-haiku-5-5[1m]', 'me', 'claude', { store: 'host' }, sources)).toBeUndefined();
+  });
+
   test('matches every other company’s names exactly', () => {
     expect(unknownModelSentence('gpt-6.1-sol', 'me', 'codex', { store: 'host' }, SOURCES)).toBeUndefined();
     expect(unknownModelSentence('gpt-6.1-sol[1m]', 'me', 'codex', { store: 'host' }, SOURCES)).toContain(
@@ -28,7 +41,8 @@ describe('unknownModelSentence', () => {
 });
 
 describe('modelProfileFor', () => {
-  const OPUS = 'claude-opus-5-5';
+  /** The model the shipped set holds: the default of Claude's own list. */
+  const OPUS = starterModelsOf(SOURCES).claude as string;
   const model = (settings: boolean) =>
     parseAccountModel({
       version: 1,
@@ -45,8 +59,17 @@ describe('modelProfileFor', () => {
     } as unknown as AccountModelDocument);
 
   const BODIES = { own: { model: 'haiku' } };
-  const made = (settings: boolean, profile: string, bodies?: Record<string, { model?: string }>) =>
-    modelProfileFor(model(settings), 'work', profile, OPUS, 'claude', undefined, bodies);
+  const made = (
+    settings: boolean,
+    profile: string,
+    bodies?: Record<string, { model?: string }>,
+    credential: OwnSettings['credential'] = { store: 'host' },
+  ) =>
+    modelProfileFor(model(settings), 'work', profile, OPUS, 'claude', undefined, {
+      bodies,
+      credential,
+      sources: SOURCES,
+    });
 
   test('writes the choice down where the person’s settings would come before the shipped set', () => {
     const written = { modelSet: { models: [OPUS], default: OPUS } };
@@ -59,5 +82,7 @@ describe('modelProfileFor', () => {
     expect(made(false, 'shipped', BODIES)).toBeUndefined();
     expect(made(true, 'shipped', { own: {} })).toBeUndefined();
     expect(made(true, 'chosen', BODIES)).toBeUndefined();
+    // On another company's key the person's Claude settings say nothing, so nothing extra is written there.
+    expect(made(true, 'shipped', BODIES, { store: 'environment', preset: 'zai-glm' })).toBeUndefined();
   });
 });

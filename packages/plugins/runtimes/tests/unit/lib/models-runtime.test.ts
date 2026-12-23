@@ -1,6 +1,8 @@
 import { describe, it } from 'bun:test';
 import { type LocalModels, ModelCatalogFileSchema } from '@ferretry/plugin-logins/contract';
 import should from 'should';
+import { type AccountModelDocument, parseAccountModel } from '../../../daemon/lib/account/schema.ts';
+import { resolveProfile } from '../../../daemon/lib/account/layering.ts';
 import type { Instant } from '@ferretry/std';
 import { loginModelCatalog } from '../../../daemon/lib/models/catalog.ts';
 import { ownModelsOf, runtimeModels } from '../../../daemon/lib/models/runtime.ts';
@@ -167,6 +169,17 @@ describe('runtimeModels', () => {
       should(of({ catalog, settingsModel: 'opus[1m]' }).default).equal('big');
     });
 
+    it('should take the shipped set by its name AND its model: a file of that name with another model is the person’s choice', () => {
+      should(of({ modelSet: shipped(OPUS), settingsModel: 'haiku' }).default).equal('claude-haiku-5-5');
+      should(of({ modelSet: shipped('claude-sonnet-5-5'), settingsModel: 'haiku' }).default).equal('claude-sonnet-5-5');
+    });
+
+    it('should hear the person’s settings on an own list that names no tier slots', () => {
+      const claude = { models: [model('big', { context: 1_000_000, default: true }), model('small')] };
+      const catalog = catalogOf({ claude }, 'anthropic');
+      should(of({ catalog, settingsModel: 'small' }).default).equal('small');
+    });
+
     it('should make no row of a model set’s default that no command line takes', () => {
       should(of({ modelSet: modelSet('two words; rm'), settingsModel: 'haiku' }).default).equal('claude-haiku-5-5');
       should(of({ modelSet: modelSet('two words; rm') }).models).eql(of({}).models);
@@ -196,16 +209,32 @@ describe('runtimeModels', () => {
   });
 
   describe('ownModelsOf', () => {
-    const resolved = (
-      settings: Record<string, unknown>,
-      env: Record<string, string> = {},
-      flags: readonly string[] = [],
-    ) =>
-      ({
-        settings: { value: settings },
-        env: Object.fromEntries(Object.entries(env).map(([name, value]) => [name, { value }])),
-        flags: flags.map(flag => ({ flag })),
-      }) as unknown as Parameters<typeof ownModelsOf>[0];
+    interface Item {
+      readonly document?: Record<string, unknown>;
+      readonly env?: Record<string, string>;
+      readonly flags?: readonly string[];
+    }
+    /** A profile over these settings items, layered in the order given and really resolved. */
+    const profileOf = (items: Readonly<Record<string, Item>>) => {
+      const parts = Object.entries(items).map(
+        ([name, { document = {}, ...rest }]) => [name, { harness: 'claude', document, ...rest }] as const,
+      );
+      const model = parseAccountModel({
+        version: 1,
+        credentials: { me: { harness: 'claude', store: 'host' } },
+        components: { settings: Object.fromEntries(parts) },
+        profiles: { p: { layers: Object.keys(items).map(name => `settings/${name}`) } },
+        runtimes: { a: { credential: 'me', profile: 'p' } },
+      } as unknown as AccountModelDocument);
+      const settingsBodies = Object.fromEntries(parts.map(([name, { document }]) => [name, document])) as never;
+      const answer = resolveProfile({ model, profile: 'p', harness: 'claude', settingsBodies });
+      if (!answer.ok) throw new Error('the profile did not resolve');
+      return answer.resolved;
+    };
+    const resolved = (document: Record<string, unknown>, env?: Record<string, string>, flags: readonly string[] = []) =>
+      profileOf({
+        own: { document, ...(env === undefined ? {} : { env }), ...(flags.length === 0 ? {} : { flags }) },
+      });
     const login = (env?: Record<string, string>) =>
       ({
         harness: 'claude',
@@ -224,10 +253,34 @@ describe('runtimeModels', () => {
       for (const flags of [
         ['--model', 'of-flag'],
         ['--model=of-flag'],
-        ['--model first', '--verbose', '--model of-flag'],
+        ['--model=first', '--verbose', '--model', 'of-flag'],
       ])
-        should(ownModelsOf(resolved(inSettings, {}, flags), env)).eql({ fixedModel: 'of-flag' });
-      should(ownModelsOf(resolved({}, {}, ['--fallback-model haiku']))).eql({});
+        should(ownModelsOf(resolved(inSettings, undefined, flags), env)).eql({ fixedModel: 'of-flag' });
+    });
+
+    it('should read a flag only from a word of its own', () => {
+      for (const flags of [
+        ['--fallback-model', 'haiku'],
+        ['--append-system-prompt', 'use --model opus'],
+        ['--model'],
+        ['--model', '--verbose'],
+      ])
+        should(ownModelsOf(resolved({}, undefined, flags))).eql({});
+    });
+
+    it('should let the item later in the alphabet win, as the launch does, whatever order the profile layers them in', () => {
+      const flag = (name: string) => ({ flags: ['--model', name] });
+      const says = (name: string) => ({ document: { model: name, env: { [M]: `env-${name}` } } });
+      for (const items of [
+        { 'z-last': flag('haiku'), 'a-first': flag('opus') },
+        { 'a-first': flag('opus'), 'z-last': flag('haiku') },
+      ])
+        should(ownModelsOf(profileOf(items))).eql({ fixedModel: 'haiku' });
+      for (const items of [
+        { 'z-last': says('haiku'), 'm-mid': says('sonnet'), 'a-first': says('opus') },
+        { 'a-first': says('opus'), 'z-last': says('haiku'), 'm-mid': says('sonnet') },
+      ])
+        should(ownModelsOf(profileOf(items))).eql({ fixedModel: 'env-haiku', settingsModel: 'haiku' });
     });
 
     it('should read no name from a secret, from "default", or from what is no model name', () => {

@@ -11,7 +11,7 @@ import { builtinProfileName } from '../account/builtin-autonomous.ts';
 import { slugName } from '../account/document.ts';
 import { displayNameOf } from '../harness-kind.ts';
 import type { HarnessKind } from '../manifest.ts';
-import { type ModelCatalogSources, loginModelCatalog } from '../models/catalog.ts';
+import { type ModelCatalogSources, loginModelCatalog, starterModelsOf } from '../models/catalog.ts';
 import { isOwnClaudeCatalog, isShippedSet, ownModelsOf, runtimeModels } from '../models/runtime.ts';
 import { slotModelId } from '../models/schema.ts';
 import type { AccountModel, Credential } from '../account/schema.ts';
@@ -37,35 +37,48 @@ export function unknownModelSentence(
   if (sources === undefined) return undefined;
   const read = loginModelCatalog(credential, harness, sources);
   const found = runtimeModels({ harness, modelSet: undefined, ...read });
-  // On Claude's own list a name may carry the `[1m]` its picker row carries; every other company's names are matched exactly.
+  const offers = (id: string): boolean => found.models.some(entry => entry.id === id);
+  // On Claude's own list a name may carry a `[1m]` its row does not; every other company's names are matched exactly.
   const marked = read.catalog !== undefined && isOwnClaudeCatalog(read.catalog, harness) && model.endsWith('[1m]');
-  const asked = marked ? slotModelId(model) : model;
-  if (found.catalog === undefined || found.models.some(entry => entry.id === asked)) return undefined;
+  if (found.catalog === undefined || offers(model) || (marked && offers(slotModelId(model)))) return undefined;
   const ids = found.models.map(entry => entry.id);
   return `${model} is not a model ${login} offers for ${tool}. It offers: ${ids.slice(0, LISTED).join(', ')}${ids.length > LISTED ? ', and more' : ''}.`;
 }
 
+/** What says whether the person's own settings come before the shipped set: what they say, and the login's model list. */
+export interface OwnSettings {
+  readonly bodies: SettingsBodies | undefined;
+  readonly credential: Pick<Credential, 'store' | 'preset'>;
+  readonly sources: ModelCatalogSources | undefined;
+}
+
 /**
- * The model a profile starts a runtime on (the model set's default), or `undefined` when it names none. The set Ferretry ships says
- * so only while the person's own settings are known to name no model: they come before it (`runtimeModels`), so a choice has to be
- * written down. Settings nobody could read count as naming one.
+ * The model a profile starts a runtime on (the model set's default), or `undefined` when it names none. On Claude's own list the set
+ * Ferretry ships says so only while the person's settings are known to name no model: they come before it (`runtimeModels`), so a
+ * choice has to be written down. Settings nobody could read count as naming one.
  */
 function profileStartsOn(
   model: AccountModel,
   profile: string,
   harness: HarnessKind,
-  settingsBodies: SettingsBodies | undefined,
+  own: OwnSettings | undefined,
 ): string | undefined {
   const resolved = resolveProfile({
     model,
     profile,
     harness,
-    ...(settingsBodies === undefined ? {} : { settingsBodies }),
+    ...(own?.bodies === undefined ? {} : { settingsBodies: own.bodies }),
   });
   if (!resolved.ok || resolved.resolved.modelSet.source !== 'model-set') return undefined;
   const { modelSet, settings } = resolved.resolved;
-  const theirs = settings.unread.length > 0 || ownModelsOf(resolved.resolved).settingsModel !== undefined;
-  return isShippedSet(modelSet, harness) && theirs ? undefined : modelSet.default;
+  if (own?.sources === undefined) return modelSet.default;
+  const { catalog } = loginModelCatalog(own.credential, harness, own.sources);
+  const theirs =
+    catalog !== undefined &&
+    isOwnClaudeCatalog(catalog, harness) &&
+    isShippedSet(modelSet, harness, starterModelsOf(own.sources)[harness]) &&
+    (settings.unread.length > 0 || ownModelsOf(resolved.resolved).settingsModel !== undefined);
+  return theirs ? undefined : modelSet.default;
 }
 
 /**
@@ -79,11 +92,11 @@ export function modelProfileFor(
   chosen: string,
   harness: HarnessKind,
   generated?: ReadonlySet<string>,
-  settingsBodies?: SettingsBodies,
+  own?: OwnSettings,
 ):
   | { readonly name: string; readonly modelSet: { models: string[]; default: string }; readonly layers: string[] }
   | undefined {
-  if (profileStartsOn(model, profile, harness, settingsBodies) === chosen) return undefined;
+  if (profileStartsOn(model, profile, harness, own) === chosen) return undefined;
   const name = freeName(
     slugName(runtime, 'runtime'),
     candidate => model.profiles[candidate] !== undefined || model.components.modelSets[candidate] !== undefined,

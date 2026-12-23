@@ -921,15 +921,11 @@ function putRuntime(
   if (change.create && change.model !== undefined) {
     const unknown = unknownModelSentence(change.model, change.credential, harness, credential, facts.modelCatalogs);
     if (unknown !== undefined) refuse(unknown);
-    const made = modelProfileFor(
-      model,
-      change.name,
-      change.profile,
-      change.model,
-      harness,
-      facts.derivedProfiles,
-      facts.settingsBodies,
-    );
+    const made = modelProfileFor(model, change.name, change.profile, change.model, harness, facts.derivedProfiles, {
+      bodies: facts.settingsBodies,
+      credential,
+      sources: facts.modelCatalogs,
+    });
     if (made !== undefined) {
       draft.components.modelSets[made.name] = made.modelSet;
       draft.profiles[made.name] = { layers: made.layers };

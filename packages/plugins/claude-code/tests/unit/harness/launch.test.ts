@@ -226,6 +226,21 @@ describe('homeText', () => {
       should(JSON.parse(homeText({ ...base, settings, parts: [] }).settings).model).equal('opus[1m]');
     });
 
+    it('leaves the model part out where the settings themselves turn a cloud on, and only there', () => {
+      const modelWith = (value: string) =>
+        JSON.parse(
+          homeText({
+            ...base,
+            settings: new Map([
+              ['mine', { settings: { model: 'mine', env: { CLAUDE_CODE_USE_BEDROCK: value } } }],
+            ]) as never,
+            parts: [{ kind: 'model', model: 'claude-opus-5-6' }],
+          }).settings,
+        ).model;
+      should(modelWith('1')).equal('mine');
+      for (const off of ['', '0', 'false']) should(modelWith(off)).equal('claude-opus-5-6');
+    });
+
     it('carries fast mode and the compaction trigger together in the one overlay, and into no other file; env parts are not in it', () => {
       const text = homeText({
         ...base,

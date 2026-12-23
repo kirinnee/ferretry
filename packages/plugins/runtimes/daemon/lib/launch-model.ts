@@ -75,8 +75,9 @@ export function launchModelEnvironment(
   return { ...(model === null ? {} : { [CLAUDE_MODEL]: model }), ...Object.fromEntries(slots) };
 }
 
-/** What says that Claude Code runs on a cloud, whose model names may be the owner's own deployments. */
+/** What says that Claude Code runs on a cloud, whose model names may be the owner's own deployments; empty or off says nothing. */
 const ON_A_CLOUD = /^CLAUDE_CODE_USE_/u;
+const OFF: ReadonlySet<string> = new Set(['', '0', 'false', 'no', 'off']);
 
 /**
  * The model a NEW ferret on a sign-in, or on a key of Claude's own maker, starts on when nobody names one: the runtime's default,
@@ -89,7 +90,8 @@ export function launchStartModel(
   const { kind, defaultModel, modelCatalog, launchEnv = {}, secretEnv } = account;
   if (modelCatalog === undefined || modelCatalog.id !== signInCatalogOf(kind) || CLAUDE_MODEL in secretEnv)
     return undefined;
-  if ([...Object.keys(launchEnv), ...Object.keys(secretEnv)].some(name => ON_A_CLOUD.test(name))) return undefined;
+  const on = Object.keys(launchEnv).filter(name => !OFF.has((launchEnv[name] ?? '').toLowerCase()));
+  if ([...on, ...Object.keys(secretEnv)].some(name => ON_A_CLOUD.test(name))) return undefined;
   return defaultModel ?? undefined;
 }
 
