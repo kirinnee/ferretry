@@ -6,6 +6,7 @@ import { REPLY_IDLE_UNLOAD, ReplyVoiceEngine } from '../../../daemon/lib/reply/e
 import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
 import type { EnginePathsPort, ReplyThread } from '../../../daemon/lib/engine/ports.ts';
 import type { ReplyCall } from '../../../daemon/lib/reply/protocol.ts';
+import { warmRoutes } from '../../../daemon/lib/stream/warm.ts';
 import { putHeld, verifyHeld } from '../../support/daemon/engine-files.ts';
 
 const BODY = new TextEncoder().encode('voice file');
@@ -291,6 +292,28 @@ describe('the reply voice: use', () => {
     expect((await engine.view()).loaded).toBe(false);
     await engine.speak('Two.');
     expect(threads).toHaveLength(3);
+  });
+
+  test('a call that is opened and then refused the microphone: two quick presses load the voice once, and it leaves memory after the idle time', async () => {
+    const { engine, timers, threads } = await ready();
+    const loadsBefore = threads.length;
+    const press = warmRoutes({
+      engine: { view: async () => ({ state: 'ready' }) as never, detectSpeech: async () => [] },
+      reply: engine,
+      log: { info: () => undefined },
+    })['POST /v1/voice/warm'];
+    await press();
+    await press();
+    await engine.warm(); // joins the same load, so it is over here
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(threads).toHaveLength(loadsBefore + 1);
+    expect((await engine.view()).loaded).toBe(true);
+    const armed = timers.filter(timer => !timer.cancelled);
+    expect(armed.map(timer => timer.delay)).toEqual([REPLY_IDLE_UNLOAD]);
+    armed[0]?.fn();
+    await Promise.resolve();
+    expect(threads.at(-1)?.terminated).toBe(true);
+    expect((await engine.view()).loaded).toBe(false);
   });
 
   test('an open voice stream keeps the voice loaded: no idle timer runs while it holds, and the ten minutes start when it lets go', async () => {

@@ -6,6 +6,7 @@ import { IDLE_UNLOAD, SpeechEngine } from '../../../daemon/lib/engine/engine.ts'
 import type { EnginePathsPort, SpeechThread } from '../../../daemon/lib/engine/ports.ts';
 import { LOAD_ROLES, type SpeechCall } from '../../../daemon/lib/engine/protocol.ts';
 import { spansFromProbabilities, VAD_CHUNK } from '../../../daemon/lib/engine/spans.ts';
+import { warmRoutes } from '../../../daemon/lib/stream/warm.ts';
 import { putHeld, verifyHeld } from '../../support/daemon/engine-files.ts';
 
 const BODY = new TextEncoder().encode('speech file');
@@ -250,6 +251,34 @@ describe('the speech engine: use', () => {
     await engine.transcribe(new Float32Array(16_000));
     expect(threads).toHaveLength(3);
     expect((await engine.view()).loaded).toBe(true);
+  });
+
+  test('a call that is opened and then refused the microphone: two quick presses are one load, and it leaves memory after the idle time', async () => {
+    const { engine, timers, threads, hold } = await ready();
+    const loadsBefore = threads.length;
+    hold.gate = new Promise(resolve => {
+      hold.release = resolve;
+    });
+    const press = warmRoutes({
+      engine,
+      reply: { view: async () => ({ state: 'absent' }), warm: async () => undefined },
+      log: { info: () => undefined },
+    })['POST /v1/voice/warm'];
+    await press();
+    await press();
+    hold.release?.();
+    await engine.detectSpeech(new Float32Array(16_000)); // joins the same load, so it is over here
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(threads).toHaveLength(loadsBefore + 1);
+    expect(threads.at(-1)?.calls.filter(call => call === 'load')).toHaveLength(1);
+    expect((await engine.view()).loaded).toBe(true);
+    // Nobody opened a stream: the one timer left runs out and the models are gone.
+    const armed = timers.filter(timer => !timer.cancelled);
+    expect(armed.map(timer => timer.delay)).toEqual([IDLE_UNLOAD]);
+    armed[0]?.fn();
+    await Promise.resolve();
+    expect(threads.at(-1)?.terminated).toBe(true);
+    expect((await engine.view()).loaded).toBe(false);
   });
 
   test('every use re-arms the idle timer, so a busy engine is never unloaded', async () => {
