@@ -9,6 +9,8 @@
  *
  * What a workspace does with an announcement:
  * - The ferret whose page is on screen: its panel is shown, and handed a `show-page` intent for the page.
+ * - A QUIET announcement (a page a FERRET opened; it stays behind): nothing moves for ANY ferret and no focus moves. The ferret's
+ *   row is marked unless its panel (or one of its page tabs) is on screen right now.
  * - Any other ferret, or no workspace at all: nothing moves; that ferret is marked (`usePanelRevealMark`, the dot on its row).
  * - A PHONE with a sign-in card modal open: nothing moves either, the ferret is marked. A card the owner is typing a code into
  *   must never be replaced by a page. The modal says it is open with the attribute {@link CARD_MODAL_ATTRIBUTE}="open" on the
@@ -17,7 +19,7 @@
  */
 
 import type { PanelIntent } from '@ferretry/kernel/manifest';
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { PanelRef } from '../layout/engine.ts';
 import { panelKey } from './ferret-workspace-model.ts';
 
@@ -88,6 +90,8 @@ export interface PanelRevealEvent {
   readonly panel: string;
   /** What it is about, when it is about one thing (the page id). */
   readonly page?: string;
+  /** Show, switch and focus nothing: only mark, and only while the panel is not on screen. For a page a ferret opened, never a person. */
+  readonly quiet?: boolean;
 }
 
 /** The workspaces on screen. A sink answers whether it took the announcement. */
@@ -119,12 +123,21 @@ export interface PanelRevealOptions {
 
 /** Takes the announcements for this workspace's ferret and acts on them. */
 export function usePanelReveal({ daemon, subject, panels, phone, enabled, shown, onShow }: PanelRevealOptions): void {
+  // Read when an announcement arrives, so a quiet one knows whether its panel is already being looked at.
+  const shownNow = useRef(shown);
+  shownNow.current = shown;
   useEffect(() => {
     if (!enabled) return undefined;
     const sink = (event: PanelRevealEvent): boolean => {
       if (event.daemon !== daemon || event.ferret !== subject) return false;
       const panel = panels.find(candidate => panelKey(candidate) === event.panel);
       if (panel === undefined) return false;
+      if (event.quiet === true) {
+        // `shown` is the panel's key, or `<panel>:<instance>` for one of its page tabs.
+        const looking = shownNow.current !== undefined && shownNow.current.split(':')[0] === event.panel;
+        if (!looking) markUnseen(daemon, event.ferret, event.panel);
+        return true;
+      }
       if (revealDecision({ ferret: event.ferret, subject, phone, modalOpen: cardModalOpen() }) === 'mark') {
         markUnseen(daemon, event.ferret, event.panel);
         return true;

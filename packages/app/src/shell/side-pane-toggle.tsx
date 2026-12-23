@@ -12,6 +12,7 @@ import { PanelRight, PanelRightClose } from 'lucide-react';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { useLayoutMode } from '../ui/hooks/use-layout-mode.ts';
 import { useAppHook } from './app-hooks.ts';
+import { usePanelRevealMark } from './panel-reveal.ts';
 import { sidePaneOpen } from './side-pane-open.ts';
 import { panelsOf } from './ferret-workspace-model.ts';
 import { useSlotPanels } from './views.tsx';
@@ -74,9 +75,12 @@ export function SidePaneToggle({ daemon, subject, paneless = false }: SidePaneTo
   const open = useSyncExternalStore(sidePaneOpen.subscribe, sidePaneOpen.get, sidePaneOpen.get);
   // Only a CLOSED column hides the asks: open, the agenda tab is on screen and says them itself.
   const waiting = useWaitingAsks(daemon, subject);
+  // A page a ferret opened while the column was closed: it stayed behind, and this says so (the same dot the ferrets list shows).
+  const opened = usePanelRevealMark(daemon, subject);
   const available = panelsOf(placed, paneless).length > 0;
   if (phone || !available) return null;
   const count = open ? 0 : waiting;
+  const newPage = !open && opened;
   const Icon = open ? PanelRightClose : PanelRight;
   return (
     <button
@@ -86,7 +90,9 @@ export function SidePaneToggle({ daemon, subject, paneless = false }: SidePaneTo
         open
           ? 'Hide side panels'
           : count === 0
-            ? 'Show side panels'
+            ? newPage
+              ? 'Show side panels, a ferret opened a page'
+              : 'Show side panels'
             : `Show side panels, ${count} ${count === 1 ? 'ask waits' : 'asks wait'} on you`
       }
       className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-muted transition-colors hover:bg-surface-2 hover:text-fg"
@@ -100,6 +106,11 @@ export function SidePaneToggle({ daemon, subject, paneless = false }: SidePaneTo
       {count === 0 ? null : (
         <span aria-hidden="true" className="fy-side-toggle__count" data-side-toggle-count="">
           {count > 99 ? '99+' : count}
+        </span>
+      )}
+      {count !== 0 || !newPage ? null : (
+        <span aria-hidden="true" className="fy-side-toggle__count" data-side-toggle-new="">
+          New
         </span>
       )}
     </button>
