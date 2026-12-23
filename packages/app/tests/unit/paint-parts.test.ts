@@ -51,7 +51,16 @@ describe('Paint on the parts', () => {
     const widths = css.match(/[^}]*border(-width)?:\s*var\(--pp-ew\)[^}]*\}/gu) ?? [];
     expect(widths.length).toBe(1);
     expect(widths[0]).toContain('.fy-composer-row');
-    expect(widths[0]).toContain('linear-gradient(var(--border-strong), var(--border-strong)) border-box');
+    // today's plain edge stays under the brush as ONE 1px outline (it follows the rounded corners) while nothing inside has focus ...
+    const line = /\.fy-composer-row:not\(:focus-within\):where\([^{]*\{([^}]*)\}/u.exec(css)?.[1] ?? '';
+    expect(line).toMatch(/outline:\s*1px solid var\(--border-strong\)/u);
+    expect(line).toMatch(/outline-offset:\s*-1px/u);
+    // ... and the plain look has ONE line, its own border, not a second one
+    const plain =
+      /@media \(prefers-reduced-transparency: reduce\)[\s\S]*?\.fy-composer-row:not\(:focus-within\):where\([^{]*\{([^}]*)\}/u.exec(
+        css.slice(css.indexOf('THE PARTS')),
+      )?.[1] ?? '';
+    expect(plain).toMatch(/outline:\s*none/u);
     expect(widths[0]).toMatch(/padding:\s*calc\(var\(--composer-inset-y\) - var\(--pp-ew\)/u);
   });
 

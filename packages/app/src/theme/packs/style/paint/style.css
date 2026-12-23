@@ -360,19 +360,14 @@
 /* The message box shows the whole brush edge: its border takes the edge's width and gives the same width back from its padding, so the box is as big as before. */
 [data-style='paint'] .fy-composer-row:where(:not([data-swatch]:not([data-style='paint']) *)) {
   --pp-ink: color-mix(in srgb, var(--accent) 42%, var(--surface));
-  /* under the soft brush lies today's plain edge, ONE line of the control border colour on the box's outer edge (the brush's gaps show the paper, never less than that line) */
-  background:
-    var(--pp-fill) padding-box,
-    var(--pp-bt) 0 0 / 100% var(--pp-ew) no-repeat border-box,
-    var(--pp-bb) 0 100% / 100% var(--pp-ew) no-repeat border-box,
-    var(--pp-bl) 0 0 / var(--pp-ew) 100% no-repeat border-box,
-    var(--pp-br) 100% 0 / var(--pp-ew) 100% no-repeat border-box,
-    var(--pp-fill) 50% 50% / calc(100% - 2 * var(--stroke-control, 1px)) calc(100% - 2 * var(--stroke-control, 1px))
-    no-repeat border-box,
-    linear-gradient(var(--border-strong), var(--border-strong)) border-box;
   border-width: var(--pp-ew);
   padding: calc(var(--composer-inset-y) - var(--pp-ew) + var(--stroke-control, 1px))
     calc(var(--composer-inset-x) - var(--pp-ew) + var(--stroke-control, 1px));
+}
+/* Under the soft brush lies today's plain edge as ONE line: a 1px outline in the control border colour on the box's outer edge (an outline follows the rounded corners), only while nothing inside has focus, so the brush's gaps never show less than that line; the focus edge and its ring are as they were. */
+[data-style='paint'] .fy-composer-row:not(:focus-within):where(:not([data-swatch]:not([data-style='paint']) *)) {
+  outline: 1px solid var(--border-strong);
+  outline-offset: -1px;
 }
 [data-style='paint'] .code-block:where(:not([data-swatch]:not([data-style='paint']) *)) {
   --pp-fill: linear-gradient(var(--code-bg), var(--code-bg));
@@ -634,6 +629,9 @@
   [data-style='paint'] .fy-composer-row:where(:not([data-swatch]:not([data-style='paint']) *)) {
     border-width: var(--stroke-control, 1px);
     padding: var(--composer-inset-y) var(--composer-inset-x);
+  }
+  [data-style='paint'] .fy-composer-row:not(:focus-within):where(:not([data-swatch]:not([data-style='paint']) *)) {
+    outline: none;
   }
   [data-style='paint'] .fy-composer-row:focus-within:where(:not([data-swatch]:not([data-style='paint']) *)) {
     border-color: var(--focus-color, var(--accent, var(--fy-accent)));
