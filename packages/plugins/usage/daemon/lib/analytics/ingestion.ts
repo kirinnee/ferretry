@@ -11,6 +11,7 @@ import {
   analyticsPricingCatalogFingerprint,
   floorSignature,
   isCurrentRulesSignature,
+  isFloorSignature,
   sameSignature,
 } from './store.ts';
 import { type AnalyticsTranscriptFold, foldAnalyticsTurns } from './turn-fold.ts';
@@ -302,7 +303,10 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
    */
   private waiting: Promise<AnalyticsIngestSummary> | undefined;
   /** When each session's read was last refused, and under which signature. See {@link REFUSAL_RETRY_MS}. */
-  private readonly refusals = new Map<string, { readonly signature: string; readonly atMs: number }>();
+  private readonly refusals = new Map<
+    string,
+    { readonly signature: string; readonly atMs: number; readonly settled?: true }
+  >();
   /** Floors made at a record that was not whole: how often each was read, and when last. */
   private readonly pausedFloors = new Map<string, { readonly count: number; readonly atMs: number }>();
   /** When an archived session was last read without a proven row to show for it: see {@link archivedCandidates}. */
@@ -587,10 +591,12 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
       if (paused !== undefined && paused.count < FLOOR_RETRIES && retryAt - paused.atMs >= FLOOR_RETRY_MS) return true;
       return !(sameSignature(marker?.signature, entry.signature) && marker?.hasUsage === true);
     });
-    // A row that is no longer stale (its price went back, its session ran again) keeps nothing.
+    // A row that is no longer stale (its price went back, its session ran again) keeps nothing. A row the pass does not look at (an
+    // ARCHIVED ferret leaves the live list) keeps its mark: its number is still the old one.
     const staleIds = new Set(stale.map(entry => entry.session.id));
+    const lookedAt = new Set(admitted.map(entry => entry.session.id));
     for (const id of this.keptOld)
-      if (!staleIds.has(id)) {
+      if (lookedAt.has(id) && !staleIds.has(id)) {
         this.keptOld.delete(id);
         this.keptMoved.delete(id);
       }
@@ -604,7 +610,9 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
       return !(
         (sameSignature(marker?.signature, entry.signature) || marker?.hasUsage === true) &&
         refused?.signature === entry.signature &&
-        nowMs - refused.atMs < REFUSAL_RETRY_MS
+        // A refused read waits; a SUCCESSFUL read that was kept (the price is off the list, the file is shorter) does not repeat at all
+        // while the signature stands: it moves with the price list and with the end time.
+        (refused.settled === true || nowMs - refused.atMs < REFUSAL_RETRY_MS)
       );
     });
 
@@ -647,13 +655,16 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         // old-way row may rightly be counted again at what is on the list): the model is off the list
         // NOW, but what was spent was priced when it was counted. The row keeps its figures and says so, and comes back to a read the
         // day the price returns (the signature moves with the list).
+        // Also when only SOME models leave the list: the new reading then prices what it can (a floor, "at least") and its dollars
+        // are fewer than the stored ones. A price CUT with every call priced is not a floor and replaces the row.
+        const newDollars = result.row.raw.equivalentApiCostUsdMicros;
         const priceLost =
           marker !== undefined &&
           marker.hasUsage &&
           isCurrentRulesSignature(marker.signature) &&
           typeof marker.dollars === 'number' &&
           result.row.usageRefusal === null &&
-          result.row.raw.equivalentApiCostUsdMicros === null;
+          (newDollars === null || (isFloorSignature(result.row.signature) && newDollars < marker.dollars));
         const kept =
           entry !== undefined &&
           (shrank || priceLost || (result.row.usageRefusal !== null && marker?.hasUsage === true));
@@ -677,7 +688,11 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
           this.pausedFloors.set(entry.session.id, { count: (earlier?.count ?? 0) + 1, atMs: nowMs });
         else this.pausedFloors.delete(entry.session.id);
         if (kept || (result.row.usageRefusal !== null && READ_REFUSALS.has(result.row.usageRefusal)))
-          this.refusals.set(entry.session.id, { signature: entry.signature, atMs: nowMs });
+          this.refusals.set(entry.session.id, {
+            signature: entry.signature,
+            atMs: nowMs,
+            ...(kept && result.row.usageRefusal === null ? { settled: true as const } : {}),
+          });
         else this.refusals.delete(entry.session.id);
       }
     }

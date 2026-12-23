@@ -68,8 +68,12 @@ describe('the words about figures that are a floor', () => {
 
 describe('the words about a price that is kept', () => {
   it('says how many sessions keep their old price and why, and is gone at 0 or when not reported', () => {
-    expect(keepsOldPriceLine([3])).toBe('3 sessions keep their old price: their conversation cannot be read.');
-    expect(keepsOldPriceLine([1])).toBe('1 session keeps its old price: its conversation cannot be read.');
+    expect(keepsOldPriceLine([3])).toBe(
+      '3 sessions keep their old price: their conversation cannot be read, or the model has no price now.',
+    );
+    expect(keepsOldPriceLine([1])).toBe(
+      '1 session keeps its old price: its conversation cannot be read, or the model has no price now.',
+    );
     expect(keepsOldPriceLine([0])).toBeNull();
     expect(keepsOldPriceLine([undefined])).toBeNull();
     expect(keepsOldPriceLine([2, undefined])).toContain('At least 2 sessions keep their old price');
