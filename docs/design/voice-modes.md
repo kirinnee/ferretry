@@ -134,14 +134,14 @@ sent to the daemon, so with a device key the browser still calls the provider.
 
 **When the machine cannot do it, voice chat says so and stops; it never falls back to the device:**
 
-| What happened                                               | What the panel says (and offers)                                                                                                                                                                           |
-| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| the machine is unreachable when you press Voice chat        | "Voice chat runs on **<machine>**, and it can't be reached right now." The connection's own reason. The composer stays.                                                                                    |
-| the connection drops mid-chat                               | "Lost **<machine>** — trying again." Any countdown is cancelled (§1.5). Reconnected within 30 s: listening resumes. Otherwise voice chat ends and the composer returns with the unsent words offered back. |
-| the engine is not installed / the device lacks `voice.use`  | "Voice chat needs speech on **<machine>**." **Install** (or "ask the machine's owner") — the grant's way-back sentence.                                                                                    |
-| busy (`429 voice_busy`), another device holds this ferret   | "Busy: **<device>** is in voice chat with this ferret." / "**<machine>** is already serving 2 voice chats."                                                                                                |
-| not enough memory to load (`503 voice_no_memory`)           | "**<machine>** doesn't have ~1.5 GB free to load speech."                                                                                                                                                  |
-| the engine falls behind (`engine_behind`, `engine_timeout`) | "**<machine>** is too busy to keep up — that turn was lost. Say it again." Three in a row: voice chat ends and says the machine is overloaded.                                                             |
+| What happened                                               | What the panel says (and offers)                                                                                                                                                                                                                                                                                                                                |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the machine is unreachable when you press Voice chat        | "Voice chat runs on **<machine>**, and it can't be reached right now." The connection's own reason. The composer stays.                                                                                                                                                                                                                                         |
+| the connection drops mid-chat                               | "Lost **<machine>** — trying again." Any countdown is cancelled (§1.5). Reconnected within 30 s: listening resumes. Otherwise voice chat ends and the composer returns with the unsent words offered back.                                                                                                                                                      |
+| the engine is not installed / the device lacks `voice.use`  | "Voice chat needs speech on **<machine>**." **Install** (or "ask the machine's owner") — the grant's way-back sentence.                                                                                                                                                                                                                                         |
+| busy (`429 voice_busy`), another device holds this ferret   | "Busy: **<device>** is in voice chat with this ferret." / "**<machine>** is already serving 2 voice chats."                                                                                                                                                                                                                                                     |
+| not enough memory to load (`503 voice_no_memory`)           | "**<machine>** doesn't have ~1.5 GB free to load speech."                                                                                                                                                                                                                                                                                                       |
+| the engine falls behind (`engine_behind`, `engine_timeout`) | "That was not sent. Please say it again." (a turn is given up only after 20 s of sound unchecked or a final decode over 20 s plus half the turn; a turn that is merely late is sent late and the Talk button says "Still working on what you said. It will be sent. No need to repeat it.") Three in a row: voice chat ends and says the machine is overloaded. |
 
 Dictation on my machine follows the same rule: an unreachable or busy machine is an error that names
 the cause and links Settings › Voice; it never switches engines by itself.
@@ -452,8 +452,8 @@ accepted, so the stream needs its own):
 
 - **Credit is returned only when the worker has accepted the audio** into its queue. The window (32
   frames) is then ~1.3 s of audio in flight.
-- **The worker's queue holds at most 2 s of unprocessed audio per stream.** Past that, or when a final
-  decode has not answered within 5 s, **the turn fails out loud** (`engine_behind` / `engine_timeout`,
+- **The worker's queue holds at most 20 s of unprocessed audio per stream.** Past that, or when a final
+  decode has not answered within 20 s plus half the turn, **the turn fails out loud** (`engine_behind` / `engine_timeout`,
   §1.4), its audio is dropped, and the next turn starts clean. Audio is never silently skipped inside a
   turn.
 - **The browser holds at most 2 s** of audio it has no credit to send; past that it ends the turn with
