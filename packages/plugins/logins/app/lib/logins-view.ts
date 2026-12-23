@@ -167,26 +167,37 @@ export const usageBarText = (usage: UsageBar): string =>
 
 /** One group of the Sign-ins tab: the logins of one CLI, or the ones that drive both. */
 export interface LoginGroup {
-  readonly scope: LoginScope | 'needs-sign-in';
+  readonly scope: LoginScope | 'needs-sign-in' | 'needs-key';
   readonly title: string;
   readonly logins: readonly LoginView[];
 }
 
 /** A login waiting for the person: signed out, and not one they switched off themselves. */
-const waitsForSignIn = (login: LoginView): boolean =>
-  login.status.word === 'needs_sign_in' && login.disabled === undefined;
+const waits = (login: LoginView): boolean => login.status.word === 'needs_sign_in' && login.disabled === undefined;
+
+/** A login that is a key: what it waits for is the key, there is nothing to sign in to. */
+const isKey = (login: LoginView): boolean => login.store === 'environment';
 
 /**
- * The Sign-ins tab's groups, each login listed ONCE: first the ones that need a sign-in, then Claude Code, Codex, and
+ * The Sign-ins tab's groups, each login listed ONCE: first the ones that need a sign-in, then those that need a key, then Claude Code, Codex, and
  * "Works with both" for the logins that drive both. An empty group is left out.
  */
 export const loginGroups = (list: LoginList): readonly LoginGroup[] =>
   [
-    { scope: 'needs-sign-in' as const, title: 'Needs sign-in', logins: list.logins.filter(waitsForSignIn) },
+    {
+      scope: 'needs-sign-in' as const,
+      title: 'Needs sign-in',
+      logins: list.logins.filter(login => waits(login) && !isKey(login)),
+    },
+    {
+      scope: 'needs-key' as const,
+      title: 'Needs a key',
+      logins: list.logins.filter(login => waits(login) && isKey(login)),
+    },
     ...([...HARNESSES, 'both'] as readonly LoginScope[]).map(scope => ({
       scope,
       title: scope === 'both' ? 'Works with both' : harnessName(scope),
-      logins: list.logins.filter(login => !waitsForSignIn(login) && scopeOfHarnesses(loginHarnesses(login)) === scope),
+      logins: list.logins.filter(login => !waits(login) && scopeOfHarnesses(loginHarnesses(login)) === scope),
     })),
   ].filter(group => group.logins.length > 0);
 

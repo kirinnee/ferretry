@@ -120,6 +120,18 @@ describe('how a login is worded', () => {
     ]);
   });
 
+  it('keeps a login that is a key apart: it needs a key, there is nothing to sign in to', () => {
+    const waiting = { ...login().status, word: 'needs_sign_in' as const };
+    const list = loginList(
+      login({ id: 'glm', store: 'environment', status: waiting }),
+      login({ id: 'mine', status: waiting }),
+    );
+    expect(loginGroups(list).map(group => [group.title, group.logins.map(entry => String(entry.id))])).toEqual([
+      ['Needs sign-in', ['mine']],
+      ['Needs a key', ['glm']],
+    ]);
+  });
+
   it('lists each login once, grouped by the CLI it drives, and explains shared emails', () => {
     const list = loginList(
       login({ id: 'a' }),
