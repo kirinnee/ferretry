@@ -62,7 +62,8 @@ function rig(options: { readonly flapping?: boolean; readonly working?: boolean 
   const socket: PluginSocket = {
     send: frame => {
       if (typeof frame === 'string' && frame.startsWith('{"t":"start"')) starts.push(JSON.parse(frame));
-      else if (typeof frame !== 'string') controls.push(sentUnit(frame, 'clean').control);
+      else if (typeof frame !== 'string')
+        controls.push(sentUnit(frame, starts.at(-1)?.class === 'a' ? 'a' : 'clean').control);
     },
     close: code => void closes.push(code),
   };

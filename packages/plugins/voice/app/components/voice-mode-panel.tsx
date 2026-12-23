@@ -689,7 +689,7 @@ export function VoiceModeSession({
     );
     handle.current = opened;
     setStream(opened);
-    carry.give(lines, replyMutedNow.current);
+    carry.give(lines);
     // Cancel the phone's voice in the unit that fired; if the person talked, their kept 600 ms then goes upstream, in order.
     // `reader.stop('person')` is the cut V4 tells the ferret about (`onCut` below), for a tap on Mute reply voice as much as for talking over it.
     cutPhone.current = talked => {
