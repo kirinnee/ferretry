@@ -40,7 +40,14 @@ export const closedEntry = (row: AskRow): LogEntry => ({
   kind: 'closed',
   at: row.at,
   title: row.title,
-  detail: row.state === 'answered' ? 'Answered' : row.state === 'dismissed' ? 'Dismissed' : 'Closed',
+  detail:
+    row.state === 'answered'
+      ? row.kind === 'notice'
+        ? 'Acknowledged'
+        : 'Answered'
+      : row.state === 'dismissed'
+        ? 'Dismissed'
+        : 'Closed',
   open: { ask: row.id, ferret: boardOf(row) },
 });
 
