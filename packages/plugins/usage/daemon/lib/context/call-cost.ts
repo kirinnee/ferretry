@@ -32,6 +32,13 @@ export type CallPrice = { readonly micros: number; readonly parts: PricedParts }
 export const isMissingPriceReason = (why: string | undefined): boolean =>
   why !== undefined && (why.startsWith('no price for ') || why.startsWith('the catalog has no '));
 
+/**
+ * The reason to name when calls are unpriced for several: the first that a price edit can mend (a model or a rate missing from the
+ * list), else the first one. The ORDER of a transcript's calls must not decide whether a kept price is kept.
+ */
+export const mostMendableWhy = (reasons: readonly (string | undefined)[]): string | undefined =>
+  reasons.find(isMissingPriceReason) ?? reasons.find(reason => reason !== undefined);
+
 const MILLION = 1_000_000n;
 
 /**
