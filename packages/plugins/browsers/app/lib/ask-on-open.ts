@@ -5,7 +5,7 @@
  */
 
 /** How long after an `opened` an `asked` for the same page still counts as asked on open. */
-export const ASK_AFTER_OPEN_MS = 10_000;
+const ASK_AFTER_OPEN_MS = 10_000;
 
 export interface AskOnOpen {
   /** A ferret's page opened. */
