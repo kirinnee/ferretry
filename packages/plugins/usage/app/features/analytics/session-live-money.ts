@@ -87,6 +87,8 @@ export interface MoneyHints {
   readonly previous?: ReadonlyMap<string, number>;
   /** The FINAL rows of the index below this ferret (ended, from `{tree=<id>}`): they beat the route's total for a ferret it names as ended, and add the ones it cannot name (archived). */
   readonly finalRows?: ReadonlyMap<string, number | null>;
+  /** Ids of ended rows that were read and have no price (calls made, nothing to price them with): counted, not "not counted yet". */
+  readonly unpricedRows?: ReadonlySet<string>;
   /** The tree read failed or was cut: archived ferrets may be missing, so the total is a floor. */
   readonly treeIncomplete?: boolean;
 }
@@ -96,6 +98,7 @@ export interface MoneyHints {
  */
 export const sessionMoney = (cost: LiveCost, id: string, hints: MoneyHints = {}): SessionMoney | undefined => {
   const { own, previous, finalRows = new Map<string, number | null>(), treeIncomplete = false } = hints;
+  const unpricedRows = hints.unpricedRows ?? new Set<string>();
   const self = cost.sessions.find(member => String(member.id) === id);
   if (self === undefined) return undefined;
   const others = cost.sessions.filter(member => member !== self);
@@ -132,9 +135,9 @@ export const sessionMoney = (cost: LiveCost, id: string, hints: MoneyHints = {})
       standing.push({ id: lastId, figure: { micros: last, floor: true } });
   const everyone = [
     ...rest.map(each => ({ id: String(each.member.id), figure: each.figure, noPrice: unpricedCalls(each.member) })),
-    ...standing.map(each => ({ ...each, noPrice: false })),
+    ...standing.map(each => ({ ...each, noPrice: each.figure.micros === null && unpricedRows.has(each.id) })),
   ];
-  const childrenPartial = cost.coverage.omitted > 0 || cost.coverage.notAsked > 0;
+  const childrenPartial = cost.coverage.omitted > 0 || cost.coverage.notAsked > 0 || treeIncomplete;
   // A member that made calls and none had a price is read and counted: it has no price, it is not "not counted yet".
   const unseen =
     (mine.micros === null && !unpricedCalls(self) ? 1 : 0) +

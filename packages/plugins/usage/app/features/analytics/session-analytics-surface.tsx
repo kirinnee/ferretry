@@ -292,7 +292,8 @@ function SessionCostBody({
         ? liveMs
         : state.status === 'not-counted' && state.ferret === 'ended'
           ? settlingMs
-          : state.status === 'ready' && state.money?.settling === true
+          : (state.status === 'ready' && state.money?.settling === true) ||
+              (state.status === 'ready' && state.money === undefined)
             ? settlingMs
             : state.status === 'error'
               ? settlingMs
@@ -349,7 +350,7 @@ function SessionCostBody({
         cost === undefined
           ? ''
           : cost.sessions
-              .map(member => `${String(member.id)}:${member.state}`)
+              .map(member => `${String(member.id)}:${member.state === 'stopped' ? 'stopped' : 'live'}`)
               .sort()
               .join(',');
       const held = treeHeld.current;
@@ -359,15 +360,21 @@ function SessionCostBody({
         held.tree === undefined ||
         held.signature !== signature ||
         browserClock.now().getTime() - held.at >= TREE_KEEP_MS;
+      // The flag is cleared BEFORE the read: an event that comes while the tree is being read sets it again and the next look asks again.
+      if (askTree) treeDirty.current = false;
       const tree = askTree ? await readTree() : held.tree;
-      if (askTree) {
-        treeHeld.current = { tree, signature, at: browserClock.now().getTime() };
-        treeDirty.current = false;
-      }
+      if (askTree) treeHeld.current = { tree, signature, at: browserClock.now().getTime() };
       const below = new Map(
         (tree === undefined ? [] : rawRows(tree))
           .filter(each => each.id !== sessionId && each.state !== 'running')
           .map(each => [each.id, each.equivalentApiCostUsdMicros] as const),
+      );
+      // An ended row that was read (it has tokens) and has no price: counted, with no price to count with. It is not "not counted yet".
+      const unpricedRows = new Set(
+        (tree === undefined ? [] : rawRows(tree))
+          .filter(each => each.id !== sessionId && each.state !== 'running' && each.equivalentApiCostUsdMicros === null)
+          .filter(each => (each.tokens ?? 0) > 0)
+          .map(each => each.id),
       );
       // Ended and not indexed yet: a row stands for it with its figures unknown. It is no figure: the last one stays.
       const ending = row?.state === 'ended' && row.tokens === null && row.costGap === NOT_READ_GAP;
@@ -386,6 +393,7 @@ function SessionCostBody({
               ...(final ? { own: { micros: usable.equivalentApiCostUsdMicros, floor: false } } : {}),
               previous: lastMicros.current,
               finalRows: below,
+              unpricedRows,
               treeIncomplete: tree === undefined || (tree.kind === 'raw' && tree.truncated),
             });
       if (money !== undefined)
@@ -405,11 +413,9 @@ function SessionCostBody({
           return { status: 'not-counted', ferret: await ferretStateOf(client, sessionId), routeAnswered: false };
         return {
           status: 'ready',
-          cost: sessionCost(
-            shown,
-            tree === undefined ? [] : rawRows(tree),
-            tree !== undefined && tree.kind === 'raw' && tree.truncated,
-          ),
+          // The cost route never answered: whatever the rows sum to is a floor (a helper the tree does not name, a tree that failed), so the children
+          // are said as "N+" and the sum as "at least", and the page reads again (it is settling) until the route answers.
+          cost: sessionCost(shown, tree === undefined ? [] : rawRows(tree), true),
           money: undefined,
           live: shown.state === 'running',
         };
@@ -609,7 +615,7 @@ function SessionCostFigures({
           label={`With children${treeSo ? ' so far' : ''}`}
           value={
             money === undefined
-              ? formatUsd(cost?.withChildrenMicros ?? 0)
+              ? `At least ${formatUsd(cost?.withChildrenMicros ?? 0)}`
               : moneyWords(money.totalMicros, money.totalFloor, money.totalNoPrice)
           }
           note={`${childrenCount}${childrenPartial ? '+' : ''} child${childrenCount === 1 ? '' : 'ren'}${

@@ -124,9 +124,9 @@ describe('SessionAnalyticsSurface', () => {
     const output = text(renderer);
     expect(output).toContain('This session$43.51');
     expect(output).toContain('10.8M tokens');
-    expect(output).toContain('With children$85.91');
+    expect(output).toContain('With childrenAt least $85.91');
     expect(output).toContain('1 unpriced');
-    expect(output).toContain('3 children');
+    expect(output).toContain('3+ children');
     expect(output).toContain('Context at 62% · 41 turns · cache reads 16%');
     expect(output).not.toContain('sum by');
     const rows = renderer.root.findAll(node => node.type === 'li' && node.props['data-cost-row'] !== undefined);
@@ -182,7 +182,7 @@ describe('SessionAnalyticsSurface', () => {
       />,
     );
     await settle();
-    expect(text(renderer)).toContain('0 children');
+    expect(text(renderer)).toContain('0+ children');
     const one = mount(
       <SessionAnalyticsSurface
         connection={daemonA}
@@ -193,7 +193,7 @@ describe('SessionAnalyticsSurface', () => {
       />,
     );
     await settle();
-    expect(text(one)).toContain('1 child');
+    expect(text(one)).toContain('1+ child');
   });
 
   it("opens a helper's own subtree, never the pack: the matcher names the session, not the root its row carries", () => {
@@ -723,6 +723,108 @@ describe('SessionAnalyticsSurface', () => {
       expect(text(page.renderer)).toContain('$3.70');
       expect(text(page.renderer)).toContain('A ferret under this one is still running');
       expect(reads).toBeGreaterThanOrEqual(3);
+    });
+
+    describe('the cache never says an old or a half total as whole', () => {
+      const KID_ENDED: Member = { id: 'kid', state: 'stopped', micros: 1_000_000 };
+      const ROOT_ENDED: Member = { id: 'root', state: 'stopped', micros: 2_700_000 };
+      const kidRow = rawRow({ id: 'kid', tree: 'root', parent: 'root', equivalentApiCostUsdMicros: 1_800_000 });
+
+      it('an index event that comes while the tree is being read is not lost: the next look asks again and says the new total', async () => {
+        const asked: string[] = [];
+        let release: ((answer: AnalyticsResponse) => void) | undefined;
+        const page = live(
+          { row: ENDED_ROW, members: [ROOT_ENDED, KID_ENDED] },
+          {
+            liveMs: 15,
+            requestFleetAnalytics: async (_daemon, query) => {
+              asked.push(query ?? '');
+              if (asked.length === 2) return await new Promise<AnalyticsResponse>(resolve => (release = resolve));
+              return rawResponse(asked.length === 1 ? [] : [kidRow], query);
+            },
+          },
+        );
+        await settle();
+        page.heard.emit(InsightsChanged, {});
+        await until(() => release !== undefined);
+        page.heard.emit(InsightsChanged, {});
+        await runAsync(async () => {
+          release?.(rawResponse([], undefined));
+          await Promise.resolve();
+        });
+        await until(() => asked.length >= 3);
+        await pause(80);
+        expect(asked.length).toBeGreaterThanOrEqual(3);
+        expect(text(page.renderer)).toContain('$4.50');
+      });
+
+      it('the cost route and the tree both fail at the first read: the sum is not said as whole', async () => {
+        const page = live(
+          { row: ENDED_ROW, members: [], failCost: true },
+          {
+            requestFleetAnalytics: async () => {
+              throw new DaemonResponseError(503, 'busy');
+            },
+          },
+        );
+        await settle();
+        expect(text(page.renderer)).toMatch(/With children(At least|Not known)/);
+      });
+
+      it('the cost route fails at the first read of an ended lead with a running child: the page reads again and then says the real total', async () => {
+        const world = {
+          row: ENDED_ROW as ReturnType<typeof rawRow> | undefined,
+          members: [ROOT_ENDED, KID_WORKING] as readonly Member[],
+          failCost: true,
+        };
+        const page = live(world, { liveMs: 15 });
+        await settle();
+        expect(text(page.renderer)).not.toMatch(/With children \$/);
+        world.failCost = false;
+        await until(() => text(page.renderer).includes('$3.70'));
+        expect(text(page.renderer)).toContain('$3.70');
+      });
+
+      it('a cut tree says more children than it names', async () => {
+        const page = live(
+          { row: ENDED_ROW, members: [ROOT_ENDED] },
+          { requestFleetAnalytics: fleet([kidRow], [], true) },
+        );
+        await settle();
+        expect(text(page.renderer)).toContain('1+ child');
+      });
+
+      it('an archived helper with no price is not "not counted yet" and is not read for ever', async () => {
+        const page = live(
+          { row: ENDED_ROW, members: [ROOT_ENDED] },
+          {
+            liveMs: 15,
+            requestFleetAnalytics: fleet([
+              { ...kidRow, equivalentApiCostUsdMicros: null, tokens: 5_000, costGap: 'unknown_pricing_model' },
+            ]),
+          },
+        );
+        await settle();
+        const readsThen = page.calls.filter(call => call.route === COST).length;
+        await pause(300);
+        expect(text(page.renderer)).not.toContain('not counted yet');
+        expect(page.calls.filter(call => call.route === COST).length).toBe(readsThen);
+      });
+
+      it('a pack whose helpers only change between working and waiting asks the tree once', async () => {
+        const asked: string[] = [];
+        const world = {
+          row: RUNNING_ROW as ReturnType<typeof rawRow> | undefined,
+          members: [ROOT_WORKING, KID_WORKING] as readonly Member[],
+        };
+        live(world, { liveMs: 15, requestFleetAnalytics: fleet([], asked) });
+        await settle();
+        for (let n = 0; n < 6; n += 1) {
+          world.members = [ROOT_WORKING, { ...KID_WORKING, state: n % 2 === 0 ? 'waiting' : 'working' }];
+          await pause(120);
+        }
+        expect(asked).toHaveLength(1);
+      });
     });
 
     it('asks for the ended rows below it once, not at every look, and again on an event or when a member changes', async () => {
