@@ -28,12 +28,18 @@ const SAMPLE_RATE_HZ = 16_000;
 const ARCHITECTURE_OMNI = 1;
 const MAX_ERROR_CHARS = 300;
 
-/** Opens the library and checks it has every call the engine makes. Throws the loader's own message. */
+/**
+ * Opens the library and checks it has every call the engine makes. Throws the loader's own message.
+ *
+ * IT IS NEVER CLOSED. The library registers a clean-up function for each thread that touches it (`pthread_key_create`); closing it unmaps
+ * that function, and the end of this thread then jumps into memory that is gone and takes the whole voice host with it (SIGSEGV, 6 of
+ * 6). Left open it costs its mapping until the host ends, which it does when nothing uses it.
+ */
 export const probeLibrary = ((
   libPath: string,
   open: (path: string, symbols: typeof SYMBOLS) => { close(): void } = dlopen,
 ) => {
-  open(libPath, SYMBOLS).close();
+  open(libPath, SYMBOLS);
 }) satisfies GoogleProbe;
 
 /** The C port over the library at `libPath`. Throws the loader's own message when it will not load. */
