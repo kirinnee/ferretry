@@ -136,3 +136,6 @@
   min-height: 2.5rem;
   font-size: var(--text-sm);
 }
+.fy-places__sort {
+  display: flex;
+}
