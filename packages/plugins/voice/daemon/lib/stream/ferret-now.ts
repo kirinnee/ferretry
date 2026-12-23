@@ -43,7 +43,8 @@ async function read({ prompt, conversation }: FerretNowParts, ferretId: string):
   if (question !== undefined) return 'waits';
   if (!page.ok) return 'unknown';
   const last = page.value.messages.findLast(message => message.role === 'user' || message.role === 'assistant');
-  return last?.role === 'assistant' && endsAsking(last.text) ? 'waits' : 'works';
+  if (last === undefined) return 'unknown'; // only tool rows in the part that was read: the last thing said is further back
+  return last.role === 'assistant' && endsAsking(last.text) ? 'waits' : 'works';
 }
 
 export async function ferretNow(parts: FerretNowParts, ferretId: string): Promise<FerretNow> {

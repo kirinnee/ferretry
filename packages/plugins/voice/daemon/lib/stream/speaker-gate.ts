@@ -472,12 +472,11 @@ export class SpeakerGate {
   }
 
   /**
-   * Nothing followed a held short turn in time (or a bare stop came): it is dropped, visible and claimable under `turn` with `words`.
-   * Nothing held: nothing happens, unless the words are only a noise (`lone`), which the lock never held and which teaches it nothing.
+   * Nothing followed held words in time (or a bare stop came): they are dropped, visible and claimable under `turn` with `words`. Words the
+   * lock holds no evidence for (only a noise, or a short turn whose evidence a later turn took along) are claimable too, and teach it nothing.
    */
-  expireHold(turn: number, words: string, lone = false): void {
-    const held = this.short.take();
-    if (held !== undefined || lone) this.dropped.keep(turn, words, held?.embeds ?? []);
+  expireHold(turn: number, words: string): void {
+    this.dropped.keep(turn, words, this.short.take()?.embeds ?? []);
   }
 
   /**
