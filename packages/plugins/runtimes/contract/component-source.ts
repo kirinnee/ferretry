@@ -100,6 +100,12 @@ export interface ComponentPutFile {
   readonly content: string;
 }
 
+/** The text files of one skill folder as its owner holds them, and what of it cannot travel as text, each with the reason. */
+export interface ComponentFolder {
+  readonly files: readonly ComponentPutFile[];
+  readonly skipped: readonly { readonly path: string; readonly reason: string }[];
+}
+
 /**
  * How one `put` differs from a first import. `replace` is the PERSON's accepted update of an item an earlier import made
  * (never a first import, never anything not accepted): the owner replaces its own existing item through its own write,
@@ -155,6 +161,11 @@ export interface ProfileComponentSource {
     files?: readonly ComponentPutFile[],
     options?: ComponentPutOptions,
   ): Promise<ComponentPutResult>;
+  /**
+   * The folder behind one item a component names, for a copy of this machine's setup to another: only skills have any (the
+   * paths are inside the folder). `undefined` when the owner holds no such folder.
+   */
+  folder?(item: string): Promise<ComponentFolder | undefined>;
 }
 
 /** The kinds whose components another plugin owns (`modelSets` are Runtimes' own). */
