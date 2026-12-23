@@ -8,6 +8,7 @@ import { type TestHost, testHost } from '@ferretry/kernel/testing';
 import { Harnesses, Runners, type RunnerDelivery, type RunnerHandle } from '../../../../contract/index.ts';
 import { FakeHarness, FakeRunner } from '../../../../contract/testing/index.ts';
 import ferrets from '../../../../daemon/index.ts';
+import { turnFileInstruction, turnFileOfInstruction } from '../../../../daemon/lib/protocol/turn-handoff.ts';
 
 /**
  * A daemon that dies AFTER it wrote a ferret `working` and BEFORE it admitted and typed the first task leaves that ferret idle at
@@ -26,6 +27,10 @@ class HangingRunner extends FakeRunner {
   /** After the restart, the first ferret asked to type never answers (its pane is not ready); the others are typed. */
   stickFirst = false;
   stuck: string | undefined;
+  /** Called when a delivery that will be answered arrives (after the restart): a test may stop the daemon right then. */
+  beforeAnswered: (() => void) | undefined;
+  /** The delivery that was answered has finished (typed, or refused before a key): nothing later can still be written. */
+  answered = false;
   /** How many first deliveries were entered (and hung) so far. */
   count = 0;
   override async deliver(handle: RunnerHandle, delivery: RunnerDelivery, ferret?: string) {
@@ -39,7 +44,12 @@ class HangingRunner extends FakeRunner {
       this.count += 1;
       return await new Promise<never>(() => undefined);
     }
-    return await super.deliver(handle, delivery, ferret as never);
+    this.beforeAnswered?.();
+    try {
+      return await super.deliver(handle, delivery, ferret as never);
+    } finally {
+      this.answered = true;
+    }
   }
 }
 
@@ -100,7 +110,49 @@ describe('a daemon killed between the `working` write and the first task', () =>
     for (const job of second.jobIds()) await second.runJob(job);
 
     expect(runner.deliveries).toHaveLength(1);
-    expect(runner.deliveries[0]?.delivery.text).toContain('turn-001');
+    const text = runner.deliveries[0]?.delivery.text ?? '';
+    expect(text).toContain('turn-001');
+    // Every reader of a turn pointer takes it only as the WHOLE message: the recovery types exactly what a start types.
+    const file = turnFileOfInstruction(text);
+    expect(file).toContain('turn-001');
+    expect(text).toBe(turnFileInstruction(file ?? ''));
+  });
+
+  test("types nothing when the daemon is stopped before the write boundary (the boot job's own signal reaches the recovery)", async () => {
+    const runner = new HangingRunner();
+    const first = await boot(runner);
+    void first.request('POST', '/v1/ferrets', {
+      headers: { 'x-fy-request-id': randomUUID() },
+      body: { folder: '/work/a', prompt: 'Work.' },
+    });
+    for (let turn = 0; turn < 400 && !runner.entered; turn += 1) {
+      await first.clock.advance(50);
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    expect(runner.entered).toBe(true);
+
+    runner.hang = false;
+    const second = await first.restart();
+    await second.settle();
+    // The stop lands once the recovery has reached the pane, before it may write.
+    let stopping: Promise<void> | undefined;
+    runner.beforeAnswered = () => {
+      stopping = second.stop();
+    };
+    await second.runJob('ferrets.reattach-panes');
+    for (let turn = 0; turn < 400 && stopping === undefined; turn += 1) {
+      await second.clock.advance(50);
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    await stopping;
+    // The detached recovery has ended, one way or the other, before anything is asserted about what it wrote.
+    for (let turn = 0; turn < 400 && !runner.answered; turn += 1) {
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    expect(runner.answered).toBe(true);
+
+    expect(stopping).toBeDefined();
+    expect(runner.deliveries).toHaveLength(0);
   });
 
   test('never types it again when it BEGAN and never settled: it may have been typed', async () => {
