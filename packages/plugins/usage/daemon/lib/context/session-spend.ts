@@ -197,7 +197,8 @@ export class SessionSpendReader {
           spend: { status: 'unreadable', note: 'Its transcript was changed while it was read.' },
           model: undefined,
         };
-      if (entry.spend.status !== 'partial') return { spend: entry.spend, model: entry.model };
+      if (entry.spend.status !== 'partial')
+        return { spend: entry.spend, model: entry.model, ...(entry.toolReport === true ? { toolReport: true } : {}) };
       // Read to its end, though a floor: no more bites make it exact.
       if (entry.toEnd === true)
         return {
