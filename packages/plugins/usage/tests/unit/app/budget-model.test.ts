@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
+import { instantFromEpochMs } from '@ferretry/std';
 import type { LoginBudget } from '../../../contract/index.ts';
-import { budgetZoneWords } from '../../../app/lib/budget-model.ts';
+import { budgetMeterRows, budgetScopeNote, budgetZoneWords } from '../../../app/lib/budget-model.ts';
 
 const budget = (over: Partial<LoginBudget>): LoginBudget => ({
   timeZone: 'Asia/Singapore',
@@ -43,5 +44,60 @@ describe('budgetZoneWords', () => {
     expect(budgetZoneWords(budget({ timeZoneSet: false }), 'Europe/London')).toMatch(
       /^Days reset at midnight, weeks on Monday, in Asia\/Singapore — this machine’s own zone\. Saving here writes yours \((?:GMT|BST|GMT\+1), Europe\/London\)\.$/u,
     );
+  });
+});
+
+describe('budgetScopeNote', () => {
+  it('should name this machine only, and nothing more when every request had a price', () => {
+    expect(budgetScopeNote(budget({ unpriced: 0, requests: 40 }), 'laptop')).toBe(
+      'Spent on laptop only · Sub-agents are not counted yet',
+    );
+  });
+
+  it('should count the requests without a price while most still have one', () => {
+    expect(budgetScopeNote(budget({ unpriced: 2, requests: 40 }), 'laptop')).toBe(
+      'Spent on laptop only · Sub-agents are not counted yet · 2 requests without a price, so the amount is at least that and the hard limit can act late',
+    );
+  });
+
+  it('should say the budget cannot be judged when most requests have no price', () => {
+    expect(budgetScopeNote(budget({ unpriced: 30, requests: 40 }), 'laptop')).toBe(
+      'Spent on laptop only · Sub-agents are not counted yet · 30 requests without a price, so the amount is at least that and the hard limit can act late · cannot be judged: 30 of 40 requests have no price',
+    );
+  });
+
+  it('should not claim it cannot be judged when the daemon did not count the requests', () => {
+    expect(budgetScopeNote(budget({ unpriced: 3 }), 'laptop')).toBe(
+      'Spent on laptop only · Sub-agents are not counted yet · 3 requests without a price, so the amount is at least that and the hard limit can act late',
+    );
+  });
+
+  it('should say the hard limit can act late, and only when the amount is a floor', () => {
+    expect(budgetScopeNote(budget({ partial: true }), 'laptop')).toBe(
+      'Spent on laptop only · Sub-agents are not counted yet · Some older use is not counted, so the hard limit can act late',
+    );
+    expect(budgetScopeNote(budget({}), 'laptop')).not.toContain('late');
+  });
+});
+
+describe('budgetMeterRows', () => {
+  const period: NonNullable<LoginBudget['daily']> = {
+    hard: 60,
+    spentUsd: 12.4,
+    level: 'ok' as const,
+    startsAt: instantFromEpochMs(Date.parse('2026-10-30T00:00:00.000Z')),
+    resetsAt: instantFromEpochMs(Date.parse('2026-10-31T00:00:00.000Z')),
+  };
+
+  it('should state the amount as it is when nothing is missing from it', () => {
+    const [row] = budgetMeterRows(budget({ daily: period }));
+    expect(row?.words.startsWith('$12.40 of $60.00 hard')).toBe(true);
+  });
+
+  it('should say "At least" when the amount is a floor: a partial read, or requests with no price', () => {
+    expect(budgetMeterRows(budget({ daily: period, partial: true }))[0]?.words.startsWith('At least $12.40')).toBe(
+      true,
+    );
+    expect(budgetMeterRows(budget({ daily: period, unpriced: 1 }))[0]?.words.startsWith('At least $12.40')).toBe(true);
   });
 });

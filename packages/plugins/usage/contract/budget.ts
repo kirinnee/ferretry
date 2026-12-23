@@ -9,13 +9,25 @@
 import {
   type Budget,
   BUDGET_PERIODS,
+  budgetAmountWords,
+  budgetCannotBeJudged,
+  budgetIsFloor,
   type BudgetLimit,
   BudgetLimitSchema,
   BudgetSchema,
 } from '@ferretry/plugin-logins/contract';
 import { z } from 'zod';
 
-export { type Budget, BUDGET_PERIODS, type BudgetLimit, BudgetLimitSchema, BudgetSchema };
+export {
+  type Budget,
+  BUDGET_PERIODS,
+  type BudgetLimit,
+  BudgetLimitSchema,
+  BudgetSchema,
+  budgetAmountWords,
+  budgetCannotBeJudged,
+  budgetIsFloor,
+};
 export type BudgetPeriod = (typeof BUDGET_PERIODS)[number];
 
 /** Whether `zone` is an IANA time zone this runtime knows. */
