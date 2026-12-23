@@ -1165,20 +1165,20 @@ use member passkeys or reach the main API. Members cannot use guest routes.
 carrier: at most 4 at once on the direct and tunnel carriers and 2 on the relay. A newer guest ends the oldest. A guest
 is never reported as proved, so its socket stays evictable. **A guest budget never refuses an upgrade.** A socket's mode
 is only known from its first sealed record, so the direct and tunnel carriers admit every upgrade by the checks they
-always had (a per-address allowance of 30 a minute, 2 sockets per address that have not yet said who they are, and the
+always had (a per-address allowance of 30 a minute, 2 sockets per address that have not yet said who they are (6 on the tunnel), and the
 carrier's total) and know nothing about guests there. Only when the first record says "guest" does the carrier apply
 guest bounds, and only to that guest: one **network** (see below) is admitted at most 10 guests a minute and
 holds at most 2 at once. A guest past the 10-a-minute limit has its own socket closed at that moment, which hands its slot
 back; a guest that arrives while the network already holds 2 is admitted and the **oldest** guest from that network is closed.
 Past that, the guest is refused before the kernel does any admission work or seats it, so a refused guest displaces no
-seated guest. An admitted guest stops counting as one of the address's 2 not-yet-identified sockets, but it **still counts in the
+seated guest. An admitted guest stops counting as one of the address's not-yet-identified sockets, but it **still counts in the
 carrier's total of 16 sockets that have not identified themselves**, so guests and unidentified sockets together never pass
 16, and a newcomer that finds the carrier full ends the oldest of them (guest or not) before it is refused.
 
 **Which address each limit reads, per carrier.** The two address-keyed families read different things, and the table says
 exactly what is built:
 
-| Carrier | Where the address comes from                                           | Upgrade allowance (30 a minute) and the 2 unidentified sockets per address                   | Guest window (10 a minute) and guests held (2)      | Guest request budget (30 a minute)    |
+| Carrier | Where the address comes from                                           | Upgrade allowance (30 a minute) and the 2 (tunnel: 6) unidentified sockets per address       | Guest window (10 a minute) and guests held (2)      | Guest request budget (30 a minute)    |
 | ------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------- | ------------------------------------- |
 | Direct  | the socket's own peer address, as the operating system reports it      | the **whole address**, so an IPv6 subscriber's /64 holds as many of each as it has addresses | the address's **network**: IPv4 whole, IPv6 its /64 | the same network                      |
 | Tunnel  | `CF-Connecting-IP` from the Cloudflare edge, read once at the listener | the **network**: IPv4 whole, IPv6 its /64 (the listener keys it before the carrier sees it)  | the same network                                    | the same network                      |

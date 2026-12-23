@@ -200,7 +200,7 @@ ADMITTED before any public-key work is done for it. At most 30 admitted upgrades
 peer address (a refused upgrade spends none of them; a session that PROVED a device, a member or a linked machine hands its place back, and no
 upgrade is admitted from an address that proved 300 sessions in the minute, so only sockets still proving can pass that — an unproven, refused, guest or pairing session
 keeps the place it spent) and at most 2 unproven sockets per remote
-address — the host's own loopback address is exempt, because every tab on it shares one — each answer
+address, 6 on the built-in tunnel, where everybody behind one public address is one — the host's own loopback address is exempt, because every tab on it shares one — each answer
 `429`. At most 16 sockets may be unproven and 64 open in all; when either is full the OLDEST unproven
 socket is closed `4429` to make room, rather than the newcomer refused, so squatting needs to out-race
 honest arrivals rather than merely arrive first. With all 64 proven, the next upgrade is `429`. The
