@@ -11,6 +11,16 @@
    ============================================================================ */
 :root[data-style='glass'],
 [data-swatch][data-style='glass'] {
+  /* OUTER ROOM: how far this style paints beyond a box, per side, from its shadows and focus ring (soft shadows by half their blur).
+     A box that cuts gives it back inside itself (`.fy-outer-room`); `theme-outer-room.test.ts` fails when these are smaller than what is drawn. */
+  --room-control-top: 1px;
+  --room-control-right: 3px;
+  --room-control-bottom: 10px;
+  --room-control-left: 3px;
+  --room-panel-top: 1px;
+  --room-panel-right: 9px;
+  --room-panel-bottom: 19px;
+  --room-panel-left: 9px;
   /* ═══ structural token layer ═══ */
   --font-ui: var(--font-body);
   /* The blur a floating glass surface draws; a swatch preview reads it to show the frost. */

@@ -35,7 +35,7 @@ export const FsUnchangedSchema = z.strictObject({ unchanged: z.literal(true), ve
 export type FsUnchanged = z.infer<typeof FsUnchangedSchema>;
 
 /** Why a text file is shown but not editable: the word an app can show. */
-export const FS_READ_ONLY_REASONS = ['masked', 'not-text', 'too-large', 'linked'] as const;
+export const FS_READ_ONLY_REASONS = ['masked', 'not-text', 'too-large', 'linked', 'ignored'] as const;
 export const FsReadOnlyReasonSchema = z.enum(FS_READ_ONLY_REASONS);
 export type FsReadOnlyReason = z.infer<typeof FsReadOnlyReasonSchema>;
 

@@ -432,6 +432,11 @@ shell's Markdown is drawn until it loads). Four rules keep a Work surface from b
   - **A text over 100,000 characters is never parsed on the page** while Durian loads (`STAND_IN_PARSE_LIMIT`; a 1 MiB file took 36 s before): the
     stand-in is the text as it is.
     **Not measured:** Safari and a real phone; landing on a line.
+- **A Markdown file that Git ignores is drawn the same way, with a note** (owner ask 2026-12-22; the rule and what the daemon serves are in
+  [grants.md](grants.md#ignored-markdown)). The Files list opens the row of an ignored Markdown FILE (an ignored folder and any other ignored file stay
+  closed), the read carries `ignored=markdown`, and the text is drawn by `WorkProse` under the note "Ignored by git" — above the text, beside the masked
+  note when both apply, in the source view too. It is read only (no Edit, whatever the version); the follow clock still asks about it. A daemon that does
+  not know the word refuses as before and the page says "This file is gitignored, so its content is not served".
 - **An unknown `:::name` block keeps its words, everywhere Durian draws** (the chat too). Durian refuses a container it does not know (`:::note`,
   `:::warning`: a documentation site's own) with an error block that hid the words. `holdFences` puts a backslash before its opening and closing line, so
   the block is ordinary text; `:::human`, `:::llm`, `:::tabs` and `:::accordion` are untouched.
