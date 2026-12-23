@@ -381,6 +381,7 @@
      --pp-grain / --pp-mottle: the two paper tiles (an image or none); --pp-ink: the brush's pigment; --pp-cut, --pp-cut-lg and --pp-stroke:
      hand-cut corners; --pp-ew: the brush edge's width; --pp-bt/-br/-bb/-bl: the four sides of its stroke; --pp-fill: the paper inside a painted box. */
   --pp-grain: none;
+  --pp-grain-size: 256px;
   --pp-mottle: none;
   --pp-ink: var(--accent);
   --pp-cut: var(--radius-md);

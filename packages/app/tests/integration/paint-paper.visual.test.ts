@@ -11,7 +11,10 @@
  * worst pixel, and that every mean that was fine stays 4.5:1 (3:1 for large text, and the worst pixel never under 3:1).
  */
 import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { createRequire } from 'node:module';
+import { dirname } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
+import { runStyleBuild } from '../../../plugins/conversation/app/vite-durian.ts';
 import { settled, sharedChromium, visualScene } from '../support/browser/index.ts';
 
 setDefaultTimeout(120_000);
@@ -19,9 +22,17 @@ setDefaultTimeout(120_000);
 const sceneHost = visualScene({ entry: new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathname });
 let browser: Browser;
 let origin = '';
+/** The code box's own stylesheet: a scene leaves out `durian-hypermedia/styles.css` (the Vite build makes it), so it is built the way Vite builds it and laid on, or a code box would be measured that nobody sees. */
+let durianStyles = '';
 beforeAll(async () => {
   browser = await sharedChromium();
   origin = sceneHost.origin();
+  const root = dirname(
+    createRequire(new URL('../../../plugins/conversation/package.json', import.meta.url).pathname).resolve(
+      'durian-hypermedia/package.json',
+    ),
+  );
+  durianStyles = runStyleBuild(root);
 }, 400_000);
 
 interface Item {
@@ -43,7 +54,8 @@ const collect = (): Item[] => {
   const width = window.innerWidth;
   const height = window.innerHeight;
   for (const el of document.body.querySelectorAll<HTMLElement>('*')) {
-    if (el.closest('svg') !== null || el.matches(':disabled, [aria-disabled="true"], [aria-hidden="true"]')) continue;
+    if (el.closest('svg') !== null || el.matches(':disabled, [aria-disabled="true"], [aria-hidden="true"], .sr-only'))
+      continue;
     const own = [...el.childNodes]
       .filter(node => node.nodeType === Node.TEXT_NODE)
       .map(node => node.textContent ?? '')
@@ -56,6 +68,9 @@ const collect = (): Item[] => {
     range.selectNodeContents(el);
     const r = range.getBoundingClientRect();
     if (r.width < 2 || r.height < 2 || r.right <= 0 || r.bottom <= 0 || r.left >= width || r.top >= height) continue;
+    // text under another box (a scrim, an open drawer) is not what a person reads here
+    const top = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+    if (top !== null && top !== el && !el.contains(top) && !top.contains(el)) continue;
     const m = /rgba?\(([\d.]+)[ ,]+([\d.]+)[ ,]+([\d.]+)(?:[ ,/]+([\d.]+))?\)/u.exec(style.color);
     if (m === null) continue;
     out.push({
@@ -153,8 +168,11 @@ describe('the painted paper costs no readability', () => {
           try {
             await tab.goto(`${origin}${page.path}?style=paint&palette=watercolour&mode=${mode}`);
             await tab.waitForSelector(page.ready, { timeout: 30_000 });
+            await tab.addStyleTag({ content: durianStyles });
             await settled(tab, { within: 30_000 });
             expect(await tab.evaluate(() => document.documentElement.dataset.style)).toBe('paint');
+            // a chat scrolls to its end after it draws: photograph only once it has stopped
+            await tab.waitForTimeout(1200);
             const items = await tab.evaluate(collect);
             expect(items.length, 'the page has text to measure').toBeGreaterThan(5);
             await tab.addStyleTag({ content: KILL_TEXT });
