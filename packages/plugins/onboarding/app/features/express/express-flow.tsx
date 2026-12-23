@@ -26,6 +26,7 @@ import {
 } from './express-model.ts';
 import {
   type FirstAnswer,
+  FirstFerretFailed,
   finishSignIn,
   getTool,
   isInstalled,
@@ -281,9 +282,18 @@ function Key({
   );
 }
 
+const helloKey = (daemon: string, login: string): string => `${placeKey(daemon)}:hello:${login}`;
+/** The kept request belongs to a ferret that failed: the next try asks for a new one. */
+const forgetRequest = (daemon: string, login: string): void => {
+  try {
+    tab()?.removeItem(helloKey(daemon, login));
+  } catch {
+    // Nothing is kept in this tab, so nothing has to be forgotten.
+  }
+};
 /** One request id per login, kept for this tab: a reload while the ferret starts asks for the same one. */
 function requestIdOf(daemon: string, login: string): string {
-  const key = `${placeKey(daemon)}:hello:${login}`;
+  const key = helloKey(daemon, login);
   try {
     const kept = tab()?.getItem(key);
     if (typeof kept === 'string' && kept !== '') return kept;
@@ -324,7 +334,10 @@ function Ready({
       setAnswer(said);
       setStep('done');
     };
-    run().catch((cause: unknown) => live && setProblem(wordsOf(cause)));
+    run().catch((cause: unknown) => {
+      if (cause instanceof FirstFerretFailed) forgetRequest(daemon, place.login);
+      if (live) setProblem(wordsOf(cause));
+    });
     return () => {
       live = false;
     };
