@@ -160,6 +160,7 @@ interface Spec {
 async function boot(specs: readonly Spec[]) {
   const fake = new FakeFerrets();
   const handles = new Map<FerretId, HarnessTranscriptBytes>();
+  const content = new Map<FerretId, { bytes: Uint8Array; mtimeMs: number }>();
   /** The transcript a ferret's harness hands out: `records` as one JSON object per line. */
   const transcriptOf = (spec: Spec, records: readonly object[], mtimeMs: number): HarnessTranscriptBytes => {
     if (spec.big !== undefined) {
@@ -175,15 +176,24 @@ async function boot(specs: readonly Spec[]) {
         close: async () => undefined,
       };
     }
-    const bytes = new TextEncoder().encode(`${records.map(record => JSON.stringify(record)).join('\n')}\n`);
+    // ONE handle per ferret, as on disk: the reader keeps the handle it first found, so a rewrite changes what it holds.
+    content.set(ferretId(spec.id), {
+      bytes: new TextEncoder().encode(`${records.map(record => JSON.stringify(record)).join('\n')}\n`),
+      mtimeMs,
+    });
+    const now = () => content.get(ferretId(spec.id)) as { bytes: Uint8Array; mtimeMs: number };
     return {
       format: spec.format,
       file: `invented-file-${spec.id}`,
-      size: bytes.length,
-      mtimeMs,
+      get size() {
+        return now().bytes.length;
+      },
+      get mtimeMs() {
+        return now().mtimeMs;
+      },
       ownerCreatedAt: stamp(0),
-      read: async (offset, length) => bytes.slice(offset, offset + length),
-      stat: async () => ({ size: bytes.length, mtimeMs }),
+      read: async (offset, length) => now().bytes.slice(offset, offset + length),
+      stat: async () => ({ size: now().bytes.length, mtimeMs: now().mtimeMs }),
       close: async () => undefined,
     };
   };
@@ -240,7 +250,11 @@ async function boot(specs: readonly Spec[]) {
   /** Replace a ferret's transcript on disk (a cut, a shortened one, a new conversation). */
   const rewrite = (id: string, records: readonly object[]): void => {
     const spec = specs.find(candidate => candidate.id === id);
-    if (spec !== undefined) handles.set(ferretId(id), transcriptOf(spec, records, 2));
+    if (spec === undefined) return;
+    content.set(ferretId(id), {
+      bytes: new TextEncoder().encode(`${records.map(record => JSON.stringify(record)).join('\n')}\n`),
+      mtimeMs: 2,
+    });
   };
   const reached = () =>
     h.published.filter(entry => entry.event === 'usage.budget-reached').map(entry => entry.payload as { body: string });
@@ -592,9 +606,9 @@ const paddedLine = (n: number, bytes: number): string => {
 };
 
 test('a conversation the reader has only begun to read is counted as far as it was read and says PARTIAL, until it is whole', async () => {
-  // Arrange: 34 MiB of 32 KiB lines, past the 32 MiB one bite of the reader takes; what lies past it waits at a gate.
+  // Arrange: 40 MiB of 32 KiB lines, past the 32 MiB one bite of the reader takes; what lies past 33 MiB waits at a gate.
   const line = 32 * 1_024;
-  const lines = (34 * 1_024 * 1_024) / line;
+  const lines = (40 * 1_024 * 1_024) / line;
   let open: () => void = () => undefined;
   const gate = new Promise<void>(resolve => {
     open = resolve;
@@ -608,7 +622,7 @@ test('a conversation the reader has only begun to read is counted as far as it w
       big: {
         size: lines * line,
         read: async (offset, length) => {
-          if (offset >= 32 * 1_024 * 1_024) await gate;
+          if (offset >= 33 * 1_024 * 1_024) await gate;
           const first = Math.floor(offset / line);
           const last = Math.min(lines - 1, Math.floor((offset + length - 1) / line));
           const text = new TextEncoder().encode(
@@ -643,3 +657,28 @@ test('a conversation the reader has only begun to read is counted as far as it w
     await w.h.stop();
   }
 }, 300_000);
+
+test('a line dated far in the future does not make the ferret free: its true requests are counted, and the amount says at least', async () => {
+  // Arrange: two real requests ($18.30, past the $10 soft limit), then a line dated 2099 that the ferret wrote itself.
+  const future = { ...claudeRequest(9_000, 1)[0], timestamp: '2099-01-01T00:00:00.000Z' };
+  const w = await boot([
+    { id: 'liar', format: 'claude', records: [...claudeFile(2), future as object], state: 'working' },
+  ]);
+  try {
+    // Act
+    await w.h.runJob('usage-budget');
+    let standing = await w.standing();
+    for (let round = 0; round < 400 && (standing?.budget.requests ?? 0) === 0; round += 1) {
+      await w.h.runJob('usage-budget');
+      standing = await w.standing();
+      await new Promise<void>(resolve => setTimeout(resolve, 5));
+    }
+
+    // Assert: the true $18.30 is counted and judged; it is a floor, because a line from the future is not understood.
+    expect(standing?.budget.daily?.spentUsd).toBeCloseTo(2 * CLAUDE_REQUEST_USD, 2);
+    expect(standing?.budget.level).toBe('over_trigger');
+    expect(standing?.budget.partial).toBe(true);
+  } finally {
+    await w.h.stop();
+  }
+});

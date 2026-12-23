@@ -217,6 +217,34 @@ describe('the cost windows a fold keeps, per 15-minute bucket and model', () => 
   });
 });
 
+describe('a line dated after now', () => {
+  test('does not move the week edge: the cells of the real week stay, and its own cell is kept apart', () => {
+    // Arrange: two real calls, then a line dated a year ahead (a ferret can write one itself).
+    const fold = emptyFold();
+    const now = nowAt(2 * HOUR);
+
+    // Act
+    foldEvents(
+      fold,
+      [usage(0, { messageId: 'a' }), usage(HOUR, { messageId: 'b' }), usage(365 * 24 * HOUR, { messageId: 'future' })],
+      CATALOG,
+      undefined,
+      now,
+    );
+
+    // Assert: the two real cells survive beside the future one, and nothing says they were lost.
+    expect(Object.keys(fold.windows)).toHaveLength(3);
+    expect(Object.values(fold.windows).reduce((calls, cell) => calls + cell.calls, 0)).toBe(3);
+    expect(fold.windowsEvictedThrough).toBeUndefined();
+  });
+
+  test('moved the edge before the clock was given: the old cells were forgotten (why the clock is passed)', () => {
+    const fold = run([usage(0, { messageId: 'a' }), usage(365 * 24 * HOUR, { messageId: 'future' })]);
+
+    expect(Object.keys(fold.windows)).toHaveLength(1);
+  });
+});
+
 describe('the week boundary: one rule for what is kept and what is read', () => {
   test('a call still inside the seven days is kept when the latest call is part-way into its bucket', () => {
     // Arrange: the latest call is 10 minutes into a bucket; the first call is 7 d - 7 min before it: inside the week, in the

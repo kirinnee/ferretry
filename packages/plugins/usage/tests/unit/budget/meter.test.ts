@@ -34,13 +34,8 @@ class World {
     archived: () => this.archive,
   });
   /** What the reader holds for one ferret now. */
-  holds(
-    id: string,
-    windows: SessionWindows,
-    status: 'read' | 'partial' = 'read',
-    readAtMs: number | undefined = NOW,
-  ): void {
-    this.reads.set(id, { status, cells: windows, readAtMs });
+  holds(id: string, windows: SessionWindows, status: 'read' | 'partial' = 'read', readAtMs: number | null = NOW): void {
+    this.reads.set(id, { status, cells: windows, readAtMs: readAtMs ?? undefined });
   }
   /** A ferret on `login` that never moved, running or stopped (changed at `changedAtMs`). */
   add(id: string, login = 'liftoff', running = true, changedAtMs = 1): void {
@@ -389,7 +384,7 @@ describe('SpendMeter', () => {
     it('should never settle when the reader does not say when its read began', async () => {
       const world = new World();
       world.add('f1', 'liftoff', false, STOPPED_AT);
-      world.holds('f1', cells({ [cell('2026-10-30T11:00:00Z')]: figure(20) }), 'read', undefined);
+      world.holds('f1', cells({ [cell('2026-10-30T11:00:00Z')]: figure(20) }), 'read', null);
       await world.meter.refresh(WEEK, NOW, LOGINS);
       await world.meter.refresh(WEEK, NOW, LOGINS);
 

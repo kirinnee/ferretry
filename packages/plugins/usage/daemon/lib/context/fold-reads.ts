@@ -274,7 +274,7 @@ export class FoldReads {
       fold.ownerCreatedAt = read.ownerCreatedAt;
       fold.incompleteUsage ||= read.incompleteUsage === true;
       fold.attributedWith = attributionOf(timeline);
-      foldEvents(fold, read.events, catalog, timeline);
+      foldEvents(fold, read.events, catalog, timeline, this.deps.nowMs());
       const moved = read.end - read.from;
       budget.bytes -= moved;
       progressed ||= moved > 0;
