@@ -11,30 +11,36 @@ import { useEffect, useRef } from 'react';
 import { useViewPlace } from '../shell/view-place.tsx';
 
 /**
- * Calls `again(downSince)` once each time this computer's feed turns live after being down; `downSince` is when it went down (or
- * when this place was first drawn, if it was drawn while the computer was down). Outside a per-daemon view it never fires.
+ * Calls `again(before)` once each time this computer's feed turns live after being down: what was read before `before` may have
+ * missed a change. After a drop that is the moment it is BACK, because a read that got through during the gap still heard nothing
+ * of what came after it. For a place drawn while the computer was still connecting it is when the place was drawn, so a normal
+ * opening costs no second read. Outside a per-daemon view it never fires.
  */
-export function useComputerBack(again: (downSince: number) => void, now: () => number = Date.now): void {
+export function useComputerBack(again: (before: number) => void, now: () => number = Date.now): void {
   const online = useViewPlace()?.online ?? true;
   const latest = useRef(again);
   latest.current = again;
   const clock = useRef(now);
   clock.current = now;
-  const downSince = useRef<number | undefined>(online ? undefined : now());
+  const drawnDown = useRef<number | undefined>(online ? undefined : now());
+  const dropped = useRef(false);
+  const wasOnline = useRef(online);
   useEffect(() => {
     if (!online) {
-      downSince.current ??= clock.current();
+      dropped.current = wasOnline.current;
       return;
     }
-    const since = downSince.current;
-    downSince.current = undefined;
-    if (since !== undefined) latest.current(since);
+    wasOnline.current = true;
+    const before = dropped.current ? clock.current() : drawnDown.current;
+    dropped.current = false;
+    drawnDown.current = undefined;
+    if (before !== undefined) latest.current(before);
   }, [online]);
 }
 
 /**
  * Whether a place must read after the computer came back: it never read well (`undefined`: nothing answered yet, or the last read
- * failed), or what it holds is older than the gap, so a change may have been missed while the feed was down.
+ * failed), or what it holds was read before `before`, so a change may have been missed while the feed was down.
  */
-export const staleAfterGap = (lastReadAt: number | undefined, downSince: number): boolean =>
-  lastReadAt === undefined || lastReadAt < downSince;
+export const staleAfterGap = (lastReadAt: number | undefined, before: number): boolean =>
+  lastReadAt === undefined || lastReadAt < before;

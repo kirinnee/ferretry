@@ -52,8 +52,8 @@ export function ThisComputerPanel({ client }: { readonly client: UsageClient }) 
   /** When the last read that answered did, and how to read again: the computer coming back asks for it (no timer). */
   const lastOkAt = useRef<number | undefined>(undefined);
   const readAgain = useRef<() => void>(() => undefined);
-  useComputerBack(downSince => {
-    if (staleAfterGap(lastOkAt.current, downSince)) readAgain.current();
+  useComputerBack(before => {
+    if (staleAfterGap(lastOkAt.current, before)) readAgain.current();
   });
   useEffect(() => {
     if (!visible) return undefined;

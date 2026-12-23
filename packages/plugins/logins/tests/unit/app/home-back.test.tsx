@@ -21,8 +21,10 @@ const place = (online: boolean): ViewPlace => ({
   authorityOf: () => ({ kind: 'open' }),
   press: act => act(),
 });
+/** Moves the store's own clock: a gap longer than its pause between two reads. */
+let later = 0;
 const env = {
-  now: () => Date.now(),
+  now: () => Date.now() + later,
   schedule: (run: () => void) => {
     const handle = setTimeout(run, 0);
     return () => clearTimeout(handle);
@@ -106,6 +108,19 @@ describe('the logins panels when the computer comes back', () => {
     await p.setOnline(true);
     await settle();
     // The list held was read before the feed went down: a change may have been missed, so one read (not one per panel).
+    expect(p.state.reads).toBe(2);
+    await view.unmount();
+  });
+
+  it('three panels that hear it in one moment make ONE read, also long after the last one', async () => {
+    const p = page();
+    p.state.broken = false;
+    const view = await mount(<p.Page />);
+    await settle();
+    await p.setOnline(false);
+    later += 3_600_000;
+    await p.setOnline(true);
+    await settle();
     expect(p.state.reads).toBe(2);
     await view.unmount();
   });

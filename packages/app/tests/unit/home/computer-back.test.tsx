@@ -45,7 +45,7 @@ describe('useComputerBack', () => {
     await view.unmount();
   });
 
-  test('says once, with when it went down, as the feed turns live again', async () => {
+  test('says once as the feed turns live again, with that moment: a read made during the gap is old too', async () => {
     const clock = { at: 100 };
     const h = harness(true, clock);
     const view = await mount(<h.Place />);
@@ -54,9 +54,9 @@ describe('useComputerBack', () => {
     expect(h.heard).toEqual([]);
     clock.at = 900;
     await h.setOnline(true);
-    expect(h.heard).toEqual([200]);
+    expect(h.heard).toEqual([900]);
     await h.setOnline(true);
-    expect(h.heard).toEqual([200]);
+    expect(h.heard).toEqual([900]);
     await view.unmount();
   });
 
@@ -66,6 +66,10 @@ describe('useComputerBack', () => {
     expect(h.heard).toEqual([]);
     await h.setOnline(true);
     expect(h.heard).toEqual([50]);
+    // A later drop is a drop like any other.
+    await h.setOnline(false);
+    await h.setOnline(true);
+    expect(h.heard).toHaveLength(2);
     await view.unmount();
   });
 

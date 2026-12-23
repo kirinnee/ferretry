@@ -41,6 +41,7 @@ export class HomeLogins {
   #stops: (() => void)[] = [];
   /** When the last read that answered did (epoch ms); `undefined` while none has, or after the first one failed. */
   #lastOkAt: number | undefined;
+  #returning = false;
   /** Requests made, for the measure of what opening the page costs. */
   requests = 0;
 
@@ -73,12 +74,16 @@ export class HomeLogins {
   }
 
   /**
-   * The computer came back after being down since `downSince`: read again, but only what failed or is older than the gap. A
-   * list that answered after the feed dropped is as new as anything the feed would have said, and costs no request.
+   * The computer came back: read again when the last read failed or was made before `before`. The panels that share this store all
+   * hear it in the same moment, so what they ask is gathered into one read.
    */
-  back(downSince: number): void {
-    if (this.#watching === 0 || !staleAfterGap(this.#lastOkAt, downSince)) return;
-    void this.#refresh.invalidate().catch(() => undefined);
+  back(before: number): void {
+    if (this.#returning || this.#watching === 0 || !staleAfterGap(this.#lastOkAt, before)) return;
+    this.#returning = true;
+    queueMicrotask(() => {
+      this.#returning = false;
+      if (this.#watching > 0) void this.#refresh.invalidate().catch(() => undefined);
+    });
   }
 
   #start(): void {
@@ -129,7 +134,7 @@ export const homeLoginsOf = (client: HomeLoginsClient): HomeLogins => {
 export function useHomeLogins(client: HomeLoginsClient, store: HomeLogins = homeLoginsOf(client)): HomeLoginsRead {
   const [read, setRead] = useState<HomeLoginsRead>(store.snapshot());
   // The computer comes back: what failed, or is older than the gap, is read again (no timer, nothing on a normal opening).
-  useComputerBack(downSince => store.back(downSince));
+  useComputerBack(before => store.back(before));
   useEffect(() => {
     const stopListening = store.subscribe(() => setRead(store.snapshot()));
     const release = store.watch();

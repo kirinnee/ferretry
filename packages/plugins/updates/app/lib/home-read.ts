@@ -24,8 +24,8 @@ export type UpdatesHomeRead =
 export interface UpdatesHomeStore {
   readonly subscribe: (listener: () => void) => () => void;
   readonly snapshot: () => UpdatesHomeRead;
-  /** The computer came back after being down since `downSince`: read again if the read failed or is older than the gap. */
-  readonly back: (downSince: number) => void;
+  /** The computer came back after being down since `before`: read again if the read failed or is older than the gap. */
+  readonly back: (before: number) => void;
 }
 
 const READING: UpdatesHomeRead = { kind: 'reading' };
@@ -76,9 +76,9 @@ export function createUpdatesHomeStore(client: PluginClient): UpdatesHomeStore {
       };
     },
     snapshot: () => held,
-    back: downSince => {
+    back: before => {
       // Both of this plugin's places hear the computer come back: the one read is made once, whoever asks first.
-      if (live && !inFlight && staleAfterGap(lastOkAt, downSince)) void read();
+      if (live && !inFlight && staleAfterGap(lastOkAt, before)) void read();
     },
   };
 }
@@ -98,6 +98,6 @@ export function useUpdatesHomeRead(
   store: UpdatesHomeStore = updatesHomeStore(client),
 ): UpdatesHomeRead {
   // Its events are only heard while the feed is live: a release announced while it was down is read when it comes back.
-  useComputerBack(downSince => store.back(downSince));
+  useComputerBack(before => store.back(before));
   return useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
 }

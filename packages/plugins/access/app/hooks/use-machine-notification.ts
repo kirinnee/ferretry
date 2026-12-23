@@ -114,8 +114,8 @@ export const useMachineNotification = ({
   }, [service, id, deadlineMs]);
 
   // The computer comes back after a gap: read again if the read failed or is older than the gap (no timer, nothing on a normal opening).
-  useComputerBack(downSince => {
-    if (staleAfterGap(lastOkAt.current, downSince)) void read();
+  useComputerBack(before => {
+    if (staleAfterGap(lastOkAt.current, before)) void read();
   });
 
   useEffect(() => {
