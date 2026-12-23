@@ -514,7 +514,9 @@ export async function startRig(options: RigOptions): Promise<Rig> {
       mkdirSync(dirname(join(home, 'config', path)), { recursive: true, mode: 0o700 });
       writeFileSync(join(home, 'config', path), text, { mode: 0o600 });
     };
-    put('plugins.yaml', 'work: on\n');
+    // --work off: a fresh home's default (Board and Agenda plugins off), the way the owner uses 5.0 now
+    if (!(process.argv.includes('--work') && process.argv[process.argv.indexOf('--work') + 1] === 'off'))
+      put('plugins.yaml', 'work: on\n');
     put('harness-claude-code.yaml', 'permissionMode: auto\nchannels: false\n');
     put(
       'logins/walk.yaml',
