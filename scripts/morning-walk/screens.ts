@@ -2229,12 +2229,13 @@ async function s28(rig: Rig, w: World): Promise<void> {
           const beforeG = recorded().length;
           let back = 0;
           let backOther = 0;
+          let backLate = 0;
           const oddG: string[] = [];
           const sentG: { first: string; second: string }[] = [];
           for (let n = 1; n <= nG; n += 1) {
             const first = `yes! ${series} ${String(n).padStart(2, '0')}`;
             const second =
-              n % 2 === 0
+              n % 2 === 0 || process.env.MW_S28_GSAME === '1'
                 ? `yes go on ${series} ${String(n).padStart(2, '0')}`
                 : `go on ${series} ${String(n).padStart(2, '0')}`;
             sentG.push({ first, second });
@@ -2258,6 +2259,17 @@ async function s28(rig: Rig, w: World): Promise<void> {
             }
             if (seenHere !== '') back += 1;
             if (seenOther !== '') backOther += 1;
+            if (process.env.MW_S28_GLATE === '1' && twoG) {
+              // look again 8 s later: does it leave by itself?
+              await sleep(8000);
+              const lateOther = (await boxWords(w.phone)).trim();
+              const lateHere = (await boxWords(w.desk)).trim();
+              if ((seenOther !== '' || seenHere !== '') && oddG.length < 8)
+                oddG.push(
+                  `#${String(n)} 10 s later: typing page "${lateHere.slice(0, 30)}", other page "${lateOther.slice(0, 30)}"`,
+                );
+              if (lateOther !== '' || lateHere !== '') backLate += 1;
+            }
             if ((seenHere !== '' || seenOther !== '') && oddG.length < 8)
               oddG.push(
                 `#${String(n)} after "${second}": typing page box "${seenHere.slice(0, 40)}"${twoG ? `, other page box "${seenOther.slice(0, 40)}"` : ''}`,
@@ -2284,7 +2296,7 @@ async function s28(rig: Rig, w: World): Promise<void> {
             } else if (oddRec.length < 5)
               oddRec.push(`"${first}" x${String(fi.length)}, "${second}" x${String(se.length)}`);
           }
-          const lineG = `S28 series ${series} (${twoG ? 'two pages' : 'one page'}${slow ? ', SLOW line (Chrome latency 1.5 s on every page request; reach to the daemon session not proved)' : ''}; two sends within one second: first words, Enter, second words, Enter; second words begin with the SAME letters in half of the rounds; ${String(nG)} rounds): box NOT empty 2 s after the second Enter (typing page): ${String(back)}${twoG ? `, other page: ${String(backOther)}` : ''}; both messages recorded once and whole: ${String(onceG)} of ${String(nG)}; in order: ${String(inOrder)} of ${String(nG)}${oddG.length > 0 ? `; first hits: ${oddG.join(' // ')}` : ''}${oddRec.length > 0 ? `; record odd: ${oddRec.join(' // ')}` : ''}`;
+          const lineG = `S28 series ${series} (${twoG ? 'two pages' : 'one page'}${slow ? ', SLOW line (Chrome latency 1.5 s on every page request; reach to the daemon session not proved)' : ''}; two sends within one second: first words, Enter, second words, Enter; second words begin with the SAME letters in half of the rounds; ${String(nG)} rounds): box NOT empty 2 s after the second Enter (typing page): ${String(back)}${twoG ? `, other page: ${String(backOther)}` : ''}; both messages recorded once and whole: ${String(onceG)} of ${String(nG)}; in order: ${String(inOrder)} of ${String(nG)}${process.env.MW_S28_GLATE === '1' ? `; STILL there 10 s after the second Enter: ${String(backLate)}` : ''}${oddG.length > 0 ? `; first hits: ${oddG.join(' // ')}` : ''}${oddRec.length > 0 ? `; record odd: ${oddRec.join(' // ')}` : ''}`;
           if (back > 0 || backOther > 0 || onceG < nG || inOrder < nG) api.broken(lineG);
           else api.seen(lineG);
           continue;
