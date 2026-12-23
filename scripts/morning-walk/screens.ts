@@ -6,10 +6,24 @@
  * `fy send`, `fy browser page open`, nested nix > bun > tsc that really use CPU and memory for the real call meter); nothing is
  * answered by a faked route. What cannot be reached is said NOT SEEN with the reason.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { APP, type Machine, type Phone, type Rig, type StepApi, flat, runWalk, sleep } from './rig.ts';
+import {
+  APP as PRODUCTION_APP,
+  type Machine,
+  type Phone,
+  type Rig,
+  type StepApi,
+  flat,
+  runWalk,
+  sleep,
+} from './rig.ts';
 
+/** The origin the app is served under in THIS run (the rig says: the preview build uses another one). */
+let APP = PRODUCTION_APP;
+/** The folder every walk ferret works in: a real git folder outside /tmp, registered as a project (a temporary folder is refused). */
+let PROJECT = '';
 const argv = process.argv.slice(2);
 const arg = (name: string): string | undefined => {
   const i = argv.indexOf(name);
@@ -65,13 +79,36 @@ const dismissNotNow = async (p: Phone): Promise<void> => {
   if (await notNow.isVisible().catch(() => false)) await notNow.click({ timeout: 3000 }).catch(() => undefined);
 };
 
+/** Red sentences the app shows on a page (a paused plugin list, a failed read): collected on every visit, reported at the end. */
+const warnings = new Map<string, string>();
+const WARN = /could not be read|stays paused|something went wrong|could not load|failed to load|unexpected error/iu;
+const watch = async (p: Phone, where: string): Promise<void> => {
+  const text = await bodyText(p);
+  const hit = WARN.exec(text);
+  if (hit !== null) {
+    const snippet = text.slice(Math.max(0, hit.index - 60), hit.index + 100);
+    const key = `${p.tag} ${snippet}`;
+    if (!warnings.has(key)) warnings.set(key, where);
+  }
+};
+
 const go = async (p: Phone, m: Machine, path: string, settle = 3000): Promise<void> => {
   await p.page.goto(`${APP}/d/${m.daemonId}/${path}`, { waitUntil: 'domcontentloaded' });
   await sleep(settle);
   await dismissNotNow(p);
+  await watch(p, path);
 };
 
 const chatPath = (id: string): string => `ferrets/${id}/chat`;
+
+/** `fy new` as the owner at the machine; this build wants a runtime named (the rig's own helper does not name one). */
+const newFerret = async (rig: Rig, m: Machine, name: string, brief: string): Promise<string> => {
+  const r = await rig.fy(m, ['new', '--runtime', 'claude-default', '--cwd', PROJECT, '--name', name, brief]);
+  rig.log(`fy new "${name}": exit ${r.code} ${flat(r.out).slice(0, 160)} ${flat(r.err).slice(0, 160)}`);
+  const id = /\b([a-z0-9]{8}-[0-9a-f]{8})\b/u.exec(r.out + r.err)?.[1];
+  if (r.code !== 0 || id === undefined) throw new Error(`fy new ${name} failed: ${flat(r.out + r.err).slice(0, 300)}`);
+  return id;
+};
 
 /** Both viewports: a picture of each phone (390 and 1280) with the name, remembered on the step. */
 const both = async (rig: Rig, api: StepApi, phones: readonly Phone[], name: string): Promise<void> => {
@@ -80,6 +117,11 @@ const both = async (rig: Rig, api: StepApi, phones: readonly Phone[], name: stri
 
 /** Opens a side panel from the "+" ("New tab") menu by its words; returns the entries it offered (for the log). */
 const openSide = async (p: Phone, label: RegExp): Promise<{ opened: boolean; offered: string[] }> => {
+  const toggle = p.page.locator('[data-side-toggle][aria-expanded="false"]').first();
+  if (await toggle.isVisible().catch(() => false)) {
+    await toggle.click();
+    await sleep(1200);
+  }
   const plus = p.page.locator('[data-phone-new-tab]').first();
   if (!(await plus.isVisible().catch(() => false)))
     return { opened: false, offered: ['(no New tab button on this page)'] };
@@ -131,23 +173,37 @@ const chatHas = async (rig: Rig, m: Machine, id: string, needle: string, ms = 90
 async function pack(rig: Rig, w: World): Promise<boolean> {
   if (w.helperB !== undefined) return true;
   const { m } = w;
-  w.lead = await rig.startFerret(m, { name: 'Lead', brief: 'Hello. You lead the walk. Say hello.' });
+  w.lead = await newFerret(rig, m, 'Lead', 'Hello. You lead the walk. Say hello.');
   rig.log(`lead ${w.lead}`);
   await rig.waitFor('the lead to be listed', async () => (await rig.ferrets(m)).some(f => f.id === w.lead), 60_000);
   await sleep(6000);
   const lead = w.lead;
-  const make = async (name: string): Promise<void> => {
+  const make = async (name: string): Promise<string | undefined> => {
+    const known = new Set((await rig.ferrets(m)).map(x => x.id));
     // the helper's brief is its first message: it tells the lead hello by `fy send` from ITS pane (so the sender is real)
     const brief = `RUN: fy send ${lead} 'hello lead, this is ${name}' ## `;
-    const sent = await rig.sayAs(m, lead, `RUN: fy new --name ${name} "${brief}" || `);
+    const sent = await rig.sayAs(
+      m,
+      lead,
+      `RUN: fy new --runtime claude-default --cwd ${PROJECT} --name ${name} "${brief}" || `,
+    );
     rig.log(`ask lead to start ${name}: ${sent.code} ${flat(sent.out + sent.err).slice(0, 200)}`);
-    await rig.waitFor(`${name} listed`, async () => (await rig.ferrets(m)).some(f => f.name === name), 90_000, 2000);
+    // the ferret list names a ferret by its callsign, not by `--name`: the new one is the id that was not there before
+    let fresh: string | undefined;
+    await rig.waitFor(
+      `${name} listed`,
+      async () => {
+        fresh = (await rig.ferrets(m)).find(x => !known.has(x.id))?.id;
+        return fresh !== undefined;
+      },
+      90_000,
+      2000,
+    );
+    return fresh;
   };
-  await make('helper-a');
-  await make('helper-b');
+  w.helperA = await make('helper-a');
+  w.helperB = await make('helper-b');
   const all = await rig.ferrets(m);
-  w.helperA = all.find(f => f.name === 'helper-a')?.id;
-  w.helperB = all.find(f => f.name === 'helper-b')?.id;
   rig.log(`ferrets: ${JSON.stringify(all.map(f => ({ id: f.id, name: f.name, state: f.state, parent: f.parent })))}`);
   if (w.helperA === undefined || w.helperB === undefined) return false;
   // the lead answers both helpers, the same real way
@@ -277,7 +333,7 @@ async function s6(rig: Rig, w: World): Promise<void> {
     async api => {
       api.seen(STAND_IN);
       const { m } = w;
-      w.worker ??= await rig.startFerret(m, { name: 'Worker', brief: 'Hello. You do the heavy work.' });
+      w.worker ??= await newFerret(rig, m, 'Worker', 'Hello. You do the heavy work.');
       const worker = w.worker;
       await rig.waitFor(
         'the worker to be listed',
@@ -394,7 +450,7 @@ async function s7(rig: Rig, w: World): Promise<void> {
   await rig.step('S7', 'FILES: Markdown drawn as Markdown with a diagram; a private folder; back works', async api => {
     api.seen(STAND_IN);
     const { m } = w;
-    w.worker ??= await rig.startFerret(m, { name: 'Worker', brief: 'Hello. You do the heavy work.' });
+    w.worker ??= await newFerret(rig, m, 'Worker', 'Hello. You do the heavy work.');
     const worker = w.worker;
     await sleep(6000);
     const plan = join(DATA, 'docs', 'plan.md');
@@ -405,7 +461,16 @@ async function s7(rig: Rig, w: World): Promise<void> {
       `RUN: mkdir -p walkdocs walkprivate && cp '${plan}' walkdocs/plan.md && cp '${diary}' walkprivate/diary.md && ls -R walkdocs walkprivate || `,
     );
     api.seen(`the worker copied the made-up files into its own folder (exit ${sent.code})`);
-    await sleep(15_000);
+    const copied = await rig.waitFor(
+      'the copied files',
+      () => existsSync(join(PROJECT, 'walkprivate', 'diary.md')),
+      90_000,
+      1500,
+    );
+    api.check(
+      copied,
+      'the stand-in really copied the made-up Markdown files into the project folder (the files exist on disk)',
+    );
     for (const p of [w.phone, w.desk]) {
       await go(p, m, chatPath(worker));
       const opened = await openSide(p, /files/i);
@@ -524,7 +589,7 @@ async function s8(rig: Rig, w: World): Promise<void> {
         },
       });
       try {
-        const driver = await rig.startFerret(m, { name: 'Browser-ferret', brief: 'Hello. You open a page.' });
+        const driver = await newFerret(rig, m, 'Browser-ferret', 'Hello. You open a page.');
         await sleep(6000);
         const sent = await rig.sayAs(
           m,
@@ -592,7 +657,7 @@ async function s9(rig: Rig, w: World): Promise<void> {
       );
     }
     const { m } = w;
-    const v = await rig.startFerret(m, { name: 'Voice-ferret', brief: 'Hello. Say hello.' });
+    const v = await newFerret(rig, m, 'Voice-ferret', 'Hello. Say hello.');
     await sleep(6000);
     for (const p of [w.phone, w.desk]) {
       await go(p, m, chatPath(v));
@@ -639,6 +704,7 @@ async function s11(rig: Rig, w: World): Promise<void> {
             await p.page.goto(target, { waitUntil: 'domcontentloaded' });
             await sleep(1800);
             const text = await bodyText(p);
+            await watch(p, href);
             const alert = await count(p, '[role="alert"]');
             const errorish = /something went wrong|unexpected error|failed to load|could not load|error:/i.test(text);
             if (text.length < 80) empty.push(href);
@@ -674,12 +740,14 @@ async function s14(rig: Rig, w: World): Promise<void> {
     async api => {
       api.seen(STAND_IN);
       const { m } = w;
-      const talker = await rig.startFerret(m, { name: 'Marker', brief: 'Hello. Mark things.' });
+      const talker = await newFerret(rig, m, 'Marker', 'Hello. Mark things.');
       await sleep(6000);
       // real things for the marks to name
-      const project = await rig.fy(m, ['project', 'add', m.parent, '--name', 'walkproj', '--json']);
-      api.seen(`project add: exit ${project.code} ${flat(project.out + project.err).slice(0, 200)}`);
-      const handle = /"handle"\s*:\s*"([a-z0-9-]+)"/u.exec(project.out)?.[1] ?? 'walkproj';
+      // the project is the one the rig registered (the walk's folder); things to name: a card, an agenda item, a ferret's callsign
+      const handle = 'walkproj';
+      const all = await rig.ferrets(m);
+      const callName = (id: string | undefined): string => all.find(x => x.id === id)?.name ?? 'marker';
+      const talkerName = callName(talker);
       const task = await rig.fy(m, [
         'task',
         'new',
@@ -691,14 +759,34 @@ async function s14(rig: Rig, w: World): Promise<void> {
         'walk',
         '--kind',
         'chore',
+        '--assignee',
+        talkerName,
+        '--summary',
+        'made up',
+        '--brief',
+        'made up for the walk',
+        '--session',
+        talker,
       ]);
-      api.seen(`task new: exit ${task.code} ${flat(task.out + task.err).slice(0, 200)}`);
+      api.seen(`task new: exit ${task.code} ${flat(task.out + task.err).slice(0, 240)}`);
       const card = /\b([FBIC]\d+)\b/u.exec(task.out + task.err)?.[1] ?? 'F1';
-      const agenda = await rig.fy(m, ['agenda', 'add', 'A made-up question for the walk']);
-      api.seen(`agenda add: exit ${agenda.code} ${flat(agenda.out + agenda.err).slice(0, 200)}`);
+      const agenda = await rig.fy(m, [
+        'agenda',
+        'add',
+        '--title',
+        'Walk question',
+        '--todo',
+        '--premise',
+        'made up for the walk',
+        '--context',
+        'nothing real',
+        '--session',
+        talker,
+      ]);
+      api.seen(`agenda add: exit ${agenda.code} ${flat(agenda.out + agenda.err).slice(0, 240)}`);
       const ask = /\bA(\d+)\b/u.exec(agenda.out + agenda.err)?.[0] ?? 'A1';
       const lead = w.lead ?? talker;
-      const leadName = w.lead === undefined ? 'marker' : 'lead';
+      const leadName = callName(lead);
       await sleep(2000);
       const says = `Marks: +${handle} &${card} ^${ask} :${leadName} @walk-note.md ${'(filler line for scrolling) '.repeat(0)}`;
       const sent = await rig.sayAs(m, talker, `RUN: printf 'made up note\\n' > walk-note.md || SAY: ${says}`);
@@ -741,7 +829,28 @@ async function s14(rig: Rig, w: World): Promise<void> {
 
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
-  rig.log(`screens walk: sha ${rig.sha}; ${STAND_IN}`);
+  APP = rig.app;
+  PROJECT = join(rig.out, 'projects', 'walkproj');
+  mkdirSync(PROJECT, { recursive: true });
+  spawnSync('git', ['init', '-q'], { cwd: PROJECT });
+  spawnSync(
+    'git',
+    [
+      '-c',
+      'user.name=walk',
+      '-c',
+      'user.email=walk@example.invalid',
+      'commit',
+      '-q',
+      '--allow-empty',
+      '-m',
+      'walk project',
+    ],
+    { cwd: PROJECT },
+  );
+  const registered = await rig.fy(m, ['project', 'add', PROJECT, '--name', 'walkproj']);
+  rig.log(`project add: exit ${registered.code} ${flat(registered.out + registered.err).slice(0, 200)}`);
+  rig.log(`screens walk: build ${rig.build}; sha ${rig.sha}; ${STAND_IN}`);
   const phone = await rig.openApp(m, 'phone');
   const desk = await rig.openApp(m, 'desktop');
   const w: World = { m, phone, desk };
@@ -752,4 +861,10 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
   if (wanted('S6')) await s6(rig, w);
   if (wanted('S11')) await s11(rig, w);
   if (wanted('S9')) await s9(rig, w);
+  await rig.step('W', 'WARNINGS: red sentences the app showed on any page walked', async api => {
+    api.seen(STAND_IN);
+    for (const p of [phone, desk]) await watch(p, 'end');
+    if (warnings.size === 0) api.seen('no red warning sentence on any page walked');
+    for (const [text, where] of warnings) api.broken(`${text} (at ${where})`);
+  });
 });

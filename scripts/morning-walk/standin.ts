@@ -27,13 +27,37 @@
  * Anything else is just talked to: a thinking part, one small Bash call, and an answer that quotes the message.
  */
 import { spawn } from 'node:child_process';
-import { appendFileSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 
 const MODEL = process.env.WALK_STANDIN_MODEL ?? 'claude-sonnet-5-5';
 const VERSION = '2.1.327';
+
+// The daemon asks the program about itself before it launches (`--help`: does it accept Auto mode, which flags exist).
+if (process.argv.includes('--help') || process.argv.includes('-h')) {
+  console.log(`Usage: claude [options] [command] [prompt]
+
+Claude Code (stand-in for the morning walk)
+
+Options:
+  -v, --version                     Output the version number
+  -h, --help                        Display help for command
+  --session-id <uuid>               Use a specific session ID for the conversation
+  -r, --resume [value]              Resume a conversation by session ID
+  -c, --continue                    Continue the most recent conversation
+  --model <model>                   Model for the current session
+  --permission-mode <mode>          Permission mode to use for the session (choices: "acceptEdits", "auto", "bypassPermissions", "default", "dontAsk", "plan")
+  --dangerously-skip-permissions    Bypass all permission checks
+  --mcp-config <configs...>         Load MCP servers from JSON files or strings
+  --settings <file-or-json>         Path to a settings JSON file or a JSON string
+  --append-system-prompt <prompt>   Append a system prompt to the default system prompt
+  --add-dir <directories...>        Additional directories to allow tool access to
+  --channels <servers...>           Channels for this session
+`);
+  process.exit(0);
+}
 
 if (process.argv.includes('--version') || process.argv.includes('-v')) {
   console.log('2.1.327 (Claude Code)');
@@ -199,6 +223,20 @@ const thinking = (messageId: string, text: string): void => {
   );
 };
 
+/**
+ * The daemon hands a ferret a brief or a long message as "Read the file <path>.md now, then follow every instruction inside it":
+ * a real agent reads that file with a tool. The stand-in does the same: the directives are read from the file's own lines.
+ */
+const expand = (message: string): string => {
+  const found = /Read the (?:queued message )?file (?:at )?(\/\S+?\.md)\b/u.exec(message);
+  if (found?.[1] === undefined) return message;
+  try {
+    return readFileSync(found[1], 'utf8');
+  } catch {
+    return message;
+  }
+};
+
 let askTool = '';
 let askText = '';
 const turn = async (message: string): Promise<void> => {
@@ -217,7 +255,7 @@ const turn = async (message: string): Promise<void> => {
   }
   write({ type: 'user', message: { role: 'user', content: message }, origin: { kind: 'human' } });
   const messageId = `msg_${crypto.randomUUID().replaceAll('-', '').slice(0, 20)}`;
-  const lines = message
+  const lines = expand(message)
     .split(/\n| \|\| | ## /u)
     .map(line => line.trim())
     .filter(Boolean);
