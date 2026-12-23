@@ -7330,7 +7330,7 @@ int	0	packages/plugins/usage/tests/integration/analytics/purpose-column-upgrade.
 int	0.1	packages/plugins/usage/tests/integration/analytics/schema-4-upgrade.test.ts
 int	0	packages/plugins/usage/tests/integration/analytics/sqlite-analytics-store.test.ts
 int	0.1	packages/plugins/usage/tests/integration/analytics/sqlite-command-costs.test.ts
-int	0.7	packages/plugins/usage/tests/integration/app/context-view.visual.test.ts
+int	2.2	packages/plugins/usage/tests/integration/app/folds.visual.test.ts
 int	0	packages/plugins/usage/tests/integration/budget/ports.test.ts
 int	0.1	packages/plugins/usage/tests/integration/command-insights-route.test.ts
 int	0	packages/plugins/usage/tests/integration/compaction-history-hook.test.ts
