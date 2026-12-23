@@ -146,7 +146,7 @@ const arrived = async (id: string): Promise<{ arrived: number; note: string }> =
 };
 const startCodex = async (name: string, prompt: string): Promise<string> => {
   for (let i = 0; i < 4; i++) {
-    const r = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'codex', mode: 'auto', runtime, name, prompt });
+    const r = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'codex', mode: process.env.UT_MODE ?? 'auto', runtime, name, prompt });
     if (r.status < 300) return String(r.json?.id ?? '');
     await sleep(6000);
   }
@@ -307,7 +307,7 @@ const setMode = async (perm: 'skip' | 'auto'): Promise<void> => {
   out(`  permissionMode ${perm}: HTTP ${put.status}`);
 };
 if (ROWS.includes('p')) {
-  out('\n=== ROW P: a Codex permission question (hooks on, look-through on)');
+  out(`\n=== ROW P: a Codex permission question (hooks on, look-through on); the ferret is started in mode ${process.env.UT_MODE ?? 'auto'} (auto = autonomous, interactive = the owner drives)`);
   await stopDaemon('SIGTERM');
   const upP = await startDaemon('rpp', TREE);
   proxyOn();
