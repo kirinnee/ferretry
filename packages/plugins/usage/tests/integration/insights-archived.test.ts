@@ -125,7 +125,7 @@ const rows = async (h: TestHost, id: string): Promise<number> => {
 const archivedLater = async (h: TestHost, name: string, ingestFirst: boolean): Promise<FerretId> => {
   const id = await endedFerret(h, name);
   if (ingestFirst) expect(await rows(h, id)).toBe(1);
-  await h.clock.advance(73 * HOUR_MS);
+  await daysPass(h, 73 * HOUR_MS);
   await archiveOlderThan(h, 72);
   expect((await h.request('GET', '/v1/archived-sessions')).json<{ count: number }>().count).toBe(1);
   return id;
@@ -177,7 +177,7 @@ describe('Insights keep an archived ferret', () => {
     const live = await timeline(id);
     expect(live).toMatchObject({ transcripts: 1 });
 
-    await h.clock.advance(73 * HOUR_MS);
+    await daysPass(h, 73 * HOUR_MS);
     await archiveOlderThan(h, 72);
     expect(await timeline(id)).toEqual(live);
     expect(await timeline('mw0-unknown')).toBeUndefined();
@@ -188,3 +188,16 @@ describe('Insights keep an archived ferret', () => {
     await h.stop();
   });
 });
+
+/**
+ * Days pass. What the daemon wrote down for "in a moment" (the lineage index, 1 to 2 s) is written FIRST: a leap fires every timer without
+ * a real turn of the loop, so a database call that starts inside it can never be answered, its database is taken for stuck and opened
+ * again and again, and what asks it next waits on a clock nobody turns.
+ */
+async function daysPass(h: TestHost, by: number): Promise<void> {
+  for (let second = 0; second < 5; second += 1) {
+    await h.clock.advance(1_000);
+    for (let turn = 0; turn < 10; turn += 1) await new Promise(resolve => setImmediate(resolve));
+  }
+  await h.clock.advance(by);
+}
