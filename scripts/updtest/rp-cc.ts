@@ -631,7 +631,7 @@ if (ROWS.includes('d3')) {
   out('  fy shell add proj --flake path:<made-up flake with hello> --floating -> ' + add.code + ' ' + (add.out + add.err).replace(/\s+/g, ' ').slice(0, 200));
   const bld = fy(TREE, ['shell', 'build', 'proj']);
   out('  fy shell build proj -> ' + bld.code + ' ' + (bld.out + bld.err).replace(/\s+/g, ' ').slice(0, 200));
-  out('  ' + await cfg('runtimes/cc-shell.yaml', 'login: cc-env\nshell: proj\n'));
+  out('  ' + await cfg('runtimes/cc-shell.yaml', 'login: cc-env\nprofile: ferretry-claude\nshell: proj\n'));
   await sleep(3000);
   out('  runtimes: ' + fy(TREE, ['runtime', 'ls']).out.replace(/\s+/g, ' ').slice(0, 260));
   const marker = join(process.env.UT_ROOT as string, 'marker-shell');
