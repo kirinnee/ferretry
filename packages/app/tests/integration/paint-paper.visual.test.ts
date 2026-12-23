@@ -198,6 +198,8 @@ const openPage = async (path: string, ready: string, width: number, mode: 'light
   await tab.goto(`${origin}${path}?style=paint&palette=watercolour&mode=${mode}`);
   await tab.waitForSelector(ready, { timeout: 30_000 });
   await settled(tab, { within: 30_000 });
+  // no colour is ever half-way between two palettes when it is read
+  await tab.addStyleTag({ content: '*{transition:none!important;animation:none!important}' });
   await scrollStill(tab);
   expect(await tab.evaluate(() => document.documentElement.dataset.style)).toBe('paint');
   return { context, tab };
