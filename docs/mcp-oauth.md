@@ -836,7 +836,7 @@ connection summaries: names, expiry instants and whether renewal is available. A
 metadata so it is included; a sign-in that can renew itself before it is next needed (a carried-over one whose access
 token is absent but whose refresh token is held renews at its next launch) is not listed. Tokens never enter the job, the ledger or the ask.
 
-An empty scan raises nothing. Otherwise one machine agenda ask lists every affected row with a **Sign in** link
+An empty scan raises nothing. Otherwise one machine agenda ask ("Sign in tonight: <name>", or "<n> sign-ins end") lists every affected row, with its end time and day in the owner’s zone, with a **Sign in** link
 to Settings › Sign-ins. The job records its immutable snapshot in `state/mcp/evening.json` before raising the ask;
 a retry reuses the same request and raise key. Answers, snoozes, ignored asks and daemon restarts never make a
 second ask for that date. Calendar arithmetic preserves the 09:00 cutoff through DST. A timezone change moves the

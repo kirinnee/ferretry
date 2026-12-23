@@ -28,6 +28,7 @@ import type { builtInDialogRules } from '../dialog-rules-source.ts';
 import type { LivenessSample } from '../lib/liveness.ts';
 import { ownerHoldReason } from '../lib/owner-hold.ts';
 import type { WardenAutoMoveService } from '../lib/auto-move-service.ts';
+import type { AutoMoveFailures } from '../lib/auto-move-failures.ts';
 import type { WardenInboxFix } from '../lib/inbox-fix.ts';
 import type { WardenLeadTeller } from '../lib/lead-teller.ts';
 import type { WardenAgentInventory, WardenSweepService, WardenSpawner } from '../lib/sweep.ts';
@@ -98,6 +99,8 @@ export interface WardenBindings {
   facts: WardenFleetFacts;
   waitingForReset: () => Promise<readonly string[]>;
   autoMove: WardenAutoMoveService;
+  /** The ONE notice of ferrets that wait for a login or could not be moved (`050-moves.feature.ts`): a ferret whose move did not happen is put on it, never given a card of its own. */
+  moveList: AutoMoveFailures;
   inboxFix: WardenInboxFix;
   investigationsHeld: () => boolean;
   stuckPorts: StuckAskerPorts;

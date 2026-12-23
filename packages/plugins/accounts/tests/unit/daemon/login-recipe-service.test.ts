@@ -5,6 +5,8 @@
  */
 
 import { describe, it } from 'bun:test';
+import { ferretInTitle } from '@ferretry/core-asks/contract/v2';
+import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import should from 'should';
 import type { LoginRecipeProposal, SignInSummary } from '../../../contract/routes/index.ts';
 import { LoginRecipeService, type RecipeAgendaPort } from '../../../daemon/lib/secrets/login-recipes.ts';
@@ -16,7 +18,7 @@ const WORK_SIGN_IN = 'si_0000000000000002';
 const NOW = '2026-11-01T09:00:00.000Z';
 const CURRENT = '# Sign in\nClick Sign in.';
 /** The only words about the change that the ask itself carries; the change is read behind the owner-only accounts read. */
-const FIXED_CONTEXT = 'A ferret proposed a sign-in recipe change — review it here';
+const FIXED_CONTEXT = 'The sign-in on github.com.\nThe recipe and the reason are in Settings › Accounts.';
 
 const baseListing = list();
 const fixture = baseListing.signIns.find(each => each.id === GITHUB_SIGN_IN);
@@ -198,7 +200,8 @@ describe('a ferret proposing steps', () => {
     should(w.calls.cards[0]).match({
       sourceRef: 'rp_0000000000000009',
       signIn: GITHUB_SIGN_IN,
-      subject: 'Recipe change on github.com',
+      ferretDoes: 'proposes a recipe change',
+      why: 'Review the sign-in recipe change on github.com. Nothing changes until you approve it.',
     });
     // Asks' text is every ferret's to read: a FIXED sentence, never the recipe lines or the ferret's reason.
     should(w.calls.cards[0]?.context).equal(FIXED_CONTEXT);
@@ -236,7 +239,7 @@ describe('a ferret proposing steps', () => {
 
     should(terminal.calls.cards[0]?.howToResolve).containEql(`on the account's sudo@kirin-box › Recipe`);
     should(matchOnly.calls.cards[0]?.howToResolve).containEql(`on the account's app.vercel.com › Recipe`);
-    should(matchOnly.calls.cards[0]?.subject).equal('Recipe change for app.vercel.com');
+    should(matchOnly.calls.cards[0]?.why).containEql('for app.vercel.com');
   });
 
   it('should still answer pending when Asks refuses the card, and when the card cannot be linked to the proposal', async () => {
@@ -459,5 +462,22 @@ describe('the owner answering a proposal', () => {
     await should(w.service.decideSignIn(GITHUB_SIGN_IN, 'rp_00000000000000ff', 'approve')).be.rejectedWith(
       'no such proposal',
     );
+  });
+});
+
+describe('the words of the recipe proposal ask', () => {
+  it('should be understandable for the longest place, whoever the ferret is', async () => {
+    const domain = `${'a'.repeat(60)}.${'b'.repeat(60)}.example.com`;
+    const w = world({ signIns: [withRecipe({ place: { kind: 'site', domains: [domain], match: [domain] } })] });
+    await w.service.propose('session-1', { signIn: GITHUB_SIGN_IN }, 'Click Continue.', 'the button moved');
+    const words = w.calls.cards[0] as { ferretDoes: string; why: string; context: string; howToResolve: string };
+    should(words).not.equal(undefined);
+    for (const callsign of [undefined, 'a'.repeat(22)])
+      checkNoticeWords({
+        title: `${ferretInTitle(callsign)} ${words.ferretDoes}`,
+        why: words.why,
+        context: words.context,
+        howToResolve: words.howToResolve,
+      });
   });
 });

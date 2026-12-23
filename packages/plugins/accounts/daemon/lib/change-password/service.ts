@@ -1,4 +1,4 @@
-import type { CloseReason } from '@ferretry/core-asks/contract/v2';
+import { type CloseReason, clipAtWord } from '@ferretry/core-asks/contract/v2';
 import type {
   BrowserChangeValues,
   BrowserStopAsk,
@@ -44,7 +44,10 @@ interface ChangeAsksPort {
     ferret: string,
     card: {
       readonly id: PasswordChangeId;
-      readonly subject: string;
+      /** What the ferret wants, to follow its name in the title. */
+      readonly ferretDoes: string;
+      /** One sentence: what a yes does. */
+      readonly why: string;
       readonly context: string;
       readonly howToResolve: string;
     },
@@ -101,7 +104,7 @@ type Outcome = Extract<PasswordChangeResult, { status: 'changed' | 'stopped' }>;
 /** How long a request waits for the owner before it is closed and the ferret told. */
 const CHANGE_WAIT_MS = 30 * 60_000;
 
-const SUBJECT = 'A password change needs your yes';
+const WHAT = 'wants to change a password';
 const HOW_TO = 'Open the request and choose Change it or Not now. Nothing changes until you do.';
 const LIMIT_WORDS = 'You have asked for a password change 10 times in the last hour. Wait, or ask the owner.';
 const NO_ACCOUNT = 'No account like that is saved on this machine. Ask the owner which account to change.';
@@ -298,11 +301,17 @@ export class PasswordChanges {
     const id = this.deps.ids();
     const raised = await this.deps.asks.raise(ferret, {
       id,
-      subject: SUBJECT,
-      context: `${ferret} asked to change the password of ${account.label} on ${host}. The machine will open ${host}'s change page in its own window, type a new password it makes, and keep the old one until a sign-in with the new one works.`,
+      ferretDoes: WHAT,
+      why: `A yes changes the password of ${clipAtWord(account.label, 45)} on ${clipAtWord(host, 45)}. Nothing changes before it.`,
+      context: [
+        `Account: ${account.label}`,
+        `Site: ${host}`,
+        `The machine opens the site's change page in its own window and types a new password it makes.`,
+        'It keeps the old password until a sign-in with the new one works.',
+      ].join('\n'),
       howToResolve: HOW_TO,
     });
-    if (!raised.ok) return { status: 'stopped', why: raised.message.slice(0, 600) };
+    if (!raised.ok) return { status: 'stopped', why: clipAtWord(raised.message, 600) };
     this.#held.set(id, {
       card: {
         id,
