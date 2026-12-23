@@ -1,4 +1,5 @@
 export * from './git-output.ts';
+export * from './ignored-markdown.ts';
 export * from './path-policy.ts';
 export * from './ports.ts';
 export * from './redacted-diff.ts';
