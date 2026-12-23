@@ -51,8 +51,8 @@ export interface PackFleetFacts {
   /** Now, so a quota window whose reset time has passed counts as fresh. Absent: no reset is assumed. */
   readonly now?: string;
   /**
-   * The zone the owner's device last reported (Usage's `reminderTimeZone`): a budget's end is said in it, then in the budget's
-   * own zone, then in UTC (named). Absent: Usage is off or the read failed. A value the caller reads once: nothing here reads a port.
+   * The zone a device really reported (Usage's `reportedTimeZone`, read from memory): a budget's end is said in it, then in the
+   * budget's own zone, then in UTC (named). Absent: Usage is off or no device has reported. The caller passes it in; nothing here reads a port.
    */
   readonly reportedZone: string | undefined;
 }
