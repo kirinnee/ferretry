@@ -1057,7 +1057,7 @@ describe('the flame chart on its page, fourth look: focus, notes and words', () 
   });
 
   it('keeps every duration of the Not counted line in one piece', async () => {
-    const { view, container } = await open(() => timeAnalysis());
+    const { view, container } = await open(() => richAnalysis());
     const text = container.querySelector('[data-time-not-counted]')?.textContent ?? '';
     expect(text).toMatch(/\d\u00a0(h|min)/);
     expect(text).not.toMatch(/\d (h|min|s)\b/);
@@ -1082,6 +1082,7 @@ describe('the flame chart on its page, fourth look: focus, notes and words', () 
 
   it('a "+N" label sits on a filled plate, so a cut mark never strikes it out', async () => {
     timeHow.write('order');
+    widthOf(370);
     const { view, container } = await open(() => richAnalysis());
     const plates = container.querySelectorAll('[data-flame-label-plate]');
     const labels = [...container.querySelectorAll('text.fy-fl-label')].filter(each =>
