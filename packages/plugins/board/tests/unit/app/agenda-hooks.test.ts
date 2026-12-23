@@ -103,6 +103,7 @@ describe('the hooks Board provides to Agenda', () => {
     expect(Object.keys(hooks).sort()).toEqual([
       'agenda.card-answer',
       'agenda.card-reference',
+      'conversation.reference-proof.task',
       'projects.board',
       'projects.needs-asks',
     ]);

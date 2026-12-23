@@ -19,6 +19,7 @@ import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, u
 import { useDocumentVisible } from '@ferretry/app/ui';
 import { type BrowserDaemon, type BrowserSessionScope, sameBrowserDaemon } from '../../lib/scope.ts';
 import { type LanePicture, PictureLane } from '../../lib/picture-lane.ts';
+import type { PictureLayout } from '../../../contract/wire/picture-layout.ts';
 import { REMOTE_BROWSER_COVER_BUTTON, RemoteBrowserCover } from './remote-browser-cover.tsx';
 import { KEYBOARD_CAPTURE_ATTRIBUTE } from '@ferretry/app/ui';
 import {
@@ -184,6 +185,8 @@ const sameViewerTransport = (left: ViewerTransport, right: ViewerTransport): boo
 /** A picture that arrived over the socket: which page it is of and which screen (page and transport) the viewer was on. */
 interface Arrived extends LanePicture {
   readonly pageId: string;
+  /** The layout size the page had when the picture was taken, when the daemon says. */
+  readonly layout: PictureLayout | undefined;
   readonly screen: number;
 }
 
@@ -252,8 +255,12 @@ export function RemoteBrowserViewer({
   const activePageRef = useRef<string | undefined>(undefined);
   /** The page whose frame is painted right now: what every input says it is meant for. None while nothing is painted. */
   const paintedPageRef = useRef<string | undefined>(undefined);
+  /** The layout size of the picture that is painted right now: what a press is counted with, and what every pointer input says it was made over. */
+  const paintedLayoutRef = useRef<PictureLayout | undefined>(undefined);
   /** Each frame that has arrived but may not be painted yet, by its object URL: it counts as painted only once the image has loaded it. */
-  const arrivedFramesRef = useRef(new Map<string, string>());
+  const arrivedFramesRef = useRef(
+    new Map<string, { readonly pageId: string; readonly layout: PictureLayout | undefined }>(),
+  );
   const frameContainerRef = useRef<HTMLDivElement | null>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
   const frameRef = useRef<HTMLCanvasElement | null>(null);
@@ -305,6 +312,7 @@ export function RemoteBrowserViewer({
     setError(null);
     setConfirmable(false);
     paintedPageRef.current = undefined;
+    paintedLayoutRef.current = undefined;
     screenRef.current += 1;
   } else if (renderedPageId !== currentPageId) {
     // A status commit naming page B must never retain page A's already-painted
@@ -314,6 +322,7 @@ export function RemoteBrowserViewer({
     setFrameUrl(null);
     setFrameRevision(0);
     paintedPageRef.current = undefined;
+    paintedLayoutRef.current = undefined;
     screenRef.current += 1;
   }
   // Read by the socket listeners: a message, close or error that a superseded
@@ -340,7 +349,9 @@ export function RemoteBrowserViewer({
     const socket = socketRef.current;
     const page = paintedPageRef.current;
     if (socket === null || socket.readyState !== 1 || page === undefined) return false;
-    socket.send(JSON.stringify({ ...input, pageId: page }));
+    // A pointer input also says the size of the picture it was made over, so the daemon can drop one whose page has another size now.
+    const layout = input.kind === 'mouse' ? paintedLayoutRef.current : undefined;
+    socket.send(JSON.stringify({ ...input, pageId: page, ...(layout === undefined ? {} : { layout }) }));
     return true;
   }, []);
 
@@ -541,7 +552,7 @@ export function RemoteBrowserViewer({
         previousUrlRef.current = picture.url;
         previousPageRef.current = picture.pageId;
         // Not yet painted: the image still shows the frame before this one until it has loaded this, so input keeps naming that one's page.
-        arrivedFramesRef.current.set(picture.url, picture.pageId);
+        arrivedFramesRef.current.set(picture.url, { pageId: picture.pageId, layout: picture.layout });
         shownScaleRef.current = picture.scale;
         shownArrivalRef.current = picture.arrival;
         setFrameUrl(picture.url);
@@ -565,6 +576,7 @@ export function RemoteBrowserViewer({
         scale: frame.scale,
         arrival: arrivalRef.current,
         pageId: frame.pageId,
+        layout: frame.layout,
         screen: screenRef.current,
       });
     };
@@ -595,6 +607,7 @@ export function RemoteBrowserViewer({
           lane.drop();
           releasePressedKeys();
           paintedPageRef.current = undefined;
+          paintedLayoutRef.current = undefined;
         }
         setStopped({ pageId, reloading: false });
         return;
@@ -702,7 +715,10 @@ export function RemoteBrowserViewer({
       frameRef.current?.getBoundingClientRect() ??
       null;
     if (rect === null || viewport === undefined) return { x: 0, y: 0 };
-    return remoteCanvasPoint(rect, viewport.width, viewport.height, event.clientX, event.clientY);
+    // Counted with the layout of the picture that is painted, which is the one the person pressed over; the page's size in the last status
+    // (every 2.5 s) is only for a picture that names none.
+    const layout = paintedLayoutRef.current ?? viewport;
+    return remoteCanvasPoint(rect, layout.width, layout.height, event.clientX, event.clientY);
   };
 
   const sendPointer = (
@@ -881,7 +897,10 @@ export function RemoteBrowserViewer({
             onLoad={event => {
               // The frame is on screen now, not when it arrived: only from here does input name its page.
               const painted = arrivedFramesRef.current.get(event.currentTarget.getAttribute('src') ?? '');
-              if (painted !== undefined && !pictureStopped) paintedPageRef.current = painted;
+              if (painted !== undefined && !pictureStopped) {
+                paintedPageRef.current = painted.pageId;
+                paintedLayoutRef.current = painted.layout;
+              }
               measureInputSurface();
             }}
             style={

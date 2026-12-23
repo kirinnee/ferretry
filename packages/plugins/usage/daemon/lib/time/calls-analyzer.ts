@@ -4,7 +4,8 @@ import type { CallMeterApi } from '@ferretry/plugin-terminals/contract';
 import type { TimeCalls } from '../../../contract/index.ts';
 import { CONTEXT_LIMITS } from '../context/analyzer.ts';
 import type { TimeAnalyzer } from './analyzer.ts';
-import { callsTotal, heaviestRows, type Readings, slowestRows, toolRows } from './calls.ts';
+import { commandTree } from './calls-tree.ts';
+import { callsTotal, copyRuns, heaviestRows, type Readings, slowestRows, toolRows } from './calls.ts';
 import { finishedTime } from './fold.ts';
 
 const NO_METER = 'This daemon has no call meter (it measures on Linux only), so CPU and memory are not measured here.';
@@ -51,23 +52,27 @@ export class TimeCallsAnalyzer {
           heaviest: [],
           tools: [],
           toolsTotal: 0,
+          tree: { groups: [], unmeasured: 0, leftOut: 0, noEnd: 0 },
           callsTotal: 0,
           waited: 0,
           meter: { state: 'off', why: NO_METER },
         };
       const fold = finishedTime(advanced.fold, undefined, false);
+      // The runs are the fold's own while it waits for the meter: a run that ends meanwhile must not be counted without a reading.
+      const runs = copyRuns(fold.runs);
       const started = fold.startedAt as number;
-      const found = await this.#readings(ferret, transcriptSourceIdentity(fold.file), fold.runs.long.length > 0);
-      const tools = toolRows(fold.runs, found.readings);
+      const found = await this.#readings(ferret, transcriptSourceIdentity(fold.file), runs.long.length > 0);
+      const tools = toolRows(runs, found.readings);
       return {
         ...base,
         startedAt: new Date(started).toISOString() as TimeCalls['startedAt'],
-        slowest: slowestRows(fold.runs, started, found.readings),
-        heaviest: heaviestRows(fold.runs, started, found.readings),
+        slowest: slowestRows(runs, started, found.readings),
+        heaviest: heaviestRows(runs, started, found.readings),
         tools: tools.rows,
         toolsTotal: tools.total,
-        callsTotal: callsTotal(fold.runs),
-        waited: fold.runs.waited,
+        tree: commandTree(runs, found.readings),
+        callsTotal: callsTotal(runs),
+        waited: runs.waited,
         meter: found.meter,
       };
     });

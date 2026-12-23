@@ -95,7 +95,14 @@ describe('the Calls answer', () => {
         // the real store compares the identity exactly: a 22-character token finds nothing
         if (file !== IDENTITY) return [];
         return [
-          reading(200, { how: 'seen', cpuMs: 48_000, peakBytes: 1_000_000, seenMs: 590_000 }),
+          reading(200, {
+            how: 'seen',
+            cpuMs: 48_000,
+            peakBytes: 1_000_000,
+            seenMs: 590_000,
+            away: true,
+            tree: [{ words: ['bash', 'bun'], cpuMs: 40_000, seenMs: 590_000, selfMs: 500_000, peakBytes: 1_000_000 }],
+          }),
           reading(400, { why: 'short' }),
         ];
       },
@@ -128,6 +135,25 @@ describe('the Calls answer', () => {
       read: 0,
     });
     expect(answer.callsTotal).toBe(3);
+    // what ran inside the measured command, by kind; the short one has no tree and is counted as not measured
+    expect(answer.tree).toEqual({
+      groups: [
+        {
+          group: 'test',
+          runs: 1,
+          wallMs: 600_000,
+          cpuMs: 48_000,
+          away: 1,
+          alone: [{ word: 'bun', ms: 500_000 }],
+          nodes: [
+            { words: ['bash', 'bun'], cpuMs: 40_000, seenMs: 590_000, selfMs: 500_000, peakBytes: 1_000_000, runs: 1 },
+          ],
+        },
+      ],
+      unmeasured: 1,
+      leftOut: 0,
+      noEnd: 0,
+    });
   });
 
   test('a daemon with no meter, or a meter that fails, says so and shows no number', async () => {

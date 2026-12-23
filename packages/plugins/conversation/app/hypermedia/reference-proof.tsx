@@ -6,6 +6,7 @@ import {
   type ResolvedReference,
   referenceHref,
   resolveReference,
+  useReferenceAnswers,
   useReferenceSurface,
   useScreenHref,
 } from '@ferretry/app';
@@ -137,6 +138,8 @@ export function ReferenceProofProvider({
   const screenHref = useScreenHref();
   const { resolveFilePaths, onCodeReferenceOpen } = surface;
   const linkCandidates = useMemo(() => (fileBase === null ? [] : fileLinkCandidates(fileBase, text)), [fileBase, text]);
+  // Moves only when an answer to a token of THIS message does; the reads its kinds need start while it is on screen.
+  const answersKey = useReferenceAnswers(surface.referenceAnswers, text);
   const candidates = useMemo(
     () => [
       ...new Set([
@@ -164,6 +167,7 @@ export function ReferenceProofProvider({
   }, [candidates, key, onCodeReferenceOpen, resolveFilePaths]);
 
   const paths = resolved?.key === key ? resolved.paths : EMPTY_PATHS;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the answers key is what makes the chips prove again
   const value = useMemo<ReferenceProof>(() => {
     const canonical = new Set(paths.values());
     const resolvers: ReferenceResolvers = {
@@ -209,12 +213,14 @@ export function ReferenceProofProvider({
           ? (agentPath(target) ?? referenceHref(target))
           : target.kind === 'task'
             ? (surface.taskHref?.(target.id) ?? referenceHref(target))
-            : target.kind === 'project'
-              ? (surface.projectHref?.(target.handle) ?? referenceHref(target))
-              : referenceHref(target),
+            : target.kind === 'attention'
+              ? (surface.agendaHref?.(target.id) ?? referenceHref(target))
+              : target.kind === 'project'
+                ? (surface.projectHref?.(target.handle) ?? referenceHref(target))
+                : referenceHref(target),
       open: (target, opener) => openReference(surface, agentPath, target, opener),
     };
-  }, [fileBase, key, linkCandidates, paths, resolved?.key, screenHref, surface]);
+  }, [answersKey, fileBase, key, linkCandidates, paths, resolved?.key, screenHref, surface]);
 
   return <ProofContext.Provider value={value}>{children}</ProofContext.Provider>;
 }

@@ -18,6 +18,8 @@ export interface SnapshotFacts {
   /** Where the turn began on the audio timeline; only a device on that timeline (`timeline: 1`) reads it. */
   readonly began: number | undefined;
   readonly timeline: number | undefined;
+  /** The open turn is being decided late, and this page asked to be told (`behind: 1` in its start record). */
+  readonly behind: boolean;
   readonly last: TurnOutcome | undefined;
   readonly scanned: number;
   /** The speaker lock's own keys for this turn (its snapshot part). */
@@ -33,6 +35,7 @@ export const snapshotOf = (facts: SnapshotFacts): StreamSnapshot => ({
   turn: facts.turn,
   // Only a device on the audio timeline reads `began`: an older page refuses a snapshot key it does not know (review 3361).
   ...(facts.began === undefined || facts.timeline !== 1 ? {} : { began: facts.began }),
+  ...(facts.behind ? { behind: true as const } : {}),
   ...(facts.last === undefined ? {} : { last: facts.last }),
   scanned: facts.scanned,
   ...facts.speaker,

@@ -3,9 +3,9 @@
  * conversation proves and opens a reference with. The provider is the shell's (`@ferretry/app`); the builder is the
  * chat screen's, because only the chat knows the daemon, the ferret and what Conversation may read.
  *
- * PROOF IS STILL PER-KIND, AND ABSENCE IS HONEST (docs/reference-standard.md). A resolver is supplied only for a kind
- * this half can prove; every other kind stays prose rather than a link that goes nowhere. Conversation needs Ferrets
- * and Asks only, so the kinds other plugins own are not proved here:
+ * PROOF IS PER-KIND, AND ABSENCE IS HONEST (docs/reference-standard.md). A resolver is supplied only for a kind
+ * this daemon can prove; every other kind stays prose rather than a link that goes nowhere. Conversation itself reads Ferrets
+ * and Asks only; the kinds other plugins own are proved by those plugins (below):
  *
  *   - `:agent` ......... proved from this daemon's fleet through Ferrets' addressing rule (`provedAgentReference`, the
  *     rule the daemon applies to `fy send <name>`); an unread fleet, an unknown name and a name two ferrets hold prove
@@ -13,19 +13,21 @@
  *   - `@file` .......... proved by Ferrets' file proof (`resolveFilePaths`: a folder listing through the daemon's file
  *     route, which the `filesystem` grant and the agent fence decide) AND only where Ferrets' `ferrets.file-open` hook
  *     gives an opener. A refused listing, a denied, ignored or escaping entry, or no hook leaves the path as prose.
- *   - `+project` ...... proved by Projects through the `conversation.reference-proof.project` hook (`@ferretry/app`'s
- *     `useProjectReferences`), on THIS daemon only; with no provider the token stays prose.
- *   - `&card`, `!ask`, `/skill`, `%terminal:`, `%browser:` ... their owners' renderers and catalogs (lead decision Q6,
- *     `reference.catalog`); not proved by the chat itself.
+ *   - `+project` ...... proved by Projects through the `conversation.reference-proof.project` hook, through the same shared layer as the
+ *     five kinds below (`useReferenceProofs`): a read starts only while a text holding `+x` is on screen.
+ *   - `&task`, `^ask`, `/skill` and `$skill`, `%terminal:` and `%browser:` ... proved by THEIR OWNERS through the
+ *     `conversation.reference-proof.<kind>` hooks on this daemon (`useReferenceProofs`, `proofs` below): Board, Agenda, Skills, Terminals
+ *     and Browsers. A kind nobody provides stays prose, a read starts only while a text holding its kind is on screen, and a message
+ *     draws again only when an answer it uses changed (docs/reference-standard.md §6). A shell or page the owner proves gone is a
+ *     tombstone; with no listing the surface resolver answers nothing either way — the one honest state with no evidence.
  *
- * `%terminal:` / `%browser:` keep the surface resolver with NO listing, which answers nothing either way — the one
- * honest state with no evidence. fy-render blocks draw through Conversation's own fences — only where `HypermediaProse`
+ * fy-render blocks draw through Conversation's own fences — only where `HypermediaProse`
  * reads this surface's `fences`; Markdown never draws one, though this surface is spread into every Markdown in the chat — and a `card` block asks this
  * daemon's board; a media block's `src: @path` is read through the same client and the same grants an `@file` is proved
  * with. Every destination is in this daemon, so a reference cannot open another daemon's anything.
  */
 
-import { createSurfaceReferenceResolver, type ProjectReferenceProps, type ReferenceSurface } from '@ferretry/app';
+import { createSurfaceReferenceResolver, type ReferenceProofs, type ReferenceSurface } from '@ferretry/app';
 import {
   type FerretsFileOpen,
   openReferencedFile,
@@ -44,6 +46,12 @@ export interface ChatReferenceSurfaceOptions {
   readonly onNavigate?: (to: string) => void;
   /** This daemon's fleet; `undefined` is not read yet, and nothing is proved from it. */
   readonly fleet?: ChatFleet | undefined;
+  /**
+   * `&task`, `^ask`, `/skill`, `%terminal:` and `%browser:`, proved by their owners through the `conversation.reference-proof.<kind>`
+   * hooks on THIS daemon (`useReferenceProofs`). A kind nobody provides adds nothing and stays text; a chat holding none of a
+   * kind starts no read for it.
+   */
+  readonly proofs?: ReferenceProofs | undefined;
   /** This daemon's client: the `@file` proof and a media block's file read go through it, and nothing else does. */
   readonly client?: Pick<PluginClient, 'call'> | undefined;
   /** Ferrets' `ferrets.file-open` (narrowed); without it an `@file` has no opener and stays prose. */
@@ -56,12 +64,6 @@ export interface ChatReferenceSurfaceOptions {
    * re-run their folder listings for a fleet change that left this ferret's folder alone.
    */
   readonly files?: ChatFileProof | undefined;
-  /**
-   * `+project`, proved by the owner of the project list through the `conversation.reference-proof.project` hook on THIS daemon
-   * ({@link useProjectReferences}). Absent: the token stays prose. The other kinds that hook family carries (task, agenda
-   * item, skill, terminal and page) are added here the same way, one spread each, as their providers land.
-   */
-  readonly projects?: ProjectReferenceProps | undefined;
 }
 
 /** The two props that prove and open an `@file`; a reader re-lists a folder whenever their identity changes. */
@@ -112,7 +114,7 @@ export function chatReferenceSurface(options: ChatReferenceSurfaceOptions): Refe
           },
         }),
     ...files,
-    ...options.projects,
+    ...(options.proofs === undefined ? {} : { ...options.proofs.props, referenceAnswers: options.proofs.answers }),
     ...(onNavigate === undefined ? {} : { onNavigate }),
   };
 }
