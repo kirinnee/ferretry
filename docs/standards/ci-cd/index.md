@@ -136,7 +136,7 @@ Adding any other label uses its own concurrency group, so it cannot cancel a run
 | -------------------------------------------------------- | ------------------- | ---------------------------------- | ------------------------------------------------------------ |
 | Quick Shards (a), (b)                                    | Namespace 8x16 x2   | Namespace 8x16 x2; dispatch picks  | 13 unit groups + 3 scripts parts, three side by side per job |
 | Quick Checks (the judge)                                 | Namespace 4x8       | GitHub                             | merges both shards' reports: unit ledger, guarantees, ticks  |
-| Static Checks (a), (b)                                   | Namespace 8x16 x2   | Namespace 8x16 x2                  | a: typecheck, build; b: format, every other gate, guards     |
+| Static Checks (a) 8x16, (b) 4x8                          | Namespace 8x16, 4x8 | Namespace 8x16, 4x8                | a: typecheck, build; b: format, every other gate, guards     |
 | Integration Shards (a), (b), (c), (d)                    | Namespace 8x16 x4   | Namespace 8x16 x4                  | 24 groups, six side by side per part                         |
 | Integration Tests (the judge)                            | Namespace 4x8       | GitHub                             | merges the four parts: integration ledger, guarantees        |
 | Counter Gates                                            | GitHub              | GitHub                             | the count gates (0.6 min): no Namespace core                 |
@@ -530,17 +530,18 @@ The root run (a `train/*` head into `rebuild/5.0-after`, the full set) must fini
 account **64 cores at once**. A job that asks for more than is free queues (8x16 jobs waited 27-34 min on train 16), so the layout is a
 budget, written here and held by `scripts/test/ci-sets.ts`:
 
-| At t=0 (every job below starts at once)  | Cores  | Runs for       |
-| ---------------------------------------- | ------ | -------------- |
-| `Quick Shards (a)`, `(b)`: 2 x 8x16      | 16     | ~8 min         |
-| `Integration Shards (a)`–`(d)`: 4 x 8x16 | 32     | ~13 min        |
-| `Static Checks (a)`, `(b)`: 2 x 8x16     | 16     | ~3.5 min       |
-| `Compile Binaries + SIT`: 1 x 2x4        | 2      | a few minutes  |
-| **Total at t=0**                         | **66** | of 64 (2 over) |
+| At t=0 (every job below starts at once)  | Cores  | Runs for        |
+| ---------------------------------------- | ------ | --------------- |
+| `Quick Shards (a)`, `(b)`: 2 x 8x16      | 16     | ~8 min          |
+| `Integration Shards (a)`–`(d)`: 4 x 8x16 | 32     | ~13 min         |
+| `Static Checks (a)`: 1 x 8x16            | 8      | ~3.5 min        |
+| `Static Checks (b)`: 1 x 4x8             | 4      | ~3.5 min        |
+| `Compile Binaries + SIT`: 1 x 2x4        | 2      | a few minutes   |
+| **Total at t=0**                         | **62** | of 64 (2 spare) |
 
-With the Static split the sum is 2 cores OVER the 64 (it was 58): the last job of the 8x16 group to ask waits for a Quick shard to end, so leg (b) may start a few minutes late until it moves to a smaller shape or another job gives a core back. Everything else holds **no Namespace core at t=0**: `Counter Gates` (0.6 min) and `Full Gates` (0.8 min) are GitHub-hosted `ubuntu-latest` on
+The Static split adds 4 cores (it was 58) and no more, because leg (b) is a 4x8: two 8x16 legs would make 66, and the last job to ask would wait ~8 minutes for a Quick shard's cores, which loses all the split gained. Whether a 4x8 (8 GB) holds leg (b) is not measured: `static-report.sh` prints the seconds of each part and the job's peak memory on every run; if leg (b) dies (exit 137) or takes over 300 s, the heaviest part (`guards`, the whole-tree TypeScript program) moves to leg (a), still not to an 8x16 for (b). Everything else holds **no Namespace core at t=0**: `Counter Gates` (0.6 min) and `Full Gates` (0.8 min) are GitHub-hosted `ubuntu-latest` on
 every event; `Performance Tests` (a 4x8) does not start on a pull request while `FY_TRAIN_PERF_BLOCKING` is not `'true'` (`perf-scope` answers
-`run=false`), and if the owner flips it the root asks for 62 of 64. The judges (`Quick Checks`, `Integration Tests`: 4x8 each) start
+`run=false`), and if the owner flips it the root asks for 66 of 64 (it was 62 of 64 before the Static split), so that flip needs a core back first. The judges (`Quick Checks`, `Integration Tests`: 4x8 each) start
 only after the shards they read have freed their cores. **One rule for the cutter: no `full-ci` label on a feature pull request while a root runs**, because
 that is the only other consumer of 8x16 cores. Adding a job to the root, or growing a part to a seventh stream, is a change to this table first.
 

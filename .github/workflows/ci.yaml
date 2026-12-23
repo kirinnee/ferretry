@@ -282,13 +282,17 @@ jobs:
         part: [a, b]
     permissions:
       contents: read
-    runs-on:
-      [
-        nscloud-ubuntu-24.04-amd64-8x16-with-cache,
-        nscloud-cache-tag-ferretry-nix,
-        nscloud-cache-size-10gb,
-        nscloud-cache-allow-commit-from-main,
-      ]
+    # Leg a (tsc, 10-11 GB cold) is an 8x16; leg b (no tsc: format, the gates, then guards) is a 4x8, so the two legs ask for 12 cores, not 16, and
+    # the root's t=0 budget is 62 of 64 (docs/standards/ci-cd, "Where the 64 Namespace cores go"): 66 would make one job wait ~8 minutes for a
+    # Quick shard's cores. Whether 4 vCPU / 8 GB is enough for leg b is what the first CI run answers: the step "Print what each part took"
+    # below prints the seconds of every part and the job's peak memory. If leg b dies (exit 137) or takes over 300 s, the heaviest part (guards:
+    # the whole-tree TypeScript program) moves to leg a, still not to an 8x16 for b.
+    runs-on: >-
+      ${{
+        fromJSON(matrix.part == 'b'
+          && '["nscloud-ubuntu-24.04-amd64-4x8-with-cache","nscloud-cache-tag-ferretry-nix","nscloud-cache-size-10gb","nscloud-cache-allow-commit-from-main"]'
+          || '["nscloud-ubuntu-24.04-amd64-8x16-with-cache","nscloud-cache-tag-ferretry-nix","nscloud-cache-size-10gb","nscloud-cache-allow-commit-from-main"]')
+      }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -320,6 +324,11 @@ jobs:
           FY_CI_MAIN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '' }}
           FY_CI_CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
         run: ./scripts/ci/in-devshell.sh ./scripts/ci/quick.sh --static --job ${{ matrix.part }}
+      - name: Print what each part took and the peak memory
+        if: always()
+        env:
+          FY_STATIC_LEG: ${{ matrix.part }}
+        run: ./scripts/ci/static-report.sh
       - name: Upload static part results
         if: always()
         continue-on-error: true
