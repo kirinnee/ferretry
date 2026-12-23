@@ -506,6 +506,7 @@ describe('folding', () => {
 describe('a narrow canvas and a touch screen', () => {
   const restoreMedia = rememberOwn(window, 'matchMedia');
   const restoreRect = rememberOwn(HTMLElement.prototype, 'getBoundingClientRect');
+  const originalRect = HTMLElement.prototype.getBoundingClientRect;
   afterEach(() => {
     restoreRect();
     restoreMedia();
@@ -514,7 +515,7 @@ describe('a narrow canvas and a touch screen', () => {
     HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
       return this.classList.contains('fy-pk-surface')
         ? ({ width, height: 500, left: 0, top: 0, right: width, bottom: 500, x: 0, y: 0 } as DOMRect)
-        : original.call(this);
+        : originalRect.call(this);
     };
   };
   it('draws one column under 560 px, and a grid of columns from there', async () => {
@@ -625,6 +626,7 @@ describe('the "+6 waiting" node', () => {
 
 describe('what a real browser found', () => {
   const restoreRect = rememberOwn(HTMLElement.prototype, 'getBoundingClientRect');
+  const originalRect = HTMLElement.prototype.getBoundingClientRect;
   const restoreHeight = rememberOwn(window, 'innerHeight');
   const restoreMedia = rememberOwn(window, 'matchMedia');
   afterEach(() => {
@@ -856,6 +858,7 @@ describe('the "+6 waiting" node once it is open', () => {
 describe('a canvas whose width settles after the first drawing', () => {
   it('opens again for the width it ends up with, until the reader moves', async () => {
     const restoreRect = rememberOwn(HTMLElement.prototype, 'getBoundingClientRect');
+    const originalRect = HTMLElement.prototype.getBoundingClientRect;
     let width = 1_248;
     HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
       return this.classList.contains('fy-pk-surface')
@@ -903,6 +906,7 @@ describe('folding the waiting ferrets again', () => {
 describe('the columns follow the canvas width the browser measures, also later', () => {
   it('has 4 columns at 1248 px and 3 once the right column has taken its part (884 px), by the resize observer alone', async () => {
     const restoreRect = rememberOwn(HTMLElement.prototype, 'getBoundingClientRect');
+    const originalRect = HTMLElement.prototype.getBoundingClientRect;
     const restoreObserver = rememberOwn(globalThis, 'ResizeObserver');
     let width = 1_248;
     const watchers: (() => void)[] = [];
@@ -948,6 +952,7 @@ describe('opening a branch on a mouse screen', () => {
 
 describe('what britni found in the tall canvas', () => {
   const restoreRect = rememberOwn(HTMLElement.prototype, 'getBoundingClientRect');
+  const originalRect = HTMLElement.prototype.getBoundingClientRect;
   const restoreScroll = rememberOwn(HTMLElement.prototype, 'scrollIntoView');
   afterEach(() => {
     restoreRect();
