@@ -6,6 +6,8 @@
  * credential at all.
  */
 
+import { FERRET_MARKS } from '@ferretry/kernel/contract';
+
 /** Every ferret session credential is minted with this prefix. */
 export const SESSION_BEARER_PREFIX = 'fys_';
 
@@ -33,9 +35,12 @@ export function ownFerretId(environment: Environment): string | undefined {
   return value === '' ? undefined : value;
 }
 
-/** Whether this process runs inside a ferret's pane: it has an id or a credential of its own. */
+/**
+ * Whether this process runs inside a ferret's pane: at least one mark of its launch is there; a blank value is absent. One is
+ * enough because a harness may drop some of them from the shell it gives its agent (each has its own rule for the names).
+ */
 export function inPane(environment: Environment): boolean {
-  return ownFerretId(environment) !== undefined || paneCredential(environment) !== undefined;
+  return FERRET_MARKS.some(name => (environment[name]?.trim() ?? '') !== '');
 }
 
 /**
@@ -43,11 +48,14 @@ export function inPane(environment: Environment): boolean {
  * 2. `ferret`: a `fys_` credential in the environment. Decided from the credential alone, never from
  *    `FY_SESSION_ID`: the admin token file is not opened (S53), and every refusal the daemon gives is the answer (S54).
  * 3. `admin`: a person's own shell, or `--as-owner` set the ferret's credential aside (S58).
+ * 4. `lost`: inside a ferret, and its credential did not reach this command. Nothing is presented: a ferret is never taken for
+ *    the owner because something between its launch and this command dropped a variable.
  */
 export type CredentialPlan =
   | { readonly kind: 'explicit'; readonly token: string }
   | { readonly kind: 'ferret'; readonly bearer: string }
-  | { readonly kind: 'admin'; readonly why: 'person' | 'as-owner' };
+  | { readonly kind: 'admin'; readonly why: 'person' | 'as-owner' }
+  | { readonly kind: 'lost' };
 
 export function credentialPlan(environment: Environment, options: { readonly asOwner: boolean }): CredentialPlan {
   const explicit = environment.FY_TOKEN?.trim() ?? '';
@@ -55,8 +63,12 @@ export function credentialPlan(environment: Environment, options: { readonly asO
   const bearer = paneCredential(environment);
   if (options.asOwner) return { kind: 'admin', why: bearer === undefined ? 'person' : 'as-owner' };
   if (bearer !== undefined) return { kind: 'ferret', bearer };
-  return { kind: 'admin', why: 'person' };
+  return inPane(environment) ? { kind: 'lost' } : { kind: 'admin', why: 'person' };
 }
+
+/** Said, with nothing sent, when a command runs inside a ferret whose own credential did not reach it. */
+export const LOST_CREDENTIAL_REFUSAL =
+  'this ferret’s own session credential is missing here (FY_SESSION_TOKEN, starting with fys_), so nothing was sent and the host admin token is not used in its place: restart this ferret, or see whether its harness drops that variable from its shell';
 
 /**
  * Said on stderr when `--as-owner` sets the ferret's own credential aside: the daemon cannot tell the result from
