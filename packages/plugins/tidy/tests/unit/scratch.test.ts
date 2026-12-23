@@ -185,6 +185,35 @@ describe('ScratchCollector', () => {
     expect(reads).toBe(2);
   });
 
+  test('looks inside the folder again before deleting: a .git, a new file or a fresh edit that appeared after the plan keeps it', async () => {
+    for (const change of ['git', 'added', 'fresh']) {
+      const { folders, ferrets, stopped } = world();
+      stopped('s', `${ROOT}/p/q`);
+      folders.dir(`${ROOT}/p/q`).file(`${ROOT}/p/q/n`, 3);
+      let reads = 0;
+      const list = ferrets.list.bind(ferrets);
+      const late = new ScratchCollector({
+        ferrets: {
+          list: async () => {
+            reads += 1;
+            if (reads === 2) {
+              if (change === 'git') folders.file(`${ROOT}/p/q/.git`, 1);
+              if (change === 'added') folders.file(`${ROOT}/p/q/new.ts`, 5);
+              if (change === 'fresh') folders.file(`${ROOT}/p/q/n`, 3, NOW);
+            }
+            return await list();
+          },
+        },
+        worktrees: folders,
+        nowMs: () => NOW,
+        config: () => ({ ...SCRATCH_DEFAULTS, enabled: true }),
+        record: async () => undefined,
+      });
+      expect(await late.sweep(true)).toEqual({ ferrets: 0, bytes: 0, failures: 0 });
+      expect(folders.removed).toEqual([]);
+    }
+  });
+
   test('a folder with no repository above or around it is still reclaimed, forced or not', async () => {
     const { folders, collector, stopped } = world();
     stopped('f', `${ROOT}/p/q`);
@@ -261,11 +290,12 @@ describe('ScratchCollector', () => {
     stopped('f1', `${ROOT}/f1`);
     folders.dir(`${ROOT}/f1`).file(`${ROOT}/f1/a`, 1).file(`${ROOT}/f1/b`, 2);
     const resolve = folders.resolve.bind(folders);
-    const seen = new Set<string>();
+    const seen = new Map<string, number>();
     folders.resolve = relative => {
-      // the plan resolves each child once; the deletion pass sees the second look at `a` fail
-      if (relative === `${ROOT}/f1/a` && seen.has(relative)) return resolve('../escape');
-      seen.add(relative);
+      // the plan resolves each child once and the look right before the act once more; the deletion pass sees the third look at `a` fail
+      const looks = (seen.get(relative) ?? 0) + 1;
+      seen.set(relative, looks);
+      if (relative === `${ROOT}/f1/a` && looks >= 3) return resolve('../escape');
       return resolve(relative);
     };
     const result = await collector.sweep();

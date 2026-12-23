@@ -108,8 +108,8 @@ export class ScratchCollector {
     let failures = 0;
     for (const plan of await this.plan()) {
       if (!plan.eligible) continue;
-      // The plan was read a moment ago: look at the parents and the live ferrets again right before the act.
-      if (!(await this.stillAlone(plan.directory as FencedPath))) continue;
+      // The plan was read a moment ago: look at the parents, the live ferrets and the folder itself again right before the act.
+      if (!(await this.stillAlone(plan.directory as FencedPath, plan.entries))) continue;
       const result = await this.reclaim(plan.directory as FencedPath, plan.entries);
       failures += result.failures;
       if (result.removed === 0) continue;
@@ -142,10 +142,21 @@ export class ScratchCollector {
   }
 
   /** The act's last check: no repository above, and no ferret that works in, above or below this folder. */
-  private async stillAlone(directory: FencedPath): Promise<boolean> {
-    const { ferrets, worktrees } = this.ports;
+  private async stillAlone(directory: FencedPath, planned: readonly ScratchEntry[]): Promise<boolean> {
+    const { ferrets, worktrees, nowMs } = this.ports;
     if (await this.insideRepository(directory, worktrees.resolve(''))) return false;
-    return !this.liveFoldersOf(await ferrets.list()).some(live => overlaps(live, directory));
+    if (this.liveFoldersOf(await ferrets.list()).some(live => overlaps(live, directory))) return false;
+    // Inside the folder: no repository has appeared, nothing was added, removed or resized, and nothing is newer than the wait.
+    const now = await this.scan(directory, worktrees.lstat.bind(worktrees));
+    if (now === undefined || now.gitWorktree) return false;
+    const key = (list: readonly ScratchEntry[]) =>
+      list
+        .map(entry => `${entry.name}:${entry.bytes}`)
+        .sort()
+        .join('\n');
+    if (key(now.entries) !== key(planned)) return false;
+    const ttlMs = Math.max(1, this.ports.config().ttlHours) * 3_600_000;
+    return now.newestMtimeMs === undefined || nowMs() - now.newestMtimeMs >= ttlMs;
   }
 
   /** Where a ferret that is not stopped works, inside the root; one outside it can not be a parent or child of a scratch folder. */
