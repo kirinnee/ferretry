@@ -334,17 +334,21 @@ path.
 
 ### .envrc — direnv configuration
 
-**Purpose**: load the default dev shell automatically and reload it when the nix files change.
-
 **Purpose**: load the default dev shell automatically and reload it when its input files change.
 
 ```bash
-if devshell_files="$(./scripts/local/devshell-source.sh --list)" && devshell_src="$(./scripts/local/devshell-source.sh)"; then
-  watch_file ${devshell_files}
+devshell_src=""
+if devshell_files="$(./scripts/local/devshell-source.sh --list)"; then
+  watch_file ${devshell_files} scripts/local/devshell-source.sh
+  if type watch_dir >/dev/null 2>&1; then watch_dir nix; fi
+  devshell_src="$(./scripts/local/devshell-source.sh)" || devshell_src=""
+fi
+if [ -n "${devshell_src}" ]; then
   use flake "path:${devshell_src}"
 else
   log_error "devshell-source.sh failed: using plain 'use flake', which copies this whole checkout into /nix/store"
-  watch_file flake.nix flake.lock nix/*.nix nix/git-hooks/*
+  watch_file flake.nix flake.lock scripts/local/devshell-source.sh
+  if type watch_dir >/dev/null 2>&1; then watch_dir nix; else watch_file nix/*.nix nix/git-hooks/*; fi
   use flake
 fi
 ```
@@ -354,20 +358,25 @@ fi
    `.direnv/flake-inputs`, and nothing collected it (954 copies on one machine, 3,357 on a test server).
    The shell derivation does not contain the repository, so it is built from a small folder instead.
 2. `scripts/local/devshell-source.sh` is the **one owner of the input list** (`flake.nix`, `flake.lock`
-   and the tracked files under `nix/`; `--list` prints it). It copies those files from the working tree
-   (a dirty edit counts) into `~/.cache/ferretry/devshell-src/<hash of their content and exec bits>/`
-   and prints that path. A changed input names a **new** folder, hence a new profile and a new shell; an
-   unchanged input in another checkout finds the same folder and adds **nothing** to `/nix/store`.
-   A folder is written beside its place and renamed into it, and an existing one is compared with the
-   working tree before every use, so a half-written or edited folder is never used. Folders unused for
-   7 days go by themselves, but the newest 20 and every folder a live worktree points to
+   and the tracked files under `nix/`; `--list` prints it, a tracked file missing from the working tree
+   included). It copies the present files from the working tree (a dirty edit counts) into
+   `~/.cache/ferretry/devshell-src/<hash of the copied bytes and exec bits>/` and prints that path. A changed
+   input names a **new** folder, hence a new profile and a new shell; unchanged inputs in another checkout
+   find the same folder and add **nothing** to `/nix/store`. A finished folder is read-only, published by
+   one rename under a lock shared by every checkout, and compared with the copy just taken before every use
+   (names, bytes, exec bits, nothing extra), so a half-written, edited or crowded folder is never used.
+   Folders unused for 7 days go by themselves, but the newest 20 and every folder a live worktree points to
    (`.direnv/devshell-source`) always stay; removing one is harmless, the next load writes it again.
-3. `watch_file` — the same list, so editing any input (`install.sh` included: it reaches the store
-   through the flake) re-runs this file and picks the new folder.
+3. `watch_file` / `watch_dir` — the same list and the `nix/` directory, registered **before** the folder is
+   taken, so an edit made while the script runs re-runs this file instead of being missed. The script itself
+   is watched. **Known limit, as before**: direnv watches modification times, so a change of only a file's
+   executable bit is not seen until `direnv reload`.
 4. **Completeness is a gate, not a promise**: `a-devshell-inputs` (`scripts/validate/devshell-inputs.sh`)
-   evaluates the shell from the small folder and from the whole repository and fails unless the
-   derivation is the same, so a nix file that starts reading anything outside the list is red.
-5. If the script fails, the `else` branch is plain `use flake` (with the reason said) — never no shell.
+   evaluates the default and ci shells of every supported system from the small folder and from the whole
+   repository and fails unless the derivation is the same, so a nix file that starts reading anything outside
+   the list is red.
+5. If the script fails (an input file name with a space, a symlink among the inputs, no lock after 30 s),
+   the `else` branch is plain `use flake` (with the reason said) — never no shell.
 6. Optional `PATH_add` — for repo-local paths only (see below).
 
 **PATH_add rules**: you may add `PATH_add` entries for paths whose existence is **declared by
