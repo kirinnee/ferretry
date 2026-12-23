@@ -63,7 +63,7 @@ describe('Insights with ferrets running', () => {
           expect(gaps).not.toContain('not counted yet');
           // the old-rules line: one short line, from the answer's own number (the two flagged sessions are in the window)
           expect((await page.locator('[data-analytics-recount]').textContent()) ?? '').toContain(
-            '2 sessions are not counted again yet.',
+            '2 sessions are not counted again yet:',
           );
           // the stripes: the legend swatch and at least one bar carry them, and the legend says so in words
           expect(await page.locator('[data-chart-legend="running"]').textContent()).toContain('Still running');

@@ -29,10 +29,10 @@ const old = (id: string, day: string) => rawRow({ id, day, countedOldWay: true }
 describe('the words', () => {
   it('names the number, says the old figures are in the totals and are too high, and is gone at 0', () => {
     expect(recountLine([120])).toBe(
-      '120 sessions are not counted again yet. Their old figures, about 1.8 times too high for Claude, are in these numbers.',
+      '120 sessions are not counted again yet: their old numbers are in here and are too high for Claude.',
     );
     expect(recountLine([1])).toBe(
-      '1 session is not counted again yet. Its old figure, about 1.8 times too high for Claude, is in these numbers.',
+      '1 session is not counted again yet: its old number is in here and is too high for Claude.',
     );
     expect(recountLine([0])).toBeNull();
     expect(recountLine([0, 0])).toBeNull();
