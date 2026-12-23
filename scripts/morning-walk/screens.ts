@@ -2205,26 +2205,39 @@ async function s28(rig: Rig, w: World): Promise<void> {
       await sleep(30_000); // the pack scene leaves the lead working: let it go idle
       const rnd = (lo: number, hi: number): number => lo + Math.floor(Math.random() * (hi - lo + 1));
       for (const series of BOX_ORDER) {
-        if (series === 'E1' || series === 'E2') {
+        if (/^E[1-5]$/u.test(series)) {
+          // E1 same first letter, no pause · E2 the same on two pages · E3 ANOTHER first and last letter · E4 same first letter, 200 ms then human keys · E5 same first letter, 150 ms then fast keys
+          const cfg = {
+            sameFirst: series !== 'E3',
+            pauseMs: series === 'E4' ? 200 : series === 'E5' ? 150 : 0,
+            humanKeys: series === 'E4',
+          };
           // (E) Enter, then AT ONCE new words, no pause: the new words must stay in the box complete from the first letter, the sent ones must not come back
-          const pagesE = series === 'E2' ? [w.desk, w.phone] : [w.desk];
+          const twoE = series === 'E2';
+          const pagesE = twoE ? [w.desk, w.phone] : [w.desk];
           await go(w.desk, m, chatPath(lead), 3500);
-          if (series === 'E2') await go(w.phone, m, chatPath(lead), 3500);
+          if (twoE) await go(w.phone, m, chatPath(lead), 3500);
           const nE = Number(process.env.MW_S28_NE ?? '20');
           let eaten = 0;
           let cameBack = 0;
           let otherBox = 0;
+          let otherSent = 0;
+          let otherFresh = 0;
           const oddE: string[] = [];
           const beforeE = recorded().length;
           const sentE: string[] = [];
           for (let n = 1; n <= nE; n += 1) {
             const sent = `bx-${series}-${String(n).padStart(2, '0')}-sent`;
-            const fresh = `bx-${series}-${String(n).padStart(2, '0')}-fresh`;
+            const fresh = cfg.sameFirst
+              ? `bx-${series}-${String(n).padStart(2, '0')}-fresh`
+              : `qz fresh ${series} ${String(n).padStart(2, '0')} z`;
             sentE.push(sent);
             await boxClick(w.desk);
             await w.desk.page.keyboard.type(sent);
             await w.desk.page.keyboard.press('Enter');
-            await w.desk.page.keyboard.type(fresh); // no pause at all
+            if (cfg.pauseMs > 0) await sleep(cfg.pauseMs);
+            if (cfg.humanKeys) for (const ch of fresh) await w.desk.page.keyboard.type(ch, { delay: rnd(80, 150) });
+            else await w.desk.page.keyboard.type(fresh);
             await sleep(2000);
             const mine = (await boxWords(w.desk)).trim();
             if (mine !== fresh) {
@@ -2233,9 +2246,17 @@ async function s28(rig: Rig, w: World): Promise<void> {
               if (oddE.length < 6) oddE.push(`#${String(n)}: typed "${fresh}", the box holds "${mine.slice(0, 60)}"`);
               if (oddE.length <= 3) api.picture(await rig.shot(w.desk, `S28-${series}-odd-${String(n)}`));
             }
-            if (series === 'E2') {
+            if (twoE) {
               const other = (await boxWords(w.phone)).trim();
-              if (other.includes(sent) || other.includes('bx-')) otherBox += 1;
+              if (other !== '') {
+                otherBox += 1;
+                if (other.includes(sent) || other.includes('-sent')) otherSent += 1;
+                else otherFresh += 1;
+                if (oddE.length < 8)
+                  oddE.push(
+                    `#${String(n)} OTHER page box holds "${other.slice(0, 60)}" (sent "${sent}", fresh "${fresh}")`,
+                  );
+              }
             }
             for (const p of pagesE) {
               await boxClick(p);
@@ -2249,7 +2270,7 @@ async function s28(rig: Rig, w: World): Promise<void> {
           const onceE = sentE.filter(
             t => rowsE.filter(r => r.message.includes(t)).length === 1 && rowsE.some(r => r.message.trim() === t),
           ).length;
-          const lineE = `S28 series ${series} (${series === 'E2' ? 'two pages' : 'one page'}, Enter and AT ONCE new words, no pause, ${String(nE)} rounds): new words NOT complete in the box (eaten letters or lost): ${String(eaten)}; sent words came back: ${String(cameBack)}${series === 'E2' ? `; sent/old words in the OTHER page's box: ${String(otherBox)}` : ''}; sent words recorded once and whole: ${String(onceE)} of ${String(nE)}${oddE.length > 0 ? `; first odd: ${oddE.join(' // ')}` : ''}`;
+          const lineE = `S28 series ${series} (${twoE ? 'two pages' : 'one page'}, Enter then new words ${cfg.sameFirst ? 'with the SAME first letter' : 'with ANOTHER first and last letter'}, ${String(cfg.pauseMs)} ms pause, ${cfg.humanKeys ? 'human keys' : 'fast keys'}, ${String(nE)} rounds): new words NOT complete in the box (eaten letters or lost): ${String(eaten)}; sent words came back: ${String(cameBack)}${twoE ? `; OTHER page's box not empty: ${String(otherBox)} (the SENT words: ${String(otherSent)}, the NEW words: ${String(otherFresh)})` : ''}; sent words recorded once and whole: ${String(onceE)} of ${String(nE)}${oddE.length > 0 ? `; first odd: ${oddE.join(' // ')}` : ''}`;
           if (eaten > 0 || cameBack > 0 || otherBox > 0 || onceE < nE) api.broken(lineE);
           else api.seen(lineE);
           continue;
