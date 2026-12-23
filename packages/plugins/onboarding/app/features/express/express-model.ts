@@ -207,6 +207,23 @@ export type KeyAnswer =
   /** Nobody could be asked, or the machine would not take it: the sentence to show. */
   | { readonly kind: 'failed'; readonly words: string };
 
+/**
+ * What went wrong when the first words are not words but the tool's report of a refused request, in one plain sentence; `undefined` for a
+ * real answer. Claude Code writes such a report as if the model had said it ("API Error: 402 Insufficient Balance").
+ */
+export function answerProblem(have: Have, said: string): string | undefined {
+  if (!/^(?:API Error\b|Invalid API key\b|Credit balance is too low|Failed to authenticate\b)/u.test(said))
+    return undefined;
+  const status = Number(/\b([45]\d\d)\b/u.exec(said)?.[1]);
+  if (status === 402 || /balance|credit/iu.test(said))
+    return `There is no money left on your ${have.keyOf} account. Add some there, then try again.`;
+  if (status === 401 || status === 403 || /API key|authenticat/iu.test(said))
+    return `${have.keyOf} does not accept this key for answers. Check it there, then try again.`;
+  if (status === 429) return `${have.keyOf} says it is too much right now. Wait a minute, then try again.`;
+  if (status >= 500) return `${have.keyOf} has a problem right now. Wait a minute, then try again.`;
+  return `${have.name} did not answer. It said: ${said.slice(0, 200)}`;
+}
+
 export const refusedWords = (have: Have): string =>
   have.keyKind === undefined
     ? `${have.keyOf} does not accept this key. Check that you copied all of it, or make a new one.`

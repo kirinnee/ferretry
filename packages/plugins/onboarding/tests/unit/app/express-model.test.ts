@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { REAL_PROVIDER_PRESET_CATALOG } from '@ferretry/plugin-logins/contract/testing';
 import {
+  answerProblem,
   backFrom,
   cleanKey,
   HAVES,
@@ -75,6 +76,21 @@ describe('a pasted key', () => {
   it('names the kind of key a company needs when it sells two', () => {
     expect(refusedWords(have('minimax'))).toContain('Token Plan key');
     expect(refusedWords(have('deepseek'))).not.toContain('Plan');
+  });
+});
+
+describe('the first words', () => {
+  it.each([
+    ['API Error: 402 Insufficient Balance', 'no money left on your DeepSeek account'],
+    ['API Error: 401 {"type":"error"} · Please run /login', 'does not accept this key'],
+    ['API Error: 429 Rate limit reached', 'too much right now'],
+    ['API Error: 503 Service Unavailable', 'has a problem right now'],
+    ['API Error: Unable to connect', 'did not answer. It said: API Error'],
+  ])('%j is a problem, never an answer', (said, words) =>
+    expect(answerProblem(have('deepseek'), said)).toContain(words),
+  );
+  it('a greeting is an answer, also one that speaks of errors', () => {
+    expect(answerProblem(have('deepseek'), 'Hello! Shall we look at that API Error: 402?')).toBeUndefined();
   });
 });
 
