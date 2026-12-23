@@ -43,7 +43,8 @@ const collect = (): Item[] => {
   const width = window.innerWidth;
   const height = window.innerHeight;
   for (const el of document.body.querySelectorAll<HTMLElement>('*')) {
-    if (el.closest('svg') !== null || el.matches(':disabled, [aria-disabled="true"], [aria-hidden="true"]')) continue;
+    if (el.closest('svg') !== null || el.matches(':disabled, [aria-disabled="true"], [aria-hidden="true"], .sr-only'))
+      continue;
     const own = [...el.childNodes]
       .filter(node => node.nodeType === Node.TEXT_NODE)
       .map(node => node.textContent ?? '')
@@ -155,6 +156,8 @@ describe('the painted paper costs no readability', () => {
             await tab.waitForSelector(page.ready, { timeout: 30_000 });
             await settled(tab, { within: 30_000 });
             expect(await tab.evaluate(() => document.documentElement.dataset.style)).toBe('paint');
+            // a chat scrolls to its end after it draws: photograph only once it has stopped
+            await tab.waitForTimeout(1200);
             const items = await tab.evaluate(collect);
             expect(items.length, 'the page has text to measure').toBeGreaterThan(5);
             await tab.addStyleTag({ content: KILL_TEXT });
