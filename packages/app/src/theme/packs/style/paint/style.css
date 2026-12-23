@@ -392,7 +392,6 @@
 }
 /* The code box shows the whole brush edge too: its border takes the edge's width and the code's padding (and the language label's place) gives the same width back, so the box is as big as before and the code does not move. The hypermedia theme sets the box's border width on `.fy-hm .dh-doc .code-block`, hence the longer selector. */
 [data-style='paint'] .fy-hm .dh-doc .code-block:where(:not([data-swatch]:not([data-style='paint']) *)) {
-  --pp-d: calc(var(--pp-ew) - var(--hm-stroke, 1px));
   border-width: var(--pp-ew);
 }
 [data-style='paint'] .fy-hm .dh-doc .code-block .ch-pre:where(:not([data-swatch]:not([data-style='paint']) *)) {
