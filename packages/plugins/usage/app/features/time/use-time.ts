@@ -13,6 +13,7 @@ import {
   packWasUnchanged,
   type TimeWindowQuery,
 } from './time-api.ts';
+import { isPartialCalls, isPartialPack, isPartialPackCalls, isPartialTime } from './partial-answer.ts';
 
 type Read<T> =
   | { readonly kind: 'loading'; readonly previous: T | undefined }
@@ -54,6 +55,8 @@ function useLiveRead<T>(
   key: string,
   load: (signal: AbortSignal, press: boolean) => Promise<T>,
   isLive: (answer: T) => boolean,
+  /** The answer is only part of the picture: read again after 5 s. Required, so no page can forget it. */
+  isPartial: (answer: T) => boolean,
   shown: boolean,
   pollMs: number | undefined = undefined,
   events: UsageClient | undefined = undefined,
@@ -89,7 +92,7 @@ function useLiveRead<T>(
         pressedRound.current = round;
         try {
           const analysis = await load(signal, press);
-          if (signal.aborted) return readOk(false);
+          if (signal.aborted) return readOk(false, false);
           const before = latest.current?.key === key ? latest.current.analysis : undefined;
           const changed = held === undefined ? before === undefined || !sameAnswer(before, analysis) : !held(analysis);
           latest.current = { key, analysis, readAt: Date.now() };
@@ -101,9 +104,9 @@ function useLiveRead<T>(
             setRead(current =>
               current.kind === 'ready' && current.since === undefined ? current : { kind: 'ready', analysis },
             );
-          return readOk(changed);
+          return readOk(changed, isPartial(analysis));
         } catch (error: unknown) {
-          if (signal.aborted) return readOk(false);
+          if (signal.aborted) return readOk(false, false);
           const refusal = timeRefusal(error);
           // A right TAKEN AWAY (the grant) means what was read may not stay on screen: the sentence replaces it. A failure of any
           // other kind, an unlock that ran out included, keeps the page and says since when.
@@ -128,7 +131,7 @@ function useLiveRead<T>(
       stop?.();
       loop.stop();
     };
-  }, [key, load, round, visible, pollMs, isLive, events, held]);
+  }, [key, load, round, visible, pollMs, isLive, isPartial, events, held]);
   const reload = useCallback(() => setRound(previous => previous + 1), []);
   return { read, reload };
 }
@@ -146,13 +149,20 @@ export function usePackCallsAnalysis(client: UsageClient, ferret: string, shown:
     async (signal: AbortSignal) => await fetchPackCalls(client, ferret, signal),
     [client, ferret],
   );
-  return useLiveRead(`pack-calls:${ferret}`, load, packCallsLive, shown, pollMs ?? PACK_CALLS_POLL_MS);
+  return useLiveRead(
+    `pack-calls:${ferret}`,
+    load,
+    packCallsLive,
+    isPartialPackCalls,
+    shown,
+    pollMs ?? PACK_CALLS_POLL_MS,
+  );
 }
 
 /** The calls of one ferret, read only while the Calls view is shown. A ferret still running is read again as Time is. */
 export function useCallsAnalysis(client: UsageClient, ferret: string, shown: boolean, pollMs?: number) {
   const load = useCallback(async (signal: AbortSignal) => await fetchCalls(client, ferret, signal), [client, ferret]);
-  return useLiveRead(ferret, load, callsLive, shown, pollMs, client);
+  return useLiveRead(ferret, load, callsLive, isPartialCalls, shown, pollMs, client);
 }
 
 /** The whole timeline of one ferret. */
@@ -168,7 +178,7 @@ export function useTimeAnalysis(
     async (signal: AbortSignal) => await fetchTime(client, ferret, undefined, signal, breakdown),
     [client, ferret, breakdown],
   );
-  return useLiveRead(ferret, load, timeLive, shown, pollMs, client);
+  return useLiveRead(ferret, load, timeLive, isPartialTime, shown, pollMs, client);
 }
 
 /** The pack under one ferret, read only while it is asked for (`shown`). */
@@ -184,7 +194,7 @@ export function usePackAnalysis(
     async (signal: AbortSignal, press: boolean) => await fetchPack(client, ferret, signal, press, breakdown),
     [client, ferret, breakdown],
   );
-  return useLiveRead(ferret, load, packLive, shown, pollMs, client, packWasUnchanged);
+  return useLiveRead(ferret, load, packLive, isPartialPack, shown, pollMs, client, packWasUnchanged);
 }
 
 /**

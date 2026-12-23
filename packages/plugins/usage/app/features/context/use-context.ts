@@ -68,7 +68,7 @@ export function useContextAnalysis(client: UsageClient, ferret: string, scope: C
         pressedRound.current = round.n;
         try {
           const { value: analysis, unchanged } = await fetchContext(client, ferret, scope, { fresh, press }, signal);
-          if (signal.aborted) return readOk(false);
+          if (signal.aborted) return readOk(false, false);
           const readAt = Date.now();
           latest.current = { key, analysis, unchanged, readAt };
           // An unchanged answer is the SAME object: its sections are not drawn again, so an open one, the scroll and the focus stay.
@@ -76,7 +76,7 @@ export function useContextAnalysis(client: UsageClient, ferret: string, scope: C
           // A PARTIAL answer (the daemon cut its work short) is read on after 5 s, like a failure.
           return readOk(!unchanged, analysis.partial !== null);
         } catch (error: unknown) {
-          if (signal.aborted) return readOk(false);
+          if (signal.aborted) return readOk(false, false);
           const refusal = refusalSentence(error);
           const page = latest.current?.key === key ? latest.current : undefined;
           // A right taken away (the grant) means these numbers may not stay on screen. Anything else keeps them, an unlock that ran out

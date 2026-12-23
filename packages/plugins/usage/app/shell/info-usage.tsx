@@ -64,7 +64,7 @@ function useLive(client: UsageClient, subject: string | undefined): Live {
             params: { ferretId: subject },
             signal,
           });
-          if (signal.aborted) return readOk(false);
+          if (signal.aborted) return readOk(false, false);
           const parsed = FerretLiveReadSchema.safeParse(answer);
           const next: Live = parsed.success ? { kind: 'read', read: parsed.data } : { kind: 'unavailable' };
           setLive(previous => (JSON.stringify(previous) === JSON.stringify(next) ? previous : next));
@@ -72,7 +72,7 @@ function useLive(client: UsageClient, subject: string | undefined): Live {
           if (!signal.aborted) setLive({ kind: 'unavailable' });
           return readFailed;
         }
-        return readOk(true);
+        return readOk(true, false);
       },
     });
     loop.start();

@@ -61,7 +61,7 @@ export function useLiveSpend(client: UsageClient, subject: string | undefined): 
       read: async signal => {
         try {
           const cost = await fetchLiveCost(client, subject, signal);
-          if (signal.aborted) return readOk(false);
+          if (signal.aborted) return readOk(false, false);
           running = cost.sessions.some(session => session.state !== 'stopped');
           setSpend(previous =>
             previous.kind === 'read' && JSON.stringify(previous.cost) === JSON.stringify(cost)
@@ -72,7 +72,7 @@ export function useLiveSpend(client: UsageClient, subject: string | undefined): 
           if (!signal.aborted) setSpend({ kind: 'unavailable' });
           return readFailed;
         }
-        return readOk(true);
+        return readOk(true, false);
       },
     });
     loop.start();

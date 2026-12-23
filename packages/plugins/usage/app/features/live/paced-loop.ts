@@ -88,7 +88,7 @@ export interface ReadOutcome {
 }
 
 /** The three ways a read ends, so a page writes one word and not a record. */
-export const readOk = (changed: boolean, partial = false): ReadOutcome => ({ changed, failed: false, partial });
+export const readOk = (changed: boolean, partial: boolean): ReadOutcome => ({ changed, failed: false, partial });
 export const readFailed: ReadOutcome = { changed: true, failed: true, partial: false };
 
 export interface PacedLoopOptions {

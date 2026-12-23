@@ -325,7 +325,7 @@ export function AnalyticsOverviewPage({
         read: async () => {
           try {
             await refreshNow();
-            return readOk(true);
+            return readOk(true, false);
           } catch {
             return readFailed;
           }
@@ -340,7 +340,7 @@ export function AnalyticsOverviewPage({
         read: async () => {
           try {
             const changed = await refreshRunning();
-            return { ...readOk(changed), bytes: runningBytes.current };
+            return { ...readOk(changed, false), bytes: runningBytes.current };
           } catch {
             return readFailed;
           }
