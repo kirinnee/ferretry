@@ -1,3 +1,4 @@
+import { mapLimit } from '@ferretry/std';
 import { recordWardenAction, wardenActionKey } from './record-action.ts';
 /**
  * The warden sweep runtime — the thing that actually PRODUCES reports.
@@ -745,6 +746,9 @@ export class BlessingTracker {
   changes = 0;
   written: string | undefined;
 }
+
+/** How many agenda boards one sweep reads at once. */
+const BOARD_READ_LIMIT = 8;
 
 export class WardenSweepService {
   private readonly ports: WardenSweepPorts;
@@ -3565,9 +3569,16 @@ export class WardenSweepService {
       return;
     }
 
-    const read = await Promise.all(
-      fleet.map(async session => ({ session, board: await this.ports.attention.board(session.config.id) })),
-    );
+    // A few at a time: the fleet includes every ferret that ever ended, and each read is one query on Asks. The ferrets that
+    // can still be waiting on someone are read FIRST, so however the finished ones fare they are never the ones left over.
+    const liveFirst = [
+      ...fleet.filter(session => !isTerminalStatus(session.state.status)),
+      ...fleet.filter(session => isTerminalStatus(session.state.status)),
+    ];
+    const read = await mapLimit(liveFirst, BOARD_READ_LIMIT, async session => ({
+      session,
+      board: await this.ports.attention.board(session.config.id),
+    }));
     const boards: WardenEscalationBoard[] = [];
     const nodes: WardenFleetSession[] = [];
     for (const { session, board } of read) {
@@ -3578,10 +3589,12 @@ export class WardenSweepService {
         // interruption arriving again. Dropping the node from the plan costs one
         // late escalation; raising without the watermark costs their trust in
         // the board.
-        this.ports.journal.record('fleet.warden_escalation_blind_node', {
-          sessionId: session.config.id,
-          reason: 'this node’s agenda could not be read, so it was neither escalated nor cleared this sweep',
-        });
+        // A finished ferret says nothing: it is left alone either way, and said every sweep it was most of the log.
+        if (!isTerminalStatus(session.state.status))
+          this.ports.journal.record('fleet.warden_escalation_blind_node', {
+            sessionId: session.config.id,
+            reason: 'this node’s agenda could not be read, so it was neither escalated nor cleared this sweep',
+          });
         continue;
       }
       boards.push(board);

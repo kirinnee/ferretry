@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { noteClientDaemon, RouterProvider } from '@ferretry/app/testing';
 import type { LoginEnvironment, LoginTestAct } from '../../../contract/index.ts';
 import { LoginTest } from '../../../app/features/login-test.tsx';
 import { interact, mount, must } from '../support/dom.ts';
@@ -137,6 +138,24 @@ describe('LoginEnvironmentSection', () => {
     );
     expect(c.querySelector('[data-login-needs]')?.textContent).toContain('needs: GW_KEY — add it');
     expect(c.querySelector('[data-login-test-run]')).not.toBeNull();
+    await view.unmount();
+  });
+
+  it('opens Settings › Secrets of the same machine from the line that names the missing key', async () => {
+    window.history.pushState({}, '', '/d/box/settings/logins/logins');
+    const client = scripted({});
+    noteClientDaemon(client, 'box');
+    const view = await mount(
+      <RouterProvider>
+        <EnvironmentSection loginId="zai-glm" environment={base} client={client} online />
+      </RouterProvider>,
+    );
+    const link = must(view.container.querySelector<HTMLAnchorElement>('a[data-login-secrets-link]'), 'the link');
+    expect(link.textContent).toBe('add it in Settings › Secrets');
+    expect(link.getAttribute('href')).toBe('/d/box/settings/vault/secrets');
+    await click(link, 'the link');
+    expect(window.location.pathname).toBe('/d/box/settings/vault/secrets');
+    window.history.pushState({}, '', '/');
     await view.unmount();
   });
 
