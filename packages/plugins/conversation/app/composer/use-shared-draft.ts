@@ -233,6 +233,8 @@ export function useSharedDraft({
   const restoreNow = useRef(restoreStore);
   restoreNow.current = restoreStore;
   const state = useRef<SharedDraftSyncState>(initialSharedDraftState(text));
+  /** Whose draft `state` is. Behind `scopeNow` for a moment at a switch: the box is then the next ferret's, `state` is not. */
+  const stateScope = useRef(scopeKey);
   const link = useRef<SharedDraftStreamLink | null>(null);
   /**
    * Frames made while a stream is opening but its handle has not been handed back yet — the daemon can
@@ -326,6 +328,7 @@ export function useSharedDraft({
    */
   const show = useCallback(
     (remote?: TextOp): void => {
+      if (stateScope.current !== scopeNow.current) return;
       let next = state.current.text;
       if (textNow.current === emptiedByTap.current) {
         const op = unsent();
@@ -376,7 +379,7 @@ export function useSharedDraft({
    */
   const publish = useCallback((): void => {
     const next = textNow.current;
-    if (!enabled || next === emptiedByTap.current) return;
+    if (!enabled || stateScope.current !== scopeNow.current || next === emptiedByTap.current) return;
     // Words typed over the emptied box are an edit of WHAT IT SHOWS: compared with the sent words still in the draft, a
     // first letter they share would be taken for theirs, and leave with them.
     const out = unsent();
@@ -404,6 +407,7 @@ export function useSharedDraft({
     const copyKey = daemonFerretKey(scope);
     const left = leftCopies.get(copyKey);
     leftCopies.delete(copyKey);
+    stateScope.current = copyKey;
     // Only a copy of the very words in the box: anything else changed it since, and it starts again from those words.
     state.current =
       left !== undefined && left.text === textNow.current ? left : initialSharedDraftState(textNow.current);

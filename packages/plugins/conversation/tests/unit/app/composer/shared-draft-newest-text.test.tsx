@@ -67,7 +67,7 @@ afterEach(() => {
 /** One page's box on an empty draft. `onDrawn` is called with each text the box has just drawn, before the hook looks at it. */
 const openPage = async (
   onDrawn: (text: string, gap: Gap) => void = () => undefined,
-  onSwitched: (down: (frame: object) => void) => void = () => undefined,
+  onSwitched: (gap: Gap) => void = () => undefined,
 ) => {
   const streams: ((frame: string) => void)[] = [];
   /** To the first ferret's stream, or the one of the ferret switched to. */
@@ -115,7 +115,7 @@ const openPage = async (
       onDrawn(text, gap);
     }, [text]);
     useLayoutEffect(() => {
-      if (ferret !== 'sess-one') onSwitched(down);
+      if (ferret !== 'sess-one') onSwitched(gap);
     }, [ferret]);
     shared = useSharedDraft({ client, scope, text, setText, timers, ids, restoreStore });
     return null;
@@ -135,6 +135,14 @@ const openPage = async (
     drawn,
     box: () => drawn.at(-1),
     enter: (text: string) => run(() => setBox(text)),
+    /** The other ferret and its own words, in one render, as the composer switches. */
+    show: async (ferret: string, text: string) => {
+      run(() => {
+        show(ferret);
+        setBox(text);
+      });
+      await settle();
+    },
     switchTo: async (ferret: string) => {
       run(() => show(ferret));
       await settle();
@@ -218,7 +226,7 @@ test('a key typed as another page’s send empties the draft stays, and the sent
 
 test('switching ferrets in that moment: words of the ferret left never reach the box or the draft of the next', async () => {
   let landed = false;
-  const page = await openPage(undefined, down => {
+  const page = await openPage(undefined, ({ down }) => {
     landed = true;
     down(theirs(['for the ferret left'], 2));
   });
@@ -226,6 +234,26 @@ test('switching ferrets in that moment: words of the ferret left never reach the
   await page.switchTo('sess-two');
 
   expect({ landed, box: page.box(), edits: page.edits() }).toEqual({ landed: true, box: '', edits: [] });
+});
+
+test('switching ferrets as a send’s wait ends or a file lands: each ferret keeps its own words', async () => {
+  for (const act of ['endWait', 'attach'] as const) {
+    let acted = false;
+    const page = await openPage(undefined, gap => {
+      acted = true;
+      gap[act]();
+    });
+    page.enter('a');
+    page.enter('ab');
+    if (act === 'endWait') page.send('send-1');
+    // Nothing unanswered: a stray edit would go up at once.
+    else await page.frames(ack('me-1', ['a'], 2), ack('me-2', [1, 'b'], 3));
+
+    await page.show('sess-two', 'for two');
+
+    const strayed = page.edits().filter(edit => JSON.stringify(edit.text).includes('two'));
+    expect({ act, acted, box: page.box(), strayed }).toEqual({ act, acted: true, box: 'for two', strayed: [] });
+  }
 });
 
 test('a key, a paste and a dictated sentence each go out as one edit', async () => {
