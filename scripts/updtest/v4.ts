@@ -62,7 +62,7 @@ const server = Bun.serve({
     if (want('hi-B')) { handedTool['hi-B'] = Date.now(); command = `echo SLOW-START; sleep ${SLOWSEC}; echo SLOW-DONE`; }
     else if (want('hi-D')) {
       handedTool['hi-D'] = Date.now();
-      command = `echo "FY_HOME=$FY_HOME"; if [ -n "\${FY_URL:-}" ]; then echo "FY_URL=$FY_URL"; else echo FY_URL=not-set; fi; if [ -n "\${FY_SESSION_TOKEN:-}" ]; then echo FY_SESSION_TOKEN=set; else echo FY_SESSION_TOKEN=not-set; fi; echo "COMMAND_V_FY=$(command -v fy)"; fy signal done "row 4 done" 2>&1; echo "SIGNAL_EXIT=$?"; echo "-- again with the address spelled out:"; FY_URL=http://127.0.0.1:${PORT} fy signal done "row 4 done, address given" 2>&1; echo "SIGNAL2_EXIT=$?"`;
+      command = `{ date +%T.%N; echo "FY_HOME=$FY_HOME"; if [ -n "\${FY_URL:-}" ]; then echo "FY_URL=$FY_URL"; else echo FY_URL=not-set; fi; if [ -n "\${FY_SESSION_TOKEN:-}" ]; then echo FY_SESSION_TOKEN=set; else echo FY_SESSION_TOKEN=not-set; fi; echo "COMMAND_V_FY=$(command -v fy)"; fy signal done "row 4 done" 2>&1; echo "SIGNAL_EXIT=$?"; echo "-- again with the address spelled out:"; FY_URL=http://127.0.0.1:${PORT} fy signal done "row 4 done, address given" 2>&1; echo "SIGNAL2_EXIT=$?"; date +%T.%N; } >> ${process.env.UT_ROOT}/row4-shell.txt 2>&1`;
     }
     if (command !== '') {
       ev.push(
@@ -201,6 +201,7 @@ const stD25 = F(['status', d.id]);
 const gotD = await waitFor(() => toolResultD > 0, 150_000);
 const stD = F(['status', d.id]);
 console.log(`  25 s after the tool call the ferret's status was: ${show(stD25)}; the model got the shell's result: ${gotD}${gotD ? ` after ${Math.round((toolResultD - atD) / 1000)} s` : ' (not within 175 s)'}`);
+console.log(`  the ferret's own shell wrote (row4-shell.txt): ${(existsSync(join(process.env.UT_ROOT ?? '', 'row4-shell.txt')) ? readFileSync(join(process.env.UT_ROOT ?? '', 'row4-shell.txt'), 'utf8') : '(nothing written)').replace(/\n/g, ' | ')}`);
 console.log(`ROW 4 RESULT: tool call handed out ${handedTool['hi-D'] !== undefined}; the ferret's status afterwards -> ${show(stD)}`);
 console.log(`  (the ferret's own shell printed FY_HOME, FY_URL, token set/not, the exit codes: see the '[tool result seen by the model]' lines above; ${Math.round((Date.now() - atD) / 1000)} s since start)`);
 
