@@ -41,6 +41,12 @@ export type MicHearing = 'starting' | 'muted' | 'open';
 /** The microphone as 640-sample units, one every 40 ms for as long as it is open, each already encoded. */
 export interface MicSource {
   /**
+   * Waits for the person's answer where the browser still has to ask for permission (at once where it does not). The connection opens
+   * after it: a machine ends a connection with no sound for 5 s, and a question can stay open longer. Nothing is heard yet: `start`
+   * uses the capture that was granted, so the browser asks once. Rejects if it is refused.
+   */
+  ask?(): Promise<void>;
+  /**
    * Opens the microphone; each call of `onUnit` is exactly one 40 ms unit, in order. Rejects if it is refused. `linkClass` is the
    * class the stream named, which sets the packet size. `onFailed` is told once if the encoder fails after the start.
    * `onState` is told each time the microphone pauses or comes back; the panel then mutes the stream, so a paused microphone sends exactly what Mute sends.

@@ -31,7 +31,7 @@ import {
   fitSpeakText,
   framesFor,
 } from '../../../contract/index.ts';
-import type { PluginClient } from '@ferretry/kernel/manifest';
+import type { PluginClient, PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
 import { replyHeard, replyPlace, type ReplyRoute, whenRouteReady } from './pausable-player.ts';
 import type { MicHearing, MicSource, MicState, MicUnit } from './mic-types.ts';
 
@@ -219,8 +219,30 @@ export interface VoiceStreamHandle {
 
 type SocketClient = Pick<PluginClient, 'socket'>;
 
+/** A socket that opens once `ready` resolves; before that nothing is sent, and closing it means it never opens. */
+function socketAfter(ready: Promise<void>, open: () => PluginSocket, failed: (cause: unknown) => void): PluginSocket {
+  let real: PluginSocket | undefined;
+  let over = false;
+  ready.then(
+    () => {
+      if (!over) real = open();
+    },
+    (cause: unknown) => {
+      if (!over) failed(cause);
+    },
+  );
+  return {
+    send: frame => real?.send(frame),
+    close: (code, reason) => {
+      over = true;
+      real?.close(code, reason);
+    },
+  };
+}
+
 /**
- * Opens the stream and starts the microphone once the machine has accepted it (a unit sent earlier would be dropped).
+ * Opens the stream once the browser has its answer about the microphone ({@link MicSource.ask}), and starts the microphone once the
+ * machine has accepted it (a unit sent earlier would be dropped).
  * A downlink unit that does not parse ends the stream with a protocol error, as the machine does for the uplink.
  */
 export function openVoiceStream(
@@ -360,93 +382,92 @@ export function openVoiceStream(
     events.onEnded({ code, reason, ...(sentence === undefined ? {} : { sentence }) });
   };
 
-  const socket = client.socket(
-    VOICE_STREAM_ROUTE,
-    {},
-    {
-      onOpen: () => {
-        // The audio timeline (`timeline`): this page reads `began` and marks every unit captured while its reply was heard.
-        // `behind`: this page reads the mark that says the machine is late with the open turn (it is sent, late).
-        transmit(JSON.stringify({ ...start, timeline: 1, behind: 1 }));
-        whenRouteReady(options.player, () => {
-          opened = !ended;
-          for (const line of opened ? held.splice(0) : []) sendLine(line.id, line.text);
-        });
-        const micFailed = (cause: unknown): void => {
-          events.onMicFailed(cause);
-          handle.stop();
-        };
-        mic.markHeard?.(() => replyHeard(options.player)); // at capture: a lagging encoder cannot move a "yes" into the reply
-        mic.markPlace?.(() => replyPlace(options.player)); // at capture too: the word the reply was saying when it was heard
-        mic
-          .start(
-            unit => {
-              if (ended) return;
-              // Muted time is silence by contract: the microphone makes it where it captures, so what is sent is what it gave.
-              try {
-                // The mark the microphone stamped at CAPTURE: the player now may be long past that moment (review 3361 fix2, 2).
-                const marks = { heard: unit.heard === true, preRoll: unit.preRoll === true };
-                transmit(encodeUplinkUnit(linkClass, { packet: unit.packet, control, echo, ...marks }));
-              } catch {
-                // A packet that does not fit its unit is never sent bigger: the stream ends, and the machine is told.
-                micFailed(new Error('the sound encoder made a packet that does not fit'));
-                return;
-              }
-              unitsSent += 1;
-              hears(unit.silent === true ? 'muted' : 'open');
-              options.onMicUnit?.(unit.samples, unit.local, unit.heard, unit.echo, unit.raw, unit.place);
-              // A control rides ONE unit; the next is plain audio again.
-              if (control === 'unmuted' || control === 'muted') control = 'none';
-            },
-            linkClass,
-            micFailed,
-            events.onMicState,
-          )
-          .catch(micFailed);
-      },
-      onFrame: frame => {
-        if (ended) return;
-        receivedBytes += byteLengthOf(frame);
-        if (typeof frame === 'string') return;
-        try {
-          for (const unit of assembler.push(frame)) {
-            const decoded = decodeDownlinkUnit(linkClass, unit);
-            const snapshot = decoded.snapshot;
-            echo = snapshot.nonce;
-            if (snapshot.reply !== undefined && snapshot.reply !== replyState) {
-              replyState = snapshot.reply;
-              events.onReply?.(snapshot.reply);
+  const micFailed = (cause: unknown): void => {
+    events.onMicFailed(cause);
+    handle.stop();
+  };
+  const listeners: PluginSocketListeners = {
+    onOpen: () => {
+      // The audio timeline (`timeline`): this page reads `began` and marks every unit captured while its reply was heard.
+      // `behind`: this page reads the mark that says the machine is late with the open turn (it is sent, late).
+      transmit(JSON.stringify({ ...start, timeline: 1, behind: 1 }));
+      whenRouteReady(options.player, () => {
+        opened = !ended;
+        for (const line of opened ? held.splice(0) : []) sendLine(line.id, line.text);
+      });
+      mic.markHeard?.(() => replyHeard(options.player)); // at capture: a lagging encoder cannot move a "yes" into the reply
+      mic.markPlace?.(() => replyPlace(options.player)); // at capture too: the word the reply was saying when it was heard
+      mic
+        .start(
+          unit => {
+            if (ended) return;
+            // Muted time is silence by contract: the microphone makes it where it captures, so what is sent is what it gave.
+            try {
+              // The mark the microphone stamped at CAPTURE: the player now may be long past that moment (review 3361 fix2, 2).
+              const marks = { heard: unit.heard === true, preRoll: unit.preRoll === true };
+              transmit(encodeUplinkUnit(linkClass, { packet: unit.packet, control, echo, ...marks }));
+            } catch {
+              // A packet that does not fit its unit is never sent bigger: the stream ends, and the machine is told.
+              micFailed(new Error('the sound encoder made a packet that does not fit'));
+              return;
             }
-            if (snapshot.audio !== undefined) hearUnit(snapshot.audio, decoded.packets);
-            const caption = snapshot.line;
-            if (caption?.wordsMs !== undefined)
-              events.onLineWords?.({
-                id: caption.id,
-                offset: caption.offset,
-                text: caption.text,
-                wordsMs: caption.wordsMs,
-              });
-            if (snapshot.error !== undefined) sentence = snapshot.error.message;
-            if (lastTurnState?.turn !== snapshot.turn || lastTurnState.state !== snapshot.state) {
-              lastTurnState = { turn: snapshot.turn, state: snapshot.state };
-              notify(turnStateListeners, snapshot.turn, snapshot.state);
-            }
-            notify(snapshotListeners, snapshot);
-            events.onSnapshot(snapshot);
-            if (snapshot.words !== undefined) {
-              const whole = words.accept(snapshot.words);
-              if (whole !== undefined) events.onWords({ turn: whole.turn, text: whole.text, final: whole.final });
-            }
-          }
-        } catch (error) {
-          if (!(error instanceof StreamProtocolError)) throw error;
-          socket.close(STREAM_CLOSES.protocol.code, STREAM_CLOSES.protocol.reason);
-          finish(STREAM_CLOSES.protocol.code, STREAM_CLOSES.protocol.reason);
-        }
-      },
-      onClose: (reason, code) => finish(code, reason),
+            unitsSent += 1;
+            hears(unit.silent === true ? 'muted' : 'open');
+            options.onMicUnit?.(unit.samples, unit.local, unit.heard, unit.echo, unit.raw, unit.place);
+            // A control rides ONE unit; the next is plain audio again.
+            if (control === 'unmuted' || control === 'muted') control = 'none';
+          },
+          linkClass,
+          micFailed,
+          events.onMicState,
+        )
+        .catch(micFailed);
     },
-  );
+    onFrame: frame => {
+      if (ended) return;
+      receivedBytes += byteLengthOf(frame);
+      if (typeof frame === 'string') return;
+      try {
+        for (const unit of assembler.push(frame)) {
+          const decoded = decodeDownlinkUnit(linkClass, unit);
+          const snapshot = decoded.snapshot;
+          echo = snapshot.nonce;
+          if (snapshot.reply !== undefined && snapshot.reply !== replyState) {
+            replyState = snapshot.reply;
+            events.onReply?.(snapshot.reply);
+          }
+          if (snapshot.audio !== undefined) hearUnit(snapshot.audio, decoded.packets);
+          const caption = snapshot.line;
+          if (caption?.wordsMs !== undefined)
+            events.onLineWords?.({
+              id: caption.id,
+              offset: caption.offset,
+              text: caption.text,
+              wordsMs: caption.wordsMs,
+            });
+          if (snapshot.error !== undefined) sentence = snapshot.error.message;
+          if (lastTurnState?.turn !== snapshot.turn || lastTurnState.state !== snapshot.state) {
+            lastTurnState = { turn: snapshot.turn, state: snapshot.state };
+            notify(turnStateListeners, snapshot.turn, snapshot.state);
+          }
+          notify(snapshotListeners, snapshot);
+          events.onSnapshot(snapshot);
+          if (snapshot.words !== undefined) {
+            const whole = words.accept(snapshot.words);
+            if (whole !== undefined) events.onWords({ turn: whole.turn, text: whole.text, final: whole.final });
+          }
+        }
+      } catch (error) {
+        if (!(error instanceof StreamProtocolError)) throw error;
+        socket.close(STREAM_CLOSES.protocol.code, STREAM_CLOSES.protocol.reason);
+        finish(STREAM_CLOSES.protocol.code, STREAM_CLOSES.protocol.reason);
+      }
+    },
+    onClose: (reason, code) => finish(code, reason),
+  };
+  const connect = client.socket.bind(client);
+  const open = (): PluginSocket => connect(VOICE_STREAM_ROUTE, {}, listeners);
+  const socket = mic.ask === undefined ? open() : socketAfter(mic.ask(), open, micFailed);
 
   const hush = (person: boolean, said?: TextCut): void => {
     if (ended) return;

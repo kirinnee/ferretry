@@ -132,6 +132,7 @@ class MachineSession implements OnDeviceSession {
   start(): void {
     const mic = (this.#host.createMic ?? browserMic)();
     const wrapped: MicSource = {
+      ask: async () => await mic.ask?.(),
       start: async (onUnit, linkClass, onFailed) => {
         await mic.start(onUnit, linkClass, onFailed);
         if (this.#over) return;

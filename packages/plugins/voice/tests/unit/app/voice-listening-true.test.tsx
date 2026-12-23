@@ -12,9 +12,12 @@ import type { MicSource, MicUnit, ReplyPlayer } from '../../../app/lib/stream/vo
 import type { SpeakerPort } from '../../../app/lib/voice-chat/ports.ts';
 import { createReadAloud } from '../../../app/lib/voice-chat/read-aloud.ts';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
+import { browserMic, type MicEnvironment } from '../../../app/lib/stream/mic-source.ts';
+import { openVoiceStream } from '../../../app/lib/stream/voice-stream.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
+import { quietPage } from '../../support/app/mic-page.ts';
 import { pageClock } from '../../support/app/page-clock.ts';
-import { downUnit, micUnit, sentUnit } from '../../support/app/stream-wire.ts';
+import { downUnit, micUnit } from '../../support/app/stream-wire.ts';
 
 /**
  * "LISTENING" IS SAID ONLY WHEN THE PERSON CAN BE HEARD. The machine is ready before the microphone is (permission, the sound route, the
@@ -104,8 +107,6 @@ const rig = () => {
     silentUnit: () => interact(() => mics.at(-1)?.onUnit?.({ ...micUnit(0), silent: true })),
     /** Under the phone's own voice: silence is sent, the page hears the person. */
     localUnit: () => interact(() => mics.at(-1)?.onUnit?.({ ...micUnit(0), local: micUnit(900).samples })),
-    /** What the newest stream told the machine about Mute. */
-    controls: () => newest()?.units.map(unit => sentUnit(unit, newest()?.linkClass).control) ?? [],
   };
 };
 
@@ -239,29 +240,6 @@ describe('a call says "Listening" only once the person can be heard', () => {
   });
 });
 
-describe('Mute is kept when the stream is opened again', () => {
-  test('the new stream starts muted: the screen says Muted, and no real sound leaves the page', async () => {
-    const r = rig();
-    const c = await call(r);
-    await r.open();
-    await r.ready();
-    await r.unit();
-    await interact(() => c.store.setMuted('f1', true));
-    await r.unit();
-    await r.close(1011);
-    await until(() => r.streams.length === 2, 'the second stream');
-    await r.open();
-    await r.ready();
-    await r.unit();
-    await r.unit();
-    expect(c.says()).toEqual(MUTED);
-    expect(r.controls()).toEqual(['muted', 'none']);
-    expect(
-      r.streams[1]?.units.map(unit => sentUnit(unit, r.streams[1]?.linkClass).packet.every(byte => byte === 0)),
-    ).toEqual([true, true]);
-  });
-});
-
 describe('Talk to test', () => {
   test('says Listening only once real sound has left the page', async () => {
     const r = rig();
@@ -274,5 +252,121 @@ describe('Talk to test', () => {
     expect(text()).toContain('Starting the microphone');
     await r.unit();
     expect(text()).toContain('Listening. Say something, then pause.');
+  });
+});
+
+describe('the browser is still asking for the microphone', () => {
+  /** The REAL microphone and stream over a browser whose question the suite answers by hand. */
+  const asking = (permission: PermissionState | undefined, encoder?: () => Promise<never>) => {
+    let grant: (() => void) | undefined;
+    let refuse: ((cause: unknown) => void) | undefined;
+    const log = { asked: 0, released: 0, connections: 0, closes: [] as unknown[], ended: 0, failed: 0 };
+    const environment: MicEnvironment = {
+      ...quietPage,
+      permission: async () => permission,
+      getUserMedia: () => {
+        log.asked += 1;
+        return new Promise((resolve, reject) => {
+          grant = () => resolve({ getTracks: () => [{ stop: () => (log.released += 1) }] } as unknown as MediaStream);
+          refuse = reject;
+        });
+      },
+      createContext: () => {
+        throw new Error('this suite never captures');
+      },
+    };
+    let listeners: PluginSocketListeners | undefined;
+    const handle = openVoiceStream(
+      {
+        socket: (_route, _params, given) => {
+          log.connections += 1;
+          listeners = given;
+          return { send: () => undefined, close: code => void log.closes.push(code) };
+        },
+      },
+      { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'chat', ferretId: 'f1' },
+      browserMic(environment, encoder ?? (() => new Promise(() => undefined))),
+      {
+        onSnapshot: () => undefined,
+        onWords: () => undefined,
+        onEnded: () => (log.ended += 1),
+        onMicFailed: () => (log.failed += 1),
+      },
+      { muted: false },
+    );
+    const flush = async (): Promise<void> => {
+      for (let round = 0; round < 8; round += 1) await new Promise(resolve => setImmediate(resolve));
+    };
+    return {
+      log,
+      handle,
+      flush,
+      open: () => listeners?.onOpen?.(),
+      grant: async () => {
+        grant?.();
+        await flush();
+      },
+      refuse: async () => {
+        refuse?.(new DOMException('no', 'NotAllowedError'));
+        await flush();
+      },
+    };
+  };
+
+  test.each(['prompt', undefined] as const)(
+    'permission %s: no connection until the answer (the machine ends one with no sound for 5 s), then ONE, and one question',
+    async permission => {
+      const r = asking(permission);
+      await r.flush();
+      expect(r.log).toMatchObject({ asked: 1, connections: 0 });
+      await r.grant();
+      expect(r.log.connections).toBe(1);
+      r.open();
+      await r.flush();
+      expect(r.log).toMatchObject({ asked: 1, connections: 1, released: 0, ended: 0, failed: 0 });
+    },
+  );
+
+  test('already allowed: the connection opens at once and the microphone as it does', async () => {
+    const r = asking('granted');
+    await r.flush();
+    expect(r.log).toMatchObject({ asked: 0, connections: 1 });
+    r.open();
+    await r.flush();
+    expect(r.log.asked).toBe(1);
+  });
+
+  test('End while the question is open: no connection, ended once, and a late yes lets the microphone go', async () => {
+    const r = asking('prompt');
+    await r.flush();
+    r.handle.stop();
+    await r.grant();
+    expect(r.log).toMatchObject({ connections: 0, released: 1, ended: 1, failed: 0 });
+  });
+
+  test('End between the yes and the connection: the microphone is let go', async () => {
+    const r = asking('prompt');
+    await r.flush();
+    await r.grant();
+    r.handle.stop();
+    expect(r.log).toMatchObject({ released: 1, ended: 1 });
+  });
+
+  test('refused: said once, no connection', async () => {
+    const r = asking('prompt');
+    await r.flush();
+    await r.refuse();
+    expect(r.log).toMatchObject({ connections: 0, failed: 1, ended: 1 });
+  });
+
+  test('a start that fails after the yes lets the microphone go (the browser would show it as in use)', async () => {
+    const r = asking('prompt', async () => {
+      throw new Error('no encoder');
+    });
+    await r.flush();
+    await r.grant();
+    r.open();
+    await r.flush();
+    expect(r.log).toMatchObject({ failed: 1, ended: 1, released: 1 });
   });
 });

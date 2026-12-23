@@ -17,6 +17,8 @@ export type OpenEncoder = (linkClass: LinkClass) => Promise<PacketEncoder>;
 export interface MicEnvironment {
   getUserMedia(constraints: MediaStreamConstraints): Promise<MediaStream>;
   createContext(sampleRate: number): AudioContext;
+  /** What the browser says about the microphone's permission; `undefined` where it does not say. */
+  permission?(): Promise<PermissionState | undefined>;
   /** Is the page showing? */
   visible(): boolean;
   /** Told whenever the page turns visible or hidden. Returns the call that stops listening. */
@@ -87,6 +89,24 @@ export function browserMic(
 ): MicSource & { resume(): Promise<void> } {
   let encoder: PacketEncoder | undefined;
   let stream: MediaStream | undefined;
+  /** A capture the browser granted that nothing runs on yet: `start` takes it, `stop` lets it go (a start that failed included). */
+  let granted: MediaStream | undefined;
+  const letGo = (): void => {
+    for (const track of granted?.getTracks() ?? []) track.stop();
+    granted = undefined;
+  };
+  /** Asks for the capture (once: what was granted and not used yet is the answer). `false`: stopped meanwhile, and it is let go. */
+  const claim = async (): Promise<boolean> => {
+    const wanted = generation;
+    const answer = granted ?? (await environment.getUserMedia(CAPTURE));
+    if (wanted === generation) {
+      granted = answer;
+      return true;
+    }
+    // Stopped while the browser was still asking: the capture it now hands over is released before anything is built on it.
+    for (const track of answer.getTracks()) track.stop();
+    return false;
+  };
   let context: AudioContext | undefined;
   let source: MediaStreamAudioSourceNode | undefined;
   let node: ScriptProcessorNode | undefined;
@@ -240,27 +260,23 @@ export function browserMic(
       straddles = !next;
       reset();
     },
+    async ask() {
+      const wanted = generation;
+      if ((await environment.permission?.()) === 'granted' || wanted !== generation) return;
+      await claim();
+    },
     async start(onUnit, linkClass, onFailed, onState) {
       const wanted = generation;
-      const granted = await environment.getUserMedia(CAPTURE);
-      if (wanted !== generation) {
-        // Stopped while the browser was still asking: the capture it now hands over is released before anything is built on it.
-        for (const track of granted.getTracks()) track.stop();
-        return;
-      }
+      if (!(await claim())) return;
       // Where the reply route is being chosen the start waits for it: nothing is captured, so no turn is sent, before it settles.
       const routing = live();
       if (routing !== undefined) {
         await routing;
-        if (wanted !== generation) {
-          for (const track of granted.getTracks()) track.stop();
-          return;
-        }
+        if (wanted !== generation) return;
       }
       const opened = await openEncoder(linkClass);
       if (wanted !== generation) {
         opened.close();
-        for (const track of granted.getTracks()) track.stop();
         return;
       }
       encoder = opened;
@@ -272,12 +288,10 @@ export function browserMic(
       } catch (cause) {
         // A stop closes the encoder, and a call it was making fails with it: that is the person leaving, not a failure.
         if (wanted === generation) throw cause;
-        for (const track of granted.getTracks()) track.stop();
         return;
       }
-      if (wanted !== generation) {
+      if (wanted !== generation || granted === undefined) {
         opened.close();
-        for (const track of granted.getTracks()) track.stop();
         return;
       }
       /** Units go out in the order they were captured, each after its own encode. */
@@ -334,6 +348,7 @@ export function browserMic(
         });
       };
       stream = granted;
+      granted = undefined;
       const captureContext = environment.createContext(STREAM_SAMPLE_RATE);
       context = captureContext;
       source = captureContext.createMediaStreamSource(stream);
@@ -396,7 +411,7 @@ export function browserMic(
       paused = false;
       lastBlockAt = environment.now();
       unwatch = [
-        watchTracks(granted, reopen),
+        watchTracks(stream, reopen),
         environment.onVisibility(() => {
           if (paused && environment.visible()) void reopen();
         }),
@@ -418,6 +433,7 @@ export function browserMic(
       if (node !== undefined) node.onaudioprocess = null;
       source?.disconnect();
       node?.disconnect();
+      letGo();
       for (const track of stream?.getTracks() ?? []) track.stop();
       void context?.close();
       node = undefined;
@@ -450,6 +466,13 @@ function browserEnvironment(): MicEnvironment {
   return {
     getUserMedia: async constraints => await navigator.mediaDevices.getUserMedia(constraints),
     createContext: sampleRate => new AudioContext({ sampleRate }),
+    permission: async () => {
+      try {
+        return (await navigator.permissions.query({ name: 'microphone' as PermissionName })).state;
+      } catch {
+        return undefined; // some browsers do not name the microphone here
+      }
+    },
     visible: () => document.visibilityState !== 'hidden',
     onVisibility: listener => {
       document.addEventListener('visibilitychange', listener);
