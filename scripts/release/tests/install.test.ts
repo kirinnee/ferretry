@@ -42,6 +42,7 @@ const REAL_TOOLS = [
   'tail',
   'sleep',
   'chmod',
+  'true',
   'sha256sum',
   'shasum',
 ];
@@ -524,7 +525,10 @@ const manager = (name: string, appears: readonly string[] = ['tmux', 'git'], exi
   ].join('\n'),
 });
 /** sudo: logs its call, `-v` (the one password question) succeeds, and anything else runs. */
-const SUDO = 'echo "sudo $*" >>"$LOG"; case "$1" in -v) exit 0 ;; esac; exec "$@"';
+const SUDO = 'echo "sudo $*" >>"$LOG"; case "$1" in -v) exit 0 ;; -n) shift ;; esac; exec "$@"';
+/** A sudo that allows apt-get update and nothing else (a restricted sudoers entry): it denies the install itself. */
+const SUDO_UPDATE_ONLY =
+  'echo "sudo $*" >>"$LOG"; case "$1" in -v) exit 0 ;; apt-get) case "$2" in update) exit 0 ;; esac ;; esac; echo "Sorry, user bob is not allowed to execute that as root." >&2; exit 1';
 /** An account sudo refuses, the way a real one does: `-v` fails and nothing else ever runs. */
 const SUDO_REFUSES = 'echo "sudo $*" >>"$LOG"; echo "bob is not in the sudoers file." >&2; exit 1';
 const USER_ID = 'echo 1000';
@@ -614,7 +618,11 @@ describe('install.sh installs a missing tmux and git after one question', () => 
     expect(result.code).toBe(1);
     expect(result.err).toContain('that command failed: sudo apt-get update');
     expect(result.err).toContain('git and tmux was not installed');
-    expect(result.err).toContain('sudo apt install tmux');
+    expect(result.err).toContain(
+      'That did not work. If this account may not install programs, ask the person who looks after this computer to run:',
+    );
+    expect(result.err).toContain('apt-get update && apt-get install -y git tmux');
+    expect(result.err).not.toContain('sudo apt install');
     expect(existsSync(join(result.binDir, 'fy'))).toBe(false);
   });
 
@@ -814,21 +822,27 @@ describe('install.sh offers to put BIN_DIR on PATH', () => {
     expect(existsSync(join(result.home, '.zshrc'))).toBe(false);
   });
 
-  test('never a second time: our own line, or any PATH line that already names it, is left alone', async () => {
-    const own = await run({ answers: 'y\n', homeFiles: { '.zshrc': 'export PATH="$HOME/.local/bin:$PATH"\n' } });
-    expect(count(readFileSync(join(own.home, '.zshrc'), 'utf8'), '.local/bin')).toBe(1);
-    expect(own.out).not.toContain('[Y/n]');
-    expect(own.out).toContain('already puts it on your PATH');
-    const root = sandbox();
-    const binDir = join(root, 'bin');
-    const exact = await run({
-      answers: 'y\n',
-      env: { BIN_DIR: binDir },
-      homeFiles: { '.zshrc': `${line(binDir)}\n` },
-    });
+  test('never a second time: only our own exact line counts as already there', async () => {
+    const binDir = join(sandbox(), 'bin');
+    const exact = await run({ answers: 'y\n', env: { BIN_DIR: binDir }, homeFiles: { '.zshrc': `${line(binDir)}\n` } });
     expect(count(readFileSync(join(exact.home, '.zshrc'), 'utf8'), binDir)).toBe(1);
+    expect(exact.out).not.toContain('[Y/n]');
+    expect(exact.out).toContain('already puts it on your PATH');
   });
 
+  test("somebody else's PATH line is never read: the question is asked and ours is added (a second entry is harmless)", async () => {
+    for (const other of [
+      'export PATH="$HOME/.local/bin:$PATH"',
+      'export PATH=$HOME/.local/bin:/usr/local/bin:$PATH',
+      '# export PATH=$HOME/bin:$HOME/.local/bin:/usr/local/bin:$PATH',
+      'export PATH="$HOME/.local/bin-old:$PATH"',
+    ]) {
+      const result = await run({ answers: 'y\n', homeFiles: { '.zshrc': `${other}\n` } });
+      expect([other, result.out.includes('Add it to ~/.zshrc now? [Y/n]')]).toEqual([other, true]);
+      expect(readFileSync(join(result.home, '.zshrc'), 'utf8')).toContain(line(result.binDir));
+      expect(readFileSync(join(result.home, '.zshrc'), 'utf8').split('\n')[0]).toBe(other);
+    }
+  });
   test('a run twice over adds the line once', async () => {
     const env = { BIN_DIR: join(sandbox(), 'bin') };
     const first = await run({ answers: 'y\n', env });
@@ -894,28 +908,6 @@ describe('install.sh does nothing on a cut stream, installing or not', () => {
 
 describe('install.sh PATH line, review round 1', () => {
   const rcOf = (result: Outcome, name: string): string => readFileSync(join(result.home, name), 'utf8');
-  const OH_MY_ZSH = [
-    '# If you come from bash you might have to change your $PATH.',
-    '# export PATH=$HOME/bin:$HOME/.local/bin:/usr/local/bin:$PATH',
-    'export ZSH="$HOME/.oh-my-zsh"',
-    '',
-  ].join('\n');
-
-  test('a commented-out PATH line is not "already there": the question is asked and the line is added', async () => {
-    const result = await run({ answers: 'y\n', homeFiles: { '.zshrc': OH_MY_ZSH } });
-    expect(result.out).toContain('Add it to ~/.zshrc now? [Y/n]');
-    expect(result.out).not.toContain('already puts it on your PATH');
-    expect(rcOf(result, '.zshrc')).toContain(`export PATH="${result.binDir}:$PATH"`);
-  });
-
-  test('only a whole PATH entry counts: ~/.local/bin-old and ~/.local/binary are not ~/.local/bin', async () => {
-    for (const other of ['export PATH="$HOME/.local/bin-old:$PATH"', 'export PATH=$HOME/.local/binary:$PATH']) {
-      const result = await run({ answers: 'y\n', homeFiles: { '.zshrc': `${other}\n` } });
-      expect(result.out).toContain('Add it to ~/.zshrc now? [Y/n]');
-    }
-    const real = await run({ answers: 'y\n', homeFiles: { '.zshrc': '  export PATH="$HOME/.local/bin:$PATH"\n' } });
-    expect(real.out).toContain('already puts it on your PATH');
-  });
 
   test('a startup file with no final newline keeps its last line intact', async () => {
     const result = await run({ answers: 'y\n', homeFiles: { '.zshrc': 'export EDITOR=vim' } });
@@ -978,7 +970,8 @@ describe('install.sh package manager, review round 1', () => {
     expect(result.code).toBe(1);
     expect(result.err).toContain('tmux was not installed');
     expect(result.err).not.toContain('git and tmux was not installed');
-    expect(result.err).toContain('sudo apt install tmux');
+    expect(result.err).toContain('apt-get update && apt-get install -y tmux');
+    expect(result.err).not.toContain('sudo apt install');
   });
 
   test('a failed apt-get update does not stop the install itself', async () => {
@@ -1008,6 +1001,61 @@ describe('install.sh package manager, review round 1', () => {
     expect(result.code).toBe(1);
     expect(result.err).toContain('too old');
     expect(result.err).toContain("distribution's tmux package");
+  });
+});
+
+describe('install.sh when sudo refuses later', () => {
+  const missing = { tmux: null, git: null };
+
+  test('no terminal, FY_INSTALL_YES=1, a sudo that needs a password: one denial, no second try, the admin sentence', async () => {
+    const result = await run({
+      stubs: { ...missing, ...manager('apt-get'), sudo: SUDO_REFUSES, id: USER_ID },
+      env: { FY_INSTALL_YES: '1' },
+    });
+    expect(result.code).toBe(1);
+    expect(result.calls).toEqual(['sudo apt-get update', 'sudo -n true']);
+    expect(result.err).toContain(
+      'That did not work. If this account may not install programs, ask the person who looks after this computer to run:',
+    );
+    expect(result.err).toContain('apt-get update && apt-get install -y git tmux');
+    expect(result.err).toContain('Then run this installer again.');
+    expect(result.err).not.toContain('sudo apt install');
+    expect(existsSync(join(result.binDir, 'fy'))).toBe(false);
+  });
+
+  test('a sudo that allows only apt-get update: the denied install ends with the sentence, not the sudo line', async () => {
+    const result = await run({
+      stubs: { ...missing, ...manager('apt-get'), sudo: SUDO_UPDATE_ONLY, id: USER_ID },
+      answers: 'y\n',
+    });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('That did not work.');
+    expect(result.err).toContain('apt-get update && apt-get install -y git tmux');
+    expect(result.err).not.toContain('sudo apt install');
+    expect(result.calls.filter(call => call === 'sudo apt-get install -y git tmux')).toHaveLength(1);
+  });
+
+  test('passwordless sudo with no terminal keeps working', async () => {
+    const result = await run({
+      stubs: { ...missing, ...manager('apt-get'), sudo: SUDO, id: USER_ID },
+      env: { FY_INSTALL_YES: '1' },
+    });
+    expect(result.code).toBe(0);
+    expect(result.calls).toContain('apt-get install -y git tmux');
+  });
+
+  test('a failed apt-get update that is not a sudo refusal still tries the install', async () => {
+    const result = await run({
+      stubs: {
+        ...missing,
+        'apt-get': `echo "apt-get $*" >>"$LOG"\ncase "$1" in update) exit 100 ;; esac\nfor t in tmux git; do printf '#!/bin/sh\\nexit 0\\n' >"\${0%/*}/$t"; chmod +x "\${0%/*}/$t"; done`,
+        sudo: SUDO,
+        id: USER_ID,
+      },
+      env: { FY_INSTALL_YES: '1' },
+    });
+    expect(result.code).toBe(0);
+    expect(result.calls).toContain('apt-get install -y git tmux');
   });
 });
 

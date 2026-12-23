@@ -322,10 +322,10 @@ What it may change on your machine, and only after a yes:
   runs it with `sudo`), and git is `xcode-select --install`: the installer waits while that window finishes. With no
   `sudo`, no known package manager or no terminal, it only prints the lines. An account that may not use `sudo` (or has none, and is not root) is not asked for a password twice: it is told to ask whoever looks after the computer to run one exact line, then run the installer again.
 - **The `PATH` line.** If `BIN_DIR` is not on `PATH`, `Add it to ~/.bashrc now? [Y/n]` (the file for your shell; fish uses
-  `fish_add_path`). The line is added once: a file that already names `BIN_DIR` on a `PATH` line is left alone.
+  `fish_add_path`). The line is added once: only a file that already holds exactly that line is left alone (other `PATH` lines are never read, and a second entry is harmless).
   Open a new terminal afterwards.
 - `FY_INSTALL_YES=1` answers both questions yes, for a run with no one at the keyboard (`curl … | FY_INSTALL_YES=1 sh`).
-  With no terminal and no `FY_INSTALL_YES=1`, nothing is installed or edited.
+  With no terminal and no `FY_INSTALL_YES=1`, no package is installed and no startup file is edited (the `fy` programs themselves are still installed).
 - It refuses a tmux older than 3.2 (see [First run](#first-run)), including the one it has just installed from an old distribution release: then it says so and asks for a newer tmux.
 
 Or grab a specific archive manually from the

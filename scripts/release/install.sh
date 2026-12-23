@@ -25,10 +25,10 @@ set -eu
 #     never passes through this script. Homebrew is never run with sudo, and on a Mac git is the Command Line Tools
 #     (xcode-select --install). Homebrew itself is never installed.
 #   - when BIN_DIR is not on PATH, one line is appended to the shell's startup file ("Add it to ~/.bashrc now? [Y/n]"),
-#     and only if that file does not already put it there; fish gets `fish_add_path`.
+#     and only if that file does not already hold exactly that line; fish gets `fish_add_path`.
 # The answer is read from the terminal (/dev/tty), because this script itself arrives on stdin. Enter or y is yes;
 # anything else is no, and then, like a run with no terminal, it only prints the line to run instead. FY_INSTALL_YES=1
-# answers yes without asking. It never installs or edits anything without a yes. Any program it starts that could read stdin is given </dev/null.
+# answers yes without asking. It never installs a package or edits a startup file without a yes. Any program it starts that could read stdin is given </dev/null.
 #
 # A TRUNCATED DOWNLOAD DOES NOTHING. Everything that touches the machine lives inside `main`, and `main`
 # is called on the LAST line. A shell reads a piped script as it arrives, so a stream cut anywhere either
@@ -138,7 +138,7 @@ find_missing() {
 say_missing() {
   if [ "${missing_tmux}" = 1 ]; then
     [ "$2" = 2 ] || echo "$1 tmux is missing. ${BINARY} runs every Claude Code and Codex ferret inside tmux."
-    [ "$2" = 0 ] || echo "   Install ${2#1}${2#2}tmux:  $(package_line tmux)" | sed 's/Install 1\?2\?/Install /'
+    [ "$2" = 0 ] || echo "   Install tmux:  $(package_line tmux)"
   fi
   if [ "${missing_git}" = 1 ]; then
     [ "$2" = 2 ] || echo "$1 git is missing. Projects and the board need it."
@@ -200,6 +200,8 @@ want_pkgs() {
 }
 
 # For an account that cannot install programs: the one sentence, with the exact line an administrator runs as root.
+# $1 = after: something already failed, so the words hold whether or not this account may install (it may be a sudo that
+# refused one command, or a network that failed); otherwise the account is known not to be allowed.
 say_ask_admin() {
   want_pkgs
   case "${pm}" in
@@ -209,7 +211,11 @@ say_ask_admin() {
   zypper) admin_line="zypper --non-interactive install ${pkgs}" ;;
   *) admin_line="apk add ${pkgs}" ;;
   esac
-  echo "❌ This account may not install programs. Ask the person who looks after this computer to run:" >&2
+  if [ "${1:-}" = after ]; then
+    echo "❌ That did not work. If this account may not install programs, ask the person who looks after this computer to run:" >&2
+  else
+    echo "❌ This account may not install programs. Ask the person who looks after this computer to run:" >&2
+  fi
   echo "     ${admin_line}" >&2
   echo "   Then run this installer again. (To install only the programs, set FY_INSTALL_SKIP_PREFLIGHT=1.)" >&2
 }
@@ -263,7 +269,14 @@ install_missing() {
   case "${pm}" in
   apt-get)
     # A stale repository fails the update and says nothing about the install, so try the install anyway.
-    visible apt-get update || echo "ℹ️  apt-get update failed; trying the install anyway."
+    if ! visible apt-get update; then
+      # sudo that refuses says nothing about the repository: ask it again, quietly and without a password prompt, and end
+      # here if it still says no, so the person is never denied twice. Anything else is a repository, so the install may work.
+      if [ "${elevate}" = "sudo" ] && ! sudo -n true </dev/null >/dev/null 2>&1; then
+        return 1
+      fi
+      echo "ℹ️  apt-get update failed; trying the install anyway."
+    fi
     visible apt-get install -y ${pkgs} || return 1
     ;;
   dnf | yum) visible "${pm}" install -y ${pkgs} || return 1 ;;
@@ -335,6 +348,12 @@ preflight() {
       else
         echo "❌ the install finished, but ${missing_names} still cannot be found." >&2
       fi
+      # A package command failed for somebody who is not root: the sudo line would only be refused again.
+      if [ "${install_failed}" = 1 ] && [ "${elevate}" = "sudo" ]; then
+        want_pkgs
+        say_ask_admin after
+        exit 1
+      fi
       stop_with_lines 2
     fi
     if [ "${install_failed}" = 1 ]; then
@@ -369,32 +388,11 @@ verify_file() {
   )
 }
 
-# True when the shell startup file $1 already puts BIN_DIR on PATH: a line that is not a comment, names PATH, and holds BIN_DIR
-# (also as $HOME/… or ~/…) as a WHOLE entry, so ~/.local/bin-old is not ~/.local/bin. Appending again would only stack a copy.
+# True only when the startup file $1 holds OUR exact line. Another person's PATH lines are never read: a second entry on
+# PATH is harmless, a missing one is not.
 rc_has_bin_dir() {
   [ -f "$1" ] || return 1
-  rel=""
-  case "${BIN_DIR}" in
-  "${HOME}"/*) rel="${BIN_DIR#"${HOME}"}" ;;
-  esac
-  awk -v a="${BIN_DIR}" -v b="${rel:+\$HOME${rel}}" -v c="${rel:+\$\{HOME\}${rel}}" -v d="${rel:+~${rel}}" '
-    function entry(line, f,   s, i, off, pre, post) {
-      if (f == "") return 0
-      s = line
-      off = 0
-      while ((i = index(s, f)) > 0) {
-        pre = (off + i > 1) ? substr(line, off + i - 1, 1) : ""
-        post = substr(line, off + i + length(f), 1)
-        if (pre !~ /[A-Za-z0-9_.\/-]/ && post !~ /[A-Za-z0-9_.\/-]/) return 1
-        off += i
-        s = substr(line, off + 1)
-      }
-      return 0
-    }
-    /^[ \t]*#/ { next }
-    /PATH/ { if (entry($0, a) || entry($0, b) || entry($0, c) || entry($0, d)) found = 1 }
-    END { exit found ? 0 : 1 }
-  ' "$1" 2>/dev/null
+  grep -Fxq "export PATH=\"${BIN_DIR}:\$PATH\"" "$1" 2>/dev/null
 }
 
 # A BIN_DIR that is safe to write inside double quotes in a startup file: absolute, and none of  " $ ` \
