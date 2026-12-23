@@ -3921,6 +3921,119 @@ function owners(
   return { calls, components };
 }
 
+describe('the clone.import executor, what another plugin owns', () => {
+  /** A setup with a part of every kind: a server, a skill, settings, a hook, an env login and a sign-in. */
+  const everyKind = () => {
+    const model = parseAccountModel({
+      version: 1,
+      credentials: {
+        'claude-you': { harness: 'claude', store: 'ferretry', label: 'mine' },
+        'claude-key': {
+          harness: 'claude',
+          store: 'environment',
+          preset: 'zai-glm',
+          label: 'chores',
+          env: { ANTHROPIC_AUTH_TOKEN: '${secret:ZAI}' },
+        },
+      },
+      components: {
+        mcp: { notes: { command: 'npx', args: ['-y', 'notes'] } },
+        skills: { mine: { items: ['beans'] } },
+        settings: { quiet: { harness: 'claude', document: { includeCoAuthoredBy: false } } },
+        hooks: { guard: { harness: 'claude', file: 'components/hooks/guard.json' } },
+      },
+      profiles: { work: { layers: ['mcp/notes', 'skills/mine', 'settings/quiet', 'hooks/guard'] } },
+      runtimes: {
+        'claude-you': { credential: 'claude-you', profile: 'work' },
+        chores: { credential: 'claude-key', profile: 'work' },
+      },
+    });
+    return {
+      ...buildCloneBundle({
+        model,
+        machine: 'work-mac',
+        exportedAt: '2026-10-13T07:00:00.000Z',
+        emails: {},
+        files: [
+          { path: 'skills/beans/SKILL.md', content: '---\nname: beans\n---\n' },
+          { path: 'components/hooks/guard.json', content: '{}' },
+        ],
+        notCopied: [],
+      }),
+      daemon: 'daemon-source',
+      keys: {},
+    };
+  };
+  const copyOnce = async (service: FleetSetupService) => {
+    const change = { kind: 'clone.import', mode: 'alongside', bundle: everyKind() } as Extract<
+      AccountChange,
+      { kind: 'clone.import' }
+    >;
+    const description = await service.executors.clone.describe(change);
+    return { description, summary: await service.executors.clone.execute(change) };
+  };
+
+  it('should hand each server, skill and settings to its owner, make the logins, and name the hook it leaves', async () => {
+    const door = reportingOwners(() => ({ outcome: 'written' }));
+    const changes = fakeLoginChanges();
+    const { service, applied, state } = world({
+      overrides: { components: door.components },
+      catalog: { loginChanges: changes },
+    });
+    door.bind(state);
+    state.emails = async () => [];
+
+    const { description, summary } = await copyOnce(service);
+
+    should(door.calls.map(call => call.file).toSorted()).eql([
+      'claude-code/settings/quiet.yaml',
+      'mcp/notes.yaml',
+      'skills/mine.yaml',
+    ]);
+    should(door.calls.find(call => call.kind === 'skills')?.files).eql([
+      { path: 'beans/SKILL.md', content: '---\nname: beans\n---\n' },
+    ]);
+    should(changes.staged).eql([
+      { kind: 'login.add', id: 'claude-you', harness: 'claude-code', store: 'ferretry', label: 'mine' },
+      {
+        kind: 'login.add',
+        id: 'claude-key',
+        harness: 'claude-code',
+        store: 'environment',
+        label: 'chores',
+        preset: 'zai-glm',
+        env: { ANTHROPIC_AUTH_TOKEN: '${secret:ZAI}' },
+      },
+    ]);
+    should(description).containEql('Not copied: hooks/guard (hooks are not copied yet; add them here by hand).');
+    should(summary).containEql('Saved: ');
+    const documents = applied[0]?.documents ?? [];
+    const written = rawModelOf(documents);
+    should(Object.keys(written.components.mcp ?? {})).eql([]);
+    should(Object.keys(written.components.hooks ?? {})).eql([]);
+    should(written.profiles.work?.layers).eql(['mcp/notes', 'skills/mine', 'settings/quiet']);
+    // The skill and the hook are nobody's file under the fleet: the owner installs the one, the other stays behind.
+    should(documents.map(document => document.path).filter(path => /beans|guard/u.test(path))).eql([]);
+  });
+
+  it('should use Ferretry’s own built-in parts as they are, never a second copy of them', async () => {
+    const door = reportingOwners(() => ({ outcome: 'written' }));
+    const { service, applied, state } = world({ overrides: { components: door.components } });
+    door.bind(state);
+    state.reading = configReading(SET_UP_MODEL(), 'r');
+    state.emails = async () => [];
+    const change = { kind: 'clone.import', mode: 'alongside', bundle: BUNDLE() } as Extract<
+      AccountChange,
+      { kind: 'clone.import' }
+    >;
+    await service.executors.clone.describe(change);
+    await service.executors.clone.execute(change);
+    should(door.calls.filter(call => call.name.startsWith('ferretry-'))).eql([]);
+    const profiles = Object.keys(rawModelOf(applied[0]?.documents ?? []).profiles);
+    should(profiles.filter(name => /^ferretry-.*-2$/u.test(name))).eql([]);
+  });
+});
+
 describe('the setup.import executor, components another plugin owns', () => {
   it('should hand each imported MCP server, skill and settings to its owner and leave them out of Runtimes files', async () => {
     // Arrange
