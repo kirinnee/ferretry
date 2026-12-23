@@ -441,7 +441,7 @@
 }
 
 /* Two bars beside each other in a narrow card: both say their reset on its own line, so no pair stands uneven. */
-@container fy-home (max-width: 899px) {
+@container fy-home (max-width: 1239px) {
   .fy-hm__logins .fy-usage-bar__words {
     flex-direction: column;
   }
