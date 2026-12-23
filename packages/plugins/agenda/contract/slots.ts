@@ -23,8 +23,10 @@ export interface AgendaConversationSlotProps {
   readonly ferret: string;
   /** The ask open above it (`A3`): what a message typed there is about. */
   readonly ask: string;
+  /** Its short title: the chip on the message box says the reply goes to it, and can be taken off. */
+  readonly topic?: string;
   /**
-   * Told when a message about the ask was accepted (what the owner wrote, the id it was queued under, what the
+   * Told when a message typed there was accepted (what the owner wrote, the id it was queued under, what the
    * transport made of it): the page marks the Inbox item replied. Absent: nobody is told.
    */
   readonly onReplied?: (sent: {
@@ -42,6 +44,15 @@ export interface AgendaConversationSlotProps {
   readonly answerForm?: () => void;
   /** A count the page bumps when a pick on the open form changes, so a "nothing to send" line goes away with it. */
   readonly formChanges?: number;
+  /**
+   * Told whether the message box can take words now (a stopped, unread or moved ferret takes none), at first and on every change: the page
+   * draws a box of its own for an answer in words only while it cannot.
+   */
+  readonly onUsable?: (usable: boolean) => void;
+  /** Told the words in the box, at first and on every change (a restored draft too): a quoted part makes them a question, not an answer. */
+  readonly onDraft?: (words: string) => void;
+  /** A count the page bumps when a part of the ask is asked about: a chip that was taken off is back, so the question names the ask. */
+  readonly asked?: number;
 }
 
 /** A narrowing for a contributing panel: the props are untyped at the shell, so the panel checks what it reads. */
