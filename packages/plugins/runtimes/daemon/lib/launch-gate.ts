@@ -1,8 +1,8 @@
 /**
  * What a runtime's login does to a Claude launch, answered to Ferrets through the hooks it offers: its compaction
- * trigger. It does NOT touch the login's environment: a project's `.claude` env wins over a login's, as it did in v4
- * before 4.291.9 (owner ruling, !A500), so nothing here pins a variable, reads a folder's settings or refuses a start
- * over one (docs/secrets.md).
+ * trigger, and for a key of another company the names of that company's models (`launch-model.ts`), as plain launch
+ * variables. A project's `.claude` env still wins over both, as it did in v4 before 4.291.9 (owner ruling, !A500): nothing
+ * here reads a folder's settings or refuses a start over one (docs/secrets.md).
  *
  * ONE checked snapshot per launch. A start, a restart, a revive, a move and an adoption all launch through Ferrets' one
  * `launchAttempt`, which is preceded by `start.decide`:
@@ -10,7 +10,7 @@
  * - `start.decide` ({@link LaunchGate.decide}) judges a START's own compaction trigger against the model's window, reads
  *   the published facts ONCE (one publication read) and KEEPS the snapshot it read, keyed by the ferret.
  * - `launch.parts` ({@link LaunchGate.parts}) takes that snapshot and contributes from it: the login's compaction
- *   trigger as a `compact` part. It reads NOTHING again.
+ *   trigger as a `compact` part and its model names as an `env` part. It reads NOTHING again.
  *
  * FAIL CLOSED. Facts that cannot be read refuse the start of a Claude ferret that names a runtime. The parts source is
  * REQUIRED (`LaunchPartSource.required`): if it has no checked snapshot for a launch it throws a
@@ -26,6 +26,7 @@ import {
 } from '@ferretry/core-ferrets/contract';
 import type { HookDecision } from '@ferretry/kernel/contract';
 import { type HarnessKind, kindOrUndefined } from './harness-kind.ts';
+import { CLAUDE_MODEL, resumedModel } from './launch-model.ts';
 import { FleetManifestUnreadableError } from './manifest-reading.ts';
 import { launchCompactAt, launchContextWindow, type ModelWindows } from './launch-compact-at.ts';
 
@@ -38,6 +39,8 @@ interface RuntimeLaunchFacts {
   readonly autoRefusal?: string;
   /** The account's default model and the context window its catalog declares per model: what caps a trigger. */
   readonly windows: ModelWindows;
+  /** The model variables a key login of another company needs (`launchModelEnvironment`); absent for every other login. */
+  readonly modelEnv?: Readonly<Record<string, string>>;
 }
 
 export interface RuntimeLaunchFactsSource {
@@ -70,6 +73,8 @@ export class LaunchGate {
        * answer that rejects or is undefined: the launch carries no `account` part and the channel stays off.
        */
       readonly organizationType?: (login: string) => Promise<string | undefined>;
+      /** The model a ferret last ran on, as its harness reported it: what a resumed conversation stays on. Absent or failing: not known. */
+      readonly lastModel?: (ferret: StartDecideInput['ferret']) => Promise<string | undefined>;
     },
   ) {}
 
@@ -117,6 +122,21 @@ export class LaunchGate {
     return { allow: true };
   };
 
+  /** The model variable of a resumed conversation that had moved to another of the runtime's models; nothing otherwise. */
+  async #resumed(
+    spec: Parameters<LaunchPartSource['parts']>[0],
+    windows: ModelWindows,
+  ): Promise<Readonly<Record<string, string>>> {
+    if (spec.model !== undefined || spec.harnessConversation === undefined) return {};
+    const reported = await this.deps.lastModel?.(spec.ferret).catch(() => undefined);
+    if (reported === undefined) return {};
+    const model = resumedModel(
+      reported,
+      windows.models.map(listed => listed.id),
+    );
+    return model === undefined ? {} : { [CLAUDE_MODEL]: model };
+  }
+
   /** The `launch.parts` source: the checked login's compaction trigger, from the snapshot. */
   readonly parts: LaunchPartSource = {
     required: true,
@@ -141,6 +161,9 @@ export class LaunchGate {
         spec.login === undefined ? undefined : await this.deps.organizationType?.(spec.login).catch(() => undefined);
       return [
         ...(at === undefined ? [] : [{ kind: 'compact' as const, at }]),
+        ...(facts.modelEnv === undefined
+          ? []
+          : [{ kind: 'env' as const, env: { ...facts.modelEnv, ...(await this.#resumed(spec, facts.windows)) } }]),
         ...(organizationType === undefined ? [] : [{ kind: 'account' as const, organizationType }]),
       ];
     },

@@ -654,7 +654,11 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           login,
           harnessKits(hook => ctx.hooks.provider(hook, PROFILE_COMPONENTS_KEY)),
         );
-      const launchGate = new LaunchGate({ source: launchFacts, organizationType });
+      const launchGate = new LaunchGate({
+        source: launchFacts,
+        organizationType,
+        lastModel: async ferret => (await ctx.needs.ferrets.launchFacts(ferret))?.model,
+      });
 
       return {
         routes: {

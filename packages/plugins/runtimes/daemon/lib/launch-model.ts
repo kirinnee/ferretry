@@ -1,0 +1,62 @@
+/**
+ * WHICH MODELS CLAUDE CODE ASKS FOR ON ANOTHER COMPANY'S KEY. Told nothing, it asks DeepSeek, GLM, MiniMax or OpenRouter for a
+ * Claude model. So every launch on such a key carries the names the runtime was published with (its manifest row): its own
+ * model, and the ones Claude Code uses by itself for small jobs and helpers (`/model opus|sonnet|haiku`, subagents).
+ *
+ * They are VARIABLES of the launch, never part of the ferret's record, so a start, a helper, a copy, a resume and a restart
+ * all get them, a ferret made before this too, and nobody seems to have picked a model. What names a model more closely still
+ * wins: the ferret's own (`--model`), and a profile's or a project's settings variables.
+ *
+ * RESUMING keeps the model the conversation is on: a person may have switched it (`/model`), and Claude Code goes back to it by
+ * itself, but not past a variable. So the variable names the switched model then ({@link resumedModel}); a model the company does
+ * not list (the Claude name an older ferret asked for) never comes back.
+ *
+ * A sign-in, a key of Claude's own maker, and Claude on a cloud (Bedrock, Vertex, Foundry) is left alone: only a login that sends
+ * Claude Code to another address (`ANTHROPIC_BASE_URL`) needs this.
+ *
+ * Pure.
+ */
+import { signInCatalogOf } from './harness-kind.ts';
+import type { FleetManifestAccount } from './manifest.ts';
+import { CLAUDE_TIER_VARIABLES } from './models/schema.ts';
+
+/** The variable that names Claude Code's model when no flag does. */
+export const CLAUDE_MODEL = 'ANTHROPIC_MODEL';
+const ADDRESS = 'ANTHROPIC_BASE_URL';
+const TIERS: readonly string[] = Object.values(CLAUDE_TIER_VARIABLES);
+
+/** The model variables a Claude launch of this runtime carries; `undefined` when it needs none. */
+export function launchModelEnvironment(
+  account: Pick<FleetManifestAccount, 'kind' | 'defaultModel' | 'launchEnv' | 'modelCatalog'>,
+): Readonly<Record<string, string>> | undefined {
+  const { kind, defaultModel, modelCatalog, launchEnv = {} } = account;
+  if (kind !== 'claude' || modelCatalog === undefined || modelCatalog.id === signInCatalogOf(kind)) return undefined;
+  if (!launchEnv[ADDRESS]) return undefined;
+  // A model the owner wrote on the login or in the profile wins over the runtime's default.
+  const model = launchEnv[CLAUDE_MODEL] || defaultModel;
+  return {
+    ...(model === null ? {} : { [CLAUDE_MODEL]: model }),
+    ...Object.fromEntries(Object.entries(launchEnv).filter(([name, value]) => TIERS.includes(name) && value !== '')),
+  };
+}
+
+/** A `[1m]`-style selector, which a company leaves out of the model it reports. */
+const SELECTOR = /\[[^\]]*\]$/u;
+/** OpenRouter's "newest of a family" (`~anthropic/claude-opus-latest`), which reports the model it stands for. */
+const NEWEST = /^~(.+-)latest$/u;
+
+/**
+ * The model of `listed` a conversation that last reported `reported` was on, spelled as the list has it, or `undefined` when the
+ * list has none like it.
+ */
+export function resumedModel(reported: string, listed: readonly string[]): string | undefined {
+  const bare = (id: string): string => id.replace(SELECTOR, '');
+  return (
+    listed.find(id => id === reported) ??
+    listed.find(id => bare(id) === bare(reported)) ??
+    listed.find(id => {
+      const family = NEWEST.exec(bare(id))?.[1];
+      return family !== undefined && reported.startsWith(family);
+    })
+  );
+}
