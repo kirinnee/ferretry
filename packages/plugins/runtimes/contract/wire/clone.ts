@@ -120,7 +120,7 @@ export type CloneReviewLogin = z.infer<typeof CloneReviewLoginSchema>;
  * The settings documents a copy merges key by key: three configuration files, and the machine's
  * `controls` (`agentControl.*`, `defaultRuntime`) as one keyed document.
  */
-export const CLONE_SETTINGS_DOCS = ['warden.yaml', 'learning.yaml', 'voice.yaml', 'controls'] as const;
+export const CLONE_SETTINGS_DOCS = ['warden.yaml', 'lessons.yaml', 'voice.yaml', 'controls'] as const;
 export const CloneSettingsDocSchema = z.enum(CLONE_SETTINGS_DOCS);
 export type CloneSettingsDoc = z.infer<typeof CloneSettingsDocSchema>;
 

@@ -2683,7 +2683,7 @@ intervalMinutes: 5
   async function apply(
     w: World,
     bundle: unknown,
-    settings: { path: 'warden.yaml' | 'learning.yaml' | 'voice.yaml' | 'controls'; text: string }[],
+    settings: { path: 'warden.yaml' | 'lessons.yaml' | 'voice.yaml' | 'controls'; text: string }[],
     settingsDecisions: Record<string, Record<string, 'take' | 'keep'>> | undefined,
     caller: ExecutorCaller | undefined,
   ): Promise<string> {
@@ -2804,24 +2804,24 @@ intervalMinutes: 5
   });
 
   it('should refuse a settings file the caller may not write, at review, at staging and at apply', async () => {
-    const own = files({ 'warden.yaml': WARDEN, 'learning.yaml': 'enabled: true\n' });
+    const own = files({ 'warden.yaml': WARDEN, 'lessons.yaml': 'enabled: true\n' });
     const w = await copied(own);
     const bundle = await sourceAt();
     const settings = [
       { path: 'warden.yaml' as const, text: withInterval(WARDEN, 10) },
-      { path: 'learning.yaml' as const, text: 'enabled: false\n' },
+      { path: 'lessons.yaml' as const, text: 'enabled: false\n' },
     ];
     const review = await w.service.reviewClone({ bundle: bundle as never, settings }, WITHOUT_WARDEN);
     should(review.settings.map(entry => [entry.path, entry.refused !== undefined, entry.keys.length])).deepEqual([
       ['warden.yaml', true, 0],
-      ['learning.yaml', false, 1],
+      ['lessons.yaml', false, 1],
     ]);
     should(review.settings[0]?.refused).containEql('may not change warden.yaml');
     const change = request(bundle, {
       reviewed: review.fingerprint,
       decisions: {},
       settings,
-      settingsDecisions: { 'warden.yaml': { intervalMinutes: 'take' }, 'learning.yaml': { enabled: 'take' } },
+      settingsDecisions: { 'warden.yaml': { intervalMinutes: 'take' }, 'lessons.yaml': { enabled: 'take' } },
     });
     const staged = await catalogRefusal(
       w.service.executors.clone.describe(change, callerFor(WITHOUT_WARDEN)),
@@ -2868,6 +2868,18 @@ intervalMinutes: 5
       },
     ]);
     should(own.writes).deepEqual([]);
+  });
+
+  it('should say nothing of a settings file the source does not have', async () => {
+    const w = await copied(files({ 'warden.yaml': WARDEN }), { configText: undefined });
+    const settings = [
+      { path: 'lessons.yaml' as const, text: '' },
+      { path: 'warden.yaml' as const, text: withInterval(WARDEN, 10) },
+    ];
+
+    const review = await w.service.reviewClone({ bundle: await sourceAt(), settings }, REMOTE);
+
+    should(review.settings.map(document => document.path)).deepEqual(['warden.yaml']);
   });
 
   it('should refuse every settings file when the daemon cannot say what the caller may do', async () => {
@@ -3008,7 +3020,7 @@ intervalMinutes: 5
     const w = await copied(own);
     const bundle = await sourceAt();
     const settings = [
-      { path: 'learning.yaml' as const, text: 'enabled: false\n' },
+      { path: 'lessons.yaml' as const, text: 'enabled: false\n' },
       { path: 'voice.yaml' as const, text: 'postProcessing:\n  provider: off\n' },
     ];
 
@@ -3032,7 +3044,7 @@ intervalMinutes: 5
     const w = await copied(own);
     const bundle = await sourceAt();
     const settings = [
-      { path: 'learning.yaml' as const, text: 'enabled: false\n' },
+      { path: 'lessons.yaml' as const, text: 'enabled: false\n' },
       { path: 'voice.yaml' as const, text: 'postProcessing:\n  provider: off\n' },
       { path: 'warden.yaml' as const, text: WARDEN },
     ];
@@ -3042,14 +3054,14 @@ intervalMinutes: 5
       'fleet_change_failed',
     );
 
-    should(own.writes.map(entry => entry.path)).deepEqual(['learning.yaml']);
+    should(own.writes.map(entry => entry.path)).deepEqual(['lessons.yaml']);
     should(failure.extra).deepEqual({
-      landed: ['learning.yaml'],
+      landed: ['lessons.yaml'],
       notLanded: ['voice.yaml', 'warden.yaml', 'the runtimes and fleet files'],
     });
     should(failure.message).containEql('no space left on device');
     should(failure.message).containEql(
-      'Part of this change was applied: learning.yaml. The rest was not: voice.yaml, warden.yaml, the runtimes and fleet files.',
+      'Part of this change was applied: lessons.yaml. The rest was not: voice.yaml, warden.yaml, the runtimes and fleet files.',
     );
   });
 
@@ -3135,7 +3147,7 @@ intervalMinutes: 5
     const w = await copied(own);
     const bundle = await sourceAt();
     const settings = [
-      { path: 'learning.yaml' as const, text: 'enabled: false\n' },
+      { path: 'lessons.yaml' as const, text: 'enabled: false\n' },
       { path: 'voice.yaml' as const, text: 'postProcessing:\n  provider: off\n' },
       { path: 'warden.yaml' as const, text: WARDEN },
     ];
@@ -3150,13 +3162,13 @@ intervalMinutes: 5
     const aborted = error as ApiError;
     should(aborted.status).equal(499);
     should(aborted.code).equal('request_aborted');
-    should(own.writes.map(entry => entry.path)).deepEqual(['learning.yaml']);
+    should(own.writes.map(entry => entry.path)).deepEqual(['lessons.yaml']);
     should(aborted.extra).deepEqual({
-      landed: ['learning.yaml'],
+      landed: ['lessons.yaml'],
       notLanded: ['voice.yaml', 'warden.yaml', 'the runtimes and fleet files'],
     });
     should(aborted.message).containEql(
-      'Part of this change was applied: learning.yaml. The rest was not: voice.yaml, warden.yaml, the runtimes and fleet files.',
+      'Part of this change was applied: lessons.yaml. The rest was not: voice.yaml, warden.yaml, the runtimes and fleet files.',
     );
     should(w.applied).deepEqual([]);
   });

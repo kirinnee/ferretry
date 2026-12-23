@@ -1062,7 +1062,7 @@ no file holds and no route returns.
   A skill's file that looks like it holds a key stays behind too. A copy adds such parts and never changes or removes one that
   is here already: a repeat copy says so on the item, and Replace leaves them where they are.
 - **Copy settings from another machine** (Settings › a machine › Runtimes › Export & copy, and New machine setup's
-  _Start from…_ step) runs in the browser, which holds both pairings. It reads `warden.yaml`, `learning.yaml`
+  _Start from…_ step) runs in the browser, which holds both pairings. It reads `warden.yaml`, `lessons.yaml`
   and `voice.yaml` from the source with `GET /v1/config/file`. **A first copy writes each here with
   `PUT /v1/config/file`** against this machine's current etag; **a repeat copy merges them key by key**
   (below). Either way the loosening rule applies exactly as to any other editor: a copied file that loosens (a
@@ -1076,7 +1076,7 @@ no file holds and no route returns.
   settings are not left to that field: they travel sealed, for one passkey on the source, in the same Copy
   ([secrets.md](secrets.md#sign-ins-are-not-copied-api-keys-are)); a sign-in never does.
 - **A repeat copy merges settings per key, never whole-file.** `POST /v1/fleet/clone/review` and
-  `clone.import` in `update` mode take the source's `warden.yaml`, `learning.yaml`, `voice.yaml` (as text; a file
+  `clone.import` in `update` mode take the source's `warden.yaml`, `lessons.yaml`, `voice.yaml` (as text; a file
   the source has none of is the empty text) and its **controls** (`agentControl.*`,
   `defaultRuntime`, as JSON) and compare them with this machine's own, key by key, against what the source held
   at the last copy (a record of digests: [design §3.8](design/account-model.md#the-last-copied-record)).

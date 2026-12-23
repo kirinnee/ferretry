@@ -505,7 +505,7 @@ describe('copy settings: a failed read is not an absent file', () => {
     const { root, calls } = await toReview(FIRST);
     const left = root.querySelector('[data-setup-note="copy-left-out"]');
     expect(left?.textContent).toContain('warden.yaml');
-    expect(left?.textContent).toContain('failed');
+    expect(left?.textContent).toContain('press Review the copy again');
     const request = calls.find(call => call.route === 'POST /v1/runtimes/clone/review')?.body as {
       settings: { path: string }[];
     };
@@ -518,7 +518,7 @@ describe('copy settings: a failed read is not an absent file', () => {
     const request = calls.find(call => call.route === 'POST /v1/runtimes/clone/review')?.body as {
       settings: { path: string; text: string }[];
     };
-    expect(request.settings.map(doc => doc.path)).toEqual(['warden.yaml', 'learning.yaml', 'voice.yaml', 'controls']);
+    expect(request.settings.map(doc => doc.path)).toEqual(['warden.yaml', 'lessons.yaml', 'voice.yaml', 'controls']);
   });
 });
 

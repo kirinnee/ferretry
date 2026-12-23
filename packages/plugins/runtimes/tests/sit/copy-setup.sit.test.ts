@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { type CloneBundle, CloneBundleSchema, CloneReviewSchema } from '../../contract/index.ts';
-import { copyChange, reviewRequest } from '../../app/features/fleet/setup/copy-model.ts';
+import { copyChange, reviewRequest, SETTINGS_FILES } from '../../app/features/fleet/setup/copy-model.ts';
 import { type FreshDaemon, startFreshDaemon } from '../support/fresh-daemon.ts';
 
 setDefaultTimeout(240_000);
@@ -124,6 +124,12 @@ describe('copying a setup to an empty computer (SIT)', () => {
         >;
       expect(await file(to)).toEqual(await file(from));
     }
+  });
+
+  it('asks for settings files a computer really has', async () => {
+    // The page reads each of them from the source; one no computer knows is said to have failed, on every copy.
+    for (const name of SETTINGS_FILES)
+      expect(await ok(from, 'GET', `/v1/config/file?path=${name}`)).toMatchObject({ path: name });
   });
 
   it('says that nothing changed when nothing did', async () => {

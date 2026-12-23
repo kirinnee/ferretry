@@ -425,7 +425,7 @@ export function CopySettings({
                 <span key={entry.path} className="block" data-copy-left-out={entry.path}>
                   {entry.path}:{' '}
                   {entry.why === 'unread'
-                    ? `reading it from ${source.name} failed, so it is left out — it is not the same as a file that is not there. Review again to retry.`
+                    ? `${source.name} could not show this file just now, so it is left out. Go back and press Review the copy again. If it stays, look at the file on ${source.name}, in Settings › Files.`
                     : `${source.name} does not show the whole file, so it is left out rather than sent with a gap.`}
                 </span>
               ))}

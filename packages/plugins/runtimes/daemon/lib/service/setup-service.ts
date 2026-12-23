@@ -181,7 +181,7 @@ interface UpdateAnalysis {
 const SETTINGS_STAY = 'Stays there: these settings are not copied yet. Set them here yourself.';
 
 /** The singleton each settings file is, for judging what a write would loosen. */
-const SETTINGS_KIND = { 'warden.yaml': 'warden', 'learning.yaml': 'learning', 'voice.yaml': 'voice' } as const;
+const SETTINGS_KIND = { 'warden.yaml': 'warden', 'lessons.yaml': 'learning', 'voice.yaml': 'voice' } as const;
 
 /**
  * This machine's configuration files as a copy reads and writes them: the door `PUT /v1/config/file` is.
@@ -308,7 +308,7 @@ export interface FleetSetupServiceDeps {
   };
   /**
    * The configuration files a settings merge reads and writes. Absent on a machine wired without them: a copy
-   * that carries `warden.yaml`, `learning.yaml` or `voice.yaml` is then refused rather than half applied.
+   * that carries `warden.yaml`, `lessons.yaml` or `voice.yaml` is then refused rather than half applied.
    */
   readonly configFiles?: CloneConfigFiles;
   /** Reads and edits a settings file's YAML text, keeping its comments. Needed with `configFiles`. GAP(kernel): the config layer's. */
@@ -1193,7 +1193,9 @@ export class FleetSetupService {
       source,
       record,
       known: base !== undefined,
-      settingsStay: files !== undefined ? [] : sent.map(document => document.path),
+      // One the source does not have is sent as the empty text: nothing stays there.
+      settingsStay:
+        files !== undefined ? [] : sent.flatMap(document => (document.text.trim() === '' ? [] : [document.path])),
       ...(settings === undefined ? {} : { settings }),
     };
   }

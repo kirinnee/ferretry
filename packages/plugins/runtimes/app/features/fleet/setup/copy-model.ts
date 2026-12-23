@@ -29,7 +29,7 @@ import type {
 } from '../../../../contract/index.ts';
 
 /** The settings documents a copy reads from a source's files. */
-export const SETTINGS_FILES = ['warden.yaml', 'learning.yaml', 'voice.yaml'] as const;
+export const SETTINGS_FILES = ['warden.yaml', 'lessons.yaml', 'voice.yaml'] as const;
 
 /** One of the source's settings files as `GET /v1/config/file` answered. */
 export interface SourceSettingsRead {
@@ -267,7 +267,7 @@ export const decisionsFor = (
 /** The settings a copy offers, by the name a person knows them by. */
 const SETTINGS_LABEL: Readonly<Record<CloneSettingsText['path'], string>> = {
   'warden.yaml': 'Warden',
-  'learning.yaml': 'Lessons (learning)',
+  'lessons.yaml': 'Lessons',
   'voice.yaml': 'Voice',
   controls: 'Agent controls',
 };
