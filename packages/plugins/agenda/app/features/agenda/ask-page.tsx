@@ -43,6 +43,7 @@ import { noteAnswered } from '../../lib/answered-notice.ts';
 import { NOT_SURE } from '../../lib/answer-words.ts';
 import { type AskAnswer, askAnswers, descriptionTextTarget, notNeededBody, snoozeBody } from '../../lib/ask-answer.ts';
 import { pacificMoment } from '../../lib/ask-time.ts';
+import { heldChangeHref, isHeldChange, OPEN_HELD_LABEL } from '../../lib/held-change.ts';
 import { laterUntil, useSortPreferences } from '../../lib/sort-preferences.ts';
 import {
   aboutOf,
@@ -178,6 +179,7 @@ export function AskPage({
   leaves = true,
 }: AskPageProps) {
   const { row, read, reload } = useAsk(runtime, id);
+  const { navigate } = useRouter();
   const names = useSyncExternalStore(runtime.names.subscribe, runtime.names.getSnapshot, runtime.names.getSnapshot);
   useEffect(() => {
     void runtime.names.read(runtime.client);
@@ -452,8 +454,12 @@ export function AskPage({
   );
   const details = new Map((shown?.options ?? []).map(option => [option.label, option.description]));
   const readyRound = agenda && round.kind === 'ready' ? round.round : undefined;
-  const choices: readonly AskChoice[] =
-    readyRound !== undefined && open
+  /** A held configuration change is opened, never answered here: one button, to its card in Settings › Files. */
+  const heldChange =
+    open && subject !== undefined && isHeldChange({ raiser: subject.raiser, raiseKey: shown?.raiseKey });
+  const choices: readonly AskChoice[] = heldChange
+    ? [{ key: 'open-held', label: OPEN_HELD_LABEL, primary: true, onPress: () => navigate(heldChangeHref(daemon)) }]
+    : readyRound !== undefined && open
       ? roundChoices(readyRound, reply => {
           // In a deck a round's own Later carries a time too (the deck's default), never the daemon's 14 days.
           if (reply.type !== 'later') void choose(readyRound, reply);
@@ -543,7 +549,8 @@ export function AskPage({
         onSkip={onSkip ?? onBack}
       />
     ) : undefined;
-  const after = readyRound?.agenda.rounds.at(-1)?.after;
+  // Nothing is replied to a held change, so no "After you reply" line.
+  const after = heldChange ? undefined : readyRound?.agenda.rounds.at(-1)?.after;
   const note = (
     <>
       {inWords !== undefined && !ownBox && sendable ? (

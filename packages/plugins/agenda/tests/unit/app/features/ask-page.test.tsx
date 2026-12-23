@@ -208,6 +208,25 @@ describe('answering an ask', () => {
     expect(labels(root)).toEqual(['Red', 'Blue']);
   });
 
+  it('offers a held change only Open in Settings, never Allow or Refuse, and keeps Skip, Later and Not needed', async () => {
+    const options = [{ label: 'Allow' }, { label: 'Refuse' }];
+    const held = await open(
+      setup({ type: 'choice', options, raiser: 'kernel', raiseKey: 'config-held:0a1b2c' } as never),
+    );
+    expect(labels(held)).toEqual(['Open in Settings']);
+    expect([...held.querySelectorAll('.fy-ask-page__tools button')].map(b => b.textContent)).toEqual([
+      'Skip',
+      'Later',
+      'Not needed',
+    ]);
+  });
+
+  it('keeps Allow and Refuse on a choice that only looks like a held change', async () => {
+    const options = [{ label: 'Allow' }, { label: 'Refuse' }];
+    const other = await open(setup({ type: 'choice', options, title: 'Held change to x.yaml' } as never));
+    expect(labels(other)).toEqual(['Allow', 'Refuse']);
+  });
+
   it('sends an answer once through the machine’s answer route, and says Sent', async () => {
     const table = setup({ from: 'ferret-1' });
     let left = 0;
@@ -418,6 +437,27 @@ it('mounts MCP’s before-bed rows on a machine ask without inventing a ferret s
   expect(mounted.container.querySelector('.fy-ask-page__meta')).toBeNull();
 });
 
+it('keeps the ordinary Approve and Reject beside Accounts’ informational link-again card', async () => {
+  const world = askWorld();
+  world.daemon.asks.A1 = full(1, {
+    type: 'permission',
+    raiser: 'accounts',
+    raiseKey: 'accounts.identity-relink:s1:id1:2026-12-23T00:00:00.000Z',
+  } as never);
+  const table = tableOf(world);
+  const drawn: Record<string, unknown>[] = [];
+  mounted = await mount(
+    <ShellContext.Provider value={shellWithInputOwner(drawn, 'accounts', 'ask:sign-in-approval')}>
+      <RouterProvider>
+        <AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />
+      </RouterProvider>
+    </ShellContext.Provider>,
+  );
+  await spin();
+  expect(mounted.container.querySelector('[data-probe-input-form]')).not.toBeNull();
+  expect(labels(mounted.container)).toEqual(['Approve', 'Reject']);
+});
+
 describe('MCP’s repository-files approval on the page', () => {
   const repoAsk = (over: Record<string, unknown> = {}) =>
     full(1, {
@@ -599,6 +639,35 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
   };
   const answers = (table: ReturnType<typeof tableOf>) =>
     table.world.daemon.asked.filter(each => each.route === 'POST /v1/agendas/:id/answer');
+
+  it('says "Where we are" only when its words differ from what this is about', async () => {
+    const same = {
+      ...SPEC_ROUND,
+      agenda: { ...SPEC_ROUND.agenda, whereWeAre: ' ' + SPEC_ROUND.agenda.premise.toUpperCase() + ' ' },
+    };
+    const root = await open(setup(same), 'A9');
+    expect(root.textContent).toContain('What this is about');
+    expect(root.textContent).not.toContain('Where we are');
+    const other = await open(setup(), 'A9');
+    expect(other.textContent).toContain('Where we are');
+  });
+
+  it('draws a held change with no "After you reply" line, since nothing is replied', async () => {
+    const world = askWorld();
+    world.daemon.asks.A9 = full(9, {
+      type: 'agenda',
+      from: undefined,
+      about: { kind: 'machine' },
+      raiser: 'kernel',
+      raiseKey: 'config-held:0a1b2c',
+    } as never);
+    world.daemon.agendas.A9 = SPEC_ROUND;
+    const root = await open(tableOf(world), 'A9');
+    expect(root.textContent).not.toContain('After you reply');
+    expect(labels(root)).toEqual(['Open in Settings']);
+    const board = await open(setup(), 'A9');
+    expect(board.textContent).toContain('After you reply');
+  });
 
   it('draws the spec approval’s words, its choices with the recommended one marked, why and the linked task', async () => {
     const root = await open(setup(), 'A9');

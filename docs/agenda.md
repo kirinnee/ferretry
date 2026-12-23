@@ -46,7 +46,12 @@ Nothing is stored twice: every place reads what the daemon already holds.
   yet, so a non-input Request opens its page, not the modal. A journey step "approve in the modal" therefore cannot be met for
   an agenda Request until the modal lists them. When E24's `place` field lands, `isRequest` becomes `place === 'request'`.
 - **Inbox.** A row acts in place: the answer it can give with one tap and no words (Approve for a permission, Got it for a notice,
-  Done for a task) is on its face, never behind a swipe, and goes through the one answer path once. An agenda row offers Got it
+  Done for a task) is on its face, never behind a swipe, and goes through the one answer path once. The approval of a
+  repository's commands says **Review** and opens the page that shows them: it is never approved unseen. **One rule decides it**
+  (`app/lib/answer-acts.ts`, replacing MCP's single case): a row gives a one-tap answer only when its raiser acts on it, an ALLOW list
+  (a ferret's own asks, and tools, warden, board, conversation's questions, git-accounts, create, each with the code that reads the
+  answer); a notice keeps Got it from anybody; every other row says **Open** (an approval or a held change: **Review**), so a raiser
+  nobody thought of gets Open, never Approve. Accounts' link-again ask keeps the ordinary Approve and Reject on its page beside its panel. An agenda row offers Got it
   (a got-it round) or Use default (a choice whose writer named a default). A form, or a choice with no default, opens its own page.
   **Later fits every open round** (the owner, 2026-12-23: Later works on everything; it replaces "this round asks for choice; the reply is later"):
   the owner's `later` parks a choice, a got-it and a form like any other, the round is not used up (it is the same question when it
@@ -952,6 +957,12 @@ A held edit no longer waits for a ferret to tell the owner. The daemon raises ON
   the held change: **Allow** calls `POST /v1/config/confirm` and **Refuse** calls `POST /v1/config/discard`, so Allow gets
   exactly the Gate check and `loosen-config` passkey Settings › Files gets. A stale etag says the change moved and reads again.
   An agent credential confirms and discards nothing, and no route takes an Asks answer to either.
+- **A held change is opened, never answered in the agenda** (lizzette, 2026-12-23; replaces the older Allow and Refuse on its
+  page, rows and deck). Its page, its row and its deck panel show ONE button, **Open in Settings**, which opens the panel in
+  Settings › Files of that machine; its row says Review. What it changes stays readable on the page, and Skip, Later and X work
+  as everywhere. It is told by who raised it (`kernel`) and its raise-key prefix (`config-held:`), never by its title
+  (`app/lib/held-change.ts`, one function for all three). GAP: an older open page or the command line can still answer the item
+  (the answer changes nothing); the machine does not refuse it, because the kernel's port has no source to refuse with.
 - **When Asks is off,** nothing is raised, and a ferret's `config_write` answer keeps telling it to ask the owner itself.
 
 Declared gaps: the Request's own text keeps the sentences and author it was raised with when the owner's own save keeps it (the
