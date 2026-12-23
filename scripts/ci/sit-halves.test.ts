@@ -67,7 +67,7 @@ test('the SIT files are exactly the test files Bun collects with the SIT bunfig,
     m => m[1] as string,
   );
   expect(ignore.length).toBeGreaterThan(0);
-  const matchers = ignore.filter(pattern => pattern.endsWith('/**')).map(pattern => pattern.slice(2, -2));
+  const matchers = ignore.filter(pattern => pattern.endsWith('/**')).map(pattern => pattern.slice(3, -3));
   const collected: string[] = [];
   const walk = (dir: string): void => {
     for (const entry of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
