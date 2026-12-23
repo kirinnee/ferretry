@@ -67,6 +67,7 @@ export function AgendaRoundForm({
   disabled,
   sending,
   wordsStay,
+  taken,
   onSend,
 }: {
   readonly round: AgendaRound;
@@ -76,18 +77,25 @@ export function AgendaRoundForm({
   readonly disabled: boolean;
   readonly sending: boolean;
   readonly wordsStay: boolean;
+  /** The answer was accepted: the kept picks are let go. */
+  readonly taken: boolean;
   readonly onSend: (reply: FormReply) => void;
 }) {
   const { action } = round;
   if (action.type !== 'form') return null;
+  // One slot a ROUND (its place in the thread), never one an ask: a raiser that adds a next round of the same shape must find a blank form,
+  // while a rewrite of the SAME round keeps its slot (and `restoreDraft` keeps the answers of the fields that did not change).
+  const slot = `${daemon}/${round.id}/form/${round.agenda.rounds.length}`;
   return (
     <AskForm
       disabled={disabled}
       fields={action.fields}
-      keptKey={`${daemon}/${round.id}/form`}
+      key={slot}
+      keptKey={slot}
       onSend={onSend}
       owner={owner}
       sending={sending}
+      taken={taken}
       wordsStay={wordsStay}
     />
   );

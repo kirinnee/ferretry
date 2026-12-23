@@ -56,11 +56,39 @@ describe('what is kept', () => {
     const draft = { region: 'EU', alerts: ['Page'], restart: 'Yes' };
     const kept = readKept(keepForm(FIELDS, draft));
     const rewritten = [
-      { id: 'region', type: 'one', label: 'Where?', options: [{ label: 'EU' }, { label: 'US' }] },
+      { id: 'region', type: 'one', label: 'Which region?', options: [{ label: 'EU' }, { label: 'US' }] },
       { id: 'alerts', type: 'many', label: 'Which alerts?', options: [{ label: 'Page' }, { label: 'SMS' }] },
       { id: 'restart', type: 'text', label: 'Restart?' },
     ] as unknown as readonly FormField[];
     expect(restoreDraft(rewritten, kept)).toEqual({ draft: { region: 'EU' }, changed: true });
+  });
+
+  it('treats the same field with another question as another field: Delete it? turned Keep it? keeps no Yes', () => {
+    const ask = (label: string) => [{ id: 'gone', type: 'yesno', label }] as unknown as readonly FormField[];
+    const kept = readKept(keepForm(ask('Delete it?'), { gone: 'Yes' }));
+    expect(restoreDraft(ask('Delete it?'), kept)).toEqual({ draft: { gone: 'Yes' }, changed: false });
+    expect(restoreDraft(ask('Keep it?'), kept)).toEqual({ draft: {}, changed: true });
+  });
+
+  it('treats an option whose label stayed but whose meaning changed as another option', () => {
+    const before = [
+      {
+        id: 'pick',
+        type: 'one',
+        label: 'Which?',
+        options: [{ label: 'Use existing', description: 'the old bucket' }, { label: 'New' }],
+      },
+    ] as unknown as readonly FormField[];
+    const after = [
+      {
+        id: 'pick',
+        type: 'one',
+        label: 'Which?',
+        options: [{ label: 'Use existing', description: 'the staging bucket' }, { label: 'New' }],
+      },
+    ] as unknown as readonly FormField[];
+    const kept = readKept(keepForm(before, { pick: 'Use existing' }));
+    expect(restoreDraft(after, kept)).toEqual({ draft: {}, changed: true });
   });
 
   it('says nothing changed when nothing had been answered', () => {

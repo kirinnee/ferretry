@@ -74,9 +74,18 @@ export const withAnswer = (draft: FormDraft, id: string, answer: string | readon
 
 // ─── what is kept, and what survives a rewritten round ───────────────────────────────────────────────────────
 
-/** What identifies a field for keeping its answer: id, type and options, never its words. */
+/**
+ * What identifies a field for keeping its answer: id, type, the QUESTION (its label and short name: "Delete it?" turned "Keep it?" keeps
+ * a Yes that now means the opposite) and the options WITH what each one means (a label that stayed over a changed explanation is another option).
+ */
 const fieldShape = (field: FormField): string =>
-  JSON.stringify([field.id, field.type, field.type === 'yesno' ? YES_NO : optionsOf(field)]);
+  JSON.stringify([
+    field.id,
+    field.type,
+    field.label,
+    field.name ?? null,
+    field.type === 'yesno' ? YES_NO : (field.options ?? []).map(option => [option.label, option.description ?? null]),
+  ]);
 
 /** The draft with the round it was made for, so a rewritten round can be told from the same one. */
 export interface KeptForm {

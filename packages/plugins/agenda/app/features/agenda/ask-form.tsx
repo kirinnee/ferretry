@@ -40,6 +40,8 @@ export interface AskFormProps {
   readonly sending: boolean;
   /** Words wait in the message box. They do not travel with a form; the form says they stayed. */
   readonly wordsStay: boolean;
+  /** The machine has taken this form: what was kept for it is let go, so it can never come back under a reused place. */
+  readonly taken?: boolean;
   readonly onSend: (reply: FormReply) => void;
 }
 
@@ -99,7 +101,8 @@ function Options({
   readonly change: (next: FormDraft) => void;
 }) {
   const { labels, details, recommended } = shapeOf(field);
-  const held = draft[field.id];
+  // Own properties only: a field may be named `constructor` or `toString`, and an inherited function is never an answer.
+  const held = Object.hasOwn(draft, field.id) ? draft[field.id] : undefined;
   if (field.type === 'text') {
     return (
       <GrowBox
@@ -183,8 +186,11 @@ function Options({
   );
 }
 
-export function AskForm({ fields, owner, keptKey, disabled, sending, wordsStay, onSend }: AskFormProps) {
+export function AskForm({ fields, owner, keptKey, disabled, sending, wordsStay, taken = false, onSend }: AskFormProps) {
   const [raw, write] = useKept<string>(owner, keptKey);
+  useEffect(() => {
+    if (taken) write(() => '');
+  }, [taken, write]);
   const restored = restoreDraft(fields, readKept(raw));
   const { draft } = restored;
   /** The words said once: the round was rewritten while answers were kept. */
