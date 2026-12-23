@@ -45,11 +45,14 @@ export function useLiveSpend(client: UsageClient, subject: string | undefined): 
     if (subject === undefined) return;
     setSpend({ kind: 'loading' });
     let running = true;
+    let lastText: string | undefined;
     // One loop reads for this card: the daemon's "something moved" event brings the next read forward (at most one per 2.5 s, and
     // never over 2 % of the time spent reading). Events only make it faster: the timer is today's 10 s while a ferret runs, and a
     // minute only where nothing runs and the feed is connected.
     const loop = new PacedLoop({
       costly: true,
+      // An event read that found nothing new may have come before the daemon re-read the file: one more read, a gap later.
+      confirmUnchanged: true,
       // Events only make the card FASTER: while a ferret runs the timer keeps today's 10 s, and the slow minute is for a card where
       // nothing runs.
       fallbackMs: () =>
@@ -60,10 +63,14 @@ export function useLiveSpend(client: UsageClient, subject: string | undefined): 
           idleMs: LIVE_COST_POLL_MS,
         }),
       read: async signal => {
+        let changed = true;
         try {
           const cost = await fetchLiveCost(client, subject, signal);
           if (signal.aborted) return readOk(false, false);
           running = cost.sessions.some(session => session.state !== 'stopped');
+          const text = JSON.stringify(cost);
+          changed = text !== lastText;
+          lastText = text;
           setSpend(previous =>
             previous.kind === 'read' && JSON.stringify(previous.cost) === JSON.stringify(cost)
               ? previous
@@ -73,7 +80,7 @@ export function useLiveSpend(client: UsageClient, subject: string | undefined): 
           if (!signal.aborted) setSpend({ kind: 'unavailable' });
           return readFailed;
         }
-        return readOk(true, false);
+        return readOk(changed, false);
       },
     });
     loop.start();

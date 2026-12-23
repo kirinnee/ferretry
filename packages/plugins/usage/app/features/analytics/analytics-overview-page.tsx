@@ -20,10 +20,6 @@ import type { LiveCost } from '../../../contract/index.ts';
 import { budgetAmountWords } from '../../../contract/budget.ts';
 import { listenFor, PacedLoop, readFailed, readOk } from '../live/paced-loop.ts';
 
-/** One whole Insights read is about 583 KB (32 requests, measured in docs/insights-refresh.md). */
-const INSIGHTS_WHOLE_BYTES = 583_000;
-/** What events may add a minute to what the page reads on its own: 10 % of one whole read. */
-const INSIGHTS_EVENT_BYTES_PER_MINUTE = INSIGHTS_WHOLE_BYTES / 10;
 import { Segmented } from '../../shell/segmented.tsx';
 import { MetricSplit } from './analytics-cost-rows.tsx';
 import { SplitDonut } from './analytics-cool.tsx';
@@ -375,13 +371,10 @@ export function AnalyticsOverviewPage({
     return done;
   }, [range, readCosts, readWindow, refreshKey, timeZone]);
   // "Running now" alone: one cheap read of what the running ferrets cost (/v1/usage/cost), no day of figures.
-  const runningBytes = useRef(0);
   const refreshRunning = useCallback(async (): Promise<boolean> => {
     if (requestCost === undefined) return false;
     const key = refreshKeyRef.current;
     const read = await readCosts();
-    // How much this read brought: the loop spaces the next one by it (its allowance is a part of one whole read a minute).
-    runningBytes.current = JSON.stringify(read ?? []).length;
     if (!visibleRef.current || refreshKeyRef.current !== key) return false;
     let changed = false;
     setCosts(previous => {
@@ -412,16 +405,16 @@ export function AnalyticsOverviewPage({
           }
         },
       });
-      // No timer of its own: the whole read above renews the line every minute. Events only bring it forward, and what they may add is
-      // 10 % of one whole read a minute (one "Running now" read with 60 running ferrets is about 36 KB).
+      // No timer of its own: the whole read above renews the line every minute. Events only bring it forward.
       const running = new PacedLoop({
-        costly: true,
-        eventBytesPerMinute: INSIGHTS_EVENT_BYTES_PER_MINUTE,
+        // The "Running now" read is one small answer, and an event only comes when something moved: it reads at once, at most every
+        // 2.5 s, and once more 3 s later when the first read found nothing new (the daemon may not have re-read the file yet).
+        confirmUnchanged: true,
         fallbackMs: () => undefined,
         read: async () => {
           try {
             const changed = await refreshRunning();
-            return { ...readOk(changed, false), bytes: runningBytes.current };
+            return readOk(changed, false);
           } catch {
             return readFailed;
           }
