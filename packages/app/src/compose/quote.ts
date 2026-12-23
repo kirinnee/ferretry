@@ -72,12 +72,25 @@ export interface ReplaceDraftOptions {
   readonly note?: string;
 }
 
+/**
+ * How sending the files of the box ALONE went (an answer's files go before the answer, as one ordinary message): `none` there were none
+ * (or a place stands in the box too), `sent` they are with the ferret and the box let them go, `waiting` the device keeps them for the
+ * connection and the box let them go (they will arrive once; do not send them again), `refused` they did not go and stay in the box.
+ */
+export type FilesFirst =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'sent' }
+  | { readonly kind: 'waiting' }
+  | { readonly kind: 'refused'; readonly words: string };
+
 /** A mounted composer, addressable by the daemon and ferret it belongs to. */
 export interface ComposerQuoteTarget extends DaemonFerretScope {
   /** The draft the composer currently holds. */
   readonly draft: () => string;
   /** Whether it holds more than words (a file, a place): something only a message carries, never the words of an answer. */
   readonly holdsMore?: () => boolean;
+  /** Sends the files of the box as ONE message with `message` as its words; the draft is not touched. */
+  readonly sendFiles?: (message: string) => Promise<FilesFirst>;
   /**
    * Replace the draft, then focus and put the caret at the end of it. With `{ focus: false }` the draft changes and NOTHING else
    * does: focus and the caret stay where they were, so a keystroke the person meant for something else never lands here.

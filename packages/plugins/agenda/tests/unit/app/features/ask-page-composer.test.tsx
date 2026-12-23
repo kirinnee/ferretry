@@ -5,7 +5,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { registerComposerQuoteTarget } from '@ferretry/app';
+import { type FilesFirst, registerComposerQuoteTarget } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, ShellContext } from '@ferretry/app/testing';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { type ReactNode, useEffect } from 'react';
@@ -28,6 +28,9 @@ interface Box {
   usable: boolean | null;
   focused: number;
   props: Record<string, unknown>;
+  /** How sending the box's files alone ends; the messages it was asked to send. */
+  filesOut: FilesFirst | undefined;
+  filesSent: string[];
 }
 
 let mounted: Mounted | null = null;
@@ -64,13 +67,28 @@ const open = async (
     world.daemon.children['A1/tabs'] = tabsPage(tabs.map(tab => ({ tab: tab.name, body: tab.body })));
   await before?.(table);
   const daemonId = table.runtime.connection.daemonId;
-  const box: Box = { draft: '', more: false, closed: 0, usable, focused: 0, props: {} };
+  const box: Box = {
+    draft: '',
+    more: false,
+    closed: 0,
+    usable,
+    focused: 0,
+    props: {},
+    filesOut: undefined,
+    filesSent: [],
+  };
   release = registerComposerQuoteTarget({
     daemonId,
     ferretId: FERRET,
     item: 'A1',
     draft: () => box.draft,
     holdsMore: () => box.more,
+    sendFiles: async message => {
+      box.filesSent.push(message);
+      const out: FilesFirst = box.filesOut ?? { kind: 'none' };
+      if (out.kind === 'sent' || out.kind === 'waiting') box.more = false;
+      return out;
+    },
     replaceDraft: (next, options) => {
       box.draft = next;
       if (options?.focus !== false) box.focused += 1;
@@ -504,6 +522,53 @@ describe('the composer under an open ask', () => {
     await click(choice.root, '[data-recommended]');
     expect(choice.root.querySelector('[data-ask-hint]')?.textContent).toContain('words only');
     expect([...question.posts(), ...choice.posts()]).toEqual([]);
+  });
+
+  it('an answer with files: the files go first as one message that names the item, then the answer, and never twice', async () => {
+    const choice = await open(CHOICE);
+    choice.box.more = true;
+    choice.box.filesOut = { kind: 'sent' };
+    await click(choice.root, '[data-recommended]');
+    expect(choice.box.filesSent).toEqual(['Files for my answer to ^A1, which follows.']);
+    expect(choice.posts()).toHaveLength(1);
+    expect(choice.box.more).toBe(false);
+  });
+
+  it('files that do not go stop the answer: nothing is answered, the files stay, and it says why', async () => {
+    const choice = await open(CHOICE);
+    choice.box.more = true;
+    choice.box.filesOut = {
+      kind: 'refused',
+      words: 'The files did not go, so nothing was answered. The ferret is not taking files.',
+    };
+    await click(choice.root, '[data-recommended]');
+    expect(choice.posts()).toEqual([]);
+    expect(choice.box.more).toBe(true);
+    expect(choice.root.querySelector('[data-ask-hint]')?.textContent).toContain(
+      'The files did not go, so nothing was answered.',
+    );
+    expect(choice.root.querySelector('[data-ask-hint]')?.textContent).toContain('The ferret is not taking files.');
+  });
+
+  it('files kept for the connection stop the answer too: they arrive once, so the box lets them go', async () => {
+    const choice = await open(CHOICE);
+    choice.box.more = true;
+    choice.box.filesOut = { kind: 'waiting' };
+    await click(choice.root, '[data-recommended]');
+    expect(choice.posts()).toEqual([]);
+    expect(choice.root.querySelector('[data-ask-hint]')?.textContent).toContain('wait for the connection');
+    expect(choice.box.more).toBe(false);
+  });
+
+  it('an answer the machine refuses after the files went says they are with the ferret, and a second press sends no file', async () => {
+    const choice = await open(CHOICE);
+    choice.box.more = true;
+    choice.box.filesOut = { kind: 'sent' };
+    choice.table.world.daemon.answer = { status: 409, code: 'closed', message: 'that ask is closed' };
+    await click(choice.root, '[data-recommended]');
+    expect(choice.root.textContent).toContain('The files are already with your ferret.');
+    await click(choice.root, '[data-recommended]');
+    expect(choice.box.filesSent).toHaveLength(1);
   });
 
   it('draws a box of its own for an answer in words when the ferret’s takes none', async () => {

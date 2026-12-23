@@ -132,6 +132,70 @@ describe('composer attachments', () => {
     run(() => composer.unmount());
   });
 
+  const attachOne = async (
+    composer: ReturnType<typeof mountComposer>['composer'],
+    strip: ReturnType<typeof mountComposer>['strip'],
+  ) => {
+    run(() => composer.root.findByProps({ 'data-composer-attach': '' }).props.onClick());
+    const files = composer.root
+      .findAllByType(ComposerAddMenu)[0]
+      ?.props.actions.find((entry: { key: string }) => entry.key === 'files');
+    run(() => files.onSelect());
+    run(() =>
+      composer.root
+        .findByProps({ type: 'file', accept: undefined })
+        .props.onChange({ currentTarget: { files: [png()], value: '' } }),
+    );
+    await settleUntil(() => strip()?.props.entries[0]?.status === 'ready', 'the upload to finish', runAsync);
+  };
+
+  test('a form card Send with a file: the file goes first as one message, then the form is answered', async () => {
+    let answered = 0;
+    const { composer, sent, strip, form } = mountComposer({
+      upload: async file => view('att_1', file),
+      allowEmptySend: true,
+      onFormSend: () => {
+        answered += 1;
+      },
+    });
+    await attachOne(composer, strip);
+    await runAsync(async () => form().props.onSubmit({ preventDefault() {} }));
+    expect(sent).toEqual([{ message: 'Files for my answer, which follows.', attachmentIds: ['att_1'], now: false }]);
+    expect(answered).toBe(1);
+    await settleUntil(
+      () => composer.root.findAllByType(PendingAttachmentStrip).length === 0,
+      'the files to leave the box',
+      runAsync,
+    );
+    // A second press has no file to send again.
+    await runAsync(async () => form().props.onSubmit({ preventDefault() {} }));
+    expect(sent).toHaveLength(1);
+    expect(answered).toBe(2);
+    run(() => composer.unmount());
+  });
+
+  test('a form card Send whose file does not go answers nothing and keeps the file', async () => {
+    let answered = 0;
+    const { composer, strip, form } = mountComposer({
+      upload: async file => view('att_1', file),
+      api: {
+        send: async () => {
+          throw new DaemonCallError(400, 'invalid', 'an attached file could not be handed to the agent');
+        },
+      },
+      allowEmptySend: true,
+      onFormSend: () => {
+        answered += 1;
+      },
+    });
+    await attachOne(composer, strip);
+    await runAsync(async () => form().props.onSubmit({ preventDefault() {} }));
+    expect(answered).toBe(0);
+    expect(composer.root.findAllByType(PendingAttachmentStrip)).toHaveLength(1);
+    expect(JSON.stringify(composer.toJSON())).toContain('The files did not go, so nothing was answered.');
+    run(() => composer.unmount());
+  });
+
   test('a drop and a paste add files; text drags and text pastes stay the browser’s', async () => {
     const { composer, strip, form } = mountComposer({ upload: async file => view(`att_${file.name}`, file) });
     let prevented = 0;

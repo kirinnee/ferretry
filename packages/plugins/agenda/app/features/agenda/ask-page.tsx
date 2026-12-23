@@ -238,10 +238,41 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
 
   /** Set the moment a press starts, so a second press in the same frame (before the page redraws) sends nothing. */
   const giving = useRef(false);
-  const give = async (key: string, body: ReturnType<AskAnswer['body']>, said = ''): Promise<void> => {
+  /** Set when the files of this press are already with the ferret: a refused answer then says so, and a second press has no file to send. */
+  const filesWent = useRef(false);
+  /**
+   * THE FILES OF AN ANSWER GO FIRST, as one ordinary message that says whose answer follows (the box's own send, so the ferret reads the same
+   * path lines as for any message). Words typed go with the answer, never with that message. `false` means the answer must not go: the files
+   * did not go (they stay in the box), or a place stands in the box, or the device keeps them for the connection (then they arrive once).
+   * Later, Skip and Not needed are no answers: they never come here, and the files stay where they are.
+   */
+  const filesFirst = async (): Promise<boolean> => {
+    filesWent.current = false;
+    const box = composer();
+    if (box?.holdsMore?.() !== true) return true;
+    const out =
+      box.sendFiles === undefined
+        ? ({ kind: 'none' } as const)
+        : await box.sendFiles(`Files for my answer to ^${id}, which follows.`);
+    if (out.kind === 'none') setHint(HOLDS_MORE);
+    else if (out.kind === 'refused') setHint(out.words);
+    else if (out.kind === 'waiting')
+      setHint('The files wait for the connection and will arrive once. Answer after they have gone.');
+    else filesWent.current = true;
+    return out.kind === 'sent';
+  };
+  /** What a refused answer says when its files already went. */
+  const refusedWords = (failure: unknown): string =>
+    filesWent.current ? `${wordsOf(failure)} The files are already with your ferret.` : wordsOf(failure);
+  const give = async (key: string, body: ReturnType<AskAnswer['body']>, said = '', files = true): Promise<void> => {
     if (subject === undefined || giving.current) return;
     giving.current = true;
+    filesWent.current = false;
     setHint(null);
+    if (files && !(await filesFirst())) {
+      giving.current = false;
+      return;
+    }
     setPressed(key);
     setPhase({ kind: 'sending' });
     try {
@@ -253,7 +284,7 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
       setPhase({ kind: 'sent', maybe: outcome === 'maybe' });
       reload();
     } catch (failure) {
-      setPhase({ kind: 'refused', message: wordsOf(failure) });
+      setPhase({ kind: 'refused', message: refusedWords(failure) });
       // A changed ask is a usual reason for a refusal: what is on screen is read afresh.
       reload();
     } finally {
@@ -262,10 +293,6 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
   };
   /** Presses one answer with the words that are typed; an answer that needs words asks for them first, in the composer. */
   const press = (answer: AskAnswer): void => {
-    if (composer()?.holdsMore?.() === true) {
-      setHint(HOLDS_MORE);
-      return;
-    }
     const said = words();
     if (answer.needsText && said === '') {
       const box = composer();
@@ -277,10 +304,6 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
   };
   const choose = async (held: AgendaRound, reply: AgendaRoundReply, without = false): Promise<void> => {
     if (giving.current) return;
-    if (composer()?.holdsMore?.() === true) {
-      setHint(HOLDS_MORE);
-      return;
-    }
     if (words() !== '' && !without) {
       setHint(null);
       setHeldPick({ etag: held.etag, reply });
@@ -288,7 +311,13 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
     }
     setHeldPick(null);
     giving.current = true;
+    filesWent.current = false;
     setHint(null);
+    // Later is no answer: the files stay in the box.
+    if (reply.type !== 'later' && !(await filesFirst())) {
+      giving.current = false;
+      return;
+    }
     setPressed(reply.type === 'choice' ? reply.choice : reply.type);
     setPhase({ kind: 'sending' });
     try {
@@ -299,7 +328,7 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
     } catch (failure) {
       // Nothing is in flight any more: the same button can be pressed again, and the round is read afresh (a stale etag is why a reply is refused).
       setPressed(null);
-      setPhase({ kind: 'refused', message: wordsOf(failure) });
+      setPhase({ kind: 'refused', message: refusedWords(failure) });
       setRoundTurn(turn => turn + 1);
     } finally {
       giving.current = false;
@@ -599,7 +628,12 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
                         key: each.label,
                         label: each.label,
                         onPress: () =>
-                          void give(each.label, snoozeBody(shown, new Date(Date.now() + each.ms).toISOString())),
+                          void give(
+                            each.label,
+                            snoozeBody(shown, new Date(Date.now() + each.ms).toISOString()),
+                            '',
+                            false,
+                          ),
                       }))
                     : []
                 }
@@ -616,7 +650,7 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
                           return;
                         }
                         const said = shown.type === 'input' ? '' : words();
-                        void give('not-needed', notNeededBody(shown, said), said);
+                        void give('not-needed', notNeededBody(shown, said), said, false);
                       }
                     : undefined
                 }
