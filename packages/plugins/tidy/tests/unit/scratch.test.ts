@@ -144,6 +144,19 @@ describe('ScratchCollector', () => {
     expect(folders.removed).toEqual([]);
   });
 
+  test('keeps a folder when what is at a parent cannot be looked at', async () => {
+    const { folders, collector, stopped } = world();
+    stopped('s', `${ROOT}/p/q`);
+    folders.dir(`${ROOT}/p`).dir(`${ROOT}/p/q`).file(`${ROOT}/p/q/n`, 3);
+    const lstat = folders.lstat.bind(folders);
+    folders.lstat = async path => {
+      if (path === `${ROOT}/p`) throw new Error('EACCES');
+      return await lstat(path);
+    };
+    expect(await collector.sweep(true)).toEqual({ ferrets: 0, bytes: 0, failures: 0 });
+    expect(folders.removed).toEqual([]);
+  });
+
   test('keeps a folder holding a bare repository, and a live ferret above or below it keeps it too', async () => {
     const bare = world();
     bare.stopped('b', `${ROOT}/b`);
@@ -183,6 +196,67 @@ describe('ScratchCollector', () => {
     expect(await late.sweep(true)).toEqual({ ferrets: 0, bytes: 0, failures: 0 });
     expect(folders.removed).toEqual([]);
     expect(reads).toBe(2);
+  });
+
+  test('looks at the parents again right before deleting: a .git that appeared in a parent after the plan keeps the folder', async () => {
+    const { folders, collector, stopped } = world();
+    stopped('s', `${ROOT}/p/q`);
+    folders.dir(`${ROOT}/p`).dir(`${ROOT}/p/q`).file(`${ROOT}/p/q/n`, 3);
+    const list = folders.list.bind(folders);
+    let parentReads = 0;
+    folders.list = async path => {
+      const names = await list(path);
+      if (path !== `${ROOT}/p`) return names;
+      parentReads += 1;
+      // the plan reads the parent once; the look right before the act is the second read, and now a repository is there
+      return parentReads >= 2 ? [...names, '.git'] : names;
+    };
+    expect(await collector.sweep(true)).toEqual({ ferrets: 0, bytes: 0, failures: 0 });
+    expect(folders.removed).toEqual([]);
+    expect(parentReads).toBe(2);
+  });
+
+  test('looks inside the folder again before deleting: a .git, a new file or a fresh edit that appeared after the plan keeps it', async () => {
+    for (const change of ['git', 'added', 'fresh']) {
+      const { folders, ferrets, stopped } = world();
+      stopped('s', `${ROOT}/p/q`);
+      folders.dir(`${ROOT}/p/q`).file(`${ROOT}/p/q/n`, 3);
+      let reads = 0;
+      const list = ferrets.list.bind(ferrets);
+      const late = new ScratchCollector({
+        ferrets: {
+          list: async () => {
+            reads += 1;
+            if (reads === 2) {
+              if (change === 'git') folders.file(`${ROOT}/p/q/.git`, 1);
+              if (change === 'added') folders.file(`${ROOT}/p/q/new.ts`, 5);
+              if (change === 'fresh') folders.file(`${ROOT}/p/q/n`, 3, NOW);
+            }
+            return await list();
+          },
+        },
+        worktrees: folders,
+        nowMs: () => NOW,
+        config: () => ({ ...SCRATCH_DEFAULTS, enabled: true }),
+        record: async () => undefined,
+      });
+      expect(await late.sweep(true)).toEqual({ ferrets: 0, bytes: 0, failures: 0 });
+      expect(folders.removed).toEqual([]);
+    }
+  });
+
+  test('keeps a folder that sits behind a link, or is one: the recorded path is not where its files are', async () => {
+    const behind = world();
+    behind.stopped('s', `${ROOT}/ln/packages/app`);
+    behind.folders.link(`${ROOT}/ln`).dir(`${ROOT}/ln/packages/app`).file(`${ROOT}/ln/packages/app/new.ts`, 4);
+    expect(await behind.collector.sweep(true)).toEqual({ ferrets: 0, bytes: 0, failures: 0 });
+    expect(behind.folders.removed).toEqual([]);
+
+    const itself = world();
+    itself.stopped('s', `${ROOT}/ln`);
+    itself.folders.link(`${ROOT}/ln`).file(`${ROOT}/ln/new.ts`, 4);
+    expect(await itself.collector.sweep(true)).toEqual({ ferrets: 0, bytes: 0, failures: 0 });
+    expect(itself.folders.removed).toEqual([]);
   });
 
   test('a folder with no repository above or around it is still reclaimed, forced or not', async () => {
@@ -261,11 +335,12 @@ describe('ScratchCollector', () => {
     stopped('f1', `${ROOT}/f1`);
     folders.dir(`${ROOT}/f1`).file(`${ROOT}/f1/a`, 1).file(`${ROOT}/f1/b`, 2);
     const resolve = folders.resolve.bind(folders);
-    const seen = new Set<string>();
+    const seen = new Map<string, number>();
     folders.resolve = relative => {
-      // the plan resolves each child once; the deletion pass sees the second look at `a` fail
-      if (relative === `${ROOT}/f1/a` && seen.has(relative)) return resolve('../escape');
-      seen.add(relative);
+      // the plan resolves each child once and the look right before the act once more; the deletion pass sees the third look at `a` fail
+      const looks = (seen.get(relative) ?? 0) + 1;
+      seen.set(relative, looks);
+      if (relative === `${ROOT}/f1/a` && looks >= 3) return resolve('../escape');
       return resolve(relative);
     };
     const result = await collector.sweep();
