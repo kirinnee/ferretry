@@ -11,11 +11,15 @@
  * `lib/ferret-view.ts`), re-exported here under today's names so the files that read them change no import.
  */
 
-export { Button, cn, RouteLink, useDialogFocus } from '@ferretry/app/ui';
+export { Button, cn, ContextMenu, RouteLink, useDialogFocus } from '@ferretry/app/ui';
 export {
   browserListRefreshEnvironment,
+  composeQuotedDraft,
+  composerQuoteTarget,
   databaseName,
+  daemonFerretScope,
   daemonOfClient,
+  NeedLine,
   openRequest,
   ListRefresh,
   type ListRefreshEnvironment,
@@ -26,8 +30,12 @@ export {
   RECORD_FORMAT,
   RendererView,
   useAppHook,
+  useNeeds,
   useFerretWorkspace,
   useSlotHasUsablePanels,
+  useSlotPanelUsable,
+  isOfNow,
+  useAnswersSince,
   useReferenceSurface,
   useProjectReferences,
   useHarnessPromptCards,

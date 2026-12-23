@@ -11,7 +11,7 @@ import type { FerretState } from '@ferretry/core-ferrets/contract';
 import type { z } from 'zod';
 import {
   DEFAULT_WARDEN_CONFIG,
-  WARDEN_AUTO_MOVE_TRIGGERS,
+  type WARDEN_AUTO_MOVE_TRIGGERS,
   WARDEN_GUARD_THRESHOLD_RANGE,
   WARDEN_LEAVE_DURATIONS,
   WARDEN_SWEEP_INTERVALS,
@@ -27,7 +27,6 @@ import {
   type WardenLeaveDurationSchema,
   type WardenLoginViewSchema,
   type WardenMayActAloneSchema,
-  type WardenTriageReasonSchema,
   type WardenVerdictKindSchema,
   type WardenAnomalyKindSchema,
   type WardenActionTallySchema,
@@ -36,6 +35,7 @@ import {
   type WardenDayStatsSchema,
   type WardenJevCheckSchema,
   type WardenLadderStepSchema,
+  type WardenFerretNotice,
   type WardenOpenNoticeSchema,
   type WardenSelfWatchSchema,
   type WardenJevCheckWhySchema,
@@ -61,7 +61,6 @@ export type WardenEventTrigger = keyof WardenConfig['events'];
 export type WardenFailoverPolicy = z.infer<typeof WardenFailoverPolicySchema>;
 export type WardenLeaveDuration = z.infer<typeof WardenLeaveDurationSchema>;
 export type WardenLogin = z.infer<typeof WardenLoginViewSchema>;
-export type WardenTriageReason = z.infer<typeof WardenTriageReasonSchema>;
 type WardenLayerStatus = z.infer<typeof WardenLayerStatusSchema>;
 export type WardenVerdictKind = z.infer<typeof WardenVerdictKindSchema>;
 type WardenClearedBy = z.infer<typeof WardenClearedBySchema>;
@@ -408,6 +407,8 @@ export interface WardenStatusView {
   readonly selfWatch?: WardenSelfWatch;
   /** The Warden's own open machine notices. Absent: not read (never "none"). */
   readonly notices?: readonly WardenOpenNotice[];
+  /** The Warden's open notices about a ferret, newest first. Absent: not read (never "none"). */
+  readonly ferretNotices?: readonly WardenFerretNotice[];
 }
 
 // ─── pure helpers ────────────────────────────────────────────────────────────────────────────────────────────────

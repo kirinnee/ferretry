@@ -71,6 +71,8 @@ function world(
     facts,
     reads,
     resumeOk: (_id: string): boolean => true,
+    /** Where the ferret stands (`undefined`: gone). */
+    status: { stopped: true, stoppedOnPurpose: false } as { stopped: boolean; stoppedOnPurpose: boolean } | undefined,
     askId: ((id: string): string | undefined => `ask-of-${id}`) as (id: string) => string | undefined,
     secrets: [] as string[],
     /** The organizations the owner trusts (the MCP allowlist). */
@@ -116,6 +118,7 @@ function world(
     family: repoFilesFamilyOfKey,
     ferrets: {
       get: async id => (id === 'ferret-1' ? subject() : undefined),
+      status: async () => world.status,
       resume: async id => {
         resumed.push(id);
         return world.resumeOk(id);
@@ -820,4 +823,108 @@ test('unreviewable Kiro files refuse clearly; long file summaries remain readabl
   const read = (await w.files.read(s)).read;
   expect(read.state).toBe('pending');
   expect(read.line!.length).toBeLessThan(1024);
+});
+
+describe('an ask does not outlive its reason', () => {
+  const refuse = async (w: ReturnType<typeof world>) => {
+    await expect(w.files.gate(subject())).rejects.toBeInstanceOf(LaunchRefusal);
+    expect(w.w.state.waiting['ferret-1']?.ask).toBe('ask-of-ferret-1');
+  };
+
+  test('says the topic in a short title and a plain reason, with files in backticks and no raw command or id', async () => {
+    const w = world();
+    await refuse(w);
+    const ask = w.w.raised[0] as { title: string; why: string };
+    expect(ask.title).toBe('Approve 1 command in app');
+    expect(ask.why).toBe(
+      'The ferret waits, and starts by itself once you approve.\n\n- `.claude/settings.json` would run commands or change what this ferret starts with.',
+    );
+    expect(ask.title).not.toContain('echo');
+  });
+
+  test('a person stopping the ferret closes the ask and drops the row', async () => {
+    const w = world();
+    await refuse(w);
+    w.w.status = { stopped: true, stoppedOnPurpose: true };
+    await w.files.changed('ferret-1', 'stopped', false);
+    expect(w.w.state.waiting['ferret-1']).toBeUndefined();
+    expect(w.w.closed).toEqual([['ask-of-ferret-1', 'The ferret was stopped, so nothing waits for this approval.']]);
+  });
+
+  test('a REFUSED start leaves the ferret stopped by itself: the ask stays', async () => {
+    const w = world();
+    await refuse(w);
+    w.w.status = { stopped: true, stoppedOnPurpose: false };
+    await w.files.changed('ferret-1', 'stopped', false);
+    expect(w.w.state.waiting['ferret-1']).toBeDefined();
+    expect(w.w.closed).toEqual([]);
+  });
+
+  test('the ferret starting while its files are still unapproved (its own refused attempt) keeps the ask; approved elsewhere, it closes', async () => {
+    const w = world();
+    await refuse(w);
+    w.w.status = { stopped: false, stoppedOnPurpose: false };
+    await w.files.changed('ferret-1', 'state', false);
+    expect(w.w.closed).toEqual([]);
+    // The files get approved (through another ferret) while this one's resume fails; it then starts some other way.
+    w.w.resumeOk = () => false;
+    const { read } = await w.files.read(subject());
+    await w.files.approve(subject(), read.digest as string);
+    expect(w.w.state.waiting['ferret-1']).toBeDefined();
+    await w.files.changed('ferret-1', 'started', false);
+    expect(w.w.state.waiting['ferret-1']).toBeUndefined();
+    expect(w.w.closed).toEqual([
+      ['ask-of-ferret-1', 'The ferret started without this approval, so nothing waits for it.'],
+    ]);
+  });
+
+  test('a ferret that is gone or archived closes the ask; a live move does not', async () => {
+    const w = world();
+    await refuse(w);
+    await w.files.changed('ferret-1', 'stopped', true);
+    expect(w.w.closed).toEqual([]);
+    w.w.status = undefined;
+    await w.files.changed('ferret-1', 'removed', false);
+    expect(w.w.state.waiting['ferret-1']).toBeUndefined();
+    expect(w.w.closed).toEqual([['ask-of-ferret-1', 'The ferret is gone, so there is nothing left to approve.']]);
+  });
+
+  test('a state change of a ferret that no longer exists closes the ask too', async () => {
+    const w = world();
+    await refuse(w);
+    w.w.status = undefined;
+    await w.files.changed('ferret-1', 'state', false);
+    expect(w.w.state.waiting['ferret-1']).toBeUndefined();
+    expect(w.w.closed).toHaveLength(1);
+  });
+
+  test('a shared ask stays open while another ferret still waits on it, and closes with the last one', async () => {
+    const w = world();
+    await refuse(w);
+    w.w.state = {
+      ...w.w.state,
+      waiting: { ...w.w.state.waiting, 'ferret-2': { ...w.w.state.waiting['ferret-1']!, ask: 'ask-of-ferret-1' } },
+    };
+    w.w.status = undefined;
+    await w.files.changed('ferret-1', 'removed', false);
+    expect(w.w.state.waiting['ferret-1']).toBeUndefined();
+    expect(w.w.state.waiting['ferret-2']).toBeDefined();
+    expect(w.w.closed).toEqual([]);
+    // A ferret that cannot be read here (no folder) keeps its row: nothing is judged about it.
+    w.w.status = { stopped: false, stoppedOnPurpose: false };
+    await w.files.changed('ferret-2', 'state', false);
+    expect(w.w.state.waiting['ferret-2']).toBeDefined();
+    await w.files.changed('ferret-2', 'removed', false);
+    expect(w.w.closed).toEqual([['ask-of-ferret-1', 'The ferret is gone, so there is nothing left to approve.']]);
+  });
+
+  test('new files raise a second ask and close the first, unless another ferret still waits on it', async () => {
+    const w = world();
+    await refuse(w);
+    w.w.askId = () => 'ask-two';
+    w.w.files['.claude/settings.json'] = { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo other' }] }] } };
+    await expect(w.files.gate(subject())).rejects.toBeInstanceOf(LaunchRefusal);
+    expect(w.w.closed).toEqual([['ask-of-ferret-1', 'The files changed, so a newer request replaces this one.']]);
+    expect(w.w.state.waiting['ferret-1']?.ask).toBe('ask-two');
+  });
 });

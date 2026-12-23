@@ -1,4 +1,6 @@
 import { isAbsolute, join } from 'node:path';
+import { commandSettingsStay, filesStay, permissionStays } from '@ferretry/plugin-runtimes/contract';
+import { commandSettingsOf } from '../../features/host-import/settings-document.ts';
 import type {
   KitHarvestInput,
   KitHarvestParts,
@@ -46,15 +48,26 @@ const mcpImport = {
   skipDisabled: false,
 } as const;
 
+/**
+ * Claude Code's modes that ask or refuse more than the one every ferret runs in (`bypassPermissions` for `skip`, `auto` for
+ * `auto`). A mode that is as loose or looser loses the person nothing; a value that is no mode is never repeated.
+ */
+const TIGHTER_THAN = {
+  skip: ['default', 'acceptEdits', 'plan', 'dontAsk', 'auto'],
+  auto: ['default', 'acceptEdits', 'plan', 'dontAsk'],
+} as const;
+
 async function scanHost(input: KitHostScanInput): Promise<KitHostSetup> {
   const named = input.configuredHome?.trim() ?? '';
   const configured = named !== '' && isAbsolute(named) ? named : undefined;
   const home = configured ?? join(input.userHome, '.claude');
-  const [instructions, settings, mcp, skills] = await Promise.all([
+  const [instructions, settings, mcp, skills, commands, agents] = await Promise.all([
     input.read(home, join(home, 'CLAUDE.md')),
     input.read(home, join(home, 'settings.json')),
     configured === undefined ? input.readUserMcp() : input.read(home, join(home, '.claude.json')),
     input.skills(home, join(home, 'skills')),
+    input.countMarkdown(home, join(home, 'commands')),
+    input.countMarkdown(home, join(home, 'agents')),
   ]);
   const login = await input.login();
   const projectInstructions = await input.projectInstructions(mcp);
@@ -65,6 +78,10 @@ async function scanHost(input: KitHostScanInput): Promise<KitHostSetup> {
     mcp,
     projectInstructions,
     skills: skills.found,
+    leftBehind: [
+      ...filesStay('Your own commands', commands, 'Claude Code', 'commands'),
+      ...filesStay('Helper agents', agents, 'Claude Code', 'agents'),
+    ],
     problems: [
       ...(named !== '' && configured === undefined
         ? [`CLAUDE_CONFIG_DIR is the relative path "${named}", so ${home} was read instead.`]
@@ -82,10 +99,17 @@ function harvest(input: KitHarvestInput): KitHarvestParts {
       ? { source: input.source, count: input.countHooks(rest.hooks) }
       : undefined;
   delete rest.hooks;
+  const own = isRecord(rest.permissions) ? rest.permissions.defaultMode : undefined;
+  const tighter = TIGHTER_THAN[input.permissionMode].find(mode => mode === own);
+  const leftBehind = [
+    ...commandSettingsStay(commandSettingsOf(rest)),
+    ...(tighter === undefined ? [] : [permissionStays('Your permission mode', [tighter], input.permissionMode)]),
+  ];
   const claudeEnv = input.skippedEnv ? undefined : input.importEnvironment(rest.env, 'env.', importSetup.settingsFile);
   delete rest.env;
   return {
     hooks: counted,
+    leftBehind,
     envImport: claudeEnv,
     modelEnvironment:
       !input.skippedEnv && !input.skippedModelSet && isRecord(input.parsedEnv) ? input.parsedEnv : undefined,

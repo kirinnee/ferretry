@@ -709,6 +709,8 @@ export interface CliImplementation<M extends Manifest = Manifest> {
   readonly manifest: M;
   readonly build?: (ctx: CliContext<M>) => CliHalf<M>;
   readonly skeleton?: true;
+  /** What a skeleton half says in place of "… is not built yet": where the thing its commands are for can be done today. */
+  readonly instead?: string;
 }
 
 export function implementCli<const M extends Manifest>(
@@ -732,8 +734,8 @@ export function skeletonDaemon<const M extends Manifest>(manifest: M): DaemonImp
 export function skeletonApp<const M extends Manifest>(manifest: M): AppImplementation<M> {
   return Object.freeze({ half: 'app', manifest, skeleton: true });
 }
-export function skeletonCli<const M extends Manifest>(manifest: M): CliImplementation<M> {
-  return Object.freeze({ half: 'cli', manifest, skeleton: true });
+export function skeletonCli<const M extends Manifest>(manifest: M, instead?: string): CliImplementation<M> {
+  return Object.freeze({ half: 'cli', manifest, skeleton: true, ...(instead === undefined ? {} : { instead }) });
 }
 
 export type { PortToken };

@@ -321,6 +321,20 @@ describe('a ferret launch carries its login’s environment', () => {
     expect(f.asked[0]?.PATH).toBe('/nix/shell/bin');
   });
 
+  test('a plugin env part wins over a shell export of the same FY_* name, whichever comes last; any other name goes to the last part', async () => {
+    const f = fixture({
+      parts: [
+        { kind: 'env', env: { FY_PACK: '1', OTHER: 'env' } },
+        { kind: 'shell', name: 'nix', env: { FY_PACK: '0', OTHER: 'shell' } },
+      ],
+    });
+
+    await f.service.start({ folder: '/work', harness: 'claude-code', login: 'gw', by: 'owner' }, PERSON_ORIGIN);
+
+    expect(f.asked[0]?.FY_PACK).toBe('1');
+    expect(f.asked[0]?.OTHER).toBe('shell');
+  });
+
   test('HOME, CLAUDE_CONFIG_DIR, CODEX_HOME and FY_* are never taken from a login', async () => {
     const f = fixture({
       loginEnv: env({
