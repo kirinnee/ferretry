@@ -25,7 +25,7 @@
  *
  * A home the person moved with `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is reachable only if the caller names it (GAP(kernel): the person's shell variables are not readable by a plugin).
  */
-import { basename, isAbsolute, join, relative, sep } from 'node:path';
+import { basename, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { isSignInName } from '../lib/account/credentials.ts';
 import type { LoginsApi } from '@ferretry/plugin-logins/contract';
 import type { RuntimesHarnessKit } from '../../contract/index.ts';
@@ -303,8 +303,9 @@ export class HostHarnessScanner {
 
   /**
    * How many `.md` files lie in one folder of a harness home, at any depth. NAMES AND KINDS ONLY: no file is opened and no link
-   * is followed or counted. `undefined` when the number could not be established: the folder may not be looked into, or it
-   * holds more than {@link COUNTED_ENTRIES_LIMIT} entries, so a huge folder never holds up the scan.
+   * is followed. `undefined` when the number could not be established: the folder may not be looked into, it holds more than
+   * {@link COUNTED_ENTRIES_LIMIT} entries (a huge folder never holds up the scan), or it holds a link that may be such a file or a
+   * folder of them. A setup kept by a dotfiles tool is links and nothing else, so "none" would be false there.
    */
   async #countMarkdown(home: string, directory: string): Promise<number | undefined> {
     try {
@@ -319,6 +320,7 @@ export class HostHarnessScanner {
         for (const name of names) {
           const path = join(folder, name);
           const kind = (await this.deps.files.lstat(path))?.kind;
+          if (kind === 'link' && ['', '.md'].includes(extname(name))) return undefined;
           if (kind === 'directory') folders.push(path);
           else if (kind === 'file' && name.endsWith('.md')) count += 1;
         }
