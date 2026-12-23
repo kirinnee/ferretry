@@ -531,6 +531,52 @@ describe('a ferret launch carries the environment Ferretry sets for its login’
     expect(f.asked[0]?.[STORE]).toBe('/the/store');
   });
 
+  test('a development shell cannot point the ferret at another home or daemon: its FY_* names are left out, its tools stay', async () => {
+    const f = fixture({
+      parts: [
+        { kind: 'env', env: { FY_PACK: '1' } },
+        {
+          kind: 'shell',
+          name: 'nix',
+          env: { FY_HOME: '/other', FY_URL: 'http://127.0.0.1:1', FY_TOKEN: 'forged', PATH: '/nix/shell/bin' },
+        },
+      ],
+    });
+    f.ports.launchSteps = {
+      sealed: () => true,
+      stores: () => [{ id: 'state-home', variable: 'FY_HOME', locate: async () => '/own' }],
+      guards: () => [],
+    };
+
+    await f.service.start({ folder: '/work', harness: 'claude-code', by: 'owner' }, PERSON_ORIGIN);
+
+    expect(f.asked[0]).toMatchObject({ FY_HOME: '/own', FY_PACK: '1', PATH: '/nix/shell/bin' });
+    for (const name of ['FY_URL', 'FY_TOKEN']) expect(f.asked[0]).not.toHaveProperty(name);
+  });
+
+  test('a pane variable the pane may not run without refuses the start by its sentence, and no environment is made', async () => {
+    const f = fixture({});
+    f.ports.launchSteps = {
+      sealed: () => true,
+      stores: () => [
+        {
+          id: 'state-home',
+          variable: 'FY_HOME',
+          locate: async () => {
+            throw new Error('FIXTURE_SECRET no fence');
+          },
+          unlocated: 'the home could not be named',
+        },
+      ],
+      guards: () => [],
+    };
+
+    const started = await f.service.start({ folder: '/work', harness: 'claude-code', by: 'owner' }, PERSON_ORIGIN);
+
+    expect(started).toMatchObject({ ok: false, error: { reason: 'the home could not be named' } });
+    expect(f.asked).toEqual([]);
+  });
+
   test('it never sets HOME, the harness homes or FY_*', async () => {
     const f = fixture({
       loginLaunchEnv: env({
