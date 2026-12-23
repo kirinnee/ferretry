@@ -32,7 +32,7 @@ const server = Bun.serve({
   port: 0,
   async fetch(request) {
     const url = new URL(request.url);
-    if (request.method === 'GET') return Response.json({ data: [], has_more: false });
+    if (request.method === 'GET') { const ids = (process.env.UT_MODELS ?? '').split(',').filter(x => x !== ''); return Response.json({ data: ids.map(id => ({ id, type: 'model', display_name: id })), has_more: false }); }
     const text = await request.text();
     if (url.pathname.endsWith('/count_tokens')) return Response.json({ input_tokens: 10 });
     const body = (() => { try { return JSON.parse(text) as { stream?: boolean; model?: string; messages?: unknown[] }; } catch { return {}; } })() as { stream?: boolean; model?: string; messages?: unknown[] };
