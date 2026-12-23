@@ -187,6 +187,8 @@ export interface AnalyticsIngestedMarker {
   /** The stored row's token total and end time: a read that finds FEWER tokens at the same end time does not replace a proven row. */
   readonly tokens?: number | null;
   readonly finishedAt?: string;
+  /** The stored row's dollars (micros): a read that finds the model off the price list does not take them away. */
+  readonly dollars?: number | null;
 }
 
 /** Opening an existing analytics index: keep it, or throw it away and rebuild. */
