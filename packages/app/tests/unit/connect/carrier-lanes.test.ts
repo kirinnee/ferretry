@@ -75,13 +75,26 @@ describe('the carrier-control lane', () => {
       recording('main', carried),
       new Set(['/v1/tunnel']),
       () => recording('control', carried),
-      (method, path) => locked && method === 'POST' && path === '/v1/unlock',
+      { rides: (method, path) => locked && method === 'POST' && path === '/v1/unlock', answered: () => undefined },
     );
     await lanes.request({ method: 'POST', path: '/v1/unlock' });
     await lanes.request({ method: 'GET', path: '/v1/unlock' });
     locked = false;
     await lanes.request({ method: 'POST', path: '/v1/unlock' });
     expect(carried).toEqual(['control POST /v1/unlock', 'main GET /v1/unlock', 'main POST /v1/unlock']);
+  });
+
+  test('the carrier is told every answer, whichever lane it came on', async () => {
+    const told: string[] = [];
+    const lanes = new ControlLaneTransport(
+      recording('main', []),
+      new Set(['/v1/tunnel']),
+      () => recording('control', []),
+      { rides: () => false, answered: (method, path, status) => void told.push(`${method} ${path} ${status}`) },
+    );
+    await lanes.request({ method: 'GET', path: '/v1/tunnel' });
+    await lanes.request({ method: 'POST', path: '/v1/unlock' });
+    expect(told).toEqual(['GET /v1/tunnel 200', 'POST /v1/unlock 200']);
   });
 
   test('R634 a control request with no introducer to ride is refused with today’s sentence, never sent elsewhere', async () => {

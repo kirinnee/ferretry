@@ -24,6 +24,7 @@
  */
 import {
   type CarrierDial,
+  type CarrierControl,
   type CarrierDialer,
   CONTROL_UNREACHABLE,
   DaemonIdSchema,
@@ -42,7 +43,7 @@ import {
   WEBRTC_GATHER_CAP_MS,
 } from '../../contract/index.ts';
 import { type BrowserSocket, createBrowserRelayDial } from '../adapters/browser-relay-dial.ts';
-import type { IntroducerRequest } from '../lib/introducers.ts';
+import { type IntroducerLock, type IntroducerRequest, UNLOCK_REQUIRED_CODE } from '../lib/introducers.ts';
 import { DIRECT_ACCEPT_CAP_MS, directAcceptDeadlineMs } from '../lib/keepalive-timing.ts';
 import type { ConnectionStatsLog } from '../lib/connection-stats.ts';
 import type { MachineRtt } from '../lib/machine-rtt.ts';
@@ -206,8 +207,8 @@ export interface CarrierRouterDependencies extends CarrierSocketDependencies {
    * and WebRTC's signalling. `undefined` while no half of Connections holds a client for that machine.
    */
   readonly introduce?: (daemonId: string) => IntroducerRequest | undefined;
-  /** Whether the machine refused its last introducer request because this device has not unlocked it. Absent: never. */
-  readonly introducerLocked?: (daemonId: string) => boolean;
+  /** The machine's lock as its introducer requests met it, for the pairing it is asked in. Absent: never in the way. */
+  readonly introducerLock?: (daemonId: string) => IntroducerLock;
   /** Told a tunnel a lookup found, so the stored set keeps it for the next load (R635). */
   readonly learned?: (daemonId: string, tunnel: TunnelCarrier) => void;
   /** Whether the machine itself said its tunnel is switched off — the reason "Tunnel only" names first. */
@@ -546,18 +547,27 @@ export class CarrierRouter {
       dial: daemon => this.dial(daemon),
       control: {
         paths: CONTROL_PATHS,
-        rides: (daemon, method, path) => this.#unlocksOverIntroducer(daemon.daemon, method, path),
+        lane: daemon => this.#lane(daemon.daemon),
         dial: daemon => this.control(daemon),
       },
     };
   }
 
-  /** An unlock request, under a choice that has no way to the machine until the machine is unlocked. */
-  #unlocksOverIntroducer(daemonId: string, method: string, path: string): boolean {
-    if (!UNLOCK_REQUESTS.has(`${method} ${path}`)) return false;
-    const preference = this.#preference(daemonId);
-    if (preference !== 'webrtc' && preference !== 'tunnel') return false;
-    return this.deps.introducerLocked?.(daemonId) === true;
+  /** One transport's view of the machine's lock, bound to the pairing the transport was made for. */
+  #lane(daemonId: string): ReturnType<NonNullable<CarrierControl['lane']>> {
+    const lock = this.deps.introducerLock?.(daemonId);
+    return {
+      // An unlock request, under a choice that has no way to the machine until the machine is unlocked.
+      rides: (method, path) => {
+        if (!UNLOCK_REQUESTS.has(`${method} ${path}`)) return false;
+        const preference = this.#preference(daemonId);
+        return (preference === 'webrtc' || preference === 'tunnel') && lock?.held() === true;
+      },
+      // Confirmed: the chosen carrier can be introduced again, so the very next request is its own.
+      answered: (method, path, status) => {
+        if (method === 'POST' && path === '/v1/unlock' && status >= 200 && status < 300) lock?.confirmed();
+      },
+    };
   }
 
   /**
@@ -1077,20 +1087,26 @@ export class CarrierRouter {
     const now = this.deps.now();
     const held = entry.lookup;
     if (held !== undefined && now - held.at < TUNNEL_LOOKUP_REUSE_MS) return await held.answer;
-    const answer = this.#readTunnel(request).catch(() => undefined);
+    let refusedForLock = false;
+    const answer = this.#readTunnel(request, () => {
+      refusedForLock = true;
+    }).catch(() => undefined);
     entry.lookup = { at: now, answer };
     const found = await answer;
     // A locked machine's refusal is not an answer about its tunnel: it is asked again as soon as it is unlocked.
-    if (found === undefined && this.deps.introducerLocked?.(daemon.daemon) === true && entry.lookup?.answer === answer)
-      entry.lookup = undefined;
+    if (refusedForLock && entry.lookup?.answer === answer) entry.lookup = undefined;
     return found;
   }
 
-  async #readTunnel(request: IntroducerRequest): Promise<TunnelCarrier | undefined> {
+  async #readTunnel(request: IntroducerRequest, refusedForLock: () => void): Promise<TunnelCarrier | undefined> {
     const timeout = new AbortController();
     this.deps.after(TUNNEL_LOOKUP_TIMEOUT_MS, () => timeout.abort());
     const response = await request(TUNNEL_PATH, { cache: 'no-store', signal: timeout.signal });
-    if (!response.ok) return undefined;
+    if (!response.ok) {
+      const said = (await response.json().catch(() => undefined)) as { readonly code?: unknown } | undefined;
+      if (said?.code === UNLOCK_REQUIRED_CODE) refusedForLock();
+      return undefined;
+    }
     const view = TunnelStatusViewSchema.safeParse(await response.json().catch(() => undefined));
     // An answer that is not a tunnel status finds nothing, and keeps nothing.
     return view.success ? (keptTunnel(view.data) ?? undefined) : undefined;
