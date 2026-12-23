@@ -72,6 +72,8 @@ export interface RuntimesFiles {
   readonly modelSets: ReadonlyMap<string, ModelSetFile>;
   /** `runtimes.yaml`, or `undefined` when it does not exist. */
   readonly settings: RuntimesFile | undefined;
+  /** The logins the person set another tool up on, when `runtimes` leaves that tool's files out. Absent: none. */
+  readonly loginsOfOtherTools?: ReadonlySet<string> | undefined;
   /** Logins' safe facts: never a token and never a `${secret:NAME}` template. */
   readonly logins: readonly LoginView[];
   /** The environment logins' variable templates by login id; `undefined` when Logins could not give them. */
@@ -474,7 +476,11 @@ export function assembleRuntimesModel(explicit: RuntimesFiles): RuntimesModel {
       runtimes: new Set(derived.runtimes.keys()),
       notChosen: new Set(
         [...derived.runtimes].flatMap(([name, file]) =>
-          name !== saved && [...explicit.runtimes.values()].some(own => own.login === file.login) ? [name] : [],
+          name !== saved &&
+          (files.loginsOfOtherTools?.has(file.login) === true ||
+            [...explicit.runtimes.values()].some(own => own.login === file.login))
+            ? [name]
+            : [],
         ),
       ),
       profiles: new Set(derived.profiles.keys()),

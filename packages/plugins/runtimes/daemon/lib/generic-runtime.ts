@@ -196,6 +196,13 @@ export class GenericRuntimes {
     const found = await this.detect(item);
     return found.found && !(found.source === 'path' && item.runtime.installer !== undefined);
   }
+  /** The logins the person set another tool up on: `accountKernel` hides those files, and what is derived beside one is nobody's choice. */
+  readonly loginsOfOtherTools = (): ReadonlySet<string> =>
+    new Set(
+      [...this.deps.kernel.config.collection(runtimeItems).values()]
+        .filter(file => file.harness !== undefined && this.registered(file.harness) !== undefined)
+        .map(file => file.login as string),
+    );
   /** Native runtime files and unsupported native-only profiles stay out of the account provisioner. */
   accountKernel(): KernelPorts {
     const original = this.deps.kernel;

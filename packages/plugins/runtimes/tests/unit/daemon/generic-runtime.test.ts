@@ -88,6 +88,8 @@ async function fixture(
     invalidState?: object;
     files?: Readonly<Record<string, unknown>>;
     signIn?: 'machine';
+    /** The login `key` drives Codex too. */
+    codexToo?: true;
     solo?: boolean;
     /** Whose copy `detect` reports; the installer's own run replaces it with the pinned copy. */
     source?: 'configured' | 'pinned' | 'path';
@@ -173,7 +175,10 @@ async function fixture(
   }
   const ferrets = new RegisteredFerrets();
   const logins = fakeLogins([
-    sampleLogin('key', { store: 'environment', harnesses: ['claude-code', key] }),
+    sampleLogin('key', {
+      store: 'environment',
+      harnesses: ['claude-code', ...(options.codexToo === true ? ['codex'] : []), key],
+    }),
     // A login only this tool can spend (the shape of a GitHub Copilot token): the login names the tool.
     ...(options.solo ? [sampleLogin('solo', { store: 'environment', harnesses: [key] })] : []),
   ]);
@@ -183,6 +188,12 @@ async function fixture(
       kind: 'templates',
       harness: HarnessKeySchema.parse(key),
       env: { FOURTH_API_KEY: '${secret:FOURTH_API_KEY}' },
+      ...(options.codexToo === true
+        ? {
+            claude: { env: { ANTHROPIC_API_KEY: '${secret:FOURTH_API_KEY}' } },
+            codex: { env: { OPENAI_API_KEY: '${secret:FOURTH_API_KEY}' } },
+          }
+        : {}),
     },
   ]);
   const world = await fleetWorld();
@@ -1877,6 +1888,44 @@ describe('a name the owner gave a tool of its own', () => {
     });
     expect(await f.source?.catalog?.('custom')).toMatchObject({ harness: 'fourth' });
     expect(await f.source?.resolve('nobody called this', undefined, undefined)).toMatchObject({ ok: false });
+  });
+});
+
+describe('a login the person set another tool up on, and the Claude runtime Ferretry made for it', () => {
+  const add = { kind: 'runtime.put', name: 'mine', credential: 'key', create: true, addAnother: true };
+  const files = (f: Awaited<ReturnType<typeof fixture>>) =>
+    [...f.kernel.config.collection(RUNTIME_ITEMS as never).keys()].map(String).sort();
+  const defaultOf = async (f: Awaited<ReturnType<typeof fixture>>) =>
+    (await f.host.request('GET', '/v1/runtimes/machine')).json<{ defaultRuntime: string | null }>().defaultRuntime;
+
+  for (const harness of ['claude-code', 'codex'])
+    test(`adding ${harness} there does not bring up the one nobody chose`, async () => {
+      const f = await fixture({ codexToo: true });
+      expect(files(f)).toEqual(['custom']);
+      const staged = await f.proposal({
+        ...add,
+        harness,
+        profile: `ferretry-${harness === 'codex' ? 'codex' : 'claude'}`,
+      });
+      expect((await f.apply(staged.json<{ id: string }>().id)).status).toBe(200);
+      expect(files(f)).toEqual(['custom', 'mine']);
+      expect(await defaultOf(f)).not.toBe('key');
+    });
+
+  test('the saved default is somebody’s choice: it stays', async () => {
+    const f = await fixture({ codexToo: true });
+    const chosen = await f.proposal({
+      kind: 'machine.settings',
+      defaultRuntime: 'key',
+      autoResume: true,
+      browserPorts: 'random',
+      browserFirewallFailure: 'warn',
+    });
+    expect((await f.apply(chosen.json<{ id: string }>().id)).status).toBe(200);
+    const staged = await f.proposal({ ...add, harness: 'claude-code', profile: 'ferretry-claude' });
+    expect((await f.apply(staged.json<{ id: string }>().id)).status).toBe(200);
+    expect(files(f)).toEqual(['custom', 'key', 'mine']);
+    expect(await defaultOf(f)).toBe('key');
   });
 });
 

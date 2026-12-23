@@ -165,7 +165,9 @@ export interface RuntimesAssembly {
   readonly repair?: RepairOwner;
 }
 
-export type RuntimesAssembler = (ctx: DaemonContext<typeof manifest>) => RuntimesAssembly;
+export type RuntimesAssembler = (
+  ctx: DaemonContext<typeof manifest> & { readonly loginsOfOtherTools?: () => ReadonlySet<string> },
+) => RuntimesAssembly;
 
 /** The assembly of a daemon whose host seams are not wired: every read and change answers in a sentence. */
 export const unavailableAssembly: RuntimesAssembler = ctx => {
@@ -337,7 +339,9 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
     build(ctx) {
       const { config, events, clock } = ctx.kernel;
       const generic = new GenericRuntimes({ kernel: ctx.kernel, ferrets: ctx.needs.ferrets, logins: ctx.needs.logins });
-      const assembly = generic.assembly(assemble({ ...ctx, kernel: generic.accountKernel() }));
+      const assembly = generic.assembly(
+        assemble({ ...ctx, kernel: generic.accountKernel(), loginsOfOtherTools: generic.loginsOfOtherTools }),
+      );
 
       const pins = statePins(ctx.kernel.state, sentence => {
         ctx.kernel.log.warn(sentence);
