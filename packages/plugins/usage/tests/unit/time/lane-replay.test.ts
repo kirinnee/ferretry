@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { TimeKind } from '../../../contract/index.ts';
 import { LaneCache, TimePackAnalyzer } from '../../../daemon/lib/time/pack.ts';
 import { emptyTime, foldState, foldTime } from '../../../daemon/lib/time/fold.ts';
-import { foldLane, newestOf, refoldLane, type Span } from '../../../daemon/lib/time/spans.ts';
+import { foldLane, newestOf, refoldLane, replayEnd, type Span } from '../../../daemon/lib/time/spans.ts';
 import { root, script, seeded, stack, type Member } from '../../support/pack-stories.ts';
 import { T0 } from '../../support/context-fixtures.ts';
 
@@ -69,6 +69,15 @@ describe('a lane folded again from the rounds it was folded with', () => {
     expect(replayed).toBeGreaterThan(400);
     expect(refused).toBeGreaterThan(30);
   });
+});
+
+test('a pair that was no candidate and is one now (waiting next to working) is folded again, never replayed', () => {
+  const working: Span = { kind: 'model', waiting: false, from: 0, to: 10 };
+  const waiting: Span = { kind: 'idle', waiting: true, from: 10, to: 20 };
+  const kept = foldLane([working, waiting], 1) as NonNullable<ReturnType<typeof foldLane>>;
+  // the strict round could not join a working span with a waiting one; with the end working it would
+  expect(replayEnd(kept.strict, true, { ...waiting, kind: 'model', waiting: false })).toBeUndefined();
+  expect(replayEnd(kept.strict, true, { ...waiting, to: 30 })).toBeDefined();
 });
 
 describe('the pack folds a running ferret that did not move zero times', () => {
