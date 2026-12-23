@@ -584,7 +584,7 @@ describe('a fault in the library ends the child, never the daemon', () => {
     expect(native.runtime).toMatchObject({ kind: 'native' });
     expect(native.runtime?.sentence).not.toContain('stopped');
     // ONE native stop gives it up as well (the count was not reset when Google was given up): the built-in engine runs.
-    voices.at(-1)?.crash('it crashed (SIGBUS)');
+    for (const voice of voices) if (!voice.terminated) voice.crash('it crashed (SIGBUS)');
     const after = await engine.view();
     expect(after.runtime).toMatchObject({ kind: 'wasm' });
     expect(after.runtime?.sentence).not.toContain('stopped');

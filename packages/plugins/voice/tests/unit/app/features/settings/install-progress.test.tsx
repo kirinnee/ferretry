@@ -55,7 +55,7 @@ function machine(script: { engine?: readonly Read[]; reply?: readonly Read[] }, 
           schema: { parse: (value: unknown) => unknown },
           options?: { method?: string },
         ) => {
-          if (options?.method === 'POST' && path.endsWith('/cancel')) {
+          if (options?.method === 'POST' && path.split('?')[0]?.endsWith('/cancel')) {
             posts.push(path);
             const done = full('x', cancelAnswer);
             if (done instanceof Error) throw done;
@@ -157,7 +157,7 @@ describe('the reply voice install keeps its progress honest too', () => {
     const fake = machine({ reply: [installing] });
     await open(fake);
     await press('[data-voice-reply-cancel]');
-    expect(fake.posts).toEqual(['/v1/voice/reply-voice/cancel']);
+    expect(fake.posts).toEqual(['/v1/voice/reply-voice/cancel?detail=1']);
     expect(q('[data-voice-reply-failure="cancelled"]')?.textContent).toContain(CANCELLED);
     expect(q('[data-voice-reply-state="failed"]')?.textContent).toBe('Cancelled');
     expect(q('[data-voice-reply-progress]')).toBeNull();
