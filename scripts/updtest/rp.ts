@@ -44,7 +44,7 @@ const model = Bun.serve({
     let item: Record<string, unknown>;
     if (wantsProbe) {
       const name = [...toolNames].find(x => /^shell$|shell_command|exec_command/.test(x)) ?? 'exec_command';
-      const cmd = `(echo "FY_HOME=\${FY_HOME:-unset} FY_PORT=\${FY_PORT:-unset} FY_URL=\${FY_URL:-unset}"; fy ls 2>&1 | cut -c1-80 | head -12) > ${process.env.UT_ROOT}/fyprobe-six.txt 2>&1`;
+      const cmd = `(echo "FY_HOME=\${FY_HOME:-unset} FY_PORT=\${FY_PORT:-unset} FY_URL=\${FY_URL:-unset}"; fy ps 2>&1 | cut -c1-80 | head -12) > ${process.env.UT_ROOT}/fyprobe-six.txt 2>&1`;
       item = { type: 'function_call', id: `fc-${n}`, call_id: `call-${n}`, name, arguments: JSON.stringify(name === 'exec_command' ? { cmd } : { command: ['bash', '-lc', cmd] }), status: 'completed' };
     } else if (wantsPerm) {
       const marker = `${process.env.UT_ROOT}/marker-${/PERM (\w+)/.exec(lastUser)?.[1] ?? 'x'}`;
@@ -604,6 +604,27 @@ if (ROWS.includes('r7')) {
   for (let i = 0; i < 60 && (transcript(b).match(/SYNTHETIC-REPLY/g) ?? []).length < 2; i++) await sleep(250);
   out(`  another ferret B answered a message sent right after the burst in ${((Date.now() - t0) / 1000).toFixed(1)} s (send exit ${s.code}); its replies ${(transcript(b).match(/SYNTHETIC-REPLY/g) ?? []).length}`);
 }
+// ================= xl: daemon starts under CPU load — does the first Codex ferret get its report hooks?
+if (ROWS.includes('xl')) {
+  out('\n=== ROW XL: daemon start under load (my own CPU burners), then a Codex ferret after 14 s: hooks overlay and reports');
+  const nb = Number(process.env.UT_BURN ?? '8');
+  const burners: ReturnType<typeof Bun.spawn>[] = [];
+  for (let i = 0; i < nb; i++) burners.push(Bun.spawn(['sh', '-c', 'while :; do :; done'], { stdout: 'ignore', stderr: 'ignore' }));
+  out(`  ${nb} CPU burners of my own running; server load now ${readFileSync('/proc/loadavg', 'utf8').split(' ').slice(0, 3).join(' ')}; cores ${Bun.spawnSync(['nproc'], { stdout: 'pipe' }).stdout.toString().trim()}`);
+  for (let k = 1; k <= Number(process.env.UT_XLN ?? '4'); k++) {
+    await stopDaemon('SIGTERM');
+    const ux = await startDaemon(`rpxl${k}`, TREE);
+    proxyOn();
+    await sleep(Number(process.env.UT_XLDELAY ?? '14') * 1000);
+    const id = await startCodex(`XL${k}`, 'hi');
+    for (let i = 0; i < 40 && !transcript(id).includes('SYNTHETIC-REPLY'); i++) await sleep(1000);
+    await sleep(6000);
+    out(`  start ${k}: daemon ready=${ux.ready}; codex argv: ${argvInfo(id)}; reports [${(await arrived(id)).note}]`);
+    proxyOff();
+  }
+  for (const b of burners) b.kill();
+}
+
 out('\nRP DONE');
 model.stop(true);
 proxyOff();
