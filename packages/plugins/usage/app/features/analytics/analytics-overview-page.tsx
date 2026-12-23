@@ -739,12 +739,13 @@ function TopSessionRow({
   const value = topSessionValue(session, order);
   const unknown = orderUnknown(session, order);
   const meta = [
+    // First, so a line cut at the edge (390 px) keeps it.
+    ...(session.rootCounted ? [] : ['its own cost is not counted here']),
     session.runtime,
     session.project,
     ...(showMachine ? [session.machine] : []),
     session.model,
     ...(session.children > 0 ? [`+${session.children} child${session.children === 1 ? '' : 'ren'}`] : []),
-    ...(session.rootCounted ? [] : ['its own cost is not counted here']),
   ].filter((part): part is string => part !== null);
   return (
     <li className="border-t border-border-soft first:border-t-0">
