@@ -39,6 +39,8 @@ export class Fakes {
   stopped: string[] = [];
   startRefusal: string | undefined;
   leads = new Set(['fy-lead']);
+  /** `false`: the Ferrets records are still loading, so a lead that is not found is not known to be gone. */
+  rosterComplete = true;
   sent: { ferret: string; sendId: string; message: string }[] = [];
   gateRefusal: string | undefined;
   ceiling = { machine: 8, project: 4 };
@@ -96,8 +98,7 @@ export class Fakes {
       this.stopped.push(ferret);
       this.standings.set(ferret, 'ended');
     },
-    leadExists: async lead => this.leads.has(lead),
-    leadStanding: async lead => (this.leads.has(lead) ? 'live' : 'gone'),
+    leadStanding: async lead => (this.leads.has(lead) ? 'live' : this.rosterComplete ? 'gone' : 'unknown'),
   };
   git: RoundGit = { head: async () => this.head };
   ci: RoundCi = {

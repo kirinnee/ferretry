@@ -22,6 +22,8 @@ type HeldAsk = Extract<LoopsAskCard, { readonly kind: 'held' }>;
 /** What the live task says about the hold. */
 interface HeldTask {
   readonly title: string;
+  /** The task's stage: a hold stays on a task that ended, so only `stalled` and `parked` still wait on the owner. */
+  readonly stage: string;
   readonly hold: { readonly ask: string; readonly words: string; readonly since: string } | undefined;
 }
 
@@ -32,6 +34,7 @@ const readHeld = async (client: Client, task: string): Promise<HeldTask> => {
   const hold = card.work.ownerHold;
   return {
     title: card.title,
+    stage: card.work.stage,
     hold: hold === undefined ? undefined : { ask: hold.ask, words: hold.words, since: hold.since },
   };
 };
@@ -153,7 +156,9 @@ function HeldBody({
   const answered = outcome?.kind === 'sent' ? outcome.choice : null;
   const refusal = outcome?.kind === 'refused' ? outcome.why : null;
   const unknown = outcome?.kind === 'unknown';
-  const current = read.hold?.ask === card.hold;
+  // The route's own rule: it acts only while the task is stalled or parked AND the hold is this item's.
+  const waiting = read.stage === 'stalled' || read.stage === 'parked';
+  const current = waiting && read.hold?.ask === card.hold;
 
   const choose = async (choice: WorkHoldChoice): Promise<void> => {
     if (sending !== null) return;
@@ -218,7 +223,7 @@ function HeldBody({
       >
         {head}
         <p className="fy-ask-card__line" role="status">
-          Already answered. Nothing is waiting on you here.
+          {waiting ? 'Already answered. Nothing is waiting on you here.' : `This stop is over: the task is ${read.stage}.`}
         </p>
         {refusal === null ? null : (
           <p className="fy-ask-card__refused" data-refused="" role="alert">
