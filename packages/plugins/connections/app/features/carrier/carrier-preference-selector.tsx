@@ -20,7 +20,7 @@
 import { Check } from 'lucide-react';
 import './carrier-preference.css';
 import { ActionButton } from '@ferretry/app/ui';
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   CARRIER_PREFERENCE_LABEL,
   CARRIER_SETTINGS,
@@ -78,7 +78,7 @@ interface TunnelSwitchOffer {
   readonly off: boolean;
   /** Where the machine says its tunnel is. */
   readonly state: TunnelStatusView['state'];
-  /** Moves this page to the tunnel, present only while the tunnel is up and this page is still on the relay. */
+  /** Moves this page to the tunnel, present only while this page is on the relay and its setting dials a tunnel. */
   readonly useNow?: (() => void) | undefined;
   /** Turns the tunnel on. Resolves `held` when it waits for the owner's approval; rejects with the daemon's own sentence when it refuses. */
   readonly turnOn: () => Promise<'applied' | 'held'>;
@@ -101,7 +101,7 @@ export const tunnelSwitchOffer = (
         sentence: state.view.sentence,
         off: !state.view.enabled,
         state: state.view.state,
-        useNow: state.view.state === 'up' ? useNow : undefined,
+        useNow,
         turnOn: async () => (await turnOn()).kind,
         recheck: async () => {
           const again = await recheck();
@@ -124,12 +124,16 @@ const notUsedHere = (setting: CarrierSetting): string | undefined =>
     ? undefined
     : `This device is set to ${CARRIER_PREFERENCE_LABEL[setting]}, so it will not use the tunnel until you change that.`;
 
-const TUNNEL_COMING_TITLE = 'Turning on the tunnel…';
+const TUNNEL_COMING_TITLE = 'The tunnel is connecting…';
 const TUNNEL_COMING_DETAIL = 'This page changes over to it by itself.';
+/** How often a switch that waits for the owner is asked about: they may approve it on another device. */
+const HELD_ASK_MS = 5_000;
 const TUNNEL_CANNOT_RUN_TITLE = 'The tunnel cannot start on this machine';
-const TUNNEL_PROGRAM_TITLE = 'cloudflared is missing on this machine';
+const TUNNEL_PROGRAM_TITLE = 'cloudflared was not found on this machine';
 const TUNNEL_PROGRAM_DETAIL =
   'The tunnel needs Cloudflare’s program cloudflared, and Ferretry never installs it for you. Install it at the machine, then press Try again.';
+const TUNNEL_PROGRAM_ELSEWHERE =
+  'Installed already? Then the daemon does not see it: set FY_CLOUDFLARED to its full path and restart the daemon.';
 const CLOUDFLARED_DOWNLOADS =
   'https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/';
 const TUNNEL_UNUSED_TITLE = 'The tunnel is on, but this page still uses the relay';
@@ -210,6 +214,14 @@ function TunnelOffer({ offer, unused }: { readonly offer: TunnelSwitchOffer; rea
       setStillWaiting(true);
     }
   };
+  // The owner may approve it on another device, and nothing tells this page: it is asked while the card waits.
+  const recheck = useRef(offer.recheck);
+  recheck.current = offer.recheck;
+  useEffect(() => {
+    if (phase !== 'held') return;
+    const timer = setInterval(() => void recheck.current().catch(() => undefined), HELD_ASK_MS);
+    return () => clearInterval(timer);
+  }, [phase]);
   if (phase === 'held')
     return (
       <section aria-labelledby={`${id}-question`} data-tunnel-offer="held" className={CARD}>
@@ -310,10 +322,11 @@ function TunnelProgress({ offer, unused }: { readonly offer: TunnelSwitchOffer; 
               target="_blank"
               rel="noreferrer noopener"
             >
-              Other systems
+              Install it on another system
             </a>
           </p>
         ) : null}
+        {missing ? <p className="m-0 text-meta leading-tight text-muted">{TUNNEL_PROGRAM_ELSEWHERE}</p> : null}
         {error === undefined ? null : (
           <p role="alert" className="m-0 text-meta leading-tight text-err">
             {error}
@@ -352,7 +365,9 @@ function TunnelProgress({ offer, unused }: { readonly offer: TunnelSwitchOffer; 
       <p role="status" className="m-0 text-ui font-semibold text-fg">
         {TUNNEL_COMING_TITLE}
       </p>
-      <p className="m-0 text-meta leading-tight text-muted">{unused ?? TUNNEL_COMING_DETAIL}</p>
+      {unused === undefined && offer.useNow === undefined ? null : (
+        <p className="m-0 text-meta leading-tight text-muted">{unused ?? TUNNEL_COMING_DETAIL}</p>
+      )}
       <p className="m-0 text-meta leading-tight text-muted [overflow-wrap:anywhere]">{offer.sentence}</p>
     </section>
   );
