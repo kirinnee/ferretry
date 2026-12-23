@@ -56,6 +56,8 @@ const turn = (n: number, model: string | null = 'claude-sonnet-5-5'): TurnUsage 
 
 interface Spec {
   readonly id: string;
+  /** The login it ran on (default `work`, the budgeted one). */
+  readonly login?: string;
   readonly harness?: string;
   /** The model the ferret was selected with (its own document), which stands in where a tool names none. */
   readonly selected?: string;
@@ -74,7 +76,7 @@ async function boot(specs: readonly Spec[]) {
       name: spec.id,
       harness: spec.harness ?? 'opencode',
       state: spec.state,
-      login: 'work',
+      login: spec.login ?? 'work',
       createdAt: stamp(0),
       stateAt: stamp(50),
     });
@@ -378,3 +380,36 @@ test('a stopped ferret read while its login history is unreadable is not settled
     await w.h.stop();
   }
 }, 120_000);
+
+// The Insights index re-counts finished ferrets in the background, through a reader and a cache of its OWN: a recount of hundreds must
+// never hold back the figure or the stop of a running ferret.
+test('a recount of 200 finished ferrets does not hold back the hard stop of a running one', async () => {
+  const finished: Spec[] = Array.from({ length: 200 }, (_unused, k) => ({
+    id: `old-${String(k)}`,
+    state: 'stopped' as const,
+    login: 'elsewhere',
+    turns: [turn(1), turn(2)],
+  }));
+  const w = await boot([...finished, { id: 'running', state: 'working', turns: [turn(1), turn(2)] }]);
+  try {
+    // The recount starts and is NOT awaited; the budget ticks meanwhile, twice.
+    let done = false;
+    const recount = w.h.runJob('usage-ingest').finally(() => {
+      done = true;
+    });
+    for (let round = 0; round < 2; round += 1) {
+      await w.h.clock.advance(60_000);
+      await w.h.runJob('usage-budget');
+      await new Promise<void>(resolve => setTimeout(resolve, 80));
+    }
+    // Two checks: the running ferret ($30, past the $20 hard limit) is stopped though the recount is still going or has only just ended.
+    expect(w.fake.stops.map(stop => stop.ferret)).toEqual([ferretId('running')]);
+    for (let turnNo = 0; turnNo < 3_000 && !done; turnNo += 1) {
+      await w.h.clock.advance(0);
+      await Bun.sleep(1);
+    }
+    await recount;
+  } finally {
+    await w.h.stop();
+  }
+}, 180_000);

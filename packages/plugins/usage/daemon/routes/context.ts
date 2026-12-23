@@ -21,7 +21,7 @@ import { SessionSpendReader } from '../lib/context/session-spend.ts';
 import type { TurnUsage } from '@ferretry/core-ferrets/contract';
 import { priceCall } from '../lib/context/call-cost.ts';
 import { modelResolver, usagePageOf } from '../lib/context/usage-page.ts';
-import { MemoryFoldCache } from '../lib/context/fold-cache.ts';
+import { INDEX_FOLD_LIMITS, MemoryFoldCache } from '../lib/context/fold-cache.ts';
 import type { PackFigures } from '../lib/context/median-pack.ts';
 import { costHandler, generationsOf } from './cost.ts';
 
@@ -212,13 +212,27 @@ export function buildContext(deps: {
     nowMs,
     yieldToLoop,
   });
+  const indexSpend = new SessionSpendReader({
+    reads: readerOver(new MemoryFoldCache(INDEX_FOLD_LIMITS)),
+    list: async () => await ferrets.list(),
+    rates: deps.rates,
+    nowMs,
+    yieldToLoop,
+  });
+  let indexTail: Promise<unknown> = Promise.resolve();
   return {
     handler: contextHandler(analyzer, ferrets),
     cost: costHandler(ferrets, spend, nowMs, generationOf),
     reads,
     readsOver: readerOver,
     sessionSpend: async sessions => spend.spend(sessions, await generationsOf(sessions, generationOf)),
-    readWhole: async (session, catalog) => await spend.readWhole(session, catalog),
+    // The Insights index reads finished ferrets through a reader, a cache and a queue of its OWN, one ferret at a time: a recount of
+    // thousands never shares a cache entry or a queue with the budget's reads of the running ones.
+    readWhole: async (session, catalog) => {
+      const run = indexTail.then(async () => await indexSpend.readWhole(session, catalog));
+      indexTail = run.catch(() => undefined);
+      return await run;
+    },
     spendCells: async sessions => {
       const read = spend.spend(sessions, await generationsOf(sessions, generationOf));
       return new Map(

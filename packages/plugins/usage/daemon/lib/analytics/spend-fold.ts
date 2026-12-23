@@ -66,6 +66,8 @@ export function foldFromSpend(
         costUsdMicros: !floor && spend.cost.unpricedCalls === 0 ? spend.cost.usdMicros : null,
       },
     },
-    activity: { activeDurationMs: null, turns: spend.turns },
+    // A tool that reports no prompts (OpenCode, Copilot, Kiro, dsh, the Ferretry harness) has no prompt count in the fold: unknown,
+    // so the ferret's own send counter is used, never a 0 passed off as a count.
+    activity: { activeDurationMs: null, turns: spend.turns > 0 ? spend.turns : null },
   };
 }

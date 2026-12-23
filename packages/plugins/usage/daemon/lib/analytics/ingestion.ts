@@ -571,7 +571,13 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
       );
     });
 
-    const due = pending.slice(0, Math.max(1, this.parts.readsPerPass ?? pending.length));
+    // A ferret that ended during a long recount is counted BEFORE the old rows: the rows never stored come first, the newest ended
+    // first among them (the live list is oldest first). With 3,000 rows waiting it would otherwise show no figures for a quarter hour.
+    const endedAt = (entry: AdmittedCandidate): number =>
+      Date.parse(String(entry.session.finishedAt ?? entry.session.createdAt));
+    const never = (entry: AdmittedCandidate): number => (stored.has(entry.session.id) ? 1 : 0);
+    const ordered = [...pending].sort((a, b) => never(a) - never(b) || (endedAt(b) || 0) - (endedAt(a) || 0));
+    const due = ordered.slice(0, Math.max(1, this.parts.readsPerPass ?? ordered.length));
     let sourceErrors = 0;
     let usageRefused = 0;
     const rows: AnalyticsStoredSession[] = [];
