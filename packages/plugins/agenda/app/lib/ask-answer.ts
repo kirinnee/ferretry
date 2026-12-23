@@ -73,6 +73,15 @@ export const isMachineAsk = (source: Pick<AskRow, 'from' | 'about'>): boolean =>
 export const boardOf = (source: Pick<AskRow, 'from' | 'about'>): string =>
   source.from ?? (source.about.kind === 'ferret' ? source.about.ref : MACHINE_AGENDA_ID);
 
+/**
+ * The board an answer goes over. An unsnooze of an agenda object is the OWNER's act: a ferret's own agenda route refuses it for an
+ * agenda a ferret raised, the owner's machine route takes it. Everything else goes where its ask came from.
+ */
+export const routeOf = (
+  source: Pick<AskRow, 'from' | 'about'> & { readonly type?: string },
+  body: AnswerBody,
+): string => (body.action === 'unsnooze' && source.type === 'agenda' ? MACHINE_AGENDA_ID : boardOf(source));
+
 const resolveWith =
   (source: AnswerSource, response: AnswerResponse | undefined) =>
   (text: string): AnswerBody => ({

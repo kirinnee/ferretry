@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { askAnswers, boardOf, isMachineAsk, notNeededBody, snoozeBody } from '../../../app/lib/ask-answer.ts';
+import { routeOf, askAnswers, boardOf, isMachineAsk, notNeededBody, snoozeBody } from '../../../app/lib/ask-answer.ts';
 import { full, row } from '../../support/app/ask-world.ts';
 
 const labels = (source: Parameters<typeof askAnswers>[0]) => askAnswers(source).map(answer => answer.label);
@@ -107,5 +107,15 @@ describe('what an ask offers', () => {
     expect(boardOf(row(1, { from: undefined, about: { kind: 'ferret', ref: 'f2' } }))).toBe('f2');
     expect(boardOf(row(1, { from: undefined, about: { kind: 'task', ref: 'F1' } }))).toBe('machine-agenda');
     expect(isMachineAsk(row(1, { from: undefined, about: { kind: 'ferret', ref: 'f2' } }))).toBe(false);
+  });
+});
+
+describe('routeOf', () => {
+  it("sends an unsnooze of a ferret's agenda over the machine route, everything else where its ask came from", () => {
+    const agenda = { from: 'f1', about: { kind: 'ferret', ref: 'f1' }, type: 'agenda' } as never;
+    expect(routeOf(agenda, { action: 'unsnooze', id: 'A1' })).toBe('machine-agenda');
+    expect(routeOf(agenda, { action: 'snooze', id: 'A1', until: '2099-01-01T09:00:00.000Z' })).toBe('f1');
+    const plain = { from: 'f1', about: { kind: 'ferret', ref: 'f1' }, type: 'choice' } as never;
+    expect(routeOf(plain, { action: 'unsnooze', id: 'A2' })).toBe('f1');
   });
 });
