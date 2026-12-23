@@ -26,7 +26,7 @@ export type RoundRead =
       readonly lost?: true;
       readonly retry?: () => void;
     }
-  | { readonly kind: 'failed' };
+  | { readonly kind: 'failed'; readonly retry?: () => void };
 
 /** Reads the agenda's round; `again` changes to read it afresh (after an answer, or when the row says it moved). */
 export function useAgendaRound(runtime: AgendaRuntime, id: string, enabled: boolean, again: string): RoundRead {
@@ -42,7 +42,7 @@ export function useAgendaRound(runtime: AgendaRuntime, id: string, enabled: bool
       setRead(held =>
         held.kind === 'ready' && held.round.id === id
           ? { kind: 'ready', round: held.round, lost: true, retry }
-          : { kind: 'failed' },
+          : { kind: 'failed', retry },
       );
     readAgendaRound(runtime.client, id).then(
       round => live && (round === undefined ? failed() : setRead({ kind: 'ready', round })),

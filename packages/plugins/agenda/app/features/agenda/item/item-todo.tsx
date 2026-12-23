@@ -18,6 +18,7 @@ export function ItemTodo({
   open,
   pressed,
   onAnswer,
+  onWorking,
   wordsStay,
 }: {
   readonly read: AgendaRound;
@@ -29,6 +30,8 @@ export function ItemTodo({
   readonly open: boolean;
   readonly pressed: string | null;
   readonly onAnswer: (round: AgendaRound, reply: AgendaRoundReply) => void;
+  /** Pressed (`true`): the host may refuse (`false` back); `false`: it came to nothing. */
+  readonly onWorking?: ((on: boolean) => boolean) | undefined;
   /** Words wait in the message box: they are not sent with this. */
   readonly wordsStay: boolean;
 }) {
@@ -36,10 +39,14 @@ export function ItemTodo({
   const everyOne = page.steps.every(step => ticks.isDone(step.id));
   const finish = async (): Promise<void> => {
     if (!canTick || working) return;
+    if (onWorking?.(true) === false) return;
     setWorking(true);
     try {
       // Nothing is answered for him when the machine did not keep every tick: the page says which one went back.
-      if (!(await ticks.tickAll())) return;
+      if (!(await ticks.tickAll())) {
+        onWorking?.(false);
+        return;
+      }
       const done = new Set(page.steps.map(step => step.id));
       onAnswer(read, todoReply(read.action, page.steps, done));
     } finally {
@@ -58,7 +65,7 @@ export function ItemTodo({
                 aria-describedby={step.detail === undefined ? undefined : `${inputId}-detail`}
                 checked={on}
                 className="fy-item__box"
-                disabled={!canTick}
+                disabled={!canTick || working}
                 id={inputId}
                 onChange={() => ticks.toggle(step.id)}
                 type="checkbox"

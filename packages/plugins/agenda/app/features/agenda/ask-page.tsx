@@ -80,7 +80,9 @@ import { AgendaRoundForm, AgendaRoundWords, roundChoices, roundIsOpen, useAgenda
 import { AskHead } from './ask-head.tsx';
 import { type AskChoice, AskNeed } from './ask-need.tsx';
 import { askFormFor, askFromOf } from './ask-renderers.tsx';
-import { itemPageOf } from '../../lib/item-page.ts';
+import { forgetKept } from '../../hooks/use-kept.ts';
+import { currentRound, itemPageOf } from '../../lib/item-page.ts';
+import { itemDraftKey } from './item/item-sections.tsx';
 import { ItemRound } from './item/item-round.tsx';
 import { AskSection } from './ask-section.tsx';
 import { AskLaterBar, AskTools, OwnTime } from './ask-top.tsx';
@@ -317,6 +319,11 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
         flushSync(() => box.replaceDraft('', { focus: false }));
       }
       if (outcome === 'sent') setText(typed => (typed.trim() === said ? '' : typed));
+      // Not needed, Skip and every other act the machine took also ends the round for good: what was kept for it leaves this device.
+      if (outcome === 'sent' && readyRound !== undefined) {
+        forgetKept(runtime.store, itemDraftKey(daemon, id, currentRound(readyRound)));
+        forgetKept(runtime.store, `${daemon}/${readyRound.id}/form/${readyRound.agenda.rounds.length}`);
+      }
       setPhase({ kind: 'sent', maybe: outcome === 'maybe' });
       reload();
       // The machine has it. In a deck the deck moves on (its own bar says what was sent); on its own the page leaves by itself, and the
@@ -352,9 +359,31 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     }
     void give(answer.key, answer.body(said), said, answer.label);
   };
+  /** The deck's lock was taken when "Mark all as done" was pressed, before the answer itself. */
+  const deckHeld = useRef(false);
+  /** The press of "Mark all as done": the deck locks now, not after the ticks (a swipe in between could otherwise lose the answer). */
+  const working = (on: boolean): boolean => {
+    if (deck === undefined) return true;
+    if (on) {
+      if (deckHeld.current) return true;
+      if (deck.onSending(id) === false) return false;
+      deckHeld.current = true;
+      return true;
+    }
+    // The ticks did not all come back: nothing is sent, and the deck opens again.
+    if (deckHeld.current) {
+      deckHeld.current = false;
+      deck.onRefused(id);
+    }
+    return true;
+  };
   const choose = async (held: AgendaRound, reply: AgendaRoundReply, without = false): Promise<void> => {
-    if (giving.current) return;
+    if (giving.current) {
+      working(false);
+      return;
+    }
     if (composer()?.holdsMore?.() === true) {
+      working(false);
       setHint(HOLDS_MORE);
       return;
     }
@@ -364,13 +393,18 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       return;
     }
     setHeldPick(null);
-    if (deck?.onSending(id) === false) return;
+    // A to-do's "Mark all as done" took the deck's lock when it was pressed (it waits for its ticks first): that lock is this send's.
+    if (!deckHeld.current && deck?.onSending(id) === false) return;
+    deckHeld.current = false;
     giving.current = true;
     setHint(null);
     setPressed(reply.type === 'choice' ? reply.choice : reply.type);
     setPhase({ kind: 'sending' });
     try {
       await answerAgendaRound(runtime.client, held, reply);
+      // The machine has TAKEN it: what was kept on this device for this round goes now, before the page leaves (an effect of a closing page may never run).
+      forgetKept(runtime.store, itemDraftKey(daemon, id, currentRound(held)));
+      forgetKept(runtime.store, `${daemon}/${held.id}/form/${held.agenda.rounds.length}`);
       setPhase({ kind: 'sent', maybe: false });
       reload();
       setRoundTurn(turn => turn + 1);
@@ -775,6 +809,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                 onAnswer={(held, reply) => void choose(held, reply, true)}
                 onAsk={onAsk}
                 onRefresh={() => setRoundTurn(turn => turn + 1)}
+                onWorking={working}
                 wordsStay={text.trim() !== '' || typedWords}
                 pressed={phase.kind === 'sending' ? pressed : null}
                 read={readyRound}
@@ -783,7 +818,14 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
             )}
             {agenda && round.kind === 'reading' ? <p role="status">Reading…</p> : null}
             {agenda && round.kind === 'failed' ? (
-              <p className="fy-ask-page__error">Couldn’t read this agenda’s round.</p>
+              <p className="fy-ask-page__error" data-round-failed="">
+                Couldn’t read this agenda’s round.{' '}
+                {round.retry === undefined ? null : (
+                  <Button onClick={round.retry} size="sm" type="button" variant="quiet">
+                    Try again
+                  </Button>
+                )}
+              </p>
             ) : null}
             {where.map(tab => (
               <AskSection

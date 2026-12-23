@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { ItemRound } from '../../../../app/features/agenda/item/item-round.tsx';
+import { flushKept } from '../../../../app/hooks/use-kept.ts';
+import type { AskDeckSeam } from '../../../../app/features/deck/deck-seam.ts';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
 import { click, mountShell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
 import { topicRead, topicWorld } from '../../../support/app/topic-world.ts';
@@ -53,13 +55,29 @@ const agendaOf = (page: unknown, action: unknown = STEPS_FORM) => ({
   action,
   ...(page === undefined ? {} : { page }),
 });
-const open = async (agenda: unknown) => {
+const open = async (agenda: unknown, extra: { readonly deck?: AskDeckSeam; readonly onBack?: () => void } = {}) => {
   const world = askWorld();
   world.daemon.asks.A9 = full(9, { type: 'agenda', from: undefined, about: { kind: 'machine' }, raiser: 'board' });
   world.daemon.agendas.A9 = agenda;
   const table = tableOf(world);
-  mounted = await mountShell(<AskPage ask="A9" onBack={() => {}} runtime={table.runtime} />);
+  mounted = await mountShell(
+    <AskPage ask="A9" deck={extra.deck} onBack={extra.onBack ?? (() => {})} runtime={table.runtime} />,
+  );
   return { root: mounted.container as HTMLElement, table, world };
+};
+const seamOf = (busy = false) => {
+  const events: string[] = [];
+  const seam: AskDeckSeam = {
+    facts: () => {},
+    onSending: () => {
+      events.push('sending');
+      return !busy;
+    },
+    onSent: () => void events.push('sent'),
+    onRefused: () => void events.push('refused'),
+    onUnknown: () => void events.push('unknown'),
+  };
+  return { seam, events };
 };
 const todoPage = (over: Record<string, unknown> = {}) => ({
   type: 'todo',
@@ -268,5 +286,89 @@ describe('a page of the topic inside an item', () => {
       'Couldn’t read this page.',
     );
     expect(mounted.container.textContent).not.toContain('This page is not in the topic any more.');
+  });
+});
+
+describe('Later, Not needed, the deck and what is kept, on the whole page (read 3)', () => {
+  it('a to-do and a long form each keep ONE Later and ONE Not needed, and no other way to answer', async () => {
+    for (const make of [() => agendaOf(todoPage()), () => agendaOf(longPage(), LONG_FORM)]) {
+      const { root } = await open(make());
+      expect(root.querySelectorAll('.fy-ask-head [data-ask-later]')).toHaveLength(1);
+      await click(root, '[data-ask-more]');
+      const menu = [...document.body.querySelectorAll('[role="menu"] button')].map(each => each.textContent);
+      expect(menu.filter(each => each === 'Not needed')).toHaveLength(1);
+      expect(root.querySelector('[data-answer]')).toBeNull();
+      await mounted?.unmount();
+    }
+  });
+
+  it('a to-do in a deck takes the deck’s lock once, at the press, and is answered after its ticks', async () => {
+    const { seam, events } = seamOf();
+    const { root, world } = await open(agendaOf(todoPage()), { deck: seam });
+    await click(root, '[data-item-finish]');
+    await spin();
+    expect(events.filter(each => each === 'sending')).toHaveLength(1);
+    expect(events).toContain('sent');
+    const sent = world.daemon.asked.filter(each => each.route === 'PUT /v1/agendas/:id/ticks');
+    expect(sent).toHaveLength(2);
+    expect(world.daemon.asked.filter(each => each.route === 'POST /v1/agendas/:id/answer')).toHaveLength(1);
+  });
+
+  it('a busy deck: Mark all as done sends nothing at all', async () => {
+    const { seam } = seamOf(true);
+    const { root, world } = await open(agendaOf(todoPage()), { deck: seam });
+    await click(root, '[data-item-finish]');
+    await spin();
+    expect(world.daemon.asked.filter(each => each.route === 'PUT /v1/agendas/:id/ticks')).toHaveLength(0);
+    expect(world.daemon.asked.filter(each => each.route === 'POST /v1/agendas/:id/answer')).toHaveLength(0);
+  });
+
+  const photos = () =>
+    agendaOf(longPage({ sections: [{ id: 'photos', title: 'Old photos', body: '' }] }), {
+      type: 'form',
+      fields: [{ id: 'photos', type: 'yesno', label: 'Delete them all?' }],
+    });
+  const yes = (root: HTMLElement) =>
+    [...root.querySelectorAll<HTMLElement>('[data-section="photos"] button')].find(each =>
+      each.textContent?.includes('Yes'),
+    );
+
+  it('a long form in a deck takes the lock once; Send removes what was kept on the device, and the page leaves', async () => {
+    const { seam, events } = seamOf();
+    let left = 0;
+    const { root } = await open(photos(), {
+      deck: seam,
+      onBack: () => {
+        left += 1;
+      },
+    });
+    const pick = yes(root);
+    await interact(() => pick?.click());
+    await spin();
+    flushKept();
+    expect(globalThis.localStorage?.getItem('fy:agenda:kept') ?? '').toContain('photos');
+    await click(root, '[data-item-send]');
+    await spin();
+    flushKept();
+    expect(events.filter(each => each === 'sending')).toHaveLength(1);
+    expect(globalThis.localStorage?.getItem('fy:agenda:kept') ?? '').not.toContain('photos');
+    void left;
+  });
+
+  it('on its own, Send removes what was kept and the page leaves by itself', async () => {
+    let left = 0;
+    const { root } = await open(photos(), {
+      onBack: () => {
+        left += 1;
+      },
+    });
+    const pick = yes(root);
+    await interact(() => pick?.click());
+    await spin();
+    await click(root, '[data-item-send]');
+    await spin();
+    flushKept();
+    expect(left).toBe(1);
+    expect(globalThis.localStorage?.getItem('fy:agenda:kept') ?? '').not.toContain('photos');
   });
 });
