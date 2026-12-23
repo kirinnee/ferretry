@@ -291,6 +291,29 @@ export const rerunPlan = (
   };
 };
 
+/**
+ * The plain sentence for a second run that did not end 0. A run the system killed (a signal, or the shell's 128 + signal, e.g. 137 =
+ * SIGKILL, 143 = SIGTERM) says "was killed" with the code and NOTHING from its log: what a killed run last printed is a random log line
+ * (the `::group::` line of the file it was in), not a reason. A run that ended red says its exit code and the last lines it printed,
+ * without the `::group::` / `::endgroup::` markers the runner adds.
+ */
+export const secondRunFailure = (
+  exitCode: number | null,
+  signalCode: string | number | null | undefined,
+  stderr: string,
+): string => {
+  if (signalCode) return `the second run was killed (${signalCode}, exit ${String(exitCode)})`;
+  if (exitCode !== null && exitCode > 128 && exitCode < 160)
+    return `the second run was killed (signal ${exitCode - 128}, exit ${exitCode})`;
+  const tail = stderr
+    .trim()
+    .split('\n')
+    .filter(line => !/^::(end)?group::/u.test(line))
+    .slice(-3)
+    .join(' | ');
+  return `the second run ended red (exit ${String(exitCode)})${tail ? `: ${tail}` : ''}`;
+};
+
 /** Runs one file alone for real. Everything that goes wrong is a `failed` answer, never a thrown error and never a pass. */
 export const runAlone = async (file: string): Promise<Alone> => {
   const dir = mkdtempSync(join(tmpdir(), 'fy-slow-alone-'));
@@ -316,11 +339,8 @@ export const runAlone = async (file: string): Promise<Alone> => {
       stderr: 'pipe',
       timeout: RERUN_TIMEOUT_MS + 30_000,
     });
-    if (child.exitCode !== 0) {
-      const tail = child.stderr.toString().trim().split('\n').slice(-3).join(' | ');
-      const how = child.signalCode ? `was killed (${child.signalCode})` : `ended red (exit ${child.exitCode})`;
-      return { failed: `the second run ${how}${tail ? `: ${tail}` : ''}` };
-    }
+    if (child.exitCode !== 0)
+      return { failed: secondRunFailure(child.exitCode, child.signalCode, child.stderr.toString()) };
     if (!existsSync(plan.report)) return { failed: 'the second run left no report' };
     const xml = readFileSync(plan.report, 'utf8');
     const seconds = [...junitSeconds(xml)]

@@ -675,7 +675,7 @@ const main = async (): Promise<number> => {
       gaps.push(
         `slow-files gate (scripts/ci/slow-files.ts junit) failed${to === undefined ? '' : ` (full log: ${to})`}:\n${tail(r.text, 20)}`,
       );
-    } else if (r.text.trim() !== '') console.log(tail(r.text, 8)); // a green gate still says its warnings (a stale row, a file near its line), as quick.sh does
+    } else if (r.text.trim() !== '') console.log(tail(r.text, 8)); // a green gate still says its warnings (a stale row, a file only its second run alone cleared), as quick.sh does
   }
 
   if (gaps.length === 0) {

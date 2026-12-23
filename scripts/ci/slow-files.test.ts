@@ -13,6 +13,7 @@ import {
   rerunPlan,
   SLOW_FILE_SECONDS,
   secondLooks,
+  secondRunFailure,
   tierOf,
 } from './slow-files.ts';
 
@@ -115,6 +116,16 @@ test('a second run that SKIPS tests the first run ran measured nothing: red, how
       ran({ 'a/x.test.ts': 5 }),
     ).failures,
   ).toEqual([]);
+});
+
+test('a second run that died says killed with its exit code and never quotes a log line; a red one drops the group markers', () => {
+  expect(secondRunFailure(137, null, '::group::a/b.test.ts:\n')).toBe('the second run was killed (signal 9, exit 137)');
+  expect(secondRunFailure(143, null, 'x')).toBe('the second run was killed (signal 15, exit 143)');
+  expect(secondRunFailure(null, 'SIGTERM', 'x')).toBe('the second run was killed (SIGTERM, exit null)');
+  expect(secondRunFailure(1, null, '::group::a/b.test.ts:\n 1 fail\n::endgroup::')).toBe(
+    'the second run ended red (exit 1): 1 fail',
+  );
+  expect(secondRunFailure(1, null, '')).toBe('the second run ended red (exit 1)');
 });
 
 test('a second run that failed, was killed or left no report is red, never a pass', () => {
