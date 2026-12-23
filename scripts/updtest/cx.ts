@@ -91,6 +91,13 @@ if (process.env.UT_SH !== 'dash') {
   if (!existsSync(join(BIN, 'sh'))) symlinkSync(bash, join(BIN, 'sh'));
 }
 
+// Live replies is the `streaming` plugin (on unless plugins.yaml says off): UT_STREAMING=off switches it off before the first boot
+if (process.env.UT_STREAMING === 'off') {
+  mkdirSync(join(HOME, 'config'), { recursive: true });
+  writeFileSync(join(HOME, 'config', 'plugins.yaml'), 'streaming: off\n');
+  say('Live replies (streaming plugin) switched OFF in config/plugins.yaml before boot');
+}
+say(`rig: sh=${process.env.UT_SH === 'dash' ? 'the server own sh (dash)' : 'bash'}, Live replies ${process.env.UT_STREAMING === 'off' ? 'OFF' : 'ON (default)'}, port ${process.env.UT_PORT ?? '7491'}`);
 const rows: { how: string; perm: string; id: string; started: string; typed: string; reply: string; state: string; verdict: string; note: string }[] = [];
 let code = 0;
 const up = await startDaemon('cx', tree);
