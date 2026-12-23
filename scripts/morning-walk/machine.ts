@@ -1366,7 +1366,11 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           150_000,
           1500,
         );
-        rig.log(`mcp flow: ${flat(readFileSync(out2, 'utf8')).slice(0, 3500)}`);
+        rig.log(
+          `mcp flow: ${flat(readFileSync(out2, 'utf8'))
+            .replace(/.*MCP sign_in/u, 'MCP sign_in')
+            .slice(0, 2500)} || ${flat(readFileSync(out2, 'utf8')).slice(0, 1200)}`,
+        );
         await sleep(4000);
         for (const p of both) {
           await p.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/`, { waitUntil: 'domcontentloaded' });
