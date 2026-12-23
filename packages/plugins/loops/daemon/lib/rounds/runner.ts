@@ -502,6 +502,7 @@ export class RoundRunner {
       }
       const ask = tripAsk({
         task: entry.task,
+        taskTitle: (await board.facts(entry.task).catch((): undefined => undefined))?.title,
         generation: entry.generation,
         round: entry.round,
         outcome: { stage: message.stage, reasons: message.reasons, text: message.text },

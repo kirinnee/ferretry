@@ -96,7 +96,13 @@ import {
   type ImportRecord,
 } from '../account/import.ts';
 import { mergeImport, planImportRefusing, scansRefusing } from '../account/import-plan.ts';
-import { type ComponentWriter, handedText, withoutHookChanges } from '../account/owner-components.ts';
+import {
+  type ComponentWriter,
+  handedText,
+  withoutHookChanges,
+  withoutOriginChanges,
+} from '../account/owner-components.ts';
+import { exportedModel } from '../account/clone-export-model.ts';
 import { parseImportRecord } from '../account/import-record.ts';
 import { composeOwned, handOver, type OwnedComponents, recordText, withoutHandedBodies } from './owner-hand-over.ts';
 import { displayNameOf, supportedKinds } from '../harness-kind.ts';
@@ -146,7 +152,7 @@ import { assertMayFileSecrets, reusableSecrets, secretSentences, uniqueByName } 
 import { type ToolInstallOutcome, type ToolInstallPreview, ToolInstallRefusal } from './tool-install.ts';
 import type { ToolInstallProgress } from './tool-install.ts';
 import { setupRefusalCodeOf, toolOutcomeOnWire } from './tool-install-wire.ts';
-import { importLoginEnvs, type LoginEnvPlan, loginEnvPlanOf, tickedEnvOf } from './setup-login-env.ts';
+import { loginsToCreate, importLoginEnvs, type LoginEnvPlan, loginEnvPlanOf, tickedEnvOf } from './setup-login-env.ts';
 
 // ── Refusals ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -167,10 +173,15 @@ interface UpdateAnalysis {
     /** `limits.yaml` as the comparison read it, when the controls were sent: where the switches taken are written. */
     readonly limits?: LimitsReading;
   };
+  /** The settings documents the source sent that this machine takes from no copy: they stay there, and the review says so. */
+  readonly settingsStay: readonly CloneSettingsDoc[];
 }
 
+/** Why a settings document of the source is not copied, on a machine that merges none. */
+const SETTINGS_STAY = 'Stays there: these settings are not copied yet. Set them here yourself.';
+
 /** The singleton each settings file is, for judging what a write would loosen. */
-const SETTINGS_KIND = { 'warden.yaml': 'warden', 'learning.yaml': 'learning', 'voice.yaml': 'voice' } as const;
+const SETTINGS_KIND = { 'warden.yaml': 'warden', 'lessons.yaml': 'learning', 'voice.yaml': 'voice' } as const;
 
 /**
  * This machine's configuration files as a copy reads and writes them: the door `PUT /v1/config/file` is.
@@ -297,7 +308,7 @@ export interface FleetSetupServiceDeps {
   };
   /**
    * The configuration files a settings merge reads and writes. Absent on a machine wired without them: a copy
-   * that carries `warden.yaml`, `learning.yaml` or `voice.yaml` is then refused rather than half applied.
+   * that carries `warden.yaml`, `lessons.yaml` or `voice.yaml` is then refused rather than half applied.
    */
   readonly configFiles?: CloneConfigFiles;
   /** Reads and edits a settings file's YAML text, keeping its comments. Needed with `configFiles`. GAP(kernel): the config layer's. */
@@ -368,6 +379,23 @@ interface Composed extends LoginEnvPlan {
 }
 
 // ── The service ──────────────────────────────────────────────────────────────────────────────────
+
+/** The record a copy leaves, told the origin keys of what did not land. */
+interface CopyRecord {
+  readonly path: string;
+  readonly content: (left: ReadonlySet<string>) => string;
+}
+
+/** The origin keys of the named components (`kind/name`) of a copy's model. */
+const keysOf = (model: AccountModel, references: ReadonlySet<string>): ReadonlySet<string> =>
+  new Set(
+    Object.entries(model.components).flatMap(([kind, entries]) =>
+      Object.entries(entries as Readonly<Record<string, { readonly clonedFromKey?: string }>>).flatMap(
+        ([name, item]) =>
+          references.has(`${kind}/${name}`) && item.clonedFromKey !== undefined ? [item.clonedFromKey] : [],
+      ),
+    ),
+  );
 
 export class FleetSetupService {
   /** The fingerprint each staged change was described with, keyed by the staged change itself. */
@@ -484,7 +512,8 @@ export class FleetSetupService {
         `${catalog.machineName()} can't be copied yet: ${standingIn.map(login => `the login "${login.id}" keeps its variables as ${login.because}`).join('; ')}, so the bundle would carry a stand-in in place of ${standingIn.length === 1 ? 'its' : 'their'} variables. Fix the login in Logins first, then copy again.`,
       );
     }
-    const sources = cloneSources(reading.model);
+    const model = exportedModel(reading);
+    const sources = cloneSources(model);
     const files: CloneFile[] = [];
     const notCopied: { path: string; reason: string }[] = sources.outside.map(path => ({
       path,
@@ -508,10 +537,10 @@ export class FleetSetupService {
       else carry(path, content);
     }
     for (const directory of sources.directories) {
-      const folder = await this.deps.readFolder(asset(directory));
+      const folder = await this.#folder(directory, asset(directory));
       for (const file of folder.files) carry(`${directory}/${file.path}`, file.content);
       for (const skipped of folder.skipped)
-        notCopied.push({ path: `${directory}/${skipped.path}`, reason: skipped.reason });
+        notCopied.push({ path: [directory, skipped.path].filter(Boolean).join('/'), reason: skipped.reason });
     }
     const daemon = this.deps.daemonId();
     if (daemon === undefined) {
@@ -521,7 +550,7 @@ export class FleetSetupService {
       );
     }
     const bundle = buildCloneBundle({
-      model: reading.model,
+      model,
       machine: catalog.machineName(),
       exportedAt: new Date(catalog.now()).toISOString(),
       emails: await this.#emails(),
@@ -558,6 +587,13 @@ export class FleetSetupService {
       }
     }
     return { ...bundle, daemon, keys };
+  }
+
+  /** A folder a component names: an installed skill from the plugin that keeps it, anything else (and an older one) from the asset tree. */
+  async #folder(reference: string, path: string): Promise<FolderReading> {
+    const item = reference.startsWith('skills/') ? reference.slice('skills/'.length) : undefined;
+    const owned = item === undefined ? undefined : await this.deps.components?.skillFolder?.(item);
+    return owned ?? (await this.deps.readFolder(path));
   }
 
   /** The ids a clone export keys its origins by; ids an interrupted apply moved aside are refused in its own sentence. */
@@ -917,6 +953,7 @@ export class FleetSetupService {
       plan = planClone(reading.model, bundle, {
         mode: change.mode,
         machine,
+        ownedElsewhere: this.deps.components !== undefined,
         installed: HARNESSES.filter(harness => catalog.locate(harness) !== undefined),
         existingSkillItems: await this.deps.skillItems(),
         existingSecrets: await this.deps.secrets.names().catch(() => []),
@@ -934,15 +971,17 @@ export class FleetSetupService {
     }
     // The record of what was copied rides this batch, so it can never claim a copy that did not land.
     const { record, unreadable } = await this.#cloneBaseDocument(change, plan, source);
-    const documents = await this.#documents(reading, plan.model, plan.files, record === undefined ? [] : [record]);
+    const { documents, ...handed } = await this.#forOwners(reading, plan.model, plan.files, record);
     const busiest = plan.slots.toSorted((left, right) => right.runtimes.length - left.runtimes.length)[0];
     const reused = plan.logins.filter(login => login.outcome === 'matched').map(login => login.name);
     return {
-      model: plan.model,
+      model: handed.model,
       documents,
       secrets: [],
+      ...handed.fields,
       lines: [
         ...describeClone(plan, bundle, machine, change.names?.source),
+        ...handed.lines,
         ...(unreadable === undefined
           ? []
           : [
@@ -958,7 +997,78 @@ export class FleetSetupService {
               `Sign in once for ${plural(busiest.runtimes.length, 'runtime')}: ${busiest.email ?? busiest.label ?? busiest.id}.`,
             ]),
       ].join(' '),
-      fingerprint: this.#fingerprint(documents, [], record === undefined ? [] : [record.path]),
+      fingerprint: this.#fingerprint(documents, [], record === undefined ? [] : [record.path], [], handed.digests),
+    };
+  }
+
+  /**
+   * A copy's model as its owners take it, the way an import does: Runtimes' own files without the MCP servers, skills and
+   * settings (their plugins are handed those at the apply), the logins it brings as logins to create, and no hook. A
+   * machine with no owner to hand to composes everything itself.
+   */
+  async #forOwners(
+    reading: AccountDocumentReading,
+    next: AccountModel,
+    files: readonly CloneFile[],
+    record: CopyRecord | undefined,
+    removals: readonly string[] = [],
+    touched: readonly string[] = [],
+  ): Promise<{
+    readonly model: AccountModel;
+    readonly documents: readonly FleetDocumentWrite[];
+    readonly fields: Pick<Composed, 'owners' | 'newLogins'>;
+    readonly lines: readonly string[];
+    readonly digests: readonly string[];
+  }> {
+    const recorded = (left: ReadonlySet<string>) =>
+      record === undefined ? [] : [{ path: record.path, content: record.content(keysOf(next, left)) }];
+    if (this.deps.components === undefined)
+      return {
+        model: next,
+        documents: await this.#documents(reading, next, files, recorded(new Set()), removals),
+        fields: {},
+        lines: [],
+        digests: [],
+      };
+    const before = reading.model;
+    const model = withoutHookChanges(before, withoutOriginChanges(before, next));
+    const hooks = Object.entries(next.components.hooks).filter(([name]) => before.components.hooks[name] === undefined);
+    const hookFiles = new Set(hooks.flatMap(([, hook]) => (hook.file === undefined ? [] : [hook.file])));
+    const carried = files.filter(file => !hookFiles.has(file.path));
+    const written = withoutHandedBodies(carried, before, model, touched);
+    const { documents, owners } = await composeOwned({
+      before,
+      model,
+      enabled: true,
+      assetText: file => carried.find(asset => asset.path === file)?.content,
+      assetFiles: prefix => carried.filter(asset => asset.path.startsWith(prefix)),
+      touched,
+      ...(this.deps.catalog.kits === undefined ? {} : { kits: this.deps.catalog.kits() }),
+      // The record claims only what landed: a part its owner refused, and a hook, is offered again by the next copy.
+      documents: async (composed, outcome) =>
+        await this.#documents(
+          reading,
+          composed,
+          written,
+          recorded(new Set([...outcome.refused, ...hooks.map(([name]) => `hooks/${name}`)])),
+          removals,
+        ),
+    });
+    const newLogins = loginsToCreate(before, model);
+    return {
+      model,
+      documents,
+      fields: { newLogins, ...(owners === undefined ? {} : { owners }) },
+      lines:
+        hooks.length === 0
+          ? []
+          : [
+              `Not copied: ${hooks.map(([name]) => `hooks/${name}`).join(', ')} (hooks are not copied yet; add them here by hand).`,
+            ],
+      digests: [
+        ...(owners?.writes ?? []).map(write => this.deps.digest(handedText(write))),
+        ...newLogins.map(login => this.deps.digest(JSON.stringify(login))),
+      ],
     };
   }
 
@@ -971,13 +1081,14 @@ export class FleetSetupService {
         ...reviewCloneUpdate(found.analysis),
         keys: [...(await this.#reviewKeys(request, found))],
       };
-      if (found.settings === undefined) return review;
+      const stay = found.settingsStay.map(path => ({ path, refused: SETTINGS_STAY, keys: [] }));
+      if (found.settings === undefined) return { ...review, settings: stay };
       // A settings file this caller may not write is listed as refused, with the sentence the apply would give.
       const settings = reviewCloneSettings(found.settings.analysis).map(entry => {
         const why = this.#settingsRefusal(governance, entry.path, 'describe');
         return why === undefined ? entry : { path: entry.path, refused: why, keys: [] };
       });
-      return { ...review, settings, fingerprint: this.#reviewFingerprint(found) };
+      return { ...review, settings: [...settings, ...stay], fingerprint: this.#reviewFingerprint(found) };
     } catch (error) {
       if (error instanceof CloneRefusal || error instanceof CloneSourceMismatch) {
         throw new FleetSetupRefusal('fleet_setup_refused', error.message);
@@ -1057,6 +1168,7 @@ export class FleetSetupService {
       target: reading.model,
       bundle,
       machine,
+      ownedElsewhere: this.deps.components !== undefined,
       ...(request.names === undefined ? {} : { sourceName: request.names.source }),
       ...(source === undefined ? {} : { source }),
       ...(base === undefined ? {} : { base }),
@@ -1068,10 +1180,12 @@ export class FleetSetupService {
       roots: { userHome: catalog.layout.userHome, assetsDirectory: catalog.layout.assetsDirectory },
       ...(request.source === undefined ? {} : { sourceDaemon: request.source.daemonId }),
     });
+    const sent = request.settings ?? [];
+    const files = this.deps.configText === undefined ? undefined : this.deps.configFiles;
     const settings =
-      request.settings === undefined || request.settings.length === 0
+      sent.length === 0 || files === undefined
         ? undefined
-        : await this.#analyseSettings(request.settings, reading.model, base?.settings);
+        : await this.#analyseSettings(files, sent, reading.model, base?.settings);
     return {
       analysis,
       bundle,
@@ -1079,6 +1193,9 @@ export class FleetSetupService {
       source,
       record,
       known: base !== undefined,
+      // One the source does not have is sent as the empty text: nothing stays there.
+      settingsStay:
+        files !== undefined ? [] : sent.flatMap(document => (document.text.trim() === '' ? [] : [document.path])),
       ...(settings === undefined ? {} : { settings }),
     };
   }
@@ -1092,6 +1209,7 @@ export class FleetSetupService {
 
   /** Each settings document the source sent, against this machine's own file (or its controls). */
   async #analyseSettings(
+    files: CloneConfigFiles,
     sent: readonly CloneSettingsText[],
     model: AccountModel,
     base: Parameters<typeof analyseCloneSettings>[1],
@@ -1101,15 +1219,11 @@ export class FleetSetupService {
     let limits: LimitsReading | undefined;
     let effective: Awaited<ReturnType<CloneConfigFiles['effective']>> | undefined;
     for (const document of sent) {
-      const files = this.deps.configFiles;
       if (document.path === 'controls') {
         const read = await readControls(files, model.machine);
         limits = read.limits;
         inputs.push({ path: 'controls', theirs: document.text, mine: read.mine, mineExists: true });
         continue;
-      }
-      if (files === undefined) {
-        throw new CloneRefusal(`This machine cannot merge ${document.path} yet. Leave it out and copy the rest.`);
       }
       const here = await files.file(document.path);
       effective ??= await files.effective();
@@ -1148,7 +1262,7 @@ export class FleetSetupService {
       if (content !== undefined) files.push({ path, content });
     }
     for (const directory of sources.directories) {
-      const folder = await this.deps.readFolder(asset(directory));
+      const folder = await this.#folder(directory, asset(directory));
       for (const file of folder.files) files.push({ path: `${directory}/${file.path}`, content: file.content });
     }
     return files;
@@ -1244,43 +1358,54 @@ export class FleetSetupService {
       configWrites.push({ path: file.path, text: file.text, etag, put: settingsFiles.write.bind(settingsFiles) });
     }
     const path = this.#cloneBasePath();
+    const recordedSource = found.source;
+    const at = instantFromEpochMs(this.deps.catalog.now());
     const record =
-      found.source === undefined || (plan.sourceKeys.size === 0 && Object.keys(settingsPlan.recorded).length === 0)
+      recordedSource === undefined || (plan.sourceKeys.size === 0 && Object.keys(settingsPlan.recorded).length === 0)
         ? undefined
         : {
             path,
-            content: serializeCloneBase(
-              applyCloneToBase(found.record, {
-                source: found.source,
-                at: instantFromEpochMs(this.deps.catalog.now()),
-                replace: !found.known,
-                copied: plan.base,
-                sourceKeys: plan.sourceKeys,
-                model: nextModel,
-                settled: new Set(plan.settled),
-                settings: settingsPlan.recorded,
-              }),
-            ),
+            content: (left: ReadonlySet<string>) =>
+              serializeCloneBase(
+                applyCloneToBase(found.record, {
+                  source: recordedSource,
+                  at,
+                  replace: !found.known,
+                  copied: plan.base.filter(entry => !left.has(entry.key)),
+                  sourceKeys: plan.sourceKeys,
+                  model: nextModel,
+                  settled: new Set(plan.settled),
+                  settings: settingsPlan.recorded,
+                }),
+              ),
           };
     const removals = plan.removals.map(file => this.#removableAsset(file));
-    const documents = await this.#documents(
+    const { documents, ...handed } = await this.#forOwners(
       reading,
       nextModel,
       plan.files,
-      record === undefined ? [] : [record],
+      record,
       removals,
+      plan.done.taken,
     );
     const sourceName = change.names?.source ?? found.bundle.machine;
     const settingsWords = this.#settingsLines(settingsPlan, found.machine, caller?.governance?.governed !== false);
     return {
-      model: nextModel,
+      model: handed.model,
       documents,
       secrets: [],
-      lines: [...describeCloneUpdate(plan, found.machine, sourceName), ...settingsWords],
+      ...handed.fields,
+      lines: [...describeCloneUpdate(plan, found.machine, sourceName), ...handed.lines, ...settingsWords],
       summary: `Updated ${found.machine} from ${sourceName}: ${plural(plan.done.taken.length, 'item')} updated, ${plural(plan.done.added.length, 'item')} added, ${plural(plan.done.removed.length, 'item')} removed${
         settingsPlan.done.taken.length === 0 ? '' : `, ${plural(settingsPlan.done.taken.length, 'setting')} taken`
       }.`,
-      fingerprint: this.#fingerprint(documents, [], record === undefined ? [] : [record.path], configWrites),
+      fingerprint: this.#fingerprint(
+        documents,
+        [],
+        record === undefined ? [] : [record.path],
+        configWrites,
+        handed.digests,
+      ),
       configWrites,
     };
   }
@@ -1297,7 +1422,7 @@ export class FleetSetupService {
     plan: ClonePlan,
     source: ReturnType<typeof cloneSourceIdentity>,
   ): Promise<{
-    readonly record?: { readonly path: string; readonly content: string };
+    readonly record?: CopyRecord;
     readonly unreadable?: string;
   }> {
     if (source === undefined || plan.sourceKeys.size === 0) return {};
@@ -1309,15 +1434,19 @@ export class FleetSetupService {
     } catch {
       return { unreadable: CLONE_BASE_FILE };
     }
-    const next = applyCloneToBase(parseCloneBase(stored), {
-      source,
-      at: instantFromEpochMs(this.deps.catalog.now()),
-      replace: change.mode === 'replace',
-      copied: plan.base,
-      sourceKeys: plan.sourceKeys,
-      model: plan.model,
-    });
-    return { record: { path, content: serializeCloneBase(next) } };
+    const at = instantFromEpochMs(this.deps.catalog.now());
+    const content = (left: ReadonlySet<string>): string =>
+      serializeCloneBase(
+        applyCloneToBase(parseCloneBase(stored), {
+          source,
+          at,
+          replace: change.mode === 'replace',
+          copied: plan.base.filter(entry => !left.has(entry.key)),
+          sourceKeys: plan.sourceKeys,
+          model: plan.model,
+        }),
+      );
+    return { record: { path, content } };
   }
 
   /**

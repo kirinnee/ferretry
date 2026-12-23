@@ -41,6 +41,7 @@ import {
   type LeftOutSettings,
   keyOutcomeSentence,
   runnableRefs,
+  signInsOf,
   SETTINGS_FILES,
   settingsTexts,
   type SourceSettingsRead,
@@ -310,15 +311,18 @@ export function CopySettings({
   }
 
   if (phase.kind === 'review') {
-    const { review, request, source, leftOut } = phase;
+    const { bundle, review, request, source, leftOut } = phase;
     const counts = outcomeCounts(review);
     const running = runnableRefs(review);
+    const signIns = signInsOf(review).length;
     const updating = review.mode === 'update' && mode === 'update';
     /** A first copy, or a repeat copy that starts over: everything is copied, and settings follow as a second step. */
     const showSettings = updating || review.mode === 'first';
     const undecided = [
       ...(updating
-        ? review.items.filter(item => item.outcome === 'both' && !decided.has(item.ref)).map(item => item.ref)
+        ? review.items
+            .filter(item => item.outcome === 'both' && item.stays !== true && !decided.has(item.ref))
+            .map(item => item.ref)
         : []),
       ...(showSettings ? undecidedKeys(review, pick) : []),
     ];
@@ -379,11 +383,11 @@ export function CopySettings({
             , {plural(review.same.count, 'thing')} already the same here.
           </p>
         </SetupSection>
-        {review.logins.length === 0 ? null : (
+        {signIns === 0 ? null : (
           <SetupNote tone="warn" name="copy-logins" title="Sign-ins stay behind">
             <span>
-              A sign-in never leaves {source.name}: {plural(review.logins.length, 'login')}{' '}
-              {review.logins.length === 1 ? 'arrives' : 'arrive'} as an empty slot to sign in to here.
+              A sign-in never leaves {source.name}: {plural(signIns, 'login')} {signIns === 1 ? 'arrives' : 'arrive'} as
+              an empty slot to sign in to here.
             </span>
           </SetupNote>
         )}
@@ -405,6 +409,15 @@ export function CopySettings({
             ))}
           </SetupNote>
         )}
+        {bundle.notCopied.length === 0 ? null : (
+          <SetupNote tone="warn" name="copy-stays" title={`Stays on ${source.name}`}>
+            {bundle.notCopied.map(entry => (
+              <span key={entry.path} className="block [overflow-wrap:anywhere]" data-copy-stays={entry.path}>
+                {entry.path}: {entry.reason}.
+              </span>
+            ))}
+          </SetupNote>
+        )}
         {leftOut.length === 0 ? null : (
           <SetupNote tone="warn" name="copy-left-out" title="Not copied">
             <span className="[overflow-wrap:anywhere]">
@@ -412,7 +425,7 @@ export function CopySettings({
                 <span key={entry.path} className="block" data-copy-left-out={entry.path}>
                   {entry.path}:{' '}
                   {entry.why === 'unread'
-                    ? `reading it from ${source.name} failed, so it is left out — it is not the same as a file that is not there. Review again to retry.`
+                    ? `${source.name} could not show this file just now, so it is left out. Go back and press Review the copy again. If it stays, look at the file on ${source.name}, in Settings › Files.`
                     : `${source.name} does not show the whole file, so it is left out rather than sent with a gap.`}
                 </span>
               ))}
@@ -479,7 +492,7 @@ export function CopySettings({
                 {
                   id: 'replace' as const,
                   title: review.mode === 'update' ? 'Start over (Replace)' : 'Replace',
-                  detail: `Replace what ${machineName} has with the copy. Its logins stay.`,
+                  detail: `Replace the runtimes, profiles and instructions ${machineName} has with the copy. Its logins, MCP servers, skills and tool settings stay.`,
                 },
               ]}
             />
@@ -574,9 +587,8 @@ export function CopySettings({
     <div className="flex min-w-0 flex-col gap-4" data-copy-source="">
       {compact ? null : (
         <p className="m-0 text-cell leading-base text-muted">
-          {machineName} receives a copy of the instructions, skills, settings and hooks of the machine you pick, so only
-          pick one whose setup you’re happy for {machineName} to see. A sign-in never leaves it, and no API key is
-          carried.
+          {machineName} receives a copy of the instructions, skills and settings of the machine you pick, so only pick
+          one whose setup you’re happy for {machineName} to see. A sign-in never leaves it, and no API key is carried.
         </p>
       )}
       {sources.length === 0 ? (

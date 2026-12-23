@@ -46,7 +46,12 @@ Nothing is stored twice: every place reads what the daemon already holds.
   yet, so a non-input Request opens its page, not the modal. A journey step "approve in the modal" therefore cannot be met for
   an agenda Request until the modal lists them. When E24's `place` field lands, `isRequest` becomes `place === 'request'`.
 - **Inbox.** A row acts in place: the answer it can give with one tap and no words (Approve for a permission, Got it for a notice,
-  Done for a task) is on its face, never behind a swipe, and goes through the one answer path once. An agenda row offers Got it
+  Done for a task) is on its face, never behind a swipe, and goes through the one answer path once. The approval of a
+  repository's commands says **Review** and opens the page that shows them: it is never approved unseen. **One rule decides it**
+  (`app/lib/answer-acts.ts`, replacing MCP's single case): a row gives a one-tap answer only when its raiser acts on it, an ALLOW list
+  (a ferret's own asks, and tools, warden, board, conversation's questions, git-accounts, create, each with the code that reads the
+  answer); a notice keeps Got it from anybody; every other row says **Open** (an approval or a held change: **Review**), so a raiser
+  nobody thought of gets Open, never Approve. Accounts' link-again ask keeps the ordinary Approve and Reject on its page beside its panel. An agenda row offers Got it
   (a got-it round) or Use default (a choice whose writer named a default). A form, or a choice with no default, opens its own page.
   **Later fits every open round** (the owner, 2026-12-23: Later works on everything; it replaces "this round asks for choice; the reply is later"):
   the owner's `later` parks a choice, a got-it and a form like any other, the round is not used up (it is the same question when it
@@ -78,12 +83,16 @@ An agenda is a smaller view of a conversation (the owner, 2026-12-23), so an ope
 ferret's real message box**, never over a text box of its own. One column, always in this order:
 
 1. **Its short topic, a clock, "…" and an X.** Two lines at most; a tap on a longer title shows the whole of it. The X goes back to where the ask was opened: the
-   ferret's chat, else the Agenda. The **clock** (44 px) is **Later** at the default time (tomorrow 9 AM), sent at once; the page then says "Back at 9:00 AM tomorrow · Change · Undo". **"…"** (44 px) holds Skip, Later at… (1 hour, 4 hours, tomorrow 9 AM, my own time), Copy link and Not needed (the owner, 2026-12-23, replacing the row of Skip, Later and Not needed under the options). An agenda round and a notice have no clock: the machine takes no Later for them. Under the title only a state that matters (snoozed until, answered): never who asks, since when or its number (the owner, 2026-12-23).
+   ferret's chat, else the Agenda. The **clock** (44 px) is **Later** at the default time (tomorrow 9 AM), sent at once; the page then says "Back at 9:00 AM tomorrow · Change · Undo". **"…"** (44 px) holds Skip, Later at… (1 hour, 4 hours, tomorrow 9 AM, my own time), Copy link and Not needed (the owner, 2026-12-23, replacing the row of Skip, Later and Not needed under the options). Only a notice has no clock. An agenda round is put off by its own `later` reply, under the etag on screen, so a round rewritten since is refused and never parked unseen. **One act at a time**: while an answer or a Later is on its way everything else waits, and "Back at" is said only once the machine has it. Under the title only a state that matters (snoozed until, answered): never who asks, since when or its number (the owner, 2026-12-23).
 2. **What this is about**, **Background** (closed when it is long) and **Where we are**.
 3. **What I need from you**: the ask, then **its options below it**, each with what it means, **all the same size, in the order of the text**; two or three short ones stand in one row, the rest
    one under the other. The recommended one only wears a small **My pick** badge with its reason, never a fill (the owner, 2026-12-23).
-   **Once an answer is sent the page leaves by itself**, back to where it was opened, which says "With your ferret: <answer>"; a refusal or a doubt keeps the page with its sentence (there is no "Next": one click is one answer).
+   **Once an answer is sent the page leaves by itself**, back to where it was opened, which says "With your ferret: <answer>" (a chat shows the answer itself); a refusal or a doubt keeps the page with its sentence (there is no "Next": one click is one answer).
 4. The ferret's further tabs, closed until opened.
+
+- **How Skip and Later are shown and what they mean is the owner's, per device** (Settings › Agenda › Agenda, `lib/sort-preferences.ts`, kept in this
+  browser and sent nowhere): what a swipe left and a swipe right do (Skip, Later or nothing; today Skip and Later), what Later means when no time is picked (1 hour, 4 hours,
+  tomorrow 9 AM, or a time of day some days ahead; today tomorrow 9 AM), and whether they are swiped, in a menu or buttons. A broken value falls back to these (the owner, 2026-12-23).
 
 - **Every part has a quiet Ask**: it puts a one-line quote of that part into the message box.
 - **A message sent from there is an ordinary message** in the conversation that names the ask (`[re ^A3 …]`); the ask stays open. The box says so: a
@@ -779,9 +788,14 @@ hit on one, open the **Inbox** item, never a `/session/<id>` page.
   already have; it is not an extra privilege, and the owner-only `GET` stays the only route that lists the board.
 - **Ping decides the buzz.** A Warden notice buzzes the phone exactly when its request says `ping` (urgency `NOTICE_BUZZ_URGENCY`, which Access buzzes from, once per ask, so an in-place re-word never buzzes again); without `ping` it is quiet. The orphans list, the stuck-queue list and the unsent-message list never ping: a ferret’s lead is told instead (`warden/daemon/lib/lead.ts`: its parent, else that parent’s parent while the parent has finished, one message per episode, one Activity entry), and the list holds only what has no lead above it, so the owner reads it silently. A ferret’s first Warden notification of an episode pings; a second one for the same ferret is listed quietly. The orphans list is raised again only when a task joins it.
 - **One item per cause.** The same `sourceRef` refreshes in place:
-  - `warden:auto-move-failed` — "N ferrets could not be moved", listing each (up to 12, then "…and N more."). A
-    ferret that stops, is gone, or moved to another login drops off; the item resolves when the list is empty. A
-    stopped ferret is never added.
+  - `warden:auto-move-failed` — the ONE notice of every ferret that waits for a login or could not be moved: "Willow is
+    waiting for its login" (one), "3 ferrets are waiting for a login" (several; "could not switch logins" only when ALL
+    failed for another reason). The second line says what is true: "Nothing to do. It goes on Thu, Dec 24, 10:00 AM PST."
+    when the Warden resumes it itself, "Start it again after …" when it does not. One point per ferret (name, its login,
+    why, when it goes on, the command when another login can take it now), whole ferrets up to the cap, then "…and N more.".
+    A ferret that stops, is gone, runs again after its limit reset, or moved to another login drops off; the item resolves
+    when the list is empty. A stopped ferret is never added. A ferret has no notice of its own beside it. Old per-ferret
+    notices (`f.<ferret>.warden-auto-move*`) are closed by the Warden at start and with every pass (`old-notices.ts`).
   - `warden:orphans` — one item naming the tasks that have nobody working on them, titled "A task has nobody working on it"
     (or "N tasks have nobody working on them"), one plain line per task: "&B1 Fix simcha Loge 502 is waiting in
     Review/CI, but no ferret is assigned, so nothing will happen to it." A task leaves it when someone takes it. The
@@ -827,8 +841,8 @@ hit on one, open the **Inbox** item, never a `/session/<id>` page.
   and `list()`. Only notice-type items belong here; gate items and Not-good follow-ups never do. A Warden notice
   about a sub-ferret with no owner home reaches it through `AgendaService` (home rule, step 4).
 - **The open view of "could not be moved".** One place lists the ferrets: each with its reason and its action. A
-  ferret mid-turn says "Wait for it to finish its turn"; one no login can take says "Wait for a login to reset"
-  (the reason names when, if known); one a login can take shows a command that runs, `fy migrate <id> -a <login>`,
+  ferret mid-turn says "It can switch when its turn ends"; one no login can take says when it goes on, or when to
+  start it again; one a login can take shows a command that runs, `fy move <id> -a <login>`,
   with the login the Warden's own auto-migrate would pick (the most headroom first). The command stays on one line,
   copy button at the right edge. The Why, Context and What-I-need blocks do not repeat the list.
 - **Migration.** On first start after this shipped, the daemon folds the old per-ferret notices (`warden-auto-move`,
@@ -907,7 +921,7 @@ fy agenda add "Please review the held change to warden.yaml" --kind todo --title
 A held edit no longer waits for a ferret to tell the owner. The daemon raises ONE Request per held edit
 (`packages/core/kernel/host/config/held-requests.ts`) at boot and each time a file's state moves to held:
 
-- **What the Request says.** "Held change to <file>", the daemon's own sentences for what it loosens ("raises the limit
+- **What the Request says.** "Allow a change to <file>?" (the file's last part), the daemon's own sentences for what it loosens ("raises the limit
   from 5 to 50"), and who made it. Never file text. A sentence is bounded to one safe line and a sentence that looks like it
   carries a credential is replaced by a line that names none; some sentences do carry a name a ferret chose (a proxy
   address, a login or shell name), which is why the filter exists, not a promise that every word is fixed. Many sentences carry
@@ -946,8 +960,15 @@ A held edit no longer waits for a ferret to tell the owner. The daemon raises ON
   sweep matches the key by its prefix and keeps the latest. The ferret is told "The owner has been asked" only when that is true.
 - **THE ASK APPROVES NOTHING.** Answering the agenda item never confirms or discards. The Requests screen shows an entry for
   the held change: **Allow** calls `POST /v1/config/confirm` and **Refuse** calls `POST /v1/config/discard`, so Allow gets
-  exactly the Gate check and `loosen-config` passkey Settings › Files gets. A stale etag says the change moved and reads again.
+  exactly the Gate check and `loosen-config` passkey Settings › Files gets. The entry asks for that passkey
+  itself, right after the press and before anything is sent: a background view's client never raises the prompt. A stale etag says the change moved and reads again.
   An agent credential confirms and discards nothing, and no route takes an Asks answer to either.
+- **A held change is opened, never answered in the agenda** (lizzette, 2026-12-23; replaces the older Allow and Refuse on its
+  page, rows and deck). Its page, its row and its deck panel show ONE button, **Open in Settings**, which opens the panel in
+  Settings › Files of that machine; its row says Review. What it changes stays readable on the page, and Skip, Later and X work
+  as everywhere. It is told by who raised it (`kernel`) and its raise-key prefix (`config-held:`), never by its title
+  (`app/lib/held-change.ts`, one function for all three). GAP: an older open page or the command line can still answer the item
+  (the answer changes nothing); the machine does not refuse it, because the kernel's port has no source to refuse with.
 - **When Asks is off,** nothing is raised, and a ferret's `config_write` answer keeps telling it to ask the owner itself.
 
 Declared gaps: the Request's own text keeps the sentences and author it was raised with when the owner's own save keeps it (the
@@ -1457,28 +1478,33 @@ its task, `&F12`), and the machine. A row whose item is about a different task t
     failed unsnooze loses nothing.
   - **Keys and focus.** The wide-screen run keys keep working after an advance. When focus was in the composer that went,
     it lands on the next item's frame — never on a removed node; reduced motion drops the fly-off as everywhere.
-- **The open items are a deck**, on a phone and a wide screen alike. Swipe with a finger — from the item's head or its
-  who-and-what line; the body scrolls — or press the arrow keys. **Only touch swipes, on every screen size** (decided by
-  the gesture's `pointerType`, never by width): a mouse or trackpad drag never swipes or pulls down anywhere — Inbox
-  items, Answer quickly, the side-panel items — and stays the reader selecting text; a mouse uses the buttons and keys:
-  - **← ↑ →** send the item's answers, which mean the same everywhere (the deck, the item, the item view, what the
-    CLI prints): a row of options is in the **options list's order** — the first ←, the second ↑, the third →
-    (two options: ← and →) — wherever the recommendation sits. **Yes and No have one fixed place: No ←, Yes →**,
-    whichever order the ferret listed them in and whatever its kind (`yesno`, or a two-way `choice` of Yes and No),
-    as a gate is Not good ← · Done →: the forward answer on the right. The row, the docked row, a task ask's own answer,
-    the deck's swipes and keys, a form's yes/no field and the CLI's `answers: ← No · → Yes` all read it from one rule
-    in `@ferretry/protocol` (`yesNoOrder`);
-  - **↓ is Skip**, everywhere an item swipes (the deck, the chat dock, the item's top bar and answer row, the ↓ key,
-    and the to-test and task-panel items): it moves on to the next one; nothing is sent, nothing is dismissed and
-    the item stays open. A single mis-swipe can therefore never close an item.
-  - **Not needed is a button, or the far side of the compass** (below) — never a plain swipe. It is a button in the open
-    item's ⋯ menu, into the same undo window as any answer. A notice has no Not needed
-    (it is cleared, not dismissed). The item's › also skips.
-
-  A held drag is stamped with what letting go would do (there is no hint line under the item); an item pulled down shows
-  "Skip" on the ground it uncovers, in the to-test rows' style. Every answer
-  goes into the same undo window as a tap. Reduced motion (the OS preference or Settings › Appearance › Motion) drops
-  the fly-off and the spring.
+- **Sort quickly is a deck**, for Inbox and for Requests alike (it replaces version 4's "Answer quickly" and its
+  compass; the older rule that every item swipes in place is gone). A **Sort quickly** button sits at the top of each place and
+  is hidden when nothing is open. It opens the deck over the place: the place's heading and tabs give way to it, ONE item at a
+  time, "3 of 12", an X back to the list. It adds no route, view, event or schema: the deck is only app code over the same asks.
+  - **Each item is shown as its own ask page**: same parts, same buttons, same real message box (Background folded). The deck draws no
+    second ask. Every option is the same size, one under the other, the pick only a small badge.
+  - **Order**: most urgent first, then the one waiting longest, the same for Inbox and Requests. The list is taken once when the
+    deck opens, from the rows of the SAME place and filter; an item answered, put off or closed elsewhere drops out, one raised since
+    waits for **All sorted**, which offers it.
+  - **A swipe never answers.** Touch only (the gesture's `pointerType`, never the width: a mouse uses the buttons). **Left is Skip**:
+    nothing is sent, the item stays open, the next item. **Right is Later**: the page's own snooze, sent at once, to tomorrow 9:00 in the
+    device's own time zone; the bar then says "Back at 9:00 AM tomorrow · Change · Undo" until the next act. Change offers 1 hour, 4 hours,
+    Tomorrow 9 AM and the device's own date and time; Undo brings the item back (an unsnooze). A refused Later brings the item back
+    with the machine's sentence; one nobody knows arrived says so and brings it back. On a wide screen ← and → do the same,
+    read on the deck's own surface: not a repeat, not in a field, not under a menu or dialog. Up and down only scroll. The item
+    moves with the finger and the ground it uncovers says what letting go does. A swipe works on EVERY item (an approval, a form too):
+    it sends no answer. Where the machine takes no Later (a notice, an agenda round that is not a choice or a got-it) the right
+    swipe springs back and says "Only Skip here". A drag never starts on a button or a field and never takes the page's own
+    scrolling; an item rewritten while the finger was down is not put off and says "This changed. Look again.". Words in the message box
+    stay there for Skip and Later (the page keeps drafts on this device); they never travel with a Later.
+  - **An answer is only pressed**, on the page, and goes out at once through the page's own path. When the machine has it the item
+    leaves by itself, the bar says "With your ferret: <the answer>" and the next item comes. Refused or unknown: the item stays,
+    with the page's own sentence. The page's own Skip is the same Skip as left; "Not needed" closes (its own "close it?" step).
+  - **What a swipe does** comes from one small object (`features/deck/deck-actions.ts`: left, right, the default time), so a setting
+    can replace it later. The times are one pure function each (`later-times.ts`).
+  - **Reduced motion** (the system's or Settings › Appearance › Motion) keeps the item still and shows what letting go does above it.
+    Focus lands on the next item. Escape on All sorted goes back to the list. X goes back to the list: nothing waits in the deck.
 
 - **A machine whose boards could not be read says so on its own line, and why** — "Couldn't read 3 items on Liftoff
   EC2 — the machine hit an error. Trying again." The reason is the last failed read's: `the machine hit an error` (a
@@ -1509,25 +1535,6 @@ Ferrets and Find filters keep, never a total taken before they applied.
   record and a task to test — names the **root of the conversation's lineage**, found client-side by walking
   `SessionConfig.parent` through the session list the app already holds (a parent that is gone ends the walk at the
   topmost session that is held; a loop ends where it repeats). Find also matches the sub-ferret's own words.
-
-### The compass
-
-Every item — a question, a gate, a notice — has a second swipe layer. Pull **down** past the Skip threshold and **keep the
-pointer down**: a small compass opens on the ground the item uncovers, and where the pointer goes from there is what
-letting go does:
-
-- **↓ (let go)** is Skip, unchanged: the plain swipe down never reaches the compass.
-- **↓ ←** is Skip too, the left arm of the compass.
-- **↓ →** is **Not needed**: the item is dismissed into the undo window, and **Undo** (about five seconds, the toast every
-  answer gets) really un-dismisses it — nothing is sent while the window is open.
-- **↓ ↓** is **Snooze**, and going further down shows the three lengths — **↓↓↓ 1 h / 4 h / 1 day**, one per column;
-  letting go over one snoozes the item until then, into the same undo window.
-- Pulling back up, or letting go before the threshold, cancels: the item springs back and nothing happens.
-
-A swipe down is therefore never destructive without Undo. The choices are a pure state machine
-(`agenda-compass.ts`: a drag path in, an intent out), so the thresholds are tested without a pointer. Nothing depends on the
-gesture: behind every open item's ⋯ are plain buttons — **Skip** and **Not needed** — and **Snooze** (1 h / 4 h /
-tomorrow / custom); the arrow keys are unchanged. Snooze is offered in the compass and in the menu alike. The touch rules stay: a drag never starts on a control, and the direction locks on its first move.
 
 ### Task asks in the Inbox
 

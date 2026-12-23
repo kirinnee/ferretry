@@ -10,10 +10,10 @@ import manifest from '../../../manifest.ts';
 /** D2 #26: what Access contributes so a person can pair another device, and where each piece is mounted. */
 
 describe('what Access contributes for pairing', () => {
-  it('declares one daemon-less /pair screen, the new-devices status panel and the Devices tab', () => {
+  it('declares one daemon-less /pair screen, the new-devices line on the first page and the Devices tab', () => {
     const pair = manifest.ui?.screens?.find(screen => screen.id === 'pair');
     expect(pair).toMatchObject({ path: '/pair', daemonless: true });
-    expect(manifest.ui?.panels?.some(p => p.id === 'new-devices' && p.slot === 'daemon.status')).toBe(true);
+    expect(manifest.ui?.panels?.some(p => p.id === 'new-devices' && p.slot === 'home.needs')).toBe(true);
     expect(manifest.ui?.settings?.some(tab => tab.id === 'devices')).toBe(true);
   });
 

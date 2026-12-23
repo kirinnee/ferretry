@@ -1079,6 +1079,19 @@ describe('planClone replace', () => {
       advanced: { commands: [{ wrapper: 'fast', runtime: 'claude-default', flags: ['--fast'] }] },
     });
 
+  it('should leave the servers, skills, tool settings and hooks here when other plugins hold them', () => {
+    const target = populatedTarget();
+    const plan = planClone(target, bundleWith(), options({ mode: 'replace', ownedElsewhere: true }));
+
+    for (const kind of ['mcp', 'skills', 'settings', 'hooks'] as const) {
+      should(plan.model.components[kind]).containEql(target.components[kind]);
+    }
+    should(Object.keys(plan.model.components.instructions)).deepEqual(['main']);
+    should(plan.removed.components).equal(
+      Object.keys(target.components.instructions).length + Object.keys(target.components.modelSets).length,
+    );
+  });
+
   it('should remove the target components, profiles and runtimes, keep its logins and count what went', () => {
     // Act
     const plan = planClone(populatedTarget(), bundleWith(), options({ mode: 'replace' }));
