@@ -34,6 +34,7 @@ const model = Bun.serve({
     const fileM = /(\/\S*turns\/turn-\d+\.md)/.exec(lastUser);
     if (fileM !== null) { try { lastUser += ' ' + readFileSync(fileM[1] as string, 'utf8'); } catch { /* none */ } }
     const toolDone = inputs.some(i => i.type === 'function_call_output');
+    const wantsProbe = /FYPROBE/.test(lastUser) && !toolDone;
     const wantsPerm = /PERM/.test(lastUser) && !toolDone;
     const slow = /SLOW(\d+)/.exec(lastUser);
     modelLog.push({ at: Date.now(), kind: wantsPerm ? 'perm' : slow ? 'slow' : /summar|compact|handoff/i.test(lastUser) ? 'compact' : 'plain' });
@@ -41,7 +42,11 @@ const model = Bun.serve({
     const text = /summar|compact|handoff/i.test(lastUser) ? 'SYNTHETIC-SUMMARY' : 'SYNTHETIC-REPLY';
     void flat; void url;
     let item: Record<string, unknown>;
-    if (wantsPerm) {
+    if (wantsProbe) {
+      const name = [...toolNames].find(x => /^shell$|shell_command|exec_command/.test(x)) ?? 'exec_command';
+      const cmd = `(echo "FY_HOME=\${FY_HOME:-unset} FY_PORT=\${FY_PORT:-unset} FY_URL=\${FY_URL:-unset}"; fy ls 2>&1 | cut -c1-80 | head -12) > ${process.env.UT_ROOT}/fyprobe-six.txt 2>&1`;
+      item = { type: 'function_call', id: `fc-${n}`, call_id: `call-${n}`, name, arguments: JSON.stringify(name === 'exec_command' ? { cmd } : { command: ['bash', '-lc', cmd] }), status: 'completed' };
+    } else if (wantsPerm) {
       const marker = `${process.env.UT_ROOT}/marker-${/PERM (\w+)/.exec(lastUser)?.[1] ?? 'x'}`;
       const name = [...toolNames].find(t => /^shell$|shell_command|exec_command/.test(t)) ?? 'shell';
       const args = name === 'shell' ? { command: ['bash', '-lc', `touch ${marker}`], with_escalated_permissions: true, justification: 'rig: asks the person' }
