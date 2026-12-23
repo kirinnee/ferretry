@@ -1,0 +1,236 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import { ChannelPump } from '../../../cli/lib/serve/channel.ts';
+import {
+  EXIT_UPDATED_AGAIN,
+  HAND_BACK_PREFIX,
+  HAND_OVER_COOL_MS,
+  type HandOver,
+  type HandOverShell,
+  REPLAY_ID,
+  type SuccessorProcess,
+} from '../../../cli/lib/serve/hand-over.ts';
+import { Relay } from '../../../cli/lib/serve/relay.ts';
+import { McpServer } from '../../../cli/lib/serve/server.ts';
+
+const PLAIN = 'these tools are from before the update; nothing was sent';
+const UNKNOWN = 'it may have run';
+const INITIALIZE = {
+  jsonrpc: '2.0',
+  id: 1,
+  method: 'initialize',
+  params: { protocolVersion: '2025-06-18', capabilities: {} },
+};
+const INITIALIZED = { jsonrpc: '2.0', method: 'notifications/initialized' };
+const CALL = (id: number) => ({
+  jsonrpc: '2.0',
+  id,
+  method: 'tools/call',
+  params: { name: 'terminal_list', arguments: {} },
+});
+
+/** A fresh server the test plays: what it was written, and what it says. */
+class FakeSuccessor implements SuccessorProcess {
+  readonly written: unknown[] = [];
+  closed = false;
+  killed = false;
+  #lines: ((line: string) => void)[] = [];
+  #notes: ((line: string) => void)[] = [];
+  #end: (code: number) => void = () => undefined;
+  readonly exited = new Promise<number>(resolve => {
+    this.#end = resolve;
+  });
+  write(line: string) {
+    const message = JSON.parse(line) as { id?: unknown; method?: string };
+    this.written.push(message);
+    // A working server answers a request at once.
+    if (message.id === REPLAY_ID || (message.method !== undefined && message.id !== undefined && this.answers))
+      this.say({ jsonrpc: '2.0', id: message.id, result: { from: 'successor' } });
+  }
+  answers = true;
+  closeInput() {
+    this.closed = true;
+    this.#end(0);
+  }
+  onLine(listener: (line: string) => void) {
+    this.#lines.push(listener);
+  }
+  onNote(listener: (line: string) => void) {
+    this.#notes.push(listener);
+  }
+  kill() {
+    this.killed = true;
+    this.#end(143);
+  }
+  say(message: unknown) {
+    for (const listener of this.#lines) listener(JSON.stringify(message));
+  }
+  note(line: string) {
+    for (const listener of this.#notes) listener(line);
+  }
+  end(code: number) {
+    this.#end(code);
+  }
+}
+
+function rig(options: { failStart?: boolean } = {}) {
+  const successors: FakeSuccessor[] = [];
+  const said: string[] = [];
+  const notes: string[] = [];
+  let clock = 0;
+  const shell: HandOverShell = {
+    role: 'outer',
+    otherBuild: error => ((error as { build?: string }).build === 'updated' ? 'updated' : undefined),
+    start: async () => {
+      if (options.failStart === true) throw new Error('`fy` is not on this PATH');
+      const successor = new FakeSuccessor();
+      successors.push(successor);
+      return successor;
+    },
+    leave: async () => await new Promise<never>(() => undefined),
+    plain: PLAIN,
+    unknown: UNKNOWN,
+    note: message => void notes.push(message),
+    sleep: async () => await new Promise<void>(() => undefined),
+    now: () => clock,
+  };
+  const relay = new Relay(shell, line => void said.push(line), { initialize: INITIALIZE, initialized: INITIALIZED });
+  const answers = () => said.map(line => JSON.parse(line) as { id: number; result?: { content?: { text: string }[] } });
+  return {
+    relay,
+    successors,
+    said,
+    notes,
+    answers,
+    advance: (ms: number) => {
+      clock += ms;
+    },
+  };
+}
+
+const settle = async () => await new Promise<void>(resolve => setTimeout(resolve, 5));
+
+describe('the hand-over of a tools server to a fresh one', () => {
+  it('replays the harness’s handshake, swallows its answer, sends the refused request once with its own id, then passes every line both ways', async () => {
+    const { relay, successors, said } = rig();
+
+    should(await relay.pass(CALL(7))).equal(true);
+    const [fresh] = successors;
+    should(fresh?.written).eql([{ ...INITIALIZE, id: REPLAY_ID }, INITIALIZED, CALL(7)]);
+    // The answer to the replayed `initialize` never reaches the harness; the answer to the refused request does, unchanged.
+    should(said.map(line => JSON.parse(line) as { id: unknown }).map(line => line.id)).eql([7]);
+
+    should(relay.divert(JSON.stringify(CALL(8)))).equal(true);
+    fresh?.say({ jsonrpc: '2.0', method: 'notifications/claude/channel', params: { content: 'hi' } });
+    should(said.map(line => JSON.parse(line) as { id?: number }).map(line => line.id)).eql([7, 8, undefined]);
+    should(fresh?.written.at(-1)).eql(CALL(8));
+
+    await relay.close();
+    should([fresh?.closed, successors.length]).eql([true, 1]);
+  });
+
+  it('never gives a request it already gave to a successor to another one: a successor that ends silent leaves it answered as one that may have run', async () => {
+    const { relay, successors, answers, advance } = rig();
+    await relay.pass(CALL(1));
+    (successors[0] as FakeSuccessor).answers = false;
+    relay.divert(JSON.stringify(CALL(2)));
+    successors[0]?.end(1);
+    await settle();
+
+    should(answers().find(answer => answer.id === 2)?.result?.content?.[0]?.text).equal(UNKNOWN);
+    // No start loop: asked again at once, it is answered plainly and nothing is started; only after the cool-down is one.
+    should(await relay.pass(CALL(3))).equal(PLAIN);
+    advance(HAND_OVER_COOL_MS - 1);
+    should(await relay.pass(CALL(4))).equal(PLAIN);
+    should(successors.length).equal(1);
+    advance(2);
+    should(await relay.pass(CALL(5))).equal(true);
+    should(successors.length).equal(2);
+    should(successors[1]?.written.filter(message => (message as { id?: number }).id === 2)).eql([]);
+  });
+
+  it('a successor refused for another build as well hands its request back and ends: the next one gets it, the others are answered, no chain grows', async () => {
+    const { relay, successors, answers } = rig();
+    await relay.pass(CALL(1));
+    (successors[0] as FakeSuccessor).answers = false;
+    relay.divert(JSON.stringify(CALL(2)));
+    relay.divert(JSON.stringify(CALL(3)));
+    successors[0]?.note(`${HAND_BACK_PREFIX}[3]`);
+    successors[0]?.end(EXIT_UPDATED_AGAIN);
+    await settle();
+
+    should(successors.length).equal(2);
+    should(successors[1]?.written.filter(message => (message as { id?: number }).id === 3)).eql([CALL(3)]);
+    should(successors[1]?.written.filter(message => (message as { id?: number }).id === 2)).eql([]);
+    const texts = answers().map(answer => [answer.id, answer.result?.content?.[0]?.text] as const);
+    should(texts).containDeep([[2, UNKNOWN]]);
+  });
+
+  it('answers plainly, and starts nothing again for 30 seconds, when a fresh server cannot start', async () => {
+    const { relay, successors, notes } = rig({ failStart: true });
+    should(await relay.pass(CALL(1))).equal(PLAIN);
+    should(await relay.pass(CALL(2))).equal(PLAIN);
+    should([successors.length, notes.length]).eql([0, 1]);
+  });
+});
+
+describe('what the server hands over', () => {
+  const server = (taken: boolean) => {
+    const passed: unknown[] = [];
+    const handOver: HandOver = {
+      noted: () => undefined,
+      wants: error => (error as { build?: boolean }).build === true,
+      pass: async (_error, message) => {
+        passed.push(message);
+        return taken ? true : PLAIN;
+      },
+      divert: () => false,
+      close: async () => undefined,
+    };
+    const refuse = (error: Error) =>
+      new McpServer(
+        { call: async () => await Promise.reject(error) },
+        { name: 'ferretry', version: '1' },
+        () => undefined,
+        handOver,
+      );
+    return { passed, refuse };
+  };
+  const build = Object.assign(new Error('another build'), { build: true });
+
+  it('hands a call refused for another build to a fresh server and answers nothing itself', async () => {
+    const { passed, refuse } = server(true);
+    should(await refuse(build).handle(CALL(4))).be.undefined();
+    should(passed).eql([CALL(4)]);
+  });
+
+  it('answers in plain words when nothing could be handed over', async () => {
+    const { refuse } = server(false);
+    should(await refuse(build).handle(CALL(4))).match({ id: 4, result: { isError: true, content: [{ text: PLAIN }] } });
+  });
+
+  it('hands over nothing for a failure that is not about the daemon’s build', async () => {
+    const { passed, refuse } = server(true);
+    should(await refuse(new Error('the plugin is turned off')).handle(CALL(4))).match({
+      result: { isError: true, content: [{ text: 'the plugin is turned off' }] },
+    });
+    should(passed).eql([]);
+  });
+
+  it('ends the channel pump the moment its line was handed over: no more polls, nothing claimed', async () => {
+    const polls: number[] = [];
+    const pump = new ChannelPump(
+      {
+        poll: async () => {
+          polls.push(1);
+          throw Object.assign(new Error('another build'), { build: true });
+        },
+        claim: async () => ({ claimed: true, writeBudgetMs: 1000 }),
+      },
+      () => undefined,
+      { generation: 'g', sleep: async () => undefined, handedOver: async () => true },
+    );
+    should(await pump.start()).equal('stopped');
+    should(polls.length).equal(1);
+  });
+});
