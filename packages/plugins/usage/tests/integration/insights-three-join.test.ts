@@ -111,7 +111,13 @@ const PRICED: readonly ModelPriceCatalog[] = [
   },
 ];
 
-async function boot(extraRunners = 0, twoModels = false, withFloor = false, prices?: readonly ModelPriceCatalog[]) {
+async function boot(
+  extraRunners = 0,
+  twoModels = false,
+  withFloor = false,
+  prices?: readonly ModelPriceCatalog[],
+  lead?: object[],
+) {
   const fake = new FakeFerrets();
   const counters = { reads: 0, bytes: 0 };
   const transcripts = new Map<string, object[]>([
@@ -159,6 +165,7 @@ async function boot(extraRunners = 0, twoModels = false, withFloor = false, pric
       asked(20),
       answered(22, 'req-3', 3_000, 0, 'claude-haiku-5-5'),
     ]);
+  if (lead !== undefined) transcripts.set('lead', lead);
   if (withFloor) {
     transcripts.set('floor', [
       asked(0),
@@ -445,4 +452,38 @@ describe('the index, the running rows and the figures event, together', () => {
     expect(after.find(row => row.id === 'floor')?.keepsOldPrice).toBeUndefined();
     await w.h.stop();
   });
+
+  for (const order of ['the write with no split FIRST', 'the write with no split LAST'] as const)
+    test(`the ORDER of the calls does not decide whether a kept price is kept (${order}, then a model leaves the list)`, async () => {
+      const noSplit = line(2, 'assistant', {
+        id: 'ns-1',
+        model: 'claude-sonnet-5-5',
+        role: 'assistant',
+        type: 'message',
+        content: [{ type: 'text', text: 'Invented reply.' }],
+        usage: USAGE_NO_SPLIT(4_000),
+      });
+      const sonnet = answered(12, 'req-2', 0, 4_000);
+      const haiku = answered(22, 'req-3', 3_000, 0, 'claude-haiku-5-5');
+      const calls = order === 'the write with no split FIRST' ? [noSplit, sonnet, haiku] : [sonnet, haiku, noSplit];
+      const w = await boot(
+        0,
+        false,
+        false,
+        TWO_PRICED(3),
+        [asked(0), ...calls.flatMap(call => [call, asked(call === noSplit ? 30 : 31)])].slice(0, -1),
+      );
+      await settleCost(w);
+      await w.h.runJob('usage-ingest');
+      const before = (await rowsOf(w)).find(row => row.id === 'lead');
+      expect(before?.equivalentApiCostUsdMicros ?? 0).toBeGreaterThan(0);
+      // Haiku leaves the list: the row keeps what it was counted at, whatever came first in the transcript.
+      w.logins.setModelPrices(ONE_PRICED(3));
+      await w.clock.advance(60_000);
+      await w.h.runJob('usage-ingest');
+      const after = (await rowsOf(w)).find(row => row.id === 'lead');
+      expect(after?.equivalentApiCostUsdMicros).toBe(before?.equivalentApiCostUsdMicros ?? null);
+      expect(after?.keepsOldPrice).toBe(true);
+      await w.h.stop();
+    });
 });

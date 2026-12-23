@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { isMissingPriceReason, type PricedCall, priceCall } from '../../../daemon/lib/context/call-cost.ts';
+import {
+  isMissingPriceReason,
+  mostMendableWhy,
+  type PricedCall,
+  priceCall,
+} from '../../../daemon/lib/context/call-cost.ts';
 import { at, CATALOG, T0 } from '../../support/context-fixtures.ts';
 
 const base: PricedCall = {
@@ -165,5 +170,15 @@ describe('what one request cost, apart by what it was spent on', () => {
     ).toBe(false);
     expect(isMissingPriceReason('the request has no readable timestamp for price selection')).toBe(false);
     expect(isMissingPriceReason(undefined)).toBe(false);
+  });
+
+  test('names the reason a price edit can mend, whatever order the calls came in', () => {
+    const split = 'the transcript does not split this call’s cache write into 5-minute and 1-hour parts';
+    const missing = 'no price for claude-haiku-5-5 in the rate catalog at that time';
+    expect(mostMendableWhy([split, missing])).toBe(missing);
+    expect(mostMendableWhy([missing, split])).toBe(missing);
+    expect(mostMendableWhy([undefined, split])).toBe(split);
+    expect(mostMendableWhy([undefined])).toBeUndefined();
+    expect(mostMendableWhy([])).toBeUndefined();
   });
 });
