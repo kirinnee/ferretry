@@ -521,25 +521,23 @@ const onLine = (line: string): void => {
 if (process.stdin.isTTY) {
   // Raw keys: the stand-in draws the box itself (a typed or pasted message, bracketed paste honoured), Enter submits.
   process.stdin.setRawMode(true);
+  // Claude asks the terminal for bracketed paste, so tmux wraps a pasted (multi-line) message in markers and its newlines are not Enter
+  process.stdout.write('\x1b[?2004h');
   let pasting = false;
   process.stdin.on('data', (chunk: Buffer) => {
-    let text = chunk.toString('utf8');
-    for (;;) {
-      const start = text.indexOf('\x1b[200~');
-      const end = text.indexOf('\x1b[201~');
-      if (start >= 0) {
+    const text = chunk.toString('utf8');
+    for (let i = 0; i < text.length; i += 1) {
+      if (text.startsWith('\x1b[200~', i)) {
         pasting = true;
-        text = text.slice(0, start) + text.slice(start + 6);
+        i += 5;
         continue;
       }
-      if (end >= 0) {
+      if (text.startsWith('\x1b[201~', i)) {
         pasting = false;
-        text = text.slice(0, end) + text.slice(end + 6);
+        i += 5;
         continue;
       }
-      break;
-    }
-    for (const ch of text) {
+      const ch = text[i] as string;
       if (ch === '\r' || ch === '\n') {
         if (pasting) typed += ' ';
         else {

@@ -373,7 +373,9 @@ async function s5(rig: Rig, w: World): Promise<void> {
           `[${p.tag}] fewer than three tree nodes (${nodes}): ${p.view === 'phone' ? 'a narrow column draws the list' : 'tree not drawn'}`,
         );
       // THE ONE PACK PAGE (PR 4321): a graph that opens downwards, folded at first, movable, with the messages board and a List
-      const graphOn = (await count(p, '[data-pack-graph]')) > 0;
+      const graphOn =
+        (await count(p, '[data-pack-graph]')) > 0 ||
+        (await p.page.locator('[data-pack-switch] button', { hasText: /^graph$/i }).count()) > 0;
       api.seen(
         `[${p.tag}] this build's Pack is the ${graphOn ? 'NEW one page (graph)' : 'old split (tree / list)'}; folds ${await count(p, '[data-pack-fold]')}, cards ${await count(p, '[data-pack-card], [data-pack-open]')}, board ${await count(p, '[data-pack-messages-board]')}`,
       );
