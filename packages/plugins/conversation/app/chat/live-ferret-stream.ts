@@ -101,6 +101,12 @@ export const readLiveFrame = (data: string | Uint8Array, ferretId: string): Live
 export interface LiveStreamListeners {
   readonly transcript: () => void;
   readonly draft: (draft: HeldDraft | null) => void;
+  /**
+   * How long the machine has been heard, in ms, said with every frame before what it brings: the time BETWEEN the frames of
+   * one stream. It stands still while the line is dead, also before anybody has noticed. A draft's `endedAt` is on this clock, so its
+   * words never leave because their message could not come.
+   */
+  readonly heard?: (ms: number) => void;
 }
 
 /**
@@ -122,6 +128,8 @@ export function openLiveFerretStream(
     draft = next;
     listeners.draft(next);
   };
+  /** {@link LiveStreamListeners.heard}. */
+  let heard = 0;
   let closeStream: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   /** Runs from a reopened stream's first frame until it names a draft. */
@@ -130,22 +138,27 @@ export function openLiveFerretStream(
     if (stopped || client.socket === undefined) return;
     let ended = false;
     let unconfirmed = reopened;
+    let lastFrameAt: number | undefined;
     const socket = client.socket(
       EVENTS_SOCKET,
       {},
       {
         onFrame: data => {
           if (stopped) return;
+          const at = Date.now();
+          heard += Math.max(0, at - (lastFrameAt ?? at));
+          lastFrameAt = at;
+          listeners.heard?.(heard);
           const frame = readLiveFrame(data, ferretId);
           if (frame.kind === 'draft') clearTimeout(resumed);
           else if (unconfirmed && draft !== null && draft.ended !== true)
             resumed = setTimeout(() => {
-              if (draft !== null) setDraft({ ...draft, ended: true, endedAt: Date.now() });
+              if (draft !== null) setDraft({ ...draft, ended: true, endedAt: heard });
             }, RESUMED_DRAFT_MS);
           unconfirmed = false;
           if (frame.kind === 'live') hub.publish(frame.live);
           else if (frame.kind === 'transcript' || frame.kind === 'reset') listeners.transcript();
-          else if (frame.kind === 'draft') setDraft(reduceDraft(draft, frame.draft, Date.now()));
+          else if (frame.kind === 'draft') setDraft(reduceDraft(draft, frame.draft, heard));
         },
         onClose: (_reason, code) => {
           if (ended) return;
@@ -194,6 +207,7 @@ export function useLiveFerretStream(
   ferretId: string,
   onTranscript: () => void,
   onDraft?: (draft: HeldDraft | null) => void,
+  onHeard?: (ms: number) => void,
 ): LiveActivityFeed<FerretLiveActivity> {
   // One hub per client and ferret, so a sample can never be read as another ferret's.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the client and the ferret are what the hub is FOR.
@@ -202,12 +216,15 @@ export function useLiveFerretStream(
   latest.current = onTranscript;
   const latestDraft = useRef(onDraft);
   latestDraft.current = onDraft;
+  const latestHeard = useRef(onHeard);
+  latestHeard.current = onHeard;
   useEffect(() => {
     if (client.socket === undefined) return;
     latestDraft.current?.(null);
     return openLiveFerretStream(client, ferretId, hub, {
       transcript: () => latest.current(),
       draft: draft => latestDraft.current?.(draft),
+      heard: ms => latestHeard.current?.(ms),
     });
   }, [client, ferretId, hub]);
   return hub;
