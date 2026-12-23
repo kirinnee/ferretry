@@ -1,3 +1,4 @@
+import { KERNEL_REFUSALS } from '@ferretry/kernel/contract';
 import type { FollowingClient } from './client.ts';
 import { classifyUnreachable } from './restart.ts';
 
@@ -8,6 +9,13 @@ export const TOOL_NOT_SENT =
 /** The call was handed to the daemon and no answer came back: whether it ran is not known, and it is never sent again by itself. */
 export const TOOL_UNKNOWN =
   'This tool call was handed to Ferretry’s daemon but no answer came back, so it may or may not have run. It was NOT sent again. Check the result before you try again.';
+
+/**
+ * This process had already seen the daemon match, and the machine was updated since: these tools belong to the build
+ * before. Nothing was sent. Asking again changes nothing, because `fy mcp serve` lives as long as its ferret.
+ */
+export const TOOL_MACHINE_UPDATED =
+  'These Ferretry tools are from before the machine was updated, so this call was NOT sent, and trying again will not help. The Ferretry commands in the shell still work. The tools come back when this ferret is restarted.';
 
 /** A refusal or answer the daemon itself gave carries an HTTP `status`: it is the daemon's own words and is left as it is. */
 const answeredByDaemon = (error: unknown): boolean =>
@@ -26,6 +34,8 @@ const timedOut = (error: unknown): boolean =>
  */
 export function toolFailure(error: unknown): unknown {
   if (answeredByDaemon(error)) return error;
+  if ((error as { code?: unknown } | null)?.code === KERNEL_REFUSALS.machineUpdated.code)
+    return new Error(TOOL_MACHINE_UPDATED, { cause: error });
   const how = classifyUnreachable(error);
   if (how === 'refused') return new Error(TOOL_NOT_SENT, { cause: error });
   if (how === 'dropped' || timedOut(error)) return new Error(TOOL_UNKNOWN, { cause: error });

@@ -1,6 +1,7 @@
 import type { FerretResultRead, FerretSummary, FyEvent } from '../../../contract/index.ts';
 import { SessionCommandError } from '../session/errors.ts';
 import {
+  AWAY_BOUND_MS,
   decideWait,
   doneBeingWritten,
   GAP_BOUND_MS,
@@ -37,8 +38,13 @@ export interface WaitPorts {
   markerExists(path: string): Promise<boolean>;
   nowMs(): number;
   sleep(milliseconds: number): Promise<void>;
-  /** Classifies a failed read: a lost daemon ends the wait with its own exit code; anything else is the caller's. */
-  transport(error: unknown): 'unavailable' | 'unresponsive' | undefined;
+  /**
+   * Classifies a failed read: a lost daemon ends the wait with its own exit code; anything else is the caller's.
+   * `away` is a connection that found no daemon (refused, dropped, or still starting); `updated` is the machine found
+   * on ANOTHER build than the one this process had already seen (the client says so itself): the command can send
+   * nothing more, and the daemon is not lost.
+   */
+  transport(error: unknown): 'unavailable' | 'unresponsive' | 'away' | 'updated' | undefined;
 }
 
 export interface WaitDeadline {
@@ -96,7 +102,9 @@ export class WaitController {
   ): Promise<void> {
     if (ferret !== undefined) {
       const words =
-        outcome.kind === 'settled' && ferret.state === 'stopped' ? await this.#words(ferret.id, signal) : undefined;
+        outcome.kind === 'settled' && ferret.state === 'stopped'
+          ? await this.#words(ferret.id, reference, signal)
+          : undefined;
       if (options.json === true)
         this.out.success(JSON.stringify(words === undefined ? ferret : { ...ferret, result: words }));
       else
@@ -113,16 +121,22 @@ export class WaitController {
    * The ferret's words, or `undefined` with one line on stderr saying why there are none. It asks by the ferret's ID, not
    * by the word typed: a name can pass to a new ferret between the last look and this read, and then the state would be one
    * ferret's and the words another's. An answer about any other ferret than the one that settled is no answer.
+   * A read that meets the machine going away or changing build says that waiting again prints the words once it is back.
    */
-  async #words(id: string, signal?: AbortSignal): Promise<string | undefined> {
+  async #words(id: string, reference: string, signal?: AbortSignal): Promise<string | undefined> {
     try {
       const read = await this.ports.result(id, signal);
       if (read.id !== id) throw new Error('the answer is about another ferret');
       if (read.finished && read.summary === undefined)
         this.out.error(`${this.binaryName} wait: the ferret said done without a message, so it reported no result`);
       return read.summary;
-    } catch {
-      this.out.error(`${this.binaryName} wait: the ferret’s result could not be read; ask it, or read its chat`);
+    } catch (error) {
+      const failure = this.ports.transport(error);
+      this.out.error(
+        failure === 'unavailable' || failure === 'away' || failure === 'updated'
+          ? `${this.binaryName} wait: the machine was restarted before the result could be read; \`${this.binaryName} wait ${reference}\` prints it once the machine is back`
+          : `${this.binaryName} wait: the ferret’s result could not be read; ask it, or read its chat`,
+      );
       return undefined;
     }
   }
@@ -155,6 +169,8 @@ export class WaitController {
     let last: FerretSummary | undefined;
     // When the wait first saw the gap between a done's stop and its finishedAt (`doneBeingWritten`); `undefined` outside it.
     let gapSince: number | undefined;
+    // When the first look failed since the last one that answered, while the daemon was away; `undefined` while it answers.
+    let awaySince: number | undefined;
     // The journal sequence this wait has read to, taken at invocation BEFORE the first summary read: a request raised
     // before the wait began was seen by whoever started it, and one raised after is never skipped. `undefined` only
     // when the journal could not be read then; the first read that succeeds takes the baseline instead.
@@ -183,13 +199,52 @@ export class WaitController {
         }
         const failure = this.ports.transport(error);
         if (failure === undefined) throw error;
-        await this.finish(reference, options, last, {
-          kind: 'daemon-unavailable',
-          failure,
-          detail: error instanceof Error ? error.message : String(error),
-        });
-        return;
+        const detail = error instanceof Error ? error.message : String(error);
+        const restarted = { reference, again: `${this.binaryName} wait ${reference}` };
+        // A wait that read nothing yet has no ferret to keep waiting for: it ends as it always did. One that did read
+        // it goes on looking while the machine is away (a restart), up to the bound, and says so only if it gives up.
+        if (last === undefined) {
+          // Nothing was read, so nothing says the machine was ever there for this command: only a classified loss ends it.
+          if (failure === 'updated' || failure === 'away') throw error;
+          await this.finish(reference, options, last, { kind: 'daemon-unavailable', failure, detail });
+          return;
+        }
+        if (failure === 'updated') {
+          await this.finish(reference, options, last, {
+            kind: 'daemon-unavailable',
+            failure: 'unavailable',
+            detail,
+            restarted,
+          });
+          return;
+        }
+        if (failure === 'unresponsive') {
+          await this.finish(reference, options, last, { kind: 'daemon-unavailable', failure, detail });
+          return;
+        }
+        awaySince ??= this.ports.nowMs();
+        const stillAway = AWAY_BOUND_MS - (this.ports.nowMs() - awaySince);
+        if (stillAway <= 0) {
+          await this.finish(reference, options, last, {
+            kind: 'daemon-unavailable',
+            failure: 'unavailable',
+            detail,
+            restarted,
+          });
+          return;
+        }
+        const awayLook = fixedMs ?? pollDelayMs(rung);
+        rung += 1;
+        await this.ports.sleep(
+          Math.min(
+            awayLook,
+            stillAway,
+            deadlineMs === undefined ? awayLook : Math.max(0, deadlineMs - this.ports.nowMs()),
+          ),
+        );
+        continue;
       }
+      awaySince = undefined;
       if (last !== undefined && moved(last, ferret)) rung = 0;
       const inGap = doneBeingWritten(ferret);
       gapSince = inGap ? (gapSince ?? this.ports.nowMs()) : undefined;

@@ -7,7 +7,11 @@
  *    restarted on a new build is not judged by its old inventory. The held inventory is dropped when the daemon
  *    restarts (its run record names another process), when `kernel.plugins-changed` is heard, and before a request
  *    is sent again after the daemon was away. A guarded resend therefore waits for a fresh inventory check; that
- *    read, like every attempt of every request, goes through the transport's own per-attempt address check;
+ *    read, like every attempt of every request, goes through the transport's own per-attempt address check.
+ *    A block that says ANOTHER BUILD, in a process that has already seen that package match, is the machine updated
+ *    while the command ran (a resend's recheck and a later request's check alike): it throws `MachineUpdatedError`, which
+ *    says to run the command again and names no restart. The first check of a command keeps the sentence it always had,
+ *    and a package turned off keeps its own.
  * 3. sends, and turns an HTTP refusal into a final `DaemonRefusal` (S54).
  *
  * What holds for the credential (S57) is the transport's, not this client's: the HTTP transport reads the daemon's
@@ -18,7 +22,17 @@
 import { type Cancel, type EventDef, type PluginInventory, PluginsChanged } from '@ferretry/kernel/contract';
 import type { Manifest, PluginClient, PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
 import { DaemonRefusal, EXIT, ShellError } from './errors.ts';
-import { type CompiledContracts, judgeCall, PluginPausedError, pausedSentence } from './guard.ts';
+import {
+  type CompiledContracts,
+  judgeCall,
+  MachineUpdatedError,
+  machineUpdatedSentence,
+  otherBuildOf,
+  PluginPausedError,
+  pausedSentence,
+  provenBy,
+  provenDespite,
+} from './guard.ts';
 import { PERSON_ONLY_REFUSAL } from './credential.ts';
 import type { CommandRegistry } from './registry.ts';
 import { buildRequest, type CallInit, type DaemonRequest, isRepeatable, refusalText } from './request.ts';
@@ -64,6 +78,8 @@ export interface DaemonTransport {
 export class InventoryCache {
   #held: Promise<PluginInventory> | undefined;
   #heldFor: string | undefined;
+  // What a passing check of THIS process has already proved matching (see `provenBy`).
+  readonly #seen = new Set<string>();
 
   constructor(
     private readonly read: () => Promise<PluginInventory>,
@@ -84,6 +100,16 @@ export class InventoryCache {
     this.#heldFor = await this.instance();
     this.#held = this.#fresh();
     return await this.#held;
+  }
+
+  /** Remembers that every key in `keys` was seen matching this fy's build. */
+  noteMatching(keys: readonly string[]): void {
+    for (const key of keys) this.#seen.add(key);
+  }
+
+  /** Whether this process has already seen `key` match this fy's build. */
+  sawMatching(key: string): boolean {
+    return this.#seen.has(key);
   }
 
   /** Forgets the held answer: the next check reads the inventory again. */
@@ -162,15 +188,22 @@ export interface ClientDeps {
 
 /** Throws `PluginPausedError` when the plugin may not be called. Re-reads the inventory once before blocking. */
 export async function ensureAllowed(deps: ClientDeps, id: string): Promise<void> {
-  const { inventory, surfaces, binary } = deps;
+  const { inventory, surfaces, binary, inPane } = deps;
   let verdict = judgeCall(await inventory.current(), surfaces.compiled, id);
   if (!verdict.ok) verdict = judgeCall(await inventory.refresh(), surfaces.compiled, id);
-  if (verdict.ok) return;
+  if (verdict.ok) {
+    inventory.noteMatching(provenBy(id));
+    return;
+  }
+  inventory.noteMatching(provenDespite(verdict, id));
+  const changed = otherBuildOf(verdict, id);
+  if (changed !== undefined && inventory.sawMatching(changed))
+    throw new MachineUpdatedError(id, machineUpdatedSentence(binary));
   const named = verdict.reason === 'core' ? verdict.core : id;
   throw new PluginPausedError(
     named,
     verdict.reason,
-    pausedSentence(verdict, surfaces.titles[named] ?? named, named, binary),
+    pausedSentence(verdict, surfaces.titles[named] ?? named, named, binary, inPane),
   );
 }
 

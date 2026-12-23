@@ -3,7 +3,12 @@
  * The loopback rule is copied from today's `protocol/address.ts`, whole-domain rule intact; the recorded bind is the
  * kernel's run record (`DAEMON_RUN_FILE`), read through the kernel's own schema and address function.
  */
-import { type DaemonRun, DaemonRunSchema, recordedBindAddress } from '@ferretry/kernel/contract';
+import {
+  type DaemonRun,
+  DaemonRunSchema,
+  NO_DAEMON_FOR_HOME_CODE,
+  recordedBindAddress,
+} from '@ferretry/kernel/contract';
 import { ShellError } from './errors.ts';
 
 /** Whether `FY_URL` names the daemon: then the address is that one, whatever home this `fy` resolved. */
@@ -82,9 +87,6 @@ export function parseDaemonRun(documentText: string | undefined): DaemonRun | un
   }
 }
 
-/** The `code` of {@link NoDaemonForHome}: how `classifyUnreachable` (restart.ts) recognises it without a class import. */
-export const NO_DAEMON_FOR_HOME_CODE = 'NoDaemonForHome';
-
 /** A home the operator NAMED (`FY_HOME`), and the command that starts its daemon, spelled with this binary's own name. */
 export interface NamedHome {
   readonly home: string;
@@ -96,7 +98,7 @@ export interface NamedHome {
  * port. The well-known 7457 is some OTHER home's daemon (on a shared machine, the owner's), so nothing is dialled.
  */
 export class NoDaemonForHome extends ShellError {
-  /** Read by the restart wait: a home with no recorded address is a daemon that is away, so it is waited for. */
+  /** Read by the restart wait through the kernel's `classifyUnreachable`: a home with no recorded address is a daemon that is away, so it is waited for. */
   readonly code = NO_DAEMON_FOR_HOME_CODE;
   /** `startCommand` is the real verb (`fy daemon start`, the binary taken from identity), never a spelling of ours. */
   constructor(

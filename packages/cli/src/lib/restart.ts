@@ -6,7 +6,9 @@
  * Copied from today's `daemon-restart.ts`. Pure: clock, sleep and attempt are handed in.
  */
 
-import { NO_DAEMON_FOR_HOME_CODE } from './address.ts';
+import { classifyUnreachable, DAEMON_STARTING_ERROR, type Unreachable } from '@ferretry/kernel/contract';
+
+export { classifyUnreachable, type Unreachable };
 
 const DAEMON_RESTART_PATIENCE_MS = 60_000;
 const MAX_BACKOFF_MS = 2_000;
@@ -16,14 +18,11 @@ const FIRST_BACKOFF_MS = 250;
 export const restartBackoffMs = (look: number): number =>
   Math.min(MAX_BACKOFF_MS, FIRST_BACKOFF_MS * 2 ** Math.max(0, look));
 
-export type Unreachable = 'refused' | 'dropped';
-
 /** The code a daemon answers every route with (503) while it has bound its address but not mounted its routes. */
 export const DAEMON_STARTING_CODE = 'daemon_starting';
-const STARTING_ERROR = 'DaemonStarting';
 
 export class DaemonStartingError extends Error {
-  readonly code = STARTING_ERROR;
+  readonly code = DAEMON_STARTING_ERROR;
   constructor(message: string) {
     super(message);
     this.name = 'DaemonStartingError';
@@ -42,38 +41,6 @@ export async function daemonStartingOf(response: Response): Promise<DaemonStarti
   return code === DAEMON_STARTING_CODE
     ? new DaemonStartingError(typeof error === 'string' ? error : 'starting')
     : undefined;
-}
-
-const REFUSED_CODES: ReadonlySet<string> = new Set([
-  STARTING_ERROR,
-  'ConnectionRefused',
-  'FailedToOpenSocket',
-  'ECONNREFUSED',
-  'ENOENT',
-  // A home whose daemon has recorded no address yet (it was stopped, or is starting): nothing was dialled, so sending again is sending once.
-  NO_DAEMON_FOR_HOME_CODE,
-]);
-const DROPPED_CODES: ReadonlySet<string> = new Set([
-  'ECONNRESET',
-  'ConnectionClosed',
-  'EPIPE',
-  'UND_ERR_SOCKET',
-  'UND_ERR_CLOSED',
-]);
-
-const codeOf = (error: unknown): unknown => {
-  if (typeof error !== 'object' || error === null) return undefined;
-  const own = (error as { code?: unknown }).code;
-  return own !== undefined ? own : codeOf((error as { cause?: unknown }).cause);
-};
-
-/** Whether a transport error is the daemon being away, and which way. Everything else (a timeout, an abort) is not. */
-export function classifyUnreachable(error: unknown): Unreachable | undefined {
-  const code = codeOf(error);
-  if (typeof code !== 'string') return undefined;
-  if (REFUSED_CODES.has(code)) return 'refused';
-  if (DROPPED_CODES.has(code)) return 'dropped';
-  return undefined;
 }
 
 export interface RestartPatience {
