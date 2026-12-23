@@ -46,7 +46,8 @@ const claudeSrv = Bun.serve({
     if (/summary of the conversation/i.test(flat(msgs[msgs.length - 1]?.content))) return sse([['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }], ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '<summary>S</summary>' } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 5 } }], ['message_stop', { type: 'message_stop' }]]);
     note(prompt, k === 0);
     const slow = /SLOW(\d+)/.exec(prompt);
-    const command = /ASK/.test(prompt) && k === 0 ? 'fy agenda add "MK-ask which one do you want" --kind choice --option Alpha --option Beta --title "Walk question" --premise "the walk needs one answer" --context "made-up test question" 2>&1 | head -3; echo asked' : slow !== null && k < Number(slow[1]) ? 'sleep 4' : '';
+    const tm = /TOOL (\w+)/.exec(prompt);
+    const command = tm !== null && k === 0 ? `echo ran >> ${process.env.UT_ROOT}/tool-${tm[1]}` : /ASK/.test(prompt) && k === 0 ? 'fy agenda add "MK-ask which one do you want" --kind choice --option Alpha --option Beta --title "Walk question" --premise "the walk needs one answer" --context "made-up test question" 2>&1 | head -3; echo asked' : slow !== null && k < Number(slow[1]) ? 'sleep 4' : '';
     const mk = /MK-\w+/.exec(prompt)?.[0] ?? 'none';
     const ev: [string, unknown][] = [['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }]];
     if (command !== '') ev.push(['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: `toolu_${Date.now()}_${k}`, name: 'Bash', input: {} } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ command, description: 'wait' }) } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 5 } }]);
@@ -186,6 +187,23 @@ if (WALK === 'b') {
   out('  answer Alpha -> exit ' + dn.code + ' ' + (dn.out + dn.err).replace(/\s+/g, ' ').slice(0, 200));
   await sleep(30_000);
   out('  model asked with the answer word Alpha: ' + ((asked.get('Alpha') ?? 0) - alphaBefore) + ' time(s) (exactly 1 wanted); m1 transcript has Alpha ' + (transcript(ferrets.m1 as string).split('Alpha').length - 1) + ' time(s); agenda open after: ' + (fy(TREE, ['agenda', 'open']).out).replace(/\s+/g, ' ').slice(0, 120));
+}
+if (process.env.UT_TOOLS === '1' && WALK === 'b') {
+  const mark = (n: string): string => { try { return readFileSync(join(process.env.UT_ROOT as string, 'tool-' + n), 'utf8').trim() || '(empty)'; } catch { return '(no file: the command did not run)'; } };
+  out('\n=== V1 TOOLS: a Claude ferret made BEFORE the swap asks its own shell to run a command (a tool call)');
+  for (const who of ['c1', 'c2']) {
+    const id = ferrets[who] as string;
+    const s1 = fy(TREE, ['send', id, 'MK-t1' + who + ' TOOL a' + who]);
+    await sleep(35_000);
+    const tr1 = transcript(id);
+    out('  [' + who + '] tool call BEFORE any restart: send ' + s1.code + '; marker ' + mark('a' + who) + '; transcript says Restart CLI: ' + /Restart CLI/i.test(tr1) + '; model asked MK-t1' + who + ': ' + (asked.get('MK-t1' + who) ?? 0));
+    const rs = fy(TREE, ['restart', id]);
+    out('  [' + who + '] fy restart -> ' + rs.code + ' ' + (rs.out + rs.err).replace(/\s+/g, ' ').slice(0, 120));
+    await sleep(25_000);
+    const s2 = fy(TREE, ['send', id, 'MK-t2' + who + ' TOOL b' + who]);
+    await sleep(35_000);
+    out('  [' + who + '] tool call AFTER ONE restart: send ' + s2.code + '; marker ' + mark('b' + who) + '; model asked MK-t2' + who + ': ' + (asked.get('MK-t2' + who) ?? 0) + '; state ' + fy(TREE, ['ps']).out.split('\n').filter(l => l.includes(who)).join(' ').replace(/\s+/g, ' ').slice(0, 100));
+  }
 }
 const newTwo = [await start('claude-code', 'n1', 'MK-n1 hello'), await start('codex', 'n2', 'MK-n2 hello')];
 ferrets.n1 = newTwo[0] as string; ferrets.n2 = newTwo[1] as string;
