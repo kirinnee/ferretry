@@ -20,9 +20,6 @@ export interface UsagePageRefusal {
  * a report that grew costs only its new turns. A report whose first turn changed, or that is shorter than the fold's place, is
  * not the one the fold was built on: it is refused as stale and the fold starts again from its first turn.
  */
-/** The `file` of a page made from a tool's usage report: a fold that holds it is the report of a tool, whose prompts are not counted. */
-export const TOOL_REPORT_FILE = 'tool-usage-report';
-
 export function usagePageOf(
   turns: readonly TurnUsage[],
   options: ContextEventsOptions,
@@ -67,7 +64,7 @@ export function usagePageOf(
     value: {
       v: 1,
       spendFromOffset: 0,
-      file: TOOL_REPORT_FILE,
+      file: 'tool-usage-report',
       checkpoint: digestOf(turns, upto),
       from,
       end: upto,

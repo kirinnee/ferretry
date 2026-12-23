@@ -3,7 +3,6 @@ import type { AnalyticsPricingRate, SessionSpend } from '../../../contract/index
 import type { WholeSpend } from '../analytics/spend-fold.ts';
 import { costOfFolds } from './figures.ts';
 import { type Budget, type FoldReads, HISTORY_NOT_KNOWN } from './fold-reads.ts';
-import { TOOL_REPORT_FILE } from './usage-page.ts';
 import type { FerretFold } from './fold-state.ts';
 
 /**
@@ -36,6 +35,8 @@ export interface SessionSpendDeps {
   readonly rates: () => Promise<readonly AnalyticsPricingRate[]>;
   readonly nowMs: () => number;
   readonly yieldToLoop: () => Promise<void>;
+  /** Whether a ferret's figures come from its tool's usage report (which counts no prompts). */
+  readonly toolReport?: (session: string) => boolean;
 }
 
 /** What one session spent, by 15-minute bucket and model (see `FerretFold.windows`), as last read. */
@@ -359,7 +360,7 @@ export class SessionSpendReader {
       },
       checkedAt,
       recheckMs,
-      ...(fold.file === TOOL_REPORT_FILE ? { toolReport: true } : {}),
+      ...(this.deps.toolReport?.(session) === true ? { toolReport: true } : {}),
       ...(read.stalled === true && fold.offset > 0 ? { paused: true } : {}),
       // READ TO ITS END, though a floor, but never while the launch history was not known: that read must be made again.
       toEnd:

@@ -42,12 +42,16 @@ describe('the Insights row from Context’s fold', () => {
     expect(fold.activity).toEqual({ activeDurationMs: null, turns: 1 });
   });
 
-  it('leaves the cost unknown, never a floor, when any request had no price', () => {
+  it('keeps the dollars that ARE known when a request had no price, as a floor ("at least"), never hiding known money', () => {
     const fold = foldFromSpend({
       spend: read({ cost: { usdMicros: 9_000, unpricedCalls: 1, why: 'no price' } }),
       model: undefined,
     });
-    expect(fold.usage).toMatchObject({ kind: 'usage', usage: { pricingModel: null, costUsdMicros: null } });
+    expect(fold.usage).toMatchObject({
+      kind: 'usage',
+      floor: true,
+      usage: { pricingModel: null, costUsdMicros: 9_000 },
+    });
   });
 
   it('refuses what the fold did not read to its end, instead of storing a floor or a zero', () => {
@@ -95,13 +99,8 @@ describe('a read to its end whose figures are a floor', () => {
     });
     expect(none.usage).toMatchObject({ kind: 'usage', floor: true, usage: { costUsdMicros: null } });
   });
-  it('is no floor on an exact read, and an exact read with an unpriced request stays unknown', () => {
+  it('is no floor on an exact read in which every request is priced', () => {
     expect(foldFromSpend({ spend: read(), model: 'claude-opus-5' }).usage).not.toHaveProperty('floor');
-    expect(
-      foldFromSpend({ spend: read({ cost: { usdMicros: 30_000, unpricedCalls: 1 } }), model: undefined }).usage,
-    ).toMatchObject({
-      usage: { costUsdMicros: null },
-    });
   });
   it('is refused when the read stopped short (not read to its end)', () => {
     expect(foldFromSpend({ spend: floor(), model: 'claude-opus-5' }).usage).toEqual({

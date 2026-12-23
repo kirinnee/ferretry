@@ -42,7 +42,7 @@ export function foldFromSpend(
   // a read that stopped short makes none.
   // A floor: a read to its end whose figures are not exact, or an exact read in which some requests have no price (what IS known is
   // kept: "at least $1.14", not nothing). A row with no price at all stays unknown.
-  const unpricedSome = spend.cost.unpricedCalls > 0 && spend.cost.unpricedCalls < spend.calls;
+  const unpricedSome = 'cost' in spend && spend.cost.unpricedCalls > 0 && spend.cost.unpricedCalls < spend.calls;
   const floor = (spend.status === 'partial' && whole.toEnd === true) || (spend.status === 'read' && unpricedSome);
   if (spend.status !== 'read' && !(spend.status === 'partial' && whole.toEnd === true))
     return { usage: { kind: 'refused', reason: 'transcript_unreadable' }, activity: none };
