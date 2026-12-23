@@ -297,9 +297,13 @@
 [data-style='paint'][data-mode='dark'] .fy-drawer--overlay:where(:not([data-swatch]:not([data-style='paint']) *)) {
   background-color: var(--bg);
 }
-/* the page's text stands on a veil of the page colour: a glowing palette (Mesh, Aurora, Afterglow) keeps its light in the margins and under the hills, not under small text */
+/* the page's text stands on a veil of the page colour: a glowing palette (Mesh, Aurora, Afterglow) keeps its light low on the page and under the hills, not under small text; the veil fades out towards the hills, so the sky keeps its colour */
 [data-style='paint'] .fy-frame:not([data-chat-chrome]) .fy-main:where(:not([data-swatch]:not([data-style='paint']) *)) {
-  background-color: color-mix(in srgb, var(--bg) 30%, transparent);
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--bg) 28%, transparent),
+    color-mix(in srgb, var(--bg) 28%, transparent) 40%,
+    transparent 90%
+  );
 }
 /* the soft paper: behind the chat's own text the ground is veiled, so the grain there is half as loud */
 [data-style='paint'] .fy-frame[data-chat-chrome] .fy-main:where(:not([data-swatch]:not([data-style='paint']) *)) {
