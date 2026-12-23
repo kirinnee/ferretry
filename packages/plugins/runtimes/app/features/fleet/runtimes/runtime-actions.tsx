@@ -1,9 +1,6 @@
 /**
- * Rename and Remove for one runtime (docs/account-model.md "Renaming a runtime"): the two buttons a
- * runtime's row and page carry, and the dialog each opens.
- *
- * Rename is one reviewed change. Nothing restarts: the daemon moves the runtime's id to the new name,
- * re-points every session on it, and keeps the old name starting it.
+ * Rename and Remove for one runtime (docs/account-model.md): the two buttons a runtime's row and page carry,
+ * and the dialog Remove opens. The name is typed where it stands (./rename-in-place.tsx).
  *
  * Remove shows its impact FIRST, from the daemon's dry run: the ferrets still running on the runtime,
  * by name. They keep running, but restarting one later needs another runtime, so the dialog offers to
@@ -16,14 +13,12 @@
  */
 
 import { Loading } from '@ferretry/app/ui';
-import {
-  type AccountChange,
-  type AccountChangeView,
-  type MachineView,
-  type RunningSession,
-  type RuntimeAccounts,
-  type RuntimeView,
-  runtimeDisplayName,
+import type {
+  AccountChange,
+  AccountChangeView,
+  MachineView,
+  RunningSession,
+  RuntimeView,
 } from '../../../../contract/index.ts';
 import { MoreHorizontal, Pencil, Star, Trash2 } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -33,15 +28,14 @@ import { machineSettings } from '../machine/machine-settings.ts';
 import { type AccountChanges, ChangeApplyPanel } from '../shell/apply-change-panel.tsx';
 import { changeRefusalSentence } from '../shell/apply-change.ts';
 import type { MoveFerret } from '../../../lib/move-ferret.ts';
+import { type RuntimeWords, nameIn } from '../../../lib/runtime-words.ts';
 import {
   blocksAsDefault,
   defaultCandidates,
   moveConversation,
   movePlanSentence,
   moveTargets,
-  RENAME_KEEPS_RUNNING,
   removeLabel,
-  renameProblem,
   runningOnRuntime,
 } from './runtime-actions-model.ts';
 import { harnessName } from '../../../../contract/harness-words.ts';
@@ -49,7 +43,9 @@ import { harnessName } from '../../../../contract/harness-words.ts';
 // ── The buttons ──────────────────────────────────────────────────────────────────────────────────
 
 export interface RuntimeActionButtonsProps {
-  readonly runtime: RuntimeView;
+  /** The stored name, and the name it is shown by. */
+  readonly name: string;
+  readonly shown: string;
   /** Why this browser may not change runtimes here, or `null` when it may. */
   readonly refusal: string | null;
   readonly onRename: () => void;
@@ -63,21 +59,22 @@ export interface RuntimeActionButtonsProps {
  * by `aria-label`, so a row never grows taller for its actions. Disabled, with the reason, when the caller may not.
  */
 export function RuntimeActionButtons({
-  runtime,
+  name,
+  shown,
   refusal,
   onRename,
   onRemove,
 }: Omit<RuntimeActionButtonsProps, 'onMakeDefault'>) {
   const reason = refusal ?? undefined;
   return (
-    <span className="flex gap-2" data-runtime-actions={runtime.name}>
+    <span className="flex gap-2" data-runtime-actions={name}>
       <Button
         type="button"
         size="sm"
         disabled={refusal !== null}
         title={reason}
-        aria-label={`Rename ${runtime.name}`}
-        data-runtime-rename={runtime.name}
+        aria-label={`Rename ${shown}`}
+        data-runtime-rename={name}
         onClick={onRename}
       >
         <Pencil size={14} aria-hidden="true" />
@@ -89,8 +86,8 @@ export function RuntimeActionButtons({
         variant="danger"
         disabled={refusal !== null}
         title={reason}
-        aria-label={`Remove ${runtime.name}`}
-        data-runtime-remove={runtime.name}
+        aria-label={`Remove ${shown}`}
+        data-runtime-remove={name}
         onClick={onRemove}
       >
         <Trash2 size={14} aria-hidden="true" />
@@ -108,7 +105,14 @@ const MENU_MIN_WIDTH = 196;
  * shared menu's keyboard and screen-reader behaviour (arrows, Escape, focus back on the button). Remove only
  * opens its confirm dialog, so choosing it here asks nothing yet. Disabled, with the reason, when the caller may not.
  */
-export function RuntimeActionsMenu({ runtime, refusal, onRename, onRemove, onMakeDefault }: RuntimeActionButtonsProps) {
+export function RuntimeActionsMenu({
+  name,
+  shown,
+  refusal,
+  onRename,
+  onRemove,
+  onMakeDefault,
+}: RuntimeActionButtonsProps) {
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
   const openMenu = (): void => {
@@ -124,18 +128,18 @@ export function RuntimeActionsMenu({ runtime, refusal, onRename, onRemove, onMak
         title={refusal ?? undefined}
         aria-haspopup="menu"
         aria-expanded={anchor !== null}
-        aria-label={`Actions for ${runtime.name}`}
-        data-runtime-actions={runtime.name}
+        aria-label={`Actions for ${shown}`}
+        data-runtime-actions={name}
         onClick={openMenu}
         className="relative z-10 -my-3 inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1 rounded-control border-0 bg-transparent px-1 text-meta text-muted hover:text-fg disabled:cursor-not-allowed disabled:opacity-60"
       >
-        More
+        <span>More</span>
         <MoreHorizontal size={18} aria-hidden="true" />
       </button>
       <ContextMenu
         open={anchor !== null}
         anchor={anchor ?? { x: 0, y: 0 }}
-        ariaLabel={`Actions for ${runtime.name}`}
+        ariaLabel={`Actions for ${shown}`}
         triggerRef={triggerRef}
         onClose={() => setAnchor(null)}
         items={[
@@ -193,7 +197,7 @@ function RuntimeDialog({ title, name, busy, onClose, children }: RuntimeDialogPr
     >
       <button
         type="button"
-        aria-label={name === 'rename' ? 'Close without renaming' : 'Close without removing'}
+        aria-label="Close without removing"
         disabled={busy}
         onClick={dismiss}
         className="absolute inset-0"
@@ -218,120 +222,13 @@ function RuntimeDialog({ title, name, busy, onClose, children }: RuntimeDialogPr
   );
 }
 
-// ── Rename ───────────────────────────────────────────────────────────────────────────────────────
-
-export interface RenameRuntimeDialogProps {
-  readonly runtime: RuntimeView;
-  readonly runtimes: readonly RuntimeView[];
-  /** Who each login is: what tells two runtimes of one kind apart in the words a person reads. */
-  readonly accounts: RuntimeAccounts;
-  readonly machineName: string;
-  readonly changes: AccountChanges;
-  readonly onClose: () => void;
-  /** The rename applied; the runtime is now called `name`. */
-  readonly onRenamed: (name: string) => void;
-}
-
-export function RenameRuntimeDialog({
-  runtime,
-  runtimes,
-  accounts,
-  machineName,
-  changes,
-  onClose,
-  onRenamed,
-}: RenameRuntimeDialogProps) {
-  const [name, setName] = useState(runtime.name);
-  const inputId = useId();
-  const hintId = useId();
-  const problem = renameProblem(name, runtime, runtimes, machineName);
-  const unchanged = name === runtime.name;
-
-  const rename = async (): Promise<void> => {
-    const result = await changes.apply({ kind: 'runtime.rename', name: runtime.name, to: name });
-    if (result.kind !== 'applied') return;
-    onRenamed(name);
-  };
-
-  return (
-    <RuntimeDialog
-      title={`Rename ${runtimeDisplayName(runtime, runtimes, accounts)}`}
-      name="rename"
-      busy={changes.busy}
-      onClose={onClose}
-    >
-      <div className="flex flex-col gap-1">
-        <label htmlFor={inputId} className="text-cell font-semibold text-fg">
-          New name
-        </label>
-        <input
-          id={inputId}
-          className="kt-input font-mono"
-          autoComplete="off"
-          spellCheck={false}
-          value={name}
-          aria-invalid={problem !== null && !unchanged}
-          aria-describedby={hintId}
-          data-runtime-rename-input=""
-          onChange={event => {
-            setName(event.target.value.trim());
-            changes.clear();
-          }}
-        />
-        <span id={hintId} className="text-meta leading-base" aria-live="polite">
-          {problem === null || unchanged ? (
-            <span className="text-muted">Letters, digits and dashes. You type this to launch it.</span>
-          ) : (
-            <span className="text-err" data-runtime-rename-problem="">
-              {problem.message}{' '}
-              {problem.suggestion === undefined ? null : (
-                <button
-                  type="button"
-                  className="font-semibold text-accent underline"
-                  data-runtime-rename-suggestion=""
-                  onClick={() => setName(problem.suggestion ?? name)}
-                >
-                  Use {problem.suggestion}
-                </button>
-              )}
-            </span>
-          )}
-        </span>
-      </div>
-      <ul
-        className="m-0 flex list-disc flex-col gap-1 pl-5 text-cell leading-base text-muted"
-        data-runtime-rename-notes=""
-      >
-        <li className="font-semibold text-fg">{RENAME_KEEPS_RUNNING}</li>
-        <li>
-          The old name keeps starting it, so <span className="font-mono">--agent {runtime.name}</span> still works.
-        </li>
-      </ul>
-      <ChangeApplyPanel
-        machineName={machineName}
-        authority={changes.authority}
-        busy={changes.busy}
-        refusal={changes.refusal}
-        submitLabel={unchanged ? 'Rename' : `Rename to ${name}`}
-        busyLabel="Renaming…"
-        disabled={problem !== null}
-        onSubmit={() => void rename()}
-      >
-        <Button type="button" variant="ghost" disabled={changes.busy} onClick={onClose} data-runtime-dialog-cancel="">
-          Cancel
-        </Button>
-      </ChangeApplyPanel>
-    </RuntimeDialog>
-  );
-}
-
 // ── Remove ───────────────────────────────────────────────────────────────────────────────────────
 
 export interface RemoveRuntimeDialogProps {
   readonly runtime: RuntimeView;
   readonly runtimes: readonly RuntimeView[];
-  /** Who each login is: what tells two runtimes of one kind apart in the words a person reads. */
-  readonly accounts: RuntimeAccounts;
+  /** What each runtime is called. */
+  readonly words: ReadonlyMap<string, RuntimeWords>;
   readonly machine: MachineView | null;
   readonly machineName: string;
   readonly changes: AccountChanges;
@@ -361,7 +258,7 @@ type RemovePhase =
 export function RemoveRuntimeDialog({
   runtime,
   runtimes,
-  accounts,
+  words,
   machine,
   machineName,
   changes,
@@ -371,7 +268,7 @@ export function RemoveRuntimeDialog({
   onMachineChanged,
 }: RemoveRuntimeDialogProps) {
   const [defaultMoved, setDefaultMoved] = useState(false);
-  const shown = runtimeDisplayName(runtime, runtimes, accounts);
+  const shown = nameIn(words, runtime.name);
   const blocked = blocksAsDefault(runtime, machine) && !defaultMoved;
   const [phase, setPhase] = useState<RemovePhase>({ kind: 'reading' });
   const [target, setTarget] = useState<string | null>(null);
@@ -401,7 +298,7 @@ export function RemoveRuntimeDialog({
   const running = phase.kind === 'staged' ? runningOnRuntime(phase.staged) : [];
   const targets = moveTargets(runtime, runtimes);
   const chosen = targets.find(candidate => candidate.name === target) ?? null;
-  const chosenWords = chosen === null ? null : runtimeDisplayName(chosen, runtimes, accounts);
+  const chosenWords = chosen === null ? null : nameIn(words, chosen.name);
   const busy = changes.busy || moving;
 
   /** Move every ferret on it to `destination`, one at a time. Answers the ones that did not move. */
@@ -452,7 +349,7 @@ export function RemoveRuntimeDialog({
         <DefaultPicker
           runtime={runtime}
           runtimes={runtimes}
-          accounts={accounts}
+          words={words}
           machine={machine}
           machineName={machineName}
           changes={changes}
@@ -489,8 +386,7 @@ export function RemoveRuntimeDialog({
             <RunningFerrets
               running={running}
               targets={moveFerret === undefined ? [] : targets}
-              runtimes={runtimes}
-              accounts={accounts}
+              words={words}
               target={target}
               disabled={busy}
               onTarget={value => {
@@ -547,29 +443,21 @@ export function RemoveRuntimeDialog({
 function RunningFerrets({
   running,
   targets,
-  runtimes,
-  accounts,
+  words,
   target,
   disabled,
   onTarget,
 }: {
   readonly running: readonly RunningSession[];
   readonly targets: readonly RuntimeView[];
-  /** The machine's runtimes and who each login is: they name a target in the words a person reads. */
-  readonly runtimes: readonly RuntimeView[];
-  readonly accounts: RuntimeAccounts;
+  readonly words: ReadonlyMap<string, RuntimeWords>;
   readonly target: string | null;
   readonly disabled: boolean;
   readonly onTarget: (target: string | null) => void;
 }) {
   const selectId = useId();
   const targetRuntime = targets.find(candidate => candidate.name === target);
-  const targetWords =
-    target === null
-      ? null
-      : targetRuntime === undefined
-        ? target
-        : runtimeDisplayName(targetRuntime, runtimes, accounts);
+  const targetWords = target === null ? null : targetRuntime === undefined ? target : nameIn(words, targetRuntime.name);
   return (
     <div className="flex flex-col gap-2">
       <ul
@@ -600,7 +488,7 @@ function RunningFerrets({
                 { value: '', label: 'Leave them running here' },
                 ...targets.map(candidate => ({
                   value: candidate.name,
-                  label: runtimeDisplayName(candidate, runtimes, accounts),
+                  label: nameIn(words, candidate.name),
                 })),
               ]}
             />
@@ -617,7 +505,7 @@ function RunningFerrets({
 function DefaultPicker({
   runtime,
   runtimes,
-  accounts,
+  words,
   machine,
   machineName,
   changes,
@@ -626,7 +514,7 @@ function DefaultPicker({
 }: {
   readonly runtime: RuntimeView;
   readonly runtimes: readonly RuntimeView[];
-  readonly accounts: RuntimeAccounts;
+  readonly words: ReadonlyMap<string, RuntimeWords>;
   readonly machine: MachineView | null;
   readonly machineName: string;
   readonly changes: AccountChanges;
@@ -636,7 +524,7 @@ function DefaultPicker({
   const candidates = defaultCandidates(runtime, runtimes);
   const [picked, setPicked] = useState(candidates[0]?.name ?? '');
   const pickedRuntime = candidates.find(candidate => candidate.name === picked);
-  const pickedWords = pickedRuntime === undefined ? picked : runtimeDisplayName(pickedRuntime, runtimes, accounts);
+  const pickedWords = pickedRuntime === undefined ? picked : nameIn(words, pickedRuntime.name);
   const selectId = useId();
   const pick = async (): Promise<void> => {
     if (machine === null || picked === '') return;
@@ -646,8 +534,7 @@ function DefaultPicker({
   return (
     <>
       <p className="m-0 text-cell leading-base text-fg" data-runtime-remove-default="">
-        {runtimeDisplayName(runtime, runtimes, accounts)} is {machineName}’s default runtime for new agents. Pick
-        another default first.
+        {nameIn(words, runtime.name)} is {machineName}’s default runtime for new agents. Pick another default first.
       </p>
       {candidates.length === 0 ? (
         <>
@@ -677,7 +564,7 @@ function DefaultPicker({
                 }}
                 options={candidates.map(candidate => ({
                   value: candidate.name,
-                  label: runtimeDisplayName(candidate, runtimes, accounts),
+                  label: nameIn(words, candidate.name),
                 }))}
               />
             </span>

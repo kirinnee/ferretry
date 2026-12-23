@@ -1,7 +1,7 @@
 import { expect } from 'bun:test';
 import { bootRealDaemon, type RealDaemon } from './real-daemon.ts';
 
-/** What the two agenda-real-daemon files share: the seeded ferrets, one item to raise, and the board read back. */
+/** What the agenda-real-daemon*.test.ts files share: the seeded ferrets, one item to raise, and the board read back. */
 
 export const bootAgendaDaemon = async (): Promise<RealDaemon> =>
   await bootRealDaemon(

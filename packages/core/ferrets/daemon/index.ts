@@ -793,6 +793,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     },
     // A harness's `login-ended` dialog, passed to the kind that holds the login (`LoginKind.hintEnded`): Logins reads its file
     // soon and only that read decides. Nothing awaited, nothing quoted; a kind with no entry ignores it.
+    untyped: fields => log.warn('a first turn did not get into its pane', fields),
     loginHint: login => {
       const kind = loginKindOf(login);
       if (!kind.ok) return;
@@ -910,9 +911,11 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     limits: () => kernel.config.file(LimitsConfigFile),
     pinnedAt: async () => await agentPins.pinnedAt(),
     // `signal done` writes the summary (Packs' result and Clean up read it); a ferret that has not finished has none.
+    // A file that is not there is no summary (`undefined`); one that is there and cannot be read is a failure, never "none".
     summaryText: async ferret => {
       const read = await kernel.state.read(FerretSummaryFiles, ferret);
-      return read.ok && read.value !== undefined ? new TextDecoder().decode(read.value) : undefined;
+      if (!read.ok) throw new Error(`summary.md of ${ferret} could not be read`);
+      return read.value === undefined ? undefined : new TextDecoder().decode(read.value);
     },
     // The ferret's own `work` root decides: the folder must lie inside what the registry holds for THAT ferret, outside
     // the daemon's fence, and its links are resolved before the check. A refusal answers no folder (fails closed).

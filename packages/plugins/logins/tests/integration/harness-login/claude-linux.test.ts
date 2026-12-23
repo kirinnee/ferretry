@@ -66,7 +66,7 @@ async function linuxMachine(binary: string = FAKE_CLAUDE): Promise<Machine> {
     timer,
     clientName: 'fy',
     credentialTargets: { target: async id => catalog.signInTarget(await catalog.entry(id)) },
-    locate: () => binary,
+    locate: async () => ({ found: true, path: binary }),
     portHolders: { ownUid: 0, holders: async () => [], stop: async () => false },
   });
   services.push(service);

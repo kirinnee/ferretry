@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { ok } from '@ferretry/std';
-import type { FerretId, FerretRecord, FerretState } from '../../../../contract/index.ts';
+import type { FerretId, FerretRecord, FerretState, FerretSummary } from '../../../../contract/index.ts';
 import {
   emptyChildEnvironment,
   FakeHarness,
@@ -28,7 +28,11 @@ const record = (id: string, state: FerretState): FerretRecord => ({
 });
 
 /** The real service over the real registry; `summary.md` texts by ferret, as the daemon half's opaque read answers. */
-function service(records: readonly FerretRecord[], texts: ReadonlyMap<string, string>) {
+function service(
+  records: readonly FerretRecord[],
+  texts: ReadonlyMap<string, string>,
+  archived?: (ferret: FerretId) => FerretSummary | undefined,
+) {
   const asked: FerretId[] = [];
   const ports: FerretsPorts = {
     now: () => T0,
@@ -45,6 +49,7 @@ function service(records: readonly FerretRecord[], texts: ReadonlyMap<string, st
     instructions: () => [],
     folder: path => ok(fenced(path)),
     changed: () => {},
+    ...(archived === undefined ? {} : { archived: async (ferret: FerretId) => archived(ferret) }),
     summaryText: async ferret => {
       asked.push(ferret);
       return texts.get(ferret);
@@ -79,4 +84,13 @@ test('R-0170 FerretsService.summary reads a FINISHED ferret’s summary.md; an u
 test('R-0170 FerretsService.summary answers nothing for a finished ferret that wrote no summary.md', async () => {
   const { service: ferrets } = service([record('done', 'stopped')], new Map());
   expect(await ferrets.summary(ferretId('done'))).toBeUndefined();
+});
+
+test('R-0170 FerretsService.summary reads an ARCHIVED ferret’s summary.md from disk, and brings nothing back', async () => {
+  const { asked, service: ferrets } = service([], new Map([['old', 'Shipped last week.\n']]), ferret =>
+    ferret === 'old' ? ({ id: ferretId('old'), state: 'stopped' } as FerretSummary) : undefined,
+  );
+  expect(await ferrets.summary(ferretId('old'))).toBe('Shipped last week.\n');
+  expect(await ferrets.summary(ferretId('purged'))).toBeUndefined();
+  expect(asked).toEqual([ferretId('old')]);
 });

@@ -251,6 +251,26 @@ describe('LoginSignIn', () => {
     await view.unmount();
   });
 
+  it('offers Look again, and no terminal command, when the tool is not on the machine', async () => {
+    const { view, calls } = await open({
+      [LOGIN]: {
+        ...claudeFlow('complete'),
+        state: 'failed',
+        reason: 'Claude Code is not on this machine yet.',
+        remedy: 'Install Claude Code, then look again.',
+        missingTool: true,
+      },
+    });
+    await click(view.container.querySelector('[data-change-submit]'), 'the start button');
+    expect(view.container.textContent).toContain('Claude Code is not on this machine yet.');
+    expect(view.container.textContent).not.toContain('Start a new sign-in');
+
+    await click(button(view.container, 'Look again'), 'Look again');
+
+    expect(only(calls, LOGIN)).toHaveLength(2);
+    await view.unmount();
+  });
+
   describe('a sign-in that finished but whose login was not found', () => {
     const NOT_FOUND = 'the sign-in finished, but no usable login was found for this credential.';
     const missing = (finding: string): HarnessLoginFlow =>

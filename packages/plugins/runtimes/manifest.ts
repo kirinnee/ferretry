@@ -5,6 +5,8 @@ import {
   LoginEnvImportPort,
   LoginsPort,
   LoginsUsedBy,
+  MISSING_TOOL_SLOT,
+  WORKS_WITH_SLOT,
 } from '@ferretry/plugin-logins/contract';
 import { LoginPaused, LoginResumed, UsagePort } from '@ferretry/plugin-usage/contract';
 import {
@@ -240,6 +242,8 @@ export default definePlugin({
             flag: '--profile <name>',
             help: 'the profile it uses (left out for a tool with no profile of its own, a plain one is made)',
           },
+          { flag: '--label <name>', help: 'the name it is shown under, in any words' },
+          { flag: '--model <id>', help: 'the model it starts on (left out: the one its profile starts on)' },
           { flag: '--add-another', help: 'add it even when another runtime already uses this login and profile' },
           { flag: '--dry-run', help: 'show what would change, and change nothing' },
           { flag: '-y, --yes', help: 'do not ask before a change that removes or replaces something (for scripts)' },
@@ -257,6 +261,7 @@ export default definePlugin({
         options: [
           { flag: '--login <id>', help: 'the login it uses' },
           { flag: '--profile <name>', help: 'the profile it uses' },
+          { flag: '--label <name>', help: 'the name it is shown under, in any words' },
           {
             flag: '--channel <way>',
             help: 'default, typed (reply when finished) or protocol (live, where it streams)',
@@ -510,10 +515,16 @@ export default definePlugin({
       panel('composer.tools', { id: 'runtime-picker', order: 10 }),
       panel(NEW_FERRET_ACCOUNT_SLOT, { id: 'new-ferret-account', order: 10 }),
       panel(MOVE_ACCOUNT_SLOT, { id: 'move-account', order: 10 }),
+      // On a sign-in that found no tool to run (Logins offers the slot): installs it there, so nobody has to go back a page.
+      panel(MISSING_TOOL_SLOT, { id: 'missing-tool', order: 10 }),
+      // On a login's own page (Logins offers the slot): which harnesses can use it.
+      panel(WORKS_WITH_SLOT, { id: 'works-with', order: 10 }),
       // The first-run "Bring your setup over?" page (Onboarding's steps screen offers this slot): what Claude Code and Codex
       // hold on this computer (one choice per ticked tool) and, first, a copy from another machine. "Agent controls" is in
       // Settings only (r10 O8, decision D1).
       panel('onboarding.step', { id: 'onboarding-your-setup', order: 10 }),
+      // The Add runtime form with no page around it, for another page to place (setup's Advanced).
+      panel('settings', { id: 'add-runtime', order: 20 }),
     ],
   },
 

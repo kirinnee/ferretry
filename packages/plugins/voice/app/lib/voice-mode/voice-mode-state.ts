@@ -28,6 +28,10 @@ export interface VoiceModeStatus {
   readonly outcome?: { readonly turn: number; readonly sentence: string } | null;
   /** The stream dropped and is being reopened: the call says "Reconnecting", whatever else it says beside it. */
   readonly reconnecting?: boolean;
+  /** With `muted`: the system took the microphone, the person did not press Mute. */
+  readonly micPaused?: true;
+  /** No sound of the microphone has left the page yet: the person is not heard, so nothing says "Listening". */
+  readonly micStarting?: true;
   /** The machine said it is late with the open turn (it will be sent once it catches up); the call bar says "Catching up". */
   readonly behind?: true;
 }
@@ -36,7 +40,12 @@ export interface VoiceModeStatus {
 export const BEHIND_END_NOTICE = 'Your last words were not sent.';
 
 /** Before the runner has said anything. */
-export const STARTING_STATUS: VoiceModeStatus = { state: 'loading', voice: 'none', sentence: 'Starting voice mode…' };
+export const STARTING_STATUS: VoiceModeStatus = {
+  state: 'loading',
+  voice: 'none',
+  sentence: 'Starting voice mode…',
+  micStarting: true,
+};
 
 /** Kept words as the page holds them: the stream that heard them and the turn name them to the machine. */
 export interface KeptHeld {

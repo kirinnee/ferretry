@@ -108,6 +108,10 @@ describe('a harness the contract never named', () => {
     // Another plugin's port reads the same one cache: no second discover().
     expect(ferretsPort(f.service, 'runtimes').harnessInstall?.(THIRD_HARNESS_KEY)?.install?.found).toBe(true);
     expect(discovered).toBe(1);
+    // After an install: asked again now, by whichever port, and every port sees it.
+    f.third.discover = async () => ({ found: true, binary: '/somewhere/third', version: '3.2.0' });
+    await ferretsPort(f.service, 'runtimes').rereadHarnessInstall?.(THIRD_HARNESS_KEY);
+    expect(port.harnessInstall?.(THIRD_HARNESS_KEY)?.install).toEqual({ found: true, version: '3.2.0' });
   });
 
   test('is in the registry, and says what it is as data through the one facts port', () => {

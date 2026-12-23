@@ -75,6 +75,8 @@ export interface StarterPins {
 export interface RuntimesConfigSources {
   readonly config: Pick<ConfigPort, 'collection' | 'file'>;
   readonly logins: Pick<LoginsApi, 'list' | 'environmentTemplates' | 'modelSources'>;
+  /** The logins the person set another tool up on (`config` does not hold that tool's runtimes). Absent: none. */
+  readonly loginsOfOtherTools?: (() => ReadonlySet<string>) | undefined;
   /** The first-seen model of each derived runtime. */
   readonly pins: StarterPins;
   /** Who provides each profile component source; read live on every load, never kept. */
@@ -152,6 +154,7 @@ export function runtimesConfigFiles(sources: RuntimesConfigSources): RuntimesCon
         profiles: sources.config.collection(profileItems),
         modelSets: sources.config.collection(modelSetItems),
         settings: sources.config.file(runtimesFile),
+        loginsOfOtherTools: sources.loginsOfOtherTools?.(),
         logins,
         templates,
         components,

@@ -114,14 +114,14 @@ export function ferretryHarness(deps: HarnessDeps): Harness & TailFileHarness {
     if (port === undefined) throw new LaunchRefusal(NO_ACP);
     const fy = await deps.fy();
     if (fy === undefined) throw new LaunchRefusal(FY_MISSING);
-    // The runner starts only programs and variables a harness named: this program, these two names.
+    // The runner starts only programs and variables a harness named: this program, these names.
     port.trust([fy]);
     port.trustEnvironment(SETTABLE_NAMES);
     await prepareHome(spec);
     const model = spec.model;
     const run: RunSpec = {
       ferret: spec.ferret,
-      command: agentCommand(mode, spec.home, fy),
+      command: agentCommand(mode, spec.home, fy, spec.readable),
       cwd: spec.folder,
       env,
       harness: key,

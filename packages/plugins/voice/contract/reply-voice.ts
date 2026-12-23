@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { NonNegativeFiniteSchema } from '@ferretry/std';
-import { VoiceEngineFailureCodeSchema, VoiceEngineStateSchema, VoiceRuntimeSchema } from './engine.ts';
+import { VoiceEngineStateSchema, VoiceFailureSchema, VoiceRuntimeSchema } from './engine.ts';
 
 /**
  * The reply voice: the machine speaks a ferret's `<voice>` lines with Kokoro-82M (owner decision O2: the sherpa-onnx
@@ -37,7 +37,7 @@ export const ReplyVoiceViewSchema = z.strictObject({
   doneBytes: z.number().int().nonnegative(),
   /** Whether the voice is in memory now. It is unloaded after ten idle minutes. */
   loaded: z.boolean(),
-  failure: z.strictObject({ code: VoiceEngineFailureCodeSchema, sentence: z.string().min(1).max(400) }).optional(),
+  failure: VoiceFailureSchema.optional(),
   selfTest: ReplyVoiceSelfTestSchema.optional(),
   /** Which engine runs the voice; present once it is installed. */
   runtime: VoiceRuntimeSchema.optional(),

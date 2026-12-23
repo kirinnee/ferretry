@@ -32,7 +32,7 @@
 
 import type { CodexLoginFlow, HarnessLoginLastCode } from '../../contract/index.ts';
 import { CheckCircle2, KeyRound, Link2, RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react';
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { cn } from '../ui.ts';
 import { ActionRow, Button, SecretInput, useSecretField } from '../ui.ts';
 import { browserClipboardWriter, type ClipboardWriter, CopyButton } from '../ui.ts';
@@ -56,6 +56,8 @@ export interface CodexLoginPanelProps {
    * finished but whose login was not found (`recheck`): it may have landed late.
    */
   readonly onRecheck?: () => void;
+  /** Set when the tool itself is not on the machine: how it gets there. A new sign-in is then "Look again". */
+  readonly install?: ReactNode;
   /** Move a device code that did not work to the link sign-in, in the same flow. */
   readonly onUseLink: () => void;
   /** Start a fresh sign-in with a link, after a device code failed. */
@@ -114,6 +116,7 @@ export function CodexLoginPanel({
   onCancel,
   onStartOver,
   onRecheck,
+  install,
   onUseLink,
   onStartLink,
   onStartDeviceCode,
@@ -341,6 +344,7 @@ export function CodexLoginPanel({
               {ending?.sentence ?? flow.reason}
             </p>
             <p className="m-0 text-meta leading-base">{ending?.next ?? flow.remedy}</p>
+            {install}
             <div className="fy-action-stack">
               {onRecheck === undefined ? null : (
                 <Button type="button" variant="primary" onClick={onRecheck} disabled={busy} data-sign-in-recheck="">
@@ -349,10 +353,14 @@ export function CodexLoginPanel({
                 </Button>
               )}
               <Button type="button" variant="outline" onClick={onStart} disabled={busy}>
-                <Link2 size={16} aria-hidden="true" />
-                {ending?.action ?? 'Start a new sign-in'}
+                {install === undefined ? (
+                  <Link2 size={16} aria-hidden="true" />
+                ) : (
+                  <RefreshCw size={16} aria-hidden="true" />
+                )}
+                {install === undefined ? (ending?.action ?? 'Start a new sign-in') : 'Look again'}
               </Button>
-              {linked ? (
+              {install !== undefined ? null : linked ? (
                 <Button type="button" onClick={onStartDeviceCode} disabled={busy} data-codex-login-use-device-code="">
                   Use a device code instead
                 </Button>

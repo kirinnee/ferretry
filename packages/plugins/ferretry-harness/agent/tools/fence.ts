@@ -23,14 +23,6 @@ export interface Fence {
 const inside = (real: string, root: string): boolean =>
   real === root || real.startsWith(root.endsWith(sep) ? root : root + sep);
 
-async function canonical(path: string): Promise<string> {
-  try {
-    return await realpath(path);
-  } catch {
-    return resolve(path);
-  }
-}
-
 /** realpath of the longest existing prefix, with the missing tail re-appended; a dangling link is refused. */
 async function realpathDeep(abs: string): Promise<string> {
   const tail: string[] = [];
@@ -53,6 +45,9 @@ async function realpathDeep(abs: string): Promise<string> {
     }
   }
 }
+
+/** A root's real path, also when the folder does not exist yet: it is made later, and its files are then judged by their real path. */
+const canonical = async (path: string): Promise<string> => await realpathDeep(resolve(path)).catch(() => resolve(path));
 
 export function createFence(ctx: StrictToolContext): Fence {
   const cwdAbs = resolve(ctx.cwd);

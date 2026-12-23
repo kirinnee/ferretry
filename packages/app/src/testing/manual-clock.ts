@@ -42,6 +42,12 @@ const delayOf = (delay: unknown): number => {
   return Number.isFinite(value) && value > 1 ? value : 1;
 };
 
+/**
+ * The next timer id, for every clock of the process: an id is never handed out twice, as in a page. Something that outlives its
+ * test (a shared worker) clears its old timer late, and with ids that start over that took down a timer of the test after it.
+ */
+let nextId = 1;
+
 /** Replaces the timers and clocks on `globalThis` until {@link ManualClock.restore}. */
 export const installManualClock = (): ManualClock => {
   const real = {
@@ -56,7 +62,6 @@ export const installManualClock = (): ManualClock => {
   const performanceOrigin = performance.now(); // not-a-budget: records the real clock origin the manual clock replaces
   const scheduled = new Map<number, Scheduled>();
   let now = 0;
-  let nextId = 1;
 
   const schedule = (callback: unknown, delay: unknown, args: unknown[], repeat: boolean): number => {
     if (typeof callback !== 'function') throw new TypeError('the manual clock only schedules functions');
