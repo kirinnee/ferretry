@@ -66,20 +66,17 @@ describe('loginGlance: one plain thing per login', () => {
       tone: 'err',
       detail: 'The provider refused its key. Change it under Settings › Logins.',
     });
-    // Not allowed to read usage is not a refused key.
-    const forbidden = login({
-      store: 'environment',
-      usage: {
-        fiveHour: {},
-        weekly: {},
-        provider: {
-          ...provider,
-          note: 'The provider did not let this login read its usage.',
-          at: '2026-11-01T09:59:00.000Z',
-        },
-      },
-    });
-    expect(loginGlance(forbidden, NOW)).toMatchObject({ text: 'no usage data', tone: 'quiet' });
+    // Not allowed to read usage is not a refused key; nor is what an older daemon said for a 401 and a 403 alike.
+    for (const note of [
+      'The provider did not let this login read its usage.',
+      'The provider refused this login’s key, so its quota could not be read.',
+    ]) {
+      const notSure = login({
+        store: 'environment',
+        usage: { fiveHour: {}, weekly: {}, provider: { ...provider, note, at: '2026-11-01T09:59:00.000Z' } },
+      });
+      expect(loginGlance(notSure, NOW)).toMatchObject({ text: 'no usage data', tone: 'quiet' });
+    }
   });
 
   it('says "no usage data" for unknown, never 100% left, and never calls an unchecked login ready', () => {

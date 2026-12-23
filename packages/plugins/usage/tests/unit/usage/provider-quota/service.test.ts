@@ -309,21 +309,26 @@ describe('ProviderQuotaService — in which order', () => {
     }
   });
 
-  it('should ask again at once when a secret changed after the provider refused the key', async () => {
-    // Arrange
-    let outcome: AuthorizedOutcome = { kind: 'status', status: 401 };
-    const { service } = harness([GLM], new ScriptedAuthorizer(() => outcome));
-    await service.watch();
-    outcome = { kind: 'completion', payload: ZAI_QUOTA };
-    await service.watch();
-    should(service.peek('glm')?.note).equal(PROVIDER_QUOTA_NOTES.rejected);
+  it('should ask again at once when a secret changed after the provider refused the key or its usage', async () => {
+    for (const [status, note] of [
+      [401, PROVIDER_QUOTA_NOTES.rejected],
+      [403, PROVIDER_QUOTA_NOTES.forbidden],
+    ] as const) {
+      // Arrange
+      let outcome: AuthorizedOutcome = { kind: 'status', status };
+      const { service } = harness([GLM], new ScriptedAuthorizer(() => outcome));
+      await service.watch();
+      outcome = { kind: 'completion', payload: ZAI_QUOTA };
+      await service.watch();
+      should(service.peek('glm')?.note).equal(note);
 
-    // Act
-    service.keysChanged();
-    await service.watch();
+      // Act
+      service.keysChanged();
+      await service.watch();
 
-    // Assert
-    should(service.peek('glm')?.via).equal('endpoint');
+      // Assert
+      should(service.peek('glm')?.via).equal('endpoint');
+    }
   });
 
   it('should not keep a refusal of the old key when the secret changed while it was asked', async () => {
