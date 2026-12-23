@@ -164,6 +164,19 @@ for (const href of visit) {
   await sleep(6000);
   await report(`PAGE ${href}`);
 }
+// the ferret list row: any mark/number next to the ferret, then answer the item from the Agenda page
+await page.goto(`${base}/agenda`).catch(() => undefined);
+await sleep(5000);
+const rowText = await page.evaluate(() => [...document.querySelectorAll('li, [role=listitem], a[href*="/ferrets/"]')].filter(e => /From the Ask Test|AskFerret/i.test(e.textContent ?? '')).map(e => `${e.tagName.toLowerCase()}[${[...e.attributes].map(a => a.name + '=' + a.value.slice(0, 40)).join(',')}]="${(e.textContent ?? '').trim().slice(0, 80)}" children:${[...e.querySelectorAll('*')].filter(c => /badge|mark|dot|count|attention|ask/i.test(c.className?.toString?.() ?? '')).map(c => (c.className?.toString?.() ?? '').slice(0, 40) + ':' + (c.textContent ?? '').trim().slice(0, 10)).join(';')}`).slice(0, 4).join(' ¦ '));
+console.log(`  ferret rows in the list: ${rowText}`);
+await shot(`${VW}-agenda-with-item`);
+const itemBtn = page.getByRole('button', { name: /May I continue with the plan/ }).first();
+if (await itemBtn.count() > 0) { await itemBtn.click({ timeout: 4000 }).catch(() => undefined); await sleep(2500); await report('ITEM OPENED'); await shot(`${VW}-item-opened`); }
+for (const name of [/^yes$/i, /\byes\b/i, /approve|continue|go on|ok/i]) {
+  const b = page.getByRole('button', { name }).first();
+  if (await b.count() > 0) { console.log(`  clicking the button ${name}`); await b.click({ timeout: 4000 }).catch(e => console.log(`  click failed: ${String(e).slice(0, 100)}`)); await sleep(6000); await report('AFTER answering'); await shot(`${VW}-after-answer`); break; }
+}
+console.log(`  fy agenda ls after clicking -> ${(fy(OLD, ['agenda', 'ls', '--session', ferretId]).out).replace(/\s+/g, ' ').slice(0, 250)}`);
 // answer: click the first yes-like button
 const yes = page.getByRole('button', { name: /^(yes|approve|ok|go on|continue)/i }).first();
 const yesCount = await yes.count();
