@@ -1,8 +1,8 @@
 import type { VerbInvocation } from '@ferretry/kernel/manifest';
-import type { AgendaAddOptions, AgendaResolveOptions, AgendaSnoozeOptions } from './options.ts';
+import type { AgendaAddOptions, AgendaPutOptions, AgendaResolveOptions, AgendaSnoozeOptions } from './options.ts';
 
 /** Every flag any item verb reads, as the controller's options name them: a verb reads only the ones it knows. */
-export type Flags = AgendaAddOptions & AgendaResolveOptions & AgendaSnoozeOptions;
+export type Flags = AgendaAddOptions & AgendaResolveOptions & AgendaSnoozeOptions & AgendaPutOptions;
 
 /**
  * Every flag any `fy agenda` item verb takes, once: the camelCase name the controller's options use, the long flag, the
@@ -55,6 +55,7 @@ const FLAGS: readonly Flag[] = [
   text('whereFile', 'where-file'),
   text('jsonFile', 'json-file'),
   text('questionAnswer', 'question-answer'),
+  text('stillTrue', 'still-true'),
   text('moveCards', 'move-tasks'),
   text('reply', 'reply'),
   text('rest', 'rest'),
@@ -167,9 +168,13 @@ const GRAMMARS = {
     min: 0,
     usage: 'add --title "<what>" "<the ask>" …',
   },
-  answer: { flags: [], min: 2, usage: 'answer <id> "<text>"' },
   show: { flags: ['tab', 'yaml'], min: 1, max: 1, usage: 'show <id> [--tab <name> | --yaml]' },
-  patch: { flags: ['file'], min: 1, max: 1, usage: 'patch <id> --file <path|->' },
+  put: {
+    flags: ['file', 'still-true'],
+    min: 1,
+    max: 1,
+    usage: 'put <id> --file <path|-> [--still-true <field,field>]',
+  },
   ls: { flags: [], min: 0, max: 0, usage: 'ls' },
   history: { flags: [], min: 0, max: 0, usage: 'history' },
   snooze: { flags: ['for', 'until'], min: 1, max: 1, usage: 'snooze <id> --for <time> | --until <time>' },

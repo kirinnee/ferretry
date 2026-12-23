@@ -90,7 +90,7 @@ const NEEDS_INFO_NO_NOTE = 'The owner needs more information.';
 const DISCUSS_LEAD = 'The owner wants to talk this through before answering: ';
 const DISCUSS_NO_NOTE = 'no note';
 const discussTail = (binary: string, id: string): string =>
-  `. Reply in chat to clear it up; then answer it (\`${binary} agenda answer ${id} "<text>"\`) or close it if the premise was wrong (\`${binary} agenda done ${id}\`).`;
+  `. Reply in chat to clear it up; then answer it (\`${binary} agenda put ${id} --file f\` with an \`answer:\` line) or close it if the premise was wrong (\`${binary} agenda done ${id}\`).`;
 
 const named = (item: AgendaMessageItem): string => `${askReference(item.id)} «${agendaQuote(item.quote)}»`;
 

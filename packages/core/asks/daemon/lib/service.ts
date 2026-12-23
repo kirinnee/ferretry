@@ -1,5 +1,5 @@
 import { requireTopicPreferences } from '../../contract/v2/topics.ts';
-import { clipText, storableText, UNSTORABLE_TEXT_MESSAGE } from '../../contract/v2/text.ts';
+import { clipText } from '../../contract/v2/text.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { type Instant, InstantSchema } from '@ferretry/std';
 import type { Redaction } from '@ferretry/kernel/contract';
@@ -79,6 +79,7 @@ import {
 } from '../../contract/v2/index.ts';
 import { AskSearch, FindReader } from '../find/index.ts';
 import { patchedWords, readDocument } from './document.ts';
+import { changedAnything, comparedOfDocument, stillTrueProblem, unchangedFields } from './unchanged.ts';
 import type { FerretReach } from './routes/visibility.ts';
 import { type AsksStorePort, unwrap } from './store/ports.ts';
 import { type FeedScope, planBoard, planCloseNotes, planDismissers, planFeed, planVersion } from './store/queries.ts';
@@ -640,6 +641,8 @@ export class AsksService {
     document: AskDocument,
     meta: RequestMeta,
     projection?: TopicProjection,
+    /** A ferret's own `put` is checked for fields left as they were; a plugin, the machine and a topic written onto an item are not. */
+    options: { readonly ferret?: boolean } = {},
   ): Promise<{ readonly etag: string; readonly changed: boolean }> {
     const { requestId } = RequestMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'patch');
@@ -655,13 +658,32 @@ export class AsksService {
             projectionOf(await this.#deps.store.one<ObjectDb>(planObject(row.id))),
           );
         const words = patchedWords(row, document);
+        if (options.ferret === true) {
+          const stored = await readDocument(this.#deps.store, row.id);
+          const before = comparedOfDocument((stored as NonNullable<typeof stored>).read.document);
+          const after = comparedOfDocument(document);
+          const moves = changedAnything(before, after) || wordingOf(words) !== row.wording;
+          if (document.answer !== undefined && !moves)
+            throw new AskRefusedError(
+              'an answer goes with a rewrite: this file leaves the item as it was. Rewrite what changed, then put it with the answer',
+              'invalid',
+            );
+          const problem = stillTrueProblem(
+            unchangedFields(before, after),
+            document.stillTrue ?? [],
+            moves,
+            'fy',
+            idText(row.id),
+          );
+          if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
+        }
         const moved =
           projection !== undefined &&
           JSON.stringify(projectionOf(await this.#deps.store.one<ObjectDb>(planObject(row.id)))) !==
             JSON.stringify(projection);
         if (wordingOf(words) === row.wording && !moved) return { statements: [] };
         if (document.etag !== etagOf(idText(row.id), row.version))
-          throw new AskRefusedError('the item changed since you read it: show it again, then patch', 'stale');
+          throw new AskRefusedError('the item changed since you read it: show it again, then put', 'stale');
         changed = true;
         const at = this.#deps.clock.now();
         return {
@@ -670,6 +692,9 @@ export class AsksService {
             deleteTabs(row.id),
             ...insertTabs(row.id, words),
             ...insertVersion(row.id, row.version + 1, at, words),
+            ...(document.answer === undefined
+              ? []
+              : [insertMessage(row.id, by, clipText(document.answer, MAX_MESSAGE), at)]),
             ...(projection === undefined ? [] : [writeProjection(row.id, projection, at)]),
           ],
           changes: [mark(row.id)],
@@ -722,30 +747,6 @@ export class AsksService {
       },
     });
     return (await this.show(parsed.ask)) as AskFull;
-  }
-
-  /**
-   * The raising ferret's own words on its open ask: one message the owner reads in the conversation. Nothing about the ask moves
-   * (not its version, so an answer the owner is composing is never refused `ask_changed` for a ferret's remark). Not part of
-   * AsksApiV2: only Asks' own routes hold the service, and only the ferret that raised the ask may speak on it.
-   */
-  async say(ref: AskRef, text: string, meta: RequestMeta & { readonly by: string }): Promise<void> {
-    if (!storableText(text)) throw new AskRefusedError(UNSTORABLE_TEXT_MESSAGE, 'invalid');
-    const { requestId } = RequestMetaSchema.parse(meta);
-    const by = meta.by;
-    await this.#act(by, requestId, 'say', ref, text, {
-      authorize: row => {
-        if (row.raised_by !== 'agent' || row.from_ferret !== by)
-          throw new AskForbiddenError(`only the ferret that raised an ask speaks on it; "${by}" did not`);
-      },
-      decide: row => {
-        if (row.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
-        return {
-          statements: [insertMessage(row.id, by, clipText(text, MAX_MESSAGE), this.#deps.clock.now())],
-          changes: [mark(row.id)],
-        };
-      },
-    });
   }
 
   async tell(caller: string, ferret: string, text: string, sendId: string): Promise<'queued' | 'known'> {
