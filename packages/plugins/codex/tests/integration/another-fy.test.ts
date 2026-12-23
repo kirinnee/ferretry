@@ -119,4 +119,16 @@ describe('another fy in a usual place', () => {
     ).toBeUndefined();
     expect(await asks(() => new Promise<boolean>(() => undefined), milliseconds(30))).toBeUndefined();
   });
+
+  // A stand-in for the files: a test cannot put a program into the machine's own /usr/local/bin.
+  test('a place outside the home still counts when there is no home', async () => {
+    const files: Record<string, string> = { '/pane/bin/fy': '/real/fy5', '/usr/local/bin/fy': '/real/fy4' };
+    const host = {
+      resolve: async () => '/pane/bin/fy',
+      environment: async () => undefined,
+      runnable: async (path: string) => path in files,
+      realpath: async (path: string) => files[path] ?? path,
+    };
+    expect(await new AnotherFy(host, 'fy', realClock()).where()).toBe('/usr/local/bin');
+  });
 });

@@ -103,7 +103,10 @@ export function panePathLines(folder: string): readonly string[] {
   ];
 }
 
-/** The words that follow the program in a launch: the `-c` pair, only when {@link panePathLines} found it safe. */
+/**
+ * The words that follow the program in a launch: the `-c` pair, only when {@link panePathLines} found it safe. They stand at the
+ * very END of the launch line, so no launch may ever put a bare `--` in it: Codex would read the pair as words of the task.
+ */
 export const PANE_PATH_WORDS = '${fy_pp:+-c "$fy_pp"}';
 
 /**
