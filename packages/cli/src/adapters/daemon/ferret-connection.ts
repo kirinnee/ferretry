@@ -12,7 +12,7 @@ import {
   parseDaemonRun,
   resolveDaemonUrl,
 } from '../../lib/address.ts';
-import { InventoryCache } from '../../lib/client.ts';
+import { InventoryCache, UnreadableInventory } from '../../lib/client.ts';
 import { type Environment, ownFerretId } from '../../lib/credential.ts';
 import { DaemonRefusal, ShellError } from '../../lib/errors.ts';
 import { daemonRunPath, explicitHome } from '../../lib/home.ts';
@@ -82,7 +82,9 @@ export function inventoryCache(transport: DaemonTransport, instance: DaemonAddre
     }
     const parsed = PluginInventorySchema.safeParse(reply.body);
     if (!parsed.success)
-      throw new ShellError('the daemon’s plugin list was not in a shape this fy reads; update fy or the daemon');
+      throw new UnreadableInventory(
+        'the daemon’s plugin list was not in a shape this fy reads; update fy or the daemon',
+      );
     return parsed.data;
   }, instance);
 }
