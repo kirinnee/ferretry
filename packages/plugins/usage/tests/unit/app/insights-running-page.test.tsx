@@ -8,6 +8,7 @@ import { AnalyticsQueryPage } from '../../../app/features/analytics/analytics-qu
 import {
   AnalyticsOverviewPage,
   hasRunning,
+  liveFerrets,
   overviewChartPoints,
   overviewChartSeries,
 } from '../../../app/features/analytics/analytics-overview-page.tsx';
@@ -132,6 +133,57 @@ describe('the overview model with running rows', () => {
     expect(tokens.values.length).toBe(5);
     expect(tokens.values.at(-1)).toBe(500);
     expect(overviewChartSeries('tokens', true).at(-1)?.label).toBe('Still running');
+  });
+
+  it('says in the sentence exactly the ferrets that stand in the stripes: a partly read one is drawn as nothing and said as not counted yet', () => {
+    const counted = (id: string, day: string, cost: number) =>
+      rawRow({
+        id,
+        day,
+        state: 'running',
+        status: 'running',
+        completed: false,
+        equivalentApiCostUsdMicros: cost,
+        tokens: cost / 2,
+      });
+    const partly = rawRow({
+      id: 'partly',
+      day: '2026-12-22',
+      state: 'running',
+      status: 'running',
+      completed: false,
+      equivalentApiCostUsdMicros: null,
+      tokens: null,
+      inputTokens: null,
+      outputTokens: null,
+      cachedInputTokens: null,
+      cacheWriteInputTokens: null,
+      turns: null,
+    });
+    const rows = [
+      ENDED,
+      counted('a', '2026-12-22', 3_000_000),
+      counted('b', '2026-12-22', 2_000_000),
+      counted('c', '2026-12-21', 1_000_000),
+      partly,
+    ].map(row => overviewRow(row, machine));
+    const { days: buckets } = analyticsOverview(days, rows);
+    const counts = runningCounts([
+      { name: 'studio', running: { running: 6, counted: 3, partlyRead: 1, notCounted: 2, ending: 0 } },
+    ]);
+    for (const metric of ['cost', 'tokens', 'turns'] as const) {
+      const inStripes = buckets.reduce((sum, bucket) => sum + liveFerrets(bucket, metric).known, 0);
+      // the sentence's "in the numbers" is the sum of the striped ferrets over all days
+      if (metric !== 'turns') expect(inStripes).toBe(counts.counted);
+      expect(runningNowLine(undefined, 0, counts)).toContain(`${String(inStripes)} are in the numbers below`);
+    }
+    // 22 Dec: two ferrets with a part, one not counted yet; 21 Dec: one
+    expect(liveFerrets(buckets[1]!, 'cost')).toEqual({ known: 2, unknown: 1 });
+    expect(liveFerrets(buckets[0]!, 'cost')).toEqual({ known: 1, unknown: 0 });
+    expect(overviewChartPoints(buckets, 'cost', 'day')[1]?.readout).toContain(
+      '$5.00 still running (2 ferrets, 1 not counted yet)',
+    );
+    expect(overviewChartPoints(buckets, 'cost', 'day')[0]?.readout).toContain('$1.00 still running (1 ferret)');
   });
 
   it('is exactly the old chart when nothing runs', () => {

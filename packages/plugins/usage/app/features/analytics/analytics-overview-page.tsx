@@ -112,11 +112,28 @@ const plural = (count: number, word: string): string => `${formatCount(count)} $
 const unknownCount = (bucket: OverviewBucket, metric: OverviewMetric): number =>
   metricReading(bucket.totals, metric).unknown;
 
+/** "2 ferrets", "2 ferrets, 1 not counted yet", "1 ferret not counted yet": only the ferrets with a figure are in the stripes. */
+const liveWords = ({ known, unknown }: { known: number; unknown: number }): string =>
+  known === 0
+    ? `${plural(unknown, 'ferret')} not counted yet`
+    : unknown === 0
+      ? plural(known, 'ferret')
+      : `${plural(known, 'ferret')}, ${unknown} not counted yet`;
+
 const RUNNING_SERIES: MetricChartSeries = { key: 'running', label: 'Still running', tone: 'accent', striped: true };
 
 /** Does any bucket hold a ferret that is still running? Then the chart draws that part apart, striped. */
 export const hasRunning = (buckets: readonly OverviewBucket[]): boolean =>
   buckets.some(bucket => bucket.live.sessions > 0);
+
+/**
+ * The running ferrets of a bucket for one measure: how many have a figure in the striped part, and how many are running but have none
+ * (read in part, or no price), which are drawn as nothing and said as "not counted yet", never as part of the bar.
+ */
+export const liveFerrets = (bucket: OverviewBucket, metric: OverviewMetric): { known: number; unknown: number } => {
+  const unknown = metricReading(bucket.live, metric).unknown;
+  return { known: bucket.live.sessions - unknown, unknown };
+};
 
 /** The series of the over-time chart: the measure (or the token kinds), and a striped "Still running" last when some is. */
 export const overviewChartSeries = (metric: OverviewMetric, withRunning: boolean): readonly MetricChartSeries[] => [
@@ -152,7 +169,7 @@ export const overviewChartPoints = (
         label,
         formatMetric(metric, total),
         ...(bucket.live.sessions > 0
-          ? [`${formatMetric(metric, live)} still running (${plural(bucket.live.sessions, 'ferret')})`]
+          ? [`${formatMetric(metric, live)} still running (${liveWords(liveFerrets(bucket, metric))})`]
           : []),
         plural(bucket.countedSessions, 'session'),
         ...(unknown > 0 ? [`${unknown} ${UNKNOWN_WORDS[metric]}`] : []),
