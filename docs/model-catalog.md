@@ -102,7 +102,9 @@ manifest, the wrapper and the runtime list can never disagree:
   every start, helper, copy, resume and restart carries the runtime's own model as `ANTHROPIC_MODEL` and the tier pins above, as
   variables, never in the ferret's record. A model the ferret names (`--model`) wins, and so does `ANTHROPIC_MODEL` on the login
   or in the profile. A resumed conversation stays on the listed model it was switched to. A sign-in, a key of Claude's own
-  maker and Claude on a cloud (Bedrock, Vertex, Foundry) are left to Claude Code.
+  maker and Claude on a cloud (Bedrock, Vertex, Foundry) are left to Claude Code. The names come from the published fleet: a start on
+  a key whose runtime is not published yet (its tool was installed after the key was saved) publishes it first, and is refused in a
+  sentence when that fails.
 - **The efforts** a picker offers follow the model in force: its `efforts`, or none at all for a model
   that has none. A Warden investigation offers the Warden's levels (`low`, `medium`, `high`) that the
   model takes. A login with no catalog keeps Claude Code's own levels.

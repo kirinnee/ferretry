@@ -19,7 +19,7 @@ import { liveRepliesOn } from '@ferretry/core-ferrets/contract';
 import { implementDaemon, type DaemonContext } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
 import { profileSecretNames } from './lib/service/profile-references.ts';
-import type { LoginView } from '@ferretry/plugin-logins/contract';
+import type { LoginId, LoginView } from '@ferretry/plugin-logins/contract';
 import {
   INSTRUCTION_ITEMS,
   type KitEndHost,
@@ -530,11 +530,12 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
       ctx.kernel.lifecycle.onStop(() => {
         for (const stop of stopOwners.splice(0)) stop();
       });
+      const publishFromFiles = async () => {
+        watchOwners();
+        return await assembly.catalog.publishFromFiles?.();
+      };
       const fromFiles = fleetFromFiles({
-        republish: async () => {
-          watchOwners();
-          return await assembly.catalog.publishFromFiles?.();
-        },
+        republish: publishFromFiles,
         warn: message => {
           ctx.kernel.log.warn(message);
         },
@@ -673,6 +674,11 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
         }),
         organizationType,
         lastModel: async ferret => (await ctx.needs.ferrets.launchFacts(ferret))?.model,
+        // A tool installed after the key was saved: no file moved, so nothing has published its runtime yet.
+        unpublished: {
+          isKey: async login => (await ctx.needs.logins.get(login as LoginId))?.store === 'environment',
+          publish: publishFromFiles,
+        },
       });
 
       return {

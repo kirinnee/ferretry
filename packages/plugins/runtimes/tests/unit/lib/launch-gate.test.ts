@@ -346,6 +346,83 @@ describe('LaunchGate.parts: the models a key login’s Claude asks for', () => {
   });
 });
 
+describe('LaunchGate, a runtime nothing is published for', () => {
+  const world = (more: { key?: boolean; at?: RuntimeLaunchFactsSource['facts']; fails?: unknown } = {}) => {
+    const calls: string[] = [];
+    let published = false;
+    const gate = new LaunchGate({
+      source: {
+        facts: more.at ?? (async () => (published ? { ...FACTS, modelEnv: { ANTHROPIC_MODEL: 'own' } } : undefined)),
+      },
+      unpublished: {
+        isKey: async login => {
+          calls.push(`key? ${login}`);
+          return more.key ?? true;
+        },
+        publish: async () => {
+          calls.push('publish');
+          if (more.fails !== undefined) throw more.fails;
+          published = true;
+        },
+      },
+    });
+    return { gate, calls };
+  };
+  const START = input({ login: 'deepseek' });
+  const SPEC = spec({ login: 'deepseek' } as Partial<LaunchSpec>);
+  const CANNOT =
+    'runtime work was not started: Ferretry could not hand it its own models, and without them it would ask for one your key may not have';
+
+  it('should publish a key login first and hand on its own models', async () => {
+    const { gate, calls } = world();
+
+    should(await gate.decide(START)).eql({ allow: true });
+    should(await gate.parts.parts(SPEC)).containEql({ kind: 'env', env: { ANTHROPIC_MODEL: 'own' } });
+    should(calls).eql(['key? deepseek', 'publish']);
+  });
+
+  it('should ask and publish nothing for a runtime that is published', async () => {
+    const { gate, calls } = world({ at: async () => FACTS });
+
+    should(await gate.decide(START)).eql({ allow: true });
+    should(calls).eql([]);
+  });
+
+  it('should start a sign-in, and a start with no login, with no facts as before', async () => {
+    const signIn = world({ key: false });
+    const none = world();
+
+    should(await signIn.gate.decide(START)).eql({ allow: true });
+    should(await signIn.gate.parts.parts(SPEC)).eql([]);
+    should(await none.gate.decide(input())).eql({ allow: true });
+    should([...signIn.calls, ...none.calls]).eql(['key? deepseek']);
+  });
+
+  it('should leave another tool alone, also when its start names a compaction trigger', async () => {
+    const { gate, calls } = world();
+
+    should(await gate.decide(input({ login: 'deepseek', harness: 'codex', compactAt: 200_000 } as never))).eql({
+      allow: true,
+    });
+    should(calls).eql([]);
+  });
+
+  it('should refuse when it cannot be published, saying why, and leave nothing to launch from', async () => {
+    const { gate } = world({ fails: new Error('a file is broken') });
+    const plain = world({ fails: 'no disk' });
+
+    should(await gate.decide(START)).eql({ allow: false, reason: `${CANNOT} (a file is broken); try again` });
+    should(await plain.gate.decide(START)).eql({ allow: false, reason: `${CANNOT} (no disk); try again` });
+    await should(gate.parts.parts(SPEC) as Promise<unknown>).be.rejected();
+  });
+
+  it('should refuse when the publish did not bring the runtime', async () => {
+    const { gate } = world({ at: async () => undefined });
+
+    should(await gate.decide(START)).eql({ allow: false, reason: `${CANNOT}; try again` });
+  });
+});
+
 describe('factsByFormerName', () => {
   const published: RuntimeLaunchFactsSource = { facts: async name => (name === 'now' ? FACTS : undefined) };
 

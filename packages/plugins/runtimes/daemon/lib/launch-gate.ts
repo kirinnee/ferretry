@@ -16,6 +16,11 @@
  * REQUIRED (`LaunchPartSource.required`): if it has no checked snapshot for a launch it throws a
  * {@link LaunchPartsRefusal}, and Ferrets refuses the launch with nothing started instead of skipping the source. A
  * runtime that is not published and a harness or ferret that names no runtime contribute nothing, deliberately.
+ *
+ * ONE exception: a KEY login whose runtime is not published. Told no model, Claude Code would ask that company for a Claude
+ * one, and the runtime is really missing only for a moment: the fleet is published when the key is saved, and a tool installed
+ * after that changes no file. So the start publishes first and reads again, and is refused when that does not give it its
+ * models. A published runtime never gets here, and a sign-in that is not published starts as it always did.
  */
 import {
   checkCompactAt,
@@ -91,6 +96,13 @@ export class LaunchGate {
       readonly organizationType?: (login: string) => Promise<string | undefined>;
       /** The model a ferret last ran on, as its harness reported it: what a resumed conversation stays on. Absent or failing: not known. */
       readonly lastModel?: (ferret: StartDecideInput['ferret']) => Promise<string | undefined>;
+      /** What a start does about a runtime nothing is published for. Absent: it starts with no facts. */
+      readonly unpublished?: {
+        /** Whether this login is a key (never a sign-in), the only kind that must not start without its models. */
+        isKey(login: string): Promise<boolean>;
+        /** Publishes the fleet from the files as they stand; rejects when it could not. */
+        publish(): Promise<unknown>;
+      };
     },
   ) {}
 
@@ -114,6 +126,11 @@ export class LaunchGate {
     let facts: RuntimeLaunchFacts | undefined;
     try {
       facts = await this.deps.source.facts(input.runtime);
+      if (facts === undefined && input.harness === CLAUDE_CODE) {
+        const now = await this.#publishedNow(input.runtime, input.login);
+        if (typeof now === 'string') return { allow: false, reason: now };
+        facts = now;
+      }
     } catch (error) {
       // A manifest the daemon is rebuilding is a moment's refusal, not a broken start: say so, so the person tries again.
       if (error instanceof FleetManifestUnreadableError)
@@ -137,6 +154,21 @@ export class LaunchGate {
     this.#checked.set(input.ferret, { runtime: input.runtime, facts });
     return { allow: true };
   };
+
+  /** The facts of a runtime that is not published: a key login's are published now, or the start is refused in this sentence. */
+  async #publishedNow(runtime: string, login: string | undefined): Promise<RuntimeLaunchFacts | string | undefined> {
+    const { unpublished, source } = this.deps;
+    if (unpublished === undefined || login === undefined || !(await unpublished.isKey(login))) return undefined;
+    const failure = await unpublished.publish().then(
+      () => undefined,
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    );
+    const facts = failure === undefined ? await source.facts(runtime) : undefined;
+    return (
+      facts ??
+      `runtime ${runtime} was not started: Ferretry could not hand it its own models, and without them it would ask for one your key may not have${failure === undefined ? '' : ` (${failure})`}; try again`
+    );
+  }
 
   /** The model variable of a resumed conversation that had moved to another of the runtime's models; nothing otherwise. */
   async #resumed(
