@@ -321,6 +321,52 @@ if (baseBin !== undefined && wantE > 0) {
   }
   if (found < wantE) console.log(`E: only ${found} of ${wantE} homes were broken by the base build within the tries — NOT ENOUGH to count`);
 }
+
+// ── H: kill -9 with 3 ferrets working, start again, then START A FERRET AT ONCE; if refused again after 1, 3, 10 and 30 s: how many meet a refusal, and when it clears;
+//    and do the 3 ferrets that were working come back by themselves, and after how long (state polled every second for 60 s)
+const hRows: string[] = [];
+const wantH = Number(process.env.UT_RH ?? 0);
+const hClear: number[] = [];
+let hRefused = 0;
+for (let n = 1; n <= wantH; n++) {
+  portCounter += 1;
+  const r: Round = { mode: 'H', n, home: join(ROOT, 'homes', `H${n}`), port: portCounter };
+  let p = boot(r, 'h1');
+  await ready(p);
+  const ids = await seed(r, 3);
+  for (const id of ids) void call(r, 'POST', `/v1/ferrets/${id}/stop`, {}).then(() => call(r, 'POST', `/v1/ferrets/${id}/resume`, {}));
+  const at = Math.floor(Math.random() * 4000);
+  await sleep(at);
+  kill(p, 'SIGKILL');
+  await gone(p);
+  // the ferrets' own terminals (tmux) are NOT ended: a kill -9 of the daemon leaves them running, and the new daemon must find them
+  p = boot(r, 'h2');
+  const up = await ready(p);
+  const tReady = Date.now();
+  if (!up) { hRows.push(`H${n}: kill -9 ${at} ms into 3 ferrets working; next start did NOT boot | RED`); continue; }
+  const stateOf = async (id: string): Promise<string> => { const res = await call(r, 'GET', `/v1/ferrets/${id}`); const j = res.json as Record<string, unknown> | undefined; const o = (j?.ferret ?? j) as Record<string, unknown> | undefined; return res.status !== 200 ? `HTTP ${res.status}` : String(o?.status ?? o?.state ?? o?.phase ?? o?.lifecycle ?? 'unknown'); };
+  // the ferrets' states, every second for 60 s, written as changes with the time since ready
+  const timeline: Record<string, string[]> = {};
+  const tl = (async (): Promise<void> => { let last: Record<string, string> = {}; for (let t = 0; t <= 60; t++) { for (const id of ids) { const st = await stateOf(id); if (last[id] !== st) { (timeline[id] ??= []).push(`${t}s:${st}`); last = { ...last, [id]: st }; } } await sleep(1000 - ((Date.now() - tReady) % 1000)); } })();
+  fy(r, ['runtime', 'link', 'claude-code', '--yes', '--name', 'cw-host']);
+  let clearedAt: number | undefined;
+  const tries: string[] = [];
+  for (const delay of [0, 1, 3, 10, 30]) {
+    const wait = tReady + delay * 1000 - Date.now();
+    if (wait > 0) await sleep(wait);
+    const o = await call(r, 'POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', mode: 'interactive', runtime: 'cw-host', name: `HOpen${delay}` });
+    tries.push(`+${delay}s HTTP ${o.status}${o.status >= 300 ? ' ' + o.text.slice(0, 90).replace(/\s+/g, ' ') : ''}`);
+    if (o.status < 300) { clearedAt = delay; break; }
+  }
+  if (clearedAt === undefined) hRefused += 1; else hClear.push(clearedAt);
+  const first = tries[0] ?? '';
+  await tl;
+  const back = ids.map(id => (timeline[id] ?? []).join(' > ')).join(' | ');
+  hRows.push(`H${n}: kill -9 ${at} ms into 3 ferrets working; first start after the restart: ${first}; ${clearedAt === undefined ? 'STILL REFUSED after 30 s = STOP' : first.includes('HTTP 20') ? 'accepted at once' : 'cleared at +' + clearedAt + ' s'}; tries: ${tries.join(', ')}; ferret states (time since ready): ${back} | ${clearedAt === undefined ? 'RED' : 'OK'}`);
+  console.log(hRows[hRows.length - 1]);
+  kill(p, 'SIGTERM'); await gone(p, 20_000); if (alive(p.pid)) kill(p, 'SIGKILL'); endTmux(r);
+}
+if (wantH > 0) console.log(`\nH (kill -9 at work, restart, start a ferret at once): ${wantH} rounds; refused at the first try in ${hRows.filter(x => !x.includes('accepted at once') && !x.includes('did NOT boot')).length}; cleared after: ${JSON.stringify(hClear)} s; STILL refused after 30 s: ${hRefused}`);
 console.log('\nCRASH WALK COUNT (tree ' + tree + ', compiled, own throwaway homes):');
 for (const [m, c] of Object.entries(counts)) console.log(`  ${m}: ${c.rounds} rounds, ${c.bad} RED${m === 'G' ? `; aimed (marker seen and signalled) ${c.aimed ?? 0}; marker still there after SIGKILL ${c.markerLeft ?? 0}; SIGTERM left a marker ${c.termLeft ?? 0}` : ''}`);
 for (const [, c] of Object.entries(counts)) for (const line of c.reasons) console.log(`  RED ${line}`);
