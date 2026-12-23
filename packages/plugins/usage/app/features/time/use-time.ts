@@ -47,8 +47,9 @@ const WINDOW_SETTLE_MS = 350;
  * under way the last answer stays on screen, and one that fails once keeps the page it had. `load` must be stable per `key`.
  *
  * The reads are paced by one `PacedLoop` (live/paced-loop.ts): the daemon's "something moved" event asks for the next one (at most
- * one per 2.5 s, one at a time), and the timer is only the fallback: 60 s while the event feed is connected, today's rhythm while it
- * is not. `events` is the client to listen through; a read with no events (the command tree over a pack) is timer-only.
+ * one per 2.5 s, one at a time) brings the next one forward. Events only make a page FASTER: while a ferret on it runs the timer
+ * keeps today's rhythm (5 s), feed or no feed; a minute is only for a page where nothing runs and the feed is connected. `events`
+ * is the client to listen through; a read with no events (the command tree over a pack) is timer-only.
  * `unchanged` says when a read brought nothing new (its own 304, or the same answer): two in a row slow an event page to 5 s.
  */
 function useLiveRead<T>(

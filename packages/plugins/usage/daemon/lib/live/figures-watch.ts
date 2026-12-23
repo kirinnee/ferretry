@@ -7,7 +7,7 @@
  * something moved it says so ONCE for the whole machine, at most every 2.5 s: an event that carries no ferret id, so there is
  * nothing in it for a reader to be shown outside its lineage. No page open anywhere: no look, no event, no cost.
  *
- * The page's own slow read (every 60 s while it hears events) keeps its interest alive.
+ * The page's own timer read (5 s while a ferret on it runs, a minute where nothing does) keeps its interest alive.
  */
 import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
 import { packOf } from '../context/analyzer.ts';
@@ -62,13 +62,15 @@ export class FiguresWatch {
   /** A page read this ferret (and so its helpers). */
   touch(ferret: string): void {
     const now = this.#now();
-    this.#roots.delete(ferret);
-    // The oldest interest goes first when the list is full (a map keeps the order things were put in).
-    if (this.#roots.size >= MAX_ROOTS)
-      for (const oldest of this.#roots.keys()) {
-        this.#roots.delete(oldest);
-        break;
-      }
+    // A ferret already in the list KEEPS ITS PLACE (setting an existing key does not move it): two big packs that are read in turn
+    // would otherwise shuffle the list, and the cap would let different ferrets in each time, each a "first look" and so a move.
+    if (!this.#roots.has(ferret) && this.#roots.size >= MAX_ROOTS) {
+      // Full: the interest that was read longest ago goes.
+      let oldest: string | undefined;
+      for (const [id, at] of this.#roots)
+        if (oldest === undefined || at < (this.#roots.get(oldest) ?? now)) oldest = id;
+      if (oldest !== undefined) this.#roots.delete(oldest);
+    }
     this.#roots.set(ferret, now);
   }
 
@@ -128,8 +130,10 @@ export class FiguresWatch {
       const kept = new Set(ids);
       // A ferret that was looked at and no longer is (it left 'working', or the page moved on) was moving a moment ago: it is said
       // to have moved now, and looked at once more after it settled, because the last line of a turn may come after the state.
+      // Only a ferret that is not watched at all any more settles. One cut by the cap is not a move: it keeps its last look, and when
+      // it is let in again it is compared with that, not taken for new.
       for (const id of this.#last.keys())
-        if (!kept.has(id) && !this.#settling.has(id)) this.#settling.set(id, SETTLE_PASSES);
+        if (!watched.has(id) && !this.#settling.has(id)) this.#settling.set(id, SETTLE_PASSES);
       for (const id of this.#settling.keys()) if (kept.has(id)) this.#settling.delete(id);
       const looked = [...ids, ...this.#settling.keys()];
       for (const id of looked) {

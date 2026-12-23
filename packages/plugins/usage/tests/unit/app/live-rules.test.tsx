@@ -1,0 +1,215 @@
+/**
+ * THE RULES A PAGE CANNOT FORGET, held on the pages themselves (not only in the loop): events only make a page faster, so a page
+ * where a ferret runs keeps today's 5 s (10 s on the Info card) with the event feed connected; a partial answer is read on after 5 s;
+ * the Insights whole read hears no event and only its "Running now" line follows them; the overview reads quietly; a hidden Info
+ * card reads nothing. Each of these was broken on purpose once and the test went red (see the PR text).
+ */
+import { describe, expect, it } from 'bun:test';
+import { interact } from '@ferretry/app/testing';
+import { mount } from '@ferretry/app/testing';
+import { ContextPanel } from '../../../app/features/context/context-panel.tsx';
+import { GlobalAnalyticsPage } from '../../../app/features/analytics/global-analytics-page.tsx';
+import { PackView } from '../../../app/features/time/pack-view.tsx';
+import { TimePanel } from '../../../app/features/time/time-panel.tsx';
+import { useLiveSpend } from '../../../app/lib/live-cost.ts';
+import type { LiveCost } from '../../../contract/index.ts';
+import { contextAnalysis, IDS } from './support/context-analysis.ts';
+import { mountOpened, startClosed } from './support/folds.ts';
+import { heldDaemon } from './support/held-client.ts';
+import { pageClock } from './support/page-clock.ts';
+import { rawResponse } from './support/analytics-rows.ts';
+import { fakeClient } from './support/client.ts';
+import { daemonConnection } from './support/shell.ts';
+import { timeAnalysis } from './support/time-analysis.ts';
+import { timePack } from './support/time-pack.ts';
+
+const page = pageClock();
+startClosed();
+const NONE_LEFT = { kinds: new Set(), commands: new Set() } as never;
+
+/** The same client with the event feed connected: `fire` is the daemon saying "something moved". */
+const withFeed = <C extends object>(client: C) => {
+  const heard = new Set<() => void>();
+  return {
+    client: Object.assign(client, {
+      subscribe: (_event: unknown, listener: () => void) => (heard.add(listener), () => void heard.delete(listener)),
+      feed: { isLive: () => true, subscribeLive: () => () => undefined },
+    }) as never,
+    fire: () => {
+      for (const listener of [...heard]) listener();
+    },
+    heard,
+  };
+};
+
+const fig = (usdMicros: number) => ({ usdMicros, calls: 1, unpricedCalls: 0 });
+const windows = { '1h': fig(1), '24h': fig(2), '7d': fig(3) };
+const cost = (state: string): LiveCost => ({
+  v: 1,
+  computedAt: '2026-12-21T10:00:00.000Z',
+  estimate: true,
+  note: 'An API-equivalent estimate.',
+  windows,
+  sessions: [
+    {
+      id: 'f1' as never,
+      name: 'wren',
+      lead: 'f1' as never,
+      login: 'Marin',
+      state,
+      status: 'read',
+      windows,
+      total: fig(4),
+    },
+  ],
+  leads: [],
+  logins: [],
+  models: [],
+  coverage: { sessions: 1, read: 1, pending: 0, unreadable: 0, omitted: 0, partial: 0, notAsked: 0 },
+});
+
+describe('usage#0 pages keep today’s pace while a ferret runs, the event feed connected', () => {
+  it('Pack: a lane runs a long command (no new line, so no event): read about every 5 s', async () => {
+    const base = timePack();
+    const daemon = heldDaemon(() =>
+      timePack({ lanes: base.lanes.map(lane => (lane.ferret === base.ferret ? { ...lane, live: true } : lane)) }),
+    );
+    const feed = withFeed(daemon);
+    const view = await mountOpened(
+      <PackView
+        client={feed.client}
+        open={() => undefined}
+        shown
+        subject="f-milo"
+        unit="time"
+        left={NONE_LEFT}
+        onLeft={() => undefined}
+      />,
+    );
+    await page.wait(50);
+    const before = daemon.asked.length;
+    await page.wait(55_000);
+    await view.unmount();
+    expect(daemon.asked.length - before).toBeGreaterThanOrEqual(9);
+  });
+
+  it('Time: the same', async () => {
+    const daemon = heldDaemon(() => timeAnalysis({ live: true } as never));
+    const feed = withFeed(daemon);
+    const view = await mountOpened(<TimePanel client={feed.client} subject="f-mara" />);
+    await page.wait(50);
+    const before = daemon.called.length;
+    await page.wait(55_000);
+    await view.unmount();
+    expect(daemon.called.length - before).toBeGreaterThanOrEqual(9);
+  });
+
+  it('Context: an answer that is only part of the picture is read on after 5 s', async () => {
+    const partial = {
+      ...contextAnalysis('pack'),
+      partial: { why: 'Only some ferrets were read.', readFerrets: 1, ofFerrets: 3 },
+    };
+    const daemon = heldDaemon(() => partial);
+    const feed = withFeed(daemon);
+    const view = await mountOpened(<ContextPanel client={feed.client} subject={IDS.mara} initialScope="pack" />);
+    await page.wait(50);
+    const before = daemon.asked.length + daemon.called.length;
+    await page.wait(5_400);
+    await view.unmount();
+    expect(daemon.asked.length + daemon.called.length - before).toBeGreaterThanOrEqual(1);
+  });
+
+  it('the Info card: a running ferret keeps its 10 s, and a card where nothing runs waits the minute', async () => {
+    const reads = async (state: string): Promise<number> => {
+      let calls = 0;
+      const feed = withFeed({
+        call: async () => {
+          calls += 1;
+          return cost(state);
+        },
+      });
+      const Card = () => <p>{useLiveSpend(feed.client, 'f1').kind}</p>;
+      const view = await mountOpened(<Card />);
+      await page.wait(10_500);
+      await view.unmount();
+      return calls;
+    };
+    expect(await reads('working')).toBeGreaterThanOrEqual(2);
+    expect(await reads('stopped')).toBe(1);
+  });
+
+  it('the Info card in a hidden tab reads nothing, however often the daemon speaks', async () => {
+    let calls = 0;
+    const feed = withFeed({
+      call: async () => {
+        calls += 1;
+        return cost('working');
+      },
+    });
+    const Card = () => <p>{useLiveSpend(feed.client, 'f1').kind}</p>;
+    const view = await mountOpened(<Card />);
+    await page.wait(50);
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    await interact(() => document.dispatchEvent(new Event('visibilitychange')));
+    const before = calls;
+    for (let n = 0; n < 20; n += 1) {
+      feed.fire();
+      await page.wait(3_000);
+    }
+    await view.unmount();
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+    expect(calls - before).toBe(0);
+  });
+});
+
+describe('usage#0 the Insights overview', () => {
+  const overview = async () => {
+    const client = fakeClient({
+      'GET /v1/usage/insights': () => rawResponse([]),
+      'GET /v1/usage/cost': () => cost('working'),
+    });
+    const feed = withFeed(client);
+    const view = await mountOpened(
+      <GlobalAnalyticsPage
+        connection={daemonConnection('daemon-a')}
+        client={feed.client}
+        onNavigate={() => undefined}
+        now={() => new Date('2026-12-21T10:00:00.000Z')}
+        initialQuery={null}
+      />,
+    );
+    await page.wait(200);
+    return { client, feed, view };
+  };
+  const count = (client: ReturnType<typeof fakeClient>, route: string): number =>
+    client.calls.filter(call => call.route === route).length;
+
+  it('hears the daemon for its "Running now" line only: the whole read stays on its minute', async () => {
+    const { client, feed, view } = await overview();
+    const whole = count(client, 'GET /v1/usage/insights');
+    const running = count(client, 'GET /v1/usage/cost');
+    expect(whole).toBeGreaterThan(0);
+    for (let n = 0; n < 8; n += 1) {
+      feed.fire();
+      await page.wait(5_000);
+    }
+    await view.unmount();
+    // 40 s of events: not one more whole read, and the running line was read again (never more than its allowance).
+    expect(count(client, 'GET /v1/usage/insights')).toBe(whole);
+    expect(count(client, 'GET /v1/usage/cost')).toBeGreaterThan(running);
+  });
+
+  it('reads on its own rhythm quietly: no read of it can raise an unlock prompt', async () => {
+    const { client, view } = await overview();
+    await view.unmount();
+    const own = client.calls.filter(call => call.route.startsWith('GET /v1/usage/'));
+    expect(own.length).toBeGreaterThan(0);
+    for (const call of own)
+      expect({ route: call.route, quiet: (call as { quiet?: boolean }).quiet }).toEqual({
+        route: call.route,
+        quiet: true,
+      });
+  });
+});

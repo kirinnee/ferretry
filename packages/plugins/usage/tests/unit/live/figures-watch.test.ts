@@ -281,4 +281,26 @@ describe('usage#0 the figures watch', () => {
     expect(r.looked).toContain('page');
     expect(r.looked).toHaveLength(WATCH_LIMIT);
   });
+
+  test('two open pages on two big packs (over 80 ferrets together) give no event when nothing moves, whatever order they are read in', async () => {
+    const pack = (lead: string) => [
+      { id: lead },
+      ...Array.from({ length: 49 }, (_, at) => ({ id: `${lead}-${String(at)}`, parent: lead })),
+    ];
+    const r = rig([...pack('a'), ...pack('b')]);
+    for (const id of ['a', 'b']) r.marks.set(id, 'm');
+    for (const row of [...pack('a'), ...pack('b')]) r.marks.set(row.id, 'm');
+    r.watch.touch('a');
+    r.watch.touch('b');
+    await r.watch.tick();
+    expect(r.told()).toBe(1);
+    // Each page reads again, in the other order every time: the list must not shuffle and no ferret is a "first look" again.
+    for (let pass = 0; pass < 12; pass += 1) {
+      r.advance(ANNOUNCE_GAP_MS);
+      r.watch.touch(pass % 2 === 0 ? 'b' : 'a');
+      r.watch.touch(pass % 2 === 0 ? 'a' : 'b');
+      await r.watch.tick();
+    }
+    expect(r.told()).toBe(1);
+  });
 });

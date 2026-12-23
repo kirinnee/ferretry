@@ -57,7 +57,7 @@ export function useContextAnalysis(client: UsageClient, ferret: string, scope: C
     const key = `${ferret}:${scope}`;
     setRead({ kind: 'loading', previous: latest.current?.key === key ? latest.current.analysis : undefined });
     // One loop reads for this page: the daemon's "something moved" event asks for the next read (one at a time, at most one per
-    // 2.5 s, 5 s once two in a row found nothing new), and the timer is the fallback: 60 s while events arrive, 5 s while not.
+    // 2.5 s, 5 s once two in a row found nothing new) brings the next read forward; the timer keeps today's 5 s, feed or no feed.
     const loop = new PacedLoop({
       // Events only make the page FASTER: the timer keeps today's 5 s (a held read that finds nothing new is a 304, 3 to 23 ms).
       fallbackMs: () => 5_000,

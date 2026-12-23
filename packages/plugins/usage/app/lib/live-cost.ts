@@ -45,8 +45,9 @@ export function useLiveSpend(client: UsageClient, subject: string | undefined): 
     if (subject === undefined) return;
     setSpend({ kind: 'loading' });
     let running = true;
-    // One loop reads for this card: the daemon's "something moved" event asks for the next read (at most one per 2.5 s, and never
-    // over 2 % of the time spent reading), and the timer is only the fallback: 60 s while events arrive, 10 s while not.
+    // One loop reads for this card: the daemon's "something moved" event brings the next read forward (at most one per 2.5 s, and
+    // never over 2 % of the time spent reading). Events only make it faster: the timer is today's 10 s while a ferret runs, and a
+    // minute only where nothing runs and the feed is connected.
     const loop = new PacedLoop({
       costly: true,
       // Events only make the card FASTER: while a ferret runs the timer keeps today's 10 s, and the slow minute is for a card where
