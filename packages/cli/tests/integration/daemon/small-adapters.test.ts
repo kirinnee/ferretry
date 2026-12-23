@@ -8,7 +8,12 @@ import { RunRecordDaemonHealth } from '../../../src/adapters/daemon/health.ts';
 import { privateRuntimeDirectory } from '../../../src/adapters/daemon/runtime-directory.ts';
 import { TmuxSessionTerminalServer } from '../../../src/adapters/daemon/session-terminals.ts';
 import { sleepUnlessAborted } from '../../../src/adapters/daemon/sleep.ts';
-import { homeMarker, serviceRefusal } from '../../../src/adapters/daemon/state-home-marker.ts';
+import {
+  createHomeMarker,
+  createNodeScan,
+  homeMarker,
+  serviceRefusal,
+} from '../../../src/adapters/daemon/state-home-marker.ts';
 import { DaemonTokenFileError, readAdminToken } from '../../../src/adapters/daemon/token-file.ts';
 import { terminalPrompt } from '../../../src/adapters/terminal/prompt.ts';
 import { HEALTH, standInDaemon } from '../support/stand-in-daemon.ts';
@@ -145,6 +150,36 @@ describe('a home a killed first boot left behind', () => {
     } finally {
       await chmod(join(home, 'config'), 0o700);
     }
+  });
+
+  it('should read only a missing or not-a-folder path as gone, and let any other failure through (injected disk, so root too)', async () => {
+    const failing = (code: string) =>
+      createNodeScan({
+        lstat: (async () => {
+          throw Object.assign(new Error(code), { code });
+        }) as never,
+        readdir: async () => [],
+      });
+    should(await failing('ENOENT').lstat('/x')).be.undefined();
+    should(await failing('ENOTDIR').lstat('/x')).be.undefined();
+    await failing('EACCES')
+      .lstat('/x')
+      .then(
+        () => should.fail(undefined, undefined, 'an EACCES must be thrown'),
+        error => should(error.code).equal('EACCES'),
+      );
+  });
+
+  it('should call it unclaimed, never empty, when the scan fails (injected disk)', async () => {
+    const home = await leftover();
+    const unreadable = createNodeScan({
+      lstat: (async () => {
+        throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+      }) as never,
+      readdir: async () => [],
+    });
+    should(await createHomeMarker(unreadable).inspect(home)).equal('unclaimed');
+    should(await createHomeMarker(createNodeScan()).inspect(home)).equal('empty');
   });
 
   it('should keep calling it unclaimed, with the older-home sentence, when anything else is in it', async () => {
