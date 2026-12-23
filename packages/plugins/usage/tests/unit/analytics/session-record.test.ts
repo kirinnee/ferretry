@@ -218,7 +218,7 @@ describe('active time against wall time', () => {
     // Arrange: the fold's own dollars stand, so no second price from the summed tokens is made, yet the model it ran on is kept.
     const priced: FinishedAnalyticsSession = {
       ...finished,
-      usage: { ...finished.usage, costUsdMicros: 1_234 },
+      usage: { ...finished.usage!, costUsdMicros: 1_234 },
     };
 
     // Act
