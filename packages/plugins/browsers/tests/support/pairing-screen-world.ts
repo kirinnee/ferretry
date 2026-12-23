@@ -1,7 +1,8 @@
-import { afterAll, beforeAll } from 'bun:test';
+import { afterAll, afterEach, beforeAll } from 'bun:test';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { inflateSync } from 'node:zlib';
 import { LiveWindowLedger } from '@ferretry/std/live-window';
 import { BrowserSessionService } from '../../daemon/pages/service.ts';
 import { protectionWindows } from '../../daemon/protection/windows.ts';
@@ -64,12 +65,41 @@ export let base = '';
 export let chromeEndpoint = '';
 export const MINUTE = 60_000;
 
+/**
+ * WHAT THIS FILE CAN AND CANNOT SEE IN A PICTURE. A PNG or JPEG is pixels, and Chrome writes a PDF's words as glyph ids
+ * in a subset font, so NO WORDS can be read back out of either. What is checked is what can be: the literal code, in the
+ * bytes as they are, as UTF-16, and inside every Flate stream of a PDF that inflates. A picture that holds the code as
+ * pixels is not found here; the refusal tests (a picture of a marked page is refused, and says so) carry that claim.
+ */
+export function holdsCode(bytes: Uint8Array, code: string): boolean {
+  const buffer = Buffer.from(bytes);
+  const spellings = [Buffer.from(code, 'latin1'), Buffer.from(code, 'utf16le')];
+  const inside = (body: Buffer) => spellings.some(spelling => body.includes(spelling));
+  if (inside(buffer)) return true;
+  const text = buffer.toString('latin1');
+  for (const match of text.matchAll(/stream\r?\n/gu)) {
+    const from = (match.index ?? 0) + match[0].length;
+    const to = text.indexOf('endstream', from);
+    if (to < 0) continue;
+    try {
+      if (inside(inflateSync(buffer.subarray(from, to)))) return true;
+    } catch {
+      // not a Flate stream: nothing to read
+    }
+  }
+  return false;
+}
+
 /** What one file stands on: the ledger and the list of answers are ITS OWN, so a second file in the same process never adds to them. */
 export interface PairingScreenWorld {
   /** The daemon's own record of when a pairing code was live: what a page script cannot write. */
   readonly pairing: LiveWindowLedger;
   /** Everything an agent was handed in this file, answer or refusal. */
   readonly handedOver: string[];
+  /** The bytes of every picture or pdf an agent was handed in this file (see {@link holdsCode} for what a look into them can say). */
+  readonly pictures: Uint8Array[];
+  /** Opens a page and waits for its `load`: under load `open` returns at `domcontentloaded`, before a frame has a document. It is closed after the case, pass or fail. */
+  open(name: string, url: string): Promise<void>;
   /** One tool call as an agent makes it: what it was handed (or refused with) is kept for the final look. */
   call(request: BrowserToolCall): Promise<{ text?: string; picture?: unknown; error?: string }>;
 }
@@ -78,10 +108,18 @@ export interface PairingScreenWorld {
 export function pairingScreenWorld(): PairingScreenWorld {
   const pairing = new LiveWindowLedger(() => Date.now());
   const handedOver: string[] = [];
+  const pictures: Uint8Array[] = [];
+  const opened = new Set<string>();
+  async function open(name: string, url: string): Promise<void> {
+    opened.add(name);
+    await call({ tool: 'browser.open', name, url });
+    await call({ tool: 'browser.wait_for', name, load: 'load' });
+  }
   async function call(request: BrowserToolCall): Promise<{ text?: string; picture?: unknown; error?: string }> {
     try {
       const answer = await tools.call(agent, request);
       handedOver.push(JSON.stringify({ ...answer, picture: answer.picture === undefined ? undefined : 'picture' }));
+      if (answer.picture !== undefined) pictures.push(answer.picture.bytes);
       return { text: `${answer.summary}\n${answer.output ?? ''}`, picture: answer.picture };
     } catch (error) {
       const message = (error as Error).message;
@@ -212,12 +250,18 @@ export function pairingScreenWorld(): PairingScreenWorld {
     });
   }, 60_000);
 
+  // The close that a failed case never reached: a marked page left open refuses its siblings on the same origin.
+  afterEach(async () => {
+    for (const name of opened) await call({ tool: 'browser.close', name }).catch(() => undefined);
+    opened.clear();
+  });
+
   afterAll(async () => {
     await browser?.closeAll();
     site?.stop(true);
     if (root !== '') await rm(root, { recursive: true, force: true });
   });
-  return { pairing, handedOver, call };
+  return { pairing, handedOver, pictures, open, call };
 }
 
 /**
