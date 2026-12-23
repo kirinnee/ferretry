@@ -42,9 +42,9 @@ export interface HttpPort {
 
 /**
  * Why an engine let its thread go, for the one line the log says about it (`voice.host.let_go`): nobody used it for its idle time, an Install
- * needed its place, another engine was picked, the person removed it, or a call in it would not come back.
+ * needed its place, another engine was picked, the person removed it, a call in it would not come back, or the daemon stops.
  */
-export type LetGo = 'idle' | 'install' | 'pick' | 'removed' | 'stuck';
+export type LetGo = 'idle' | 'install' | 'pick' | 'removed' | 'stuck' | 'stopping';
 
 /** One running worker thread, as an engine drives it: a request in, its reply out, matched by the thread. */
 export interface RequestThread<Call, Reply> {

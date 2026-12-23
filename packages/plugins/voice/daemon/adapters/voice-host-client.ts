@@ -94,6 +94,9 @@ const END_GRACE_MS = 2_000;
 /** How long a new host waits for the one before it to be really gone (it is killed after {@link END_GRACE_MS}); then what waits is told. */
 const GONE_WAIT_MS = 10_000;
 
+/** What the log says of a worker that ended by itself: these words and no others, whatever the host sent (its own go to the engine). */
+const WORKER_STOPPED = 'its worker stopped';
+
 /** A host with no engine open and no bulk work this long ends (its memory is the system's again). */
 const HOST_IDLE_MS = 30_000;
 
@@ -158,6 +161,8 @@ class HostProcess {
   private cancelKill: (() => void) | undefined;
   /** Undefined while the host before this one is still ending: this one is not started yet, and what it is asked waits in {@link unsent}. */
   private child: ChildHandle | undefined;
+  /** When the process was really started; `undefined` for one that never was. */
+  startedMs: number | undefined;
   private readonly unsent: Uint8Array[] = [];
   /** Whether the process (and every one before it) has exited, and the moment it has: only then may the next one start. */
   isGone = false;
@@ -199,6 +204,7 @@ class HostProcess {
     const { command, spawn } = this.parts;
     const child = spawn.start(command.program, [...command.args], { sealed: true, env: {}, extraPipes: 1 });
     this.child = child;
+    this.startedMs = this.parts.clock.nowMs();
     void child.exited.then(this.setGone, this.setGone);
     this.read(child);
   }
@@ -305,7 +311,7 @@ class HostProcess {
   private onMessage(message: unknown): void {
     const reply = message as { id?: unknown; ok?: unknown; sentence?: unknown; kind?: unknown; ch?: unknown };
     if (reply.kind === 'host.ended' && typeof reply.ch === 'number') {
-      this.events.channelEnded(reply.ch, typeof reply.sentence === 'string' ? reply.sentence : 'its worker stopped');
+      this.events.channelEnded(reply.ch, typeof reply.sentence === 'string' ? reply.sentence : WORKER_STOPPED);
       return;
     }
     if (typeof reply.id !== 'number') return;
@@ -567,26 +573,28 @@ export class VoiceHost {
   private ensure(): HostProcess {
     if (this.process !== undefined && !this.process.over) return this.process;
     if (this.stopping) throw new ChildStopped('The voice host was stopped.');
-    const startedMs = this.parts.clock.nowMs();
+    const told = Promise.withResolvers<string>();
     const proc: HostProcess = new HostProcess(
       this.parts,
       {
         missed: (channel, deadlineMs) => this.missed(proc, channel, deadlineMs),
         channelEnded: (channel, sentence) => {
           const state = this.channels.get(channel);
-          if (state !== undefined && state.process === proc) this.endChannel(state, sentence);
+          if (state !== undefined && state.process === proc) this.endChannel(state, sentence, WORKER_STOPPED);
         },
         ended: reason => {
           if (this.process === proc) this.process = undefined;
           for (const state of [...this.channels.values()]) if (state.process === proc) this.endChannel(state, reason);
-          this.parts.log?.info('voice.host.ended', {
-            reason: reason ?? (this.stopping ? 'stopping' : 'idle'),
-            seconds: this.secondsSince(startedMs),
-          });
+          told.resolve(reason ?? (this.stopping ? 'stopping' : 'idle'));
         },
       },
       this.last === undefined || this.last.isGone ? undefined : this.last.gone,
     );
+    // Said when the PROCESS is gone and its memory with it, not when it is given up (a stuck one is killed only then); never for one that was not started.
+    void Promise.all([told.promise, proc.gone]).then(([reason]) => {
+      if (proc.startedMs === undefined) return;
+      this.parts.log?.info('voice.host.ended', { reason, seconds: this.secondsSince(proc.startedMs) });
+    });
     this.process = proc;
     this.last = proc;
     return proc;
@@ -612,7 +620,8 @@ export class VoiceHost {
     this.endChannel(state, sentence);
   }
 
-  private endChannel(state: ChannelState, reason: string | undefined): void {
+  /** `said` is the log's word for it, where `reason` is a sentence the host sent. */
+  private endChannel(state: ChannelState, reason: string | undefined, said = reason): void {
     if (state.over) return;
     state.over = true;
     this.channels.delete(state.number);
@@ -625,7 +634,7 @@ export class VoiceHost {
     this.parts.log?.info('voice.host.let_go', {
       engine: state.words,
       program: state.program,
-      reason: reason ?? state.why ?? (this.stopping ? 'stopping' : 'closed'),
+      reason: said ?? state.why ?? (this.stopping ? 'stopping' : 'closed'),
       seconds: this.secondsSince(state.openedMs),
       open: this.channels.size,
     });
