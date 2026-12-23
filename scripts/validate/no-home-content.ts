@@ -502,7 +502,7 @@ const run = async (argv: readonly string[]): Promise<number> => {
     `${result.hits.length} added line(s) copy your own files; the repo is public.\n` +
       "Go on: change the line. If it is really the repo's own text, the lead decides, and then\n" +
       '  FY_HOME_CONTENT_OK=<path>:<line> <the same command again>\n' +
-      'lets exactly that line through for that one run (it says so in the output; nothing is stored).',
+      'lets exactly that line through for that one run (it says so in the output; nothing is stored). server-commit.sh does not honour it.',
   );
   return 1;
 };
