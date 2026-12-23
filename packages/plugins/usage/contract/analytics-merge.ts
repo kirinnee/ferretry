@@ -222,6 +222,9 @@ function mergeScope(left: AnalyticsResponse['scope'], right: AnalyticsResponse['
     ...(left.countedOldWay === undefined || right.countedOldWay === undefined
       ? {}
       : { countedOldWay: left.countedOldWay + right.countedOldWay }),
+    ...(left.keepsOldPrice === undefined || right.keepsOldPrice === undefined
+      ? {}
+      : { keepsOldPrice: left.keepsOldPrice + right.keepsOldPrice }),
     ...(window === undefined ? {} : { window }),
   };
 }

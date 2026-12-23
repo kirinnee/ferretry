@@ -7,7 +7,7 @@ import type { AnalyticsRequest } from '../../../app/features/analytics/analytics
 import { readAnalyticsWindow } from '../../../app/features/analytics/analytics-overview-load.ts';
 import { AnalyticsOverviewPage } from '../../../app/features/analytics/analytics-overview-page.tsx';
 import { AnalyticsQueryPage } from '../../../app/features/analytics/analytics-query-page.tsx';
-import { recountLine } from '../../../app/features/analytics/recount-words.ts';
+import { keepsOldPriceLine, notesSummary, recountLine } from '../../../app/features/analytics/recount-words.ts';
 import { aggregateResponse, group } from './support/analytics-query-fixtures.ts';
 import { rawResponse, rawRow } from './support/analytics-rows.ts';
 import { fakeClient } from './support/client.ts';
@@ -24,6 +24,9 @@ const withOldWay = (response: AnalyticsResponse, countedOldWay: number | undefin
   countedOldWay === undefined
     ? response
     : ({ ...response, scope: { ...response.scope, countedOldWay } } as AnalyticsResponse);
+/** The same answer, saying how many of the matched sessions keep their old price. */
+const keeping = (response: AnalyticsResponse, keepsOldPrice: number): AnalyticsResponse =>
+  ({ ...response, scope: { ...response.scope, keepsOldPrice } }) as AnalyticsResponse;
 const old = (id: string, day: string) => rawRow({ id, day, countedOldWay: true });
 
 describe('the words', () => {
@@ -44,6 +47,26 @@ describe('the words', () => {
     expect(recountLine([undefined])).toBeNull();
     expect(recountLine([0, undefined])).toBeNull();
     expect(recountLine([])).toBeNull();
+  });
+});
+
+describe('the words about a price that is kept', () => {
+  it('says how many sessions keep their old price and why, and is gone at 0 or when not reported', () => {
+    expect(keepsOldPriceLine([3])).toBe('3 sessions keep their old price: their conversation cannot be read.');
+    expect(keepsOldPriceLine([1])).toBe('1 session keeps its old price: its conversation cannot be read.');
+    expect(keepsOldPriceLine([0])).toBeNull();
+    expect(keepsOldPriceLine([undefined])).toBeNull();
+    expect(keepsOldPriceLine([2, undefined])).toContain('At least 2 sessions keep their old price');
+    expect(keepsOldPriceLine([2, 4])).toContain('6 sessions keep their old price');
+  });
+
+  it('puts the counts in the heading of the closed fold, short, and has none when there is nothing to say', () => {
+    expect(notesSummary({ recount: [2], keeps: [3], justEnded: 1 })).toBe(
+      '2 not counted again yet · 3 keep an old price · 1 just ended',
+    );
+    expect(notesSummary({ recount: [0], keeps: [1], justEnded: 0 })).toBe('1 keeps an old price');
+    expect(notesSummary({ recount: [2, undefined], keeps: [], justEnded: 0 })).toBe('At least 2 not counted again yet');
+    expect(notesSummary({ recount: [0], keeps: [undefined], justEnded: 0 })).toBeNull();
   });
 });
 
@@ -79,6 +102,22 @@ describe('reading the count of a window', () => {
     }, DAYS);
     expect(read.countedOldWay).toBe(5);
   });
+
+  it('counts the sessions that keep their price the same way, apart from the others', async () => {
+    const kept = (id: string, day: string) => rawRow({ id, day, keepsOldPrice: true });
+    const rows = [kept('k1', '2026-12-22'), kept('k2', '2026-12-04'), old('o', '2026-12-21')];
+    const read = await readAnalyticsWindow(
+      async query => ({
+        ...rawResponse(rows, query),
+        scope: { ...rawResponse(rows, query).scope, countedOldWay: 1, keepsOldPrice: 2 },
+      }),
+      DAYS,
+    );
+    expect(read.keepsOldPrice).toBe(1);
+    expect(read.countedOldWay).toBe(1);
+    const silent = await readAnalyticsWindow(async query => rawResponse(rows, query), DAYS);
+    expect(silent.keepsOldPrice).toBeUndefined();
+  });
 });
 
 describe('the pages', () => {
@@ -106,12 +145,23 @@ describe('the pages', () => {
       return textOf((node as { children: unknown }).children);
     return '';
   };
-  const overview = (oldWay: number | undefined) => {
-    const request: AnalyticsRequest = async (_daemon, query) =>
-      withOldWay(
-        rawResponse([...(oldWay ? [old('a', '2026-12-22')] : []), rawRow({ id: 'b', day: '2026-12-22' })], query),
+  const overview = (oldWay: number | undefined, keeps?: number) => {
+    const request: AnalyticsRequest = async (_daemon, query) => {
+      const response = withOldWay(
+        rawResponse(
+          [
+            ...(oldWay ? [old('a', '2026-12-22')] : []),
+            ...(keeps ? [rawRow({ id: 'k', day: '2026-12-22', keepsOldPrice: true })] : []),
+            rawRow({ id: 'b', day: '2026-12-22' }),
+          ],
+          query,
+        ),
         oldWay,
       );
+      return keeps === undefined
+        ? response
+        : ({ ...response, scope: { ...response.scope, keepsOldPrice: keeps } } as AnalyticsResponse);
+    };
     return mount(
       <AnalyticsOverviewPage
         machines={[{ connection: daemonA, name: 'studio' }]}
@@ -120,20 +170,46 @@ describe('the pages', () => {
       />,
     );
   };
-
-  it('shows one line on the overview, from the answer of the asked period', async () => {
-    const renderer = overview(7);
+  const openAll = async (renderer: ReactTestRenderer): Promise<void> => {
+    const button = renderer.root.findAll(
+      node => node.type === 'button' && node.props['data-fold-open-all'] !== undefined,
+    )[0];
+    await runAsync(async () => {
+      button!.props.onClick();
+      await Promise.resolve();
+    });
     await pass();
-    const lines = renderer.root.findAll(node => node.props['data-analytics-recount'] !== undefined);
-    expect(lines.length).toBe(1);
-    expect(textOf(lines[0])).toContain('1 session is not counted again yet');
+  };
+  const noted = (renderer: ReactTestRenderer, key: string) =>
+    renderer.root.findAll(node => node.props[`data-analytics-${key}`] !== undefined);
+
+  it('keeps the notes in ONE fold, closed at the start with the counts in its heading, and nothing mounted inside', async () => {
+    const renderer = overview(7, 3);
+    await pass();
+    const fold = renderer.root.findAll(node => node.props['data-fold'] === 'about-numbers');
+    expect(fold.length).toBeGreaterThan(0);
+    const said = textOf(renderer.toJSON());
+    expect(said).toContain('About these numbers');
+    expect(said).toContain('1 not counted again yet · 1 keeps an old price');
+    expect(noted(renderer, 'recount').length).toBe(0);
+    expect(noted(renderer, 'keeps-old-price').length).toBe(0);
   });
 
-  it('shows nothing at 0, and nothing from a daemon that does not say', async () => {
+  it('shows each note once its fold is open, from the answer of the asked period', async () => {
+    const renderer = overview(7, 3);
+    await pass();
+    await openAll(renderer);
+    expect(noted(renderer, 'recount').length).toBe(1);
+    expect(textOf(noted(renderer, 'recount')[0])).toContain('1 session is not counted again yet');
+    expect(noted(renderer, 'keeps-old-price').length).toBe(1);
+    expect(textOf(noted(renderer, 'keeps-old-price')[0])).toContain('1 session keeps its old price');
+  });
+
+  it('has no fold at 0, and none for a daemon that does not say', async () => {
     for (const said of [0, undefined]) {
       const renderer = overview(said);
       await pass();
-      expect(renderer.root.findAll(node => node.props['data-analytics-recount'] !== undefined).length).toBe(0);
+      expect(renderer.root.findAll(node => node.props['data-fold'] === 'about-numbers').length).toBe(0);
     }
   });
 
@@ -147,9 +223,12 @@ describe('the pages', () => {
           aggregateResponse('', [group({ model: 'm' })], { groupBy: ['model'], metric: 'cost_usd' })
         }
         requestRun={async query => ({
-          response: withOldWay(
-            aggregateResponse(query ?? '', [group({ model: 'm' })], { groupBy: ['model'], metric: 'cost_usd' }),
-            12,
+          response: keeping(
+            withOldWay(
+              aggregateResponse(query ?? '', [group({ model: 'm' })], { groupBy: ['model'], metric: 'cost_usd' }),
+              12,
+            ),
+            4,
           ),
           failed: [],
           daemonOf: () => 'daemon-a',
@@ -162,5 +241,6 @@ describe('the pages', () => {
     });
     await pass();
     expect(textOf(renderer.toJSON())).toContain('12 sessions are not counted again yet');
+    expect(textOf(renderer.toJSON())).toContain('4 sessions keep their old price');
   });
 });

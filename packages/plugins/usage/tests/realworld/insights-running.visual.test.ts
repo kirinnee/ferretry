@@ -58,6 +58,18 @@ describe('Insights with ferrets running', () => {
           // ONE sentence with ONE total: 6 running, 3 in the numbers, 3 not counted yet
           expect(line).toContain('6 ferrets running: 3 are in the numbers below (striped), 3 not counted yet.');
           expect(line).not.toContain('join the numbers below');
+          // the three notes are in ONE fold, closed at the start with the counts in its heading
+          expect(await page.locator('[data-analytics-recount]').count()).toBe(0);
+          expect((await page.locator('[data-fold="about-numbers"]').textContent()) ?? '').toContain(
+            '2 not counted again yet · 1 keeps an old price · 1 just ended',
+          );
+          await page.locator('[data-fold="about-numbers"] [data-fold-toggle]').click();
+          await page.waitForSelector('[data-analytics-recount]');
+          await settled(page);
+          expect(await fits()).toBe(0);
+          expect((await page.locator('[data-analytics-keeps-old-price]').textContent()) ?? '').toContain(
+            '1 session keeps its old price: its conversation cannot be read.',
+          );
           const gaps = (await page.locator('[data-analytics-running-gaps]').textContent()) ?? '';
           expect(gaps).toContain('1 ferret just ended');
           expect(gaps).not.toContain('not counted yet');

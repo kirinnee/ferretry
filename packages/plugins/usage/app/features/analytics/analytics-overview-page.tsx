@@ -84,7 +84,7 @@ import {
   topSessionsSummary,
   UNKNOWN_WORDS,
 } from './overview-words.ts';
-import { recountLine } from './recount-words.ts';
+import { keepsOldPriceLine, notesSummary, recountLine } from './recount-words.ts';
 import { type CostRead, runningCounts, runningEndingLine, runningNow, runningNowLine } from './running-now.ts';
 
 /** How many sessions the overview lists before "See all". */
@@ -377,8 +377,17 @@ export function AnalyticsOverviewPage({
     costs === undefined && !counting
       ? undefined
       : runningNowLine(costs === undefined ? undefined : runningNow(costs), costs?.length ?? 0, counts);
-  const gaps = runningEndingLine(counts);
-  const recount = recountLine(answered.map(read => read.countedOldWay));
+  // Three short notes (just ended, not counted again yet, keeps its old price) live in ONE closed fold, so a phone never has four lines on top.
+  const notes: readonly OverviewNote[] = [
+    { key: 'running-gaps', text: runningEndingLine(counts) },
+    { key: 'recount', text: recountLine(answered.map(read => read.countedOldWay)) },
+    { key: 'keeps-old-price', text: keepsOldPriceLine(answered.map(read => read.keepsOldPrice)) },
+  ].flatMap(note => (note.text === null ? [] : [{ key: note.key, text: note.text }]));
+  const notesHeading = notesSummary({
+    recount: answered.map(read => read.countedOldWay),
+    keeps: answered.map(read => read.keepsOldPrice),
+    justEnded: counts.ending,
+  });
 
   return (
     <div className="grid min-w-0 gap-5" data-analytics-overview="">
@@ -387,16 +396,6 @@ export function AnalyticsOverviewPage({
           {running === undefined ? null : (
             <p className="m-0 min-w-0 text-cell text-fg" data-analytics-running="">
               {running}
-            </p>
-          )}
-          {gaps === null ? null : (
-            <p className="m-0 min-w-0 text-meta text-warn" data-analytics-running-gaps="">
-              {gaps}
-            </p>
-          )}
-          {recount === null ? null : (
-            <p className="m-0 min-w-0 text-meta text-warn" data-analytics-recount="">
-              {recount}
             </p>
           )}
           <p className="m-0 min-w-0 text-meta text-muted" data-analytics-status="">
@@ -453,6 +452,8 @@ export function AnalyticsOverviewPage({
           </p>
         ) : (
           <OverviewSections
+            notes={notes}
+            notesHeading={notesHeading}
             overview={overview}
             bucketing={bucketing}
             machines={machines.length}
@@ -582,12 +583,22 @@ function Figures({ overview }: { readonly overview: AnalyticsOverview }) {
   );
 }
 
+/** One short note about the numbers; `key` names its data attribute (`data-analytics-<key>`). */
+interface OverviewNote {
+  readonly key: string;
+  readonly text: string;
+}
+
 function OverviewSections({
+  notes,
+  notesHeading,
   overview,
   bucketing,
   machines,
   commands,
 }: {
+  readonly notes: readonly OverviewNote[];
+  readonly notesHeading: string | null;
   readonly overview: AnalyticsOverview;
   readonly bucketing: AnalyticsBucketing;
   readonly machines: number;
@@ -620,6 +631,24 @@ function OverviewSections({
         />
       </div>
       <FoldControls />
+
+      {notes.length === 0 ? null : (
+        <Fold
+          className="border-t border-border"
+          level={3}
+          id="about-numbers"
+          summary={notesHeading ?? ''}
+          title="About these numbers"
+        >
+          <ul className="m-0 grid list-none gap-xs p-0 pb-md text-meta text-warn" data-analytics-notes="">
+            {notes.map(note => (
+              <li key={note.key} {...{ [`data-analytics-${note.key}`]: '' }}>
+                {note.text}
+              </li>
+            ))}
+          </ul>
+        </Fold>
+      )}
 
       <Fold
         className="border-t border-border"

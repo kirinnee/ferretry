@@ -43,6 +43,7 @@ const ended: AnalyticsRawSession[] = Array.from({ length: 14 }, (_, index) =>
       cacheWriteInputTokens: 20_000 + n * 5_000,
       label: `Session ${String(index)}-${String(n)}`,
       ...(n === 0 && (index === 4 || index === 5) ? { countedOldWay: true } : {}),
+      ...(n === 1 && index === 6 ? { keepsOldPrice: true } : {}),
       activeDurationMs: (10 + index + n) * 60_000,
     }),
   ),
@@ -112,7 +113,9 @@ const answer = (query: string | undefined, running: boolean): AnalyticsResponse 
   const rows = [...ended, ...(live ? stillRunning : [])].filter(row => row.day?.startsWith(monthOf(query)) ?? false);
   const response = rawResponse(rows, query, false, live ? READ : running ? NONE_RUNNING : undefined);
   // two ended sessions are still counted the old way (the index counts them again in the background)
-  return scene === 'live' ? { ...response, scope: { ...response.scope, countedOldWay: 2 } } : response;
+  return scene === 'live'
+    ? { ...response, scope: { ...response.scope, countedOldWay: 2, keepsOldPrice: 1 } }
+    : response;
 };
 
 const cost = (): LiveCost =>
