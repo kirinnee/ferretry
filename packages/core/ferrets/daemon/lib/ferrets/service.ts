@@ -641,7 +641,7 @@ export type FirstTaskRecovery =
   | 'no-pane'
   | 'unavailable';
 
-/** How long after the `working` write a restart may still finish a first turn the ledger never began (the harness start-up is seconds; a crash and a restart are minutes). */
+/** How long after the LAUNCH a restart may still finish a first turn the ledger never began (the harness start-up is seconds; a crash and a restart are minutes). */
 const FIRST_TURN_RECOVERY_WINDOW_MS = 15 * 60_000;
 
 /** The ledger did not admit the first turn's write; thrown from `beforeWrite`, so the runner types no key. */
@@ -2917,7 +2917,9 @@ export class FerretsService
     if (found === undefined) return 'no-task';
     if (found.standing === 'settled') return 'settled';
     if (found.standing !== 'unclaimed') return 'begun';
-    const since = Date.parse(record.stateAt);
+    // From the LAUNCH, not from the last state change: a ferret that worked for hours and only just went idle has a fresh
+    // `stateAt` and an old launch, and it is not one that lost its task.
+    const since = Date.parse(record.launches?.[0]?.at ?? '');
     if (!Number.isFinite(since) || Date.parse(this.ports.now()) - since > FIRST_TURN_RECOVERY_WINDOW_MS)
       return 'too-old';
     // Asked again at the write boundary (after the pane's readiness wait, right before the ledger admits): a send that landed

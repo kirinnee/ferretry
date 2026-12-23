@@ -208,9 +208,36 @@ describe('recoverFirstTurn: the service decides, the ledger admits', () => {
     const record = w.registry.get(id) as FerretRecord;
     answering(w, { standing: 'unclaimed', prompt: 'Build the thing.', instruction: POINTER }, 'perform');
     const typed = w.runner.deliveries.length;
-    w.registry.put({ ...record, stateAt: new Date(Date.parse(T0) - 16 * 60_000).toISOString() as never });
+    const launched = (at: string) => ({
+      ...record,
+      launches: [{ ...(record.launches?.[0] as object), at: at as never, fresh: true }],
+    });
+    w.registry.put(launched(new Date(Date.parse(T0) - 16 * 60_000).toISOString()) as never);
     expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('too-old');
-    w.registry.put({ ...record, stateAt: 'not a time' as never });
+    w.registry.put(launched('not a time') as never);
+    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('too-old');
+    expect(w.runner.deliveries).toHaveLength(typed);
+  });
+
+  test('a ferret that worked for hours and only just went idle is not one that lost its task, however fresh its idle time', async () => {
+    const w = await world();
+    const id = await working(w);
+    const record = w.registry.get(id) as FerretRecord;
+    const typed = w.runner.deliveries.length;
+    // Launched an hour ago, idle since a moment ago, its ledger never written (a start from before the ledger existed).
+    w.registry.put({
+      ...record,
+      state: 'idle',
+      stateAt: T0,
+      launches: [
+        {
+          ...(record.launches?.[0] as object),
+          at: new Date(Date.parse(T0) - 60 * 60_000).toISOString() as never,
+          fresh: true,
+        },
+      ],
+    } as never);
+    answering(w, { standing: 'unclaimed', prompt: 'Build the thing.', instruction: POINTER }, 'perform');
     expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('too-old');
     expect(w.runner.deliveries).toHaveLength(typed);
   });
