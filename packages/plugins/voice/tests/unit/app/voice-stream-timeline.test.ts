@@ -79,7 +79,7 @@ describe('the browser end of the audio timeline', () => {
   test('the start record declares the timeline', async () => {
     const r = rig();
     await r.open();
-    expect(JSON.parse(r.sent[0] as string)).toEqual({ ...START, timeline: 1 });
+    expect(JSON.parse(r.sent[0] as string)).toEqual({ ...START, timeline: 1, behind: 1 });
   });
 
   test('a unit is marked heard exactly while the reply is in the player at capture, a pause included', async () => {

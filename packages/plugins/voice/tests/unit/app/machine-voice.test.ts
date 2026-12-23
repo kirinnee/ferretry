@@ -165,6 +165,7 @@ describe('the machine as a dictation engine (V-6a)', () => {
       class: COLD_LINK_CLASS,
       purpose: 'dictate',
       timeline: 1,
+      behind: 1,
     });
     expect(r.events.started).toBe(1);
   });

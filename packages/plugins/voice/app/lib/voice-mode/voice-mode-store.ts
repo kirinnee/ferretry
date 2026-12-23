@@ -15,6 +15,7 @@
 import { useSyncExternalStore } from 'react';
 import type { LiveSink } from './live-lines.ts';
 import {
+  BEHIND_END_NOTICE,
   OFF,
   STARTING_STATUS,
   type SpeechOffer,
@@ -78,7 +79,13 @@ export function createVoiceModeStore(mint: () => string = newVoiceSession): Voic
       const current = states.get(ferretId);
       if (current === undefined || !current.active) return;
       const was = current.status;
-      if (was.state === status.state && was.voice === status.voice && was.sentence === status.sentence) return;
+      if (
+        was.state === status.state &&
+        was.voice === status.voice &&
+        was.sentence === status.sentence &&
+        was.behind === status.behind
+      )
+        return;
       set(ferretId, { ...current, status });
     },
     setDrafts: (ferretId, drafts) => {
@@ -94,14 +101,17 @@ export function createVoiceModeStore(mint: () => string = newVoiceSession): Voic
       levels.delete(ferretId);
       if (current === undefined && notice === undefined) return;
       if (current !== undefined && !current.active && notice === undefined) return;
+      // Ending the call while the machine was late with the person's last words: they are not sent, and the notice says so.
+      const said =
+        notice ?? (current?.active === true && current.status.behind === true ? BEHIND_END_NOTICE : undefined);
       set(
         ferretId,
-        notice === undefined
+        said === undefined
           ? OFF
           : {
               active: false,
               machine: current?.machine ?? '',
-              notice,
+              notice: said,
               session: '',
               muted: false,
               status: STARTING_STATUS,
