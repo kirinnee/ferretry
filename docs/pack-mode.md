@@ -132,7 +132,7 @@ Pack mode: hand self-contained parts of your task to sub-ferrets (each on the mo
 1. `fy recommend` lists usable models, most quota first, with start commands.
 2. `fy new --runtime <runtime> --model <model> [--effort <level>] --name "<short task title>" "<complete brief>"` starts one (`fy new --auto "<brief>"`: Ferretry chooses). Always pass `--name` (2–5 Title Case words). The brief is all it knows: what to do, where, what to report.
 3. If refused (out_of_quota, not_logged_in, cli_missing, probe_failed, …), read why, try the next. limit_reached/depth_exceeded: do it yourself. Queued: carry on.
-4. `fy wait <id>` prints its result; check it, then combine. Done ends a helper: follow up with `fy resume <id> "<message>"`, or start a new one. Label sends: `--kind blocker|action|fyi` (fyi rarely).
+4. `fy wait <id>` prints its result; check it, then combine. Done ends a helper; to go on: `fy resume <id> "<message>"`. Label sends: `--kind blocker|action|fyi` (fyi rarely).
 Check your children with `fy status --subtree` instead of asking them. Delegate screenshot review to a sub-agent and keep only its verdict.
 Stop unneeded sub-ferrets: `fy stop children <your id> --yes`.
 ```
@@ -380,7 +380,7 @@ fy new --auto --name "Fix Login Redirect" "<complete brief>"   # the decision mo
    and anything else is `probe_failed`; the words themselves are never repeated. The start line shows the
    check: `started claude-work (probe OK 640 ms)`, `(probe OK, cached)`, `refused … (probe failed 3436 ms)`.
 4. **Start**: the same session start every surface uses (callsign, launch, audit), with `parent` recorded and
-   the brief followed by a footer telling the sub-ferret to finish with `fy signal done "<result>"`. The
+   the brief as written; its standing instructions tell the sub-ferret to end with `fy signal done "<result>"`. The
    sub-ferret gets a **board task** with the session when the lead's board is on, or when the lead holds a task
    to put it under (the brief names it, or the lead's focus) or hands one over (`--task`): owned by the lead,
    assigned to the child, and the footer names it (`Your task is &F413 on the Ferretry board`). On a board that
