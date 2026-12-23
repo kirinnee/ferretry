@@ -57,6 +57,7 @@ const server = Bun.serve({
     else if (compaction) { kind = 'compact'; reply = '<analysis>none</analysis><summary>SYNTHETIC-SUMMARY</summary>'; }
     else if (/NEST/.test(prompt)) { kind = 'NEST'; if (k === 0) command = 'echo "NEST-BEFORE $(date +%T) claude=$(command -v claude)"; claude -p "say hi" < /dev/null 2>&1 | head -5; echo "NEST-AFTER $(date +%T)"'; else if (k <= NSLEEP) command = 'sleep 4'; }
     else if (/PERM (\w+)/.test(prompt)) { kind = 'PERM'; if (k === 0) command = `echo ran >> ${process.env.UT_ROOT}/marker-${/PERM (\w+)/.exec(prompt)?.[1]}`; }
+    else if (/SHELLCHK/.test(prompt)) { kind = 'SHELLCHK'; if (k === 0) command = 'echo "SHELLCHK program=$(command -v hello || echo MISSING) fy=$(command -v fy || echo MISSING) PATH1=${PATH%%:*}" >> $UT_ROOT/marker-shell; timeout 30 fy signal done "shell check ok" >> $UT_ROOT/marker-shell 2>&1; echo "SIGNAL-EXIT=$?" >> $UT_ROOT/marker-shell'; }
     else if (/SLOW(\d+)/.test(prompt)) { kind = 'SLOW'; if (k < Number(/SLOW(\d+)/.exec(prompt)?.[1])) command = 'sleep 4'; }
     reqs.push({ at: Date.now(), nested, k, kind, n: msgs.length, first: firstText.slice(0, 30), prompt: prompt.slice(-60), stream, rules: ['first words', 'SECOND words', 'CODEXONLY-RULE'].map(w => w + ' x' + (text.split(w).length - 1)).join(', '), tools: body.tools?.length ?? 0, tool: k >= 1 ? JSON.stringify(msgs[msgs.length - 1]?.content ?? '').slice(0, 400) : '' });
     const ev: [string, unknown][] = [['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }]];
@@ -603,6 +604,38 @@ if (ROWS.includes('v3')) {
   if (h1.status < 300) { await waitReply(String(h1.json?.id), 'MK-V3h', 60); show('helper on cc-rules', String(h1.json?.id)); }
   const plain = await startCC('V3-plain', 'MK-V3p hi', 'cc-env'); await waitReply(plain, 'MK-V3p', 60); show('runtime cc-env (its profile names no rule)', plain);
   out('  what a ferret on a runtime without these rules says about it: CLAUDE.md lines naming profile/rules: ' + JSON.stringify(mem(plain).split('\n').filter(l => /profile|rules/i.test(l)).slice(0, 4).map(l => l.slice(0, 140))));
+}
+
+// ================= d3: a runtime with a made-up project shell (a nix shell of one made-up choice: the package `hello`): a ferret on it starts, finds the shell's program AND fy, signals done, first message once
+if (ROWS.includes('d3')) {
+  out('\n=== ROW D3: runtime with a project shell (shell proj = nixpkgs package hello)');
+  if (proxy === undefined) await settle();
+  const cfg = async (path: string, text: string): Promise<string> => {
+    const cur = await call('GET', '/v1/config/file?path=' + path);
+    const put = await call('PUT', '/v1/config/file', { path, text, etag: cur.json?.etag ?? '' });
+    const etag = put.json?.pending?.etag ?? (put.json?.outcome === 'held' ? put.json.etag : undefined);
+    const c = await call('POST', '/v1/config/confirm', etag === undefined ? {} : { path, etag }).catch(() => undefined);
+    return path + ': PUT ' + put.status + (etag === undefined ? '' : ' held->confirm ' + (c?.status ?? 'none'));
+  };
+  const add = fy(TREE, ['shell', 'add', 'proj', '--packages', 'hello', '--yes']);
+  out('  fy shell add proj --packages hello -> ' + add.code + ' ' + (add.out + add.err).replace(/\s+/g, ' ').slice(0, 200));
+  const bld = fy(TREE, ['shell', 'build', 'proj']);
+  out('  fy shell build proj -> ' + bld.code + ' ' + (bld.out + bld.err).replace(/\s+/g, ' ').slice(0, 200));
+  out('  ' + await cfg('runtimes/cc-shell.yaml', 'login: cc-env\nshell: proj\n'));
+  await sleep(3000);
+  out('  runtimes: ' + fy(TREE, ['runtime', 'ls']).out.replace(/\s+/g, ' ').slice(0, 260));
+  const marker = join(process.env.UT_ROOT as string, 'marker-shell');
+  const base = reqs.filter(r => !r.nested && r.kind === 'SHELLCHK').length;
+  const id = await startCC('D3', 'SHELLCHK MK-D3a hi', 'cc-shell');
+  out('  ferret ' + id + ' on runtime cc-shell; reply: ' + await waitReply(id, 'MK-D3a', 90));
+  const asked = reqs.filter(r => !r.nested && r.kind === 'SHELLCHK' && r.k === 0).length - base;
+  out('  first message asked: ' + asked + ' time(s) (model server main-loop requests with step 0)');
+  await sleep(2000);
+  out('  marker file: ' + JSON.stringify(existsSync(marker) ? readFileSync(marker, 'utf8').split('\n').filter(l => l !== '').map(l => l.slice(0, 220)) : 'NOT WRITTEN'));
+  const rec = await call('GET', '/v1/ferrets/' + id);
+  out('  record after the signal: state=' + JSON.stringify(rec.json?.state ?? rec.json?.status) + ' done=' + JSON.stringify(rec.json?.done ?? rec.json?.ended ?? null) + ' keys=' + Object.keys(rec.json ?? {}).slice(0, 30).join(','));
+  const plain = await startCC('D3-plain', 'SHELLCHK MK-D3p hi', 'cc-env'); await waitReply(plain, 'MK-D3p', 90); await sleep(2000);
+  out('  the same check on the plain runtime cc-env (no shell): marker lines now: ' + JSON.stringify(existsSync(marker) ? readFileSync(marker, 'utf8').split('\n').filter(l => l.startsWith('SHELLCHK')).map(l => l.slice(0, 200)) : []));
 }
 
 out('\nRP-CC DONE');
