@@ -455,29 +455,28 @@
   border-color: transparent;
   background-color: transparent;
   background-image:
-    linear-gradient(90deg, color-mix(in srgb, var(--accent) 59%, transparent), transparent),
+    linear-gradient(90deg, color-mix(in srgb, var(--nav-sel-edge, var(--accent)) 59%, transparent), transparent),
     radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 55%, transparent), transparent 72%),
     radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 55%, transparent), transparent 72%),
     radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 55%, transparent), transparent 72%),
     radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 55%, transparent), transparent 72%),
     linear-gradient(
       94deg,
-      color-mix(in srgb, var(--accent) 66%, transparent),
-      color-mix(in srgb, var(--accent) 36%, transparent) 55%,
+      color-mix(in srgb, var(--nav-sel-edge, var(--accent)) 66%, transparent),
+      color-mix(in srgb, var(--nav-sel-edge, var(--accent)) 36%, transparent) 55%,
       transparent 90%
     ),
     linear-gradient(
       94deg,
-      color-mix(in srgb, var(--accent) 59%, transparent),
-      color-mix(in srgb, var(--accent) 33%, transparent) 55%,
+      color-mix(in srgb, var(--nav-sel-edge, var(--accent)) 59%, transparent),
+      color-mix(in srgb, var(--nav-sel-edge, var(--accent)) 33%, transparent) 55%,
       transparent 90%
     ),
     linear-gradient(
       94deg,
-      color-mix(in srgb, var(--accent) 14%, var(--accent-soft)) 0%,
-      color-mix(in srgb, var(--accent) 8%, var(--accent-soft)) 52%,
-      color-mix(in srgb, var(--accent-soft) 70%, transparent) 84%,
-      transparent 100%
+      var(--nav-sel-bg, var(--accent-soft)) 0%,
+      var(--nav-sel-bg, var(--accent-soft)) 90%,
+      color-mix(in srgb, var(--nav-sel-bg, var(--accent-soft)) 60%, transparent) 100%
     );
   background-size:
     5px 100%,

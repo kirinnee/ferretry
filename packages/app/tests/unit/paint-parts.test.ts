@@ -42,7 +42,7 @@ describe('Paint on the parts', () => {
   });
 
   it('the painted boxes share the one edge, and none sets a border width of its own', () => {
-    const head = /\[data-style='paint'\] :is\(\.pp-edge, ([^)]*)\):where/u.exec(css)?.[1] ?? '';
+    const head = /\[data-style='paint'\]\s*:is\(\s*\.pp-edge,\s*([^)]*)\):where/u.exec(css)?.[1] ?? '';
     for (const part of ['.kt-groupcard', '.fy-dialog__panel', '.fy-composer-row', '.code-block', '.kt-bubble'])
       expect(head).toContain(part);
     expect(css).not.toMatch(/border(-width)?:\s*var\(--pp-ew\)/u);
@@ -62,11 +62,11 @@ describe('Paint on the parts', () => {
 
   it('gives nothing that takes focus a box-shadow of its own, except where a focus ring or a press is excluded', () => {
     // the ring of a control is a box-shadow: a painted shadow replaces it. Every box-shadow in the parts stands behind :not(:focus-visible) (and :not(:active)), or on the fieldset around the Mine/All/Agents buttons.
-    const shadows = [...css.slice(css.indexOf('THE PARTS')).matchAll(/([^{}]+){[^{}]*box-shadow:[^{}]*}/gu)].map(m =>
-      (m[1] ?? '').replace(/s+/gu, ' '),
-    );
+    const shadows = [
+      ...css.slice(css.indexOf('THE PARTS')).matchAll(/([^\x7b\x7d]+)\x7b[^\x7b\x7d]*box-shadow:[^\x7b\x7d]*\x7d/gu),
+    ].map(m => (m[1] ?? '').replace(/\s+/gu, ' '));
     for (const selector of shadows)
-      expect(/:not(s*:focus-visibles*)|.fy-sbar__segment/u.test(selector), selector).toBe(true);
+      expect(/:not\(\s*:focus-visible\s*\)|\.fy-sbar__segment/u.test(selector), selector).toBe(true);
     expect(shadows.length).toBeGreaterThan(0);
   });
 
