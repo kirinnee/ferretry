@@ -212,7 +212,7 @@ they would want to hear about in the same place, against the same background, an
   Q: answer ON it, options stay; no item: ONE `-k info`." (an owner's question about an item is answered on that
   item and its options stay; with no item to answer on, one `info` agenda carries the answer).
 
-**Look first, then add.** `fy agenda ls` lists the open agendas; `fy agenda add` opens a new one and does not search
+**Look first, then add.** `fy agenda ls` lists the open agendas (topics and the items on them are apart: `fy topic ls`); `fy agenda add` opens a new one and does not search
 for you. A ferret reads the list, and opens a new agenda only when none passes the test above. If one does, it puts
 the new ask there.
 
