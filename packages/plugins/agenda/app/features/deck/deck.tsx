@@ -26,7 +26,7 @@ import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { Button } from '../../shell.ts';
 import { AskPage } from '../agenda/ask-page.tsx';
 import { useSortPreferences } from '../../lib/sort-preferences.ts';
-import { deckActions, STAMP } from './deck-actions.ts';
+import { deckActions, stamp as stampOf } from './deck-actions.ts';
 import { arrivals, isTyped, keepOpen, openDeck } from './deck-order.ts';
 import type { AskDeckSeam, DeckFact, LaterAct } from './deck-seam.ts';
 import { NOT_SURE, WITH_YOUR_FERRET } from '../../lib/answer-words.ts';
@@ -339,7 +339,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
           <X aria-hidden="true" size={20} />
         </Button>
         {current === undefined || sort.show !== 'buttons' ? null : (
-          <Button data-deck-skip-button="" disabled={busy} onClick={skip} size="sm" type="button" variant="quiet">
+          <Button data-deck-skip-button="" disabled={busy} onClick={skip} type="button" variant="outline">
             Skip
           </Button>
         )}
@@ -348,9 +348,8 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
             data-deck-later-button=""
             disabled={busy}
             onClick={() => doLater({ id: shown.id, version: shown.version })}
-            size="sm"
             type="button"
-            variant="quiet"
+            variant="outline"
           >
             Later
           </Button>
@@ -368,20 +367,12 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
               data-deck-change=""
               disabled={busy}
               onClick={() => setBar({ ...bar, changing: !bar.changing })}
-              size="sm"
               type="button"
-              variant="quiet"
+              variant="outline"
             >
               Change
             </Button>
-            <Button
-              data-deck-undo-button=""
-              disabled={busy}
-              onClick={() => undo(bar)}
-              size="sm"
-              type="button"
-              variant="quiet"
-            >
+            <Button data-deck-undo-button="" disabled={busy} onClick={() => undo(bar)} type="button" variant="outline">
               Undo
             </Button>
           </p>
@@ -443,7 +434,10 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
           onCommit={act}
           onRefuse={() => setNotice(ONLY_SKIP)}
           reduced={reduced}
-          says={{ left: STAMP[actions.left], right: STAMP[actions.right] }}
+          says={{
+            left: stampOf(actions.left, actions.laterAt(new Date())),
+            right: stampOf(actions.right, actions.laterAt(new Date())),
+          }}
         >
           <Still focus={focusNext} still={busy || fresh}>
             <AskPage
