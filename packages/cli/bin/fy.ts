@@ -11,7 +11,7 @@
  * why it is narrow: `src/lib/entry/route.ts`.
  */
 import pkg from '../package.json' with { type: 'json' };
-import { entrySlice } from '../src/lib/entry/route.ts';
+import { endsWhenFailed, entrySlice } from '../src/lib/entry/route.ts';
 
 if (import.meta.main) {
   const slice = entrySlice(process.argv.slice(2), { as: process.argv0, client: Object.keys(pkg.bin)[0] ?? '' });
@@ -27,7 +27,8 @@ if (import.meta.main) {
             : await import('./program.ts');
   const code = await execute(process.argv);
   process.exitCode = code;
-  // A command that failed has nothing left to wait for: a retry still pending (a daemon that is down is waited out for a
-  // minute) must not hold the process after its answer. A command that succeeded ends as it always did.
-  if (code !== 0) await (await import('../src/adapters/terminal/exit-now.ts')).exitNow(code);
+  // `fy agenda all` (a ferret's after-compaction hook waits on it) ends the process when it failed: a retry still pending, a daemon
+  // that is down is waited out for a minute, must not hold it after the answer. Every other command ends as it always did.
+  if (code !== 0 && endsWhenFailed(process.argv.slice(2)))
+    await (await import('../src/adapters/terminal/exit-now.ts')).exitNow(code);
 }

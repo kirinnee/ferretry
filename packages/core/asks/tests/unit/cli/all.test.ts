@@ -245,7 +245,7 @@ describe('fy agenda all', () => {
   test('a helper holds nothing: its lead does', async () => {
     const { client, calls } = world(SIX);
     const page = await agendaAll(client, options({ helper: true }));
-    expect(page).toContain('you are a helper, and your lead holds them');
+    expect(page).toContain('You raise none here; your lead does.');
     expect(calls).toEqual([]);
   });
 
@@ -355,7 +355,7 @@ describe('what the daemon really gives, and what is left out', () => {
     );
     expect(page).toContain('A599');
     expect(page).toContain('his answer: choose "go"');
-    expect(page).toMatch(/…and 4 more: fy topic show A400/u);
+    expect(page).toMatch(/…and 4 more open: fy topic show A400/u);
   });
 
   test('a topic too big for what is left shrinks to one line with its counts, and the answered one is not lost', async () => {
@@ -396,6 +396,91 @@ describe('what the daemon really gives, and what is left out', () => {
     const page = await agendaAll(world(SIX.slice(0, 1), board).client, options());
     expect(page).toContain('1 notice read, not answered');
     expect(page).toContain('A9  approve the deploy  · he chose "Yes" · answered 2026-12-23 21:00Z');
+  });
+
+  test('what he answered on the old board is not lost: a form with its answers, a task marked Done, an input, own words; before the topics, in the header', async () => {
+    const answered = (id: string, subject: string, over: Record<string, unknown>) =>
+      ({ ...resolvedItem(id, subject, { resolvedAt: '2026-12-23T21:10:00.000Z' }), ...over }) as never;
+    const board = snapshot([], {
+      sessionId: ME,
+      resolved: [
+        answered('A21', 'Pick the region', {
+          fields: [{ id: 'region', type: 'text', label: 'Which region?' }],
+          response: { kind: 'form', answers: [{ id: 'region', picked: 'EU' }] },
+        }),
+        answered('A22', 'Do the cleanup', {}),
+        answered('A23', 'Give the key', { kind: 'input' }),
+        answered('A24', 'Choose one', { response: { kind: 'other', answer: 'none of those, use the third' } }),
+      ],
+    });
+    const page = await agendaAll(world(SIX, board).client, options());
+    expect(page).toContain('4 old-kind items he answered');
+    expect(page).toMatch(/A21 .*he form answered: 1\. Which region: EU/u);
+    expect(page).toMatch(/A22 .*he answered; his words: `fy transcript ferret-1 --tail`/u);
+    expect(page).toMatch(/A23 .*he filled it in/u);
+    expect(page).not.toMatch(/A23 .*he (?:chose|answered:)/u);
+    expect(page).toMatch(/A24 .*none of those, use the third/u);
+    expect(page.indexOf('A21')).toBeLessThan(page.indexOf('A101'));
+  });
+
+  test('while open items wait, at most four answered ones are listed under a topic, the rest counted, and the page says how to be done with one', async () => {
+    const answeredItems: Item[] = Array.from({ length: 8 }, (_, at) => ({
+      id: `A6${String(10 + at)}`,
+      title: `Handled ${at}`,
+      waiting: 'ferret' as const,
+      answer: { effect: 'choose', choice: 'go' },
+    }));
+    const page = await agendaAll(
+      world(topic([...answeredItems, { id: 'A699', title: 'Still open', waiting: 'owner' }])).client,
+      options(),
+    );
+    expect(page).toContain('A699');
+    expect((page.match(/ANSWERED by him, your turn/gu) ?? []).length).toBe(4);
+    expect(page).toContain('…and 4 more answered by him, not listed: fy topic agenda ls --topic A400 --state answered');
+    expect(page).toContain('Done with an answered item? Add the round that says so: `fy topic agenda put <id>`');
+  });
+
+  test('older closed items are pointed to with the command that lists them', async () => {
+    const { client } = world(topic([{ id: 'A401', title: 'One', waiting: 'owner' }]));
+    const more: AllClient = {
+      call: async (route, request) => {
+        const answer = (await client.call(route, request)) as Record<string, unknown>;
+        return route === 'GET /v1/topics/:id' ? { ...answer, moreClosed: '2026-12-01T00:00:00.000Z~A12' } : answer;
+      },
+    };
+    const page = await agendaAll(more, options());
+    expect(page).toContain('older closed items are not listed: fy topic agenda ls --topic A400 --state closed');
+  });
+
+  test('at the deadline the page prints what it has and names what it has not: one slow topic', async () => {
+    const { client } = world(SIX);
+    const reads = new AbortController();
+    // The deadline comes when every other item has been read: the topic A103 never answers.
+    let itemsRead = 0;
+    const slow: AllClient = {
+      call: async (route, request) => {
+        if (route === 'GET /v1/topics/:id' && request?.params?.id === 'A103') return await new Promise(() => undefined);
+        const answer = await client.call(route, request);
+        if (route === 'GET /v1/agendas/:id' && ++itemsRead === 7) reads.abort();
+        return answer;
+      },
+    };
+    const page = await agendaAll(slow, options({ signal: reads.signal }));
+    expect(page).toContain('The time allowed for reading ran out');
+    expect(page).toContain('Not read in time: 1 topic');
+    expect(page).toContain('A107');
+    expect(page).toContain('5 open topics');
+  });
+
+  test('a daemon that gave nothing before the deadline is an error, so the hook prints today’s sentence', async () => {
+    const reads = new AbortController();
+    const never: AllClient = {
+      call: () => {
+        reads.abort();
+        return new Promise(() => undefined);
+      },
+    };
+    await expect(agendaAll(never, options({ signal: reads.signal }))).rejects.toThrow('did not answer in time');
   });
 
   test('"you hold nothing" is not said when the old board could not be read', async () => {
@@ -455,7 +540,7 @@ describe('the verb', () => {
     } as PluginClient);
     expect(await go()).toBe(0);
     expect(err).toEqual([]);
-    expect(out.join('')).toContain('ANSWERED, your turn');
+    expect(out.join('')).toContain('ANSWERED by him, your turn');
   });
 
   test('a daemon that never answers is given up on at the deadline: exit 1, and the reads are aborted', async () => {
@@ -492,7 +577,7 @@ describe('the verb', () => {
       subscribe: () => () => {},
     } as PluginClient);
     expect(await helper.go()).toBe(0);
-    expect(helper.out.join('')).toContain('your lead holds them');
+    expect(helper.out.join('')).toContain('your lead does');
     const owner = run({}, { call: async () => ({}), subscribe: () => () => {} } as PluginClient);
     expect(await owner.go()).toBe(1);
   });

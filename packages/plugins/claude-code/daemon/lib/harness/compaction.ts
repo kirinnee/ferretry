@@ -56,7 +56,7 @@ const reabsorbCommand = (extras?: CompactionExtras): string => {
   const count = (lines: readonly string[]): number => lines.join('\n').split('%s').length - 1;
   return [
     // No `timeout` program is needed (a Mac has none): the command runs in the background and a second background job stops it.
-    `page=""; out="$(mktemp 2>/dev/null)"; if [ -n "$out" ]; then fy agenda all >"$out" 2>/dev/null & job=$!; ( sleep ${PAGE_WAIT_SECONDS}; kill $job ) >/dev/null 2>&1 & dog=$!; if wait $job; then page="$(cat "$out")"; fi; kill $dog >/dev/null 2>&1; rm -f "$out"; fi`,
+    `page=""; out="$(mktemp 2>/dev/null)"; if [ -n "$out" ]; then fy agenda all >"$out" 2>/dev/null & job=$!; ( trap 'kill $nap' TERM; sleep ${PAGE_WAIT_SECONDS} & nap=$!; wait $nap && kill $job ) >/dev/null 2>&1 & dog=$!; if wait $job; then page="$(cat "$out")"; fi; kill $dog >/dev/null 2>&1; rm -f "$out"; fi`,
     `if [ -n "$page" ]; then printf '${before.join('\\n')}\\n' ${args(count(before))}; printf '%s\\n' "$page"; printf '${after.join('\\n')}\\n' ${args(count(after))}; exit 0; fi`,
     print(compactionReabsorbTemplate(extras), args(3)),
   ].join('; ');

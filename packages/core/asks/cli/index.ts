@@ -3,7 +3,7 @@ import { milliseconds } from '@ferretry/std';
 import manifest from '../manifest.ts';
 import { callOnce, MAY_HAVE_APPLIED_WORDS } from '../contract/index.ts';
 import { AsksController } from './lib/controller.ts';
-import { agendaAll, ALL_BUDGET_MS } from './lib/all.ts';
+import { agendaAll, ALL_BUDGET_MS, ALL_GRACE_MS } from './lib/all.ts';
 import { itemVerbs } from './lib/item-verbs.ts';
 import { composeNoticeRequest } from './lib/notify.ts';
 import { RequestsController } from './lib/requests.ts';
@@ -97,16 +97,20 @@ export default implementCli(manifest, {
           if (own === undefined)
             return failed('`fy agenda all` prints the topics and items of the ferret it runs inside: run it there');
           if (ctx.clock === undefined) return failed('this fy has no clock to read a time against');
-          // ONE deadline for the whole page. The reads are aborted at it, but the connection may be waiting out a restart
-          // where no signal reaches (the plugin list), so the verb stops waiting by itself: it answers 1 at the deadline and
-          // the shell then ends the process (bin/fy.ts) instead of letting a pending retry hold it for a minute.
+          // ONE deadline for the whole page. At ALL_BUDGET_MS the reads are aborted and the page prints what it has and names what
+          // it has not (only when not even the topic list was read does it fail, and the hook prints today's sentence). The page
+          // never waits on a read that ignores the signal (the plugin list of a daemon that is down is waited out for a minute),
+          // but a second, short grace stops the verb waiting on the page itself. The shell then ends the process (bin/fy.ts).
           const reads = new AbortController();
           const done = new AbortController();
-          const late = new Promise<never>((_resolve, reject) => {
+          const grace = new Promise<never>((_resolve, reject) => {
             void ctx.sleep?.(milliseconds(ALL_BUDGET_MS), done.signal).then(
               () => {
                 reads.abort();
-                reject(new Error('the daemon did not answer in time'));
+                return ctx.sleep?.(milliseconds(ALL_GRACE_MS), done.signal).then(
+                  () => reject(new Error('the daemon did not answer in time')),
+                  () => undefined,
+                );
               },
               () => undefined,
             );
@@ -119,9 +123,9 @@ export default implementCli(manifest, {
           });
           // Whoever loses the race must not leave an unhandled rejection behind.
           page.catch(() => undefined);
-          late.catch(() => undefined);
+          grace.catch(() => undefined);
           try {
-            io.out(`${await Promise.race([page, late])}\n`);
+            io.out(`${await Promise.race([page, grace])}\n`);
             return 0;
           } catch (error) {
             return failed(error instanceof Error ? error.message : String(error));

@@ -11,6 +11,7 @@ import {
 } from '@ferretry/kernel/contract';
 import { owner, RouteTable, testArrival } from '@ferretry/kernel/testing';
 import { agendaAll } from '../../../cli/lib/all.ts';
+import { snapshotOf } from '../../../daemon/lib/routes/project.ts';
 import { topicRoutes } from '../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../daemon/lib/topics/service.ts';
 import manifest from '../../../manifest.ts';
@@ -111,16 +112,12 @@ const clientFor = (standing: CallStanding) => ({
     route: string,
     request?: { params?: Record<string, string>; query?: Record<string, string> },
   ): Promise<unknown> => {
-    if (route === 'GET /v1/ferrets/:ferretId/agenda')
-      return {
-        v: 1,
-        sessionId: 'f-lead',
-        items: [],
-        resolved: [],
-        count: 0,
-        parseErrors: 0,
-        updatedAt: '2026-12-23T00:00:00.000Z',
-      };
+    // The old board: the real store's rows through the daemon's own projection (the route adds only who may read it).
+    if (route === 'GET /v1/ferrets/:ferretId/agenda') {
+      const { open, closed } = await rig.service().board(LEAD, 100);
+      const at = new Date().toISOString();
+      return snapshotOf(LEAD, open, closed, at, at);
+    }
     const [method, template] = route.split(' ') as [string, string];
     const path = template.replace(':id', request?.params?.id ?? '');
     const response = await call(method, path, standing, undefined, request?.query ?? {});
@@ -163,6 +160,41 @@ describe('fy agenda all over the real routes', () => {
     });
     expect(answer.status).toBe(200);
     answered.push(target);
+    // The old board: a form he filled in, a choice with a note beside it, a task he marked Done, raised by the lead and answered by him.
+    const asks = rig.service();
+    const raise = async (name: string, input: Record<string, unknown>): Promise<string> =>
+      (await asks.raise(
+        LEAD,
+        {
+          ...input,
+          title: name,
+          why: 'It matters.',
+          about: { kind: 'ferret', ref: LEAD },
+          raisedBy: 'agent',
+          from: LEAD,
+        } as never,
+        { requestId: `raise-${name}`, by: LEAD } as never,
+      )) as string;
+    const form = await raise('Pick the region', {
+      kind: 'form',
+      fields: [{ id: 'region', type: 'text', label: 'Which region?' }],
+    });
+    const choice = await raise('Keep the cache', { kind: 'choice', options: [{ label: 'Keep' }, { label: 'Drop' }] });
+    const task = await raise('Do the cleanup', { kind: 'task' });
+    await asks.answer('asks', form as never, { effect: 'done', values: { region: 'EU' } } as never, {
+      requestId: 'a-form',
+      by: 'host',
+    });
+    await asks.answer(
+      'asks',
+      choice as never,
+      { effect: 'choose', choice: 'Keep', text: 'but only for a week' } as never,
+      {
+        requestId: 'a-choice',
+        by: 'host',
+      },
+    );
+    await asks.answer('asks', task as never, { effect: 'done' } as never, { requestId: 'a-task', by: 'host' });
   });
 
   test('names the item answered while the ferret was busy, every own topic and item, and nothing of another ferret', async () => {
@@ -179,5 +211,19 @@ describe('fy agenda all over the real routes', () => {
     expect(page).toContain(`${answered[0]}  [choice]  ANSWERED by him, your turn`);
     expect(page).toContain('his answer: choose "yes"');
     expect(Buffer.byteLength(page)).toBeLessThanOrEqual(8 * 1024);
+  });
+
+  test('what he answered on the old board (a form, a choice, a task marked Done) is on the page, before the topics', async () => {
+    const page = await agendaAll(clientFor(ferretStanding(LEAD)), {
+      ferret: LEAD,
+      helper: false,
+      nowMs: Date.now(),
+      signal: new AbortController().signal,
+    });
+    expect(page).toContain('3 old-kind items he answered');
+    expect(page).toMatch(/Pick the region .*he form answered: 1\. Which region: EU/u);
+    expect(page).toMatch(/Keep the cache .*he chose "Keep"/u);
+    expect(page).toMatch(/Do the cleanup .*he answered/u);
+    expect(page.indexOf('Pick the region')).toBeLessThan(page.indexOf('Topic 1'));
   });
 });

@@ -180,6 +180,41 @@ describe('the re-read hook hands over `fy agenda all`, and falls back to todayâ€
     );
   });
 
+  it('leaves no child behind: the watching sleep is gone when the hook has printed the page', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'hook-nap-'));
+    try {
+      const pidFile = join(dir, 'nap.pid');
+      await writeFile(join(dir, 'fy'), `#!/bin/sh\n/bin/sleep 0.5\nprintf '%s\\n' page\n`, { mode: 0o755 });
+      // A stand-in sleep that says its own pid, then is the real one.
+      await writeFile(join(dir, 'sleep'), `#!/bin/sh\necho $$ > ${pidFile}\nexec /bin/sleep "$@"\n`, { mode: 0o755 });
+      const { code, out } = await run(CLAUDE_REABSORB_COMMAND, {
+        FY_SESSION_ID: 'sess-42',
+        PATH: `${dir}:/usr/bin:/bin`,
+      });
+      should(code).equal(0);
+      should(out).containEql('page');
+      await Bun.sleep(300);
+      const pid = Number(
+        (
+          await Bun.file(pidFile)
+            .text()
+            .catch(() => '')
+        ).trim(),
+      );
+      if (Number.isInteger(pid) && pid > 0) {
+        let alive = true;
+        try {
+          process.kill(pid, 0);
+        } catch {
+          alive = false;
+        }
+        should(alive).equal(false);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('prints a page that holds a percent sign or a backslash exactly as it is', async () => {
     await withFy(`printf '%s\\n' '100% done \\n and \\\\ kept'`, async path => {
       const { out } = await run(CLAUDE_REABSORB_COMMAND, { FY_SESSION_ID: 'sess-42', PATH: path });

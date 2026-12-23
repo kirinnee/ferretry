@@ -14,22 +14,30 @@ import { describeAnswer } from './answer.ts';
  * clipped, and the page says it is a record, not an order. It masks nothing of its own: these routes serve what
  * `fy topic show` serves, and this page shows no more of it.
  *
- * The states are the daemon's: an item the owner answered is `state: 'answered'` with no `closeReason` (the ferret closes it
- * with a reason once it has dealt with it); one put on Later is `open` and `waiting: 'snoozed'`.
+ * The states are the daemon's: an item the owner answered is `state: 'answered'` with no `closeReason`; one put on Later is
+ * `open` and `waiting: 'snoozed'`. No `fy` verb gives an answered item a close reason: it stops being listed when the ferret
+ * writes the next round (`fy topic agenda put`), which the page says.
+ *
+ * At the deadline the page is NOT thrown away: what was read is printed and what was not is named. Only when not even the topic
+ * list was read does it throw, and the hook then prints today's sentence.
  */
 
 /** The most the page may weigh (bytes of UTF-8). */
 const ALL_MAX_BYTES = 8 * 1024;
 /** The reads of one page, all of them: the verb stops waiting after this and the hook prints today's sentence. */
 export const ALL_BUDGET_MS = 2_500;
+/** After the deadline the page is given this long to print what it has; then the verb gives up on it. */
+export const ALL_GRACE_MS = 500;
 
 const LIST_PAGE = 200;
 const MAX_LIST_PAGES = 50;
 const PARALLEL = 8;
 /** Items listed under one topic (answered ones count first), old-kind items and answered old-kind items listed in all. */
 const ITEMS_PER_TOPIC = 6;
+/** Answered items listed under a topic that also has open ones: the rest are counted, so the open ones stay on the page. */
+const ANSWERED_PER_TOPIC = 4;
 const OLD_ITEMS = 12;
-const OLD_ANSWERED = 3;
+const OLD_ANSWERED = 5;
 /** Kept back from the budget for the footer lines. */
 const FOOTER_BYTES = 1_000;
 
@@ -114,6 +122,8 @@ interface TopicView {
   /** Answered Got-its: they owe little, so they are a count. */
   readonly gotIts: number;
   readonly moreItems: number;
+  /** Answered items counted, not listed, so that the open ones stay on the page. */
+  readonly answeredHidden: number;
   /** More closed items exist than the topic read lists, so an answered one may be beyond them. */
   readonly moreClosed: boolean;
 }
@@ -178,8 +188,22 @@ const stamp = (at: string, nowMs: number): string => {
   return age === '' ? when : `${when} (${age})`;
 };
 
-/** Runs `work` over `items` with at most `PARALLEL` at once; each result is kept in its place, a failure as `undefined`. */
-async function pool<In, Out>(items: readonly In[], work: (item: In) => Promise<Out>): Promise<(Out | undefined)[]> {
+/** Settles once the deadline's signal aborts (at once when it already has): what is waited for never holds the page past it. */
+const abortedOf = (signal: AbortSignal): Promise<void> =>
+  new Promise(resolve => {
+    if (signal.aborted) resolve();
+    else signal.addEventListener('abort', () => resolve(), { once: true });
+  });
+
+/**
+ * Runs `work` over `items` with at most `PARALLEL` at once; each result is kept in its place, a failure (or a read still
+ * running when `aborted` settles) as `undefined`. What finished is returned either way.
+ */
+async function pool<In, Out>(
+  items: readonly In[],
+  work: (item: In) => Promise<Out>,
+  aborted: Promise<void>,
+): Promise<(Out | undefined)[]> {
   const results: (Out | undefined)[] = Array.from({ length: items.length });
   let next = 0;
   const lane = async (): Promise<void> => {
@@ -193,8 +217,8 @@ async function pool<In, Out>(items: readonly In[], work: (item: In) => Promise<O
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(PARALLEL, items.length) }, lane));
-  return results;
+  await Promise.race([Promise.all(Array.from({ length: Math.min(PARALLEL, items.length) }, lane)), aborted]);
+  return [...results];
 }
 
 /** What `agenda all` needs to know about who is asking and the clock. */
@@ -219,6 +243,7 @@ const TURN_WORDS: Readonly<Record<Turn, string>> = {
 /** The page. Throws when the topic list cannot be read at all (the caller prints the sentence and exits 1). */
 export async function agendaAll(client: AllClient, options: AllOptions): Promise<string> {
   const { ferret, nowMs, signal } = options;
+  const aborted = abortedOf(signal);
   const head = `Your topics and agenda items (${plain(ferret, 60)}) — read ${new Date(nowMs).toISOString()}`;
   if (options.helper) return [head, 'You raise none here; your lead does. Tell your lead what you found.'].join('\n');
 
@@ -235,10 +260,19 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
       listIncomplete = true;
       break;
     }
-    const page = (await client.call('GET /v1/topics', {
+    const asked = client.call('GET /v1/topics', {
       query: { limit: String(LIST_PAGE), ...(cursor === undefined ? {} : { cursor }) },
       signal,
-    })) as { rows: readonly TopicRow[]; next?: string | null };
+    });
+    asked.catch(() => undefined);
+    const read = await Promise.race([asked, aborted.then(() => undefined)]);
+    if (read === undefined) {
+      // The deadline came before the first page: nothing was read, and the hook prints today's sentence. After it, the rest is told.
+      if (pages === 0) throw new Error('the daemon did not answer in time');
+      listIncomplete = true;
+      break;
+    }
+    const page = read as { rows: readonly TopicRow[]; next?: string | null };
     for (const row of page.rows) if (row.from === ferret || row.raiser === ferret) mine.push(row);
     if (page.next === undefined || page.next === null) break;
     cursor = page.next;
@@ -246,60 +280,79 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
 
   // 2. each own topic, then the items on it: the answered ones first, then the open ones.
   let unread = 0;
-  const views = await pool(mine, async (row): Promise<TopicView | undefined> => {
-    const read = (await client.call('GET /v1/topics/:id', { params: { id: row.id }, signal })) as TopicReadShape;
-    const answeredAll = read.agendas.filter(each => each.state === 'answered' && each.closeReason === undefined);
-    const gotIts = answeredAll.filter(each => each.action === 'got-it');
-    const answeredNow = answeredAll.filter(each => each.action !== 'got-it');
-    const open = read.agendas.filter(each => each.state === 'open');
-    const chosen = [...answeredNow, ...open].slice(0, ITEMS_PER_TOPIC);
-    const items = await pool(chosen, async (summary): Promise<ItemView> => {
-      const turn: Turn = summary.state === 'answered' ? 'answered' : summary.waiting === 'snoozed' ? 'later' : 'asked';
-      let asked = plain(summary.title, 120);
-      let said = '';
-      try {
-        const item = (await client.call('GET /v1/agendas/:id', {
-          params: { id: summary.id },
-          signal,
-        })) as AgendaReadShape;
-        asked = plain(`${item.agenda.title} — ${item.agenda.premise}`, 200);
-        const reply = item.agenda.rounds.findLast(round => round.reply !== undefined)?.reply;
-        if (reply !== undefined && turn === 'answered') said = sayAnswer(reply.answer);
-      } catch {
-        unread += 1;
-      }
-      return {
-        id: summary.id,
-        type: plain(summary.action, 20),
-        turn,
-        asked,
-        said,
-        at: turn === 'answered' ? (summary.closedAt ?? summary.at) : summary.at,
-      };
-    });
-    return {
-      id: row.id,
-      title: plain(read.topic.title, 100),
-      first: firstLine(read.topic),
-      at: read.updatedAt,
-      items: items.flatMap(each => (each === undefined ? [] : [each])),
-      open: open.length,
-      answered: answeredNow.length,
-      gotIts: gotIts.length,
-      moreItems: answeredNow.length + open.length - chosen.length,
-      moreClosed: read.moreClosed !== undefined,
-    };
+  const titleView = (summary: Summary): ItemView => ({
+    id: summary.id,
+    type: plain(summary.action, 20),
+    turn: summary.state === 'answered' ? 'answered' : summary.waiting === 'snoozed' ? 'later' : 'asked',
+    asked: plain(summary.title, 120),
+    said: '',
+    at: summary.state === 'answered' ? (summary.closedAt ?? summary.at) : summary.at,
   });
+  const views = await pool(
+    mine,
+    async (row): Promise<TopicView | undefined> => {
+      const read = (await client.call('GET /v1/topics/:id', { params: { id: row.id }, signal })) as TopicReadShape;
+      const open = read.agendas.filter(each => each.state === 'open');
+      const answeredAll = read.agendas.filter(each => each.state === 'answered' && each.closeReason === undefined);
+      const gotIts = answeredAll.filter(each => each.action === 'got-it');
+      const answeredNow = answeredAll.filter(each => each.action !== 'got-it');
+      // While open items wait too, only a few answered ones are listed, so the open ones stay on the page; the rest are counted.
+      const answeredShown = open.length > 0 ? answeredNow.slice(0, ANSWERED_PER_TOPIC) : answeredNow;
+      const chosen = [...answeredShown, ...open].slice(0, ITEMS_PER_TOPIC);
+      const detailed = await pool(
+        chosen,
+        async (summary): Promise<ItemView> => {
+          const item = (await client.call('GET /v1/agendas/:id', {
+            params: { id: summary.id },
+            signal,
+          })) as AgendaReadShape;
+          const reply = item.agenda.rounds.findLast(round => round.reply !== undefined)?.reply;
+          return {
+            ...titleView(summary),
+            asked: plain(`${item.agenda.title} — ${item.agenda.premise}`, 200),
+            said: reply !== undefined && summary.state === 'answered' ? sayAnswer(reply.answer) : '',
+          };
+        },
+        aborted,
+      );
+      // An item that could not be read (or not in time) still shows, by its title, and is counted.
+      const items = chosen.map((summary, at) => detailed[at] ?? titleView(summary));
+      unread += detailed.filter(each => each === undefined).length;
+      return {
+        id: row.id,
+        title: plain(read.topic.title, 100),
+        first: firstLine(read.topic),
+        at: read.updatedAt,
+        items,
+        open: open.length,
+        answered: answeredNow.length,
+        gotIts: gotIts.length,
+        moreItems: answeredShown.length + open.length - chosen.length,
+        answeredHidden: answeredNow.length - answeredShown.length,
+        moreClosed: read.moreClosed !== undefined,
+      };
+    },
+    aborted,
+  );
   const topics = views.flatMap(each => (each === undefined ? [] : [each]));
   const topicsUnread = mine.length - topics.length;
 
   // 3. the old-kind board: items on no topic, notices, and what he answered.
-  const snapshot = await board;
+  const snapshot = await Promise.race([board, aborted.then(() => undefined)]);
   const old = (snapshot?.items ?? []).filter(item => item.notice !== true);
   const notices = (snapshot?.items ?? []).length - old.length;
+  // What he answered on the old board: every item he resolved, whatever the shape of the answer (a form, a choice, a task marked
+  // Done, his own words, an input), newest first. His words beside an answer travel in the conversation, not in the item.
   const oldAnswered = (snapshot?.resolved ?? []).filter(
-    item => item.resolvedBy === 'human' && item.disposition === 'done' && item.response !== undefined,
+    item => item.resolvedBy === 'human' && item.disposition === 'done' && (item as { notice?: true }).notice !== true,
   );
+  const oldWords = (item: (typeof oldAnswered)[number]): string => {
+    const whole = item as unknown as AgendaItem;
+    // The value of an input is never printed: only that he filled it in.
+    if (whole.kind === 'input') return 'he filled it in';
+    if (item.response === undefined) return `he answered; his words: \`fy transcript ${plain(ferret, 60)} --tail\``;
+    return `he ${plain(describeAnswer(item.response, whole.fields ?? []), 160)}`;
+  };
 
   // The topics that owe the most come first: an answered item the ferret has not dealt with, then the owner's turn, then quiet ones.
   const rank = (view: TopicView): number => (view.answered > 0 ? 0 : view.open > 0 ? 1 : 2);
@@ -321,9 +374,23 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     `${topics.length} open topic${topics.length === 1 ? '' : 's'}, ${itemsTotal} open item${itemsTotal === 1 ? '' : 's'} on them` +
     `${owed === 0 ? '' : `, ${owed} answered by him and waiting on YOU`}` +
     `${gotItsTotal === 0 ? '' : `, ${gotItsTotal} Got it${gotItsTotal === 1 ? '' : 's'} answered`}` +
-    `${old.length === 0 ? '' : `; ${old.length} old-kind item${old.length === 1 ? '' : 's'} on no topic`}.`;
+    `${old.length === 0 ? '' : `; ${old.length} old-kind item${old.length === 1 ? '' : 's'} on no topic`}` +
+    `${oldAnswered.length === 0 ? '' : `; ${oldAnswered.length} old-kind item${oldAnswered.length === 1 ? '' : 's'} he answered`}.`;
   lines.push(summary);
   used += Buffer.byteLength(`\n${summary}`);
+
+  // What he answered on the old board stands before the topics: it is what a ferret most needs to see.
+  let oldAnsweredShown = 0;
+  if (oldAnswered.length > 0) {
+    fit(['Old-kind items he answered (no topic), newest first:']);
+    for (const item of oldAnswered.slice(0, OLD_ANSWERED))
+      if (
+        fit([
+          `  ${item.id}  ${plain(item.title ?? item.subject, 100)}  · ${oldWords(item)} · answered ${stamp(item.resolvedAt, nowMs)}`,
+        ])
+      )
+        oldAnsweredShown += 1;
+  }
 
   let hidden = 0;
   let hiddenAnswered = 0;
@@ -337,8 +404,15 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
         `      asked: ${item.asked}`,
         ...(item.said === '' ? [] : [`      his answer: ${item.said}`]),
       ]),
-      ...(view.moreItems > 0 ? [`    …and ${view.moreItems} more: fy topic show ${view.id}`] : []),
-      ...(view.moreClosed ? [`    older closed items are not listed: fy topic show ${view.id}`] : []),
+      ...(view.answeredHidden > 0
+        ? [
+            `    …and ${view.answeredHidden} more answered by him, not listed: fy topic agenda ls --topic ${view.id} --state answered`,
+          ]
+        : []),
+      ...(view.moreItems > 0 ? [`    …and ${view.moreItems} more open: fy topic show ${view.id}`] : []),
+      ...(view.moreClosed
+        ? [`    older closed items are not listed: fy topic agenda ls --topic ${view.id} --state closed`]
+        : []),
     ];
     if (fit(full)) continue;
     // Too big for what is left: one line with the counts, never nothing.
@@ -347,7 +421,11 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
       `${view.open} open`,
       ...(view.gotIts > 0 ? [`${view.gotIts} Got it answered`] : []),
     ];
-    if (fit([`${view.id}  ${view.title}  · ${counts.join(', ')}: fy topic show ${view.id}`])) {
+    if (
+      fit([
+        `${view.id}  ${view.title}  · ${counts.join(', ')}: fy topic show ${view.id}${view.moreClosed ? `; older closed: fy topic agenda ls --topic ${view.id} --state closed` : ''}`,
+      ])
+    ) {
       shrunk += 1;
       continue;
     }
@@ -370,12 +448,6 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     ];
     if (index >= OLD_ITEMS || !fit(block)) oldHidden += 1;
   }
-  const oldAnsweredShown = oldAnswered.slice(0, OLD_ANSWERED).filter(item => {
-    const words = describeAnswer(item.response as NonNullable<typeof item.response>);
-    return fit([
-      `  ${item.id}  ${plain(item.title ?? item.subject, 100)}  · he ${plain(words, 160)} · answered ${stamp(item.resolvedAt, nowMs)}`,
-    ]);
-  }).length;
 
   const notes: string[] = [];
   if (hidden > 0)
@@ -384,14 +456,25 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     );
   if (shrunk > 0)
     notes.push(`${shrunk} topic${shrunk === 1 ? '' : 's'} shown as one line: \`fy topic show <id>\` reads one.`);
+  if (owed > 0)
+    notes.push(
+      'Done with an answered item? Add the round that says so: `fy topic agenda put <id>` (read it with `fy topic agenda show <id> --yaml`).',
+    );
   if (gotItsTotal > 0) notes.push('A Got it he answered owes little: `fy topic show <id>` lists it with the topic.');
   if (oldHidden > 0) notes.push(`Not shown: ${oldHidden} old-kind items. \`fy agenda ls\` lists them.`);
   if (oldAnswered.length > oldAnsweredShown)
     notes.push(`${oldAnswered.length - oldAnsweredShown} more old-kind items he answered: \`fy agenda history\`.`);
+  if (oldAnsweredShown > 0)
+    notes.push('A note he wrote beside an old answer is in the conversation: `fy transcript <your id> --tail`.');
   if (notices > 0) notes.push(`${notices} notice${notices === 1 ? '' : 's'} read, not answered: \`fy agenda ls\`.`);
   if (topicsUnread > 0)
     notes.push(`Not read in time: ${topicsUnread} topic${topicsUnread === 1 ? '' : 's'}. \`fy topic ls\` lists them.`);
-  if (unread > 0) notes.push(`${unread} item${unread === 1 ? '' : 's'} shown by title only (not read in time).`);
+  if (unread > 0)
+    notes.push(`${unread} item${unread === 1 ? '' : 's'} shown by title only (could not be read in time).`);
+  if (signal.aborted)
+    notes.unshift(
+      'The time allowed for reading ran out: this page holds what was read, and the lines below name what was not.',
+    );
   if (listIncomplete) notes.push('The topic list goes on past what was read: `fy topic ls`.');
   if (snapshot === undefined) notes.push('Your old-kind board was not read: `fy agenda ls`.');
   notes.push(
