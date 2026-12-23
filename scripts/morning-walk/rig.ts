@@ -554,6 +554,13 @@ export async function startRig(options: RigOptions): Promise<Rig> {
         env,
       };
       writeFileSync(machine.logFile, '');
+      // A home must be made by a real boot (home.json): boot once, stop it cleanly (nothing is running yet), seed, boot again.
+      await bootDaemon(machine);
+      await sleep(4000);
+      const first = machine.child;
+      if (first.pid !== undefined) process.kill(first.pid, 'SIGTERM');
+      for (let i = 0; i < 150 && first.exitCode === null; i += 1) await sleep(200);
+      if (first.exitCode === null) throw new Error('the first boot did not stop on SIGTERM in 30 s');
       seedConfig(home, opts?.extraFiles ?? {});
       await bootDaemon(machine);
       const identity = JSON.parse((await api(machine, 'GET', '/v1/pair/identity')).text) as { daemonId: string };
