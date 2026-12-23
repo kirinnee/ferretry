@@ -3285,20 +3285,29 @@ async function s27(rig: Rig, w: World): Promise<void> {
       const mark = 'S27own';
       await rig.sayAs(m, lead, 'SLEEP: 45');
       await sleep(4000);
-      // (3) helper-a, helper-b, helper-a, then the owner IN THE APP
+      // (3) helper-a, helper-b, helper-a, then the owner IN THE APP (MW_S27_OWNER_FIRST=1: the owner FIRST, the three after him in the same delivery)
+      const ownerFirst = process.env.MW_S27_OWNER_FIRST === '1';
+      const typer = w.desk;
+      let typedAt = '';
+      const typeOwner = async (): Promise<void> => {
+        await go(typer, m, chatPath(lead), 4000);
+        const box = typer.page.getByRole('textbox').last();
+        await box.click({ timeout: 5000 }).catch(() => undefined);
+        await box.fill(`RUN: echo ${mark} typed in the app`).catch(() => undefined);
+        await typer.page.keyboard.press('Enter');
+        typedAt = new Date().toISOString();
+      };
+      if (ownerFirst) {
+        await typeOwner();
+        await sleep(1500);
+      }
       await rig.sayAs(m, helperA, `RUN: fy send ${lead} 'S27 first from helper-a'`);
       await sleep(1200);
       await rig.sayAs(m, helperB, `RUN: fy send ${lead} 'S27 second from helper-b'`);
       await sleep(1200);
       await rig.sayAs(m, helperA, `RUN: fy send ${lead} 'S27 third from helper-a'`);
       await sleep(1200);
-      const typer = w.desk;
-      await go(typer, m, chatPath(lead), 4000);
-      const box = typer.page.getByRole('textbox').last();
-      await box.click({ timeout: 5000 }).catch(() => undefined);
-      await box.fill(`RUN: echo ${mark} typed in the app`).catch(() => undefined);
-      await typer.page.keyboard.press('Enter');
-      const typedAt = new Date().toISOString();
+      if (!ownerFirst) await typeOwner();
       const arrived = await chatHas(rig, m, lead, 'S27 third from helper-a', 150_000);
       await sleep(6000);
       // (4) PROOF from the lead's sends.jsonl: one delivery that holds at least two ferret messages AND the owner's words
@@ -3428,6 +3437,16 @@ async function s27(rig: Rig, w: World): Promise<void> {
       for (const p of [w.phone, w.desk]) {
         const row = (): ReturnType<Phone['page']['locator']> =>
           p.page.locator('[data-transcript-kind="user"]').filter({ hasText: mark }).last();
+        // the picture must SHOW the three cards and the owner's bubble: scroll the first ferret card to the top of the view
+        const scrollToCards = async (pg: typeof w.phone): Promise<void> => {
+          await pg.page
+            .locator('[data-transcript-kind]')
+            .filter({ hasText: 'S27 first from helper-a' })
+            .first()
+            .evaluate(el => el.scrollIntoView({ block: 'start' }))
+            .catch(() => undefined);
+          await sleep(800);
+        };
         const judge = async (label: string): Promise<void> => {
           const el = row();
           const found = await el.isVisible().catch(() => false);
@@ -3495,6 +3514,7 @@ async function s27(rig: Rig, w: World): Promise<void> {
         await go(p, w.m, chatPath(lead), 5000);
         const before = await p.page.evaluate(() => performance.timeOrigin).catch(() => 0);
         await judge('before reload');
+        await scrollToCards(p);
         api.picture(await rig.shot(p, 'S27-before-reload'));
         const reloadAt = new Date().toISOString();
         await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
@@ -3504,6 +3524,7 @@ async function s27(rig: Rig, w: World): Promise<void> {
           `[${p.tag}] reload at ${reloadAt}; the page's start time changed ${String(Math.round(before))} -> ${String(Math.round(after))} (${String(after > before)})`,
         );
         await judge('after reload');
+        await scrollToCards(p);
         api.picture(await rig.shot(p, 'S27-after-reload'));
       }
     },
