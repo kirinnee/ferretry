@@ -80,7 +80,7 @@ import {
 } from './lib/board/index.ts';
 import type { ArchivedBoards } from './lib/board/archived.ts';
 import { admitNamedTask } from './lib/board/start-hooks.ts';
-import { workLaneName } from '../contract/index.ts';
+import { formatTaskRef, workLaneName } from '../contract/index.ts';
 import { prOf } from './lib/board/task-pr.ts';
 import { WorkOutcomes } from './lib/work/work-outcomes.ts';
 import { StackKeeper } from './lib/work/index.ts';
@@ -344,6 +344,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     archived,
     valid: requireValidTask,
     actorOf: (caller: BoardCaller) => actorOf(caller, names),
+    githubWatching: () => kernel.config.file(defs.config)?.github.watch ?? true,
   };
   // The spec (E3'): its three writes, the asks they raise and what the owner's answer to them comes to.
   const specs = specWiring({
@@ -353,7 +354,18 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     projectName: async project => (await projectBoards.project(project))?.name ?? project,
   });
   // Work starting on a topic asks the topic's word once, whichever way the task got there (the spec path asks it itself).
-  const work = new WorkService(workPorts, service, (task, caller) => specs.service.topicWord(task, caller));
+  const work = new WorkService(
+    workPorts,
+    service,
+    (task, caller) => specs.service.topicWord(task, caller),
+    // His tiny ask went back to New (it has grown) while a ferret holds it: that ferret stops and waits for his yes.
+    async (task, holder) =>
+      await messages.send(
+        holder,
+        `Stop: ${formatTaskRef(task)} has grown past tiny, so it is back in New and waits for its spec and the owner's yes. Do not build on, merge or finish it until it is approved.`,
+        `board-grown-${task.id}`,
+      ),
+  );
   // E14: what a watch window's end does to a task (the loops plugin tells it through the board port).
   const outcomes = new WorkOutcomes(workPorts, service);
 
@@ -368,6 +380,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const startResults = new Map<string, import('../contract/index.ts').TaskStartResponse>();
   const startPorts: StartOnTaskPorts = {
     card: async id => await service.card(id),
+    heldIn: async id => (await service.heldInNew(id))?.sentence,
     mergeTargetOf: async id => await stack.mergeTarget(id),
     folderOf: async task => {
       const project = ProjectIdSchema.safeParse(task.projectId);

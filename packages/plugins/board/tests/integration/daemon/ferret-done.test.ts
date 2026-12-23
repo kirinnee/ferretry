@@ -105,12 +105,12 @@ async function hisAskClaimed(extra: unknown[] = []) {
   return { host, id, claim, task };
 }
 
-/** A ferret gives `lead` a task nobody triaged (its own, not the owner's ask); its helper `helper` claims it, which starts it on the quick path. */
+/** A task nobody triaged whose ask is a ferret's own, not the owner's, given to `lead`; its helper `helper` claims it, which starts it on the quick path. */
 async function claimed(extra: unknown[] = []) {
   const host = await twoFerrets(extra);
   const made = await host.request('POST', '/v1/board/tasks', {
     body: { ...NEW_TASK, assignee: 'lead', ask: { text: 'Make the badge green.', source: 'session:lead' } },
-    headers: as('ferret:lead'),
+    headers: as('owner'),
   });
   expect(made.status === 200 ? 'ok' : made.body).toBe('ok');
   const id = made.json<{ task: { id: string } }>().task.id;

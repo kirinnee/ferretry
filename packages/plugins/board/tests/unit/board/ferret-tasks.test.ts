@@ -141,6 +141,8 @@ describe('a fy new under the owner’s untriaged ask', () => {
 
     // Act / Assert
     should(await subject.newUnderRefusal('lead')).containEql('fy task triage &F1 --kind');
+    should(await subject.newUnderRefusal('lead')).containEql('fy new --task <other task>');
+    should(await subject.newUnderRefusal('lead')).containEql('fy task focus <other task>');
     should(await subject.newUnderRefusal('other')).be.undefined();
   });
 
@@ -1158,8 +1160,48 @@ describe("a ferret's done on the board", () => {
     // Assert
     should(told).have.length(1);
     should(told[0]?.ferret).equal('lead');
-    should(told[0]?.message).containEql('&F2 is still in New and was never triaged');
+    should(told[0]?.message).containEql('&F2 is still in New');
     should(told[0]?.message).containEql('fy task triage &F2 --kind');
+  });
+
+  it('should tell the lead of a child held in New under his untriaged ask, and nobody when the child is already at work', async () => {
+    // Arrange
+    const told: { ferret: string; message: string; key: string }[] = [];
+    const ask = { text: 'fix the footer link', source: 'owner' };
+    const held = build({
+      told,
+      cards: [
+        boardTask({ id: 'F1', owner: 'lead', ask }),
+        boardTask({ id: 'F2', owner: 'lead', assignee: 'child', ask: AGENT_ASK, parent: { id: 'F1' } }),
+      ],
+    });
+    held.focus.focused.set('child', { id: 'F2' });
+    const running: { ferret: string; message: string; key: string }[] = [];
+    const atWork = build({
+      told: running,
+      cards: [
+        boardTask({ id: 'F1', owner: 'lead', ask }),
+        boardTask({
+          id: 'F2',
+          owner: 'lead',
+          assignee: 'child',
+          ask: AGENT_ASK,
+          parent: { id: 'F1' },
+          work: { kind: 'make', stage: 'work' },
+        }),
+      ],
+    });
+    atWork.focus.focused.set('child', { id: 'F2' });
+
+    // Act
+    await held.subject.signalled('child', 'shipped it');
+    await atWork.subject.signalled('child', 'shipped it');
+
+    // Assert
+    should(told).have.length(1);
+    should(told[0]?.message).containEql('&F2 is still in New');
+    should(told[0]?.message).containEql('fy task triage &F1 --kind');
+    should(running).be.empty();
   });
 
   it('should say nothing about a done on a task that was triaged or is a ferret’s own', async () => {

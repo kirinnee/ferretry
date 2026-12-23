@@ -40,7 +40,7 @@ import { taskCategory } from './graph.ts';
 import type { BoardDiagnostics, ProjectBoards, ProjectAdopter, FerretFocus } from './ports.ts';
 import type { BoardService, TaskHolders, SignalDoneOutcome } from './service.ts';
 import { clip } from './signal-done.ts';
-import { topNeedsTriage, triageFirst, triageFirstSentence } from '../work/triage-first.ts';
+import { topNeedsTriage, triageFirstSentence } from '../work/triage-first.ts';
 
 /** The longest ask a task keeps; a longer brief is cut, and the brief field says so. */
 const MAX_ASK_LENGTH = MAX_TASK_BRIEF_LENGTH;
@@ -67,6 +67,7 @@ export interface FerretTasksPorts {
     | 'signalDone'
     | 'snapshot'
     | 'snapshotOf'
+    | 'heldInNew'
     | 'requireHandOver'
     | 'handOver'
     | 'assignForOwner'
@@ -479,7 +480,7 @@ export class FerretTasks {
       }
       for (const note of placed.notes) this.ports.diagnostics.warn(`${formatTaskRef(task)}: ${note}`);
       const card = await this.workStarted(task, start.ferret);
-      const triage = this.triageSaid(card);
+      const triage = await this.heldSaid(card);
       return {
         card,
         project: placed.project,
@@ -516,7 +517,7 @@ export class FerretTasks {
     const asked = anchor === null ? undefined : (await this.chainOfRef(anchor)).find(each => topNeedsTriage(each));
     return asked === undefined
       ? undefined
-      : `${triageFirstSentence(asked)} Work that is not part of it goes under another task of yours: name that task in the brief of \`${this.ports.bin} new\`.`;
+      : `${triageFirstSentence(asked)} Work that is not part of it goes under another task of yours: \`${this.ports.bin} new --task <other task>\`, or \`${this.ports.bin} task focus <other task>\` first and then \`${this.ports.bin} new\`.`;
   }
 
   /** The task `ref` and every task above it, the top task last; empty when it cannot be read. */
@@ -531,23 +532,23 @@ export class FerretTasks {
     return chain;
   }
 
-  /** What a start says of a task that stays in New: his own ask is triaged by the ferret before anything else. */
-  private triageSaid(card: Task): string | undefined {
-    return card.parent === null && triageFirst(card, card) ? triageFirstSentence(card) : undefined;
+  /** What a start says of a task that stays in New (the one answer {@link BoardService.heldInNew} gives), else `undefined`. */
+  private async heldSaid(card: Task): Promise<string | undefined> {
+    return (await this.ports.board.heldInNew(card.id).catch(() => undefined))?.sentence;
   }
 
   /**
-   * A done on a task of his that is still in New and never triaged moves nothing: say so to the ferret that signalled it or, for a
+   * A done on a task that is still in New moves nothing: say so to the ferret that signalled it or, for a
    * helper's task, to its owner, so it is never silent. Never rejects.
    */
   private async stillNew(ferret: string, task: Task): Promise<void> {
     try {
-      const asked = (await this.chainOfRef(task)).find(each => topNeedsTriage(each));
-      if (asked === undefined || this.ports.tell === undefined) return;
+      const held = await this.ports.board.heldInNew(task.id);
+      if (held === undefined || this.ports.tell === undefined) return;
       const to = task.owner === ferret ? ferret : task.owner;
       await this.ports.tell(
         to,
-        `${formatTaskRef(task)} is still in New and was never triaged, so ${ferret}'s done moves nothing. ${triageFirstSentence(asked)}`,
+        `${formatTaskRef(task)} is still in New, so ${ferret}'s done moves nothing${held.kind === 'spec' ? '' : ' yet (it is kept)'}. ${held.sentence}`,
         `still-new-${task.id}`,
       );
     } catch (error) {
@@ -578,7 +579,7 @@ export class FerretTasks {
       return undefined;
     });
     const card = await this.workStarted(task, ferret);
-    const triage = this.triageSaid(card);
+    const triage = await this.heldSaid(card);
     return {
       card,
       ...(project === undefined ? {} : { project }),

@@ -52,14 +52,15 @@ import { defaultFreedBy } from './blocks.ts';
 import { cycleCheck } from './blocks-service.ts';
 import { waitingOn } from './dependencies.ts';
 import { type Holds, holdsOf } from './holds.ts';
-import { quickStart, quickStartRefusal } from './quick-path.ts';
+import { isUntriaged, quickFinish, quickStart, quickStartRefusal } from './quick-path.ts';
 import {
   chainOf,
   grownMove,
   holdSentence,
-  isQuickAsk,
+  isPromotedAsk,
   isRetriage,
   retriaged,
+  saysTiny,
   tinyAskPromotion,
 } from './triage-first.ts';
 import { admitted } from './stage-admission.ts';
@@ -100,7 +101,7 @@ export interface WorkHost {
 /** The board's ports the Work service reads; the same objects the board service was built with. */
 export type WorkPorts = Pick<
   BoardServiceDependencies,
-  'store' | 'clock' | 'names' | 'machineId' | 'helpers' | 'serial' | 'archived'
+  'store' | 'clock' | 'names' | 'machineId' | 'helpers' | 'serial' | 'archived' | 'githubWatching'
 > & {
   /** The refusal-or-task check the board applies to every task it stores (`CardSchema`). */
   readonly valid: (task: Task) => Task;
@@ -132,6 +133,8 @@ export class WorkService {
     private readonly host: WorkHost,
     /** Told after a move INTO `work` (any path: triage's route, discovery, plans, spec): the topic's own word is asked once there. */
     private readonly workStarted?: (task: Task, caller: BoardCaller) => Promise<void>,
+    /** Told when his quick ask went back to New (it has grown) while a ferret holds it: that ferret stops. */
+    private readonly grown?: (task: Task, holder: string) => Promise<void>,
   ) {}
 
   /**
@@ -169,6 +172,7 @@ export class WorkService {
     });
     if ('twin' in planned) return planned.twin;
     let promotedToWork = false;
+    let grownHolder: string | null = null;
     let queued = false;
     // A triage that may send his ask to work reads the STORED clash waits, as every move into work does: it takes the dependency section.
     const promotable = record.size === 'tiny' && record.risk.level === 'low';
@@ -203,16 +207,27 @@ export class WorkService {
           // his quick ask is the same judgement: still tiny, it stays at work; no longer, the quick mark goes and it takes a spec.
           // A ferret that triages a task nobody holds holds it from then on, as a quick start does (it shows in Doing, not Ready).
           const claimer = held.assignee === null && caller.kind === 'ferret' ? caller.ferret : null;
+          const waiting = await waitingOn(held, this.ports);
           const promotion = tinyAskPromotion(
             claimer === null ? held : { ...held, assignee: claimer },
             decided.value,
             await this.topTask(held),
             now,
-            await waitingOn(held, this.ports),
+            waiting,
           );
           const regrown = isRetriage(held);
           promotedToWork = promotion !== null && !regrown;
-          const work: WorkBlock = promotion !== null && regrown ? promotion.work : triagedBlock;
+          // A new triage that still says tiny keeps the ask where it is (at work, quick), even while it waits on something; one that
+          // no longer says tiny sends it back to New for its spec and his yes.
+          const stillTiny = regrown && saysTiny(decided.value);
+          const grew = regrown && promotion === null && !stillTiny;
+          grownHolder = grew ? held.assignee : null;
+          const work: WorkBlock =
+            promotion !== null && regrown
+              ? promotion.work
+              : stillTiny && promotion === null && triagedBlock.triage !== undefined
+                ? { ...triagedBlock, stage: held.work.stage, triage: { ...triagedBlock.triage, quick: true } }
+                : triagedBlock;
           const assignee = promotion !== null && claimer !== null ? claimer : held.assignee;
           const lane = workLaneOfTask({ work, assignee });
           let written: Task = withEvent(
@@ -242,7 +257,15 @@ export class WorkService {
               },
               { now, actor },
             );
-          else if (promotion === null && regrown) written = withEvent(written, grownMove(lane), { now, actor });
+          else if (grew) written = withEvent(written, grownMove(lane), { now, actor });
+          // A done said while the ask was still in New is kept: the promotion finishes it here, unless an open PR holds it back.
+          if (promotedToWork && held.work.doneSignalledAt !== undefined)
+            for (const step of quickFinish(written, now, this.ports.githubWatching?.() ?? true, waiting) ?? [])
+              written = withEvent(
+                { ...written, work: step.work, laneId: step.lane },
+                { type: 'staged', from: step.from, to: step.to, reason: step.reason, lane: step.lane },
+                { now, actor },
+              );
           const stored = this.ports.valid(written);
           queued = queueMoved(held, stored);
           // The response is built from what this write stores and goes into the request's row WITH it: no later read can change it.
@@ -261,7 +284,11 @@ export class WorkService {
     if (replayed || done === undefined) return this.repeated((await this.answerOf(stamp))?.answer);
     await this.host.afterWrite(caller, done.task, [done.task.projectId]);
     for (const made of done.born) await this.host.afterWrite({ kind: 'daemon' }, made, [made.projectId]);
-    if (promotedToWork) await this.workStarted?.(done.task, caller);
+    if (promotedToWork) {
+      await this.workStarted?.(done.task, caller);
+      await this.startHeldUnder(done.task);
+    }
+    if (grownHolder !== null) await this.grown?.(done.task, grownHolder).catch(() => undefined);
     return done.response;
   }
 
@@ -288,7 +315,7 @@ export class WorkService {
           if (refused !== null) throw refusal(refused);
           const chain = await this.chainOf(held);
           const top = chain[chain.length - 1] ?? held;
-          if (holdSentence(held, chain, isQuickAsk(top) ? await this.treeUnder(top) : []) !== undefined)
+          if (holdSentence(held, chain, isPromotedAsk(top) ? await this.treeUnder(top) : []) !== undefined)
             return { task: null, result: null };
           const change = quickStart(held, now, waiting);
           if (change === null) return { task: null, result: null };
@@ -452,6 +479,17 @@ export class WorkService {
       level = next.map(each => each.id);
     }
     return found;
+  }
+
+  /**
+   * His ask was just triaged tiny and went to work: the tasks a helper already holds under it, which stayed in New while it was
+   * untriaged, start now (the first one; a second still waits, the ask having grown). Best effort: the triage is already written.
+   */
+  private async startHeldUnder(top: Task): Promise<void> {
+    for (const child of await this.treeUnder(top)) {
+      if (child.assignee === null || !isUntriaged(child)) continue;
+      await this.quickStart(child.id, { kind: 'daemon' }).catch(() => null);
+    }
   }
 
   /** The record as the stage rules judge it: a new triage of his quick ask is read as if the task stood at triage again. */

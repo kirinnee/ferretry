@@ -25,7 +25,7 @@ import {
 } from '../../../contract/index.ts';
 import { type TaskContext, requireStanding, withEvent } from './task-actions.ts';
 import type { PrAlertReason } from './notice-route.ts';
-import { topNeedsTriage, triageFirstSentence } from '../work/triage-first.ts';
+import { chainOf, heldInNew } from '../work/triage-first.ts';
 import { prHistory, provisionalPr, reassociation, samePr, staleRelink } from '../../../contract/pr-selection.ts';
 
 /**
@@ -298,11 +298,18 @@ export const applyPrUpdate = (task: Task, update: PrUpdate, context: TaskContext
         message: `${ref} ${name} was closed without merging. Reopen it, link its replacement, or drop the task.`,
       });
     }
-    // His own ask nobody triaged is still in New: a merge moves nothing there, so the ferret (or its lead) is told, never left in silence.
-    if (change.newlyMerged && topNeedsTriage(next)) {
+    // A task still in New (his ask nobody triaged, a task held under it, or one waiting for its spec and his yes): a merge moves
+    // nothing there, so the ferret (or its lead) is told, never left in silence.
+    const held = change.newlyMerged
+      ? heldInNew(
+          next,
+          chainOf(next, id => context.index.get({ id })),
+        )
+      : undefined;
+    if (held !== undefined) {
       nudges.push({
-        reason: 'merged-untriaged',
-        message: `${ref} ${name} merged, but ${ref} is the owner's own ask and is still in New, never triaged, so nothing moves it. ${triageFirstSentence(next)}`,
+        reason: 'merged-held',
+        message: `${ref} ${name} merged, but ${ref} is still in New, so nothing moves it. ${held.sentence}`,
       });
     }
     if (change.turnedRed) {

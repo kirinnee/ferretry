@@ -155,6 +155,22 @@ describe('claiming a card', () => {
       assignee: 'lead',
       ask: { text: 'build the board', source: 'owner' },
       work: { kind: 'make', stage: 'work', triage: { ...triageRecord(), quick: true } },
+      // A triage promoted it (the history says so): only such an ask can grow.
+      history: [
+        ...boardTask({ id: 'F1' }).history,
+        {
+          seq: 2,
+          at: boardTask({ id: 'F1' }).createdAt,
+          actor: { kind: 'daemon' },
+          type: 'triaged',
+          kind: 'make',
+          size: 'tiny',
+          risk: 'low',
+          route: 'spec',
+          made: [],
+          lane: 'new',
+        },
+      ],
     } as const;
     const { ports, service } = treeWith(
       quickAsk as never,
