@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { type AskRow, ferretInTitle, fitRow } from '../../contract/v2/index.ts';
 import { checkNoticeWords, noticeWordFaults, StubAsksV2, StubAsksV2Store } from '../../contract/testing/v2.ts';
-import { summaryOf } from '../../daemon/lib/store/rows.ts';
+import { plainLine, summaryOf } from '../../daemon/lib/store/rows.ts';
 
 const GOOD = {
   title: 'Willow is waiting for its login',
@@ -77,6 +77,15 @@ describe('a list row is never cut within a word', () => {
     );
     expect(summaryOf('Waiting for you\n- one\n- two')).toBe('Waiting for you - one - two');
     expect(summaryOf('One sentence only.')).toBe('One sentence only.');
+  });
+
+  test('a list line is plain text: the marks around code are gone, the code stays, and a mark the cut left open too', () => {
+    expect(plainLine(summaryOf('It wants to change `.claude/settings.json`.\n- Folder: `/work/app`'))).toBe(
+      'It wants to change .claude/settings.json.',
+    );
+    const cut = plainLine(summaryOf(`Run ${'`fy show A1` or '.repeat(20)}`));
+    expect(cut).not.toContain('`');
+    expect(cut.endsWith('…')).toBe(true);
   });
 
   test('a row over its size shrinks the summary, then the title, at words', () => {
