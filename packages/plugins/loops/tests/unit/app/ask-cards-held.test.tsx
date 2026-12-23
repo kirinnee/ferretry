@@ -193,6 +193,27 @@ describe('the stopped-loop card of ask:loops', () => {
     expect((root.querySelector('[data-held-words]') as HTMLTextAreaElement).value).toBe('plant the fern idea');
   });
 
+  test('a task that ended with the hold still on it shows the stop is over and no buttons, a parked or stalled one still asks', async () => {
+    for (const stage of ['dropped', 'superseded', 'failed']) {
+      const { client } = fakeClient({ [TASK]: () => ({ task: heldTask({ ask: HOLD }, stage) }) });
+      const root = await draw(client);
+      expect(root.textContent).toContain(`This stop is over: the task is ${stage}.`);
+      expect(root.textContent).not.toContain('Why it stopped');
+      expect(root.querySelector('button')).toBeNull();
+      expect(root.querySelector('[data-held-choice]')).toBeNull();
+      await mounted?.unmount();
+      mounted = null;
+    }
+    for (const stage of ['parked', 'stalled']) {
+      const { client } = fakeClient({ [TASK]: () => ({ task: heldTask({ ask: HOLD }, stage) }) });
+      const root = await draw(client);
+      expect(root.textContent).toContain('Why it stopped');
+      expect(root.querySelectorAll('[data-held-choice]').length).toBe(3);
+      await mounted?.unmount();
+      mounted = null;
+    }
+  });
+
   test('the task title is marked as written by its author', async () => {
     const { client } = fakeClient({ [TASK]: () => ({ task: heldTask() }) });
     const root = await draw(client);
