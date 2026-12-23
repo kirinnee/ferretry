@@ -39,6 +39,12 @@ describe('explicitHome', () => {
       home: '/srv/fy',
       startCommand: 'ferret daemon start',
     });
+    // A ferret's pane is told so, by its own ferret id or credential; a person's answer keeps its exact shape.
+    should(explicitHome({ FY_HOME: '/srv/fy', FY_SESSION_ID: 'lead-1' }, '/srv/fy', 'fy')).deepEqual({
+      home: '/srv/fy',
+      startCommand: 'fy daemon start',
+      ferret: true,
+    });
     should(explicitHome({ FY_HOME: '' }, '/home/a/.ferretry', 'fy')).be.undefined();
     should(explicitHome({ FY_HOME: '  ' }, '/home/a/.ferretry', 'fy')).be.undefined();
     should(explicitHome({}, '/home/a/.ferretry', 'fy')).be.undefined();
