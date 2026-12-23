@@ -1,4 +1,5 @@
 import { ALL_TOKENS, ThemeSchema, type Theme, type ThemeToken } from '@ferretry/plugin-layouts/contract';
+import { type Readability, unreadableTokens } from './contrast-floor.ts';
 export { COLOUR_TOKENS, TYPE_TOKENS, SPACING_TOKENS, type ThemeToken } from '@ferretry/plugin-layouts/contract';
 
 /** The app consumes exactly the theme accepted by the Layouts boundary. */
@@ -16,16 +17,26 @@ export function themeProperties(item: ThemeItem, mode: 'light' | 'dark'): Readon
   return properties;
 }
 
-/** Writes a theme item's properties on the root, and removes every token property it does not set. */
+/**
+ * Writes a theme item's properties on the root, and removes every token property it does not set. With `readability` a text and
+ * ground pair of the theme that is below 4.5:1 is NOT written (`contrast-floor.ts`): the palette's own pair shows instead.
+ */
 export function applyThemeItem(
   root: { style: { setProperty(name: string, value: string): void; removeProperty(name: string): void } },
   item: ThemeItem | undefined,
   mode: 'light' | 'dark',
+  readability?: Readability,
 ): void {
   const properties = item === undefined ? {} : themeProperties(item, mode);
+  let dropped: ReadonlySet<ThemeToken> = new Set();
+  if (item !== undefined && readability !== undefined) {
+    // The palette's own colours are read with none of the theme's laid over them.
+    for (const name of Object.keys(properties)) root.style.removeProperty(name);
+    dropped = unreadableTokens(item[mode] as Partial<Record<ThemeToken, string>>, readability);
+  }
   for (const token of ALL_TOKENS) {
     const name = `--${token}`;
-    const value = properties[name];
+    const value = dropped.has(token) ? undefined : properties[name];
     if (value === undefined) root.style.removeProperty(name);
     else root.style.setProperty(name, value);
   }
