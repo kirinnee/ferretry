@@ -176,7 +176,7 @@ export function pairingScreenWorld(): PairingScreenWorld {
             '',
             `<p id="o">outer</p><iframe id="f" src="/plain"></iframe><script>
           let other = false;
-          setInterval(() => { other = !other; document.getElementById('f').src = other ? '/d/m1?x=' + Date.now() : '/plain?x=' + Date.now(); }, 60);
+          setInterval(() => { other = !other; document.getElementById('f').src = other ? '/d/m1?x=' + Date.now() : '/plain?x=' + Date.now(); }, Number(new URLSearchParams(location.search).get('every') ?? 60));
         </script>`,
           );
         // A frame that answers 4 s late: the page's own load waits for it; `browser.open` does not (domcontentloaded).

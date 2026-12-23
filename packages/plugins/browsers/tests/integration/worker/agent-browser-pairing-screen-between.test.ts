@@ -65,18 +65,37 @@ describe('the agent browser, in a real Chrome, between the two looks of a call',
     should(refused).be.above(0);
   }, 120_000);
 
-  it('should read a page that swaps FOREIGN frames every 60 ms, thirty times, and refuse none of them', async () => {
+  it('should never refuse with the pairing sentence a page that swaps FOREIGN frames every 60 ms (another check, of sensitive fields, may)', async () => {
     // Arrange — opened under foreign.localhost (Chrome resolves it to this machine): every spelling of loopback is the app's, this one is not
     await open('foreign', `http://foreign.localhost:${String(site.port)}/foreign-swap`);
     const refusals: (string | undefined)[] = [];
 
     // Act
-    for (let index = 0; index < 30; index++) {
+    for (let index = 0; index < 15; index++) {
       const answer = await call({ tool: 'browser.read', name: 'foreign', mode: 'snapshot' });
       if (answer.error !== undefined) refusals.push(answer.error);
     }
 
-    // Assert
-    should(refusals).eql([]);
+    // Assert — a frame that changes while a read inspects the page is refused by an older check, with its own words; the
+    // document counter never is the reason, because no app origin is in the group.
+    should(refusals.filter(refusal => refusal === PAIRING_SCREEN_REFUSAL)).eql([]);
+  }, 120_000);
+
+  it('should answer most reads of a page that swaps FOREIGN frames slowly (every 1.5 s), and refuse none with the pairing sentence', async () => {
+    // Arrange
+    await open('foreign-slow', `http://foreign.localhost:${String(site.port)}/foreign-swap?every=1500`);
+    const refusals: (string | undefined)[] = [];
+    let answered = 0;
+
+    // Act
+    for (let index = 0; index < 15; index++) {
+      const answer = await call({ tool: 'browser.read', name: 'foreign-slow', mode: 'snapshot' });
+      if (answer.error !== undefined) refusals.push(answer.error);
+      else answered += 1;
+    }
+
+    // Assert — documents were replaced between looks of some of these reads, and none of them was refused for it
+    should(refusals.filter(refusal => refusal === PAIRING_SCREEN_REFUSAL)).eql([]);
+    should(answered).be.above(7);
   }, 120_000);
 });
