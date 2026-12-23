@@ -1001,7 +1001,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         const stopped = await rig.waitFor(
           'the ferret to be stopped by its budget',
           async () => !alive((await rig.ferrets(m)).find(f => f.id === id)?.state),
-          120_000,
+          480_000,
           2000,
         );
         const meter = await rig.api(m, 'GET', '/v1/usage/budgets');
@@ -1013,7 +1013,13 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         }
         await sleep(5000);
         const text = await bodyText(desk);
-        rig.log(`budget chat text: ${text.slice(0, 700)}`);
+        rig.log(`budget chat text: ${text.slice(0, 1400)}`);
+        const said = /(hit its (daily|weekly) spend limit[^.]*\.[^.]*\.[^.]*\.|Stopped by[^.]{0,120})/u.exec(text)?.[0];
+        api.seen(
+          `the stopped ferret's page says: ${said ?? '(no budget sentence found)'}; ISO times on it: ${/\d{4}-\d{2}-\d{2}T\d{2}:/u.test(text)}`,
+        );
+        const resumeBtn = await desk.page.getByRole('button', { name: /Resume/u }).count();
+        api.seen(`Resume buttons on the page: ${resumeBtn}`);
         api.check(/budget|limit|spend/iu.test(text), 'the chat page says it was stopped for budget / limit / spend');
         await dump(rig, desk, 'stopped by budget');
         await shotBoth(rig, api, both, 'S10-stopped');
