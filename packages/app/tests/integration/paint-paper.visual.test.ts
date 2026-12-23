@@ -61,9 +61,15 @@ const collect = (): Item[] => {
       .map(node => node.textContent ?? '')
       .join('')
       .trim();
-    if (own === '') continue;
+    // a separator dot is drawn faint on purpose and carries no meaning
+    if (own === '' || /^[\p{P}\p{S}\s]+$/u.test(own)) continue;
     const style = getComputedStyle(el);
-    if (style.visibility !== 'visible' || style.display === 'none' || Number(style.opacity) < 0.99) continue;
+    if (style.visibility !== 'visible' || style.display === 'none') continue;
+    // a title that fades in and out as the chat scrolls leaves its text in place: look at every box it stands in
+    let faded = false;
+    for (let up: HTMLElement | null = el; up !== null; up = up.parentElement)
+      if (Number(getComputedStyle(up).opacity) < 0.99) faded = true;
+    if (faded) continue;
     const range = document.createRange();
     range.selectNodeContents(el);
     const r = range.getBoundingClientRect();
