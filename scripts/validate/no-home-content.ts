@@ -564,7 +564,9 @@ export const pushSources = async (stdin: string, remote: string): Promise<Source
   const tips: string[] = [];
   const tags: string[] = [];
   const refs: string[] = [];
-  const exclude: string[] = [`--remotes=${remote}`];
+  // git gives a remote NAME for `git push origin`, and the address itself for `git push <url>`: only a name can be asked what it has.
+  const known = (await gitLines(['remote'])).lines;
+  const exclude: string[] = [known.includes(remote) ? `--remotes=${remote}` : '--remotes'];
   for (const row of stdin.split('\n')) {
     const parts = row.trim().split(/\s+/u);
     if (parts.length < 4) continue;
