@@ -128,6 +128,10 @@ export function pathTo(
 /** What each level steps in by when the tree is drawn downwards. */
 export const INDENT = 32;
 const MAX_INDENT_LEVELS = 6;
+/** A card never gets narrower than this when it is stepped in. */
+const MIN_CARD_W = 160;
+/** A stepped-in card keeps the right edge of its column: it starts `INDENT` further in per level and so is that much narrower. */
+const cardWidth = (level: number): number => Math.max(MIN_CARD_W, CARD_W - Math.min(level, MAX_INDENT_LEVELS) * INDENT);
 /** Where the rail leaves a card, from its left edge: the +N/− hangs under the card at this x. */
 export const RAIL_X = 24;
 
@@ -212,9 +216,8 @@ function arranged(
 ): TreeLayout {
   const hereDepth = depthOf.get(hereId) ?? 0;
   const blocks = kids(hereId);
-  let extra = 0;
-  for (const id of order) extra = Math.max(extra, Math.min((depthOf.get(id) ?? 0) - hereDepth - 1, MAX_INDENT_LEVELS));
-  const pitch = CARD_W + GRID_GAP + extra * INDENT;
+  // The column is always as wide as a card: how many columns there are depends on the canvas width only, never on what is open.
+  const pitch = CARD_W + GRID_GAP;
   const fit = Math.floor((width - 2 * PAD + GRID_GAP) / pitch);
   if (fit <= 1) return downward(order, depthOf, chips, isMore, kids, cut, hereDepth, foldable);
   const cols = Math.max(1, Math.min(fit, blocks.length));
@@ -224,13 +227,13 @@ function arranged(
   const rails: LaidRail[] = [];
   let y = PAD;
   const chain = order.filter(id => chips.has(id));
-  const stand = (id: string, x: number, top: number, depth: number, small: boolean): LaidNode => {
+  const stand = (id: string, x: number, top: number, depth: number, small: boolean, wide = CARD_W): LaidNode => {
     const node: LaidNode = {
       id,
       depth,
       chip: chips.has(id),
       more: isMore(id),
-      w: small ? CHIP_W : CARD_W,
+      w: small ? CHIP_W : wide,
       h: small ? CHIP_H : CARD_H,
       x,
       y: top,
@@ -271,7 +274,14 @@ function arranged(
       const walk = [{ id: blockId, rel: 0 }];
       while (walk.length > 0) {
         const { id, rel } = walk.pop() as { id: string; rel: number };
-        const node = stand(id, x0 + Math.min(rel, MAX_INDENT_LEVELS) * INDENT, at, depthOf.get(id) ?? 0, isMore(id));
+        const node = stand(
+          id,
+          x0 + Math.min(rel, MAX_INDENT_LEVELS) * INDENT,
+          at,
+          depthOf.get(id) ?? 0,
+          isMore(id),
+          cardWidth(rel),
+        );
         if (rel === 0) heads_.push(node);
         else inside.push(node);
         gap = gapUnder(foldable(id) && !node.more);
@@ -347,7 +357,7 @@ function downward(
       depth,
       chip,
       more,
-      w: chip || more ? CHIP_W : CARD_W,
+      w: chip || more ? CHIP_W : cardWidth(Math.max(0, depth - hereDepth)),
       h: chip || more ? CHIP_H : CARD_H,
       x: PAD + Math.min(Math.max(0, depth - hereDepth), MAX_INDENT_LEVELS) * INDENT,
       y: cursor,
