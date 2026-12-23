@@ -30,7 +30,6 @@ import {
   readPublishedManifest,
 } from '../../../daemon/adapters/manifest-file.ts';
 import {
-  FIRST_MOMENT_JOB,
   launchFactsSource,
   MANIFEST_REPAIR_JOB,
   manifestUnreadableProbe,
@@ -795,7 +794,6 @@ describe('the composed daemon rebuilds an unreadable manifest after start', () =
   it('a change to a runtime or profile file is published when it lands: the new runtime has its home with no config write', async () => {
     const { host, world } = await compose();
     await host.runJob(REPAIR);
-    await host.runJob(FIRST_MOMENT_JOB);
 
     host.setConfig('runtimes', {
       'claude-default': { login: 'claude-you', profile: 'default' },
