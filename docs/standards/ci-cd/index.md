@@ -30,7 +30,7 @@ sections below still describe the 4.x pipeline in places; on the 5.0 tree the di
   the unit groups and the repository tooling's `scripts-N` parts that `config/test-groups.json` gives its job (`quick.sh --job <a|b>`: 13 unit groups
   split by package, 3 scripts parts dealt by measured seconds, none over 780 s); the judge downloads both jobs' reports and runs the coverage
   ledger over every `lib/` directory at any depth, the guarantee proof and the parity ticks (`quick.sh --judge`) and is red when a shard was.
-- **Static Checks** on exactly the same events, BESIDE Quick (`quick.sh --static`): treefmt, every
+- **Static Checks** (two legs, `Static Checks (a)` typecheck then build and `(b)` format + gates then guards; one job id, so `needs.static.result` is one answer; `quick.sh --static --job <a|b>`, `--static --list` prints the legs, `scripts/ci/static-split.test.ts` holds the matrix, the list and the old one-job list to each other) on exactly the same events, BESIDE Quick: treefmt, every
   pre-commit hook (typecheck of every workspace package, `scripts/` and the v4 to v5 converter `migration/v4-to-v5` (so a contract export a pull request deletes fails THAT pull request, not the later Migration run), the 5.0 checks through
   `scripts/validate/rebuild-checks.sh`), and the build part (Nix `fy` + `fyd`, the Worker rehearsals once
   ported, the app bundle once it has a build script), and the `guards` part: the repository-tooling tests that open
@@ -136,7 +136,7 @@ Adding any other label uses its own concurrency group, so it cannot cancel a run
 | -------------------------------------------------------- | ------------------- | ---------------------------------- | ------------------------------------------------------------ |
 | Quick Shards (a), (b)                                    | Namespace 8x16 x2   | Namespace 8x16 x2; dispatch picks  | 13 unit groups + 3 scripts parts, three side by side per job |
 | Quick Checks (the judge)                                 | Namespace 4x8       | GitHub                             | merges both shards' reports: unit ledger, guarantees, ticks  |
-| Static Checks                                            | Namespace 8x16      | Namespace 8x16                     | format, every pre-commit gate, build checks                  |
+| Static Checks (a), (b)                                   | Namespace 8x16 x2   | Namespace 8x16 x2                  | a: typecheck, build; b: format, every other gate, guards     |
 | Integration Shards (a), (b), (c), (d)                    | Namespace 8x16 x4   | Namespace 8x16 x4                  | 24 groups, six side by side per part                         |
 | Integration Tests (the judge)                            | Namespace 4x8       | GitHub                             | merges the four parts: integration ledger, guarantees        |
 | Counter Gates                                            | GitHub              | GitHub                             | the count gates (0.6 min): no Namespace core                 |
@@ -195,7 +195,7 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   first. The contention rule still holds - no test budget is raised to make room for other work - and is now met by
   RUNNER, not by ordering: the static parts (format/gates/build, `nice -n 10`) run in their own `Static Checks` job,
   so Quick's 8x16 runs only the unit groups and the scripts tests, three at a time (six, then four, OOM-killed a unit group on 2026-12-20; the `ferrets` unit group alone peaks near 7.9 GB). Static
-  Checks is an 8x16 with three parts and four gates at a time, as on Quick's runner before (on a 4x8 the TypeScript 7
+  Checks is two 8x16 legs: (a) runs the typecheck and then the build, one at a time (tsc never beside another part); (b) runs format and the gates as a pool of two (the gates one at a time), then the guards alone (on a 4x8 the TypeScript 7
   tsc was OOM-killed with four gates and with two). The first 8x16
   run doubled the archive unit test from 3.819 to 8.371 seconds when gates shared its cores; that is why they moved
   instead of interleaving. Quick's summary names each group's slowest test and duration from JUnit, with
@@ -527,15 +527,15 @@ The root run (a `train/*` head into `rebuild/5.0-after`, the full set) must fini
 account **64 cores at once**. A job that asks for more than is free queues (8x16 jobs waited 27-34 min on train 16), so the layout is a
 budget, written here and held by `scripts/test/ci-sets.ts`:
 
-| At t=0 (every job below starts at once)  | Cores  | Runs for        |
-| ---------------------------------------- | ------ | --------------- |
-| `Quick Shards (a)`, `(b)`: 2 x 8x16      | 16     | ~8 min          |
-| `Integration Shards (a)`–`(d)`: 4 x 8x16 | 32     | ~13 min         |
-| `Static Checks`: 1 x 8x16                | 8      | ~5 min          |
-| `Compile Binaries + SIT`: 1 x 2x4        | 2      | a few minutes   |
-| **Total at t=0**                         | **58** | of 64 (6 spare) |
+| At t=0 (every job below starts at once)  | Cores  | Runs for       |
+| ---------------------------------------- | ------ | -------------- |
+| `Quick Shards (a)`, `(b)`: 2 x 8x16      | 16     | ~8 min         |
+| `Integration Shards (a)`–`(d)`: 4 x 8x16 | 32     | ~13 min        |
+| `Static Checks (a)`, `(b)`: 2 x 8x16     | 16     | ~3.5 min       |
+| `Compile Binaries + SIT`: 1 x 2x4        | 2      | a few minutes  |
+| **Total at t=0**                         | **66** | of 64 (2 over) |
 
-Everything else holds **no Namespace core at t=0**: `Counter Gates` (0.6 min) and `Full Gates` (0.8 min) are GitHub-hosted `ubuntu-latest` on
+With the Static split the sum is 2 cores OVER the 64 (it was 58): the last job of the 8x16 group to ask waits for a Quick shard to end, so leg (b) may start a few minutes late until it moves to a smaller shape or another job gives a core back. Everything else holds **no Namespace core at t=0**: `Counter Gates` (0.6 min) and `Full Gates` (0.8 min) are GitHub-hosted `ubuntu-latest` on
 every event; `Performance Tests` (a 4x8) does not start on a pull request while `FY_TRAIN_PERF_BLOCKING` is not `'true'` (`perf-scope` answers
 `run=false`), and if the owner flips it the root asks for 62 of 64. The judges (`Quick Checks`, `Integration Tests`, `Strict Guarantees`: 4x8 each) start
 only after the shards they read have freed their cores. **One rule for the cutter: no `full-ci` label on a feature pull request while a root runs**, because
@@ -709,7 +709,7 @@ main](#proof-reuse-on-main)).
 | `proof`                                | Proof Reuse                            | every event that runs anything: `proof-reuse.sh` answers `proved=true\|false` (always `false` off `main`); GitHub, no Nix; [Proof reuse on main](#proof-reuse-on-main)                                                                                                                            |
 | `quick-shards`                         | Quick Shards (a), (b)                  | `quick.sh --job <a\|b>`: that job's unit groups and scripts parts, three side by side on an 8x16; uploads `coverage-quick-<part>`                                                                                                                                                                 |
 | `quick`                                | Quick Checks                           | `quick.sh --judge`: downloads both shards' reports, then the unit ledger and the guarantee/tick proofs; red when a shard was                                                                                                                                                                      |
-| `static`                               | Static Checks                          | `quick.sh --static`: format, gates, Nix install bundle, four Worker dry-runs, PWA build, whole-tree guards                                                                                                                                                                                        |
+| `static`                               | Static Checks (a), (b)                 | `quick.sh --static --job <a\|b>`: (a) typecheck, build; (b) format, gates, Nix install bundle, four Worker dry-runs, whole-tree guards; uploads `static-parts-<a\|b>`                                                                                                                             |
 | `folder`                               | Folder Checks                          | `node-proof-folder.sh`: One Folder, the composition guard and the size/churn check against the pull request body; the train head into `rebuild/5.0-after` only; GitHub, Nix, no Namespace cores; a report, not part of Full CI                                                                    |
 | `perf-scope`                           | Perf Scope                             | does this push reach any perf test? GitHub, before the perf runner is requested; a push to `main` answers "all" in seconds with no Nix ([below](#performance-tests-report-only-on-prs-blocking-on-main))                                                                                          |
 | `perf`                                 | Performance Tests                      | `test.sh perf`: the speed/size budgets on their own runner; report-only on a PR, blocking on `main`; `needs` `perf-scope` and skips a pull request that reaches no perf test ([below](#performance-tests-report-only-on-prs-blocking-on-main))                                                    |
@@ -1490,7 +1490,7 @@ and adds what the network demanded, including on `main`, where a red CI skips a 
 - **Namespace or not.** `namespacelabels` is `true` when `runner.environment == 'self-hosted'` (how every
   workflow already tells a Namespace runner from a GitHub-hosted one). On Namespace the setup action mounts
   `/nix` and `~/.cache/nix` from the cache volume **itself**, so a job no longer mounts `/nix` first; Quick
-  and Static Checks still mount `~/.cache/ferretry-tsc` (and read that step's `cache-hit`) with their own cache
+  and Static Checks (a) (the only leg that runs tsc) still mount `~/.cache/ferretry-tsc` (and read that step's `cache-hit`) with their own cache
   step, and Performance Tests mounts nothing. No workflow or composite action uses another Nix installer, so the
   old and new layouts never share a store. Every other
   runner (GitHub-hosted Linux, macOS) gets the plain Determinate installer.

@@ -266,11 +266,20 @@ jobs:
   # same events as Quick, the whole tree. On Quick's runner they started only after its ~13 min of tests and added
   # ~105 s; here they finish while the tests run. An 8x16 with the limits they had there (three parts, four gates):
   # on a 4x8 typecheck's tsc (TypeScript 7) was OOM-killed on the 8 GB, with four gates at once AND with two.
+  #
+  # TWO LEGS of one job (`strategy.matrix.part: [a, b]`, as `quick-shards`): the id stays `static`, so `needs.static.result` is ONE answer,
+  # `success` only when both legs are, and `full`, `ready` and `full-status.sh` read it unchanged. Leg a = typecheck, then build (tsc
+  # alone on its runner); leg b = format and gates in a pool of two, then guards. `quick.sh --static --list` prints which part is in which
+  # leg and scripts/ci/static-split.test.ts holds this matrix, that list and the old one-job list to each other.
   static:
-    name: Static Checks
+    name: Static Checks (${{ matrix.part }})
     needs: [proof, local-proof]
     if: ${{ !(github.event.pull_request.base.ref == 'rebuild/5.0-after' && !startsWith(github.event.pull_request.head.ref, 'train/')) && (!cancelled() && contains(fromJSON('["success","skipped"]'), needs.local-proof.result) && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (((github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.pull_request.base.ref != 'rebuild/5.0-after' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/')))) || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'rebuild/5.0-after' && contains(github.event.pull_request.labels.*.name, 'ready') && !(contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))) && github.event.action != 'synchronize' && (github.event.action != 'labeled' || github.event.label.name == 'ready') && (github.event.action != 'edited' || github.event.changes.base != null)))) }}
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [a, b]
     permissions:
       contents: read
     runs-on:
@@ -284,9 +293,10 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
+      # Only leg a runs tsc, so only leg a mounts the cache (leg b has nothing to read or write there).
       - name: Mount the tsc cache
         id: cache
-        if: runner.environment == 'self-hosted'
+        if: runner.environment == 'self-hosted' && matrix.part == 'a'
         uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
         with:
           path: ~/.cache/ferretry-tsc
@@ -300,21 +310,22 @@ jobs:
         run: ./scripts/ci/check-base.sh
       - name: Run the static parts
         env:
-          # One part and one gate at a time: with parts 3 and gates 2, typecheck's tsc was OOM-killed (exit 137) on this
-          # 8x16 in 2 of 3 runs of train 16 (Dec 21), as with gates 4 on train 12. Static is off the critical path (the
-          # integration shards take ~45 min), so the serial ~8 min costs no wall time.
-          FY_CI_QUICK_PARALLEL: '1'
+          # Leg a (typecheck, build) runs one part at a time: with parts 3 and gates 2, typecheck's tsc was OOM-killed (exit 137)
+          # on this 8x16 in 2 of 3 runs of train 16 (Dec 21), as with gates 4 on train 12; tsc never runs beside another heavy
+          # part. Leg b has no tsc: its format (light) and gates run as a pool of 2, its guards alone after them. Gates stay one
+          # at a time inside the gates part.
+          FY_CI_QUICK_PARALLEL: ${{ matrix.part == 'b' && '2' || '1' }}
           FY_CI_GATE_PARALLEL: '1'
           # quick.sh derives FY_TSC_CACHE_DIR from $HOME, the directory mounted above, and on main empties it first.
           FY_CI_MAIN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '' }}
           FY_CI_CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
-        run: ./scripts/ci/in-devshell.sh ./scripts/ci/quick.sh --static
+        run: ./scripts/ci/in-devshell.sh ./scripts/ci/quick.sh --static --job ${{ matrix.part }}
       - name: Upload static part results
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: static-parts
+          name: static-parts-${{ matrix.part }}
           path: |
             coverage/ci/quick/hooks/
             coverage/ci/quick/static/

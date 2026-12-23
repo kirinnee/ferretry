@@ -25,6 +25,20 @@ elif [[ ${1:-} == --judge ]]; then
   judge_only=1
 fi
 
+# THE STATIC PARTS IN TWO LEGS (.github/workflows/ci.yaml `static`, matrix `part: [a, b]`; scripts/ci/static-split.test.ts holds the
+# lists below to the workflow). Leg a = typecheck then build (tsc alone: the only leg that mounts the tsc cache); leg b = format and
+# gates in a pool, then guards. `--static --list` prints one line per leg (`<leg>: <parts>`) and nothing else: no install, no run.
+# Every part is in exactly one leg; the legs together are the list `--static` ran before the split (format gates typecheck build guards).
+static_a_pool=()
+static_a_alone=(typecheck build)
+static_b_pool=(format gates)
+static_b_alone=(guards)
+if [[ ${1:-} == --static && ${2:-} == --list ]]; then
+  echo "a: ${static_a_pool[*]} ${static_a_alone[*]}"
+  echo "b: ${static_b_pool[*]} ${static_b_alone[*]}"
+  exit 0
+fi
+
 # FY_CI_QUICK_DRY_RUN=1 decides the scope and prints what this run WOULD run, then stops: no install, no test, no gate.
 dry_run=0
 [[ ${FY_CI_QUICK_DRY_RUN:-} == 1 ]] && dry_run=1
@@ -61,17 +75,43 @@ local_cap=${FY_CI_LOCAL_CAP:-2}
 # `typecheck` (the pre-commit typecheck hook: tsc, 11.7 GB with --checkers 2, 14.6 GB with its default 4), `build` and `guards` (config/static-tests.txt) run AFTER the pool, one at a time: guards opens the whole tree's
 # TypeScript program and build bundles the app, and beside the typecheck gate's tsc each got tsc OOM-killed on the
 # 8x16 (PR 1730 run 43860826531; trains 16 and 17, run 50938113692). All always run; none waits for another to pass.
-static_parts=(format gates)
-static_alone=(typecheck build guards)
+# `--static` alone (a local run, or a leg-less caller) runs both legs in turn: the pool first, then the alone parts, in the old order.
+static_parts=("${static_a_pool[@]}" "${static_b_pool[@]}")
+static_alone=("${static_a_alone[@]}" "${static_b_alone[@]}")
+# run_static [a|b]: one leg, or (no argument) the whole list. Each directory keeps its own results.tsv; an empty pool is not run.
 run_static() {
-  local status=0
-  ./scripts/ci/parallel.sh coverage/ci/quick/static "${limit}" ./scripts/ci/quick.sh --part -- "${static_parts[@]}" || status=1
-  ./scripts/ci/parallel.sh coverage/ci/quick/static/guards 1 ./scripts/ci/quick.sh --part -- "${static_alone[@]}" || status=1
+  local leg=${1:-} status=0
+  local -a pool alone
+  case "${leg}" in
+  a) pool=("${static_a_pool[@]}") alone=("${static_a_alone[@]}") ;;
+  b) pool=("${static_b_pool[@]}") alone=("${static_b_alone[@]}") ;;
+  *) pool=("${static_parts[@]}") alone=("${static_alone[@]}") ;;
+  esac
+  if [[ ${#pool[@]} -gt 0 ]]; then
+    ./scripts/ci/parallel.sh coverage/ci/quick/static "${limit}" ./scripts/ci/quick.sh --part -- "${pool[@]}" || status=1
+  fi
+  if [[ ${#alone[@]} -gt 0 ]]; then
+    ./scripts/ci/parallel.sh coverage/ci/quick/static/guards 1 ./scripts/ci/quick.sh --part -- "${alone[@]}" || status=1
+  fi
   return "${status}"
 }
 if [[ ${1:-} == --static ]]; then
-  [[ ${dry_run} == 1 ]] && echo "DRY RUN static parts: ${static_parts[*]} ${static_alone[*]}" && exit 0
-  run_static
+  static_leg=""
+  if [[ ${2:-} == --job ]]; then
+    static_leg=${3:?usage: quick.sh --static [--job <a|b>]}
+    [[ ${static_leg} == a || ${static_leg} == b ]] || { echo "❌ quick.sh --static --job takes a or b, got ${static_leg}" >&2 && exit 2; }
+  elif [[ -n ${2:-} ]]; then
+    echo "❌ quick.sh --static takes --list or --job <a|b>, got ${2}" >&2 && exit 2
+  fi
+  if [[ ${dry_run} == 1 ]]; then
+    case "${static_leg}" in
+    a) echo "DRY RUN static parts: ${static_a_pool[*]} ${static_a_alone[*]}" ;;
+    b) echo "DRY RUN static parts: ${static_b_pool[*]} ${static_b_alone[*]}" ;;
+    *) echo "DRY RUN static parts: ${static_parts[*]} ${static_alone[*]}" ;;
+    esac
+    exit 0
+  fi
+  run_static "${static_leg}"
   exit $?
 fi
 
