@@ -588,9 +588,11 @@ const remoteRefs = (w: World): string =>
 /** A repository with the real pre-push hook installed, one public commit on origin, and a home that holds COPIED. */
 const hooked = (): { w: World; base: string } => {
   const w = world();
-  homeFile(w, '.claude/CLAUDE.md', `${COPIED}\n`);
+  homeFile(w, '.claude/CLAUDE.md', `${COPIED}\n# ${COPIED}\n`);
   const base = commit(w, { 'README.md': 'hello\n' });
   realPush(w);
+  git(w, 'add', '-A');
+  git(w, 'commit', '-q', '-m', 'the hook config');
   expect(push(w, '-q', 'origin', 'main').code).toBe(0);
   return { w, base };
 };
@@ -630,7 +632,9 @@ test('REAL push: a commit without a parent, and a push by address, are judged (t
   expect(byAddress.out).toContain('dirty.md:1');
   git(w, 'reset', '-q', '--hard', 'HEAD~1');
   commit(w, { 'fine.md': 'a perfectly ordinary and original sentence about nothing\n' });
-  expect(push(w, '-q', w.bare, 'HEAD:refs/heads/tmp/addr-ok').code).toBe(0);
+  const ok = push(w, w.bare, 'HEAD:refs/heads/tmp/addr-ok');
+  expect(ok.code).toBe(0);
+  expect(ok.out).toContain('Passed');
 });
 
 test('REAL push: the message of a pushed tag and a message line that starts with # are judged', () => {
@@ -640,13 +644,13 @@ test('REAL push: the message of a pushed tag and a message line that starts with
     { 'a.md': 'an ordinary file with entirely harmless words in it\n' },
     'a short and harmless subject',
   );
-  git(w, 'tag', '-a', '-m', `release\n\n${COPIED}`, 'v1', clean);
+  git(w, 'tag', '-a', '--cleanup=verbatim', '-m', `release\n\n${COPIED}`, 'v1', clean);
   const tag = push(w, 'origin', 'v1');
   expect(tag.code).not.toBe(0);
   expect(tag.out).toContain('tag-message:3');
   expect(remoteRefs(w)).not.toContain('refs/tags/v1');
   noLeak(tag);
-  git(w, 'tag', '-a', '-m', `# release\n\n# ${COPIED}`, 'v2', clean);
+  git(w, 'tag', '-a', '--cleanup=verbatim', '-m', `release\n\n# ${COPIED}`, 'v2', clean);
   expect(push(w, 'origin', 'v2').code).not.toBe(0);
   git(w, 'tag', '-d', 'v1', 'v2');
   const hashed = commit(
@@ -687,13 +691,15 @@ test('a home folder that cannot be read is said; a ref to a plain file object is
   })
     .stdout.toString()
     .trim();
-  const run = guard(w, ['--push', 'origin'], { stdin: refLine('refs/heads/x', blob, 'refs/heads/x') });
-  expect(run.code).toBe(2);
+  const plain = guard(w, ['--push', 'origin'], { stdin: refLine('refs/heads/x', blob, 'refs/heads/x') });
+  expect(plain.code).toBe(2);
+  expect(plain.out).toContain('which cannot be judged');
+  const run = guard(w, ['--staged']);
   expect(run.out).toContain('not compared: ~/.claude/hooks (cannot be read)');
   expect(base).not.toBe('');
   const file = join(dirname(w.repo), 'MSG2');
   put(file, `fix: something small\n\n# ------------------------ >8 ------------------------\n${COPIED}\n`);
   expect(guard(w, ['--message-file', file]).code).toBe(0);
-  put(file, `fix: ${COPIED}\n\n# ------------------------ >8 ------------------------\n`);
+  put(file, `${COPIED}\n\n# ------------------------ >8 ------------------------\n`);
   expect(guard(w, ['--message-file', file]).code).toBe(1);
 });
