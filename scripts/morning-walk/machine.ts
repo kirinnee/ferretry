@@ -692,6 +692,69 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           'Which colour?',
         ]);
         api.seen(`same command from the host: exit ${host.code} ${flat(host.out + host.err).slice(0, 260)}`);
+        // (3b) the question with its buttons: in that ferret's chat above the text box, under "Waiting on you", and in 'fy ask'
+        await sleep(6000);
+        const asks = await rig.fy(m, ['ask']);
+        api.seen(`host 'fy ask' lists: exit ${asks.code} ${flat(asks.out + asks.err).slice(0, 300)}`);
+        await rig.sayAs(m, asker, 'RUN: fy ask');
+        await sleep(8000);
+        rig.log(`the ferret's own 'fy ask': ${flat(toolResultsOf(transcriptOf(m, asker)).at(-1) ?? '').slice(0, 300)}`);
+        await openChat(rig, desk, m, 'Words Asker');
+        await sleep(3500);
+        await dump(rig, desk, 'chat with the buttons question');
+        const withButtons = await bodyText(desk);
+        api.check(
+          /Blue/u.test(withButtons) && /Green/u.test(withButtons),
+          'the question with its two buttons stands in the ferret chat (Blue and Green)',
+        );
+        api.picture(await rig.shot(desk, 'S4W-chat-buttons'));
+        await phone.page.goto(desk.page.url(), { waitUntil: 'domcontentloaded' });
+        await sleep(4000);
+        api.picture(await rig.shot(phone, 'S4W-chat-buttons'));
+        const waitingLink = desk.page.getByText('Waiting on you', { exact: false }).first();
+        await waitingLink
+          .click({ timeout: 6000 })
+          .catch(e => rig.log(`Waiting on you click: ${String(e).slice(0, 100)}`));
+        await sleep(3500);
+        await dump(rig, desk, 'Waiting on you');
+        api.check(
+          /Which colour|Badge colour/u.test(await bodyText(desk)),
+          "the question is also under 'Waiting on you'",
+        );
+        api.picture(await rig.shot(desk, 'S4W-waiting-on-you'));
+        await openChat(rig, desk, m, 'Words Asker');
+        await sleep(2500);
+        await desk.page
+          .getByRole('button', { name: 'Blue', exact: true })
+          .last()
+          .click({ timeout: 8000 })
+          .catch(async () => {
+            await desk.page
+              .getByText('Blue', { exact: true })
+              .last()
+              .click({ timeout: 6000 })
+              .catch(e => rig.log(`Blue click: ${String(e).slice(0, 100)}`));
+          });
+        await sleep(5000);
+        api.picture(await rig.shot(desk, 'S4W-chat-after-click'));
+        const buttonsGot = await rig.waitFor(
+          'the ferret to get the click',
+          () => userTurnsOf(m, asker).some(t => /chose\s+Blue|Blue/u.test(t) && /owner answered|chose/iu.test(t)),
+          60_000,
+          1500,
+        );
+        const clicks = userTurnsOf(m, asker).filter(t => /owner answered|chose/iu.test(t) && /Blue/u.test(t)).length;
+        api.check(
+          buttonsGot && clicks === 1,
+          `one click answered: the ferret got "Blue" exactly once (found ${clicks})`,
+        );
+        rig.log(
+          `asker turns mentioning chose/answered: ${JSON.stringify(
+            userTurnsOf(m, asker)
+              .filter(t => /owner answered|chose/iu.test(t))
+              .map(t => t.slice(0, 200)),
+          )}`,
+        );
         // (4) the instructions the daemon gave this ferret
         const home = join(m.home, 'state', 'claude-code', 'agent-homes', asker);
         const doc = (() => {
