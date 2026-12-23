@@ -4,7 +4,7 @@
  * Claude is a STAND-IN (scripts/morning-walk/standin.ts): every result says so.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Glob } from 'bun';
 import { type Machine, type Phone, type Rig, type StepApi, flat, runWalk, sleep } from './rig.ts';
@@ -1309,6 +1309,77 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           );
         } finally {
           model.stop(true);
+        }
+      },
+    );
+
+  // ── S40: a device code raised the way a ferret raises it (4525 window by itself, 4527 under Needs an answer) ───────────────────
+  if (wanted('S40'))
+    await rig.step(
+      'S40',
+      `DEVICE CODE: sign-in window opens by itself, the code stands under Needs an answer (${STANDIN})`,
+      async api => {
+        const id = await rig.startFerret(m, { name: 'Code Asker', brief: 'Wait for instructions.' });
+        api.check(await waitReady(rig, m, id), `ferret ${id} is up`);
+        await sleep(5000);
+        const dir = join(m.parent, 'ghshim');
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(
+          join(dir, 'gh.js'),
+          "console.log('! First copy your one-time code: WXYZ-1234');\nconsole.log('Open this URL to continue in your web browser: https://github.com/login/device');\nsetTimeout(() => {}, 600000);\n",
+        );
+        try {
+          symlinkSync(process.execPath, join(dir, 'gh'));
+        } catch {
+          /* exists */
+        }
+        const probe = join(import.meta.dir, 'mcp-call.ts');
+        const out1 = join(dir, 'schemas.txt');
+        await rig.sayAs(
+          m,
+          id,
+          `RUN: sh -c 'cd ${m.project}; bun ${probe} list terminal_open,terminal_send,terminal_read,sign_in > ${out1} 2>&1'`,
+        );
+        await rig.waitFor(
+          'schemas',
+          () => existsSync(out1) && readFileSync(out1, 'utf8').includes('MCP tools'),
+          60_000,
+          1000,
+        );
+        rig.log(`mcp schemas: ${flat(readFileSync(out1, 'utf8')).slice(0, 3500)}`);
+        const stepsFile = process.argv.includes('--steps')
+          ? process.argv[process.argv.indexOf('--steps') + 1]
+          : undefined;
+        if (stepsFile === undefined) return;
+        const steps = readFileSync(stepsFile, 'utf8').replaceAll('GHSHIM', dir);
+        const sf = join(dir, 'steps.json');
+        writeFileSync(sf, steps);
+        const out2 = join(dir, 'flow.txt');
+        await rig.sayAs(
+          m,
+          id,
+          `RUN: sh -c 'cd ${m.project}; bun ${probe} file ${sf} > ${out2} 2>&1; echo FLOWDONE >> ${out2}'`,
+        );
+        await rig.waitFor(
+          'flow',
+          () => existsSync(out2) && readFileSync(out2, 'utf8').includes('FLOWDONE'),
+          150_000,
+          1500,
+        );
+        rig.log(`mcp flow: ${flat(readFileSync(out2, 'utf8')).slice(0, 3500)}`);
+        await sleep(4000);
+        for (const p of both) {
+          await p.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/`, { waitUntil: 'domcontentloaded' });
+          await sleep(2500);
+          api.seen(`[${p.tag}] window by itself? page text: ${flat(await bodyText(p)).slice(0, 700)}`);
+          api.picture(await rig.shot(p, 'S40-window'));
+        }
+        for (const p of both) {
+          await p.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`, { waitUntil: 'domcontentloaded' });
+          await sleep(3500);
+          const t = flat(await bodyText(p));
+          api.seen(`[${p.tag}] agenda first view: ${t.slice(t.indexOf('Requests'), t.indexOf('Requests') + 500)}`);
+          api.picture(await rig.shot(p, 'S40-agenda'));
         }
       },
     );
