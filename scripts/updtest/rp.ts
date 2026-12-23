@@ -625,6 +625,57 @@ if (ROWS.includes('xl')) {
   for (const b of burners) b.kill();
 }
 
+// ================= r5: stop, resume, Restart CLI, daemon restart in the middle of a turn — what the state says, second by second
+if (ROWS.includes('r5')) {
+  out('\n=== ROW 5: Codex — state (record state / turnState) while a turn is interrupted');
+  await stopDaemon('SIGTERM');
+  const u5 = await startDaemon('rp5', TREE);
+  proxyOn();
+  await sleep(14_000);
+  const turnOf = (id: string): string => { try { const d = JSON.parse(readFileSync(join(HOME, 'state/ferrets/sessions', id, 'state.json'), 'utf8')) as Record<string, unknown>; return String(d.turnState ?? '-'); } catch { return 'nofile'; } };
+  const replies = (id: string): number => (transcript(id).match(/SYNTHETIC-REPLY/g) ?? []).length;
+  const watch = async (label: string, id: string, secs: number, baseReplies: number): Promise<void> => {
+    const tl: string[] = [];
+    let needs = 0;
+    let replyAt = -1;
+    let calmAt = -1;
+    for (let s = 0; s <= secs; s += 2) {
+      const st = String((await call('GET', `/v1/ferrets/${id}`).catch(() => ({ json: { state: 'daemon-away' } }))).json?.state);
+      const ts = turnOf(id);
+      if (ts === 'needs-input') needs++;
+      if (replyAt < 0 && replies(id) > baseReplies) replyAt = s;
+      if (replyAt >= 0 && calmAt < 0 && ts !== 'working' && st !== 'working') calmAt = s;
+      if (s % 4 === 0) tl.push(`${s}s ${st}/${ts}`);
+      await sleep(2000);
+    }
+    out(`  ${label}: ${tl.join(' | ')}`);
+    out(`  ${label}: samples saying needs-input (waiting) while no question was asked: ${needs}; reply seen at ${replyAt} s; state back to idle/your-turn at ${calmAt} s (${replyAt >= 0 && calmAt >= 0 ? calmAt - replyAt : 'n/a'} s after the reply); replies now ${replies(id)}`);
+  };
+  out(`  daemon ready=${u5.ready}`);
+  // a) Stop then resume in the middle of a turn
+  const a = await startCodex('R5-stop', 'SLOW25 hi');
+  await sleep(6000);
+  out(`  stop mid-turn: ${(fy(TREE, ['stop', a]).out + '').replace(/\s+/g, ' ').slice(0, 100)}`);
+  await watch('after Stop', a, 14, 0);
+  out(`  resume: ${(fy(TREE, ['resume', a]).out + '').replace(/\s+/g, ' ').slice(0, 100)}`);
+  await watch('after resume', a, 50, replies(a));
+  // b) Restart CLI mid-turn
+  const b = await startCodex('R5-restart', 'SLOW25 hi');
+  await sleep(6000);
+  out(`  Restart CLI mid-turn: ${(fy(TREE, ['restart', b]).out + '').replace(/\s+/g, ' ').slice(0, 120)}`);
+  await watch('after Restart CLI', b, 50, 0);
+  // c) daemon restart mid-turn
+  const c = await startCodex('R5-daemon', 'SLOW25 hi');
+  await sleep(6000);
+  proxyOff();
+  await stopDaemon('SIGTERM');
+  const u5b = await startDaemon('rp5b', TREE);
+  proxyOn();
+  out(`  daemon restarted mid-turn (ready=${u5b.ready})`);
+  await watch('after the daemon restart', c, 50, 0);
+  proxyOff();
+}
+
 out('\nRP DONE');
 model.stop(true);
 proxyOff();
