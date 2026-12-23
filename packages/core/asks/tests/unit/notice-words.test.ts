@@ -16,6 +16,7 @@ describe('noticeWordFaults', () => {
 
   test('a name that holds one of our words, and a context the app reads as data, are no fault', () => {
     expect(noticeWordFaults({ ...GOOD, why: 'It moves to claude-b-wrapper now.' })).toEqual([]);
+    expect(noticeWordFaults({ ...GOOD, title: 'Approve the plugin hooks-demo?' })).toEqual([]);
     expect(noticeWordFaults({ ...GOOD, context: '{"until":"2026-12-18T10:00:00.000Z"}' })).toEqual([]);
   });
 
