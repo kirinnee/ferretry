@@ -30,7 +30,7 @@ sections below still describe the 4.x pipeline in places; on the 5.0 tree the di
   the unit groups and the repository tooling's `scripts-N` parts that `config/test-groups.json` gives its job (`quick.sh --job <a|b>`: 13 unit groups
   split by package, 3 scripts parts dealt by measured seconds, none over 780 s); the judge downloads both jobs' reports and runs the coverage
   ledger over every `lib/` directory at any depth, the guarantee proof and the parity ticks (`quick.sh --judge`) and is red when a shard was.
-- **Static Checks** on exactly the same events, BESIDE Quick (`quick.sh --static`): treefmt, every
+- **Static Checks** (two legs, `Static Checks (a)` typecheck, build, then guards and `(b)` format + gates; one job id, so `needs.static.result` is one answer; `quick.sh --static --job <a|b>`, `--static --list` prints the legs, `scripts/ci/static-split.test.ts` holds the matrix, the list and the old one-job list to each other) on exactly the same events, BESIDE Quick: treefmt, every
   pre-commit hook (typecheck of every workspace package, `scripts/` and the v4 to v5 converter `migration/v4-to-v5` (so a contract export a pull request deletes fails THAT pull request, not the later Migration run), the 5.0 checks through
   `scripts/validate/rebuild-checks.sh`), and the build part (Nix `fy` + `fyd`, the Worker rehearsals once
   ported, the app bundle once it has a build script), and the `guards` part: the repository-tooling tests that open
@@ -136,12 +136,13 @@ Adding any other label uses its own concurrency group, so it cannot cancel a run
 | -------------------------------------------------------- | ------------------- | ---------------------------------- | ------------------------------------------------------------ |
 | Quick Shards (a), (b)                                    | Namespace 8x16 x2   | Namespace 8x16 x2; dispatch picks  | 13 unit groups + 3 scripts parts, three side by side per job |
 | Quick Checks (the judge)                                 | Namespace 4x8       | GitHub                             | merges both shards' reports: unit ledger, guarantees, ticks  |
-| Static Checks                                            | Namespace 8x16      | Namespace 8x16                     | format, every pre-commit gate, build checks                  |
+| Static Checks (a) 8x16, (b) 4x8                          | Namespace 8x16, 4x8 | Namespace 8x16, 4x8                | a: typecheck, build, guards; b: format, every other gate     |
 | Integration Shards (a), (b), (c), (d)                    | Namespace 8x16 x4   | Namespace 8x16 x4                  | 24 groups, six side by side per part                         |
 | Integration Tests (the judge)                            | Namespace 4x8       | GitHub                             | merges the four parts: integration ledger, guarantees        |
 | Counter Gates                                            | GitHub              | GitHub                             | the count gates (0.6 min): no Namespace core                 |
 | Full Gates                                               | GitHub              | GitHub                             | both Knip checks and route agreement (4 vCPU / 16 GB)        |
-| Compile Binaries + SIT                                   | Namespace 2x4       | GitHub                             | cross-compile, upload the binaries, then SIT on those bytes  |
+| Compile Binaries                                         | Namespace 2x4       | GitHub                             | cross-compile and upload the binaries (~110 s)               |
+| SIT (a), (b)                                             | Namespace 2x4 x2    | GitHub                             | SIT on the downloaded binaries, one half of the files each   |
 | E2E shards                                               | Namespace 2x4       | GitHub                             | journeys and advisory policy as before                       |
 | PWA Settings / Gallery                                   | Namespace 2x4 / 4x8 | GitHub                             | existing geometry assertions and evidence                    |
 | Realworld Tests (advisory, nightly only)                 | not run             | Namespace 8x16 (nightly, dispatch) | machine budgets on a quiet dedicated VM                      |
@@ -195,8 +196,8 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   first. The contention rule still holds - no test budget is raised to make room for other work - and is now met by
   RUNNER, not by ordering: the static parts (format/gates/build, `nice -n 10`) run in their own `Static Checks` job,
   so Quick's 8x16 runs only the unit groups and the scripts tests, three at a time (six, then four, OOM-killed a unit group on 2026-12-20; the `ferrets` unit group alone peaks near 7.9 GB). Static
-  Checks is an 8x16 with three parts and four gates at a time, as on Quick's runner before (on a 4x8 the TypeScript 7
-  tsc was OOM-killed with four gates and with two). The first 8x16
+  Checks is an 8x16 leg and a 4x8 leg: (a) runs the typecheck and then the build (which carries the Nix install bundle and the four Worker dry-runs), one at a time (tsc never beside another part); (b) runs format and the gates as a pool of two (the gates one at a time); the guards are in leg (a), after the build: the first CI run showed that on a 4x8 the whole-tree guards test hit its 180 s timeout with an OOM kill (the TypeScript 7
+  tsc was OOM-killed on a 4x8 with four gates and with two). The first 8x16
   run doubled the archive unit test from 3.819 to 8.371 seconds when gates shared its cores; that is why they moved
   instead of interleaving. Quick's summary names each group's slowest test and duration from JUnit, with
   `unit-timings.tsv` in the part artifact.
@@ -454,17 +455,20 @@ run ...` with one `run` / `skip` line per plugin and why, or `CI scope: FULL - <
   "missing" from the other tier's report. Strict mode (`--strict`, which also checks the rows of still-pending
   packages) is required: `quick.sh` and `integration.sh` both pass it, and `check.ts guarantees --strict` passes it to
   `guarantee-owner` too.
-- **Strict guarantee report.** The `Strict Guarantees` job (needs Quick and Integration, so only on the full set's
-  events, and after a red test job too) downloads the `coverage-unit`, `coverage-scripts` and `coverage-int` artifacts and runs
+- **Strict guarantee report.** It is the last STEP of the `Integration Tests` judge (it was a job of its own, `Strict Guarantees`, which paid a runner start,
+  a checkout and a Nix install of ~48 s after the judge). The judge needs Quick and the shards, so it runs on the full set's
+  events only, and the step runs after a red test job too (`if: !cancelled()`). Both report downloads carry `if: !cancelled()` too (a step with no `if:` is skipped once the ledger failed, and the count would list every unit-proved row as missing). The step is blocking while the one switch `FY_STRICT_GUARANTEES_BLOCKING` is `true` (`continue-on-error: ${{ env.FY_STRICT_GUARANTEES_BLOCKING != 'true' }}`, as the old job had): a red count turns the judge red, so `gh run rerun --failed` runs it again and heals a dropped download, and merge-18, redjobs and the train report see the job. The nightly guard reads `int-after.yaml`'s own `Integration Tests` job, which has no count. The step's OUTCOME is also the judge's job output
+  `strict`, and `full-status.sh` accepts only the literal word `success` of that output (a second lock) —
+  empty, `skipped`, `cancelled`, `failure`, or a judge that never reached the step is red, with a sentence of its own. It uses the `coverage-unit`, `coverage-scripts` and the merged `coverage-int` reports and runs
   `bun scripts/ci/strict-guarantees.ts` over all three at once, with `--strict` and no `--tier`: a passing
   id-named test in either tier proves a row, a skipped or failed one does not. The job summary shows the miss count and
   the ids by owner. It counts EVERY finding of `guarantees --strict` and `guarantee-owner --strict` (none filtered): a
   kept row whose id tests all sit outside its owner's suite, and an enforcer symbol in the row that resolves to nothing
   in the owner or a contract it consumes, count too, so a count of 0 is exactly what the flip needs. A row with several
   findings is one row in the count, and a multi-id title (`P23 P53 …`) proves each of its ids. The one switch is
-  `FY_STRICT_GUARANTEES_BLOCKING` in the workflow `env` of `ci.yaml`, and both the job and `full-status.sh` read it:
-  it is `'true'` now, so a miss fails the job and the `Full CI` verdict judges the job like every other one; at `'false'`
-  the job would only report, and the verdict would accept it whatever it ended as (a failed setup step or the timeout
+  `FY_STRICT_GUARANTEES_BLOCKING` in the workflow `env` of `ci.yaml`, and both the step and `full-status.sh` read it:
+  it is `'true'` now, so a miss fails the step and the `Full CI` verdict judges the output like every other result; at `'false'`
+  the step would only report, and the verdict would accept it whatever it ended as (a failed setup step or the timeout
   included). The flip was ONE change that took the count to 0, per `docs/rebuild/merge-bar.md` line 1, and did three
   things together: set the switch to `'true'`, added `--strict` to the per-tier `guarantees` checks (`quick.sh`,
   `integration.sh`), and added `--strict` to `guarantee-owner` (which `check.ts guarantees` in `quick.sh` runs with it).
@@ -531,13 +535,14 @@ budget, written here and held by `scripts/test/ci-sets.ts`:
 | ---------------------------------------- | ------ | --------------- |
 | `Quick Shards (a)`, `(b)`: 2 x 8x16      | 16     | ~8 min          |
 | `Integration Shards (a)`–`(d)`: 4 x 8x16 | 32     | ~13 min         |
-| `Static Checks`: 1 x 8x16                | 8      | ~5 min          |
-| `Compile Binaries + SIT`: 1 x 2x4        | 2      | a few minutes   |
-| **Total at t=0**                         | **58** | of 64 (6 spare) |
+| `Static Checks (a)`: 1 x 8x16            | 8      | ~3.5 min        |
+| `Static Checks (b)`: 1 x 4x8             | 4      | ~3.5 min        |
+| `Compile Binaries`: 1 x 2x4              | 2      | ~2 min          |
+| **Total at t=0**                         | **62** | of 64 (2 spare) |
 
-Everything else holds **no Namespace core at t=0**: `Counter Gates` (0.6 min) and `Full Gates` (0.8 min) are GitHub-hosted `ubuntu-latest` on
+When `Compile Binaries` ends (~110 s) its 2 cores are free and the two SIT halves (`SIT (a)`, `SIT (b)`: 2x4 each, 4 cores) take them: 60 + 4 = **64 of 64** from then until Static (~4 min) and the Quick shards end. There is no spare core in that window: a job that also asks for Namespace cores there waits. Who waits is Namespace's queue order, which this repo has not measured: a foreign cheap run (Quick shards 2 x 8x16, Static 8x16 + 4x8) asking after ~112 s waits behind the halves; one asking inside the first ~110 s can, if the queue is strictly first-asked-first, hold the halves back until the round's Static (a) ends (~225 s), which costs the round 0 to 40 s of its gain, never more than before the SIT split. Moving Static (b) later does not change this (the window is 64 of 64 either way), so it stays at t=0. The Static split adds 4 cores (it was 58) and no more, because leg (b) is a 4x8: two 8x16 legs would make 66, and the last job to ask would wait ~8 minutes for a Quick shard's cores, which loses all the split gained. A 4x8 (8 GB) did NOT hold leg (b) with the guards in it (first CI run 2026-12-23: 425 s, the guards' whole-tree test timed out at 180 s, one OOM kill, peak 7382 of 8000 MB), so the guards moved to leg (a), still not to an 8x16 for (b); `static-report.sh` prints the seconds of each part and the job's peak memory on every run. Everything else holds **no Namespace core at t=0**: `Counter Gates` (0.6 min) and `Full Gates` (0.8 min) are GitHub-hosted `ubuntu-latest` on
 every event; `Performance Tests` (a 4x8) does not start on a pull request while `FY_TRAIN_PERF_BLOCKING` is not `'true'` (`perf-scope` answers
-`run=false`), and if the owner flips it the root asks for 62 of 64. The judges (`Quick Checks`, `Integration Tests`, `Strict Guarantees`: 4x8 each) start
+`run=false`), and if the owner flips it the root asks for 66 of 64 (it was 62 of 64 before the Static split), so that flip needs a core back first. The judges (`Quick Checks`, `Integration Tests`: 4x8 each) start
 only after the shards they read have freed their cores. **One rule for the cutter: no `full-ci` label on a feature pull request while a root runs**, because
 that is the only other consumer of 8x16 cores. Adding a job to the root, or growing a part to a seventh stream, is a change to this table first.
 
@@ -607,7 +612,7 @@ about **how a missing runner is read**, never about spending: every macOS job as
 | **Release tag** (`cd.yaml`) | red; nothing is published                                                          | re-queued up to 3 times, then red, saying the runner was unavailable                           |
 
 The Linux jobs are never softened: `Smoke linux-x64-baseline`, `Smoke linux-arm64`, `Unit`/`Integration`
-Tests and SIT (a step of `Compile Binaries + SIT`) stay required within every full set. The Linux leg of `Harness Contract`
+Tests and SIT (the job `SIT`, two halves) stay required within every full set. The Linux leg of `Harness Contract`
 keeps its unmasked result inside the advisory Realworld workflow.
 
 - **Smoke is one reusable workflow, `smoke-darwin.yaml`.** `ci.yaml` (needs `compile`) and `cd.yaml`
@@ -709,7 +714,7 @@ main](#proof-reuse-on-main)).
 | `proof`                                | Proof Reuse                            | every event that runs anything: `proof-reuse.sh` answers `proved=true\|false` (always `false` off `main`); GitHub, no Nix; [Proof reuse on main](#proof-reuse-on-main)                                                                                                                            |
 | `quick-shards`                         | Quick Shards (a), (b)                  | `quick.sh --job <a\|b>`: that job's unit groups and scripts parts, three side by side on an 8x16; uploads `coverage-quick-<part>`                                                                                                                                                                 |
 | `quick`                                | Quick Checks                           | `quick.sh --judge`: downloads both shards' reports, then the unit ledger and the guarantee/tick proofs; red when a shard was                                                                                                                                                                      |
-| `static`                               | Static Checks                          | `quick.sh --static`: format, gates, Nix install bundle, four Worker dry-runs, PWA build, whole-tree guards                                                                                                                                                                                        |
+| `static`                               | Static Checks (a), (b)                 | `quick.sh --static --job <a\|b>`: (a) typecheck, build (the build part runs the Nix install bundle and four Worker dry-runs), whole-tree guards; (b) format, gates; uploads `static-parts-<a\|b>`                                                                                                 |
 | `folder`                               | Folder Checks                          | `node-proof-folder.sh`: One Folder, the composition guard and the size/churn check against the pull request body; the train head into `rebuild/5.0-after` only; GitHub, Nix, no Namespace cores; a report, not part of Full CI                                                                    |
 | `perf-scope`                           | Perf Scope                             | does this push reach any perf test? GitHub, before the perf runner is requested; a push to `main` answers "all" in seconds with no Nix ([below](#performance-tests-report-only-on-prs-blocking-on-main))                                                                                          |
 | `perf`                                 | Performance Tests                      | `test.sh perf`: the speed/size budgets on their own runner; report-only on a PR, blocking on `main`; `needs` `perf-scope` and skips a pull request that reaches no perf test ([below](#performance-tests-report-only-on-prs-blocking-on-main))                                                    |
@@ -720,7 +725,8 @@ main](#proof-reuse-on-main)).
 | `int-shards`                           | Integration Shards (a)–(d)             | `integration.sh shards <part>`: the six groups of that part side by side on an 8x16                                                                                                                                                                                                               |
 | `int`                                  | Integration Tests                      | `integration.sh ledger`: merges the four parts and judges their 100% ledger, the guarantees and the parity ticks                                                                                                                                                                                  |
 | `full-gates`                           | Full Gates                             | both Knip checks and route agreement, serially (format runs in Quick only)                                                                                                                                                                                                                        |
-| `compile`                              | Compile Binaries + SIT                 | compile, list and upload the binaries, then check `dist/bin` against its manifest and run SIT against those very files                                                                                                                                                                            |
+| `compile`                              | Compile Binaries                       | compile, list and upload the binaries, then check `dist/bin` against its manifest (~110 s); the smokes and `sit` hang on it                                                                                                                                                                       |
+| `sit`                                  | SIT (a), (b)                           | `test.sh sit <a\|b>`: download `cli-binaries` (held to the manifest), run one half of the SIT files (`scripts/ci/sit-halves.ts`, dealt by `config/sit-seconds.tsv`); `needs.sit.result` is one answer, only `success` passes `Full CI`                                                            |
 | `smoke`                                | Smoke linux-\*                         | both Linux targets                                                                                                                                                                                                                                                                                |
 | `smoke-darwin`                         | Smoke darwin-arm64                     | reusable smoke and existing owner skip/advisory policy                                                                                                                                                                                                                                            |
 | `pwa-relevance`                        | PWA Relevance                          | does this pull request change anything the PWA browser gate reads (`pwa-relevance.sh`); GitHub, no Nix                                                                                                                                                                                            |
@@ -838,13 +844,14 @@ Notable details:
   issue; the rerun's coverage is merged into the ledger before the 100% gate reads it. Any failure
   not on the list, or any error Bun reports outside a test, stays red. The rules are in
   [Testing](../testing/index.md#flaky-tests-and-the-quarantine).
-- **SIT runs against the artifact, not a rebuild.** SIT is the last steps of `compile`: it
-  runs `scripts/ci/test.sh sit` on `dist/bin` after the manifest is written, uploaded and checked
-  again, so it tests the very bytes that were uploaded as `cli-binaries` and never a rebuild — which
-  is what makes it a black-box test of the shipped thing. It was a job of its own (an instance, a
-  queue wait and a ~25-35 s artifact download for ~1-2 min of tests); folding it in removes all three. The cost is that
-  `smoke` and `smoke-darwin` (needs `compile`) now start after SIT passes, not beside it. The scripts
-  restore the executable bit the artifact download drops.
+- **SIT runs against the artifact, not a rebuild, in two halves.** SIT is the job `sit` (matrix `a`, `b`; `needs.sit.result` is the aggregate of both, and `full-status.sh`
+  takes only the literal word `success`: a missing, empty, skipped or cancelled `sit` is red): each leg downloads `cli-binaries` (held to the manifest by `.github/actions/download-binaries`, the
+  same download the smokes do) and runs `scripts/ci/test.sh sit <half>`, so it tests the very bytes that were uploaded and never a rebuild, which is what makes it a black-box test of the
+  shipped thing. The halves are dealt by `scripts/ci/sit-halves.ts` (longest file first to the lighter half) on GitHub's own seconds of three green train rounds
+  (`config/sit-seconds.tsv`); `scripts/ci/sit-halves.test.ts` proves the halves together are the whole SIT list, share no file, and that the list is what Bun collects with `bunfig.sit.toml`.
+  History: SIT was a job of its own, then (2026-12) the last step of `compile` (it was ~1-2 min of tests behind a ~25-35 s download), and grew to ~230 s of one bun process on a 2x4
+  after the upload, with `smoke` and `smoke-darwin` waiting behind it; it is a job again, as two halves. `compile` now ends ~110 s in and the smokes start beside SIT. A whole-tier
+  run (`test.sh sit`, a local run) still runs every file in one process. The scripts restore the executable bit the artifact download drops.
 - **The Codex SIT runs on the one pinned Codex, and a missing one fails.** The SIT tests of `packages/plugins/codex` launch the release named by
   `CODEX_SIT_BINARY` and used to SKIP (exit 0) where it was unset, so a green SIT said nothing about Codex on the test servers or on GitHub.
   `config/codex-pin.json` pins the release (version, npm platform tarball URL, SHA-256, the one member to unpack);
@@ -1003,7 +1010,7 @@ A status is only a claim; rule f reads the run behind it. The decision is
 `Proof reuse: YES - tree <T> passed the full set in <run url> (PR #N head <H>)` or
 `Proof reuse: NO - <reason>. Every job runs.`
 
-**What a yes skips.** Every expensive job — `quick`, `int`, `strict-guarantees`, `full-gates`, `compile`, `smoke`, `smoke-darwin` (**not** `perf`: it always runs on `main`, see [Performance Tests](#performance-tests-report-only-on-prs-blocking-on-main)) — has
+**What a yes skips.** Every expensive job — `quick`, `int`, `full-gates`, `compile`, `smoke`, `smoke-darwin` (**not** `perf`: it always runs on `main`, see [Performance Tests](#performance-tests-report-only-on-prs-blocking-on-main)) — has
 `proof` in its `needs` and `!(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true')` in its `if` — **reuse only a SEALED yes**. `full-pending` is untouched (already
 pull-request only). `proof` itself carries `quick`'s event guard, so an unrelated label or a retitle still runs no job.
 **A failed proof job must not skip tests**, so a job that had no status function now starts with
@@ -1321,7 +1328,7 @@ hung inside a test and held its runner for two hours, three runs in a row, befor
   `darwin-confinement` 20, `safari-sandbox-shell` 20, `report` 10, `changes` 5. A machine-dependent test
   that hangs is a red realworld job, never a held runner.
 - Every other job, sized at two to three times its p95 over the week to 2026-10-29: `CI` —
-  `quick` 20, `pwa-screenshot` 20, `pwa-relevance` 5, `full-gates` 15, `compile` (with SIT) 20,
+  `quick` 20, `pwa-screenshot` 20, `pwa-relevance` 5, `full-gates` 15, `compile` 20, `sit` 15,
   `smoke` 10, `full-pending`, `full`, `local-proof`, `ready-pending`, `ready-drop` and `ready` 5; E2E relevance and summary 5; `Harness Contract (latest)`
   20 and its report 10; `CD` `compile` 15, `goreleaser` 30, `fury` 15 and `sign` 15; the darwin smoke
   (`smoke-darwin.yaml`) attempts 10 each, backoffs 5 and 8, verdict 5; `macOS Advisory` 5; `Deploy PWA to Pages` build 15, sign 10,
@@ -1497,7 +1504,7 @@ and adds what the network demanded, including on `main`, where a red CI skips a 
 - **Namespace or not.** `namespacelabels` is `true` when `runner.environment == 'self-hosted'` (how every
   workflow already tells a Namespace runner from a GitHub-hosted one). On Namespace the setup action mounts
   `/nix` and `~/.cache/nix` from the cache volume **itself**, so a job no longer mounts `/nix` first; Quick
-  and Static Checks still mount `~/.cache/ferretry-tsc` (and read that step's `cache-hit`) with their own cache
+  and Static Checks (a) (the only leg that runs tsc) still mount `~/.cache/ferretry-tsc` (and read that step's `cache-hit`) with their own cache
   step, and Performance Tests mounts nothing. No workflow or composite action uses another Nix installer, so the
   old and new layouts never share a store. Every other
   runner (GitHub-hosted Linux, macOS) gets the plain Determinate installer.
