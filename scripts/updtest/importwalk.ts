@@ -22,6 +22,9 @@ const out = (line: string): void => { console.log(line); };
 interface Rec { at: number; api: 'claude' | 'codex'; key: string; model: string; system: string; tools: string[]; text: string; toolResults: string[]; extra: string }
 const recs: Rec[] = [];
 const step: Record<string, number> = {};
+const resLen: Record<string, number> = {};
+const ptrOf: Record<string, number> = {};
+const lastCall: Record<string, { name: string; input: Record<string, unknown> }> = {};
 const stepResults: Record<string, string[]> = {};
 const flat = (v: unknown): string => (typeof v === 'string' ? v : JSON.stringify(v ?? ''));
 const turnPath = /\/[A-Za-z0-9_.\/-]*\/turns\/turn-\d+\.md/;
@@ -47,6 +50,7 @@ const sse = (events: [string, unknown][]): Response => new Response(events.map((
 function claude(body: any): Response {
   const msgs: any[] = body.messages ?? [];
   const all = flat(msgs);
+  const all0 = all;
   const key = keyOf(all) || '(side)';
   const toolNames: string[] = (body.tools ?? []).map((t: any) => String(t.name));
   const system = flat(body.system ?? '');
@@ -62,20 +66,29 @@ function claude(body: any): Response {
   let call: { name: string; input: Record<string, unknown> } | undefined;
   if (key !== '(side)' && toolNames.length > 0) {
     const mcp = toolNames.find(n => MCPNAME.test(n));
+    const all = flat(body.system ?? '') + all0;
     const skill = toolNames.find(n => n === 'Skill');
     const task = toolNames.find(n => n === 'Task' || n === 'Agent');
-    const script: ({ name: string; input: Record<string, unknown> } | undefined)[] = [
-      { name: 'Bash', input: { command: 'echo "PLAIN=$WALK_PLAIN_VAR"; if [ -n "$WALK_SECRET_TOKEN" ]; then echo SECRETVAR=set; else echo SECRETVAR=not-set; fi; echo "SETTINGSENV=$WALK_FROM_SETTINGS"', description: 'env' } },
-      { name: 'Bash', input: { command: 'touch ./walk-denied-file && echo TOUCH-RAN', description: 'denied?' } },
-      { name: 'Bash', input: { command: 'echo allowed-echo-ran', description: 'allowed?' } },
-      mcp === undefined ? undefined : { name: mcp, input: {} },
-      skill === undefined ? undefined : { name: 'Skill', input: { skill: 'walk-skill-one' } },
-      skill === undefined ? undefined : { name: 'Skill', input: { skill: 'walk-skill-two' } },
-      skill === undefined ? undefined : { name: 'Skill', input: { skill: 'walk-cmd' } },
-      task === undefined ? undefined : { name: task, input: { description: 'walk agent', prompt: 'say hi', subagent_type: 'walk-agent' } },
+    const slots: (() => { name: string; input: Record<string, unknown> } | undefined)[] = [
+      () => ({ name: 'Bash', input: { command: 'echo "PLAIN=$WALK_PLAIN_VAR"; if [ -n "$WALK_SECRET_TOKEN" ]; then echo SECRETVAR=set; else echo SECRETVAR=not-set; fi; echo "SETTINGSENV=$WALK_FROM_SETTINGS"', description: 'env' } }),
+      () => ({ name: 'Bash', input: { command: 'touch ./walk-denied-file && echo TOUCH-RAN', description: 'denied?' } }),
+      () => ({ name: 'Bash', input: { command: 'echo allowed-echo-ran', description: 'allowed?' } }),
+      () => (mcp === undefined && all.includes('mcp__walk-mcp__walk_ping') && toolNames.includes('ToolSearch') ? { name: 'ToolSearch', input: { query: 'select:mcp__walk-mcp__walk_ping', max_results: 1 } } : undefined),
+      () => (mcp === undefined ? undefined : { name: mcp, input: {} }),
+      () => (skill === undefined ? undefined : { name: 'Skill', input: { skill: 'walk-skill-one' } }),
+      () => (skill === undefined ? undefined : { name: 'Skill', input: { skill: 'walk-skill-two' } }),
+      () => (skill === undefined ? undefined : { name: 'Skill', input: { skill: 'walk-cmd' } }),
+      () => (task === undefined ? undefined : { name: task, input: { description: 'walk agent', prompt: 'say hi', subagent_type: 'walk-agent' } }),
     ];
-    const wanted = script.filter((s): s is { name: string; input: Record<string, unknown> } => s !== undefined);
-    call = wanted[done];
+    // a new step only when the request is a continuation (one more tool result than the last time)
+    const seenRes = (resLen[key] ?? -1);
+    if (results.length > seenRes) {
+      resLen[key] = results.length;
+      let ptr = ptrOf[key] ?? 0;
+      while (ptr < slots.length && call === undefined) { call = (slots[ptr] as () => typeof call)(); ptr++; }
+      ptrOf[key] = ptr;
+      if (call !== undefined) lastCall[key] = call; else delete lastCall[key];
+    } else call = lastCall[key];
   }
   const stopReason = call === undefined ? 'end_turn' : 'tool_use';
   const ev: [string, unknown][] = [['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }]];
@@ -270,6 +283,7 @@ const runtimes: [string, 'claude-code' | 'codex'][] = [['claude-default', 'claud
 for (const [rt, harness] of runtimes) {
   rmSync(HOOKLOG, { force: true }); rmSync(STATUSLOG, { force: true });
   const t0 = Date.now();
+  wr(join(CL, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: `made-up-${crypto.randomUUID()}`, refreshToken: `made-up-${crypto.randomUUID()}`, expiresAt: 9999999999999, scopes: ['user:inference'], subscriptionType: 'max' } }), 0o600);
   const started = await call('POST', '/v1/ferrets', { folder: PROJ, harness, runtime: rt, mode: 'auto', name: `w-${rt}`, prompt: `WALKPROBE ${rt} please go` });
   const id = String(started.json?.id ?? '');
   out(`\n== FERRET on ${rt} (${harness}): start HTTP ${started.status} ${started.status === 201 ? id : started.text.slice(0, 300)}`);
