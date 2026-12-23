@@ -143,6 +143,32 @@ const allTextOf = (m: Machine, id: string): string => {
   return all;
 };
 
+/** What each message that was typed into the ferret's pane said, in order: the inline text, or the file it was told to read. */
+const userTurnsOf = (m: Machine, id: string): string[] => {
+  const out: string[] = [];
+  for (const line of transcriptOf(m, id).split('\n')) {
+    try {
+      const rec = JSON.parse(line) as { type?: string; message?: { content?: unknown } };
+      if (rec.type !== 'user') continue;
+      const raw =
+        typeof rec.message?.content === 'string' ? rec.message.content : JSON.stringify(rec.message?.content ?? '');
+      if (raw.includes('tool_result')) continue;
+      let text = raw;
+      for (const found of raw.matchAll(/Read the file (\S+?\.md)/gu)) {
+        try {
+          text += '\n' + readFileSync(found[1] as string, 'utf8');
+        } catch {
+          /* gone */
+        }
+      }
+      out.push(text);
+    } catch {
+      /* not a record */
+    }
+  }
+  return out;
+};
+
 const receivedText = (m: Machine, id: string, text: string): boolean => {
   let delivered = false;
   try {
@@ -1183,15 +1209,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
                       (/"failure":"([^"]+)"/u.exec(l)?.[1] ? ` (${/"failure":"([^"]+)"/u.exec(l)?.[1]})` : ''),
                   )
                   .join(' > ') || (mine.length > 0 ? 'queued only' : 'never queued');
-              const tr = transcriptOf(m, row.id);
-              times = tr.split(text).length - 1;
-              for (const found of tr.matchAll(/Read the file (\S+?\.md)/gu)) {
-                try {
-                  times += readFileSync(found[1] as string, 'utf8').split(text).length - 1;
-                } catch {
-                  /* gone */
-                }
-              }
+              times = userTurnsOf(m, row.id).filter(t => t.includes(text)).length;
             }
             const stateAtSend = /state at send: \S+ \(mx[^)]*\) (\w+)/u.exec(said)?.[1] ?? '?';
             const sentExit = /send exit (\d+): (.*?)(?: finished)?$/u.exec(said);
@@ -1230,14 +1248,17 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
                     (/"failure":"([^"]+)"/u.exec(l)?.[1] ? ` (${/"failure":"([^"]+)"/u.exec(l)?.[1]})` : ''),
                 )
                 .join(' > ') || (mine.length > 0 ? 'queued only' : 'never queued');
-            const all = allTextOf(m, row.id);
-            times = all.split(o.later).length - 1;
+            const turns = userTurnsOf(m, row.id);
+            times = turns.filter(t => t.includes(o.later)).length;
+            const at = (x: string): number => turns.findIndex(t => t.includes(x));
             order =
-              all.indexOf(o.first) >= 0 && all.indexOf(o.later) >= 0
-                ? all.indexOf(o.first) < all.indexOf(o.later)
-                  ? 'after the first task'
-                  : 'BEFORE the first task'
-                : 'order unknown';
+              at(o.first) < 0 || at(o.later) < 0
+                ? 'order unknown'
+                : at(o.first) === at(o.later)
+                  ? 'in ONE message with the first task'
+                  : at(o.first) < at(o.later)
+                    ? 'after the first task, in order'
+                    : 'BEFORE the first task';
           }
           const line = `OWNER in the app, ${o.d} s after Start #${o.r}: PAGE SAID: ${o.told === '' ? 'nothing about a failure' : o.told} | MESSAGE: ${ledger.slice(0, 160)} | in the ferret's pane ${times}x, ${order}`;
           rig.log(line);
