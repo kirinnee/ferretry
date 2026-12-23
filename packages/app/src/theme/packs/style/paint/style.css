@@ -404,7 +404,7 @@
    the app, not two: when the parts slice lands, this copy goes. No grain under the words; a disabled or busy one is untouched. */
 [data-style='paint']
   .fy-spf__footer
-  .kt-btn[data-variant='primary']:not(:disabled):not([aria-disabled='true']):where(
+  .kt-btn[data-variant='primary']:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']):where(
     :not([data-swatch]:not([data-style='paint']) *)
   ) {
   border-radius: var(--pp-stroke);
@@ -432,6 +432,13 @@
     62% 9%,
     0 0;
   background-repeat: no-repeat;
+}
+/* The inner shade is the button's own shadow; a keyboard focus and a press have their own (the surface band inside the ring, the pressed shadow), so it stays out of their way. */
+[data-style='paint']
+  .fy-spf__footer
+  .kt-btn[data-variant='primary']:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']):not(
+    :focus-visible
+  ):not(:active):where(:not([data-swatch]:not([data-style='paint']) *)) {
   box-shadow: inset 0 0 8px color-mix(in srgb, var(--fg) 24%, transparent);
 }
 
@@ -468,11 +475,10 @@
   }
   [data-style='paint']
     .fy-spf__footer
-    .kt-btn[data-variant='primary']:not(:disabled):not([aria-disabled='true']):where(
+    .kt-btn[data-variant='primary']:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']):where(
       :not([data-swatch]:not([data-style='paint']) *)
     ) {
     background-image: none;
-    box-shadow: none;
   }
   [data-style='paint'] .fy-sp-progress__segment:where(:not([data-swatch]:not([data-style='paint']) *)) {
     background-image: none;

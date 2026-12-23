@@ -94,6 +94,15 @@ describe('Paint, the paper', () => {
     const button = rules(/fy-spf__footer\s+\.kt-btn\[data-variant='primary'\]/u)[0] ?? '';
     expect(button).toContain('border-radius: var(--pp-stroke)');
     expect(button).not.toContain('--pp-grain');
+    // the keyboard ring's surface band and the pressed shadow are the button's own box-shadow: the brush shade never overrides them
+    const flat = css.replace(/\s+/gu, ' ').replace(/\( /gu, '(').replace(/ \)/gu, ')');
+    expect(flat).toMatch(
+      /\.kt-btn\[data-variant='primary'\][^{]*:not\(:focus-visible\):not\(:active\)[^{]*\{ box-shadow: inset/u,
+    );
+    expect(flat).not.toMatch(/\.fy-spf__footer \.kt-btn[^{]*\{[^}]*box-shadow: none/u);
+    expect(flat).toMatch(
+      /\.kt-btn\[data-variant='primary'\]:not\(:disabled\):not\(\[aria-disabled='true'\]\):not\(\[aria-busy='true'\]\)/u,
+    );
     // plain under reduced transparency / more contrast / forced colours, written last in the file
     const tail = css.slice(css.lastIndexOf('PLAIN WHERE ASKED'));
     expect(tail).toMatch(/fy-cc__card, \.fy-cl__list[\s\S]*border-color: var\(--border-strong\)/u);
