@@ -520,6 +520,30 @@ const NOT_JUDGED =
 export const sideBySide = (env: Readonly<Record<string, string | undefined>>): boolean =>
   env.FY_PREFLIGHT_SIDE_BY_SIDE !== '0';
 
+/** The two files the preflight and the READY check (ready.ts) use to agree on "alone", in the check's own log folder (FY_READY_QUIET_DIR). */
+export const QUIET_WAITS = 'preflight-waits';
+export const QUIET = 'quiet';
+
+/**
+ * Before a red group is run again ALONE: under the READY check, say so and wait until it has ended every other part (it writes QUIET); with no
+ * check around (no FY_READY_QUIET_DIR) there is nothing to wait for. A check that never wrote QUIET within 30 minutes is said, and the run goes on.
+ */
+export const waitUntilAlone = async (
+  env: Readonly<Record<string, string | undefined>>,
+  pollMs = 500,
+  limitMs = 30 * 60_000,
+): Promise<string | undefined> => {
+  const dir = env.FY_READY_QUIET_DIR;
+  if (dir === undefined || dir === '') return undefined;
+  writeFileSync(join(dir, QUIET_WAITS), '');
+  const until = Date.now() + limitMs;
+  while (!existsSync(join(dir, QUIET))) {
+    if (Date.now() > until) return 'NOT alone: the other parts of the READY check had not ended after the limit';
+    await Bun.sleep(pollMs);
+  }
+  return undefined;
+};
+
 /** The one line that says which, printed at the start of the preflight and again in the READY check's load line. */
 export const groupsWords = (env: Readonly<Record<string, string | undefined>>): string =>
   sideBySide(env)
@@ -693,6 +717,10 @@ const main = async (): Promise<number> => {
     );
     ended();
     if (failed.length > 0 && !sequential) await quiet;
+    if (failed.length > 0) {
+      const notAlone = await waitUntilAlone(process.env);
+      if (notAlone !== undefined) console.log(`⚠️  ${notAlone}`);
+    }
     // A red group is run once more, alone, with the same bunfig and flags; BOTH results are printed (rules and refusals: rerun-alone.ts).
     const again = new Map<string, string>();
     for (const g of [...failed]) {

@@ -18,6 +18,7 @@ import {
   groupsWords,
   render,
   sideBySide,
+  waitUntilAlone,
 } from './preflight.ts';
 
 const groups = {
@@ -418,4 +419,21 @@ test('the groups run side by side unless FY_PREFLIGHT_SIDE_BY_SIDE is exactly 0,
   expect(groupsWords({ FY_PREFLIGHT_SIDE_BY_SIDE: '0' })).toBe(
     'groups: one after the other (FY_PREFLIGHT_SIDE_BY_SIDE=0)',
   );
+});
+
+test('waitUntilAlone: no READY check around it, nothing to wait for', async () => {
+  expect(await waitUntilAlone({})).toBeUndefined();
+  expect(await waitUntilAlone({ FY_READY_QUIET_DIR: '' })).toBeUndefined();
+});
+
+test('waitUntilAlone says it waits (a file) and returns when the quiet file is there', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'alone-'));
+  setTimeout(() => writeFileSync(join(dir, 'quiet'), ''), 60);
+  expect(await waitUntilAlone({ FY_READY_QUIET_DIR: dir }, 10)).toBeUndefined();
+  expect(existsSync(join(dir, 'preflight-waits'))).toBe(true);
+});
+
+test('waitUntilAlone past its limit says NOT alone instead of hanging', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'alone-'));
+  expect(await waitUntilAlone({ FY_READY_QUIET_DIR: dir }, 10, 80)).toContain('NOT alone');
 });

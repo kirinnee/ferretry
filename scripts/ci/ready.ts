@@ -22,10 +22,10 @@
  * Exit 0 ONLY when every part that must run ran to its end and was green. A part with no result (never started, killed, crashed)
  * is red. A red part does not stop the others. A preflight that exits 0 without printing its READY line is red too.
  */
-import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { cpus, loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { groupsWords, readDiff } from './preflight.ts';
+import { QUIET, QUIET_WAITS, groupsWords, readDiff } from './preflight.ts';
 
 export type State = 'green' | 'red' | 'killed' | 'not-run' | 'skipped';
 
@@ -394,6 +394,8 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
         ...process.env,
         FY_CI_SETUP_DONE: '1',
         CI: 'true',
+        // Where the preflight and this run talk about the one thing they must agree on: when a red group may be run again ALONE (see below).
+        ...(options.serial === true ? {} : { FY_READY_QUIET_DIR: dir }),
         ...part.env,
       };
       for (const name of part.dropEnv ?? []) delete env[name];
@@ -487,30 +489,48 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
   if (early.length > 0 && first !== undefined) await Bun.sleep(options.firstGapMs ?? 3000);
   if (first !== undefined) launch(first, undefined);
   let sawFull = false;
+  let lastLook = 0;
   // The others start beside the groups while the server has room (looked at at every look, one start per look, since a start changes
   // the load), and in any case the moment the groups end.
   const waiting = parts.filter(
     part =>
       (part.start === 'beside' || (part.start === 'first' && !early.includes(part))) && part.command !== undefined,
   );
+  // A RED GROUP IS RUN AGAIN ALONE (scripts/ci/rerun-alone.ts), and "alone" means nothing else of this check runs beside it. The preflight writes
+  // QUIET_WAITS when it has such a group; from then on the parts that were waiting for room start at once (the preflight is idle, so the room is
+  // there), and QUIET is written when every other part has ended. A check with no red group never writes either file, so it adds no second.
+  const quietWaits = join(dir, QUIET_WAITS);
+  const quiet = join(dir, QUIET);
+  const watcher = setInterval(() => {
+    if (!existsSync(quietWaits) || existsSync(quiet)) return;
+    const others = parts.filter(part => part.command !== undefined && part.id !== first?.id);
+    if (waiting.length === 0 && others.every(part => results.has(part.id))) writeFileSync(quiet, '');
+  }, 500);
   while (waiting.length > 0) {
     const load = options.load();
     sample();
     const groups = first === undefined ? undefined : running.get(first.id);
-    const groupsDone = first === undefined || groups === undefined || results.has(first.id);
+    const groupsDone =
+      first === undefined || groups === undefined || results.has(first.id) || existsSync(join(dir, QUIET_WAITS));
     const waited = sawFull ? Math.round((Date.now() - t0) / 1000) : undefined;
+    const lookNow = Date.now() - lastLook >= options.lookMs;
     if (groupsDone) for (const part of waiting.splice(0)) launch(part, waited);
-    else if (hasRoom(load, options.cores)) {
-      const next = waiting.shift();
-      if (next !== undefined) launch(next, waited);
-    } else sawFull = true;
-    if (waiting.length > 0) await Promise.race([Bun.sleep(options.lookMs), groups ?? Bun.sleep(options.lookMs)]);
+    else if (lookNow) {
+      lastLook = Date.now();
+      if (hasRoom(load, options.cores)) {
+        const next = waiting.shift();
+        if (next !== undefined) launch(next, waited);
+      } else sawFull = true;
+    }
+    // A short wait, so that the preflight's "I need to be alone" is answered in a second; the looks themselves stay every `lookMs`.
+    if (waiting.length > 0) await Promise.race([Bun.sleep(Math.min(options.lookMs, 1000)), groups ?? Bun.sleep(1000)]);
   }
   const sampler = setInterval(sample, options.lookMs);
   try {
     await Promise.all(running.values());
   } finally {
     clearInterval(sampler);
+    clearInterval(watcher);
   }
   return finish();
 };

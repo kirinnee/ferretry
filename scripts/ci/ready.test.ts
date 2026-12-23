@@ -250,6 +250,39 @@ describe('the first line says how the parts run', () => {
   });
 });
 
+describe('a preflight that must be alone', () => {
+  test('the other parts start at once on a full server, end first, and only then is it told it is alone', async () => {
+    const flag = join(mkdtempSync(join(tmpdir(), 'ready-alone-')), 'tsc-ended');
+    const parts: Part[] = [
+      // asks to be alone, waits for the quiet file, and is green only when tsc had ended before it was told
+      part(
+        'preflight',
+        `touch "$FY_READY_QUIET_DIR/preflight-waits"; for i in $(seq 1 400); do [ -e "$FY_READY_QUIET_DIR/quiet" ] && break; sleep 0.05; done; test -f ${flag} && echo "✅ READY"`,
+        { mustSay: /✅ READY/u },
+      ),
+      part('tsc', `sleep 0.6; : > ${flag}`),
+    ];
+    const run = await runParts(parts, { ...rig(), load: () => 99 });
+    expect(run.verdict.ok).toBe(true);
+  });
+
+  test('a check whose preflight never asks writes neither file: it adds no second', async () => {
+    const run = await runParts(allGreen(), rig());
+    expect(run.verdict.ok).toBe(true);
+    expect(existsSync(join(run.dir, 'preflight-waits'))).toBe(false);
+    expect(existsSync(join(run.dir, 'quiet'))).toBe(false);
+  });
+
+  test('FY_READY_SERIAL gives the preflight no quiet folder: nothing runs beside it, so it waits for nothing', async () => {
+    const lines: string[] = [];
+    const run = await runParts(
+      [part('preflight', 'test -z "${FY_READY_QUIET_DIR:-}" && echo "✅ READY"', { mustSay: /✅ READY/u })],
+      { ...rig(), serial: true, log: line => lines.push(line) },
+    );
+    expect(run.verdict.ok).toBe(true);
+  });
+});
+
 describe('the order', () => {
   test('a full server starts tsc only when the groups end, and the table says so', async () => {
     const parts: Part[] = [
