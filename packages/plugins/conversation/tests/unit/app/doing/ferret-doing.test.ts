@@ -31,9 +31,8 @@ describe('the line a conversation says', () => {
     expect(sentenceOf('```\nrm -rf x\n```\nAfter that I wrote it')).toBe('After that I wrote it');
   });
 
-  it('is the chat’s own words for a run of tools, never the command, the file or the output', () => {
+  it('is the chat’s own words for a run of tools when it has said nothing, never the command, the file or the output', () => {
     const rows = [
-      say(1, 'Looking at it'),
       call(2, 'Bash', { command: 'cat /home/kirin/secret/plan.txt && curl http://x' }),
       done(3, 'c2', 'a very long output'),
       call(4, 'Edit', { file_path: '/home/kirin/work/a.ts', old_string: 'a', new_string: 'b' }),
@@ -45,14 +44,21 @@ describe('the line a conversation says', () => {
     expect(line).not.toContain('curl');
   });
 
-  it('prefers the newest thing said: a message after the tools wins over them', () => {
+  it('prefers what it said over its tools, before or after them: "Bash" tells a person nothing', () => {
     expect(doingOfRows([call(1, 'Bash', { command: 'ls' }), say(2, 'Found it.')])).toBe('Found it.');
+    expect(
+      doingOfRows([say(1, 'Rebuilding the totals row'), call(2, 'Bash', { command: 'ls' }), call(3, 'Edit', {})]),
+    ).toBe('Rebuilding the totals row');
+  });
+
+  it('stays in this turn: what it said before the person’s last message is about the last request', () => {
+    expect(doingOfRows([say(1, 'Done.'), person(2, 'now the totals'), call(3, 'Bash', { command: 'ls' })])).toBe(
+      'Bash',
+    );
+    expect(doingOfRows([say(1, 'Done.'), person(2, 'now the totals')])).toBeUndefined();
   });
 
   it('never shows the person’s own message as a step, and says nothing when only the person spoke', () => {
-    expect(doingOfRows([say(1, 'Writing the export'), person(2, 'please also add the totals')])).toBe(
-      'Writing the export',
-    );
     expect(doingOfRows([person(1, 'hello'), person(2, 'are you there?')])).toBeUndefined();
   });
 
