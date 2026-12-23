@@ -231,6 +231,20 @@ const shotBoth = async (rig: Rig, api: StepApi, ps: readonly Phone[], name: stri
   for (const p of ps) api.picture(await rig.shot(p, name));
 };
 
+/** A helper may wait in the start line on a busy machine: wait as long as the daemon says it waits (up to 12 min) and report how long. */
+const waitHelperUp = async (rig: Rig, m: Machine, id: string): Promise<{ up: boolean; seconds: number }> => {
+  const t0 = Date.now();
+  const up = await rig.waitFor(
+    `helper ${id} to leave the start line`,
+    async () => {
+      const row = (await rig.ferrets(m)).find(f => f.id === id) as { state?: string; waiting?: unknown } | undefined;
+      return row !== undefined && !['stopped', 'starting', 'ended', undefined].includes(row.state);
+    },
+    12 * 60_000,
+    2000,
+  );
+  return { up, seconds: Math.round((Date.now() - t0) / 1000) };
+};
 const waitReady = async (rig: Rig, m: Machine, id: string, ms = 60_000): Promise<boolean> =>
   await rig.waitFor(
     `ferret ${id} to be up`,
@@ -453,7 +467,10 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         }
         // they send each other a message
         if (helpers[0] !== undefined) {
-          for (const h of helpers) api.check(await waitReady(rig, m, h), `helper ${h} is up before it is spoken to`);
+          for (const h of helpers) {
+            const w = await waitHelperUp(rig, m, h);
+            api.check(w.up, `helper ${h} is up before it is spoken to (waited ${w.seconds} s after it was asked for)`);
+          }
           await sleep(6000);
           rig.log(
             `helper states before the messages: ${JSON.stringify((await rig.ferrets(m)).filter(x => helpers.includes(x.id)).map(x => [x.id, x.state]))}`,
