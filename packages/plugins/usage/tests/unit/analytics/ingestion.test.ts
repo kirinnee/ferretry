@@ -570,9 +570,10 @@ describe('AnalyticsIngestionService.ingest', () => {
     should(test.store.rows().map(row => row.raw.id)).deepEqual(['s1']);
   });
 
-  it('should forget a row whose session went back to work', async () => {
+  it('should set aside, not drop, the proven row of a session that went back to work', async () => {
     // A revive puts a stopped session back to running, so the totals ingested when it ended are no
-    // longer its final ones. Keeping the row would report a running session's spend as a finished run's.
+    // longer its final ones. Counting the row would report a running session's spend as a finished run's: it is set aside (stored,
+    // left out of every answer), and compared when the session ends again.
     // Arrange
     const test = harness([candidate({ id: 's1', status: 'stopped' })], async () =>
       readEvidence([usageEvent('claude-opus-5', 10, 10)]),
@@ -586,7 +587,76 @@ describe('AnalyticsIngestionService.ingest', () => {
     // Assert
     should(second.forgotten).equal(1);
     should(second.gateRefused).equal(1);
-    should(test.store.rows()).be.empty();
+    should(test.service.read().rows).be.empty();
+    should(test.service.rawRows()).be.empty();
+    should(test.store.rows().map(row => row.raw.id)).deepEqual(['s1']);
+    should(test.service.costUsdMicrosOf('s1')).be.undefined();
+  });
+
+  it('should give a started-again ferret its old row back when its conversation was cleaned up, and say it keeps its old price', async () => {
+    // Arrange: a proven row, then the ferret goes back to work (its row is set aside), then it ends again with an unreadable transcript.
+    let evidence: TurnEvidence = readEvidence([usageEvent('claude-opus-5', 1_000, 500)]);
+    const test = harness([candidate({ id: 's1', status: 'stopped' })], async () => evidence);
+    await test.service.ingest();
+    const proven = test.store.saved.get('s1')!;
+    should(proven.raw.tokens).equal(1_500);
+    test.setCandidates([candidate({ id: 's1', status: 'running', finishedAt: null })]);
+    await test.service.ingest();
+    should(test.service.read().rows).be.empty();
+    evidence = undefined;
+
+    // Act: it ends again, its conversation gone.
+    test.setCandidates([candidate({ id: 's1', status: 'stopped', finishedAt: '2026-08-01T02:00:00.000Z' })]);
+    const ended = await test.service.ingest();
+
+    // Assert: the old tokens and dollars stand, it says so, and it says "at least" (the end time moved).
+    should(ended.keptProven).equal(1);
+    should(test.store.saved.get('s1')?.raw.tokens).equal(1_500);
+    should(test.store.saved.get('s1')?.raw.equivalentApiCostUsdMicros).equal(proven.raw.equivalentApiCostUsdMicros);
+    should(test.store.saved.get('s1')?.signature).equal(proven.signature);
+    const row = test.service.read().rows[0];
+    should(row?.keepsOldPrice).equal(true);
+    should(row?.atLeast).equal(true);
+  });
+
+  it('should keep that row across a restart of the daemon while the ferret runs', async () => {
+    // Arrange: proven row, the ferret runs again, the daemon is restarted (a NEW service on the SAME store), its conversation is gone.
+    let evidence: TurnEvidence = readEvidence([usageEvent('claude-opus-5', 1_000, 500)]);
+    const first = harness([candidate({ id: 's1', status: 'stopped' })], async () => evidence);
+    await first.service.ingest();
+    first.setCandidates([candidate({ id: 's1', status: 'running', finishedAt: null })]);
+    await first.service.ingest();
+    const restarted = harness([candidate({ id: 's1', status: 'running', finishedAt: null })], async () => evidence, {
+      store: first.store,
+    });
+    await restarted.service.ingest();
+    should(restarted.service.read().rows).be.empty();
+    evidence = undefined;
+
+    // Act
+    restarted.setCandidates([candidate({ id: 's1', status: 'stopped', finishedAt: '2026-08-01T02:00:00.000Z' })]);
+    await restarted.service.ingest();
+
+    // Assert: never less than before, and said.
+    should(restarted.service.read().rows[0]?.tokens).equal(1_500);
+    should(restarted.service.read().rows[0]?.keepsOldPrice).equal(true);
+  });
+
+  it('should count a started-again ferret as it ends when its new reading beats the old row', async () => {
+    let evidence: TurnEvidence = readEvidence([usageEvent('claude-opus-5', 1_000, 500)]);
+    const test = harness([candidate({ id: 's1', status: 'stopped' })], async () => evidence);
+    await test.service.ingest();
+    test.setCandidates([candidate({ id: 's1', status: 'running', finishedAt: null })]);
+    await test.service.ingest();
+    evidence = readEvidence([usageEvent('claude-opus-5', 1_000, 500), usageEvent('claude-opus-5', 2_000, 500)]);
+
+    test.setCandidates([candidate({ id: 's1', status: 'stopped', finishedAt: '2026-08-01T02:00:00.000Z' })]);
+    const ended = await test.service.ingest();
+
+    should(ended.keptProven).equal(0);
+    should(test.store.saved.get('s1')?.raw.tokens).equal(4_000);
+    should(test.service.read().rows[0]?.keepsOldPrice).be.undefined();
+    should(test.service.read().status.sessions).equal(1);
   });
 
   it('should fold every session when there are more of them than the concurrency allows', async () => {
@@ -1274,7 +1344,7 @@ describe('AnalyticsIngestionService.ingest and the session archive', () => {
     const asked: (readonly string[])[] = [];
     const service = archiveParts(
       {
-        // `revived` is running again: listed, and not an ended session, so its row goes as it always did, unasked.
+        // `revived` is running again: listed, and not an ended session, so its row is set aside (kept, not asked about).
         listCandidates: async () => [candidate({ id: 'revived', status: 'running', finishedAt: null })],
         archived: () => [],
         gone: async ids => {
@@ -1286,16 +1356,16 @@ describe('AnalyticsIngestionService.ingest and the session archive', () => {
     );
 
     await service.ingest();
-    should([...test.store.saved.keys()].sort()).deepEqual(['damaged', 'gone']);
+    should([...test.store.saved.keys()].sort()).deepEqual(['damaged', 'gone', 'revived']);
     should(asked).deepEqual([['damaged', 'gone']]);
 
     answer = [];
     await service.ingest();
-    should([...test.store.saved.keys()].sort()).deepEqual(['damaged', 'gone']);
+    should([...test.store.saved.keys()].sort()).deepEqual(['damaged', 'gone', 'revived']);
 
     answer = ['gone'];
     await service.ingest();
-    should([...test.store.saved.keys()]).deepEqual(['damaged']);
+    should([...test.store.saved.keys()].sort()).deepEqual(['damaged', 'revived']);
   });
 
   it('should read no archived session when the source cannot read one on demand', async () => {
