@@ -512,7 +512,16 @@ const gitFinder = (): Finder => {
 const NOT_JUDGED =
   "Not judged here: tsc and both knip runs (the READY job runs them beside this), Static's build part (scripts/ci/build-checks.sh), the commit-message and push hooks (the list, with a reason each: LEFT_OUT in scripts/ci/gate-hooks.ts), the Folder Checks (one-folder, composition guard, size-churn: a tolerated report, never blocking), the strict guarantee proof from test results, the whole-repo ledgers, SIT, the browser tier. The caps and budgets are whole-tree sums: judged here on THIS tree, so run it again on the train tip after a late join. The 30 s file gate reads THIS machine's times, and GitHub is slower: a file near 20 s here can still be red there.";
 
+/** The preflight's static pool, int tier and unit tier run beside one another only when FY_PREFLIGHT_SIDE_BY_SIDE is exactly `1`; unset or anything else, one after the other. */
+export const sideBySide = (env: Readonly<Record<string, string | undefined>>): boolean =>
+  env.FY_PREFLIGHT_SIDE_BY_SIDE === '1';
+
+/** The one line that says which, printed at the start of the preflight and again in the READY check's load line. */
+export const groupsWords = (env: Readonly<Record<string, string | undefined>>): string =>
+  sideBySide(env) ? 'groups: side by side (FY_PREFLIGHT_SIDE_BY_SIDE=1)' : 'groups: one after the other';
+
 const main = async (): Promise<number> => {
+  console.log(groupsWords(process.env));
   // Read ONCE and removed, so no test or child process ever sees it.
   const keepDir = process.env.FY_PREFLIGHT_KEEP?.trim() === '' ? undefined : process.env.FY_PREFLIGHT_KEEP;
   delete process.env.FY_PREFLIGHT_KEEP;
@@ -693,7 +702,7 @@ const main = async (): Promise<number> => {
     return gaps;
   };
 
-  const sequential = process.env.FY_PREFLIGHT_SIDE_BY_SIDE !== '1';
+  const sequential = !sideBySide(process.env);
   let staticOut: { gaps: string[]; hooks: number };
   let intGaps: string[];
   let unitGaps: string[];

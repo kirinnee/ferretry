@@ -25,7 +25,7 @@
 import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { cpus, loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readDiff } from './preflight.ts';
+import { groupsWords, readDiff } from './preflight.ts';
 
 export type State = 'green' | 'red' | 'killed' | 'not-run' | 'skipped';
 
@@ -368,7 +368,7 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
     `🛫 ready: ${parts
       .filter(p => p.command !== undefined)
       .map(p => p.id)
-      .join(' | ')} side by side; logs in ${dir}`,
+      .join(' | ')} ${options.serial === true ? 'one after the other' : 'side by side'}; logs in ${dir}`,
   );
   for (const part of parts) if (part.command === undefined) options.log(`➖ ${part.id}: ${part.skipped ?? ''}`);
 
@@ -551,7 +551,7 @@ const main = async (): Promise<number> => {
   if (run.notJudged.length > 0)
     console.log(`NOT judged here (the preflight's own list):\n${run.notJudged.map(line => `   - ${line}`).join('\n')}`);
   console.log(
-    `load: 1-minute maximum ${run.loadMax.toFixed(1)} on ${String(cores)} cores; least free memory ${run.memMinGb === undefined ? 'unknown' : `${run.memMinGb.toFixed(1)} GB`}; slow-file gate reds ${String(run.slowFiles.length)}; whole run ${String(run.seconds)} s; logs ${run.dir}`,
+    `load: 1-minute maximum ${run.loadMax.toFixed(1)} on ${String(cores)} cores; least free memory ${run.memMinGb === undefined ? 'unknown' : `${run.memMinGb.toFixed(1)} GB`}; slow-file gate reds ${String(run.slowFiles.length)}; whole run ${String(run.seconds)} s; ${groupsWords(process.env)}; logs ${run.dir}`,
   );
   for (const line of run.slowFiles) console.log(`   slow file: ${line}`);
   console.log(

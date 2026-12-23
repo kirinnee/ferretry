@@ -230,6 +230,26 @@ describe('the verdict', () => {
   });
 });
 
+describe('the first line says how the parts run', () => {
+  const firstLine = async (serial: boolean): Promise<string> => {
+    const lines: string[] = [];
+    await runParts([part('preflight', 'echo "✅ READY"', { mustSay: /✅ READY/u }), part('tsc', 'true')], {
+      ...rig(),
+      log: line => lines.push(line),
+      ...(serial ? { serial: true } : {}),
+    });
+    return lines[0] ?? '';
+  };
+  test('side by side by default', async () => {
+    expect(await firstLine(false)).toContain('side by side');
+  });
+  test('FY_READY_SERIAL=1 never says side by side on its first line', async () => {
+    const line = await firstLine(true);
+    expect(line).not.toContain('side by side');
+    expect(line).toContain('one after the other');
+  });
+});
+
 describe('the order', () => {
   test('a full server starts tsc only when the groups end, and the table says so', async () => {
     const parts: Part[] = [
