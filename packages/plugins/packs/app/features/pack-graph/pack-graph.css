@@ -511,11 +511,6 @@
   position: absolute;
   top: -9px;
 }
-/* The "+N" stands in the middle of the right edge: only lines 2 and 3 keep 16 px free there. */
-.fy-tc[data-plus] .fy-tc-l2,
-.fy-tc[data-plus] .fy-tc-l3 {
-  padding-right: 16px;
-}
 .fy-tc-l4 {
   display: block;
   color: var(--fg-soft);

@@ -7,7 +7,7 @@
  * The card is a plain box with TWO real controls side by side: the name, a link to the chat, and "Details of <name>", a button whose
  * press area covers the rest of the card. There is no link inside a button and no click handler on the box itself.
  * A figure that is not known is left out of the card, never "not measured": the reason stands in the details.
- * It draws only what stands ON the card. The canvas draws the box, the lines, the "+4" button on its right edge, the drag and
+ * It draws only what stands ON the card. The canvas draws the box, the lines, the "+4" button under its lower edge, the drag and
  * the focus, and a press on the card (not on the name) selects it: the details are `pack-details.tsx`.
  *
  * It is memoised on what it shows (`stampOf`): a read that changes one ferret draws that one card again.
@@ -55,16 +55,7 @@ export const PackChip = memo(
 );
 
 export const PackCard = memo(
-  function PackCard({
-    member,
-    here,
-    plusN,
-  }: {
-    readonly member: Member;
-    readonly here: boolean;
-    /** The canvas puts a "+N" button on this card's right edge: lines 2 and 3 keep 16 px free there. */
-    readonly plusN: boolean;
-  }) {
+  function PackCard({ member, here }: { readonly member: Member; readonly here: boolean }) {
     const [turns, tokens, context, cost] = factsOf(member).facts;
     const figures = [
       turns?.missing === false ? `${turns.value} ${turns.value === '1' ? 'turn' : 'turns'}` : undefined,
@@ -74,13 +65,7 @@ export const PackCard = memo(
     const said = member.last?.text;
     const actions = useActions();
     return (
-      <div
-        className="fy-tc"
-        data-here={here ? '' : undefined}
-        data-pack-card={member.id}
-        data-plus={plusN ? '' : undefined}
-        data-tone={toneOf(member)}
-      >
+      <div className="fy-tc" data-here={here ? '' : undefined} data-pack-card={member.id} data-tone={toneOf(member)}>
         <button
           aria-label={`Details of ${member.name}`}
           className="fy-tc-details"
@@ -112,5 +97,5 @@ export const PackCard = memo(
       </div>
     );
   },
-  (a, b) => a.here === b.here && a.plusN === b.plusN && stampOf(a.member) === stampOf(b.member),
+  (a, b) => a.here === b.here && stampOf(a.member) === stampOf(b.member),
 );
