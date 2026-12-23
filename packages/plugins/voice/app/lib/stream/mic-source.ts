@@ -154,8 +154,8 @@ export function browserMic(
   let muted = false;
   /** Seconds of sound still to be made zeros after an Unmute or a reopen ({@link onItsWay}). */
   let blank = 0;
-  /** Counts the Mutes: a unit captured before one never leaves with its sound, also when its encode ends after the Unmute. */
-  let mutes = 0;
+  /** Counts the {@link cutOff}s: a unit captured before one never leaves with its sound, also when its encode ends after the Unmute. */
+  let cuts = 0;
   /**
    * Puts a NEW reader on the capture and drops the old one with every block it still holds; set by `start`. An event says nothing usable
    * of when its block was captured (Chrome's `playbackTime` is made when the block is READ), and a page that is held reads blocks up to
@@ -189,17 +189,35 @@ export function browserMic(
     resample = resampler(rate, STREAM_SAMPLE_RATE);
     echo?.drop();
   };
+  /** Nothing captured until now leaves with its sound: not what was kept, not what waits in a buffer, not what is being encoded. */
+  const cutOff = (): void => {
+    cuts += 1;
+    kept = [];
+    reset();
+  };
+  /** The sound begins anew (an Unmute, a track that comes back, a reopen): nothing the old reader still holds, nor what was on its way. */
+  const beginAnew = (): void => {
+    newReader();
+    blank = onItsWay(stream);
+    cutOff();
+  };
+  /**
+   * MUTE AT THE SOURCE: a muted capture's tracks are off, so the browser itself hands out silence and whatever queues behind the track (a
+   * busy computer can hold sound there for long) is silence already. It says nothing to {@link watchTracks}: that is the system's own mute.
+   */
+  const switchTracks = (): void => {
+    for (const track of stream?.getTracks() ?? []) track.enabled = !muted;
+  };
   const pause = (): void => {
     if (paused) return;
     paused = true;
+    cutOff();
     report({ paused: true });
   };
   const back = (): void => {
     if (!paused) return;
     paused = false;
     lastBlockAt = environment.now();
-    // What was captured while away and is still on its way goes as zeros, as after an Unmute.
-    blank = onItsWay(stream);
     report({ paused: false });
   };
   /** Listens to the capture's own pauses; returns the call that stops. */
@@ -213,7 +231,7 @@ export function browserMic(
         on('mute', pause),
         on('unmute', () => {
           if (!paused || !environment.visible() || track.readyState !== 'live') return;
-          newReader();
+          beginAnew();
           back();
         }),
         on('ended', () => {
@@ -246,11 +264,11 @@ export function browserMic(
     for (const track of stream?.getTracks() ?? []) track.stop();
     source?.disconnect();
     stream = granted;
+    switchTracks();
     source = context.createMediaStreamSource(granted);
-    newReader();
+    beginAnew();
     unwatch[0] = watchTracks(granted, reopen);
     void context.resume().catch(ignore);
-    reset();
     back();
   };
   /** One reopen at a time: a second ask joins the one in flight. */
@@ -286,15 +304,10 @@ export function browserMic(
     setMuted(next) {
       if (next === muted) return;
       muted = next;
-      // Nothing captured before a mute leaves the device, the kept units and those still being encoded included.
-      kept = [];
-      if (next) mutes += 1;
-      else {
-        // Nor does anything captured before the Unmute: the old reader goes, with all it holds.
-        newReader();
-        blank = onItsWay(stream);
-      }
-      reset();
+      switchTracks();
+      // Nothing captured before a Mute leaves the device, and nothing captured before an Unmute.
+      if (next) cutOff();
+      else beginAnew();
     },
     async ask() {
       const wanted = generation;
@@ -318,8 +331,10 @@ export function browserMic(
       encoder = opened;
       // Silence encoded once: a muted unit is this, so no muted sample is ever encoded, and a unit that was captured before a mute
       // but finishes encoding after it is swapped for it (nothing the person said after pressing Mute leaves the device).
+      // The SECOND frame of zeros: a fresh encoder's first one decodes as a faint noise (about -28 dBFS), again at each repeat.
       let silence: Uint8Array;
       try {
+        await opened.encode(new Int16Array(UNIT_SAMPLES));
         silence = await opened.encode(new Int16Array(UNIT_SAMPLES));
       } catch (cause) {
         // A stop closes the encoder, and a call it was making fails with it: that is the person leaving, not a failure.
@@ -340,7 +355,7 @@ export function browserMic(
         echo: number,
         raw: Int16Array | undefined,
       ): void => {
-        const mutesAtCapture = mutes;
+        const cutsAtCapture = cuts;
         encoding = encoding
           .then(async () => {
             if (wanted !== generation) return;
@@ -348,7 +363,7 @@ export function browserMic(
             if (wanted !== generation) return;
             // `heard` is what it was at CAPTURE, carried through the encode (and the keep below), never read again here.
             const stamp = place === undefined ? {} : { place };
-            if (muted || mutesAtCapture !== mutes)
+            if (muted || cutsAtCapture !== cuts)
               onUnit({ samples: new Int16Array(UNIT_SAMPLES), packet: silence, silent: true, heard, ...stamp });
             else if (localOnly) {
               // The page hears the real sound; the machine is sent silence, and the real unit is kept for a barge-in.
@@ -386,6 +401,9 @@ export function browserMic(
       };
       stream = granted;
       granted = undefined;
+      switchTracks();
+      // An Unmute before there was a capture could not ask it how long its sound needs.
+      if (blank > 0) blank = onItsWay(stream);
       const captureContext = environment.createContext(STREAM_SAMPLE_RATE);
       context = captureContext;
       source = captureContext.createMediaStreamSource(stream);

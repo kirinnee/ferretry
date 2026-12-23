@@ -590,11 +590,12 @@ Wherever the person is after a move, the call bar (`features/call/call-notes.tsx
 - **Mute and what was said before it**: nothing captured after the press leaves the page. Sound captured BEFORE it may still arrive a moment later: up to 32 units
   (1.28 s) can be on their way unanswered (the session's credit window), and on a line that stalls more waits behind them until the stream ends; a new
   stream after a cut carries none of it. The first unit after the press says `muted`, so the order tells the two apart, not the clock.
-- **Unmute and what was said before it**: at the Unmute the page drops its microphone reader with every block it still holds (a page that is busy reads its sound up
-  to a quarter of a second late) and makes a new one, and the first 150 ms of the new one go out as silence (or what the browser says of the track's latency
-  plus 50 ms, where that is more), for sound still on its way from the microphone. So nothing captured before the page handled the press is sent, and the first
-  150 ms after it are lost. Known limit: a wireless headset may add its own delay, which no browser tells; sound later than that is not covered. The same
-  holds when a paused microphone comes back, and for a call or a new connection that begins muted.
+- **Unmute and what was said before it**: while the person is muted the microphone's track is off (`track.enabled`), so the browser itself hands out silence, also for
+  what waits behind the track on a busy computer. At the Unmute the page drops its microphone reader with every block it still holds (a busy page reads its
+  sound late) and makes a new one, and the first 150 ms of the new one go out as silence (or what the browser says of the track's latency plus 50 ms, where that
+  is more), for sound still on its way to the track. So the first 150 ms after an Unmute are lost. A call or a connection that begins muted, and a microphone that
+  comes back after a pause, follow the same rule. Known limit: a wireless headset may add its own delay, which no browser tells; sound later than that is not
+  covered. A Mute and an Unmute pressed while nothing can be sent are both told to the machine, in order.
 - **a dropped connection**: the bar says "Reconnecting" (status `reconnecting`), not "Listening". A close with a turn open
   says what was lost: `4408` (the page went silent) and `1008` (audio faster than real time) say "The connection dropped.
   Please say that again." (`DROPPED_SENTENCE`; `lostATurn` now counts both); the abrupt closes (no code, `1006`, `1012`) keep

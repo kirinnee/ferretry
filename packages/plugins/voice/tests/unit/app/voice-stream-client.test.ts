@@ -209,6 +209,28 @@ describe('the browser end of the voice stream', () => {
     expect(sentUnit(r.sent[2] as Uint8Array).control).toBe('none');
   });
 
+  test('a Mute and an Unmute with no unit between them are both told, in order; quick presses end in the last one', async () => {
+    const r = rig();
+    r.listeners().onOpen?.();
+    await Promise.resolve();
+    const told = (from: number): string[] => r.sent.slice(from).map(frame => sentUnit(frame as Uint8Array).control);
+    // Sending is held: the person mutes and unmutes before the next unit leaves.
+    r.handle.setMuted(true);
+    r.handle.setMuted(false);
+    for (let unit = 0; unit < 3; unit += 1) r.pcm(0);
+    expect(told(1)).toEqual(['muted', 'unmuted', 'none']);
+    r.handle.setMuted(true);
+    r.handle.setMuted(false);
+    r.handle.setMuted(true);
+    for (let unit = 0; unit < 2; unit += 1) r.pcm(0);
+    expect(told(4)).toEqual(['muted', 'none']);
+    r.handle.setMuted(false);
+    r.handle.setMuted(true);
+    r.handle.setMuted(false);
+    for (let unit = 0; unit < 2; unit += 1) r.pcm(0);
+    expect(told(6)).toEqual(['unmuted', 'none']);
+  });
+
   test('the microphone is told each mute edge, because it is the one that makes silence where it captures', async () => {
     const r = rig();
     r.listeners().onOpen?.();

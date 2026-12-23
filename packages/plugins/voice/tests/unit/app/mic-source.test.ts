@@ -1,7 +1,16 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { installManualClock } from '@ferretry/app/testing';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
-import { type SampleCut, UNIT_SAMPLES, uplinkUnitBytesOf } from '../../../contract/index.ts';
+import {
+  CLASS_UNIT_SIZES,
+  createOpusFrameCodec,
+  type OpusNative,
+  type SampleCut,
+  UNIT_SAMPLES,
+  uplinkUnitBytesOf,
+} from '../../../contract/index.ts';
 import { createEchoReference, echoReference } from '../../../app/lib/stream/echo-reference.ts';
 import { forgetVoiceOutput, reopenVoiceOutput, unlockVoiceOutput } from '../../../app/lib/stream/media-output.ts';
 import { outputRig } from '../../support/app/output-env.ts';
@@ -47,6 +56,8 @@ interface FakeTrack {
   readonly listeners: Map<string, (() => void)[]>;
   readyState: 'live' | 'ended';
   stopped: boolean;
+  /** `false`: the browser itself hands out silence for the track. */
+  enabled: boolean;
   /** What the browser says of the track; absent as in a browser that does not say. */
   getSettings?: () => { latency?: number };
   fire(type: 'mute' | 'unmute' | 'ended'): void;
@@ -144,6 +155,7 @@ function fake(sampleRate: number): Fake {
           listeners: new Map(),
           readyState: 'live',
           stopped: false,
+          enabled: true,
           stop() {
             stops += 1;
             this.stopped = true;
@@ -304,10 +316,13 @@ describe('the browser microphone', () => {
   test('stopped while the silence packet is still being made: the encoder is closed and the tracks are released', async () => {
     const f = fake(16_000);
     let release!: (packet: Uint8Array) => void;
+    const made = new Promise<Uint8Array>(resolve => {
+      release = resolve;
+    });
     let closed = 0;
     const mic = browserMic(f.environment, async () => ({
       engine: 'wasm',
-      encode: () => new Promise<Uint8Array>(resolve => (release = resolve)),
+      encode: () => made,
       close: () => {
         closed += 1;
       },
@@ -695,7 +710,7 @@ describe('the units are encoded here, in order, and a mute cannot be overtaken b
       engine: 'wasm',
       encode: async () => {
         calls += 1;
-        if (calls > 1) throw new Error('the worker died');
+        if (calls > 2) throw new Error('the worker died'); // two at the start, for the silence
         return Uint8Array.of(0);
       },
       close: () => undefined,
@@ -1012,9 +1027,9 @@ describe("the page's echo canceller sits between the capture and the units", () 
     expect(drops()).toBe(3);
     f.tracks[0]?.fire('ended');
     await flush();
-    expect(drops()).toBe(4); // the reopen
+    expect(drops()).toBe(5); // the pause, and the reopen
     mic.stop();
-    expect(drops()).toBe(5);
+    expect(drops()).toBe(6);
   });
 
   test('each unmuted block is cancelled before it is cut and encoded: the encoder and the units get the cancelled sound', async () => {
@@ -1651,6 +1666,102 @@ describe('nothing captured before the Unmute leaves, however late it is read', (
       expect((await r.left()).at(-1)).toBe(LIVE);
     });
 
+  test('the microphone is off at its source exactly while muted: in the call, from its beginning, and on a reopened capture', async () => {
+    const r = await rig();
+    const on = (): boolean[] => r.f.tracks.map(track => track.enabled);
+    expect(on()).toEqual([true]);
+    r.mic.setMuted(true);
+    expect(on()).toEqual([false]);
+    await r.mic.resume(); // a new capture while muted: off from its first sample
+    expect(on()).toEqual([false, false]);
+    r.mic.setMuted(false);
+    expect(on()).toEqual([false, true]);
+    // Our own switch is not the system's mute: nothing was said to have paused.
+    expect(r.states).toEqual([]);
+    const begins = await rig(16_000, mic => mic.setMuted(true));
+    expect(begins.f.tracks.map(track => track.enabled)).toEqual([false]);
+    begins.mic.setMuted(false);
+    expect(begins.f.tracks.map(track => track.enabled)).toEqual([true]);
+  });
+
+  test('a reopen with no pause before it drops what the old reader held, too', async () => {
+    const r = await rig();
+    await r.mic.resume();
+    r.give(0, WHILE_MUTED);
+    r.give(-1, WHILE_MUTED, of(150));
+    expect((await r.left()).every(peak => peak === 0)).toBe(true);
+    r.give(-1, AFTER);
+    expect((await r.left()).at(-1)).toBe(LIVE);
+  });
+
+  test('an Unmute before the microphone is open: the latency its track then tells is honoured', async () => {
+    const f = fake(16_000);
+    const units: MicUnit[] = [];
+    const get = f.environment.getUserMedia;
+    const mic = browserMic(
+      {
+        ...f.environment,
+        getUserMedia: async wanted => {
+          const capture = await get(wanted);
+          Object.assign(f.tracks.at(-1) as FakeTrack, { getSettings: () => ({ latency: 0.5 }) });
+          return capture;
+        },
+      },
+      encoder,
+    );
+    mic.setMuted(true);
+    mic.setMuted(false);
+    await mic.start(unit => void units.push(unit), 'clean', FAILED);
+    for (let block = 0; block < 4; block += 1) f.process(new Float32Array(2048).fill(WHILE_MUTED)); // 512 ms
+    await flush();
+    expect(units.length).toBeGreaterThan(0);
+    expect(units.every(unit => peakOf(unit) === 0)).toBe(true);
+  });
+
+  for (const how of ['the system gives the track back', 'the capture is reopened'] as const)
+    test(`${how}, and the panel said nothing in between: what was being encoded, buffered or held by the canceller before it leaves as silence`, async () => {
+      const f = fake(16_000);
+      const units: MicUnit[] = [];
+      let open: () => void = () => undefined;
+      let gate: Promise<void> | undefined = new Promise<void>(resolve => {
+        open = resolve;
+      });
+      const slow: OpenEncoder = async () => ({
+        engine: 'wasm',
+        encode: async samples => {
+          if (samples.some(sample => sample !== 0)) await gate;
+          return new Uint8Array(Int16Array.of(samples[0] ?? 0, Math.max(...samples)).buffer);
+        },
+        close: () => undefined,
+      });
+      // A canceller that is a block behind, as the real one is while it works: what it holds is the block before.
+      let holds = new Float32Array(0);
+      const echo = {
+        cancel: (block: Float32Array) => {
+          const out = holds;
+          holds = Float32Array.from(block);
+          return { out, echo: 0 };
+        },
+        drop: () => {
+          holds = new Float32Array(0);
+        },
+      };
+      const mic = browserMic(f.environment, slow, echo);
+      await mic.start(unit => void units.push(unit), 'clean', FAILED);
+      for (let block = 0; block < 3; block += 1) f.process(new Float32Array(2048).fill(WHILE_MUTED));
+      f.tracks[0]?.fire('mute');
+      if (how === 'the capture is reopened') await mic.resume();
+      else f.tracks[0]?.fire('unmute');
+      f.process(new Float32Array(of(150)).fill(WHILE_MUTED));
+      open();
+      gate = undefined;
+      for (let block = 0; block < 3; block += 1) f.process(new Float32Array(2048).fill(AFTER));
+      await flush();
+      const peaks = units.map(peakOf);
+      expect(peaks).not.toContain(WHILE_MUTED * 32768);
+      expect(peaks.at(-1)).toBe(LIVE);
+    });
+
   test('captured before a Mute and still being encoded at the Unmute: it leaves as silence', async () => {
     const f = fake(16_000);
     const units: MicUnit[] = [];
@@ -1676,6 +1787,33 @@ describe('nothing captured before the Unmute leaves, however late it is read', (
     expect(units).toHaveLength(3);
     expect(units.every(unit => unit.silent === true && peakOf(unit) === 0)).toBe(true);
     expect(units.every(unit => unit.samples.every(sample => sample === 0))).toBe(true);
+  });
+
+  test('the silence after the Unmute really is silence once decoded (the real libopus): no faint noise before the first word', async () => {
+    const require = createRequire(import.meta.url);
+    const native = await (require('opusscript/build/opusscript_native_wasm.js') as (o: object) => Promise<OpusNative>)({
+      wasmBinary: readFileSync(require.resolve('opusscript/build/opusscript_native_wasm.wasm')),
+    });
+    for (const linkClass of ['clean', 'a'] as const) {
+      const codec = createOpusFrameCodec(native, (CLASS_UNIT_SIZES[linkClass].upOpusBytes * 8) / 0.04);
+      const f = fake(16_000);
+      const units: MicUnit[] = [];
+      const mic = browserMic(f.environment, async () => ({
+        engine: 'wasm',
+        encode: async samples => codec.encode(samples),
+        close: () => undefined,
+      }));
+      mic.setMuted(true);
+      await mic.start(unit => void units.push(unit), linkClass, FAILED);
+      f.process(new Float32Array(2048).fill(WHILE_MUTED));
+      mic.setMuted(false);
+      f.process(new Float32Array(2048).fill(WHILE_MUTED));
+      await flush();
+      expect(units).toHaveLength(6);
+      const loudest = units.map(unit => Math.max(...codec.decode(unit.packet).map(Math.abs)));
+      expect(Math.max(...loudest)).toBeLessThan(33); // -60 dBFS
+      codec.close();
+    }
   });
 
   test('a mute edge after the stop makes no reader', async () => {
