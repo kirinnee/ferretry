@@ -136,12 +136,13 @@ Adding any other label uses its own concurrency group, so it cannot cancel a run
 | -------------------------------------------------------- | ------------------- | ---------------------------------- | ------------------------------------------------------------ |
 | Quick Shards (a), (b)                                    | Namespace 8x16 x2   | Namespace 8x16 x2; dispatch picks  | 13 unit groups + 3 scripts parts, three side by side per job |
 | Quick Checks (the judge)                                 | Namespace 4x8       | GitHub                             | merges both shards' reports: unit ledger, guarantees, ticks  |
-| Static Checks (a), (b)                                   | Namespace 8x16 x2   | Namespace 8x16 x2                  | a: typecheck, build; b: format, every other gate, guards     |
+| Static Checks (a) 8x16, (b) 4x8                          | Namespace 8x16, 4x8 | Namespace 8x16, 4x8                | a: typecheck, build; b: format, every other gate, guards     |
 | Integration Shards (a), (b), (c), (d)                    | Namespace 8x16 x4   | Namespace 8x16 x4                  | 24 groups, six side by side per part                         |
 | Integration Tests (the judge)                            | Namespace 4x8       | GitHub                             | merges the four parts: integration ledger, guarantees        |
 | Counter Gates                                            | GitHub              | GitHub                             | the count gates (0.6 min): no Namespace core                 |
 | Full Gates                                               | GitHub              | GitHub                             | both Knip checks and route agreement (4 vCPU / 16 GB)        |
-| Compile Binaries + SIT                                   | Namespace 2x4       | GitHub                             | cross-compile, upload the binaries, then SIT on those bytes  |
+| Compile Binaries                                         | Namespace 2x4       | GitHub                             | cross-compile and upload the binaries (~110 s)               |
+| SIT (a), (b)                                             | Namespace 2x4 x2    | GitHub                             | SIT on the downloaded binaries, one half of the files each   |
 | E2E shards                                               | Namespace 2x4       | GitHub                             | journeys and advisory policy as before                       |
 | PWA Settings / Gallery                                   | Namespace 2x4 / 4x8 | GitHub                             | existing geometry assertions and evidence                    |
 | Realworld Tests (advisory, nightly only)                 | not run             | Namespace 8x16 (nightly, dispatch) | machine budgets on a quiet dedicated VM                      |
@@ -535,17 +536,18 @@ The root run (a `train/*` head into `rebuild/5.0-after`, the full set) must fini
 account **64 cores at once**. A job that asks for more than is free queues (8x16 jobs waited 27-34 min on train 16), so the layout is a
 budget, written here and held by `scripts/test/ci-sets.ts`:
 
-| At t=0 (every job below starts at once)  | Cores  | Runs for       |
-| ---------------------------------------- | ------ | -------------- |
-| `Quick Shards (a)`, `(b)`: 2 x 8x16      | 16     | ~8 min         |
-| `Integration Shards (a)`–`(d)`: 4 x 8x16 | 32     | ~13 min        |
-| `Static Checks (a)`, `(b)`: 2 x 8x16     | 16     | ~3.5 min       |
-| `Compile Binaries + SIT`: 1 x 2x4        | 2      | a few minutes  |
-| **Total at t=0**                         | **66** | of 64 (2 over) |
+| At t=0 (every job below starts at once)  | Cores  | Runs for        |
+| ---------------------------------------- | ------ | --------------- |
+| `Quick Shards (a)`, `(b)`: 2 x 8x16      | 16     | ~8 min          |
+| `Integration Shards (a)`–`(d)`: 4 x 8x16 | 32     | ~13 min         |
+| `Static Checks (a)`: 1 x 8x16            | 8      | ~3.5 min        |
+| `Static Checks (b)`: 1 x 4x8             | 4      | ~3.5 min        |
+| `Compile Binaries`: 1 x 2x4              | 2      | ~2 min          |
+| **Total at t=0**                         | **62** | of 64 (2 spare) |
 
-With the Static split the sum is 2 cores OVER the 64 (it was 58): the last job of the 8x16 group to ask waits for a Quick shard to end, so leg (b) may start a few minutes late until it moves to a smaller shape or another job gives a core back. Everything else holds **no Namespace core at t=0**: `Counter Gates` (0.6 min) and `Full Gates` (0.8 min) are GitHub-hosted `ubuntu-latest` on
+When `Compile Binaries` ends (~110 s) its 2 cores are free and the two SIT halves (`SIT (a)`, `SIT (b)`: 2x4 each, 4 cores) take them: 60 + 4 = **64 of 64** from then until Static (~4 min) and the Quick shards end. There is no spare core in that window: a job that also asks for Namespace cores there waits. The Static split adds 4 cores (it was 58) and no more, because leg (b) is a 4x8: two 8x16 legs would make 66, and the last job to ask would wait ~8 minutes for a Quick shard's cores, which loses all the split gained. Whether a 4x8 (8 GB) holds leg (b) is not measured: `static-report.sh` prints the seconds of each part and the job's peak memory on every run; if leg (b) dies (exit 137) or takes over 300 s, the heaviest part (`guards`, the whole-tree TypeScript program) moves to leg (a), still not to an 8x16 for (b). Everything else holds **no Namespace core at t=0**: `Counter Gates` (0.6 min) and `Full Gates` (0.8 min) are GitHub-hosted `ubuntu-latest` on
 every event; `Performance Tests` (a 4x8) does not start on a pull request while `FY_TRAIN_PERF_BLOCKING` is not `'true'` (`perf-scope` answers
-`run=false`), and if the owner flips it the root asks for 62 of 64. The judges (`Quick Checks`, `Integration Tests`: 4x8 each) start
+`run=false`), and if the owner flips it the root asks for 66 of 64 (it was 62 of 64 before the Static split), so that flip needs a core back first. The judges (`Quick Checks`, `Integration Tests`: 4x8 each) start
 only after the shards they read have freed their cores. **One rule for the cutter: no `full-ci` label on a feature pull request while a root runs**, because
 that is the only other consumer of 8x16 cores. Adding a job to the root, or growing a part to a seventh stream, is a change to this table first.
 
@@ -615,7 +617,7 @@ about **how a missing runner is read**, never about spending: every macOS job as
 | **Release tag** (`cd.yaml`) | red; nothing is published                                                          | re-queued up to 3 times, then red, saying the runner was unavailable                           |
 
 The Linux jobs are never softened: `Smoke linux-x64-baseline`, `Smoke linux-arm64`, `Unit`/`Integration`
-Tests and SIT (a step of `Compile Binaries + SIT`) stay required within every full set. The Linux leg of `Harness Contract`
+Tests and SIT (the job `SIT`, two halves) stay required within every full set. The Linux leg of `Harness Contract`
 keeps its unmasked result inside the advisory Realworld workflow.
 
 - **Smoke is one reusable workflow, `smoke-darwin.yaml`.** `ci.yaml` (needs `compile`) and `cd.yaml`
@@ -728,7 +730,8 @@ main](#proof-reuse-on-main)).
 | `int-shards`                           | Integration Shards (a)–(d)             | `integration.sh shards <part>`: the six groups of that part side by side on an 8x16                                                                                                                                                                                                               |
 | `int`                                  | Integration Tests                      | `integration.sh ledger`: merges the four parts and judges their 100% ledger, the guarantees and the parity ticks                                                                                                                                                                                  |
 | `full-gates`                           | Full Gates                             | both Knip checks and route agreement, serially (format runs in Quick only)                                                                                                                                                                                                                        |
-| `compile`                              | Compile Binaries + SIT                 | compile, list and upload the binaries, then check `dist/bin` against its manifest and run SIT against those very files                                                                                                                                                                            |
+| `compile`                              | Compile Binaries                       | compile, list and upload the binaries, then check `dist/bin` against its manifest (~110 s); the smokes and `sit` hang on it                                                                                                                                                                       |
+| `sit`                                  | SIT (a), (b)                           | `test.sh sit <a\|b>`: download `cli-binaries` (held to the manifest), run one half of the SIT files (`scripts/ci/sit-halves.ts`, dealt by `config/sit-seconds.tsv`); `needs.sit.result` is one answer, only `success` passes `Full CI`                                                            |
 | `smoke`                                | Smoke linux-\*                         | both Linux targets                                                                                                                                                                                                                                                                                |
 | `smoke-darwin`                         | Smoke darwin-arm64                     | reusable smoke and existing owner skip/advisory policy                                                                                                                                                                                                                                            |
 | `pwa-relevance`                        | PWA Relevance                          | does this pull request change anything the PWA browser gate reads (`pwa-relevance.sh`); GitHub, no Nix                                                                                                                                                                                            |
@@ -846,13 +849,14 @@ Notable details:
   issue; the rerun's coverage is merged into the ledger before the 100% gate reads it. Any failure
   not on the list, or any error Bun reports outside a test, stays red. The rules are in
   [Testing](../testing/index.md#flaky-tests-and-the-quarantine).
-- **SIT runs against the artifact, not a rebuild.** SIT is the last steps of `compile`: it
-  runs `scripts/ci/test.sh sit` on `dist/bin` after the manifest is written, uploaded and checked
-  again, so it tests the very bytes that were uploaded as `cli-binaries` and never a rebuild — which
-  is what makes it a black-box test of the shipped thing. It was a job of its own (an instance, a
-  queue wait and a ~25-35 s artifact download for ~1-2 min of tests); folding it in removes all three. The cost is that
-  `smoke` and `smoke-darwin` (needs `compile`) now start after SIT passes, not beside it. The scripts
-  restore the executable bit the artifact download drops.
+- **SIT runs against the artifact, not a rebuild, in two halves.** SIT is the job `sit` (matrix `a`, `b`; `needs.sit.result` is the aggregate of both, and `full-status.sh`
+  takes only the literal word `success`: a missing, empty, skipped or cancelled `sit` is red): each leg downloads `cli-binaries` (held to the manifest by `.github/actions/download-binaries`, the
+  same download the smokes do) and runs `scripts/ci/test.sh sit <half>`, so it tests the very bytes that were uploaded and never a rebuild, which is what makes it a black-box test of the
+  shipped thing. The halves are dealt by `scripts/ci/sit-halves.ts` (longest file first to the lighter half) on GitHub's own seconds of three green train rounds
+  (`config/sit-seconds.tsv`); `scripts/ci/sit-halves.test.ts` proves the halves together are the whole SIT list, share no file, and that the list is what Bun collects with `bunfig.sit.toml`.
+  History: SIT was a job of its own, then (2026-12) the last step of `compile` (it was ~1-2 min of tests behind a ~25-35 s download), and grew to ~230 s of one bun process on a 2x4
+  after the upload, with `smoke` and `smoke-darwin` waiting behind it; it is a job again, as two halves. `compile` now ends ~110 s in and the smokes start beside SIT. A whole-tier
+  run (`test.sh sit`, a local run) still runs every file in one process. The scripts restore the executable bit the artifact download drops.
 - **The Codex SIT runs on the one pinned Codex, and a missing one fails.** The SIT tests of `packages/plugins/codex` launch the release named by
   `CODEX_SIT_BINARY` and used to SKIP (exit 0) where it was unset, so a green SIT said nothing about Codex on the test servers or on GitHub.
   `config/codex-pin.json` pins the release (version, npm platform tarball URL, SHA-256, the one member to unpack);
@@ -1329,7 +1333,7 @@ hung inside a test and held its runner for two hours, three runs in a row, befor
   `darwin-confinement` 20, `safari-sandbox-shell` 20, `report` 10, `changes` 5. A machine-dependent test
   that hangs is a red realworld job, never a held runner.
 - Every other job, sized at two to three times its p95 over the week to 2026-10-29: `CI` —
-  `quick` 20, `pwa-screenshot` 20, `pwa-relevance` 5, `full-gates` 15, `compile` (with SIT) 20,
+  `quick` 20, `pwa-screenshot` 20, `pwa-relevance` 5, `full-gates` 15, `compile` 20, `sit` 15,
   `smoke` 10, `full-pending`, `full`, `local-proof`, `ready-pending`, `ready-drop` and `ready` 5; E2E relevance and summary 5; `Harness Contract (latest)`
   20 and its report 10; `CD` `compile` 15, `goreleaser` 30, `fury` 15 and `sign` 15; the darwin smoke
   (`smoke-darwin.yaml`) attempts 10 each, backoffs 5 and 8, verdict 5; `macOS Advisory` 5; `Deploy PWA to Pages` build 15, sign 10,

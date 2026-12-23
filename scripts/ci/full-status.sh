@@ -146,7 +146,7 @@ verdict | judge)
     fi
   elif jq -e --arg macos "${MACOS_SMOKE:-}" --arg event "${EVENT_NAME:-}" --arg perfblock "${PERF_BLOCKING:-}" '
     . as $needs |
-    ["quick", "quick-shards", "static", "counters", "int-shards", "int", "full-gates", "compile", "smoke"]
+    ["quick", "quick-shards", "static", "counters", "int-shards", "int", "full-gates", "compile", "sit", "smoke"]
       + (if $event == "pull_request" and $perfblock != "true" then [] else ["perf"] end)
       | all(.[]; $needs[.].result == "success")
     and ($needs["full-pending"].result == "success" or

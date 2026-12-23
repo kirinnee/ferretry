@@ -450,9 +450,8 @@ assert.ok(
 const prRunner = (name: string) =>
   evaluate(runsOnExpression(name), event('pull_request', 'synchronize', ['full-ci']), {}, {});
 assert.ok(prRunner('compile').includes('nscloud-ubuntu-24.04-amd64-2x4-with-cache'), 'compile stays a 2x4');
-// SIT is steps of compile, not a job: it runs on the files compile wrote, after the manifest is written and
-// the upload steps, never a rebuild and never a download.
-assert.equal(ci.jobs.sit, undefined, 'SIT is a step of compile, not a job of its own');
+// SIT is a job of its own in two halves (`sit`, matrix a and b), not a step of compile: it downloads the very files compile uploaded
+// (held to the manifest by the download action) and never rebuilds them; the smokes hang on `compile` alone.
 {
   const stepNames = need(jobOf(ci, 'compile').steps, "'steps' of job 'compile'").map(step => step.name);
   const at = (name: string) => {
@@ -462,8 +461,43 @@ assert.equal(ci.jobs.sit, undefined, 'SIT is a step of compile, not a job of its
   };
   assert.ok(at('List the binaries') < at('Upload binaries (retry)'), 'the manifest is written before the upload');
   assert.ok(at('Upload binaries (retry)') < at('Check the binaries against their manifest'));
-  assert.ok(at('Check the binaries against their manifest') < at('Run SIT'), 'SIT runs on checked, shipped bytes');
-  assert.equal(stepNames.includes('Download compiled binaries'), false, 'SIT must not download the artifact again');
+  assert.equal(
+    stepNames.includes('Run SIT'),
+    false,
+    'SIT is not a step of compile any more: it would hold the smokes back',
+  );
+  assert.equal(jobOf(ci, 'compile').name, 'Compile Binaries');
+  const sit = jobOf(ci, 'sit');
+  assert.deepEqual(
+    (sit as unknown as { strategy?: { matrix?: { part?: string[] } } }).strategy?.matrix?.part,
+    ['a', 'b'],
+    'SIT runs as two halves, a and b',
+  );
+  assert.deepEqual([...needsList(sit)].sort(), ['compile', 'proof'], 'SIT hangs on compile (and the proof job) only');
+  assert.equal(sit.name, 'SIT (${{ matrix.part }})');
+  const sitSteps = need(sit.steps, "'steps' of job 'sit'");
+  const sitNames = sitSteps.map(step => step.name);
+  assert.ok(
+    sitNames.includes('Download compiled binaries'),
+    'SIT downloads the shipped bytes (checked against the manifest)',
+  );
+  assert.equal(sitNames.includes('Cross-compile standalone binaries'), false, 'SIT never rebuilds the binaries');
+  assert.ok(sitNames.indexOf('Download compiled binaries') < sitNames.indexOf('Run SIT (this half)'));
+  assert.equal(
+    sitSteps.find(step => step.name === 'Run SIT (this half)')?.run,
+    './scripts/ci/in-devshell.sh ./scripts/ci/test.sh sit ${{ matrix.part }}',
+    'each leg runs its own half',
+  );
+  assert.ok(
+    prRunner('sit').includes('nscloud-ubuntu-24.04-amd64-2x4-with-cache'),
+    'a SIT half is a 2x4, as the whole SIT was',
+  );
+  assert.equal(
+    conditionOf(ci, 'sit'),
+    conditionOf(ci, 'smoke'),
+    'SIT starts exactly when the smokes do: after a successful compile',
+  );
+  assert.ok(needsOf('full').includes('sit'), 'Full CI waits for SIT');
 }
 // The two small gates (Counter Gates 0.6 min, Full Gates 0.8 min) are GitHub-hosted whatever the event: the root's 64 Namespace
 // cores are the integration parts' and the quick shards' (docs/standards/ci-cd, "Where the 64 Namespace cores go").
@@ -532,6 +566,22 @@ for (const result of ['failure', 'cancelled', 'skipped']) {
   assert.notEqual(judge({ ...successful, perf: { result } }, '', 'push'), 0, `main accepted a ${result} perf job`);
 }
 assert.notEqual(judge({ ...successful, quick: { result: 'failure' }, perf: { result: 'failure' } }), 0);
+// SIT (both halves) must have SUCCEEDED, literally: a missing job, an empty result, skipped, cancelled and failure are all red on a
+// pull request and on a push. (The loop over Full CI's needs above also covers failure, cancelled and skipped.)
+for (const sitNeed of [
+  undefined,
+  { result: '' },
+  { result: 'skipped' },
+  { result: 'cancelled' },
+  { result: 'failure' },
+  { result: 'Success' },
+]) {
+  const { sit: _dropped, ...rest } = successful;
+  const needs = sitNeed === undefined ? rest : { ...rest, sit: sitNeed };
+  for (const eventName of ['pull_request', 'push'])
+    assert.notEqual(judge(needs, '', eventName), 0, `${eventName} accepted SIT ${JSON.stringify(sitNeed)}`);
+}
+assert.equal(judge(successful), 0);
 // The strict-guarantee count is a STEP of the Integration Tests judge (`int`), its outcome the job output `strict`; there is no job of
 // its own any more. It is report-only while the ONE switch (workflow env) is 'false'; at 'true' only the literal word `success` passes.
 assert.equal(ci.env?.FY_STRICT_GUARANTEES_BLOCKING, 'true', 'the strict report is blocking (the count reached 0)');
@@ -632,6 +682,7 @@ const legacy: Record<string, { needs: string[]; if: string }> = {
   'full-gates': { needs: [], if: A },
   compile: { needs: [], if: A },
   smoke: { needs: ['compile'], if: A },
+  sit: { needs: ['compile'], if: A },
   'smoke-darwin': { needs: ['compile'], if: `vars.MACOS_SMOKE != 'skip' && (${A})` },
 };
 const expensive = Object.keys(legacy);

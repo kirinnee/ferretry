@@ -282,13 +282,17 @@ jobs:
         part: [a, b]
     permissions:
       contents: read
-    runs-on:
-      [
-        nscloud-ubuntu-24.04-amd64-8x16-with-cache,
-        nscloud-cache-tag-ferretry-nix,
-        nscloud-cache-size-10gb,
-        nscloud-cache-allow-commit-from-main,
-      ]
+    # Leg a (tsc, 10-11 GB cold) is an 8x16; leg b (no tsc: format, the gates, then guards) is a 4x8, so the two legs ask for 12 cores, not 16, and
+    # the root's t=0 budget is 62 of 64 (docs/standards/ci-cd, "Where the 64 Namespace cores go"): 66 would make one job wait ~8 minutes for a
+    # Quick shard's cores. Whether 4 vCPU / 8 GB is enough for leg b is what the first CI run answers: the step "Print what each part took"
+    # below prints the seconds of every part and the job's peak memory. If leg b dies (exit 137) or takes over 300 s, the heaviest part (guards:
+    # the whole-tree TypeScript program) moves to leg a, still not to an 8x16 for b.
+    runs-on: >-
+      ${{
+        fromJSON(matrix.part == 'b'
+          && '["nscloud-ubuntu-24.04-amd64-4x8-with-cache","nscloud-cache-tag-ferretry-nix","nscloud-cache-size-10gb","nscloud-cache-allow-commit-from-main"]'
+          || '["nscloud-ubuntu-24.04-amd64-8x16-with-cache","nscloud-cache-tag-ferretry-nix","nscloud-cache-size-10gb","nscloud-cache-allow-commit-from-main"]')
+      }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -320,6 +324,11 @@ jobs:
           FY_CI_MAIN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '' }}
           FY_CI_CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
         run: ./scripts/ci/in-devshell.sh ./scripts/ci/quick.sh --static --job ${{ matrix.part }}
+      - name: Print what each part took and the peak memory
+        if: always()
+        env:
+          FY_STATIC_LEG: ${{ matrix.part }}
+        run: ./scripts/ci/static-report.sh
       - name: Upload static part results
         if: always()
         continue-on-error: true
@@ -817,12 +826,12 @@ jobs:
     needs: proof
     if: ${{ !(github.event.pull_request.base.ref == 'rebuild/5.0-after' && !startsWith(github.event.pull_request.head.ref, 'train/')) && (!cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null)) }}
     timeout-minutes: 20
-    name: Compile Binaries + SIT
+    name: Compile Binaries
     permissions:
       contents: read
     # Namespace on a pull request, GitHub otherwise (docs/standards/ci-cd, "Runners").
-    # Measured at under one and a half busy cores, so the smallest shape. SIT runs here, after the upload,
-    # on the same /nix cache and the files compile just wrote, so it is no instance and no queue of its own.
+    # Measured at under one and a half busy cores, so the smallest shape. It ends ~110 s in: the smokes and the two SIT halves
+    # (the job `sit` below) hang on it and run beside each other from there, instead of SIT running here after the upload.
     runs-on: >-
       ${{
         (github.event_name != 'pull_request' || vars.CI_RUNNER_POOL == 'github')
@@ -863,12 +872,46 @@ jobs:
           path: dist/bin/
           overwrite: true
           if-no-files-found: error
-      # SIT stays a black-box test of the SHIPPED bytes: it runs against dist/bin as written above (the very
-      # files uploaded as `cli-binaries`), never a rebuild, and only after the manifest is checked again.
+      # The files on disk are the ones the manifest names, so what was uploaded is what was written (SIT and the smokes each check
+      # their own download against the same manifest, .github/actions/download-binaries).
       - name: Check the binaries against their manifest
         run: ./scripts/ci/binaries-manifest.sh check dist/bin
-      - name: Run SIT
-        run: ./scripts/ci/in-devshell.sh ./scripts/ci/test.sh sit
+
+  # SIT IN TWO HALVES (scripts/ci/sit-halves.ts deals the files by GitHub's own seconds, config/sit-seconds.tsv): the black-box tests of the
+  # SHIPPED bytes, one bun process per half, on the very files `compile` uploaded (downloaded and held to the manifest, never a rebuild).
+  # It used to be the last step of `compile`, ~230 s after the upload on a 2x4, with the smokes waiting behind it. Two 2x4 legs beside each
+  # other: the root's t=0 budget stays 62 of 64 (`compile` holds 2), and from the moment `compile` ends (~110 s) it is 64 of 64
+  # (docs/standards/ci-cd, "Where the 64 Namespace cores go"). `needs.sit.result` is the aggregate of both legs and `full-status.sh` takes
+  # only the literal word `success`.
+  sit:
+    if: ${{ !(github.event.pull_request.base.ref == 'rebuild/5.0-after' && !startsWith(github.event.pull_request.head.ref, 'train/')) && (!cancelled() && needs.compile.result == 'success' && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null)) }}
+    timeout-minutes: 15
+    name: SIT (${{ matrix.part }})
+    needs: [compile, proof]
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [a, b]
+    runs-on: >-
+      ${{
+        (github.event_name != 'pull_request' || vars.CI_RUNNER_POOL == 'github')
+        && 'ubuntu-latest'
+        || fromJSON('["nscloud-ubuntu-24.04-amd64-2x4-with-cache","nscloud-cache-tag-ferretry-nix","nscloud-cache-size-10gb","nscloud-cache-allow-commit-from-main"]')
+      }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-nix
+      # Where the test homes live: a tmpfs when /tmp is an overlay whose folder inodes are not persistent (scripts/ci/test-tmp-base.sh).
+      - name: Choose where the test homes live
+        run: ./scripts/ci/test-tmp-base.sh
+      - name: Download compiled binaries
+        uses: ./.github/actions/download-binaries
+      - name: Run SIT (this half)
+        run: ./scripts/ci/in-devshell.sh ./scripts/ci/test.sh sit ${{ matrix.part }}
 
   smoke:
     if: ${{ !(github.event.pull_request.base.ref == 'rebuild/5.0-after' && !startsWith(github.event.pull_request.head.ref, 'train/')) && (!cancelled() && needs.compile.result == 'success' && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null)) }}
@@ -946,6 +989,7 @@ jobs:
         int,
         full-gates,
         compile,
+        sit,
         smoke,
         smoke-darwin,
       ]

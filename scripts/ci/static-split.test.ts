@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 // The `static` job of ci.yaml is ONE job id with two matrix legs (`part: [a, b]`). Nothing may fall out of the split: a gate that
@@ -102,4 +103,66 @@ test('only the leg that runs tsc mounts the tsc cache', () => {
 test('Full CI and the ready label still wait for the one static job id, so both legs must pass', () => {
   expect(needsOf('full')).toContain('static');
   expect(needsOf('ready')).toContain('static');
+});
+
+test('leg b runs on a 4x8 and leg a on an 8x16, so the two legs ask for 12 Namespace cores (the root budget stays at 62 of 64)', () => {
+  const runsOn = String((job('static') as { 'runs-on'?: unknown })['runs-on']);
+  expect(runsOn).toContain("matrix.part == 'b'");
+  expect(runsOn).toContain('nscloud-ubuntu-24.04-amd64-4x8-with-cache');
+  expect(runsOn).toContain('nscloud-ubuntu-24.04-amd64-8x16-with-cache');
+  // 4x8 comes first: it is the answer for part b, the 8x16 the fallback for every other part (a).
+  expect(runsOn.indexOf('4x8')).toBeLessThan(runsOn.indexOf('8x16'));
+});
+
+test('each leg prints the seconds of its parts and the job peak memory after the run, whatever the run ended as', () => {
+  const steps = job('static').steps ?? [];
+  const names = steps.map(step => step.name);
+  const report = steps.find(step => step.name === 'Print what each part took and the peak memory');
+  expect(report?.if).toBe('always()');
+  expect(report?.run).toBe('./scripts/ci/static-report.sh');
+  expect(report?.env?.FY_STATIC_LEG).toBe('${{ matrix.part }}');
+  expect(names.indexOf('Run the static parts')).toBeLessThan(
+    names.indexOf('Print what each part took and the peak memory'),
+  );
+});
+
+test('static-report.sh lists every part with its exit code and seconds, and never fails without cgroup numbers', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'static-report-'));
+  try {
+    mkdirSync(join(dir, 'coverage/ci/quick/static/guards'), { recursive: true });
+    writeFileSync(
+      join(dir, 'coverage/ci/quick/static/results.tsv'),
+      'part\texit\tseconds\nformat\t0\t16\ngates\t1\t139\n',
+    );
+    writeFileSync(join(dir, 'coverage/ci/quick/static/guards/results.tsv'), 'part\texit\tseconds\nguards\t0\t37\n');
+    const run = spawnSync('bash', [join(ROOT, 'scripts/ci/static-report.sh')], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: { ...process.env, FY_STATIC_LEG: 'b', GITHUB_STEP_SUMMARY: join(dir, 'summary.md') },
+    });
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain('Static Checks (b): seconds of each part');
+    expect(run.stdout).toMatch(/format\s+exit 0\s+16 s/u);
+    expect(run.stdout).toMatch(/gates\s+exit 1\s+139 s/u);
+    expect(run.stdout).toMatch(/guards\s+exit 0\s+37 s/u);
+    expect(run.stdout).toContain('peak memory of the job:');
+    expect(readFileSync(join(dir, 'summary.md'), 'utf8')).toBe(run.stdout);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('with no results at all the report still ends 0 and says so (a leg that died before its first part)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'static-report-'));
+  try {
+    const run = spawnSync('bash', [join(ROOT, 'scripts/ci/static-report.sh')], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: { ...process.env, FY_STATIC_LEG: 'a', GITHUB_STEP_SUMMARY: join(dir, 'summary.md') },
+    });
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain('Static Checks (a): seconds of each part');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
