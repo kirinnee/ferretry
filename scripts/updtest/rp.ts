@@ -496,7 +496,8 @@ if (ROWS.includes('x')) {
     for (let i = 0; i < 40 && !transcript(id).includes('SYNTHETIC-REPLY'); i++) await sleep(1000);
     await sleep(6000);
     const r = await arrived(id);
-    out(`  ferret ${k}: reply ${transcript(id).includes('SYNTHETIC-REPLY')}; ${homeInPane(id)}; reports [${r.note}]; proxy: ${proxyStats.conns} connections, ${proxyStats.unparsedFirst} unparsed, ${proxyStats.nonHook} other requests`);
+    const pn = paneOf(id);
+    out(`  ferret ${k}: reply ${transcript(id).includes('SYNTHETIC-REPLY')}; ${homeInPane(id)}; hook overlay in argv: ${/[1-9]\d* mention hooks|1 mention hooks/.test(argvInfo(id)) && !/ 0 mention hooks/.test(argvInfo(id))}; question in pane: ${pn === undefined ? '?' : QUESTION.test(shot(pn))}; reports [${r.note}]; proxy: ${proxyStats.conns} connections, ${proxyStats.unparsedFirst} unparsed, ${proxyStats.nonHook} other requests`);
   }
   proxyOff();
 }
@@ -628,7 +629,8 @@ if (ROWS.includes('xl')) {
     const id = await startCodex(`XL${k}`, 'hi');
     for (let i = 0; i < 40 && !transcript(id).includes('SYNTHETIC-REPLY'); i++) await sleep(1000);
     await sleep(6000);
-    out(`  start ${k}: daemon ready=${ux.ready}; codex argv: ${argvInfo(id)}; reports [${(await arrived(id)).note}]`);
+    const pq = paneOf(id);
+    out(`  start ${k}: daemon ready=${ux.ready}; question in pane: ${pq === undefined ? '?' : QUESTION.test(shot(pq))}; codex argv: ${argvInfo(id)}; reports [${(await arrived(id)).note}]`);
     proxyOff();
   }
   for (const b of burners) b.kill();
@@ -682,6 +684,29 @@ if (ROWS.includes('r5')) {
   proxyOn();
   out(`  daemon restarted mid-turn (ready=${u5b.ready})`);
   await watch('after the daemon restart', c, 50, 0);
+  proxyOff();
+}
+
+// ================= xg: does the hooks answer last? ferrets started with growing gaps after the first
+if (ROWS.includes('xg')) {
+  out('\n=== ROW XG: Codex ferrets started with growing gaps (the trust answer: does it stay yes?)');
+  await stopDaemon('SIGTERM');
+  const ug = await startDaemon('rpxg', TREE);
+  proxyOn();
+  await sleep(14_000);
+  out(`  daemon ready=${ug.ready}; first ferret at 14 s after ready, then the gaps ${process.env.UT_GAPS ?? '20,45,70,100,150'} s`);
+  const gaps = [0, ...(process.env.UT_GAPS ?? '20,45,70,100,150').split(',').map(Number)];
+  let sinceReady = 14;
+  for (const [k, gap] of gaps.entries()) {
+    await sleep(gap * 1000);
+    sinceReady += gap;
+    const id = await startCodex(`G${k}`, 'hi');
+    for (let i = 0; i < 40 && !transcript(id).includes('SYNTHETIC-REPLY'); i++) await sleep(1000);
+    await sleep(6000);
+    sinceReady += 6;
+    const pn = paneOf(id);
+    out(`  ferret ${k} (gap ${gap} s, about ${sinceReady} s after the daemon was ready): ${argvInfo(id)}; question in pane: ${pn === undefined ? '?' : QUESTION.test(shot(pn))}; reports [${(await arrived(id)).note}]`);
+  }
   proxyOff();
 }
 
