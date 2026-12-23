@@ -82,6 +82,14 @@ if (process.env.UT_SHIM === '1') {
   );
 } else if (!existsSync(join(BIN, 'codex'))) symlinkSync(codexBinary, join(BIN, 'codex'));
 chmodSync(join(BIN, 'codex'), 0o755);
+// The pane script starts the Codex screen with `<&0 &`. bash keeps the pane's terminal for that; dash (/bin/sh on Debian and Ubuntu, so on these servers)
+// hands it /dev/null and Codex stops with "stdin is not a terminal". The owner's machine runs a bash `sh`, so the rig puts one first on PATH
+// (UT_SH=dash keeps the server's own sh, which shows the dash fault).
+if (process.env.UT_SH !== 'dash') {
+  const bash = Bun.which('bash');
+  if (bash === null) throw new Error('bash is needed');
+  if (!existsSync(join(BIN, 'sh'))) symlinkSync(bash, join(BIN, 'sh'));
+}
 
 const rows: { how: string; perm: string; id: string; started: string; typed: string; reply: string; state: string; verdict: string; note: string }[] = [];
 let code = 0;
