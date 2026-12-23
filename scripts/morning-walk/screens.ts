@@ -1567,9 +1567,14 @@ async function s18b(rig: Rig, w: World): Promise<void> {
       const SWEEP = `(async () => {
         const root = document.querySelector('[data-chat-messages]');
         if (!root) return { error: 'no [data-chat-messages]' };
-        let sc = root.parentElement;
+        let sc = root;
         while (sc && !(sc.scrollHeight > sc.clientHeight + 2 && /(auto|scroll)/.test(getComputedStyle(sc).overflowY))) sc = sc.parentElement;
-        if (!sc) return { error: 'no scrolling box found' };
+        if (!sc) {
+          const c = Array.from(document.querySelectorAll('*')).filter(e => e.scrollHeight > e.clientHeight + 50 && /(auto|scroll)/.test(getComputedStyle(e).overflowY));
+          sc = c.find(e => e.contains(root) || root.contains(e)) || c.sort((a, b) => b.scrollHeight - a.scrollHeight)[0] || null;
+        }
+        if (!sc) sc = document.scrollingElement;
+        if (!sc || sc.scrollHeight <= sc.clientHeight + 2) return { error: 'no scrolling box found (page ' + document.documentElement.scrollHeight + ' / ' + window.innerHeight + ', messages ' + root.scrollHeight + ' / ' + root.clientHeight + ', rows ' + root.querySelectorAll('.fy-message').length + ')' };
         const sleep = ms => new Promise(r => setTimeout(r, ms));
         const read = () => Array.from(root.querySelectorAll('.fy-message, [data-transcript-kind]'))
           .map(e => /^Message (\\d+) of/.exec((e.innerText || '').trim())).filter(Boolean).map(x => Number(x[1]));
