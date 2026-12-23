@@ -27,13 +27,17 @@ assistant's words is skipped: Claude's tool headings and status rows, in the for
 others. A tool block is read by how it OPENS, never by counting its parentheses or quotes: a row that begins `Name(` with a name
 of capitalised words (`Bash(…)`, `Fetch(…)`, `Web Search("…")`, `Read Notebook(…)`) or `server - tool (MCP)(` is a tool heading, and
 from that row on nothing of the block is words, however the heading wraps, closes or is cut, and whatever quotes it holds.
-A heading whose `●` has blinked off is an indented row under the words above it, which keep showing. When unsure there is
+**A block that holds a `⎿` result row is a tool's and has no draft at all**, whatever its heading says: Claude heads a running call
+with the call's own description (`Listing project directory · 2s`), which reads like a sentence, and blinks its `●` about every
+0.6 s, so the same call is a block of its own in one frame and rows under the finished words above it in the next. A
+`Name(` heading with no `⎿` row yet and its `●` blinked off is an indented row under the words above it, which keep showing.
+The row right above the composer is Claude's own notice (blank, `⚠ …`, `◐ medium · /effort`) and is never read. When unsure there is
 no draft: the final reply still lands from the transcript, so a missed draft is the old behaviour, never a wrong reply.
 A status row is dropped alone and the words around it stay: a live group (`Searching for 2 patterns… · 2s…`,
 `Reading 2 files…`), a collapsed group (`Searched for 2 patterns, read 1 file · 3 failed`: the measured verbs and counted
-nouns only), `Waiting · 7s`, `Calling deploy…` and the `(ctrl+o to expand)` row. A plain sentence is words even when it
-starts like one (`Found 3 viable options`, `Reading the config carefully…`, `See (1) below`). A heading, or a `⎿` result
-row, ends the block's words: what follows it is the tool's own output. **Known gaps**: a reply paragraph that begins like
+nouns only), folded thinking (`Thought for 2s, read 1 file`), `Waiting · 7s`, `Calling deploy…` and the `(ctrl+o to expand)` row. A plain sentence is words even when it
+starts like one (`Found 3 viable options`, `Reading the config carefully…`, `See (1) below`). A `Name(` heading
+ends the block's words: what follows it is the tool's own output. **Known gaps**: a reply paragraph that begins like
 a call (`String(value) handles a literal " correctly`) shows no live draft, and the words after it in that block are not
 shown either; the final reply is unaffected. Not drawn as a tool block (shown as words, not measured): a heading whose
 opening parenthesis is on the next row, and a tool name that starts lowercase or holds a dot or hyphen (an MCP server or
