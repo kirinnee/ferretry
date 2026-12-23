@@ -225,3 +225,35 @@ export const modelDisplayName = (
  */
 export const terminalSignInWords = (store: CredentialStore, word: string): string | undefined =>
   store === 'host' && word === 'ready' ? 'Uses the sign-in on this machine' : undefined;
+
+/** The tool a runtime runs its ferrets in, as a person says it: "Claude Code", "OpenCode". */
+export const runtimeToolName = (source: Pick<RuntimeNameSource, 'harness' | 'harnessDisplayName'>): string =>
+  source.harnessDisplayName ?? harnessWords(source.harness)?.name ?? source.harness;
+
+/** The tools' own ids said as a person says them, for a login with no list of names: "opus[1m]", "claude-opus-5-5", "gpt-6-sol". */
+const FAMILY = /^(?:claude-)?(opus|sonnet|haiku|fable)((?:-\d{1,2}){0,2})(\[1m\])?$/u;
+const capital = (word: string): string => `${word.charAt(0).toUpperCase()}${word.slice(1)}`;
+
+/** A model in words: the name its login's list gives it, else the words its own id is made of; an id of any other shape stays. */
+export const modelWords = (
+  id: string,
+  choices: readonly { readonly id: string; readonly label?: string | undefined }[] = [],
+): string => {
+  const label = modelDisplayName(id, choices);
+  if (label !== id) return label;
+  const claude = FAMILY.exec(id);
+  if (claude?.[1] !== undefined) {
+    const version = (claude[2] ?? '').slice(1).replace('-', '.');
+    return `${capital(claude[1])}${version === '' ? '' : ` ${version}`}${claude[3] === undefined ? '' : ' (1M context)'}`;
+  }
+  const gpt = /^gpt-([\d.]+)((?:-[a-z]+)*)$/u.exec(id);
+  return gpt?.[1] === undefined
+    ? id
+    : [
+        `GPT-${gpt[1]}`,
+        ...(gpt[2] ?? '')
+          .split('-')
+          .filter(word => word !== '')
+          .map(capital),
+      ].join(' ');
+};

@@ -24,8 +24,11 @@ import {
   type RuntimeView,
   runtimeAccountsFrom,
   runtimeDisplayName,
+  runtimeToolName,
 } from '../../contract/index.ts';
 import { isSupportedHarnessKey, unsupportedHarnessSentence } from '../../contract/harness-words.ts';
+import { notChosen } from './chosen-runtimes.ts';
+import { type LoginWords, loginWords } from './login-words.ts';
 import type { RuntimesClient } from './client.ts';
 import type { PickerModel } from './picker-model.ts';
 
@@ -37,8 +40,15 @@ export interface PickerAccount {
   readonly name: string;
   /** The value a caller types as `agent` when starting or moving a ferret. */
   readonly wrapper: string;
-  /** The runtime's name, as the Runtimes tab shows it. */
+  /** The runtime's name in one line, for a list that has one line. */
   readonly displayName: string;
+  /** The login alone ("GLM / Z.ai") and the tool alone ("Claude Code"), for a surface that says them apart. */
+  readonly loginName: string;
+  /** Whose login it is, only when another one has the same name. */
+  readonly loginWho?: string;
+  readonly toolName: string;
+  /** Ferretry made this runtime by itself on a login the person set another tool up on: named where it is used, never offered. */
+  readonly unasked?: true;
   readonly kind: HarnessKey;
   readonly harnessDisplayName?: string;
   readonly requiresModel?: true;
@@ -95,16 +105,24 @@ export const runtimeUnavailableReason = (runtime: RuntimeView): string | null =>
       ? null
       : runtime.launch.reason;
 
+const loginWordsOf = ({ name, who }: LoginWords): Pick<PickerAccount, 'loginName' | 'loginWho'> => ({
+  loginName: name,
+  ...(who === undefined ? {} : { loginWho: who }),
+});
+
 /** One runtime as the picker reads it. A model set's models are offered; the harness default offers none. */
 export const pickerAccount = (
   runtime: RuntimeView,
   others: readonly RuntimeView[] = [],
   accounts: RuntimeAccounts = new Map(),
+  loginNames: ReadonlyMap<string, LoginWords> = loginWords([runtime], []),
 ): PickerAccount => ({
   id: runtime.id,
   name: runtime.name,
   wrapper: runtime.wrapper,
   displayName: runtimeDisplayName(runtime, others, accounts),
+  ...loginWordsOf(loginNames.get(runtime.credential.id) ?? { name: runtime.credential.id }),
+  toolName: runtimeToolName(runtime),
   kind: runtime.harness,
   ...(runtime.harnessDisplayName === undefined ? {} : { harnessDisplayName: runtime.harnessDisplayName }),
   credentialId: runtime.credential.id,
@@ -160,8 +178,17 @@ export const pickerAccount = (
 export const readAccountPickerCatalog = async (client: RuntimesClient): Promise<AccountPickerCatalog> => {
   const runtimes = RuntimeCatalogSchema.parse(await client.call('GET /v1/runtimes')).runtimes;
   // Who each login is tells two runtimes of one kind apart; a read that fails only leaves them told apart by profile.
-  const accounts = runtimeAccountsFrom(await client.call(PICKER_LOGINS_ROUTE).catch(() => undefined));
-  return { accounts: runtimes.map(runtime => pickerAccount(runtime, runtimes, accounts)) };
+  const answer = await client.call(PICKER_LOGINS_ROUTE).catch(() => undefined);
+  const accounts = runtimeAccountsFrom(answer);
+  const logins = LoginListSchema.safeParse(answer);
+  const loginNames = loginWords(runtimes, logins.success ? logins.data.logins : []);
+  const unasked = notChosen(runtimes, logins.success ? logins.data.logins : []);
+  return {
+    accounts: runtimes.map(runtime => ({
+      ...pickerAccount(runtime, runtimes, accounts, loginNames),
+      ...(unasked.has(runtime.name) ? { unasked: true as const } : {}),
+    })),
+  };
 };
 
 const healthRow = (credentialId: string, status: LoginStatus): PickerAccountHealth => ({

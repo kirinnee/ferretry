@@ -8,7 +8,9 @@
  * default" fills the same pick, so there is one way to apply it.
  */
 
-import type { MachineView, RuntimeAccounts, RuntimeView } from '../../../../contract/index.ts';
+import { loginWords } from '../../../lib/login-words.ts';
+import type { LoginView } from '@ferretry/plugin-logins/contract';
+import type { MachineView, RuntimeView } from '../../../../contract/index.ts';
 import { UnsavedHint } from '@ferretry/app';
 import { useId } from 'react';
 import { WRAPPING_SELECT } from '../../../components/runtime-select.tsx';
@@ -29,8 +31,8 @@ export interface DefaultRuntimeControlProps {
   readonly machine: MachineView;
   readonly machineName: string;
   readonly runtimes: readonly RuntimeView[];
-  /** Who each login is: what tells two runtimes of one kind apart in the words a person reads. */
-  readonly accounts: RuntimeAccounts;
+  /** Who each login is: the words a runtime's login is said in. */
+  readonly logins: readonly LoginView[];
   readonly changes: AccountChanges;
   /** The runtime picked but not saved, or `null` while the select shows what is saved. */
   readonly picked: string | null;
@@ -43,7 +45,7 @@ export function DefaultRuntimeControl({
   machine,
   machineName,
   runtimes,
-  accounts,
+  logins,
   changes,
   picked,
   onPick,
@@ -51,14 +53,14 @@ export function DefaultRuntimeControl({
 }: DefaultRuntimeControlProps) {
   const id = useId();
   const candidates = runtimes;
+  const names = loginWords(runtimes, logins);
   const current = machine.defaultRuntime;
   const shown = picked ?? current ?? '';
   const pending = picked !== null && picked !== current;
   const shownRuntime = candidates.find(runtime => runtime.name === shown);
   const currentRuntime = candidates.find(runtime => runtime.name === current);
   // "Keep" says the runtime in the words the list shows it in; a default the roster no longer holds is named as stored.
-  const currentWords =
-    currentRuntime === undefined ? current : defaultOptionLabel(currentRuntime, candidates, accounts);
+  const currentWords = currentRuntime === undefined ? current : defaultOptionLabel(currentRuntime, names);
   const stateWords = shownRuntime === undefined ? null : runtimeStateWords(shownRuntime, machine);
   const save = (): void => {
     if (picked === null) return;
@@ -97,7 +99,7 @@ export function DefaultRuntimeControl({
                   ...(current === null ? [{ value: '', label: AUTOMATIC_DEFAULT }] : []),
                   ...candidates.map(runtime => ({
                     value: runtime.name,
-                    label: defaultOptionLabel(runtime, candidates, accounts),
+                    label: defaultOptionLabel(runtime, names),
                     disabled: runtime.disabled !== undefined && runtime.name !== shown,
                   })),
                 ]}

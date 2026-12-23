@@ -7,19 +7,19 @@
  * so BEFORE it is picked, so a broken default is visible at a glance.
  */
 
+import type { LoginWords } from '../../../lib/login-words.ts';
 import {
   type MachineView,
-  type RuntimeAccounts,
   type RuntimeView,
-  runtimeDisplayName,
+  runtimeToolName,
   terminalSignInWords,
 } from '../../../../contract/index.ts';
 import { untilWords } from '../shell/disable-model.ts';
 import { harnessInstalled } from './runtimes-model.ts';
 import { harnessName } from '../../../../contract/harness-words.ts';
 
-export const DEFAULT_RUNTIME_LABEL = 'Default for new agents';
-export const DEFAULT_RUNTIME_HINT = 'Used when a start names no runtime.';
+export const DEFAULT_RUNTIME_LABEL = 'Default for new ferrets';
+export const DEFAULT_RUNTIME_HINT = 'Used when nothing else is picked.';
 
 /** Said when no default is set: the daemon picks one itself. */
 export const AUTOMATIC_DEFAULT = 'automatic';
@@ -42,12 +42,9 @@ export const runtimeStateWords = (runtime: RuntimeView, machine: MachineView | n
   return terminalSignInWords(runtime.credential.store, word)?.toLowerCase() ?? LOGIN_WORDS[word];
 };
 
-/** An option of the select: the name only ("claude-default"); its state is the badge beside the select. */
-export const defaultOptionLabel = (
-  runtime: RuntimeView,
-  runtimes: readonly RuntimeView[],
-  accounts: RuntimeAccounts,
-): string => runtimeDisplayName(runtime, runtimes, accounts);
+/** An option of the select: the login, then the tool ("GLM / Z.ai, in Claude Code"); its state is the badge beside the select. */
+export const defaultOptionLabel = (runtime: RuntimeView, names: ReadonlyMap<string, LoginWords>): string =>
+  `${names.get(runtime.credential.id)?.name ?? runtime.credential.id}, in ${runtimeToolName(runtime)}`;
 
 /** Whether this runtime is the machine's default for new agents. */
 export const isDefaultRuntime = (machine: MachineView | null, runtime: RuntimeView): boolean =>

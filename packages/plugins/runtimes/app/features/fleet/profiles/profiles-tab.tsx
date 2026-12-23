@@ -14,7 +14,14 @@
 
 import { Loading } from '@ferretry/app/ui';
 import { daemonSettingsHref } from '@ferretry/app';
-import type { AccountChange, ComponentKind, LayeredProfileView } from '../../../../contract/index.ts';
+import {
+  type AccountChange,
+  type ComponentKind,
+  type LayeredProfileView,
+  profileDisplayName,
+  runtimeToolName,
+} from '../../../../contract/index.ts';
+import { loginWords } from '../../../lib/login-words.ts';
 import { useEffect, useId, useState } from 'react';
 import { Button, SelectBox } from '../../../ui.ts';
 import { type AccountCatalog, allComponents, useAccountCatalog } from '../components/account-catalog.ts';
@@ -242,9 +249,17 @@ function DetailPage(props: DetailProps) {
   const [deleting, setDeleting] = useState(false);
   const includers = includedBy(profile);
   const runtimes = runtimesReaching(profile, catalog.runtimes.runtimes);
+  const logins = loginWords(catalog.runtimes.runtimes, catalog.logins ?? []);
+  /** "GLM / Z.ai in Claude Code": a runtime is never named by its stored id. */
+  const spoken = (name: string): string => {
+    const runtime = catalog.runtimes.runtimes.find(each => each.name === name);
+    return runtime === undefined
+      ? name
+      : `${logins.get(runtime.credential.id)?.name ?? name} in ${runtimeToolName(runtime)}`;
+  };
   return (
     <>
-      <PageHead title={profile.name} sub="Profile" onBack={onBack} />
+      <PageHead title={profileDisplayName(profile.name)} sub="How its ferrets work" onBack={onBack} />
       {profile.scope.kind === 'mixed' ? (
         <CatalogNote tone="warn" spot="mixed" title={profile.scope.sentence}>
           <span>
@@ -281,10 +296,9 @@ function DetailPage(props: DetailProps) {
             {runtimes.map(use => (
               <LinkRow
                 key={use.runtime}
-                mono
-                title={use.runtime}
+                title={spoken(use.runtime)}
                 href={itemHref(machineName, 'runtimes', use.runtime)}
-                sub={use.through === undefined ? 'Runtime' : `Runtime · through ${use.through}`}
+                sub={use.through === undefined ? '' : `Through ${use.through}`}
               />
             ))}
           </RowList>

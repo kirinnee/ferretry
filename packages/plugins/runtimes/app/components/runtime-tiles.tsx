@@ -1,7 +1,10 @@
 /**
- * EVERY RUNTIME OF THE MACHINE, ON THE PAGE AT ONCE (owner, 2026-12-21: "for runtime, i rather it shows all configured
- * runtimes"): one tile each, in three columns that share their edges with the fields above, one column on a phone. The name,
- * then its quota and login in one quiet line. One that cannot be chosen now stays in view, greyed, and says only why.
+ * EVERY RUNTIME A FERRET CAN START ON, ON THE PAGE AT ONCE (owner, 2026-12-21: "for runtime, i rather it shows all configured
+ * runtimes"), the one with the most left first: one tile each, in three columns that share their edges with the fields above,
+ * one column on a phone. Each says its login, then the tool and the model, and what is left on the login (the same part as Settings).
+ *
+ * WHAT CANNOT BE CHOSEN IS ONE LINE under them ("5 need setup"), which opens to each one's reason and the way to fix it: half
+ * the page was once runtimes nobody could press. One that runs out WHILE somebody looks greys in its place instead of jumping.
  *
  * A RADIO GROUP (https://www.w3.org/WAI/ARIA/apg/patterns/radio/): one Tab stop, the arrows (and Home / End) move the choice and
  * the focus together and step over the greyed ones. The chosen tile is marked by its filled ring and its border, not by
@@ -9,21 +12,73 @@
  */
 
 import { Ban } from 'lucide-react';
-import { type KeyboardEvent, type ReactNode, useRef } from 'react';
+import { type KeyboardEvent, type MouseEvent, type ReactNode, useRef } from 'react';
+import { Fold, LoginUsage } from '@ferretry/app/ui';
+import { modelWords } from '../../contract/index.ts';
 import { accountHealthView } from '../lib/account-health-view.ts';
 import type { AccountPickerOption } from '../lib/daemon-picker-model.ts';
-import { tileFacts } from '../lib/runtime-tile-model.ts';
+import { loginLeft } from '../lib/login-left.ts';
+import { OLD_READING, foldedWords } from '../lib/runtime-tile-model.ts';
 import { cn } from '../ui.ts';
 
-const FACT_TONE = { muted: 'text-muted', warn: 'text-warn', err: 'text-err' } as const;
-const HEALTH_TONE = { ok: 'text-ok', bad: 'text-err', warn: 'text-warn', muted: 'text-muted' } as const;
-
-interface RuntimeTile {
+export interface RuntimeTile {
   readonly option: AccountPickerOption;
   /** Why it cannot be chosen now; `null` when it can. */
   readonly blocked: string | null;
   /** Its usage reading is too old to trust: it can be chosen, and says so in place of its figures. */
   readonly old: boolean;
+}
+
+/** What a tile says under its name: the model a ferret starts with, and the login's state only when it is not simply fine. */
+function TileDetail({ option, now }: { readonly option: AccountPickerOption; readonly now: number }): ReactNode {
+  const health = option.health === null ? null : accountHealthView(option.health, now, option.credentialStore);
+  const model =
+    option.defaultModel === null ? 'The tool picks the model' : modelWords(option.defaultModel, option.models);
+  return (
+    <>
+      {option.loginWho === undefined ? null : <span className="block">{option.loginWho}</span>}
+      {option.toolName} · {model}
+      {health === null || health.tone === 'ok' ? null : (
+        <span className={health.tone === 'bad' ? 'text-err' : 'text-warn'} title={health.detail}>
+          {` · ${health.label.toLowerCase()}`}
+        </span>
+      )}
+    </>
+  );
+}
+
+/** The runtimes that cannot be chosen, folded to one line that says how many and why. */
+function FoldedTiles({
+  tiles,
+  href,
+  onFollow,
+}: Pick<RuntimeTilesProps, 'tiles'> & Pick<RuntimeTilesProps, 'href' | 'onFollow'>): ReactNode {
+  if (tiles.length === 0) return null;
+  return (
+    <Fold id="runtimes-blocked" level={3} title={foldedWords(tiles.map(tile => tile.option))}>
+      <ul className="m-0 grid list-none gap-2 p-0 pl-6">
+        {tiles.map(({ option, blocked }) => (
+          <li className="min-w-0 text-ui leading-base text-muted [overflow-wrap:anywhere]" key={option.wrapper}>
+            <span className="block font-medium text-fg">
+              {option.loginName} · {option.toolName}
+            </span>{' '}
+            <span data-runtime-blocked={option.wrapper}>{blocked}</span>
+          </li>
+        ))}
+        {href === undefined ? null : (
+          <li>
+            <a
+              className="inline-flex min-h-[44px] items-center font-semibold text-accent underline"
+              href={href}
+              onClick={onFollow}
+            >
+              Set them up in Runtimes
+            </a>
+          </li>
+        )}
+      </ul>
+    </Fold>
+  );
 }
 
 export interface RuntimeTilesProps {
@@ -35,11 +90,26 @@ export interface RuntimeTilesProps {
   readonly value: string;
   readonly now: number;
   readonly onChange: (wrapper: string) => void;
+  /** Those that cannot be chosen, drawn as one line under the group. */
+  readonly folded: readonly RuntimeTile[];
+  /** Settings › Runtimes of this computer, where what is missing can be fixed; absent when no computer is named. */
+  readonly href?: string | undefined;
+  readonly onFollow?: ((event: MouseEvent<HTMLAnchorElement>) => void) | undefined;
 }
 
 const STEP: Readonly<Record<string, number>> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
 
-export function RuntimeTiles({ id, labelId, tiles, value, now, onChange }: RuntimeTilesProps): ReactNode {
+export function RuntimeTiles({
+  id,
+  labelId,
+  tiles,
+  value,
+  now,
+  onChange,
+  folded,
+  href,
+  onFollow,
+}: RuntimeTilesProps): ReactNode {
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   const open = tiles.filter(tile => tile.blocked === null).map(tile => tile.option.wrapper);
   const tabbable = open.includes(value) ? value : open[0];
@@ -64,97 +134,81 @@ export function RuntimeTiles({ id, labelId, tiles, value, now, onChange }: Runti
   };
 
   return (
-    <div
-      aria-labelledby={labelId}
-      className="grid grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-x-4"
-      data-runtime-tiles=""
-      id={id}
-      role="radiogroup"
-    >
-      {tiles.map(({ option, blocked, old }) => {
-        const on = option.wrapper === value;
-        const health = option.health === null ? null : accountHealthView(option.health, now, option.credentialStore);
-        const facts = tileFacts(option, now, old);
-        return (
-          // biome-ignore lint/a11y/useSemanticElements: the APG radio pattern on buttons, as SegmentedChoice: a native radio cannot be drawn as a tile and keep this focus ring
-          <button
-            aria-checked={on}
-            className={cn(
-              'flex min-h-[3.5rem] min-w-0 items-start gap-2 rounded-panel border px-control-x py-row-y text-left transition-colors',
-              // The shell fades every raw disabled button; these words are where a person learns why, so they stay readable.
-              'disabled:!opacity-100',
-              'focus-visible:outline-focus focus-visible:outline-offset-focus',
-              blocked !== null
-                ? 'cursor-not-allowed border-dashed border-border bg-transparent'
-                : on
-                  ? 'border-accent bg-surface'
-                  : 'border-border bg-surface hover:border-border-strong',
-            )}
-            data-runtime-tile={option.wrapper}
-            disabled={blocked !== null}
-            key={option.wrapper}
-            // Pressed even when already on: a runtime that was filled in becomes the one the person chose.
-            onClick={() => onChange(option.wrapper)}
-            onKeyDown={event => onKeyDown(event, option.wrapper)}
-            ref={node => {
-              if (node === null) buttons.current.delete(option.wrapper);
-              else buttons.current.set(option.wrapper, node);
-            }}
-            role="radio"
-            tabIndex={option.wrapper === tabbable ? 0 : -1}
-            type="button"
-          >
-            {blocked === null ? (
-              <span
-                aria-hidden="true"
-                className={cn(
-                  'mt-[0.2em] flex h-4 w-4 shrink-0 items-center justify-center rounded-full border',
-                  on ? 'border-accent' : 'border-border-strong',
-                )}
-              >
-                {on ? <span className="h-2 w-2 rounded-full bg-accent" /> : null}
-              </span>
-            ) : (
-              <Ban aria-hidden="true" className="mt-[0.2em] shrink-0 text-muted" size={16} />
-            )}
-            <span className="block min-w-0 flex-1">
-              <span
-                className={cn(
-                  'block min-w-0 text-ui [overflow-wrap:anywhere]',
-                  blocked === null ? 'font-medium text-fg' : 'text-muted',
-                )}
-              >
-                {option.displayName}
-              </span>
+    <>
+      <div
+        aria-labelledby={labelId}
+        className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-x-4 lg:grid-cols-3"
+        data-runtime-tiles=""
+        id={id}
+        role="radiogroup"
+      >
+        {tiles.map(({ option, blocked, old }) => {
+          const on = option.wrapper === value;
+          return (
+            // biome-ignore lint/a11y/useSemanticElements: the APG radio pattern on buttons, as SegmentedChoice: a native radio cannot be drawn as a tile and keep this focus ring
+            <button
+              aria-checked={on}
+              className={cn(
+                'flex min-h-[3.5rem] min-w-0 items-start gap-2 rounded-panel border px-control-x py-row-y text-left transition-colors',
+                // The shell fades every raw disabled button; these words are where a person learns why, so they stay readable.
+                'disabled:!opacity-100',
+                'focus-visible:outline-focus focus-visible:outline-offset-focus',
+                blocked !== null
+                  ? 'cursor-not-allowed border-dashed border-border bg-transparent'
+                  : on
+                    ? 'border-accent bg-surface'
+                    : 'border-border bg-surface hover:border-border-strong',
+              )}
+              data-runtime-tile={option.wrapper}
+              disabled={blocked !== null}
+              key={option.wrapper}
+              // Pressed even when already on: a runtime that was filled in becomes the one the person chose.
+              onClick={() => onChange(option.wrapper)}
+              onKeyDown={event => onKeyDown(event, option.wrapper)}
+              ref={node => {
+                if (node === null) buttons.current.delete(option.wrapper);
+                else buttons.current.set(option.wrapper, node);
+              }}
+              role="radio"
+              tabIndex={option.wrapper === tabbable ? 0 : -1}
+              type="button"
+            >
               {blocked === null ? (
-                <span className="flex flex-wrap gap-x-2 text-meta leading-base">
-                  {facts.map(part => (
-                    <span
-                      className={FACT_TONE[part.tone]}
-                      key={part.text}
-                      {...(part.title === undefined ? {} : { title: part.title })}
-                    >
-                      {part.text}
-                    </span>
-                  ))}
-                  {health === null ? null : (
-                    <span className={HEALTH_TONE[health.tone]} title={health.detail}>
-                      {health.label.toLowerCase()}
-                    </span>
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'mt-[0.2em] flex h-4 w-4 shrink-0 items-center justify-center rounded-full border',
+                    on ? 'border-accent' : 'border-border-strong',
                   )}
+                >
+                  {on ? <span className="h-2 w-2 rounded-full bg-accent" /> : null}
                 </span>
               ) : (
-                <span
-                  className="block text-meta leading-base text-muted [overflow-wrap:anywhere]"
-                  data-runtime-blocked={option.wrapper}
-                >
-                  {blocked}
+                <Ban aria-hidden="true" className="mt-[0.2em] shrink-0 text-muted" size={16} />
+              )}
+              {blocked === null ? (
+                <span className="block min-w-0 flex-1">
+                  <LoginUsage
+                    name={option.loginName}
+                    detail={<TileDetail option={option} now={now} />}
+                    {...(old ? { note: OLD_READING } : loginLeft(option.quota, now))}
+                  />
+                </span>
+              ) : (
+                <span className="block min-w-0 flex-1 text-muted [overflow-wrap:anywhere]">
+                  <span className="block text-ui">
+                    {option.loginName} · {option.toolName}
+                  </span>
+                  <span className="block text-meta leading-base" data-runtime-blocked={option.wrapper}>
+                    {blocked}
+                  </span>
                 </span>
               )}
-            </span>
-          </button>
-        );
-      })}
-    </div>
+            </button>
+          );
+        })}
+      </div>
+      <FoldedTiles tiles={folded} href={href} onFollow={onFollow} />
+    </>
   );
 }

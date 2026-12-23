@@ -20,6 +20,7 @@ import {
   type MachineView,
   type RuntimeView,
   modelDisplayName,
+  modelWords,
   runtimeDisplayName,
 } from '../../../../contract/index.ts';
 import type { LoginStatusWord } from '@ferretry/plugin-logins/contract';
@@ -237,6 +238,71 @@ export const runtimeDefaultModel = (runtime: RuntimeView): string =>
         ? 'No model available'
         : modelDisplayName(runtime.modelSet.default, runtime.models?.choices)
       : 'Harness default';
+
+/** The model line of a tool, in words only: what a ferret on this runtime starts with. */
+export const runtimeRowModel = (runtime: RuntimeView): string => {
+  if (
+    runtime.discovery === undefined &&
+    runtime.modelSet.source !== 'model-set' &&
+    runtime.models?.default === undefined
+  )
+    return 'The tool picks the model';
+  const id = runtime.discovery?.default ?? runtime.models?.default;
+  return id === undefined
+    ? modelWords(runtimeDefaultModel(runtime))
+    : modelWords(id, runtime.discovery?.choices ?? runtime.models?.choices);
+};
+
+const FEW = 4;
+/** "Main instructions, House rules", "a, b, c, d and 9 more". */
+const someOf = (names: readonly string[]): string =>
+  names.length <= FEW + 1
+    ? names.join(', ')
+    : `${names.slice(0, FEW).join(', ')} and ${String(names.length - FEW)} more`;
+
+const thinkingWords = (runtime: RuntimeView): string => {
+  const choices = runtime.discovery?.choices ?? runtime.models?.choices ?? [];
+  const start = runtime.discovery?.default ?? runtime.models?.default;
+  const choice = choices.find(each => each.id === start);
+  if (choice === undefined) return 'Picked when you start a ferret';
+  if (choice.efforts.length === 0) return 'This model has no thinking levels';
+  return choice.defaultEffort === undefined
+    ? 'Picked when you start a ferret'
+    : `${choice.defaultEffort.charAt(0).toUpperCase()}${choice.defaultEffort.slice(1)}, unless you pick another when you start a ferret`;
+};
+
+/** One line of "How its ferrets work". */
+export interface HowLine {
+  readonly name: 'Model' | 'Thinking' | 'Instructions' | 'Tools' | 'Settings';
+  readonly words: string;
+}
+
+/** What a ferret on this runtime starts with, read from what its profile really applies to it. */
+export const howItWorks = (runtime: RuntimeView): readonly HowLine[] => {
+  const named = (...kinds: readonly ComponentView['kind'][]): readonly string[] =>
+    runtime.stack.applied.flatMap(reference => {
+      const slash = reference.indexOf('/');
+      return kinds.some(kind => kind === reference.slice(0, slash)) ? [reference.slice(slash + 1)] : [];
+    });
+  const instructions = named('instructions');
+  const tools = named('mcp', 'skills');
+  const settings = named('settings', 'hooks');
+  return [
+    { name: 'Model', words: runtimeRowModel(runtime) },
+    { name: 'Thinking', words: thinkingWords(runtime) },
+    { name: 'Instructions', words: instructions.length === 0 ? 'None added' : someOf(instructions) },
+    { name: 'Tools', words: tools.length === 0 ? 'Only the ones it comes with' : `Its own, and ${someOf(tools)}` },
+    ...(settings.length === 0 ? [] : [{ name: 'Settings' as const, words: someOf(settings) }]),
+  ];
+};
+
+/** Said when changing it changes others too. */
+export const sharedWith = (runtime: RuntimeView, profile: LayeredProfileView | undefined): string | null => {
+  const others = profile?.usedBy.filter(name => name !== runtime.name).length ?? 0;
+  return others === 0
+    ? null
+    : `${plural(others, 'other runtime')} ${others === 1 ? 'works' : 'work'} the same way: a change here changes ${others === 1 ? 'it' : 'them'} too.`;
+};
 
 export interface ModelRow {
   readonly id: string;

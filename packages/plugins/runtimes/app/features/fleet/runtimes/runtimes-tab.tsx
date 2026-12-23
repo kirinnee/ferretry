@@ -10,50 +10,45 @@
  * picked, so the person still chooses the folder and says what they want; it is a click, never a load.
  */
 
-import { Loading } from '@ferretry/app/ui';
+import { loginWords } from '../../../lib/login-words.ts';
+import { Fold, Loading } from '@ferretry/app/ui';
 import { daemonHomeHref } from '@ferretry/app';
 import {
   type MachineView,
   type RuntimeView,
   profileDisplayName,
   runtimeAccounts,
-  runtimeDisplayName,
+  runtimeToolName,
   terminalSignInWords,
 } from '../../../../contract/index.ts';
-import { ChevronLeft, ChevronRight, Lock, PowerOff, Plus, TriangleAlert } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Lock, Plus } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
-import { cn } from '../../../ui.ts';
-import { Badge, Button } from '../../../ui.ts';
-
-import { runtimeUnavailableReason } from '../../../lib/account-picker-catalog.ts';
+import { useUsageRows } from '../../../hooks/use-usage-rows.ts';
+import { Badge, Button, cn, useNow } from '../../../ui.ts';
 import { credentialEmail } from '../../../lib/logins-view.ts';
+import { notChosen } from '../../../lib/chosen-runtimes.ts';
 import { conversationsHref } from '../../../lib/conversations-link.ts';
 import { type MoveFerret, moveFerretWith } from '../../../lib/move-ferret.ts';
 import { AccountStatus } from '../shell/account-status.tsx';
 import { type AccountChanges, useAccountChanges } from '../shell/apply-change-panel.tsx';
-import { DisableSwitch, type DisableSwitchParts } from '../shell/disable-switch.tsx';
+import { DisableSwitch } from '../shell/disable-switch.tsx';
 import { currentDaemon, followInApp, tabHref } from '../shell/machine-route.ts';
 import type { MachineTabProps } from '../shell/machine-tab.ts';
 import { skippedItems } from '../shell/skipped-model.ts';
 import { AddRuntime } from './add-runtime.tsx';
 import { DefaultRuntimeControl } from './default-runtime.tsx';
-import { InstallHarness, type InstallHarnessProps } from './install-harness.tsx';
-import { isDefaultRuntime } from './default-runtime-model.ts';
-import { addRuntimeOf, type MachineData, machineDetailHash, useMachineData, useMachineDetail } from './machine-data.ts';
-import {
-  RemoveRuntimeDialog,
-  RenameRuntimeDialog,
-  RuntimeActionButtons,
-  RuntimeActionsMenu,
-} from './runtime-actions.tsx';
+import { HowItWorks } from './how-it-works.tsx';
+import { InstallHarness } from './install-harness.tsx';
+import { addRuntimeDetail, addRuntimeOf, type MachineData, useMachineData, useMachineDetail } from './machine-data.ts';
+import { RemoveRuntimeDialog, RenameRuntimeDialog, RuntimeActionButtons } from './runtime-actions.tsx';
 import { runtimeActionRefusal } from './runtime-actions-model.ts';
+import { type InstallHere, type RuntimeAct, RuntimeList } from './runtime-list.tsx';
 import {
   harnessInstalled,
   launchLabel,
   layerRows,
   modelRows,
   modelSetNote,
-  runtimeDefaultModel,
   runtimeProfileLine,
 } from './runtimes-model.ts';
 import { RepliesSection } from './replies-section.tsx';
@@ -76,50 +71,6 @@ const loginLine = (runtime: RuntimeView, data: MachineData): string => {
  */
 export const launchHref = (daemon: string | null, wrapper: string): string =>
   `${daemon === null ? '' : daemonHomeHref(daemon)}/new?agent=${encodeURIComponent(wrapper)}`;
-
-/** What the Install of a missing tool needs: the machine's client, and what to do once it is installed. */
-type InstallHere = Pick<InstallHarnessProps, 'client' | 'onInstalled'>;
-
-function MissingHarness({ runtime, install }: { readonly runtime: RuntimeView; readonly install: InstallHere }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-2">
-      <p className="m-0 flex flex-wrap items-center gap-1 text-cell text-warn" data-runtime-missing-harness="">
-        <TriangleAlert size={14} aria-hidden="true" />
-        <span>{harnessName(runtime.harness)} isn’t installed here</span> ·{' '}
-        <InstallHarness {...install} harness={runtime.harness} label={harnessName(runtime.harness)} />
-      </p>
-    </div>
-  );
-}
-
-/**
- * The mark on a list row for a runtime that cannot start and is not simply waiting for a sign-in: a warning triangle
- * and the words "Can’t start", never the Ready dot. The reason itself is the line under the name.
- */
-function CannotStartMark() {
-  return (
-    <span
-      data-status-shape="cannot-start"
-      className="inline-flex min-h-[calc(var(--control-h)-0.5rem)] w-4 shrink-0 items-start justify-center py-1 text-warn"
-    >
-      <TriangleAlert size={14} aria-hidden="true" />
-      <span className="sr-only">Can’t start</span>
-    </span>
-  );
-}
-
-/** The mark on a runtime the person switched off: a choice, not a fault, so it is quiet — muted, no warning. */
-function OffMark() {
-  return (
-    <span
-      data-status-shape="off"
-      className="inline-flex min-h-[calc(var(--control-h)-0.5rem)] w-4 shrink-0 items-start justify-center py-1 text-muted"
-    >
-      <PowerOff size={14} aria-hidden="true" />
-      <span className="sr-only">Off</span>
-    </span>
-  );
-}
 
 function Section({ title, children }: { readonly title: React.ReactNode; readonly children: React.ReactNode }) {
   return (
@@ -145,9 +96,6 @@ interface RuntimePageProps {
   readonly install: InstallHere;
 }
 
-/** A card's second and later lines start under the name: the status glyph's width (w-4) plus the gap (gap-2). */
-const ROW_INDENT = 'pl-6';
-
 /** The switch on a runtime: its own, or its login's when that is what holds it off. */
 function RuntimeSwitch({
   runtime,
@@ -155,24 +103,15 @@ function RuntimeSwitch({
   online,
   changes,
   reload,
-  compact,
-  detailsClassName,
-  children,
 }: {
   readonly runtime: RuntimeView;
   readonly machineName: string;
   readonly online: boolean;
   readonly changes: AccountChanges;
   readonly reload: () => Promise<unknown>;
-  readonly compact?: boolean;
-  readonly detailsClassName?: string;
-  readonly children?: (parts: DisableSwitchParts) => React.ReactNode;
 }) {
   return (
     <DisableSwitch
-      {...(compact === undefined ? {} : { compact })}
-      {...(detailsClassName === undefined ? {} : { className: detailsClassName })}
-      {...(children === undefined ? {} : { children })}
       target={{ kind: 'runtime', name: runtime.name }}
       disabled={runtime.disabled}
       login={{
@@ -207,7 +146,8 @@ function RuntimePage({
   const models = modelRows(runtime);
   const canLaunch = online && runtime.launch.available;
   const signInWords = terminalSignInWords(runtime.credential.store, word);
-  const shownName = runtimeDisplayName(runtime, data.runtimes.runtimes, runtimeAccounts(data.credentials.logins));
+  const login = loginWords(data.runtimes.runtimes, data.credentials.logins).get(runtime.credential.id);
+  const spoken = `${login?.name ?? runtime.credential.id} in ${runtimeToolName(runtime)}`;
   return (
     <section className="flex min-w-0 flex-col gap-4" data-runtime-page={runtime.name}>
       <div>
@@ -223,16 +163,12 @@ function RuntimePage({
           Runtimes
         </Button>
         <h3 className="m-0 mt-2 break-words text-title font-semibold text-fg" data-runtime-title="">
-          {shownName}
+          {login?.name}
+          <span className="block text-ui font-normal text-muted">in {runtimeToolName(runtime)}</span>
         </h3>
         <p className="m-0 mt-1 flex items-center gap-2 text-cell text-muted">
           <AccountStatus word={word} showLabel {...(signInWords === undefined ? {} : { label: signInWords })} />
         </p>
-        {shownName === runtime.name ? null : (
-          <p className="m-0 mt-1 text-meta text-muted" data-runtime-stored-name="">
-            Command name: <span className="font-mono break-all">{runtime.name}</span>
-          </p>
-        )}
         <div className="mt-3 flex flex-col gap-1">
           <RuntimeActionButtons
             runtime={runtime}
@@ -289,7 +225,9 @@ function RuntimePage({
         </div>
       ) : null}
 
-      <Section title="Credential">
+      <HowItWorks runtime={runtime} profile={profile} machineName={machineName} />
+
+      <Section title="Login">
         <a
           href={tabHref(currentDaemon(), machineName, 'sign-ins', runtime.credential.id)}
           onClick={followInApp}
@@ -298,129 +236,127 @@ function RuntimePage({
         >
           <AccountStatus word={word} {...(signInWords === undefined ? {} : { label: signInWords })} />
           <span className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate font-mono text-row text-fg">{loginLine(runtime, data)}</span>
-            <span className="text-cell text-muted">{harnessName(runtime.harness)}</span>
+            <span className="truncate text-row text-fg">{login?.name}</span>
+            <span className="truncate text-cell text-muted">{loginLine(runtime, data)}</span>
           </span>
           <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-muted" />
         </a>
       </Section>
 
-      <Section title="Profile">
-        <a
-          href={tabHref(currentDaemon(), machineName, 'profiles', runtime.profile)}
-          onClick={followInApp}
-          className="kt-panel flex min-h-control min-w-0 items-center gap-3 p-panel no-underline hover:border-accent hover:no-underline"
-          data-runtime-profile={runtime.profile}
-        >
-          <span className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate text-row font-semibold text-fg">{profileDisplayName(runtime.profile)}</span>
-            <span className="text-cell text-muted">{runtimeProfileLine(runtime, profile)}</span>
-          </span>
-          <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-muted" />
-        </a>
-        {layers.length === 0 ? null : (
-          <div className="flex flex-col gap-1" data-runtime-layers="">
-            <p className="m-0 text-meta text-muted">Newest on top · newer layer wins</p>
-            <ol className="m-0 flex list-none flex-col gap-1 p-0">
-              {layers.map((layer, index) => (
-                <li
-                  key={layer.reference}
-                  className={cn(
-                    'kt-panel flex min-w-0 items-start gap-3 px-panel py-row-y',
-                    layer.skipped && 'opacity-60',
-                  )}
-                  data-runtime-layer={layer.reference}
-                >
-                  <span className="w-5 shrink-0 text-meta text-muted">{layers.length - index}</span>
-                  <span className="flex min-w-0 flex-col gap-1">
-                    <span className="break-words text-cell font-semibold text-fg">{layer.title}</span>
-                    {layer.notes.length === 0 && !layer.skipped ? null : (
-                      <span className="flex flex-wrap gap-1">
-                        {layer.skipped ? <Badge>Skipped on {harnessName(runtime.harness)}</Badge> : null}
-                        {layer.notes.map(note => (
-                          <Badge
-                            key={note}
-                            tone={note.startsWith('Partly') || note.includes('not found') ? 'warn' : 'pend'}
-                            className="max-w-full !whitespace-normal"
-                          >
-                            {note}
-                          </Badge>
-                        ))}
+      <Fold id="runtime-parts" level={3} title="Details">
+        <div className="flex min-w-0 flex-col gap-4 pt-2">
+          <p className="m-0 text-meta text-muted" data-runtime-stored-name="">
+            Command name: <span className="font-mono break-all">{runtime.name}</span>
+          </p>
+          <Section title={`Parts of ${profileDisplayName(runtime.profile)}`}>
+            <p className="m-0 text-meta text-muted">{runtimeProfileLine(runtime, profile)}</p>
+            {layers.length === 0 ? null : (
+              <div className="flex flex-col gap-1" data-runtime-layers="">
+                <p className="m-0 text-meta text-muted">Newest on top · newer layer wins</p>
+                <ol className="m-0 flex list-none flex-col gap-1 p-0">
+                  {layers.map((layer, index) => (
+                    <li
+                      key={layer.reference}
+                      className={cn(
+                        'kt-panel flex min-w-0 items-start gap-3 px-panel py-row-y',
+                        layer.skipped && 'opacity-60',
+                      )}
+                      data-runtime-layer={layer.reference}
+                    >
+                      <span className="w-5 shrink-0 text-meta text-muted">{layers.length - index}</span>
+                      <span className="flex min-w-0 flex-col gap-1">
+                        <span className="break-words text-cell font-semibold text-fg">{layer.title}</span>
+                        {layer.notes.length === 0 && !layer.skipped ? null : (
+                          <span className="flex flex-wrap gap-1">
+                            {layer.skipped ? <Badge>Skipped on {harnessName(runtime.harness)}</Badge> : null}
+                            {layer.notes.map(note => (
+                              <Badge
+                                key={note}
+                                tone={note.startsWith('Partly') || note.includes('not found') ? 'warn' : 'pend'}
+                                className="max-w-full !whitespace-normal"
+                              >
+                                {note}
+                              </Badge>
+                            ))}
+                          </span>
+                        )}
                       </span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
+          </Section>
+
+          <Section title="Models">
+            {models.length === 0 ? null : (
+              <ul className="kt-panel m-0 flex list-none flex-col gap-1 p-panel" data-runtime-models="">
+                {models.map(model => (
+                  <li key={model.id} className="flex min-w-0 items-center justify-between gap-2 text-cell">
+                    {model.available ? (
+                      <span className="min-w-0 truncate text-fg">{model.name}</span>
+                    ) : (
+                      <s className="min-w-0 truncate text-muted">{model.name}</s>
                     )}
-                  </span>
-                </li>
-              ))}
-            </ol>
-          </div>
-        )}
-      </Section>
-
-      <Section title="Model set">
-        {models.length === 0 ? null : (
-          <ul className="kt-panel m-0 flex list-none flex-col gap-1 p-panel" data-runtime-models="">
-            {models.map(model => (
-              <li key={model.id} className="flex min-w-0 items-center justify-between gap-2 text-cell">
-                {model.available ? (
-                  <span className="min-w-0 truncate text-fg">{model.name}</span>
-                ) : (
-                  <s className="min-w-0 truncate text-muted">{model.name}</s>
-                )}
-                <span className={model.available ? 'text-muted' : 'text-err'}>
-                  {model.available ? (model.isDefault ? 'Default' : '') : 'Not available on this login'}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-        <p className="m-0 text-cell leading-base text-muted" data-runtime-model-note="">
-          {modelSetNote(runtime)}
-        </p>
-      </Section>
-
-      {runtime.channel === undefined ? null : (
-        <Section title="Replies">
-          <RepliesSection runtime={runtime} online={online} changes={changes} reload={reload} />
-        </Section>
-      )}
-
-      {runtime.fixedLayer === undefined ? null : (
-        <Section
-          title={
-            <>
-              <Lock size={12} aria-hidden="true" /> Fixed layer
-            </>
-          }
-        >
-          <div data-runtime-fixed-layer="" className="flex flex-col gap-2">
-            <p className="m-0 text-cell leading-base text-fg">
-              When Ferretry launches <span className="font-mono">{runtime.name}</span> it adds a locked layer last. You
-              can’t edit it here.
-            </p>
-            <ul className="m-0 flex list-none flex-col gap-1 p-0">
-              {runtime.fixedLayer.entries.map(entry => (
-                <li key={entry.key} className="kt-panel flex min-w-0 items-center gap-2 px-panel py-row-y text-cell">
-                  <Lock size={14} aria-hidden="true" className="shrink-0 text-muted" />
-                  <span className="min-w-0 break-all font-mono text-fg">
-                    {entry.key} = {entry.value}
-                  </span>
-                </li>
-              ))}
-            </ul>
-            {runtime.fixedLayer.overridden.length === 0 ? null : (
-              <ul className="m-0 flex list-none flex-col gap-1 p-0" data-runtime-overridden="">
-                {runtime.fixedLayer.overridden.map((entry, index) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: withheld rows share one text, so only the position tells them apart; the list is read-only
-                  <li key={`${entry.from}:${index}`} className="flex min-w-0 flex-col px-3 py-1 text-cell">
-                    <s className="break-all font-mono text-muted">
-                      {entry.key} = {entry.value}
-                    </s>
-                    <span className="text-muted">{entry.sentence}</span>
+                    <span className={model.available ? 'text-muted' : 'text-err'}>
+                      {model.available ? (model.isDefault ? 'Default' : '') : 'Not available on this login'}
+                    </span>
                   </li>
                 ))}
               </ul>
             )}
-          </div>
+            <p className="m-0 text-cell leading-base text-muted" data-runtime-model-note="">
+              {modelSetNote(runtime)}
+            </p>
+          </Section>
+          {runtime.fixedLayer === undefined ? null : (
+            <Section
+              title={
+                <>
+                  <Lock size={12} aria-hidden="true" /> Fixed layer
+                </>
+              }
+            >
+              <div data-runtime-fixed-layer="" className="flex flex-col gap-2">
+                <p className="m-0 text-cell leading-base text-fg">
+                  When Ferretry launches <span className="font-mono">{runtime.name}</span> it adds a locked layer last.
+                  You can’t edit it here.
+                </p>
+                <ul className="m-0 flex list-none flex-col gap-1 p-0">
+                  {runtime.fixedLayer.entries.map(entry => (
+                    <li
+                      key={entry.key}
+                      className="kt-panel flex min-w-0 items-center gap-2 px-panel py-row-y text-cell"
+                    >
+                      <Lock size={14} aria-hidden="true" className="shrink-0 text-muted" />
+                      <span className="min-w-0 break-all font-mono text-fg">
+                        {entry.key} = {entry.value}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                {runtime.fixedLayer.overridden.length === 0 ? null : (
+                  <ul className="m-0 flex list-none flex-col gap-1 p-0" data-runtime-overridden="">
+                    {runtime.fixedLayer.overridden.map((entry, index) => (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: withheld rows share one text, so only the position tells them apart; the list is read-only
+                      <li key={`${entry.from}:${index}`} className="flex min-w-0 flex-col px-3 py-1 text-cell">
+                        <s className="break-all font-mono text-muted">
+                          {entry.key} = {entry.value}
+                        </s>
+                        <span className="text-muted">{entry.sentence}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </Section>
+          )}
+        </div>
+      </Fold>
+
+      {runtime.channel === undefined ? null : (
+        <Section title="Replies">
+          <RepliesSection runtime={runtime} online={online} changes={changes} reload={reload} />
         </Section>
       )}
 
@@ -433,11 +369,11 @@ function RuntimePage({
             data-variant="primary"
             data-runtime-launch=""
           >
-            {launchLabel(runtime, machineName, online, shownName)}
+            {launchLabel(runtime, machineName, online, spoken)}
           </a>
         ) : (
           <Button type="button" variant="primary" className="w-full" disabled data-runtime-launch="">
-            {launchLabel(runtime, machineName, online, shownName)}
+            {launchLabel(runtime, machineName, online, spoken)}
           </Button>
         )}
       </div>
@@ -445,136 +381,9 @@ function RuntimePage({
   );
 }
 
-function RuntimeRow({
-  runtime,
-  data,
-  machine,
-  machineName,
-  online,
-  refusal,
-  onAct,
-  onMakeDefault,
-  changes,
-  reload,
-  install,
-}: {
-  readonly runtime: RuntimeView;
-  readonly data: MachineData;
-  readonly machine: MachineView | null;
-  readonly machineName: string;
-  readonly online: boolean;
-  readonly refusal: string | null;
-  readonly onAct: (act: RuntimeAct) => void;
-  /** Offered on an agent runtime that is not the default; absent while the machine has not answered. */
-  readonly onMakeDefault?: (name: string) => void;
-  readonly changes: AccountChanges;
-  readonly reload: () => Promise<unknown>;
-  readonly install: InstallHere;
-}) {
-  const showMakeDefault =
-    onMakeDefault !== undefined && runtime.disabled === undefined && !isDefaultRuntime(machine, runtime);
-  const rowWords = terminalSignInWords(runtime.credential.store, runtimeWord(runtime));
-  // Why it cannot start: the one rule the pickers use. A switched-off runtime's own note already says why it is off.
-  const cannotStart = runtimeUnavailableReason(runtime);
-  const reason = runtime.disabled === undefined ? cannotStart : null;
-  const detailsLine = `${loginLine(runtime, data)} · ${profileDisplayName(runtime.profile)} profile · ${runtimeDefaultModel(runtime)}`;
-  return (
-    <div className="flex flex-col gap-1">
-      <div
-        className="kt-panel relative flex min-w-0 flex-col gap-1 p-panel has-[a:hover]:border-accent"
-        data-runtime-card={runtime.name}
-      >
-        <RuntimeSwitch
-          compact
-          detailsClassName={`${ROW_INDENT} empty:hidden`}
-          runtime={runtime}
-          machineName={machineName}
-          online={online}
-          changes={changes}
-          reload={reload}
-        >
-          {({ toggle, details }) => (
-            <>
-              <div className="flex min-w-0 flex-wrap items-center gap-x-2">
-                <a
-                  href={machineDetailHash(machineName, 'runtimes', runtime.name)}
-                  className="flex min-h-control basis-[min(18rem,100%)] grow items-start gap-2 py-1 text-left no-underline after:absolute after:inset-0 after:content-[''] hover:no-underline"
-                  data-runtime-row={runtime.name}
-                >
-                  {/* A hollow ring alone says nothing: a runtime that needs sign-in says so in words, on the row. */}
-                  {runtime.disabled !== undefined ? (
-                    <OffMark />
-                  ) : cannotStart !== null && runtimeWord(runtime) !== 'needs_sign_in' ? (
-                    <CannotStartMark />
-                  ) : (
-                    <AccountStatus
-                      word={runtimeWord(runtime)}
-                      {...(rowWords === undefined ? {} : { label: rowWords })}
-                      {...(runtimeWord(runtime) === 'needs_sign_in' ? { showLabel: true } : {})}
-                      className={`min-h-[calc(var(--control-h)-0.5rem)] shrink-0 ${runtimeWord(runtime) === 'needs_sign_in' ? 'items-start py-1 text-meta text-err' : 'w-4 justify-center'}`}
-                    />
-                  )}
-                  <span
-                    className="flex min-h-[calc(var(--control-h)-0.5rem)] min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1"
-                    data-runtime-name-row=""
-                  >
-                    <span
-                      className="max-w-full shrink-0 break-words text-row font-semibold text-fg"
-                      data-runtime-name=""
-                      title={runtime.name}
-                    >
-                      {runtimeDisplayName(runtime, data.runtimes.runtimes, runtimeAccounts(data.credentials.logins))}
-                    </span>
-                    {isDefaultRuntime(machine, runtime) ? (
-                      <Badge tone="ok" className="shrink-0" data-runtime-default-badge="">
-                        Default
-                      </Badge>
-                    ) : null}
-                  </span>
-                </a>
-                <span className="ml-auto flex items-center gap-2">
-                  {toggle}
-                  <RuntimeActionsMenu
-                    runtime={runtime}
-                    refusal={refusal}
-                    onRename={() => onAct({ kind: 'rename', name: runtime.name })}
-                    onRemove={() => onAct({ kind: 'remove', name: runtime.name })}
-                    {...(showMakeDefault ? { onMakeDefault: () => onMakeDefault(runtime.name) } : {})}
-                  />
-                </span>
-              </div>
-              {reason === null ? null : (
-                <span
-                  className={`${ROW_INDENT} text-cell font-semibold text-warn [overflow-wrap:anywhere]`}
-                  data-runtime-reason=""
-                >
-                  {reason}
-                </span>
-              )}
-              <span
-                className={`${ROW_INDENT} text-cell text-muted [overflow-wrap:anywhere]`}
-                title={detailsLine}
-                data-runtime-details=""
-              >
-                <span className="font-mono">{loginLine(runtime, data)}</span> · {profileDisplayName(runtime.profile)}{' '}
-                profile · {runtimeDefaultModel(runtime)}
-              </span>
-              {details}
-            </>
-          )}
-        </RuntimeSwitch>
-        <SkippedLine name={runtime.name} items={skippedItems(runtime)} className={ROW_INDENT} />
-      </div>
-      {harnessInstalled(machine, runtime.harness) ? null : <MissingHarness runtime={runtime} install={install} />}
-    </div>
-  );
-}
-
-/** A rename or a removal the person opened, by the runtime's name. */
-interface RuntimeAct {
-  readonly kind: 'rename' | 'remove';
-  readonly name: string;
-}
+/** The default is marked on its own row and changed from a row's menu: its box is drawn only while a change waits, or something is wrong. */
+const asksDefault = (machine: MachineView, picked: string | null): boolean =>
+  picked !== null || machine.defaultRuntime === null || (machine.notices ?? []).length > 0;
 
 export interface RuntimesTabOptions {
   /** Supplied in tests. */
@@ -599,6 +408,8 @@ export function RuntimesTab({
   const moveFerret = useMemo(() => suppliedMove ?? moveFerretWith(client), [suppliedMove, client]);
   const { state, data, reload } = useMachineData(client);
   const changes = useAccountChanges({ client });
+  const usage = useUsageRows(client);
+  const now = useNow();
   // The Install of a missing tool: afterwards the machine and the runtimes are read again, so the "isn’t installed" notes go.
   const install: InstallHere = {
     client,
@@ -633,7 +444,7 @@ export function RuntimesTab({
           itself.
         </p>
         <Button type="button" variant="primary" data-add-runtime="" onClick={start}>
-          Advanced: add a runtime
+          Set up a tool on a login
         </Button>
       </div>
     );
@@ -728,6 +539,8 @@ export function RuntimesTab({
     );
 
   const runtimes = data.runtimes.runtimes;
+  const unasked = notChosen(runtimes, data.credentials.logins, machine?.defaultRuntime);
+  const offered = runtimes.filter(runtime => !unasked.has(runtime.name));
   // A row's Make default fills the control's pick, so the one apply panel is the only way to save it.
   const makeDefault = (name: string): void => {
     changes.clear();
@@ -749,22 +562,20 @@ export function RuntimesTab({
       {runtimes.length === 0 ? (
         <div className="kt-panel flex flex-col items-start gap-2 p-panel" data-runtimes-empty="">
           <h3 className="m-0 text-row font-semibold text-fg">No runtimes on {machineName} yet</h3>
-          <p className="m-0 text-cell leading-base text-muted">
-            Add a login and its runtime appears here by itself. Or build one by hand under Advanced.
-          </p>
+          <p className="m-0 text-cell leading-base text-muted">Add a login and its runtime appears here by itself.</p>
           <Button type="button" variant="primary" data-add-runtime="" onClick={start}>
-            Advanced: add a runtime
+            Set up a tool on a login
           </Button>
         </div>
       ) : (
         <>
-          {machine === null ? null : (
+          {machine === null || !asksDefault(machine, pickedDefault) ? null : (
             <div ref={defaultRef} className="scroll-mt-4">
               <DefaultRuntimeControl
                 machine={machine}
                 machineName={machineName}
-                runtimes={runtimes}
-                accounts={runtimeAccounts(data.credentials.logins)}
+                runtimes={offered}
+                logins={data.credentials.logins}
                 changes={changes}
                 picked={pickedDefault}
                 onPick={setPickedDefault}
@@ -777,42 +588,41 @@ export function RuntimesTab({
           )}
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
             <p className="m-0 text-cell text-muted" data-runtimes-count="">
-              {runtimes.length} {runtimes.length === 1 ? 'runtime' : 'runtimes'} on {machineName}
+              What your ferrets run on
             </p>
             <span className="flex flex-wrap gap-2">
-              <Button type="button" variant="ghost" data-add-runtime="" onClick={start}>
+              <Button type="button" variant="ghost" className="min-h-[44px]" data-add-runtime="" onClick={start}>
                 <Plus size={16} aria-hidden="true" />
-                Advanced
+                Add runtime
               </Button>
-              <a
-                className="inline-flex min-h-control items-center text-cell font-semibold text-accent underline"
-                href={conversationsHref(currentDaemon())}
-                data-import-conversations-link=""
-                onClick={followInApp}
-              >
-                Import conversations
-              </a>
             </span>
           </div>
-          <ul className="m-0 flex list-none flex-col gap-2 p-0">
-            {runtimes.map(item => (
-              <li key={item.name}>
-                <RuntimeRow
-                  runtime={item}
-                  data={data}
-                  machine={machine}
-                  machineName={machineName}
-                  online={online}
-                  refusal={refusal}
-                  onAct={open}
-                  {...(machine === null ? {} : { onMakeDefault: makeDefault })}
-                  changes={changes}
-                  reload={reload}
-                  install={install}
-                />
-              </li>
-            ))}
-          </ul>
+          <RuntimeList
+            data={data}
+            machine={machine}
+            machineName={machineName}
+            online={online}
+            usage={usage.rows}
+            usageSettled={usage.settled}
+            now={now}
+            refusal={refusal}
+            onAct={open}
+            {...(machine === null ? {} : { onMakeDefault: makeDefault })}
+            changes={changes}
+            reload={reload}
+            install={install}
+            onAddWay={login => openDetail(addRuntimeDetail(login))}
+          />
+          <div>
+            <a
+              className="inline-flex min-h-[44px] items-center text-cell font-semibold text-accent underline"
+              href={conversationsHref(currentDaemon())}
+              data-import-conversations-link=""
+              onClick={followInApp}
+            >
+              Import conversations
+            </a>
+          </div>
           {refusal === null ? null : (
             <p className="m-0 text-meta leading-base text-warn" data-runtime-actions-refused="">
               Rename and Remove are off here: {refusal}

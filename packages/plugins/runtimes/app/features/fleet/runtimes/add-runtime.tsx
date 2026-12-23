@@ -1,5 +1,5 @@
 /**
- * Advanced: add a runtime by hand. Most people never need this: every ready login already has a runtime, so it shows up in
+ * Set up a tool on a login by hand. Most people never need this: every ready login already has a runtime, so it shows up in
  * New ferret by itself. This is for choosing a different profile, and it is ONE SHORT FORM: **Login** and one Create
  * button. Everything else (a new login, its sign-in, **Profile** with the model it starts on, which CLI a login that
  * drives both runs) is collapsed under ONE "More" disclosure. A login, a runtime and a profile are named in plain words
@@ -12,11 +12,12 @@
  * already being a runtime (E15), and a clashing or invalid name (E16).
  */
 
+import { madeByFerretry, notChosen } from '../../../lib/chosen-runtimes.ts';
+import { loginWords } from '../../../lib/login-words.ts';
 import {
   type LayeredProfileView,
   type AccountChangeView,
   type MachineView,
-  loginDisplayName,
   modelDisplayName,
   profileDisplayName,
   runtimeAccounts,
@@ -28,7 +29,7 @@ import { type ReactNode, useState } from 'react';
 import { cn } from '../../../ui.ts';
 import { Button, SelectBox } from '../../../ui.ts';
 
-import { credentialHarnesses, HARNESSES, type HarnessKind, harnessesName } from '../../../lib/logins-view.ts';
+import { credentialHarnesses, HARNESSES, type HarnessKind } from '../../../lib/logins-view.ts';
 import { AccountStatus } from '../shell/account-status.tsx';
 import { type AccountChanges, ChangeApplyPanel } from '../shell/apply-change-panel.tsx';
 import { currentDaemon, followInApp, tabHref } from '../shell/machine-route.ts';
@@ -132,10 +133,20 @@ export function AddRuntime({ data, reload, changes, machine, machineName, online
     ...machineSignInLogins(machine, runtimes),
   ];
   const credential = credentials.find(candidate => candidate.id === draft.credentialId) ?? credentials[0];
+  // What the person set up; a runtime Ferretry made by itself is no choice of theirs, so it never counts as "already there".
+  const byItself = madeByFerretry(data.credentials.logins);
+  const setUp = runtimes.filter(item => !byItself.has(item.name));
+  const unasked = notChosen(runtimes, data.credentials.logins);
   // A login that drives both CLIs runs the one chosen under Runs, else the one its profile is scoped to.
   const harnesses = credential === undefined ? [] : credentialHarnesses(credential).filter(key => registered.has(key));
   const dual = harnesses.length > 1;
-  const harness = credential === undefined ? undefined : runsHarness(harnesses, draft.runs);
+  // The first tool the login does not run in yet is the one a person comes here to add.
+  const next = harnesses.find(
+    key =>
+      !runtimes.some(item => item.credential.id === credential?.id && item.harness === key && !unasked.has(item.name)),
+  );
+  const harness =
+    credential === undefined ? undefined : runsHarness(harnesses, draft.runs ?? (dual ? (next ?? null) : null));
   const native = harness !== undefined && !HARNESSES.includes(harness);
   const harnessLabel = (key: HarnessKind): string =>
     machine?.tools.find(tool => tool.harness === key)?.label ?? harnessName(key);
@@ -157,16 +168,17 @@ export function AddRuntime({ data, reload, changes, machine, machineName, online
   );
   // The preset a person most likely wants: the first that is not already a runtime on this login.
   const unused = fitting.find(
-    candidate => credential === undefined || sameLoginAndProfile(runtimes, credential.id, candidate.name) === undefined,
+    candidate => credential === undefined || sameLoginAndProfile(setUp, credential.id, candidate.name) === undefined,
   );
   const chosenProfile = fitting.find(candidate => candidate.name === draft.profile) ?? unused ?? fitting[0];
   const needsPlainProfile = native && fitting.length === 0;
   const createPlainProfile = needsPlainProfile && draft.plainProfile;
   const profileName = chosenProfile?.name ?? (createPlainProfile ? (draft.plainName ?? 'plain') : undefined);
   const accounts = runtimeAccounts(data.credentials.logins);
+  const names = loginWords(runtimes, data.credentials.logins, true);
   const loginName = (item: PickableLogin): string =>
     item.machine === undefined
-      ? loginDisplayName(item, data.credentials.logins, accounts)
+      ? (names.get(item.id)?.name ?? item.id)
       : `${item.machine.label} · signs in on this machine`;
   const set = (patch: Partial<AddRuntimeDraft>): void => setDraft(current => ({ ...current, ...patch }));
   const pickLogin = (id: string): void =>
@@ -200,18 +212,11 @@ export function AddRuntime({ data, reload, changes, machine, machineName, online
         <ChevronLeft size={16} aria-hidden="true" />
         Runtimes
       </Button>
-      <h3 className="m-0 mt-2 text-title font-semibold text-fg">Advanced: add a runtime</h3>
+      <h3 className="m-0 mt-2 text-title font-semibold text-fg">Set up a tool on a login</h3>
       <p className="m-0 mt-1 text-cell leading-base text-muted" data-add-runtime-intro="">
-        {credential?.machine !== undefined ? (
-          `${credential.machine.label} signs in once for the whole machine, through its own CLI. There is no login to add: choose a profile or create a plain one.`
-        ) : native ? (
-          'Choose an API-key or endpoint login, then choose a profile or create a plain one.'
-        ) : (
-          <>
-            Every ready login already has a runtime on {machineName}, so you don’t need this to start a ferret. Add one
-            to pick another profile.
-          </>
-        )}
+        {credential?.machine !== undefined
+          ? `${credential.machine.label} signs in once for the whole machine, through its own CLI. There is no login to add: choose a profile or create a plain one.`
+          : 'Pick the login that pays and the tool its ferrets run in.'}
       </p>
     </div>
   );
@@ -313,7 +318,7 @@ export function AddRuntime({ data, reload, changes, machine, machineName, online
   const duplicate =
     credential === undefined || chosenProfile === undefined
       ? undefined
-      : sameLoginAndProfile(runtimes, credential.id, chosenProfile.name);
+      : sameLoginAndProfile(setUp, credential.id, chosenProfile.name);
   // The stored id is made for the person (harness plus profile, made unique) and never typed or shown: every screen names
   // the runtime in words (`runtimeDisplayName`).
   const suggested =
@@ -403,7 +408,7 @@ export function AddRuntime({ data, reload, changes, machine, machineName, online
                       ? {}
                       : { label: signInWords })}
                 />
-                {missing.length === 0 ? '' : ` · ${harnessesName(missing)} isn’t installed here`}
+                {missing.length === 0 ? '' : ` · ${missing.map(harnessLabel).join(' and ')} is not installed`}
               </span>
             )}
           </>
@@ -411,6 +416,42 @@ export function AddRuntime({ data, reload, changes, machine, machineName, online
         {noLogins ? addLogin : null}
         {credential?.machine === undefined ? null : <MachineSignInSlot tool={credential.harness} />}
       </Field>
+
+      {dual ? (
+        <div className="flex flex-col gap-2" data-add-runtime-part="runs">
+          <p className="m-0 text-ui font-semibold text-fg" data-add-runtime-runs={harness}>
+            Tool
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {harnesses.map(candidate => (
+              <label
+                key={candidate}
+                className={cn(
+                  'kt-panel flex min-h-control min-w-0 cursor-pointer items-center gap-2 px-3 py-2',
+                  candidate === harness && 'border-accent',
+                )}
+                data-add-runtime-runs-option={candidate}
+              >
+                <input
+                  type="radio"
+                  name="add-runtime-runs"
+                  checked={candidate === harness}
+                  onChange={() =>
+                    set({
+                      runs: candidate,
+                      profile: null,
+                      addAnother: false,
+                      plainProfile: false,
+                      plainName: null,
+                    })
+                  }
+                />
+                <span className="text-row font-semibold text-fg">{harnessLabel(candidate)}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       {needsPlainProfile ? (
         <div className="kt-panel flex flex-col gap-2 p-panel" data-native-plain-profile="">
@@ -421,14 +462,13 @@ export function AddRuntime({ data, reload, changes, machine, machineName, online
               data-create-plain-profile=""
               onChange={event => set({ plainProfile: event.target.checked })}
             />
-            Create a plain profile with it
+            Start it plain, with nothing of yours added
           </label>
           <p className="m-0 text-meta text-muted">
-            An empty profile for {harness === undefined ? 'this tool' : harnessLabel(harness)}. Choose its model when
-            starting a ferret.
+            Its ferrets work the way the tool comes. You pick the model when you start one.
           </p>
           {createPlainProfile ? (
-            <Field title="Profile name" name="plain-profile" htmlFor="plain-profile-name">
+            <Field title="Its name in Profiles" name="plain-profile" htmlFor="plain-profile-name">
               <input
                 id="plain-profile-name"
                 className="kt-input w-full"
@@ -512,45 +552,6 @@ export function AddRuntime({ data, reload, changes, machine, machineName, online
                 <ChevronRight size={14} aria-hidden="true" />
               </a>
             </Field>
-
-            {dual ? (
-              <div className="flex flex-col gap-2" data-add-runtime-part="runs">
-                <p className="m-0 text-cell leading-base text-muted" data-add-runtime-runs={harness}>
-                  {harnesses.length === 2
-                    ? 'This login drives both CLIs. The runtime runs one of them'
-                    : 'This login drives several tools. Choose one for this runtime'}
-                  {draft.runs === null ? ` — ${harnessLabel(harnesses[0]!)} until you choose` : ''}.
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  {harnesses.map(candidate => (
-                    <label
-                      key={candidate}
-                      className={cn(
-                        'kt-panel flex min-h-control min-w-0 cursor-pointer items-center gap-2 px-3 py-2',
-                        candidate === harness && 'border-accent',
-                      )}
-                      data-add-runtime-runs-option={candidate}
-                    >
-                      <input
-                        type="radio"
-                        name="add-runtime-runs"
-                        checked={candidate === harness}
-                        onChange={() =>
-                          set({
-                            runs: candidate,
-                            profile: null,
-                            addAnother: false,
-                            plainProfile: false,
-                            plainName: null,
-                          })
-                        }
-                      />
-                      <span className="text-row font-semibold text-fg">{harnessLabel(candidate)}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-            ) : null}
           </div>
         </details>
       )}

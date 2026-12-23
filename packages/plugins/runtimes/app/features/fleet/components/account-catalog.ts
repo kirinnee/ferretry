@@ -9,6 +9,7 @@
  * place, so what the page shows is always what the daemon answered.
  */
 
+import { LoginListSchema, type LoginView } from '@ferretry/plugin-logins/contract';
 import { type ReadPress, readPress } from '@ferretry/app/ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -26,6 +27,7 @@ import { type CallFailure, callFailure, type LiveRuntimesClient, type RuntimesCl
 const COMPONENTS_ROUTE = 'GET /v1/runtimes/components' as const;
 const PROFILES_ROUTE = 'GET /v1/runtimes/profiles' as const;
 const RUNTIMES_ROUTE = 'GET /v1/runtimes' as const;
+const LOGINS_ROUTE = 'GET /v1/logins' as const;
 
 /** The six kinds, each component with its badges and "used by". */
 export const readComponents = async (client: RuntimesClient, press: ReadPress = {}): Promise<ComponentCatalog> =>
@@ -43,6 +45,8 @@ export interface AccountCatalog {
   readonly components: ComponentCatalog;
   readonly profiles: LayeredProfileCatalog;
   readonly runtimes: RuntimeCatalog;
+  /** The logins the runtimes are named by; none when Logins did not answer, and then a runtime is named from what it says itself. */
+  readonly logins?: readonly LoginView[];
 }
 
 export type AccountCatalogRead =
@@ -62,12 +66,16 @@ const refusal = (error: unknown): (CallFailure & { readonly message: string }) |
 /** One read of all three; never throws. */
 async function readAccountCatalog(client: RuntimesClient, press: ReadPress = {}): Promise<AccountCatalogRead> {
   try {
-    const [components, profiles, runtimes] = await Promise.all([
+    const [components, profiles, runtimes, logins] = await Promise.all([
       readComponents(client, press),
       readProfiles(client, press),
       readRuntimeCatalog(client, press),
+      client
+        .call(LOGINS_ROUTE, press)
+        .then(answer => LoginListSchema.parse(answer).logins)
+        .catch(() => []),
     ]);
-    return { kind: 'ready', catalog: { components, profiles, runtimes } };
+    return { kind: 'ready', catalog: { components, profiles, runtimes, logins } };
   } catch (error) {
     const refused = refusal(error);
     return {

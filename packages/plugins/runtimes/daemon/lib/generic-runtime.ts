@@ -436,6 +436,24 @@ export class GenericRuntimes {
     }
     return rows;
   }
+  /**
+   * The default for new ferrets. A saved one is somebody's choice and stays, on whichever tool. With none saved, a tool the person set
+   * up themselves on that login stands before the runtime made from the login (`fallback`), when it can start.
+   */
+  private standingDefault(
+    fallback: { readonly name: string; readonly login: string } | undefined,
+    own: readonly RuntimeView[],
+  ): string | undefined {
+    const { config } = this.deps.kernel;
+    const saved = config.file(runtimesConfig)?.defaultRuntime;
+    if (saved !== undefined && this.nativeFile(saved)) return saved;
+    if (fallback === undefined || saved !== undefined || config.collection(runtimeItems).has(fallback.name))
+      return fallback?.name;
+    const chosen = own.find(
+      row => row.credential.id === fallback.login && row.launch.available && row.disabled === undefined,
+    );
+    return chosen?.name ?? fallback.name;
+  }
   api(base: RuntimeApi): RuntimeApi {
     const list = async () => {
       const generic = await this.views();
@@ -477,7 +495,11 @@ export class GenericRuntimes {
       },
       default: async () => {
         const name = this.deps.kernel.config.file(runtimesConfig)?.defaultRuntime;
-        return name !== undefined && this.nativeFile(name) ? (name as RuntimeId) : await base.default();
+        if (name !== undefined && this.nativeFile(name)) return name as RuntimeId;
+        const id = await base.default();
+        const row = id === undefined ? undefined : await base.get(id);
+        if (row === undefined) return id;
+        return this.standingDefault({ name: row.id, login: row.login }, await this.views()) as RuntimeId | undefined;
       },
       resolve: async (name, harness) => {
         name ??= this.deps.kernel.config.file(runtimesConfig)?.defaultRuntime as RuntimeId | undefined;
@@ -768,8 +790,14 @@ export class GenericRuntimes {
             }),
           );
           const nativeModels = await this.nativeModels();
+          const standing = (await base.catalog.runtimes()).runtimes.find(row => row.name === old.defaultRuntime);
           return {
             ...old,
+            defaultRuntime:
+              this.standingDefault(
+                standing === undefined ? undefined : { name: standing.name, login: standing.credential.id },
+                rows,
+              ) ?? old.defaultRuntime,
             tools: [...old.tools, ...tools],
             ...(nativeModels.length === 0 ? {} : { nativeModels }),
             runtimeCount: old.runtimeCount + rows.length,

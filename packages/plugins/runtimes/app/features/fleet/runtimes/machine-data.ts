@@ -144,5 +144,8 @@ export function useMachineDetail(
 const ADD_RUNTIME_PREFIX = 'add:';
 
 /** The tool a page item asks the add-runtime form for, or `undefined` when it is a runtime's name (or none). */
+/** The detail that opens the add form on this login or tool. */
+export const addRuntimeDetail = (on: string): string => `${ADD_RUNTIME_PREFIX}${on}`;
+
 export const addRuntimeOf = (detail: string | null): string | undefined =>
   detail?.startsWith(ADD_RUNTIME_PREFIX) === true ? detail.slice(ADD_RUNTIME_PREFIX.length) : undefined;

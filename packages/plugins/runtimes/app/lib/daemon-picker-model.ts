@@ -30,6 +30,10 @@ export interface AccountPickerOption {
   readonly name: string;
   readonly wrapper: string;
   readonly displayName: string;
+  readonly loginName: string;
+  readonly loginWho?: string;
+  readonly toolName: string;
+  readonly unasked?: true;
   readonly kind: PickerAccount['kind'];
   readonly harnessDisplayName?: string;
   readonly requiresModel?: true;
@@ -110,6 +114,10 @@ const accountPickerOption = (
   name: account.name,
   wrapper: account.wrapper,
   displayName: account.displayName,
+  loginName: account.loginName,
+  ...(account.loginWho === undefined ? {} : { loginWho: account.loginWho }),
+  toolName: account.toolName,
+  ...(account.unasked === true ? { unasked: true as const } : {}),
   kind: account.kind,
   ...(account.harnessDisplayName === undefined ? {} : { harnessDisplayName: account.harnessDisplayName }),
   ...(account.requiresModel === true ? { requiresModel: true as const } : {}),

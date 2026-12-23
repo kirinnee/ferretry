@@ -96,10 +96,8 @@ export function InstructionTexts({
   return (
     <Section title="Instructions text" spot="instruction-text">
       <Hint>
-        What a ferret on this profile is told, read only, in the order it reads them. To change it, edit the
-        instructions item (
-        <code className="font-mono [overflow-wrap:anywhere]">fy component edit instructions/‹name›</code>); the change
-        is previewed first, behind the same step-up as every other change.
+        What a ferret is told, in the order it reads it. To change one, open it under Built from, on the page with all
+        profiles.
       </Hint>
       {held === undefined ? (
         <Hint>

@@ -253,9 +253,13 @@ export function RuntimeSelect({
   const health = slice.health;
   // Every runtime can run a ferret: the mode (auto | interactive) is chosen per launch, never built into a runtime.
   const rostered = useMemo(() => {
-    const all = accountPickerOptions(published, usage, health);
+    // One nobody chose is not offered, unless a link or the draft names it: then somebody did.
+    const all =
+      accountPickerOptions(published, usage, health)?.filter(
+        option => option.unasked !== true || option.wrapper === value || option.wrapper === preferred,
+      ) ?? null;
     return harness === undefined ? all : sameHarnessAccountOptions(all, harness);
-  }, [published, usage, health, harness]);
+  }, [published, usage, health, harness, value, preferred]);
   // Tiles also refuse a runtime whose login is spent or signed out. Held as one string, so the clock's tick changes the
   // offer only when a reason does.
   const held = JSON.stringify(
@@ -272,6 +276,7 @@ export function RuntimeSelect({
     });
   }, [tiles, rostered, held]);
   const order = useRef<readonly string[]>([]);
+  const shown = useRef(new Set<string>());
   const ready = !tiles || usageSettled;
   // The runtime the PERSON chose (a tile pressed or an arrow). It is never moved to another login for them: while it cannot be
   // chosen the draft is emptied instead, so Start says "Choose a runtime first", and it is taken back when it can be again.
@@ -361,7 +366,14 @@ export function RuntimeSelect({
   }
   if (offered.length === 0) return noAccounts;
   if (!ready) return <Loading kind="bar" label="Reading this machine’s runtimes…" />;
-  if (tiles) order.current = tileOrder(offered, option => option.available, order.current);
+  if (tiles) order.current = tileOrder(offered, option => option.available, order.current, now);
+  // Once it could be chosen on this page it keeps its tile: a login that runs out while somebody looks greys in place.
+  for (const option of offered) if (option.available) shown.current.add(option.wrapper);
+  const drawn = order.current.flatMap(wrapper => {
+    const option = offered.find(candidate => candidate.wrapper === wrapper);
+    return option === undefined ? [] : [{ option, blocked: option.unavailableReason, old: old.has(option.wrapper) }];
+  });
+  const daemon = currentDaemon();
 
   return (
     <div className="grid gap-xs">
@@ -376,12 +388,10 @@ export function RuntimeSelect({
           labelId={labelId}
           now={now}
           onChange={choose}
-          tiles={order.current.flatMap(wrapper => {
-            const option = offered.find(candidate => candidate.wrapper === wrapper);
-            return option === undefined
-              ? []
-              : [{ option, blocked: option.unavailableReason, old: old.has(option.wrapper) }];
-          })}
+          tiles={drawn.filter(tile => shown.current.has(tile.option.wrapper))}
+          folded={drawn.filter(tile => !shown.current.has(tile.option.wrapper))}
+          href={daemon === null ? undefined : daemonSettingsHref(daemon, 'runtimes', 'runtimes')}
+          onFollow={followInApp}
           value={selected?.wrapper ?? ''}
         />
       ) : (
