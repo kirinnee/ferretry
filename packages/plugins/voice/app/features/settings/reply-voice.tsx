@@ -319,7 +319,7 @@ export function HearIt({
         onEnded: ended => {
           if (!current()) return;
           handle.current = null;
-          fail(ended.sentence ?? closedBeforeSpeaking(ended.code, machine));
+          fail(ended.sentence ?? closedBeforeSpeaking(ended, machine));
         },
       },
       { player: player.current },

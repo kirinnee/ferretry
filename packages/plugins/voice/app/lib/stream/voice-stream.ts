@@ -256,6 +256,12 @@ function socketAfter(
  * machine has accepted it (a unit sent earlier would be dropped).
  * A downlink unit that does not parse ends the stream with a protocol error, as the machine does for the uplink.
  */
+/** The machine's own words in the answer that refused a stream before it opened. */
+const refusedSentence = (body: unknown): string | undefined => {
+  const said = (body as { readonly error?: unknown } | null | undefined)?.error;
+  return typeof said === 'string' && said !== '' ? said : undefined;
+};
+
 export function openVoiceStream(
   client: SocketClient,
   start: StreamStart,
@@ -474,7 +480,10 @@ export function openVoiceStream(
         finish(STREAM_CLOSES.protocol.code, STREAM_CLOSES.protocol.reason);
       }
     },
-    onClose: (reason, code) => finish(code, reason),
+    onClose: (reason, code, refusal) => {
+      sentence ??= refusedSentence(refusal?.body);
+      finish(code, reason);
+    },
   };
   const connect = client.socket.bind(client);
   const open = (): PluginSocket => connect(VOICE_STREAM_ROUTE, {}, listeners);

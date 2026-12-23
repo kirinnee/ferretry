@@ -9,11 +9,18 @@
 /** Close codes that mean the person or the owner said no, not that the machine failed: a reopen would only be refused again. */
 const REFUSED_CODES: ReadonlySet<number> = new Set([4401, 4403]);
 
-/** How many times in a row a lost stream is reopened before voice mode stops and offers Retry. A stream that reaches its first snapshot starts the count over. */
-export const RECONNECT_ATTEMPTS = 5;
+/**
+ * The waits before each reopen: 77.5 s in all, so a call outlives the 60 s a connection limit can last (the machine's and the
+ * hosted relay's both count over a minute), and six tries at most in any minute, so the call does not fill that limit itself.
+ */
+const RECONNECT_WAITS_MS = [500, 2_000, 5_000, 10_000, 15_000, 20_000, 25_000] as const;
 
-/** The wait before reopen number `attempt` (1-based): 0.5 s, 1 s, 2 s, then 4 s. */
-export const reconnectDelayMs = (attempt: number): number => Math.min(4_000, 500 * 2 ** Math.max(0, attempt - 1));
+/** How many times in a row a lost stream is reopened before voice mode stops and offers Retry. A stream that reaches its first snapshot starts the count over. */
+export const RECONNECT_ATTEMPTS = RECONNECT_WAITS_MS.length;
+
+/** The wait before reopen number `attempt` (1-based). */
+export const reconnectDelayMs = (attempt: number): number =>
+  RECONNECT_WAITS_MS[Math.min(RECONNECT_ATTEMPTS, Math.max(1, attempt)) - 1] ?? 0;
 
 /** What the Talk button says while a lost stream is being reopened. */
 export const RECONNECTING_SENTENCE = 'Reconnecting…';

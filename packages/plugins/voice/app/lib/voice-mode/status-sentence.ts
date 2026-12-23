@@ -4,6 +4,7 @@
  */
 import type { StreamState } from '../../../contract/index.ts';
 import type { MicHearing, MicState } from '../stream/voice-stream.ts';
+import { TOO_MANY_CONNECTIONS } from '../stream/end-sentence.ts';
 import { RECONNECTING_SENTENCE } from './turn-loss.ts';
 
 /** What each machine state says. `working` here is the MACHINE turning the pause into words, not the ferret. */
@@ -18,6 +19,8 @@ const STATE_SENTENCE: Record<StreamState, (machine: string) => string> = {
 export interface StatusInput {
   readonly machine: string;
   readonly reconnecting: boolean;
+  /** The last try was refused because there are too many connections. */
+  readonly crowded?: boolean;
   readonly micState: MicState;
   readonly pageVisible: boolean;
   /** A reading, the machine's voice or the phone's lines are sounding. */
@@ -45,7 +48,8 @@ export const MIC_STARTING_SENTENCE = 'Starting the microphone. Allow it if your 
 /** The first sentence: what is happening now. */
 export function statusSentence(input: StatusInput): string {
   const { machine, micState, shown } = input;
-  if (input.reconnecting) return RECONNECTING_SENTENCE;
+  if (input.reconnecting)
+    return input.crowded === true ? `${TOO_MANY_CONNECTIONS} ${RECONNECTING_SENTENCE}` : RECONNECTING_SENTENCE;
   if (micState.paused)
     return (
       micState.failure ??
