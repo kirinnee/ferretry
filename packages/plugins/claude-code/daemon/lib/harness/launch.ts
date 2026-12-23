@@ -152,8 +152,9 @@ export function homeText(inputs: HomeInputs): HomeText {
   const fixed = fixedLayer(inputs.permissionMode, inputs.folder, compactionExtrasOf(inputs.parts));
   const memory = [
     ...inputs.instructions.map(entry => entry.text.trim()),
-    ...inputs.parts.flatMap(part => (part.kind === 'instruction' ? [part.text.trim()] : [])),
+    // Ferretry's own channel words come BEFORE the parts, so the person's profile rules (the last part) stay the last words.
     ...(inputs.channels === true ? [CHANNEL_AGENT_INSTRUCTION] : []),
+    ...inputs.parts.flatMap(part => (part.kind === 'instruction' ? [part.text.trim()] : [])),
   ]
     .filter(text => text !== '')
     .join('\n\n');

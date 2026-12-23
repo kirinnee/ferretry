@@ -5,7 +5,7 @@
  * It decides nothing about any plugin's page: `flow-model.ts` walks them, `use-setup-flow.ts` records the answers, and
  * `page-frame.tsx` draws one page under its loading cover.
  */
-import { PanelSlot, useOptionalRouter } from '@ferretry/app';
+import { daemonHomeHref, PanelSlot, useOptionalRouter } from '@ferretry/app';
 import { Button, LivingBackground, Loading } from '@ferretry/app/ui';
 import { endpointsClient, type PluginClient, type ScreenProps } from '@ferretry/kernel/manifest';
 import { ONBOARDING_STEP_SLOT, OnboardingEndpoints } from '../../../contract/index.ts';
@@ -151,6 +151,7 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
     // The first question, Express or Advanced: asked in place of the run's first page. Advanced is the pages below, as they are.
     const [advanced, setAdvanced] = useState(false);
     const atFirst = flow.at === AGENTS_KEY && !flow.canBack && flow.journey !== 'pair';
+    const { target } = flow;
     const body = ((): ReactNode => {
       if (flow.loading === 'failed')
         return (
@@ -163,7 +164,7 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
             </Button>
           </div>
         );
-      if (flow.loading === 'loading' || flow.target === undefined)
+      if (flow.loading === 'loading' || target === undefined)
         return (
           <div className="fy-sf-cover" data-flow-loading="">
             <Loading delayMs={ONBOARDING_WAIT_MS} kind="page" label="Looking at what this machine can set up…" />
@@ -180,7 +181,7 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
         const { openLabel, openHref } = flow.memoryOf(PROJECTS_PLUGIN);
         return (
           <EndPage
-            daemon={flow.target}
+            daemon={target}
             {...(typeof openLabel === 'string' && typeof openHref === 'string'
               ? { opens: { label: openLabel, href: openHref } }
               : {})}
@@ -202,8 +203,10 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
         return (
           <ExpressFlow
             client={client}
-            machine={page.appliesTo.find(row => row.daemon === flow.target)?.name}
+            machine={page.appliesTo.find(row => row.daemon === target)?.name}
             onAdvanced={() => setAdvanced(true)}
+            // The machine's home, where the rail still lists the setup as a step to do.
+            onSkip={() => router?.navigate(daemonHomeHref(target))}
             onDone={(href, ferret) => {
               flow.remember(PROJECTS_PLUGIN, { openHref: href, firstFerretId: ferret });
               flow.finish();
@@ -214,11 +217,7 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
         <FlowPage
           key={page.key}
           step={page}
-          daemon={
-            page.appliesTo.some(row => row.daemon === flow.target)
-              ? flow.target
-              : (page.appliesTo[0]?.daemon ?? flow.target)
-          }
+          daemon={page.appliesTo.some(row => row.daemon === target) ? target : (page.appliesTo[0]?.daemon ?? target)}
           progress={flow.progress}
           direction={flow.direction}
           canBack={flow.canBack || atFirst}
@@ -239,7 +238,7 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
         />
       );
     })();
-    const { target, upcoming, toSettle } = flow;
+    const { upcoming, toSettle } = flow;
     return (
       <div className="fy-sf-root" ref={root} data-setup-flow="" data-journey={flow.journey}>
         <LivingBackground grid={false} stars={false} />

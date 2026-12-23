@@ -94,6 +94,8 @@ interface Script {
 class ThreadFake implements KeywordThread {
   readonly requests: KeywordCall[] = [];
   terminated = false;
+  /** Why its engine let it go: what the log will say. */
+  why: string | undefined;
   private listeners: ((stopped?: string) => void)[] = [];
   constructor(private readonly script: Script) {}
   async call(request: KeywordCall) {
@@ -123,7 +125,8 @@ class ThreadFake implements KeywordThread {
         return { id: 1, ok: true as const, kind: 'release' as const };
     }
   }
-  async terminate() {
+  async terminate(why?: string) {
+    this.why = why;
     this.terminated = true;
   }
   onEnd(listener: (stopped?: string) => void) {
@@ -368,7 +371,7 @@ describe('with the library and the model', () => {
     await Bun.sleep(0);
     await Bun.sleep(0);
     expect(test.threads[0]?.requests.map(request => request.kind)).toContain('release');
-    expect(test.threads[0]?.terminated).toBe(true);
+    expect(test.threads[0]).toMatchObject({ terminated: true, why: 'idle' });
     expect(await test.engine.open()).toBeDefined();
     expect(test.threads).toHaveLength(2);
   });

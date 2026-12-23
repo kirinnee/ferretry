@@ -85,7 +85,7 @@ function world(options: { readonly network?: (typeof NETWORKS)[number]; readonly
       await rig.asks.raise(
         {
           kind: 'notice',
-          title: 'f1 is waiting on an older prompt',
+          title: 'F1 is waiting for your choice',
           why: 'It waited.',
           raisedBy: 'daemon',
           urgency: 1,

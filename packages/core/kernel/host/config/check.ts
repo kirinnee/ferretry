@@ -230,7 +230,10 @@ export function checkReadConfigText(
       ),
     };
   }
-  const secrets = findRawSecrets(read.read.value);
+  const origin = originKeyOf(def, read.read.value);
+  const secrets = findRawSecrets(read.read.value).filter(
+    finding => origin === undefined || finding.atKey !== undefined || !same(finding.path, [ORIGIN_KEY_FIELD]),
+  );
   if (secrets.length > 0) {
     return {
       ok: false,
@@ -250,7 +253,8 @@ export function checkReadConfigText(
     };
   }
   // The walk above sees parsed VALUES only, so a key left in a comment or a tag is found on the raw text: refused the same.
-  const held = rawTextIssue(path, text, binary);
+  const line = origin === undefined ? undefined : read.read.locate([ORIGIN_KEY_FIELD])?.line;
+  const held = rawTextIssue(path, line === undefined ? text : withoutOriginKeyLine(text, line, origin), binary);
   if (held !== undefined) return held;
   // A schema that THROWS (a plugin's rule hit a value it did not expect) must not stop a reload, which the host awaits
   // unguarded: the file is invalid, and the error's words (which could quote the value) are never kept.
@@ -415,6 +419,34 @@ export function writeRefusal(
   binary: string,
 ): RefusedConfigText | undefined {
   return hiddenMarkRefusal(path, text, written, prior) ?? flagSecretRefusal(path, text, written, prior, binary);
+}
+
+/** The one field that holds an origin key, and the only form it has (`ConfigDef.originKey`). */
+const ORIGIN_KEY_FIELD = 'clonedFromKey';
+const ORIGIN_KEY = /^[a-z2-7]{26}$/u;
+
+const same = (path: readonly PropertyKey[], other: readonly PropertyKey[]): boolean =>
+  path.length === other.length && path.every((step, index) => step === other[index]);
+
+/** The origin key a file of a def that may carry one holds at its top level, or `undefined`: a value of any other form is none. */
+function originKeyOf(def: ConfigDef, value: unknown): string | undefined {
+  if (def.originKey !== true || value === null || typeof value !== 'object') return undefined;
+  const key: unknown = Object.hasOwn(value, ORIGIN_KEY_FIELD)
+    ? (value as Record<string, unknown>)[ORIGIN_KEY_FIELD]
+    : undefined;
+  return typeof key === 'string' && ORIGIN_KEY.test(key) ? key : undefined;
+}
+
+/**
+ * The text with the line of its origin key (1-based, as the parser located it) emptied, so the line scan reads everything
+ * else. Only a line that holds that field, that key and nothing more: a comment beside it is still scanned, and refused.
+ */
+function withoutOriginKeyLine(text: string, line: number, key: string | undefined): string {
+  const lines = text.split('\n');
+  const plain = (lines[line - 1] ?? '').replaceAll(/["',\s]/gu, '');
+  if (key === undefined || plain !== `${ORIGIN_KEY_FIELD}:${key}`) return text;
+  lines[line - 1] = '';
+  return lines.join('\n');
 }
 
 /** A raw key anywhere in the text — a comment, a tag, an anchor, a line that does not parse — refused by its line alone. */

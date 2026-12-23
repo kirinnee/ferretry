@@ -659,7 +659,7 @@ describe('what a host prints', () => {
     );
   });
 
-  test('a host that printed nothing logs nothing, and without a log what it printed is read and dropped', async () => {
+  test('a host that printed nothing says nothing about it, and without a log what it printed is read and dropped', async () => {
     const quiet = logged();
     const a = thread({ log: quiet.log });
     await a.call(speak('quiet'));
@@ -667,7 +667,102 @@ describe('what a host prints', () => {
     const noLog = thread();
     await noLog.call(speak('NOISE'));
     await noLog.end();
-    expect(quiet.lines).toEqual([]);
+    expect(quiet.lines.filter(line => line.message.startsWith('voice host printed'))).toEqual([]);
+  });
+
+  type Line = ReturnType<typeof logged>['lines'][number];
+  /** What was said of engines and hosts, once there are `count` such lines (a host's end is said only when its process is gone). */
+  const hostLines = async (lines: readonly Line[], count: number): Promise<Line[]> => {
+    const said = (): Line[] => lines.filter(line => line.message.startsWith('voice.host.'));
+    for (let tries = 0; tries < 100 && said().length < count; tries += 1) await Bun.sleep(20);
+    return said();
+  };
+
+  test('each engine that is let go is one line (which, why, how long, how many are left), and so is the host that ends for want of any', async () => {
+    const { lines, log } = logged();
+    const clock = fixedClock();
+    const host = hostOf({ log, clock, idleMs: 5_000 });
+    const a = open(host, 'reply');
+    const b = open(host, 'speech');
+    const first = await a.call(speak('one'));
+    await b.call(speak('two'));
+    await clock.advance(3_000);
+    await a.terminate('idle');
+    await a.terminate('removed');
+    await clock.advance(1_500);
+    await b.terminate();
+    await clock.advance(5_000);
+    expect(await gone(first.pid)).toBe(true);
+    expect(await hostLines(lines, 3)).toEqual([
+      {
+        message: 'voice.host.let_go',
+        fields: { engine: 'reply voice', program: 'reply', reason: 'idle', seconds: 3, open: 1 },
+      },
+      {
+        message: 'voice.host.let_go',
+        fields: { engine: 'speech engine', program: 'speech', reason: 'closed', seconds: 4.5, open: 0 },
+      },
+      { message: 'voice.host.ended', fields: { reason: 'idle', seconds: 9.5 } },
+    ]);
+  });
+
+  test('an engine whose host crashed, and one still open when the daemon stops, are said with that reason', async () => {
+    const { lines, log } = logged();
+    const host = hostOf({ log });
+    await failureOf(open(host, 'reply').call(speak('SEGV')));
+    await open(host, 'speech').call(speak('hi'));
+    await host.terminate();
+    const said = await hostLines(lines, 4);
+    expect(said.map(line => [line.message, line.fields?.engine, line.fields?.reason])).toEqual([
+      ['voice.host.let_go', 'reply voice', 'it crashed (SIGSEGV)'],
+      ['voice.host.ended', undefined, 'it crashed (SIGSEGV)'],
+      ['voice.host.let_go', 'speech engine', 'stopping'],
+      ['voice.host.ended', undefined, 'stopping'],
+    ]);
+  });
+
+  test('a host that is given up is said to have ended only when its process is gone', async () => {
+    const seen: { readonly message: string; readonly alive: boolean }[] = [];
+    let pid = 0;
+    const kills: (() => void)[] = [];
+    // Its kill is held back: the process outlives the moment it is given up.
+    const slow: typeof spawns = {
+      ...spawns,
+      start: (program, args, options) => {
+        const child = spawns.start(program, args, options);
+        return new Proxy(child, {
+          get: (target, key) => {
+            if (key === 'kill') return (signal?: string) => void kills.push(() => target.kill(signal));
+            const value = Reflect.get(target, key) as unknown;
+            return typeof value === 'function' ? (value as () => unknown).bind(target) : value;
+          },
+        }) as ChildHandle;
+      },
+    };
+    const log: DiagnosticLog = { info: message => void seen.push({ message, alive: alive(pid) }) };
+    const t = thread({ log, spawn: slow });
+    pid = (await t.call({ kind: 'load' })).pid;
+    await failureOf(t.call(speak('BADFRAME')));
+    await Bun.sleep(50);
+    expect(seen).toEqual([{ message: 'voice.host.let_go', alive: true }]);
+    for (const kill of kills) kill();
+    expect(await gone(pid)).toBe(true);
+    for (let tries = 0; tries < 100 && seen.length < 2; tries += 1) await Bun.sleep(20);
+    expect(seen).toEqual([
+      { message: 'voice.host.let_go', alive: true },
+      { message: 'voice.host.ended', alive: false },
+    ]);
+  });
+
+  test('a worker that ended by itself is said in fixed words, never in the ones the host sent', async () => {
+    const { lines, log } = logged();
+    const host = hostOf({ log });
+    const failure = await failureOf(open(host).call(speak('ENDCHANNEL')));
+    expect(failure.message).toContain('(fake)');
+    await host.terminate();
+    const said = await hostLines(lines, 2);
+    expect(said[0]?.fields?.reason).toBe('its worker stopped');
+    expect(JSON.stringify(said)).not.toContain('(fake)');
   });
 });
 

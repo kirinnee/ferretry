@@ -664,6 +664,17 @@ describe('the first question', () => {
     await later(20);
     expect(view.container.textContent).toContain('Express or Advanced?');
   });
+
+  it('"Skip for now" on that question answers nothing and goes to the home of the machine', async () => {
+    window.history.replaceState(null, '', '/d/fy_daemon_a/onboarding/setup');
+    const run = setup({ machines: [machine()] });
+    view = await mount(<RouterProvider>{run.tree}</RouterProvider>);
+    await later(40);
+    await press('[data-step-later]');
+    await later(20);
+    expect(window.location.pathname).toBe('/d/fy_daemon_a');
+    expect(run.answers).toEqual([]);
+  });
 });
 
 describe('the setup flow', () => {

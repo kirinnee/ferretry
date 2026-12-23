@@ -1094,7 +1094,7 @@ describe('the circuit breaker', () => {
     should(h.resumed).deepEqual([]);
     should(h.notices).have.length(1);
     should(h.notices[0]?.sessionId).equal('a');
-    should(h.notices[0]?.title).equal('Auto-revive paused');
+    should(h.notices[0]?.kind).equal('breaker');
     should(first.revive.breaker?.why).containEql('2 sessions died again within 2 minutes');
     should(h.journal.map(entry => entry.type)).containEql('fleet.warden_revive_breaker_opened');
     should(h.emitted).deepEqual([

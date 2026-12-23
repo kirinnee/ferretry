@@ -24,6 +24,8 @@ export interface TaskPr {
 /** What the runner reads of a make task: only what it decides on. */
 export interface TaskFacts {
   readonly task: string;
+  /** The task's own title, for the words the owner reads. */
+  readonly title?: string | undefined;
   readonly project: string;
   /** The task's own stage (`work`, `built`, `superseded`...); `undefined` for a task with no work block (a legacy task). */
   readonly stage: string | undefined;
@@ -81,6 +83,8 @@ export interface RoundBoard {
         readonly lastBy?: MovedBy | undefined;
         /** The task's owner ferret, when its owner is a ferret. */
         readonly owner?: string | undefined;
+        /** The task's own title. */
+        readonly title?: string | undefined;
         readonly hold: { readonly ask: string; readonly words: string } | undefined;
       }
     | undefined

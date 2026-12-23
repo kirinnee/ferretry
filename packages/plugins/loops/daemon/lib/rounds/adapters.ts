@@ -5,6 +5,7 @@
  */
 import { type BoardApi, type TaskView, livePrs } from '@ferretry/plugin-board/contract';
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
+import { clipLines } from '@ferretry/core-asks/contract/v2';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
@@ -51,6 +52,7 @@ export const factsOf = (view: TaskView): TaskFacts => {
   const deadline = work?.deadline === undefined ? undefined : Date.parse(work.deadline);
   return {
     task: view.id,
+    title: view.title,
     project: view.projectId,
     stage: work?.stage,
     kind: work?.kind,
@@ -119,11 +121,12 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
         hold: held === undefined ? undefined : { ask: held.ask, words: held.words },
         lastReason: moved !== undefined && 'reason' in moved ? (moved.reason ?? undefined) : undefined,
         lastBy: moved?.actor,
+        title: view.title,
         owner: view.owner === 'owner' ? undefined : (view.owner as string | undefined),
       };
     },
     note: async (task, by, text) => {
-      await board()?.act(by as FerretId, task as never, { action: 'note', text: text.slice(0, 2000) });
+      await board()?.act(by as FerretId, task as never, { action: 'note', text: clipLines(text, 2000) });
     },
   };
 }

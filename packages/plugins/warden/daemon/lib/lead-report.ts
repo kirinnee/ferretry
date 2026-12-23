@@ -18,6 +18,7 @@
  * Pure: no IO, no clock, no globals.
  */
 
+import { ferretInTitle } from '@ferretry/core-asks/contract/v2';
 import { fitOwnerNotice, type OwnerNoticeText } from './owner-notice.ts';
 import { instantMs, pacificOf } from './time.ts';
 
@@ -742,12 +743,59 @@ export const NO_LEAD_TAIL =
 export const UNREAD_TAIL =
   'Nothing to answer: the lead did not read its notice in 30 minutes, so the Warden is telling you.';
 
-/** The same report as a quiet notice for the owner, when nobody leads the ferret: one line, and the rest as the reason. */
+/** What went wrong, as a title predicate after the ferret's name (at most 27 characters, so the title fits in 50). */
+const OWNER_PREDICATE: Readonly<Record<Exclude<LeadCauseKind, 'ci_wait' | 'spend_cap'>, string>> = {
+  tool_loop: 'seems stuck in a loop',
+  died: 'died',
+  move_rejected: 'was not moved',
+  cannot_move: 'could not be moved',
+  unanswered: 'did not answer a nudge',
+  finished: 'looked done and stopped',
+  prompt_stuck: 'is waiting for permission',
+  stop_unfinished: 'was stopped but still runs',
+  slow_start: 'is slow to start',
+};
+
+/** The owner's title for a report of this kind: the ferret by callsign and what went wrong, never its id; a report about a login or a check names neither. */
+export function ownerTitleOf(kind: LeadCauseKind, name: string | undefined): string {
+  if (kind === 'ci_wait') return 'A check looks stuck';
+  if (kind === 'spend_cap') return 'A login hit its spend limit';
+  return `${ferretInTitle(name)} ${OWNER_PREDICATE[kind]}`;
+}
+
+const leadOwnerTitle = (report: LeadReport): string => ownerTitleOf(report.kind, report.ferret.name);
+
+/** The line that opens the options in an owner notice's reason. */
+const OPTIONS_MARK = 'You can:';
+
+/**
+ * A report's reason as the owner notice stored it, read back: the cause (the line just before `You can:`, which is the reason in
+ * an older report too, where it was the first line), and the options without their numbers. A text that holds no options gives the
+ * first line as the cause and no options.
+ */
+export function readOwnerReason(why: string): { readonly cause: string; readonly options: readonly string[] } {
+  const lines = why.split('\n');
+  const at = lines.indexOf(OPTIONS_MARK);
+  if (at < 0) return { cause: lines[0] ?? '', options: [] };
+  const tail = new Set([NO_LEAD_TAIL, UNREAD_TAIL]);
+  const options = lines
+    .slice(at + 1)
+    .filter(line => !tail.has(line) && /^\d+\. /u.test(line))
+    .map(line => line.replace(/^\d+\. /u, ''));
+  return { cause: lines[Math.max(at - 1, 0)] ?? '', options };
+}
+
+/**
+ * The same report as a quiet notice for the owner, when nobody leads the ferret: a short title, then what happened as the first line
+ * of the reason (the card cuts it at a word) and the rest, one point per line, after it.
+ */
 export function leadOwnerNotice(report: LeadReport): OwnerNoticeText {
-  if (report.kind === 'tool_loop') return fitOwnerNotice({ subject: report.happened, why: report.happened });
+  const subject = leadOwnerTitle(report);
+  if (report.kind === 'tool_loop') return fitOwnerNotice({ subject, why: report.happened });
   return fitOwnerNotice({
-    subject: report.happened,
+    subject,
     why: [
+      report.happened,
       report.why,
       'You can:',
       ...report.options.map((option, index) => optionLine(option, index + 1)),

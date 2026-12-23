@@ -23,7 +23,7 @@ const task = (title: string): RaiseInput => ({
 const KEYS = {
   dialog: `conversation.prompt:p:dialog:${hash}:0123456789abcdef`,
   permission: `conversation.prompt:p:permission:${hash}:fedcba9876543210`,
-  prompt: `conversation.prompt:p:prompt:${hash}:0123456789abcdef`,
+  question: `conversation.prompt:p:prompt:${hash}:0123456789abcdef`,
   bare: `conversation.prompt:p:dialog:${hash}`,
   warden: 'f.mxkpfrbl-1dcb94eb.warden-dialog:abc123',
   other: 'budget.paid-call-blocked:1',
@@ -57,7 +57,7 @@ test('the real store flags a dialog or permission wait, and no other ask', async
   expect(flagged(page.rows)).toEqual({
     dialog: 'true:dialog:0123456789abcdef',
     permission: 'true:permission:fedcba9876543210',
-    prompt: undefined,
+    question: undefined,
     bare: 'true:dialog:undefined',
     warden: 'true:dialog:abc123',
     other: undefined,
@@ -76,7 +76,7 @@ test('the stub flags them the same way', async () => {
   expect(flagged(page.rows)).toEqual({
     dialog: 'true:dialog:0123456789abcdef',
     permission: 'true:permission:fedcba9876543210',
-    prompt: undefined,
+    question: undefined,
     bare: 'true:dialog:undefined',
     warden: 'true:dialog:abc123',
     other: undefined,

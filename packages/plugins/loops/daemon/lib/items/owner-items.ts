@@ -30,10 +30,12 @@ import {
 } from '../../../contract/index.ts';
 import {
   heldClosedMessages,
+  heldItemContext,
   heldItemTitle,
   heldItemWhy,
   refusedAnswerWords,
   watchClosedWords,
+  watchItemContext,
   watchItemTitle,
   watchItemWhy,
 } from './texts.ts';
@@ -66,6 +68,8 @@ export interface HoldFacts {
   readonly lastBy?: MovedBy | undefined;
   /** The task's owner ferret (the one that may write a new spec), when its owner is a ferret. */
   readonly owner?: string | undefined;
+  /** The task's own title, for the words the owner reads. */
+  readonly title?: string | undefined;
   readonly hold: { readonly ask: string; readonly words: string } | undefined;
 }
 
@@ -210,7 +214,8 @@ export class OwnerItems {
               {
                 kind: 'reply',
                 title: watchItemTitle(watch.task),
-                why: watchItemWhy(watch),
+                why: watchItemWhy(),
+                context: watchItemContext(watch),
                 urgency: 2,
                 about: { kind: 'task', ref: watch.task },
                 raisedBy: 'daemon',
@@ -273,12 +278,13 @@ export class OwnerItems {
         const round = Number(parts[3]);
         const key = heldAskKey(run.task, run.generation, round);
         if ((await this.known(asks, key)) !== 'none') return;
-        const facts = { task: run.task, round, words: hold.words };
+        const facts = { task: run.task, round, words: hold.words, taskTitle: board?.title };
         await asks.raise(
           {
             kind: 'reply',
             title: heldItemTitle(facts),
             why: heldItemWhy(facts),
+            context: heldItemContext(facts),
             urgency: 2,
             about: { kind: 'task', ref: run.task },
             raisedBy: 'daemon',
