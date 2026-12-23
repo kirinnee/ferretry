@@ -9,16 +9,32 @@ import {
   FoldControls,
   FoldPage,
   isWhole,
+  SegmentedChoice,
   TimelineChart,
   type TimelineWindow,
   useDataView,
+  useFoldDrawn,
 } from '@ferretry/app/ui';
-import { useCallback, useMemo, useState } from 'react';
-import type { TimePack } from '../../../contract/index.ts';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { TimeKind, TimePack } from '../../../contract/index.ts';
 import { useInsightsTimeZone } from '../../lib/insights-time-zone.ts';
 import { usdText } from '../context/format.ts';
 import type { UsageClient } from '../../shell.ts';
+import { FlameChart, type FlameView } from './flame-chart.tsx';
+import { FlameFilters } from './flame-filters.tsx';
+import {
+  buildPackAddedUp,
+  commandsPresent,
+  crumbsOfZoom,
+  effectiveZoom,
+  type Filters,
+  keepLaneNames,
+  kindsWithOther,
+  type ZoomTarget,
+  zoomView,
+} from './flame-model.ts';
 import { clockStyle, clockText, formatDuration } from './format.ts';
+import { packHow } from './time-preferences.ts';
 import {
   costHeadline,
   costLanes,
@@ -33,9 +49,13 @@ import {
   packTimelineSummary,
 } from './pack-model.ts';
 import type { TimeUnit } from './time-model.ts';
+import { useKeptNames } from './use-kept-names.ts';
 import { usePackAnalysis } from './use-time.ts';
 
 const MIN_SPAN_MS = 1_000;
+
+/** The pack's folding memory on this device. */
+const PACK_FOLD_PAGE = 'usage-time-pack';
 
 const costText = (cost: PackCost, own: boolean): string => {
   if (own) return cost.own === null ? 'not known' : `${cost.ownFloor ? 'at least ' : ''}${usdText(cost.own)}`;
@@ -147,6 +167,8 @@ export function PackView({
   unit,
   pollMs,
   open,
+  left,
+  onLeft,
 }: {
   readonly client: UsageClient;
   readonly subject: string;
@@ -154,8 +176,24 @@ export function PackView({
   readonly unit: TimeUnit;
   readonly pollMs?: number;
   readonly open: (ferret: string, name: string) => void;
+  /** What the person has ticked off: the same for every picture on the page. */
+  readonly left: Filters;
+  readonly onLeft: (next: Filters) => void;
 }) {
-  const { read, reload } = usePackAnalysis(client, subject, shown, pollMs);
+  const how = packHow.use();
+  const setHow = packHow.write;
+  // What was tapped: a frame (its id) or a group of thin bars (its first and last id), never a range that is found again.
+  const [zoom, setZoom] = useState<ZoomTarget | undefined>(undefined);
+  const zoomId = zoom?.ids.length === 1 ? zoom.ids[0] : undefined;
+  // Each lane's exact sum is the biggest part of the answer: asked for only while the section that draws it is open.
+  const lanesDrawn = useFoldDrawn(PACK_FOLD_PAGE, 'lanes');
+  const { read, reload } = usePackAnalysis(
+    client,
+    subject,
+    shown,
+    pollMs,
+    unit === 'time' && how === 'added' && lanesDrawn,
+  );
   const pack = read.kind === 'ready' ? read.analysis : read.kind === 'loading' ? read.previous : undefined;
   const cool = useDataView() === 'cool';
   const { zone } = useInsightsTimeZone();
@@ -172,6 +210,55 @@ export function PackView({
   );
   const time = useMemo(() => (pack === undefined ? [] : durationLanes(pack, clock, open)), [pack, clock, open]);
   const cost = useMemo(() => (pack === undefined ? undefined : costLanes(pack)), [pack]);
+  // a name the reader has zoomed to stays on screen when a later read pours it into "other" (the sum does not change)
+  const keep = useCallback(
+    (next: TimePack['lanes'] | undefined, previous: TimePack['lanes'] | undefined) =>
+      next === undefined ? next : keepLaneNames(next, previous, zoomId),
+    [zoomId],
+  );
+  const lanes = useKeptNames(pack?.lanes, keep);
+  const added = useMemo(
+    () => (lanes === undefined || how !== 'added' ? undefined : buildPackAddedUp(lanes, left)),
+    [lanes, how, left],
+  );
+  // a zoom whose frame has gone is no zoom: all of it is shown, and said
+  const addedZoomView = added === undefined ? undefined : zoomView(added, zoom);
+  const addedView: FlameView | undefined =
+    added === undefined ? undefined : (addedZoomView ?? { lo: added.from, hi: added.to });
+  const addedCrumbs = useMemo(() => (added === undefined ? [] : crumbsOfZoom(added, zoom)), [added, zoom]);
+  // When a read has broken a group up (another bar came between its bars), the zoom is its parent's FROM NOW ON: a later read that puts the
+  // bars side by side again must not zoom in by itself.
+  useEffect(() => {
+    if (added === undefined || zoom === undefined) return;
+    const now = effectiveZoom(added, zoom);
+    if (now !== undefined && (now.ids.length !== zoom.ids.length || now.ids.some((id, at) => id !== zoom.ids[at])))
+      setZoom(now);
+  }, [added, zoom]);
+  const cells = useMemo(() => lanes?.flatMap(lane => lane.breakdown ?? []) ?? [], [lanes]);
+  const kindMs = useMemo(() => {
+    const out = new Map<TimeKind, number>();
+    for (const row of cells) out.set(row.kind, (out.get(row.kind) ?? 0) + row.ms);
+    return out;
+  }, [cells]);
+  const commandMs = useMemo(() => {
+    const out = new Map<string, number>();
+    for (const row of cells) if (row.command !== undefined) out.set(row.command, (out.get(row.command) ?? 0) + row.ms);
+    return out;
+  }, [cells]);
+  const floorKinds = useMemo(() => kindsWithOther(cells), [cells]);
+  const packFilters = (
+    <FlameFilters
+      atLeast={
+        new Set(cells.flatMap(row => (row.command !== undefined && floorKinds.has(row.kind) ? [row.command] : [])))
+      }
+      shortMayHold={floorKinds.size > 0}
+      commandMs={commandMs}
+      commands={commandsPresent(cells)}
+      kindMs={kindMs}
+      left={left}
+      onChange={onLeft}
+    />
+  );
   const length = unit === 'time' ? wall : (cost?.length ?? 1);
   const set = windows[unit];
   const window: TimelineWindow = set ?? { from: 0, to: length };
@@ -207,7 +294,7 @@ export function PackView({
   const headline = unit === 'time' ? durationHeadline(pack) : costHeadline(pack);
   const unreadable = pack.lanes.filter(lane => lane.status === 'unreadable');
   return (
-    <FoldPage page="usage-time-pack">
+    <FoldPage page={PACK_FOLD_PAGE}>
       <div data-time-pack="">
         {read.kind === 'ready' && read.since !== undefined ? (
           <p className="tm-mut" data-time-stale="">
@@ -235,24 +322,85 @@ export function PackView({
           summary={packTimelineSummary(pack, unit)}
           title="Lead and sub-ferrets"
         >
-          <TimelineChart
-            formatAxis={offset =>
-              unit === 'cost'
-                ? usdText(offset)
-                : clockText(startMs + offset, zone, clockStyle(startMs, startMs + wall, window.to - window.from, zone))
-            }
-            formatSpan={unit === 'cost' ? usdText : formatDuration}
-            idle="Point at a bar or tap it."
-            lanes={unit === 'time' ? time : (cost?.lanes ?? [])}
-            legend={unit === 'time'}
-            length={length}
-            {...(unit === 'time' ? { minSpan: MIN_SPAN_MS } : {})}
-            onWindow={onWindow}
-            title={unit === 'time' ? 'Timeline of the lead and its helpers' : 'What the lead and its helpers cost'}
-            window={window}
-            {...(pack.cut.includes('time') ? { wholeWord: 'Read so far' } : {})}
-            {...(unit === 'cost' ? { overview: false as const } : {})}
-          />
+          {unit === 'time' ? (
+            <div className="fy-fl-modes">
+              <SegmentedChoice
+                label="How to draw the pack"
+                layout="fit"
+                onChange={setHow}
+                options={[
+                  { value: 'added', label: 'Added up' },
+                  { value: 'lanes', label: 'Lanes' },
+                ]}
+                size="sm"
+                value={how}
+              />
+              {how === 'added' ? (
+                <span className="tm-mut" data-flame-whole="">
+                  Added up covers the whole time, not the part you zoomed to. Ferret time adds up, so it is longer than
+                  the clock.
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+          {unit === 'time' && how === 'added' ? (
+            added !== undefined && addedView !== undefined ? (
+              <FlameChart
+                dimKind={null}
+                empty="Everything is left out. Tick a kind to see it."
+                commandNote={floorKinds.size > 0 && left.commands.size > 0}
+                filters={packFilters}
+                crumbs={addedCrumbs}
+                zoomed={addedZoomView !== undefined}
+                minSpan={1}
+                onZoom={setZoom}
+                range={
+                  addedZoomView !== undefined
+                    ? 'Zoomed in'
+                    : pack?.cut.includes('time') === true
+                      ? 'Read so far'
+                      : pack?.cut.includes('lanes') === true
+                        ? `All of the ${String(pack.lanes.length)} shown`
+                        : 'All of it'
+                }
+                reveal={undefined}
+                scope="the whole pack"
+                title="What the lead and its helpers did, added up"
+                tree={added}
+                view={addedView}
+              />
+            ) : (
+              <>
+                <div className="fy-fl-bar">{packFilters}</div>
+                <p className="tm-cap" role="status">
+                  Adding it up…
+                </p>
+              </>
+            )
+          ) : (
+            <TimelineChart
+              formatAxis={offset =>
+                unit === 'cost'
+                  ? usdText(offset)
+                  : clockText(
+                      startMs + offset,
+                      zone,
+                      clockStyle(startMs, startMs + wall, window.to - window.from, zone),
+                    )
+              }
+              formatSpan={unit === 'cost' ? usdText : formatDuration}
+              idle="Point at a bar or tap it."
+              lanes={unit === 'time' ? time : (cost?.lanes ?? [])}
+              legend={unit === 'time'}
+              length={length}
+              {...(unit === 'time' ? { minSpan: MIN_SPAN_MS } : {})}
+              onWindow={onWindow}
+              title={unit === 'time' ? 'Timeline of the lead and its helpers' : 'What the lead and its helpers cost'}
+              window={window}
+              {...(pack.cut.includes('time') ? { wholeWord: 'Read so far' } : {})}
+              {...(unit === 'cost' ? { overview: false as const } : {})}
+            />
+          )}
         </Fold>
         {cool && unit === 'time' ? (
           <Fold

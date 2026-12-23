@@ -305,6 +305,36 @@ describe('usage#0 Pack: what a refusal takes away, and what the page clock does'
   });
 });
 
+describe("usage#0 Pack with the flame chart's breakdown is its own held read", () => {
+  it('asks with the tag and the breakdown in the key; Try again is whole; a grant refusal clears it', async () => {
+    const client = daemon();
+    await fetchPack(client, IDS.mara, undefined, false, true);
+    // The plain pack is another key: it has nothing held yet, so it sends no tag.
+    await fetchPack(client, IDS.mara);
+    expect(client.asked.map(ask => [ask.init?.query, ask.init?.ifNoneMatch !== undefined])).toEqual([
+      [{ breakdown: '1' }, false],
+      [undefined, false],
+    ]);
+    // The same breakdown read again sends its own tag and an unchanged answer is the same object.
+    const first = await fetchPack(client, IDS.mara, undefined, false, true);
+    const second = await fetchPack(client, IDS.mara, undefined, false, true);
+    expect(client.asked.at(-1)?.init).toMatchObject({ query: { breakdown: '1' }, quiet: true });
+    expect(client.asked.at(-1)?.init?.ifNoneMatch).toBeDefined();
+    expect(second).toBe(first);
+    // Try again with the breakdown: whole (a plain call carrying the breakdown), no tag.
+    const before = client.asked.length;
+    await fetchPack(client, IDS.mara, undefined, true, true);
+    expect(client.asked.length).toBe(before);
+    expect(client.called.at(-1)?.init).toMatchObject({ query: { breakdown: '1' }, quiet: true });
+    // A grant refusal drops what was held under that key: the next read sends no tag.
+    client.state.refuse = new DaemonCallError(403, 'grant_not_granted', 'Not granted.');
+    await expect(fetchPack(client, IDS.mara, undefined, false, true)).rejects.toBeInstanceOf(DaemonCallError);
+    client.state.refuse = undefined;
+    await fetchPack(client, IDS.mara, undefined, false, true);
+    expect(client.asked.at(-1)?.init?.ifNoneMatch).toBeUndefined();
+  });
+});
+
 describe('usage#0 a pack that is still running keeps growing after a 304', () => {
   it('grows the last bar, its total and the wall by the time on the page clock; a stopped pack stays the same object', () => {
     const pack = live();

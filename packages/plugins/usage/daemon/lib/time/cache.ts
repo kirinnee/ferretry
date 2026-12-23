@@ -48,6 +48,11 @@ export class TimeFoldCache {
     return entry.fold;
   }
 
+  /** The fold held for a ferret, without counting as a read of it. */
+  peek(ferret: string): TimeFold | undefined {
+    return this.#entries.get(ferret)?.fold;
+  }
+
   remove(ferret: string): void {
     const entry = this.#entries.get(ferret);
     if (entry !== undefined) this.#bytes -= entry.bytes;

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 import { forgetFoldStores } from '@ferretry/app/ui';
 import { interact, mount } from '@ferretry/app/testing';
 import {
@@ -18,8 +18,14 @@ import { pageClock } from './support/page-clock.ts';
 import { openAllSections, startClosed } from './support/folds.ts';
 import { RUNS, TREE, timeCalls } from './support/time-calls.ts';
 
+import { packHow, timeHow } from '../../../app/features/time/time-preferences.ts';
 const clock = pageClock();
 startClosed();
+// Added up is the first view; these tests are of the other one, so each starts from "in order" and "lanes".
+beforeEach(() => {
+  timeHow.write('order');
+  packHow.write('lanes');
+});
 const pause = (ms: number) => clock.wait(ms);
 const choose = async (container: HTMLElement, word: string) =>
   interact(() =>
@@ -117,6 +123,17 @@ describe('usage#0 Time: the calls', () => {
     await view.unmount();
   });
 
+  it('a call tapped in Calls goes to its bar when the device shows Added up: the page switches to In order and zooms to it', async () => {
+    timeHow.write('added');
+    const { view } = await opened(timeCalls());
+    await interact(() => (view.container.querySelector('[data-calls-list="slowest"] button') as HTMLElement).click());
+    await pause(1_000);
+    expect(view.container.querySelector('[data-segment="order"]')?.getAttribute('aria-checked')).toBe('true');
+    // the zoom followed the tap: the way back is there and the range says so
+    expect(view.container.querySelector('[data-flame-axis]')?.textContent).toMatch(/^Zoomed in/);
+    await view.unmount();
+  });
+
   it('a tapped call opens the Timeline first, even when the Timeline was hidden and the page was never opened', async () => {
     const client = fakeClient({
       'GET /v1/ferrets/:ferretId/time': () => timeAnalysis({ computedAt: new Date(Date.now()).toISOString() as never }),
@@ -135,7 +152,7 @@ describe('usage#0 Time: the calls', () => {
     await interact(() => (q('[data-calls-list="slowest"] button') as HTMLElement).click());
     await pause(500);
     expect(q('[data-fold="timeline"]')?.hasAttribute('data-open')).toBe(true);
-    expect(q('[data-tl-bar]')).not.toBeNull();
+    expect(q('[data-frame]')).not.toBeNull();
     await view.unmount();
   });
 

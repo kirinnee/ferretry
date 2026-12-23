@@ -25,11 +25,16 @@ export const fetchTime = async (
   ferret: string,
   window: TimeWindowQuery | undefined,
   signal?: AbortSignal,
+  /** Ask for the exact sum by what the ferret did; only a page that draws it does. */
+  breakdown = false,
 ): Promise<TimeAnalysis> =>
   TimeAnalysisSchema.parse(
     await client.call('GET /v1/ferrets/:ferretId/time', {
       params: { ferretId: ferret },
-      query: window === undefined ? {} : { from: String(Math.floor(window.from)), to: String(Math.ceil(window.to)) },
+      query: {
+        ...(window === undefined ? {} : { from: String(Math.floor(window.from)), to: String(Math.ceil(window.to)) }),
+        ...(breakdown ? { breakdown: '1' } : {}),
+      },
       // The page reads on its own when it opens: an unlock prompt waits for something the person does.
       quiet: true,
       ...(signal === undefined ? {} : { signal }),
@@ -42,13 +47,16 @@ export const fetchPack = async (
   ferret: string,
   signal?: AbortSignal,
   press = false,
+  /** Ask for each lane's exact sum too: only while a section that draws it is open. It is part of the held read's key. */
+  breakdown = false,
 ): Promise<TimePack> => {
   // A poll asks "has it changed?" with the tag it holds; a read a person pressed (Try again) is whole. An unchanged pack is the same
   // object, except while a lane is live: its last bars grow from the page's own clock, since the daemon says nothing new for minutes.
+  // With the breakdown asked, a lane carries its exact sum and is never grown (growLive leaves it): the daemon's own numbers stand.
   const read = await readTagged(
     client,
     'GET /v1/ferrets/:ferretId/time/pack',
-    { params: { ferretId: ferret }, signal },
+    { params: { ferretId: ferret }, ...(breakdown ? { query: { breakdown: '1' } } : {}), signal },
     TimePackSchema,
     press,
   );

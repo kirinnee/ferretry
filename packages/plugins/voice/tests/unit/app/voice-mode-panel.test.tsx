@@ -182,6 +182,7 @@ describe('voice mode in front of the composer', () => {
       // speaker lock is on unless the person turned it off (Settings › Voice mode)
       speaker: 'on',
       timeline: 1,
+      behind: 1,
     });
     // The overlay is gone: nothing but the composer is drawn, and it is not hidden.
     expect(q('[data-voice-mode]')).toBeNull();

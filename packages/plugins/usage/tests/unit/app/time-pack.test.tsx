@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 import { interact, mount } from '@ferretry/app/testing';
 import { TimePanel } from '../../../app/features/time/time-panel.tsx';
+import { packHow, timeHow } from '../../../app/features/time/time-preferences.ts';
 import {
   costHeadline,
   costLanes,
@@ -17,6 +18,11 @@ import { openAllSections, startClosed } from './support/folds.ts';
 import { timePack } from './support/time-pack.ts';
 
 startClosed();
+// Added up is the first view; these tests are of the other one, so each starts from "in order" and "lanes".
+beforeEach(() => {
+  timeHow.write('order');
+  packHow.write('lanes');
+});
 const pause = (ms: number) => interact(() => new Promise(resolve => setTimeout(resolve, ms)));
 const click = (container: HTMLElement, selector: string) =>
   interact(() => (container.querySelector(selector) as HTMLElement).click());

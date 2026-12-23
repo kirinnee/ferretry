@@ -26,17 +26,13 @@ import { useInsightsTimeZone } from '../../lib/insights-time-zone.ts';
 import type { UsageClient } from '../../shell.ts';
 import { useContextPanelVisible } from '../context/use-context.ts';
 import { usdText } from '../context/format.ts';
-import { clockStyle, clockText, formatDuration } from './format.ts';
+import { clockStyle, clockText, formatDuration, keepTogether } from './format.ts';
 import { CallsView } from './calls-view.tsx';
+import { type Filters, type FlameMode, isLeftOut, startFilters, withKind } from './flame-model.ts';
 import { PackView } from './pack-view.tsx';
-import {
-  countedMs,
-  type LeftOut,
-  NOTHING_LEFT_OUT,
-  notCountedLine,
-  START_LEFT_OUT,
-  withKindLeftOut,
-} from './left-out.ts';
+import { countedMs, NOTHING_LEFT_OUT, notCountedLine } from './left-out.ts';
+import { timeHow } from './time-preferences.ts';
+import { allWaitsLeftOutLine, waitsLeftOutLine } from './waits-left-out.ts';
 import { DearestTurns, LongestWaits } from './time-lists.tsx';
 import {
   costAxisLength,
@@ -99,7 +95,38 @@ export function TimePanel({
   const [helpers, setHelpers] = useState(0);
   const ferret = focus?.ferret ?? subject ?? '';
   const { ref, shown } = useContextPanelVisible(subject ?? '');
-  const { read, reload } = useTimeAnalysis(client, ferret, shown && scope === 'self', pollMs);
+  // How the time is drawn (Added up first, remembered on this device) and the filters, one set for every picture on the page.
+  // A jump shows its bar In order for this visit only; what the reader chose stays what is remembered.
+  const remembered = timeHow.use();
+  const [visit, setVisit] = useState<FlameMode | undefined>(undefined);
+  const mode = visit ?? remembered;
+  const setMode = (next: FlameMode): void => {
+    setVisit(undefined);
+    timeHow.write(next);
+  };
+  const [left, setFilters] = useState<Filters>(startFilters);
+  const [jumpNote, setJumpNote] = useState<{ readonly text: string; readonly where: 'waits' | 'chart' } | undefined>(
+    undefined,
+  );
+  const LEFT_OUT = 'This one is left out by the filter.';
+  // the note is about the filter as it was: a change of the filter takes it away
+  const setLeft = useCallback((next: Filters): void => {
+    setFilters(next);
+    setJumpNote(undefined);
+  }, []);
+  // The last jump the chart has acted on: a jump is made once, and a chart drawn again later (Token cost and back, a closed section
+  // opened) never pulls the focus to it again.
+  const [lit, setLit] = useState(0);
+  // A closed Timeline is not drawn and reads nothing: its finer read, and the exact sum, wait until it is open.
+  const timelineDrawn = useFoldDrawn(TIME_FOLD_PAGE, 'timeline');
+  const whereDrawn = useFoldDrawn(TIME_FOLD_PAGE, 'where');
+  const { read, reload } = useTimeAnalysis(
+    client,
+    ferret,
+    shown && scope === 'self',
+    pollMs,
+    mode === 'added' && timelineDrawn,
+  );
   const analysis = read.kind === 'ready' ? read.analysis : read.kind === 'loading' ? read.previous : undefined;
   const { zone } = useInsightsTimeZone();
   const [unit, setUnit] = useState<TimeUnit>('time');
@@ -109,11 +136,6 @@ export function TimePanel({
   const say = useRef<HTMLParagraphElement>(null);
   const [reveal, setReveal] = useState<{ key: string; n: number } | undefined>(undefined);
   const chart = useRef<HTMLDivElement | null>(null);
-  // The kinds of time not counted in the shares and the sentence; idle and "nothing recorded" at the start.
-  const [leftOut, setLeftOut] = useState<LeftOut>(START_LEFT_OUT);
-  // A closed Timeline is not drawn and reads nothing: its finer read waits until it is open.
-  const timelineDrawn = useFoldDrawn(TIME_FOLD_PAGE, 'timeline');
-  const whereDrawn = useFoldDrawn(TIME_FOLD_PAGE, 'where');
 
   // Whether the Pack choice is offered: the subject has helpers (a number its own Time answer carries).
   const subjectHelpers = analysis !== undefined && analysis.ferret === subject ? analysis.helpers : undefined;
@@ -165,6 +187,9 @@ export function TimePanel({
     clockText(startMs + offset, zone, clockStyle(startMs, startMs + wall, 60 * 60_000, zone));
   const show = (key: string, from: number, to: number, minimum: number): void => {
     revealFold(TIME_FOLD_PAGE, 'timeline');
+    // the bar a jump means is found in In order (Added up has no stretch of its own): the jump switches to it
+    if (unit === 'time') setVisit('order');
+    setJumpNote(undefined);
     onWindow(windowOnBar({ from, to }, length, minimum));
     setReveal(previous => ({ key, n: (previous?.n ?? 0) + 1 }));
   };
@@ -172,7 +197,13 @@ export function TimePanel({
   useEffect(() => {
     if (reveal !== undefined) chart.current?.scrollIntoView?.({ block: 'center' });
   }, [reveal]);
-  const showSpan = (span: TimeSpan): void => show(spanKey(span), span.from, span.to, 1_000);
+  const showSpan = (span: TimeSpan): void => {
+    if (isLeftOut(left, span)) {
+      setJumpNote({ text: LEFT_OUT, where: 'waits' });
+      return;
+    }
+    show(spanKey(span), span.from, span.to, 1_000);
+  };
   // A call tapped in Calls: back to "This ferret", in Duration. It is zoomed to once THAT ferret's own Time has been read afresh
   // (the one on screen before was another view's, another ferret's or an older length).
   const [tapped, setTapped] = useState<{ ferret: string; row: CallRow; seen: string | undefined } | undefined>(
@@ -190,12 +221,21 @@ export function TimePanel({
     if (tapped === undefined || read.kind !== 'ready') return;
     const fresh = read.analysis;
     if (fresh.ferret !== tapped.ferret || fresh.computedAt === tapped.seen) return;
+    // a call whose command is ticked off has no bar to land on: say so over the chart and go nowhere
+    const callSpan = fresh.main.find(span => span.offset === tapped.row.offset);
+    if (callSpan !== undefined && isLeftOut(left, callSpan)) {
+      setJumpNote({ text: LEFT_OUT, where: 'chart' });
+      setTapped(undefined);
+      return;
+    }
     const next = windowOnBar({ from: tapped.row.from, to: tapped.row.to }, fresh.wallMs, 1_000);
     setWindows(previous => ({ ...previous, time: isWhole(next, fresh.wallMs) ? null : next }));
     revealFold(TIME_FOLD_PAGE, 'timeline');
+    setVisit('order');
+    setJumpNote(undefined);
     setReveal(previous => ({ key: `call:${String(tapped.row.offset)}`, n: (previous?.n ?? 0) + 1 }));
     setTapped(undefined);
-  }, [tapped, read]);
+  }, [tapped, read, left]);
   const workspace = useFerretWorkspace();
   const openContext = workspace?.shows('context') === true ? () => workspace.showPanel('context') : undefined;
   const showTurn = (turn: TimeTurn): void => {
@@ -207,7 +247,11 @@ export function TimePanel({
 
   if (subject === undefined) return <p className="tm-cap">Open a ferret to see where its time went.</p>;
   const sentence = analysis === undefined ? undefined : stateSentence(analysis);
-  const leftOutNow = unit === 'time' ? leftOut : NOTHING_LEFT_OUT;
+  const leftOutNow = unit === 'time' ? left.kinds : NOTHING_LEFT_OUT;
+  const allWaitsLeftOut =
+    analysis === undefined || unit !== 'time' ? undefined : allWaitsLeftOutLine(analysis.longestWaits, left.kinds);
+  const leftOutWaits =
+    analysis === undefined || unit !== 'time' ? undefined : waitsLeftOutLine(analysis.longestWaits, left.kinds);
   const headline =
     analysis === undefined
       ? undefined
@@ -286,6 +330,8 @@ export function TimePanel({
           open={openFerret}
           shown={shown}
           subject={subject}
+          left={left}
+          onLeft={setLeft}
           unit={unit}
           {...(pollMs === undefined ? {} : { pollMs })}
         />
@@ -329,11 +375,11 @@ export function TimePanel({
           ) : null}
           {notCounted === undefined ? null : (
             <p className="tm-cap" data-time-not-counted="">
-              {notCounted}{' '}
+              {keepTogether(notCounted)}{' '}
               <button
                 className="tm-link"
                 onClick={() => {
-                  setLeftOut(NOTHING_LEFT_OUT);
+                  setLeft({ ...left, kinds: NOTHING_LEFT_OUT });
                   // The line and its button go away: the keyboard stays on the sentence over the page, not on the document.
                   say.current?.focus();
                 }}
@@ -359,11 +405,11 @@ export function TimePanel({
               {...(unit === 'time'
                 ? {
                     ticks: {
-                      left: leftOutRows(analysis, leftOut),
+                      left: leftOutRows(analysis, left.kinds),
                       onKind: (key: string, counted: boolean) => {
                         // A kind left out has no row to undo a choice on it: the choice goes with it.
                         if (!counted && chosen === key) setChosen(null);
-                        setLeftOut(withKindLeftOut(leftOut, key as TimeKind, !counted));
+                        setLeft(withKind(left, key as TimeKind, counted));
                       },
                     },
                   }
@@ -378,14 +424,23 @@ export function TimePanel({
             title="Timeline"
           >
             <div ref={chart}>
+              {jumpNote?.where !== 'chart' ? null : (
+                <p className="tm-cap" data-time-jump-left-out="" role="status">
+                  {jumpNote.text}
+                </p>
+              )}
               <TimeTimeline
                 analysis={analysis}
                 dimGroup={dimGroup}
-                leftOut={leftOutNow}
+                left={left}
+                mode={mode}
+                onLeft={setLeft}
+                onMode={setMode}
                 onWindow={onWindow}
                 partial={analysis.cut.includes('time')}
                 picture={picture ?? analysis}
-                reveal={reveal}
+                onRevealed={setLit}
+                reveal={reveal !== undefined && reveal.n > lit ? reveal : undefined}
                 unit={unit}
                 window={window}
                 zone={zone}
@@ -399,7 +454,27 @@ export function TimePanel({
               summary={waitsSummary(analysis, leftOutNow)}
               title="Longest waits"
             >
-              <LongestWaits clock={offset => clockAt(offset)} onShow={showSpan} spans={analysis.longestWaits} />
+              {allWaitsLeftOut === undefined ? (
+                <LongestWaits
+                  clock={offset => clockAt(offset)}
+                  onShow={showSpan}
+                  spans={analysis.longestWaits.filter(span => !left.kinds.has(span.kind))}
+                />
+              ) : (
+                <p className="tm-cap" data-time-waits-all-left-out="">
+                  {allWaitsLeftOut}
+                </p>
+              )}
+              {leftOutWaits === undefined || allWaitsLeftOut !== undefined ? null : (
+                <p className="tm-cap" data-time-waits-left-out="">
+                  {leftOutWaits}
+                </p>
+              )}
+              {jumpNote?.where !== 'waits' ? null : (
+                <p className="tm-cap" data-time-jump-left-out="" role="status">
+                  {jumpNote.text}
+                </p>
+              )}
             </Fold>
           ) : (
             <Fold
