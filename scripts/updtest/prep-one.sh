@@ -4,6 +4,8 @@ export UT_TREES=${UT_TREES:-/home/kirin/updtest}
 case "$(uname -m)" in aarch64|arm64) TGT=linux-arm64 ;; *) TGT=linux-x64-baseline ;; esac
 K=$1; SHA=$2
 bash scripts/updtest/addtree.sh $K $SHA >/dev/null 2>&1
+HEADNOW=$(git -C "$UT_TREES/wt-$K" rev-parse HEAD 2>/dev/null)
+[ "$HEADNOW" = "$SHA" ] || { echo "REFUSED: wt-$K is at ${HEADNOW:-nothing}, not $SHA (a reused key): use a new key"; exit 5; }
 CB="$UT_TREES/cbin/$SHA"
 if [ ! -x "$CB/fyd" ]; then
   mkdir -p "$CB/raw"
