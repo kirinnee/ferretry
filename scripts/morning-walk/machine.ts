@@ -1923,14 +1923,8 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         rig.log(`runtime add claude-spare: exit ${add.code} ${flat(add.out + add.err).slice(0, 200)}`);
         api.check(add.code === 0, 'a spare runtime claude-spare exists to rename');
         const base = `${rig.app}/d/${encodeURIComponent(m.daemonId)}`;
-        await desk.page.goto(`${base}/settings`, { waitUntil: 'domcontentloaded' });
-        await sleep(4000);
-        await desk.page
-          .getByRole('link', { name: /^Runtimes/u })
-          .first()
-          .click({ timeout: 8000 })
-          .catch(e => rig.log(`Runtimes link: ${String(e).slice(0, 100)}`));
-        await sleep(3500);
+        await desk.page.goto(`${base}/settings/runtimes/runtimes`, { waitUntil: 'domcontentloaded' });
+        await sleep(5000);
         await dump(rig, desk, 'runtimes page');
         api.check(/claude-spare/u.test(await bodyText(desk)), 'the runtimes page lists claude-spare');
         api.picture(await rig.shot(desk, 'S31-runtimes-before'));
