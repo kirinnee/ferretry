@@ -1,0 +1,91 @@
+import { describe, expect, test } from 'bun:test';
+import { useState } from 'react';
+import { staleAfterGap, useComputerBack } from '../../../src/home/computer-back.ts';
+import { type ViewPlace, WithViewPlace } from '../../../src/shell/view-place.tsx';
+import { interact, mount } from '../../support/dom.ts';
+
+const place = (online: boolean): ViewPlace => ({
+  daemon: 'd1',
+  machine: 'laptop',
+  online,
+  authority: () => ({ kind: 'open' }),
+  authorityOf: () => ({ kind: 'open' }),
+  press: act => act(),
+});
+
+/** A view that hears the computer come back, and a handle to take the feed down and up. */
+const harness = (startOnline: boolean, clock: { at: number }) => {
+  const heard: number[] = [];
+  let set: (online: boolean) => void = () => undefined;
+  function Listener() {
+    useComputerBack(
+      since => heard.push(since),
+      () => clock.at,
+    );
+    return null;
+  }
+  function Place() {
+    const [online, setOnline] = useState(startOnline);
+    set = setOnline;
+    return (
+      <WithViewPlace place={place(online)}>
+        <Listener />
+      </WithViewPlace>
+    );
+  }
+  return { heard, Place, setOnline: async (online: boolean) => interact(async () => set(online)) };
+};
+
+describe('useComputerBack', () => {
+  test('says nothing on a normal opening, nor while the computer stays up', async () => {
+    const h = harness(true, { at: 100 });
+    const view = await mount(<h.Place />);
+    await h.setOnline(true);
+    expect(h.heard).toEqual([]);
+    await view.unmount();
+  });
+
+  test('says once, with when it went down, as the feed turns live again', async () => {
+    const clock = { at: 100 };
+    const h = harness(true, clock);
+    const view = await mount(<h.Place />);
+    clock.at = 200;
+    await h.setOnline(false);
+    expect(h.heard).toEqual([]);
+    clock.at = 900;
+    await h.setOnline(true);
+    expect(h.heard).toEqual([200]);
+    await h.setOnline(true);
+    expect(h.heard).toEqual([200]);
+    await view.unmount();
+  });
+
+  test('a place drawn while the computer is down hears it come back, from when it was drawn', async () => {
+    const h = harness(false, { at: 50 });
+    const view = await mount(<h.Place />);
+    expect(h.heard).toEqual([]);
+    await h.setOnline(true);
+    expect(h.heard).toEqual([50]);
+    await view.unmount();
+  });
+
+  test('outside a computer’s view it never fires', async () => {
+    const heard: number[] = [];
+    function Alone() {
+      useComputerBack(since => heard.push(since));
+      return null;
+    }
+    const view = await mount(<Alone />);
+    expect(heard).toEqual([]);
+    await view.unmount();
+  });
+});
+
+describe('staleAfterGap', () => {
+  test('reads what never answered, or answered before the gap; keeps what answered after it began', () => {
+    expect(staleAfterGap(undefined, 100)).toBe(true);
+    expect(staleAfterGap(99, 100)).toBe(true);
+    expect(staleAfterGap(100, 100)).toBe(false);
+    expect(staleAfterGap(500, 100)).toBe(false);
+  });
+});
