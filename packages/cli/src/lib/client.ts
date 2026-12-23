@@ -72,6 +72,18 @@ export interface DaemonTransport {
 }
 
 /**
+ * The daemon's plugin list could not be read in the shape this fy knows (a newer protocol, one more field). Where this
+ * process had already read a list it knew, that is the machine updated under the command (see `ensureAllowed`); the
+ * first check of a command keeps this error's own words and exit code.
+ */
+export class UnreadableInventory extends ShellError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'UnreadableInventory';
+  }
+}
+
+/**
  * The inventory, read once per daemon process and re-read on demand. `instance` names the daemon process now
  * recorded (its run record's pid), or `undefined` where none is known: a different answer drops the held inventory.
  */
@@ -105,6 +117,11 @@ export class InventoryCache {
   /** Remembers that every key in `keys` was seen matching this fy's build. */
   noteMatching(keys: readonly string[]): void {
     for (const key of keys) this.#seen.add(key);
+  }
+
+  /** Whether this process has already seen any package match this fy's build. */
+  sawAnyMatching(): boolean {
+    return this.#seen.size > 0;
   }
 
   /** Whether this process has already seen `key` match this fy's build. */
@@ -189,8 +206,18 @@ export interface ClientDeps {
 /** Throws `PluginPausedError` when the plugin may not be called. Re-reads the inventory once before blocking. */
 export async function ensureAllowed(deps: ClientDeps, id: string): Promise<void> {
   const { inventory, surfaces, binary, inPane } = deps;
-  let verdict = judgeCall(await inventory.current(), surfaces.compiled, id);
-  if (!verdict.ok) verdict = judgeCall(await inventory.refresh(), surfaces.compiled, id);
+  // A list this fy cannot read, after one it could: the daemon is another build, so the command is told it was updated.
+  const readable = async (read: () => Promise<PluginInventory>): Promise<PluginInventory> => {
+    try {
+      return await read();
+    } catch (error) {
+      if (error instanceof UnreadableInventory && inventory.sawAnyMatching())
+        throw new MachineUpdatedError(id, machineUpdatedSentence(binary));
+      throw error;
+    }
+  };
+  let verdict = judgeCall(await readable(() => inventory.current()), surfaces.compiled, id);
+  if (!verdict.ok) verdict = judgeCall(await readable(() => inventory.refresh()), surfaces.compiled, id);
   if (verdict.ok) {
     inventory.noteMatching(provenBy(id));
     return;

@@ -1,5 +1,6 @@
 import type { FerretResultRead, FerretSummary, FyEvent } from '../../../contract/index.ts';
 import { SessionCommandError } from '../session/errors.ts';
+import type { WaitFailure } from './failure.ts';
 import {
   AWAY_BOUND_MS,
   decideWait,
@@ -44,7 +45,7 @@ export interface WaitPorts {
    * on ANOTHER build than the one this process had already seen (the client says so itself): the command can send
    * nothing more, and the daemon is not lost.
    */
-  transport(error: unknown): 'unavailable' | 'unresponsive' | 'away' | 'updated' | undefined;
+  transport(error: unknown): WaitFailure | undefined;
 }
 
 export interface WaitDeadline {
@@ -69,6 +70,10 @@ const pollDelayMs = (rung: number): number => POLL_LADDER_MS[Math.min(rung, POLL
 /** Whether the ferret moved between two asks in a way that makes its end nearer. */
 const moved = (before: FerretSummary, after: FerretSummary): boolean =>
   before.state !== after.state || before.stateAt !== after.stateAt || before.waiting?.since !== after.waiting?.since;
+
+/** A word as a shell reads it back unchanged: left bare when it is plain, else in single quotes. */
+const shellWord = (word: string): string =>
+  /^[\w@%+=:,./-]+$/u.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
 
 function positive(value: number | undefined, flag: string): number | undefined {
   if (value === undefined) return undefined;
@@ -141,6 +146,15 @@ export class WaitController {
     }
   }
 
+  /** The command that waits again as this one did: the file it waited for, `--json` and `--timeout` when they were given. */
+  #again(reference: string, options: WaitOptions): string {
+    const parts = [this.binaryName, 'wait', shellWord(reference)];
+    if (options.untilMarker !== undefined) parts.push('--until-marker', shellWord(options.untilMarker));
+    if (options.json === true) parts.push('--json');
+    if (options.timeout !== undefined) parts.push('--timeout', String(options.timeout));
+    return parts.join(' ');
+  }
+
   async wait(reference: string, options: WaitOptions): Promise<void> {
     const timeout = positive(options.timeout, '--timeout');
     const fixedSeconds = positive(options.interval, '--interval');
@@ -200,7 +214,11 @@ export class WaitController {
         const failure = this.ports.transport(error);
         if (failure === undefined) throw error;
         const detail = error instanceof Error ? error.message : String(error);
-        const restarted = { reference, again: `${this.binaryName} wait ${reference}` };
+        const restarted = {
+          reference,
+          again: this.#again(reference, options),
+          ...(options.untilMarker === undefined ? {} : { marker: options.untilMarker }),
+        };
         // A wait that read nothing yet has no ferret to keep waiting for: it ends as it always did. One that did read
         // it goes on looking while the machine is away (a restart), up to the bound, and says so only if it gives up.
         if (last === undefined) {

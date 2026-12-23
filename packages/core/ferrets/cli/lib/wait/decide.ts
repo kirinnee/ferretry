@@ -78,7 +78,7 @@ export type WaitOutcome =
        * Present when the wait HAD read the ferret and then lost the machine for longer than it waits, or met another
        * build of it: the wait does not know the ferret to be finished, and says how to wait again.
        */
-      readonly restarted?: { readonly reference: string; readonly again: string };
+      readonly restarted?: { readonly reference: string; readonly again: string; readonly marker?: string };
     }
   /** Nothing decided yet. `note` is said ONCE per wait, on stderr, so a long block is never silent. */
   | { readonly kind: 'keep-waiting'; readonly note?: string };
@@ -189,6 +189,10 @@ export function renderWaitOutcome(outcome: EndedWait): string | undefined {
     case 'daemon-unavailable':
       return outcome.restarted === undefined
         ? `the daemon became ${outcome.failure}: ${outcome.detail}`
-        : `the machine was restarted; this wait does not know ${outcome.restarted.reference} to be finished; wait again: ${outcome.restarted.again}`;
+        : `the machine was restarted; this wait does not know ${
+            outcome.restarted.marker === undefined
+              ? `${outcome.restarted.reference} to be finished`
+              : `${outcome.restarted.marker} to be there`
+          }; wait again: ${outcome.restarted.again}`;
   }
 }
