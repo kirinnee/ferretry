@@ -108,7 +108,6 @@ export function buildContext(deps: {
   // A tool's usage report costs a process of its own (OpenCode starts one per read), and every reader asks: the budget every 10 s, the
   // pages, the index. ONE place keeps a ferret's report for 60 s for all of them, two asks at the same moment share one read, and it is
   // dropped when the ferret's state changes (it ended, it went to work) so that the last word of a ferret is always read.
-  const toolReports = new Set<string>();
   const reports = new Map<
     string,
     { readonly at: number; readonly state: string; readonly turns: Promise<readonly TurnUsage[] | undefined> }
@@ -162,7 +161,6 @@ export function buildContext(deps: {
     const selected = (await ferrets.ingestEvidence?.(ferret as FerretId).catch(() => undefined))?.selectedModel;
     const running = selected ?? (await ferrets.displayModel?.(ferret as FerretId).catch(() => undefined));
     const fallback = running === undefined || running === null || running === 'default' ? undefined : running;
-    toolReports.add(ferret);
     return usagePageOf(turns, options, modelResolver(priced, fallback));
   };
   // Who each call ran on: the SIGN-IN the ferret started on, then each change (Ferrets' `loginTimeline`: login ids, never the
@@ -220,7 +218,6 @@ export function buildContext(deps: {
     rates: deps.rates,
     nowMs,
     yieldToLoop,
-    toolReport: ferret => toolReports.has(ferret),
   });
   let indexTail: Promise<unknown> = Promise.resolve();
   return {

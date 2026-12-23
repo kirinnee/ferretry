@@ -180,9 +180,6 @@ export interface AnalyticsIngestedMarker {
   readonly signature: string;
   /** `true` when the stored row carries a proven token total, so its transcript need not be read again. */
   readonly hasUsage: boolean;
-  /** The stored row's token total and end time: a read that finds FEWER tokens at the same end time does not replace a proven row. */
-  readonly tokens?: number | null;
-  readonly finishedAt?: string;
 }
 
 /** Opening an existing analytics index: keep it, or throw it away and rebuild. */

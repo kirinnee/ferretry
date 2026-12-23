@@ -27,8 +27,6 @@ type AnalyticsSessionUsageFold =
       readonly usage: AnalyticsSessionUsage;
       /** The figures are a floor: a read to its end whose tokens or dollars are "at least" (the row is stamped so). */
       readonly floor?: true;
-      /** The floor was made at a record that was not whole: the session is read again a few times. */
-      readonly again?: true;
     }
   | { readonly kind: 'refused'; readonly reason: AnalyticsUsageRefusal };
 

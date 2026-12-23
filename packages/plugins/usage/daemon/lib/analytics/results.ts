@@ -312,7 +312,6 @@ export function queryAnalyticsRecords(
       matched: matched.length,
       countedOldWay: matched.filter(record => record.countedOldWay === true).length,
       atLeast: matched.filter(record => record.atLeast === true).length,
-      keepsOldPrice: matched.filter(record => record.keepsOldPrice === true).length,
       ...(window === undefined
         ? {}
         : { window: { from: new Date(window.from).toISOString(), to: new Date(window.to).toISOString() } }),

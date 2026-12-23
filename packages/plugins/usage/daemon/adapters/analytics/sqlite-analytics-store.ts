@@ -450,22 +450,10 @@ class SqliteAnalyticsStore implements AnalyticsIndexStore, CommandCostStore {
   ingested(): ReadonlyMap<string, AnalyticsIngestedMarker> {
     return new Map(
       this.database
-        .query<{
-          id: string;
-          signature: string;
-          usage_refusal: string | null;
-          tokens: number | null;
-          finished_at: string;
-        }>('SELECT id, signature, usage_refusal, tokens, finished_at FROM analytics_sessions')
-        .map(row => [
-          row.id,
-          {
-            signature: row.signature,
-            hasUsage: row.usage_refusal === null,
-            tokens: row.tokens,
-            finishedAt: row.finished_at,
-          },
-        ]),
+        .query<{ id: string; signature: string; usage_refusal: string | null }>(
+          'SELECT id, signature, usage_refusal FROM analytics_sessions',
+        )
+        .map(row => [row.id, { signature: row.signature, hasUsage: row.usage_refusal === null }]),
     );
   }
 
