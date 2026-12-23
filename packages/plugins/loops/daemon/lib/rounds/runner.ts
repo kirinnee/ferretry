@@ -128,6 +128,9 @@ const problemsLine = (problems: readonly string[]): string => problems.join('; '
 /** How long a line the lead's inbox keeps refusing is tried before it is given up (the board note alone stands). */
 const OUTBOX_GIVE_UP_MS = 24 * 60 * 60_000;
 
+/** What `stale` answers when the lead is not known yet (the records are still loading): the entry is neither told nor voided. */
+const LEAD_NOT_KNOWN: unique symbol = Symbol('lead-not-known');
+
 /** A short, stable key for a line of words (an outbox kind is a key, not the text). */
 const shortKey = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 16);
 
@@ -328,8 +331,10 @@ export class RoundRunner {
     const { board, ferrets, rounds } = this.deps;
     const facts = await board.facts(run.task);
     if (facts === undefined) return await this.end(run, 'stopped', `${run.task} is gone from the board`);
-    if (!(await ferrets.leadExists(run.lead)))
-      return await this.end(run, 'stopped', `the lead ${run.lead} no longer exists`);
+    // Gone only in a complete roster; a lead not known yet (a restart still loading its records) leaves the run exactly as it is.
+    const standing = await ferrets.leadStanding(run.lead);
+    if (standing === 'unknown') return;
+    if (standing === 'gone') return await this.end(run, 'stopped', `the lead ${run.lead} no longer exists`);
     if (facts.stage !== undefined && BUILT_STAGES.includes(facts.stage))
       // Built by somebody else's hand (a lead's move, the watcher): the run is COMPLETED from outside. It is never a judged pass, and a merge proof reads only the judge's.
       return await this.end(
@@ -444,7 +449,7 @@ export class RoundRunner {
   }
 
   /** Why an entry is no longer worth telling, or `undefined` when it still is. */
-  private async stale(entry: PendingEntry): Promise<string | undefined> {
+  private async stale(entry: PendingEntry): Promise<string | typeof LEAD_NOT_KNOWN | undefined> {
     if (this.deps.nowMs() - entry.createdAt > OUTBOX_GIVE_UP_MS) return 'it was not delivered within a day';
     // A stored decision is told whatever the run does next. A wait or a wake is about a moment: gone with the moment.
     if (!entry.terminal) {
@@ -457,16 +462,19 @@ export class RoundRunner {
     const { message } = entry;
     if (message.type === 'text' && !message.wake) return undefined;
     // The lead is told while it exists; a reviewer while it lives.
-    const gone =
-      entry.recipient === entry.lead
-        ? !(await this.deps.ferrets.leadExists(entry.recipient))
-        : (await this.deps.ferrets.standing(entry.recipient)) !== 'live';
-    return gone ? `${entry.recipient} is gone` : undefined;
+    if (entry.recipient === entry.lead) {
+      const standing = await this.deps.ferrets.leadStanding(entry.recipient);
+      if (standing === 'unknown') return LEAD_NOT_KNOWN;
+      return standing === 'gone' ? `${entry.recipient} is gone` : undefined;
+    }
+    return (await this.deps.ferrets.standing(entry.recipient)) !== 'live' ? `${entry.recipient} is gone` : undefined;
   }
 
   private async deliver(entry: PendingEntry): Promise<void> {
     const { ledger, board, wake } = this.deps;
     const why = await this.stale(entry);
+    // The lead is not known yet (a restart still loading its records): the entry stays owed, untouched, for the next tick.
+    if (why === LEAD_NOT_KNOWN) return;
     if (why !== undefined) return await ledger.progress(entry, { voided: why });
     const { message } = entry;
     let text = message.type === 'text' ? message.text : '';
