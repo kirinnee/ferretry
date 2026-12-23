@@ -690,7 +690,12 @@ describe('a ferret that is stopped', () => {
     expect(text('[data-voice-mode-notice]')).toContain('This ferret is stopped');
     await interact(() => (q('[data-voice-mode-ferret-resume]') as HTMLButtonElement).click());
     await settle();
-    expect(m.calls).toEqual(['POST /v1/ferrets/:ferretId/resume', 'GET /v1/ferrets/:ferretId', 'GET /v1/voice/engine']);
+    expect(m.calls).toEqual([
+      'POST /v1/ferrets/:ferretId/resume',
+      'GET /v1/ferrets/:ferretId',
+      'GET /v1/voice/engine',
+      'POST /v1/voice/warm',
+    ]);
     expect(r.store.get('ferret-1')).toMatchObject({ active: true, machine: 'desk', notice: null });
   });
 
