@@ -280,8 +280,14 @@ describe('the usage figures event over the real daemon half', () => {
           return { changed: !unchanged };
         },
       });
+      // Real I/O (the route) answers on real turns of the loop while the clocks here are the test's: let a read finish before time moves.
+      const settleIo = async () => {
+        for (let n = 0; n < 25; n += 1) await new Promise<void>(resolve => setImmediate(resolve));
+      };
       page.start();
       const stopListening = listenFor(client, page);
+      await settleIo();
+      expect(shown).toHaveLength(1);
       const wind = async (ms: number) => {
         const end = clock.nowMs() + ms;
         for (;;) {
@@ -292,11 +298,11 @@ describe('the usage figures event over the real daemon half', () => {
           await clock.advance(step);
           await h.runJob('usage-live');
           deliver();
-          for (let n = 0; n < 8; n += 1) await Promise.resolve();
+          await settleIo();
           if (next === undefined || next.due > end) break;
           timers.splice(timers.indexOf(next), 1);
           next.run();
-          for (let n = 0; n < 20; n += 1) await new Promise<void>(resolve => setImmediate(resolve));
+          await settleIo();
         }
       };
       // The page settles on its numbers (three whole reads at most), then a line is added.
