@@ -410,7 +410,7 @@ describe('ToolInstallService.install outcomes', () => {
     const outcome = failed((await service.install({ harnesses: ['codex'] }, OWNER))[0]);
     should(outcome.cause).equal('not-found-after-install');
     should(outcome.manualCommand).equal('npm install -g @openai/codex');
-    should(outcome.reason).containEql('FY_CODEX_BIN');
+    should(outcome.reason).containEql('`binary` in config/harness-codex.yaml');
   });
 });
 

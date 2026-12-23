@@ -133,6 +133,11 @@ export interface ReadsApi {
    */
   harnessInstall?(key: HarnessKey): HarnessInstallFacts | undefined;
   /**
+   * Asks harness `key` AGAIN, now, and waits for its answer, so every later {@link harnessInstall} says what is true after an
+   * install (Runtimes calls it when one ended). Never on a read's path: it may start the tool. An unknown key does nothing.
+   */
+  rereadHarnessInstall?(key: HarnessKey): Promise<void>;
+  /**
    * Additive (shared history): asks the harness `harness` to copy one conversation of the owner's own history into its
    * shared pool (`Harness.importConversation`). Conversation's alone (it writes no other plugin's state: the harness does);
    * any other plugin is refused 403 `forbidden`. A harness that is off, or offers none, answers a refusal sentence.

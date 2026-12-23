@@ -24,7 +24,7 @@
  * "installed" means this daemon can now find the tool, not merely that a manager exited zero.
  */
 import type { CallerGovernance } from '@ferretry/core-gate/contract';
-import { displayNameOf, unsupportedHarnessSentence } from '../harness-kind.ts';
+import { displayNameOf, harnessKeyOfKind, unsupportedHarnessSentence } from '../harness-kind.ts';
 import type { RuntimesHarnessKit } from '../../../contract/harness-kit.ts';
 import type { HarnessKind } from '../manifest.ts';
 import { scrubInstallOutput } from './install-output.ts';
@@ -555,7 +555,7 @@ export class ToolInstallService {
       harness,
       outcome: 'failed',
       cause: 'not-found-after-install',
-      reason: `${MANAGER_NAME[plan.manager]} finished, but this daemon still cannot find \`${harness}\`. It was probably installed somewhere outside this daemon's PATH: tell the daemon where it is with FY_${harness.toUpperCase()}_BIN or the harness block in config/daemon.json, then restart it.`,
+      reason: `${MANAGER_NAME[plan.manager]} finished, but this daemon still cannot find \`${harness}\`. It was probably installed somewhere outside this daemon's PATH: write where it is as \`binary\` in config/harness-${harnessKeyOfKind(harness)}.yaml.`,
       manualCommand: plan.command,
       output: result.kind === 'exited' ? scrubInstallOutput(result.tail) : [],
     };
