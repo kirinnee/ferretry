@@ -284,6 +284,11 @@ async function s20(rig: Rig, w: World): Promise<void> {
         await go(p, m, '', 3500);
         await shoot('first-page');
         await go(p, m, 'settings', 3000);
+        await p.page
+          .locator('a[href*="runtime"]')
+          .first()
+          .waitFor({ timeout: 15_000 })
+          .catch(() => undefined);
         const hrefs = await p.page
           .locator('a[href*="/settings"]')
           .evaluateAll(els => els.map(e => (e as HTMLAnchorElement).getAttribute('href') ?? ''));
@@ -318,7 +323,7 @@ async function s20(rig: Rig, w: World): Promise<void> {
           await p.page.goBack().catch(() => undefined);
           await sleep(1500);
         } else api.notSeen(`[${String(width)}] no single runtime link (links: ${inner.slice(0, 8).join(' ')})`);
-        const add = p.page.getByRole('button', { name: /add runtime/iu }).first();
+        const add = p.page.getByRole('button', { name: /add runtime|advanced/iu }).first();
         const addLink = p.page.getByRole('link', { name: /add runtime/iu }).first();
         const target = (await add.isVisible().catch(() => false)) ? add : addLink;
         if (await target.isVisible().catch(() => false)) {
