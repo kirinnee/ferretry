@@ -467,7 +467,10 @@ describe('retired generations (connections-app R1 finding 2)', () => {
       onText: () => undefined,
       onClose: (_code, reason) => closes.push(reason),
     });
-    await until(() => asked, 'the walk to ask for the hosted relay directory');
+    await until(
+      () => asked && network.dialled.length > 0,
+      'the walk to dial direct and ask for the hosted relay directory',
+    );
 
     // Act — the pairing goes away, then the directory answers.
     router.clearDaemon(fx.daemonId);
