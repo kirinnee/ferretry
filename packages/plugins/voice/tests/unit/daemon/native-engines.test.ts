@@ -845,7 +845,7 @@ describe('the voice host stops while the fast engine is installed', () => {
       const view = await engine.view();
       expect(view.state).toBe('ready');
       expect(view.runtime?.kind).toBe('wasm');
-      expect(view.runtime?.sentence).toContain('The voice host stopped');
+      expect(view.runtime?.detail).toContain('The voice host stopped');
       for (const file of TARGET.files) expect(files.has(file.role)).toBe(false);
       expect(asked(requests)).toEqual([...calls]);
     });
