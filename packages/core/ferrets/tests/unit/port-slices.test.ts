@@ -156,7 +156,7 @@ interface FerretsApiAtBase {
   readonly tailProcess?: TailApi['tailProcess'];
   readonly tailHost?: TailApi['tailHost'];
   purgeDone?(ferret: FerretId): Promise<boolean | undefined>;
-  archivedFerrets?(): readonly FerretId[] | undefined;
+  archivedFerrets?(sinceMs?: number): readonly FerretId[] | undefined;
   foldersGone?(ferrets: readonly FerretId[]): Promise<readonly FerretId[] | undefined>;
   waitingRestarts?(): Promise<readonly RestartQueueEntry[]>;
 }

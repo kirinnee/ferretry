@@ -764,6 +764,7 @@ describe('AnalyticsIngestionService.read', () => {
       transcriptSources: 2,
       indexedTranscriptSources: 1,
       pendingTranscriptSources: 1,
+      notCountedAgain: 0,
       sourceErrors: 0,
       refreshing: false,
       lastTokenRefreshAt: test.store.status().lastIngestedAt!,

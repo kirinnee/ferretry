@@ -466,6 +466,30 @@ page's `commands` figure added up over a period; the contract's comments own wha
   pass but re-reads only sessions that had an unpriced request, so for the others a share of the input is of what the Context page
   showed when it was read.
 
+## Rows counted the old way
+
+A finished ferret's row is built from **Context's fold**: the same reader, and so the same number, as the budget, the Context page and the live cost.
+Its input is the uncached input only, its cache reads and writes are stated apart, its dollars are priced request by request (with the
+cache lifetime of every write) and its **turns are the prompts**, never the model requests.
+
+Builds before 2026-12-23 counted a session from a per-request reader that added every line of a Claude request (about 1.8 times too
+many tokens and dollars), gave the cache writes no split (so no price) and stopped at 8 MiB (Claude) or 16 MiB (Codex). Their rows are
+**not dropped, emptied or converted**. A row's signature starts with `r2:` when it was built by the rules above; a row without that
+stamp (a bare hash, or `carried-from-4:`) is **counted the old way** and is read again, archived ferrets included and through the
+read-only door (an archived ferret stays archived), newest first, a bounded number a pass.
+
+- `index.notCountedAgain`: how many stored rows are still counted the old way (whole fleet, so absent in an answer narrowed to a ferret's lineage).
+- `results[].countedOldWay: true` (raw rows): this row's figures are the old ones. Absent on a row counted by the current rules.
+- `scope.countedOldWay`: how many of the **matched** sessions (the asked period and filters, not the whole index) are such rows. Every
+  total in the answer includes them at their old value, so a reader says so next to the total and never presents it as right. Zero
+  when none; absent from a daemon that does not report it. Summed across machines when every machine reports it.
+- A re-read that is **refused** (the transcript is gone, or cannot be read to its end) never replaces the old row: it stays as it was,
+  marked, never deleted and never 0. Only a read that succeeds replaces it.
+- Nothing is stored beside the signature, so no table, column or schema version moved. **Going back one build** is safe for the file
+  and for every row whose transcript still exists: the older build does not know `r2:`, reads the row again and writes it its own way. A row
+  whose transcript is gone is replaced by the older build's refusal, as that build does after any price edit: take a copy of
+  `analytics.sqlite` before going back.
+
 ## Declared gaps
 
 - **A wait inside a turn counts as active.** A permission prompt or an `AskUserQuestion` answered
