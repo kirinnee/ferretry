@@ -617,8 +617,12 @@ if (ROWS.includes('d3')) {
     const c = await call('POST', '/v1/config/confirm', etag === undefined ? {} : { path, etag }).catch(() => undefined);
     return path + ': PUT ' + put.status + (etag === undefined ? '' : ' held->confirm ' + (c?.status ?? 'none'));
   };
-  const add = fy(TREE, ['shell', 'add', 'proj', '--packages', 'hello', '--yes']);
-  out('  fy shell add proj --packages hello -> ' + add.code + ' ' + (add.out + add.err).replace(/\s+/g, ' ').slice(0, 200));
+  const flakeDir = join(process.env.UT_ROOT as string, 'projflake'); mkdirSync(flakeDir, { recursive: true });
+  const NP = 'https://api.flakehub.com/f/pinned/DeterminateSystems/nixpkgs-weekly/0.1.1139489%2Brev-a349d4b3ce421fa2a68b233bf13609665ebf0884/01a29c3d-cad1-7c41-99a9-b5800f7170fd/source.tar.gz';
+  writeFileSync(join(flakeDir, 'flake.nix'), 'import-free: ');
+  writeFileSync(join(flakeDir, 'flake.nix'), '{\n  inputs.nixpkgs.url = "' + NP + '";\n  outputs = { self, nixpkgs }: let pkgs = nixpkgs.legacyPackages.x86_64-linux; in { devShells.x86_64-linux.default = pkgs.mkShell { packages = [ pkgs.hello ]; }; };\n}\n');
+  const add = fy(TREE, ['shell', 'add', 'proj', '--flake', 'path:' + flakeDir, '--floating', '--yes']);
+  out('  fy shell add proj --flake path:<made-up flake with hello> --floating -> ' + add.code + ' ' + (add.out + add.err).replace(/\s+/g, ' ').slice(0, 200));
   const bld = fy(TREE, ['shell', 'build', 'proj']);
   out('  fy shell build proj -> ' + bld.code + ' ' + (bld.out + bld.err).replace(/\s+/g, ' ').slice(0, 200));
   out('  ' + await cfg('runtimes/cc-shell.yaml', 'login: cc-env\nshell: proj\n'));
