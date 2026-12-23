@@ -89,6 +89,8 @@ export function SideTabRow({
   const [closing, setClosing] = useState<ReadonlySet<string>>(new Set());
   const motion = useMotionAllowed();
   const [edges, setEdges] = useState({ start: false, end: false });
+  // How many tabs a ferret opened that nobody has looked at ("new"). Only said, never acted on: the row never moves by itself.
+  const fresh = tabs.filter(tab => statusOf(tab) === 'new').length;
   const measure = useCallback((): void => {
     const element = row.current;
     if (element === null || vertical) return;
@@ -154,18 +156,6 @@ export function SideTabRow({
     return () => observer.disconnect();
     // The keys too: a tab selected before it registered, or tabs closed to its left, move it out of view with `active` unchanged.
   }, [active, keysSignature]);
-  // A tab a ferret just opened ("new") is brought into view of the row WITHOUT being selected or focused: at 390 and in a narrow
-  // column it is added at the far end, where nothing would show its mark. Once per tab that becomes new.
-  const freshKeys = tabs
-    .filter(tab => statusOf(tab) === 'new')
-    .map(tab => tab.key)
-    .join('\u0000');
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the signature stands for the set of new tabs
-  useLayoutEffect(() => {
-    if (freshKeys === '' || vertical) return;
-    for (const key of freshKeys.split('\u0000'))
-      pills.current.get(key)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-  }, [freshKeys, vertical]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the tab list changes
   useEffect(() => {
     if (!refocus.current || menuTrigger.current?.isConnected !== false) return;
@@ -422,11 +412,7 @@ export function SideTabRow({
           <button
             type="button"
             className="kt-tab shrink-0 gap-1 !px-2"
-            aria-label={
-              freshKeys === ''
-                ? `Show all ${tabs.length} tabs`
-                : `Show all ${tabs.length} tabs, ${freshKeys.split('\u0000').length} new`
-            }
+            aria-label={fresh === 0 ? `Show all ${tabs.length} tabs` : `Show all ${tabs.length} tabs, ${fresh} new`}
             aria-haspopup="dialog"
             aria-expanded={gridOpen}
             data-instance-grid-open=""
@@ -434,7 +420,7 @@ export function SideTabRow({
           >
             <LayoutGrid size={14} aria-hidden="true" />
             <span className="text-meta">{tabs.length}</span>
-            {freshKeys === '' ? null : (
+            {fresh === 0 ? null : (
               <span
                 aria-hidden="true"
                 className="size-2 shrink-0 rounded-full bg-current text-accent"

@@ -72,37 +72,31 @@ describe('instance tabs in the tab row', () => {
     }
   });
 });
-describe('a tab a ferret just opened ("new")', () => {
+describe('a tab a ferret just opened ("new"), on the phone, where the row may be scrolled away from it', () => {
   const FRESH: readonly PhoneTab[] = [
     { key: 'chat', label: 'Chat' },
     { key: 'browsers.browser:a', label: 'a page', status: 'new' },
+    { key: 'browsers.browser:b', label: 'b page', status: 'new' },
   ];
-  it('is brought into view of the row without being selected, and the grid button says how many are new', async () => {
-    // Arrange
-    const shown: string[] = [];
+  it('the grid button, always in view, says in words and with a dot how many are new; the row itself is never moved', async () => {
+    // Arrange: nothing may scroll anything by itself
+    const scrolled: string[] = [];
     const original = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
     Element.prototype.scrollIntoView = function (this: Element): void {
-      shown.push(this.getAttribute('data-instance-pill') ?? '(other)');
+      scrolled.push(this.getAttribute('data-instance-pill') ?? '(other)');
     };
-    const selected: string[] = [];
     const view = await mount(
-      <SideTabRow
-        rowId="r"
-        tabs={FRESH}
-        active="chat"
-        onSelect={key => selected.push(key)}
-        choices={[]}
-        onChoose={() => {}}
-        grid
-      />,
+      <SideTabRow rowId="r" tabs={FRESH} active="chat" onSelect={() => {}} choices={[]} onChoose={() => {}} grid />,
     );
     try {
       // Assert
-      expect(shown).toContain('browsers.browser:a');
-      expect(selected, 'looked at by scrolling, never by choosing').toEqual([]);
       const button = must(view.container.querySelector('[data-instance-grid-open]'), 'grid button');
-      expect(button.getAttribute('aria-label')).toBe('Show all 2 tabs, 1 new');
+      expect(button.getAttribute('aria-label')).toBe('Show all 3 tabs, 2 new');
       expect(button.querySelector('[data-grid-new]')).not.toBeNull();
+      expect(
+        scrolled.every(key => key === 'chat'),
+        'only the selected tab is kept in view; a new tab is never scrolled to',
+      ).toBe(true);
     } finally {
       if (original === undefined) delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
       else Object.defineProperty(Element.prototype, 'scrollIntoView', original);
