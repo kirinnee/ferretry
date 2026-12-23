@@ -154,6 +154,17 @@ describe('the browser end of the voice stream', () => {
     expect(r.micStopped()).toBe(1);
   });
 
+  test('the words of a stream refused before it opened reach the person', () => {
+    const r = rig();
+    r.listeners().onClose('the daemon refused this stream: 429', undefined, {
+      status: 429,
+      body: { error: 'This device already has a voice stream open.', code: 'voice_busy' },
+    });
+    expect(r.events.ended).toMatchObject([
+      { code: undefined, sentence: 'This device already has a voice stream open.' },
+    ]);
+  });
+
   test("the machine's own refusal sentence reaches the person", () => {
     const r = rig();
     r.listeners().onFrame(
