@@ -1229,7 +1229,8 @@ describe('the ask cannot be dressed up by the plugin’s own words', () => {
     ])
       expect(outside.split('\n').filter(line => line === heading)).toHaveLength(1);
     expect(context).toContain('shown as plain text');
-    expect(w.asks.raised[0]!.input.why).not.toContain('\n');
+    // The author's words never reach why: it is the two fixed lines, the second naming the plugin.
+    expect(w.asks.raised[0]!.input.why.split('\n')).toHaveLength(2);
   });
 });
 

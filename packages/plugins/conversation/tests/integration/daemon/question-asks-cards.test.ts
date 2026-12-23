@@ -102,12 +102,12 @@ describe('the card a question is', () => {
     // The title is the topic: the question, cut at a word. The first line says who asks; the whole question is the context.
     expect(raised[0]?.title.length).toBeLessThanOrEqual(50);
     expect(raised[0]?.title.endsWith('long…')).toBe(true);
-    const first = (raised[0] as { why: string }).why;
+    const first = (raised[0] as { why: string }).why.split('\n')[0]!;
     expect(first.length).toBeLessThanOrEqual(160);
     expect(first.startsWith('A ferret asks: long long')).toBe(true);
     expect(first.endsWith('long…')).toBe(true);
     // The first line is cut, so the whole question follows it in why (the page draws why); the details repeat nothing.
-    expect(first.split('\n')[1]).toBe('');
+    expect((raised[0] as { why: string }).why.split('\n')[1]).toBe('');
     expect((raised[0] as { why: string }).why.endsWith('long end')).toBe(true);
     expect(raised[0]?.context).toBeUndefined();
 
