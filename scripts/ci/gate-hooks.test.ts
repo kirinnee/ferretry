@@ -11,6 +11,7 @@ const configured = [
   { id: 'treefmt' },
   { id: 'a-commit-msg', stages: ['commit-msg'] },
   { id: 'a-pre-push-fresh', stages: ['pre-push'] },
+  { id: 'a-no-home-content-push', stages: ['pre-push'] },
 ];
 
 test('sortHooks: quick, full and alone keep their meaning; everything else is left out with its reason', () => {
@@ -20,7 +21,15 @@ test('sortHooks: quick, full and alone keep their meaning; everything else is le
   expect(lists.full).toEqual(['a-deadcode', 'a-deadcode-production']);
   expect(lists.alone).toEqual(['typecheck']);
   expect(lists.leftOut.map(entry => entry.id).sort()).toEqual(
-    ['a-commit-msg', 'a-deadcode', 'a-deadcode-production', 'a-pre-push-fresh', 'treefmt', 'typecheck'].sort(),
+    [
+      'a-commit-msg',
+      'a-deadcode',
+      'a-deadcode-production',
+      'a-no-home-content-push',
+      'a-pre-push-fresh',
+      'treefmt',
+      'typecheck',
+    ].sort(),
   );
   for (const entry of lists.leftOut) expect(entry.reason).toBe(LEFT_OUT[entry.id] as string);
 });
