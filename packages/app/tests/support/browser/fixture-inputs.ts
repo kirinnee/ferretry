@@ -25,6 +25,15 @@ export const sceneInputPatterns: readonly string[] = [
   'packages/*/src/**',
   'packages/*/package.json',
   'packages/core/*/{app,contract,src}/**',
+  // Found by the build's own list of the files it read (`assertInputsCovered` in build-scene.ts): the manifests the generated surfaces import, the kernel host's wire code, and the unit client fixtures a scene reuses were NOT hashed, so an edit to them was served from an old bundle.
+  'packages/core/*/manifest/**',
+  'packages/core/kernel/host/**',
+  'packages/plugins/*/manifest/**',
+  'packages/app/tests/unit/client/**',
+  // The same check over all 64 bundle-path scene files then named these: the unit-test supports the scenes reuse, and the daemon/worker library code a contract file re-exports.
+  'packages/core/*/tests/{unit,support}/**',
+  'packages/plugins/*/tests/unit/**',
+  'packages/plugins/*/{daemon,worker}/{lib,src}/**',
   'packages/core/*/*.ts',
   'packages/core/*/package.json',
   'packages/plugins/*/{app,contract}/**',
