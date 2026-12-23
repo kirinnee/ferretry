@@ -204,6 +204,20 @@ describe('ProfilesTab — the profile page', () => {
     expect(used.join('|')).not.toContain('claude-default');
   });
 
+  it('leaves a runtime Ferretry made beside the person’s own out of where it is used, as the Runtimes list does', async () => {
+    const logins = LoginListSchema.parse({
+      format: 1,
+      machine: 'studio-mac',
+      logins: [credential({ id: 'claude-personal', store: 'host', label: 'work', usedByDerived: ['claude-review'] })],
+    });
+    const root = await open(scriptedMachine({ preview: defaultPreview(), logins }));
+    await click(root, '[data-profile-row="Default"]');
+    await openOrder(root);
+    const links = [...root.querySelectorAll('[data-catalog-link]')].map(link => link.getAttribute('href') ?? '');
+    expect(links.some(href => href.endsWith('/claude-review'))).toBe(false);
+    expect(links.some(href => href.endsWith('/claude-default'))).toBe(true);
+  });
+
   it('links each runtime that uses it to the Runtimes tab by its Settings path, and follows the link in the app', async () => {
     const root = await open(scriptedMachine({ preview: defaultPreview() }));
     await click(root, '[data-profile-row="Default"]');

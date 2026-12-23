@@ -53,6 +53,8 @@ describe('ClientRuntimesGateway', () => {
       'GET /v1/runtimes/profiles',
       'GET /v1/runtimes',
     ]);
+    // The names its owner gave the runtimes are sent to a reader that asks.
+    should(sent[3]?.init?.query).eql({ names: '1' });
   });
 
   it('should stage one change and apply exactly the proposal it was given', async () => {

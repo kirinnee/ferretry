@@ -16,7 +16,9 @@ const FILES = {
 };
 
 const listed = async (host: Awaited<ReturnType<typeof compose>>['host']) =>
-  (await host.request('GET', '/v1/runtimes')).json<{ runtimes: { name: string; label?: string }[] }>().runtimes;
+  (await host.request('GET', '/v1/runtimes', { query: { names: '1' } })).json<{
+    runtimes: { name: string; label?: string }[];
+  }>().runtimes;
 
 describe('runtime.label', () => {
   it('writes the label key alone and the list shows it', async () => {
@@ -27,6 +29,16 @@ describe('runtime.label', () => {
     ]);
     expect(file('claude-you')).toEqual({ login: 'claude-you', profile: 'default', label: 'GLM work' });
     expect((await listed(host)).find(row => row.name === 'claude-you')?.label).toBe('GLM work');
+  });
+
+  it('says a name only to a reader that asks: a page opened before the update refuses a field it does not know', async () => {
+    const { host } = await compose({
+      runtimes: { 'claude-you': { login: 'claude-you', profile: 'default', label: 'Mine' } },
+    });
+    const plain = (await host.request('GET', '/v1/runtimes')).json<{ runtimes: object[] }>().runtimes;
+    expect(plain.length).toBeGreaterThan(0);
+    for (const row of plain) expect(row).not.toHaveProperty('label');
+    expect((await listed(host)).find(row => row.name === 'claude-you')?.label).toBe('Mine');
   });
 
   it('names a runtime Ferretry derived by writing its file', async () => {
@@ -84,5 +96,26 @@ describe('runtime.label', () => {
     expect((await change(host, { ...added, label: 'renamed' })).status).toBe(409);
     expect(outcome(await change(host, { ...added, label: 'Third one' }))).toEqual([200, '']);
     expect(file('third')).toMatchObject({ label: 'Third one' });
+  });
+
+  it('a label is never another runtime’s stored name, and a new stored name is never somebody’s label', async () => {
+    const { host } = await compose({
+      runtimes: { ...FILES.runtimes, 'claude-you': { login: 'claude-you', profile: 'default', label: 'chores' } },
+    });
+    expect((await change(host, { kind: 'runtime.label', name: 'claude-you', label: 'claude-two' })).status).toBe(409);
+    const add = {
+      kind: 'runtime.put',
+      name: 'chores',
+      credential: 'claude-you',
+      profile: 'default',
+      create: true,
+      addAnother: true,
+    };
+    expect((await change(host, add)).status).toBe(409);
+    expect((await change(host, { kind: 'runtime.rename', name: 'claude-two', to: 'chores' })).status).toBe(409);
+    expect(outcome(await change(host, { kind: 'runtime.rename', name: 'claude-you', to: 'chores' }))).toEqual([
+      200,
+      '',
+    ]);
   });
 });

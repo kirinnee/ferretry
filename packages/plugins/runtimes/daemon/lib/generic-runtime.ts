@@ -712,7 +712,8 @@ export class GenericRuntimes {
     const others = [...this.deps.kernel.config.collection(runtimeItems)].flatMap(([other, file]) =>
       other === name ? [] : [file.label],
     );
-    if (labelTaken(others, label)) refused(labelTakenSentence(label));
+    const stored = label !== name && this.deps.kernel.config.collection(runtimeItems).has(label);
+    if (stored || labelTaken(others, label)) refused(labelTakenSentence(label));
   }
   /** Only the file's `label` key changes. */
   private async proposeLabel(change: Extract<NativeChange, { kind: 'runtime.label' }>): Promise<AccountChangeView> {

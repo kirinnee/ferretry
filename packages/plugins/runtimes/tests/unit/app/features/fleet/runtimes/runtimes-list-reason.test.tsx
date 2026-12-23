@@ -50,7 +50,6 @@ const open = async (client: Parameters<typeof RuntimesTab>[0]['client']) => {
       online
       checking={false}
       onRetry={() => undefined}
-      pollMs={5}
     />,
   );
   await settle();
@@ -178,7 +177,6 @@ describe('Runtimes list: why a runtime cannot start', () => {
         online
         checking={false}
         onRetry={() => undefined}
-        pollMs={5}
       />,
     );
     await settle();

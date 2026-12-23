@@ -68,6 +68,13 @@ describe('PackService.routingLine', () => {
 });
 
 describe('PackService.view', () => {
+  it('should keep the name an owner gave a runtime for recommend: a page opened before the update reads the view strictly', async () => {
+    const { subject } = build({ runtimes: [{ ...CLAUDE_MAIN, label: 'Mine' }] });
+
+    should(JSON.stringify(await subject.view())).not.containEql('runtimeLabel');
+    should((await subject.recommend({})).available[0]?.runtimeLabel).equal('Mine');
+  });
+
   it('should read the settings, the routing prompt in effect, the vocabulary and the models usable now', async () => {
     // Arrange
     const { subject } = build();

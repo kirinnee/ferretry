@@ -6,6 +6,7 @@ import {
   type RuntimeView,
 } from '../../../../../../contract/index.ts';
 import { launchHref, RuntimesTab } from '../../../../../../app/features/fleet/runtimes/runtimes-tab.tsx';
+import { runtimeWords } from '../../../../../../app/lib/runtime-words.ts';
 import { conversationsHref } from '../../../../../../app/lib/conversations-link.ts';
 import type { RuntimesClient } from '../../../../../../app/lib/client.ts';
 import { interact, mount, must } from '../../../../support/dom.ts';
@@ -86,7 +87,6 @@ const open = async (options: TabOptions = {}) => {
       online={options.online ?? true}
       checking={false}
       onRetry={() => undefined}
-      pollMs={5}
     />,
   );
   await settle();
@@ -283,9 +283,39 @@ describe('Runtimes tab list', () => {
     await linked.unmount();
   });
 
+  it('lets a runtime take the name a hidden one of Ferretry’s would have, since that one is not on the list', async () => {
+    const own = runtime({ name: 'claude-glm-own', credential: { id: 'glm', store: 'environment', status: 'ready' } });
+    const made = runtime({ name: 'claude-glm', credential: { id: 'glm', store: 'environment', status: 'ready' } });
+    const glm = credential({ id: 'glm', store: 'environment', usedByDerived: ['claude-glm'] });
+    const routes = {
+      ...reads([own, made]),
+      'GET /v1/logins': credentialsOf(glm),
+      'POST /v1/runtimes/proposals': (call: Call) => stagedFrom(call),
+      [APPLY]: APPLIED,
+    };
+    const calls: Call[] = [];
+    const hidden = runtimeWords([own, made], credentialsOf(glm).logins).get('claude-glm')?.name ?? '';
+    const view = await open({ routes, calls });
+    await click(view.container, '[data-runtime-card="claude-glm-own"] [data-runtime-rename]');
+    const input = must(view.container.querySelector<HTMLInputElement>('[data-runtime-rename-input]'), 'the field');
+    await interact(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, hidden);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(view.container.querySelector('[data-runtime-rename-problem]'), 'nothing visible has that name').toBeNull();
+    await click(view.container, '[data-runtime-rename-save]');
+    await settle();
+    expect(
+      calls
+        .filter(call => call.route === 'POST /v1/runtimes/proposals')
+        .map(call => (call.body as { change: unknown }).change),
+    ).toEqual([{ kind: 'runtime.label', name: 'claude-glm-own', label: hidden }]);
+    await view.unmount();
+  });
+
   it('a link to a runtime that is gone says so on the list', async () => {
     const view = await page('nobody');
-    expect(text(view.container, '[data-runtime-missing]')).toBe('There is no runtime nobody on studio-mac any more.');
+    expect(text(view.container, '[data-runtime-missing]')).toBe('That runtime is not on studio-mac any more.');
     expect(view.container.querySelectorAll('[data-runtime-row]')).toHaveLength(5);
     await view.unmount();
   });
@@ -400,7 +430,7 @@ describe('a runtime’s own page', () => {
 
   it('a link to a runtime that is gone says so above the list', async () => {
     const view = await page('ghost');
-    expect(text(view.container, '[data-runtime-missing]')).toBe('There is no runtime ghost on studio-mac any more.');
+    expect(text(view.container, '[data-runtime-missing]')).toBe('That runtime is not on studio-mac any more.');
     expect(view.container.querySelectorAll('[data-runtime-row]')).toHaveLength(5);
     await view.unmount();
   });
@@ -643,7 +673,7 @@ describe('a runtime’s own page', () => {
     expect(rows[0]?.querySelector('s')).toBeNull();
     expect(rows[1]?.querySelector('s')?.textContent).toBe('Opus 5.5');
     expect(text(view.container, '[data-runtime-model-note]')).toBe(
-      "From Claude models in the Default profile. Its default, Opus 5.5, isn't available on this login, so this runtime starts on GPT-6, the first one that is.",
+      "From the profile Default. Its default, Opus 5.5, isn't available on this login, so this runtime starts on GPT-6, the first one that is.",
     );
     await view.unmount();
 
@@ -651,7 +681,7 @@ describe('a runtime’s own page', () => {
     await openDetails(claude.container);
     const available = [...claude.container.querySelectorAll('[data-runtime-models] li')].map(row => row.textContent);
     expect(available).toEqual(['Opus 5.5', 'Sonnet 5.5Default']);
-    expect(text(claude.container, '[data-runtime-model-note]')).toBe('From Claude models in the Default profile.');
+    expect(text(claude.container, '[data-runtime-model-note]')).toBe('From the profile Default.');
     await claude.unmount();
 
     const none = await page('claude-review');
@@ -667,7 +697,7 @@ describe('a runtime’s own page', () => {
     const view = await page('claude-agent');
     await openDetails(view.container);
     const fixed = must(view.container.querySelector('[data-runtime-fixed-layer]'), 'fixed layer');
-    expect(fixed.textContent).toContain('When Ferretry launches claude-agent it adds a locked layer last.');
+    expect(fixed.textContent).toContain('When Ferretry launches Claude · personal 2 it adds a locked layer last.');
     expect(fixed.textContent).toContain('You can’t edit it here.');
     expect(fixed.textContent).toContain('permissions.defaultMode = auto');
     expect(fixed.textContent).toContain('trust prompt = off');

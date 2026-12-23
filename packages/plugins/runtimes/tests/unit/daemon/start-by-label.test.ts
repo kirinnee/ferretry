@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { RuntimeStartSource } from '@ferretry/core-ferrets/contract';
 import { RuntimeIdSchema } from '../../../contract/index.ts';
-import { startByLabel, storedNameOf } from '../../../daemon/lib/service/start-by-label.ts';
+import { startByLabel } from '../../../daemon/lib/service/start-by-label.ts';
 
 const row = (id: string, label?: string) => ({
   id: RuntimeIdSchema.parse(id),
@@ -37,8 +37,9 @@ describe('a start by the name the owner gave', () => {
     const start = startByLabel(base, async () => rows);
     // The answer names the stored one, so a start records what never changes.
     expect(await start.resolve('OTHER', undefined, 'auto')).toMatchObject({ ok: true, runtime: 'other' });
-    await start.catalog?.('other');
-    expect(seen).toEqual(['other', 'catalog:other']);
+    // Everything after that asks by the stored name alone, so a record never follows somebody else's label.
+    await start.catalog?.('OTHER');
+    expect(seen).toEqual(['other', 'catalog:OTHER']);
   });
 
   it('a stored name always wins over a label, and an unknown name stays as typed', async () => {
@@ -59,6 +60,8 @@ describe('a start by the name the owner gave', () => {
     await broken.resolve('x', undefined, undefined);
     expect(seen).toEqual(['SAME', 'x']);
     expect(twice.catalog).toBeUndefined();
-    expect(await storedNameOf(async () => rows)('GLM WORK')).toBe('claude-you');
+    expect(await startByLabel(base, async () => rows).resolve('GLM WORK', undefined, undefined)).toMatchObject({
+      runtime: 'claude-you',
+    });
   });
 });

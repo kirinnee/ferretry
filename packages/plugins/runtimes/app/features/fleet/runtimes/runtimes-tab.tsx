@@ -370,8 +370,7 @@ function RuntimePage({
             >
               <div data-runtime-fixed-layer="" className="flex flex-col gap-2">
                 <p className="m-0 text-cell leading-base text-fg">
-                  When Ferretry launches <span className="font-mono">{runtime.name}</span> it adds a locked layer last.
-                  You can’t edit it here.
+                  When Ferretry launches {shown} it adds a locked layer last. You can’t edit it here.
                 </p>
                 <ul className="m-0 flex list-none flex-col gap-1 p-0">
                   {runtime.fixedLayer.entries.map(entry => (
@@ -529,9 +528,9 @@ export function RuntimesTab({
   const runtimes = data.runtimes.runtimes;
   const rows = runtimeRows(runtimes, data.credentials.logins, machine);
   const offered = rows.map(row => row.runtime);
-  // A page opened on one nobody chose (a link, a profile) still has its words.
+  // A page opened on one nobody chose (a link, a profile) still has its words; otherwise such a one holds no name against the others.
   const words = new Map([
-    ...runtimeWords(runtimes, data.credentials.logins),
+    ...[...runtimeWords(runtimes, data.credentials.logins)].filter(([stored]) => stored === detail),
     ...rows.map(row => [row.runtime.name, row.words] as const),
   ]);
   const open = (next: RuntimeAct | null): void => {
@@ -600,7 +599,7 @@ export function RuntimesTab({
       ) : null}
       {detail === null ? null : (
         <p role="status" className="m-0 text-cell text-warn" data-runtime-missing="">
-          There is no runtime {detail} on {machineName} any more.
+          That runtime is not on {machineName} any more.
         </p>
       )}
       {runtimes.length === 0 ? (

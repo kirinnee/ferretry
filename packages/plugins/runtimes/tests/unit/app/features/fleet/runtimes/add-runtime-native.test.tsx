@@ -219,7 +219,7 @@ describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the m
     ]);
   });
 
-  it('is data-driven: the same tool without the machine fact, or already holding a runtime, is not offered', async () => {
+  it('is data-driven: the same tool without the machine fact is not offered, and one already holding a runtime is offered again for a second', async () => {
     const plain = await mountMachine(machine({ tools: tools(false) }));
     expect(plain.view.container.querySelector('[data-add-runtime-no-logins]')).not.toBeNull();
     expect(plain.view.container.textContent).not.toContain('signed in on this machine');
@@ -228,7 +228,10 @@ describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the m
       runtimes: { ...NO_LOGINS.runtimes, runtimes: [runtime({ name: 'agy', harness: 'antigravity' })] },
     };
     const once = await mountMachine(machine({ tools: tools(true) }), held);
-    expect(once.view.container.querySelector('[data-add-runtime-no-logins]')).not.toBeNull();
+    expect(once.view.container.querySelector('[data-add-runtime-no-logins]')).toBeNull();
+    expect(once.view.container.querySelector('[data-add-runtime-login-sub]')?.textContent).toContain(
+      'Signs in on this machine through agy',
+    );
   });
 
   const OTHER_LOGIN: MachineData = {

@@ -160,7 +160,6 @@ const open = async (options: Options = {}) => {
       checking={false}
       onRetry={() => options.refreshes?.push('retry')}
       onRefresh={() => options.refreshes?.push('refresh')}
-      pollMs={5}
     />
   );
   const { left } = options;

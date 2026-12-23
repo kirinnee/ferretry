@@ -20,6 +20,7 @@ import {
   LayeredProfileCatalogSchema,
   type RuntimeCatalog,
   RuntimeCatalogSchema,
+  WITH_NAMES,
 } from '../../../../contract/index.ts';
 import { useMachineChanges } from '../../../hooks/use-machine-changes.ts';
 import { type CallFailure, callFailure, type LiveRuntimesClient, type RuntimesClient } from '../../../lib/client.ts';
@@ -39,7 +40,7 @@ export const readProfiles = async (client: RuntimesClient, press: ReadPress = {}
 
 /** Each runtime with its resolved stack, model set, fixed layer and whether it can launch. */
 export const readRuntimeCatalog = async (client: RuntimesClient, press: ReadPress = {}): Promise<RuntimeCatalog> =>
-  RuntimeCatalogSchema.parse(await client.call(RUNTIMES_ROUTE, press));
+  RuntimeCatalogSchema.parse(await client.call(RUNTIMES_ROUTE, { ...press, query: WITH_NAMES }));
 
 export interface AccountCatalog {
   readonly components: ComponentCatalog;

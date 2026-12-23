@@ -146,7 +146,6 @@ const open = async (options: TabOptions = {}) => {
       checking={false}
       onRetry={() => options.refreshes?.push('retry')}
       onRefresh={() => options.refreshes?.push('refresh')}
-      pollMs={5}
     />,
   );
   await settle();
@@ -314,7 +313,7 @@ describe('Runtime actions: Rename', () => {
     await type(renameInput(view.container), ' Work Codex ');
 
     // Act
-    await interact(() => form(view.container).requestSubmit());
+    await interact(() => (form(view.container) as HTMLFormElement).requestSubmit());
     await settle();
 
     // Assert

@@ -1873,8 +1873,9 @@ describe('a name the owner gave a tool of its own', () => {
       ok: true,
       harness: 'fourth',
       model: 'provider/model',
+      runtime: 'custom',
     });
-    expect(await f.source?.catalog?.('Fourth Work')).toMatchObject({ harness: 'fourth' });
+    expect(await f.source?.catalog?.('custom')).toMatchObject({ harness: 'fourth' });
     expect(await f.source?.resolve('nobody called this', undefined, undefined)).toMatchObject({ ok: false });
   });
 });

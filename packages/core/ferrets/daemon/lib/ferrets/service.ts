@@ -1652,7 +1652,7 @@ export class FerretsService
     if (found === undefined) return failed('failed', `no ferret `);
     const account = await this.resolveRuntime(
       found.runtime,
-      { harness: found.harness },
+      { harness: found.harness, relaunch: true },
       found.login,
       launchMode(effectiveMode(found, this.registry.detailsOf(found.id))),
     );
@@ -1769,7 +1769,7 @@ export class FerretsService
     // runtime that cannot serve refuses by name BEFORE a working pane is released.
     const account = await this.resolveRuntime(
       retargetedRecord.runtime,
-      { harness: retargetedRecord.harness },
+      { harness: retargetedRecord.harness, relaunch: true },
       retargetedRecord.login,
       launchMode(effectiveMode(retargetedRecord, this.registry.detailsOf(retargetedRecord.id))),
     );
@@ -3045,7 +3045,12 @@ export class FerretsService
    */
   private async resolveRuntime(
     runtime: string | undefined,
-    asked: { readonly harness?: HarnessKey | undefined; readonly login?: string | undefined },
+    asked: {
+      readonly harness?: HarnessKey | undefined;
+      readonly login?: string | undefined;
+      /** The name comes from a record, not from a person. */
+      readonly relaunch?: true;
+    },
     stored?: string,
     mode?: 'auto' | 'interactive',
   ): Promise<Result<RuntimeAccount | undefined, StartFailure>> {
@@ -3078,6 +3083,9 @@ export class FerretsService
       { ok: false, sentence: `could not check runtime ${runtime} in time; try again` },
     );
     if (!answer.ok) return failed('refused', answer.sentence);
+    // A record holds the stored name. Found by a name somebody GAVE, that runtime is another one that is only called the same now.
+    if (asked.relaunch === true && answer.runtime !== undefined)
+      return failed('refused', `there is no runtime ${runtime} on this machine any more; pick a runtime to continue`);
     if (asked.harness !== undefined && asked.harness !== answer.harness)
       return failed(
         'refused',

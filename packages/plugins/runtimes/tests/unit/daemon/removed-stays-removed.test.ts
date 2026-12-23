@@ -3,6 +3,7 @@
  * for. Removing the last runtime somebody made on a login (or a derived one) adds the login; adding one takes it out.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
+import { RUNTIME_ITEMS } from '../../../contract/index.ts';
 import { cleanupWorlds } from '../support/fleet-world.ts';
 import { change, compose, names } from './composed-runtimes-support.ts';
 
@@ -75,5 +76,21 @@ describe('removed stays removed', () => {
     const removed = await change(host, { kind: 'credential.remove', id: 'claude-two', removeRuntimes: ['claude-two'] });
     expect([removed.status, removed.status === 200 ? '' : JSON.stringify(removed.json())]).toEqual([200, '']);
     expect(saved()?.withoutRuntime ?? []).toEqual([]);
+  });
+
+  it('adding one on the login of a derived one keeps both, and the default where it was', async () => {
+    const { host, kernel } = await compose({ runtimes: {}, 'runtimes.yaml': { defaultRuntime: 'claude-you' } });
+    const added = await change(host, {
+      kind: 'runtime.put',
+      name: 'work',
+      credential: 'claude-you',
+      profile: 'default',
+      create: true,
+    });
+    expect([added.status, added.status === 200 ? '' : JSON.stringify(added.json())]).toEqual([200, '']);
+    expect(await names(host)).toEqual(['claude-two', 'claude-you', 'work']);
+    expect(kernel.config.collection(RUNTIME_ITEMS as never).get('claude-you')).toMatchObject({ login: 'claude-you' });
+    const machine = (await host.request('GET', '/v1/runtimes/machine')).json<{ defaultRuntime: string }>();
+    expect(machine.defaultRuntime).toBe('claude-you');
   });
 });

@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
-import { MODEL_SET_ITEMS, PROFILE_ITEMS, RUNTIME_ITEMS } from '../../../contract/index.ts';
+import { MODEL_SET_ITEMS, PROFILE_ITEMS, RUNTIMES_PINS, RUNTIME_ITEMS } from '../../../contract/index.ts';
 import { cleanupWorlds } from '../support/fleet-world.ts';
 import { change, compose, outcome } from './composed-runtimes-support.ts';
 import { type AccountModelDocument, parseAccountModel } from '../../../daemon/lib/account/schema.ts';
@@ -133,5 +133,42 @@ describe('runtime.put with a model through the composed daemon', () => {
       .json<{ runtimes: { name: string; modelSet: { default?: string } }[] }>()
       .runtimes.find(entry => entry.name === 'sonnet-work');
     should(row?.modelSet.default).equal('claude-sonnet-5-5');
+  });
+
+  it('builds on nothing that can vanish: a made runtime pinned to a model, then every read and change still works', async () => {
+    const { host, kernel } = await compose({ runtimes: {} });
+    // The login was first seen while another model was the default.
+    await kernel.state.update(RUNTIMES_PINS, () => ({ models: { 'claude:claude-you': 'claude-haiku-5-5' } }));
+    const rows = async () =>
+      (await host.request('GET', '/v1/runtimes')).json<{ runtimes: { name: string; profile: string }[] }>().runtimes;
+    const generated = (await rows()).find(entry => entry.name === 'claude-you')?.profile;
+    should(generated).match(/^ferretry-claude-pinned-/);
+    const add = (name: string, extra: object) =>
+      change(host, {
+        kind: 'runtime.put',
+        name,
+        credential: 'claude-you',
+        profile: generated as string,
+        create: true,
+        addAnother: true,
+        ...extra,
+      });
+    should(outcome(await add('sonnet-work', { model: 'claude-sonnet-5-5' }))).eql([200, '']);
+    should(kernel.config.collection(PROFILE_ITEMS as never).get('sonnet-work')).eql({
+      contents: ['profile/ferretry-claude', 'modelSets/sonnet-work'],
+    });
+    // The one Ferretry made is still there, on the model it had.
+    should((await rows()).map(entry => entry.name)).containDeep(['claude-you', 'sonnet-work']);
+    should(outcome(await change(host, { kind: 'runtime.label', name: 'sonnet-work', label: 'Chores' }))).eql([200, '']);
+  });
+
+  it('a profile made for one runtime is never what the next is built on', () => {
+    const first = derive(put({ name: 'one', model: 'claude-sonnet-5-5' })).model;
+    const second = deriveAccountChange(
+      first,
+      put({ name: 'two', profile: 'one', model: 'claude-opus-5-5' }) as never,
+      facts,
+    );
+    should(second.model.profiles.two?.layers).eql(['profile/fast', 'modelSets/two']);
   });
 });

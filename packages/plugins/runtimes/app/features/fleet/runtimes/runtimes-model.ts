@@ -22,6 +22,7 @@ import {
   modelDisplayName,
   modelWords,
   runtimeDisplayName,
+  profileDisplayName,
 } from '../../../../contract/index.ts';
 import type { LoginStatusWord } from '@ferretry/plugin-logins/contract';
 import { SCOPE_WORDS } from '../components/component-model.ts';
@@ -74,12 +75,27 @@ export const runtimeNameProblem = (
 /** The word a runtime's name starts with: the CLI's short name (`claude`, `codex`), not the wire harness key. */
 const runtimeNamePrefix = (harness: HarnessKind): string => harnessWords(harness)?.commandWord ?? harness;
 
-/** The prefilled name: harness plus profile, made unique (`claude-default`, `claude-default-2`). */
-export const suggestedRuntimeName = (harness: HarnessKind, profile: string, runtimes: readonly RuntimeView[]): string =>
-  uniqueName(
-    `${runtimeNamePrefix(harness)}-${slug(profile) || 'runtime'}`,
-    new Set(runtimes.map(runtime => runtime.name)),
+/** The longest a stored name starts out: a number still fits after it (`RuntimeNameSchema` takes 64). */
+const LONGEST_BASE = 56;
+
+/**
+ * The stored name: harness plus profile, made unique (`claude-default`, `claude-default-2`). A profile that was made for a runtime is
+ * named after it already, so its prefix and number are not said again: a name never grows from one runtime to the next.
+ */
+export const suggestedRuntimeName = (
+  harness: HarnessKind,
+  profile: string,
+  runtimes: readonly RuntimeView[],
+): string => {
+  const prefix = runtimeNamePrefix(harness);
+  const said = slug(profile)
+    .replace(new RegExp(`^${prefix}-`, 'u'), '')
+    .replace(/(-\d+)+$/u, '');
+  return uniqueName(
+    `${prefix}-${said || 'runtime'}`.slice(0, LONGEST_BASE).replace(/-+$/u, ''),
+    new Set(runtimes.flatMap(runtime => [runtime.name, runtime.label?.toLowerCase() ?? runtime.name])),
   );
+};
 
 /** A runtime that already uses this login and profile (R4, E15). */
 export const sameLoginAndProfile = (
@@ -342,7 +358,7 @@ export const modelSetNote = (runtime: RuntimeView): string => {
       : 'Models from the verified models.dev snapshot. The default matches this login’s curated catalog.';
   if (runtime.modelSet.source === 'harness-default')
     return 'No model set in this profile. The harness picks its own default.';
-  const from = `From ${runtime.modelSet.name} in the ${runtime.profile} profile.`;
+  const from = `From the profile ${profileDisplayName(runtime.profile)}.`;
   if (runtime.modelSet.note !== undefined) return `${from} ${runtime.modelSet.note}`;
   if (runtime.modelSet.default === undefined)
     return `${from} None of its models are available on this login, so this runtime can't pick one.`;

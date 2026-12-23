@@ -42,6 +42,10 @@ export function UsageBar({ name, left, resets }: UsageWindow & { readonly name: 
   );
 }
 
+/** The window that runs out first; between equals the week, which is away longer. */
+export const tighterWindow = (fiveHour?: UsageWindow, week?: UsageWindow): UsageWindow | undefined =>
+  fiveHour === undefined || (week !== undefined && week.left <= fiveHour.left) ? week : fiveHour;
+
 export interface LoginUsageProps {
   /** The login as the owner says it: "Claude · work". Cut with an ellipsis when it does not fit; whole in the tooltip. */
   readonly name: string;
@@ -51,6 +55,8 @@ export interface LoginUsageProps {
   readonly state?: ReactNode;
   readonly fiveHour?: UsageWindow;
   readonly week?: UsageWindow;
+  /** A row in a list: ONE number, the window that runs out first. Both windows belong on the login's own page. */
+  readonly tightest?: boolean;
   /** Money where a login counts in money: "$102.82 left". */
   readonly money?: string;
   /** Said when nothing was measured: "no usage data". */
@@ -58,18 +64,34 @@ export interface LoginUsageProps {
 }
 
 /** The login's name line, and its bars or its money. A block with no box of its own: the list or card around it owns the edges. */
-export function LoginUsage({ name, detail, state, fiveHour, week, money, note }: LoginUsageProps) {
+export function LoginUsage({ name, detail, state, fiveHour, week, tightest, money, note }: LoginUsageProps) {
+  // One thing per row: a login that is held says why, and what is left on it waits for its own page.
+  const one = tightest === true && state === undefined ? tighterWindow(fiveHour, week) : undefined;
   return (
     <div className="fy-login-usage">
       <div className="fy-login-usage__head">
         <span className="fy-login-usage__name" title={name}>
           {name}
         </span>
-        {money === undefined ? null : <span className="fy-login-usage__money">{money}</span>}
-        {state}
+        {one?.resets === undefined ? null : <span className="fy-login-usage__aside">{one.resets}</span>}
+        {tightest === true ? state : null}
+        {one === undefined ? null : (
+          <span className="fy-login-usage__money" data-tone={usageTone(one.left)}>
+            {wholeLeft(one.left)}% left
+          </span>
+        )}
+        {money === undefined || one !== undefined ? null : <span className="fy-login-usage__money">{money}</span>}
+        {tightest === true ? null : state}
       </div>
       {detail === undefined ? null : <div className="fy-login-usage__detail">{detail}</div>}
-      {fiveHour === undefined && week === undefined ? null : (
+      {one === undefined ? null : (
+        <div aria-hidden="true" className="fy-login-usage__one fy-usage-bar" data-tone={usageTone(one.left)}>
+          <div className="fy-usage-bar__track">
+            <span className="fy-usage-bar__fill" style={{ width: `${String(wholeLeft(one.left))}%` }} />
+          </div>
+        </div>
+      )}
+      {tightest === true || (fiveHour === undefined && week === undefined) ? null : (
         <div className="fy-login-usage__bars">
           {fiveHour === undefined ? null : <UsageBar name="5 h" {...fiveHour} />}
           {week === undefined ? null : <UsageBar name="Week" {...week} />}

@@ -220,6 +220,22 @@ export function realisedEdits(
   );
   const bodies = ownedFileBodies(next);
   const refused: string[] = [];
+  // Two runtimes on one login are two: a login that gets a runtime of its own derives none, so the derived one is written in the same
+  // change or it would vanish (with it the default, and every ferret recorded on it). One that is refused could not be started anyway.
+  const owned = new Set(
+    Object.entries(next.runtimes).flatMap(([name, runtime]) =>
+      derived.runtimes.has(name) && !edits.has(`runtimes/${name}.yaml`) ? [] : [runtime.credential],
+    ),
+  );
+  for (const [name, runtime] of Object.entries(next.runtimes)) {
+    const path = `runtimes/${name}.yaml`;
+    const body = bodies.get(path);
+    if (!derived.runtimes.has(name) || edits.has(path) || body === undefined || !owned.has(runtime.credential))
+      continue;
+    const harness = runtimeHarness(next, runtime);
+    if (harness !== undefined && derived.refusedFor(runtime.credential, harness) === undefined)
+      edits.set(path, { path, patch: body });
+  }
   for (const [name, runtime] of Object.entries(next.runtimes)) {
     const path = `runtimes/${name}.yaml`;
     const edit = edits.get(path);

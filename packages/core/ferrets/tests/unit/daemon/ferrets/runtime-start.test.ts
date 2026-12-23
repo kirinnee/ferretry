@@ -825,6 +825,38 @@ describe('a relaunch that replaces a live pane judges the login BEFORE it stops 
   });
 });
 
+describe('a record whose runtime is gone never follows another runtime that is only CALLED the same', () => {
+  test('a restart check, a resume and a relaunch over a live pane are refused, and the pane stays', async () => {
+    let gone = false;
+    const f = fixture(async () =>
+      gone
+        ? { ok: true, harness: 'claude-code', login: 'somebody-else', runtime: 'other' }
+        : { ok: true, harness: 'claude-code', login: 'oauth' },
+    );
+    const id = startedId(await f.service.start({ folder: '/work', runtime: 'rt', by: 'owner' }, PERSON_ORIGIN));
+    const stops: string[] = [];
+    f.harness.stop = async (_ferret, _handle, _runner, how) => void stops.push(how);
+    const before = f.registry.get(id);
+    gone = true;
+
+    const answers = [
+      await f.service.startable(id),
+      await f.service.resume(id, undefined, { origin: PERSON_ORIGIN, replaceLiveTerminal: true }),
+    ];
+
+    for (const answer of answers)
+      expect(answer.ok ? '' : answer.error.reason).toBe(
+        'there is no runtime rt on this machine any more; pick a runtime to continue',
+      );
+    expect(stops).toEqual([]);
+    expect(f.registry.get(id)).toEqual(before);
+    expect(f.harness.launched).toHaveLength(1);
+    // A person's own start by that name is that runtime's, recorded under its stored name.
+    const fresh = startedId(await f.service.start({ folder: '/work', runtime: 'rt', by: 'owner' }, PERSON_ORIGIN));
+    expect(f.registry.get(fresh)).toMatchObject({ runtime: 'other', login: 'somebody-else' });
+  });
+});
+
 describe('startable: whether a running ferret could start again now, touching nothing', () => {
   test('a removed harness names the unavailable agent and leaves its existing record intact', async () => {
     const f = fixture();

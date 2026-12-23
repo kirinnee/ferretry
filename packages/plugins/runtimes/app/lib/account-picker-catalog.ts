@@ -21,6 +21,7 @@ import {
   type CredentialStore,
   type LocalModels,
   RuntimeCatalogSchema,
+  WITH_NAMES,
   type RuntimeView,
 } from '../../contract/index.ts';
 import { isSupportedHarnessKey, unsupportedHarnessSentence } from '../../contract/harness-words.ts';
@@ -171,7 +172,7 @@ const MachineDefaultSchema = z.looseObject({ defaultRuntime: z.string().nullable
 export const readAccountPickerCatalog = async (client: RuntimesClient): Promise<AccountPickerCatalog> => {
   // The login names and the default only help the choice: a read of either that fails leaves the roster whole.
   const [catalog, answer, machine] = await Promise.all([
-    client.call('GET /v1/runtimes'),
+    client.call('GET /v1/runtimes', { query: WITH_NAMES }),
     client.call(PICKER_LOGINS_ROUTE).catch(() => undefined),
     client.call('GET /v1/runtimes/machine').catch(() => undefined),
   ]);

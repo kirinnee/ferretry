@@ -24,12 +24,14 @@ same login, and it can start, theirs is taken: a runtime nobody chose never stan
 file settles is answered without reading any login.
 
 **On screen a runtime is a name.** Settings › Runtimes is one flat list. A row is the name (`label` in the runtime's file, which
-the person types; until then a name made from its login, with the harness added where two would read alike), a badge with its ONE
+the person types; until then its login's name, with a number where two would read alike), a badge with its ONE
 harness, its login and model, and the one number that is left. Two runtimes on one login are two rows. **Add runtime** asks login,
 harness, model and name; the file name is made for the person and stays the runtime's id. A label is unique on the machine,
-whatever its capitals, and a start takes it wherever it takes the id. A derived runtime is an ordinary row while its login has no
-runtime of the person's own; naming it writes it to a file, and removing it writes its login under `withoutRuntime` in
-`runtimes.yaml`, so it is not derived again until a runtime is added on that login. Which harnesses a login can be used with is
+whatever its capitals, and never another runtime's id; a start or a move takes it wherever it takes the id, while a restart reads the
+id its record holds and nothing else. A derived runtime is an ordinary row: naming it writes it to a file, adding a second Claude or
+Codex runtime on its login writes it too (both stay), and removing it writes its login under `withoutRuntime` in `runtimes.yaml`, so
+it is not derived again until a runtime is added on that login. Only beside another tool the person set up on that login is it left off
+the list, unless it is the default. Which harnesses a login can be used with is
 said on the login's own page and in Add runtime, nowhere else. New ferret shows the same names and badges: those that can start
 as choices, the rest folded under one line.
 

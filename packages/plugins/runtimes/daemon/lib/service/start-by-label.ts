@@ -14,7 +14,7 @@ interface Listed {
 }
 
 /** The stored name a typed name stands for: itself, or the one runtime whose label it is. */
-export const storedNameOf =
+const storedNameOf =
   (list: () => Promise<readonly Listed[]>) =>
   async (name: string): Promise<string> => {
     const rows = await list().catch(() => undefined);
@@ -26,14 +26,13 @@ export const storedNameOf =
 
 export function startByLabel(source: RuntimeStartSource, list: () => Promise<readonly Listed[]>): RuntimeStartSource {
   const stored = storedNameOf(list);
-  const catalog = source.catalog;
   return {
     ...source,
+    // The answer says which one it is, so a start is recorded under it and everything after asks by the stored name alone.
     resolve: async (runtime, harness, mode) => {
       const id = await stored(runtime);
       const answer = await source.resolve(id, harness, mode);
       return answer.ok && id !== runtime ? { ...answer, runtime: id } : answer;
     },
-    ...(catalog === undefined ? {} : { catalog: async (runtime: string) => await catalog(await stored(runtime)) }),
   };
 }

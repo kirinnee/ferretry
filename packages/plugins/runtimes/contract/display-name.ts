@@ -262,6 +262,3 @@ export const modelWords = (
           .map(capital),
       ].join(' ');
 };
-
-/** The name of Settings' page of runtimes. The files and commands keep saying runtime. */
-export const RUNTIMES_PAGE = 'Runtimes';

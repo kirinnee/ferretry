@@ -158,6 +158,8 @@ export interface AccountChangeFacts {
   readonly modelCatalogs?: ModelCatalogSources;
   /** The runtimes that exist only because Ferretry derives them (no file holds them): removing one keeps it removed. */
   readonly derivedRuntimes?: ReadonlySet<string>;
+  /** The profiles that exist only because Ferretry generates them: one can vanish, so nothing new is built on it. */
+  readonly derivedProfiles?: ReadonlySet<string>;
   /** The sessions still running on the runtime a `runtime.remove` or `runtime.rename` names, when known. */
   readonly runningOn?: readonly RunningSession[];
   /** The same, by runtime, for a change that touches several (removing a login that runtimes use). */
@@ -768,7 +770,11 @@ function renameRuntime(
   };
   assertFreeRuntimeName(
     to,
-    candidate => model.runtimes[candidate] !== undefined || commands.has(candidate) || claimedElsewhere(candidate),
+    candidate =>
+      model.runtimes[candidate] !== undefined ||
+      commands.has(candidate) ||
+      claimedElsewhere(candidate) ||
+      labelled(model, candidate, name),
     'runtime',
     facts.machineName,
   );
@@ -810,8 +816,15 @@ function unmarkWithoutRuntime(draft: Draft, login: string): void {
   else draft.machine.withoutRuntime = rest;
 }
 
-/** Two runtimes never show the same name, ignoring case. */
+/** Whether another runtime shows this name: a new stored one of that name would start in its place. */
+const labelled = (model: AccountModel, name: string, except?: string): boolean =>
+  Object.entries(model.runtimes).some(
+    ([stored, runtime]) => stored !== except && runtime.label?.toLowerCase() === name.toLowerCase(),
+  );
+
+/** Two runtimes never show the same name, ignoring case; and a label is never another's stored name, which a start would take first. */
 function assertLabelFree(model: AccountModel, name: string, label: string): void {
+  if (label !== name && Object.hasOwn(model.runtimes, label)) refuse(labelTakenSentence(label));
   const others = Object.entries(model.runtimes).flatMap(([other, runtime]) => (other === name ? [] : [runtime.label]));
   if (labelTaken(others, label)) refuse(labelTakenSentence(label));
 }
@@ -844,7 +857,7 @@ function putRuntime(
     const commands = new Set(model.advanced.commands.map(command => command.wrapper));
     assertFreeRuntimeName(
       change.name,
-      name => model.runtimes[name] !== undefined || commands.has(name),
+      name => model.runtimes[name] !== undefined || commands.has(name) || labelled(model, name),
       'runtime',
       facts.machineName,
     );
@@ -907,7 +920,7 @@ function putRuntime(
   if (change.create && change.model !== undefined) {
     const unknown = unknownModelSentence(change.model, change.credential, harness, credential, facts.modelCatalogs);
     if (unknown !== undefined) refuse(unknown);
-    const made = modelProfileFor(model, change.name, change.profile, change.model, harness);
+    const made = modelProfileFor(model, change.name, change.profile, change.model, harness, facts.derivedProfiles);
     if (made !== undefined) {
       draft.components.modelSets[made.name] = made.modelSet;
       draft.profiles[made.name] = { layers: made.layers };

@@ -202,8 +202,8 @@ it('Runtime fields: New ferret pick a tile, Move pick from the box, Start sends 
     const box = '[data-runtime-select] [role="combobox"]';
     await tab.waitForSelector(box);
     expect(await tab.locator('[data-runtime-tile]').count(), 'no tiles on Move').toBe(0);
-    // The first usable runtime of the harness is already chosen, and the part that tells two accounts apart is read.
-    await expectAccountRead(tab, box, 'Codex · signed in on this machine — kirin@studio.example');
+    // The first usable runtime of the harness is already chosen, and its name and harness are read.
+    await expectAccountRead(tab, box, 'ChatGPT (Codex)');
     await tab.click(box);
     await tab.waitForSelector('[role="option"]');
     const open = await listing(tab);
@@ -212,11 +212,11 @@ it('Runtime fields: New ferret pick a tile, Move pick from the box, Start sends 
     expect(open.centreDx ?? 99, 'dialog centred, x').toBeLessThanOrEqual(8);
     expect(open.centreDy ?? 99, 'dialog centred, y').toBeLessThanOrEqual(8);
     expect(open.hasSearch, 'a search field on a phone').toBe(true);
-    await tab.keyboard.type('night');
+    await tab.keyboard.type('ChatGPT 4');
     await tab.waitForFunction(() => document.querySelectorAll('[role="option"]').length === 1);
     await tab.keyboard.press('Enter');
     await tab.waitForFunction(() => document.querySelector('[role="option"]') === null);
-    await expectAccountRead(tab, box, 'Codex · signed in on this machine — night@studio.example');
+    await expectAccountRead(tab, box, 'ChatGPT 4 (Codex)');
     await tab.click('[data-start]');
     await tab.waitForSelector('[data-started]:not(:empty)');
     expect(requestsTo('/v1/ferrets'), 'exactly one request, carrying the picked runtime').toEqual([

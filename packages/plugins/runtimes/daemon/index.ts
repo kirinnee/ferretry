@@ -69,7 +69,7 @@ import { assembleServices, unavailableCatalogDeps, unavailableSetupDeps } from '
 import type { FleetCatalogService } from './lib/service/catalog-service.ts';
 import { autoResumeAnswer, autoResumeSwitch, readAutoResume } from './lib/service/auto-resume-answer.ts';
 import { runtimeStartAnswer } from './lib/service/runtime-start-answer.ts';
-import { startByLabel, storedNameOf } from './lib/service/start-by-label.ts';
+import { startByLabel } from './lib/service/start-by-label.ts';
 import { DisableExpiryWatch, earliestExpiry, keepUnpublished, runtimesBackOn } from './lib/service/disable-expiry.ts';
 import { loginUsers } from './lib/service/login-users.ts';
 import { fleetFromFiles } from './lib/service/fleet-from-files.ts';
@@ -754,13 +754,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           ),
           // A start's own compaction trigger is judged against its model's window, and the facts launch.parts uses are read
           // here; with no facts to read, a Claude start of a runtime is refused.
-          'start.decide': async input => {
-            const named =
-              input.runtime === undefined
-                ? input
-                : { ...input, runtime: await storedNameOf(namesOnFile)(input.runtime) };
-            return (await generic.decide(named)) ?? (await launchGate.decide(named));
-          },
+          'start.decide': async input => (await generic.decide(input)) ?? (await launchGate.decide(input)),
           // The secret NAMES a runtime's profile binds (the manifest account's `secretEnv`), for the Vault to let a check
           // put them into the one command it starts for that runtime. Names only; none when the fleet is unreadable.
           'secrets.profile-references:profiles': {

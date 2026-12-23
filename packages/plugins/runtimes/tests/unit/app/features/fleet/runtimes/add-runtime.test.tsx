@@ -20,7 +20,6 @@ import {
   BACKUP_PATH,
   type Call,
   CHANGE_ID,
-  COMMITTED,
   CREDENTIALS,
   credential,
   DATA,
@@ -50,7 +49,6 @@ const PROPOSE = 'POST /v1/runtimes/proposals';
 const SETTINGS = '/d/d1/settings/runtimes/runtimes';
 /** Where another tab is: its Settings path on this daemon, with the page in the hash. */
 const SIGN_INS = '/d/d1/settings/logins/logins#machines/studio-mac/sign-ins';
-const PROFILES_TAB = '/d/d1/settings/runtimes/profiles#machines/studio-mac/profiles';
 
 const NO_LOGINS: MachineData = { ...DATA, credentials: credentialsOf() };
 const NO_PROFILES: MachineData = {
@@ -282,6 +280,18 @@ describe('Add runtime: Login', () => {
     expect(text(view.container, '[data-add-runtime-login-sub]')).toContain('Needs sign-in');
   });
 
+  it('says in the words of the terminal when the login is the one signed in on this machine and is not ready', async () => {
+    const host: MachineData = {
+      ...DATA,
+      credentials: credentialsOf(
+        credential({ id: 'claude-personal', store: 'host', label: 'personal', ...withStatus('checking') }),
+      ),
+    };
+    const view = await mountHost({ data: host });
+    expect(text(view.container, '[data-add-runtime-login-sub]')).toMatch(/\S/u);
+    expect(text(view.container, '[data-add-runtime-login-sub]')).not.toContain('claude-personal');
+  });
+
   it('says on its tool’s radio when that tool is not installed here', async () => {
     const view = await mountHost({ data: DUAL_DATA, machine: NOT_INSTALLED_CODEX });
     await pickLogin(view.container, 'deepseek', DUAL_DATA);
@@ -491,25 +501,39 @@ describe('Add runtime: Name', () => {
 });
 
 describe('Add runtime: the runtime Ferretry made for this login', () => {
-  const GLM = credential({
-    id: 'glm',
-    label: 'GLM',
+  const DS = credential({
+    id: 'ds',
+    label: 'DS',
     store: 'environment',
     email: undefined,
-    usedBy: ['claude-glm'],
-    usedByDerived: ['claude-glm'],
+    harnesses: ['claude-code', 'opencode'],
+    usedBy: ['claude-ds'],
+    usedByDerived: ['claude-ds'],
   });
-  const made = runtime({
-    name: 'claude-glm',
-    credential: { id: 'glm', store: 'environment', status: 'ready' },
-  });
+  const made = runtime({ name: 'claude-ds', credential: { id: 'ds', store: 'environment', status: 'ready' } });
   const ONLY_MADE: MachineData = withRuntime(
-    { ...DATA, credentials: credentialsOf(GLM), runtimes: { ...DATA.runtimes, runtimes: [] } },
+    { ...DATA, credentials: credentialsOf(DS), runtimes: { ...DATA.runtimes, runtimes: [] } },
     made,
   );
+  const BOTH_TOOLS = machine({
+    tools: [
+      { harness: 'claude-code', label: 'Claude Code', installed: true, command: '/usr/local/bin/claude' },
+      { harness: 'opencode', label: 'OpenCode', installed: true, command: '/usr/local/bin/opencode' },
+    ],
+  });
 
-  it('says a new one takes the place of it, and offers the login’s own name, which that frees', async () => {
-    const view = await mountHost({ data: ONLY_MADE });
+  it('stays beside a second runtime of its own tool family, and the name offered gets a number', async () => {
+    const view = await mountHost({ data: ONLY_MADE, machine: BOTH_TOOLS });
+    expect(harnessesOf(view.container)).toContain('claude-code');
+    expect(harnessRadio(view.container, 'claude-code').checked, 'the tool it does not run yet is picked').toBe(false);
+    await click(view.container, '[data-add-runtime-harness="claude-code"] input');
+    expect(view.container.querySelector('[data-add-runtime-leaving]')).toBeNull();
+    expect(nameInput(view.container).value).toBe(loginShown(view.container) + ' 2');
+  });
+
+  it('says a new one for another tool takes the place of it, and offers the login’s own name, which that frees', async () => {
+    const view = await mountHost({ data: ONLY_MADE, machine: BOTH_TOOLS });
+    await click(view.container, '[data-add-runtime-harness="opencode"] input');
     expect(text(view.container, '[data-add-runtime-leaving]')).toContain('This takes the place of');
     expect(text(view.container, '[data-add-runtime-leaving]')).toContain('which Ferretry made for this login');
     expect(nameInput(view.container).value).toBe(loginShown(view.container));
@@ -517,8 +541,12 @@ describe('Add runtime: the runtime Ferretry made for this login', () => {
     expect(submit(view.container).disabled).toBe(false);
   });
 
-  it('says nothing when the made one is the machine’s default, which stays, or when the login has no made one', async () => {
-    const keeps = await mountHost({ data: ONLY_MADE, machine: machine({ defaultRuntime: 'claude-glm' }) });
+  it('never takes the place of the machine’s default, and says nothing when the login has no made one', async () => {
+    const keeps = await mountHost({
+      data: ONLY_MADE,
+      machine: machine({ defaultRuntime: 'claude-ds', tools: BOTH_TOOLS.tools }),
+    });
+    await click(keeps.container, '[data-add-runtime-harness="opencode"] input');
     expect(keeps.container.querySelector('[data-add-runtime-leaving]')).toBeNull();
     expect(nameInput(keeps.container).value).toBe(loginShown(keeps.container) + ' 2');
     const plain = await mountHost();

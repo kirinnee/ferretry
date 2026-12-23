@@ -5,6 +5,7 @@ import {
   disabledDetail,
   enableChange,
   OFF_HELPER,
+  offBriefly,
   offHeadline,
   REASON_LIMIT,
   reasonProblem,
@@ -110,5 +111,20 @@ describe('whose block it is', () => {
     expect(switchOwner(RUNTIME, { source: 'runtime' })).toBe('own');
     expect(switchOwner(LOGIN, { source: 'login' })).toBe('own');
     expect(offHeadline(LOGIN, { source: 'login' }, '')).toBe(OFF_HELPER);
+  });
+});
+
+describe('offBriefly: why it is off, in one line for a list row', () => {
+  it('says the reason with a capital, then when it comes back', () => {
+    expect(offBriefly({ source: 'runtime', reason: 'spend limit reached.' })).toBe('Spend limit reached');
+    expect(offBriefly({ source: 'runtime', reason: 'on hold', until: at('2026-11-04T00:00:00.000Z') })).toBe(
+      'On hold, back on 4 Nov 2026',
+    );
+    expect(offBriefly({ source: 'runtime', until: at('2026-11-04T00:00:00.000Z') })).toBe('Back on 4 Nov 2026');
+  });
+
+  it('says nothing when the switch already says it all', () => {
+    expect(offBriefly({ source: 'runtime' })).toBeUndefined();
+    expect(offBriefly({ source: 'runtime', reason: '' })).toBeUndefined();
   });
 });

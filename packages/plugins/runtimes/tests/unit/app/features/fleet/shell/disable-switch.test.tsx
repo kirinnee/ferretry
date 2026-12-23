@@ -352,13 +352,12 @@ describe('the inline switch in a card header', () => {
     expect(switchOf(view.container, 'claude-review').getAttribute('aria-label')).toBe(
       'Claude · personal 3: off for new starts',
     );
-    // A row says at most one line (here nothing was said, so only a hidden word for a screen reader); the long form is on the page.
+    // A row says at most one line: why it is off and when it comes back. The long form is on the runtime's page.
     const note = must(
       view.container.querySelector('[data-runtime-card="claude-review"] [data-disable-note]'),
       'the note',
     );
-    expect(note.textContent).toBe('Switched off');
-    expect(note.querySelector('.sr-only')).not.toBeNull();
+    expect(note.textContent).toBe('Spend limit reached, back on 1 Nov 2026');
     expect(view.container.querySelector('[data-runtime-card="claude-review"] [data-disable-headline]')).toBeNull();
   });
 });

@@ -184,10 +184,15 @@ export function AddRuntimeForm({
   const offered = choices.filter(choice => choice.available !== false);
   const model = draft.model ?? (offered.some(choice => choice.id === startsOn) ? startsOn : undefined);
 
-  // The one Ferretry made for this login leaves once the login has one of the person's own, so its name is free again.
+  // Beside another harness of the person's own, the one Ferretry made for this login is one nobody chose (`notChosen`): it leaves the
+  // list, so its name is free again. Beside a second one of its own harness family it stays: two on one login are two.
   const automatic = madeByFerretry(logins);
   const leaving = listed.find(
-    item => automatic.has(item.name) && item.credential.id === credential?.id && item.name !== machine?.defaultRuntime,
+    item =>
+      native &&
+      automatic.has(item.name) &&
+      item.credential.id === credential?.id &&
+      item.name !== machine?.defaultRuntime,
   );
   const kept = new Map([...words].filter(([stored]) => stored !== leaving?.name));
   const name = draft.name ?? (credential === undefined ? '' : freshName(kept, loginName(credential)));

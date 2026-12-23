@@ -31,3 +31,9 @@ export const labelTaken = (others: Iterable<string | undefined>, label: string):
   for (const other of others) if (other?.toLowerCase() === wanted) return true;
   return false;
 };
+
+/**
+ * What a reader of `GET /v1/runtimes` sends to be told the names. A page opened before an update reads that answer strictly and would
+ * refuse all of it for a field it does not know, so `label` is only sent to one that asks.
+ */
+export const WITH_NAMES = { names: '1' } as const;

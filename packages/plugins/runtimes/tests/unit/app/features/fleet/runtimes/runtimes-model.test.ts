@@ -76,6 +76,38 @@ describe('names', () => {
     expect(suggestedRuntimeName('codex', '???', [])).toBe('codex-runtime');
   });
 
+  it('does not say the prefix or the number again for a profile that was made for a runtime', () => {
+    expect(suggestedRuntimeName('claude-code', 'claude-default-2', named('claude-default', 'claude-default-2'))).toBe(
+      'claude-default-3',
+    );
+    expect(suggestedRuntimeName('claude-code', 'Claude Default', [])).toBe('claude-default');
+    expect(suggestedRuntimeName('codex', 'codex-work-7', [])).toBe('codex-work');
+  });
+
+  it('keeps ten adds in a row short and unique, each new profile named after the last runtime', () => {
+    const made: RuntimeView[] = [];
+    let profileName = 'Default';
+    for (let add = 0; add < 10; add += 1) {
+      const stored = suggestedRuntimeName('claude-code', profileName, made);
+      expect(stored.length, stored).toBeLessThanOrEqual(56 + 3);
+      expect(made.map(runtime => runtime.name)).not.toContain(stored);
+      made.push(runtime({ name: stored }));
+      profileName = stored;
+    }
+    expect(new Set(made.map(runtime => runtime.name)).size).toBe(10);
+    expect(made.at(-1)?.name).toBe('claude-default-10');
+  });
+
+  it('cuts a long profile name to leave room for a number, and avoids the labels other runtimes carry', () => {
+    const long = suggestedRuntimeName('claude-code', 'x'.repeat(100), []);
+    expect(long.length).toBeLessThanOrEqual(56);
+    expect(suggestedRuntimeName('claude-code', 'x'.repeat(100), [runtime({ name: long })]).length).toBeLessThanOrEqual(
+      64,
+    );
+    const labelled = runtime({ name: 'other', label: 'Claude-Default' });
+    expect(suggestedRuntimeName('claude-code', 'Default', [labelled])).toBe('claude-default-2');
+  });
+
   it('asks for a name, and says why one cannot be used', () => {
     const taken = named('claude-default', 'my-name');
     expect(runtimeNameProblem('', taken, 'studio-mac')).toEqual({ message: 'Give the runtime a name.' });
@@ -335,24 +367,24 @@ describe('models', () => {
   });
 
   it('says where the set came from when nothing is unusual', () => {
-    expect(modelSetNote(runtimeNamed('claude-default'))).toBe('From Claude models in the Default profile.');
+    expect(modelSetNote(runtimeNamed('claude-default'))).toBe('From the profile Default.');
   });
 
   it('appends the daemon’s note when it has one', () => {
     expect(modelSetNote(modelSetOf({ note: 'Opus is on the Max plan.' }))).toBe(
-      'From Claude models in the Default profile. Opus is on the Max plan.',
+      'From the profile Default. Opus is on the Max plan.',
     );
   });
 
   it('says so when none of the models can be used', () => {
     expect(modelSetNote(modelSetOf({ default: undefined }))).toBe(
-      "From Claude models in the Default profile. None of its models are available on this login, so this runtime can't pick one.",
+      "From the profile Default. None of its models are available on this login, so this runtime can't pick one.",
     );
   });
 
   it('says where the default moved to when the declared one is out', () => {
     expect(modelSetNote(runtimeNamed('codex-default'))).toBe(
-      "From Claude models in the Default profile. Its default, Opus 5.5, isn't available on this login, so this runtime starts on GPT-6, the first one that is.",
+      "From the profile Default. Its default, Opus 5.5, isn't available on this login, so this runtime starts on GPT-6, the first one that is.",
     );
   });
 });
@@ -458,7 +490,7 @@ describe('firstRuntimeFor', () => {
     expect(firstRuntimeFor(['codex'], [], [codexScoped])).toEqual({
       harness: 'codex',
       profile: 'Codex work',
-      name: 'codex-codex-work',
+      name: 'codex-work',
       needed: true,
     });
   });

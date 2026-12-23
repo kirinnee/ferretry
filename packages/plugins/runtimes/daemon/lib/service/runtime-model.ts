@@ -7,6 +7,7 @@
  */
 import { modelHarness, resolveProfile } from '../account/layering.ts';
 import { freeName } from '../account/import.ts';
+import { builtinProfileName } from '../account/builtin-autonomous.ts';
 import { slugName } from '../account/document.ts';
 import { displayNameOf } from '../harness-kind.ts';
 import type { HarnessKind } from '../manifest.ts';
@@ -54,6 +55,7 @@ export function modelProfileFor(
   profile: string,
   chosen: string,
   harness: HarnessKind,
+  generated?: ReadonlySet<string>,
 ):
   | { readonly name: string; readonly modelSet: { models: string[]; default: string }; readonly layers: string[] }
   | undefined {
@@ -65,6 +67,24 @@ export function modelProfileFor(
   return {
     name,
     modelSet: { models: [chosen], default: chosen },
-    layers: [`profile/${profile}`, `modelSets/${name}`],
+    layers: [`profile/${baseOf(model, profile, harness, generated)}`, `modelSets/${name}`],
   };
+}
+
+/**
+ * The profile a new one is built on. Not one Ferretry generated for a derived runtime (it vanishes with it, and would take every read of
+ * the runtimes down): the built-in one, which is always there and holds the same but for its model. And not one that was itself made for
+ * another runtime's model: what that one is built on, so two runtimes never hang on each other.
+ */
+function baseOf(
+  model: AccountModel,
+  profile: string,
+  harness: HarnessKind,
+  generated: ReadonlySet<string> | undefined,
+): string {
+  if (generated?.has(profile) === true) return builtinProfileName(harness);
+  const [under, own, ...more] = model.profiles[profile]?.layers ?? [];
+  return more.length === 0 && own === `modelSets/${profile}` && under?.startsWith('profile/') === true
+    ? under.slice('profile/'.length)
+    : profile;
 }
