@@ -83,6 +83,12 @@ export interface CodexHarnessOptions {
    * two words: `typed`, today's launch, to the byte.
    */
   readonly channel?: (runtime: string | undefined) => Promise<'typed' | 'protocol'>;
+  /**
+   * Whether the owner said yes to Ferretry's own report hooks (`lib/signal-hook.ts`), asked at every launch. Only a yes adds
+   * them: Codex stops at "Hooks need review" on a hook nobody trusted, before it takes the ferret's task, and hook trust is
+   * the owner's to give (docs/harness-dialogs.md). Absent: no yes is held, and a launch carries none of them.
+   */
+  readonly signalHooksTrusted?: () => boolean;
 }
 
 export type CodexHarness = Harness & { readonly credentials: CodexCredentialLinks };

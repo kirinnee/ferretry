@@ -288,6 +288,21 @@ describe('runtimeRefusal', () => {
       remedy: 'Pick another model; this one is back when the budget resets.',
     });
     should(runtimeRefusal(readyClaude, 'opus', within)).be.undefined();
+
+    // A floor is said as one: some use is not counted, or some requests have no price.
+    const floorOf = (patch: object) =>
+      runtimeRefusal(
+        held,
+        'opus',
+        facts({
+          runtimes: [held],
+          credentials: [credential('claude-main-login', { budget: { ...budget, ...patch } })],
+          tools: [claudeTool],
+          unlaunchable: { 'claude-main-wrapper': 'unavailable' },
+        }),
+      )?.message;
+    should(floorOf({ partial: true })).match(/spent at least \$41\.20 of its \$40\.00 daily trigger/u);
+    should(floorOf({ unpriced: 2 })).match(/spent at least \$41\.20 of its/u);
   });
 
   it('should say a switched-off runtime is disabled when it somehow still reads as launchable', () => {

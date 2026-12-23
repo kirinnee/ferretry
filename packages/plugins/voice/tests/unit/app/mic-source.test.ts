@@ -572,7 +572,7 @@ describe('the units are encoded here, in order, and a mute cannot be overtaken b
       { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'chat', ferretId: 'fer-1', reply: 'machine' },
       browserMic(f.environment, held),
       { onSnapshot: () => undefined, onWords: () => undefined, onEnded: () => undefined, onMicFailed: () => undefined },
-      { player, onMicUnit: (_samples, _local, heard) => void told.push(heard) },
+      { muted: false, player, onMicUnit: (_samples, _local, heard) => void told.push(heard) },
     );
     await new Promise(resolve => setTimeout(resolve, 5)); // the socket opens and the microphone starts
     f.process(new Float32Array(1280).fill(0.5)); // "yes", two units, said BEFORE the reply: held in the encoder
@@ -621,7 +621,7 @@ describe('the units are encoded here, in order, and a mute cannot be overtaken b
       { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'chat', ferretId: 'fer-1', reply: 'machine' },
       browserMic(f.environment, held),
       { onSnapshot: () => undefined, onWords: () => undefined, onEnded: () => undefined, onMicFailed: () => undefined },
-      { player, onMicUnit: (_samples, _local, _heard, _echo, _raw, place) => void told.push(place) },
+      { muted: false, player, onMicUnit: (_samples, _local, _heard, _echo, _raw, place) => void told.push(place) },
     );
     await new Promise(resolve => setTimeout(resolve, 5));
     f.process(new Float32Array(1280).fill(0.5)); // two units heard while the ears are 1.4 s into the line
