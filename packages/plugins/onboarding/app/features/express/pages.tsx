@@ -14,7 +14,7 @@ import {
   PLANS,
   STAGES,
   type Task,
-  TOOL_NAME,
+  toolName,
   refusedWords,
   toolLine,
 } from './express-model.ts';
@@ -214,7 +214,7 @@ function ToolLine({
                 onChange={() => onTool(each)}
                 data-express-tool-pick={each}
               />
-              {TOOL_NAME[each]}
+              {toolName(each)}
             </label>
           ))}
         </fieldset>

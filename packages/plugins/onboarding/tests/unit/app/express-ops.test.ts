@@ -167,7 +167,7 @@ describe('finishSignIn', () => {
     }) as never;
   it('waits past "still waiting for a code" until the tool has answered', async () => {
     const client = answering([flow('awaiting-code', { verificationUrl: url }), flow('complete')]);
-    expect(await finishSignIn(client, 'f1', 'code')).toEqual({ kind: 'signed-in', login: 'claude' });
+    expect(await finishSignIn(client, 'f1', 'code', 0)).toEqual({ kind: 'signed-in', login: 'claude' });
   });
   it('a refused code asks for a new one', async () => {
     const client = answering([flow('awaiting-code', { verificationUrl: url, lastCode: 'rejected' })]);

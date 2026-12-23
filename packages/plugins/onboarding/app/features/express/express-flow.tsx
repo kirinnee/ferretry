@@ -22,7 +22,7 @@ import {
   readPlace,
   START,
   tasksOf,
-  TOOL_NAME,
+  toolName,
   whoseKey,
 } from './express-model.ts';
 import {
@@ -266,7 +266,7 @@ function Plan({ client, daemon, place, go, back, tidy }: At<'plan'>): ReactNode 
   if (have === undefined) return null;
   const start = (): void => {
     setProblem(undefined);
-    setState({ kind: 'getting-ready', words: installed === true ? 'Starting…' : `Installing ${TOOL_NAME[tool]}…` });
+    setState({ kind: 'getting-ready', words: installed === true ? 'Starting…' : `Installing ${toolName(tool)}…` });
     const id = crypto.randomUUID();
     const cleared = tidy();
     startTry(daemon, { id });
@@ -528,7 +528,7 @@ function Ready({
       ...at(
         'name',
         `Saved as ${runtime ?? 'a runtime'}`,
-        `${TOOL_NAME[place.tool]}. Give it your own name.`,
+        `${toolName(place.tool)}. Give it your own name.`,
         daemonSettingsHref(daemon, 'runtimes'),
       ),
       ...at(
