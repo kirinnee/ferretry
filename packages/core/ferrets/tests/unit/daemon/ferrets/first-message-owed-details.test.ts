@@ -357,3 +357,111 @@ describe('only a refusal that proves nothing was typed says "send it again"', ()
     expect(typed(w)).toEqual([first(w)]);
   });
 });
+
+describe('the edges of the owed first task and the message that follows it', () => {
+  test('a ferret whose pane handle is gone right after its first task is told the message was not handed over', async () => {
+    const w = await world();
+    await refused(w);
+    const deliver = w.runner.deliver.bind(w.runner);
+    w.runner.deliver = async (...args: Parameters<typeof deliver>) => {
+      const outcome = await deliver(...args);
+      const record = w.registry.get(ID) as FerretRecord;
+      w.registry.put({ ...record, handle: undefined } as never);
+      return outcome;
+    };
+
+    const result = await resume(w, 'Restart notice.');
+
+    expect(result.ok === false && result.error.reason).toContain('send it again');
+    expect(queued(w)).toEqual([]);
+  });
+
+  test('a runner with no queue types the message through deliver, once, and it is told as carried', async () => {
+    const w = await world();
+    await refused(w);
+    (w.runner as { queue: unknown }).queue = undefined;
+    const carried: string[] = [];
+
+    const result = await resume(w, 'Restart notice.', text => carried.push(text));
+
+    expect(result.ok).toBe(true);
+    expect(typed(w)).toEqual([first(w), turnFileInstruction(turnFile(w, ID, 2))]);
+    expect(carried).toHaveLength(1);
+  });
+
+  test('a pane that refuses the message once (busy) and takes it on the second try gets it once', async () => {
+    const w = await world();
+    await refused(w);
+    w.runner.queue = async () => {
+      throw new FakeRunnerFailure({ kind: 'not_ready', why: 'busy' });
+    };
+    const deliver = w.runner.deliver.bind(w.runner);
+    let delivered = 0;
+    w.runner.deliver = async (...args: Parameters<typeof deliver>) => {
+      delivered += 1;
+      if (delivered === 2) throw new FakeRunnerFailure({ kind: 'not_ready', why: 'busy' });
+      return await deliver(...args);
+    };
+    const carried: string[] = [];
+
+    const result = await resume(w, 'Restart notice.', text => carried.push(text));
+
+    expect(result.ok).toBe(true);
+    expect(typed(w)).toEqual([first(w), turnFileInstruction(turnFile(w, ID, 2))]);
+    expect(carried).toHaveLength(1);
+  });
+
+  test('a session with no way to read the first task back types nothing of it', async () => {
+    const w = await world();
+    await refused(w);
+    const session = w.ports.session;
+    (w.ports as { session: unknown }).session = { ...session, firstTurnRecovery: undefined };
+
+    expect((await resume(w)).ok).toBe(true);
+
+    expect(typed(w)).not.toContain(first(w));
+  });
+
+  test('a first task that cannot be read back is a doubt: nothing is typed, and the log says so', async () => {
+    const w = await world();
+    await refused(w);
+    const outcomes = said(w);
+    const session = w.ports.session;
+    (w.ports as { session: unknown }).session = {
+      ...session,
+      firstTurnRecovery: async () => {
+        throw new Error('the turn files could not be read');
+      },
+    };
+
+    expect((await resume(w)).ok).toBe(true);
+
+    expect(typed(w)).not.toContain(first(w));
+    expect(outcomes).toEqual(['doubt']);
+  });
+
+  test('a record that ended some other way (a clean exit) is not one whose start was refused: nothing is owed', async () => {
+    const w = await world();
+    await refused(w);
+    const outcomes = said(w);
+    w.registry.put({ ...(w.registry.get(ID) as FerretRecord), cause: { kind: 'clean_exit' } } as never);
+
+    expect((await resume(w)).ok).toBe(true);
+
+    expect(typed(w)).not.toContain(first(w));
+    expect(outcomes).toEqual([]);
+  });
+
+  test('a session that writes no turn for the message hands over only the first task', async () => {
+    const w = await world();
+    await refused(w);
+    const session = w.ports.session;
+    (w.ports as { session: unknown }).session = { ...session, revive: async () => undefined };
+
+    const result = await resume(w, 'Restart notice.');
+
+    expect(result.ok).toBe(true);
+    expect(typed(w)).toEqual([first(w)]);
+    expect(queued(w)).toEqual([]);
+  });
+});
