@@ -131,7 +131,7 @@ describe('the pack folds a running ferret that did not move zero times', () => {
         stateAt: 10,
       } as Member;
     });
-    const clock = { now: T0 + 400_000_000 };
+    const clock = { now: T0 + 10_000_000_000 };
     const { pack } = stack(TimePackAnalyzer, members, clock);
     const look = async (): Promise<number> => {
       const answer = await pack.analyze(root, () => true);
