@@ -23,8 +23,13 @@ export function stateHomeStore(ports: StateHomePorts): SessionStore {
   return {
     id: 'state-home',
     variable: STATE_HOME_VARIABLE,
-    locate: async ferret => await ports.homeHolding(ports.ownFile(ferret)),
-    // A launch goes on without the other pane variables. Without this one the pane's client would ask another daemon.
+    // A launch goes on without the other pane variables. Without this one the pane's client would ask another daemon, so no
+    // answer (the kernel holds no home around the folder) refuses the start just as a throw does.
+    locate: async ferret => {
+      const home = await ports.homeHolding(ports.ownFile(ferret));
+      if (home === undefined) throw new Error('no Ferretry home holds the folder of this ferret');
+      return home;
+    },
     unlocated: HOME_UNNAMED,
   };
 }

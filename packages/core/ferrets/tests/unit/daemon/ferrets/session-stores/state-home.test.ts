@@ -25,5 +25,8 @@ describe('the home a ferret belongs to', () => {
       throw new Error('FIXTURE_SECRET no fence');
     });
     expect(await paneVariables([failing], ferretId('f1'))).toEqual(err(HOME_UNNAMED));
+
+    const outside = store(async () => undefined);
+    expect(await paneVariables([outside], ferretId('f1'))).toEqual(err(HOME_UNNAMED));
   });
 });

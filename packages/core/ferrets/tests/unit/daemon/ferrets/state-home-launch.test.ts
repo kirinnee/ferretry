@@ -261,7 +261,12 @@ describe('the kernel’s state-home fence names the home for an agent’s start 
   /** The kernel's fence stands in as a fake that names the home for a folder in it, or through a link to it. */
   const NAMED_HOME = '/state/ferretry';
   const namedHolding = async (path: string): Promise<string | undefined> =>
-    path === NAMED_HOME || path.startsWith(`${NAMED_HOME}/`) || path === '/link-to-state' ? NAMED_HOME : undefined;
+    path === NAMED_HOME ||
+    path.startsWith(`${NAMED_HOME}/`) ||
+    path.startsWith('/sessions/') ||
+    path === '/link-to-state'
+      ? NAMED_HOME
+      : undefined;
 
   type NamedHost = Awaited<ReturnType<typeof host>>;
   const startNamedAs = async (h: NamedHost, folder: string, ferret?: string) =>
