@@ -2291,7 +2291,7 @@ async function s28(rig: Rig, w: World): Promise<void> {
           await boxClick(w.desk);
           if (human) {
             for (const ch of text) await w.desk.page.keyboard.type(ch, { delay: rnd(80, 150) });
-            await sleep(rnd(300, 800));
+            await sleep(rnd(Number(process.env.MW_S28_ENTER_LO ?? 300), Number(process.env.MW_S28_ENTER_HI ?? 800)));
           } else await w.desk.page.keyboard.type(text);
           await w.desk.page.keyboard.press('Enter');
           // watch BOTH boxes for 5 s
