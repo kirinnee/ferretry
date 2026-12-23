@@ -1200,6 +1200,38 @@ async function s9(rig: Rig, w: World): Promise<void> {
         `[${p.tag}] a voice button is on the chat page${there ? ` ("${await voice.getAttribute('aria-label').catch(() => '')}" / title "${await voice.getAttribute('title').catch(() => '')}")` : ''}`,
       );
       await both(rig, api, [p], 'S9-chat');
+      // the call bar as far as this run can show it WITHOUT a real voice engine or microphone: press the button and look at what stands (Light, then Paint dark)
+      for (const look of [null, LOOKS[0]] as const) {
+        const lookId = look === null ? 'light' : look.id;
+        try {
+          await setLook(p, look);
+          await go(p, m, chatPath(v), 3500);
+          const button = p.page.getByRole('button', { name: /voice|call|talk|speak/i }).first();
+          if (!(await button.isVisible().catch(() => false))) {
+            api.notSeen(`[${p.tag} ${lookId}] no voice button to press`);
+            continue;
+          }
+          await button.click().catch(() => undefined);
+          const bar = p.page.locator('[data-call-bar], [data-call-ended]').first();
+          const stood = await bar
+            .waitFor({ timeout: 10_000 })
+            .then(() => true)
+            .catch(() => false);
+          const text = flat(await bar.innerText().catch(() => ''));
+          const kind = (await bar.getAttribute('data-call-ended').catch(() => null)) === null ? 'bar' : 'ended';
+          api.seen(
+            `[${p.tag} ${lookId}] after pressing the voice button: ${stood ? `the call ${kind} stands: "${text.slice(0, 160)}"` : 'no call bar appeared in 10 s'}`,
+          );
+          api.picture(await rig.shot(p, `S9-call-${kind}-${lookId}`));
+          await p.page
+            .locator('[data-call-bar-end], [data-call-ended-dismiss]')
+            .first()
+            .click({ timeout: 2000 })
+            .catch(() => undefined);
+        } finally {
+          await setLook(p, null);
+        }
+      }
     }
   });
 }
