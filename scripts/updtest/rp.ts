@@ -29,7 +29,9 @@ const model = Bun.serve({
     const flat = JSON.stringify(inputs);
     const n = ++nModel;
     const userTexts = inputs.filter(i => i.role === 'user').map(i => (typeof i.content === 'string' ? i.content : (i.content ?? []).map(c => c.text ?? '').join(' ')));
-    const lastUser = userTexts[userTexts.length - 1] ?? '';
+    let lastUser = userTexts[userTexts.length - 1] ?? '';
+    const fileM = /(\/\S*turns\/turn-\d+\.md)/.exec(lastUser);
+    if (fileM !== null) { try { lastUser += ' ' + readFileSync(fileM[1] as string, 'utf8'); } catch { /* none */ } }
     const toolDone = inputs.some(i => i.type === 'function_call_output');
     const wantsPerm = /PERM/.test(lastUser) && !toolDone;
     const slow = /SLOW(\d+)/.exec(lastUser);
