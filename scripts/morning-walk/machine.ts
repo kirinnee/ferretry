@@ -1088,6 +1088,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           (process.argv.includes('--s20') ? process.argv[process.argv.indexOf('--s20') + 1] : undefined) ??
           process.env.MW_S20 ??
           'both'; // lead | owner | both: which column of the early-send table to run
+        const KIND = COL === 'blocker' ? 'blocker' : 'action'; // the kind of the lead's fy send: a blocker is not held
         const dir = join(rig.work, 'early');
         mkdirSync(dir, { recursive: true });
         const script = join(dir, 'early.sh');
@@ -1095,14 +1096,14 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           script,
           [
             '#!/bin/sh',
-            'd=$1; r=$2; out=$3; proj=$4',
+            'd=$1; r=$2; out=$3; proj=$4; k=$5',
             'n=$(fy new --runtime claude-default --cwd "$proj" --name "Early $d-$r" "Help the lead. Say hello when asked." 2>&1)',
             'id=$(printf "%s" "$n" | grep -o "mx[a-z0-9]*-[a-z0-9]*" | head -1)',
             'echo "new: $n" > "$out"',
             'sleep "$d"',
             'st=$(fy status "$id" 2>&1 | head -2 | tr "\\n" " ")',
             'echo "state at send: $st" >> "$out"',
-            's=$(fy send "$id" "early $d-$r" 2>&1); c=$?',
+            's=$(fy send --kind "$k" "$id" "early $d-$r" 2>&1); c=$?',
             'echo "send exit $c: $s" >> "$out"',
             'echo finished >> "$out"',
             '',
@@ -1128,7 +1129,11 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           const outs = [1, 2, 3].map(r => join(dir, `out-${d}-${r}.txt`));
           if (COL !== 'owner')
             for (const [i, o] of outs.entries())
-              await rig.sayAs(m, el, `RUN: sh -c 'sh ${script} ${d} ${i + 1} ${o} ${m.project} > /dev/null 2>&1 &'`);
+              await rig.sayAs(
+                m,
+                el,
+                `RUN: sh -c 'sh ${script} ${d} ${i + 1} ${o} ${m.project} ${KIND} > /dev/null 2>&1 \&'`,
+              );
           if (COL !== 'owner')
             await rig.waitFor(
               `delay ${d}: the three scripts to finish`,
@@ -1138,7 +1143,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
             );
           const finished = Date.now();
           // the OWNER column: "+ New ferret" in the app, Start, then a message typed in that ferret's chat d s after the click
-          for (let r = 1; COL !== 'lead' && r <= 3; r++) {
+          for (let r = 1; (COL === 'owner' || COL === 'both') && r <= 3; r++) {
             const name = `Owner ${d}-${r}`;
             const first = `Say hello, first task ${d}-${r}.`;
             const later = `owner early ${d}-${r}`;
@@ -1179,7 +1184,8 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
             }
             ownerRows.push({ d, r, name, later, first, told });
           }
-          if (COL !== 'owner') await sleep(Math.max(0, 75_000 - (Date.now() - finished))); // the hold of a ferret-to-ferret message is 60 s: look after it
+          if (COL !== 'owner')
+            await sleep(Math.max(0, (KIND === 'blocker' ? 25_000 : 75_000) - (Date.now() - finished))); // the hold of a ferret-to-ferret message is 60 s: look after it
           const list = await rig.ferrets(m);
           for (const [i, o] of (COL === 'owner' ? [] : outs).entries()) {
             const said = existsSync(o) ? flat(readFileSync(o, 'utf8')) : 'no output';
@@ -1213,7 +1219,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
             }
             const stateAtSend = /state at send: \S+ \(mx[^)]*\) (\w+)/u.exec(said)?.[1] ?? '?';
             const sentExit = /send exit (\d+): (.*?)(?: finished)?$/u.exec(said);
-            const line = `LEAD->HELPER ${d} s #${i + 1}: helper was ${stateAtSend} when sent | SENDER TOLD (exit ${sentExit?.[1] ?? '?'}): ${(sentExit?.[2] ?? said).slice(0, 110)} | MESSAGE: ${ledger.slice(0, 150)} | in the pane ${times}x`;
+            const line = `LEAD->HELPER (${KIND}) ${d} s #${i + 1}: helper was ${stateAtSend} when sent | SENDER TOLD (exit ${sentExit?.[1] ?? '?'}): ${(sentExit?.[2] ?? said).slice(0, 110)} | MESSAGE: ${ledger.slice(0, 150)} | in the pane ${times}x`;
             rig.log(line);
             rows.push(line);
             api.seen(line);
