@@ -62,7 +62,7 @@ import {
 import { organizationTypeOfAccountDocument } from './lib/account-organization-type.ts';
 import { loginOrganizationType } from './lib/login-organization-type.ts';
 import { factsByFormerName, LaunchGate, type RuntimeLaunchFactsSource } from './lib/launch-gate.ts';
-import { carriesItsModels } from './lib/launch-model.ts';
+import { presetElsewhere, readsAnotherCatalog } from './lib/launch-model.ts';
 import { modelCatalogSourcesOf } from './adapters/model-sources.ts';
 import { FleetPublication } from './lib/service/publication.ts';
 import { type RepliesSource, repliesCatalog } from './lib/service/replies-catalog.ts';
@@ -698,12 +698,11 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
         lastModel: async ferret => (await ctx.needs.ferrets.launchFacts(ferret))?.model,
         unpublished: {
           needsItsModels: async (login, kind) => {
-            // A sign-in never does, and no other read of Logins may stand in its way.
-            const view = await ctx.needs.logins.get(login as LoginId).catch(() => undefined);
-            if (view !== undefined && view.store !== 'environment') return false;
-            const template = (await ctx.needs.logins.environmentTemplates()).find(entry => entry.id === login);
-            if (template === undefined) return false;
-            return carriesItsModels(template, kind, modelCatalogSourcesOf(await ctx.needs.logins.modelSources()));
+            const view = await ctx.needs.logins.get(login as LoginId);
+            const preset = view === undefined ? undefined : presetElsewhere(view);
+            // The catalogs are asked for only when they decide it: any other login starts whatever they answer.
+            if (preset === undefined) return false;
+            return readsAnotherCatalog(preset, kind, modelCatalogSourcesOf(await ctx.needs.logins.modelSources()));
           },
           publishSoon: publishMissingSoon,
         },

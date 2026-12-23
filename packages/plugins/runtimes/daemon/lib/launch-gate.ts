@@ -146,7 +146,8 @@ export class LaunchGate {
       if (refusal !== undefined) return { allow: false, reason: refusal };
     }
     if (input.harness !== CLAUDE_CODE) return { allow: true };
-    if (facts === undefined && (await this.#wouldGuess(input.login))) {
+    // A row of ANOTHER tool holds no name for this one (its login ran Codex until Claude Code came): the same as no row.
+    if (facts?.kind !== kindOrUndefined(input.harness) && (await this.#wouldGuess(input.login))) {
       this.deps.unpublished?.publishSoon();
       return {
         allow: false,

@@ -16,7 +16,11 @@ import { ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/te
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import type { HookDecision } from '@ferretry/kernel/contract';
 import { fixedClock, testHost, type TestHost } from '@ferretry/kernel/testing';
-import { LoginChanged, ModelCatalogSourcesSchema } from '@ferretry/plugin-logins/contract';
+import {
+  type EnvironmentLoginTemplate,
+  LoginChanged,
+  ModelCatalogSourcesSchema,
+} from '@ferretry/plugin-logins/contract';
 import {
   fakeLoginChanges,
   fakeLoginEnvImport,
@@ -53,6 +57,21 @@ const ADDRESS = {
 } as const;
 type Company = keyof typeof ADDRESS;
 
+/** A key as Logins shows it: its preset and the names of its variables. */
+const key = (company: Company, harnesses: ('claude-code' | 'codex')[]) =>
+  sampleLogin(company, {
+    store: 'environment',
+    harness: harnesses[0],
+    harnesses,
+    environment: {
+      preset: { id: company, label: company, docs: 'https://example.test' },
+      variables: [{ name: 'ANTHROPIC_BASE_URL', kind: 'plain', value: ADDRESS[company] }],
+      quotaSource: 'none',
+      missingSecrets: [],
+      test: { available: false, reason: 'not here' },
+    },
+  } as never);
+
 /** An empty computer: no tool, no login, no file. `gate` is what a start is really asked, taken from the daemon itself. */
 async function emptyComputer() {
   const logins = fakeLogins([]);
@@ -69,6 +88,7 @@ async function emptyComputer() {
   const world = await fleetWorld();
   const clock = fixedClock();
   const executables: string[] = [NPM];
+  const templates: EnvironmentLoginTemplate[] = [];
   const seen: { publishes: number; broken?: Error } = { publishes: 0 };
   let hooks: Record<string, unknown> | undefined;
   const daemon = runtimesDaemon(ctx => {
@@ -145,21 +165,36 @@ async function emptyComputer() {
     seen,
     published,
     /** The key is saved, and Logins says so: what publishes the fleet. */
-    saveKey: async (company: Company) => {
-      logins.setLogins([sampleLogin(company, { store: 'environment', harnesses: ['claude-code'] })]);
-      logins.setTemplates([
-        {
-          kind: 'templates',
-          id: company,
-          harness: 'claude-code',
-          preset: company,
-          env: { ANTHROPIC_BASE_URL: ADDRESS[company], ANTHROPIC_AUTH_TOKEN: '${secret:THE_KEY}' },
-        },
-      ]);
+    saveKey: async (company: Company, harnesses: ('claude-code' | 'codex')[] = ['claude-code'], beside = false) => {
+      const kept = beside ? (await logins.list()).logins : [];
+      logins.setLogins([...kept, key(company, harnesses)]);
+      templates.push({
+        kind: 'templates',
+        id: company,
+        harness: 'claude-code',
+        preset: company,
+        ...(harnesses.includes('codex')
+          ? {
+              claude: { env: { ANTHROPIC_BASE_URL: ADDRESS[company], ANTHROPIC_AUTH_TOKEN: '${secret:THE_KEY}' } },
+              codex: {
+                env: { THE_KEY: '${secret:THE_KEY}' },
+                codexProvider: {
+                  id: company,
+                  name: company,
+                  baseUrl: 'https://api.example.test/',
+                  keyVariable: 'THE_KEY',
+                  model: 'deepseek-flash',
+                },
+              },
+            }
+          : { env: { ANTHROPIC_BASE_URL: ADDRESS[company], ANTHROPIC_AUTH_TOKEN: '${secret:THE_KEY}' } }),
+      });
+      logins.setTemplates(templates);
       const before = seen.publishes;
       host.emit(LoginChanged, { loginId: company as never, change: 'added' });
       await host.settle();
-      await soon(async () => seen.publishes > before && (await published()).length === 0);
+      await soon(async () => seen.publishes > before && Array.isArray(await published()));
+      await host.settle();
     },
     checkAgain: async () => {
       expect((await host.request('GET', '/v1/runtimes/setup/scan', { query: { fresh: '1' } })).status).toBe(200);
@@ -305,19 +340,78 @@ test('a catalog that cannot be read publishes no row without its models: the sta
   expect((await computer.start('deepseek')).env.ANTHROPIC_MODEL).toMatch(/^deepseek-/u);
 });
 
-test('a sign-in with nothing published starts as before, also while Logins cannot read the keys', async () => {
+test('a second key while Logins gives half its catalogs: the first key keeps its models, the second waits', async () => {
+  const computer = await emptyComputer();
+  await computer.saveKey('deepseek');
+  await computer.clock.advance(17_000);
+  await computer.install();
+  const good = await computer.manifest();
+  // The second key's own publish is lost, so only the publish for what is missing is left to run.
+  computer.seen.broken = new Error('the disk is full');
+  await computer.saveKey('openrouter', ['claude-code'], true);
+  await computer.settled();
+  computer.seen.broken = undefined;
+  const read = computer.logins.modelSources;
+  const { openrouter } = builtInModelCatalogs();
+  Object.assign(computer.logins, {
+    modelSources: async () =>
+      ModelCatalogSourcesSchema.parse({
+        catalogs: { openrouter },
+        presets: [{ id: 'openrouter', catalog: 'openrouter', variables: {} }],
+      }),
+  });
+
+  await computer.install();
+  expect(await computer.manifest()).toBe(good);
+  expect((await computer.start('openrouter')).refused).toContain('was not started');
+  expect((await computer.start('deepseek')).env.ANTHROPIC_MODEL).toMatch(/^deepseek-/u);
+
+  Object.assign(computer.logins, { modelSources: read });
+  await computer.install();
+  expect((await computer.start('openrouter')).env.ANTHROPIC_MODEL).toMatch(/sonnet/u);
+  expect((await computer.start('deepseek')).env.ANTHROPIC_MODEL).toMatch(/^deepseek-/u);
+});
+
+test('a key that ran in Codex until Claude Code came: its row follows, and Claude Code gets the key’s own model', async () => {
+  const computer = await emptyComputer();
+  computer.executables.push('/fixture/bin/codex');
+  await computer.saveKey('deepseek', ['claude-code', 'codex']);
+  await computer.settled();
+  expect(await computer.published()).toEqual(['deepseek']);
+  await computer.clock.advance(17_000);
+
+  await computer.install();
+  const first = await computer.start('deepseek');
+
+  expect(first.refused).toBeUndefined();
+  expect(first.env.ANTHROPIC_MODEL).toMatch(/^deepseek-/u);
+});
+
+test('any other login with nothing published starts as before, whatever Logins cannot read just now', async () => {
   const computer = await emptyComputer();
   await computer.saveKey('deepseek');
   computer.executables.push(CLAUDE);
   await computer.clock.advance(17_000);
-  computer.logins.setLogins([sampleLogin('claude-you', { store: 'host' })]);
-  Object.assign(computer.logins, {
-    environmentTemplates: async () => {
-      throw new Error('a file is broken');
+  const token = sampleLogin('year', {
+    store: 'environment',
+    provider: 'anthropic',
+    environment: {
+      variables: [{ name: 'CLAUDE_CODE_OAUTH_TOKEN', kind: 'secret', secrets: ['T'], set: true }],
+      quotaSource: 'none',
+      missingSecrets: [],
+      test: { available: false, reason: 'not here' },
     },
-  });
+  } as never);
+  computer.logins.setLogins([sampleLogin('claude-you', { store: 'host' }), token, key('deepseek', ['claude-code'])]);
+  const broken = async () => {
+    throw new Error('a file is broken');
+  };
+  Object.assign(computer.logins, { environmentTemplates: broken, modelSources: broken });
 
   expect(await computer.decide('claude-you', 'claude-you')).toEqual({ allow: true });
+  expect(await computer.decide('year', 'year')).toEqual({ allow: true });
+  // The key of another company does not: nobody can say which model it should ask for.
+  expect((await computer.decide('deepseek', 'deepseek')).allow).toBe(false);
 });
 
 test('a publish that fails after the install refuses the start until one succeeds', async () => {

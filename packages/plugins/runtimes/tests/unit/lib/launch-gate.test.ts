@@ -384,6 +384,13 @@ describe('LaunchGate, a runtime nothing is published for', () => {
     should(await world('unknown').gate.decide(START)).eql(REFUSED);
   });
 
+  it('should count the row of another tool as none', async () => {
+    const codex = { ...FACTS, kind: 'codex' } as never;
+
+    should(await world(true, codex).gate.decide(START)).eql(REFUSED);
+    should(await world(false, codex).gate.decide(START)).eql({ allow: true });
+  });
+
   it('should ask nothing about a runtime that is published', async () => {
     const { gate, calls } = world(true, FACTS);
 

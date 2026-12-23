@@ -50,7 +50,7 @@ import {
   type FleetModelApplyPlan,
   type FleetProvisioner,
 } from '../provisioning.ts';
-import type { HarnessKind } from '../manifest.ts';
+import type { FleetManifest, HarnessKind } from '../manifest.ts';
 import { type MaterialiseBodies, materialiseFleet } from '../account/materialise.ts';
 import { nextDisableExpiry } from '../account/disabled.ts';
 import type { BudgetHolds } from '../account/disabled-runtime.ts';
@@ -98,6 +98,7 @@ import {
 import type { RuntimeRename, SessionStatus } from './foreign.ts';
 import { harnessFactsOf } from './harness-facts.ts';
 import { failedApplySentence } from './failed-apply.ts';
+import { missingRows } from './missing-rows.ts';
 import { expandAssetPath, joinPath } from '../paths.ts';
 import type { ModelCatalogSources } from '../models/catalog.ts';
 import {
@@ -372,17 +373,6 @@ const holdsKey = (holds: BudgetHolds | undefined): string =>
 /** How many of these sessions are still running. */
 const countRunningSessions = (statuses: readonly SessionStatus[]): number => statuses.filter(sessionRunning).length;
 
-/** Whether every runtime of a plan is published already, by name. Nothing readable is published: no. */
-function publishesAll(
-  published: unknown,
-  planned: { readonly runtimes: readonly { readonly name: string }[] },
-): boolean {
-  const rows = (published as { readonly runtimes?: unknown } | null | undefined)?.runtimes;
-  if (!Array.isArray(rows)) return false;
-  const names = new Set(rows.map(row => (row as { readonly name?: unknown }).name));
-  return planned.runtimes.every(row => names.has(row.name));
-}
-
 /**
  * Whether a planned manifest says what the published one already says, the moment it was made
  * aside. Anything else that differs — a model, a default, a catalog — is worth publishing again.
@@ -618,9 +608,9 @@ export class FleetCatalogService {
   }
 
   /**
-   * Publish the runtimes that are not published yet, and nothing else: a tool that has come since a login was saved gives that
-   * login a runtime while no file moved. With every runtime published it changes nothing, whatever else would read differently now,
-   * and it never publishes without the model catalogs: a row that is there is never written again with less in it.
+   * Publish when a runtime has no row yet, or its row is another tool's: a tool that has come since a login was saved changes what
+   * that login runs while no file moved. With every row there it writes nothing, whatever else would read differently now, and it
+   * never leaves a runtime with fewer models than it was published with (`missing-rows.ts`).
    */
   async publishMissing(): Promise<'applied' | 'unchanged' | 'skipped'> {
     return await this.#exclusively(async () => await this.#republish(true, true));
@@ -661,7 +651,10 @@ export class FleetCatalogService {
       throw new FleetCatalogRefusal('fleet_change_refused', errorMessage(error));
     }
     const published = await this.deps.publishedManifest?.();
-    if (onlyMissing && publishesAll(published, plan.manifest)) return 'unchanged';
+    if (onlyMissing) {
+      const rows = missingRows(published as FleetManifest | undefined, plan.manifest);
+      if (rows !== 'missing') return rows === 'complete' ? 'unchanged' : 'skipped';
+    }
     if (sameManifest(plan.manifest, published) && (await this.deps.wrappersCurrent?.(plan)) !== false)
       return 'unchanged';
     try {

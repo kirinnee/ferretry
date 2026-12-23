@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { carriesItsModels, launchModelEnvironment, resumedModel } from '../../../daemon/lib/launch-model.ts';
+import {
+  launchModelEnvironment,
+  presetElsewhere,
+  readsAnotherCatalog,
+  resumedModel,
+} from '../../../daemon/lib/launch-model.ts';
 import { builtInModelCatalogs, builtInPresets } from './fixtures/built-ins.ts';
 
 const DEEPSEEK = {
@@ -80,21 +85,30 @@ describe('resumedModel', () => {
   });
 });
 
-describe('carriesItsModels', () => {
-  const SOURCES = { catalogs: builtInModelCatalogs(), presets: builtInPresets() };
-  const carries = (more: object) =>
-    carriesItsModels({ kind: 'templates', id: 'a', harness: 'claude-code', ...more } as never, 'claude', SOURCES);
-  const at = (address: string) => ({ env: { ANTHROPIC_BASE_URL: address } });
+describe('which logins must not start Claude Code without a model', () => {
+  const login = (store: string, names: string[], preset?: string) =>
+    ({
+      store,
+      environment: {
+        variables: names.map(name => ({ name })),
+        ...(preset === undefined ? {} : { preset: { id: preset } }),
+      },
+    }) as never;
 
-  test('a key of another company, wherever its file has the address', () => {
-    expect(carries({ preset: 'deepseek', ...at('https://api.deepseek.com/anthropic') })).toBe(true);
-    expect(carries({ preset: 'openrouter', claude: at('https://openrouter.ai/api') })).toBe(true);
+  test('presetElsewhere: only a key made from a preset that has an address', () => {
+    expect(presetElsewhere(login('environment', ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN'], 'deepseek'))).toBe(
+      'deepseek',
+    );
+    expect(presetElsewhere(login('environment', ['ANTHROPIC_API_KEY'], 'anthropic-api-key'))).toBeUndefined();
+    expect(presetElsewhere(login('environment', ['CLAUDE_CODE_OAUTH_TOKEN']))).toBeUndefined();
+    expect(presetElsewhere(login('environment', ['CLAUDE_CODE_USE_BEDROCK'], 'amazon-bedrock'))).toBeUndefined();
+    expect(presetElsewhere(login('environment', ['ANTHROPIC_BASE_URL']))).toBeUndefined();
+    expect(presetElsewhere({ store: 'host' })).toBeUndefined();
   });
-  test('never Claude’s own key, at its own address too, a one-year token, a cloud, or a login with no catalog', () => {
-    expect(carries({ preset: 'anthropic-api-key', ...at('https://api.anthropic.com') })).toBe(false);
-    expect(carries({ env: { CLAUDE_CODE_OAUTH_TOKEN: 'x' } })).toBe(false);
-    expect(carries({ preset: 'amazon-bedrock', env: { CLAUDE_CODE_USE_BEDROCK: '1' } })).toBe(false);
-    expect(carries(at('https://my.gateway.test'))).toBe(false);
-    expect(carries({ kind: 'withheld', variables: ['ANTHROPIC_BASE_URL'] })).toBe(false);
+  test('readsAnotherCatalog: another company’s, never Claude’s own, never none', () => {
+    const sources = { catalogs: builtInModelCatalogs(), presets: builtInPresets() };
+    const reads = (preset: string) => readsAnotherCatalog(preset, 'claude', sources);
+    expect(['deepseek', 'openrouter', 'zai-glm', 'minimax'].map(reads)).toEqual([true, true, true, true]);
+    expect(['anthropic-api-key', 'gone'].map(reads)).toEqual([false, false]);
   });
 });

@@ -18,7 +18,7 @@
  */
 import { type HarnessKind, signInCatalogOf } from './harness-kind.ts';
 import { loginModelCatalog, type ModelCatalogSources } from './models/catalog.ts';
-import type { EnvironmentLoginTemplate } from '@ferretry/plugin-logins/contract';
+import type { LoginView } from '@ferretry/plugin-logins/contract';
 import type { FleetManifestAccount } from './manifest.ts';
 import { CLAUDE_TIER_VARIABLES } from './models/schema.ts';
 
@@ -28,17 +28,18 @@ const ADDRESS = 'ANTHROPIC_BASE_URL';
 const TIERS: readonly string[] = Object.values(CLAUDE_TIER_VARIABLES);
 
 /**
- * Whether a login's published row would hold model names for this harness (what {@link launchModelEnvironment} hands on): it sends
- * Claude Code to an address, and its preset reads another company's catalog. Claude's own key at its own address does not, nor a
- * login with no catalog. Only the names of its variables are read.
+ * The preset of a key that sends Claude Code to another address, from what Logins says of it (names only, and also while its file
+ * is held or damaged). `undefined` for a sign-in, a one-year token, a cloud, Claude's own key where it always goes, and a login made
+ * without a preset, which has no catalog to take a model from.
  */
-export function carriesItsModels(
-  login: EnvironmentLoginTemplate,
-  kind: HarnessKind,
-  sources: ModelCatalogSources,
-): boolean {
-  if (login.kind !== 'templates' || !(ADDRESS in { ...login.env, ...login.claude?.env })) return false;
-  const { catalog } = loginModelCatalog({ store: 'environment', preset: login.preset } as never, kind, sources);
+export const presetElsewhere = (login: Pick<LoginView, 'store' | 'environment'>): string | undefined =>
+  login.store === 'environment' && login.environment?.variables.some(variable => variable.name === ADDRESS)
+    ? login.environment.preset?.id
+    : undefined;
+
+/** Whether a preset reads another company's catalog: then its runtime's row holds the names {@link launchModelEnvironment} hands on. */
+export function readsAnotherCatalog(preset: string, kind: HarnessKind, sources: ModelCatalogSources): boolean {
+  const { catalog } = loginModelCatalog({ store: 'environment', preset }, kind, sources);
   return catalog !== undefined && catalog.id !== signInCatalogOf(kind);
 }
 
