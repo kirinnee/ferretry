@@ -89,6 +89,10 @@ const SETTLE_LIMIT_TURNS = 100_000;
  * Lets every promise that can settle without time settle: macrotask turns until NO picture decode is running for two turns in a row (a
  * decode takes real time, more under load; a promise chain takes none, so two turns is all a quiet step costs). It waits for that condition,
  * however long the box takes, and never for a fixed count of turns.
+ *
+ * NOTE: it waits ONLY for picture decodes. The worker has no other real asynchrony today (no timer, file, child or fetch of its own: the clock, the
+ * backend and the pipe are all injected and finish inside one turn). If real async work is ever added to the worker, count it here too, or a
+ * test will go on before it has finished.
  */
 async function settle(): Promise<void> {
   let calm = 0;
