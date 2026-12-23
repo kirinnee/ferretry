@@ -383,7 +383,7 @@ const startLineage = (id: string, o: { mode?: string; otherConv?: () => string; 
         if (mode === 'none') { notes.push('new file ' + newId.slice(0, 8) + ' appeared; mode none: NO line written'); continue; }
         const via = mode === 'branch' ? 'branch' : 'clear';
         const strangerId = mode === 'stranger' ? (process.env.UT_STRANGER ?? crypto.randomUUID()) : mode === 'other' ? (o.otherConv?.() ?? '') : '';
-        const earlier = [...chain, recId].filter(x => x !== '');
+        const earlier = [...new Set([...chain, recId])].filter(x => x !== '');
         const sessions = strangerId !== '' ? [{ type: 'claude_code_session', id: strangerId, via }] : earlier.map((x, i) => ({ type: 'claude_code_session', id: x, via: o.vias?.[i] ?? via }));
         const line = JSON.stringify({ type: 'derived-from', v: 1, sessionId: newId, sessions });
         appendFileSync(path, line + '\n');
