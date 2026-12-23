@@ -24,6 +24,12 @@ test('a budget stops the ferrets on its login', async () => {
   let asked = false;
   const seen: { at: number; mode: string; model: string; tools: number; offersAsk: boolean }[] = [];
   let askResult = '';
+  // UT_ORDER=before: the budget is there first and the work crosses it. Sonnet 5.5 at 2 and 10 dollars a million: 2000 in + 400 out = 0.008 a request.
+  const before = process.env.UT_ORDER === 'before';
+  const HARD = before ? 0.1 : 0.0002;
+  const TRIGGER = before ? 0.05 : 0.0001;
+  let spent = 0;
+  let crossedAt: number | undefined;
   const usage = { input_tokens: 2000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 400 };
   const model = Bun.serve({
     hostname: '127.0.0.1',
@@ -38,6 +44,8 @@ test('a budget stops the ferrets on its login', async () => {
       const main = tools.includes('Bash');
       n += 1;
       seen.push({ at: Date.now(), mode, model: body.model ?? '?', tools: tools.length, offersAsk: tools.includes('AskUserQuestion') });
+      spent += 0.008;
+      if (spent >= HARD) crossedAt ??= Date.now();
       const blocks: Record<string, unknown>[] = [{ type: 'text', text: `SYNTHETIC-${mode}-${n}` }];
       if (main && mode === 'busy') blocks.push({ type: 'tool_use', id: `toolu_b${n}`, name: 'Bash', input: { command: 'sleep 4', description: 'wait' } });
       const text = JSON.stringify(body.messages ?? []);
@@ -95,14 +103,19 @@ test('a budget stops the ferrets on its login', async () => {
     return undefined;
   };
 
+  if (before) {
+    r = fy(tree, ['login', 'budget', 'bud', '--daily-trigger', String(TRIGGER), '--daily-hard', String(HARD)]);
+    console.log(`BUDGET SET BEFORE ANY WORK (exit ${r.code}): ${flat(r.out + r.err)}`);
+  }
   const ina = await start('Idle Ina', 'hi');
   say(`Idle Ina ${ina.id} HTTP ${ina.status} ${ina.status >= 300 ? ina.text : ''}`);
   say(`Ina's turn ran after ${await until('the reply of Ina', 60_000, () => transcript(ina.id).includes('SYNTHETIC-plain'))} ms`);
+  const early = Date.now();
   mode = 'busy';
   const bea = await start('Busy Bea', 'work');
   say(`Busy Bea ${bea.id} HTTP ${bea.status}`);
   say(`Bea works after ${await until('the reply of Bea', 60_000, () => transcript(bea.id).includes('SYNTHETIC-busy'))} ms`);
-  await sleep(12_000);
+  if (!before) await sleep(12_000);
 
   // ── the page, paired before anything is stopped; a page fault never costs the measurement
   let page: Page | undefined;
@@ -146,10 +159,10 @@ test('a budget stops the ferrets on its login', async () => {
 
   // ── the budget
   const requestsBefore = seen.length;
-  r = fy(tree, ['login', 'budget', 'bud', '--daily-trigger', '0.0001', '--daily-hard', '0.0002']);
-  const t0 = Date.now();
+  if (!before) r = fy(tree, ['login', 'budget', 'bud', '--daily-trigger', '0.0001', '--daily-hard', '0.0002']);
+  const t0 = before ? early : Date.now();
   const s = (): string => `${((Date.now() - t0) / 1000).toFixed(1)} s`;
-  console.log(`\n== BUDGET SET (exit ${r.code}): ${flat(r.out + r.err)}; model requests so far ${requestsBefore}`);
+  console.log(`\n== WATCH from ${before ? 'the start of Busy Bea (budget already set)' : 'the moment the budget was set'} (last exit ${r.code}): ${flat(r.out + r.err)}; model requests so far ${requestsBefore}`);
   let last = '';
   const first: Record<string, string> = {};
   while (Date.now() - t0 < 360_000) {
@@ -165,7 +178,7 @@ test('a budget stops the ferrets on its login', async () => {
     if (first.inaStopped !== undefined && first.beaStopped !== undefined) break;
     await sleep(2000);
   }
-  console.log(`FIRST SEEN after the budget was set: ${JSON.stringify(first)}`);
+  console.log(`FIRST SEEN: ${JSON.stringify(first)}; the request that crossed the hard limit came at ${crossedAt === undefined ? 'NEVER' : `${((crossedAt - t0) / 1000).toFixed(1)} s`} (made-up server's own sum: ${spent.toFixed(3)} dollars)`);
   const atStop = seen.length;
   await sleep(10_000);
   console.log(`model requests in the 10 s after the stop: ${seen.length - atStop}`);
