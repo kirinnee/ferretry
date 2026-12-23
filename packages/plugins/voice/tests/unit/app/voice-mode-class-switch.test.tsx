@@ -62,7 +62,8 @@ function rig(options: { readonly flapping?: boolean; readonly working?: boolean 
   const socket: PluginSocket = {
     send: frame => {
       if (typeof frame === 'string' && frame.startsWith('{"t":"start"')) starts.push(JSON.parse(frame));
-      else if (typeof frame !== 'string') controls.push(sentUnit(frame, 'clean').control);
+      else if (typeof frame !== 'string')
+        controls.push(sentUnit(frame, starts.at(-1)?.class === 'a' ? 'a' : 'clean').control);
     },
     close: code => void closes.push(code),
   };
@@ -176,6 +177,22 @@ describe('a class switch drains the stream before it closes it', () => {
     await r.open(); // the next stream's socket opens: it says its start
     expect(r.starts).toHaveLength(2);
     expect(r.starts[1]).toMatchObject({ class: 'a', purpose: 'chat' });
+  });
+
+  test('a muted call stays muted in the new class: the first unit says so', async () => {
+    const r = rig();
+    await begin(r);
+    await interact(() => r.store.setMuted('ferret-1', true));
+    await r.sendUnits(1);
+    await r.frame({ scanned: SENT + 1 });
+    r.linkReads('a');
+    await until(() => r.closes.length === 1, 'the old stream to close');
+    await wait(BOUNDARY_MS);
+    await r.open();
+    expect(r.starts).toHaveLength(2);
+    const before = r.controls.length;
+    await r.sendUnits(2);
+    expect(r.controls.slice(before)).toEqual(['muted', 'none']);
   });
 
   test('RED→GREEN: a machine line that is playing is not cut: the switch waits for it to end', async () => {
