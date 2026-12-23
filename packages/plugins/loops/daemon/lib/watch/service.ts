@@ -153,15 +153,24 @@ export class WatchService {
     return row;
   }
 
+  /**
+   * Is this start approved, as the row SHOWS it? The approval that runs a probe needs the lead's folder (it is part of what he
+   * approved); when the folder cannot be read now nothing can be compared, but a stored approval of THIS start (a new start clears it)
+   * is still his yes: it is shown as approved, and the folder line says nothing runs until the folder can be read. `approvalHolds`
+   * stays the rule for RUNNING.
+   */
+  private shownApproval(row: WatchRecord, binding: ReturnType<WatchService['bindingOf']>): boolean {
+    if (approvalHolds({ ...binding, task: row.task, state: row.state, approvedDigest: row.approvedDigest })) return true;
+    return row.state === 'active' && binding.folder === undefined && row.approvedDigest !== null;
+  }
+
   /** What the owner's items need of a watch (no checks read): its state, whether its approval stands, the digest to approve. */
   private factsOf(row: WatchRecord) {
     const binding = this.bindingOf(row);
     return {
       task: row.task,
       state: row.state,
-      approval: approvalHolds({ ...binding, task: row.task, state: row.state, approvedDigest: row.approvedDigest })
-        ? ('approved' as const)
-        : ('pending' as const),
+      approval: this.shownApproval(row, binding) ? ('approved' as const) : ('pending' as const),
       digest: bindingDigest(binding),
       /** `undefined`: the lead's folder cannot be read now (a third state beside "the one approved" and "another one"). */
       folder: binding.folder,
@@ -208,9 +217,7 @@ export class WatchService {
     return {
       task: row.task,
       state: row.state,
-      approval: approvalHolds({ ...binding, task: row.task, state: row.state, approvedDigest: row.approvedDigest })
-        ? 'approved'
-        : 'pending',
+      approval: this.shownApproval(row, binding) ? 'approved' : 'pending',
       digest,
       folder: binding.folder,
       lead: row.lead,

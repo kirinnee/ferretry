@@ -96,6 +96,9 @@ export async function timerRig(
   const folderOf = () => folder.current;
   const warnings: string[] = [];
   const asked: FilterInput[] = [];
+  /** What the Ferrets port says of the lead now: `live`, `gone` (a complete roster) or `unknown` (still loading). */
+  let standing: 'live' | 'gone' | 'unknown' =
+    options.leadExists === 'unknown' ? 'unknown' : (options.leadExists ?? true) ? 'live' : 'gone';
   const timer = new WatchTimer({
     store,
     runner,
@@ -109,8 +112,7 @@ export async function timerRig(
       },
     },
     folderOf,
-    leadStanding: async () =>
-      options.leadExists === 'unknown' ? 'unknown' : (options.leadExists ?? true) ? 'live' : 'gone',
+    leadStanding: async () => standing,
     settings: () => options.settings ?? { brokenAfter: 3, maxProbes: 4 },
     warn: what => warnings.push(what),
   });
@@ -140,6 +142,9 @@ export async function timerRig(
     timer,
     folder,
     folderOf,
+    setLead: (next: 'live' | 'gone' | 'unknown') => {
+      standing = next;
+    },
     ran,
     woke,
     warnings,
