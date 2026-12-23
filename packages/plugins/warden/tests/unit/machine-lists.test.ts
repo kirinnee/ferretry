@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
+import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import type { MachineAgendaPort, MachineMembersStore, MachineRaise } from '../../daemon/lib/machine-notices.ts';
 import { AUTO_MOVE_FAILED_REF, AutoMoveFailures } from '../../daemon/lib/auto-move-failures.ts';
 import { INBOX_STUCK_REF, StuckInboxList } from '../../daemon/lib/inbox-stuck-list.ts';
@@ -176,13 +177,17 @@ describe('the stuck-input item (B144)', () => {
     should(raised[0]).containDeep({
       ref: INPUT_STUCK_REF,
       members: ['annabeth'],
-      request: { title: 'annabeth is stuck on an unsent message', notice: true },
+      request: { title: 'Annabeth’s message was not sent', notice: true },
     });
     should(raised[0]?.request.ping).be.undefined();
     await list.add(stuck('braelynn', '2026-11-02T05:40:00Z'));
-    should(raised[1]?.request.title).equal('2 ferrets are stuck on unsent messages');
+    should(raised[1]?.request.title).equal('2 ferrets have messages that were not sent');
     should(raised[1]?.request.waitingSince).equal('2026-11-02T05:40:00Z');
-    should(raised[1]?.request.context).match(/- annabeth: send s-1/);
+    should(raised[1]?.request.context).match(
+      /- Annabeth: unsent since Mon, Nov 2, 7:00 AM PST. Enter was pressed and did not take./,
+    );
+    should(raised[1]?.request.context).not.containEql('s-1');
+    for (const each of raised) checkRaised(each.request);
   });
 
   it('should close the item when the last ferret leaves, and ignore one it never held', async () => {
@@ -200,7 +205,7 @@ describe('the stuck-inbox item (B148)', () => {
   const stuck = (sessionId: string, since: string) => ({
     sessionId,
     title: sessionId,
-    line: `${sessionId}: 3 messages waiting, oldest 30m past due — the safe re-check did not move it`,
+    line: `${sessionId}: 3 messages waiting, oldest 30m past due — a dialog on its screen holds the queue (send s-9); the safe re-check did not move it`,
     since,
   });
 
@@ -213,16 +218,18 @@ describe('the stuck-inbox item (B148)', () => {
       ref: INBOX_STUCK_REF,
       members: ['ryu'],
       request: {
-        title: 'ryu’s inbox is stuck',
-        subject: 'ryu: 3 messages waiting, oldest 30m past due — the safe re-check did not move it',
+        title: 'Ryu’s messages are stuck',
+        subject: 'Its messages were due long ago and have not arrived.',
         notice: true,
       },
     });
     should(raised[0]?.request.ping).be.undefined();
     await list.add(stuck('elta', '2026-11-03T15:49:00Z'));
-    should(raised[1]?.request.title).equal('2 ferrets have stuck inboxes');
+    should(raised[1]?.request.title).equal('2 ferrets have stuck messages');
     should(raised[1]?.request.waitingSince).equal('2026-11-02T08:12:00Z');
-    should(raised[1]?.request.context).match(/- elta: 3 messages waiting[\s\S]*- ryu: 3 messages waiting/);
+    should(raised[1]?.request.context).match(
+      /- Elta: 3 messages waiting, oldest 30 min late — a dialog on its screen holds the queue\n[\s\S]*- Ryu: 3 messages waiting/,
+    );
   });
 
   it('should list twelve and count the rest', async () => {
@@ -230,7 +237,7 @@ describe('the stuck-inbox item (B148)', () => {
     const list = new StuckInboxList(new Members(), port, () => '2026-11-06T09:00:00.000Z');
 
     for (let index = 10; index < 24; index += 1) await list.add(stuck(`f${index}`, `2026-11-02T08:${index}:00Z`));
-    should(raised.at(-1)?.request.title).equal('14 ferrets have stuck inboxes');
+    should(raised.at(-1)?.request.title).equal('14 ferrets have stuck messages');
     should(raised.at(-1)?.request.context).match(/…and 2 more\.$/);
     should(raised.at(-1)?.members).have.length(14);
   });
@@ -243,5 +250,50 @@ describe('the stuck-inbox item (B148)', () => {
     await list.add(stuck('ryu', '2026-11-02T08:12:00Z'));
     await list.remove('ryu');
     should(resolved).eql([INBOX_STUCK_REF]);
+  });
+});
+
+/** What the owner reads of a raised machine notice: its title, first line, details (the subject leads them) and how to resolve it. */
+function checkRaised(request: MachineRaise): void {
+  checkNoticeWords({
+    title: request.title ?? request.subject,
+    why: request.why,
+    context: [request.subject, request.context].filter(part => part !== undefined && part !== '').join('\n\n'),
+    howToResolve: request.howToResolve,
+  });
+}
+
+describe('the stuck lists, worst input', () => {
+  it('should read well for a ferret with a very long name, an id for a name, and twelve-plus members', async () => {
+    const { port, raised } = machine();
+    const input = new StuckInputList(new Members(), port, () => '2026-11-06T09:00:00.000Z');
+    const inbox = new StuckInboxList(new Members(), port, () => '2026-11-06T09:00:00.000Z');
+    const long = 'a-ferret-with-a-name-that-goes-on-and-on-and-on';
+    const id = 'mxko2u9z-c3d4b16d';
+    const since = '2026-11-02T15:00:00Z';
+
+    await input.add({
+      sessionId: long,
+      title: long,
+      line: `${long} (${id}): send s-1 stuck since ${since} — Enter was pressed and did not take`,
+      since,
+    });
+    await inbox.add({
+      sessionId: id,
+      title: id,
+      line: `${id}: 2 messages waiting, oldest 90m past due — nothing has looked at its queue (send ${id}); the safe re-check did not move it`,
+      since,
+    });
+    for (let n = 10; n < 24; n += 1)
+      await input.add({
+        sessionId: `f${n}`,
+        title: `f${n}`,
+        line: `f${n}: send s-1 stuck since ${since} — Enter was pressed and did not take`,
+        since,
+      });
+
+    for (const each of raised) checkRaised(each.request);
+    should(raised[1]?.request.title).equal('A ferret’s messages are stuck');
+    should(raised[1]?.request.context).not.containEql(id);
   });
 });
