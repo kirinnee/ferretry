@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from 'bun:test';
 import { ensureDom, mount, type Mounted } from '@ferretry/app/testing';
 import type { DurianReader, Reading } from '../../../../app/hypermedia/durian-reader.ts';
-import { DurianReaderContext } from '../../../../app/hypermedia/durian-reading.ts';
+import { DurianReaderContext } from '../../../../app/hypermedia/use-durian-reading.ts';
 import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
 
 ensureDom();
