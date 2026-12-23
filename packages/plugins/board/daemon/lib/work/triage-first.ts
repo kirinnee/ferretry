@@ -78,7 +78,7 @@ export const heldInNew = (task: Task, chain: readonly Task[]): NewHold | undefin
   if (isUntriaged(task))
     return task.assignee === null
       ? undefined
-      : { kind: 'waits', sentence: waitsSentence(task, 'what it waits for is not finished') };
+      : { kind: 'waits', sentence: waitsSentence(task, 'it was never started') };
   return {
     kind: 'spec',
     sentence: `${formatTaskRef(task)} is triaged but not at work: it needs its spec and a yes before work starts, so a PR or a done does not move it.`,
@@ -87,7 +87,7 @@ export const heldInNew = (task: Task, chain: readonly Task[]): NewHold | undefin
 
 /** What the holder of a task that could not start reads: why it waits, and how it starts later (nothing retries by itself). */
 export const waitsSentence = (task: Pick<Task, 'id'>, why: string): string =>
-  `${formatTaskRef(task)} stays in New: ${why}. When what it waits for is finished, start it again (the Start button, or \`fy new --task ${formatTaskRef(task)} …\`).`;
+  `${formatTaskRef(task)} stays in New: ${why}. Start it (the Start button, or \`fy new --task ${formatTaskRef(task)} …\`) once what it waits for is finished.`;
 
 /** Why a start or claim on an UNTRIAGED `task` is held (his ask nobody triaged, above it or itself), else `undefined`. */
 export const holdSentence = (task: Task, chain: readonly Task[]): string | undefined => {

@@ -338,10 +338,11 @@ spec or plans, at work or past it is never told. Never triaged: "triage it" with
 spec and a yes". A merge on such a task tells the ferret that holds it, an interactive session too (typed, not only logged). A
 `fy signal done` on it tells the ferret that said it, or its lead, in words for who reads them: the ferret itself reads "triage it with the
 command, then say done again (`fy signal done`)"; a lead reading about its helper reads "triage it, then `fy task stage <id> built` and
-`done`" and is told NOT to run `signal done` (it would end the lead and finish the task it has in focus). The done is not kept, so the
+`done`" (with its PR still open: wait for the merge, a green merge moves it to built, then `done`: a stage move does not look at PRs)
+and is told NOT to run `signal done` (it would end the lead and finish the task it has in focus). The done is not kept, so the
 second act is the one that finishes it. When his ask is triaged, tiny or not, the tasks a helper holds under it start (they stayed in
 New while it was untriaged); one that cannot start (it waits on another task, a file clash is enough) stays in New, its holder is told why
-and that it starts again by the Start button or `fy new --task` once what it waits for is finished (nothing retries by itself), and
+and that it is started by the Start button (which starts it, as a ferret's start does) or `fy new --task` once what it waits for is finished (nothing retries by itself), and
 `heldInNew` answers for it, so its merge and its done are not silent.
 
 After the triage the Board decides by what the record says. **Tiny, low risk, all clear, no risk tag, no emergency, no discovery, no

@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import {
   type BoardProjectId,
+  PrLinkSchema,
   type Task,
   type TaskId,
   MAX_TASK_BRIEF_LENGTH,
@@ -1233,7 +1234,7 @@ describe("a ferret's done on the board", () => {
     should(running).be.empty();
   });
 
-  it('should say "triage it, then say done again", and the second done finishes the task: done, not stuck in Doing', async () => {
+  it('should tell the lead how to finish it by stage after the triage: done, not stuck in Doing', async () => {
     // Arrange
     const told: { ferret: string; message: string; key: string }[] = [];
     const ask = { text: 'fix the footer link', source: 'owner' };
@@ -1256,7 +1257,6 @@ describe("a ferret's done on the board", () => {
 
     // Assert
     should(told[0]?.ferret).equal('lead');
-    should(told[0]?.message).containEql('triage it with');
     should(told[0]?.message).containEql('fy task triage &F2 --kind');
     should(told[0]?.message).containEql('fy task stage &F2 built');
     should(told[0]?.message).containEql('fy task stage &F2 done');
@@ -1265,6 +1265,44 @@ describe("a ferret's done on the board", () => {
     should(afterFirst).equal('triage');
     should(atWork).equal('work');
     should(stored(ports, 'F2').work.stage).equal('done');
+  });
+
+  it('should tell the lead to wait for the merge, never to close a task whose PR is still open', async () => {
+    // Arrange
+    const told: { ferret: string; message: string; key: string }[] = [];
+    const ask = { text: 'fix the footer link', source: 'owner' };
+    const open = PrLinkSchema.parse({
+      url: 'https://github.com/kirinnee/ferretry/pull/940',
+      number: 940,
+      repo: 'kirinnee/ferretry',
+      state: 'open',
+      draft: false,
+      checks: 'pending',
+      checksRevision: 'a'.repeat(40),
+      releasedIn: null,
+      polledAt: '2026-12-23T12:00:00.000Z',
+    });
+    const { subject, focus } = build({
+      told,
+      cards: [
+        boardTask({
+          id: 'F2',
+          owner: 'lead',
+          assignee: 'child',
+          ask,
+          links: { prs: [open], branch: null, commits: [], docs: [] },
+        }),
+      ],
+    });
+    focus.focused.set('child', { id: 'F2' });
+
+    // Act
+    await subject.signalled('child', 'shipped it');
+
+    // Assert
+    should(told[0]?.message).containEql('its PR is still open: wait for the merge');
+    should(told[0]?.message).containEql('fy task stage &F2 done');
+    should(told[0]?.message).not.containEql('fy task stage &F2 built');
   });
 
   it('should word it as "say done again" for the ferret that said done itself, and the lead acting on a held child finishes it, not its own ask', async () => {

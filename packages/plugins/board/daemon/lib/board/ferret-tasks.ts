@@ -28,6 +28,7 @@ import {
   type TaskId,
   firstTaskRefIn,
   formatTaskRef,
+  livePrs,
   MAX_TASK_BRIEF_LENGTH,
   type TaskMessage,
   type TaskRef,
@@ -534,7 +535,16 @@ export class FerretTasks {
     const ref = formatTaskRef(task);
     return saidItself
       ? ` Then say done again (\`${bin} signal done\`): until it is triaged the done is not kept.`
-      : ` Then finish ${ref} yourself: \`${bin} task stage ${ref} ${task.work.kind === 'make' ? 'built\` and then \`' + bin + ' task stage ' + ref + ' done' : 'done'}\`. Do not run \`${bin} signal done\`: it ends you and finishes the task you have in focus.`;
+      : ` Then finish ${ref} yourself, with \`${bin} task stage\`: ${this.finishWords(task, bin, ref)}. Do not run \`${bin} signal done\`: it ends you and finishes the task you have in focus.`;
+  }
+
+  /** The stage commands that finish `task` once it is triaged: a PR still open must merge first (a stage move does not look at PRs). */
+  private finishWords(task: Task, bin: string, ref: string): string {
+    if (livePrs(task).some(pr => pr.state !== 'merged' && pr.state !== 'closed'))
+      return `its PR is still open: wait for the merge (a green merge moves it to built), then \`${bin} task stage ${ref} done\``;
+    return task.work.kind === 'make'
+      ? `\`${bin} task stage ${ref} built\`, and then \`${bin} task stage ${ref} done\``
+      : `\`${bin} task stage ${ref} done\``;
   }
 
   /**
