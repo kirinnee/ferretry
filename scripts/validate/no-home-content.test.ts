@@ -1,0 +1,436 @@
+import { afterEach, expect, test } from 'bun:test';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { forms, parseAllowed, scanDiff, withoutBase } from './no-home-content.ts';
+
+// The home folder here is MADE UP: nothing of anybody's real files is read, printed or kept. The guard runs as a child process with
+// its own HOME, in throwaway git repositories, exactly the way a hook runs it.
+const SCRIPT = join(import.meta.dir, 'no-home-content.ts');
+const WRAPPER = join(import.meta.dir, 'no-home-content.sh');
+const ZERO = '0'.repeat(40);
+const COPIED = 'Never leave a half finished sentence in the shared instructions file';
+const OTHER = 'A second made up sentence that only lives in the made up shell file';
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+const baseEnv = (home: string): Record<string, string> => ({
+  PATH: process.env.PATH ?? '',
+  HOME: home,
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_SYSTEM: '/dev/null',
+  GIT_AUTHOR_NAME: 'Test',
+  GIT_AUTHOR_EMAIL: 'test@example.invalid',
+  GIT_COMMITTER_NAME: 'Test',
+  GIT_COMMITTER_EMAIL: 'test@example.invalid',
+});
+
+interface World {
+  readonly home: string;
+  readonly repo: string;
+  readonly bare: string;
+}
+
+const world = (): World => {
+  const root = mkdtempSync(join(tmpdir(), 'no-home-content-'));
+  roots.push(root);
+  const w = { home: join(root, 'home'), repo: join(root, 'repo'), bare: join(root, 'remote.git') };
+  mkdirSync(w.home);
+  mkdirSync(w.repo);
+  Bun.spawnSync(['git', 'init', '-q', '--bare', w.bare], { env: baseEnv(w.home) });
+  git(w, 'init', '-q', '-b', 'main');
+  git(w, 'remote', 'add', 'origin', w.bare);
+  return w;
+};
+
+const git = (w: World, ...args: string[]): string => {
+  const done = Bun.spawnSync(['git', ...args], { cwd: w.repo, env: baseEnv(w.home), stdout: 'pipe', stderr: 'pipe' });
+  if (done.exitCode !== 0) throw new Error(`git ${args[0]} failed: ${done.stderr.toString()}`);
+  return done.stdout.toString().trim();
+};
+
+const put = (path: string, text: string | Uint8Array): void => {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+};
+
+const homeFile = (w: World, rel: string, text: string): void => put(join(w.home, rel), text);
+
+const commit = (w: World, files: Record<string, string | Uint8Array>, message = 'work'): string => {
+  for (const [rel, text] of Object.entries(files)) put(join(w.repo, rel), text);
+  git(w, 'add', '-A');
+  git(w, 'commit', '-q', '-m', message);
+  return git(w, 'rev-parse', 'HEAD');
+};
+
+interface Run {
+  readonly code: number;
+  readonly out: string;
+}
+
+const guard = (
+  w: World,
+  args: string[],
+  options: { stdin?: string; env?: Record<string, string>; file?: string } = {},
+): Run => {
+  const done = Bun.spawnSync([process.execPath, options.file ?? SCRIPT, ...args], {
+    cwd: w.repo,
+    env: { ...baseEnv(w.home), ...options.env },
+    stdin: options.stdin === undefined ? 'ignore' : new Blob([options.stdin]),
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  return { code: done.exitCode ?? -1, out: `${done.stdout.toString()}${done.stderr.toString()}` };
+};
+
+/** The ref lines git gives a pre-push hook. */
+const refLine = (localRef: string, localSha: string, remoteRef: string, remoteSha = ZERO): string =>
+  `${localRef} ${localSha} ${remoteRef} ${remoteSha}\n`;
+
+const noLeak = (run: Run): void => {
+  expect(run.out).not.toContain('half finished');
+  expect(run.out).not.toContain('second made up');
+};
+
+test('a copied line in a staged test file is refused, naming the file, the line and the home file, never the line', () => {
+  const w = world();
+  homeFile(w, '.claude/CLAUDE.md', `# mine\n${COPIED}\n`);
+  commit(w, { 'README.md': 'hello\n' });
+  put(join(w.repo, 'src/a.test.ts'), `// header\n${COPIED}\n`);
+  git(w, 'add', '-A');
+  const run = guard(w, ['--staged']);
+  expect(run.code).toBe(1);
+  expect(run.out).toContain('src/a.test.ts:2');
+  expect(run.out).toContain('this line stands in your own ~/.claude/CLAUDE.md');
+  noLeak(run);
+  expect(readdirSync(w.home).sort()).toEqual(['.claude']); // nothing written beside the home files
+});
+
+test('a clean staged change, and a staged change of short lines, pass silently', () => {
+  const w = world();
+  homeFile(w, '.zshrc', 'export EDITOR=vim\nalias ll="ls -la"\n');
+  commit(w, { 'README.md': 'hello\n' });
+  put(
+    join(w.repo, 'src/b.ts'),
+    'export EDITOR=vim\nalias ll="ls -la"\nconst somethingElse = "entirely new text in this file";\n',
+  );
+  git(w, 'add', '-A');
+  const run = guard(w, ['--staged']);
+  expect(run).toEqual({ code: 0, out: '' });
+});
+
+test('a commit made with git commit-tree, then pushed to a bare repository, is refused by the pre-push ref lines', () => {
+  const w = world();
+  homeFile(w, '.codex/AGENTS.md', `${COPIED}\n`);
+  const base = commit(w, { 'README.md': 'hello\n' });
+  git(w, 'push', '-q', 'origin', 'main');
+  const sneaky = Bun.spawnSync(['git', 'hash-object', '-w', '--stdin'], {
+    cwd: w.repo,
+    env: baseEnv(w.home),
+    stdin: new Blob([`${COPIED}\n`]),
+    stdout: 'pipe',
+  })
+    .stdout.toString()
+    .trim();
+  const tree = Bun.spawnSync(['git', 'mktree'], {
+    cwd: w.repo,
+    env: baseEnv(w.home),
+    stdin: new Blob([`100644 blob ${sneaky}\tnotes.txt\n`]),
+    stdout: 'pipe',
+  })
+    .stdout.toString()
+    .trim();
+  const sha = git(w, 'commit-tree', tree, '-p', base, '-m', 'made without hooks');
+  const run = guard(w, ['--push', 'origin'], { stdin: refLine('refs/heads/tmp/x', sha, 'refs/heads/tmp/x') });
+  expect(run.code).toBe(1);
+  expect(run.out).toContain(`notes.txt:1 (commit ${sha.slice(0, 10)})`);
+  noLeak(run);
+});
+
+test('a real git push through a pre-push hook that runs the guard is refused and the bare repository gets nothing', () => {
+  const w = world();
+  homeFile(w, '.claude/CLAUDE.md', `${COPIED}\n`);
+  commit(w, { 'README.md': 'hello\n' });
+  git(w, 'push', '-q', 'origin', 'main');
+  const hook = join(w.repo, '.git/hooks/pre-push');
+  put(hook, `#!/usr/bin/env bash\nexec '${process.execPath}' '${SCRIPT}' --push "$1"\n`);
+  chmodSync(hook, 0o755);
+  commit(w, { 'notes.md': `${COPIED}\n` });
+  const pushed = Bun.spawnSync(['git', 'push', 'origin', 'HEAD:refs/heads/tmp/leak'], {
+    cwd: w.repo,
+    env: baseEnv(w.home),
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  expect(pushed.exitCode).not.toBe(0);
+  expect(pushed.stderr.toString()).toContain('this line stands in your own ~/.claude/CLAUDE.md');
+  expect(git({ ...w, repo: w.bare }, 'branch', '--list').includes('tmp/leak')).toBe(false);
+});
+
+test('a raw sha pushed to a branch name is judged, and so is the second of several refs', () => {
+  const w = world();
+  homeFile(w, '.claude/CLAUDE.md', `${COPIED}\n`);
+  const base = commit(w, { 'README.md': 'hello\n' });
+  git(w, 'push', '-q', 'origin', 'main');
+  git(w, 'checkout', '-q', '-b', 'side');
+  const clean = commit(w, { 'c.md': 'a perfectly ordinary and original sentence about nothing\n' });
+  git(w, 'checkout', '-q', '-b', 'dirty', base);
+  const dirty = commit(w, { 'd.md': `${COPIED}\n` });
+  const raw = guard(w, ['--push', 'origin'], { stdin: refLine(dirty, dirty, 'refs/heads/tmp/raw') });
+  expect(raw.code).toBe(1);
+  const many = guard(w, ['--push', 'origin'], {
+    stdin:
+      refLine('refs/heads/side', clean, 'refs/heads/side') + refLine('refs/heads/dirty', dirty, 'refs/heads/dirty'),
+  });
+  expect(many.code).toBe(1);
+  expect(many.out).toContain('d.md:1');
+  expect(many.out).not.toContain('c.md');
+  const onlyClean = guard(w, ['--push', 'origin'], { stdin: refLine('refs/heads/side', clean, 'refs/heads/side') });
+  expect(onlyClean).toEqual({ code: 0, out: '' });
+  const deleted = guard(w, ['--push', 'origin'], { stdin: refLine('(delete)', ZERO, 'refs/heads/gone', dirty) });
+  expect(deleted).toEqual({ code: 0, out: '' });
+});
+
+test('a line added in one commit and taken out in the next is still found over the range, but not in the end result', () => {
+  const w = world();
+  homeFile(w, '.claude/CLAUDE.md', `${COPIED}\n`);
+  const base = commit(w, { 'README.md': 'hello\n' });
+  commit(w, { 'tmp.md': `${COPIED}\n` }, 'adds it');
+  const tip = commit(w, { 'tmp.md': 'gone again\n' }, 'takes it out');
+  const range = guard(w, ['--range', `${base}..${tip}`]);
+  expect(range.code).toBe(1);
+  expect(range.out).toContain('tmp.md:1');
+  const endResult = guard(w, ['--tree', tip, '--base', base]);
+  expect(endResult).toEqual({ code: 0, out: '' });
+});
+
+test('a new branch with no upstream is judged from what the remote does not have; already public commits are not', () => {
+  const w = world();
+  homeFile(w, '.claude/CLAUDE.md', `${COPIED}\n`);
+  commit(w, { 'old.md': `${COPIED}\n` }, 'public long ago');
+  git(w, 'push', '-q', 'origin', 'main');
+  git(w, 'checkout', '-q', '-b', 'feature');
+  const fresh = commit(w, { 'new.md': 'nothing special about this ordinary sentence here\n' });
+  expect(guard(w, ['--unpushed', 'origin', fresh])).toEqual({ code: 0, out: '' });
+  const bad = commit(w, { 'new2.md': `${COPIED}\n` });
+  const run = guard(w, ['--unpushed', 'origin', bad]);
+  expect(run.code).toBe(1);
+  expect(run.out).toContain('new2.md:1');
+  expect(run.out).not.toContain('old.md');
+});
+
+test('a line the repo already has at the base does not count, even indented, with CRLF or with a list marker (compared trimmed)', () => {
+  const w = world();
+  homeFile(w, '.claude/CLAUDE.md', `${COPIED}\n`);
+  const base = commit(w, { 'shipped/instructions.md': `    ${COPIED}   \r\nother\r\n` });
+  git(w, 'push', '-q', 'origin', 'main');
+  // its own branch moves the shipped text to another file and edits the original: both lines are the base's text
+  const tip = commit(w, {
+    'shipped/copy.md': `- ${COPIED}\n`,
+    'shipped/instructions.md': `${COPIED}\nplus a new made up line of ordinary prose\n`,
+  });
+  expect(guard(w, ['--range', `${base}..${tip}`])).toEqual({ code: 0, out: '' });
+  put(join(w.repo, 'again.md'), `\t${COPIED}\t\n`);
+  git(w, 'add', '-A');
+  expect(guard(w, ['--staged'])).toEqual({ code: 0, out: '' });
+  // control: the same copy where the base has nothing is red
+  const w2 = world();
+  homeFile(w2, '.claude/CLAUDE.md', `${COPIED}\n`);
+  commit(w2, { 'README.md': 'hello\n' });
+  put(join(w2.repo, 'again.md'), `\t${COPIED}\t\n`);
+  git(w2, 'add', '-A');
+  expect(guard(w2, ['--staged']).code).toBe(1);
+});
+
+test('FY_HOME_CONTENT_OK lets exactly that line through for that run and says so', () => {
+  const w = world();
+  homeFile(w, '.claude/CLAUDE.md', `${COPIED}\n${OTHER}\n`);
+  commit(w, { 'README.md': 'hello\n' });
+  put(join(w.repo, 'two.md'), `${COPIED}\n${OTHER}\n`);
+  git(w, 'add', '-A');
+  const one = guard(w, ['--staged'], { env: { FY_HOME_CONTENT_OK: 'two.md:1' } });
+  expect(one.code).toBe(1); // the second line is still a copy
+  expect(one.out).toContain('allowed by FY_HOME_CONTENT_OK: two.md:1');
+  expect(one.out).toContain('two.md:2');
+  const both = guard(w, ['--staged'], { env: { FY_HOME_CONTENT_OK: 'two.md:1,two.md:2,gone.md:9' } });
+  expect(both.code).toBe(0);
+  expect(both.out).toContain('allowed by FY_HOME_CONTENT_OK: two.md:2');
+  expect(both.out).toContain('FY_HOME_CONTENT_OK entry gone.md:9 matched no line');
+  noLeak(both);
+});
+
+test('a copy inside a patch (leading +), a quote, or with CRLF and indentation is found; a short line is not', () => {
+  const w = world();
+  homeFile(w, '.zshrc', `${COPIED}\nexport EDITOR=vim\n`);
+  commit(w, { 'README.md': 'hello\n' });
+  put(join(w.repo, 'fixture.patch'), `+${COPIED}\n`);
+  put(join(w.repo, 'quote.md'), `> ${COPIED}\n`);
+  put(join(w.repo, 'crlf.txt'), `\t  ${COPIED}  \r\nexport EDITOR=vim\r\n`);
+  git(w, 'add', '-A');
+  const run = guard(w, ['--staged']);
+  expect(run.code).toBe(1);
+  for (const name of ['fixture.patch:1', 'quote.md:1', 'crlf.txt:1']) expect(run.out).toContain(name);
+  expect(run.out).not.toContain('crlf.txt:2');
+});
+
+test('a home file that is a symlink is followed; a dangling one is not compared, and none readable at all refuses', () => {
+  const w = world();
+  const store = join(dirname(w.home), 'store');
+  put(join(store, 'CLAUDE.md'), `${COPIED}\n`);
+  mkdirSync(join(w.home, '.claude'), { recursive: true });
+  symlinkSync(join(store, 'CLAUDE.md'), join(w.home, '.claude/CLAUDE.md'));
+  symlinkSync(join(store, 'missing'), join(w.home, '.zshrc'));
+  commit(w, { 'README.md': 'hello\n' });
+  put(join(w.repo, 'x.md'), `${COPIED}\n`);
+  git(w, 'add', '-A');
+  const run = guard(w, ['--staged']);
+  expect(run.code).toBe(1);
+  expect(run.out).toContain('not compared: ~/.zshrc (cannot be read)');
+  expect(run.out).toContain('x.md:1');
+
+  const w2 = world();
+  symlinkSync(join(store, 'missing'), join(w2.home, '.zshrc'));
+  commit(w2, { 'README.md': 'hello\n' });
+  put(join(w2.repo, 'x.md'), `${COPIED}\n`);
+  git(w2, 'add', '-A');
+  const none = guard(w2, ['--staged']);
+  expect(none.code).toBe(2);
+  expect(none.out).toContain('none of your own files could be read');
+});
+
+test('a computer with none of these files passes silently, in every mode', () => {
+  const w = world();
+  const base = commit(w, { 'README.md': 'hello\n' });
+  const tip = commit(w, { 'x.md': `${COPIED}\n` });
+  put(join(w.repo, 'y.md'), `${COPIED}\n`);
+  git(w, 'add', '-A');
+  for (const args of [['--staged'], ['--range', `${base}..${tip}`], ['--unpushed', 'origin', tip], ['--tree', tip]])
+    expect(guard(w, args)).toEqual({ code: 0, out: '' });
+  expect(guard(w, ['--push', 'origin'], { stdin: refLine('refs/heads/x', tip, 'refs/heads/x') })).toEqual({
+    code: 0,
+    out: '',
+  });
+});
+
+test('a home file over the size limit is not compared; a binary repo file is never scanned', () => {
+  const w = world();
+  homeFile(w, '.zshrc', `${COPIED}\n`);
+  homeFile(w, '.bashrc', `${'#'.repeat(1000)}\n`.repeat(5000) + `${OTHER}\n`);
+  commit(w, { 'README.md': 'hello\n' });
+  const bytes = new Uint8Array([0, 1, 2, ...new TextEncoder().encode(`${COPIED}\n`), 0]);
+  put(join(w.repo, 'blob.bin'), bytes);
+  git(w, 'add', '-A');
+  const run = guard(w, ['--staged']);
+  expect(run.code).toBe(0);
+  expect(run.out).toContain('not compared: ~/.bashrc (too large)');
+});
+
+test('a merge counts only lines no parent has; a line a conflict resolution writes anew is counted', () => {
+  const w = world();
+  homeFile(w, '.claude/CLAUDE.md', `${COPIED}\n${OTHER}\n`);
+  commit(w, { 'a.md': 'first\n' });
+  git(w, 'push', '-q', 'origin', 'main');
+  git(w, 'checkout', '-q', '-b', 'side');
+  const sideTip = commit(w, { 'side.md': `${COPIED}\n` }, 'side adds the copy');
+  git(w, 'push', '-q', 'origin', 'side'); // already public: the copy is not this merge's
+  git(w, 'checkout', '-q', 'main');
+  commit(w, { 'main.md': 'ordinary new text on the main branch only\n' });
+  git(w, 'merge', '-q', '--no-ff', '-m', 'merge side', 'side');
+  expect(guard(w, ['--unpushed', 'origin', 'HEAD'])).toEqual({ code: 0, out: '' });
+  expect(sideTip).not.toBe('');
+
+  git(w, 'checkout', '-q', '-b', 'one');
+  commit(w, { 'c.md': 'one\n' });
+  git(w, 'checkout', '-q', 'main');
+  git(w, 'checkout', '-q', '-b', 'two');
+  commit(w, { 'c.md': 'two\n' });
+  const merge = Bun.spawnSync(['git', 'merge', '--no-commit', 'one'], {
+    cwd: w.repo,
+    env: baseEnv(w.home),
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  expect(merge.exitCode).toBe(1); // a conflict on c.md
+  put(join(w.repo, 'c.md'), `${OTHER}\n`);
+  git(w, 'add', '-A');
+  git(w, 'commit', '-q', '-m', 'resolve by writing a new line');
+  const run = guard(w, ['--unpushed', 'origin', 'HEAD']);
+  expect(run.code).toBe(1);
+  expect(run.out).toContain('c.md:1');
+  expect(run.out).not.toContain('side.md');
+});
+
+test('fifty changed files are all read, and the one copy among them is found', () => {
+  const w = world();
+  homeFile(w, '.claude/CLAUDE.md', `${COPIED}\n`);
+  commit(w, { 'README.md': 'hello\n' });
+  for (let index = 0; index < 50; index += 1)
+    put(
+      join(w.repo, `src/f${index}.ts`),
+      Array.from({ length: 200 }, (_, line) => `export const value${index}x${line} = ${line};`).join('\n'),
+    );
+  git(w, 'add', '-A');
+  put(join(w.repo, 'src/f49.ts'), `${COPIED}\n`);
+  git(w, 'add', '-A');
+  const run = guard(w, ['--staged']);
+  expect(run.code).toBe(1);
+  expect(run.out).toContain('src/f49.ts:1');
+});
+
+test('the .sh wrapper runs the same checker, and a bad call prints the usage and exits 2', () => {
+  const w = world();
+  commit(w, { 'README.md': 'hello\n' });
+  const done = Bun.spawnSync(['bash', WRAPPER, '--nope'], {
+    cwd: w.repo,
+    env: baseEnv(w.home),
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  expect(done.exitCode).toBe(2);
+  expect(done.stderr.toString()).toContain('usage: no-home-content.sh');
+  expect(existsSync(WRAPPER)).toBe(true);
+});
+
+test('pure parts: forms, scanDiff, withoutBase and parseAllowed', () => {
+  expect(forms('short')).toEqual([]);
+  expect(forms(`  - ${COPIED}  \r`)).toEqual([`- ${COPIED}`, COPIED]);
+  const diff = [
+    'commit abc',
+    'diff --git a/x.md b/x.md',
+    '--- a/x.md',
+    '+++ b/x.md',
+    '@@ -0,0 +1,2 @@',
+    `+${COPIED}`,
+    '+++ not a header, a line that starts with two plus signs',
+    'diff --cc y.md',
+    '--- a/y.md',
+    '--- b/y.md',
+    '+++ b/y.md',
+    '@@@ -1,1 -1,1 +1,2 @@@',
+    ` +${COPIED}`,
+    `++${OTHER}`,
+  ];
+  const home = new Map([
+    [COPIED, '~/a'],
+    [OTHER, '~/b'],
+  ]);
+  const found = scanDiff(diff, home);
+  expect(found.hits.map(hit => `${hit.path}:${hit.line}`)).toEqual(['x.md:1', 'y.md:2']);
+  expect(withoutBase(found.hits, [`   ${COPIED}`])).toHaveLength(1);
+  expect(parseAllowed('a/b.ts:3, c.md:x d.md:0 e:7')).toEqual([
+    { path: 'a/b.ts', line: 3 },
+    { path: 'e', line: 7 },
+  ]);
+});

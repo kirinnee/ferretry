@@ -495,6 +495,29 @@ pre-commit-lib.run {
       language = "system";
     };
 
+    # The repo is public, so nothing of a person's own files may reach it: an ADDED line that equals a line of their agent
+    # instructions, settings, hooks or shell start files is refused. Two hooks, one script: the staged change at commit time, and
+    # every commit about to leave at push time (a commit made by plumbing or with hooks off is caught there). No-op on a computer
+    # without those files (CI, a server). See scripts/validate/no-home-content.sh; FY_HOME_CONTENT_OK=<path>:<line> lets one line pass.
+    a-no-home-content = {
+      enable = true;
+      name = "No line of a person's own files in the repo";
+      entry = validator "scripts/validate/no-home-content.sh --staged";
+      always_run = true;
+      pass_filenames = false;
+      language = "system";
+    };
+
+    a-no-home-content-push = {
+      enable = true;
+      name = "No line of a person's own files in a pushed commit";
+      entry = validator "scripts/validate/no-home-content.sh --pre-push-env";
+      stages = [ "pre-push" ];
+      always_run = true;
+      pass_filenames = false;
+      language = "system";
+    };
+
     a-git-hooks-worktree = {
       enable = true;
       name = "Worktree commit linting";
