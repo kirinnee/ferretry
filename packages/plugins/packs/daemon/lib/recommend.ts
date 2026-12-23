@@ -247,6 +247,7 @@ export function availableModels(
       ...(offer.tier === undefined ? {} : { tier: offer.tier }),
       efforts: [...offer.efforts],
       runtime: offer.runtime.name,
+      ...(offer.runtime.label === undefined ? {} : { runtimeLabel: offer.runtime.label }),
       runtimes: new Set(group.map(entry => entry.runtime.name)).size,
       quota: chosen.quota,
       ...(mention === undefined ? {} : { named: mention.position }),

@@ -42,6 +42,8 @@ export interface RuntimesApiDeps {
   profiles(): ReadonlyMap<string, ProfileFile>;
   /** `config/runtimes.yaml`'s `defaultRuntime`. */
   defaultSetting(): string | undefined;
+  /** `config/runtimes.yaml`'s `withoutRuntime`: the logins nothing is derived for. Absent: none. */
+  withoutRuntime?(): readonly string[] | undefined;
   /** The harness keys currently on (`FerretsApi.harnesses`). */
   harnesses(): readonly HarnessKey[];
   readonly logins: Pick<LoginsApi, 'list'> & Partial<Pick<LoginsApi, 'environmentTemplates' | 'launchRefusal'>>;
@@ -144,6 +146,7 @@ export function createRuntimesApi(deps: RuntimesApiDeps): Omit<
       modelSets: new Map(),
       logins: [...logins.values()],
       installed: deps.installed?.(),
+      withoutRuntime: deps.withoutRuntime?.(),
       ...from,
       ...(launch === undefined ? {} : { launch }),
     });
@@ -208,6 +211,7 @@ export function createRuntimesApi(deps: RuntimesApiDeps): Omit<
         launch,
         ...(off === undefined ? {} : { disabled: off }),
         ...(file.channel === undefined ? {} : { channel: file.channel }),
+        ...(file.label === undefined ? {} : { label: file.label }),
       },
     };
   };

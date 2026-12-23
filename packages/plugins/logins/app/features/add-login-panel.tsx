@@ -17,7 +17,6 @@
 import { Loading } from '@ferretry/app/ui';
 import { useEffect, useState } from 'react';
 import type { ProviderPresetCatalog, ProviderPresetView } from '../../contract/index.ts';
-import { LoginScopeChip } from '../components/login-scope-chip.tsx';
 import { type LoginsClient, refusalSentence } from '../lib/client.ts';
 import { useLoginChanges } from '../lib/login-changes.ts';
 import { lockedSummary } from '../lib/locked-summary.ts';
@@ -455,7 +454,6 @@ function AddAnyLogin({
         <div className="fy-lg-group" data-add-login-preset={picked.id}>
           <span className="flex min-w-0 flex-wrap items-center gap-2">
             <span className="text-row font-semibold text-fg">{picked.label}</span>
-            <LoginScopeChip harnesses={usableHarnesses(picked)} />
           </span>
           <span className="text-cell leading-base text-muted">{picked.summary}</span>
           {keyVariable !== undefined ? (

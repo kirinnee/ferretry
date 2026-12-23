@@ -25,7 +25,7 @@ export const HARNESSES: readonly HarnessKind[] = supportedHarnessKeys();
 /** Every CLI a login drives, Claude Code first: both for an environment login with a `claude-code:` and a `codex:` half. */
 export const loginHarnesses = (login: LoginView): readonly HarnessKind[] => login.harnesses;
 
-/** A scope as the chip says it: one CLI, or `both`. */
+/** Which list a login stands in: one CLI's, or `both`. */
 export type LoginScope = HarnessKind | 'both';
 
 /** Which CLIs a list of harnesses covers, as one scope. An empty list cannot happen; it reads as Claude. */
@@ -34,18 +34,6 @@ export const scopeOfHarnesses = (harnesses: readonly HarnessKind[]): LoginScope 
   const [first] = supportedHarnessKeys();
   return harnesses[0] ?? first ?? 'both';
 };
-
-/** The scope chip's words: "Claude only", "Codex only", or every harness's short name joined for `both`. */
-export const loginScopeWords = (scope: LoginScope): string => {
-  if (scope === 'both')
-    return supportedHarnessKeys()
-      .map(key => harnessWords(key)?.short ?? key)
-      .join(' + ');
-  return `${harnessWords(scope)?.short ?? scope} only`;
-};
-
-/** "Claude Code", or "Claude Code + Codex" for a login that drives both. */
-const harnessesName = (harnesses: readonly HarnessKind[]): string => harnesses.map(harnessName).join(' + ');
 
 export const plural = (count: number, one: string, many = `${one}s`): string =>
   `${String(count)} ${count === 1 ? one : many}`;
@@ -172,14 +160,14 @@ export interface LoginGroup {
 }
 
 /**
- * The Sign-ins tab's groups, each login listed ONCE: Claude Code, Codex, then "Claude Code + Codex" for the logins
+ * The Sign-ins tab's groups, each login listed ONCE: Claude Code, Codex, then "Works with both" for the logins
  * that drive both. An empty group is left out.
  */
 export const loginGroups = (list: LoginList): readonly LoginGroup[] =>
   ([...HARNESSES, 'both'] as readonly LoginScope[])
     .map(scope => ({
       scope,
-      title: scope === 'both' ? harnessesName(HARNESSES) : harnessName(scope),
+      title: scope === 'both' ? 'Works with both' : harnessName(scope),
       logins: list.logins.filter(login => scopeOfHarnesses(loginHarnesses(login)) === scope),
     }))
     .filter(group => group.logins.length > 0);

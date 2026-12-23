@@ -18,6 +18,7 @@
 import { RUNTIME_CHANNELS } from '@ferretry/core-ferrets/contract';
 import { HIDDEN_VALUE_TEXT } from '@ferretry/std/secret-reference';
 import { z } from 'zod';
+import { RuntimeLabelSchema } from '../label.ts';
 import { ApplyOutcomeSchema, DocumentSummarySchema, ProposalIdSchema, WriteOperationSchema } from './changes.ts';
 import {
   CLONE_SETTINGS_DOCS,
@@ -602,6 +603,8 @@ export const RuntimeViewSchema = z.strictObject({
   }),
   /** True when the owner typed the name: it is shown as typed, never as the words a generated name gets. */
   namedByOwner: z.literal(true).optional(),
+  /** The name the owner gave it (the file's `label`): shown first; the stored name stays its id. */
+  label: RuntimeLabelSchema.optional(),
   profile: NonEmptyStringSchema,
   stack: StackViewSchema,
   modelSet: RuntimeModelSetSchema,
@@ -734,6 +737,13 @@ export const AccountChangeSchema = z.discriminatedUnion('kind', [
     addAnother: z.boolean().optional(),
     /** The person typed the name (`fy runtime add`, a rename); absent: the app or an import made it. */
     namedByOwner: z.literal(true).optional(),
+    /** The name shown for the runtime; two runtimes may not show the same one. */
+    label: RuntimeLabelSchema.optional(),
+    /**
+     * Create only: start the runtime on this model. When it differs from the profile's, the daemon makes a model set and a
+     * profile named after the runtime in the same change and puts the runtime on them.
+     */
+    model: NonEmptyStringSchema.optional(),
   }),
   z.strictObject({ kind: z.literal('runtime.remove'), name: NonEmptyStringSchema }),
   /**
@@ -849,6 +859,8 @@ export const AccountChangeSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('runtime.enable'), name: NonEmptyStringSchema }),
   /** The Replies control: `default` removes the key, `typed` and `protocol` write it. Nothing else in the file moves. */
   z.strictObject({ kind: z.literal('runtime.channel'), name: NonEmptyStringSchema, channel: z.enum(RUNTIME_CHANNELS) }),
+  /** Name a runtime: `label` is the name shown; the file name stays its id. */
+  z.strictObject({ kind: z.literal('runtime.label'), name: NonEmptyStringSchema, label: RuntimeLabelSchema }),
   z.strictObject({
     kind: z.literal('machine.settings'),
     /**
