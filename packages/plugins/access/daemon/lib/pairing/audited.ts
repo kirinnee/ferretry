@@ -163,7 +163,7 @@ function newDeviceAlert(device: PairingGrant, machineName: string): PushNotifica
     eventKey: `${DEVICE_PAIRED_EVENT_PREFIX}${device.deviceId}`,
     kind: 'device-paired',
     title: host ? HOST_PAIRED_TITLE : DEVICE_PAIRED_TITLE,
-    body: `A ${host ? 'host' : 'device'} calling itself “${device.deviceName}” (${auditShortId(device.deviceId)}) was paired with ${machineName} ${over} on ${zonedWords(Date.parse(device.createdAt), 'America/Los_Angeles', true)}. If that was not you, ${host ? 'revoke it in Settings › Linked hosts' : 'remove it in Settings'}.`,
+    body: `A ${host ? 'host' : 'device'} calling itself “${device.deviceName}” (${auditShortId(device.deviceId)}) was paired with ${machineName} ${over} at ${zonedWords(Date.parse(device.createdAt), 'America/Los_Angeles', true)}. If that was not you, ${host ? 'revoke it in Settings › Linked hosts' : 'remove it in Settings'}.`,
     tag: `${DEVICE_PAIRED_EVENT_PREFIX}${device.deviceId}`,
     url: '/',
     count: 1,

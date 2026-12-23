@@ -24,7 +24,6 @@
 import {
   type AsksApiV2,
   type AskRef,
-  clipAtWord,
   clipText,
   type EndReason,
   type RequestMeta,
@@ -247,7 +246,7 @@ export class AskAhead implements RenewalGroup {
         item.loginId === undefined
           ? GROUP_WORDS[item.group]
           : `[Open this sign-in](/d/${machine}/settings/logins/logins#machines/${machine}/sign-ins/${encodeURIComponent(item.loginId)})`;
-      return `- ${clipAtWord(item.label, 60)}: ends about ${pacific(item.expiresAt)}. ${action}.`;
+      return `- ${item.label}: ends about ${pacific(item.expiresAt)}. ${action}.`;
     });
     const context = [
       ...lines,

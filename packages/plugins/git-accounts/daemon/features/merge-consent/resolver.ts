@@ -527,11 +527,39 @@ const TITLE_CHARS = 50;
 const inTitle = (who: string, what: string): string =>
   `${who} wants to merge ${clipAtWord(what, Math.max(12, TITLE_CHARS - who.length - ' wants to merge '.length))}`;
 
+/** What fits after "<who> wants to merge " in a title. */
+const roomFor = (who: string): number => Math.max(12, TITLE_CHARS - who.length - ' wants to merge '.length);
+
+/**
+ * The pull request as a title holds it: `owner/repo#12` while it fits, then `repo#12`, then the repo's name cut at a word; the
+ * number is never cut. The whole `owner/repo#12` is in the second line and the details.
+ */
+function placeInTitle(repo: string, number: number, room: number): string {
+  const tail = `#${String(number)}`;
+  const whole = `${repo}${tail}`;
+  if (whole.length <= room) return whole;
+  const name = repo.slice(repo.lastIndexOf('/') + 1);
+  if (name.length + tail.length <= room) return `${name}${tail}`;
+  return `${clipAtWord(name, Math.max(1, room - tail.length))}${tail}`;
+}
+
+/** The longest the first line of a question says. */
+const LINE_CHARS = 160;
+
+/** The first line of a merge question: what is approved, in full where it fits; the pull request's title gives way first. */
+function mergeWhy(prTitle: string, where: string): string {
+  const tail = ` in ${where}. Yes lets only this one merge through.`;
+  const room = LINE_CHARS - tail.length - 2;
+  const quoted = room >= 12 ? `“${clipAtWord(oneLine(prTitle, 300), Math.min(70, room))}”` : '';
+  const line = `${quoted}${tail}`.trim();
+  return line.length <= LINE_CHARS ? line : clipAtWord(line, LINE_CHARS);
+}
+
 function askOf(target: MergeTarget, where: string, who: string): RaiseInput {
   return {
     kind: 'yesno',
-    title: inTitle(who, where),
-    why: 'Yes lets this one merge go through; it covers nothing else.',
+    title: `${who} wants to merge ${placeInTitle(target.repo, target.number, roomFor(who))}`,
+    why: mergeWhy(target.title, where),
     context: [
       `Pull request: ${where}`,
       `Ferret: \`${target.ferret}\``,
@@ -546,12 +574,18 @@ function askOf(target: MergeTarget, where: string, who: string): RaiseInput {
 }
 
 /** The words of a direct push's question. They keep "wants to merge", which is how a restart finds the open ones again. */
+/** The first line of a direct push's question: the branch and the whole repository. */
+function pushWhy(repo: string, branch: string, gone: boolean): string {
+  const line = `No pull request: ${gone ? 'deletes' : 'pushes to'} ${branch} of ${repo}. Yes lets only this one ${gone ? 'deletion' : 'push'} through.`;
+  return line.length <= LINE_CHARS ? line : clipAtWord(line, LINE_CHARS);
+}
+
 function askOfPush(push: PushTarget, branch: string, who: string): RaiseInput {
   const gone = /^0+$/u.test(push.newSha);
   return {
     kind: 'yesno',
     title: inTitle(who, `by ${gone ? 'deleting' : 'pushing to'} ${branch}`),
-    why: 'Yes lets this one push go through; it covers nothing else.',
+    why: pushWhy(push.repo, branch, gone),
     context: [
       `A direct push, with no pull request, in ${push.repo}`,
       `Ferret: \`${push.ferret}\``,

@@ -2300,7 +2300,7 @@ describe('PushNewDeviceAlert (every other enrolled browser hears of a new device
     const [relayed, local] = sent.map(each => each.payload);
     should(relayed).containEql({ kind: 'device-paired', title: 'A new device was paired', url: '/', count: 1 });
     should(String(relayed?.body)).containEql('“Secret Phone”');
-    should(String(relayed?.body)).containEql('with workstation over the relay on Mon, Aug 3, 5:00 AM PDT');
+    should(String(relayed?.body)).containEql('with workstation over the relay at Mon, Aug 3, 5:00 AM PDT');
     should(String(local?.body)).containEql('with workstation on the local network at');
     should(relayed?.eventKey).equal(`device-paired:${FIRST_DEVICE_ID}`);
   });

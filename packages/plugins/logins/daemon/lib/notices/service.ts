@@ -275,7 +275,7 @@ export class LoginNotices {
         asks,
         key,
         latest,
-        { subject: endedSubject(row), why: endedWhy(row), context: endedContext(reason) },
+        { subject: endedSubject(row), why: endedWhy(row), context: endedContext(row, reason) },
         BLOCKING_URGENCY,
         ENDED_HOW_TO_RESOLVE,
       );

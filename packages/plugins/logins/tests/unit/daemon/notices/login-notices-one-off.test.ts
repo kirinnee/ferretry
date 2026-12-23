@@ -229,6 +229,8 @@ describe('a login label cut for the title never splits a character or a word', (
       const shown = await w.asks.show(open?.id as never);
       expect(shown?.title.endsWith(' needs signing in again')).toBe(true);
       expect(shown?.title.length).toBeLessThanOrEqual(50);
+      // The whole name is the first line of the details, so two logins that differ only at the end stay apart.
+      expect(shown?.context?.split('\n')[0]).toBe(`Sign-in: ${label}`);
       expect(shown?.title.isWellFormed()).toBe(true);
       expect(w.made[0]?.title.isWellFormed()).toBe(true);
       expect(await w.open(oneOffKey(key))).toBeDefined();

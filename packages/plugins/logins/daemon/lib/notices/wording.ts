@@ -6,6 +6,9 @@ import type { LoginNoticeRow } from './types.ts';
 /** The owner's zone for a day and time in these words: what every notice here already used. */
 const ZONE = 'America/Los_Angeles';
 
+/** The whole name, as the first line of the details: two logins whose names differ only at the end stay apart. */
+const whole = (row: Pick<LoginNoticeRow, 'id' | 'label'>): string => `Sign-in: ${row.label ?? row.id}`;
+
 /** A login's name as a title holds it: cut at a word, so the title itself is never cut. */
 const name = (row: Pick<LoginNoticeRow, 'id' | 'label'>, room: number): string => clipAtWord(row.label ?? row.id, room);
 
@@ -40,8 +43,8 @@ export function endedWhy(row: Pick<LoginNoticeRow, 'waiting'>): string {
 }
 
 /** The details, one point per line: why it ended, and what happens to the ferrets waiting. */
-export function endedContext(reason: LoginEndedReason): string {
-  return [REASON[reason], 'Ferrets waiting for it carry on by themselves once it works again.'].join('\n');
+export function endedContext(row: Pick<LoginNoticeRow, 'id' | 'label'>, reason: LoginEndedReason): string {
+  return [whole(row), REASON[reason], 'Ferrets waiting for it carry on by themselves once it works again.'].join('\n');
 }
 
 export const ENDED_HOW_TO_RESOLVE =
@@ -55,6 +58,7 @@ export function restoredWords(row: Pick<LoginNoticeRow, 'id' | 'label'>, resumed
       resumed !== undefined && resumed > 0
         ? `Nothing to do. ${ferrets(resumed)} ${resumed === 1 ? 'carries' : 'carry'} on.`
         : 'Nothing to do. It works again.',
+    context: whole(row),
   };
 }
 
@@ -64,6 +68,7 @@ export function subscriptionReminder(row: Pick<LoginNoticeRow, 'id' | 'label'>, 
     subject: `${name(row, 30)}'s sign-in ends soon`,
     why: `Sign it in again before ${zonedWords(endMs, ZONE, true)} so ferrets are not interrupted.`,
     context: [
+      whole(row),
       'A Claude subscription sign-in lasts about four weeks and cannot be renewed.',
       'Sign it in again in Settings › Logins.',
     ].join('\n'),
@@ -74,8 +79,10 @@ export function tokenReminder(row: Pick<LoginNoticeRow, 'id' | 'label'>, endMs: 
   return {
     subject: `${name(row, 30)}'s token ends soon`,
     why: `Make a new token before ${zonedWords(endMs, ZONE, true)} so ferrets are not interrupted.`,
-    context: ['A 1-year token cannot be renewed.', 'Sign it in again in Settings › Logins to make a new one.'].join(
-      '\n',
-    ),
+    context: [
+      whole(row),
+      'A 1-year token cannot be renewed.',
+      'Sign it in again in Settings › Logins to make a new one.',
+    ].join('\n'),
   };
 }
