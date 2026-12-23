@@ -104,14 +104,19 @@ export function TimePanel({
     setVisit(undefined);
     timeHow.write(next);
   };
+  const [left, setFilters] = useState<Filters>(startFilters);
   const [jumpNote, setJumpNote] = useState<{ readonly text: string; readonly where: 'waits' | 'chart' } | undefined>(
     undefined,
   );
   const LEFT_OUT = 'This one is left out by the filter.';
+  // the note is about the filter as it was: a change of the filter takes it away
+  const setLeft = useCallback((next: Filters): void => {
+    setFilters(next);
+    setJumpNote(undefined);
+  }, []);
   // The last jump the chart has acted on: a jump is made once, and a chart drawn again later (Token cost and back, a closed section
   // opened) never pulls the focus to it again.
   const [lit, setLit] = useState(0);
-  const [left, setLeft] = useState<Filters>(startFilters);
   // A closed Timeline is not drawn and reads nothing: its finer read, and the exact sum, wait until it is open.
   const timelineDrawn = useFoldDrawn(TIME_FOLD_PAGE, 'timeline');
   const whereDrawn = useFoldDrawn(TIME_FOLD_PAGE, 'where');
@@ -231,10 +236,6 @@ export function TimePanel({
     setReveal(previous => ({ key: `call:${String(tapped.row.offset)}`, n: (previous?.n ?? 0) + 1 }));
     setTapped(undefined);
   }, [tapped, read, left]);
-  // the note is about the filter as it was: a change of the filter takes it away
-  useEffect(() => {
-    setJumpNote(undefined);
-  }, [left]);
   const workspace = useFerretWorkspace();
   const openContext = workspace?.shows('context') === true ? () => workspace.showPanel('context') : undefined;
   const showTurn = (turn: TimeTurn): void => {
