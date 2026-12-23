@@ -1,57 +1,51 @@
 /**
- * The `sh` that pins a ferret's PATH, run for real (no Codex): what it hands the program it execs, when it hands nothing, and
- * the links it makes. The program it execs is `printf`, which prints each word on its own line.
+ * The `sh` that pins a ferret's PATH, and the two `apply_patch` files it puts first, run for real (no Codex): what the launch
+ * hands the program it execs, when it hands nothing, and how a shim calls a program that is a plain program, a nix-like script
+ * or an npm-like script. The program a launch execs here is `printf`, which prints each word on its own line.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PANE_PATH_WORDS, panePathFolder, panePathLaunchPrefix, panePathLines } from '../../daemon/lib/pane-path.ts';
+import {
+  APPLY_PATCH_SHIMS,
+  PANE_PATH_WORDS,
+  applyPatchShim,
+  panePathFolder,
+  panePathLaunchPrefix,
+  panePathLines,
+  shimRefusal,
+} from '../../daemon/lib/pane-path.ts';
 
 const PRINTF = Bun.which('printf') ?? '/usr/bin/printf';
 
 describe('the PATH pin, run for real', () => {
   let root: string;
-  let script: string;
-  /** A real executable that is not a script: the one the links point at. */
-  const real = process.execPath;
-  const run = (home: string, executable: string, path: string | undefined) => {
-    const words = [...panePathLaunchPrefix(home, executable), PRINTF, '%s\n', 'word'];
+  const run = (home: string, path: string | undefined) => {
+    const words = [...panePathLaunchPrefix(home), PRINTF, '%s\n', 'word'];
     const done = Bun.spawnSync(words, {
       env: path === undefined ? {} : { PATH: path },
       stdout: 'pipe',
       stderr: 'pipe',
     });
-    return { code: done.exitCode, lines: done.stdout.toString().split('\n').filter(Boolean) };
+    return {
+      code: done.exitCode,
+      lines: done.stdout.toString().split('\n').filter(Boolean),
+      err: done.stderr.toString(),
+    };
   };
 
   beforeAll(() => {
     root = mkdtempSync(join(tmpdir(), 'fy-pane-path-'));
-    script = join(root, 'a-script');
-    writeFileSync(script, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   });
   afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-  test("a safe PATH becomes one -c pair: the links' folder first, then the pane's PATH, and the links point at the program", () => {
+  test("a safe PATH becomes one -c pair: the shims' folder first, then the pane's PATH", () => {
     const home = join(root, 'safe');
-    mkdirSync(home);
     const pane = '/opt/own/bin:/usr/bin:/bin:/a b/c';
-    const { code, lines } = run(home, real, pane);
+    const { code, lines } = run(home, pane);
     expect(code).toBe(0);
     expect(lines).toEqual(['word', '-c', `shell_environment_policy.set.PATH='${panePathFolder(home)}:${pane}'`]);
-    for (const name of ['apply_patch', 'applypatch', 'codex-linux-sandbox']) {
-      expect(readlinkSync(join(panePathFolder(home), name))).toBe(real);
-    }
-  });
-
-  test('the links are made anew at every launch, pointing at the program started now', () => {
-    const home = join(root, 'again');
-    mkdirSync(home);
-    run(home, real, '/usr/bin:/bin');
-    const other = join(root, 'other-binary');
-    writeFileSync(other, Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0, 0, 0, 0]), { mode: 0o755 });
-    run(home, other, '/usr/bin:/bin');
-    expect(readlinkSync(join(panePathFolder(home), 'apply_patch'))).toBe(other);
   });
 
   for (const [name, path] of [
@@ -60,34 +54,16 @@ describe('the PATH pin, run for real', () => {
     ['a PATH with a backslash', '/usr/bin:/a\\b'],
     ['a PATH with a line break', '/usr/bin:/a\nb'],
   ] as const)
-    test(`${name} pins nothing: the program runs with its own words only`, () => {
-      const home = join(root, `refused-${name.replaceAll(' ', '-')}`);
-      mkdirSync(home);
-      const { code, lines } = run(home, real, path);
+    test(`${name} pins nothing, the program runs with its own words only, and the pane says so`, () => {
+      const { code, lines, err } = run(join(root, 'refused'), path);
       expect(code).toBe(0);
       expect(lines).toEqual(['word']);
+      expect(err).toContain('PATH was not pinned');
     });
-
-  test('a program that is a script (a wrapper) gets no links and pins nothing', () => {
-    const home = join(root, 'script');
-    mkdirSync(home);
-    const { lines } = run(home, script, '/usr/bin:/bin');
-    expect(lines).toEqual(['word']);
-    expect(existsSync(panePathFolder(home))).toBe(false);
-  });
-
-  test('a folder that cannot be made pins nothing', () => {
-    const blocked = join(root, 'blocked');
-    writeFileSync(blocked, 'a file where the home should be');
-    const { lines } = run(blocked, real, '/usr/bin:/bin');
-    expect(lines).toEqual(['word']);
-    expect(lstatSync(blocked).isFile()).toBe(true);
-  });
 
   test('the protocol pane lines leave the same value in fy_pp, and the same words come out of it', () => {
     const home = join(root, 'protocol');
-    mkdirSync(home);
-    const lines = panePathLines(`'${panePathFolder(home)}'`, `'${real}'`);
+    const lines = panePathLines(`'${panePathFolder(home)}'`);
     const done = Bun.spawnSync(['sh', '-c', [...lines, `${PRINTF} '%s\\n' x ${PANE_PATH_WORDS} y`].join('\n')], {
       env: { PATH: '/usr/bin:/bin' },
       stdout: 'pipe',
@@ -98,5 +74,105 @@ describe('the PATH pin, run for real', () => {
       `shell_environment_policy.set.PATH='${panePathFolder(home)}:/usr/bin:/bin'`,
       'y',
     ]);
+  });
+
+  test('a folder or a program that cannot sit in a PATH value or a shim is refused with a sentence', () => {
+    expect(shimRefusal('/home/f1/fy-path', '/opt/bin/codex')).toBeUndefined();
+    expect(shimRefusal('/home/f:1/fy-path', '/opt/bin/codex')).toContain('folder');
+    expect(shimRefusal('relative/fy-path', '/opt/bin/codex')).toContain('folder');
+    expect(shimRefusal('/home/f1/fy-path', "/opt/it's/codex")).toContain('Codex program');
+    expect(shimRefusal('/home/f1/fy-path', 'codex')).toContain('Codex program');
+  });
+});
+
+describe('the apply_patch shims, through a plain program, a nix-like script and an npm-like script', () => {
+  let root: string;
+  /** What the stand-in Codex prints for each way of calling it: each word between brackets, then its exit code is the shim's. */
+  const recorder = (path: string, exitWith = 0): string => {
+    writeFileSync(
+      path,
+      [
+        '#!/bin/sh',
+        'for w in "$@"; do printf "[%s]" "$w"; done; echo',
+        exitWith === 0 ? 'exit 0' : `echo "bad patch" >&2; exit ${exitWith}`,
+        '',
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+    return path;
+  };
+  const programs: Record<string, (plain: string) => string> = {
+    'a plain program': plain => plain,
+    'a nix-like script': plain => {
+      const wrapper = `${plain}.nix`;
+      writeFileSync(wrapper, `#!/bin/sh -e\nexport SOME_WRAPPER_VAR=1\nexec '${plain}' "$@"\n`, { mode: 0o755 });
+      return wrapper;
+    },
+    'an npm-like script': plain => {
+      const wrapper = `${plain}.npm`;
+      writeFileSync(wrapper, `#!/usr/bin/env sh\n# the launcher's own checks\nexec '${plain}' "$@"\n`, { mode: 0o755 });
+      return wrapper;
+    },
+  };
+
+  const shimFor = (program: string): string => {
+    const file = `${program}.apply_patch`;
+    writeFileSync(file, applyPatchShim(program));
+    chmodSync(file, 0o755);
+    return file;
+  };
+  const call = (shim: string, args: string[], stdin?: string) => {
+    const done = Bun.spawnSync([shim, ...args], {
+      stdin: stdin === undefined ? 'ignore' : new TextEncoder().encode(stdin),
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    return { code: done.exitCode, out: done.stdout.toString(), err: done.stderr.toString() };
+  };
+
+  beforeAll(() => {
+    root = mkdtempSync(join(tmpdir(), 'fy-shim-'));
+    mkdirSync(join(root, 'bin'));
+  });
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+  test('the shims are named for what a command types', () => {
+    expect([...APPLY_PATCH_SHIMS]).toEqual(['apply_patch', 'applypatch']);
+  });
+
+  for (const [what, wrap] of Object.entries(programs)) {
+    const plain = (): string => recorder(join(root, 'bin', `codex-${what.replaceAll(' ', '-')}`));
+
+    test(`${what}: a patch as the argument reaches Codex's hidden argument whole`, () => {
+      const program = wrap(plain());
+      const patch = '*** Begin Patch\n*** Update File: a b.txt\n@@\n-it\'s "x" $HOME `y`\n+z\n*** End Patch\n';
+      const { code, out } = call(shimFor(program), [patch]);
+      expect(code).toBe(0);
+      expect(out).toBe(`[--codex-run-as-apply-patch][${patch}]\n`);
+    });
+
+    test(`${what}: a patch on standard input (a heredoc) keeps its last newline, and no argument is needed`, () => {
+      const program = wrap(plain());
+      const patch = '*** Begin Patch\n*** Update File: a.txt\n@@\n-a\n+b\n*** End Patch\n';
+      const { code, out } = call(shimFor(program), [], patch);
+      expect(code).toBe(0);
+      expect(out).toBe(`[--codex-run-as-apply-patch][${patch}]\n`);
+    });
+
+    test(`${what}: Codex's own exit code and error text come back untouched`, () => {
+      const program = wrap(recorder(join(root, 'bin', `bad-${what.replaceAll(' ', '-')}`), 7));
+      const { code, err } = call(shimFor(program), ['nonsense']);
+      expect(code).toBe(7);
+      expect(err).toContain('bad patch');
+    });
+  }
+
+  test('a patch larger than one command argument can hold is refused with a sentence, never cut', () => {
+    const program = recorder(join(root, 'bin', 'codex-big'));
+    const big = `${'x'.repeat(140_000)}\n`;
+    const { code, err, out } = call(shimFor(program), [], big);
+    expect(code).toBe(1);
+    expect(err).toContain('larger than one command argument can hold');
+    expect(out).toBe('');
   });
 });

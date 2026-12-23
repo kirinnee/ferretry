@@ -19,7 +19,15 @@ import {
   remoteAddress,
   shellQuote,
 } from '../../lib/app-server/launch.ts';
-import { panePathLaunchPrefix, panePathLines, panePathFolder } from '../../lib/pane-path.ts';
+import {
+  APPLY_PATCH_SHIMS,
+  PANE_PATH_FOLDER_NAME,
+  applyPatchShim,
+  panePathFolder,
+  panePathLaunchPrefix,
+  panePathLines,
+  shimRefusal,
+} from '../../lib/pane-path.ts';
 import { pinnedLaunchPrefix } from '../../lib/pinned.ts';
 import {
   finishLaunchSettings,
@@ -85,6 +93,53 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
    * code cannot add to. Both are ALWAYS set, so a value the pane's own environment already carries can never decide where
    * Codex keeps its databases: `codex queue` reaches the running TUI only through one of them.
    */
+  /**
+   * Whether this launch pins the ferret's PATH over Codex's shell snapshot (`lib/pane-path.ts`), and ONE log line that says which and
+   * why not. Only where ANOTHER `fy` lies in a usual place (file looks), never over a PATH the chosen settings name, and only when the
+   * two small `apply_patch` files could be written into the ferret's home; anything else leaves the launch byte for byte as it was.
+   * What only the pane knows (a PATH that cannot be one TOML literal) is said by the pane.
+   */
+  const pinsPath = async (
+    spec: LaunchSpec,
+    executable: string,
+    items: ReadonlyMap<string, SettingsItem>,
+  ): Promise<boolean> => {
+    if (options.anotherFy === undefined) return false;
+    const place = await options.anotherFy.where();
+    if (place === undefined) {
+      kernel.log.debug('Codex ferret PATH not pinned: no other fy in a usual place', { ferret: spec.ferret });
+      return false;
+    }
+    const why = async (): Promise<string | undefined> => {
+      if (settingsNamePath(items)) return 'the chosen settings name shell_environment_policy.set.PATH';
+      const refusal = shimRefusal(panePathFolder(spec.home), executable);
+      if (refusal !== undefined) return refusal;
+      try {
+        const home = await ensureHome(spec);
+        const folder = home.resolve(PANE_PATH_FOLDER_NAME);
+        if (!folder.ok) return `the folder for the shims could not be placed: ${folder.error}`;
+        await home.makeDirectory(folder.value, { mode: 0o700 });
+        for (const name of APPLY_PATCH_SHIMS) {
+          const file = home.resolve(`${PANE_PATH_FOLDER_NAME}/${name}`);
+          if (!file.ok) return `the shim ${name} could not be placed: ${file.error}`;
+          await home.writeText(file.value, applyPatchShim(executable), { mode: 0o755 });
+        }
+        return undefined;
+      } catch (error) {
+        return `the shims could not be written (${error instanceof Error ? error.message : 'unknown'})`;
+      }
+    };
+    const reason = await why();
+    if (reason === undefined)
+      kernel.log.info('Codex ferret PATH pinned: another fy lies in a usual place', { ferret: spec.ferret, place });
+    else
+      kernel.log.info(`Codex ferret PATH NOT pinned although another fy lies in a usual place: ${reason}`, {
+        ferret: spec.ferret,
+        place,
+      });
+    return reason === undefined;
+  };
+
   const command = async (
     spec: LaunchSpec,
     executable: string,
@@ -106,10 +161,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     } catch {
       /* unknown capability: omit the optional hook overlay */
     }
-    // Where ANOTHER `fy` lies in a usual place (file looks only), the ferret's commands get the pane's PATH pinned over Codex's shell
-    // snapshot, which would otherwise put that `fy` first (`lib/pane-path.ts`). Nowhere else, and never over a PATH the chosen settings
-    // name: the launch is then byte for byte what it was.
-    const pinPath = !settingsNamePath(items) && (await options.anotherFy?.found()) === true;
+    const pinPath = await pinsPath(spec, executable, items);
     // The ONE builder, for the TUI and (through its configuration overrides) for the app-server of a protocol launch.
     const argv = buildCodexLaunchArgv({
       executable,
@@ -147,7 +199,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
       `CODEX_SQLITE_HOME=${sqliteHome}`,
       // Ferretry's own copy needs its `codex-path` (rg, ...) first on PATH, as Codex's npm launcher puts it; no other copy does.
       ...pinnedLaunchPrefix(executable),
-      ...(pinPath && workspace === undefined ? panePathLaunchPrefix(spec.home, executable) : []),
+      ...(pinPath && workspace === undefined ? panePathLaunchPrefix(spec.home) : []),
       ...(workspace === undefined
         ? argv
         : protocolPaneCommand({
@@ -155,9 +207,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
             serverArgv: argv,
             home: spec.home,
             serverOverrides: codexCorrelationServerArguments(spec.home, workspace.roots),
-            ...(pinPath
-              ? { panePath: panePathLines(shellQuote(panePathFolder(spec.home)), shellQuote(executable)) }
-              : {}),
+            ...(pinPath ? { panePath: panePathLines(shellQuote(panePathFolder(spec.home))) } : {}),
           })),
     ];
   };

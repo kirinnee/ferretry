@@ -276,7 +276,7 @@ export default implementDaemon(manifest, {
       kernel,
       uncommitted,
       // Where another `fy` lies in a usual place, a launch pins the ferret's PATH over Codex's shell snapshot (`lib/pane-path.ts`).
-      anotherFy: new AnotherFy(host, kernel.log),
+      anotherFy: new AnotherFy(host),
       protocol: {
         threads: protocolThreads,
         liveReplies: () => liveRepliesOn(kernel),

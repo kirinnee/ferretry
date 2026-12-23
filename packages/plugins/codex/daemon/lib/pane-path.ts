@@ -12,49 +12,94 @@
  * THE VALUE IS LITERAL. Codex does not expand `$PATH` in it, and the plugin cannot read the pane's `PATH` (the Vault's
  * environment is an opaque handle), so the value is read by `sh` where the pane starts, from the `PATH` the pane really has.
  *
- * ITS PRICE, AND THE ANSWER. An explicit `PATH` also stops Codex from putting its OWN folders in front again: `apply_patch`,
- * `applypatch` and `codex-linux-sandbox` (a folder with a random name Codex makes at every start) are no longer found when a
- * command names them. So the value starts with a folder Ferretry keeps in the ferret's home, holding links with those names to
- * the Codex executable (Codex dispatches on the name it was started as, which is all its own folder is). `rg` is still put back
- * by Codex itself (measured). Only a real executable gets the links: a wrapper script would run the wrong program under those
- * names, and then the launch is left exactly as it was.
+ * ITS PRICE, AND THE ANSWER. An explicit `PATH` also stops Codex from putting its OWN folder in front again (a folder with a
+ * random name it makes at every start, holding `apply_patch`, `applypatch` and `codex-linux-sandbox`), so a command that names
+ * `apply_patch` would no longer be found. The value therefore starts with a folder Ferretry keeps in the ferret's home, holding
+ * two small `sh` files, `apply_patch` and `applypatch`, that run THE CODEX THE LAUNCH STARTS, by its absolute path, with Codex's
+ * own `--codex-run-as-apply-patch` argument. That works whatever the program is (a plain binary, a nix wrapper script, an npm
+ * script) and links to nothing. `codex-linux-sandbox` and `bwrap` are not shimmed: Codex finds them by its own path, not by
+ * the command's `PATH` (measured with a workspace-write ferret). `rg` is still put back by Codex itself (measured). A patch
+ * larger than one command argument can hold (128 KiB on Linux) is refused with a sentence, never cut.
  *
  * ONLY WHERE IT HELPS. The pin also drops the folders a person's `.zshrc` adds (a version manager's), so it is made only where
  * `adapters/another-fy.ts` found another `fy` in a usual place; everywhere else the launch is byte for byte what it was, and a
  * `shell_environment_policy.set.PATH` the chosen settings name is the person's (`settingsNamePath`).
  *
- * NOTHING GUESSED. A `PATH` that is empty or holds a quote, a backslash or a line break (it could not be written as one TOML
- * literal), a folder that cannot be made, a link that cannot be made: no flag, the launch is today's.
+ * NEVER SILENT. The launch says in one log line whether it pinned and, when it did not, why. What only the pane knows (a `PATH`
+ * holding a quote, a backslash or a line break cannot be one TOML literal) is said by the pane itself, on its own error output.
  */
-/** The folder, inside the ferret's Codex home, that holds the links. */
+
+/** The folder, inside the ferret's Codex home, that holds the shims. */
 const PANE_PATH_FOLDER = 'fy-path';
 
-/** The names Codex's own arg0 folder holds: each is the Codex executable started under that name. */
+/** The shims' names: what a command types to apply a patch. */
+export const APPLY_PATCH_SHIMS = ['apply_patch', 'applypatch'] as const;
+
+/**
+ * The three names Codex puts in its own arg0 folder. Two are shimmed above; `codex-linux-sandbox` is found by Codex's own path.
+ * The SIT with the real pinned Codex compares this list with what Codex really makes, so a name it renames or adds turns red.
+ */
 export const CODEX_ARG0_NAMES = ['apply_patch', 'applypatch', 'codex-linux-sandbox'] as const;
 
-/** Where the links go, for a ferret's Codex home. */
+/** Where the shims go, for a ferret's Codex home. */
 export const panePathFolder = (home: string): string => `${home}/${PANE_PATH_FOLDER}`;
+
+/** The name of the folder inside the home (for the writer, which resolves names inside a root). */
+export const PANE_PATH_FOLDER_NAME = PANE_PATH_FOLDER;
+
+/** What a path must not hold to be written inside single quotes, in a `PATH` value or a shim: a quote, a backslash, a line break, `:`. */
+const UNSAFE_PATH_WORD = /['\\\r\n:]/u;
+
+/** The sentence that says why `folder` and `executable` cannot be used, or `undefined` when they can. */
+export function shimRefusal(folder: string, executable: string): string | undefined {
+  if (!folder.startsWith('/') || UNSAFE_PATH_WORD.test(folder))
+    return "the ferret's folder for the shims holds a character that cannot sit in a PATH value";
+  if (!executable.startsWith('/') || /['\r\n]/u.test(executable))
+    return 'the Codex program is not one plain absolute path';
+  return undefined;
+}
+
+/** The longest patch one command argument can hold on Linux (`MAX_ARG_STRLEN`), less a margin: bytes. */
+const LARGEST_PATCH_BYTES = 131_000;
+
+/**
+ * The text of one shim. The patch comes from the first argument or, with none, from standard input with its last newline kept
+ * (`$(...)` strips trailing newlines, so one character is added and taken off again). Everything is quoted; the Codex program is
+ * the one word spliced in, checked by {@link shimRefusal}.
+ */
+export function applyPatchShim(executable: string): string {
+  return [
+    '#!/bin/sh',
+    "# Written by Ferretry for this ferret: Codex's own apply_patch for a command typed in a shell.",
+    `if [ "$#" -gt 0 ]; then exec '${executable}' --codex-run-as-apply-patch "$1"; fi`,
+    'p=$(cat; printf x)',
+    'p=${p%x}',
+    'n=$(printf %s "$p" | wc -c)',
+    `if [ "$n" -gt ${LARGEST_PATCH_BYTES} ]; then`,
+    "  echo 'apply_patch: this patch is larger than one command argument can hold (128 KiB); apply it in smaller pieces' >&2",
+    '  exit 1',
+    'fi',
+    `exec '${executable}' --codex-run-as-apply-patch "$p"`,
+    '',
+  ].join('\n');
+}
 
 /** Whether `value` may sit unescaped in a `sh` single-quoted TOML literal: no quote, no backslash, no line break. */
 const SAFE = "*\\'*|*\\\\*|*'\n'*|*'\r'*";
 
 /**
- * The `sh` lines that leave `fy_pp` holding the `-c` value (or empty). `folder` and `executable` are `sh` words
- * (already quoted, or `"$1"`), so a path is never spliced into the script text by this function.
+ * The `sh` lines that leave `fy_pp` holding the `-c` value (or empty, with a sentence on the error output when the pane's
+ * `PATH` cannot be written as one literal). `folder` is a `sh` word (already quoted, or `"$1"`), so a path is never spliced
+ * into the script text by this function.
  */
-export function panePathLines(folder: string, executable: string): readonly string[] {
+export function panePathLines(folder: string): readonly string[] {
   return [
     'fy_pp=',
-    `fy_pd=${folder}; fy_px=${executable}`,
-    // A script starts with `#!`: a wrapper (nix, a launcher) would run the wrong program under the arg0 names.
-    `if [ "$(head -c 2 "$fy_px" 2>/dev/null)" != '#!' ] && mkdir -p "$fy_pd" 2>/dev/null; then`,
-    '  fy_ok=1',
-    `  for fy_n in ${CODEX_ARG0_NAMES.join(' ')}; do ln -sfn "$fy_px" "$fy_pd/$fy_n" 2>/dev/null || fy_ok=; done`,
-    '  case "$PATH" in',
-    `    ''|${SAFE}) fy_ok= ;;`,
-    '  esac',
-    `  [ -z "$fy_ok" ] || fy_pp="shell_environment_policy.set.PATH='$fy_pd:$PATH'"`,
-    'fi',
+    `fy_pd=${folder}`,
+    'case "$PATH" in',
+    `  ''|${SAFE}) echo "Ferretry: this ferret's PATH was not pinned: the PATH holds a quote, a backslash or a line break, or is empty" >&2 ;;`,
+    `  *) fy_pp="shell_environment_policy.set.PATH='$fy_pd:$PATH'" ;;`,
+    'esac',
   ];
 }
 
@@ -64,9 +109,9 @@ export const PANE_PATH_WORDS = '${fy_pp:+-c "$fy_pp"}';
 /**
  * The command words that run the rest with the pane's `PATH` pinned (see the file header), for a typed launch. Put AFTER the
  * words that set the pane's `PATH` (the pinned copy's `codex-path` prefix), so the value read is the one Codex's own children
- * would have had. `sh` takes the folder and the executable as its first two arguments, so no path is spliced into the script.
+ * would have had. `sh` takes the folder as its first argument, so no path is spliced into the script.
  */
-export function panePathLaunchPrefix(home: string, executable: string): readonly string[] {
-  const script = [...panePathLines('"$1"', '"$2"'), 'shift 2', `exec "$@" ${PANE_PATH_WORDS}`].join('\n');
-  return ['sh', '-c', script, 'fy-codex', panePathFolder(home), executable];
+export function panePathLaunchPrefix(home: string): readonly string[] {
+  const script = [...panePathLines('"$1"'), 'shift', `exec "$@" ${PANE_PATH_WORDS}`].join('\n');
+  return ['sh', '-c', script, 'fy-codex', panePathFolder(home)];
 }

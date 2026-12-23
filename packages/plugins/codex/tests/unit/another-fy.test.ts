@@ -3,7 +3,6 @@ import { AnotherFy } from '../../daemon/adapters/another-fy.ts';
 
 /** A machine of files: `real` maps a path to the file it reaches; only the paths listed there are runnable. */
 const machine = (input: { own?: string; home?: string; real: Record<string, string>; fail?: boolean }) => {
-  const logs: string[] = [];
   const host = {
     resolve: async (name: string) => (name === 'fy' ? input.own : undefined),
     environment: async () => input.home,
@@ -13,28 +12,26 @@ const machine = (input: { own?: string; home?: string; real: Record<string, stri
     },
     realpath: async (path: string) => input.real[path] ?? path,
   };
-  return { subject: new AnotherFy(host, { info: message => void logs.push(message) }), logs };
+  return { subject: new AnotherFy(host) };
 };
 
 describe('another fy in a usual place', () => {
   test('a different file in a usual place is another fy, and the place is said', async () => {
-    const { subject, logs } = machine({
+    const { subject } = machine({
       own: '/pane/bin/fy',
       home: '/home/p',
       real: { '/pane/bin/fy': '/real/fy5', '/home/p/.local/bin/fy': '/real/fy4' },
     });
     expect(await subject.where()).toBe('~/.local/bin');
-    expect(logs).toHaveLength(1);
   });
 
   test("the pane's own fy, reached through a usual place by a link, is not another", async () => {
-    const { subject, logs } = machine({
+    const { subject } = machine({
       own: '/pane/bin/fy',
       home: '/home/p',
       real: { '/pane/bin/fy': '/real/fy5', '/home/p/bin/fy': '/real/fy5', '/usr/local/bin/fy': '/real/fy5' },
     });
-    expect(await subject.found()).toBe(false);
-    expect(logs).toHaveLength(0);
+    expect(await subject.where()).toBeUndefined();
   });
 
   test('a second fy outside the usual places is not looked for', async () => {
@@ -43,22 +40,22 @@ describe('another fy in a usual place', () => {
       home: '/home/p',
       real: { '/pane/bin/fy': '/real/fy5', '/elsewhere/fy': '/real/fy4' },
     });
-    expect(await subject.found()).toBe(false);
+    expect(await subject.where()).toBeUndefined();
   });
 
   test('every doubt is a no: no own fy, no home for a ~ place, a failed look', async () => {
-    expect(await machine({ home: '/home/p', real: { '/usr/local/bin/fy': '/x' } }).subject.found()).toBe(false);
+    expect(await machine({ home: '/home/p', real: { '/usr/local/bin/fy': '/x' } }).subject.where()).toBeUndefined();
     expect(
-      await machine({ own: '/pane/bin/fy', real: { '/pane/bin/fy': '/a', '/home/p/bin/fy': '/b' } }).subject.found(),
-    ).toBe(false);
+      await machine({ own: '/pane/bin/fy', real: { '/pane/bin/fy': '/a', '/home/p/bin/fy': '/b' } }).subject.where(),
+    ).toBeUndefined();
     expect(
       await machine({
         own: '/pane/bin/fy',
         home: '/home/p',
         real: { '/usr/local/bin/fy': '/b' },
         fail: true,
-      }).subject.found(),
-    ).toBe(false);
+      }).subject.where(),
+    ).toBeUndefined();
   });
 
   test('a place that holds no home-relative name still counts without a home', async () => {
