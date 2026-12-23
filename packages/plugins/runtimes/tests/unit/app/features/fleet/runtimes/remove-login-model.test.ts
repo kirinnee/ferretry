@@ -52,6 +52,46 @@ describe('moveTargets', () => {
   });
 });
 
+describe('moveTargets: the same kind only', () => {
+  const key = (id: string, preset: string | undefined, extra: Record<string, unknown> = {}) =>
+    credential({
+      id,
+      store: 'environment',
+      environment: {
+        ...(preset === undefined
+          ? {}
+          : { preset: { id: preset, label: preset, docs: 'https://example.test/' + preset } }),
+        variables: [],
+        quotaSource: 'zai-coding-plan',
+        missingSecrets: [],
+        test: { available: false, reason: 'No test.' },
+      },
+      ...extra,
+    });
+  const ids = (from: string, ...all: ReturnType<typeof credential>[]) =>
+    moveTargets(runtime({ name: 'r' }), logins(...all), from, login => login.id).map(target => target.id);
+
+  it('a runtime on a sign-in is offered sign-ins, never a key of another company (ready though it is)', () => {
+    expect(
+      ids('signin', credential({ id: 'signin' }), credential({ id: 'other-signin' }), key('zai-key', 'zai')),
+    ).toEqual(['other-signin']);
+  });
+
+  it('a runtime on a key is offered only a key made from the same preset, never a sign-in or a key without a preset', () => {
+    expect(
+      ids(
+        'zai-1',
+        key('zai-1', 'zai'),
+        key('zai-2', 'zai'),
+        key('kimi-1', 'kimi'),
+        key('bare', undefined),
+        credential({ id: 'signin' }),
+      ),
+    ).toEqual(['zai-2']);
+    expect(ids('bare', key('bare', undefined), key('bare-2', undefined))).toEqual([]);
+  });
+});
+
 describe('removalChange and losesDefault', () => {
   const rows = [runtime({ name: 'a' }), runtime({ name: 'b' })];
   const choices = new Map([

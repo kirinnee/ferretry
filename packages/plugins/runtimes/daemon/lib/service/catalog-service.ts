@@ -1207,9 +1207,23 @@ export class FleetCatalogService {
     const targets = [...new Set(Object.values(change.switchRuntimes ?? {}))];
     if (targets.length === 0) return;
     const logins = (await this.deps.credentials.list()).logins;
+    const from = logins.find(candidate => candidate.id === change.id);
     for (const to of targets) {
       const login = logins.find(candidate => candidate.id === to);
       if (login === undefined) continue;
+      // The same kind: both sign-ins, or both keys made from the same preset. Another company's list of models can differ.
+      const keys = [from, login].filter(each => each?.store === 'environment');
+      const presets = keys.map(each => each?.environment?.preset?.id);
+      const sameKind =
+        from === undefined ||
+        keys.length === 0 ||
+        (keys.length === 2 && presets[0] !== undefined && presets[0] === presets[1]);
+      if (!sameKind) {
+        throw new FleetCatalogRefusal(
+          'fleet_change_refused',
+          `login ${to} is from another company, so its models can differ. Pick a login of the same kind, or remove the runtime with this one.`,
+        );
+      }
       if (login.disabled !== undefined) {
         throw new FleetCatalogRefusal(
           'fleet_change_refused',

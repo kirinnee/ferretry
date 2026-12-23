@@ -168,4 +168,31 @@ describe('credential.remove with a move through the composed daemon', () => {
       expect(await names(host)).toContain('claude-extra');
     }
   });
+
+  it('refuses, before anything is written, a move to a ready key of another company', async () => {
+    const key = sampleLogin('claude-spare', {
+      store: 'environment',
+      environment: {
+        preset: { id: 'zai', label: 'zai', docs: 'https://example.test/zai' },
+        variables: [],
+        quotaSource: 'zai-coding-plan',
+        missingSecrets: [],
+        test: { available: false, reason: 'No test.' },
+      },
+    } as never);
+    const host = await compose(() => ownerStanding(), [sampleLogin('claude-you', { store: 'ferretry' }), key], true);
+    const staged = await host.request('POST', '/v1/runtimes/proposals', {
+      body: {
+        change: {
+          kind: 'credential.remove',
+          id: 'claude-you',
+          switchRuntimes: { 'claude-default': 'claude-spare' },
+          removeRuntimes: ['claude-extra'],
+        },
+      },
+    });
+    expect(staged.status).not.toBe(200);
+    expect(JSON.stringify(staged.json())).toContain('from another company');
+    expect(await names(host)).toContain('claude-extra');
+  });
 });

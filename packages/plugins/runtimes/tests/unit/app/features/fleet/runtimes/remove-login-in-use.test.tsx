@@ -147,7 +147,7 @@ describe('removing a login a runtime still uses', () => {
     });
     await chooseStarting(box(view.view, 'claude-a'), 'Move to');
     expect(check(view.view).disabled).toBe(true);
-    await chooseStarting(box(view.view, 'claude-b'), 'Remove it too');
+    await chooseStarting(box(view.view, 'claude-b'), 'Remove it with this login');
     await click(view.view.container, '[data-login-remove-check]');
     expect(view.sent()).toEqual([
       {
@@ -181,7 +181,7 @@ describe('removing a login a runtime still uses', () => {
     ).toHaveLength(1);
   });
 
-  it('no ready login: says so, offers only "Remove it too", and chooses nothing', async () => {
+  it('no ready login: says so, offers only "Remove it with this login", and chooses nothing', async () => {
     const view = await open({
       data: {
         credentials: logins(
@@ -199,13 +199,43 @@ describe('removing a login a runtime still uses', () => {
         .map(labelOf)
         .filter(label => label.startsWith('Move to')),
     ).toEqual([]);
-    expect(optionsOpen().map(labelOf)).toContain('Remove it too');
+    expect(optionsOpen().map(labelOf)).toContain('Remove it with this login');
     expect(view.view.container.querySelector('[data-login-remove-no-target]')?.textContent).toContain(
-      'No other ready login',
+      'No other login of the same kind is ready.',
     );
   });
 
-  it('no other login of the tool: only "Remove it too"', async () => {
+  it('a ready key of another company is not offered to a runtime on a sign-in', async () => {
+    const view = await open({
+      data: {
+        credentials: logins(
+          work(['claude-work']),
+          credential({
+            id: 'zai-key',
+            label: 'zai key',
+            store: 'environment',
+            environment: {
+              preset: { id: 'zai', label: 'zai', docs: 'https://example.test/zai' },
+              variables: [],
+              quotaSource: 'zai-coding-plan',
+              missingSecrets: [],
+              test: { available: false, reason: 'No test.' },
+            },
+          }),
+        ),
+        runtimes: catalog(onLogin('claude-work')),
+      },
+    });
+    await openBox(box(view.view, 'claude-work'));
+    expect(
+      optionsOpen()
+        .map(labelOf)
+        .filter(label => label.startsWith('Move to')),
+    ).toEqual([]);
+    expect(view.view.container.querySelector('[data-login-remove-no-target]')?.textContent).toContain('same kind');
+  });
+
+  it('no other login of the tool: only "Remove it with this login"', async () => {
     const view = await open({
       data: { credentials: logins(work(['claude-work'])), runtimes: catalog(onLogin('claude-work')) },
     });
@@ -227,7 +257,7 @@ describe('removing a login a runtime still uses', () => {
       },
     });
     expect(view.view.container.querySelector('[data-login-remove-default]')).toBeNull();
-    await chooseStarting(box(view.view, 'claude-work'), 'Remove it too');
+    await chooseStarting(box(view.view, 'claude-work'), 'Remove it with this login');
     const defaults = must(view.view.container.querySelector('[data-login-remove-default]'), 'the default');
     expect(defaults.textContent).toContain('Choose');
     expect(check(view.view).disabled).toBe(true);
@@ -337,7 +367,7 @@ describe('removing a login a runtime still uses', () => {
     expect(shown(view.view, 'claude-a')).toContain('Move to');
     expect(shown(view.view, 'claude-new')).toContain('Choose');
     expect(check(view.view).disabled).toBe(true);
-    await chooseStarting(box(view.view, 'claude-new'), 'Remove it too');
+    await chooseStarting(box(view.view, 'claude-new'), 'Remove it with this login');
     await click(view.view.container, '[data-login-remove-check]');
     expect(view.sent().at(-1)).toEqual({
       kind: 'credential.remove',

@@ -140,7 +140,7 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
       setSaid('The runtimes on this login changed while you were looking. Check your choices again.');
       return;
     }
-    const result = await changes.stage(removalChange(loginId, rows, choices, needsDefault ? defaultPick : undefined));
+    const result = await changes.stage(removalChange(loginId, now, choices, needsDefault ? defaultPick : undefined));
     if (result.kind === 'staged') {
       setStaged(result.staged);
       return;
@@ -332,13 +332,12 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
                         value: `move:${target.id}`,
                         label: `Move to ${target.name}`,
                       })),
-                      { value: REMOVE_IT, label: 'Remove it too' },
+                      { value: REMOVE_IT, label: 'Remove it with this login' },
                     ]}
                   />
                   {targets.length === 0 ? (
                     <span className="text-meta leading-base text-muted" data-login-remove-no-target="">
-                      No other ready login drives {row.harnessDisplayName ?? row.harness}. You can remove it with this
-                      login.
+                      No other login of the same kind is ready.
                     </span>
                   ) : null}
                 </li>
@@ -359,7 +358,7 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
             id={`${selectId}-default`}
             label="New default runtime"
             value={defaultPick}
-            disabled={changes.busy}
+            disabled={changes.busy || unread}
             onChange={setNewDefault}
             options={[
               { value: '', label: 'Choose…' },

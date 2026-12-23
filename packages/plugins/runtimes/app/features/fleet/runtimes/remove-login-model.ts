@@ -28,22 +28,36 @@ export const runtimesOnLogin = (login: LoginView, runtimes: readonly RuntimeView
   return runtimes.filter(runtime => names.has(runtime.name));
 };
 
-/** Logins that drive the same tool as this runtime, switched on and READY, other than the one going. One that needs a sign-in, is being checked or is due a refresh is never offered. */
+/**
+ * Two logins of the SAME KIND: both are sign-ins (store is not 'environment'), or both are keys made from the SAME preset. A key
+ * without a preset is the same kind as nothing. A move across kinds can change a runtime's model (another company's list), so it is never offered.
+ */
+const sameKind = (from: LoginView, to: LoginView): boolean => {
+  if (from.store !== 'environment' && to.store !== 'environment') return true;
+  const [a, b] = [from.environment?.preset?.id, to.environment?.preset?.id];
+  return from.store === 'environment' && to.store === 'environment' && a !== undefined && a === b;
+};
+
+/** Logins that drive the same tool as this runtime, of the same kind as the one going, switched on and READY. One that needs a sign-in, is being checked or is due a refresh is never offered. */
 export const moveTargets = (
   runtime: RuntimeView,
   logins: readonly LoginView[],
   removing: string,
   said: (login: LoginView) => string,
-): readonly MoveTarget[] =>
-  logins
+): readonly MoveTarget[] => {
+  const from = logins.find(login => login.id === removing);
+  if (from === undefined) return [];
+  return logins
     .filter(
       login =>
         login.id !== removing &&
+        sameKind(from, login) &&
         login.disabled === undefined &&
         login.status.word === 'ready' &&
         login.harnesses.includes(runtime.harness),
     )
     .map(login => ({ id: login.id, name: said(login) }));
+};
 
 /** Choices that still fit after a fresh read: the runtime is still on the login (same id), a move's target is still offered. */
 export const stillFit = (
