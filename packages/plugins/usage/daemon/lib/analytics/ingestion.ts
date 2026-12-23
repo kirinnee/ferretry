@@ -649,7 +649,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
           else this.keptOld.delete(entry.session.id);
           // A ferret's spend never falls, whatever its end time: the larger row stands. When the end time MOVED, the row cannot hold
           // what was spent since, so it says "at least".
-          if (shrank && marker?.finishedAt !== result.row.finishedAt) this.keptMoved.add(entry.session.id);
+          if (kept && marker?.finishedAt !== result.row.finishedAt) this.keptMoved.add(entry.session.id);
           else this.keptMoved.delete(entry.session.id);
         }
         if (result.row.usageRefusal !== null && !kept) usageRefused += 1;
