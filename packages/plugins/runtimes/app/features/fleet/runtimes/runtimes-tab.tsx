@@ -156,6 +156,8 @@ function RuntimePage({
 }: RuntimePageProps) {
   const installed = harnessInstalled(machine, runtime.harness);
   const word = runtimeWord(runtime);
+  /** A login that is a key: there is nothing to sign in to. */
+  const isKey = runtime.credential.store === 'environment';
   const profile = data.profiles.profiles.find(item => item.name === runtime.profile);
   const layers = profile === undefined ? [] : layerRows(profile, data.components, runtime.harness);
   const models = modelRows(runtime);
@@ -257,16 +259,19 @@ function RuntimePage({
       {word === 'needs_sign_in' ? (
         <div role="status" className="kt-panel flex flex-col gap-1 p-panel" data-runtime-note="sign-in">
           <p className="m-0 flex items-center gap-2 text-row font-semibold text-fg">
-            <AccountStatus word="needs_sign_in" /> This login needs sign-in
+            <AccountStatus word="needs_sign_in" {...(isKey ? { label: 'Needs a key' } : {})} />{' '}
+            {isKey ? 'This login needs a key' : 'This login needs sign-in'}
           </p>
-          <p className="m-0 text-cell text-muted">Sign in once and every runtime that uses it can launch.</p>
+          <p className="m-0 text-cell text-muted">
+            {isKey ? 'Add it' : 'Sign in'} once and every runtime that uses it can launch.
+          </p>
           <a
             href={tabHref(currentDaemon(), machineName, 'sign-ins', runtime.credential.id)}
             onClick={followInApp}
             className="text-cell font-semibold text-accent underline"
             data-runtime-sign-in=""
           >
-            Sign in
+            {isKey ? 'Add key' : 'Sign in'}
           </a>
         </div>
       ) : null}

@@ -446,6 +446,25 @@ describe('the start check and the fleet facts, from the Runtimes provider', () =
     ]);
   });
 
+  it('should carry the zone a device really reported, and none from Usage off or a Usage without it', async () => {
+    const read = async (usage: (() => unknown) | undefined) =>
+      (
+        await new FleetFacts(
+          () => withRegistry(runtimes(), [view('main-runtime')]),
+          () => undefined,
+          usage as never,
+          () => '2026-10-18T08:00:00Z',
+        ).facts()
+      ).reportedZone;
+
+    should(await read(() => ({ paneLimits: async () => [], reportedTimeZone: () => 'America/Los_Angeles' }))).equal(
+      'America/Los_Angeles',
+    );
+    should(await read(() => ({ paneLimits: async () => [], reportedTimeZone: () => undefined }))).be.undefined();
+    should(await read(() => ({ paneLimits: async () => [] }))).be.undefined();
+    should(await read(() => undefined)).be.undefined();
+  });
+
   it('should let the live ferrets’ own limit win for the login it names, and read a ferret feed that cannot answer as nothing known', async () => {
     const usage = {
       paneLimits: async () => [{ login: 'main', notice: 'usage limit', spend: false }] as never,
@@ -490,6 +509,7 @@ describe('the start check and the fleet facts, from the Runtimes provider', () =
       unlaunchable: {},
       paneLimits: new Map(),
       now: '2026-10-18T08:00:00Z',
+      reportedZone: undefined,
     });
   });
 });

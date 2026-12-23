@@ -712,6 +712,18 @@ describe('runtimeCatalog', () => {
       available: false,
       reason: 'Sign in to launch',
     });
+    // A login that is a key has nothing to sign in to.
+    const keyed = modelOf({
+      credentials: {
+        ...documentOf().credentials,
+        glm: { harness: 'claude', store: 'environment', env: { ANTHROPIC_BASE_URL: 'https://ai.example.test' } },
+      },
+      runtimes: { ...documentOf().runtimes, 'claude-glm': { credential: 'glm', profile: 'plain' } },
+    });
+    should(runtime('claude-glm', { credentialStatus: { glm: 'needs_sign_in' } }, keyed).launch).eql({
+      available: false,
+      reason: 'Add its key to launch',
+    });
     should(runtime('claude-empty', {}, model).launch).eql({
       available: false,
       reason: 'This profile has no layers yet.',

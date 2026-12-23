@@ -16,6 +16,7 @@
  *   3. NEVER INVENT A NUMBER. A saving the daemon did not price is left out, not estimated.
  */
 
+import type { ViewerClock } from '@ferretry/app';
 import type {
   WardenAgendaItem,
   WardenAction,
@@ -119,9 +120,9 @@ const pausedTo = (status: WardenStatusView): string =>
 const passedTo = (status: WardenStatusView): string =>
   status.triage.llm.active ? 'goes to an investigation' : 'waits for you';
 
-const guardWarning = (status: WardenStatusView, now: number): string | undefined => {
+const guardWarning = (status: WardenStatusView, now: number, clock: ViewerClock): string | undefined => {
   const { jev, llm } = status.triage;
-  const llmPaced = wardenPacedUntil(status, 'investigation');
+  const llmPaced = wardenPacedUntil(status, 'investigation', clock);
   if (llm.reason === 'investigation_cap' && llmPaced !== undefined)
     return `Full checks paused until ${llmPaced} — new flags wait for you`;
   // A view with no amounts (a ferret's) cannot tell the day's cap from this hour's share, so it claims neither.
@@ -131,7 +132,7 @@ const guardWarning = (status: WardenStatusView, now: number): string | undefined
       : 'LLM cap hit — flags wait for you until midnight UTC';
   if (llm.reason === 'no_login')
     return `${wardenLoginProblem(status.login, status.failover?.accounts ?? []) ?? 'No investigation login'} — investigations are off until you choose one in Settings › Warden`;
-  const jevPaced = wardenPacedUntil(status, 'jev');
+  const jevPaced = wardenPacedUntil(status, 'jev', clock);
   if (jev.reason === 'jev_cap' && jevPaced !== undefined)
     return `Jev paused until ${jevPaced} — new flags ${pausedTo(status)}`;
   if (jev.reason === 'jev_cap')
@@ -147,7 +148,7 @@ const guardWarning = (status: WardenStatusView, now: number): string | undefined
   return undefined;
 };
 
-export const wardenStatusLine = (status: WardenStatusView, now: number): WardenStatusLine => {
+export const wardenStatusLine = (status: WardenStatusView, now: number, clock: ViewerClock = {}): WardenStatusLine => {
   if (status.network?.offline) {
     const since = Date.parse(status.network.since ?? '');
     const time = Number.isFinite(since)
@@ -172,7 +173,7 @@ export const wardenStatusLine = (status: WardenStatusView, now: number): WardenS
   parts.push(swept === undefined ? 'not swept yet' : `swept ${swept}`);
   const next = nextSweepLabel(status.nextSweepAt, now);
   if (next !== undefined) parts.push(next);
-  const warning = guardWarning(status, now);
+  const warning = guardWarning(status, now, clock);
   const lead = layersLabel(layers);
   return warning === undefined ? { lead, parts } : { lead, parts, warning };
 };
