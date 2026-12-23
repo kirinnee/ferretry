@@ -197,6 +197,14 @@ beforeAll(async () => {
     },
   });
   daemon = await startFreshDaemon({ withoutClaude: true, clientBesideDaemon: FY });
+  // This person's login profile puts ANOTHER client first and names another home, as an older install beside this one does.
+  const other = path.join(daemon.root, 'other-install');
+  await mkdir(other);
+  await writeFile(path.join(other, 'fy'), '#!/bin/sh\necho "the other fy" >&2\nexit 9\n', { mode: 0o755 });
+  await writeFile(
+    path.join(daemon.root, 'user-home/.bash_profile'),
+    `export PATH="${other}:$PATH" FY_HOME="${other}"\n`,
+  );
   await mkdir(path.join(daemon.home, 'config'), { recursive: true });
   await writeFile(path.join(daemon.home, 'config/limits.yaml'), 'enabled: false\n');
   const until = Date.now() + 30_000;
