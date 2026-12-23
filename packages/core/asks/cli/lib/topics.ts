@@ -61,9 +61,14 @@ export class TopicsController {
     private readonly owner = true,
   ) {}
 
-  async newTopic(file: string | undefined): Promise<void> {
+  async newTopic(file: string | undefined, distinct = false, reason?: string): Promise<void> {
     const document = await this.#document(file, 'topic new --file <path | ->');
-    const wrapped = wrap(document, 'topic');
+    if (distinct && (reason === undefined || reason.trim() === ''))
+      throw new Error('--new needs --reason "<why this is a different topic>"');
+    if (!distinct && reason !== undefined) throw new Error('--reason goes with --new');
+    const wrapped: unknown = distinct
+      ? { ...(wrap(document, 'topic') as object), newItem: { reason: (reason as string).trim() } }
+      : wrap(document, 'topic');
     this.#made('topic', await this.#send('POST /v1/topics', this.#parse(TopicCreateSchema, wrapped, file)));
   }
 
@@ -136,9 +141,14 @@ export class TopicsController {
     this.io.success(page.rows.length === 0 ? 'no topics' : page.rows.map(row => `${row.id}  ${row.title}`).join('\n'));
   }
 
-  async newAgenda(file: string | undefined): Promise<void> {
+  async newAgenda(file: string | undefined, distinct = false, reason?: string): Promise<void> {
     const document = await this.#document(file, 'topic agenda new --file <path | ->');
-    const wrapped = wrap(document, 'agenda');
+    if (distinct && (reason === undefined || reason.trim() === ''))
+      throw new Error('--new needs --reason "<why this is a different agenda>"');
+    if (!distinct && reason !== undefined) throw new Error('--reason goes with --new');
+    const wrapped: unknown = distinct
+      ? { ...(wrap(document, 'agenda') as object), newItem: { reason: (reason as string).trim() } }
+      : wrap(document, 'agenda');
     this.#made('agenda', await this.#send('POST /v1/agendas', this.#parse(AgendaCreateSchema, wrapped, file)));
   }
 
@@ -158,9 +168,11 @@ export class TopicsController {
     );
   }
 
-  async putAgenda(id: string, file: string | undefined): Promise<void> {
+  async putAgenda(id: string, file: string | undefined, stillTrue: readonly string[] = []): Promise<void> {
     const document = await this.#document(file, `topic agenda put ${id} --file <path | ->`);
-    const body = this.#parse(AgendaReplaceSchema, withoutReplies(document), file);
+    const written = this.#parse(AgendaReplaceSchema, withoutReplies(document), file);
+    const body =
+      stillTrue.length === 0 ? written : { ...written, stillTrue: [...(written.stillTrue ?? []), ...stillTrue] };
     this.#put(id, await this.#send('PUT /v1/agendas/:id', body, { id }));
   }
 

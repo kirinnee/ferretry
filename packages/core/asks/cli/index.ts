@@ -54,18 +54,27 @@ export default implementCli(manifest, {
     const word = (invocation: VerbInvocation, name: string): string | undefined => text(invocation.options[name]);
     return {
       verbs: {
-        'topic new': topics((c, v) => c.newTopic(word(v, 'file'))),
+        'topic new': topics((c, v) => c.newTopic(word(v, 'file'), v.options.new === true, word(v, 'reason'))),
         'topic show <id>': topics((c, v) => c.showTopic(id(v), v.options.yaml === true, v.options.changes === true)),
         'topic put <id>': topics((c, v) => c.putTopic(id(v), word(v, 'file'))),
         'topic ls': topics(c => c.listTopics()),
         'topic autonomy <id> <value>': topics((c, v) => c.changeTopic(id(v), 'autonomy', v.args[1] as string)),
         'topic pin <id> <text>': topics((c, v) => c.changeTopic(id(v), 'pin', v.args[1] as string)),
         'topic unpin <id> <pin-id>': topics((c, v) => c.changeTopic(id(v), 'unpin', v.args[1] as string)),
-        'topic agenda new': topics((c, v) => c.newAgenda(word(v, 'file'))),
+        'topic agenda new': topics((c, v) => c.newAgenda(word(v, 'file'), v.options.new === true, word(v, 'reason'))),
         'topic agenda show <id>': topics((c, v) =>
           c.showAgenda(id(v), v.options.yaml === true, v.options.changes === true),
         ),
-        'topic agenda put <id>': topics((c, v) => c.putAgenda(id(v), word(v, 'file'))),
+        'topic agenda put <id>': topics((c, v) =>
+          c.putAgenda(
+            id(v),
+            word(v, 'file'),
+            (word(v, 'stillTrue') ?? word(v, 'still-true') ?? '')
+              .split(',')
+              .map(name => name.trim())
+              .filter(name => name !== ''),
+          ),
+        ),
         'topic agenda ls': topics((c, v) => c.listAgendas(word(v, 'topic'), word(v, 'state'), word(v, 'before'))),
         'topic agenda answer <id>': topics((c, v) =>
           c.answerAgenda(id(v), {

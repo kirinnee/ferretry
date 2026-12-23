@@ -47,6 +47,7 @@ import {
   type RaiseInput,
 } from '../../../contract/v2/index.ts';
 import { lintAgendaWriting } from '../agenda/writing-lint.ts';
+import { nearItem, nearSentence } from '../near.ts';
 import type { AsksService } from '../service.ts';
 import { AskUnavailableError } from '../store/ports.ts';
 import type { AskDb } from '../store/rows.ts';
@@ -62,7 +63,12 @@ export interface AskRouteContext {
   readonly subFerrets: SubFerretDirectory;
   readonly focus: { focusOf(ferret: string): Promise<{ readonly id: string } | null> };
   readonly reach: FerretReach;
+  /** The near check on a ferret's add. On unless a rig that raises one item many times says `false`. */
+  readonly near?: boolean;
 }
+
+/** The kinds of a ferret's own that a near check compares. */
+const NEAR_COMPARED: ReadonlySet<AskKind> = new Set<AskKind>(['choice', 'yesno', 'form', 'reply']);
 
 /** How many closed asks a board read carries (v4's `MAX_AGENDA_RESOLUTIONS`). */
 const CLOSED_LIMIT = 100;
@@ -554,7 +560,12 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
           'an input is answered in its own form: open it and type the value there',
           'use_input_form',
         );
-      if (own)
+      if (request.result !== undefined) {
+        // The ferret that raised it finishes it: the result and a Got it, never a quiet close.
+        if (!own)
+          throw new NoEffectError(403, 'only the ferret that raised an item finishes it with --result', 'forbidden');
+        await service.finish(ref, request.result, meta);
+      } else if (own)
         await asks.close(
           ref,
           { reason: 'withdrawn', ...(request.note === undefined ? {} : { note: request.note }) },
@@ -562,11 +573,13 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
         );
       else await asks.answer(ref, answerOf(request.response, request.note, request.askVersion), meta);
     } else if (request.action === 'dismiss') {
-      await asks.close(
-        ref,
-        { reason: own ? 'withdrawn' : 'dismissed', ...(request.note === undefined ? {} : { note: request.note }) },
-        meta,
-      );
+      const closing = {
+        reason: own ? ('withdrawn' as const) : ('dismissed' as const),
+        ...(request.note === undefined ? {} : { note: request.note }),
+      };
+      if (request.askVersion === undefined) await asks.close(ref, closing, meta);
+      else if (!(await asks.closeIfRevision(ref, request.askVersion, closing, meta)).consumed)
+        throw new NoEffectError(409, 'the item changed since you read it: read it again, then dismiss', 'ask_changed');
     } else if (request.action === 'snooze') {
       await asks.snooze(ref, { until: InstantSchema.parse(request.until) }, meta);
     } else {
@@ -622,7 +635,20 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
         task === undefined ? { kind: 'ferret', ref: ferret } : ({ kind: 'task', ref: task } as RaiseInput['about']),
       ...(caller === undefined ? { raisedBy: 'human' } : { raisedBy: 'agent', from: caller }),
     } as RaiseInput;
+    // A ferret's question or update that repeats an open one is refused with the command that rewrites it; `--new --reason` passes.
+    // Notices, approvals, inputs, tasks and reviews are never compared, and a plugin's raise (a raise key) never comes through here.
+    if (ctx.near !== false && caller !== undefined && request.newItem === undefined && NEAR_COMPARED.has(kind)) {
+      const verdict = nearItem(
+        { title: input.title, ask: request.why, from: caller, card: task },
+        await service.nearOpen(caller, task),
+      );
+      if (verdict !== undefined)
+        throw new NoEffectError(400, nearSentence(verdict, `^${verdict.item.id}`), 'near_item');
+    }
     const ref = await asks.raise(input, meta);
+    // The reason it is a new one is the first thing said on it.
+    if (caller !== undefined && request.newItem !== undefined)
+      await service.noteAsk(ref, request.newItem.reason, { requestId: `${meta.requestId}:new`, by: caller });
     const snapshot = await snapshotFor(call, ferret);
     const created = snapshot.items.find(each => each.id === ref);
     const warnings = created === undefined || caller === undefined ? [] : lintAgendaWriting(created);

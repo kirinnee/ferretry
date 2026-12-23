@@ -29,7 +29,7 @@ beforeAll(async () => {
     activity: ((key: string) =>
       key === 'board' ? { runningOn: (id: string) => board.runningOn(id) } : { active: async () => [] }) as never,
   });
-  call = routeDispatcher(topicRoutes(topics));
+  call = routeDispatcher(topicRoutes(topics, undefined, false));
 });
 afterAll(async () => await rig.dispose());
 
@@ -71,7 +71,10 @@ const CHOICE = {
   why: 'Friday deploys are risky.',
 };
 const makeTopic = async (who: Parameters<typeof send>[2] = agentIn(LEAD), topic: object = TOPIC) =>
-  jsonBody(await send('POST', '/v1/topics', who, { topic })) as { id: string; etag: string };
+  jsonBody(await send('POST', '/v1/topics', who, { topic, newItem: { reason: 'fixture' } })) as {
+    id: string;
+    etag: string;
+  };
 const makeAgenda = async (
   topic: string,
   rounds?: unknown[],
@@ -276,14 +279,24 @@ describe('what is stored can be read back (GPT 2)', () => {
       { id: 'a', title: 'A', type: 'x', body: cjk },
       { id: 'b', title: 'B', type: 'x', body: cjk },
     ];
-    const made = await send('POST', '/v1/topics', agentIn(LEAD), { topic: { ...TOPIC, tabs } });
+    const made = await send('POST', '/v1/topics', agentIn(LEAD), {
+      topic: { ...TOPIC, tabs },
+      newItem: { reason: 'fixture' },
+    });
     expect(made.status).toBe(409);
     expect(made.body).toContain(`at most ${MAX_OBJECT_BYTES / 1024} KiB`);
   });
 
   test('control characters count at their escaped size; a large write that fits is read back whole', async () => {
     const noisy = { id: 'a', title: 'A', type: 'x', body: '\u0001'.repeat(190_000) };
-    expect((await send('POST', '/v1/topics', agentIn(LEAD), { topic: { ...TOPIC, tabs: [noisy] } })).status).toBe(409);
+    expect(
+      (
+        await send('POST', '/v1/topics', agentIn(LEAD), {
+          topic: { ...TOPIC, tabs: [noisy] },
+          newItem: { reason: 'fixture' },
+        })
+      ).status,
+    ).toBe(409);
     const big = await makeTopic(agentIn(LEAD), {
       ...TOPIC,
       tabs: [{ id: 'a', title: 'A', type: 'x', body: 'x'.repeat(190_000) }],

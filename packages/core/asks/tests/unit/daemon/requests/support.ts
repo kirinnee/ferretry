@@ -47,7 +47,7 @@ export async function requestsRig(options: { readonly applyDeadlineMs?: number }
       },
     });
     const call = routeDispatcher({
-      ...topicRoutes(topics, (caller, body, meta) => requests.create(caller, body, meta)),
+      ...topicRoutes(topics, (caller, body, meta) => requests.create(caller, body, meta), false),
       ...requestRoutes(requests),
     });
     return { topics, requests, call };

@@ -36,7 +36,7 @@ beforeAll(async () => {
 afterAll(async () => await rig.dispose());
 
 test('159 ASCII units plus an emoji produce a lossless topic summary in SQLite', async () => {
-  const call = routeDispatcher(topicRoutes(makeService()));
+  const call = routeDispatcher(topicRoutes(makeService(), undefined, false));
   const premise = `${'a'.repeat(159)}😀tail`;
   const made = await call({
     method: 'POST',
@@ -58,7 +58,7 @@ test('159 ASCII units plus an emoji produce a lossless topic summary in SQLite',
 });
 
 test('a whole agenda PUT with due: Tomorrow refuses the unknown round field with HTTP 400 naming due', async () => {
-  const call = routeDispatcher(topicRoutes(makeService()));
+  const call = routeDispatcher(topicRoutes(makeService(), undefined, false));
   const send = async (method: string, path: string, body: unknown) =>
     await call({
       method,
