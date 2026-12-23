@@ -72,6 +72,8 @@ export class AgendaAnswers {
     daemon: DaemonId,
     ask: Pick<AskRow, 'id' | 'from' | 'about'> & Partial<AskRow>,
     body: AnswerBody,
+    /** Called once the outbox has the answer (a closed tab no longer loses it), before the machine has said anything. */
+    stored?: () => void,
   ): Promise<AnswerOutcome> {
     // A secret prompt takes no words here: refused before it is hidden, sent or stored (the outbox keeps every body it is given).
     if (ask.type === 'input' && carriesWords(body))
@@ -85,6 +87,7 @@ export class AgendaAnswers {
         itemId: ask.id,
         request: { route: 'act', body },
       });
+      stored?.();
       const answer = await sent.settled;
       this.store.confirm(daemon, ask.id);
       this.answered(daemon);

@@ -29,20 +29,25 @@ const clock = () => {
   };
 };
 
-const answer = (outcome: () => Promise<SendOutcome>) => {
+const answer = (outcome: (stored: () => void) => Promise<SendOutcome>) => {
   const log = { sent: 0, returned: [] as Returned[], settled: 0 };
   const held: HeldAnswer = {
     sentence: 'Sent: Home server',
-    send: () => {
+    send: stored => {
       log.sent += 1;
-      return outcome();
+      return outcome(stored);
     },
     restore: returned => void log.returned.push(returned),
-    settled: () => log.settled++,
+    settled: () => {
+      log.settled += 1;
+    },
   };
   return { held, log };
 };
-const ok = () => Promise.resolve<SendOutcome>('sent');
+const ok = (stored: () => void) => {
+  stored();
+  return Promise.resolve<SendOutcome>('sent');
+};
 
 describe('the undo window', () => {
   it('sends nothing while it is open, and exactly once when it ends', async () => {
@@ -60,7 +65,7 @@ describe('the undo window', () => {
     expect(log.settled).toBe(1);
     expect(hold.waiting()).toBeUndefined();
   });
-  it('Undo sends none and gives the card and its words back', async () => {
+  it('Undo sends none and gives the card back', async () => {
     const time = clock();
     const hold = createUndoHold(time);
     const { held, log } = answer(ok);
@@ -111,11 +116,61 @@ describe('the undo window', () => {
   it('tells listeners when something starts or stops waiting', () => {
     const hold = createUndoHold(clock());
     let told = 0;
-    const off = hold.subscribe(() => told++);
+    const off = hold.subscribe(() => {
+      told += 1;
+    });
     hold.hold(answer(ok).held);
     hold.undo();
     off();
     hold.hold(answer(ok).held);
     expect(told).toBe(2);
+  });
+});
+
+describe('leaving', () => {
+  it('waits only until the device has the answer, never for a machine that does not answer', async () => {
+    const hold = createUndoHold(clock());
+    // Offline: stored on the device, the machine never answers.
+    const { held } = answer(stored => {
+      stored();
+      return new Promise<SendOutcome>(() => undefined);
+    });
+    hold.hold(held);
+    expect(await hold.leave(5_000)).toBe('done');
+  });
+  it('waits for a reply that has no outbox, at most the time given, then says it may not have arrived', async () => {
+    const time = clock();
+    const hold = createUndoHold(time);
+    const { held } = answer(() => new Promise<SendOutcome>(() => undefined));
+    hold.hold(held);
+    const left = hold.leave(5_000);
+    time.advance(5_000);
+    expect(await left).toBe('late');
+  });
+  it('is done at once when the reply settles', async () => {
+    const hold = createUndoHold(clock());
+    const { held } = answer(() => Promise.resolve<SendOutcome>('sent'));
+    hold.hold(held);
+    expect(await hold.leave(5_000)).toBe('done');
+  });
+  it('waits for EVERY answer in flight, not only the newest', async () => {
+    const hold = createUndoHold(clock());
+    let release: (() => void) | undefined;
+    const slow = answer(stored => {
+      release = stored;
+      return new Promise<SendOutcome>(() => undefined);
+    });
+    const fast = answer(ok);
+    hold.hold(slow.held);
+    hold.hold(fast.held);
+    let finished = false;
+    void hold.leave(60_000).then(() => {
+      finished = true;
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(finished).toBe(false);
+    release?.();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(finished).toBe(true);
   });
 });

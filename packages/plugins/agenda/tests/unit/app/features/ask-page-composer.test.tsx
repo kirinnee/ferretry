@@ -10,6 +10,8 @@ import { ensureDom, interact, type Mounted, mount, ShellContext } from '@ferretr
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { type ReactNode, useEffect } from 'react';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
+import type { AskDeckSeam } from '../../../../app/features/deck/deck-seam.ts';
+import type { HeldAnswer } from '../../../../app/features/deck/undo-hold.ts';
 import { AGENDA_QUERY } from '../../../../app/lib/ask-find.ts';
 import { AGENDA_CONVERSATION_SLOT } from '../../../../contract/index.ts';
 import { click, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
@@ -49,7 +51,10 @@ const open = async (
     renderers = {},
     before,
     table = tableOf(askWorld()),
+    deck,
   }: {
+    /** Sort quickly: the deck this page is a card of. */
+    deck?: AskDeckSeam;
     /** What the composer says of itself; `null`: it never says anything. */
     usable?: boolean | null;
     renderers?: Record<string, () => ReactNode>;
@@ -121,6 +126,7 @@ const open = async (
           onBack={() => {
             box.closed += 1;
           }}
+          deck={deck}
           runtime={table.runtime}
         />
       </RouterProvider>
@@ -478,5 +484,50 @@ describe('the composer under an open ask', () => {
     await interact(() => (box.props.onReplied as () => void)());
     expect(root.querySelector('[data-ask-hint]')?.textContent).toContain('This stays open until you answer it.');
     expect(posts()).toEqual([]);
+  });
+});
+
+describe('as a card of the sort-quickly deck, with the real composer', () => {
+  const seamOf = () => {
+    const held: HeldAnswer[] = [];
+    const seam: AskDeckSeam = {
+      facts: () => undefined,
+      handle: { current: null },
+      where: 'Home server',
+      hold: (_id, answer) => void held.push(answer),
+      flush: () => undefined,
+      onSending: () => undefined,
+      onSent: () => undefined,
+      onRefused: () => undefined,
+    };
+    return { seam, held };
+  };
+  const BLUE: Parameters<typeof full>[1] = { type: 'choice', options: [{ label: 'Blue' }, { label: 'Red' }] };
+
+  it('swipes a card with an empty box, and a swipe sends nothing while words are in the box', async () => {
+    const { seam, held } = seamOf();
+    const { box, posts, type } = await open(BLUE, undefined, { deck: seam });
+    // Words in the box: the swipe does nothing, nothing is held or sent, and the words are still there.
+    await type('Use the blue one');
+    await spin();
+    expect(seam.handle.current?.answer('choice-0', 'Blue')).toBe(false);
+    expect(held).toHaveLength(0);
+    expect(posts()).toHaveLength(0);
+    expect(box.draft).toBe('Use the blue one');
+    // Emptied: now it is held, still sends nothing, and carries no words.
+    await type('');
+    await spin();
+    expect(seam.handle.current?.answer('choice-0', 'Blue')).toBe(true);
+    expect(held).toHaveLength(1);
+    expect(posts()).toHaveLength(0);
+  });
+
+  it('never swipes with a file or a place in the box, and presses only the answer the finger saw', async () => {
+    const { seam, held } = seamOf();
+    const { box } = await open(BLUE, undefined, { deck: seam });
+    expect(seam.handle.current?.answer('choice-0', 'Red')).toBe(false);
+    box.more = true;
+    expect(seam.handle.current?.answer('choice-0', 'Blue')).toBe(false);
+    expect(held).toHaveLength(0);
   });
 });
