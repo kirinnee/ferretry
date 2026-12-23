@@ -106,9 +106,9 @@ export function useListPlace(element: HTMLElement | null, machine: string | unde
 }
 
 /** What a put-back is told about its surroundings, so a test can drive it without a browser. */
-export type PutBackEnd = 'quiet' | 'patience' | 'reader' | 'away';
+type PutBackEnd = 'quiet' | 'patience' | 'reader' | 'away';
 
-export interface PutBackClock {
+interface PutBackClock {
   after(run: () => void, ms: number): unknown;
   cancel(handle: unknown): void;
 }
@@ -134,7 +134,7 @@ export interface PutBackOptions {
 }
 
 /** The real watch: rows added or removed, and the box resized. */
-export const observeChanges = (element: HTMLElement, changed: () => void): (() => void) => {
+const observeChanges = (element: HTMLElement, changed: () => void): (() => void) => {
   const mutations = new MutationObserver(changed);
   const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(changed);
   mutations.observe(element, { childList: true, subtree: true });
