@@ -10,7 +10,7 @@ import {
 
 const zinc = {
   path: 'zinc',
-  remote: 'https://github.com/AtomiCloud/nitroso.zinc',
+  remote: 'https://github.com/AcmeHarbor/lantern.zinc',
   provider: 'github',
   checkouts: 2,
 } as const;
@@ -22,7 +22,7 @@ describe('repos model', () => {
         ({ address, detail }) => [address, detail],
       ),
     ).toEqual([
-      ['AtomiCloud/nitroso.zinc', '2 checkouts · GitHub'],
+      ['AcmeHarbor/lantern.zinc', '2 checkouts · GitHub'],
       ['a/b', 'not on GitHub'],
       ['local', 'local only'],
     ]);
