@@ -181,6 +181,11 @@ export class StubAsksV2 implements AsksApiV2 {
     checkRaiseAuthority(parsed, by, this.#caller);
     // Every plugin's tests raise through this stub, so a notice the owner could not understand fails where it is written.
     if (parsed.raisedBy === 'daemon' && !this.#store.anyWords) checkNoticeWords(parsed);
+    if (parsed.raisedBy === 'daemon' && process.env.MW_NOTICE_DUMP !== undefined) {
+      try {
+        require('node:fs').appendFileSync(process.env.MW_NOTICE_DUMP, JSON.stringify({ test: process.env.MW_TEST ?? '', kind: (parsed as any).kind, title: (parsed as any).title, why: (parsed as any).why, context: (parsed as any).context, howToResolve: (parsed as any).howToResolve }) + '\n');
+      } catch {}
+    }
     if (mode === 'standing' && parsed.kind !== 'notice' && parsed.kind !== 'task')
       throw new AskRefusedError('a standing ask is a notice or a task', 'invalid');
     const store = this.#store;
