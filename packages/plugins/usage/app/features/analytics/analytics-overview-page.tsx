@@ -461,6 +461,7 @@ export function AnalyticsOverviewPage({
             overview={overview}
             bucketing={bucketing}
             machines={machines.length}
+            names={ferretNames(costs)}
             commands={
               requestCommands === undefined ? undefined : (
                 <CommandInsightsSection
@@ -607,6 +608,7 @@ function OverviewSections({
   overview,
   bucketing,
   machines,
+  names,
   commands,
 }: {
   /** How many sessions of the period hold figures that are a floor: above 0, the cost is "at least". */
@@ -616,6 +618,8 @@ function OverviewSections({
   readonly overview: AnalyticsOverview;
   readonly bucketing: AnalyticsBucketing;
   readonly machines: number;
+  /** Names of the ferrets running now, by id (from the running list the page already read). */
+  readonly names: ReadonlyMap<string, string>;
   readonly commands: ReactNode;
 }) {
   const [metric, setMetric] = useState<OverviewMetric>('cost');
@@ -737,7 +741,7 @@ function OverviewSections({
         </Fold>
       )}
 
-      <TopSessions sessions={overview.topSessions} machines={machines} />
+      <TopSessions sessions={overview.topSessions} machines={machines} names={names} />
     </FoldPage>
   );
 }
@@ -758,9 +762,12 @@ const orderUnknown = (session: OverviewTopSession, order: TopSessionOrder): numb
 function TopSessions({
   sessions,
   machines,
+  names,
 }: {
   readonly sessions: readonly OverviewTopSession[];
   readonly machines: number;
+  /** Names of the ferrets running now, from the list the page already holds: a lead without a row in the answer is named from it. */
+  readonly names: ReadonlyMap<string, string>;
 }) {
   const [order, setOrder] = useState<TopSessionOrder>('tokens');
   const [all, setAll] = useState(false);
@@ -796,6 +803,7 @@ function TopSessions({
                 session={session}
                 order={order}
                 showMachine={machines > 1}
+                name={names.get(session.id)}
               />
             ))}
           </ul>
@@ -815,11 +823,23 @@ function TopSessions({
   );
 }
 
+/** The names of the ferrets running now, by id, from the running list the page already read; nothing is asked for them. */
+const ferretNames = (costs: readonly CostRead[] | undefined): ReadonlyMap<string, string> =>
+  new Map(
+    (costs ?? []).flatMap(read =>
+      read.status === 'answered'
+        ? read.cost.sessions.map((session): [string, string] => [session.id, session.name])
+        : [],
+    ),
+  );
+
 function TopSessionRow({
   session,
   order,
   showMachine,
+  name,
 }: {
+  readonly name: string | undefined;
   readonly session: OverviewTopSession;
   readonly order: TopSessionOrder;
   readonly showMachine: boolean;
@@ -828,6 +848,8 @@ function TopSessionRow({
   const value = topSessionValue(session, order);
   const unknown = orderUnknown(session, order);
   const meta = [
+    // First, so a line cut at the edge (390 px) keeps it.
+    ...(session.rootCounted ? [] : ['its own cost is not counted here']),
     session.runtime,
     session.project,
     ...(showMachine ? [session.machine] : []),
@@ -842,7 +864,7 @@ function TopSessionRow({
         className="grid min-h-[44px] grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-md gap-y-xs py-sm text-cell hover:bg-surface-2"
         data-top-session={session.id}
       >
-        <span className="min-w-0 truncate font-semibold text-fg">{session.label ?? session.id}</span>
+        <span className="min-w-0 truncate font-semibold text-fg">{session.label ?? name ?? session.id}</span>
         <span
           className={`mono whitespace-nowrap text-right font-semibold tabular-nums ${value === null ? 'text-warn' : 'text-fg'}`}
           title={

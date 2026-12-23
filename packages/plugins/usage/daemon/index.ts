@@ -79,7 +79,7 @@ import { systemHistoryJob } from './jobs/system-history.ts';
 import { SystemHistory } from './lib/system/history.ts';
 import { deviceTimeZoneHandler } from './routes/time-zone.ts';
 import { pricingHandlers } from './routes/pricing.ts';
-import { insightsAnswer, insightsForPort, wantsRunning } from './routes/insights.ts';
+import { insightsAnswer, insightsForPort, insightsUsesTree, wantsRunning } from './routes/insights.ts';
 import { insightsLive } from './routes/insights-live.ts';
 import { commandInsightsAnswer } from './routes/command-insights.ts';
 import { CommandCostFiller } from './lib/analytics/command-costs.ts';
@@ -638,6 +638,27 @@ export default implementDaemon(manifest, {
             (await needs.logins.list().catch(() => undefined))?.machine ?? null,
             lineage,
             live,
+            // The pack of a ferret is read from the registry's live list AND the index's rows (which keep `parent` after a helper is
+            // archived), narrowed to what this caller may read; a ferret caller is in its own pack even when it has no row yet.
+            // A question that neither groups nor filters by `tree` and lists no rows reads no list and walks no chain.
+            !insightsUsesTree(call.request)
+              ? undefined
+              : {
+                  // A registry that cannot list now: the rows alone still answer (they keep `parent`).
+                  members: [
+                    ...(await needs.ferrets.list().catch(() => [] as readonly FerretSummary[]))
+                      .filter(ferret => lineage?.mayRead(ferret.id) ?? true)
+                      .map(ferret => ({
+                        id: ferret.id as string,
+                        parent: (ferret.parent as string | undefined) ?? null,
+                      })),
+                    ...(caller === undefined ? [] : [{ id: caller as string, parent: null }]),
+                  ],
+                  canSee: (id: string) => lineage?.mayRead(id) ?? true,
+                  touches: (ancestor: string, ferret: string) =>
+                    (lineage?.mayRead(ancestor) ?? true) &&
+                    needs.ferrets.mayTouch(ancestor as FerretId, ferret as FerretId),
+                },
           );
         },
         'PATCH /v1/usage/budget': async call => await budgetSaveRoute(call.request),

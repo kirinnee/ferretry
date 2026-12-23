@@ -322,6 +322,8 @@ export interface OverviewTopSession {
   /** Some session of the tree holds figures that are a floor. */
   readonly atLeast: boolean;
   readonly children: number;
+  /** Whether the pack's lead has a row in this answer. Without it the line takes no name, runtime, model or project from a helper. */
+  readonly rootCounted: boolean;
   readonly totals: OverviewTotals;
 }
 
@@ -434,15 +436,17 @@ export const overviewGroups = (
 const overviewTopSessions = (rows: readonly OverviewRow[]): readonly OverviewTopSession[] =>
   [...groupBy(rows, row => `${row.daemonId}\n${row.tree}`).values()].map(members => {
     const first = members[0]!;
-    const root = members.find(member => member.id === first.tree) ?? first;
+    const root = members.find(member => member.id === first.tree);
+    // A lead with no row in this answer (running, or started before the period) lends nothing: a helper's name over the whole pack's cost would lie.
     return {
       id: first.tree,
-      daemonId: root.daemonId,
-      machine: root.machine,
-      label: root.label,
-      runtime: root.runtime,
-      project: root.project,
-      model: root.model,
+      daemonId: first.daemonId,
+      machine: first.machine,
+      label: root?.label ?? null,
+      runtime: root?.runtime ?? null,
+      project: root?.project ?? null,
+      model: root?.model ?? null,
+      rootCounted: root !== undefined,
       atLeast: members.some(member => member.atLeast),
       children: members.filter(member => member.id !== first.tree).length,
       totals: overviewTotals(members),
