@@ -43,7 +43,7 @@ import { noteAnswered } from '../../lib/answered-notice.ts';
 import { NOT_SURE } from '../../lib/answer-words.ts';
 import { type AskAnswer, askAnswers, descriptionTextTarget, notNeededBody, snoozeBody } from '../../lib/ask-answer.ts';
 import { pacificMoment } from '../../lib/ask-time.ts';
-import { tomorrowNine } from '../../lib/later-times.ts';
+import { laterUntil, useSortPreferences } from '../../lib/sort-preferences.ts';
 import {
   aboutOf,
   backgroundOf,
@@ -281,6 +281,9 @@ export function AskPage({
   );
   const onAsk = canType ? askAbout : undefined;
 
+  /** When a Later with no other word comes back: this device's own choice (Settings), the same as in the deck. */
+  const sorting = useSortPreferences();
+  const usualLater = (now: Date): Date => laterUntil(sorting.later, now);
   /** Set the moment a press starts, so a second press in the same frame (before the page redraws) sends nothing. */
   const giving = useRef(false);
   /** A Later (or its Change or Undo) is on its way: a second press in the same frame is nothing. */
@@ -454,7 +457,7 @@ export function AskPage({
       ? roundChoices(readyRound, reply => {
           // In a deck a round's own Later carries a time too (the deck's default), never the daemon's 14 days.
           if (reply.type !== 'later') void choose(readyRound, reply);
-          else void choose(readyRound, { type: 'later', until: tomorrowNine(new Date()).toISOString() });
+          else void choose(readyRound, { type: 'later', until: usualLater(new Date()).toISOString() });
         })
       : inWords !== undefined && !ownBox
         ? []
@@ -530,7 +533,7 @@ export function AskPage({
     open && shown !== undefined ? (
       <AskTools
         disabled={!sendable || later?.busy === true}
-        laterAt={tomorrowNine}
+        laterAt={usualLater}
         onCopyLink={copyLink}
         onLater={canLater && deck === undefined ? at => void snooze(at, later) : undefined}
         onNotNeeded={

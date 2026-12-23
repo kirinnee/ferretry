@@ -25,7 +25,8 @@ import type { AskRow } from '../../../contract/index.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { Button } from '../../shell.ts';
 import { AskPage } from '../agenda/ask-page.tsx';
-import { DECK_ACTIONS, STAMP } from './deck-actions.ts';
+import { useSortPreferences } from '../../lib/sort-preferences.ts';
+import { deckActions, STAMP } from './deck-actions.ts';
 import { arrivals, isTyped, keepOpen, openDeck } from './deck-order.ts';
 import type { AskDeckSeam, DeckFact, LaterAct } from './deck-seam.ts';
 import { NOT_SURE, WITH_YOUR_FERRET } from '../../lib/answer-words.ts';
@@ -89,6 +90,7 @@ const wordsOf = (failure: unknown): string =>
   failure instanceof Error && failure.message !== '' ? failure.message : 'The machine did not take that.';
 
 export function Deck({ runtime, rows, start, place, onClose, after = realAfter }: DeckProps) {
+  const actions = deckActions(useSortPreferences());
   const [opened, setOpened] = useState(() => openDeck(start));
   /** Items passed: skipped, put off, or answered (the deck does not come back to them unless Undo says so). */
   const [passed, setPassed] = useState<ReadonlySet<string>>(new Set());
@@ -237,7 +239,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
       return;
     }
     const act = now.later;
-    const at = DECK_ACTIONS.laterAt(new Date());
+    const at = actions.laterAt(new Date());
     void run(
       now.id,
       'later',
@@ -282,8 +284,9 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
 
   /** What a swipe or an arrow key does is read from one small object (`deck-actions.ts`), so a setting can replace it later. */
   const act = (direction: Direction, held?: { readonly id: string; readonly version: string }): void => {
-    if (DECK_ACTIONS[direction] === 'skip') skip();
-    else doLater(held);
+    const what = actions[direction];
+    if (what === 'skip') skip();
+    else if (what === 'later') doLater(held);
   };
 
   // On a wide screen the arrow keys do the same, read on the deck's own surface: not a repeat, not in a field, not under a menu.
@@ -417,7 +420,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
         </div>
       ) : (
         <SwipeCard
-          canRight={shown?.later != null}
+          canRight={actions.right !== 'later' || shown?.later != null}
           capture={() =>
             shownNow.current === null || shownNow.current.version === ''
               ? null
@@ -428,7 +431,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
           onCommit={act}
           onRefuse={() => setNotice(ONLY_SKIP)}
           reduced={reduced}
-          says={{ left: STAMP[DECK_ACTIONS.left], right: STAMP[DECK_ACTIONS.right] }}
+          says={{ left: STAMP[actions.left], right: STAMP[actions.right] }}
         >
           <Still focus={focusNext} still={busy || fresh}>
             <AskPage

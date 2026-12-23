@@ -85,6 +85,10 @@ ferret's real message box**, never over a text box of its own. One column, alway
    **Once an answer is sent the page leaves by itself**, back to where it was opened, which says "With your ferret: <answer>"; a refusal or a doubt keeps the page with its sentence (there is no "Next": one click is one answer).
 4. The ferret's further tabs, closed until opened.
 
+- **How Skip and Later are shown and what they mean is the owner's, per device** (Settings › Agenda › Agenda, `lib/sort-preferences.ts`, kept in this
+  browser and sent nowhere): what a swipe left and a swipe right do (Skip, Later or nothing; today Skip and Later), what Later means when no time is picked (1 hour, 4 hours,
+  tomorrow 9 AM, or a time of day some days ahead; today tomorrow 9 AM), and whether they are swiped, in a menu or buttons. A broken value falls back to these (the owner, 2026-12-23).
+
 - **Every part has a quiet Ask**: it puts a one-line quote of that part into the message box.
 - **A message sent from there is an ordinary message** in the conversation that names the ask (`[re ^A3 …]`); the ask stays open. The box says so: a
   small chip with the topic, which can be taken off for one plain message. Words
