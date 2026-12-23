@@ -1,8 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { fixedClock } from '@ferretry/kernel/testing';
-import { SpeakerGate } from '../../../daemon/lib/stream/speaker-gate.ts';
-import type { SpeakerLock } from '../../../daemon/lib/speaker/lock.ts';
-import type { StreamStart } from '../../../contract/index.ts';
 import { SPEAKER_ASK_SENTENCE, encodeSpeakFrame, encodeSpeakerFrame } from '../../../contract/index.ts';
 import { CALLER, FakeEmbedder, OTHER, THIRD, chat, rig, spoken, turn } from '../../support/daemon/speaker-rig.ts';
 
@@ -74,25 +70,15 @@ describe('speaker lock: the reply’s echo is never enrolled (P1-4)', () => {
 
 describe('speaker lock: re-learning keeps the thrown voice from stopping the work (P1-6)', () => {
   /** The television's first host enrolled, its other host dropped, the person answers `me`; then a long reply plays. */
-  const relearning = async (spotter?: { hit: { keyword: string; agoS: number } | undefined }) => {
+  const relearning = async () => {
     let said = (who: Float32Array): string =>
       who === THIRD ? 'tv host one' : who === OTHER ? 'tv host two' : 'owner words here';
     const fake = new FakeEmbedder();
     const voice = spoken();
-    const port = {
-      async feed() {
-        const hit = spotter?.hit;
-        if (spotter !== undefined) spotter.hit = undefined;
-        return hit;
-      },
-      async reset() {},
-      close() {},
-    };
     const r = await rig({
       speaker: fake,
       reply: voice.reply,
       words: () => said(fake.voice),
-      ...(spotter === undefined ? {} : { spotter: async () => port }),
     });
     r.start({ ...chat, reply: 'machine' });
     await r.talk(1_500);
@@ -137,69 +123,6 @@ describe('speaker lock: re-learning keeps the thrown voice from stopping the wor
     expect(r.sent).toHaveLength(before + 1);
     await r.talk(6_000);
     expect(r.sent).toHaveLength(before + 1);
-  });
-
-  test('the spotter: a thrown voice’s "stop" heard as its turn opens stops nothing', async () => {
-    const spotter = { hit: undefined as { keyword: string; agoS: number } | undefined };
-    const { r, fake } = await relearning(spotter);
-    const before = r.sent.length;
-    fake.voice = THIRD;
-    spotter.hit = { keyword: 'STOP', agoS: 0.04 };
-    await r.talk(600, true);
-    await r.talk(4_000);
-    expect(r.logs.some(entry => entry.message === 'voice.stream.kws')).toBe(true); // the spotter did hear it
-    expect(r.sent).toHaveLength(before);
-  });
-
-  test('the spotter: the new caller’s "Stop." still reaches the ferret exactly once', async () => {
-    const spotter = { hit: undefined as { keyword: string; agoS: number } | undefined };
-    const { r, fake, saying } = await relearning(spotter);
-    const before = r.sent.length;
-    saying('Stop.');
-    fake.voice = CALLER;
-    spotter.hit = { keyword: 'STOP', agoS: 0.04 };
-    await r.talk(600, 'strong');
-    await r.talk(4_000);
-    expect(r.sent).toHaveLength(before + 1);
-    await r.talk(6_000);
-    expect(r.sent).toHaveLength(before + 1);
-  });
-
-  test('the spotter is off from the moment a print is thrown (it has no audio to score, so a keyword with no turn open cannot be vouched for), and on again for a first-time learner', () => {
-    const gate = new SpeakerGate(
-      { speaker: new FakeEmbedder(), clock: fixedClock(), streamId: 'gate', log: { info: () => undefined } },
-      () => undefined,
-      () => undefined,
-    );
-    gate.begin({
-      t: 'start',
-      v: 2,
-      codec: 'opus',
-      class: 'clean',
-      purpose: 'chat',
-      ferretId: 'f',
-      session: 's',
-      speaker: 'on',
-    } as StreamStart);
-    expect(gate.locked).toBe(false); // first-time learning: today's behaviour
-    const lock = (gate as unknown as { lock: SpeakerLock }).lock;
-    const tv = Float32Array.of(-1, 0, 0, 0);
-    const host = Float32Array.of(0, 1, 0, 0);
-    let at = 0;
-    const hear = (embedding: Float32Array, count: number): void => {
-      for (let each = 0; each < count; each += 1) {
-        at += 750;
-        lock.observe({ embedding, seconds: 0.75, atMs: at });
-      }
-    };
-    hear(tv, 5);
-    lock.judge({ hasMe: true, best: 1, seconds: 3, atMs: at, overReply: false, words: 'a' });
-    expect(gate.locked).toBe(true);
-    hear(host, 6);
-    at += 1_000;
-    expect(lock.judge({ hasMe: false, best: 0, seconds: 4.5, atMs: at, overReply: false, words: 'b' }).asked).toBe(0);
-    expect(lock.answer(0, 'me', at)).toBe(true);
-    expect(gate.locked).toBe(true); // learning again with a print thrown away
   });
 
   test('first-time learning is untouched: a stop with no thrown print is the caller’s (a lone first voice)', async () => {

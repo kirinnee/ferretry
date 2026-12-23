@@ -96,8 +96,6 @@ export async function rig(
     /** Which engine decodes: `native` keeps interim words the whole turn (default WebAssembly: 5 s). */
     runtime?: 'native' | 'wasm';
     reply?: StreamParts['reply'];
-    /** The keyword spotter of a playing reply. */
-    spotter?: StreamParts['spotter'];
     decode?: () => Promise<void>;
     /** What the ferret's mailbox answers (default: accepted); every attempt is recorded in `sentIds` first. */
     send?: (
@@ -156,7 +154,6 @@ export async function rig(
       ),
     },
     ...(options.reply === undefined ? {} : { reply: options.reply }),
-    ...(options.spotter === undefined ? {} : { spotter: options.spotter }),
     ...('speaker' in options && options.speaker !== undefined ? { speaker: options.speaker } : {}),
     ...(options.prints === undefined ? {} : { prints: options.prints }),
     clock,

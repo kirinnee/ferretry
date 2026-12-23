@@ -89,8 +89,9 @@ export const VoiceConfigSchema = z.strictObject({
    */
   machineEngine: VoiceGoogleChoiceSchema.optional(),
   /**
-   * Whether a small keyword model listens for "stop", "wait", "hold on", "pause", "cancel" and "no" while a reply plays, so the person's
-   * word cuts it even when the speech detector heard nothing. Off (or the model not installed) is today's path alone, exactly.
+   * RETIRED, read and ignored: a small keyword model once listened for stop words while a reply played (measured 2026-12-23: no gain over the
+   * speech engine alone, so it was removed). The key stays in the schema only so a voice.yaml written by an older build keeps loading (the
+   * schema is strict); nothing reads it.
    */
   keywordSpotter: z.boolean().default(true),
   /**

@@ -28,9 +28,9 @@ export class SendNow {
     this.vouched.set(turn, vouched);
   }
 
-  /** Whether turn `turn`'s stop is vouched: `vouched` says so, or it is the turn the lock vouched for at its end. */
-  held(turn: number, vouched = false): boolean {
-    return vouched || this.vouched.has(turn);
+  /** Whether turn `turn`'s stop is the one the lock vouched for at its end. */
+  held(turn: number): boolean {
+    return this.vouched.has(turn);
   }
 
   /**

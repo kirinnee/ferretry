@@ -6037,8 +6037,6 @@ unit	0.0	packages/plugins/voice/tests/unit/daemon/google-seams.test.ts
 unit	0.0	packages/plugins/voice/tests/unit/daemon/google-turns.test.ts
 unit	0.0	packages/plugins/voice/tests/unit/daemon/host.test.ts
 unit	0.0	packages/plugins/voice/tests/unit/daemon/install-cancel.test.ts
-unit	0.0	packages/plugins/voice/tests/unit/daemon/keyword-engine.test.ts
-unit	0.0	packages/plugins/voice/tests/unit/daemon/keyword-spotter.test.ts
 unit	0.0	packages/plugins/voice/tests/unit/daemon/native-engines.test.ts
 unit	0.0	packages/plugins/voice/tests/unit/daemon/native-frames.test.ts
 unit	0.0	packages/plugins/voice/tests/unit/daemon/native-host.test.ts
@@ -6106,9 +6104,6 @@ unit	0.2	packages/plugins/voice/tests/unit/daemon/stream-speaker-stop-unsure.tes
 unit	1.2	packages/plugins/voice/tests/unit/daemon/stream-speaker-stop-work.test.ts
 unit	0.1	packages/plugins/voice/tests/unit/daemon/stream-speaker-turn-verdict.test.ts
 unit	1.5	packages/plugins/voice/tests/unit/daemon/stream-speaker.test.ts
-unit	0.3	packages/plugins/voice/tests/unit/daemon/stream-spotter-locked-stop.test.ts
-unit	0.1	packages/plugins/voice/tests/unit/daemon/stream-spotter-two-stops.test.ts
-unit	0.2	packages/plugins/voice/tests/unit/daemon/stream-spotter-work-stop-proof.test.ts
 unit	0.1	packages/plugins/voice/tests/unit/daemon/stream-stop-after-refusal.test.ts
 unit	0.1	packages/plugins/voice/tests/unit/daemon/stream-stop-claim-race.test.ts
 unit	0.4	packages/plugins/voice/tests/unit/daemon/stream-stop-ends-busy-turn.test.ts

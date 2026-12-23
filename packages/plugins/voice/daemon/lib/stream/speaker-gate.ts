@@ -31,7 +31,6 @@ import { LEAD_IN, SECOND } from './samples.ts';
 import { StopSeen } from './stop-seen.ts';
 import { TapCut } from './tap-cut.ts';
 import { bareStopFields, stopInOtherTurn, stopIsCallers } from './stop-verdict.ts';
-import { SpotStops } from './spotter-proof.ts';
 
 /**
  * THE SPEAKER LOCK OF ONE STREAM (owner order 2026-12-15), for `session.ts`: the lock, the embed queue and the open turn's windows;
@@ -107,8 +106,6 @@ export class SpeakerGate {
   private heardAtMs = 0;
   /** The stop words of the turn that is ending, by the engine's own word times (none when it gave none: WebAssembly, Google). */
   private timedStops: readonly StopSpan[] = [];
-  /** Every stop only the spotter heard, placed in the open turn's audio: a window of the caller must cover one to vouch, and hold one whole to stop the work. */
-  private readonly spots = new SpotStops();
   /** The caller's vouched stop word inside another voice's open turn, seen in `tie`: the work stops then (once), kept turn or not. */
   private readonly seen = new StopSeen();
   /** What `mine` made of the turn that is ending, for `judge`. Absent when the embedder failed on it. */
@@ -126,15 +123,15 @@ export class SpeakerGate {
     private readonly stopped: (turn: number) => void,
   ) {}
 
-  /** Locked on the caller (another voice is judged before it may cut or send), or learning AGAIN after "It's me": the spotter has no audio to score then. */
+  /** Locked on the caller (another voice is judged before it may cut or send), or learning AGAIN after "It's me". */
   get locked(): boolean {
     return this.mode === 'active' && (this.lock?.state === 'locked' || this.lock?.relearning === true);
   }
 
-  /** The open turn's bare stop is VOUCHED: the lock is `locked` (the page then leaves the WORK stop to the machine) and a window reads at `bareStopScore` (or the stop was `spotted`). Read before `judge`. */
-  vouchesStop(spotted = false): boolean {
+  /** The open turn's bare stop is VOUCHED: the lock is `locked` (the page then leaves the WORK stop to the machine) and a window reads at `bareStopScore`. Read before `judge`. */
+  vouchesStop(): boolean {
     if (this.mode !== 'active' || !this.reports || this.lock?.state !== 'locked') return false;
-    return spotted || this.windows.some(w => w.score >= SPEAKER_THRESHOLDS.bareStopScore);
+    return this.windows.some(w => w.score >= SPEAKER_THRESHOLDS.bareStopScore);
   }
 
   /** The start record decides whether the lock runs: chat streams only, and only unless the person turned it off. */
@@ -198,7 +195,6 @@ export class SpeakerGate {
     this.stops = [];
     this.stopsHeard = 0;
     this.timedStops = [];
-    this.spots.clear();
     this.seen.words = '';
     this.heardAtMs = 0;
     this.audio.clear();
@@ -242,8 +238,7 @@ export class SpeakerGate {
    * the TV's own "no" or "wait" is never taken for hers. Never taken back inside the turn (the page cannot un-cut); the WORK is `judge`'s.
    */
   private tie(): void {
-    const stops = [...this.stops, ...this.spots.all];
-    if (this.verdict?.turn === this.turn && this.verdict.verdict === 'other' && tiedToCaller(this.windows, stops))
+    if (this.verdict?.turn === this.turn && this.verdict.verdict === 'other' && tiedToCaller(this.windows, this.stops))
       this.verdict = { turn: this.turn, verdict: 'me' };
     const locked = this.reports && this.lock?.state === 'locked';
     if (locked && this.seen.check(this.turn, this.windows, this.stops, this.overReply, this.nearReply))
@@ -275,14 +270,6 @@ export class SpeakerGate {
   dropPoint(cut: number, pushedTo: number): number {
     this.cutAt = this.pulledBack ? this.parts.clock.nowMs() : undefined;
     return this.pulledBack ? Math.max(cut, pushedTo) : cut;
-  }
-
-  /** A stop only the spotter heard, over `span` (ms from the turn's onset; `null`: unplaced): whether a window of the caller covers it. The turn's verdict ties to it too. */
-  spotted(span: { readonly startMs: number; readonly endMs: number } | null): boolean {
-    if (span === null || this.mode !== 'active') return false;
-    this.spots.add(span, this.leadMs);
-    this.tie();
-    return tiedToCaller(this.windows, this.spots.latest);
   }
 
   /** The open turn is given up (it failed). */
@@ -538,14 +525,10 @@ export class SpeakerGate {
   }
 
   /** Whether a bare stop dropped over the reply is the caller's (the machine then owes the ferret that stop). Read without judging; no lock running, or not yet locked: the caller's. */
-  callersStop(spot?: { readonly startMs: number; readonly endMs: number } | null): boolean {
+  callersStop(): boolean {
     if (this.mode === 'active' && this.lock?.relearning === true && thrownVoice(this.lock, this.embeds, this.windows)) {
       this.logStop('relearn', -1, false);
       return false;
-    }
-    if (spot !== undefined && this.locked) {
-      this.spotted(spot); // a spotter-only stop cuts the audio on a brush; the WORK needs ANY spotted stop of the turn held whole (`spotter-proof.ts`)
-      return this.spots.stopsWork(this.windows);
     }
     if (this.mode !== 'active' || this.lock?.state !== 'locked' || this.reading === undefined) return true;
     const best = this.windows.reduce((top, window) => Math.max(top, window.score), -1);
