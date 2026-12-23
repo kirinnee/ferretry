@@ -25,6 +25,7 @@ const REPLY = 'SYNTHETIC-REPLY-PAGE';
 const TOKEN = 'DRAFT-WORDS-ZQ';
 let tokenRequests = 0;
 const tokenModels: string[] = [];
+const tokenReqs: string[] = [];
 
 // ── a made-up /v1/messages server so one ferret has a real conversation to show
 const model = Bun.serve({
@@ -36,7 +37,7 @@ const model = Bun.serve({
     if (url.pathname.endsWith('/count_tokens')) return Response.json({ input_tokens: 10 });
     const body = (() => { try { return JSON.parse(text) as { stream?: boolean; model?: string; messages?: unknown[] }; } catch { return {}; } })() as { stream?: boolean; model?: string; messages?: unknown[] };
     const lastU = JSON.stringify([...(body.messages ?? [])].reverse().find(m => (m as { role?: string }).role === 'user') ?? '');
-    if (body.stream === true && lastU.includes(TOKEN)) { tokenRequests++; tokenModels.push(String(body.model)); }
+    if (body.stream === true && lastU.includes(TOKEN)) { tokenRequests++; tokenModels.push(String(body.model)); tokenReqs.push(`tools=${(body as { tools?: unknown[] }).tools?.length ?? 0},msgs=${body.messages?.length ?? 0}`); }
     const message = { id: 'msg_page', type: 'message', role: 'assistant', model: body.model ?? 'fake', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 5 } };
     if (body.stream !== true) return Response.json({ ...message, content: [{ type: 'text', text: REPLY }], stop_reason: 'end_turn' });
     const ev: [string, unknown][] = [
@@ -220,13 +221,21 @@ if ((await box1.count()) > 0) {
   await page.keyboard.press('End');
   await page.keyboard.type(' SEND-ONCE');
   await page.keyboard.press('Enter');
+  await sleep(2500);
+  const afterEnter = await boxValue();
+  let clicked = 'no';
+  if (afterEnter.includes('SEND-ONCE')) {
+    console.log(`  Enter did NOT send at ${VW} px (the box still holds "${afterEnter}"); looking for a Send button: ${await clickables()}`);
+    clicked = await page.evaluate(() => { const b = [...document.querySelectorAll('button, [role=button]')].find(x => /send/i.test((x.getAttribute('aria-label') ?? '') + ' ' + (x.textContent ?? '') + ' ' + (x.getAttribute('title') ?? ''))) as HTMLElement | undefined; if (b === undefined) return 'no Send button found'; b.click(); return `clicked Send button "${(b.getAttribute('aria-label') ?? b.textContent ?? '').trim().slice(0, 30)}"`; });
+    console.log(`  ${clicked}`);
+  }
   console.log(`  sent from the box (it held "${before}" before I added SEND-ONCE and pressed Enter)`);
 } else console.log('  NO composer to send from');
 await sleep(20_000);
 const seenState = await call('GET', `/v1/ferrets/${ferretId}`);
 const tr = fy(NEW, ['transcript', ferretId, '--json', '--limit', '80']).out;
 const inTranscript = tr.split(TOKEN).length - 1;
-console.log(`SEND RESULT: ferret state ${String(seenState.json?.state)}; the words reached the transcript ${inTranscript}x (once = ${inTranscript === 1}); the model's server saw them as the last message in ${tokenRequests} request(s) (models ${tokenModels.join(',')}); the page text now has them ${await countIn()}x; box now: "${await boxValue()}"; reload needed: ${reloaded}`);
+console.log(`SEND RESULT: ferret state ${String(seenState.json?.state)}; the words reached the transcript ${inTranscript}x (once = ${inTranscript === 1}); the model's server saw them as the last message in ${tokenRequests} request(s) (models ${tokenModels.join(',')}; each: ${tokenReqs.join(' | ')}); the page text now has them ${await countIn()}x; box now: "${await boxValue()}"; reload needed: ${reloaded}`);
 await shot('6-after-send');
 // ── after a reload
 await page.reload().catch(() => undefined);
