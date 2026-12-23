@@ -161,6 +161,8 @@ export interface MachineWindowRead {
   readonly keepsOldPrice?: number;
   /** How many sessions of the window hold figures that are a floor; absent when it does not say. */
   readonly atLeast?: number;
+  /** Whether the list of this machine's running ferrets is whole (see `AnalyticsWindowRead`); absent when not asked. */
+  readonly runningListed?: boolean;
 }
 
 /** One machine's window, every row and partial day tagged with the machine it came from. */
