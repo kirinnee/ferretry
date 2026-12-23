@@ -86,8 +86,11 @@ export interface ProjectShellRig {
   folderOf(shell: string): string;
   /** Where a marker is written when the shell's own program of that name ran (`tmux` only). */
   usedMarker(shell: string, program: string): string;
-  /** The daemon's own log file, as text (`<home>/logs/fyd.log`): what it said, by line. */
-  daemonLog(): Promise<string>;
+  /**
+   * The lines of the daemon's own log file (`<home>/logs/fyd.log`) that hold every one of `words`, once there is one. The daemon
+   * writes that file a moment after it speaks, so a single look can come too early: this waits for the line, and fails with the log's end.
+   */
+  logged(...words: readonly string[]): Promise<readonly string[]>;
   startOn(runtime: string): Promise<{ status: number; id: string; text: string }>;
   /** What the pane wrote, as `NAME=value` (NAMES and PATH included). */
   probed(id: string): Promise<Record<string, string>>;
@@ -196,7 +199,17 @@ exec ${real} "$@"
     daemon,
     folderOf,
     usedMarker: (shell, program) => path.join(root, 'shells', shell, `${program}.used`),
-    daemonLog: async () => await readFile(path.join(daemon.home, 'logs/fyd.log'), 'utf8').catch(() => ''),
+    logged: async (...words) => {
+      const until = Date.now() + 60_000;
+      let text = '';
+      while (Date.now() < until) {
+        text = await readFile(path.join(daemon.home, 'logs/fyd.log'), 'utf8').catch(() => '');
+        const lines = text.split('\n').filter(line => words.every(word => line.includes(word)));
+        if (lines.length > 0) return lines;
+        await Bun.sleep(50);
+      }
+      throw new Error(`the daemon's log never held ${words.join(' + ')}\n${text.slice(-2000)}`);
+    },
     startOn: async runtime => {
       const started = await daemon.call('POST', '/v1/ferrets', {
         folder: daemon.project,
