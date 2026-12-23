@@ -1,6 +1,6 @@
 /**
  * `loops.sqlite` (PLAN §2.3), built once in an empty file by the kernel's worker-db beside its three standard tables
- * (`requests`, `outbox`, `changes`). `schema: 1`: there is no migration. NO COUNTERS: what a budget has used is a query over
+ * (`requests`, `outbox`, `changes`). `schema: 1`: no format step; the one edited statement (`round_runs`) has an earlier list (`LOOPS_EARLIER`). NO COUNTERS: what a budget has used is a query over
  * `runs` (`runs.project` is stored so a project's day is one indexed range, not a join).
  *
  * The vocabularies are the contract's (`LOOP_STATES`, `RUN_STATES`) so a CHECK and a chip read the same words.
@@ -15,6 +15,23 @@ import {
 } from '../../contract/index.ts';
 
 const words = (list: readonly string[]): string => list.map(word => `'${word}'`).join(',');
+
+/**
+ * `round_runs`' CREATE for a list of run states. The CURRENT one reads the contract's list; the earlier one is the list before
+ * `'completed'` (commit 09f64083d4), because a file built then carries that CHECK and that schema hash (see `LOOPS_EARLIER`).
+ */
+const roundRunsCreate = (states: readonly string[], table: string): string => `CREATE TABLE ${table} (
+     task TEXT PRIMARY KEY,
+     project TEXT NOT NULL,
+     lead TEXT NOT NULL,
+     state TEXT NOT NULL CHECK (state IN (${words(states)})),
+     reason TEXT,
+     config TEXT NOT NULL,
+     started_at INTEGER NOT NULL,
+     ended_at INTEGER,
+     generation INTEGER NOT NULL DEFAULT 1) WITHOUT ROWID`;
+
+const ROUND_RUNS_CREATE = roundRunsCreate(ROUND_RUN_STATES, 'round_runs');
 
 export const LOOPS_SCHEMA: readonly string[] = [
   // `id` is generated from `seq`, so an id is allocated by the insert itself (`L12`, one machine counter) and never by a
@@ -135,16 +152,7 @@ export const LOOPS_SCHEMA: readonly string[] = [
   // (folder, runtimes, repo), so a restart resumes from rows alone. Append more BELOW this line.
   // `generation` counts the STARTS of the task's run (1, 2, ...): every request id the runner mints carries it, so a restarted
   // run is a new actor and never replays the old run's ending, and a write of an old run is dropped (see `RoundGuard`).
-  `CREATE TABLE round_runs (
-     task TEXT PRIMARY KEY,
-     project TEXT NOT NULL,
-     lead TEXT NOT NULL,
-     state TEXT NOT NULL CHECK (state IN (${words(ROUND_RUN_STATES)})),
-     reason TEXT,
-     config TEXT NOT NULL,
-     started_at INTEGER NOT NULL,
-     ended_at INTEGER,
-     generation INTEGER NOT NULL DEFAULT 1) WITHOUT ROWID`,
+  ROUND_RUNS_CREATE,
   'CREATE INDEX round_runs_state ON round_runs (state, started_at)',
   // `rev` counts the accepted writes of a round row: a runner write names the rev it read and lands only if it is still that
   // one, and its request id carries it, so the same head visited twice (A, B, A) is two different writes.
@@ -312,4 +320,28 @@ export const LOOPS_SCHEMA: readonly string[] = [
      reasons TEXT NOT NULL,
      judged_at INTEGER NOT NULL,
      PRIMARY KEY (task, generation, round)) WITHOUT ROWID`,
+];
+
+/**
+ * The list before commit 09f64083d4 (Dec 22) added `'completed'` to `ROUND_RUN_STATES`: files built by the 5.0 builds before it carry
+ * its hash and a `round_runs` CHECK without `'completed'`. SQLite cannot widen a CHECK, so the kernel's open rebuilds that one table
+ * (create new, copy, drop old, rename, recreate its index) in ONE transaction with the new hash write. A file built after the commit
+ * already has the current hash and never meets this. The four states are written out: they are what that release built.
+ */
+export const LOOPS_EARLIER: readonly { readonly list: readonly string[]; readonly rebuild: readonly string[] }[] = [
+  {
+    list: LOOPS_SCHEMA.map(statement =>
+      statement === ROUND_RUNS_CREATE
+        ? roundRunsCreate(['active', 'passed', 'tripped', 'stopped'], 'round_runs')
+        : statement,
+    ),
+    rebuild: [
+      roundRunsCreate(ROUND_RUN_STATES, 'round_runs_new'),
+      `INSERT INTO round_runs_new (task, project, lead, state, reason, config, started_at, ended_at, generation)
+         SELECT task, project, lead, state, reason, config, started_at, ended_at, generation FROM round_runs`,
+      'DROP TABLE round_runs',
+      'ALTER TABLE round_runs_new RENAME TO round_runs',
+      'CREATE INDEX round_runs_state ON round_runs (state, started_at)',
+    ],
+  },
 ];
