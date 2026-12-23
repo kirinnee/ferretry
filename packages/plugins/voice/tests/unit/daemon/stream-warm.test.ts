@@ -16,8 +16,10 @@ const rig = (
 ) => {
   const did: string[] = [];
   const logged: [string, unknown][] = [];
+  let held: Promise<void> | undefined;
   const run = async (what: string): Promise<never[]> => {
     did.push(what);
+    await held;
     if (options.fails === true) throw new Error('a model that does not load');
     return [];
   };
@@ -30,12 +32,16 @@ const rig = (
     reply: { view: async () => ({ state: options.reply ?? 'ready' }), warm: async () => void (await run('reply')) },
     log: { info: (message: string, fields: unknown) => logged.push([message, fields]) },
   } as unknown as WarmDeps;
+  const route = warmRoutes(deps)['POST /v1/voice/warm'];
   const press = async () => {
-    const response = await warmRoutes(deps)['POST /v1/voice/warm']();
+    const response = await route();
     await new Promise(resolve => setTimeout(resolve, 0));
     return response;
   };
-  return { did, logged, press };
+  const hold = (until: Promise<void>): void => {
+    held = until;
+  };
+  return { did, logged, press, hold };
 };
 
 describe('POST /v1/voice/warm: a call was opened, so the models load before its stream does', () => {
@@ -44,6 +50,24 @@ describe('POST /v1/voice/warm: a call was opened, so the models load before its 
     expect((await r.press()).status).toBe(202);
     expect(r.did.sort()).toEqual(['reply', 'speech']);
     expect(r.logged).toEqual([]);
+  });
+
+  test('presses that come while a load is running ask for no second one', async () => {
+    const r = rig();
+    let landed = (): void => undefined;
+    r.hold(
+      new Promise(resolve => {
+        landed = resolve;
+      }),
+    );
+    await r.press();
+    await r.press();
+    await r.press();
+    expect(r.did.sort()).toEqual(['reply', 'speech']);
+    landed();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await r.press();
+    expect(r.did).toHaveLength(4);
   });
 
   test('a machine without speech loads nothing; one without a reply voice loads the speech alone', async () => {

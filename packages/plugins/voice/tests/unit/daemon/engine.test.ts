@@ -281,6 +281,50 @@ describe('the speech engine: use', () => {
     expect((await engine.view()).loaded).toBe(false);
   });
 
+  test('a call opened while speech is being removed loads nothing: no worker reads files that are going away', async () => {
+    const { engine, files, threads } = await ready();
+    let letGo = (): void => undefined;
+    const held = new Promise<void>(resolve => {
+      letGo = resolve;
+    });
+    const remove = files.remove.bind(files);
+    files.remove = async file => {
+      await held;
+      await remove(file);
+    };
+    const loadsBefore = threads.length;
+    const removing = engine.remove();
+    const logged: unknown[] = [];
+    await warmRoutes({
+      engine,
+      reply: { view: async () => ({ state: 'absent' }), warm: async () => undefined },
+      log: { info: (_message, fields) => void logged.push(fields) },
+    })['POST /v1/voice/warm']();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    letGo();
+    expect((await removing).state).toBe('not_installed');
+    expect(threads).toHaveLength(loadsBefore);
+    expect(logged).toHaveLength(1);
+    expect((await engine.view()).loaded).toBe(false);
+  });
+
+  test('a call opened while speech is being installed loads nothing of its own', async () => {
+    const { engine, threads, hold } = build();
+    hold.gate = new Promise(resolve => {
+      hold.release = resolve;
+    });
+    await engine.install();
+    const answered = await warmRoutes({
+      engine,
+      reply: { view: async () => ({ state: 'absent' }), warm: async () => undefined },
+      log: { info: () => undefined },
+    })['POST /v1/voice/warm']();
+    expect(await answered.json()).toEqual({ loading: false });
+    hold.release?.();
+    await engine.settled();
+    expect(threads).toHaveLength(1); // the install's own proof
+  });
+
   test('every use re-arms the idle timer, so a busy engine is never unloaded', async () => {
     const { engine, timers } = await ready();
     await engine.transcribe(new Float32Array(16_000));

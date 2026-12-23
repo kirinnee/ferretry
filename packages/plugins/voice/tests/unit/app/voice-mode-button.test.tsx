@@ -53,10 +53,12 @@ describe('the Voice mode button', () => {
   test('the models load when the call is opened, before the browser has its answer about the microphone', async () => {
     const calls: string[] = [];
     let sockets = 0;
+    let signal: AbortSignal | undefined;
     const store = createVoiceModeStore();
     const client = {
-      call: async (route: string) => {
+      call: async (route: string, init?: { readonly signal?: AbortSignal }) => {
         calls.push(route);
+        if (route === 'POST /v1/voice/warm') signal = init?.signal;
         return view();
       },
       socket: () => {
@@ -88,19 +90,15 @@ describe('the Voice mode button', () => {
     expect(calls).toEqual([FERRET_READ, 'GET /v1/voice/engine', 'POST /v1/voice/warm']);
     expect(store.get('ferret-1')).toMatchObject({ active: true });
     expect(sockets).toBe(0);
-  });
-
-  test('a machine that does not know that call, or cannot load, still gets its call', async () => {
-    const { store } = await press(async route => {
-      if (route === 'POST /v1/voice/warm') throw new Error('no such route');
-      return view();
-    });
-    expect(store.get('ferret-1')).toMatchObject({ active: true, notice: null });
+    // It is the call's: once the call ends, nothing of it waits on (for an unlock) or is sent again.
+    expect(signal?.aborted).toBe(false);
+    await interact(() => store.end('ferret-1'));
+    expect(signal?.aborted).toBe(true);
   });
 
   test('a machine whose speech is ready: one read of its state, then voice mode starts naming the machine', async () => {
     const { calls, store } = await press(async () => view());
-    expect(calls).toEqual([FERRET_READ, 'GET /v1/voice/engine', 'POST /v1/voice/warm']);
+    expect(calls).toEqual([FERRET_READ, 'GET /v1/voice/engine']);
     expect(store.get('ferret-1')).toEqual({
       active: true,
       machine: 'desk',
@@ -231,7 +229,7 @@ describe('the Voice mode button', () => {
     const withdraw = publishLinkMode({ linkMode: () => 'saver', subscribe: () => () => undefined });
     try {
       const { calls, store } = await press(async () => view());
-      expect(calls).toEqual([FERRET_READ, 'GET /v1/voice/engine', 'POST /v1/voice/warm']);
+      expect(calls).toEqual([FERRET_READ, 'GET /v1/voice/engine']);
       expect(store.get('ferret-1')).toMatchObject({ active: true, machine: 'desk', notice: null });
     } finally {
       withdraw();

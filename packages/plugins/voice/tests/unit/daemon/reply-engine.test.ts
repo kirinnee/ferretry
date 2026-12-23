@@ -316,6 +316,33 @@ describe('the reply voice: use', () => {
     expect((await engine.view()).loaded).toBe(false);
   });
 
+  test('a call opened while speech is being removed loads nothing: no worker reads files that are going away', async () => {
+    const { engine, files, threads } = await ready();
+    let letGo = (): void => undefined;
+    const held = new Promise<void>(resolve => {
+      letGo = resolve;
+    });
+    const remove = files.remove.bind(files);
+    files.remove = async file => {
+      await held;
+      await remove(file);
+    };
+    const loadsBefore = threads.length;
+    const removing = engine.remove();
+    const logged: unknown[] = [];
+    await warmRoutes({
+      engine: { view: async () => ({ state: 'ready' }) as never, detectSpeech: async () => [] },
+      reply: engine,
+      log: { info: (_message, fields) => void logged.push(fields) },
+    })['POST /v1/voice/warm']();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    letGo();
+    expect((await removing).state).toBe('not_installed');
+    expect(threads).toHaveLength(loadsBefore);
+    expect(logged).toHaveLength(1);
+    expect((await engine.view()).loaded).toBe(false);
+  });
+
   test('an open voice stream keeps the voice loaded: no idle timer runs while it holds, and the ten minutes start when it lets go', async () => {
     const { engine, timers, threads } = await ready();
     const release = engine.hold();
