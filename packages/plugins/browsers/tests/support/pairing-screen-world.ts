@@ -170,7 +170,7 @@ export function pairingScreenWorld(): PairingScreenWorld {
           setInterval(() => { shown = !shown; document.getElementById('f').src = shown ? '/pair' : '/plain'; }, 60);
         </script>`,
           );
-        // The same page on FOREIGN documents only: nothing of the app is ever in it. Opened under `localhost`, which is not the app's origin here.
+        // The same page on FOREIGN documents only: nothing of the app is ever in it. Opened under `foreign.localhost`: every plain spelling of loopback is the app's origin, this one is not.
         if (url.pathname === '/foreign-swap')
           return html(
             '',

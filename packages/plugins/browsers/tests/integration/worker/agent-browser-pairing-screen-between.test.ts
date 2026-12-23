@@ -66,8 +66,8 @@ describe('the agent browser, in a real Chrome, between the two looks of a call',
   }, 120_000);
 
   it('should read a page that swaps FOREIGN frames every 60 ms, thirty times, and refuse none of them', async () => {
-    // Arrange — opened under localhost: not the app's origin, so no app origin is ever in the group
-    await open('foreign', `http://localhost:${String(site.port)}/foreign-swap`);
+    // Arrange — opened under foreign.localhost (Chrome resolves it to this machine): every spelling of loopback is the app's, this one is not
+    await open('foreign', `http://foreign.localhost:${String(site.port)}/foreign-swap`);
     const refusals: (string | undefined)[] = [];
 
     // Act
