@@ -1,17 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, test } from 'bun:test';
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
-import { FakeHarness, FakeRunner } from '@ferretry/core-ferrets/contract/testing';
+import { FakeHarness, FakeLoginKind, FakeRunner, FakeRuntimeStart } from '@ferretry/core-ferrets/contract/testing';
 import {
   ArchiveKeeps,
   type ArchiveKeepSource,
   Harnesses,
+  Logins,
+  RUNTIME_START_KEY,
+  RuntimeStart,
   Runners,
   type FerretId,
 } from '@ferretry/core-ferrets/contract';
 import ferrets from '@ferretry/core-ferrets/daemon';
 import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeMailbox } from '@ferretry/core-mailbox/contract/testing';
+import type { SecretName } from '@ferretry/core-vault/contract';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { type TestHost, testHost } from '@ferretry/kernel/testing';
@@ -54,6 +58,32 @@ const runnerPlugin = implementDaemon(
   { build: () => ({ hooks: { 'runners:tmux': new FakeRunner() } }) },
 );
 
+/** A start that names a login is checked by Runtimes' `runtime.start`: a stand-in that lets the login `work` through. */
+const loginsPlugin = implementDaemon(
+  definePlugin({
+    id: 'logins',
+    title: 'Logins (fake kind)',
+    version: '5.0.0',
+    api: 5,
+    core: false,
+    kinds: [],
+    hooks: { takes: [{ hook: Logins, key: 'api-key' }] },
+  }),
+  { build: () => ({ hooks: { 'logins:api-key': new FakeLoginKind('api-key', ['work']) } }) },
+);
+const runtimesPlugin = implementDaemon(
+  definePlugin({
+    id: 'runtimes',
+    title: 'Runtimes (fake)',
+    version: '5.0.0',
+    api: 5,
+    core: false,
+    kinds: [],
+    hooks: { takes: [{ hook: RuntimeStart, key: RUNTIME_START_KEY }] },
+  }),
+  { build: () => ({ hooks: { 'runtime.start:runtimes': new FakeRuntimeStart() } }) },
+);
+
 /** Board and Agenda each say what keeps a ferret live; the archive waits for both. Neither holds anything here. */
 const keeper = (id: 'board' | 'agenda', item: ArchiveKeepSource) =>
   implementDaemon(
@@ -69,8 +99,10 @@ const keeper = (id: 'board' | 'agenda', item: ArchiveKeepSource) =>
     { build: () => ({ hooks: { 'session.archive-keeps': () => [{ id, item }] } }) },
   );
 
-const world = async (): Promise<TestHost> =>
-  await testHost({
+const world = async (): Promise<TestHost> => {
+  const vault = new FakeVault();
+  await vault.put('LOGIN_WORK' as SecretName, 'fixture-not-a-credential');
+  return await testHost({
     everyDirectory: true,
     plugins: [
       ferrets,
@@ -78,6 +110,8 @@ const world = async (): Promise<TestHost> =>
       usage,
       harnessPlugin,
       runnerPlugin,
+      loginsPlugin,
+      runtimesPlugin,
       keeper('board', { kind: 'board', cards: async () => [] }),
       keeper('agenda', { kind: 'agenda', hasOpenItem: async () => false }),
     ],
@@ -85,12 +119,13 @@ const world = async (): Promise<TestHost> =>
     gate: new StandInAdmission(() => ownerStanding()),
     fakes: {
       gate: new FakeGate(),
-      vault: new FakeVault(),
+      vault,
       asks: new StubAsksV2(),
       mailbox: new FakeMailbox(),
       logins: fakeLogins([sampleLogin('work')]),
     },
   });
+};
 
 const settle = async (h: TestHost): Promise<void> => {
   for (let turn = 0; turn < 40; turn += 1) {
