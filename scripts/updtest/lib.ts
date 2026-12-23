@@ -18,6 +18,8 @@ import {
 import { join } from 'node:path';
 
 export const U = process.env.UT_ROOT ?? '/home/kirin/updtest';
+/** Where the worktrees of the releases live (a run may keep its own folders under UT_ROOT but share the trees). */
+export const TREE_DIR = process.env.UT_TREES ?? U;
 export const HOME = process.env.UT_HOME ?? join(U, 'home');
 export const USER_HOME = join(U, 'userhome');
 export const BIN = join(U, 'bin');
@@ -27,8 +29,9 @@ export const LOGS = join(U, 'logs');
 export const INV = join(U, 'inv');
 export const PORT = Number(process.env.UT_PORT ?? 7491);
 export const URL = `http://127.0.0.1:${PORT}`;
-export const TREES = { old: join(U, 'wt-old'), new1: join(U, 'wt-new1'), new2: join(U, 'wt-new2'), new3: join(U, 'wt-new3'), new4: join(U, 'wt-new4') } as const;
-export type TreeKey = keyof typeof TREES;
+/** A tree key is any name whose worktree is $UT_TREES/wt-<key> (see addtree.sh). */
+export type TreeKey = string;
+export const TREES = new Proxy({} as Record<string, string>, { get: (_t, key) => join(TREE_DIR, `wt-${String(key)}`) });
 
 export const sha = (data: string | Uint8Array): string => createHash('sha256').update(data).digest('hex');
 export const sha8 = (data: string | Uint8Array): string => sha(data).slice(0, 8);
@@ -174,7 +177,7 @@ export async function stopDaemon(signal: 'SIGTERM' | 'SIGKILL'): Promise<{ pid: 
 
 export function prepWorld(): void {
   for (const dir of [U, LOGS, INV, BIN, USER_HOME, PROJ, PROJ2, join(USER_HOME, '.claude')]) mkdirSync(dir, { recursive: true });
-  const fake = join(TREES.new2, 'packages/plugins/logins/tests/support/fake-claude-tui.sh');
+  const fake = join(TREES[process.env.UT_FAKE_FROM ?? 'new2'] as string, 'packages/plugins/logins/tests/support/fake-claude-tui.sh');
   copyFileSync(fake, join(BIN, 'claude'));
   chmodSync(join(BIN, 'claude'), 0o755);
   for (const tool of ['git', 'tmux']) {

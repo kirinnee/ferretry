@@ -31,7 +31,7 @@ function sqliteFacts(path: string): { format: string; meta: string } {
     const userVersion = (db.query('PRAGMA user_version').get() as { user_version: number }).user_version;
     let meta = '';
     try {
-      const rows = db.query("SELECT key, value FROM meta WHERE key NOT LIKE '%token%'").all() as { key: string; value: unknown }[];
+      const rows = db.query("SELECT key, value FROM meta WHERE key IN ('schema_hash', 'format', 'upgrade_cursor')").all() as { key: string; value: unknown }[];
       meta = rows.map(r => `${r.key}=${String(r.value).slice(0, 14)}`).join(' ');
     } catch {
       meta = '(no meta table)';

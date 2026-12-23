@@ -38,7 +38,7 @@ import {
 } from './lib.ts';
 
 const trees = (key: string): TreeKey => {
-  if (key !== 'old' && key !== 'new1' && key !== 'new2' && key !== 'new3' && key !== 'new4') throw new Error(`tree must be old|new1|new2, got ${key}`);
+  if (!/^[a-z0-9-]+$/u.test(key) || !existsSync(TREES[key] as string)) throw new Error(`no worktree for tree key '${key}' (expected ${TREES[key]}; make it with addtree.sh)`);
   return key;
 };
 
@@ -152,11 +152,7 @@ async function seedTwo(T: TreeKey): Promise<void> {
 
   // board tasks: lanes, a dependency, a PR link
   viaFy(T, 'task new 1', ['task', 'new', '--title', 'Card one', '--kind', 'feature', '--summary', 'first card', '--ask', 'make card one', '--ask-source', 'https://example.test/ut', '--assignee', ids[0] ?? '', '--project', 'Update Test One', '--pr', 'https://github.com/example/ut/pull/1', '--json']);
-  viaFy(T, 'task new 2', ['task', 'new', '--title', 'Card two', '--kind', 'bug', '--summary', 'second card', '--ask', 'make card two', '--ask-source', 'https://example.test/ut', '--assignee', ids[0] ?? '', '--project', 'Update Test One', '--depends-on', 'F1', '--json']);
-  viaFy(T, 'task new 3', ['task', 'new', '--title', 'Card three', '--kind', 'chore', '--summary', 'third card', '--ask', 'make card three', '--ask-source', 'https://example.test/ut', '--assignee', ids[0] ?? '', '--project', 'Update Test One', '--json']);
   viaFy(T, 'task note F1', ['task', 'note', 'F1', 'a seeded note']);
-  viaFy(T, 'task stage C1', ['task', 'stage', 'C1', 'work', '--reason', 'seeded lane move']);
-  viaFy(T, 'task link C1', ['task', 'link', 'C1', '--branch', 'ut/branch-three']);
   viaFy(T, 'board', ['board', '--project', 'Update Test One', '--all', '--json']);
 
   // agenda: four kinds, one done (the item belongs to a ferret's session)
@@ -180,9 +176,21 @@ async function seedThree(T: TreeKey): Promise<void> {
     viaFy(T, `task new ${title}`, ['task', 'new', '--title', title, '--kind', kind, '--summary', `${title} summary`, '--ask', `please do ${title} in a different way`, '--ask-source', 'https://example.test/ut', '--assignee', ferret, '--project', 'Update Test One', '--new', '--json', ...extra]);
   mk('Card two', 'bug', ['--depends-on', 'F1']);
   mk('Card three', 'chore', []);
-  viaFy(T, 'task stage C1', ['task', 'stage', 'C1', 'work', '--reason', 'seeded lane move']);
   viaFy(T, 'task link C1', ['task', 'link', 'C1', '--branch', 'ut/branch-three']);
   viaFy(T, 'board', ['board', '--project', 'Update Test One', '--all', '--json']);
+  // loops (rows in loops.sqlite) and a saved layout, the real way
+  let projectId = '';
+  try {
+    projectId = (JSON.parse(fy(T, ['project', 'list', '--json']).out) as { id: string; name: string }[]).find(p => p.name === 'Update Test One')?.id ?? '';
+  } catch {
+    /* none */
+  }
+  viaFy(T, 'loop new (cron)', ['loop', 'new', '--from', 'review-rounds', '--project', projectId, '--runtime', 'ut-rt', '--title', 'UT cron loop', '--goal', 'keep the update test alive', '--brief', 'say hello', '--every', '0 3 * * *', '--tz', 'UTC', '--slug', 'ut-cron', '--json']);
+  viaFy(T, 'loop new (event)', ['loop', 'new', '--from', 'babysit-pr', '--project', projectId, '--runtime', 'ut-rt', '--title', 'UT event loop', '--goal', 'react to a pr', '--brief', 'say hello again', '--event', 'pr.opened', '--slug', 'ut-event', '--json']);
+  await confirmHeld();
+  viaFy(T, 'loop list', ['loop', 'list']);
+  viaFy(T, 'layout save', ['layout', 'save', 'ut-layout', '--json']);
+  viaFy(T, 'layout list', ['layout', 'list', '--json']);
 }
 
 async function confirmHeld(): Promise<void> {
@@ -482,13 +490,25 @@ async function main(): Promise<void> {
       const id = readFileSync(join(U, 'kill-ferret.txt'), 'utf8');
       const ls = fy(tree, ['agenda', 'ls', '--session', id, '--json']);
       const have = new Set(((JSON.parse(ls.out).items ?? []) as { subject?: string; title?: string }[]).flatMap(i => [i.subject ?? '', i.title ?? '']));
-      const lost = acked.filter(t => ![...have].some(h => h.includes(t)));
+      const lost = acked.filter(t => ![...have].some(h => h.toLowerCase().includes(t.toLowerCase())));
       say(`KILL acknowledged writes ${acked.length}; present after the update ${acked.length - lost.length}; LOST ${lost.length}${lost.length > 0 ? `: ${lost.slice(0, 8).join(', ')}` : ''}`);
       say(`KILL terminals: ${fy(tree, ['terminal', 'list', '--session', id]).out.replaceAll(/\s+/gu, ' ').slice(0, 200)}`);
       const f = await call('GET', `/v1/ferrets/${id}`);
       say(`KILL the mid-turn ferret: state ${f.json?.state} cause ${JSON.stringify(f.json?.cause ?? null)}`);
       const t = fy(tree, ['transcript', id, '--json', '--limit', '50']);
       say(`KILL its transcript: ${t.code === 0 ? 'reads' : 'FAILS'}; the mid-turn text present: ${t.out.includes('mid-turn message') }`);
+      return;
+    }
+    case 'report': {
+      // report <snapshotFolderBeforeTheUpdate> <startIso>: the one table of every store, and every line that says a store is damaged
+      const before = a ?? '';
+      const startIso = b ?? '1970-01-01T00:00:00Z';
+      const logText = existsSync(join(HOME, 'logs/fyd.log')) ? readFileSync(join(HOME, 'logs/fyd.log'), 'utf8') : '';
+      const bad = logText.split('\n').filter(l => (/"at":"([^"]+)"/u.exec(l)?.[1] ?? '') >= startIso && /(could not be opened|StoreDamaged|damaged|not built from this schema|too_old|lower_format|upgrade_failed|could not read)/iu.test(l));
+      console.log(`\nSTORES REPORTED DAMAGED OR UNREADABLE IN THE BOOT LOG SINCE ${startIso}: ${new Set(bad.map(l => /"message":"([^"]{0,90})/u.exec(l)?.[1] ?? l.slice(0, 90))).size === 0 ? 'none' : ''}`);
+      for (const m of new Set(bad.map(l => l.replace(/"at":"[^"]+",/u, '').slice(0, 330)))) console.log(`  ${m}`);
+      const table = run([process.execPath, join(import.meta.dir, 'stores.ts'), '--compare', before, HOME], { env: { ...(process.env as Record<string, string>), UT_ALL: '1' } });
+      console.log(`\nSTORE TABLE (${before} -> ${HOME})\n${table.out}${table.err}`);
       return;
     }
     case 'diff':
