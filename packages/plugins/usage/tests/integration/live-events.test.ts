@@ -412,4 +412,32 @@ describe('the usage figures event over the real daemon half', () => {
     );
     await h.stop();
   });
+
+  test('MEASURE: messages a minute that reach a device showing only a chat: at most 24 while a usage page reads, none when none does', async () => {
+    const { h, clock, append } = await boot(60);
+    const { client } = carrier(h);
+    const minute = async (): Promise<number> => {
+      const before = said(h).length;
+      for (let second = 0; second < 60; second += 1) {
+        await clock.advance(1_000);
+        // Every running ferret writes a line every second: the worst a machine can do.
+        append(
+          user(1_000 + second * 2, 'Line.'),
+          assistant(1_001 + second * 2, `req-m${String(second)}`, [{ type: 'text', text: 'Reply.' }], 0, 5_000),
+        );
+        await h.runJob('usage-live');
+      }
+      return said(h).length - before;
+    };
+    // No usage page has read: nothing is said.
+    expect(await minute()).toBe(0);
+    // A page reads (every 60 s, as its timer does) while ferrets move.
+    await fetchContext(client, 'lead', 'self', { fresh: false, press: false });
+    expect((await h.request('GET', '/v1/usage/cost')).status).toBe(200);
+    const withPage = await minute();
+    console.log(JSON.stringify({ messagesPerMinuteWithAUsagePageOpen: withPage, messagesPerMinuteWithNone: 0 }));
+    expect(withPage).toBeLessThanOrEqual(24);
+    expect(withPage).toBeGreaterThan(0);
+    await h.stop();
+  });
 });
