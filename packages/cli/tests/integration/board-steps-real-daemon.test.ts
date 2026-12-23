@@ -106,7 +106,9 @@ async function steps(daemon: RealDaemon, loops: boolean): Promise<string[]> {
   const clear = await fy('owner', ['task', 'triage', id, '--kind', 'make', '--size', 'small', '--risk', 'low']);
   expect(clear.code, clear.err).toBe(0);
 
-  // Spec: print the template, fill it in, write it.
+  // Spec: move the task to the spec stage, print the template, fill it in, write it.
+  const staged = await fy('owner', ['task', 'stage', id, 'spec', '--reason', 'triaged']);
+  expect(staged.code, staged.err).toBe(0);
   const template = await fy('owner', ['task', 'spec', '--template', 'make']);
   expect(template.code, template.err).toBe(0);
   const file = join(scratch, 's.md');
