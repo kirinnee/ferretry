@@ -111,6 +111,46 @@ const newFerret = async (rig: Rig, m: Machine, name: string, brief: string): Pro
 };
 
 /** Both viewports: a picture of each phone (390 and 1280) with the name, remembered on the step. */
+/** The looks the judge asks for besides the default (Paint, light): Paint dark and Studio dark, set the way the app stores them. */
+const LOOKS = [
+  { id: 'paint-dark', style: 'paint', palette: 'watercolour' },
+  { id: 'studio-dark', style: 'studio', palette: 'studio' },
+] as const;
+const setLook = async (p: Phone, look: (typeof LOOKS)[number] | null): Promise<void> => {
+  const value =
+    look === null
+      ? null
+      : JSON.stringify({
+          format: 1,
+          value: { style: look.style, palette: look.palette, keepPalette: false, mode: 'dark', textScale: 'default' },
+        });
+  await p.page.evaluate(
+    ([key, v]) => {
+      if (v === null) localStorage.removeItem(key as string);
+      else localStorage.setItem(key as string, v);
+    },
+    ['fy:app:theme', value] as const,
+  );
+};
+/** The same page again in each dark look: `reopen` brings the page back after the reload; the light look is restored at the end. */
+const inDark = async (rig: Rig, api: StepApi, p: Phone, name: string, reopen: () => Promise<void>): Promise<void> => {
+  try {
+    for (const look of LOOKS) {
+      await setLook(p, look);
+      await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+      await sleep(3000);
+      await reopen().catch(() => undefined);
+      await sleep(2500);
+      const mode = await p.page.evaluate(() => document.documentElement.getAttribute('data-mode')).catch(() => '?');
+      api.seen(`[${p.tag}] ${look.id}: the page says data-mode=${String(mode)}`);
+      api.picture(await rig.shot(p, `${name}-${look.id}`));
+    }
+  } finally {
+    await setLook(p, null);
+    await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+    await sleep(2000);
+  }
+};
 const both = async (rig: Rig, api: StepApi, phones: readonly Phone[], name: string): Promise<void> => {
   for (const p of phones) api.picture(await rig.shot(p, name));
 };
@@ -218,6 +258,80 @@ async function pack(rig: Rig, w: World): Promise<boolean> {
 
 // ── S5 PACK ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** S5b: a person who SAVED a layout on the old build (its side panel names `helpers`) opens the new one: no empty tab, no refusal, Pack reachable. */
+// ── S20 FIRST PAGE, RUNTIMES, PROFILE, ADD RUNTIME (pictures only: 390, 700, 1280; Paint light, Paint dark, Studio dark) ─────
+async function s20(rig: Rig, w: World): Promise<void> {
+  await rig.step('S20', 'FIRST PAGE, RUNTIMES, PROFILE, ADD RUNTIME: pictures at 390, 700 and 1280', async api => {
+    api.seen(STAND_IN);
+    const { m } = w;
+    const widths = [
+      { p: w.phone, width: 390 },
+      { p: w.phone, width: 700 },
+      { p: w.desk, width: 1280 },
+    ];
+    for (const { p, width } of widths) {
+      await p.page.setViewportSize({ width, height: width === 390 ? 844 : 900 }).catch(() => undefined);
+      const shoot = async (name: string): Promise<void> => {
+        const look = await p.page
+          .evaluate(
+            () => `${document.documentElement.dataset.style ?? '?'}-${document.documentElement.dataset.mode ?? '?'}`,
+          )
+          .catch(() => '?');
+        api.picture(await rig.shot(p, `S20-${name}-w${String(width)}-${look}`));
+      };
+      const visit = async (): Promise<void> => {
+        await go(p, m, '', 3500);
+        await shoot('first-page');
+        await go(p, m, 'settings', 3000);
+        const hrefs = await p.page
+          .locator('a[href*="/settings"]')
+          .evaluateAll(els => els.map(e => (e as HTMLAnchorElement).getAttribute('href') ?? ''));
+        const runtimes = hrefs.find(h => /runtimes?$/iu.test(h)) ?? hrefs.find(h => /runtime/iu.test(h));
+        if (runtimes === undefined) {
+          api.notSeen(
+            `[${String(width)}] no runtimes link on the settings page (links: ${hrefs.slice(0, 12).join(' ')})`,
+          );
+          return;
+        }
+        await p.page.goto(new URL(runtimes, p.page.url()).toString(), { waitUntil: 'domcontentloaded' });
+        await sleep(3500);
+        await shoot('runtimes');
+        const inner = await p.page
+          .locator('a[href*="runtime"]')
+          .evaluateAll(els => els.map(e => (e as HTMLAnchorElement).getAttribute('href') ?? ''));
+        const one = inner.find(h => /runtimes\/[^/]+$/iu.test(h) && !/new|add/iu.test(h));
+        if (one !== undefined) {
+          await p.page.goto(new URL(one, p.page.url()).toString(), { waitUntil: 'domcontentloaded' });
+          await sleep(3000);
+          await shoot('runtime-page');
+          const profile = await p.page
+            .locator('a[href*="profile"]')
+            .first()
+            .getAttribute('href')
+            .catch(() => null);
+          if (profile !== null) {
+            await p.page.goto(new URL(profile, p.page.url()).toString(), { waitUntil: 'domcontentloaded' });
+            await sleep(3000);
+            await shoot('profile');
+          } else api.notSeen(`[${String(width)}] no profile link on the runtime page`);
+          await p.page.goBack().catch(() => undefined);
+          await sleep(1500);
+        } else api.notSeen(`[${String(width)}] no single runtime link (links: ${inner.slice(0, 8).join(' ')})`);
+        const add = p.page.getByRole('button', { name: /add runtime/iu }).first();
+        const addLink = p.page.getByRole('link', { name: /add runtime/iu }).first();
+        const target = (await add.isVisible().catch(() => false)) ? add : addLink;
+        if (await target.isVisible().catch(() => false)) {
+          await target.click();
+          await sleep(2500);
+          await shoot('add-runtime');
+        } else api.notSeen(`[${String(width)}] no "Add runtime" control found`);
+      };
+      await visit();
+      await inDark(rig, api, p, `S20-w${String(width)}-end`, visit);
+    }
+    await w.phone.page.setViewportSize({ width: 390, height: 844 }).catch(() => undefined);
+  });
+}
+
 async function s5saved(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S5b',
@@ -490,6 +604,11 @@ async function s5(rig: Rig, w: World): Promise<void> {
       } else
         api.notSeen(`[${p.tag}] no List switch found; buttons: ${(await names(p, panel)).join(' | ').slice(0, 200)}`);
       await both(rig, api, [p], 'S5-pack');
+      await inDark(rig, api, p, 'S5-pack', async () => {
+        await go(p, w.m, chatPath(lead), 3000);
+        await openSide(p, /^pack/i);
+        await sleep(6000);
+      });
       await p.page.keyboard.press('Escape').catch(() => undefined);
       const problems = rig.takeProblems(p);
       if (problems.length > 0) api.broken(`[${p.tag}] problems on the Pack page: ${problems.slice(0, 4).join(' // ')}`);
@@ -609,6 +728,16 @@ async function s6(rig: Rig, w: World): Promise<void> {
           api.check((await count(p, `${panel} [data-fold-hidden]`)) > 0, `[${p.tag}] a chart can be hidden`);
         } else api.notSeen(`[${p.tag}] no Show or hide control`);
         await both(rig, api, [p], 'S6-after');
+        await inDark(rig, api, p, 'S6-time', async () => {
+          await go(p, m, chatPath(worker), 3000);
+          await openSide(p, /^time/i);
+          await sleep(5000);
+          for (const id of ['where', 'timeline', 'sankey']) {
+            const t = p.page.locator(`[data-panel$=".time"] [data-fold="${id}"] [data-fold-toggle]`).first();
+            if (await t.isVisible().catch(() => false)) await t.click();
+            await sleep(900);
+          }
+        });
         const problems = rig.takeProblems(p);
         if (problems.length > 0)
           api.broken(`[${p.tag}] problems on the Time page: ${problems.slice(0, 4).join(' // ')}`);
@@ -1166,6 +1295,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
   if (wanted('S8')) await s8(rig, w);
   if (wanted('S6')) await s6(rig, w);
   if (wanted('S18')) await s18(rig, w);
+  if (wanted('S20')) await s20(rig, w);
   if (wanted('S11')) await s11(rig, w);
   if (wanted('S9')) await s9(rig, w);
   await rig.step('W', 'WARNINGS: red sentences the app showed on any page walked', async api => {
