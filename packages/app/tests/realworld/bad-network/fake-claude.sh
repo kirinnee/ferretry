@@ -25,7 +25,7 @@ mkdir -p "${dir}"
 transcript="${dir}/${sid}.jsonl"
 # The daemon sends to a busy pane with Ctrl+X Ctrl+S. On a plain terminal Ctrl+S stops all output, and the daemon then waits
 # for a screen that never comes: here it ends the line, as Enter does.
-stty -ixon eol '^S'
+stty -ixon -icanon min 0 time 3
 printf 'Fake Claude ready\n> '
 n=0
 while :; do
@@ -34,7 +34,7 @@ while :; do
     dd bs=65536 count=1 2>/dev/null
     printf '.'
   )"
-  [ "${typed}" != "." ] || break
+  if [ "${typed}" = "." ]; then sleep 0.05; continue; fi
   # The chord leaves the cursor on its line; Enter has moved it already.
   case "${typed}" in *"$(printf '\023')".) printf '\n' ;; esac
   line="$(printf '%s' "${typed%.}" | tr -d '\n\023\030')"
@@ -43,6 +43,6 @@ while :; do
   esc="$(printf '%s' "${line}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
   printf '{"type":"user","uuid":"fu%s-%s","parentUuid":null,"sessionId":"%s","timestamp":"%s","message":{"role":"user","content":[{"type":"text","text":"%s"}]}}\n' \
     "${n}" "${sid}" "${sid}" "${at}" "${esc}" >>"${transcript}"
-  printf 'working\n> '
+  printf '%s\n' "${line}"; printf 'working\n> '
 done
 exec sleep 600
