@@ -103,7 +103,7 @@ const summary = (id: string, parent: string | undefined, state: FerretSummary['s
 
 type Impl = {
   readonly context: Pick<ContextAnalyzer, 'analyze' | 'tag'>;
-  readonly pack: Pick<TimePackAnalyzer, 'analyze' | 'tag'>;
+  readonly pack: Pick<TimePackAnalyzer, 'analyze' | 'tag' | 'whole'>;
   readonly reads: Pick<FoldReads, 'forget'>;
 };
 
