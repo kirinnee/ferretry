@@ -79,8 +79,9 @@ const landedTurns = (
         !taken.has(index) &&
         row.kind === 'user' &&
         row.peer === undefined &&
-        // A row tied to a send counts only when that send is this turn's (`<streamId>:<turn>`), never some other message with the same words.
-        (row.send === undefined || row.send.sendId.endsWith(`:${draft.turn}`)) &&
+        // A row tied to a send counts only for a line that never learned its own send id, and only when that send is this turn's (`<streamId>:<turn>`):
+        // a line that knows its id is proved by the id, so an older stream's row with the same words (turns count from 0 again) is never taken for it.
+        (row.send === undefined || (draft.sendId === undefined && row.send.sendId.endsWith(`:${draft.turn}`))) &&
         row.at !== undefined &&
         row.at >= from &&
         row.text !== undefined &&

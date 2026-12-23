@@ -124,6 +124,14 @@ describe('a grey line goes the moment its message is in the chat', () => {
     expect(lines()).toEqual(['Okay.Not sent yet']);
   });
 
+  test('after a reconnect (turns count from 0 again) an older stream’s row with the same words is not the line of a send that knows its own id', async () => {
+    const drafts = [draft(1, 'Okay.', { sendId: 's2:1' })];
+    mounted = await mount(
+      tree({ drafts, rows: [spoken('old', 'Okay.', T0 + 1_000, { send: { sendId: 's1:1' } })], sends: [] }),
+    );
+    expect(lines()).toEqual(['Okay.']);
+  });
+
   test('a message of a peer ferret with the same words is not the person’s', async () => {
     const drafts = [draft(1, 'Okay.', { sendId: 's:1' })];
     mounted = await mount(tree({ drafts, rows: [spoken('p', 'Okay.', T0 + 1_000, { peer: true })], sends: [] }));
