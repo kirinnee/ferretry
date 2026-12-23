@@ -5,7 +5,7 @@
  * DEEPER box (the loader's parent is not the panel's root: a list pane inside a column, as the Processes and Files tabs draw it).
  *
  *   ?theme=<family>-<mode>   the theme the page is drawn in
- *   ?case=side|free|deep    which box
+ *   ?case=side|free|deep|page    which box
  *   ?done=1                  the read has answered: the content stands where the loader was (for the "nothing jumps" check)
  *   ?slow=1                  a fake slow answer: the loader stays up for the picture (no timer ends it)
  */
@@ -76,5 +76,21 @@ const Deep = () => (
   </div>
 );
 
+/**
+ * A whole page that reads (the pull request and issue pages): a scrolling `main` of a fixed height, one grid in it with a header row and
+ * the loader's row, which takes what the header leaves (`min-height: 100%`, rows `auto 1fr` — the two classes those pages add while they wait).
+ */
+const PageBox = () => (
+  <main data-box="" style={{ height: '70vh', overflowY: 'auto', padding: 12 }}>
+    <div data-panel-root="" style={{ display: 'grid', gap: 12, gridTemplateRows: 'auto 1fr', minHeight: '100%' }}>
+      <div data-head="">Back to project</div>
+      {done ? <Content lines={3} /> : <Loading kind="panel" label="Loading this pull request…" />}
+    </div>
+  </main>
+);
+
 const root = document.getElementById('root');
-if (root !== null) createRoot(root).render(which === 'free' ? <Free /> : which === 'deep' ? <Deep /> : <Side />);
+if (root !== null)
+  createRoot(root).render(
+    which === 'free' ? <Free /> : which === 'deep' ? <Deep /> : which === 'page' ? <PageBox /> : <Side />,
+  );

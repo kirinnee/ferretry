@@ -54,8 +54,9 @@ export interface ProjectOutput {
 
 const asJson = (value: unknown): string => JSON.stringify(value, null, 2);
 
-/** One project on one line: what a person types to name it, its id, and where it lives. */
-const renderProject = (project: ProjectInfo): string => `${project.name}  ${project.id}  ${project.path}`;
+/** One project on one line: its name, the handle a message points at it by (`+ferretry`), its id, and where it lives. */
+const renderProject = (project: ProjectInfo): string =>
+  `${project.name}  ${project.handle === undefined ? '' : `+${project.handle}  `}${project.id}  ${project.path}`;
 
 export const renderProjects = (projects: ProjectList, binary: string): string =>
   projects.length === 0
@@ -185,8 +186,19 @@ export class ProjectController {
     this.output.success(options.json === true ? asJson(projects) : renderProjects(projects, this.binary));
   }
 
-  /** The one project a typed id, name or folder names. Two names that differ only in case are never guessed between: a change to the wrong one is not undone. */
+  /**
+   * The one project a typed `+handle`, id, name or folder names. A `+handle` (or an old alias of one) names exactly one project
+   * and is how a ferret turns `+ferretry` from a message into a project. Two names that differ only in case are never guessed
+   * between: a change to the wrong one is not undone.
+   */
   private lookup(projects: ProjectList, wanted: string): ProjectInfo {
+    if (wanted.startsWith('+')) {
+      const handle = wanted.slice(1).toLowerCase();
+      const marked =
+        projects.find(project => project.handle === handle) ??
+        projects.find(project => project.aliases?.includes(handle) === true);
+      return marked ?? refuse(`no project ${wanted}; see \`${this.binary} project list\``);
+    }
     const folded = wanted.toLowerCase();
     const absolute = isAbsolute(wanted) ? wanted : resolve(this.cwd, wanted);
     const named = projects.filter(project => project.name.toLowerCase() === folded);
@@ -235,6 +247,18 @@ export class ProjectController {
       this.output.success(
         `linked worktrees: ${moved.worktrees.repaired} repaired, ${moved.worktrees.left} left${moved.worktrees.left === 0 ? '' : moved.worktrees.reports === undefined ? ' (folder gone, or git could not fix it)' : ' (review the reported paths)'}`,
       );
+  }
+
+  /** `fy project show <project>`: one project's name, handle, id and folder, so `+ferretry` in a message becomes a name and a folder. */
+  async show(typed: string, options: { readonly json?: boolean | undefined }): Promise<void> {
+    const wanted = typed.trim();
+    if (wanted === '') refuse(`say which project: ${this.binary} project show <+handle|name|id|path>`);
+    const found = this.lookup(await this.gateway.projects(), wanted);
+    this.output.success(
+      options.json === true
+        ? asJson(found)
+        : `${renderProject(found)}${found.archivedAt === undefined ? '' : '  (archived)'}`,
+    );
   }
 
   /** `fy project archive|unarchive <project>`: hide a project (nothing is deleted) or put it back. */

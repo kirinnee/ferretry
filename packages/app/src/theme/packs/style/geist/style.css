@@ -77,6 +77,16 @@
    ============================================================================ */
 :root[data-style='geist'],
 [data-swatch][data-style='geist'] {
+  /* OUTER ROOM: how far this style paints beyond a box, per side, from its shadows and focus ring (soft shadows by half their blur).
+     A box that cuts gives it back inside itself (`.fy-outer-room`); `theme-outer-room.test.ts` fails when these are smaller than what is drawn. */
+  --room-control-top: 4px;
+  --room-control-right: 4px;
+  --room-control-bottom: 4px;
+  --room-control-left: 4px;
+  --room-panel-top: 4px;
+  --room-panel-right: 9px;
+  --room-panel-bottom: 19px;
+  --room-panel-left: 9px;
   /* ═══ structural token layer ═══ */
   /* Geist first; then the system faces that approximate it. Display == body:
    Vercel has no separate display face, restraint is the point. Mono is Geist

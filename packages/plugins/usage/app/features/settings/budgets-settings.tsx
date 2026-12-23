@@ -105,7 +105,7 @@ export function BudgetsSettings({ connection, client, deviceTimeZone }: BudgetsS
           its ferrets are stopped.
         </p>
       </div>
-      {state.status === 'loading' ? <Loading kind="bar" label="Reading budgets…" /> : null}
+      {state.status === 'loading' ? <Loading kind="panel" label="Reading budgets…" /> : null}
       {state.status === 'failed' ? (
         <p role="alert" className="m-0 text-cell text-err" data-budgets-failed="">
           Budgets could not load: {state.message}
