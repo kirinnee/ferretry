@@ -79,6 +79,14 @@ read. An approved (or empty) reading adds a `project-settings` launch part carry
 4. for a **trusted** repository only ([below](#what-a-repository-loads-and-when)), passes `--plugin-dir=<ferret home>/repo-content`:
    the repository's own `.claude/skills`, `agents` and `commands`, copied there at the launch.
 
+**Path rules in the pin.** A deny or ask rule of a path tool (`Read`, `Edit`) whose path starts with ONE slash (`Read(/private/**)`) names the **working folder** live
+(measured, also when it stands in the main checkout's `settings.local.json` or a repository root's, seen from a subfolder), but the pin's
+settings file sits in the ferret's home, where it would name nothing: so the pin writes it as `Read(//<working folder>/private/**)`
+(a backslash before a `*`, `[` or `]` in the folder's own name; a `?` is left bare, which also denies a folder one letter apart, the safe direction). It only
+tightens: `allow` is untouched (a one-slash allow stays without effect in a ferret, as before), what is shown and approved stays as the files say, and
+a folder name with a backslash or a control sign, where such a rule is really there, refuses the start with a sentence naming the rule. Only `Read` and
+`Edit` rules take a path (measured: `Write`, `NotebookEdit`, `MultiEdit`, `Glob` and `Grep` rules block nothing); `sandbox.filesystem` was not measured.
+
 A repository with nothing to approve is pinned too (to its documents as read). A launch whose files cannot be read, or are not
 approved, is **refused**: it is never started on the live files. The documents live in the launch's memory and in the ferret's home
 overlay; the approval keeps none of them.
