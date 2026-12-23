@@ -86,9 +86,9 @@ const seed = async (r: Round, ferrets: number): Promise<string[]> => {
 };
 const readOnce = async (r: Round, id: string): Promise<number> => (await call(r, 'GET', `/v1/ferrets/${id}/fs/file?path=README.md`)).status;
 
-interface Verdict { boots: boolean; dirty: string[]; read: string; ferrets: string; secret: string; doctor: string; log: string }
+interface Verdict { open: string; projfiles: string; boots: boolean; dirty: string[]; read: string; ferrets: string; secret: string; doctor: string; log: string }
 const check = async (r: Round, p: Proc, expectFerrets: number, expectSecret: boolean): Promise<Verdict> => {
-  const v: Verdict = { boots: false, dirty: [], read: 'n/a', ferrets: 'n/a', secret: 'n/a', doctor: 'n/a', log: '' };
+  const v: Verdict = { open: 'n/a', projfiles: 'n/a', boots: false, dirty: [], read: 'n/a', ferrets: 'n/a', secret: 'n/a', doctor: 'n/a', log: '' };
   v.boots = await ready(p);
   v.dirty = dirtyFiles(r.home);
   const logText = existsSync(p.log) ? readFileSync(p.log, 'utf8') : '';
@@ -108,7 +108,14 @@ const check = async (r: Round, p: Proc, expectFerrets: number, expectSecret: boo
     const rd = await call(r, 'GET', `/v1/ferrets/${target}/fs/file?path=README.md`);
     v.read = `${rd.status}${rd.status === 200 ? '' : ' ' + rd.text.slice(0, 120).replace(/\s+/g, ' ')}`;
   } else v.read = 'no ferret to read through';
-  if (expectSecret) { const s = fy(r, ['secret', 'list']); v.secret = s.out.includes('CRASH_SECRET') ? 'there' : `MISSING (${s.code})`; }
+  // the fenced act: OPENING a folder (starting a ferret in it) and listing a project's files; a refusal here is the fault (503 private_unpinned)
+  fy(r, ['runtime', 'link', 'claude-code', '--yes', '--name', 'cw-host']);
+  const opened = await call(r, 'POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', mode: 'interactive', runtime: 'cw-host', name: 'CrashOpen' });
+  v.open = `${opened.status}${opened.status >= 300 ? ' ' + opened.text.slice(0, 160).replace(/\s+/g, ' ') : ''}`;
+  const projects = await call(r, 'GET', '/v1/projects');
+  const pid = ((projects.json?.projects ?? projects.json ?? []) as { id?: string }[])[0]?.id;
+  if (pid !== undefined) { const pf = await call(r, 'GET', `/v1/projects/${pid}/files`); v.projfiles = `${pf.status}${pf.status >= 300 ? ' ' + pf.text.slice(0, 160).replace(/\s+/g, ' ') : ''}`; }
+  if (expectSecret) { const s = fy(r, ['secret', 'ls']); v.secret = s.out.includes('CRASH_SECRET') ? 'there' : `MISSING (${s.code})`; }
   const d = fy(r, ['doctor']); v.doctor = String(d.code);
   return v;
 };
@@ -117,6 +124,8 @@ const bad = (v: Verdict, expectFerrets: number, expectSecret: boolean): string[]
   if (!v.boots) why.push('did not boot');
   if (v.dirty.length > 0) why.push(`dirty file ${v.dirty.join(',')}`);
   if (v.boots && !v.read.startsWith('200')) why.push(`file read ${v.read}`);
+  if (v.boots && !v.open.startsWith('20')) why.push(`opening a folder ${v.open}`);
+  if (v.boots && v.projfiles !== 'n/a' && !v.projfiles.startsWith('200')) why.push(`project files ${v.projfiles}`);
   if (v.boots && expectFerrets > 0 && v.ferrets !== 'n/a' && Number(v.ferrets.split('/')[0]) < expectFerrets) why.push(`ferrets ${v.ferrets}`);
   if (v.boots && expectSecret && v.secret !== 'there') why.push(`secret ${v.secret}`);
   if (v.boots && v.doctor !== '0') why.push(`doctor ${v.doctor}`);
@@ -181,7 +190,7 @@ for (const mode of ['A', 'B', 'C', 'D']) {
     const why = bad(v, expectFerrets, expectSecret);
     counts[mode].rounds += 1;
     if (why.length > 0) { counts[mode].bad += 1; counts[mode].reasons.push(`${mode}${n}: ${why.join('; ')}${v.log ? ` | ${v.log}` : ''}`); }
-    console.log(`${mode}${n} | ${how} | boots ${v.boots} | dirty ${v.dirty.length === 0 ? 'none' : v.dirty.join(',')} | file read ${v.read} | ferrets ${v.ferrets} | secret ${v.secret} | doctor ${v.doctor} | ${why.length === 0 ? 'OK' : 'RED: ' + why.join('; ')}`);
+    console.log(`${mode}${n} | ${how} | boots ${v.boots} | dirty ${v.dirty.length === 0 ? 'none' : v.dirty.join(',')} | file read ${v.read} | open folder ${v.open} | project files ${v.projfiles} | ferrets ${v.ferrets} | secret ${v.secret} | doctor ${v.doctor} | ${why.length === 0 ? 'OK' : 'RED: ' + why.join('; ')}`);
     kill(p2, 'SIGTERM'); await gone(p2, 20_000); if (alive(p2.pid)) kill(p2, 'SIGKILL'); endTmux(r);
   }
 }
