@@ -25,6 +25,7 @@ import { useMemo, useState } from 'react';
 import { useUsageRows } from '../../../hooks/use-usage-rows.ts';
 import { Badge, Button, cn, useNow } from '../../../ui.ts';
 import { madeByFerretry } from '../../../lib/chosen-runtimes.ts';
+import { harnessAbout } from '../../../lib/harness-about.ts';
 import { loginLeft } from '../../../lib/login-left.ts';
 import { conversationsHref } from '../../../lib/conversations-link.ts';
 import { type MoveFerret, moveFerretWith } from '../../../lib/move-ferret.ts';
@@ -202,6 +203,11 @@ function RuntimePage({
               {said?.harness}
             </Badge>
           </h3>
+        )}
+        {harnessAbout(runtime.harness) === undefined ? null : (
+          <p className="m-0 mt-2 text-ui text-muted" data-runtime-harness-about="">
+            {harnessAbout(runtime.harness)}
+          </p>
         )}
         <div className="mt-3 flex flex-col gap-1">
           <RuntimeActionButtons

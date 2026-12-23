@@ -303,16 +303,18 @@ const awaitingContact = (state: SharedDraftSyncState): boolean => state.position
 
 /**
  * The person changed the text (typed, pasted, dictated, or a send emptied it — `sent`). Answers the
- * edit to send now, or folds it into the one waiting behind the edit in flight.
+ * edit to send now, or folds it into the one waiting behind the edit in flight. `op` is the change itself, for a caller
+ * that knows more than the two texts say (a letter typed again is not the one just sent).
  */
 export const applyLocalText = (
   state: SharedDraftSyncState,
   next: string,
   ids: SharedDraftIdSource,
   sent = false,
+  op?: TextOp,
 ): SharedDraftStep => {
-  if (next === state.text && !sent) return { state, send: [] };
-  const change: PendingEdit = { op: diffToTextOp(state.text, next), add: [], remove: [], sent };
+  if (next === state.text && !sent && op === undefined) return { state, send: [] };
+  const change: PendingEdit = { op: op ?? diffToTextOp(state.text, next), add: [], remove: [], sent };
   return local(state, change, { text: next, ...(awaitingContact(state) ? { typed: true as const } : {}) }, ids);
 };
 
