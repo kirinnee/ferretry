@@ -76,6 +76,8 @@ export interface ReplaceDraftOptions {
 export interface ComposerQuoteTarget extends DaemonFerretScope {
   /** The draft the composer currently holds. */
   readonly draft: () => string;
+  /** Whether it holds more than words (a file, a place): something only a message carries, never the words of an answer. */
+  readonly holdsMore?: () => boolean;
   /**
    * Replace the draft, then focus and put the caret at the end of it. With `{ focus: false }` the draft changes and NOTHING else
    * does: focus and the caret stay where they were, so a keystroke the person meant for something else never lands here.

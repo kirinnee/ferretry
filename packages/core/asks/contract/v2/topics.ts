@@ -5,6 +5,7 @@ import { sha256Hex } from '../snapshot/sha256.ts';
 import { AskIdSchema, RaiseKeySchema, type AskId } from './ids.ts';
 import { type RequestRead, RequestInputSchema } from './requests.ts';
 import { requireOwner } from './authority.ts';
+import type { ItemPage } from './item-page.ts';
 import { UNSTORABLE_TEXT_MESSAGE, storableText } from './text.ts';
 import {
   type AnswerInput,
@@ -118,6 +119,8 @@ export function requireTopicPreferences(by: string, written: TopicPreferences, s
 export const TopicCreateSchema = z.strictObject({
   topic: TopicBodySchema,
   urgency: z.number().int().min(0).max(3).default(1),
+  /** `--new --reason "<why>"`: a different topic from the near open one the daemon would refuse it for. */
+  newItem: z.strictObject({ reason: z.string().trim().min(1).max(240) }).optional(),
 });
 export type TopicCreate = z.input<typeof TopicCreateSchema>;
 
@@ -233,10 +236,17 @@ export const AgendaCreateSchema = z.strictObject({
   urgency: z.number().int().min(0).max(3).default(1),
   /** The Request fields (Work wiring E24): an agenda that carries them is a Request, in the place it names. Old rows have none. */
   request: RequestInputSchema.optional(),
+  /** `--new --reason "<why>"`: a different agenda from the near open one the daemon would refuse it for. */
+  newItem: z.strictObject({ reason: z.string().trim().min(1).max(240) }).optional(),
 });
 export type AgendaCreate = z.infer<typeof AgendaCreateSchema>;
 
-export const AgendaReplaceSchema = z.strictObject({ etag: WriteEtagSchema, agenda: AgendaBodySchema });
+export const AgendaReplaceSchema = z.strictObject({
+  etag: WriteEtagSchema,
+  agenda: AgendaBodySchema,
+  /** Compared fields (premise, context, whereWeAre) the ferret says still hold; only a ferret's own put is checked. */
+  stillTrue: z.array(z.string().min(1).max(40)).max(12).optional(),
+});
 export type AgendaReplace = z.infer<typeof AgendaReplaceSchema>;
 
 /** The owner's reply to the CURRENT round, by the type of its action. `etag` makes a reply to a rewritten round refused. */
@@ -467,6 +477,8 @@ export interface AgendaRead {
   readonly action: AgendaAction;
   /** Set when the agenda is a Request (or carries the fields of one); absent on an agenda written before them. */
   readonly request?: RequestRead;
+  /** The item's own page (type, parts left out, steps and his ticks), when the agenda was written as an item; absent on every other agenda. Beside `agenda`, never inside it. */
+  readonly page?: ItemPage;
   /** Once it is closed (answered, dismissed or archived afterwards): a real answer, or a dismissal that carries none. */
   readonly closedAs?: AgendaClosedAs;
 }

@@ -19,7 +19,7 @@ beforeAll(async () => {
     publish: { changed: () => undefined },
     activity: () => 'unavailable',
   });
-  call = routeDispatcher(topicRoutes(topics));
+  call = routeDispatcher(topicRoutes(topics, undefined, false));
 });
 afterAll(async () => await rig.dispose());
 
