@@ -286,24 +286,24 @@ test('a tag names the answer for one reach, rides only a whole answer, and a 304
   expect((await wholeRoute(callOf('lead'))).headers.get('etag')).toBe('"t4"');
 });
 
-test('the tag differs when any ONE input of the answer changes', async () => {
-  const warm = async (r: ReturnType<typeof rig>, reach: (ferret: string) => boolean = () => true) => {
-    await r.ask(reach);
-    await r.pack.analyze('lead' as FerretId, reach);
-    return {
-      context: await r.context.tag('lead' as FerretId, 'pack', { fresh: false, mayRead: reach }),
-      pack: await r.pack.tag('lead' as FerretId, reach),
-    };
-  };
-  const base = await warm(rig());
-  expect(base.context).toBeDefined();
-  expect(base.pack).toBeDefined();
+test('the tag differs when any ONE input of the answer changes (the same rig before and after)', async () => {
   type Rig = ReturnType<typeof rig>;
-  const renamed = (r: Rig): void => {
-    r.ferrets[1] = { ...(r.ferrets[1] as FerretSummary), name: 'renamed' };
+  const everyone = (): boolean => true;
+  const tags = async (r: Rig, reach: (ferret: string) => boolean = everyone) => ({
+    context: await r.context.tag('lead' as FerretId, 'pack', { fresh: false, mayRead: reach }),
+    pack: await r.pack.tag('lead' as FerretId, reach),
+  });
+  const warm = async (): Promise<Rig> => {
+    const r = rig();
+    await r.ask();
+    await r.pack.analyze('lead' as FerretId, everyone);
+    return r;
   };
   const repriced = (r: Rig): void => {
     r.inputs.rates = CATALOG.map(rate => ({ ...rate, modelId: `${rate.modelId}!` }));
+  };
+  const renamed = (r: Rig): void => {
+    r.ferrets[1] = { ...(r.ferrets[1] as FerretSummary), name: 'renamed' };
   };
   const launched = (r: Rig): void => {
     r.inputs.launch = { at: new Date(T0).toISOString(), entries: [] };
@@ -311,27 +311,31 @@ test('the tag differs when any ONE input of the answer changes', async () => {
   const packed = (r: Rig): void => {
     r.inputs.packs = [{ inPerTurn: 1 }] as never;
   };
-  // [what changed, how, Pack's tag moves too (Context's always does)]
-  const changes: readonly [string, (r: Rig) => void, boolean][] = [
+  const changes: readonly (readonly [what: string, change: (r: Rig) => void, packMoves: boolean])[] = [
     ['the prices', repriced, true],
     ['a name', renamed, true],
     ['what a helper handed back', r => void r.inputs.handed.set('a', 123), false],
     ['the launch record', launched, false],
     ['the comparison packs', packed, false],
   ];
-  for (const [what, change, pack] of changes) {
-    const r = rig();
-    await warm(r);
+  for (const [what, change, packMoves] of changes) {
+    const r = await warm();
+    const before = await tags(r);
+    expect(before.context, `${what}: a tag before`).toBeDefined();
+    expect(before.pack, `${what}: a Pack tag before`).toBeDefined();
+    expect(await tags(r), `${what}: nothing changed, the same tags`).toEqual(before);
     change(r);
-    expect(await r.context.tag('lead' as FerretId, 'pack', { fresh: false, mayRead: () => true }), what).not.toBe(
-      base.context,
-    );
-    if (pack) expect(await r.pack.tag('lead' as FerretId, () => true), what).not.toBe(base.pack);
+    const after = await tags(r);
+    expect(after.context, `${what}: Context`).toBeDefined();
+    expect(after.context, `${what}: Context`).not.toBe(before.context);
+    if (packMoves) expect(after.pack, `${what}: Pack`).not.toBe(before.pack);
   }
-  // The caller's reach: the same files, another set of ferrets, another tag, for Pack as for Context.
-  const narrow = await warm(rig(), (ferret: string) => ferret !== 'b');
-  expect(narrow.context).not.toBe(base.context);
-  expect(narrow.pack).not.toBe(base.pack);
+  // The caller's reach: one rig, one set of files, two callers, two tags, for Pack as for Context.
+  const r = await warm();
+  const all = await tags(r);
+  const narrow = await tags(r, (ferret: string) => ferret !== 'b');
+  expect(narrow.context).not.toBe(all.context);
+  expect(narrow.pack).not.toBe(all.pack);
 });
 
 test('a stopped helper whose time fold was dropped keeps the Pack tag: the kept lane stands for it', async () => {
