@@ -40,6 +40,8 @@ async function world(
   const log = new RecordingLog();
   const launching = new Set<string>();
   const reads: string[] = [];
+  /** The ferrets whose REGISTRY record the pass settled `stopped` (what a message to a ferret reads). */
+  const settled: string[] = [];
   const repository = new StorageResumeRepository(opened.storage);
   const pass = buildInterruptedLaunches({
     repository: {
@@ -58,11 +60,12 @@ async function world(
     history: async (ferret: FerretId, type, data) => void history.push({ ferret, type, data }),
     clock: { now: () => T0 },
     log,
+    settleRegistry: async ferret => void settled.push(ferret),
     ...(options.cap === undefined ? {} : { cap: options.cap }),
   });
   const statusOf = async (id: string): Promise<unknown> =>
     ((await opened.storage.readState(parseSessionId(id))) as { status?: unknown } | undefined)?.status;
-  return { pass, statusOf, history, log, launching, opened, reads };
+  return { pass, statusOf, history, log, launching, opened, reads, settled };
 }
 
 describe('the interrupted-launch pass after a restart', () => {
@@ -81,6 +84,25 @@ describe('the interrupted-launch pass after a restart', () => {
       { ferret: ferretId(a), type: 'session.launch_interrupted', data: { reason: INTERRUPTED_LAUNCH_REASON } },
     ]);
     should(w.log.lines.some(line => line.level === 'warn' && line.message.includes('interrupted'))).equal(true);
+  });
+
+  it('should also settle the registry record of a launch it recorded failed, so a message to it stops waiting', async () => {
+    // Arrange
+    const a = sid(21);
+    const kept = sid(22);
+    const w = await world(
+      [
+        [a, 'starting', BEFORE_BOOT],
+        [kept, 'starting', BEFORE_BOOT],
+      ],
+      { alive: [kept] },
+    );
+
+    // Act
+    await w.pass.run();
+
+    // Assert: the one whose pane is gone is settled; the one whose pane is alive is left as it was.
+    should(w.settled).deepEqual([a]);
   });
 
   it('should leave a launch this process began after it booted, which no record of the restart can speak for', async () => {

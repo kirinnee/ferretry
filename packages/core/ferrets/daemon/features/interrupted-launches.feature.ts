@@ -35,6 +35,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     history: appendHistory,
     clock: { now: () => kernel.clock.now() },
     log,
+    settleRegistry: async ferret => await f.service.settleInterruptedStart(ferret),
   });
   // The moves a crash cut in half, settled in the same boot job (one job, no new registration): config.json restamped for a
   // target while the record and the pane are still on the source is put back to the source (`interrupted-moves.ts`).

@@ -47,6 +47,11 @@ interface InterruptedLaunchesDeps {
   readonly clock: { now(): string };
   readonly log: Pick<Log, 'warn'>;
   readonly cap?: number | undefined;
+  /**
+   * Settles the ferret's REGISTRY record `stopped` once the pass has recorded its launch failed. The session document is not
+   * what a message to the ferret reads, the registry is: a record a restart left `starting` would hold a message for ever.
+   */
+  readonly settleRegistry?: ((ferret: FerretId) => Promise<void>) | undefined;
 }
 
 interface InterruptedLaunches {
@@ -104,10 +109,15 @@ export function buildInterruptedLaunches(deps: InterruptedLaunchesDeps): Interru
       const outcome = await reconciler.reconcile();
       // The notice: each ferret's own journal says its launch was cut off by the restart (the document's own
       // `session.failed` line carries the reason already), and the daemon log says how many in all.
-      for (const ferret of outcome.failed)
+      for (const ferret of outcome.failed) {
         await deps
           .history(ferret as unknown as FerretId, INTERRUPTED_LAUNCH_EVENT, { reason: INTERRUPTED_LAUNCH_REASON })
           .catch(() => undefined);
+        // Only a record this process did not write: a ferret started since the boot is a live launch, never this pass's.
+        const stateAt = deps.record(ferret as unknown as FerretId)?.stateAt;
+        if (stateAt !== undefined && Date.parse(stateAt) < deps.bootedAtMs)
+          await deps.settleRegistry?.(ferret as unknown as FerretId).catch(() => undefined);
+      }
       if (outcome.failed.length > 0)
         deps.log.warn('launches a host restart interrupted were recorded failed', {
           failed: outcome.failed.length,
