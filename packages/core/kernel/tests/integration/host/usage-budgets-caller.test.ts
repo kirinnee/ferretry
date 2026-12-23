@@ -168,7 +168,13 @@ test('audit A fix 2 a ferret reads whether its login is paused and nothing of an
     await host.runJob('usage-restore');
     await host.runJob('usage-budget');
     spend(host, victim);
-    await host.runJob('usage-budget');
+    // The budget counts what the background reader has read: the first check only asks it to, a later one finds the spend.
+    for (let round = 0; round < 80; round += 1) {
+      await host.runJob('usage-budget');
+      const view = (await budgetsAs(host)).json<{ budgets: { budget: { daily?: { spentUsd: number } } }[] }>();
+      if ((view.budgets[0]?.budget.daily?.spentUsd ?? 0) > 0.001) break;
+      await new Promise<void>(resolve => setTimeout(resolve, 25));
+    }
 
     const owner = await budgetsAs(host);
     const measured = owner.json<{ budgets: { budget: { daily?: { spentUsd: number }; measured: boolean } }[] }>();

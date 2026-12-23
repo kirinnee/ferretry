@@ -167,7 +167,15 @@ test('M4 a Claude transcript with spend trips the daily budget; the same ferret 
         `history-pool/projects/-work-project/${binding.id}.jsonl`,
         `${record(1200, 100)}\n${record(0, 300)}\n`,
       );
-    await host.runJob('usage-budget');
+    // The budget counts what the background reader has read: the first check only asks it to, a later one finds the spend.
+    for (let round = 0; round < 80; round += 1) {
+      await host.runJob('usage-budget');
+      const view = (await host.request('GET', '/v1/usage/budgets')).json<{
+        budgets: { budget: { daily?: { spentUsd: number } } }[];
+      }>();
+      if ((view.budgets[0]?.budget.daily?.spentUsd ?? 0) > 0.001) break;
+      await new Promise<void>(resolve => setTimeout(resolve, 25));
+    }
 
     const after = (await host.request('GET', '/v1/usage/budgets')).json<{
       budgets: {
