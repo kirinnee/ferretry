@@ -82,6 +82,9 @@ it(`parts speed ${LABEL} r${ROUND}`, async () => {
     await page.waitForSelector(sc.ready, { timeout: 60_000 });
     await settled(page, { within: 60_000 });
     await page.addStyleTag({ content: '*,*::before,*::after{transition:none!important;animation:none!important}' });
+    if (sc.path.includes('rows='))
+      await page.waitForSelector('[data-sbar-needs-you]', { timeout: 20_000 }).catch(() => undefined);
+    await page.waitForTimeout(1500);
     const info = await page.evaluate(() => ({
       rows: document.querySelectorAll('[data-sbar-session]').length,
       needs: document.querySelectorAll('[data-sbar-needs-you]').length,
