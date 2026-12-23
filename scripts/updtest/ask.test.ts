@@ -78,7 +78,8 @@ fy(OLD, ['secret', 'set', 'PAGE_KEY'], `sk-made-up-${crypto.randomUUID()}`);
 console.log(`  runtime link -> ${JSON.stringify(fy(OLD, ['runtime', 'link', 'claude-code', '--yes', '--name', 'ask-host']).out.slice(0, 80))}`);
 fy(OLD, ['login', 'add', 'claude-code', '--id', 'page-env', '--no-sign-in', '--yes', '--env', 'ANTHROPIC_AUTH_TOKEN=${secret:PAGE_KEY}', '--env', `ANTHROPIC_BASE_URL=http://127.0.0.1:${model.port}`]);
 await call('POST', '/v1/config/confirm', {}).catch(() => undefined);
-const started = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: 'page-env', mode: 'auto', name: 'AskFerret', prompt: 'hi from the ask test' });
+let started = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: 'page-env', mode: 'auto', name: 'AskFerret', prompt: 'hi from the ask test' });
+for (let k = 0; k < 8 && started.status === 409; k++) { await sleep(5000); console.log(`  retry ${k + 1}: ${started.text.slice(0, 120)}`); started = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: 'page-env', mode: 'auto', name: 'AskFerret', prompt: 'hi from the ask test' }); }
 const ferretId = String(started.json?.id ?? '');
 say(`ferret ${ferretId} start HTTP ${started.status} ${started.status >= 300 ? started.text.slice(0, 300) : ''}`);
 await sleep(8000);
