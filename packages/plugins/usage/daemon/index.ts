@@ -551,7 +551,7 @@ export default implementDaemon(manifest, {
     const figuresWatch = new FiguresWatch({
       nowMs,
       ferrets: async () => await needs.ferrets.list(),
-      stamp: async ferret => await context.reads.stamp(ferret),
+      mark: async ferret => await context.reads.mark(ferret),
       announce: () => kernel.events.publish(FiguresChanged, {}),
     });
     kernel.jobs.add({ id: 'usage-live', schedule: { every: LIVE_TICK }, run: async () => await figuresWatch.tick() });

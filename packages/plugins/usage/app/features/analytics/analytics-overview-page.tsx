@@ -15,9 +15,12 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 
 import { useOptionalRouter } from '@ferretry/app';
 import { Fold, FoldControls, FoldPage, RouteLink, useDataView, useDocumentVisible } from '@ferretry/app/ui';
-import type { LiveCost } from '../../../contract/index.ts';
 import { type DaemonConnection, daemonFerretPath, type UsageClient } from '../../shell.ts';
+import { InsightsChanged, type LiveCost } from '../../../contract/index.ts';
 import { listenFor, PacedLoop } from '../live/paced-loop.ts';
+
+/** One whole Insights read is about 32 requests and 580 KB: an event asks for it at most this often. */
+const INSIGHTS_EVENT_GAP_MS = 15_000;
 import { Segmented } from '../../shell/segmented.tsx';
 import { MetricSplit } from './analytics-cost-rows.tsx';
 import { SplitDonut } from './analytics-cool.tsx';
@@ -288,35 +291,68 @@ export function AnalyticsOverviewPage({
     inflight.current = { key: refreshKey, done };
     return done;
   }, [range, readCosts, readWindow, refreshKey, timeZone]);
+  // "Running now" alone: one cheap read of what the running ferrets cost (/v1/usage/cost), no day of figures.
+  const refreshRunning = useCallback(async (): Promise<boolean> => {
+    if (requestCost === undefined) return false;
+    const key = refreshKeyRef.current;
+    const read = await readCosts();
+    if (!visibleRef.current || refreshKeyRef.current !== key) return false;
+    let changed = false;
+    setCosts(previous => {
+      changed = JSON.stringify(previous) !== JSON.stringify(read);
+      return changed ? read : previous;
+    });
+    return changed;
+  }, [readCosts, requestCost]);
   useEffect(() => {
     if (!ready || !visible) return;
     let stopped = false;
-    let stop: (() => void) | undefined;
-    let loop: PacedLoop | undefined;
-    // One loop reads for this page: the timer is the slow fallback (60 s), and the daemon's "something moved" event, which it sends
-    // while a ferret that runs moves, asks for the next read: at most one per 2.5 s and never more than 2 % of the time spent reading.
+    let stops: (() => void)[] = [];
+    let loops: PacedLoop[] = [];
+    // TWO loops read for this page, because one whole read of it is heavy (about 32 requests and 580 KB). The whole read keeps its
+    // slow timer (60 s) and is asked for again when the daemon says a FINISHED ferret was counted (usage.insights-changed), never
+    // twice within 15 s. The daemon's "something moved" event (a ferret that runs moved) reads only the "Running now" line.
     const begin = (afterMs: number): void => {
       if (stopped) return;
-      loop = new PacedLoop({
+      const whole = new PacedLoop({
+        costly: true,
+        eventGapMs: INSIGHTS_EVENT_GAP_MS,
+        fallbackMs: () => OVERVIEW_REFRESH_MS,
+        read: async () => {
+          try {
+            await refreshNow();
+            return { changed: true };
+          } catch {
+            return { changed: true, failed: true };
+          }
+        },
+      });
+      const running = new PacedLoop({
         costly: true,
         fallbackMs: () => OVERVIEW_REFRESH_MS,
         read: async () => {
-          await refreshNow();
-          return { changed: true };
+          try {
+            return { changed: await refreshRunning() };
+          } catch {
+            return { changed: true, failed: true };
+          }
         },
       });
-      loop.start(afterMs);
-      if (events !== undefined) stop = listenFor(events, loop);
+      whole.start(afterMs);
+      // The first look at the running ferrets comes with the whole read; this loop waits for its first event or its own minute.
+      running.start(OVERVIEW_REFRESH_MS);
+      loops = [whole, running];
+      if (events !== undefined) stops = [listenFor(events, whole, InsightsChanged), listenFor(events, running)];
     };
     const waiting = inflight.current;
     if (waiting === null) begin(refreshDelay(loadedAt.current, nowRef.current().getTime()));
     else void waiting.done.then(() => begin(refreshDelay(loadedAt.current, nowRef.current().getTime())));
     return () => {
       stopped = true;
-      stop?.();
-      loop?.stop();
+      for (const stop of stops) stop();
+      for (const loop of loops) loop.stop();
     };
-  }, [ready, visible, refreshNow, events]);
+  }, [ready, visible, refreshNow, refreshRunning, events]);
 
   const answered = useMemo(
     () => reads.flatMap(outcome => (outcome.status === 'answered' ? [outcome.value] : [])),

@@ -69,6 +69,7 @@ function useLive(client: UsageClient, subject: string | undefined): Live {
           setLive(previous => (JSON.stringify(previous) === JSON.stringify(next) ? previous : next));
         } catch {
           if (!signal.aborted) setLive({ kind: 'unavailable' });
+          return { changed: true, failed: true };
         }
         return { changed: true };
       },

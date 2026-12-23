@@ -91,10 +91,10 @@ export function useContextAnalysis(client: UsageClient, ferret: string, scope: C
               readAt,
               ...(refusal.busy ? {} : { since: readAt }),
             });
-            return { changed: true };
+            return { changed: true, failed: true };
           }
           setRead({ kind: 'refused', ...refusal });
-          return { changed: true };
+          return { changed: true, failed: true };
         }
       },
     });

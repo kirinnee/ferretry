@@ -26,8 +26,8 @@ export const MAX_ROOTS = 200;
 export interface FiguresWatchDeps {
   readonly nowMs: () => number;
   readonly ferrets: () => Promise<readonly FerretSummary[]>;
-  /** The fold stamp of one ferret: `undefined` while it is not at rest (or has no fold yet). */
-  readonly stamp: (ferret: FerretId) => Promise<string | undefined>;
+  /** Where one ferret's transcript is (its file's name and size): `undefined` when it cannot be read. No fold is needed. */
+  readonly mark: (ferret: FerretId) => Promise<string | undefined>;
   /** Says "something moved" to everyone who listens. */
   readonly announce: () => void;
 }
@@ -116,22 +116,18 @@ export class FiguresWatch {
       for (const id of this.#settling.keys()) if (kept.has(id)) this.#settling.delete(id);
       const looked = [...ids, ...this.#settling.keys()];
       for (const id of looked) {
-        const stamp = await this.deps.stamp(id as FerretId).catch(() => undefined);
+        const mark = await this.deps.mark(id as FerretId).catch(() => undefined);
         const state = byId.get(id)?.state ?? 'gone';
         const seen = this.#last.has(id);
         const before = this.#last.get(id);
         const left = this.#settling.has(id);
-        // Moved: it was seen before and then (a) its state changed, or (b) it is working and not at rest, or (c) it is at rest on a
-        // different fold than before, or (d) it was at rest and no longer is (the file grew past the fold: lines nobody read yet),
-        // or (e) it is settling after it was watched. A ferret first seen is not a move (the page that asked has its figures); one
-        // that is idle and has been past its fold since the last pass is not a NEW move.
-        const moved =
-          left ||
-          (seen &&
-            (this.#states.get(id) !== state ||
-              (stamp === undefined ? state === 'working' || before !== undefined : stamp !== before)));
+        // Moved: (a) it is settling after it was watched; (b) its file's name or size is not what the last look saw, or its state is
+        // not (a ferret that is "working" with a file that does not grow is not moving); (c) it cannot be read: said ONCE, when it
+        // becomes unreadable or at the first look, and never again while it stays so. A ferret first seen and readable is not a move
+        // (the page that asked has its figures).
+        const moved = left || (seen ? this.#states.get(id) !== state || before !== mark : mark === undefined);
         if (!left) {
-          this.#last.set(id, stamp);
+          this.#last.set(id, mark);
           this.#states.set(id, state);
         }
         if (moved) this.#dirty = true;

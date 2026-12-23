@@ -103,15 +103,15 @@ function useLiveRead<T>(
           if (isGrantRefusal(error)) {
             latest.current = undefined;
             setRead({ kind: 'refused', ...refusal });
-            return { changed: true };
+            return { changed: true, failed: true };
           }
           const page = latest.current?.key === key ? latest.current : undefined;
           // A busy daemon is asked again; the page it had stays up meanwhile, unmarked: it is a moment, not a fault.
-          if (refusal.busy && page !== undefined) return { changed: true };
+          if (refusal.busy && page !== undefined) return { changed: true, failed: true };
           // One failed read keeps the last good page and says since when it is old. The error page is for one never read.
           if (page !== undefined) setRead({ kind: 'ready', analysis: page.analysis, since: page.readAt });
           else setRead({ kind: 'refused', ...refusal });
-          return { changed: true };
+          return { changed: true, failed: true };
         }
       },
     });

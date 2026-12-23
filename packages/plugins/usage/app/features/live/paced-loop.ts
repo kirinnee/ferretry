@@ -20,8 +20,12 @@ export const CONNECTED_FALLBACK_MS = 60_000;
 export const LIVE_FALLBACK_MS = CONNECTED_FALLBACK_MS;
 /** A read may take at most this part of the time: 1 / 50 = 2 %. */
 export const COST_FACTOR = 50;
+/** Whatever a read took, the wait for the next one never passes this: a page is never frozen by one slow read (or a prompt). */
+export const MAX_SPACING_MS = 60_000;
+/** After a read that failed, was busy or came back partial the page asks again at today's pace, feed or no feed. */
+export const FAILED_RETRY_MS = 5_000;
 
-import { FiguresChanged } from '../../../contract/index.ts';
+import { FiguresChanged, type InsightsChanged } from '../../../contract/index.ts';
 import type { UsageClient } from '../../shell.ts';
 
 export interface LoopClock {
@@ -31,18 +35,27 @@ export interface LoopClock {
 }
 
 export const realClock: LoopClock = {
-  now: () => Date.now(),
+  // The monotonic clock, never the wall clock: a clock that is set back or forward must not stretch or shorten any distance.
+  now: () => performance.now(),
   setTimer: (run, delayMs) => setTimeout(run, delayMs),
   clearTimer: timer => clearTimeout(timer as ReturnType<typeof setTimeout>),
 };
 
 export interface PacedLoopOptions {
   /** One read. `changed` is false when the page already had this answer (a 304, or the same answer). Rejections are the page's to say. */
-  readonly read: (signal: AbortSignal) => Promise<{ readonly changed: boolean }>;
+  readonly read: (signal: AbortSignal) => Promise<{
+    readonly changed: boolean;
+    /** The read failed, was busy or partial: asked again in 5 s whatever the feed does. */
+    readonly failed?: boolean;
+    /** What the daemon says the read cost (ms). Absent: the time the read took, which counts a wait for an unlock too, so it is capped. */
+    readonly costMs?: number;
+  }>;
   /** The wait after a read when no event comes: today's rhythm, or the slow fallback while the feed is connected. */
   readonly fallbackMs: () => number;
   /** A page whose reads are not held (no "nothing changed" answer) keeps 50 x what a read took between reads. */
   readonly costly?: boolean;
+  /** The least wait between two reads an event asked for (2.5 s). A page whose reads are heavy asks for more (Insights: 15 s). */
+  readonly eventGapMs?: number;
   readonly clock?: LoopClock;
 }
 
@@ -57,6 +70,8 @@ export class PacedLoop {
   #startedAt = Number.NEGATIVE_INFINITY;
   #lastMs = 0;
   #quiet = 0;
+  #failed = false;
+  #reported: number | undefined;
   #byEvent = false;
   #timerByEvent = false;
 
@@ -93,6 +108,16 @@ export class PacedLoop {
     if (this.#clock.now() + delay < this.#timerDue) this.#arm(delay, true);
   }
 
+  /** The event feed is back: one read at once, unless one is under way (then one follows it). */
+  resume(): void {
+    if (this.#controller === undefined) return;
+    if (this.#inFlight) {
+      this.#pending = true;
+      return;
+    }
+    this.#arm(0, true);
+  }
+
   /**
    * The feed went live or dropped: an idle loop that is only waiting on its fallback waits as long as the new rhythm says, counted
    * from its last read (so a dropped feed brings today's rhythm back within it, and a connected one lets a page rest).
@@ -104,8 +129,9 @@ export class PacedLoop {
 
   /** The least wait between two reads that an event asked for. */
   #gap(): number {
-    const base = this.#quiet >= 2 ? QUIET_GAP_MS : EVENT_GAP_MS;
-    return this.#options.costly === true ? Math.max(base, COST_FACTOR * this.#lastMs) : base;
+    const own = this.#options.eventGapMs ?? EVENT_GAP_MS;
+    const base = this.#quiet >= 2 ? Math.max(QUIET_GAP_MS, own) : own;
+    return this.#options.costly === true ? Math.min(MAX_SPACING_MS, Math.max(base, COST_FACTOR * this.#lastMs)) : base;
   }
 
   #clear(): void {
@@ -136,20 +162,31 @@ export class PacedLoop {
       .read(controller.signal)
       .then(
         outcome => {
+          this.#failed = outcome.failed === true;
+          if (outcome.costMs !== undefined) this.#reported = outcome.costMs;
           // Only a read an EVENT asked for tells a quiet ferret from a moving one.
           if (this.#byEvent) this.#quiet = outcome.changed ? 0 : this.#quiet + 1;
           else if (outcome.changed) this.#quiet = 0;
         },
-        () => undefined,
+        () => {
+          this.#failed = true;
+        },
       )
       .finally(() => {
-        this.#lastMs = this.#clock.now() - this.#startedAt;
+        // A failed read says nothing about what a read costs (it may be a wait for a prompt); the daemon's own figure, when the
+        // answer carries one, beats the clock.
+        if (!this.#failed) this.#lastMs = this.#reported ?? this.#clock.now() - this.#startedAt;
+        this.#reported = undefined;
         this.#inFlight = false;
         if (controller.signal.aborted || this.#controller !== controller) return;
         if (this.#pending) {
           this.#pending = false;
           this.#arm(Math.max(0, this.#startedAt + this.#gap() - this.#clock.now()), true);
-        } else this.#arm(this.#options.fallbackMs(), false);
+        } else
+          this.#arm(
+            this.#failed ? Math.min(FAILED_RETRY_MS, this.#options.fallbackMs()) : this.#options.fallbackMs(),
+            false,
+          );
       });
   }
 }
@@ -162,10 +199,21 @@ export const feedConnected = (client: Pick<UsageClient, 'subscribe' | 'feed'>): 
  * Lets `loop` hear the daemon's "something moved" event and the feed going live or dropping. A client without a feed (a test, the
  * CLI) hears nothing and the loop keeps today's rhythm. Returns what undoes it.
  */
-export function listenFor(client: Pick<UsageClient, 'subscribe' | 'feed'>, loop: PacedLoop): () => void {
+export function listenFor(
+  client: Pick<UsageClient, 'subscribe' | 'feed'>,
+  loop: PacedLoop,
+  event: typeof FiguresChanged | typeof InsightsChanged = FiguresChanged,
+): () => void {
   const stops: (() => void)[] = [];
-  if (client.subscribe !== undefined) stops.push(client.subscribe(FiguresChanged, () => loop.event()));
-  if (client.feed !== undefined) stops.push(client.feed.subscribeLive(() => loop.refresh()));
+  if (client.subscribe !== undefined) stops.push(client.subscribe(event as typeof FiguresChanged, () => loop.event()));
+  if (client.feed !== undefined)
+    stops.push(
+      client.feed.subscribeLive(live => {
+        // Back: one read at once (what moved while it was away is not told); dropped: today's rhythm within what is left of the wait.
+        if (live) loop.resume();
+        else loop.refresh();
+      }),
+    );
   return () => {
     for (const stop of stops) stop();
   };

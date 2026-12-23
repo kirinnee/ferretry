@@ -60,6 +60,7 @@ export function useLiveSpend(client: UsageClient, subject: string | undefined): 
           );
         } catch {
           if (!signal.aborted) setSpend({ kind: 'unavailable' });
+          return { changed: true, failed: true };
         }
         return { changed: true };
       },

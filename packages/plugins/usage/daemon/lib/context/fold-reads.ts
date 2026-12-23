@@ -197,6 +197,17 @@ export class FoldReads {
     ]);
   }
 
+  /**
+   * WHERE A FERRET'S TRANSCRIPT IS, from one look at the file and nothing else: its name and its size. No fold is needed or
+   * built, so it says "the file grew" for a ferret nobody has read. `undefined` when the file cannot be read (none yet, or it
+   * was replaced mid-look): that is "unknown", and the caller counts it as a move only when it BECOMES unknown.
+   */
+  async mark(ferret: FerretId): Promise<string | undefined> {
+    const page = await this.deps.events(ferret, { from: 0, maxBytes: 1, validateOnly: true });
+    if (!page.ok) return undefined;
+    return JSON.stringify([page.value.file, page.value.size]);
+  }
+
   forget(ferret: string): void {
     this.#stalled.delete(ferret);
     this.deps.store.remove?.(ferret);

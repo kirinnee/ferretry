@@ -5,11 +5,17 @@
 import { describe, expect, test } from 'bun:test';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { ferretSummary } from '@ferretry/core-ferrets/contract/testing';
-import { ANNOUNCE_GAP_MS, FiguresWatch, INTEREST_MS, WATCH_LIMIT } from '../../../daemon/lib/live/figures-watch.ts';
+import {
+  ANNOUNCE_GAP_MS,
+  FiguresWatch,
+  INTEREST_MS,
+  SETTLE_PASSES,
+  WATCH_LIMIT,
+} from '../../../daemon/lib/live/figures-watch.ts';
 
 function rig(rows: readonly { id: string; state?: string; parent?: string }[]) {
   let now = 1_000_000;
-  const stamps = new Map<string, string | undefined>();
+  const marks = new Map<string, string | undefined>();
   const looked: string[] = [];
   let told = 0;
   const watch = new FiguresWatch({
@@ -22,9 +28,9 @@ function rig(rows: readonly { id: string; state?: string; parent?: string }[]) {
           ...(row.parent === undefined ? {} : { parent: row.parent }),
         }),
       ),
-    stamp: async (ferret: FerretId) => {
+    mark: async (ferret: FerretId) => {
       looked.push(ferret);
-      return stamps.get(ferret);
+      return marks.get(ferret);
     },
     announce: () => {
       told += 1;
@@ -32,7 +38,7 @@ function rig(rows: readonly { id: string; state?: string; parent?: string }[]) {
   });
   return {
     watch,
-    stamps,
+    marks,
     looked,
     told: () => told,
     advance: (ms: number) => {
@@ -44,9 +50,9 @@ function rig(rows: readonly { id: string; state?: string; parent?: string }[]) {
 describe('usage#0 the figures watch', () => {
   test('nobody looking: nothing is looked at and nothing is said', async () => {
     const r = rig([{ id: 'a' }]);
-    r.stamps.set('a', 's1');
+    r.marks.set('a', 's1');
     await r.watch.tick();
-    r.stamps.set('a', 's2');
+    r.marks.set('a', 's2');
     await r.watch.tick();
     expect(r.looked).toEqual([]);
     expect(r.told()).toBe(0);
@@ -55,13 +61,13 @@ describe('usage#0 the figures watch', () => {
 
   test('the first look is not a move; a changed stamp is, and it is said once', async () => {
     const r = rig([{ id: 'a' }]);
-    r.stamps.set('a', 's1');
+    r.marks.set('a', 's1');
     r.watch.touch('a');
     await r.watch.tick();
     expect(r.told()).toBe(0);
     await r.watch.tick();
     expect(r.told()).toBe(0);
-    r.stamps.set('a', 's2');
+    r.marks.set('a', 's2');
     await r.watch.tick();
     expect(r.told()).toBe(1);
     await r.watch.tick();
@@ -70,16 +76,16 @@ describe('usage#0 the figures watch', () => {
 
   test('at most one event per 2.5 s for the whole machine, and what moved meanwhile is said when the gap has passed', async () => {
     const r = rig([{ id: 'a' }, { id: 'b' }]);
-    r.stamps.set('a', 'a1');
-    r.stamps.set('b', 'b1');
+    r.marks.set('a', 'a1');
+    r.marks.set('b', 'b1');
     r.watch.touch('a');
     r.watch.touch('b');
     await r.watch.tick();
-    r.stamps.set('a', 'a2');
+    r.marks.set('a', 'a2');
     await r.watch.tick();
     expect(r.told()).toBe(1);
     r.advance(1_000);
-    r.stamps.set('b', 'b2');
+    r.marks.set('b', 'b2');
     await r.watch.tick();
     expect(r.told()).toBe(1);
     r.advance(ANNOUNCE_GAP_MS);
@@ -90,16 +96,32 @@ describe('usage#0 the figures watch', () => {
     expect(r.told()).toBe(2);
   });
 
-  test('a working ferret that is not at rest is moving; a stopped one with no stamp is not', async () => {
+  test('a ferret without a readable transcript gives ONE event, then silence, whether it works or not', async () => {
     const r = rig([{ id: 'w', state: 'working' }, { id: 's' }]);
+    r.watch.touch('w');
     r.watch.touch('s');
     await r.watch.tick();
+    expect(r.told()).toBe(1);
+    for (let pass = 0; pass < 5; pass += 1) {
+      r.advance(ANNOUNCE_GAP_MS);
+      await r.watch.tick();
+    }
+    expect(r.told()).toBe(1);
+  });
+
+  test('a ferret that becomes unreadable is one move; one that becomes readable again is another', async () => {
+    const r = rig([{ id: 'a' }]);
+    r.watch.touch('a');
+    r.marks.set('a', 'm1');
+    await r.watch.tick();
+    r.marks.set('a', undefined);
     r.advance(ANNOUNCE_GAP_MS);
     await r.watch.tick();
-    expect(r.told()).toBe(0);
-    r.watch.touch('w');
+    expect(r.told()).toBe(1);
+    r.advance(ANNOUNCE_GAP_MS);
     await r.watch.tick();
     expect(r.told()).toBe(1);
+    r.marks.set('a', 'm2');
     r.advance(ANNOUNCE_GAP_MS);
     await r.watch.tick();
     expect(r.told()).toBe(2);
@@ -126,7 +148,7 @@ describe('usage#0 the figures watch', () => {
 
   test('the interest ends after 90 s without a read, and a read keeps it', async () => {
     const r = rig([{ id: 'a' }]);
-    r.stamps.set('a', 's1');
+    r.marks.set('a', 's1');
     r.watch.touch('a');
     r.advance(INTEREST_MS - 1_000);
     expect(r.watch.watching).toBe(true);
@@ -147,30 +169,28 @@ describe('usage#0 the figures watch', () => {
     expect(r.looked).toHaveLength(WATCH_LIMIT);
   });
 
-  test('the last line of a turn: a ferret at rest whose file then grows past its fold is a move, and a steady unread tail is said once', async () => {
-    const r = rig([{ id: 'a' }]);
-    r.watch.touch('a');
-    r.stamps.set('a', 's1');
-    await r.watch.tick();
-    r.stamps.set('a', undefined);
-    await r.watch.tick();
-    expect(r.told()).toBe(1);
-    r.advance(ANNOUNCE_GAP_MS);
-    await r.watch.tick();
-    r.advance(ANNOUNCE_GAP_MS);
-    await r.watch.tick();
-    expect(r.told()).toBe(1);
-  });
-
-  test('a ferret that leaves working inside one pass is a move, even when its state and its last line change together', async () => {
+  test('the last line of a turn: a file that grows is a move, one that does not grow is none, a working ferret included', async () => {
     const rows = [{ id: 'w', state: 'working' }];
     const r = rig(rows);
     r.watch.touch('w');
-    r.stamps.set('w', undefined);
+    r.marks.set('w', 'size-100');
     await r.watch.tick();
-    r.advance(ANNOUNCE_GAP_MS);
-    // The turn ends: state idle and the file still ahead of the fold (no stamp), all inside one pass.
+    // Working, and the file does not grow: not moving, however long it goes on.
+    for (let pass = 0; pass < 4; pass += 1) {
+      r.advance(ANNOUNCE_GAP_MS);
+      await r.watch.tick();
+    }
+    expect(r.told()).toBe(0);
+    // The turn ends: its state and its last line come inside one pass.
     rows[0] = { id: 'w', state: 'idle' };
+    r.marks.set('w', 'size-180');
+    r.advance(ANNOUNCE_GAP_MS);
+    await r.watch.tick();
+    expect(r.told()).toBe(1);
+    // The state alone changes after the last line: that is a move too.
+    rows[0] = { id: 'w', state: 'idle' };
+    r.marks.set('w', 'size-181');
+    r.advance(ANNOUNCE_GAP_MS);
     await r.watch.tick();
     expect(r.told()).toBe(2);
   });
@@ -179,7 +199,7 @@ describe('usage#0 the figures watch', () => {
     const rows = [{ id: 'w', state: 'working' }];
     const r = rig(rows);
     r.watch.touchAll();
-    r.stamps.set('w', 's1');
+    r.marks.set('w', 's1');
     await r.watch.tick();
     expect(r.told()).toBe(0);
     rows[0] = { id: 'w', state: 'idle' };
@@ -206,10 +226,10 @@ describe('usage#0 the figures watch', () => {
     const rows = [{ id: 'a', state: 'idle' }];
     const r = rig(rows);
     r.watch.touch('a');
-    r.stamps.set('a', 's1');
+    r.marks.set('a', 's1');
     await r.watch.tick();
     r.advance(ANNOUNCE_GAP_MS);
-    rows[0] = { id: 'a', state: 'blocked' };
+    rows[0] = { id: 'a', state: 'stopped' };
     await r.watch.tick();
     expect(r.told()).toBe(1);
   });

@@ -3,9 +3,12 @@ import {
   CONNECTED_FALLBACK_MS,
   COST_FACTOR,
   EVENT_GAP_MS,
+  FAILED_RETRY_MS,
   type LoopClock,
+  MAX_SPACING_MS,
   PacedLoop,
   QUIET_GAP_MS,
+  realClock,
 } from '../../../app/features/live/paced-loop.ts';
 
 /** A clock that only moves when told, with the timers it was given, in due order. */
@@ -183,5 +186,87 @@ describe('usage#0 the paced loop', () => {
     await m.advance(CONNECTED_FALLBACK_MS * 2);
     expect(r.starts).toEqual([0]);
     expect(m.timers()).toBe(0);
+  });
+
+  it('whatever one read took, the wait for the next never passes 60 s (a prompt is not a reason to freeze the page)', async () => {
+    const m = manual();
+    const r = reads(m, 20_000);
+    const l = loop(m, r, { costly: true });
+    l.start();
+    await m.advance(20_000);
+    l.event();
+    await m.advance(MAX_SPACING_MS - 20_001);
+    expect(r.starts).toEqual([0]);
+    await m.advance(2);
+    expect(r.starts).toEqual([0, MAX_SPACING_MS]);
+  });
+
+  it('a read that failed is asked again in 5 s whatever the feed says, and its time is not the cost of a read', async () => {
+    const m = manual();
+    const starts: number[] = [];
+    const answers = [{ changed: true, failed: true }, { changed: true }];
+    const l = new PacedLoop({
+      costly: true,
+      fallbackMs: () => CONNECTED_FALLBACK_MS,
+      read: async () => {
+        starts.push(m.now());
+        await new Promise<void>(resolve => m.clock.setTimer(resolve, 30_000));
+        return answers.shift() ?? { changed: true };
+      },
+      clock: m.clock,
+    });
+    l.start();
+    await m.advance(30_000 + FAILED_RETRY_MS);
+    expect(starts).toEqual([0, 30_000 + FAILED_RETRY_MS]);
+    // The failed read took 30 s (a prompt): it did not become the cost, so an event is not held back 60 s by it.
+    await m.advance(30_000);
+    l.event();
+    await m.advance(EVENT_GAP_MS);
+    expect(starts).toHaveLength(3);
+  });
+
+  it('the feed coming back reads once at once; a read under way gets one after it', async () => {
+    const m = manual();
+    const r = reads(m);
+    const l = loop(m, r);
+    l.start();
+    await m.advance(10_000);
+    l.resume();
+    await m.advance(0);
+    expect(r.starts).toEqual([0, 10_000]);
+    const slow = manual();
+    const rs = reads(slow, 1_000);
+    const ls = loop(slow, rs);
+    ls.start();
+    await slow.advance(500);
+    ls.resume();
+    await slow.advance(5_000);
+    expect(rs.most()).toBe(1);
+    expect(rs.starts.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('a page whose events are heavy (Insights) asks for at most one read per its own gap', async () => {
+    const m = manual();
+    const r = reads(m);
+    const l = new PacedLoop({
+      eventGapMs: 15_000,
+      fallbackMs: () => CONNECTED_FALLBACK_MS,
+      read: r.read,
+      clock: m.clock,
+    });
+    l.start();
+    await m.settle();
+    l.event();
+    l.event();
+    await m.advance(14_999);
+    expect(r.starts).toEqual([0]);
+    await m.advance(1);
+    expect(r.starts).toEqual([0, 15_000]);
+  });
+
+  it('every distance is counted on the monotonic clock, never the wall clock', () => {
+    const wall = Date.now();
+    expect(Math.abs(realClock.now() - performance.now())).toBeLessThan(50);
+    expect(realClock.now()).toBeLessThan(wall);
   });
 });
