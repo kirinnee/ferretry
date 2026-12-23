@@ -14,7 +14,7 @@ export const COL_GAP = 44;
 const ROW_GAP = 12;
 export const PAD = 16;
 
-export interface LaidNode {
+interface LaidNode {
   readonly id: string;
   readonly x: number;
   readonly y: number;
@@ -412,7 +412,7 @@ export function zoomAt(view: View, anchor: { readonly x: number; readonly y: num
 export const panBy = (view: View, dx: number, dy: number): View => ({ ...view, x: view.x + dx, y: view.y + dy });
 
 /** How much of a card must stand inside the window, each way, for the tree not to be lost: a real piece, not a pixel. */
-export const MIN_VISIBLE = 48;
+const MIN_VISIBLE = 48;
 
 /** Whether any card of `layout` shows at least a real piece (`MIN_VISIBLE` px each way, or all of a smaller card) at `view`. */
 export function cardInView(layout: TreeLayout, view: View, viewport: Size): boolean {
