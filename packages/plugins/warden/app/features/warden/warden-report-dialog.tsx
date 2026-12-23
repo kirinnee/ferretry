@@ -6,7 +6,15 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Markdown } from '@ferretry/app';
 import type { DaemonConnection } from '../../lib/machine.ts';
 import { useDialogFocus } from '../../ui.ts';
-import type { WardenVerdictView } from './warden-verdicts.tsx';
+/** The verdict a report belongs to: when, on whom, what it came to, and where its text is. */
+interface WardenVerdictView {
+  readonly at: string;
+  readonly target?: string;
+  readonly name?: string;
+  readonly verdict: string;
+  readonly reason?: string;
+  readonly reportPath: string;
+}
 
 export interface WardenReportDialogRequest {
   readonly connection: DaemonConnection;

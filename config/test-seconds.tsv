@@ -5,6 +5,9 @@
 # integration-parts logs): bun scripts/ci/test-seconds.ts refresh config/test-seconds.tsv <unit|int|scripts> <junit.xml...>
 # int rows: train 15's green root run 50816852960 (1,545 files, 14,328 s). unit and scripts rows: a server run of the groups.
 # Measured by real-times.ts from CI runs 51367196416 51343932523 51338716882 51327288903 51314827236 51282611629 (median per file); newest ended 2026-12-23T15:27:55Z.
+# THE TRUE COUNT (PR 4578): the rows of the 22 files that use .concurrent are the median over the same six runs of the time the FILE took (min of the sum of its cases and its own file time,
+# never under the longest case), measured from those runs' own JUnit; the browser gate sum is 446.0 + 10.19 = 456.2 against the cap 457. The five files PR 4583 split are not in those runs:
+# collision 20.2 and identities-parallel 18.0 are their CI case times (24h round), and the old release-guards file's 48.3 s is shared over its three parts by their measured shares (server run 4583): replaced by the next refresh.
 unit	0.0	packages/app/tests/unit/arrival-script.test.ts
 unit	0.0	packages/app/tests/unit/bad-network/cap.test.ts
 unit	0.0	packages/app/tests/unit/bad-network/chat-probe.test.ts
@@ -6494,14 +6497,14 @@ int	0.4	packages/app/tests/integration/fullscreen-dialog.visual.test.ts
 int	1.1	packages/app/tests/integration/home-hooks-app.visual.test.ts
 int	8.9	packages/app/tests/integration/loading-in-place.visual.test.ts
 int	2.1	packages/app/tests/integration/machine-stop.visual.test.ts
-int	11.1	packages/app/tests/integration/mobile-pages.visual.test.ts
+int	12.6	packages/app/tests/integration/mobile-pages.visual.test.ts
 int	4.8	packages/app/tests/integration/notification-open.test.ts
 int	7.5	packages/app/tests/integration/onboarding-e2e-pair-end.visual.test.ts
 int	17.8	packages/app/tests/integration/onboarding-e2e.visual.test.ts
-int	12.7	packages/app/tests/integration/paint-paper.visual.test.ts
+int	15.4	packages/app/tests/integration/paint-paper.visual.test.ts
 int	3.0	packages/app/tests/integration/pairing-code-leak.visual.test.ts
-int	9.9	packages/app/tests/integration/phone-list-place.visual.test.ts
-int	12.4	packages/app/tests/integration/phone-list-scroll.visual.test.ts
+int	10.6	packages/app/tests/integration/phone-list-place.visual.test.ts
+int	13.2	packages/app/tests/integration/phone-list-scroll.visual.test.ts
 int	11.7	packages/app/tests/integration/plugin-frame.security.test.ts
 int	0.4	packages/app/tests/integration/plugin-panel.visual.test.ts
 int	10.4	packages/app/tests/integration/project-setup-resume.visual.test.ts
@@ -6958,7 +6961,7 @@ int	0.0	packages/core/kernel/tests/integration/host/step-up-stages.test.ts
 int	0.0	packages/core/kernel/tests/integration/host/tail-readers.test.ts
 int	0.0	packages/core/kernel/tests/integration/host/temp-dir.test.ts
 int	0.0	packages/core/kernel/tests/integration/host/test-build-skips-passkey.test.ts
-int	5.9	packages/core/kernel/tests/integration/host/test-daemon.test.ts
+int	8.1	packages/core/kernel/tests/integration/host/test-daemon.test.ts
 int	0.1	packages/core/kernel/tests/integration/host/third-harness-composed.test.ts
 int	15.2	packages/core/kernel/tests/integration/host/tied-start-escalation.test.ts
 int	8.1	packages/core/kernel/tests/integration/host/tied-start-live.test.ts
@@ -7237,9 +7240,9 @@ int	1.8	packages/plugins/browsers/tests/integration/proxy/probe.test.ts
 int	1.6	packages/plugins/browsers/tests/integration/proxy/sign-in-relay.test.ts
 int	0.0	packages/plugins/browsers/tests/integration/stream/viewer-transport.test.ts
 int	0.0	packages/plugins/browsers/tests/integration/tools/staged-files.test.ts
-int	21.2	packages/plugins/browsers/tests/integration/worker/agent-browser-chrome.test.ts
+int	21.4	packages/plugins/browsers/tests/integration/worker/agent-browser-chrome.test.ts
 int	5.4	packages/plugins/browsers/tests/integration/worker/agent-browser-clear.test.ts
-int	32.8	packages/plugins/browsers/tests/integration/worker/agent-browser-dialog-chrome.test.ts
+int	32.9	packages/plugins/browsers/tests/integration/worker/agent-browser-dialog-chrome.test.ts
 int	7.3	packages/plugins/browsers/tests/integration/worker/agent-browser-input-refind.test.ts
 int	13.2	packages/plugins/browsers/tests/integration/worker/agent-browser-pairing-screen-rest.test.ts
 int	12.9	packages/plugins/browsers/tests/integration/worker/agent-browser-pairing-screen.test.ts
@@ -7266,10 +7269,11 @@ int	0.1	packages/plugins/browsers/tests/integration/worker/favicon-seen.test.ts
 int	0.0	packages/plugins/browsers/tests/integration/worker/favicon-store.test.ts
 int	0.0	packages/plugins/browsers/tests/integration/worker/favicon-watch.test.ts
 int	8.9	packages/plugins/browsers/tests/integration/worker/first-frame-chrome.test.ts
-int	7.0	packages/plugins/browsers/tests/integration/worker/frozen-flip-leak-chrome.test.ts
+int	8.3	packages/plugins/browsers/tests/integration/worker/frozen-flip-leak-chrome.test.ts
 int	4.7	packages/plugins/browsers/tests/integration/worker/host-main.test.ts
 int	0.0	packages/plugins/browsers/tests/integration/worker/host-proxy-relay.test.ts
-int	20.1	packages/plugins/browsers/tests/integration/worker/identities-parallel-chrome.test.ts
+int	20.2	packages/plugins/browsers/tests/integration/worker/identities-collision-chrome.test.ts
+int	18.0	packages/plugins/browsers/tests/integration/worker/identities-parallel-chrome.test.ts
 int	0.5	packages/plugins/browsers/tests/integration/worker/input-locator-chrome.test.ts
 int	5.8	packages/plugins/browsers/tests/integration/worker/launcher.test.ts
 int	0.5	packages/plugins/browsers/tests/integration/worker/loads.test.ts
@@ -7396,7 +7400,7 @@ int	2.8	packages/plugins/conversation/tests/integration/app/fy-render-fragment.s
 int	1.7	packages/plugins/conversation/tests/integration/app/fy-render-frame.visual.test.ts
 int	6.9	packages/plugins/conversation/tests/integration/app/fy-render-html.security.test.ts
 int	7.5	packages/plugins/conversation/tests/integration/app/fy-render-sandbox.security.test.ts
-int	24.3	packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts
+int	27.5	packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts
 int	3.8	packages/plugins/conversation/tests/integration/app/hypermedia-fy-render.visual.test.ts
 int	1.1	packages/plugins/conversation/tests/integration/app/image-viewer.visual.test.ts
 int	2.1	packages/plugins/conversation/tests/integration/app/large-media.visual.test.ts
@@ -8172,14 +8176,16 @@ scripts	0.8	scripts/validate/no-unbounded.test.ts
 scripts	0.0	scripts/validate/pending-tags.test.ts
 scripts	3.8	scripts/validate/pre-push-fresh.test.ts
 scripts	0.1	scripts/validate/publish-prerelease.test.ts
-scripts	4.3	scripts/validate/release-guards-feed.test.ts
-scripts	2.0	scripts/validate/release-guards-g23.test.ts
+scripts	4.4	scripts/validate/release-guards-feed.test.ts
+scripts	2.2	scripts/validate/release-guards-g23.test.ts
+scripts	19.8	scripts/validate/release-guards-hosted.test.ts
 scripts	7.1	scripts/validate/release-guards-preview.test.ts
-scripts	10.9	scripts/validate/release-guards-try.test.ts
-scripts	23.5	scripts/validate/release-guards.test.ts
+scripts	18.8	scripts/validate/release-guards-pwa-deploy.test.ts
+scripts	11.9	scripts/validate/release-guards-try.test.ts
+scripts	9.7	scripts/validate/release-guards.test.ts
 scripts	24.0	scripts/validate/repo-move.test.ts
 scripts	0.0	scripts/validate/security-index.test.ts
-scripts	0.1	scripts/validate/settle-before-match.test.ts
+scripts	0.2	scripts/validate/settle-before-match.test.ts
 scripts	0.5	scripts/validate/store-schemas.test.ts
 scripts	0.5	scripts/validate/try-instance.test.ts
 scripts	0.5	scripts/validate/unit-budgets.test.ts

@@ -339,34 +339,6 @@ describe.if(process.platform === 'linux')('one Chrome per identity, in parallel,
     }
   }, 60_000);
 
-  it.concurrent('should attach only the Chrome that bound the port when two real launches are forced onto the same port', async () => {
-    const collisionRoot = await mkdtemp(join(tmpdir(), 'ferretry-identities-collision-'));
-    const port = await freeRangePort();
-    const collision = new NodeSessionBrowserLauncher(
-      new BrowserProfileStore(collisionRoot),
-      WORKERS.start,
-      launcherPorts(),
-      {
-        FY_CHROME_BIN: chrome ?? undefined,
-        PATH: process.env.PATH,
-        HOME: process.env.HOME,
-        FONTCONFIG_FILE: process.env.FONTCONFIG_FILE,
-      },
-      undefined,
-      { listenerProver: unprovenListenerProver(), cdpPort: async () => port },
-    );
-    const results = await Promise.allSettled([
-      collision.launch({ width: 800, height: 600 }, 'one'),
-      collision.launch({ width: 800, height: 600 }, 'two'),
-    ]);
-    try {
-      should(results.filter(result => result.status === 'fulfilled')).have.length(1);
-    } finally {
-      for (const result of results) if (result.status === 'fulfilled') await result.value.close();
-      await rm(collisionRoot, { recursive: true, force: true });
-    }
-  }, 60_000);
-
   it.serial(
     'should leave one identity’s pages live when the other identity’s Chrome is killed',
     async () => {

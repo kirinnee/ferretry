@@ -281,6 +281,42 @@ snapshot reads the words through `instructionText`, and `fyd` answers it from `p
 words. A declaration without that map reaches no ferret, and a file the map cannot read is left out rather than guessed.
 `scripts/gen/tests/instruction-texts.test.ts` pins it over the real workspace.
 
+### Profile instructions: the person's own rules
+
+A profile's `contents:` may name `instructions/<name>` items (`config/instructions/<name>.yaml`). Runtimes hands every
+launch of a runtime on that profile one `instruction` launch part per item (`packages/plugins/runtimes/daemon/lib/profile-instructions.ts`),
+so every harness home that writes `instruction` parts (Claude `CLAUDE.md`, Codex `AGENTS.md`, the built-in agent, ACP, Copilot,
+Antigravity) holds them with no harness code. Settings and hooks reach a launch the other way, by each harness's own read of the
+profile (`selectedComponents`); instructions need no harness-specific form, so they ride the one launch-part door.
+
+- **Read at every launch**: a start, a resume, a Restart CLI, a runtime switch, a revive and a helper (a helper's own runtime's
+  profile), from the files as they are in effect (a broken file keeps its last good version). Nothing is stored. An edit therefore
+  reaches the NEXT launch: a running ferret needs one **Restart CLI**. No "Restart needed" mark is raised for it (that needs a stored
+  section in the launch record; a declared gap).
+  A restarted Codex ferret reads the new rules, its old ones still stand further up in the conversation (Codex replays the
+  resumed conversation's history).
+- **Order**: Ferretry's own sections, then every plugin's parts (Lessons' included), then the profile's items last (contribution
+  order 90; the default is 50). Inside the profile: its layers' order, a `profile/<base>` layer expanded where it stands, an item
+  named twice once, a text that two items hold once.
+- **Once, whoever holds the words**: Ferrets keeps ONE copy of an instruction text that two sources hold (a profile item whose
+  text is also in the Global lessons document, say): the LAST one stands, so the person's own rules keep their place at the end
+  (`instructionsOnce`, `launch-preparation.ts`).
+  Only IDENTICAL text is kept once: an older, different copy of a rule in a profile item stands beside the newer one in
+  Global lessons. Before a machine goes live on this, take such old instruction items out of the profiles (or edit them to match),
+  so a ferret does not read two versions.
+- **A renamed runtime**: a launch that still names a runtime's former name (a rename cut off before it reached the ferret's record) gets the
+  current runtime's profile, by the same lookup admission uses.
+- **A switch of runtime and a helper**: a launch reads the profile of the runtime the ferret's record names NOW, so a ferret moved
+  to another runtime gets the new profile's rules and none of the old, and a helper gets its own runtime's.
+- **Which harness**: an item with no `harness:` goes to every harness; `harness: claude` or `codex` only to that harness. The
+  built-in agent and every harness Runtimes has no word for get the generic items.
+- **The built-in `ferretry-work-alone`** text arrives when the profile names it and the person wrote no item of that name.
+- **As written**: no `${secret:NAME}` is resolved or read; the launch record names each part (`profile-<item>`) and its size only.
+- **When something cannot be read**: the ferret still starts and its home holds a part named `profile:rules-missing` that names
+  the missing items, so the ferret tells the person; the daemon log says how many (names never values).
+- **Length**: nothing is cut. Measured with the real Codex 0.170.0: `CODEX_HOME/AGENTS.md` of 56,547 bytes reached the model whole
+  (`project_doc_max_bytes` limits the project's files only; Codex prints a warning line on screen).
+
 ### Instructions that changed since the launch
 
 A harness reads its appended system prompt once, at launch, and neither Claude Code nor Codex can re-read

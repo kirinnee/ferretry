@@ -648,7 +648,7 @@ describe('triedLine', () => {
     should(line).equal(
       'Tried claude-b (its login is out of quota); glm (another provider (zai), which only a named target may reach).',
     );
-    should(none).equal('No other login of the same harness is set up on this machine.');
+    should(none).equal('No other login of the same kind is set up on this machine.');
   });
 });
 

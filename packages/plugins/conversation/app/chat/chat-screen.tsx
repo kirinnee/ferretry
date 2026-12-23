@@ -419,6 +419,8 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
                 onSubmit={submitSend}
                 {...(question === undefined ? {} : { question })}
                 {...(readingPosition === undefined ? {} : { readingPosition })}
+                // The log arrives on its own line, often before the first read of the ferret: until that read answers or fails, nothing failed.
+                opening={view === null && error === null}
                 refreshError={issue}
                 // The machine's sends as the chat draws them: the ledger JOINED with the queue, so a message only the queue holds (a dialog is open,
                 // the ferret is busy) is handed to the slot by id too, and a panel that waits for a send to land (Voice's grey line) sees it.
