@@ -7,7 +7,7 @@
 // ─── config text (GAP(kernel): the kernel's config-text helpers are host-private; a plugin cannot import them) ────
 
 /** The settings documents a Clone merges key by key, as the files they are on this machine. */
-export type SettingsFile = 'warden.yaml' | 'learning.yaml' | 'voice.yaml';
+export type SettingsFile = 'warden.yaml' | 'lessons.yaml' | 'voice.yaml';
 
 /** A file read as YAML: its plain value, or why it did not parse. */
 type ConfigTextRead =

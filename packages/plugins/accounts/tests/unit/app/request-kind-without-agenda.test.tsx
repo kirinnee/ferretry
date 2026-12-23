@@ -46,7 +46,7 @@ const kindWith = (answers: Record<string, unknown>, listError: unknown) =>
 const off = new DaemonCallError(0, 'plugin_paused', 'Agenda is off on this daemon.');
 
 describe('the sign-in cards with Agenda off', () => {
-  it('lists what still waits, each openable by its own id', async () => {
+  it('lists what still waits, as notices no count holds, each openable by its own id', async () => {
     const cards = await kindWith(
       {
         'GET /v1/phone-approvals': { approvals: [approval('1'), approval('2', 'timed-out')] },
@@ -54,9 +54,9 @@ describe('the sign-in cards with Agenda off', () => {
       },
       off,
     ).list();
-    expect(cards.map(card => [card.ask, card.title, card.rank, card.pending])).toEqual([
-      [approval('1').id, 'Approve on your phone', 0, true],
-      [code.id, 'Code for GitHub sign-in', 0, true],
+    expect(cards.map(card => [card.ask, card.title, card.rank, card.raisedAsNotice, card.pending])).toEqual([
+      [approval('1').id, 'Approve on your phone', 0, true, true],
+      [code.id, 'Code for GitHub sign-in', 0, true, true],
     ]);
   });
 
