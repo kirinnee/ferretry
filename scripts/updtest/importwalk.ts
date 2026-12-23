@@ -204,4 +204,121 @@ for (const h of ['claude', 'codex']) {
 }
 out('\n== WHAT THE IMPORT MADE');
 for (const args of [['runtimes'], ['profile', 'ls'], ['components'], ['login', 'ls']]) out(`--- fy ${args.join(' ')}\n${show(F(args))}`);
-if (process.env.UT_STOP_AFTER_IMPORT === '1') { await stopDaemon('SIGTERM'); server.stop(true); process.exit(0); }
+if (process.env.UT_STOP_AFTER_IMPORT === '1') { out(show(F(['profile','show','claude-default']))); await stopDaemon('SIGTERM'); server.stop(true); process.exit(0); }
+
+// ── PART 2: a ferret on each runtime; what the real program received ─────────────────────────────────────────
+out('\n== STEP 3a: the full sentences the import said (again, untrimmed) are above; layers of the profiles:');
+for (const p of ['claude-default', 'codex-default', 'ferretry-claude', 'ferretry-codex']) out(`--- fy profile show ${p}\n${show(F(['profile', 'show', p])).slice(0, 1500)}`);
+const rtAdd = (name: string, cred: string, prof: string): void => { const r = F(['runtime', 'add', name, '--credential', cred, '--profile', prof, '--agent', '--yes']); out(`runtime add ${name} (${prof}) -> ${r.code}: ${show(r).replace(/\s+/g, ' ').slice(0, 200)}`); };
+rtAdd('claude-bi', 'claude-you', 'ferretry-claude');
+rtAdd('codex-bi', 'codex-you', 'ferretry-codex');
+
+const mask = (s: string): string => s.replace(/sk-[A-Za-z0-9-]+/g, 'sk-…').replace(/made-up-[0-9a-f-]+/g, 'made-up-…');
+const procInfo = (needle: string, ferret: string): string => {
+  const lines: string[] = [];
+  for (const d of readdirSync('/proc').filter(n => /^\d+$/.test(n))) {
+    try {
+      const cmd = readFileSync(`/proc/${d}/cmdline`, 'utf8').split('\0').join(' ');
+      if (!cmd.includes(needle) || cmd.includes('importwalk')) continue;
+      const env = readFileSync(`/proc/${d}/environ`, 'utf8').split('\0');
+      if (!env.some(e => e.includes(ferret))) continue;
+      const names = env.map(e => e.split('=')[0] as string).filter(n => /^(WALK|ANTHROPIC|CLAUDE|CODEX|OPENAI|FY_)/.test(n)).sort();
+      const walk = env.filter(e => e.startsWith('WALK_')).map(e => `${e.split('=')[0]}=${/SECRET/.test(e) ? '(set)' : e.split('=').slice(1).join('=')}`);
+      lines.push(`pid ${d}: ${mask(cmd).slice(0, 700)} | env names: ${names.join(',')} | WALK vars: ${walk.join(',') || '(none)'}`);
+    } catch { /* gone */ }
+  }
+  return lines.join('\n   ') || '(process not found)';
+};
+const dirMarks = (dir: string, marks: string[]): string => {
+  if (!existsSync(dir)) return '(no folder)';
+  const hit: string[] = [];
+  const walk = (d: string, depth: number): void => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      const p = join(d, e.name);
+      if (e.isDirectory() && depth < 4) { if (!/^(projects|cache|backups|session-env|shell-snapshots|todos|plans|tasks|sessions|history-pool|node_modules|plugins)$/.test(e.name)) walk(p, depth + 1); }
+      else if (e.isFile() && e.size < 400_000) { const t = readFileSync(p, 'utf8'); for (const m of marks) if (t.includes(m)) hit.push(`${m}@${p.slice(dir.length + 1)}`); }
+    }
+  };
+  walk(dir, 0);
+  return hit.join(', ') || '(no marker in any file)';
+};
+const MARKS = ['WALK-CLAUDEMD-7F3', 'WALK-AGENTSMD-9C1', 'WALK-SKILL1', 'WALK-SKILL2', 'WALK-CXSKILL', 'WALK-CMD', 'WALK-AGENT', 'WALK-STATUSLINE', 'WALK-HOOK', 'walk-mcp', 'acceptEdits'];
+
+interface Row { rt: string; harness: 'claude-code' | 'codex'; id: string; recs: Rec[]; side: Rec[]; proc: string; disk: string; hooks: string; status: string; results: string[] }
+const rows: Row[] = [];
+const runtimes: [string, 'claude-code' | 'codex'][] = [['claude-default', 'claude-code'], ['claude-bi', 'claude-code'], ['codex-default', 'codex'], ['codex-bi', 'codex']];
+for (const [rt, harness] of runtimes) {
+  rmSync(HOOKLOG, { force: true }); rmSync(STATUSLOG, { force: true });
+  const t0 = Date.now();
+  const started = await call('POST', '/v1/ferrets', { folder: PROJ, harness, runtime: rt, mode: 'auto', name: `w-${rt}`, prompt: `WALKPROBE ${rt} please go` });
+  const id = String(started.json?.id ?? '');
+  out(`\n== FERRET on ${rt} (${harness}): start HTTP ${started.status} ${started.status === 201 ? id : started.text.slice(0, 300)}`);
+  if (id === '') { rows.push({ rt, harness, id, recs: [], side: [], proc: '', disk: '', hooks: '', status: '', results: [] }); continue; }
+  let last = 0; let lastAt = Date.now(); let proc = '(not captured)';
+  for (let i = 0; i < 160; i++) {
+    await sleep(1000);
+    const n = recs.filter(r => r.key === rt).length;
+    if (n !== last) { last = n; lastAt = Date.now(); }
+    if (proc === '(not captured)' && n > 0) proc = procInfo(harness === 'codex' ? 'codex' : '.claude', id);
+    if (n > 0 && Date.now() - lastAt > 15_000) break;
+  }
+  const agentHome = join(HOME, 'state', harness, 'agent-homes', id);
+  const mine = recs.filter(r => r.key === rt);
+  const side = recs.filter(r => r.at >= t0 && r.key === '(side)');
+  rows.push({
+    rt, harness, id, recs: mine, side, proc,
+    disk: dirMarks(agentHome, MARKS),
+    hooks: existsSync(HOOKLOG) ? readFileSync(HOOKLOG, 'utf8').trim().split('\n').join(',') : '(file never written)',
+    status: existsSync(STATUSLOG) ? `${readFileSync(STATUSLOG, 'utf8').trim().split('\n').length} line(s)` : '(file never written)',
+    results: stepResults[rt] ?? [],
+  });
+  const row = rows[rows.length - 1] as Row;
+  out(`   requests for this ferret: ${mine.length}; side requests: ${side.length}; models asked: ${[...new Set(mine.map(r => r.model))].join(',')}`);
+  out(`   process: ${proc}`);
+  out(`   on disk in its agent home: ${row.disk}`);
+  out(`   hooks log: ${row.hooks}; status line log: ${row.status}`);
+  out(`   tool names offered (last request): ${(mine[mine.length - 1]?.tools ?? []).join(',').slice(0, 600)}`);
+  out(`   extra (thinking/effort/tier) first request: ${mine[0]?.extra.slice(0, 300) ?? ''}`);
+  out(`   tool results the model got: ${row.results.map((r, i) => `[${i + 1}] ${mask(r.replace(/\s+/g, ' ')).slice(0, 260)}`).join(' ')}`);
+  await call('POST', `/v1/ferrets/${id}/stop`, {}).catch(() => undefined);
+  await sleep(1500);
+}
+
+// ── the table ─────────────────────────────────────────────────────────────────────────────────────────────
+const everything = (r: Row): string => r.recs.map(x => `${x.system}\n${x.tools.join(' ')}\n${x.text}`).join('\n') + '\n' + r.results.join('\n');
+const sideAll = (r: Row): string => r.side.map(x => `${x.system}\n${x.text}`).join('\n');
+const has = (r: Row, re: RegExp): boolean => re.test(everything(r));
+const verdict = (r: Row, f: (r: Row) => [boolean | undefined, string]): string => { if (r.id === '') return 'NOT TESTED (no ferret)'; const [ok, how] = f(r); return `${ok === undefined ? 'NOT TESTED' : ok ? 'ARRIVES' : 'DOES NOT'} — ${how}`; };
+out('\n\n######## TABLE (item | runtime | verdict — how it was seen)');
+const items: [string, string, (r: Row) => [boolean | undefined, string]][] = [
+  ['instructions (CLAUDE.md marker)', 'claude-code', r => [has(r, /WALK-CLAUDEMD-7F3/), 'marker word in the requests the model received']],
+  ['skill 1', 'claude-code', r => [has(r, /WALK-SKILL1-DESC/) || has(r, /WALK-SKILL1-BODY/), `listed/loaded in the requests; Skill tool offered: ${r.recs.some(x => x.tools.includes('Skill'))}`]],
+  ['skill 2', 'claude-code', r => [has(r, /WALK-SKILL2-DESC/) || has(r, /WALK-SKILL2-BODY/), 'listed/loaded in the requests']],
+  ['MCP server walk-mcp (its tool answers)', 'claude-code', r => [has(r, /WALK-MCP-ANSWER/), `tool offered: ${r.recs.some(x => x.tools.some(n => MCPNAME.test(n)))}; answer seen: ${has(r, /WALK-MCP-ANSWER/)}`]],
+  ['command walk-cmd', 'claude-code', r => [has(r, /WALK-CMD-DESC/) || has(r, /WALK-CMD-BODY/), 'listed/loaded in the requests']],
+  ['helper agent walk-agent', 'claude-code', r => [has(r, /WALK-AGENT-DESC/) || /WALK-AGENT-BODY/.test(sideAll(r)), `listed in a request: ${has(r, /WALK-AGENT-DESC/)}; its body seen by the sub-agent request: ${/WALK-AGENT-BODY/.test(sideAll(r))}`]],
+  ['permission deny Bash(touch)', 'claude-code', r => [r.results.length > 1 ? !/TOUCH-RAN/.test(r.results.join(' ')) : undefined, `step 2 result: ${mask((r.results[1] ?? '(none)').replace(/\s+/g, ' ')).slice(0, 160)}`]],
+  ['permission allow Bash(echo)', 'claude-code', r => [r.results.length > 2 ? /allowed-echo-ran/.test(r.results.join(' ')) : undefined, `step 3 result: ${(r.results[2] ?? '(none)').replace(/\s+/g, ' ').slice(0, 120)}`]],
+  ['env plain value', 'claude-code', r => [/PLAIN=walk-plain-value/.test(r.results.join(' ')), `step 1: ${(r.results[0] ?? '(none)').replace(/\s+/g, ' ').slice(0, 160)}`]],
+  ['env secret-looking value (set / not set only)', 'claude-code', r => [/SECRETVAR=set/.test(r.results.join(' ')), 'SECRETVAR in the step 1 result']],
+  ['status line command', 'claude-code', r => [r.status.includes('line'), `its log file: ${r.status}`]],
+  ['hooks (2)', 'claude-code', r => [r.hooks.includes('WALK-HOOK'), `hook log: ${r.hooks}`]],
+  ['model (settings: claude-sonnet-4-5)', 'claude-code', r => [r.recs.some(x => x.model === 'claude-sonnet-4-5'), `models asked: ${[...new Set(r.recs.map(x => x.model))].join(',')}`]],
+  ['thinking (alwaysThinkingEnabled)', 'claude-code', r => [r.recs.some(x => /enabled|adaptive/.test(x.extra)), `request extra: ${r.recs[0]?.extra.slice(0, 120) ?? ''}`]],
+  ['default permission mode acceptEdits', 'claude-code', r => [/acceptEdits|accept-edits/.test(r.proc) || /acceptEdits/.test(r.disk), 'process words / agent-home files']],
+  ['instructions (AGENTS.md marker)', 'codex', r => [has(r, /WALK-AGENTSMD-9C1/), 'marker word in the requests the model received']],
+  ['skill (codex)', 'codex', r => [has(r, /WALK-CXSKILL-DESC/) || has(r, /WALK-CXSKILL-BODY/), 'listed in the requests']],
+  ['prompt walk-prompt', 'codex', r => [has(r, /WALK-CXPROMPT-BODY/), 'text in the requests (a prompt is a slash command: a request would carry it only if used)']],
+  ['MCP server walk-mcp-codex (its tool answers)', 'codex', r => [has(r, /WALK-MCP-ANSWER/), `tool offered: ${r.recs.some(x => x.tools.some(n => MCPNAME.test(n)))}`]],
+  ['model fake-model', 'codex', r => [r.recs.some(x => x.model === 'fake-model'), `models: ${[...new Set(r.recs.map(x => x.model))].join(',')}`]],
+  ['reasoning effort high', 'codex', r => [r.recs.some(x => /"effort":"high"/.test(x.extra)), `request extra: ${r.recs[0]?.extra.slice(0, 160) ?? ''}`]],
+  ['service tier fast', 'codex', r => [r.recs.some(x => /"service_tier":"(priority|fast)"/.test(x.extra)), `request extra: ${r.recs[0]?.extra.slice(0, 160) ?? ''}`]],
+  ['sandbox read-only (a write is refused)', 'codex', r => [r.results.length > 1 ? /WRITE-FAILED/.test(r.results.join(' ')) : undefined, `write test result: ${(r.results[1] ?? '(no shell tool result)').replace(/\s+/g, ' ').slice(0, 140)}`]],
+  ['approval policy on-request', 'codex', r => [/approval[_ ]policy[^.]{0,40}(on-request|on request)|"on-request"/i.test(everything(r)) || /on-request/.test(r.proc), 'words in the requests / process']],
+  ['network access', 'codex', r => [r.results.length > 2 ? /NET-OK/.test(r.results.join(' ')) : undefined, `network test: ${(r.results[2] ?? '(none)').replace(/\s+/g, ' ').slice(0, 100)}`]],
+];
+for (const [item, harness, f] of items) for (const r of rows.filter(x => x.harness === harness)) out(`${item} | ${r.rt} | ${verdict(r, f)}`);
+out('\nNOT TESTED by this rig: plugin (the made-up host has none), theme/notices (cosmetic, nothing a request shows), Codex trusted project, Codex profile walkprof (never selected by a ferret).');
+writeFileSync(join(U, 'rows.json'), JSON.stringify(rows.map(r => ({ rt: r.rt, id: r.id, n: r.recs.length })), null, 1));
+await stopDaemon('SIGTERM').catch(() => undefined);
+server.stop(true);
