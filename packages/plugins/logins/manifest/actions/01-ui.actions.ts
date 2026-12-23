@@ -26,6 +26,7 @@ export default fragment({
       panel('settings', { id: 'local-models', order: 14 }),
       panel('home.left', { id: 'left', order: 10 }),
       panel('home.needs', { id: 'signed-out', order: 20 }),
+      panel('home.needs', { id: 'paused', order: 25 }),
       // A harness's own first-run "Sign in" page offers one slot each (r10 O7/O10); the sign-in drawn there is Logins'.
       panel(CLAUDE_CODE_SIGN_IN_SLOT, { id: 'claude-code-sign-in', order: 10 }),
       panel(CODEX_SIGN_IN_SLOT, { id: 'codex-sign-in', order: 10 }),

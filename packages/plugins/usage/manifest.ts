@@ -329,10 +329,9 @@ export default definePlugin({
       // Time: where one ferret's time and token cost went, as a timeline; opened like Context (from "+" and the ferret menu's "Open Time").
       panel('ferret.side', { id: 'time', order: 67 }),
       panel(ACTIONS_ROW_SLOT, { id: 'time-row', order: 67 }),
-      // A computer's first page (HOME_SLOTS): what was spent, how the computer is, and the logins held by their budget.
+      // A computer's first page (HOME_SLOTS): what was spent and how the computer is. (The logins held by their budget are Logins’ line.)
       panel('home.today', { id: 'spent', order: 10 }),
       panel('home.today', { id: 'computer', order: 20 }),
-      panel('home.needs', { id: 'paused', order: 25 }),
       // Under a login's quota bars in Logins' Sign-ins tab: where it stands against its spend budget (`logins.login-meter`).
       panel(LOGIN_METER_SLOT, { id: 'login-budget', order: 10 }),
       // The account's quota on the composer's context row.

@@ -14,7 +14,6 @@ import { ContextPanel } from './features/context/context-panel.tsx';
 import { TimeActionsRow } from './features/time/time-actions-row.tsx';
 import { TimePanel } from './features/time/time-panel.tsx';
 import { DeviceTimeZone } from './features/device-time-zone.tsx';
-import { PausedPanel } from './home/paused-panel.tsx';
 import { SpentTodayPanel } from './home/spent-today-panel.tsx';
 import { ThisComputerPanel } from './home/this-computer-panel.tsx';
 import { BudgetMeter } from './features/settings/budget-meter.tsx';
@@ -69,7 +68,6 @@ const half = implementApp(manifest, {
           createElement(FerretUsageInfoPanel, { client, store: usage, ...(subject === undefined ? {} : { subject }) }),
         spent: () => createElement(SpentTodayPanel, { client }),
         computer: () => createElement(ThisComputerPanel, { client }),
-        paused: () => createElement(PausedPanel, { client }),
         // `logins.login-meter`: Logins' card hands the budget the list carries; this draws its meter.
         'login-budget': (props: PanelProps & Partial<LoginMeterSlotProps>) =>
           props.budget === undefined

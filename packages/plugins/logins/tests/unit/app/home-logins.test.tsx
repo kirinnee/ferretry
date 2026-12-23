@@ -12,7 +12,7 @@ import {
   signedOutLines,
   unmeasuredWords,
 } from '../../../app/lib/home-logins-model.ts';
-import { HomeLogins, type HomeLoginsDocument } from '../../../app/lib/home-logins-store.ts';
+import { HomeLogins } from '../../../app/lib/home-logins-store.ts';
 import { login, loginList } from '../cli/fakes.ts';
 import { interact, mount } from '../support/dom.ts';
 import { scripted } from './support/client.ts';
@@ -179,17 +179,7 @@ describe('the shared read', () => {
         return () => heard.delete(event.name);
       },
     } as never;
-    let visible: () => void = () => undefined;
-    const doc: HomeLoginsDocument = {
-      visibilityState: 'visible',
-      addEventListener: (_type, listener) => {
-        visible = listener;
-      },
-      removeEventListener: () => {
-        visible = () => undefined;
-      },
-    };
-    const store = new HomeLogins(client, env, doc);
+    const store = new HomeLogins(client, env, document);
     const view = await mount(
       <NeedsBoard>
         <HomeLeftPanel client={client} now={() => NOW} store={store} />
@@ -207,7 +197,7 @@ describe('the shared read', () => {
     heard.get('logins.signed-in')?.();
     await settle();
     expect(calls).toBe(3);
-    visible();
+    document.dispatchEvent(new Event('visibilitychange'));
     await settle();
     expect(calls).toBe(4);
     await view.unmount();

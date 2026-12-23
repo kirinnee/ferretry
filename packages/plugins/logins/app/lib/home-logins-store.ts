@@ -24,11 +24,8 @@ export type HomeLoginsRead =
 /** The shortest gap between two reads: events that arrive together are one read. */
 export const HOME_LOGINS_MIN_MS = 750;
 
-export interface HomeLoginsDocument {
-  readonly visibilityState: DocumentVisibilityState;
-  addEventListener(type: 'visibilitychange', listener: () => void): void;
-  removeEventListener(type: 'visibilitychange', listener: () => void): void;
-}
+/** The document seam `whenBackOnScreen` reads: its own type, so the two cannot drift apart. */
+export type HomeLoginsDocument = Parameters<typeof whenBackOnScreen>[0];
 
 export class HomeLogins {
   readonly #listeners = new Set<() => void>();
