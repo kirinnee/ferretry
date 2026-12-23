@@ -598,6 +598,109 @@ test('A form answered in the deck: the ferret gets exactly the picks', async () 
   expect(text).toContain('"values":{"region":"EU","restart":"Yes"}');
 });
 
+const OLDER_FIELDS = [
+  { id: '1', type: 'one', label: 'Which region?', options: [{ label: 'EU' }, { label: 'US' }] },
+  {
+    id: 'Region-a',
+    type: 'many',
+    label: 'Which alerts?',
+    name: 'Alerts',
+    options: [{ label: 'Page' }, { label: 'Mail' }],
+  },
+  { id: '3', type: 'yesno', label: 'OK to restart?' },
+  { id: '4', type: 'text', label: 'Anything else?' },
+];
+const OWN_WORDS = 'Please start at six, not five.';
+
+const raiseOlder = async (key: string, subject: string): Promise<void> => {
+  await raise(key, subject, { kind: 'open-question' }, { fields: OLDER_FIELDS, kind: 'form' });
+};
+
+/** What the ferret reads: the daemon's own text for the ferret's item. */
+const olderText = async (key: string): Promise<string> =>
+  (await asTalk('GET', '/v1/ferrets/' + TALK_FERRET + '/agenda/' + ids[key])).text;
+
+const fillOlder = async (): Promise<void> => {
+  await page.locator('[data-form-field="1"]').getByText('EU', { exact: true }).first().click();
+  await page.locator('[data-form-field="Region-a"]').getByText('Page', { exact: true }).first().click();
+  // "OK to restart?" is left empty on purpose.
+  const words = page
+    .locator(
+      '[data-ask-page] [data-ask-reply] textarea, [data-ask-page] [data-ask-reply] [contenteditable="true"], [data-ask-page] [data-ask-reply] [role="textbox"]',
+    )
+    .first();
+  await words.click();
+  await page.keyboard.type(OWN_WORDS);
+  await sleep(300);
+  await page.locator('[data-form-send]').click();
+  await sleep(3_000);
+};
+
+const showOlder = async (key: string): Promise<void> => {
+  const text = await olderText(key);
+  const at = text.indexOf('1. ');
+  console.log('OLDER ' + key + ' the ferret gets: ' + JSON.stringify(text.slice(Math.max(0, at - 5), at + 300)));
+  expect(text).toContain('1. Which region: EU');
+  expect(text).toContain('2. Alerts: Page');
+  expect(text).toContain('3. OK to restart: (skipped)');
+  expect(text).toContain(OWN_WORDS);
+};
+
+test('An older form on the item page: numbered lines, (skipped) for the empty one, own words under them', async () => {
+  await raiseOlder('op', 'Older form on the page');
+  const row = await inboxRow('Older form on the page');
+  await row.click();
+  await page.locator('[data-agenda-form]').first().waitFor({ timeout: 30_000 });
+  // The empty form, scrolled to its end: Send is off and says why.
+  await page.locator('[data-form-send]').scrollIntoViewIfNeeded();
+  console.log(
+    'OLDER empty: sendDisabled=' +
+      (await page.locator('[data-form-send]').isDisabled()) +
+      ' count=' +
+      JSON.stringify(await page.locator('[data-form-count]').innerText()),
+  );
+  if (shots !== undefined)
+    await page.screenshot({ path: shots + '/older-form-empty-390.jpg', type: 'jpeg', quality: 80 });
+  await fillOlder();
+  await showOlder('op');
+});
+
+test('An older form in the deck: the same lines, the same skipped, the same words', async () => {
+  await raiseOlder('od', 'Older form in the deck');
+  await page.setViewportSize({ width: 390, height: 844 });
+  cdp = await context.newCDPSession(page);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+  await page.goto(agendaUrl());
+  await page.locator('[data-sort-quickly]').waitFor({ timeout: 90_000 });
+  await sleep(1_500);
+  await closeBanners();
+  await page.locator('[data-sort-quickly]').click();
+  await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
+  for (let step = 0; step < 14 && (await title()) !== 'Older form in the deck'; step += 1) {
+    await sleep(900);
+    await page.locator('[data-deck] [data-ask-more]').first().click();
+    await sleep(400);
+    await page
+      .getByRole('menuitem', { name: /^Skip$/u })
+      .first()
+      .click();
+    await sleep(900);
+  }
+  expect(await title()).toBe('Older form in the deck');
+  await page.locator('[data-deck] [data-agenda-form]').first().waitFor({ timeout: 30_000 });
+  await page.locator('[data-form-send]').scrollIntoViewIfNeeded();
+  console.log(
+    'OLDER deck empty: sendDisabled=' +
+      (await page.locator('[data-form-send]').isDisabled()) +
+      ' count=' +
+      JSON.stringify(await page.locator('[data-form-count]').innerText()),
+  );
+  if (shots !== undefined)
+    await page.screenshot({ path: shots + '/older-form-deck-empty-390.jpg', type: 'jpeg', quality: 80 });
+  await fillOlder();
+  await showOlder('od');
+});
+
 const settingsUrl = () => `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/settings/agenda`;
 
 /** The mode is set the owner's way: Settings > Agenda, "In Sort quickly, show Skip and Later as". */
