@@ -3,7 +3,13 @@
  * and the one line that says what each does.
  */
 import { describe, expect, it } from 'bun:test';
-import type { FerretNeedsYou, ListedFerret } from '../../../../contract/index.ts';
+import { InstantSchema } from '@ferretry/std';
+import {
+  type FerretNeedsYou,
+  FerretIdSchema,
+  FerretNameSchema,
+  type ListedFerret,
+} from '../../../../contract/index.ts';
 import {
   HOME_ROWS,
   homeFerrets,
@@ -19,8 +25,25 @@ const ago = (ms: number): string => new Date(NOW - ms).toISOString();
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 
-const ferret = (id: string, over: Partial<ListedFerret> = {}): ListedFerret =>
-  ({ id, name: id, state: 'working', stateAt: ago(5 * MIN), folder: '/work/ledger', ...over }) as ListedFerret;
+/** What a test names of a ferret: the instants and ids as plain text, proved into the contract's own types below. */
+type Over = Omit<Partial<ListedFerret>, 'id' | 'name' | 'stateAt' | 'finishedAt' | 'parent'> & {
+  readonly stateAt?: string;
+  readonly finishedAt?: string;
+  readonly parent?: string;
+};
+const ferret = (id: string, over: Over = {}): ListedFerret => {
+  const { stateAt, finishedAt, parent, ...rest } = over;
+  return {
+    id: FerretIdSchema.parse(id),
+    name: FerretNameSchema.parse(id),
+    state: 'working',
+    stateAt: InstantSchema.parse(stateAt ?? ago(5 * MIN)),
+    folder: '/work/ledger',
+    ...(finishedAt === undefined ? {} : { finishedAt: InstantSchema.parse(finishedAt) }),
+    ...(parent === undefined ? {} : { parent: FerretIdSchema.parse(parent) }),
+    ...rest,
+  };
+};
 const asks = (ask = 'Which branch?'): FerretNeedsYou => ({ count: 1, latestAt: ago(MIN), ask });
 const nobody = new Map<string, FerretNeedsYou>();
 
@@ -77,14 +100,17 @@ describe('the counts', () => {
 });
 
 describe('the rows', () => {
-  it('lists at most six: those that need the person first, then the newest first', () => {
+  it('lists at most six, the newest first, and the ferrets that wait on the person only fill the places left over', () => {
     const many = Array.from({ length: 30 }, (_, at) =>
       ferret(`f${String(at).padStart(2, '0')}`, { stateAt: ago((at + 1) * MIN) }),
     );
     const { rows } = homeFerrets(many, new Map([['f20', asks()]]), new Map(), NOW);
     expect(rows).toHaveLength(HOME_ROWS);
-    expect(rows.map(row => row.ferret.id)).toEqual(['f20', 'f00', 'f01', 'f02', 'f03', 'f04']);
-    expect(rows[0]?.needs).toBe(true);
+    expect(rows.map(row => row.ferret.id)).toEqual(['f00', 'f01', 'f02', 'f03', 'f04', 'f05']);
+    const few = homeFerrets(many.slice(0, 4), new Map([['f01', asks()]]), new Map(), NOW);
+    expect(few.rows.map(row => row.ferret.id)).toEqual(['f00', 'f02', 'f03', 'f01']);
+    expect(few.rows.at(-1)?.needs).toBe(true);
+    expect(few.counts.needYou).toBe(1);
   });
 
   it('leaves out a ferret that stopped more than a day ago', () => {
@@ -137,9 +163,9 @@ describe('the line under the title', () => {
     expect(parkedOnPerson(ferret('a', { waiting: { condition: 'CI' } }))).toBe(false);
   });
 
-  it('wants a doing line only for a working helper that does not need the person', () => {
+  it('wants a doing line for a working ferret, lead or helper, that does not need the person', () => {
     expect(wantsDoingLine(ferret('a', { parent: 'lead' }), nobody)).toBe(true);
-    expect(wantsDoingLine(ferret('a'), nobody)).toBe(false);
+    expect(wantsDoingLine(ferret('a'), nobody)).toBe(true);
     expect(wantsDoingLine(ferret('a', { parent: 'lead' }), new Map([['a', asks()]]))).toBe(false);
     expect(wantsDoingLine(ferret('a', { parent: 'lead', state: 'idle' }), nobody)).toBe(false);
   });

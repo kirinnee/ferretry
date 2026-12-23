@@ -34,8 +34,18 @@ export async function readFerretList(
 ): Promise<readonly FerretSummary[]> {
   if (client.conditional === undefined || press.quiet === false)
     return parse(await client.call<unknown>(LIST_ROUTE, press));
-  return parse((await heldRead(client, LIST_ROUTE)).body);
+  // ONE read per client at a time: the side list and the first page's card both ask on opening, and they share the answer.
+  const joined = reading.get(client);
+  if (joined !== undefined) return joined;
+  const own = (async () => parse((await heldRead(client, LIST_ROUTE)).body))().finally(() => {
+    if (reading.get(client) === own) reading.delete(client);
+  });
+  reading.set(client, own);
+  return own;
 }
+
+/** The read of the list each client has out now. */
+const reading = new WeakMap<object, Promise<readonly FerretSummary[]>>();
 
 /**
  * The list this device holds, and when the store last saw the daemon say it: no request. A held body that is not a list

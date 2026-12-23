@@ -1,13 +1,18 @@
 /**
  * "FERRETS NOW" ON THE FIRST PAGE, drawn over the real ferret list: reading, none ever, some, many, failed; the line under each
- * title; the subtree read that fills it (one request per lead, never again until a row changes, never a timer); and a line that
- * stays while the next one is read.
+ * title; the read of Conversation that fills it (`ferrets.doing`: only working rows, never again until a row changes or an event
+ * names it, never inside 20 seconds, never a timer); and a line that stays while the next one is read.
  */
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, setSystemTime } from 'bun:test';
 import { RouterProvider, WithAppHooks } from '@ferretry/app/testing';
 import { HomeFerretsCard } from '../../../../app/features/home/home-ferrets-card.tsx';
-import { DOING_MIN_MS } from '../../../../app/features/home/use-doing-lines.ts';
-import { FERRETS_NEEDS_YOU_HOOK, type FerretsNeedsYou } from '../../../../contract/index.ts';
+import {
+  FERRETS_DOING_HOOK,
+  FERRETS_NEEDS_YOU_HOOK,
+  type FerretNeedsYou,
+  type FerretsDoing,
+  type FerretsNeedsYou,
+} from '../../../../contract/index.ts';
 import { interact, type Mounted, mount } from '../support/dom.ts';
 import { listDaemon, summary } from '../list/support.ts';
 
@@ -16,7 +21,11 @@ afterEach(async () => {
   await mounted?.unmount();
   mounted = undefined;
   window.history.pushState(null, '', '/');
+  setSystemTime();
 });
+
+/** Moves the clock the 20-second rule reads. */
+const advance = (ms: number): void => setSystemTime(new Date(Date.now() + ms));
 
 const settle = async (): Promise<void> => {
   await interact(async () => {
@@ -25,36 +34,6 @@ const settle = async (): Promise<void> => {
 };
 const MIN = 60_000;
 const ago = (ms: number): string => new Date(Date.now() - ms).toISOString();
-
-/** The daemon with the subtree route scripted beside the list. */
-const withSubtree = (daemon: ReturnType<typeof listDaemon>, answer: (lead: string) => unknown) => {
-  const asked: string[] = [];
-  const base = daemon.client.call;
-  (daemon.client as { call: unknown }).call = (async (route: string, init?: { params?: { ferretId?: string } }) => {
-    if (route === 'GET /v1/ferrets/:ferretId/subtree') {
-      const lead = init?.params?.ferretId ?? '';
-      asked.push(lead);
-      return answer(lead);
-    }
-    return base(route as never, init as never);
-  }) as typeof base;
-  return asked;
-};
-
-const subtree = (lead: string, rows: readonly { id: string; text: string; kind?: string }[]) => ({
-  root: { id: lead, name: lead },
-  at: ago(0),
-  endedWindowMs: 7_200_000,
-  rows: rows.map(row => ({
-    id: row.id,
-    name: row.id,
-    parent: lead,
-    depth: 1,
-    state: 'running',
-    ferretState: 'working',
-    last: { at: ago(MIN), kind: row.kind ?? 'doing', text: row.text },
-  })),
-});
 
 const draw = async (client: ReturnType<typeof listDaemon>['client'], hook?: FerretsNeedsYou): Promise<HTMLElement> => {
   window.history.pushState(null, '', '/d/alpha');
@@ -115,12 +94,34 @@ describe('Ferrets now', () => {
         }),
       ]).client,
     );
-    expect(counts(root)).toEqual({ Working: '1', 'Need you': '0', Idle: '1', Stopped: '1' });
+    // No Agenda here: nobody can say which ferrets wait on a person, so that count is a dash, never 0.
+    expect(counts(root)).toEqual({ Working: '1', 'Need you': '–', Idle: '1', Stopped: '1' });
     expect(titles(root)).toEqual(['Rebuild the ledger export', 'Release train', 'Docs sweep']);
     expect(subs(root)).toEqual(['Working · ledger', 'Idle · release', 'Finished · docs']);
     expect(root.querySelector('.fy-hm__counts > div:nth-child(4)')?.getAttribute('title')).toContain('24 hours');
     expect(root.querySelector('.fy-hm-ferret')?.getAttribute('href')).toBe('/d/alpha/ferrets/w/chat');
     expect(root.querySelector('a[href="/d/alpha/ferrets"]')?.textContent).toBe('All ferrets');
+  });
+
+  it('says 0 when Agenda is on and nobody waits', async () => {
+    const nobody = new Map<string, FerretNeedsYou>();
+    const on: FerretsNeedsYou = {
+      subscribe: () => () => undefined,
+      watch: () => () => undefined,
+      needing: () => nobody,
+    };
+    const answered = await draw(listDaemon([summary('w', { state: 'working', stateAt: ago(MIN) })]).client, on);
+    expect(counts(answered)['Need you']).toBe('0');
+  });
+
+  it('counts a ferret parked on a person even where Agenda cannot say who waits', async () => {
+    const parked = await draw(
+      listDaemon([
+        summary('p', { state: 'idle', stateAt: ago(MIN), waiting: { since: ago(MIN), condition: 'you to approve' } }),
+        summary('w', { state: 'working', stateAt: ago(2 * MIN) }),
+      ]).client,
+    );
+    expect(counts(parked)['Need you']).toBe('1');
   });
 
   it('draws six rows for thirty ferrets, with every one counted', async () => {
@@ -150,8 +151,9 @@ describe('Ferrets now', () => {
       hook,
     );
     expect(counts(root)).toEqual({ Working: '1', 'Need you': '1', Idle: '0', Stopped: '0' });
-    expect(titles(root)).toEqual(['Fix the redirect', 'Newest']);
-    expect(subs(root)[0]).toBe('Asks you: Which fix should I apply?');
+    // The ferret that asks is counted and its question is in Needs you: it only fills a place left over.
+    expect(titles(root)).toEqual(['Newest', 'Fix the redirect']);
+    expect(subs(root)[1]).toBe('Asks you: Which fix should I apply?');
   });
 
   it('says it could not read, with a way to try again, when the list fails', async () => {
@@ -163,70 +165,124 @@ describe('Ferrets now', () => {
   });
 });
 
-describe('what a working helper does', () => {
-  const helpers = () => [
-    summary('lead', { title: 'Lead', state: 'idle', stateAt: ago(30 * MIN) }),
-    summary('h1', { title: 'Reader', state: 'working', parent: 'lead', stateAt: ago(MIN) }),
-    summary('h2', { title: 'Writer', state: 'working', parent: 'lead', stateAt: ago(2 * MIN) }),
-    summary('solo', { title: 'Solo', state: 'working', stateAt: ago(3 * MIN), folder: '/work/solo' }),
+describe('what a working ferret does', () => {
+  const ferrets = () => [
+    summary('lead-a', { title: 'Lead A', state: 'working', stateAt: ago(MIN) }),
+    summary('lead-b', { title: 'Lead B', state: 'working', stateAt: ago(2 * MIN), folder: '/work/ledger' }),
+    summary('asleep', { title: 'Asleep', state: 'idle', stateAt: ago(3 * MIN) }),
   ];
+  const line = (root: Element, title: string): string | null | undefined =>
+    [...root.querySelectorAll('.fy-hm-ferret')]
+      .find(row => row.querySelector('.fy-hm-ferret__title')?.textContent === title)
+      ?.querySelector('.fy-hm-ferret__sub')?.textContent;
 
-  it('reads the lead’s subtree ONCE for every helper of that lead, and puts each step under its title', async () => {
-    const daemon = listDaemon(helpers());
-    const asked = withSubtree(daemon, lead =>
-      subtree(lead, [
-        { id: 'h1', text: 'Reading the pairing guide' },
-        { id: 'h2', text: 'a task line', kind: 'task' },
-      ]),
+  /** A Conversation that says a step for each ferret it knows, and counts what it was asked. */
+  const conversation = (steps: Record<string, string | undefined>) => {
+    const asked: string[] = [];
+    const state = { fail: false, steps };
+    const hook: FerretsDoing = {
+      doing: async ferret => {
+        asked.push(ferret);
+        if (state.fail) throw new Error('refused');
+        return state.steps[ferret];
+      },
+    };
+    return { asked, state, hook };
+  };
+
+  const drawWith = async (daemon: ReturnType<typeof listDaemon>, hook: FerretsDoing | undefined) => {
+    window.history.pushState(null, '', '/d/alpha');
+    mounted = await mount(
+      <WithAppHooks provided={hook === undefined ? {} : { [FERRETS_DOING_HOOK]: hook }}>
+        <RouterProvider screens={[{ plugin: 'ferrets', id: 'ferrets', path: 'ferrets', label: 'Ferrets' }]}>
+          <HomeFerretsCard client={daemon.client} />
+        </RouterProvider>
+      </WithAppHooks>,
     );
-    const root = await draw(daemon.client);
-    expect(asked).toEqual(['lead']);
-    const line = (title: string): string | null | undefined =>
-      [...root.querySelectorAll('.fy-hm-ferret')]
-        .find(row => row.querySelector('.fy-hm-ferret__title')?.textContent === title)
-        ?.querySelector('.fy-hm-ferret__sub')?.textContent;
-    expect(line('Reader')).toBe('Reading the pairing guide');
-    // A task reference is not a step: the state and folder stand.
-    expect(line('Writer')?.startsWith('Working')).toBe(true);
-    // A ferret with no lead is in no subtree.
-    expect(line('Solo')).toBe('Working · solo');
+    await settle();
+    return mounted.container;
+  };
+
+  it('shows the step of a lead, once for each working ferret on screen, and none for a ferret that is not working', async () => {
+    const talk = conversation({ 'lead-a': 'Reading the pairing guide', 'lead-b': 'Edit ×2, Bash' });
+    const root = await drawWith(listDaemon(ferrets()), talk.hook);
+    expect(line(root, 'Lead A')).toBe('Reading the pairing guide');
+    expect(line(root, 'Lead B')).toBe('Edit ×2, Bash');
+    expect(line(root, 'Asleep')).toBe('Idle · home-manager');
+    expect([...talk.asked].sort()).toEqual(['lead-a', 'lead-b']);
   });
 
-  it('reads nothing again until a row changes, and then not before 20 seconds have passed', async () => {
-    const daemon = listDaemon(helpers());
-    const asked = withSubtree(daemon, lead => subtree(lead, [{ id: 'h1', text: 'First step' }]));
-    await draw(daemon.client);
-    expect(asked).toHaveLength(1);
-    // A re-read of the list that changes nothing asks nothing more.
-    await interact(async () => daemon.announce('lead'));
-    await settle();
-    expect(asked).toHaveLength(1);
-    // A change of a helper inside the 20 seconds is not read yet.
-    await interact(async () => daemon.announce('h1'));
-    await settle();
-    expect(asked).toHaveLength(1);
-    expect(DOING_MIN_MS).toBe(20_000);
+  it('says today’s words, the state and the folder, when Conversation is off', async () => {
+    const root = await drawWith(listDaemon(ferrets()), undefined);
+    expect(line(root, 'Lead B')).toBe('Working · ledger');
   });
 
-  it('keeps the line it has while the next is read, and when the next read fails', async () => {
-    const daemon = listDaemon(helpers());
-    let fail = false;
-    withSubtree(daemon, lead => {
-      if (fail) throw new Error('refused');
-      return subtree(lead, [{ id: 'h1', text: 'First step' }]);
+  it('keeps the line it has when the next read fails or finds nothing to say', async () => {
+    const daemon = listDaemon(ferrets());
+    const talk = conversation({ 'lead-a': 'First step' });
+    const root = await drawWith(daemon, talk.hook);
+    expect(line(root, 'Lead A')).toBe('First step');
+    // The next reads are refused 20 seconds later: the line stays.
+    talk.state.fail = true;
+    await interact(async () => {
+      advance(21_000);
+      daemon.announce('lead-a');
     });
-    const root = await draw(daemon.client);
-    expect(subs(root)).toContain('First step');
-    fail = true;
-    await interact(async () => daemon.announce('h1'));
     await settle();
-    expect(subs(root)).toContain('First step');
+    expect(talk.asked.filter(id => id === 'lead-a')).toHaveLength(2);
+    expect(line(root, 'Lead A')).toBe('First step');
+    talk.state.fail = false;
+    talk.state.steps = { 'lead-a': undefined };
+    await interact(async () => {
+      advance(21_000);
+      daemon.announce('lead-a');
+    });
+    await settle();
+    expect(talk.asked.filter(id => id === 'lead-a')).toHaveLength(3);
+    expect(line(root, 'Lead A')).toBe('First step');
   });
 
-  it('asks nothing for ferrets that are not on screen or have no lead', async () => {
-    const daemon = listDaemon([summary('solo', { state: 'working' })]);
-    const asked = withSubtree(daemon, lead => subtree(lead, []));
-    await draw(daemon.client);
-    expect(asked).toEqual([]);
+  it('reads a ferret once for two events inside 20 seconds, and again after them', async () => {
+    const daemon = listDaemon(ferrets());
+    const talk = conversation({ 'lead-a': 'A step' });
+    await drawWith(daemon, talk.hook);
+    const reads = (): number => talk.asked.filter(id => id === 'lead-a').length;
+    expect(reads()).toBe(1);
+    await interact(async () => {
+      daemon.announce('lead-a');
+      daemon.announce('lead-a');
+    });
+    await settle();
+    expect(reads()).toBe(1);
+    await interact(async () => {
+      advance(21_000);
+      daemon.announce('lead-a');
+    });
+    await settle();
+    expect(reads()).toBe(2);
+  });
+
+  it('asks nothing for a ferret that waits on the person: its line is the question', async () => {
+    const held = new Map([['lead-a', { count: 1, latestAt: ago(MIN), ask: 'Which fix?' }]]);
+    const talk = conversation({ 'lead-a': 'ignored', 'lead-b': 'Working on it' });
+    window.history.pushState(null, '', '/d/alpha');
+    mounted = await mount(
+      <WithAppHooks
+        provided={{
+          [FERRETS_DOING_HOOK]: talk.hook,
+          [FERRETS_NEEDS_YOU_HOOK]: {
+            subscribe: () => () => undefined,
+            watch: () => () => undefined,
+            needing: () => held,
+          },
+        }}
+      >
+        <RouterProvider screens={[{ plugin: 'ferrets', id: 'ferrets', path: 'ferrets', label: 'Ferrets' }]}>
+          <HomeFerretsCard client={listDaemon(ferrets()).client} />
+        </RouterProvider>
+      </WithAppHooks>,
+    );
+    await settle();
+    expect(talk.asked).toEqual(['lead-b']);
   });
 });

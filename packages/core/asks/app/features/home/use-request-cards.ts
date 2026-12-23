@@ -6,6 +6,7 @@
  */
 import { type RequestCard, type RequestKind, useRequestKinds } from '@ferretry/app';
 import { useEffect, useState } from 'react';
+import { listKind } from '../requests/kind-reads.ts';
 
 export type RequestCardsRead =
   | { readonly status: 'reading' }
@@ -45,7 +46,7 @@ export function useRequestCards(daemon: string, enabled: boolean): RequestCardsR
       // A kind that has not answered yet (or failed) shows nothing of its own and holds nobody else back.
       setRead({ status: 'ready', cards: answered.flatMap(state => state.cards ?? []) });
     };
-    const readKind = (kind: RequestKind): void => {
+    const readKind = (kind: RequestKind, fresh = true): void => {
       const state = states.get(kind) as KindState;
       if (state.inFlight) {
         state.dirty = true;
@@ -53,25 +54,25 @@ export function useRequestCards(daemon: string, enabled: boolean): RequestCardsR
       }
       state.inFlight = true;
       state.dirty = false;
-      void kind.list().then(
+      void listKind(kind, { fresh }).then(
         cards => {
           state.inFlight = false;
           state.cards = cards;
           state.failed = false;
           publish();
-          if (state.dirty) readKind(kind);
+          if (state.dirty) readKind(kind, true);
         },
         () => {
           state.inFlight = false;
           state.failed = true;
           publish();
-          if (state.dirty) readKind(kind);
+          if (state.dirty) readKind(kind, true);
         },
       );
     };
     for (const kind of kinds) states.set(kind, { cards: undefined, failed: false, inFlight: false, dirty: false });
     const stops = kinds.map(kind => kind.subscribe?.(() => readKind(kind)));
-    for (const kind of kinds) readKind(kind);
+    for (const kind of kinds) readKind(kind, false);
     publish();
     return () => {
       alive = false;

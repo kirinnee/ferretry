@@ -29,10 +29,10 @@ export interface HomeNeedLine {
 
 const plural = (count: number, one: string, many: string): string => `${String(count)} ${count === 1 ? one : many}`;
 
-/** "<oldest ask>" with "and 2 more" when the ferret has more than one waiting. */
+/** The oldest ask, with the number first when there are several ("2 questions. <oldest>"): a phone cuts the END of a line. */
 const whyOf = (ask: string, count: number): string => {
   const first = ask.trim() === '' ? 'It has a question for you.' : ask.trim();
-  return count > 1 ? `${first} and ${String(count - 1)} more` : first;
+  return count > 1 ? `${String(count)} questions. ${first}` : first;
 };
 
 /** The ferrets that ask, one line each (`nameOf` says who). */
@@ -41,7 +41,7 @@ const ferretLines = (rows: readonly AskRow[], nameOf: (ferret: string) => string
   const shown: HomeNeedLine[] = ferrets.slice(0, HOME_NEEDS_CAP).map(ferret => ({
     key: `ferret:${ferret.ferret}`,
     tone: 'accent',
-    title: `${nameOf(ferret.ferret)} asks you`,
+    title: nameOf(ferret.ferret),
     why: whyOf(ferret.ask, ferret.count),
     act: 'Answer',
     to: { kind: 'ask', ferret: ferret.ferret, ask: ferret.first },

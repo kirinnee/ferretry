@@ -1,14 +1,15 @@
 /**
  * The `home.needs` panel `home-needs`: the ferrets that ask the owner something, and the machine's own waiting notices, as
  * lines of a computer's first page. It reads the SAME list the Needs you panel and the nav badge keep (`ME_QUERY`, one store
- * per device), so opening the page adds at most the one read of that list and the ferret names.
+ * per device) and ADDS NO REQUEST to the page: it asks for the list only when nobody has read it yet (a read that is out is joined),
+ * never walks further pages, and never reads the ferret names itself (it draws the names another panel read, and the callsign
+ * until they arrive).
  */
 
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import { Bell, CircleHelp } from 'lucide-react';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { agendaAskPath } from '../../contract/wire.ts';
-import { useAskList } from '../hooks/use-ask-list.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { ME_QUERY } from '../lib/ask-find.ts';
 import { ferretLabel } from '../lib/ferret-names.ts';
@@ -19,7 +20,21 @@ export const HOME_NEEDS_ID = 'agenda.home-needs';
 
 function HomeNeeds({ runtime }: { readonly runtime: AgendaRuntime }) {
   const { navigate } = useRouter();
-  const { list, names } = useAskList(runtime, ME_QUERY);
+  const { store, names: held, client, connection } = runtime;
+  const daemon = connection.daemonId;
+  const list = useSyncExternalStore(
+    store.subscribe,
+    () => store.list(daemon, ME_QUERY),
+    () => store.list(daemon, ME_QUERY),
+  );
+  const names = useSyncExternalStore(held.subscribe, held.getSnapshot, held.getSnapshot);
+  useEffect(() => {
+    const release = store.retain(daemon, ME_QUERY);
+    const now = store.list(daemon, ME_QUERY);
+    // Only when nobody has read the list live yet; `read` joins a read that is already out.
+    if (now.held || now.next === undefined) void store.read(daemon, client, ME_QUERY).catch(() => undefined);
+    return release;
+  }, [store, daemon, client]);
   const home = daemonHomeHref(runtime.connection.daemonId);
   const lines = useMemo<readonly HomeNeedLine[]>(
     () =>

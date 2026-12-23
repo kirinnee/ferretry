@@ -36,3 +36,27 @@ one column under 480 px, two cards side by side under the rest from 480, two col
 The page reads nothing itself. A place uses reads the app already makes and live events where there are some; two places of one
 plugin share one read, and no place adds a polling timer or a daemon route. A computer that has not answered for six seconds is said
 once, at the top, with what was drawn before still below it.
+
+## What a working ferret says it does
+
+A working ferret in "Ferrets now" says its last step, not just "Working". Core Ferrets asks the app hook `ferrets.doing`; Conversation
+answers it from the newest page of `GET /v1/ferrets/:id/conversation-rows` (`max=5`, about 5.7 KB measured on rows with long text
+and tool inputs): the ferret's own last sentence, or the chat's own collapsed words for a tool run ("Bash, Edit ×2"). Never a raw
+command, a machine path, thinking text, a system row or the person's own message. Conversation off: state and folder, as before.
+Reads: only the working rows on screen that do not wait on the person, at most four on opening, again only when the row changes or an
+event names the ferret, never a timer, at least 20 s between two reads of one ferret, and the old line stays while the next is read
+or if it fails.
+
+## Questions with Agenda off
+
+With Agenda off Asks draws ONE line in "Needs you": "N questions wait for you", from the Device Sync object `agenda:summary` (counts of
+the owner's open asks by kind; no request, no timer, no names). Only the kinds a question is raised under count
+(`OWNER_QUESTION_KINDS`: choice, yesno, reply, form, review). `task`, `permission`, `input`, `notice`, `topic` and `agenda` are shared
+with the request cards (codes, passwords, sign-in approvals, held changes), so they are never counted, and nothing is said twice.
+No object yet is "reading"; no Device Sync, or a refused object, is `{ failed: 'questions' }`, never an all-clear. "Need you" in
+Ferrets now cannot know which ferrets wait, so with Agenda off it shows a dash, unless a ferret is parked on a person.
+
+## Requests on opening
+
+The page must open in fewer than 38 requests. Panels of one plugin share reads: one `GET /v1/ferrets` per client (the list and the
+card), one read per request kind (the Requests modal and the Asks panel), and the Agenda panel adds no read of the asks list it shares with the nav.
