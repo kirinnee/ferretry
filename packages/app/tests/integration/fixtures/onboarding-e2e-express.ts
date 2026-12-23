@@ -202,6 +202,8 @@ export function expressRoutes(fake: FakeDaemon) {
     if (at === 'POST /v1/ferrets') return json({ id: 'fy_first_ferret' });
     if (at === 'GET /v1/ferrets/fy_first_ferret')
       return json({ id: 'fy_first_ferret', name: 'juniper', state: 'idle' });
+    if (at === 'GET /v1/ferrets/fy_first_ferret/question') return json({ question: null });
+    if (at === 'POST /v1/ferrets/fy_first_ferret/stop') return json({});
     if (at === 'GET /v1/ferrets/fy_first_ferret/conversation-rows') {
       const row = (kind: string, text: string, seq: number): object => ({
         id: `r${seq}`,
