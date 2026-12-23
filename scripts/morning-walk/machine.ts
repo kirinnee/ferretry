@@ -441,6 +441,24 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         await sleep(5000);
         await dump(rig, desk, 'list with three ferrets');
         await shotBoth(rig, api, both, 'S3-list');
+        // the "All" tab with the lead opened (its helpers shown), at both widths
+        for (const page of [desk, phone]) {
+          await page.page
+            .getByRole('button', { name: /^All/u })
+            .first()
+            .click({ timeout: 6000 })
+            .catch(() => undefined);
+          await sleep(1200);
+          const toggle = page.page.getByText('Lead Lena').first();
+          const chevron = toggle
+            .locator('xpath=ancestor::*[self::li or self::div][1]')
+            .locator('button, [role=button]')
+            .first();
+          await chevron.click({ timeout: 4000 }).catch(() => undefined);
+          await sleep(1500);
+        }
+        await dump(rig, desk, 'All, lead opened');
+        await shotBoth(rig, api, both, 'S3-all-lead-open');
         const text = await bodyText(desk);
         // the daemon names a ferret itself (a callsign); the title given to `fy new --name` is not what the list shows
         api.check(text.includes('Lead Lena'), 'Lead Lena is in the list (1280, Mine)');
@@ -488,24 +506,45 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         api.picture(await rig.shot(phone, 'S4-agenda'));
         await openChat(rig, desk, m, 'Helper One');
         await sleep(2000);
-        await desk.page
-          .getByText('Yes', { exact: true })
-          .first()
+        // the question at 390 too (the judge wants it)
+        await phone.page.goto(desk.page.url(), { waitUntil: 'domcontentloaded' });
+        await sleep(4000);
+        api.picture(await rig.shot(phone, 'S4-chat-question'));
+        // A person answers where the answer bar is, at the bottom of the chat (the card above it is only the record)
+        const bar = desk.page.getByText('Answer', { exact: true }).last();
+        await bar.click({ timeout: 10_000 }).catch(e => rig.log(`answer bar click: ${String(e).slice(0, 140)}`));
+        await sleep(2500);
+        await dump(rig, desk, 'answer bar open');
+        api.picture(await rig.shot(desk, 'S4-answer-open'));
+        await phone.page.goto(desk.page.url(), { waitUntil: 'domcontentloaded' });
+        await sleep(3000);
+        await phone.page
+          .getByText('Answer', { exact: true })
+          .last()
+          .click({ timeout: 8000 })
+          .catch(() => undefined);
+        await sleep(2000);
+        api.picture(await rig.shot(phone, 'S4-answer-open'));
+        const option = desk.page.getByText('Yes', { exact: true });
+        rig.log(`"Yes" shown ${await option.count()} time(s) with the answer bar open`);
+        await option
+          .last()
           .click({ timeout: 10_000 })
-          .catch(e => rig.log(`answer click: ${String(e).slice(0, 140)}`));
-        await sleep(5000);
-        // a click on an option may only choose it: the answer bar below the card then sends it (what a person does next)
+          .catch(e => rig.log(`option click: ${String(e).slice(0, 140)}`));
+        await sleep(1500);
         await dump(rig, desk, 'after choosing Yes');
         api.picture(await rig.shot(desk, 'S4-chosen'));
-        for (const label of ['Answer', 'Send', 'Submit', 'Send answer']) {
-          const b = desk.page.getByRole('button', { name: label, exact: true }).first();
+        for (const label of [/^Send/u, /^Submit/u, /^Answer$/u, /^Done$/u]) {
+          const b = desk.page.getByRole('button', { name: label }).last();
           if (await b.isVisible().catch(() => false)) {
-            rig.log(`pressing ${label}`);
-            await b.click({ timeout: 5000 }).catch(e => rig.log(`${label} click: ${String(e).slice(0, 100)}`));
-            await sleep(2000);
-            await dump(rig, desk, `after ${label}`);
+            rig.log(`pressing ${String(label)}`);
+            await b.click({ timeout: 5000 }).catch(e => rig.log(`${String(label)} click: ${String(e).slice(0, 100)}`));
+            await sleep(2500);
+            await dump(rig, desk, `after ${String(label)}`);
+            break;
           }
         }
+        await sleep(3000);
         api.picture(await rig.shot(desk, 'S4-answered'));
         const got = await rig.waitFor(
           'the ferret to receive the answer',
@@ -532,6 +571,53 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         });
         await sleep(3000);
         api.picture(await rig.shot(phone, 'S4-agenda-after'));
+        // Second way: a second question, answered in the agenda item's own form
+        const asker2 = helpers[1] ?? lead;
+        await rig.sayAs(m, asker2, 'ASK: Which size should the badge be, small or large?');
+        await sleep(15_000);
+        await desk.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`, {
+          waitUntil: 'domcontentloaded',
+        });
+        await sleep(4000);
+        api.check(
+          /Which size should the badge be/u.test(await bodyText(desk)),
+          'the second question is an agenda item',
+        );
+        api.picture(await rig.shot(desk, 'S4-agenda-second'));
+        await desk.page
+          .getByText(/Which size should the badge be/u)
+          .first()
+          .click({ timeout: 8000 })
+          .catch(e => rig.log(`item click: ${String(e).slice(0, 100)}`));
+        await sleep(2500);
+        await dump(rig, desk, 'agenda item open');
+        api.picture(await rig.shot(desk, 'S4-agenda-item-open'));
+        await desk.page
+          .getByText('small', { exact: false })
+          .last()
+          .click({ timeout: 8000 })
+          .catch(e => rig.log(`agenda option click: ${String(e).slice(0, 100)}`));
+        await sleep(1200);
+        for (const label of [/^Send/u, /^Submit/u, /^Answer/u, /^Done$/u]) {
+          const b = desk.page.getByRole('button', { name: label }).last();
+          if (await b.isVisible().catch(() => false)) {
+            rig.log(`agenda: pressing ${String(label)}`);
+            await b.click({ timeout: 5000 }).catch(() => undefined);
+            break;
+          }
+        }
+        await sleep(3000);
+        api.picture(await rig.shot(desk, 'S4-agenda-second-answered'));
+        const got2 = await rig.waitFor(
+          'the second ferret to receive the answer',
+          () => askAnswerOf(transcriptOf(m, asker2)) !== undefined,
+          60_000,
+          1500,
+        );
+        api.check(
+          got2,
+          `the second ferret received the answer from the agenda form (${askAnswerOf(transcriptOf(m, asker2))?.slice(0, 80)})`,
+        );
       },
     );
 
@@ -758,6 +844,13 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
             .filter(l => l.includes('"type":"user"') && l.includes(`Ping after the update to ${id}`)).length;
           api.check(count === 1, `the message to ${id} is in its chat exactly once (found ${count})`);
         }
+        // the chat AFTER the update, with the new message and its answer (both widths)
+        await openChat(rig, desk, m, 'Upd Idle');
+        await sleep(2500);
+        api.picture(await rig.shot(desk, 'S12-chat-after-update'));
+        await phone.page.goto(desk.page.url(), { waitUntil: 'domcontentloaded' });
+        await sleep(4000);
+        api.picture(await rig.shot(phone, 'S12-chat-after-update'));
         const resultsMid = toolResultsOf(transcriptOf(m, midId)).filter(x => x === 'working\ndone').length;
         api.check(
           resultsMid === 1,
@@ -1251,7 +1344,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           'walk-plain-2',
           'instructions/walk-main',
           '--layer',
-          'model-sets/walk-models',
+          'modelSets/walk-models',
           'instructions/walk-main',
           '--yes',
         ]);
