@@ -83,9 +83,32 @@ export const slotWaitOf = (log: string): SlotWait | undefined => {
 
 /** The file that makes the SIT lane run, or undefined: packages/cli, a SIT test, or a compile script. */
 export const COMPILE_SCRIPTS = /^scripts\/release\/compile(\.sh|-executable\.ts)$/u;
-export const sitReason = (changed: readonly string[]): string | undefined =>
+/**
+ * A SIT file is every `*.test.ts` / `*.test.tsx` under a `tests/sit/` folder of a package, whatever its name: the tier `scripts/ci/test.sh` counts
+ * with `tier_file_count sit` (a `find` over packages with a `tests/sit` path filter) and `bunfig.sit.toml` runs. (A file named `*.sit.test.ts` outside it is no SIT file.)
+ */
+export const isSitFile = (file: string): boolean => /^packages\/.*\/tests\/sit\/.*\.test\.tsx?$/u.test(file);
+
+/** A file under a package's `tests/support/`, which the tests of every tier import. */
+const isSupportFile = (file: string): boolean => /^packages\/.*\/tests\/support\//u.test(file);
+
+/**
+ * The file that makes the SIT lane run, or undefined: packages/cli, a SIT test file, a compile script, or a changed support file that one of
+ * the SIT files (`sit`: path -> text) imports (by its path below `tests/support/`, extension left off).
+ */
+export const sitReason = (
+  changed: readonly string[],
+  sit: ReadonlyMap<string, string> = new Map(),
+): string | undefined =>
   changed.find(
-    file => /^packages\/cli\//u.test(file) || /\.sit\.test\.[cm]?[jt]sx?$/u.test(file) || COMPILE_SCRIPTS.test(file),
+    file =>
+      /^packages\/cli\//u.test(file) ||
+      isSitFile(file) ||
+      COMPILE_SCRIPTS.test(file) ||
+      (isSupportFile(file) &&
+        [...sit.values()].some(text =>
+          text.includes(file.replace(/^.*\/tests\//u, '').replace(/\.[cm]?[jt]sx?$/u, '')),
+        )),
   );
 
 /**
@@ -109,6 +132,8 @@ export const planParts = (input: {
   readonly full: readonly string[] | undefined;
   readonly changed: readonly string[] | undefined;
   readonly forceSit: boolean;
+  /** The SIT files of the checkout (path -> text): only read to tell whether a changed support file is imported by one of them. */
+  readonly sitSources?: ReadonlyMap<string, string>;
   readonly preflightArgs: readonly string[];
   /** The host's compile target for the SIT binary (`COMPILE_TARGETS`), when a compile script changed. */
   readonly compileTarget?: string;
@@ -138,8 +163,13 @@ export const planParts = (input: {
           dropEnv: ['CI', 'PRE_COMMIT_COLOR'],
           ...own,
         };
-  const reason = input.forceSit ? 'FY_READY_SIT=1' : input.changed === undefined ? undefined : sitReason(input.changed);
-  const compile = input.changed?.some(file => COMPILE_SCRIPTS.test(file)) === true;
+  const reason = input.forceSit
+    ? 'FY_READY_SIT=1'
+    : input.changed === undefined
+      ? undefined
+      : sitReason(input.changed, input.sitSources);
+  // SIT is compiled first whenever it runs, as CI's SIT leg is (it needs the compile job's binaries): no SIT file is run "softer" for lack of one.
+  const compile = reason !== undefined;
   const sit: Part =
     input.changed === undefined && !input.forceSit
       ? broken('sit', 'SIT', 'the diff could not be read, so it is not known whether SIT is asked')
@@ -148,7 +178,8 @@ export const planParts = (input: {
             id: 'sit',
             title: 'SIT',
             start: 'beside',
-            skipped: 'not asked: no packages/cli, *.sit.test or compile script in the diff',
+            skipped:
+              'not asked: no packages/cli, tests/sit file, support file a SIT file imports, or compile script in the diff',
           }
         : {
             id: 'sit',
@@ -324,6 +355,20 @@ const changedFiles = (): readonly string[] | undefined => {
     sh(['git', 'fetch', '--quiet', 'origin']);
   const diff = readDiff(base);
   return diff.ok ? [...diff.changed, ...diff.deleted] : undefined;
+};
+
+/** The text of every SIT file of this checkout, read only when a changed file under tests/support might be imported by one. */
+const sitSources = (): ReadonlyMap<string, string> => {
+  const listed = sh(['git', 'ls-files', '--', 'packages'])?.split('\n').filter(isSitFile) ?? [];
+  const texts = new Map<string, string>();
+  for (const file of listed) {
+    try {
+      texts.set(file, readFileSync(file, 'utf8'));
+    } catch {
+      // a listed file that cannot be read cannot import anything; the SIT lane itself still runs if the file itself changed
+    }
+  }
+  return texts;
 };
 
 /** The hooks of one of `gate-hooks.ts`'s lists; `undefined` when the script failed (never an empty list that reads as "nothing to run"). */
@@ -559,6 +604,7 @@ const main = async (): Promise<number> => {
     alone: listOf('alone'),
     full: listOf('full'),
     changed: changedFiles(),
+    sitSources: sitSources(),
     forceSit: process.env.FY_READY_SIT === '1',
     preflightArgs: process.argv.slice(2),
     compileTarget: compileTarget(),

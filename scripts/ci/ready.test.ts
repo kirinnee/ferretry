@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import {
   COMPILE_SCRIPTS,
   hasRoom,
+  isSitFile,
   judge,
   notJudgedOf,
   type Part,
@@ -51,11 +52,39 @@ describe('the parts of one run', () => {
     expect(plain.find(p => p.id === 'knip')?.command?.slice(-2)).toEqual(['a-deadcode', 'a-deadcode-production']);
     for (const file of ['packages/cli/src/x.ts', 'packages/plugins/tidy/tests/sit/a.sit.test.ts']) {
       const asked = planParts({ ...base, changed: [file], forceSit: false }).find(p => p.id === 'sit');
-      expect(asked?.command).toEqual(['./scripts/ci/test.sh', 'sit']);
+      // SIT runs as CI's SIT leg does: compiled first (the binary the SIT files drive), then test.sh sit (CI=true, swept.sh, the pinned Codex)
+      expect(asked?.title).toBe('SIT (compiled first)');
+      expect(asked?.command?.at(-1)).toContain('./scripts/release/compile.sh && ./scripts/ci/test.sh sit');
       expect(asked?.note).toBe(`asked by ${file}`);
     }
     expect(planParts({ ...base, changed: [], forceSit: true }).find(p => p.id === 'sit')?.command).toBeDefined();
     expect(sitReason(['docs/a.md'])).toBeUndefined();
+  });
+
+  test('every test file under tests/sit asks for SIT, whatever its name (GitHub caught pane-path-snapshot.test.ts on 2026-12-23)', () => {
+    const base = { alone: ['typecheck'], full: ['a-deadcode', 'a-deadcode-production'], preflightArgs: [] };
+    const file = 'packages/plugins/codex/tests/sit/pane-path-snapshot.test.ts';
+    expect(isSitFile(file)).toBe(true);
+    expect(sitReason([file])).toBe(file);
+    const asked = planParts({ ...base, changed: [file], forceSit: false }).find(p => p.id === 'sit');
+    expect(asked?.title).toBe('SIT (compiled first)');
+    expect(asked?.command?.at(-1)).toContain('./scripts/release/compile.sh && ./scripts/ci/test.sh sit');
+    expect(asked?.note).toBe(`asked by ${file}`);
+    // the same tier test.sh counts (every *.test.ts and *.test.tsx under a tests/sit folder), nothing else
+    expect(isSitFile('packages/plugins/codex/tests/sit/helper.ts')).toBe(false);
+    expect(isSitFile('packages/plugins/codex/tests/unit/sit-like.test.ts')).toBe(false);
+    expect(isSitFile('packages/plugins/codex/tests/sit/x.test.tsx')).toBe(true);
+  });
+
+  test('a changed support file that a SIT file imports asks for SIT, and one nobody in tests/sit imports does not', () => {
+    const sit = new Map([
+      ['packages/plugins/codex/tests/sit/a.test.ts', "import { pane } from '../support/pane-rig.ts';"],
+      ['packages/plugins/codex/tests/sit/b.test.ts', "import { x } from './local.ts';"],
+    ]);
+    const used = 'packages/plugins/codex/tests/support/pane-rig.ts';
+    expect(sitReason([used], sit)).toBe(used);
+    expect(sitReason(['packages/plugins/codex/tests/support/other.ts'], sit)).toBeUndefined();
+    expect(sitReason([used])).toBeUndefined();
   });
 
   test('start beside the groups only while the 1-minute load is below the cores', () => {
