@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { TimeKind } from '../../../contract/index.ts';
 import { LaneCache, TimePackAnalyzer } from '../../../daemon/lib/time/pack.ts';
+import { emptyTime, foldState, foldTime } from '../../../daemon/lib/time/fold.ts';
 import { foldLane, newestOf, refoldLane, type Span } from '../../../daemon/lib/time/spans.ts';
 import { root, script, seeded, stack, type Member } from '../../support/pack-stories.ts';
 import { T0 } from '../../support/context-fixtures.ts';
@@ -42,8 +43,9 @@ describe('a lane folded again from the rounds it was folded with', () => {
       const cap = [2, 40, 75, 176, 300][n % 5] as number;
       const kept = foldLane(spans, cap) as NonNullable<ReturnType<typeof foldLane>>;
       const end = spans.at(-1) as Span;
-      // the newest span grows by nothing, a ms, a second, ten minutes, a day, back; or turns into another kind
-      const nexts: Span[] = [0, 1, 1_000, 600_000, 86_400_000, -1].map(grow => ({
+      // the newest span grows by nothing, a ms, a second, ten minutes, a day; shrinks (a clock that went back); or is another kind
+      const width = end.to - end.from;
+      const nexts: Span[] = [0, 1, 1_000, 600_000, 86_400_000, -1, -Math.floor(width / 2), 1 - width].map(grow => ({
         ...end,
         to: Math.max(end.from + 1, end.to + grow),
       }));
@@ -64,7 +66,7 @@ describe('a lane folded again from the rounds it was folded with', () => {
       }
     }
     // both ways are walked: it replays where the order holds, and folds again where it would not
-    expect(replayed).toBeGreaterThan(300);
+    expect(replayed).toBeGreaterThan(400);
     expect(refused).toBeGreaterThan(30);
   });
 });
@@ -104,6 +106,33 @@ describe('the pack folds a running ferret that did not move zero times', () => {
     const restarted = stack(TimePackAnalyzer, members, clock).pack;
     await restarted.analyze(root, () => true);
     expect(restarted.folded).toBe(1);
+  });
+});
+
+describe('what a kept lane was made from', () => {
+  test('the state of a fold changes when events are folded into it and when it is another fold, and not otherwise', () => {
+    const fold = emptyTime();
+    const before = foldState(fold);
+    expect(foldState(fold)).toBe(before);
+    foldTime(fold, []);
+    expect(foldState(fold)).toBe(before);
+    foldTime(fold, script(seeded(2), 0, 5));
+    expect(foldState(fold)).not.toBe(before);
+    expect(foldState(emptyTime())).not.toBe(foldState(fold));
+  });
+
+  test('is used only under the key and the state it was made from', () => {
+    const cache = new LaneCache();
+    cache.remember('f', {
+      key: 'k',
+      state: 1,
+      lane: foldLane([{ kind: 'model', waiting: false, from: 0, to: 1 }], 1),
+      shown: undefined,
+      bytes: 10,
+    } as never);
+    expect(cache.memo('f', 'k', 1)).toBeDefined();
+    expect(cache.memo('f', 'k', 2)).toBeUndefined();
+    expect(cache.memo('f', 'other', 1)).toBeUndefined();
   });
 });
 
