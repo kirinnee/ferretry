@@ -141,6 +141,9 @@ export function protocolPaneCommand(input: {
   const script = [
     // A shell trace would print the environment into the pane.
     'set +x',
+    // The pane's terminal, kept for the TUI. POSIX gives a background command /dev/null as stdin before its own redirections, so
+    // `<&0` there hands dash's /dev/null back (bash keeps the terminal) and Codex ends: "stdin is not a terminal".
+    'exec 3<&0',
     `mkdir -p ${q(folder)} && chmod 700 ${q(folder)} || exit 1`,
     // Probe through Codex itself. EOF closes a successful proxy; a bounded probe that hangs is treated as live.
     `if [ -S ${q(socket)} ]; then`,
@@ -162,7 +165,7 @@ export function protocolPaneCommand(input: {
       '--listen',
       q(remoteAddress(socket)),
       ...[...configOverrides(serverArgv), ...serverOverrides].map(q),
-      `</dev/null >>${q(`${folder}/${APP_SERVER_LOG}`)} 2>&1 &`,
+      `</dev/null 3<&- >>${q(`${folder}/${APP_SERVER_LOG}`)} 2>&1 &`,
     ].join(' '),
     'fy_app=$!',
     'fy_tui=',
@@ -196,7 +199,7 @@ export function protocolPaneCommand(input: {
     '  fi',
     `  sleep ${APP_SERVER_WAIT_STEP_SECONDS}`,
     'done',
-    `${argv.map(q).join(' ')} <&0 &`,
+    `${argv.map(q).join(' ')} <&3 3<&- &`,
     'fy_tui=$!',
     'wait "$fy_tui"',
     'fy_status=$?',
