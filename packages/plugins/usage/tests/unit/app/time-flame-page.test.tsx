@@ -763,28 +763,36 @@ describe('the flame chart on its page: every way into a zoom, and every thing th
       it(`${wayName}, then ${afterName}: a way back is there, Escape moves, the focus stays on a bar and the chart is never blank without a sentence`, async () => {
         const { view, container } =
           wayName === 'a jump from Calls' ? await openCallsWith(callOnTheBar()) : await open(() => makeBase());
-        if (wayName !== 'a jump from Calls') await way(container);
-        // it is a zoom: said in the range, with a way back, before anything else happens
-        expect(axisOf(container)).toMatch(/^Zoomed in/);
-        expect(crumbsOf(container)[0]).toBe('All');
-        if (wayName === 'a jump from Calls') expect(container.querySelector('[data-revealed]')).not.toBeNull();
-        await after(container);
-        const blankOk = (state: ReturnType<typeof stateOf>) => state.bars > 0 || (state.empty ?? '') !== '';
-        expect(blankOk(stateOf(container))).toBe(true);
-        const zoomedNow = axisOf(container)?.startsWith('Zoomed in') === true;
-        if (zoomedNow) {
+        try {
+          if (wayName !== 'a jump from Calls') await way(container);
+          // it is a zoom: said in the range, with a way back, before anything else happens
+          expect(axisOf(container)).toMatch(/^Zoomed in/);
           expect(crumbsOf(container)[0]).toBe('All');
-          const bar = container.querySelector('[data-frame]') as HTMLElement | null;
-          if (bar !== null) {
-            const before = JSON.stringify(stateOf(container));
-            await interact(() => bar.focus());
-            await keyOn(bar, 'Escape');
-            expect(JSON.stringify(stateOf(container))).not.toBe(before);
-            expect(blankOk(stateOf(container))).toBe(true);
-            expect(document.activeElement?.hasAttribute('data-frame')).toBe(true);
+          if (wayName === 'a jump from Calls') expect(container.querySelector('[data-revealed]')).not.toBeNull();
+          await after(container);
+          const blankOk = (state: ReturnType<typeof stateOf>) => state.bars > 0 || (state.empty ?? '') !== '';
+          expect(blankOk(stateOf(container))).toBe(true);
+          const zoomedNow = axisOf(container)?.startsWith('Zoomed in') === true;
+          if (zoomedNow) {
+            expect(crumbsOf(container)[0]).toBe('All');
+            const bar = container.querySelector('[data-frame]') as HTMLElement | null;
+            if (bar !== null) {
+              const before = JSON.stringify(stateOf(container));
+              await interact(() => bar.focus());
+              await keyOn(bar, 'Escape');
+              expect(JSON.stringify(stateOf(container))).not.toBe(before);
+              expect(blankOk(stateOf(container))).toBe(true);
+              expect(document.activeElement?.hasAttribute('data-frame')).toBe(true);
+            }
           }
+        } finally {
+          // the style is remembered by the page for the whole run of the file: the next file starts from Practical
+          const practical = [...container.querySelectorAll<HTMLElement>('[role="radio"]')].find(
+            each => each.textContent === 'Practical',
+          );
+          if (practical !== undefined) await interact(() => practical.click());
+          await view.unmount();
         }
-        await view.unmount();
       });
     }
   }

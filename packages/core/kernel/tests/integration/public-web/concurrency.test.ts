@@ -61,8 +61,10 @@ test('100 stalled TLS reads admit only four sockets; timeout cleanup actually cl
     for (let i = 0; i < 20; i++) await Promise.resolve();
     expect(active).toBe(0);
     recovery = true;
+    // Recovery is about the permits, not about speed: its reads get a deadline a busy server cannot miss.
+    const patient = { ...limits, timeoutMs: 30_000 };
     expect(
-      await Promise.all(Array.from({ length: 4 }, () => port.get('https://public-web.test/', limits))),
+      await Promise.all(Array.from({ length: 4 }, () => port.get('https://public-web.test/', patient))),
     ).toHaveLength(4);
   } finally {
     for (const socket of accepted) socket.destroy();
