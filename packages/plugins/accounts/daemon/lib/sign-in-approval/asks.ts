@@ -30,6 +30,7 @@ import {
   SignInIdSchema,
 } from '../../../contract/routes/index.ts';
 import { DeviceCodeIdSchema } from '../../../contract/wire.ts';
+import type { DeviceCodeAskCard } from '../device-codes/service.ts';
 import type { JustInTimeAsksPort, JustInTimeCard } from '../just-in-time/service.ts';
 import type { PhoneApprovalAsksPort, PhoneApprovalCard, PhoneApprovalClose } from '../phone-approval/ports.ts';
 import type { RecipeAgendaPort } from '../secrets/login-recipes.ts';
@@ -73,9 +74,13 @@ export class SignInApprovalAsks {
   /**
    * Raises the ask. A ONE-OFF request (a sign-in: its approval, its plan) also gets its own small topic and agenda, made once per
    * key, so the owner's Topics hold it like any other work and it is pruned when it ends; the ask itself is unchanged and a failure to
-   * make the topic never fails it. `after` is what the agenda says happens next.
+   * make the topic never fails it. `after` is what the agenda says happens next; `context` its own words, where the ask's do not fit it.
    */
-  async raise(ferret: string, raise: Raise, oneOff?: { readonly after: string }): Promise<Raised> {
+  async raise(
+    ferret: string,
+    raise: Raise,
+    oneOff?: { readonly after: string; readonly context?: string },
+  ): Promise<Raised> {
     if (oneOff === undefined) return await this.#raise(ferret, raise);
     return await this.#line.raise(
       raise.key,
@@ -87,7 +92,7 @@ export class SignInApprovalAsks {
               key: raise.key,
               title: raise.subject,
               premise: raise.why ?? raise.subject,
-              context: raise.context,
+              context: oneOff.context ?? raise.context,
               after: oneOff.after,
             })
             .catch(() => undefined);
@@ -408,52 +413,45 @@ const DEVICE_CODE_KEY_PREFIX = 'accounts.device-code:';
 /**
  * A device-code request's ask (W3-2): a notice carrying the request's key, worded by the daemon from what it observed. It names
  * the ferret, the terminal, the proved program and the service; never the code, the address or the account (agenda text is
- * every ferret's to read). THE ASK APPROVES NOTHING: the owner approves on their phone, at the service.
+ * every ferret's to read). Like a phone approval it is a one-off request, so it also stands under "Needs an answer": a notice alone is
+ * only an update there, and a code runs out within minutes. THE ASK APPROVES NOTHING: the owner approves on their phone, at the service.
  */
 export class DeviceCodeAsksAdapter {
   private readonly base: SignInApprovalAsks;
 
-  constructor(private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'find' | 'show'>) {
+  constructor(asks: Pick<AsksApiV2, 'raise' | 'close' | 'find' | 'show' | 'oneOff'>) {
     this.base = new SignInApprovalAsks(asks);
   }
 
-  async raise(
-    ferret: string,
-    card: { readonly id: string; readonly subject: string; readonly context: string; readonly howToResolve: string },
-  ): Promise<Raised> {
-    return await this.base.raise(ferret, {
-      key: signInApprovalKey({ kind: 'device-code', id: DeviceCodeIdSchema.parse(card.id) }),
-      kind: 'notice',
-      subject: card.subject,
-      why: card.subject,
-      context: card.context,
-      howToResolve: card.howToResolve,
-    });
+  async raise(ferret: string, card: DeviceCodeAskCard): Promise<Raised> {
+    return await this.base.raise(
+      ferret,
+      {
+        key: signInApprovalKey({ kind: 'device-code', id: DeviceCodeIdSchema.parse(card.id) }),
+        kind: 'notice',
+        subject: card.subject,
+        why: card.subject,
+        context: card.context,
+        howToResolve: card.howToResolve,
+      },
+      {
+        context: card.agendaContext,
+        after:
+          'Nothing happens until you approve at the service; Ferretry closes this when the code is used or runs out.',
+      },
+    );
   }
 
   async close(id: string, reason: CloseReason, note: string): Promise<void> {
-    await this.base.close(id, reason, note);
+    await this.base.closeRequest(id, reason, note);
   }
 
-  /** The open device-code asks (no request outlives a restart), paged like the phone cards: only this key prefix is read. */
-  async open(): Promise<readonly { readonly id: string }[]> {
-    const found: { id: string }[] = [];
-    let cursor: string | undefined;
-    for (let pages = 0; pages < MAX_OPEN_NOTICE_PAGES; pages += 1) {
-      const page = await this.asks.find({
-        type: ['notice'],
-        state: ['open'],
-        limit: 200,
-        ...(cursor === undefined ? {} : { cursor }),
-      });
-      for (const row of page.rows) {
-        const full = await this.asks.show(row.id);
-        if (full?.raiseKey?.startsWith(DEVICE_CODE_KEY_PREFIX) === true) found.push({ id: full.id });
-      }
-      if (page.next === null) break;
-      cursor = page.next;
-    }
-    return found;
+  /** Closes the requests still presented that nothing holds: none outlives a restart. Found by the notice or by its agenda, as the phone cards are. */
+  async sweep(held: (requestId: string) => boolean): Promise<void> {
+    await this.base.sweep(DEVICE_CODE_KEY_PREFIX, ['notice'], held, {
+      reason: 'source-gone',
+      note: 'The request did not survive a restart.',
+    });
   }
 }
 

@@ -8,7 +8,7 @@ export interface TranscriptSettledPiece {
 const same = (a: TranscriptItem | undefined, b: TranscriptItem | undefined): boolean =>
   a?.entry === b?.entry && a?.previous === b?.previous && a?.answered === b?.answered;
 const sameRun = (a: AgentRunMark | undefined, b: AgentRunMark | undefined): boolean =>
-  a?.role === b?.role && a?.end === b?.end;
+  a?.role === b?.role && a?.end === b?.end && a?.open === b?.open;
 
 /** Stable boundaries survive prepends and inserted ledger rows; only the open last piece grows. */
 export class TranscriptPieces {

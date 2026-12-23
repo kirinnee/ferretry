@@ -231,6 +231,7 @@ export async function ensureAllowed(deps: ClientDeps, id: string): Promise<void>
     named,
     verdict.reason,
     pausedSentence(verdict, surfaces.titles[named] ?? named, named, binary, inPane),
+    changed !== undefined,
   );
 }
 

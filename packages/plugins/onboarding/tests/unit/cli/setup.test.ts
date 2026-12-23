@@ -192,6 +192,26 @@ describe('daemon setup', () => {
     );
   });
 
+  test.each([
+    ['signed-in', undefined],
+    ['unknown', 'Ferretry cannot tell yet whether Claude Code is signed in: `fy login ls` says it.'],
+  ])('looks again after the import: a login it did not know before is %s now', async (state, line) => {
+    const found = (now: string) =>
+      scan({ harnesses: [{ ...harness('claude-code', true, now), account: { state: now } } as never] });
+    const fake = daemon({
+      [ROUTE.machine]: machine(),
+      [ROUTE.scan]: [found('unknown'), found(state)],
+      [ROUTE.apply]: committed,
+    });
+    const { deps, report } = setup(fake.client, person('y', '').prompt);
+    await runDaemonSetup(deps, flags);
+
+    // Before the import no login was there to ask, and nothing known is never said as "not signed in".
+    expect(report.join('\n')).not.toContain('not signed in');
+    if (line !== undefined) expect(report).toContain(line);
+    expect(report.join('\n').includes('cannot tell yet')).toBe(line !== undefined);
+  });
+
   test('V-0241 offers to install what is missing first, says the command, then scans again', async () => {
     const missing = scan({
       tools: [

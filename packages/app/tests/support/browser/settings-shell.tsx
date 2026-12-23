@@ -137,6 +137,8 @@ export interface ShellOptions {
   readonly carriers?: readonly unknown[] | undefined;
   /** The plugin list this device remembers of the machine from an earlier visit (its shape), before the live read answers. */
   readonly remembered?: boolean | undefined;
+  /** How long a plugin list that fails on the way stays "loading"; 0 shows the stop screen at the first failure. */
+  readonly openingGraceMs?: number;
   /** The look the device has chosen (`studio` by default), for a scene that measures another. */
   readonly style?: string | undefined;
   /**
@@ -199,6 +201,7 @@ export function renderSettingsShellOf(
       entries: new Map(surfaces.map(entry => [entry.id, { on: true, contract: entry.contract }])),
     });
   const runtime = new ShellRuntime({
+    ...(options.openingGraceMs === undefined ? {} : { openingGraceMs: options.openingGraceMs }),
     appVersion: '5.0.0',
     surfaces,
     daemons: list,

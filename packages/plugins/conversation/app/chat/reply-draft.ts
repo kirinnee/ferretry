@@ -31,7 +31,7 @@ export interface HeldDraft {
   readonly text: string;
   /** The daemon said the draft is over (landed, interrupted or gone). */
   readonly ended?: true;
-  /** When the chat heard it end (ms). */
+  /** When the chat heard it end, on the stream's own clock (`heard` in `live-ferret-stream.ts`). */
   readonly endedAt?: number;
   /**
    * The stream dropped while it grew, and no newer stream has named it since: the words stay, and can lack the ones written while it
@@ -40,7 +40,7 @@ export interface HeldDraft {
   readonly dropped?: true;
 }
 
-/** An ended draft the transcript never covered (an interrupted turn) goes this long after it ended. */
+/** An ended draft the transcript never covered (an interrupted turn) goes once the machine was heard for this long after. */
 export const DRAFT_LINGER_MS = 10_000;
 
 /** How many characters of the draft's start the covering message must match (after normalising). */

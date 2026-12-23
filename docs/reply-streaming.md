@@ -232,8 +232,8 @@ or the echo. The same holds when the person's own direct message (one the harnes
 it already opens a new turn the chat cannot see, so a send held after it has an UNKNOWN held-in turn too. "Has a user message arrived since" is judged on the rows as DRAWN (the person's own delivered send wears its echo as `send:<id>`), because the remembered draft's row ids are drawn ids. A draft that names no turn keeps the older rule: any new draft takes the oldest held send up. The anchor is chosen
 once, kept in draw memory and persisted on this device until the echo lands.
 
-A draft that ended and is never covered (an interrupted turn) goes 10 s after its end or when the
-next user message appears. It also goes when a newer reply appears that did not match its words, unless that reply is another
+A draft that ended and is never covered (an interrupted turn) goes once the machine was heard for 10 s after its end or when the
+next user message appears. Time the line was dead does not count: its message could not come then. So one silence between two frames counts as 5 s at most. It also goes when a newer reply appears that did not match its words, unless that reply is another
 draft's or was already on screen when the chat first held this one.
 
 **Words once shown stay until their message replaces them, in the same place:**

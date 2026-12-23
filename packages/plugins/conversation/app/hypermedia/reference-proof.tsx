@@ -74,6 +74,7 @@ function openReference(
         path: target.path,
         ...(target.line === undefined ? {} : { line: target.line }),
         ...(target.endLine === undefined ? {} : { endLine: target.endLine }),
+        ...(target.heading === undefined ? {} : { heading: target.heading }),
       };
       surface.onCodeReferenceOpen?.(reference, opener);
       return;
@@ -196,6 +197,7 @@ export function ReferenceProofProvider({
                 path: link.path,
                 ...(link.line === undefined ? {} : { line: link.line }),
                 ...(link.endLine === undefined ? {} : { endLine: link.endLine }),
+                ...(link.heading === undefined ? {} : { heading: link.heading }),
               },
               resolvers,
             );

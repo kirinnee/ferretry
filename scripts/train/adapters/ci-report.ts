@@ -82,6 +82,8 @@ export function vcpuMinutes(jobs: readonly RawJob[]): number {
 }
 
 const LEDGER_STEP = 'Judge every group (ledger, guarantees, parity ticks)';
+/** The strict Appendix D count, a last step of the integration judge (it was the job `Strict Guarantees`): it reads the same missing coverage. */
+const STRICT_STEP = 'Count the kept rows without a passing id-named test';
 const VERDICT_STEP = 'Fail when a part failed';
 const MISSING_ARTIFACT = /No coverage artifact found at \S*?([^/\s]+)\/lcov\.info/u;
 
@@ -102,7 +104,8 @@ function isSecondaryOfLostShard(
 ): boolean {
   if (job.name === 'Strict Guarantees') return true;
   if (job.name !== 'Integration Tests' || failedSteps.length === 0) return false;
-  if (!failedSteps.every(step => step.name === VERDICT_STEP || step.name === LEDGER_STEP)) return false;
+  if (!failedSteps.every(step => step.name === VERDICT_STEP || step.name === LEDGER_STEP || step.name === STRICT_STEP))
+    return false;
   if (!failedSteps.some(step => step.name === LEDGER_STEP)) return true;
   const missing = [...log.split(/\r?\n/u)]
     .filter(line => line.includes('❌'))

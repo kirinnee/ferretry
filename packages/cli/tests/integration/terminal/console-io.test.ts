@@ -1,9 +1,12 @@
 import { PassThrough } from 'node:stream';
 import { afterAll, afterEach, describe, it, spyOn } from 'bun:test';
 import should from 'should';
-import { ConsoleIo } from '../../../src/adapters/terminal/console-io.ts';
+import { ConsoleIo, whenWritten } from '../../../src/adapters/terminal/console-io.ts';
 
 /** The real terminal port, against the process's own streams: stdout is the answer, stderr everything else. */
+// A limit no test run would reach: a wait that ends is ended by a write finishing, never by this.
+const LIMIT = 600_000;
+
 describe('ConsoleIo', () => {
   // Every integration file shares this process, so the streams must be left exactly as they were found.
   const original = {
@@ -31,8 +34,13 @@ describe('ConsoleIo', () => {
   }
 
   it('writes an answer to stdout and nothing else to stderr', () => {
-    const out = spyOn(process.stdout, 'write').mockImplementation(() => true);
-    const err = spyOn(process.stderr, 'write').mockImplementation(() => true);
+    // A real stream calls back when the write is done; the port counts its open writes by that callback.
+    const answered = ((_text: string, done?: () => void) => {
+      done?.();
+      return true;
+    }) as never;
+    const out = spyOn(process.stdout, 'write').mockImplementation(answered);
+    const err = spyOn(process.stderr, 'write').mockImplementation(answered);
     restores.push(
       () => out.mockRestore(),
       () => err.mockRestore(),
@@ -42,8 +50,45 @@ describe('ConsoleIo', () => {
     io.out('answer\n');
     io.err('note\n');
 
-    should(out.mock.calls).eql([['answer\n']]);
-    should(err.mock.calls).eql([['note\n']]);
+    should(out.mock.calls.map(call => call[0])).eql(['answer\n']);
+    should(err.mock.calls.map(call => call[0])).eql(['note\n']);
+  });
+
+  it('knows a write is open until the stream calls back, however it ends, and a throwing write is never left open', async () => {
+    const callbacks: (() => void)[] = [];
+    const out = spyOn(process.stdout, 'write').mockImplementation(((_text: string, done: () => void) => {
+      callbacks.push(done);
+      return true;
+    }) as never);
+    restores.push(() => out.mockRestore());
+
+    new ConsoleIo().out('a big answer');
+    let settled = false;
+    const waiting = whenWritten(LIMIT).then(() => {
+      settled = true;
+    });
+    await Bun.sleep(20);
+    should(settled).be.false();
+    callbacks[0]?.();
+    callbacks[0]?.(); // a callback called twice counts once
+    await waiting;
+    should(settled).be.true();
+
+    out.mockImplementation(() => {
+      throw failure('EPIPE');
+    });
+    new ConsoleIo().out('cut');
+    await whenWritten(LIMIT); // the write that threw is not waited for
+  });
+
+  it('does not wait for a stderr write that threw, and lets the failure through', async () => {
+    const err = spyOn(process.stderr, 'write').mockImplementation(() => {
+      throw new Error('stderr is closed');
+    });
+    restores.push(() => err.mockRestore());
+
+    should(() => new ConsoleIo().err('note\n')).throw('stderr is closed');
+    await whenWritten(LIMIT);
   });
 
   /** An error as the stream reports it: a message and a `code`. */
