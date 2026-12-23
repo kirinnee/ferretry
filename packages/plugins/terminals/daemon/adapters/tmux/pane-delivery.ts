@@ -27,6 +27,7 @@ import {
   frameCursor,
   type InjectionOutcome,
   nextReadinessStep,
+  PaneMovedError,
   paneBlockingDialog,
   paneBlockingPermission,
   paneBlockingPrompt,
@@ -61,6 +62,12 @@ export interface PaneDeliveryOptions {
   readonly stalledWindowMs?: number;
   /** How long past the pane's first repaint a fill keeps looking. */
   readonly settleMs?: number;
+  /**
+   * Times a key refused because the screen was redrawn under it (`PaneMovedError`: nothing reached the pane) is decided
+   * again, from the start, on a fresh frame. None unless asked for: the moved cursor row is also how a prompt no reading
+   * knows is caught in front of a running harness, and there the refusal is the answer.
+   */
+  readonly movedLooks?: number;
   /** Times Enter may be pressed for one proven payload. */
   readonly submitAttempts?: number;
   /** Frames to look at after each Enter. */
@@ -84,11 +91,18 @@ const DEFAULTS = {
   windowMs: 6_000,
   stalledWindowMs: 12_000,
   settleMs: 2_000,
+  movedLooks: 0,
   submitAttempts: 3,
   submitPolls: 12,
   pollMs: 250,
   startupSettleMs: 30_000,
 } as const;
+
+/**
+ * The looks a harness that is still starting gets: five seconds of redraws at the default poll. It draws its prompt, then
+ * draws it again a row lower when a startup line comes in (Codex 0.170: about 0.3 s after launch).
+ */
+export const STARTING_MOVED_LOOKS = 20;
 
 /** A payload could not be delivered, and the message says which half failed. */
 export class PaneDeliveryError extends Error {
@@ -184,14 +198,19 @@ export class TmuxPaneDelivery {
    * harness had even drawn its prompt.
    */
   // read-scoped: none — it reads the pane only to decide readiness; no pane text leaves it or is kept
-  async waitReady(session: string, options: StartupDialogOptions = {}): Promise<void> {
+  async waitReady(
+    session: string,
+    options: StartupDialogOptions = {},
+    /** The waits already used, so that every look of one delivery shares one budget. */
+    spent = { waits: 0 },
+  ): Promise<void> {
     const attemptsByKind = new Map<StartupDialogAction['kind'], number>();
     // Backoff rather than a fixed interval: a harness that is slow to draw is usually slow because
     // the box is loaded, and polling it hardest exactly then is the wrong shape.
     const delays = retryDelays(this.settings.readinessAttempts);
     let blocked: string | undefined;
     let occupied = 0;
-    for (let attempt = 0; attempt < delays.length; ) {
+    while (spent.waits < delays.length) {
       const frame = await captureFrame(this.tmux, session);
       blocked =
         paneBlockingPrompt(frame.visible) ??
@@ -221,8 +240,8 @@ export class TmuxPaneDelivery {
         await this.sleep(this.settings.dialogSettleMs);
         continue;
       }
-      await this.sleep(delays[attempt]!);
-      attempt++;
+      await this.sleep(delays[spent.waits]!);
+      spent.waits += 1;
     }
     // Name the dialog when one is why: "not ready" sent the reader to the transcript, which was fine.
     throw new PaneNotReadyError(
@@ -245,9 +264,25 @@ export class TmuxPaneDelivery {
     options: StartupDialogOptions = {},
     beforeWrite?: () => Promise<void>,
   ): Promise<InjectionOutcome> {
-    await this.waitReady(session, options);
-    const landing = await this.fill(session, text, beforeWrite);
-    return await this.submit(session, text, landing);
+    let looks = this.settings.movedLooks;
+    let admitted = false;
+    const spent = { waits: 0 };
+    const admitOnce = async (): Promise<void> => {
+      if (!admitted) await beforeWrite?.();
+      admitted = true;
+    };
+    for (;;) {
+      await this.waitReady(session, options, spent);
+      try {
+        const landing = await this.fill(session, text, admitOnce);
+        return await this.submit(session, text, landing, looks);
+      } catch (error) {
+        // Only a fill rejects with this (`submit` answers its own): nothing was typed, so the pane is proven ready again.
+        if (!(error instanceof PaneMovedError) || looks === 0) throw error;
+        looks -= 1;
+        await this.sleep(this.settings.pollMs);
+      }
+    }
   }
 
   /**
@@ -356,10 +391,28 @@ export class TmuxPaneDelivery {
    * window before the next Enter, which would otherwise only queue behind the first and spend the
    * bounded attempts on a pane that was always going to submit.
    */
-  private async submit(session: string, text: string, landing: ComposerLanding): Promise<InjectionOutcome> {
+  private async submit(
+    session: string,
+    text: string,
+    landing: ComposerLanding,
+    movedLooks: number,
+  ): Promise<InjectionOutcome> {
     // &B153: a countless chip (`[Pasted text #30]`) is pressed only when it carries the counter the fill read off the
     // very frame that proved its own paste landed: a person who cleared ours and pasted their own line draws a new one.
     const { evidence, chip: ownChip } = landing;
+    let looks = movedLooks;
+    let pressed = false;
+    let refused = false;
+    /** No Enter reached the pane, so none is spent: the next one is decided on a fresh frame, by every check below. */
+    const lookAgain = async (): Promise<void> => {
+      if (looks === 0)
+        throw new ComposerUnconfirmedError(
+          `the turn was typed into tmux session ${session}, whose screen kept moving; Enter was not pressed`,
+          1,
+        );
+      looks -= 1;
+      await this.sleep(this.settings.pollMs);
+    };
     for (let attempt = 0; attempt < this.settings.submitAttempts; attempt++) {
       const before = await captureFrame(this.tmux, session);
       // &B153: a prompt, permission request or dialog that came up after the fill takes Enter as its answer — a
@@ -388,7 +441,35 @@ export class TmuxPaneDelivery {
             1,
           );
       }
-      await this.tmux.sendKey(session, 'Enter');
+      // The row moved under the refused Enter, so what is on screen now is proven anew: the turn is seen in the composer,
+      // or no key is pressed. It may be a screen no reading knows.
+      if (refused && composerLanding(before, text, evidence === 'placeholder') !== evidence) {
+        await lookAgain();
+        attempt -= 1;
+        continue;
+      }
+      try {
+        await this.tmux.sendKey(session, 'Enter');
+        pressed = true;
+        refused = false;
+      } catch (error) {
+        if (!(error instanceof PaneMovedError) || movedLooks === 0) throw error;
+        // An Enter is already on its way, and the move may be the harness reading it only now: no key is ever pressed
+        // after that. One look says whether the turn began; anything else is typed and unconfirmed.
+        if (pressed) {
+          await this.sleep(this.settings.pollMs);
+          const step = classifySubmit(await captureFrame(this.tmux, session), text, evidence);
+          if (step.kind === 'delivered') return step.outcome;
+          throw new ComposerUnconfirmedError(
+            `the turn was typed and sent once into tmux session ${session}, and nothing shows that it began; it was not sent again`,
+            1,
+          );
+        }
+        refused = true;
+        await lookAgain();
+        attempt -= 1;
+        continue;
+      }
       // Polls counted from the pane's first repaint after this Enter; until then, time against the ceiling.
       let sinceResponse: number | undefined;
       for (

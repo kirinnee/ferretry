@@ -26,7 +26,7 @@ import { parsePaneMetadata, promptIsReady } from '../../../../daemon/lib/tmux/pa
 import { retryDelays } from '../../../../daemon/lib/tmux/retry.ts';
 import { sessionTarget, TmuxAddressError, windowTarget } from '../../../../daemon/lib/tmux/address.ts';
 import type { TmuxCommandPort, TmuxCommandResult } from '../../../../daemon/lib/tmux/contracts.ts';
-import { TmuxController } from '../../../../daemon/lib/tmux/controller.ts';
+import { PaneMovedError, TmuxController } from '../../../../daemon/lib/tmux/controller.ts';
 
 class FakeTmux implements TmuxCommandPort {
   readonly received: string[][] = [];
@@ -297,6 +297,24 @@ describe('TmuxController', () => {
     await should(sendFailure.sendLiteral('work', 'hello')).rejectedWith('tmux could not send literal text');
     await should(keyFailure.sendKey('work', 'Enter')).rejectedWith('tmux could not send key');
     await should(stopFailure.stop('work')).rejectedWith('tmux could not stop the session');
+  });
+
+  it('should tell a write a redraw refused apart from any other failure, for text, a key and a paste', async () => {
+    const moved: TmuxCommandResult = { code: 1, stdout: '', stderr: 'the pane moved', moved: true };
+    const writes: readonly ((tmux: TmuxController) => Promise<void>)[] = [
+      async tmux => await tmux.sendLiteral('work', 'hello'),
+      async tmux => await tmux.sendKey('work', 'Enter'),
+      async tmux => await tmux.paste('work', 'hello'),
+    ];
+    for (const write of writes) {
+      const refused = await write(new TmuxController(new FakeTmux([moved]))).catch((error: unknown) => error);
+      should(refused).be.instanceof(PaneMovedError);
+      should(refused).have.properties({ name: 'PaneMovedError', message: 'the pane moved' });
+      const failed = await write(
+        new TmuxController(new FakeTmux([{ code: 1, stdout: '', stderr: 'no server' }])),
+      ).catch((error: unknown) => error);
+      should(failed).be.instanceof(Error).and.not.be.instanceof(PaneMovedError);
+    }
   });
 });
 
