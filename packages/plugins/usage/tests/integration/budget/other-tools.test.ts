@@ -125,7 +125,11 @@ test('a ferret of a tool with no transcript bytes, past the HARD limit, IS stopp
 });
 
 test('a tool that reports nothing at all stays "at least", never a clean 0', async () => {
-  const w = await boot([{ id: 'silent', state: 'stopped', turns: undefined }]);
+  const w = await boot([
+    { id: 'silent', state: 'stopped', turns: undefined },
+    // A report with no turn in it (Kiro's pane reports none; a ferret before its first turn) is not proof of nothing spent.
+    { id: 'empty', state: 'stopped', turns: [] },
+  ]);
   try {
     let standing = await w.standing();
     for (let round = 0; round < 40; round += 1) {

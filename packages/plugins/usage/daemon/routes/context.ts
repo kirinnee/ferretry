@@ -95,10 +95,11 @@ export function buildContext(deps: {
     const page = await conversation.events(ferret, options);
     // A tool that keeps no transcript bytes ('unsupported': OpenCode, Copilot, Kiro, dsh, the Ferretry harness) reports what it
     // spent through its harness: that report is read as the page, so the fold counts it like every other (see usagePageOf).
-    // A tool that reports nothing stays unreadable, and its login says 'at least'.
+    // A tool that reports nothing (no reader, a reader that fails, or a report with no turn in it: Kiro's pane, or a ferret before its
+    // first turn) stays unreadable, and its login says 'at least': an empty report is not proof that nothing was spent.
     if (page.ok || page.error.code !== 'unsupported') return page;
     const turns = await ferrets.turnUsage(ferret as FerretId).catch(() => undefined);
-    return turns === undefined ? page : usagePageOf(turns, options);
+    return turns === undefined || turns.length === 0 ? page : usagePageOf(turns, options);
   };
   // Who each call ran on: the SIGN-IN the ferret started on, then each change (Ferrets' `loginTimeline`: login ids, never the
   // runtime names a move records, which can share a login or differ from it). A Ferrets that keeps none, or cannot read it,
