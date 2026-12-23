@@ -155,10 +155,11 @@ export function deriveAnalyticsSessionRecord(
     analyticsCatalogAliasGroups(pricingCatalog),
   );
   // A cost the fold already priced request by request stands as it is (its provenance is Context's pricing, so no second
-  // snapshot from the summed tokens is kept beside it); otherwise the token counts are priced here.
+  // snapshot from the summed tokens is kept beside it); one it could not price stays unknown, with the token counts' own pricing
+  // reason kept beside it so the gap says why; with none stated, the token counts are priced here.
   const folded = session.usage?.costUsdMicros;
   const pricing =
-    session.usage === null || session.usage === undefined || folded !== undefined
+    session.usage === null || session.usage === undefined || (folded !== undefined && folded !== null)
       ? null
       : snapshotAnalyticsUsagePricing({ ...session.usage, createdAt: session.createdAt }, pricingCatalog);
   const tokens = tokenFields(session.usage);

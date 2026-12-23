@@ -1,5 +1,8 @@
 import { Database } from 'bun:sqlite';
 import { afterEach, describe, expect, it } from 'bun:test';
+import { copyFile, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { SqliteHandle } from '@ferretry/kernel/contract';
 import { openAnalyticsIndexStore } from '../../../daemon/adapters/analytics/sqlite-analytics-store.ts';
 import { AnalyticsIngestionService, type AnalyticsIngestCandidate } from '../../../daemon/lib/analytics/ingestion.ts';
@@ -56,9 +59,12 @@ const handleOver = (database: Database): SqliteHandle => ({
   transaction: fn => database.transaction(fn)(),
   close: () => database.close(),
 });
-afterEach(() => {
+const directories = new Set<string>();
+afterEach(async () => {
   for (const database of databases) database.close();
   databases.clear();
+  for (const directory of directories) await rm(directory, { recursive: true, force: true });
+  directories.clear();
 });
 
 const world = (
@@ -199,5 +205,73 @@ describe('an answer over rows counted the old way', () => {
     const earlier = queryAnalyticsRecords(rows, '{} [2026-12-10..2026-12-10]', { index, now, timeZone: 'UTC' });
     expect(period.scope).toMatchObject({ matched: 2, countedOldWay: 2 });
     expect(earlier.scope).toMatchObject({ matched: 1, countedOldWay: 0 });
+  });
+});
+
+describe('the real index file written by ba34ccabd5 (the build before)', () => {
+  // Written by that build's own code: old-a and old-b proven (no price: the old reader gave the cache writes no split), old-c a
+  // refusal. Opened by this build, every row is still there and the two proven ones are counted again, never dropped or zeroed.
+  const FIXTURE = join(import.meta.dir, '../../fixtures/analytics/index-ba34ccabd5.sqlite');
+  const openCopy = async (): Promise<Database> => {
+    const directory = await mkdtemp(join(tmpdir(), 'ferretry-index-before-'));
+    directories.add(directory);
+    const file = join(directory, 'analytics.sqlite');
+    await copyFile(FIXTURE, file);
+    const database = new Database(file, { create: true, strict: true });
+    databases.add(database);
+    return database;
+  };
+  const all = [
+    candidate('old-a', '2026-12-20T01:00:00.000Z'),
+    candidate('old-b', '2026-12-20T02:00:00.000Z'),
+    candidate('old-c', '2026-12-20T03:00:00.000Z'),
+  ];
+
+  it('is kept with every row, and the two proven rows are marked as not counted again', async () => {
+    const reopened = world(await openCopy(), {
+      listed: [],
+      archived: ['old-a', 'old-b', 'old-c'],
+      spend: () => undefined,
+    });
+    expect(reopened.rebuildRequired).toBe(false);
+    const rows = reopened.store.rows();
+    expect(rows.map(row => [row.raw.id, row.raw.tokens, row.usageRefusal]).toSorted()).toEqual([
+      ['old-a', 3_600, null],
+      ['old-b', 7_200, null],
+      ['old-c', null, 'transcript_unresolved'],
+    ]);
+    expect(rows.every(row => !row.signature.startsWith('r2:'))).toBe(true);
+    const read = reopened.service.read();
+    expect(read.status.notCountedAgain).toBe(2);
+    expect(
+      read.rows
+        .filter(row => row.countedOldWay === true)
+        .map(row => row.id)
+        .toSorted(),
+    ).toEqual(['old-a', 'old-b']);
+  });
+
+  it('keeps the old figures of a ferret whose transcript is gone, and counts the others again with a price', async () => {
+    const database = await openCopy();
+    const before = world(database, {
+      listed: [],
+      archived: ['old-a', 'old-b', 'old-c'],
+      spend: () => undefined,
+    }).store.rows();
+    const gone = world(database, {
+      listed: all,
+      spend: () => ({ spend: { status: 'unreadable', note: 'the transcript is gone' }, model: undefined }),
+    });
+    await gone.service.ingest();
+    expect(gone.store.rows().map(row => row.raw)).toEqual(before.map(row => row.raw));
+    expect(gone.service.read().status.notCountedAgain).toBe(2);
+
+    const again = world(database, { listed: all, spend: () => RIGHT });
+    await again.service.ingest();
+    for (const row of again.store.rows()) {
+      expect(row.signature.startsWith('r2:')).toBe(true);
+      expect(row.raw).toMatchObject({ tokens: 4_800, outputTokens: 500, equivalentApiCostUsdMicros: 41_250 });
+    }
+    expect(again.service.read().status.notCountedAgain).toBe(0);
   });
 });
