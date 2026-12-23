@@ -5,6 +5,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Instant } from '@ferretry/std';
 import { sha256Hex } from '../snapshot/sha256.ts';
+import { checkNoticeWords } from './notice-words.ts';
 import {
   actorOf,
   type AskVerb,
@@ -30,6 +31,7 @@ import {
   type AskTab,
   type AskVersion,
   type AsksApiV2,
+  clipAtWord,
   CLOSE_REASONS,
   type CloseInput,
   checkRaiseAuthority,
@@ -40,6 +42,7 @@ import {
   InMemoryReceipts,
   isOwner,
   isOwnerOrLead,
+  NOTICE_LINE_LENGTH,
   type NoticeInput,
   type AgendaCreate,
   AgendaCreateSchema,
@@ -70,6 +73,8 @@ import {
   type AskLineage,
   type AskTarget,
 } from '../v2/index.ts';
+
+export { checkNoticeWords, noticeWordFaults } from './notice-words.ts';
 
 const NOW = '2026-12-08T12:00:00.000Z';
 
@@ -172,6 +177,8 @@ export class StubAsksV2 implements AsksApiV2 {
     const { requestId, raiseKey, mode } = RaiseMetaSchema.parse(meta);
     const by = this.#by(meta, 'raise');
     checkRaiseAuthority(parsed, by, this.#caller);
+    // Every plugin's tests raise through this stub, so a notice the owner could not understand fails where it is written.
+    if (parsed.raisedBy === 'daemon') checkNoticeWords(parsed);
     if (mode === 'standing' && parsed.kind !== 'notice' && parsed.kind !== 'task')
       throw new AskRefusedError('a standing ask is a notice or a task', 'invalid');
     const store = this.#store;
@@ -213,7 +220,7 @@ export class StubAsksV2 implements AsksApiV2 {
             raisedBy: parsed.raisedBy,
             raiser: by,
             at: store.at(),
-            summary: parsed.why.slice(0, 160),
+            summary: clipAtWord(parsed.why, NOTICE_LINE_LENGTH),
             why: parsed.why,
             ...(parsed.recommendation === undefined ? {} : { recommendation: parsed.recommendation }),
             ...(parsed.context === undefined ? {} : { context: parsed.context }),
@@ -233,7 +240,7 @@ export class StubAsksV2 implements AsksApiV2 {
       ...held.full,
       title: parsed.title,
       why: parsed.why,
-      summary: parsed.why.slice(0, 160),
+      summary: clipAtWord(parsed.why, NOTICE_LINE_LENGTH),
       urgency: parsed.urgency,
       ...(parsed.context === undefined ? {} : { context: parsed.context }),
     };
