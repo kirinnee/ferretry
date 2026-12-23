@@ -58,11 +58,13 @@ const claudeSrv = Bun.serve({
 });
 const sseE = (e: Record<string, unknown>): Uint8Array => new TextEncoder().encode(`event: ${String(e.type)}\ndata: ${JSON.stringify(e)}\n\n`);
 let nCodex = 0;
+const cxTools = new Set<string>();
 const codexSrv = Bun.serve({
   hostname: '127.0.0.1', port: 0, idleTimeout: 0,
   async fetch(request) {
     if (request.method !== 'POST') return new Response('{}', { headers: { 'content-type': 'application/json' } });
-    const body = (await request.json().catch(() => ({}))) as { input?: { role?: string; type?: string; content?: { text?: string }[] | string }[] };
+    const body = (await request.json().catch(() => ({}))) as { input?: { role?: string; type?: string; content?: { text?: string }[] | string }[]; tools?: { name?: string }[] };
+    for (const tl of body.tools ?? []) if (tl.name) cxTools.add(tl.name);
     const inputs = body.input ?? [];
     const n = ++nCodex;
     const users = inputs.filter(i => i.role === 'user').map(i => (typeof i.content === 'string' ? i.content : (i.content ?? []).map(c => c.text ?? '').join(' ')));
@@ -73,9 +75,14 @@ const codexSrv = Bun.serve({
     const slow = /SLOW(\d+)/.exec(last);
     if (slow !== null) await sleep(Number(slow[1]) * 1000);
     const mk = /MK-\w+/.exec(last)?.[0] ?? 'none';
-    const item = { type: 'message', id: `msg-${n}`, role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: /summar|compact/i.test(last) ? 'S' : `REPLY(${mk})`, annotations: [] }] };
+    const lastIn = inputs[inputs.length - 1];
+    const tmx = /TOOL (\w+)/.exec(last);
+    const wantTool = tmx !== null && lastIn?.type !== 'function_call_output';
+    const toolName = [...cxTools].find(x => /^shell$|shell_command|exec_command/.test(x)) ?? 'exec_command';
+    const toolCmd = `echo ran >> ${process.env.UT_ROOT}/tool-${tmx?.[1] ?? 'x'}`;
+    const item = wantTool ? { type: 'function_call', id: `fc-${n}`, call_id: `call-${n}`, name: toolName, arguments: JSON.stringify(toolName === 'exec_command' ? { cmd: toolCmd } : { command: ['bash', '-lc', toolCmd] }), status: 'completed' } : { type: 'message', id: `msg-${n}`, role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: /summar|compact/i.test(last) ? 'S' : `REPLY(${mk})`, annotations: [] }] };
     const response = { id: `response-${n}`, object: 'response', created_at: 1, model: 'fake-model', status: 'completed', output: [item], usage: { input_tokens: 10, output_tokens: 2, total_tokens: 12 } };
-    return new Response(new ReadableStream({ start(c) { c.enqueue(sseE({ type: 'response.created', response: { ...response, status: 'in_progress', output: [] } })); c.enqueue(sseE({ type: 'response.output_item.added', output_index: 0, item: { ...item, status: 'in_progress', content: [] } })); c.enqueue(sseE({ type: 'response.output_text.delta', item_id: item.id, output_index: 0, content_index: 0, delta: item.content[0]?.text })); c.enqueue(sseE({ type: 'response.output_item.done', output_index: 0, item })); c.enqueue(sseE({ type: 'response.completed', response })); c.close(); } }), { headers: { 'content-type': 'text/event-stream' } });
+    return new Response(new ReadableStream({ start(c) { c.enqueue(sseE({ type: 'response.created', response: { ...response, status: 'in_progress', output: [] } })); c.enqueue(sseE({ type: 'response.output_item.added', output_index: 0, item: { ...item, status: 'in_progress', ...(item.type === 'message' ? { content: [] } : {}) } })); if (item.type === 'message') c.enqueue(sseE({ type: 'response.output_text.delta', item_id: item.id, output_index: 0, content_index: 0, delta: (item as { content: { text: string }[] }).content[0]?.text })); c.enqueue(sseE({ type: 'response.output_item.done', output_index: 0, item })); c.enqueue(sseE({ type: 'response.completed', response })); c.close(); } }), { headers: { 'content-type': 'text/event-stream' } });
   },
 });
 say(`made-up servers: claude :${claudeSrv.port}, codex :${codexSrv.port}`);
@@ -204,6 +211,16 @@ if (process.env.UT_TOOLS === '1' && WALK === 'b') {
     await sleep(35_000);
     out('  [' + who + '] tool call AFTER ONE restart: send ' + s2.code + '; marker ' + mark('b' + who) + '; model asked MK-t2' + who + ': ' + (asked.get('MK-t2' + who) ?? 0) + '; state ' + fy(TREE, ['ps']).out.split('\n').filter(l => l.includes(who)).join(' ').replace(/\s+/g, ' ').slice(0, 100));
   }
+}
+if (process.env.UT_TOOLS === '1' && WALK === 'b') {
+  const mk2 = (n: string): string => { try { return readFileSync(join(process.env.UT_ROOT as string, 'tool-' + n), 'utf8').trim() || '(empty)'; } catch { return '(no file: the command did not run)'; } };
+  out('\n=== V1 TOOLS (Codex): a Codex ferret made BEFORE the swap makes a real tool call (a shell command)');
+  const id = ferrets.x1 as string;
+  const sa = fy(TREE, ['send', id, 'MK-t1x1 TOOL ax1']); await sleep(35_000);
+  out('  [x1] tool call BEFORE any restart: send ' + sa.code + '; marker ' + mk2('ax1') + '; transcript says Restart CLI: ' + /Restart CLI/i.test(transcript(id)));
+  const rx = fy(TREE, ['restart', id]); out('  [x1] fy restart -> ' + rx.code + ' ' + (rx.out + rx.err).replace(/\s+/g, ' ').slice(0, 120)); await sleep(25_000);
+  const sb = fy(TREE, ['send', id, 'MK-t2x1 TOOL bx1']); await sleep(35_000);
+  out('  [x1] tool call AFTER ONE restart: send ' + sb.code + '; marker ' + mk2('bx1'));
 }
 const newTwo = [await start('claude-code', 'n1', 'MK-n1 hello'), await start('codex', 'n2', 'MK-n2 hello')];
 ferrets.n1 = newTwo[0] as string; ferrets.n2 = newTwo[1] as string;
