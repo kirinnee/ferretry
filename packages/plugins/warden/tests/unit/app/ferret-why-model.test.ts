@@ -51,9 +51,31 @@ describe('stoppedWords: who stopped it, per cause actor', () => {
     expect(stoppedBy(byOther, me)).toBe('ferret');
   });
 
+  it("says a spend limit stopped it when Usage did, and gives any other plugin's reason beside its name", () => {
+    const usage = cause(
+      { kind: 'plugin', id: 'usage' },
+      'login spend limit: "bud" is past its hard limit of $0.10 this day on this machine',
+    );
+    expect(stoppedWords(usage, me)).toBe('Stopped by a spend limit');
+    expect(stoppedBy(usage, me)).toBe('plugin');
+    // The same actor with no reason is still a spend limit: the words come from who it was.
+    expect(stoppedWords(cause({ kind: 'plugin', id: 'usage' }, 'no reason was given'), me)).toBe(
+      'Stopped by a spend limit',
+    );
+    expect(stoppedWords(cause({ kind: 'plugin', id: 'projects' }, 'its folder was removed'), me)).toBe(
+      'Stopped by projects: its folder was removed',
+    );
+    expect(stoppedWords(cause({ kind: 'plugin', id: 'projects' }, 'no reason was given'), me)).toBe(
+      'Stopped by projects',
+    );
+    expect(stoppedWords(cause({ kind: 'plugin', id: 'projects' }, '  '), me)).toBe('Stopped by projects');
+    expect(stoppedWords(cause({ kind: 'plugin' }, 'no reason was given'), me)).toBe('Stopped by a plugin');
+    expect(stoppedWords(cause({ kind: 'plugin' }, 'its folder was removed'), me)).toBe(
+      'Stopped by a plugin: its folder was removed',
+    );
+  });
+
   it('names the other actors plainly', () => {
-    expect(stoppedWords(cause({ kind: 'plugin', id: 'projects' }), me)).toBe('Stopped by projects');
-    expect(stoppedWords(cause({ kind: 'plugin' }), me)).toBe('Stopped by a plugin');
     expect(stoppedWords(cause({ kind: 'daemon' }), me)).toBe('Stopped by the daemon');
     expect(stoppedWords(cause({ kind: 'reboot' }), me)).toBe('Stopped by a restart');
   });

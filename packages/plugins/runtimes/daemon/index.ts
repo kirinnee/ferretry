@@ -782,6 +782,12 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
                 resolve: async (id, harness) => await api.resolve(id, harness),
                 default: async () => await api.default(),
                 logins: ctx.needs.logins,
+                // The hold's own words, the end in the zone the owner's device last reported (Usage's; absent with Usage off).
+                heldPhrase: login =>
+                  ctx.uses?.usage
+                    .current()
+                    ?.pauses()
+                    .find(held => held.login === login)?.phrase,
                 // What the runtime serves, for a move or handover to plan its model on (`catalog?`): the published view.
                 catalog: facts.catalog,
                 autoRefusal: async (runtime, harness) => {

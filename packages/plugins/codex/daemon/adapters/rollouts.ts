@@ -783,16 +783,15 @@ export class CodexRollouts {
         : [];
     });
     const summary = replyTurnOf(records);
-    const newest = summary?.newest;
+    const recent = summary?.recent;
     const turn =
-      summary === undefined || newest === undefined
+      summary === undefined || recent === undefined
         ? summary
-        : {
-            ...summary,
-            newest: await this.kernel.redaction.read(async scope =>
-              maskText(scope, newest.slice(0, REPLY_FRONT_CHARS)),
-            ),
-          };
+        : await this.kernel.redaction.read(async scope => {
+            const fronts: string[] = [];
+            for (const reply of recent) fronts.push(await maskText(scope, reply.slice(0, REPLY_FRONT_CHARS)));
+            return { ...summary, recent: fronts, newest: summary.newest === undefined ? undefined : fronts.at(-1) };
+          });
     this.#turns.remember(ferret, { stamp, turn }, nowMs);
     return turn;
   };

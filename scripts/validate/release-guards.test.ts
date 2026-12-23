@@ -362,8 +362,8 @@ describe.concurrent('scripts/validate/release-guards.sh', () => {
     expect(workflow).toContain('compare/${live}...${AFTER}');
     expect(workflow).toContain('behind | diverged)');
     expect(workflow).toContain('unexpected compare status');
-    // build, sign, project, verify and deploy all wait on that decision.
-    expect(workflow.match(/needs\.gate\.outputs\.deploy == 'true'/gu)).toHaveLength(5);
+    // build, sign, project, verify, public-build, deploy and publish-build all wait on that decision.
+    expect(workflow.match(/needs\.gate\.outputs\.deploy == 'true'/gu)).toHaveLength(7);
     // A deploy still goes to the Pages project's PRODUCTION alias.
     expect(workflow).toContain('--project-name=ferretry-v5 --branch=rebuild/5.0');
     expect(workflow).not.toContain('--branch=rebuild/preview');
@@ -643,7 +643,8 @@ describe.concurrent('the preview gate compares the pushed commit with what the L
 
   test('there is no manual trigger, and the gate needs no more than contents: read', async () => {
     expect(text).not.toMatch(/^  workflow_dispatch:/mu);
-    expect(text).not.toContain('actions: read');
+    const gateJob = text.slice(text.indexOf('\n  gate:\n'), text.indexOf('\n  build:\n'));
+    expect(gateJob).toContain('    permissions:\n      contents: read\n    runs-on:');
   });
 
   test('mutation: a workflow with a workflow_dispatch trigger is refused', async () => {
@@ -1290,7 +1291,11 @@ describe.concurrent('the Cloudflare token never meets checkout code (both PWA de
     expect(unscoped.err).toContain('github.run_attempt');
     const unneeded = await refusal(
       checkout(p =>
-        edit(p(file), 'needs: [gate, build, sign, project, verify]', 'needs: [gate, build, sign, project]'),
+        edit(
+          p(file),
+          'needs: [gate, build, sign, project, verify, public-build]',
+          'needs: [gate, build, sign, project, public-build]',
+        ),
       ),
       ['deploy must need both'],
     );

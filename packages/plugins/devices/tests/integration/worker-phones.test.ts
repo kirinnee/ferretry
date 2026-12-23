@@ -89,7 +89,12 @@ async function machine() {
   writeFileSync(files.log, '');
   process.env.FAKE_PHONE_STATE = state;
 
-  const worker = await workerOnRealLink({ ANDROID_HOME: sdk, PATH: process.env.PATH });
+  // The worker times a finger with this clock, and reads it once per touch it gets: `reads` says how many have arrived.
+  const finger = { at: 1_000, reads: 0 };
+  const worker = await workerOnRealLink({ ANDROID_HOME: sdk, PATH: process.env.PATH }, () => {
+    finger.reads += 1;
+    return finger.at;
+  });
   const { host, link, said, closed } = worker;
   cleanups.push(() => {
     worker.stop();
@@ -127,6 +132,7 @@ async function machine() {
   return {
     host,
     link,
+    finger,
     files,
     said,
     calls,
@@ -236,16 +242,21 @@ describe('a worker’s phones over the real daemon side', () => {
     // Touch: a tap, a swipe and a long press (pointer 0 only; a second finger is ignored).
     const send = (message: unknown) => stream.handler?.fromClient(JSON.stringify(message));
     const touch = (action: string, x: number, y: number, pointer = 0) => send({ t: 'touch', action, pointer, x, y });
+    /** The finger stays down this long, on the worker's clock, once the worker has had this many touches of the first finger. */
+    const held = async (ms: number, touches: number) => {
+      await until('the worker saw the finger go down', () => m.finger.reads >= touches);
+      m.finger.at += ms;
+    };
     touch('down', 100, 200);
     touch('up', 100, 200);
     touch('down', 180, 600);
-    await pause(150);
+    await held(150, 3);
     touch('move', 180, 400);
     touch('up', 180, 200);
     touch('down', 50, 50, 1);
     touch('up', 50, 50, 1);
     touch('down', 60, 70);
-    await pause(650);
+    await held(650, 6);
     touch('up', 60, 70);
     send({ t: 'text', text: 'hello world' });
     send({ t: 'key', key: 'back' });
@@ -254,8 +265,8 @@ describe('a worker’s phones over the real daemon side', () => {
     await until('every act ran', () => m.acts().filter(line => line.startsWith('shell input')).length >= 6);
     const acts = m.acts();
     expect(acts[0]).toBe('shell input tap 100 200');
-    expect(acts[1]).toMatch(/^shell input swipe 180 600 180 200 \d+$/);
-    expect(acts[2]).toMatch(/^shell input swipe 60 70 60 70 6\d\d$/);
+    expect(acts[1]).toBe('shell input swipe 180 600 180 200 150');
+    expect(acts[2]).toBe('shell input swipe 60 70 60 70 650');
     expect(acts.slice(3, 6)).toEqual([
       "shell input text 'hello%sworld'",
       'shell input keyevent 4',

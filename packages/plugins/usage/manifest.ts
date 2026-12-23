@@ -331,6 +331,8 @@ export default definePlugin({
       panel('ferret.side', { id: 'time', order: 67 }),
       panel(ACTIONS_ROW_SLOT, { id: 'time-row', order: 67 }),
       panel('daemon.status', { id: 'spend-today', order: 70 }),
+      // Why a ferret a budget stopped is stopped (login, limit, spent, when it ends), right after the Warden's "who stopped it" (21).
+      panel('ferret.toolbar', { id: 'budget-stop', order: 22 }),
       // Under a login's quota bars in Logins' Sign-ins tab: where it stands against its spend budget (`logins.login-meter`).
       panel(LOGIN_METER_SLOT, { id: 'login-budget', order: 10 }),
       // The account's quota on the composer's context row.
