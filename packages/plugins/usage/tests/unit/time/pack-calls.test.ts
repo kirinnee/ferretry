@@ -436,7 +436,7 @@ describe('the memory of finished ferrets', () => {
   const keep = (cache: TreeSumCache, ferret: string, sum: TreeSum): void =>
     cache.set(ferret, { key: 'k', sum, file: 'f', size: 1, checkpoint: undefined });
 
-  test('holds at most 4 MB, the least recently asked for goes first, and one that alone would not fit is never kept', () => {
+  test('holds at most 16 MB, the least recently asked for goes first, and one that alone would not fit is never kept', () => {
     const cache = new TreeSumCache();
     const each = sumWith(1_000);
     const fits = Math.floor(SUM_CACHE_LIMITS.bytes / sumBytes(each));

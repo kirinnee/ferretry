@@ -99,10 +99,20 @@ export function programMatch(filter: TreeFilter): ((word: string) => boolean) | 
   return text === '' ? undefined : word => word.includes(text) || wordLabel(word).toLowerCase().includes(text);
 }
 
-/** Whether the program typed is in some stack of the kinds shown. */
-export const hasMatch = (tree: CommandTree, filter: TreeFilter): boolean => {
+/**
+ * Whether the program typed is in the kinds shown: in some stack, and, by program, also in the time a program had alone (which is never
+ * cut, so a program whose stack was folded into "other" still has its row there).
+ */
+export const hasMatch = (tree: CommandTree, filter: TreeFilter, view: TreeView = 'kind'): boolean => {
   const match = programMatch(filter);
-  return match === undefined || tree.groups.some(group => group.nodes.some(node => match(lastWord(node))));
+  return (
+    match === undefined ||
+    tree.groups.some(
+      group =>
+        group.nodes.some(node => match(lastWord(node))) ||
+        (view === 'program' && group.alone.some(each => match(each.word))),
+    )
+  );
 };
 
 /** The stacks a program typed leaves in a kind: the hits, what they started and the stacks above them, whole; none when there is no hit. */
@@ -173,6 +183,34 @@ export function nothingText(state: MeterState): string {
     : 'Nothing was measured for this ferret.';
 }
 
+/** Which sentence a pack's tree says when it has nothing to show (and which lines over it would only repeat it). */
+export type PackEmpty = 'none-measured' | 'meter' | 'unread' | 'running' | 'stopped';
+
+export function packEmptyKind(ferrets: TimePackCalls['ferrets'], state: MeterState): PackEmpty {
+  if (state.meter.state === 'off') return ferrets.noReadings > 0 ? 'none-measured' : 'meter';
+  if (ferrets.partial + ferrets.unread > 0) return 'unread';
+  return state.live ? 'running' : 'stopped';
+}
+
+/** The ONE sentence a pack's tree says when it has nothing to show: the pack form of {@link nothingText}, never about one ferret. */
+export function packNothingText(ferrets: TimePackCalls['ferrets'], state: MeterState): string {
+  switch (packEmptyKind(ferrets, state)) {
+    case 'none-measured':
+      return 'Nothing was measured for these ferrets. Commands are measured while they run, so older ones have no numbers.';
+    case 'meter':
+      return (state.meter.why ?? 'The call meter is not running on this computer.').replaceAll(
+        'this ferret',
+        'these ferrets',
+      );
+    case 'unread':
+      return 'Not read far enough yet to show any command.';
+    case 'running':
+      return 'Measured from now on. Commands show up here as the ferrets work.';
+    case 'stopped':
+      return 'Nothing was measured for these ferrets.';
+  }
+}
+
 /** The closed fold's one line: the sentence, or the one thing said when there is nothing to show. */
 export function treeSummary(tree: CommandTree, state: MeterState): string {
   if (state.meter.state === 'off') return nothingText(state);
@@ -201,14 +239,14 @@ export const packTreeSummary = (ferrets: number): string => `What ran inside the
  * The one line over the pack's tree, only when something is missing: what the read limit left out, what could not be read, what the
  * meter has no numbers for, and what the pack's own limit of ferrets cut. Nothing missing: undefined.
  */
-export function packTreeMissing(ferrets: TimePackCalls['ferrets']): string | undefined {
+export function packTreeMissing(ferrets: TimePackCalls['ferrets'], empty?: PackEmpty): string | undefined {
   const parts = [
     ferrets.total > ferrets.shown ? `Showing ${String(ferrets.shown)} of ${String(ferrets.total)} ferrets.` : '',
-    ferrets.partial + ferrets.unread > 0
+    ferrets.partial + ferrets.unread > 0 && empty !== 'unread'
       ? `Read so far: ${String(ferrets.read)} of ${String(ferrets.shown)} ferrets.`
       : '',
     ferrets.unreadable > 0 ? `${ferretCount(ferrets.unreadable)} could not be read.` : '',
-    ferrets.noReadings > 0
+    ferrets.noReadings > 0 && empty !== 'none-measured'
       ? `${ferretCount(ferrets.noReadings)} ${ferrets.noReadings === 1 ? 'has' : 'have'} no readings.`
       : '',
   ].filter(part => part !== '');
@@ -563,7 +601,8 @@ export function programTable(
       own: rest ? '–' : callTime(acc.own),
       cpu: acc.stacked ? callTime(acc.cpu) : '–',
       memory: memoryText(acc.peak),
-      runs: acc.stacked ? String(acc.runs) : '–',
+      // runs add up over the kinds, so one kind with no stack of its own would make the sum too small: a dash unless every kind has one
+      runs: [...acc.kinds.values()].every(kind => kind.stacked) ? String(acc.runs) : '–',
       cpuMs: acc.cpu,
       ...(noShare(word, acc) ? NONE : bar(acc)),
       sharePct: noShare(word, acc) ? '–' : pct(part(key(acc), total)),

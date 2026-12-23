@@ -7,7 +7,7 @@ import { Fold } from '@ferretry/app/ui';
 import type { TimePackCalls } from '../../../contract/index.ts';
 import { useInsightsTimeZone } from '../../lib/insights-time-zone.ts';
 import type { UsageClient } from '../../shell.ts';
-import { packTreeMissing, packTreeSummary } from './calls-tree-model.ts';
+import { packEmptyKind, packNothingText, packTreeMissing, packTreeSummary } from './calls-tree-model.ts';
 import { CommandTreeBody } from './command-tree.tsx';
 import { clockText } from './format.ts';
 import { usePackCallsAnalysis } from './use-time.ts';
@@ -65,7 +65,12 @@ function Body({
         Reading what ran inside the commands…
       </p>
     );
-  const missing = packTreeMissing(answer.ferrets);
+  const state = { meter: answer.meter, live: answer.live };
+  // an empty tree says its reason once: a line over it that says the same is left out
+  const missing = packTreeMissing(
+    answer.ferrets,
+    answer.tree.groups.length === 0 ? packEmptyKind(answer.ferrets, state) : undefined,
+  );
   return (
     <div data-pack-tree="">
       {read.kind === 'ready' && read.since !== undefined ? (
@@ -78,7 +83,7 @@ function Body({
           {missing}
         </p>
       )}
-      <CommandTreeBody state={{ meter: answer.meter, live: answer.live }} tree={answer.tree} />
+      <CommandTreeBody nothing={packNothingText(answer.ferrets, state)} state={state} tree={answer.tree} />
     </div>
   );
 }

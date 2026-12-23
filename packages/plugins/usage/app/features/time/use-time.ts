@@ -26,6 +26,8 @@ function timeRefusal(error: unknown): { why: string; busy: boolean } {
 /** A live ferret is read again this often, as Context does; one that has stopped is looked at less often. */
 const LIVE_POLL_MS = 5_000;
 const IDLE_POLL_MS = 30_000;
+/** The command tree over a pack is no live clock: it adds up every ferret's commands, so it is read again this often, running ferrets or not. */
+export const PACK_CALLS_POLL_MS = 30_000;
 /** A window the person is still moving is not asked for until it has been still this long. */
 const WINDOW_SETTLE_MS = 350;
 
@@ -100,7 +102,7 @@ export function usePackCallsAnalysis(client: UsageClient, ferret: string, shown:
     async (signal: AbortSignal) => await fetchPackCalls(client, ferret, signal),
     [client, ferret],
   );
-  return useLiveRead(`pack-calls:${ferret}`, load, packCallsLive, shown, pollMs);
+  return useLiveRead(`pack-calls:${ferret}`, load, packCallsLive, shown, pollMs ?? PACK_CALLS_POLL_MS);
 }
 
 /** The calls of one ferret, read only while the Calls view is shown. A ferret still running is read again as Time is. */

@@ -7,6 +7,7 @@ import { fakeClient } from './support/client.ts';
 import { openSection, startClosed } from './support/folds.ts';
 import { FERRET, timeAnalysis } from './support/time-analysis.ts';
 import { timePack } from './support/time-pack.ts';
+import { TREE } from './support/time-calls.ts';
 import { timePackCalls } from './support/time-pack-calls.ts';
 
 startClosed();
@@ -68,6 +69,87 @@ describe('usage#0 Time: the command tree over the pack', () => {
     expect(body.textContent).toContain('Type checks');
     expect(body.querySelector('[data-tree-table]')).not.toBeNull();
     await view.unmount();
+  });
+
+  it('finds a program that has time alone and no stack of its own: by program, a typed "jq" has its row', async () => {
+    const tree = {
+      ...TREE,
+      groups: TREE.groups.map((group, at) =>
+        at === 0 ? { ...group, alone: [...group.alone, { word: 'jq' as const, ms: 2_400_000 }] } : group,
+      ),
+    };
+    const { view } = await packPage(() => timePackCalls({ tree }));
+    await openSection(view.container, 'pack-command-tree');
+    await pause(20);
+    const section = sectionOf(view.container);
+    const radio = (name: string) =>
+      [...section.querySelectorAll('[role="radio"]')].find(each => each.textContent === name) as HTMLElement;
+    await interact(() => radio('By program').click());
+    await interact(() => (section.querySelector('[data-tree-filter-toggle]') as HTMLElement).click());
+    await interact(() => {
+      const input = section.querySelector('[data-tree-filter] input') as HTMLInputElement;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'jq');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(section.querySelector('[data-tree-none]')).toBeNull();
+    expect(section.querySelector('[data-tree-row="word:jq"]')).not.toBeNull();
+    // by kind there is no stack to show for it, and the page says so
+    await interact(() => radio('By kind of work').click());
+    expect(section.querySelector('[data-tree-none]')?.textContent).toContain('Nothing matches this filter.');
+    await view.unmount();
+  });
+
+  it('says an empty pack in its own words: no readings for any, and ferrets not read yet', async () => {
+    const empty = { groups: [], unmeasured: 6, leftOut: 0, noEnd: 0 };
+    const none = await packPage(() =>
+      timePackCalls({
+        tree: empty,
+        ferrets: { total: 6, shown: 6, read: 6, partial: 0, unread: 0, unreadable: 0, noReadings: 6 },
+        meter: { state: 'off', why: 'No readings right now: the call meter has no numbers for these ferrets yet.' },
+      }),
+    );
+    await openSection(none.view.container, 'pack-command-tree');
+    await pause(20);
+    let section = sectionOf(none.view.container);
+    // one sentence, and no line over it that says the same
+    expect(section.querySelector('[data-pack-tree-missing]')).toBeNull();
+    expect(section.querySelector('[data-tree-say]')?.textContent).toBe(
+      'Nothing was measured for these ferrets. Commands are measured while they run, so older ones have no numbers.',
+    );
+    expect(section.textContent).not.toContain('this ferret');
+    await none.view.unmount();
+    const unread = await packPage(() =>
+      timePackCalls({
+        tree: { groups: [], unmeasured: 0, leftOut: 0, noEnd: 0 },
+        ferrets: { total: 6, shown: 6, read: 0, partial: 0, unread: 6, unreadable: 0, noReadings: 0 },
+      }),
+    );
+    await openSection(unread.view.container, 'pack-command-tree');
+    await pause(20);
+    section = sectionOf(unread.view.container);
+    expect(section.querySelector('[data-pack-tree-missing]')).toBeNull();
+    expect(section.querySelector('[data-tree-say]')?.textContent).toBe('Not read far enough yet to show any command.');
+    expect(section.textContent).not.toContain('this ferret');
+    await unread.view.unmount();
+  });
+
+  it('reads the pack tree again every 30 s, running ferrets or not, and not every 5 s', async () => {
+    const delays: number[] = [];
+    const real = globalThis.setTimeout;
+    globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => {
+      if (ms !== undefined && ms >= 1_000) delays.push(ms);
+      return real(run, ms, ...rest);
+    }) as typeof setTimeout;
+    try {
+      const { view } = await packPage(() => timePackCalls({ live: true }));
+      await openSection(view.container, 'pack-command-tree');
+      await pause(60);
+      expect(delays).toContain(30_000);
+      expect(delays).not.toContain(5_000);
+      await view.unmount();
+    } finally {
+      globalThis.setTimeout = real;
+    }
   });
 
   it('says what is missing in one line: what the limits left out, what could not be read and what has no readings', async () => {

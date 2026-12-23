@@ -35,7 +35,7 @@ interface KeptSum {
 }
 
 /** Memory only, least recently asked for first out, at most 4 MB (an estimate: a stack is a few hundred bytes). */
-export const SUM_CACHE_LIMITS = { bytes: 4 * 1024 * 1024 } as const;
+export const SUM_CACHE_LIMITS = { bytes: 16 * 1024 * 1024 } as const;
 const BASE_BYTES = 1_024;
 const STACK_BYTES = 220;
 const WORD_BYTES = 40;

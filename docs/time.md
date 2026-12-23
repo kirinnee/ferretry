@@ -192,7 +192,7 @@ caller's reach is checked before the call meter is asked**: the meter's port doe
 - **The command tree over a pack** (`GET /v1/ferrets/:ferretId/time/pack/calls`, contract `usage/contract/time-pack-calls.ts`, the "Command tree" section of the pack page, closed
   and unread until opened): the same tree added up over a lead and everything under it, with the pack's own reach and limits (40 ferrets, one budget, the lead first).
   It is ONE exact sum: each ferret is folded into a sum that is never cut (`foldTree`), the sums are merged (`mergeTrees`, a new sum, in any order) and only then is it cut to
-  40 stacks a kind (`finishTree`): a tree that was already cut is never merged. A finished ferret's sum is kept in memory (4 MB, least used out) when it was read to its end,
+  40 stacks a kind (`finishTree`): a tree that was already cut is never merged. A finished ferret's sum is kept in memory (16 MB, least used out) when it was read to its end,
   it stopped over a minute ago and the meter ANSWERED (with rows, or with none for it: then only the meter is asked again on the next read, and a ferret the meter now has rows
   for is read again); a meter that failed is not an answer and keeps nothing. A daemon with no meter answers at once with the reason and reads no transcript. What the pack's
   limits left out is counted (`ferrets`: read, partial, unread, unreadable, no readings) and said over the tree, never guessed. By program, a program's time alone comes from
