@@ -54,10 +54,22 @@ interface Fold {
 const FoldContext = createContext<Fold | undefined>(undefined);
 
 /**
- * `undefined`: still reading. A number: that many lines are drawn. `failed`: it could not be read, in the owner's words; `drawn` is how
- * many lines stand all the same, so the number beside the title is always the number of lines under it.
+ * `undefined`: still reading, nothing drawn. A number: that many lines are drawn, and that is known to be all of them NOW. Anything less
+ * sure is a {@link NeedsSaid}: a page says "nothing" only on sure answers.
  */
-export type NeedsAnswer = undefined | number | { readonly failed: string; readonly drawn?: number };
+export type NeedsAnswer = undefined | number | NeedsSaid;
+
+/** A word with more to it than a number. Without `failed` and `reading` it is a sure answer, like a number. */
+export interface NeedsSaid {
+  /** What could not be checked, in the owner's words ("sign-ins"). Said also when an OLD answer stands: its lines may stay, the all-clear may not. */
+  readonly failed?: string;
+  /** What is drawn is not known to be all of it yet (a copy from last time, a read still out). */
+  readonly reading?: true;
+  /** The lines that stand. */
+  readonly drawn?: number;
+  /** How many open asks on the owner those lines stand for, for the one place that only knows how MANY asks wait (Asks, with Agenda off). */
+  readonly asks?: number;
+}
 
 export interface NeedsTotal {
   readonly count: number;
@@ -73,6 +85,7 @@ const NOBODY: ReadonlyMap<string, NeedsAnswer> = new Map();
 const NOTHING: NeedsTotal = { count: 0, reading: false, failed: [] };
 const SayContext = createContext<Say | undefined>(undefined);
 const TotalContext = createContext<NeedsTotal>(NOTHING);
+const AnswersContext = createContext<ReadonlyMap<string, NeedsAnswer>>(NOBODY);
 
 /**
  * The sum of what was said. `expected` is who SHOULD speak (the panels the page places, by `<plugin>.<panel>`): one that has said
@@ -90,7 +103,8 @@ export function totalOf(
     else if (typeof answer === 'number') count += answer;
     else {
       count += answer.drawn ?? 0;
-      if (!failed.includes(answer.failed)) failed.push(answer.failed);
+      if (answer.reading === true) reading = true;
+      if (answer.failed !== undefined && !failed.includes(answer.failed)) failed.push(answer.failed);
     }
   }
   return { count, reading, failed };
@@ -115,7 +129,8 @@ export function NeedsBoard({
       }),
     [],
   );
-  const total = useMemo(() => totalOf(answers, expected), [answers, expected]);
+  const said = useMemo(() => new Map([...expected, ...answers]), [answers, expected]);
+  const total = useMemo(() => totalOf(said), [said]);
   const [lines, setLines] = useState<readonly DrawnLine[]>([]);
   const [open, setOpen] = useState(false);
   const draw = useMemo<Fold['draw']>(
@@ -132,7 +147,9 @@ export function NeedsBoard({
   return (
     <SayContext.Provider value={say}>
       <TotalContext.Provider value={total}>
-        <FoldContext.Provider value={fold}>{children}</FoldContext.Provider>
+        <AnswersContext.Provider value={said}>
+          <FoldContext.Provider value={fold}>{children}</FoldContext.Provider>
+        </AnswersContext.Provider>
       </TotalContext.Provider>
     </SayContext.Provider>
   );
@@ -141,14 +158,27 @@ export function NeedsBoard({
 /** A plugin's word on its own lines. Outside the page (a suite, another surface) nobody counts and nothing happens. */
 export function useNeeds(id: string, answer: NeedsAnswer): void {
   const say = useContext(SayContext);
-  const failed = typeof answer === 'object' ? answer.failed : undefined;
-  const count = typeof answer === 'number' ? answer : answer?.drawn;
+  const plain = typeof answer !== 'object';
+  const { failed, reading, asks, drawn } = typeof answer === 'object' ? answer : { drawn: answer };
   useEffect(() => {
     if (say === undefined) return undefined;
-    say(id, failed === undefined ? count : { failed, ...(count === undefined ? {} : { drawn: count }) });
+    say(
+      id,
+      plain
+        ? drawn
+        : {
+            ...(failed === undefined ? {} : { failed }),
+            ...(reading === undefined ? {} : { reading }),
+            ...(drawn === undefined ? {} : { drawn }),
+            ...(asks === undefined ? {} : { asks }),
+          },
+    );
     return () => say(id, null);
-  }, [say, id, count, failed]);
+  }, [say, id, plain, drawn, failed, reading, asks]);
 }
+
+/** What every OTHER place has said so far (`<plugin>.<panel>`), for a place whose own line depends on it. A place never waits for itself. */
+export const useNeedsAnswers = (): ReadonlyMap<string, NeedsAnswer> => useContext(AnswersContext);
 
 export const useNeedsTotal = (): NeedsTotal => useContext(TotalContext);
 

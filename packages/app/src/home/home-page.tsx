@@ -39,14 +39,17 @@ function NotAnswering() {
   const { runtime } = useShell();
   return (
     <div className="fy-hm" role="status">
-      <NeedLine
-        icon={<Unplug size={17} />}
-        title="This computer does not answer"
-        tone="err"
-        why="It may be asleep or offline."
-      >
-        <Button onClick={() => runtime.retryReads()}>Try again</Button>
-      </NeedLine>
+      {/* Its own board: this line is not one of "Needs you" and takes no place there. */}
+      <NeedsBoard>
+        <NeedLine
+          icon={<Unplug size={17} />}
+          title="This computer does not answer"
+          tone="err"
+          why="It may be asleep or offline."
+        >
+          <Button onClick={() => runtime.retryReads()}>Try again</Button>
+        </NeedLine>
+      </NeedsBoard>
     </div>
   );
 }

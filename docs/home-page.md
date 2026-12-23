@@ -20,8 +20,9 @@ A plugin that is off leaves its place empty and the page closes over it.
 ## Rules for a line in "Needs you"
 
 - It names the thing, says why in plain words, and its button settles it or goes to where it is settled.
-- It says how many lines it drew with `useNeeds(id, answer)`: `undefined` while reading, a number, or `{ failed: 'sign-ins' }`
-  (with `drawn` when lines of its own stand all the same).
+- It says how many lines it drew with `useNeeds(id, answer)`: `undefined` while reading, a number, or `{ failed, reading, drawn, asks }`
+  (`NeedsSaid`). **A plain number means: this is all, and it is known NOW.** A copy from last time, an old answer whose fresh read failed or a
+  read still out may keep its lines (`drawn`), but it says `reading` or `failed` too, so it never adds up to "nothing".
   The page then says one true thing. It never says "Nothing needs you" before every plugin has answered, or when one could not.
   `id` is `<plugin>.<panel>`. The page knows which panels it placed (`needs-expected.ts`): one that is not drawn yet is "checking",
   one that broke is "could not check". Every panel in `home.needs` must say its number, or the page goes on checking.

@@ -187,7 +187,15 @@ export {
   QuietFact,
   WeekBars,
 } from './home/home-parts.tsx';
-export { NeedsBoard, type NeedsAnswer, type NeedTone, useNeeds, useNeedsTotal } from './home/needs-board.tsx';
+export {
+  NeedsBoard,
+  type NeedsAnswer,
+  type NeedsSaid,
+  type NeedTone,
+  useNeeds,
+  useNeedsAnswers,
+  useNeedsTotal,
+} from './home/needs-board.tsx';
 /** @public A place on the first page reads again when its computer comes back (`home/computer-back.ts`). */
 export { staleAfterGap, useComputerBack } from './home/computer-back.ts';
 export { FRAME_SLOTS, isFrameSlot, isSlotName, PANEL_SLOTS, SHELL_ITEMS } from './layout/slots.ts';

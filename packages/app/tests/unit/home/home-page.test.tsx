@@ -240,6 +240,18 @@ describe('the count of what needs the person', () => {
     ).toEqual({ count: 3, reading: false, failed: ['requests'] });
   });
 
+  test('lines that stand while more is read, or from an old answer, are counted and hold the all-clear back', () => {
+    expect(
+      totalOf(
+        new Map<string, NeedsAnswer>([
+          ['a', { drawn: 1, reading: true }],
+          ['b', { drawn: 0, failed: 'sign-ins' }],
+          ['c', { drawn: 2, asks: 2 }],
+        ]),
+      ),
+    ).toEqual({ count: 3, reading: true, failed: ['sign-ins'] });
+  });
+
   test('one that should speak and has not is never "none", and its own word wins', () => {
     const expected = new Map<string, NeedsAnswer>([
       ['a', undefined],
