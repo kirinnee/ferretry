@@ -246,6 +246,26 @@ describe('the order', () => {
     expect(run.verdict.table).not.toContain('server full');
   });
 
+  test('the old way (FY_READY_SERIAL) runs each part only after the one before it ended', async () => {
+    const flag = join(mkdtempSync(join(tmpdir(), 'ready-serial-')), 'first-ended');
+    const parts: Part[] = [
+      part('preflight', `sleep 0.3; echo "✅ READY"; : > ${flag}`, { mustSay: /✅ READY/u }),
+      part('tsc', `test -f ${flag}`),
+      part('knip', `test -f ${flag}`),
+    ];
+    const serial = await runParts(parts, { ...rig(), serial: true });
+    expect(serial.verdict.ok).toBe(true);
+    const beside = await runParts(
+      parts.map(p =>
+        p.id === 'preflight'
+          ? { ...p, command: sh(`sleep 0.3; echo "✅ READY"; rm -f ${flag}.2`) }
+          : { ...p, command: sh(`test ! -f ${flag}.2`) },
+      ),
+      rig(),
+    );
+    expect(beside.verdict.ok).toBe(true);
+  });
+
   test('two checks at once on one machine make their own log folders', async () => {
     const root = mkdtempSync(join(tmpdir(), 'ready-two-'));
     const [a, b] = await Promise.all([

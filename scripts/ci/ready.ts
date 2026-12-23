@@ -278,6 +278,8 @@ export interface RunOptions {
   /** How long between two looks. */
   readonly lookMs: number;
   readonly log: (line: string) => void;
+  /** The old way, for the comparison only: each part waits for the one before it (preflight, then tsc, then knip, then SIT). */
+  readonly serial?: boolean;
 }
 
 export interface Run {
@@ -355,7 +357,44 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
     );
   };
 
+  const finish = (): Run => {
+    const verdict = judge(parts, results);
+    for (const id of verdict.red)
+      options.log(
+        `\n──── ${id}: the end of its log (${join(dir, `${id}.log`)}${results.has(id) ? '' : ', never ran'})\n${tail(join(dir, `${id}.log`), id === 'preflight' ? 160 : 60)}`,
+      );
+    const seconds = Math.round((Date.now() - started) / 1000);
+    writeFileSync(join(dir, 'verdict.txt'), `${verdict.last}\n`);
+    const logOf = (id: string): string => {
+      try {
+        return readFileSync(join(dir, `${id}.log`), 'utf8');
+      } catch {
+        return '';
+      }
+    };
+    return {
+      dir,
+      verdict,
+      loadMax,
+      seconds,
+      notJudged: results.has('preflight') ? notJudgedOf(logOf('preflight')) : [],
+      sitSkipped: results.has('sit')
+        ? logOf('sit')
+            .split('\n')
+            .filter(line => line.startsWith('(skip)'))
+        : [],
+    };
+  };
+
   const first = parts.find(part => part.start === 'now');
+  if (options.serial === true) {
+    // One after the other, in the order of the table: the way the check was run before this script.
+    for (const part of parts) {
+      launch(part, undefined);
+      await running.get(part.id);
+    }
+    return finish();
+  }
   const t0 = Date.now();
   if (first !== undefined) launch(first, undefined);
   let sawFull = false;
@@ -380,33 +419,7 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
   }, options.lookMs);
   await Promise.all(running.values());
   clearInterval(sampler);
-
-  const verdict = judge(parts, results);
-  for (const id of verdict.red)
-    options.log(
-      `\n──── ${id}: the end of its log (${join(dir, `${id}.log`)}${results.has(id) ? '' : ', never ran'})\n${tail(join(dir, `${id}.log`), id === 'preflight' ? 160 : 60)}`,
-    );
-  const seconds = Math.round((Date.now() - started) / 1000);
-  writeFileSync(join(dir, 'verdict.txt'), `${verdict.last}\n`);
-  const logOf = (id: string): string => {
-    try {
-      return readFileSync(join(dir, `${id}.log`), 'utf8');
-    } catch {
-      return '';
-    }
-  };
-  return {
-    dir,
-    verdict,
-    loadMax,
-    seconds,
-    notJudged: results.has('preflight') ? notJudgedOf(logOf('preflight')) : [],
-    sitSkipped: results.has('sit')
-      ? logOf('sit')
-          .split('\n')
-          .filter(line => line.startsWith('(skip)'))
-      : [],
-  };
+  return finish();
 };
 
 const main = async (): Promise<number> => {
@@ -425,6 +438,7 @@ const main = async (): Promise<number> => {
     load: () => loadavg()[0] ?? 0,
     lookMs: 15_000,
     log: line => console.log(line),
+    serial: process.env.FY_READY_SERIAL === '1',
   });
   console.log(`\n${run.verdict.table}`);
   if (run.sitSkipped.length > 0)
