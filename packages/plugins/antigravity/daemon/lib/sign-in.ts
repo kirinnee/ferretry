@@ -58,7 +58,12 @@ type Stage =
   | { readonly stage: 'idle' };
 
 const FAILED = (reason: string, remedy: string): Stage => ({ stage: 'failed', reason, remedy });
-const AT_A_TERMINAL = 'Sign in at a terminal on this machine: agy';
+/** The way out at a terminal, with the program's own path: Ferretry's copy is on no `PATH`, so a bare `agy` would not be found there. */
+const atATerminal = (binary: string): string => `Sign in at a terminal on this machine: ${binary}`;
+/** The start failed because `script` (the pseudo-terminal) is not there: some Fedora machines come without it. */
+const isScriptMissing = (error: unknown): boolean =>
+  error instanceof Error &&
+  ((error as { readonly code?: unknown }).code === 'ENOENT' || /executable not found in \$PATH/iu.test(error.message));
 
 export class AntigravitySignInFlow {
   readonly #ports: SignInPorts;
@@ -66,6 +71,8 @@ export class AntigravitySignInFlow {
   #child: SignInChild | undefined;
   #tail = '';
   #pressed = false;
+  /** The program of the running sign-in, for the sentence that sends a person to a terminal. */
+  #binary = '';
   #cancelTimers: (() => void)[] = [];
 
   constructor(ports: SignInPorts) {
@@ -105,17 +112,23 @@ export class AntigravitySignInFlow {
       return this.view();
     }
     if (found.version !== SIGN_IN_SCREEN_VERSION) {
-      this.#stage = FAILED(ANTIGRAVITY_SCREEN_CHANGED, AT_A_TERMINAL);
+      this.#stage = FAILED(ANTIGRAVITY_SCREEN_CHANGED, atATerminal(found.binary));
       return this.view();
     }
+    this.#binary = found.binary;
     const expiresAt = addDuration(instantFromEpochMs(this.#ports.nowMs()), milliseconds(ANTIGRAVITY_SIGN_IN_WINDOW_MS));
     this.#stage = { stage: 'starting', expiresAt };
     this.#tail = '';
     this.#pressed = false;
     try {
       this.#child = await this.#ports.spawn(found.binary, chunk => this.#onOutput(chunk));
-    } catch {
-      this.#stage = FAILED('Antigravity could not be started here', AT_A_TERMINAL);
+    } catch (error) {
+      this.#stage = isScriptMissing(error)
+        ? FAILED(
+            'This sign-in needs the small program "script", and this computer has none',
+            'Install it (Fedora: sudo dnf install util-linux-script), then try again.',
+          )
+        : FAILED('Antigravity could not be started here', atATerminal(found.binary));
       return this.view();
     }
     const child = this.#child;
@@ -182,7 +195,7 @@ export class AntigravitySignInFlow {
         this.#pressed = true;
         this.#child.write('\r');
       } else if (screen.kind === 'menu-changed') {
-        this.#finish(FAILED(ANTIGRAVITY_SCREEN_CHANGED, AT_A_TERMINAL));
+        this.#finish(FAILED(ANTIGRAVITY_SCREEN_CHANGED, atATerminal(this.#binary)));
       } else if (screen.kind === 'link') {
         this.#stage = { stage: 'awaiting-code', expiresAt: stage.expiresAt, verificationUrl: screen.url };
       }
@@ -191,7 +204,7 @@ export class AntigravitySignInFlow {
 
   #end(child: SignInChild, cause: 'window' | 'screen' | 'unconfirmed' | 'cancelled' | { readonly exit: number }): void {
     if (this.#child !== child) return;
-    this.#finish(endingOf(this.#stage, cause));
+    this.#finish(endingOf(this.#stage, cause, this.#binary));
   }
 
   /** Settles on `next`, stops agy and drops everything held about the run. */
@@ -210,6 +223,7 @@ export class AntigravitySignInFlow {
 function endingOf(
   stage: Stage,
   cause: 'window' | 'screen' | 'unconfirmed' | 'cancelled' | { readonly exit: number },
+  binary: string,
 ): Stage {
   if (cause === 'cancelled') return { stage: 'idle' };
   if (stage.stage === 'signed-in' || stage.stage === 'failed' || stage.stage === 'idle') return stage;
@@ -219,7 +233,7 @@ function endingOf(
       'Start a new sign-in to get a fresh link.',
     );
   }
-  if (cause === 'screen') return FAILED(ANTIGRAVITY_SCREEN_CHANGED, AT_A_TERMINAL);
+  if (cause === 'screen') return FAILED(ANTIGRAVITY_SCREEN_CHANGED, atATerminal(binary));
   if (cause === 'unconfirmed' || stage.stage === 'confirming') {
     return FAILED(
       'Antigravity did not confirm that code',
@@ -231,7 +245,7 @@ function endingOf(
   return stage.stage === 'starting'
     ? FAILED(
         'Antigravity ended before it showed its sign-in screen. Signing in from the app is not ready on macOS yet',
-        AT_A_TERMINAL,
+        atATerminal(binary),
       )
     : FAILED('Antigravity stopped before the sign-in finished', 'Start a new sign-in.');
 }

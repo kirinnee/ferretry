@@ -7,6 +7,7 @@ import {
   type ReplyVoiceSelfTest,
   type ReplyVoiceView,
   type VoiceEngineFailureCode,
+  type VoiceFailure,
   VoiceEngineError,
   type VoiceRuntime,
 } from '../../../contract/index.ts';
@@ -20,6 +21,7 @@ import {
   throwIfCancelled,
   wholeRoles,
 } from '../engine/installer.ts';
+import { detailOf } from '../engine/detail.ts';
 import type { EnginePathsPort, HttpPort, ReplyThread } from '../engine/ports.ts';
 import { NATIVE_ADDON_ROLE, type NativeParts } from '../native/catalog.ts';
 import { asUnavailable, installNativeFirst, NativeUnavailable, reasonOf, type RuntimeKind } from '../native/install.ts';
@@ -66,9 +68,11 @@ const SENTENCES: Record<VoiceEngineFailureCode, string> = {
   hash_mismatch: 'A downloaded voice file was not the file this version expects, so nothing was kept. Try again.',
   write_failed: 'The reply voice could not be saved on this machine. Check its free disk space and try again.',
   no_disk: 'This machine does not have enough free disk space for the reply voice.',
-  no_memory: 'This machine does not have enough free memory to load the reply voice right now.',
+  no_memory:
+    'This machine does not have enough free memory to load the reply voice right now. Close something and try again.',
   cancelled: CANCELLED_SENTENCE,
-  load_failed: 'The reply voice is saved but could not start with these files.',
+  load_failed:
+    'The reply voice is saved but could not start with these files. Try again, or remove it and install again.',
 };
 
 interface Loaded {
@@ -95,7 +99,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
   /** Said beside a working voice after an Install of it was cancelled (cleared by the next Install). */
   private cancelNote: string | undefined;
   private doneBytes = 0;
-  private failure: { code: VoiceEngineFailureCode; sentence: string } | undefined;
+  private failure: VoiceFailure | undefined;
   private selfTest: ReplyVoiceSelfTest | undefined;
   private loaded: Loaded | undefined;
   private loading: Promise<Loaded> | undefined;
@@ -162,32 +166,45 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     return total;
   }
 
+  /** Why the fast native engine is not the one that runs, when it was tried and failed here. */
+  private nativeWhy(): string | undefined {
+    return this.nativeFailure === undefined
+      ? undefined
+      : `The fast native engine could not start on ${this.parts.machine()} (${this.nativeFailure})`;
+  }
+
+  /** What runs, as ONE quiet sentence with no engine failure text in it; the raw reason is `detail` (behind the (i)) and in the log. */
   private runtimeOf(kind: RuntimeKind, upgradeBytes: number | undefined): VoiceRuntime {
     const machine = this.parts.machine();
+    const stopped = this.stops.latest;
     if (kind === 'native') {
       const threads = this.parts.native?.threads() ?? 1;
       return {
         kind,
         threads,
         sentence:
-          this.stops.latest !== undefined
-            ? `The fast native engine stopped on ${machine}: ${this.stops.latest}. It starts again the next time the voice is needed.`
-            : `The fast native engine is running it on ${machine}, on up to ${threads} ${threads === 1 ? 'thread' : 'threads'}.`,
+          stopped !== undefined
+            ? `The voice stopped on ${machine} for a moment. It starts again the next time it is needed.`
+            : `The voice works on ${machine}, with the fast engine.`,
+        ...detailOf([
+          stopped === undefined ? undefined : `The fast native engine stopped: ${stopped}`,
+          `The fast native engine runs on up to ${threads} ${threads === 1 ? 'thread' : 'threads'}.`,
+        ]),
       };
     }
     const native = this.parts.native;
-    const why =
+    const reason =
       native === undefined
-        ? 'The built-in engine is running it.'
+        ? undefined
         : native.target === undefined
-          ? `There is no native engine for ${native.platform}, so ${machine} runs it on the slower built-in engine.`
-          : this.nativeFailure !== undefined
-            ? `The fast native engine could not start on ${machine} (${this.nativeFailure}), so it runs on the slower built-in engine.`
-            : `${machine} runs it on the slower built-in engine. The fast native engine can be installed in its place.`;
+          ? `There is no native engine for ${native.platform}`
+          : this.nativeWhy();
+    const offer = upgradeBytes === undefined ? '' : ' A faster engine can be installed.';
     return {
       kind,
       threads: 1,
-      sentence: why,
+      sentence: `The voice works on ${machine}, with the built-in engine.${offer}`,
+      ...detailOf([reason]),
       ...(upgradeBytes === undefined ? {} : { upgradeBytes }),
     };
   }
@@ -251,6 +268,11 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
           this.failure = {
             code,
             sentence: code === 'no_disk' && error instanceof Error ? error.message : SENTENCES[code],
+            // What the engine itself said (a library name, a path) waits behind the (i), with why the fast engine is not the one that runs.
+            ...detailOf([
+              error instanceof VoiceEngineError && error.cause === undefined ? undefined : reasonOf(error),
+              this.nativeWhy(),
+            ]),
           };
           this.parts.log.warn('voice.reply.install_failed', { code });
         })

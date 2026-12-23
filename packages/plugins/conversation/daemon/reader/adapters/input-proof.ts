@@ -91,3 +91,18 @@ export function observedInputsOf(
     ? inputs.map(input => ({ ...input, channelSendId }))
     : inputs;
 }
+
+/** The input a user entry proves for a harness that has no observer of its own: its words, exactly as the harness's reader gave them. */
+export function userInputOf(harness: TranscriptHarness, entry: TranscriptEntry): readonly ObservedHumanInput[] {
+  if (entry.role !== 'user' || entry.text === undefined || entry.text.trim() === '') return [];
+  return [
+    {
+      harness,
+      text: entry.text,
+      proof: 'normal-user-record',
+      observedAt: entry.at,
+      proofKey: entry.id,
+      shapeVersion: 1,
+    },
+  ];
+}

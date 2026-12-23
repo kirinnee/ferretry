@@ -8,6 +8,9 @@ import {
   type CloseInput,
   agendaFormProblems,
 } from '@ferretry/core-asks/contract/v2';
+import { displayCallsign } from '@ferretry/core-ferrets/contract';
+import type { Clock } from '@ferretry/kernel/contract';
+import { milliseconds } from '@ferretry/std';
 import { ZodError } from 'zod';
 import type { Question } from '../../../contract/index.ts';
 
@@ -36,6 +39,13 @@ const closeInputOf = (reason: QuestionCloseReason): CloseInput =>
 /** A request id is the act it is: the same act twice is one request, another payload is another id (never a conflict). */
 const requestIdOf = (verb: string, ...parts: readonly unknown[]): string =>
   `q-${verb}-${createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 40)}`;
+
+/** The longest the ferret's name is waited for: a raise is never held up, or failed, by a name that is slow to read. */
+const NAME_WAIT_MS = 1_500;
+
+/** Who the card says is waiting: the ferret's name as a person reads it, else no name (never the ferret's id). */
+const waitingWords = (name: string | undefined): string =>
+  `${displayCallsign(name?.trim()) || 'This ferret'} is waiting on your answer.`;
 
 const MAX_SUBJECT = 240;
 const MAX_CONTEXT = 8_000;
@@ -117,6 +127,16 @@ export class QuestionAsks {
   readonly #waiting = new Set<string>();
 
   /**
+   * The questions whose raise is reading the ferret's name right now. A close takes its question out, so the raise that
+   * was waiting finds itself gone and raises nothing; of two raises of one question at once, the first to finish takes it
+   * and the other drops. Nothing outlives the wait.
+   */
+  readonly #naming = new Set<QuestionEntry>();
+
+  /** The reconcile passes running now, each holding the questions closed since it began. */
+  readonly #passes = new Set<Set<QuestionEntry>>();
+
+  /**
    * `refused` hears a raise the board refused, once. `permanent`: the question itself is wrong, so it is dropped (the
    * same question would be refused again). `for-now`: the board is full or busy, so the raise stays owed and is asked
    * again by {@link retryWaiting} when the board changes. An Asks that could not be reached is neither: it stays owed
@@ -126,7 +146,24 @@ export class QuestionAsks {
     private readonly asks: QuestionAsksPort,
     private readonly refused: (ferret: string, error: unknown, outcome: 'permanent' | 'for-now') => void = () =>
       undefined,
+    /** The ferret's name as Ferrets lists it, or `undefined` when it has none: only the card's words use it. */
+    private readonly nameOf: (ferret: string) => Promise<string | undefined> = async () => undefined,
+    /** Bounds the name's wait. */
+    private readonly clock: Pick<Clock, 'after'> = { after: () => () => undefined },
   ) {}
+
+  /** The ferret's name, or `undefined`: a name that cannot be read (an error, or slower than {@link NAME_WAIT_MS}) is no name. */
+  async #name(ferret: string): Promise<string | undefined> {
+    let cancel: () => void = () => undefined;
+    try {
+      const late = new Promise<undefined>(resolve => {
+        cancel = this.clock.after(milliseconds(NAME_WAIT_MS), () => resolve(undefined));
+      });
+      return await Promise.race([this.nameOf(ferret).catch((): undefined => undefined), late]);
+    } finally {
+      cancel();
+    }
+  }
 
   /**
    * The question is open: its card is on the Agenda (once). Throws when Asks could not be reached; the raise is then
@@ -139,11 +176,15 @@ export class QuestionAsks {
       // The stored file's proof of its transcript is the daemon's own; the card carries the question only.
       const { transcript: _proof, conversation: _conversation, ...shown } = question;
       const fields = questionFields(question);
+      this.#naming.add(entry);
+      const name = await this.#name(ferret);
+      // Answered or withdrawn while the name was read (or another raise of it took the turn): no card is raised here.
+      if (!this.#naming.delete(entry)) return;
       const raise = {
         kind: fields === undefined ? ('reply' as const) : ('form' as const),
         ...(fields === undefined ? {} : { fields: [...fields] }),
         title: subjectOf(shown.text),
-        why: `${ferret} is waiting on your answer.`,
+        why: waitingWords(name),
         howToResolve: 'Answer the question here or in the ferret’s chat; the answer is typed into its own form.',
         ...(shown.text.trim() === '' ? {} : { context: shown.text.slice(0, MAX_CONTEXT) }),
         urgency: 2,
@@ -184,6 +225,8 @@ export class QuestionAsks {
   }
 
   async #closeEntry(entry: QuestionEntry, reason: QuestionCloseReason): Promise<void> {
+    this.#naming.delete(entry);
+    for (const pass of this.#passes) pass.add(entry);
     // Whatever was owed to raise for it is moot now.
     this.#owed.delete(`raise:${entry}`);
     this.#waiting.delete(`raise:${entry}`);
@@ -223,6 +266,8 @@ export class QuestionAsks {
   /** Tries again what failed before; cheap (nothing is read) when nothing is owed. A failure stays owed. */
   async settle(): Promise<void> {
     for (const [key, owed] of [...this.#owed]) {
+      // Closed (or replaced by a newer failure) while an earlier one in this pass was waiting: it is no longer owed.
+      if (this.#owed.get(key) !== owed) continue;
       // A board that said "full" is asked again when it changes, not on every look.
       if (this.#waiting.has(key)) continue;
       try {
@@ -265,6 +310,17 @@ export class QuestionAsks {
    * cannot be read or a raise cannot be made; a card that cannot be closed is owed (see {@link settle}) and the pass goes on.
    */
   async reconcile(stored: ReadonlyMap<string, Question>): Promise<void> {
+    // The questions closed while this pass runs are over: the pass never raises them (it read them as stored earlier).
+    const closedDuring = new Set<QuestionEntry>();
+    this.#passes.add(closedDuring);
+    try {
+      await this.#reconcile(stored, closedDuring);
+    } finally {
+      this.#passes.delete(closedDuring);
+    }
+  }
+
+  async #reconcile(stored: ReadonlyMap<string, Question>, closedDuring: ReadonlySet<QuestionEntry>): Promise<void> {
     const wanted = new Set<string>();
     for (const [ferret, question] of stored) wanted.add(questionEntry(ferret, question.toolUseId));
     for (const ask of await this.#openCards()) {
@@ -276,6 +332,7 @@ export class QuestionAsks {
         // Owed by `#closeEntry`: the next settle closes it; the rest of the pass is not held up by one card.
       }
     }
-    for (const [ferret, question] of stored) await this.raise(ferret, question);
+    for (const [ferret, question] of stored)
+      if (!closedDuring.has(questionEntry(ferret, question.toolUseId))) await this.raise(ferret, question);
   }
 }
