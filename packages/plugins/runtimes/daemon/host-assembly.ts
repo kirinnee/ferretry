@@ -339,6 +339,8 @@ export function hostMcpSource(
 export function fleetHost(
   kernel: Pick<KernelPorts, 'roots' | 'paths' | 'clock'>,
   commands: AdapterHost['commands'] = { which: () => undefined },
+  /** Told once when a claim of a process that has ended is taken over (the daemon logs it as a warning). */
+  claimTakenOver: (sentence: string) => void = () => undefined,
 ): {
   readonly host: AdapterHost;
   readonly directory: string;
@@ -346,6 +348,8 @@ export function fleetHost(
   const fleet = kernel.roots.root('fleet');
   const directory = fleetDirectory(fleet);
   const userHome = kernel.paths.home();
+  // When this process started: a claim of a process that has ended is taken over only after it has run a while (apply-claim.ts).
+  const startedMs = kernel.clock.nowMs();
   const skillLinks = new SkillLinks(kernel.roots, { userHome, harnessHomes: harnessHomesOf(userHome) });
   const followed = skillLinks.mounts();
   const disk = new FleetDisk({
@@ -378,7 +382,13 @@ export function fleetHost(
       disk,
       skillLinks,
       now: () => kernel.clock.nowMs(),
-      claimFor: manifestPath => applyClaimFor(disk, manifestPath, { now: () => kernel.clock.nowMs(), sleep }),
+      claimFor: manifestPath =>
+        applyClaimFor(disk, manifestPath, {
+          now: () => kernel.clock.nowMs(),
+          sleep,
+          startedMs,
+          reaped: claimTakenOver,
+        }),
     },
   };
 }
@@ -446,7 +456,7 @@ export function fileAssembly(
     () => ctx.kernel.clock.nowMs(),
   );
   const installed = (): readonly HarnessKind[] => INSTALLABLE.filter(harness => commands.which(harness) !== undefined);
-  const { host, directory } = fleetHost(ctx.kernel, commands);
+  const { host, directory } = fleetHost(ctx.kernel, commands, sentence => ctx.kernel.log.warn(sentence));
   const home = directory.slice(0, directory.lastIndexOf('/'));
   const configDirectory = configDirectoryOf(home);
   const primeCommands = async (model: AccountModel | undefined): Promise<void> => {
