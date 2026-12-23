@@ -190,7 +190,8 @@ export function layoutTree(
     } else slot.set(top.id, slot.get(children[0] as string) as number);
   }
   const isMore = (id: string): boolean => nodes.get(id)?.more !== undefined;
-  if (direction === 'down') return downward(order, depthOf, chips, isMore, kids, wanted.size - drawn.size);
+  if (direction === 'down')
+    return downward(order, depthOf, chips, isMore, kids, wanted.size - drawn.size, depthOf.get(here ?? '') ?? 0);
   // A column is as wide as what stands in it: the chain above is chips, the rest cards.
   const columns = Math.max(...order.map(id => depthOf.get(id) ?? 0)) + 1;
   const colX: number[] = [];
@@ -249,7 +250,8 @@ export function layoutTree(
 /**
  * THE SAME TREE DRAWN DOWNWARDS, for a narrow canvas: one card under the other in tree order, each level stepped in by `INDENT`, the
  * rail running down the left of a parent's children and a short tick into each card. The ferrets above are chips in the lines over
- * "you are here".
+ * "you are here"; they and "you are here" stand at the left edge, NOT stepped in (the levels count from "you are here"), so the deepest
+ * levels keep room on a 390 px screen.
  */
 function downward(
   order: readonly string[],
@@ -258,6 +260,7 @@ function downward(
   isMore: (id: string) => boolean,
   kids: (id: string) => readonly string[],
   cut: number,
+  hereDepth: number,
 ): TreeLayout {
   let cursor = PAD;
   const laid = order.map((id): LaidNode => {
@@ -271,7 +274,7 @@ function downward(
       more,
       w: chip || more ? CHIP_W : CARD_W,
       h: chip || more ? CHIP_H : CARD_H,
-      x: PAD + Math.min(depth, MAX_INDENT_LEVELS) * INDENT,
+      x: PAD + Math.min(Math.max(0, depth - hereDepth), MAX_INDENT_LEVELS) * INDENT,
       y: cursor,
     };
     cursor += node.h + ROW_GAP;
@@ -287,9 +290,19 @@ function downward(
     const last = children[children.length - 1];
     if (last === undefined) continue;
     const railX = parent.x + INDENT / 2;
-    rails.push({ from: parent.id, d: `M${railX} ${parent.y + parent.h}V${last.y + last.h / 2}` });
+    // A child that stands as far left as its parent (the chain of ferrets above, then "you are here"): an arrow straight down into it.
+    const stepped = children.filter(child => child.x > railX);
+    if (stepped.length > 0)
+      rails.push({ from: parent.id, d: `M${railX} ${parent.y + parent.h}V${last.y + last.h / 2}` });
     for (const child of children)
-      links.push({ from: parent.id, to: child.id, d: `M${railX} ${child.y + child.h / 2}H${child.x - 1}` });
+      links.push({
+        from: parent.id,
+        to: child.id,
+        d:
+          child.x > railX
+            ? `M${railX} ${child.y + child.h / 2}H${child.x - 1}`
+            : `M${railX} ${parent.y + parent.h}V${child.y - 1}`,
+      });
   }
   return {
     nodes: laid,

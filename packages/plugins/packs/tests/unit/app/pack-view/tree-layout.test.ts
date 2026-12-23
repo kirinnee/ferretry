@@ -391,6 +391,11 @@ describe('the same tree drawn downwards, for a narrow canvas', () => {
     ]);
     const chip = laid.nodes[0] as { y: number; h: number; w: number };
     expect([chip.h, chip.w]).toEqual([CHIP_H, CHIP_W]);
+    // The ferrets above and "you are here" all stand at the left edge; the levels step in from "you are here".
+    const x = (id: string) => (laid.nodes.find(node => node.id === id) as { x: number }).x;
+    expect([x('f-ada'), x('f-bea'), x('f-mara'), x('f-tobi')]).toEqual([16, 16, 16, 16 + INDENT]);
+    // ...and a chip's link is an arrow straight down into the next one, not a tick that points back over it.
+    expect(laid.links.find(link => link.to === 'f-bea')?.d).toMatch(/^M\d+ [\d.]+V[\d.]+$/u);
     expect(layoutTree(above.root, above.nodes, new Set(above.nodes.keys()), 3, above.here, 'down').cut).toBe(4);
     // A deep chain stops stepping in after six levels, so a card never leaves the phone's width for ever.
     const deep = Array.from({ length: 12 }, (_, index) => `d${index}`);

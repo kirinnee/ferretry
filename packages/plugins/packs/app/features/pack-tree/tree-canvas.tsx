@@ -115,7 +115,8 @@ export function TreeCanvas({
   layoutRef.current = layout;
   const size = useCallback((): Size => {
     const box = frame.current?.getBoundingClientRect();
-    return { width: box?.width ?? 0, height: box?.height ?? height };
+    // The height is the state (what the frame is drawn at next), never the DOM's, which still shows the last drawing's.
+    return { width: box?.width ?? 0, height };
   }, [height]);
   // HEIGHT: a wide canvas is the window minus what stands above it (at least 420 px) and no taller than the tree itself; a phone's is at most
   // 60 % of the window, so a strip of page is always left to hold.
@@ -191,7 +192,9 @@ export function TreeCanvas({
   };
 
   // FOLDING keeps the pressed card where it is on the screen.
-  const hold = useRef<{ id: string; x: number; y: number; before?: ReadonlySet<string> } | undefined>(undefined);
+  const hold = useRef<{ id: string; x: number; y: number; before?: ReadonlySet<string>; chip?: string } | undefined>(
+    undefined,
+  );
   const toggle = useCallback(
     (id: string): void => {
       // Unfolding the waiting ones holds the parent they hang from, not the chip that is about to go.
@@ -205,7 +208,14 @@ export function TreeCanvas({
           : new Set(layoutRef.current.nodes.map(candidate => candidate.id));
       userMoved.current = true;
       if (node !== undefined)
-        hold.current = { id: holding, x: node.x, y: node.y, ...(before === undefined ? {} : { before }) };
+        hold.current = {
+          id: holding,
+          x: node.x,
+          y: node.y,
+          ...(before === undefined ? {} : { before }),
+          // Folding the waiting ones again brings the chip itself into view (and keeps the focus on it).
+          ...(folded?.open === true ? { chip: id } : {}),
+        };
       onToggle(id);
     },
     [onToggle, nodes],
@@ -216,11 +226,11 @@ export function TreeCanvas({
     hold.current = undefined;
     const node = layout.nodes.find(candidate => candidate.id === held.id);
     if (node === undefined) return;
-    const child = layout.links.find(
-      link => link.from === held.id && (held.before === undefined || !held.before.has(link.to)),
-    )?.to;
+    const child =
+      held.chip ??
+      layout.links.find(link => link.from === held.id && (held.before === undefined || !held.before.has(link.to)))?.to;
     // The chip that had the focus is gone: the first ferret it folded in has it now.
-    if (held.before !== undefined && child !== undefined)
+    if ((held.before !== undefined || held.chip !== undefined) && child !== undefined)
       frame.current
         ?.querySelector<HTMLElement>(`[data-pack-node="${CSS.escape(child)}"]`)
         ?.focus({ preventScroll: true });

@@ -851,3 +851,24 @@ describe('a canvas whose width settles after the first drawing', () => {
     }
   });
 });
+
+describe('folding the waiting ferrets again', () => {
+  it('brings the chip into view and keeps the focus on it', async () => {
+    const tail = (open: boolean) => {
+      const nodes = new Map(tree.nodes);
+      const mara = nodes.get('f-mara') as { member: never; children: string[] };
+      nodes.set('f-mara', { ...mara, children: ['f-tobi', 'more:f-mara'] } as never);
+      nodes.set('more:f-mara', {
+        member: tree.nodes.get('f-odo')?.member as never,
+        children: [],
+        more: { count: 3, word: 'waiting', parent: 'f-mara', open },
+      });
+      return nodes;
+    };
+    const open = new Set(['f-mara']);
+    view = await mount(canvas({ nodes: tail(true), open }));
+    await click(parts(view).card('more:f-mara'));
+    await view.render(canvas({ nodes: tail(false), open }));
+    expect(document.activeElement).toBe(parts(view).card('more:f-mara'));
+  });
+});
