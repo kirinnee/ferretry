@@ -113,9 +113,13 @@ export class StartLine {
     return this.order.filter(each => each.parent === lead).map(each => each.id);
   }
 
-  /** Every waiting ferret, oldest first, with its lead when it has one. */
-  entries(): readonly { readonly id: FerretId; readonly parent?: FerretId }[] {
-    return this.order.map(each => ({ id: each.id, ...(each.parent === undefined ? {} : { parent: each.parent }) }));
+  /** Every waiting ferret, oldest first, with when it began to wait (its queue file's `since`) and its lead when it has one. */
+  entries(): readonly { readonly id: FerretId; readonly since: string; readonly parent?: FerretId }[] {
+    return this.order.map(each => ({
+      id: each.id,
+      since: each.since,
+      ...(each.parent === undefined ? {} : { parent: each.parent }),
+    }));
   }
 
   /** Every waiting ferret that has a lead, oldest first (the sweep that stops those whose lead is gone). */

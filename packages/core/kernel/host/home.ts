@@ -1,24 +1,25 @@
 import type { Instant } from '@ferretry/std';
-import { BEFORE_SUFFIX, decideHome, HOME_FORMAT, type HomeDecision, type HomeProbe } from '../contract/home.ts';
+import {
+  BEFORE_SUFFIX,
+  decideHome,
+  HOME_FORMAT,
+  HOME_SCAFFOLDING_FOLDERS,
+  type HomeDecision,
+  type HomeProbe,
+  scanHomeEntries,
+} from '../contract/home.ts';
 import type { HostFs } from './adapters/node-fs.ts';
 
-/**
- * Reads what is at `FY_HOME` for `decideHome` (§9.3). Touches nothing. `underLock`: asked again once the home lock is
- * held, when a `run/` holding nothing but that lock is this daemon's own and does not make the home "not empty".
- */
-export async function probeHome(fs: HostFs, home: string, underLock = false): Promise<HomeProbe> {
+/** Reads what is at `FY_HOME` for `decideHome` (§9.3). Touches nothing. */
+export async function probeHome(fs: HostFs, home: string): Promise<HomeProbe> {
   try {
     const info = await fs.lstat(home);
     if (info === undefined) return { kind: 'missing' };
     if (info.kind !== 'directory') return { kind: 'io-error', message: 'it is not a folder' };
     const entries = await fs.list(home);
-    const onlyLock =
-      underLock &&
-      entries.length === 1 &&
-      entries[0] === 'run' &&
-      (await fs.list(`${home}/run`)).every(entry => entry === 'daemon.lock');
-    if (entries.length === 0 || onlyLock) return { kind: 'empty' };
-    if (!entries.includes('home.json')) return { kind: 'no-home-json' };
+    if (entries.length === 0) return { kind: 'empty' };
+    if (!entries.includes('home.json'))
+      return { kind: 'no-home-json', entries: await scanHomeEntries(fs, home, entries) };
     return { kind: 'home-json', text: await fs.readText(`${home}/home.json`) };
   } catch (error) {
     return { kind: 'io-error', message: error instanceof Error ? error.message : 'unknown error' };
@@ -86,13 +87,13 @@ async function ensureLogs(fs: HostFs, home: string): Promise<'present' | 'made' 
  */
 export async function openHome(fs: HostFs, home: string, createdBy: string, now: Instant): Promise<HomeOutcome> {
   // Decided again under the home lock: the reading before it is stale the moment another daemon sets the home up.
-  const decision = decideHome(home, await probeHome(fs, home, true));
+  const decision = decideHome(home, await probeHome(fs, home));
   if (decision.kind === 'refuse') return { kind: 'refused', decision };
   const created = decision.kind === 'create';
   if (created) {
     await fs.mkdirp(home, 0o700);
-    for (const folder of ['config', 'state', 'state/kernel', 'run', 'logs'])
-      await fs.mkdirp(`${home}/${folder}`, 0o700);
+    // `HOME_SCAFFOLDING_FOLDERS`: a boot killed before `home.json` leaves these (and the lock), and the next boot reads that as empty.
+    for (const folder of HOME_SCAFFOLDING_FOLDERS) await fs.mkdirp(`${home}/${folder}`, 0o700);
     await fs.writeAtomic(
       `${home}/home.json`,
       `${JSON.stringify({ format: HOME_FORMAT, createdBy, createdAt: now }, null, 2)}\n`,

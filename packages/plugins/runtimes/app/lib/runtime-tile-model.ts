@@ -10,7 +10,7 @@
  */
 
 import type { AccountPickerOption } from './daemon-picker-model.ts';
-import { type QuotaPart, quotaParts } from './quota-text.ts';
+import { leftRank } from './login-left.ts';
 
 /** When the login's limit lifts, in epoch milliseconds; `null` when the reading names no time. */
 export const limitLiftsAt = (quota: NonNullable<AccountPickerOption['quota']>): number | null => {
@@ -88,38 +88,39 @@ export const noneCanStartLine = (
     : `No runtime can start now. The first one is back at ${timeOf(back)}.`;
 };
 
-const isWindow = (part: QuotaPart): boolean => /^(5h|wk) \d+%$/u.test(part.text);
-
 /** What a tile says in place of its figures when the reading behind them is too old to trust. */
 export const OLD_READING = 'Quota reading is old';
 
-/**
- * The quota facts under a usable runtime's name; the windows say once, after the last, that they are what was USED. `old` (see
- * `readingIsOld`) says only that the reading is old, muted: never "at limit", never figures that may be wrong.
- */
-export const tileFacts = (option: AccountPickerOption, now: number, old = false): readonly QuotaPart[] => {
-  if (old) return [{ text: OLD_READING, tone: 'muted' }];
-  // A limit that has lifted is not news any more: a tile that can be chosen never says "at limit".
-  const parts = quotaParts(option.quota, now).filter(part => part.text !== 'at limit');
-  const last = parts.findLastIndex(isWindow);
-  return parts.map((part, index) => (index === last ? { ...part, text: `${part.text} used` } : part));
+/** The one line that stands for the runtimes that cannot be chosen: "5 need setup", "4 need setup, 1 out of quota". */
+export const foldedWords = (folded: readonly AccountPickerOption[]): string => {
+  const spent = folded.filter(option => option.quota?.atLimit === true && option.quota.authOk !== false).length;
+  const setup = folded.length - spent;
+  return [
+    ...(setup === 0 ? [] : [`${String(setup)} ${setup === 1 ? 'needs' : 'need'} setup`]),
+    ...(spent === 0 ? [] : [`${String(spent)} out of quota`]),
+  ].join(', ');
 };
 
 /**
- * The order tiles are drawn in: the usable first, else the daemon's own order. `held` is the order already on screen: it is
+ * The order tiles are drawn in: the usable first, the one with the most left before the others (a tie keeps the daemon's own
+ * order), then the rest. `held` is the order already on screen: it is
  * kept as it is (a runtime that runs out while somebody looks greys in place), and a runtime new since then goes last.
  */
 export const tileOrder = (
   options: readonly AccountPickerOption[],
   usable: (option: AccountPickerOption) => boolean,
   held: readonly string[],
+  now: number,
 ): readonly string[] => {
   const present = new Set(options.map(option => option.wrapper));
   const kept = held.filter(wrapper => present.has(wrapper));
   const fresh = options.filter(option => !kept.includes(option.wrapper));
   return [
     ...kept,
-    ...fresh.filter(usable).map(option => option.wrapper),
+    ...fresh
+      .filter(usable)
+      .toSorted((left, right) => leftRank(right.quota, now) - leftRank(left.quota, now))
+      .map(option => option.wrapper),
     ...fresh.filter(option => !usable(option)).map(option => option.wrapper),
   ];
 };

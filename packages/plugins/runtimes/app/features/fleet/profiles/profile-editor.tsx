@@ -1,5 +1,7 @@
 /**
- * Build or edit a profile as a bag of components (R5): the library on the left, the profile's
+ * Build or edit a profile (R5). The first view is plain sections (`profile-sections.tsx`): Model,
+ * Instructions, Tools, Settings and hooks, each with one Add and a Remove on every row. Under the
+ * "Order, and what wins" fold sits the bag of components: the library on the left, the profile's
  * contents on the right as ONE sortable list, and a Resolved view of what it all comes to.
  *
  * - **Add:** drag a library row in (dropped where the line shows), or press its Add — on a phone, the
@@ -26,6 +28,7 @@ import { FileCode2, Plus, X } from 'lucide-react';
 import { type DragEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import type { LiveRuntimesClient, RuntimesClient } from '../../../lib/client.ts';
 import { UnsavedHint } from '@ferretry/app';
+import { Fold } from '@ferretry/app/ui';
 import { Button } from '../../../ui.ts';
 import type { AccountCatalog } from '../components/account-catalog.ts';
 import { CatalogNote, ComponentBadges, Hint } from '../components/catalog-ui.tsx';
@@ -42,15 +45,20 @@ import {
   libraryItems,
   moveBefore,
   moveBy,
+  orderSummary,
   overrideChips,
   type ProfileItem,
+  type ProfileSectionDef,
   profileChange,
   profileNameProblem,
   removeAt,
   resolvedHarnesses,
   sameContents,
   scopeWord,
+  sectionViews,
+  winLines,
 } from './profile-model.ts';
+import { ProfileSections } from './profile-sections.tsx';
 import { harnessName } from '../../../../contract/harness-words.ts';
 
 /** What a file editor is handed: the file's path under `config/`, and how to tell the editor it closed or saved. */
@@ -171,6 +179,8 @@ export function ProfileEditor(props: ProfileEditorProps) {
   const [refusal, setRefusal] = useState<string | null>(null);
   const [said, setSaid] = useState('');
   const [picking, setPicking] = useState(false);
+  // A section's Add opens the picker narrowed to that section; the fold's own Add keeps the library's filter.
+  const [sectionFilter, setSectionFilter] = useState<LibraryFilter | null>(null);
   const [yaml, setYaml] = useState(false);
   const [dragging, setDragging] = useState<Drag | null>(null);
   const [dropBefore, setDropBefore] = useState<number | null>(null);
@@ -188,6 +198,7 @@ export function ProfileEditor(props: ProfileEditorProps) {
   const harnesses = resolvedHarnesses(scope.scope, resolved ?? []);
   const harnessShown =
     shownHarness !== null && harnesses.includes(shownHarness) ? shownHarness : (harnesses[0] as CatalogHarness);
+  const views = sectionViews(items, library);
   const dirty = !sameContents(contents, saved);
   const nameProblem = profile === undefined ? profileNameProblem(name, catalog.profiles.profiles) : undefined;
   const daemonRefusal = preview.kind === 'ready' ? preview.view.refusal : undefined;
@@ -274,6 +285,12 @@ export function ProfileEditor(props: ProfileEditorProps) {
     });
   };
 
+  const addTo = (section: ProfileSectionDef): void => {
+    setRefusal(null);
+    setSectionFilter({ query: '', kind: 'all', kinds: section.kinds });
+    setPicking(true);
+  };
+
   const filePath = profile === undefined ? undefined : `profiles/${profile.name}.yaml`;
 
   return (
@@ -300,22 +317,6 @@ export function ProfileEditor(props: ProfileEditorProps) {
           )}
         </label>
       ) : null}
-      <p className="m-0 flex flex-wrap items-center gap-2 text-cell text-fg" data-profile-scope={scope.scope}>
-        Scope:
-        <ComponentBadges
-          badges={[
-            {
-              text: scopeWord(scope.scope),
-              tone: scope.scope === 'generic' ? 'pend' : scope.scope === 'mixed' ? 'warn' : 'accent',
-              ...(scope.scope === 'mixed' ? { warn: true } : {}),
-            },
-          ]}
-        />
-        <span className="text-muted">
-          derived from the contents
-          {harness === undefined ? '' : ` · for a ${harnessName(harness)} login`}
-        </span>
-      </p>
       {refusal === null ? null : (
         <CatalogNote
           tone="warn"
@@ -334,111 +335,149 @@ export function ProfileEditor(props: ProfileEditorProps) {
           <span>Change the contents so it can be saved.</span>
         </CatalogNote>
       )}
-      <div className="fy-split min-w-0">
-        <LibraryPanel
-          items={library}
-          contents={contents}
-          profileLabel={label}
-          filter={filter}
-          onFilter={setFilter}
-          onAdd={item => add(item)}
-          onDragStart={(event, item) => {
-            markDrag(event, item.reference);
-            setDragging({ from: 'library', item });
-          }}
-          onDragEnd={endDrag}
-          removing={dragging?.from === 'contents'}
-          onRemoveDrop={() => {
-            if (dragging?.from === 'contents') remove(dragging.index);
-            endDrag();
-          }}
-        />
-        <section className="kt-panel flex min-w-0 flex-col" aria-label={`Contents of ${label}`} data-profile-box="">
-          <div className="flex min-w-0 flex-wrap items-center gap-2 border-b border-border px-panel py-2">
-            <p className="fy-wide-grow m-0 min-w-0 text-cell text-fg">
-              <span className="font-semibold">{label}</span>{' '}
-              <span className="text-muted">
-                {counted(contents.length, 'item')} · later overrides earlier
-                {preview.kind === 'loading' ? ' · checking…' : ''}
-              </span>
-            </p>
-            <fieldset className="m-0 flex border-0 p-0" aria-label="View">
-              {(['list', 'resolved'] as const).map(each => (
-                <button
-                  key={each}
-                  type="button"
-                  aria-pressed={view === each}
-                  className={`kt-btn kt-btn--sm ${view === each ? 'text-accent' : 'text-muted'}`}
-                  data-variant={view === each ? undefined : 'ghost'}
-                  data-profile-view={each}
-                  onClick={() => setView(each)}
-                >
-                  {each === 'list' ? 'List' : 'Resolved'}
-                </button>
-              ))}
-            </fieldset>
-            <Button
-              type="button"
-              size="sm"
-              variant="primary"
-              className="fy-narrow-only"
-              data-profile-pick=""
-              onClick={() => {
-                setRefusal(null);
-                setPicking(true);
+      <ProfileSections views={views} wins={winLines(items, chips)} onAdd={addTo} onRemove={remove} />
+      {scope.scope === 'mixed' ? (
+        <Hint>This profile mixes Claude-only and Codex-only items, so it can’t be saved. Remove one kind.</Hint>
+      ) : null}
+      <Fold id="profile-order" level={3} title="Order, and what wins" summary={orderSummary(items, chips)}>
+        <div className="flex min-w-0 flex-col gap-3 pb-3">
+          <p className="m-0 flex flex-wrap items-center gap-2 text-cell text-fg" data-profile-scope={scope.scope}>
+            Scope:
+            <ComponentBadges
+              badges={[
+                {
+                  text: scopeWord(scope.scope),
+                  tone: scope.scope === 'generic' ? 'pend' : scope.scope === 'mixed' ? 'warn' : 'accent',
+                  ...(scope.scope === 'mixed' ? { warn: true } : {}),
+                },
+              ]}
+            />
+            <span className="text-muted">
+              derived from the contents
+              {harness === undefined ? '' : ` · for a ${harnessName(harness)} login`}
+            </span>
+          </p>
+          <div className="fy-split min-w-0">
+            <LibraryPanel
+              items={library}
+              contents={contents}
+              profileLabel={label}
+              filter={filter}
+              onFilter={setFilter}
+              onAdd={item => add(item)}
+              onDragStart={(event, item) => {
+                markDrag(event, item.reference);
+                setDragging({ from: 'library', item });
               }}
-            >
-              <Plus size={14} aria-hidden="true" /> Add
-            </Button>
+              onDragEnd={endDrag}
+              removing={dragging?.from === 'contents'}
+              onRemoveDrop={() => {
+                if (dragging?.from === 'contents') remove(dragging.index);
+                endDrag();
+              }}
+            />
+            <section className="kt-panel flex min-w-0 flex-col" aria-label={`Contents of ${label}`} data-profile-box="">
+              <div className="flex min-w-0 flex-wrap items-center gap-2 border-b border-border px-panel py-2">
+                <p className="fy-wide-grow m-0 min-w-0 text-cell text-fg">
+                  <span className="font-semibold">{label}</span>{' '}
+                  <span className="text-muted">
+                    {counted(contents.length, 'item')} · later overrides earlier
+                    {preview.kind === 'loading' ? ' · checking…' : ''}
+                  </span>
+                </p>
+                <fieldset className="m-0 flex border-0 p-0" aria-label="View">
+                  {(['list', 'resolved'] as const).map(each => (
+                    <button
+                      key={each}
+                      type="button"
+                      aria-pressed={view === each}
+                      className={`kt-btn kt-btn--sm ${view === each ? 'text-accent' : 'text-muted'}`}
+                      data-variant={view === each ? undefined : 'ghost'}
+                      data-profile-view={each}
+                      onClick={() => setView(each)}
+                    >
+                      {each === 'list' ? 'List' : 'Resolved'}
+                    </button>
+                  ))}
+                </fieldset>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="primary"
+                  className="fy-narrow-only"
+                  data-profile-pick=""
+                  onClick={() => {
+                    setRefusal(null);
+                    setSectionFilter(null);
+                    setPicking(true);
+                  }}
+                >
+                  <Plus size={14} aria-hidden="true" /> Add
+                </Button>
+              </div>
+              {preview.kind === 'failed' ? (
+                <div className="flex flex-wrap items-center gap-2 px-panel pt-2" data-profile-preview-failed="">
+                  <Hint>{machineName} did not answer, so overrides can’t be shown yet.</Hint>
+                  <Button type="button" size="sm" data-profile-preview-retry="" onClick={retry}>
+                    Try again
+                  </Button>
+                </div>
+              ) : null}
+              <div ref={listRef} className="min-w-0">
+                {view === 'list' ? (
+                  <ContentsList
+                    items={items}
+                    chips={chips}
+                    dropBefore={dropBefore}
+                    onMove={move}
+                    onRemove={remove}
+                    onDragStart={(event, index) => {
+                      markDrag(event, contents[index] as string);
+                      setDragging({ from: 'contents', index });
+                    }}
+                    onDragEnd={endDrag}
+                    onDragOver={(event, index) => {
+                      if (dragging === null) return;
+                      event.preventDefault();
+                      setDropBefore(index);
+                    }}
+                    onDrop={dropOnContents}
+                  />
+                ) : (
+                  <ResolvedTable
+                    entries={contents.length === 0 ? [] : resolved}
+                    harnesses={harnesses}
+                    harness={harnessShown}
+                    onHarness={setShownHarness}
+                  />
+                )}
+              </div>
+            </section>
           </div>
-          {preview.kind === 'failed' ? (
-            <div className="flex flex-wrap items-center gap-2 px-panel pt-2" data-profile-preview-failed="">
-              <Hint>{machineName} did not answer, so overrides can’t be shown yet.</Hint>
-              <Button type="button" size="sm" data-profile-preview-retry="" onClick={retry}>
-                Try again
-              </Button>
+          {filePath === undefined ? null : (
+            <div className="flex min-w-0 flex-wrap items-center gap-2" data-profile-file="">
+              {props.renderFileEditor === undefined ? null : (
+                <Button type="button" size="sm" data-profile-yaml="" onClick={() => setYaml(true)}>
+                  <FileCode2 size={14} aria-hidden="true" /> Edit as YAML
+                </Button>
+              )}
+              <span className="min-w-0 break-all font-mono text-meta text-muted">config/{filePath}</span>
             </div>
-          ) : null}
-          <div ref={listRef} className="min-w-0">
-            {view === 'list' ? (
-              <ContentsList
-                items={items}
-                chips={chips}
-                dropBefore={dropBefore}
-                onMove={move}
-                onRemove={remove}
-                onDragStart={(event, index) => {
-                  markDrag(event, contents[index] as string);
-                  setDragging({ from: 'contents', index });
-                }}
-                onDragEnd={endDrag}
-                onDragOver={(event, index) => {
-                  if (dragging === null) return;
-                  event.preventDefault();
-                  setDropBefore(index);
-                }}
-                onDrop={dropOnContents}
-              />
-            ) : (
-              <ResolvedTable
-                entries={contents.length === 0 ? [] : resolved}
-                harnesses={harnesses}
-                harness={harnessShown}
-                onHarness={setShownHarness}
-              />
-            )}
-          </div>
-        </section>
-      </div>
+          )}
+        </div>
+      </Fold>
       <AddPicker
         open={picking}
-        onClose={() => setPicking(false)}
+        onClose={() => {
+          setPicking(false);
+          setSectionFilter(null);
+        }}
         refusal={refusal}
         items={library}
         contents={contents}
         profileLabel={label}
-        filter={filter}
-        onFilter={setFilter}
+        filter={sectionFilter ?? filter}
+        onFilter={sectionFilter === null ? setFilter : setSectionFilter}
         onAdd={item => add(item)}
       />
       <ChangeApplyPanel
@@ -476,16 +515,6 @@ export function ProfileEditor(props: ProfileEditorProps) {
         {props.children}
       </ChangeApplyPanel>
       {profile !== undefined && dirty ? <Hint>New sessions keep the saved contents until you save.</Hint> : null}
-      {filePath === undefined ? null : (
-        <div className="flex min-w-0 flex-wrap items-center gap-2" data-profile-file="">
-          {props.renderFileEditor === undefined ? null : (
-            <Button type="button" size="sm" data-profile-yaml="" onClick={() => setYaml(true)}>
-              <FileCode2 size={14} aria-hidden="true" /> Edit as YAML
-            </Button>
-          )}
-          <span className="min-w-0 break-all font-mono text-meta text-muted">config/{filePath}</span>
-        </div>
-      )}
       {yaml && filePath !== undefined && props.renderFileEditor !== undefined
         ? props.renderFileEditor({
             path: filePath,

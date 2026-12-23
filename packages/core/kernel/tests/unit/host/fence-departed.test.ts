@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { nodeFs, type FileIdentity, type HostFs } from '../../../host/adapters/node-fs.ts';
 import { departedStore } from '../../../host/fence-departed.ts';
 import { privateGuardLookedAtNow, privateGuardOf } from '../../../host/fence-guard.ts';
@@ -102,7 +102,7 @@ const place = (
 ): IndexedPlace => ({ key: `1:${inode}`, device: 1n, inode, birthNs, path: `${home}/${path}` });
 
 for (const loaded of [false, true])
-  test(`read AND write failure retains observations with prior load=${loaded}; dirty restart requires recovery`, async () => {
+  test(`read AND write failure retains observations with prior load=${loaded}; a restart takes them from the marker`, async () => {
     const w = await world();
     const seed = departedStore(w.fs, w.home);
     await seed.hold([place(w.home, 1n)], declarations);
@@ -133,7 +133,9 @@ for (const loaded of [false, true])
     expect((await w.fs.identity(marker))?.mode).toBe(0o600);
     await rename(file, `${w.base}/moved`);
     await expect(store.hold([], declarations)).rejects.toThrow();
-    // Simulated crash: neither a healthy disk nor a declaration-only scan may erase missing sightings.
+    // Simulated crash on a damaged marker: neither a healthy disk nor a declaration-only scan may erase missing sightings.
+    const named = await readFile(marker, 'utf8');
+    await writeFile(marker, named.slice(0, -9));
     const restarted = departedStore(
       nodeFs(() => crypto.randomUUID()),
       w.home,
@@ -156,6 +158,16 @@ for (const loaded of [false, true])
     expect(failures.join()).toContain('Only after that recovery remove');
     await expect(restarted.hold([], declarations)).rejects.toThrow('quarantine all old served trees');
     expect(await w.fs.identity(marker)).toBeDefined();
+    // The whole marker names the sighting, so a start after the crash finishes the save itself (on a copy of the home).
+    await writeFile(marker, named);
+    const copy = `${w.home}-copy`;
+    await cp(`${w.home}/state/kernel`, `${copy}/state/kernel`, { recursive: true });
+    const told: string[] = [];
+    const recovered = departedStore(w.fs, copy, sentence => void told.push(sentence));
+    expect((await recovered.hold([], declarations)).departed.has(row.key)).toBe(true);
+    expect(told.join()).toContain('none is lost');
+    expect(await w.fs.identity(`${copy}/state/kernel/fence-departed.dirty`)).toBeUndefined();
+    await rm(copy, { recursive: true, force: true });
     // The original process still has the exact sightings and can recover by fully saving their union.
     failing = false;
     expect((await store.hold([], declarations)).departed.has(row.key)).toBe(true);
@@ -355,7 +367,7 @@ test('a failed marker-removal flush rearms the marker before the next failed sav
   phase = 2;
   await expect(store.hold([place(w.home, 2n)], declarations)).rejects.toThrow();
   expect(await w.fs.identity(marker)).toBeDefined();
-  await expect(departedStore(w.fs, w.home).hold([], declarations)).rejects.toThrow('Unfinished save');
+  expect(await readFile(marker, 'utf8')).toContain('"2"');
   phase = 3;
   const recovered = await store.hold([], declarations);
   expect(recovered.departed.has('1:1')).toBe(true);

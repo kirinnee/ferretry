@@ -1624,6 +1624,22 @@
     },
     {
       "audit": {
+        "skip": "a read of what a finished ferret reported records nothing"
+      },
+      "caller": "any",
+      "capability": {
+        "axis": "use",
+        "capability": "fleet"
+      },
+      "guard": "secrets",
+      "key": "GET /v1/ferrets/:ferretId/result",
+      "method": "GET",
+      "minimum": "operator",
+      "noStore": true,
+      "path": "/v1/ferrets/:ferretId/result"
+    },
+    {
+      "audit": {
         "skip": "a ferret read records nothing"
       },
       "caller": "any",

@@ -491,7 +491,8 @@ describe('the appended system prompt of a real agent runtime, for every combinat
     // measured, under the 8 KB itself.
     const separators = 2 * (Object.keys(sizes).length - 1);
     should(Object.values(sizes).reduce((sum, size) => sum + size, 0) + separators + longestRouting).be.below(8_250);
-    should(sizes.pack).be.below(1_050);
+    // Pack 1,046 → 1,106: a lead is told that done ends its helper and how to go on with it (`fy resume`), or it writes to an ended one.
+    should(sizes.pack).be.below(1_110);
     should(sizes.tools).be.below(1_530);
     should(sizes.hypermedia).be.below(1_550);
     should(sizes.settings).be.below(600);

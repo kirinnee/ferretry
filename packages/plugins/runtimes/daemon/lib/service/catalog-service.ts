@@ -35,7 +35,13 @@ import type { LoginLaunchStore } from '@ferretry/plugin-logins/contract';
 import type { AccountModel } from '../account/schema.ts';
 import { standInsNamedBy, type StoodInLogin, stoodInLoginSentence } from '../account/runtimes-model.ts';
 import { type ClaudeStatuslineCommand, skillFrontmatterKeys, skillSourceReference } from '../account/adapt.ts';
-import { EMPTY_RUNTIME_IDS, type RuntimeIds, renameRuntimeId, resolveRuntimeReference } from '../account/ids.ts';
+import {
+  EMPTY_RUNTIME_IDS,
+  shownAsNone,
+  type RuntimeIds,
+  renameRuntimeId,
+  resolveRuntimeReference,
+} from '../account/ids.ts';
 import {
   FleetApplyFailureError,
   type FleetApplyPreview,
@@ -44,7 +50,7 @@ import {
   type FleetModelApplyPlan,
   type FleetProvisioner,
 } from '../provisioning.ts';
-import type { HarnessKind } from '../manifest.ts';
+import type { FleetManifest, HarnessKind } from '../manifest.ts';
 import { type MaterialiseBodies, materialiseFleet } from '../account/materialise.ts';
 import { nextDisableExpiry } from '../account/disabled.ts';
 import type { BudgetHolds } from '../account/disabled-runtime.ts';
@@ -92,6 +98,7 @@ import {
 import type { RuntimeRename, SessionStatus } from './foreign.ts';
 import { harnessFactsOf } from './harness-facts.ts';
 import { failedApplySentence } from './failed-apply.ts';
+import { missingRows } from './missing-rows.ts';
 import { expandAssetPath, joinPath } from '../paths.ts';
 import type { ModelCatalogSources } from '../models/catalog.ts';
 import {
@@ -194,6 +201,10 @@ export interface AccountDocumentReading {
    * never written ({@link standInsNamedBy}); a change that stops using it is.
    */
   readonly stoodInLogins: readonly StoodInLogin[];
+  /** The runtimes that exist only because Ferretry derives them (no file holds them); absent: none known. */
+  readonly derivedRuntimes?: ReadonlySet<string>;
+  /** The profiles that exist only because Ferretry generates them (no file holds them); absent: none known. */
+  readonly derivedProfiles?: ReadonlySet<string>;
   /**
    * The writes that move the configuration files from this model to `next` (docs/config-files.md):
    * each changed file rewritten key by key with its comments kept, each file `next` drops removed —
@@ -553,7 +564,8 @@ export class FleetCatalogService {
    * and cannot be read, so the caller refuses rather than reporting a runtime that exists as one that does not.
    */
   async currentRuntimeName(former: string): Promise<string | undefined> {
-    const ids = await this.deps.ids();
+    // Ids moved aside by an interrupted apply read as "none" here, as they did before: only a planner refuses.
+    const ids = await this.deps.ids().catch(shownAsNone);
     const found = ids === undefined ? undefined : resolveRuntimeReference(ids, former);
     return found?.matched === 'former-name' ? found.name : undefined;
   }
@@ -595,11 +607,22 @@ export class FleetCatalogService {
     return await this.#exclusively(async () => await this.#republish(true));
   }
 
+  /**
+   * Publish when a runtime has no row yet, or its row is another tool's: a tool that has come since a login was saved changes what
+   * that login runs while no file moved. With every row there it writes nothing, whatever else would read differently now, and it
+   * never leaves a runtime with fewer models than it was published with (`missing-rows.ts`).
+   */
+  async publishMissing(): Promise<'applied' | 'unchanged' | 'skipped'> {
+    return await this.#exclusively(async () => await this.#republish(true, true));
+  }
+
   /** {@link republish} for a caller that already holds the section (a login change republishes from inside its apply). */
-  async #republish(rebuild = false): Promise<'applied' | 'unchanged' | 'skipped'> {
+  async #republish(rebuild = false, onlyMissing = false): Promise<'applied' | 'unchanged' | 'skipped'> {
     const reading = await this.#read(true);
     const sources = await this.#modelCatalogs();
     if (reading.format === 'none' || (sources.modelCatalogs === undefined && !rebuild)) return 'skipped';
+    // Logins that could not be read answer NO catalogs at all (`adapters/model-sources.ts`); a machine always holds the built-in ones.
+    if (onlyMissing && Object.keys(sources.modelCatalogs?.catalogs ?? {}).length === 0) return 'skipped';
     // A reading that holds a stand-in is never published: it would replace what the homes hold with what stands in. This is
     // the guard every caller of a republish (a timer, a budget pause, a login change) passes through.
     if (reading.unreadable.length > 0)
@@ -627,10 +650,12 @@ export class FleetCatalogService {
     } catch (error) {
       throw new FleetCatalogRefusal('fleet_change_refused', errorMessage(error));
     }
-    if (
-      sameManifest(plan.manifest, await this.deps.publishedManifest?.()) &&
-      (await this.deps.wrappersCurrent?.(plan)) !== false
-    )
+    const published = await this.deps.publishedManifest?.();
+    if (onlyMissing) {
+      const rows = missingRows(published as FleetManifest | undefined, plan.manifest);
+      if (rows !== 'missing') return rows === 'complete' ? 'unchanged' : 'skipped';
+    }
+    if (sameManifest(plan.manifest, published) && (await this.deps.wrappersCurrent?.(plan)) !== false)
       return 'unchanged';
     try {
       await this.deps.provisioner.apply(plan, []);
@@ -906,7 +931,7 @@ export class FleetCatalogService {
 
   /** Each runtime's id by name, from `ids.json`. A machine with none yet has no ids to report. */
   async #runtimeIds(): Promise<Readonly<Record<string, string>>> {
-    const ids = await this.deps.ids();
+    const ids = await this.deps.ids().catch(shownAsNone);
     return Object.fromEntries(Object.entries(ids?.runtimes ?? {}).map(([name, entry]) => [name, entry.id]));
   }
 
@@ -967,6 +992,9 @@ export class FleetCatalogService {
         runningSessions: await this.#runningSessions(),
         settingsBodies: (await this.#bodies(reading.model)).settings ?? {},
         ...(this.deps.kits === undefined ? {} : { kits: this.deps.kits() }),
+        ...(reading.derivedRuntimes === undefined ? {} : { derivedRuntimes: reading.derivedRuntimes }),
+        ...(reading.derivedProfiles === undefined ? {} : { derivedProfiles: reading.derivedProfiles }),
+        ...(await this.#modelCatalogs()),
         ...runtimeFacts,
       });
     } catch (error) {

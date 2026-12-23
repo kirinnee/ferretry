@@ -18,10 +18,9 @@ export function childEnvironment(
   base: Readonly<Record<string, string | undefined>>,
   o: ChildEnvOptions,
 ): Record<string, string> {
-  const drop = new Set(['FY_TOKEN', ...o.remove]);
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(base)) {
-    if (v !== undefined && !drop.has(k) && !isDroppedFromShell(k, { secretEnvNames: o.remove })) out[k] = v;
+    if (v !== undefined && !isDroppedFromShell(k, { secretEnvNames: o.remove })) out[k] = v;
   }
   if (o.pathPrefix) out.PATH = out.PATH ? `${o.pathPrefix}:${out.PATH}` : o.pathPrefix;
   return { ...out, ...(o.set ?? {}) };
