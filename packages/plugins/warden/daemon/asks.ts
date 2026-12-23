@@ -127,7 +127,18 @@ export class AsksWardenAgenda implements WardenAgendaPort {
   constructor(
     private readonly asks: AsksApiV2,
     private readonly entries: NoticeEntries,
+    /** Told why a board could not be read: the answer stays 'unreadable', and the reason is no longer lost. */
+    private readonly onUnreadable: (sessionId: string, reason: string) => void = () => {},
   ) {}
+
+  private unreadable(sessionId: string, error: unknown): undefined {
+    try {
+      this.onUnreadable(sessionId, error instanceof Error ? error.message : String(error));
+    } catch {
+      // Saying why must never turn an unreadable board into a thrown sweep.
+    }
+    return undefined;
+  }
 
   private async openOn(sessionId: string): Promise<readonly AskRow[]> {
     return await findAll(this.asks, { in: `ferret:${sessionId}`, state: ['open'] });
@@ -202,8 +213,8 @@ export class AsksWardenAgenda implements WardenAgendaPort {
           })),
         ),
       };
-    } catch {
-      return undefined;
+    } catch (error) {
+      return this.unreadable(sessionId, error);
     }
   }
 
@@ -230,8 +241,8 @@ export class AsksWardenAgenda implements WardenAgendaPort {
           }),
         ),
       };
-    } catch {
-      return undefined;
+    } catch (error) {
+      return this.unreadable(sessionId, error);
     }
   }
 
