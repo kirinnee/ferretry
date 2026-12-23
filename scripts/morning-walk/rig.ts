@@ -733,7 +733,22 @@ export async function startRig(options: RigOptions): Promise<Rig> {
       const old = machine.child;
       const t0 = Date.now();
       if (opts?.swapBinary === true) {
-        copyFileSync(fydBin, `${fydBin}.new`);
+        // --swap-bin <dir>: a DIFFERENT build (its compiled files, as compile.sh names them) replaces the installed set; else the same build is copied
+        const newDir = process.argv.includes('--swap-bin')
+          ? process.argv[process.argv.indexOf('--swap-bin') + 1]
+          : undefined;
+        if (newDir !== undefined) {
+          for (const name of ['fy', 'fyd-browser-worker', 'fyw']) {
+            const src = join(newDir, `${name}-${suffix}`);
+            if (existsSync(src)) {
+              copyFileSync(src, join(runBin, `${name}.new`));
+              chmodSync(join(runBin, `${name}.new`), 0o755);
+              renameSync(join(runBin, `${name}.new`), join(runBin, name));
+            }
+          }
+          copyFileSync(join(newDir, `fyd-${suffix}`), `${fydBin}.new`);
+          log(`new build taken from ${newDir}`);
+        } else copyFileSync(fydBin, `${fydBin}.new`);
         chmodSync(`${fydBin}.new`, 0o755);
         try {
           unlinkSync(`${fydBin}.previous`);
