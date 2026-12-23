@@ -13,4 +13,6 @@ trap 'git worktree remove --force "$OLD" >/dev/null 2>&1' EXIT
 }
 echo "old head: $(git -C "$OLD" rev-parse HEAD)"
 CI=true bun scripts/test/going-back/going-back.ts "$OLD" "$@"
-echo "going-back exit: $?"
+code=$?
+echo "going-back exit: $code"
+exit "$code"

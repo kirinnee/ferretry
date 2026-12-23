@@ -89,7 +89,7 @@ describe('which asks plugins may change the description of', () => {
 });
 
 describe('reading an ask', () => {
-  it('says it is reading, then draws the whole ask: its title, who it is from, its age, its ref and its why', async () => {
+  it('says it is reading, then draws the whole ask: its title and its why', async () => {
     const world = askWorld();
     world.daemon.asks.A1 = full(1, { why: 'Because **the build** broke', from: 'ferret-1' });
     const table = tableOf(world);
@@ -111,9 +111,8 @@ describe('reading an ask', () => {
     await spin();
     const root = mounted.container;
     expect(root.querySelector('h1')?.textContent).toBe('Ask 1');
-    expect(
-      [...root.querySelectorAll('.fy-ask-page__meta span')].map(s => s.textContent?.replace(/\d+[mhd]$/u, 'AGE')),
-    ).toEqual(['from Ms-98', 'AGE', '^A1']);
+    // Nothing under the title: who asks, since when and its number are not what the owner reads (2026-12-23).
+    expect(root.querySelector('.fy-ask-head')?.textContent).toBe('Ask 1');
     expect(root.querySelector('[data-ask-why] strong')?.textContent).toBe('the build');
     // One read of the whole ask, nothing else asked of it.
     expect(world.daemon.asked.filter(each => each.route === 'GET /v1/agenda/asks/:ask')).toHaveLength(1);
@@ -148,14 +147,12 @@ describe('reading an ask', () => {
     expect(root.querySelector('[data-ask-why]')).toBeNull();
   });
 
-  it('says a machine’s own ask has no sender, and when a snoozed ask comes back', async () => {
+  it('says when a snoozed ask comes back', async () => {
     const until = '2026-12-09T23:42:00.000Z';
     const world = askWorld();
     world.daemon.asks.A1 = full(1, { from: undefined, waiting: 'snoozed', snoozedUntil: until });
     const root = await open(tableOf(world));
-    const meta = [...root.querySelectorAll('.fy-ask-page__meta span')].map(s => s.textContent);
-    expect(meta.some(text => text?.startsWith('from'))).toBe(false);
-    expect(meta).toContain(`snoozed until ${pacificMoment(until)}`);
+    expect(root.querySelector('.fy-ask-page__meta')?.textContent).toBe(`snoozed until ${pacificMoment(until)}`);
   });
 
   it('draws a closed ask with its state and nothing to answer', async () => {
@@ -178,10 +175,14 @@ describe('answering an ask', () => {
     const root = await open(setup({ type: 'yesno' }));
     expect(labels(root)).toEqual(['Yes', 'No']);
     expect(root.querySelector('.fy-ask-page__answers button[data-primary]')?.textContent).toBe('Yes');
-    expect([...root.querySelectorAll('.fy-ask-page__tools button')].map(b => b.textContent)).toEqual(['Skip', 'Later']);
+    expect([...root.querySelectorAll('.fy-ask-page__tools button')].map(b => b.textContent)).toEqual([
+      'Skip',
+      'Later',
+      'Not needed',
+    ]);
   });
 
-  it('offers no words box for an ask with no answers of its own, only Skip and Later', async () => {
+  it('offers no words box for an ask with no answers of its own, only Skip, Later and Not needed', async () => {
     const root = await open(setup({ type: 'choice' }));
     expect(labels(root)).toEqual([]);
     expect(root.querySelector('textarea')).toBeNull();
@@ -202,9 +203,10 @@ describe('answering an ask', () => {
     expect(posts(table)[0]?.body).toEqual({ action: 'resolve', id: 'A1', askVersion: 1 });
     expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Sent');
     expect(root.querySelector('[data-ask-refused]')).toBeNull();
-    // Once sent, the buttons are held so it cannot be sent twice.
+    // Once sent, the buttons are held so it cannot be sent twice. Skip stays: it sends nothing and only goes on.
     expect(posts(table)).toHaveLength(1);
-    expect([...root.querySelectorAll<HTMLButtonElement>('[data-ask-answer] button')].every(b => b.disabled)).toBe(true);
+    const able = [...root.querySelectorAll<HTMLButtonElement>('[data-ask-answer] button')].filter(b => !b.disabled);
+    expect(able.map(b => b.textContent)).toEqual(['Skip']);
   });
 
   it('sends a machine’s own ask to the machine’s route', async () => {
@@ -269,7 +271,7 @@ describe('answering an ask', () => {
     expect(busy.map(b => b.textContent)).toEqual(['Done']);
     expect(busy[0]?.querySelector('.kt-btn__lead')).not.toBeNull();
     // A second press on the working button, or on a neighbour, sends nothing more.
-    await click(root, { text: 'Skip' });
+    await interact(() => root.querySelector<HTMLButtonElement>('[data-ask-not-needed]')?.click());
     expect(gives).toHaveLength(1);
     // Two presses in the same frame, before the page redraws, send nothing extra either.
     await interact(() => {
@@ -302,15 +304,9 @@ describe('answering an ask', () => {
     });
   });
 
-  it('skips, and snoozes until a time ahead from the one Later menu', async () => {
-    const skipped = setup({ from: 'ferret-1' });
-    let root = await open(skipped);
-    await click(root, { text: 'Skip' });
-    expect(posts(skipped)[0]?.body).toEqual({ action: 'dismiss', id: 'A1', askVersion: 1 });
-    await mounted?.unmount();
-
+  it('snoozes until a time ahead from the one Later menu', async () => {
     const snoozed = setup({ from: 'ferret-1' });
-    root = await open(snoozed);
+    const root = await open(snoozed);
     const before = Date.now();
     await click(root, { text: 'Later' });
     await click(document.body, { text: 'In 4 hours' });
@@ -355,7 +351,7 @@ it('mounts MCP’s before-bed rows on a machine ask without inventing a ferret s
     context: 'the expiry snapshot',
     ferret: '',
   });
-  expect(mounted.container.querySelector('.fy-ask-page__meta')?.textContent).not.toContain('from');
+  expect(mounted.container.querySelector('.fy-ask-page__meta')).toBeNull();
 });
 
 describe('MCP’s repository-files approval on the page', () => {
@@ -740,8 +736,12 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
 
     const form = await open(setup({ ...SPEC_ROUND, action: { type: 'form', fields: [] } }), 'A9');
     expect(form.querySelector('[data-agenda-form]')?.textContent).toContain('fy topic agenda answer A9');
+    expect(form.querySelector('[data-ask-not-needed]')).not.toBeNull();
 
     const broken = await open(setup({ not: 'an agenda' }), 'A9');
     expect(broken.textContent).toContain('Couldn’t read this agenda’s round.');
+    // What is asked was never read, so it cannot be closed from here; going on is always possible.
+    expect(broken.querySelector('[data-ask-not-needed]')).toBeNull();
+    expect(broken.querySelector('[data-ask-skip]')).not.toBeNull();
   });
 });

@@ -109,6 +109,7 @@ export function routeDispatcher(handlers: Readonly<Record<string, RouteHandler>>
     try {
       response = await handler({ request, params: found.params, ...(standing ?? {}) });
     } catch (error) {
+      if (!(error instanceof ApiError)) console.error('PROBE500', error instanceof Error ? error.stack : String(error));
       // As the kernel's dispatcher: a refusal is answered as itself, anything else is the daemon's fault.
       response =
         error instanceof ApiError
