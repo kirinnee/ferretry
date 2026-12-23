@@ -35,8 +35,12 @@ const SERVE_PLUGIN = 'mcp';
 
 /** Ends the process at once with `code`, once what was said on both channels has been written (an answer is never cut). */
 async function exitNow(code: number): Promise<never> {
-  await new Promise<void>(resolve => process.stdout.write('', () => resolve()));
-  await new Promise<void>(resolve => process.stderr.write('', () => resolve()));
+  // A reader that is stuck must not keep this process: each channel is waited for at most 2 s.
+  const flushed = async (stream: NodeJS.WriteStream): Promise<void> => {
+    await Promise.race([new Promise<void>(resolve => stream.write('', () => resolve())), Bun.sleep(2_000)]);
+  };
+  await flushed(process.stdout);
+  await flushed(process.stderr);
   process.exit(code);
 }
 

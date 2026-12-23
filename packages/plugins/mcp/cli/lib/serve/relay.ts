@@ -1,4 +1,5 @@
 import {
+  EXIT_NOT_THE_BUILD,
   EXIT_UPDATED_AGAIN,
   HAND_BACK_PREFIX,
   HAND_OVER_CLOSE_MS,
@@ -58,6 +59,8 @@ export class Relay {
   #ready = false;
   #closing = false;
   #coolUntil = 0;
+  /** When the running successor was started (the shell's clock). */
+  #startedAt = 0;
   /** Lines the harness sent that wait for the successor to be ready. */
   #outbox: string[] = [];
   /** Requests given to the successor and not yet answered, by id key. */
@@ -119,6 +122,7 @@ export class Relay {
       );
     }
     this.#child = child;
+    this.#startedAt = this.shell.now();
     this.#ready = false;
     this.#handedBack = new Set();
     let replayed: () => void = () => undefined;
@@ -207,7 +211,10 @@ export class Relay {
     }
     this.#pending.clear();
     if (this.#closing) return;
-    if (code === EXIT_UPDATED_AGAIN) {
+    // "Not the daemon's build" from a successor that had lived a full cool-down is no start loop: one package's contract may
+    // have changed that it never used, so the next try is the first in 30 s and may find the right `fy`.
+    const lived = this.shell.now() - this.#startedAt;
+    if (code === EXIT_UPDATED_AGAIN || (code === EXIT_NOT_THE_BUILD && lived >= HAND_OVER_COOL_MS)) {
       // The machine was updated again: the outer process starts the next one, with what the last one refused.
       this.#outbox = notSent;
       for (const line of notSent) {
