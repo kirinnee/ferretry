@@ -5,7 +5,7 @@
 
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useEffect, useState } from 'react';
-import { daemonOfClient } from '@ferretry/app';
+import { daemonOfClient, MachineOfflineLine } from '@ferretry/app';
 import type {
   ConversationAboveComposerProps,
   ConversationComposerProps,
@@ -126,6 +126,7 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
   const VoiceModeTab = () => (
     <Boundary>
       <div className="fy-vs">
+        <MachineOfflineLine daemon={call.daemon} />
         <VoiceModeSettings connection={THIS_DAEMON} />
       </div>
     </Boundary>

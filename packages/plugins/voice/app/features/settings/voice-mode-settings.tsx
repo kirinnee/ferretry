@@ -8,7 +8,6 @@
  * It names what leaves the browser (nothing now: Install only asks the machine to download public files) and what it
  * costs the machine (disk while installed, memory only while in use), because the person decides that.
  */
-import { MachineOfflineLine } from '@ferretry/app';
 import { Loading } from '@ferretry/app/ui';
 import { AlertTriangle, Check, Download, Trash2, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -366,8 +365,6 @@ export function VoiceModeSettings({
   // fails or runs out ends in the machine's sentence with a way to ask again.
   if (view === null)
     return (
-      <>
-      <MachineOfflineLine daemon={connection.daemonId} />
       <SettingGroup label="Voice mode">
         <TalkPointer />
         <li className="fy-vs-body">
@@ -387,7 +384,6 @@ export function VoiceModeSettings({
         <PauseRow />
         <SlotOutlet props={{}} registry={voiceModeSettingsRows} />
       </SettingGroup>
-      </>
     );
   return (
     <VoiceModePanel

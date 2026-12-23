@@ -1,8 +1,10 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { installManualClock, type ManualClock } from '@ferretry/app/testing';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { LiveVoiceSettingsProvider } from '../../../app/hooks/use-live-voice-settings.ts';
 import { NO_ANSWER_WORDS, VoiceModeSettings } from '../../../app/features/settings/voice-mode-settings.tsx';
 import { LiveVoiceSettingsStore } from '../../../app/lib/voice-chat/live-settings.ts';
 import { daemonConnection } from '../../../app/shell-voice.ts';
+import { advanceBy } from '../../support/app/clock-until.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 
 /**
@@ -11,9 +13,14 @@ import { interact, type Mounted, mount } from '../../support/app/dom.ts';
  */
 
 let mounted: Mounted | null = null;
+let clock: ManualClock;
+beforeEach(() => {
+  clock = installManualClock();
+});
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
+  clock.restore();
 });
 
 const daemon = daemonConnection({ daemonId: 'daemon-a', baseUrl: 'http://127.0.0.1:1', deviceId: 'token-a' });
@@ -21,7 +28,7 @@ const storage = () => {
   const data = new Map<string, string>();
   return { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => void data.set(key, value) };
 };
-const wait = (ms: number): Promise<void> => interact(() => new Promise(resolve => setTimeout(resolve, ms)));
+const wait = (ms: number): Promise<void> => interact(() => advanceBy(clock, ms));
 const never = (): Promise<never> => new Promise(() => undefined);
 
 const open = async (createClient: () => Promise<never>) => {
@@ -60,7 +67,7 @@ describe('Voice mode while the machine is away', () => {
 
   test('a read that fails says why and offers Try again too', async () => {
     const page = await open(() => Promise.reject(new Error('socket closed')));
-    await wait(10);
+    await wait(1);
     expect(page.querySelector('[role="alert"]')?.textContent).toContain('socket closed');
     expect(page.querySelector('[data-voice-engine-retry]')?.textContent).toBe('Try again');
   });
