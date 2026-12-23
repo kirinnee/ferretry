@@ -421,6 +421,15 @@ describe('the words promise only what is true when they are written', () => {
     should(request.context!.split('\n').filter(line => line.includes('Its login resets '))).have.length(2);
   });
 
+  it('should say a ferret with no known reset time its own point when another one has a time', async () => {
+    const { failures, raised } = build(async () => true);
+    const { resetAtMs: _none, ...unknownReset } = waiting();
+    await failures.note('f1', 'waits', false, waiting());
+    await failures.note('f2', 'waits', false, unknownReset);
+    const request = raised.at(-1)!.request;
+    should(request.context!.split('\n').filter(line => line.includes('Its reset time is not known.'))).have.length(1);
+  });
+
   it('should leave "Then it can switch" and "No other login is set up" out when they are not true', async () => {
     const turn = build(async () => false);
     await turn.failures.note('f1', 'Not moved: a job is in the way', false, { kind: 'failed' });
