@@ -8,7 +8,7 @@ import {
   type ConversationRowEntry,
 } from '@ferretry/plugin-conversation/contract';
 import type { ReactElement } from 'react';
-import type { StreamSnapshot } from '../../../contract/index.ts';
+import { decodeClaimFrame, type StreamSnapshot } from '../../../contract/index.ts';
 import { CallBar } from '../../../app/features/call/call-bar.tsx';
 import { createCallBoard } from '../../../app/features/call/call-board.ts';
 import { ResumeFerretButton } from '../../../app/components/resume-ferret-button.tsx';
@@ -20,6 +20,7 @@ import { LiveVoiceSettingsStore } from '../../../app/lib/voice-chat/live-setting
 import { createReadAloud } from '../../../app/lib/voice-chat/read-aloud.ts';
 import { createSpeechSynthesisSpeaker } from '../../../app/lib/voice-chat/speech-synthesis.ts';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
+import { VoiceClientProvider, type VoicePluginClient } from '../../../app/shell-voice.ts';
 import { voiceSurfaces } from '../../../app/surfaces.tsx';
 import { interact, type Mounted, mount, must } from '../../support/app/dom.ts';
 import { FakeSynth, FakeUtterance, voice } from '../../support/app/fake-speech.ts';
@@ -124,24 +125,26 @@ const rig = () => {
   /** The app with `open` on screen: the call host outside the page, and that ferret's chat (or no chat: another page). */
   const app = (open: string | null): ReactElement => (
     <WithAppHooks provided={{ [CONVERSATION_FOLLOW_FERRET_HOOK]: follow }}>
-      <LiveVoiceSettingsProvider store={settings}>
-        <ReadAloudProvider controller={reader}>
-          <CallHost board={board} daemon="" session={session} />
-          {open === null ? (
-            <p data-page="" />
-          ) : (
-            <div data-chat={open} key={open}>
-              <surfaces.AutoReadPanel subject={open} {...chat([])} />
-              <surfaces.VoiceModePanel
-                fallback={<textarea data-composer="" />}
-                subject={open}
-                turn={{ state: 'working', live: true }}
-              />
-              <surfaces.VoiceModeButtonPanel subject={open} />
-            </div>
-          )}
-        </ReadAloudProvider>
-      </LiveVoiceSettingsProvider>
+      <VoiceClientProvider client={client as unknown as VoicePluginClient}>
+        <LiveVoiceSettingsProvider store={settings}>
+          <ReadAloudProvider controller={reader}>
+            <CallHost board={board} daemon="" session={session} />
+            {open === null ? (
+              <p data-page="" />
+            ) : (
+              <div data-chat={open} key={open}>
+                <surfaces.AutoReadPanel subject={open} {...chat([])} />
+                <surfaces.VoiceModePanel
+                  fallback={<textarea data-composer="" />}
+                  subject={open}
+                  turn={{ state: 'working', live: true }}
+                />
+                <surfaces.VoiceModeButtonPanel subject={open} />
+              </div>
+            )}
+          </ReadAloudProvider>
+        </LiveVoiceSettingsProvider>
+      </VoiceClientProvider>
     </WithAppHooks>
   );
   return {
@@ -458,5 +461,155 @@ describe('the call bar', () => {
     );
     await click('[data-call-bar-back]');
     expect(window.location.pathname).toBe(`/d/desk/ferrets/${A}`);
+  });
+});
+
+/**
+ * A TURN THAT DID NOT GO IS SAID IN THE CALL BAR, WHEREVER THE PERSON IS.
+ *
+ * The outcome sentence, the greyed "That was me" chip and the machine's kept "Not sent" words are drawn in the call's own chat. After a
+ * move that chat is off the page, so the person was told nothing. The bar says them, and the one press that already exists sends them.
+ */
+describe('the call bar says what did not go, after a move', () => {
+  const words = (text: string, turn: number, final = false) => ({
+    words: { turn, rev: 1, offset: 0, total: text.length, text, final },
+  });
+  const away = async () => {
+    const r = await onCall();
+    await mounted?.render(r.app(null));
+    await settle();
+    expect(q('[data-call-bar]')).not.toBeNull();
+    return r;
+  };
+  const frame = (r: Awaited<ReturnType<typeof onCall>>, patch: Partial<StreamSnapshot>) =>
+    interact(() => r.listeners().onFrame(unit(patch)));
+  const note = (kind: string): string | null => q(`[data-call-bar-note="${kind}"]`)?.textContent ?? null;
+
+  test('a turn that failed says so in the bar', async () => {
+    const r = await away();
+    await frame(r, { state: 'listening', turn: 1, last: { turn: 1, outcome: 'failed', code: 'engine_timeout' } });
+    expect(note('outcome')).toContain('could not turn that into words');
+  });
+
+  test('a turn the machine could not hear back from this device says so in the bar', async () => {
+    const r = await away();
+    await frame(r, { state: 'listening', turn: 1, last: { turn: 1, outcome: 'cancelled', code: 'phone_silent' } });
+    expect(note('outcome')).toContain('did not hear back from this device');
+  });
+
+  test('a turn with no words says so; a backchannel, a stop and an echo are silent on purpose, as in the chat', async () => {
+    const r = await away();
+    await frame(r, { state: 'listening', turn: 1, last: { turn: 1, outcome: 'dropped', code: 'no_words' } });
+    expect(note('outcome')).toContain('No words that time.');
+    for (const code of ['backchannel', 'stop_word', 'echo']) {
+      await frame(r, { state: 'listening', turn: 2, last: { turn: 2, outcome: 'dropped', code } });
+      expect(note('outcome')).toBeNull();
+    }
+  });
+
+  test('the next turn clears it, and the person can dismiss it', async () => {
+    const r = await away();
+    await frame(r, { state: 'listening', turn: 1, last: { turn: 1, outcome: 'failed', code: 'engine_behind' } });
+    expect(note('outcome')).not.toBeNull();
+    await click('[data-call-bar-note-dismiss]');
+    expect(note('outcome')).toBeNull();
+    await frame(r, { state: 'listening', turn: 2, last: { turn: 2, outcome: 'failed', code: 'engine_behind' } });
+    expect(note('outcome')).not.toBeNull();
+    await frame(r, { state: 'hearing', turn: 3 });
+    expect(note('outcome')).toBeNull();
+  });
+
+  test('another voice’s words stay in the bar, greyed with the reason, and one press sends them as the person’s', async () => {
+    const r = await away();
+    await frame(r, { state: 'hearing', turn: 1, ...words('buy it now today', 1) });
+    await frame(r, {
+      state: 'listening',
+      turn: 1,
+      last: { turn: 1, outcome: 'dropped', code: 'other_speaker' },
+      ...words('buy it now today', 1, true),
+    });
+    expect(note('refused')).toContain('buy it now today');
+    expect(note('outcome')).toBeNull(); // the chip says it: not "No words that time." as well
+    const before = r.sent.length;
+    await click('[data-call-bar-claim]');
+    const claims = r.sent
+      .slice(before)
+      .filter((one): one is string => typeof one === 'string')
+      .map(one => decodeClaimFrame(one));
+    expect(claims).toEqual([{ t: 'claim', turn: 1 }]);
+    expect(q('[data-call-bar-claim]')).toBeNull();
+  });
+
+  test('on the call’s own chat the bar draws nothing: the chat says it', async () => {
+    const r = await onCall();
+    await frame(r, { state: 'listening', turn: 1, last: { turn: 1, outcome: 'failed', code: 'engine_timeout' } });
+    expect(q('[data-call-bar]')).toBeNull();
+    expect(q('[data-call-bar-note]')).toBeNull();
+  });
+});
+
+describe('the call bar offers the machine’s kept words: Not sent, Send, Drop', () => {
+  const keptFragment = { streamId: 's1', turn: 4, offset: 0, total: 15, text: 'check the build' };
+  const calls: { route: string; body: unknown }[] = [];
+  const away = async (answer: () => unknown = () => ({ state: 'sent' })) => {
+    calls.length = 0;
+    const r = await onCall();
+    const call = r.client.call;
+    r.client.call = (async (route: string, init?: { body?: unknown }) => {
+      if (route.startsWith('POST /v1/voice/kept')) {
+        calls.push({ route, body: init?.body });
+        return (await Promise.resolve(answer())) as never;
+      }
+      return await call(route);
+    }) as never;
+    await mounted?.render(r.app(null));
+    await settle();
+    await interact(() => r.listeners().onFrame(unit({ state: 'listening', turn: 4, kept: keptFragment })));
+    await settle();
+    return r;
+  };
+
+  test('the bar shows the words with Send and Drop; Send sends them once and the line goes', async () => {
+    await away();
+    expect(q('[data-call-bar-kept]')?.textContent).toContain('Not sent: “check the build”');
+    await click('[data-call-bar-kept-send]');
+    expect(calls).toEqual([{ route: 'POST /v1/voice/kept/:turn/send', body: { ferretId: A, streamId: 's1' } }]);
+    expect(q('[data-call-bar-kept]')).toBeNull();
+  });
+
+  test('Drop drops them', async () => {
+    await away();
+    await click('[data-call-bar-kept-drop]');
+    expect(calls.map(one => one.route)).toEqual(['POST /v1/voice/kept/:turn/drop']);
+    expect(q('[data-call-bar-kept]')).toBeNull();
+  });
+
+  test('a refusal is said in the bar and the words stay for another try', async () => {
+    await away(() => {
+      throw Object.assign(new Error('The ferret is busy.'), { status: 409, code: 'busy' });
+    });
+    await click('[data-call-bar-kept-send]');
+    expect(q('[data-call-bar-kept]')?.textContent).toContain('The ferret is busy.');
+  });
+
+  test('what the bar settled is gone from the chat when the person goes back to it', async () => {
+    const r = await away();
+    await click('[data-call-bar-kept-send]');
+    await mounted?.render(r.app(A));
+    await settle();
+    expect(q('[data-voice-mode-kept]')).toBeNull();
+  });
+
+  test('words the chat settled are gone from the bar after a move', async () => {
+    const r = await onCall();
+    const call = r.client.call;
+    r.client.call = (async (route: string) =>
+      route.startsWith('POST /v1/voice/kept') ? { state: 'sent' } : await call(route)) as never;
+    await interact(() => r.listeners().onFrame(unit({ state: 'listening', turn: 4, kept: keptFragment })));
+    await settle();
+    await click('[data-voice-mode-kept] button');
+    await mounted?.render(r.app(null));
+    await settle();
+    expect(q('[data-call-bar-kept]')).toBeNull();
   });
 });
