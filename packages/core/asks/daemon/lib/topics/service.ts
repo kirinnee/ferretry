@@ -92,11 +92,15 @@ import { readDocument } from '../document.ts';
 import type { AsksService } from '../service.ts';
 import { type AsksStorePort, unwrap } from '../store/ports.ts';
 import { planAskRow } from '../store/queries.ts';
-import type { NearCandidate } from '../near.ts';
+import { KeyedQueue } from '../keyed-queue.ts';
+import { type NearCandidate, nearItem, nearSentence } from '../near.ts';
 import { askedAgain, changedAnything, stillTrueProblem, unchangedFields } from '../unchanged.ts';
 import { comparedOfItem, comparedOfStored, inItemWords, itemTopicRequestId, optionsOf, toCompared } from './item.ts';
 import { type AskDb, idNumber, idText, waitingOf } from '../store/rows.ts';
-import { insertMessage } from '../store/statements.ts';
+import { clipText } from '../../../contract/v2/text.ts';
+import { insertMessage, MAX_OPEN_PER_FERRET } from '../store/statements.ts';
+
+const MAX_MESSAGE = 2_048;
 import {
   existingAgenda,
   existingPatch,
@@ -215,7 +219,15 @@ interface StoredAgenda {
  * the caller sends the whole document with the etag it read, there is no append. Exactly once per request id as every write.
  * An answer is the asks service's own (the exactly-once path); this adds the check that the reply fits the round it answers.
  */
+/** What a creation carries beyond its words: a raise key, a topic to wake, and a ferret's near check (its sentence when a near one is open, and the reason it is a different one). */
+interface CreateOptions {
+  readonly wake?: number | undefined;
+  readonly raiseKey?: string | undefined;
+  readonly near?: { readonly reason: string | undefined; readonly sentence: () => Promise<string | undefined> };
+}
+
 export class TopicsService {
+  readonly #creates = new KeyedQueue();
   readonly #receipts = new InMemoryReceipts<unknown>();
 
   constructor(private readonly deps: TopicsServiceDeps) {}
@@ -228,6 +240,8 @@ export class TopicsService {
     input: TopicCreate,
     meta: RequestMeta,
     raiseKey?: string,
+    /** A ferret's own topic is compared with its open ones: on for a ferret (never the owner, never a plugin's raise key) unless a rig says false. */
+    options: { readonly near?: boolean } = {},
   ): Promise<{ readonly id: AskId; readonly etag: string }> {
     const parsed = TopicCreateSchema.parse(input);
     const { requestId } = RequestMetaSchema.parse(meta);
@@ -245,7 +259,24 @@ export class TopicsService {
       urgency: parsed.urgency,
     };
     this.#fits(write);
-    return await this.#created(by, requestId, digestOf('topic.create', parsed), write, who, { raiseKey });
+    const near = (options.near ?? true) && who.raisedBy === 'agent' && !isOwner(by) && raiseKey === undefined;
+    return await this.#created(by, requestId, digestOf('topic.create', parsed), write, who, {
+      raiseKey,
+      ...(near
+        ? {
+            near: {
+              reason: parsed.newItem?.reason,
+              sentence: async () => {
+                const verdict = nearItem(
+                  { title: write.title, ask: write.premise, from: by, card: undefined },
+                  await this.nearOpen(by, 'topic', undefined),
+                );
+                return verdict === undefined ? undefined : nearSentence(verdict, `^${verdict.item.id}`, 'fy', 'topic');
+              },
+            },
+          }
+        : {}),
+    });
   }
 
   /** The open topics `by` raised (index `asks_raiser`), newest first, at most 50: what a near check compares a new topic with. */
@@ -279,7 +310,7 @@ export class TopicsService {
     /** Who waits on it, when that is not the writer (a daemon part raising for a ferret). */
     waiter?: string,
     /** `plugin`: the writer is a plugin acting as itself on a topic that is somebody else's (the board asking its question on the topic a task belongs to). */
-    options: { readonly plugin?: boolean } = {},
+    options: { readonly plugin?: boolean; readonly near?: boolean } = {},
   ): Promise<{ readonly id: AskId; readonly etag: string }> {
     const parsed = AgendaCreateSchema.parse(input);
     const { requestId } = RequestMetaSchema.parse(meta);
@@ -316,9 +347,31 @@ export class TopicsService {
     };
     this.#fits(write);
     // An agenda written on an ARCHIVED topic brings the topic back, in the same transaction as the agenda.
+    const near =
+      (options.near ?? true) &&
+      who.raisedBy === 'agent' &&
+      !isOwner(by) &&
+      raiseKey === undefined &&
+      waiter === undefined &&
+      options.plugin !== true &&
+      parsed.request === undefined;
     return await this.#created(by, requestId, digestOf('agenda.create', parsed), write, who, {
       wake: topic.kind === 'topic' ? topic.id : undefined,
       raiseKey,
+      ...(near
+        ? {
+            near: {
+              reason: parsed.newItem?.reason,
+              sentence: async () => {
+                const verdict = nearItem(
+                  { title: agenda.title, ask: agenda.premise, from: by, card: agenda.topic },
+                  await this.nearOpen(by, 'agenda', agenda.topic),
+                );
+                return verdict === undefined ? undefined : nearSentence(verdict, `^${verdict.item.id}`, 'fy', 'agenda');
+              },
+            },
+          }
+        : {}),
     });
   }
 
@@ -577,6 +630,13 @@ export class TopicsService {
         };
         // A round written after a reply brings an archived topic back, in the same transaction as the round: only when the agenda's
         // topic row IS a topic (an old item is one under its own id, and has nothing to wake), exactly as createAgenda reads it.
+        // An item with a page is written through the item door: this old way would write the document WITHOUT the page and drop his ticks.
+        // The same words stay "no change" (the hash leaves the page out), so a file that changes nothing is still accepted.
+        if (stored.page !== undefined && wordingOfObject(write) !== row.wording)
+          throw new AskRefusedError(
+            `${ref} is an item with a page (steps, his ticks): write it as one file with \`fy agenda show ${ref} --yaml > f\`, edit f, \`fy agenda put ${ref} --file f\`; this older way would drop the page and his ticks`,
+            'invalid',
+          );
         const parent = movesOn ? await this.deps.store.ask(object.topic_id) : undefined;
         return { write, reopen: movesOn, wake: parent?.kind === 'topic' ? parent.id : undefined };
       },
@@ -634,6 +694,8 @@ export class TopicsService {
     caller: string,
     input: ItemCreate,
     meta: RequestMeta,
+    /** `near`: a ferret's item is compared with its own open ones, as `add` always was (felipe's check, one create at a time per ferret). */
+    options: { readonly near?: boolean } = {},
   ): Promise<{ readonly id: AskId; readonly etag: string; readonly topic: AskId }> {
     const parsed = ItemCreateSchema.parse(input);
     const { requestId } = RequestMetaSchema.parse(meta);
@@ -642,6 +704,33 @@ export class TopicsService {
     checkRaiseAuthority(who, by, caller);
     const { item } = parsed;
     const writer = meta.by === undefined ? {} : { by: meta.by };
+    if (item.newTopic !== undefined && (await this.deps.store.seen(by, requestId)) === undefined) {
+      // Before the topic exists: the ferret's cap of open asks and the stored size are checked, so a refusal never leaves an empty topic behind.
+      const counted = await this.deps.store.rows<{ n: number }>({
+        sql: "SELECT count(*) AS n FROM asks WHERE from_ferret = ? AND state = 'open' AND kind <> 'topic' LIMIT 1",
+        params: [who.from ?? by],
+      });
+      if (who.raisedBy === 'agent' && (counted[0]?.n ?? 0) >= MAX_OPEN_PER_FERRET)
+        throw new AskRefusedError(
+          `${who.from ?? 'that ferret'} already has the most open asks it may (${MAX_OPEN_PER_FERRET}): answer or close one first`,
+          'full',
+        );
+      const sketch = projectItem(item, { topic: 'A1', tabTitles: {} });
+      this.#fits({
+        kind: 'agenda',
+        title: item.title,
+        premise: sketch.premise,
+        context: sketch.context,
+        document: {
+          whereWeAre: sketch.whereWeAre,
+          rounds: sketch.rounds,
+          links: sketch.links,
+          page: pageOf(sketch, { round: 1, done: {} }),
+        },
+        topicId: 0,
+        urgency: item.urgency ?? 1,
+      });
+    }
     const topic: AskId =
       item.newTopic === undefined
         ? (item.topic as AskId)
@@ -659,6 +748,9 @@ export class TopicsService {
                 urgency: item.urgency ?? 1,
               },
               { requestId: itemTopicRequestId(requestId), ...writer },
+              undefined,
+              // the route compared the topic already (and says so in its own words); a repeat of this request must find its topic, not meet a check
+              { near: false },
             )
           ).id;
     const topicRow = await this.#topicRow(topic);
@@ -680,8 +772,28 @@ export class TopicsService {
       urgency: item.urgency ?? 1,
     };
     this.#fits(write);
+    const near = (options.near ?? true) && who.raisedBy === 'agent' && !isOwner(by);
     const made = await this.#created(by, requestId, digestOf('item.create', parsed), write, who, {
       wake: topicRow.kind === 'topic' ? topicRow.id : undefined,
+      ...(near
+        ? {
+            near: {
+              reason: parsed.newItem?.reason,
+              sentence: async () => {
+                const verdict = nearItem(
+                  {
+                    title: item.title,
+                    ask: item.about !== NOT_NEEDED ? item.about : item.need !== NOT_NEEDED ? item.need : item.title,
+                    from: by,
+                    card: topic,
+                  },
+                  await this.nearOpen(by, 'agenda', topic),
+                );
+                return verdict === undefined ? undefined : nearSentence(verdict, `^${verdict.item.id}`, 'fy', 'item');
+              },
+            },
+          }
+        : {}),
     });
     return { ...made, topic };
   }
@@ -697,7 +809,7 @@ export class TopicsService {
     input: ItemReplace,
     meta: RequestMeta,
     options: { readonly ferret?: boolean } = {},
-  ): Promise<{ readonly etag: string; readonly changed: boolean }> {
+  ): Promise<{ readonly etag: string; readonly changed: boolean; readonly hadTicked?: readonly string[] }> {
     const parsed = ItemReplaceSchema.parse(input);
     const { requestId } = RequestMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'patch');
@@ -708,7 +820,12 @@ export class TopicsService {
         'invalid',
       );
     const topic = item.topic;
-    return await this.#replaced(
+    // `step:<id>` in still-true says a ticked step reworded is the same job; every other name is a field.
+    const sameJob = new Set(
+      (parsed.stillTrue ?? []).filter(name => name.startsWith('step:')).map(name => name.slice(5)),
+    );
+    const hadTicked: string[] = [];
+    const replaced = await this.#replaced(
       by,
       requestId,
       digestOf('item.replace', [ref, parsed]),
@@ -762,7 +879,16 @@ export class TopicsService {
               }
             : undefined;
         const rounds = nextThread(stored.rounds, reply, written);
-        const page = pageOf(projection, mergeTicks(stored.page?.ticks, rounds.length, projection.page.steps));
+        const merged = mergeTicks(
+          stored.page?.ticks,
+          stored.page?.steps,
+          rounds.length,
+          projection.page.steps,
+          sameJob,
+        );
+        if (merged.problems.length > 0) throw new AskRefusedError(merged.problems.join('; '), 'invalid');
+        hadTicked.push(...merged.hadTicked);
+        const page = pageOf(projection, merged.ticks);
         const bare = (value: unknown): string => {
           const { ticks: _ticks, ...rest } = (value ?? {}) as { ticks?: unknown };
           return JSON.stringify(rest);
@@ -781,7 +907,7 @@ export class TopicsService {
           const was = comparedOfStored(topic, row, stored);
           const now = comparedOfItem(item);
           const changed = wordingOfObject(write) !== row.wording || pageChanged;
-          const claimed = (parsed.stillTrue ?? []).map(toCompared);
+          const claimed = (parsed.stillTrue ?? []).filter(name => !name.startsWith('step:')).map(toCompared);
           const unsaid = stillTrueProblem(unchangedFields(was, now), claimed, changed, 'fy', ref);
           if (unsaid !== undefined) throw new AskRefusedError(inItemWords(unsaid), 'invalid');
         }
@@ -789,6 +915,7 @@ export class TopicsService {
         return { write, reopen: answered, wake: parent?.kind === 'topic' ? parent.id : undefined, pageChanged };
       },
     );
+    return hadTicked.length === 0 ? replaced : { ...replaced, hadTicked: [...hadTicked] };
   }
 
   /**
@@ -825,9 +952,16 @@ export class TopicsService {
             `round ${parsed.round} is not the current round (${stored.rounds.length}): read ${ref} again`,
             'stale',
           );
-        if (!page.steps.some(step => step.id === parsed.step))
+        const shownStep = page.steps.find(step => step.id === parsed.step);
+        if (shownStep === undefined)
           throw new AskRefusedError(`${ref} has no step "${parsed.step}" in this round`, 'invalid');
-        const have = page.ticks.done[parsed.step] !== undefined;
+        // The words he saw: a rewrite that came first changed the job under that id, so his tap must not land on it.
+        if (shownStep.text !== parsed.text)
+          throw new AskRefusedError(
+            `step "${parsed.step}" of ${ref} now says «${shownStep.text}», not «${parsed.text}»: read the item again`,
+            'stale',
+          );
+        const have = Object.hasOwn(page.ticks.done, parsed.step);
         if (have === parsed.done) {
           const same: TickResult = {
             round: parsed.round,
@@ -1438,17 +1572,20 @@ export class TopicsService {
     digest: string,
     write: ObjectWrite,
     who: Who,
-    options: { readonly wake?: number | undefined; readonly raiseKey?: string | undefined } = {},
+    options: CreateOptions = {},
   ): Promise<{ readonly id: AskId; readonly etag: string }> {
-    return (await this.#receipts.once(by, requestId, digest, async () => {
-      const made = await this.#insert({ caller: by, requestId, digest }, write, who, options);
-      if (made === undefined)
-        throw new AskRefusedError(
-          `${who.from ?? 'that ferret'} already has the most open asks it may (20): answer or close one first`,
-          'full',
-        );
-      return made;
-    })) as { id: AskId; etag: string };
+    const run = async (): Promise<{ id: AskId; etag: string }> =>
+      (await this.#receipts.once(by, requestId, digest, async () => {
+        const made = await this.#insert({ caller: by, requestId, digest }, write, who, options);
+        if (made === undefined)
+          throw new AskRefusedError(
+            `${who.from ?? 'that ferret'} already has the most open asks it may (20): answer or close one first`,
+            'full',
+          );
+        return made;
+      })) as { id: AskId; etag: string };
+    // A ferret's creates go one at a time, so two at once cannot both pass the near check before either is written.
+    return options.near === undefined ? await run() : await this.#creates.run(by, run);
   }
 
   /** The one INSERT of an object; `undefined` when a statement's guard refused it (the ferret's cap, or a key somebody took first). */
@@ -1456,13 +1593,18 @@ export class TopicsService {
     request: { readonly caller: string; readonly requestId: string; readonly digest: string },
     write: ObjectWrite,
     who: Who,
-    options: { readonly wake?: number | undefined; readonly raiseKey?: string | undefined },
+    options: CreateOptions,
   ): Promise<{ id: AskId; etag: string } | undefined> {
     const { store, clock } = this.deps;
     const seen = await store.seen(request.caller, request.requestId);
     if (seen !== undefined) {
       if (seen.digest !== request.digest) throw reused(request.requestId);
       return JSON.parse(seen.result) as { id: AskId; etag: string };
+    }
+    // After the replay: a lost response finds its own item, never refuses it.
+    if (options.near !== undefined && options.near.reason === undefined) {
+      const sentence = await options.near.sentence();
+      if (sentence !== undefined) throw new AskRefusedError(sentence, 'invalid');
     }
     const id = await store.nextId();
     const result = { id: idText(id), etag: etagOf(idText(id), 1) };
@@ -1476,6 +1618,17 @@ export class TopicsService {
         at,
         ...(options.raiseKey === undefined ? {} : { raiseKey: options.raiseKey }),
       }),
+      // The reason it is a new one is its first message, written with it.
+      ...(options.near?.reason === undefined
+        ? []
+        : [
+            insertMessage(
+              id,
+              request.caller,
+              clipText(`Why this is a new item: ${options.near.reason}`, MAX_MESSAGE),
+              at,
+            ),
+          ]),
       // The topic comes back in the same transaction (an archived one is open again), and a topic gone since is a refusal.
       ...(options.wake === undefined ? [] : [wakeTopic(options.wake, at)]),
     ];
