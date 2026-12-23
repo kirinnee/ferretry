@@ -544,7 +544,13 @@ const turn = async (message: string): Promise<void> => {
   const answer =
     said !== ''
       ? said
-      : `Done. You said: "${message.replace(/\s+/gu, ' ').slice(0, 120)}". (stand-in reply: ${inTokens} in / ${outTokens} out so far)`;
+      : `${message
+          .split(/\n\n+/u)
+          .map(part => part.replace(/\s+/gu, ' ').trim())
+          .filter(part => part !== '')
+          // a message the daemon delivered together with others (one entry, blank lines between): one answer line each, so none is "nowhere"
+          .map(part => `Done. You said: "${part.slice(0, 120)}".`)
+          .join(' ')} (stand-in reply: ${inTokens} in / ${outTokens} out so far)`;
   sayBlock(messageId, answer, 'end_turn');
   status = `✻ Cooked for ${Math.max(1, Math.round((Date.now() - startedAt) / 1000))}s`;
   paint();
