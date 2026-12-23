@@ -134,29 +134,59 @@ const scrollList = async (
 ) => {
   const info = await findScroller(page);
   if (page.viewportSize() !== null && (page.viewportSize() as { width: number }).width <= 480) {
-    const speed = Math.max(500, Math.round(info.max / 2));
-    const leg = async (dist: number) => {
-      const g = cdp.send('Input.synthesizeScrollGesture', {
-        x: info.cx,
-        y: info.cy,
-        yDistance: dist,
-        speed,
-        gestureSourceType: 'touch',
-        preventFling: true,
-      } as never);
-      if (flip !== undefined) {
-        await page.waitForTimeout(500);
-        await page.setViewportSize({ width: flip.width, height: flip.low });
-        await page.waitForTimeout(700);
-        await page.setViewportSize({ width: flip.width, height: flip.high });
+    // a real finger: touchStart, a run of touchMove, touchEnd (the compositor scrolls it); a swipe is at most 600 px
+    const vh = (page.viewportSize() as { height: number }).height;
+    const swipe = async (dir: 1 | -1) => {
+      const from = dir === 1 ? Math.round(vh * 0.8) : Math.round(vh * 0.2);
+      const to = from - dir * 560;
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: info.cx, y: from }] } as never);
+      for (let k = 1; k <= 12; k += 1) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [{ x: info.cx, y: Math.round(from + ((to - from) * k) / 12) }],
+        } as never);
+        await page.waitForTimeout(16);
       }
-      await g;
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] } as never);
+      await page.waitForTimeout(120);
     };
-    await leg(-(info.max + 200));
+    let swipes = 0;
+    let folded = 0;
+    const flipNow = async () => {
+      if (flip === undefined) return;
+      if (swipes === 3 || swipes === 9) await page.setViewportSize({ width: flip.width, height: flip.low });
+      if (swipes === 6 || swipes === 12) await page.setViewportSize({ width: flip.width, height: flip.high });
+      folded += 1;
+    };
+    let mode = 'touch-drag';
+    for (; swipes < 40 && (await scrollTop(page)) < info.max - 60; swipes += 1) {
+      await swipe(1);
+      await flipNow();
+      if (swipes === 1 && (await scrollTop(page)) <= 0) {
+        mode = 'scrollBy';
+        break;
+      }
+    }
+    if (mode === 'scrollBy') {
+      for (let i = 0; i < 60; i += 1) {
+        await page.evaluate(d => (document.querySelector('[data-speed-scroller]') as HTMLElement).scrollBy(0, d), Math.ceil(info.max / 50));
+        await page.waitForTimeout(40);
+      }
+    }
     const reachDown = await scrollTop(page);
-    await leg(info.max + 200);
+    const down = swipes;
+    if (mode === 'touch-drag')
+      for (swipes = 0; swipes < 40 && (await scrollTop(page)) > 60; swipes += 1) {
+        await swipe(-1);
+        await flipNow();
+      }
+    else
+      for (let i = 0; i < 60; i += 1) {
+        await page.evaluate(d => (document.querySelector('[data-speed-scroller]') as HTMLElement).scrollBy(0, -d), Math.ceil(info.max / 50));
+        await page.waitForTimeout(40);
+      }
     await page.waitForTimeout(300);
-    return { ...info, mode: 'touch-gesture', delta: speed, reachDown, end: await scrollTop(page) };
+    return { ...info, mode, delta: down, reachDown, end: await scrollTop(page), folds: folded };
   }
   const delta = Math.max(40, Math.round(info.max / STEPS));
   await page.mouse.move(info.cx, info.cy);
