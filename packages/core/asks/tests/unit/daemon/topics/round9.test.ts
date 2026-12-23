@@ -53,7 +53,7 @@ test('159 ASCII units plus an emoji produce a lossless topic summary in SQLite',
       'SELECT summary, why, hex(summary) AS bytes FROM asks WHERE id = ?',
       [Number(id.slice(1))],
     );
-  expect(rows).toMatchObject({ ok: true, value: [{ summary: 'a'.repeat(159), why: premise }] });
+  expect(rows).toMatchObject({ ok: true, value: [{ summary: `${'a'.repeat(159)}…`, why: premise }] });
   if (rows.ok) expect(rows.value[0]?.bytes).not.toContain('EFBFBD');
 });
 

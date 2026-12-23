@@ -10,6 +10,7 @@
  *    a restart raises it once. A stalled task is HELD for the owner: the item says that the answer records the choice and that
  *    `fy task stage <task> work` frees the task before more rounds can start (the real command, with the real task id).
  */
+import { clipAtWord, NOTICE_LINE_LENGTH, NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
 import { BREAKER_MESSAGES, type BreakerReason, type BreakerTrip, type OwnerChoice } from '../../../contract/index.ts';
 
 type TripStage = 'stalled' | 'failed';
@@ -76,6 +77,16 @@ export const stoppedWhen = (round: number): string =>
 export const tripKey = (task: string, generation: number, round: number): string =>
   `loops.trip:${task}:g${String(generation)}:${String(round)}`;
 
+/** "<what it is> stopped after round 3": the task's title cut at a word so the whole title is at most a title's length; its ref when there is no title. */
+const tripTitle = (taskTitle: string | undefined, task: string, round: number): string => {
+  const tail = ` stopped ${stoppedWhen(round)}`;
+  const name =
+    taskTitle === undefined || taskTitle.trim() === ''
+      ? task
+      : clipAtWord(taskTitle, NOTICE_TITLE_LENGTH - tail.length);
+  return `${name}${tail}`;
+};
+
 export const tripAsk = (input: {
   readonly task: string;
   readonly generation: number;
@@ -83,11 +94,24 @@ export const tripAsk = (input: {
   readonly outcome: TripOutcome;
   readonly choices: readonly OwnerChoice[];
   readonly board: { readonly moved: boolean; readonly reason?: string };
+  /** The task's own title, when the Board gave it: the card says it instead of the task's ref. */
+  readonly taskTitle?: string | undefined;
 }): TripAsk => ({
   task: input.task,
   key: tripKey(input.task, input.generation, input.round),
-  title: `${input.task} stopped ${stoppedWhen(input.round)}`,
-  why: `${input.outcome.text} The loop does not go on by itself: it needs your choice.${input.board.moved && input.outcome.stage === 'stalled' ? ` ${liftHoldWords(input.task)}` : ''}`,
-  context: `Reasons: ${input.outcome.reasons.join(', ')}. ${input.board.moved ? `The task is ${input.outcome.stage}.` : `The Board did not move the task to ${input.outcome.stage}: ${input.board.reason ?? 'the Board said no'}.`} Read the rounds with \`fy round show ${input.task}\`.`,
+  title: tripTitle(input.taskTitle, input.task, input.round),
+  why: clipAtWord(
+    `${BREAKER_MESSAGES[input.outcome.reasons[0] ?? 'round-cap']} Nothing goes on until you choose.`,
+    NOTICE_LINE_LENGTH,
+  ),
+  context: [
+    `Task: ${input.task}`,
+    ...input.outcome.reasons.map(reason => `- ${BREAKER_MESSAGES[reason]}`),
+    input.board.moved
+      ? `The task is ${input.outcome.stage}.`
+      : `The Board did not move the task to ${input.outcome.stage}: ${input.board.reason ?? 'the Board said no'}.`,
+    ...(input.board.moved && input.outcome.stage === 'stalled' ? [liftHoldWords(input.task)] : []),
+    `Read the rounds with \`fy round show ${input.task}\`.`,
+  ].join('\n'),
   options: input.choices.map(choice => ({ choice, ...CHOICE_WORDS[choice] })),
 });

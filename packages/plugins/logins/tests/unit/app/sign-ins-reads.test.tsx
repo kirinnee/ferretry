@@ -99,7 +99,7 @@ describe('the Sign-ins list', () => {
     expect(row.querySelector('[data-login-email]')?.textContent).toBe('you@example.com');
     expect(row.querySelector('[data-login-file]')?.textContent).toBe('claude-personal');
     // A card sits under its tool's heading, so it carries no "Claude only" chip.
-    expect(row.querySelector('[data-login-badges]')?.textContent).toBe('Shared with the claude command');
+    expect(row.querySelector('[data-login-badges]')?.textContent).toBe('Same sign-in as claude in your terminal');
     expect(row.textContent).toContain('Ready · Used by 3 runtimes');
     const bars = Array.from(row.querySelectorAll('[role="img"]'));
     expect(bars.map(bar => bar.getAttribute('aria-label'))).toEqual([
@@ -116,7 +116,7 @@ describe('the Sign-ins list', () => {
     expect(refresh.querySelector('[data-login-badges]')?.textContent).toBe('');
 
     const codexRow = must(c.querySelector('[data-login-row="codex"]'), 'codex row');
-    expect(codexRow.textContent).toContain('Shared with the codex command');
+    expect(codexRow.textContent).toContain('Same sign-in as codex in your terminal');
     expect(codexRow.querySelector('[data-login-usage="unknown"]')?.textContent).toBe('Usage not measured yet');
     expect(c.querySelector('[data-logins-labels-hint]')?.textContent).toContain('Two logins share an email');
     await view.unmount();
@@ -218,7 +218,7 @@ describe('a login’s page', () => {
     // The account and the file name have their own small lines under it.
     expect(text(c, '[data-login-email]')).toBe('you@example.com');
     expect(text(c, '[data-login-file]')).toBe('claude-personal');
-    expect(text(c, '[data-login-page] [data-login-badges]')).toBe('Shared with the claude command');
+    expect(text(c, '[data-login-page] [data-login-badges]')).toBe('Same sign-in as claude in your terminal');
     expect(c.querySelector('[data-login-status]')?.getAttribute('data-login-status')).toBe('ready');
     expect(c.querySelectorAll('[data-login-status] [role="img"]')).toHaveLength(2);
     // A count a person reads; the runtimes' stored names are one hover away.
