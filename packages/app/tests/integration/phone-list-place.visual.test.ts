@@ -159,4 +159,52 @@ describe('the phone list keeps its place after a chat', () => {
       await close();
     }
   });
+
+  it.concurrent('an OLD chat does not pull the list: chat, back, scroll elsewhere, another page, back: same row, same place', async () => {
+    const { tab, problems, close } = await open(LIST);
+    try {
+      await ready(tab);
+      await toChat(tab, 'zoe'); // opened from the top of the list
+      await viaMenu(tab);
+      await ready(tab);
+      await scrollDown(tab);
+      const before = await place(tab);
+      expect(before.top).toBeGreaterThan(500);
+      await tab.click('[data-slot="phone-title"] button[aria-label="Menu"]');
+      await tab.waitForSelector('.fy-drawer--overlay');
+      await tab.locator('.fy-drawer--overlay a[href$="/insights"]').first().click(); // another page
+      await tab.waitForSelector('[data-slot="phone-title"]');
+      await tab.click('[data-slot="phone-title"] button[aria-label="Menu"]');
+      await tab.waitForSelector('.fy-drawer--overlay');
+      await tab.locator('.fy-drawer--overlay a[href$="/ferrets"]').first().click();
+      await ready(tab);
+      await tab.evaluate(() => new Promise(done => setTimeout(done, 900)));
+      const after = await place(tab);
+      expect(after.first, 'the same row, not the old chat').toBe(before.first);
+      expect(Math.abs(after.top - before.top)).toBeLessThanOrEqual(2);
+      expect(problems).toEqual([]);
+    } finally {
+      await close();
+    }
+  });
+
+  it.concurrent('a list that got shorter lands at its foot at once, with no late jump', async () => {
+    const seed = JSON.stringify({ order: ['list:ws'], places: { 'list:ws': { top: 5000 } } }); // one row less than when it was left
+    const { tab, problems, close } = await open(LIST, seed);
+    try {
+      await tab.waitForSelector('[data-sbar-session]', { timeout: 30_000 });
+      await tab.evaluate(() => new Promise(done => setTimeout(done, 700)));
+      const atFoot = () =>
+        tab.evaluate(() => {
+          const list = document.querySelector('.fy-sbar__list');
+          return list !== null && list.scrollTop + list.clientHeight >= list.scrollHeight - 1;
+        });
+      expect(await atFoot(), 'at the foot within a moment, not after 4 s').toBe(true);
+      await tab.evaluate(() => new Promise(done => setTimeout(done, 4_500)));
+      expect(await atFoot(), 'still there').toBe(true);
+      expect(problems).toEqual([]);
+    } finally {
+      await close();
+    }
+  });
 });
