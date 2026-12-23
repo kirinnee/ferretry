@@ -538,6 +538,9 @@ Whatever draws a QR of a pairing link is handling a credential for somebody's ma
   picture, a pdf, a script's result, the console and network logs, a wait or scroll that answers about the page's words — not a
   click or a form fill) is discarded when that count moved and an app origin was in the group before, after or at any point
   between — with no credential of this daemon live, because a code another machine minted is not in the daemon's own ledger. A
+  That refusal has its OWN sentence ("not shown: the page loaded a new document during this call. Nothing was read; try
+  again."), because an ordinary redirect of an app page ends there with no code anywhere and "this page shows a pairing code"
+  would be untrue; a marker seen or a live code keeps the pairing sentence (HTTP 409 on the REST route, `conflict` in the tools). A
   page that loads foreign frames all the time (an ad, a video) is not refused. The worker also asks the sighting count BEFORE
   the marker, so a code that shows between the two searches is found by the second.
   **Console and network reads keep the lifetime refusal**: their worker buffers span document loads and may still hold

@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
 import { PAIRING_SCREEN_REFUSAL } from '@ferretry/std/pairing-screen';
+import { DOCUMENT_REPLACED_REFUSAL } from '../../../daemon/pages/pairing-screen-guard.ts';
 import should from 'should';
 import { base, FAKE_CODE, pairingScreenWorld } from '../../support/pairing-screen-world.ts';
 
@@ -27,7 +28,8 @@ describe('the agent browser, in a real Chrome, on a page whose frame comes and g
     // that reloads a frame every 60 ms takes about a second, so the loop is bounded by time, not by a count.
     while (Date.now() < until) {
       const answer = await call({ tool: 'browser.read', name: 'swap', mode: 'snapshot' });
-      if (answer.error === PAIRING_SCREEN_REFUSAL) refused += 1;
+      // either sentence is a refusal that holds nothing: the pairing one, or "a new document loaded during this call"
+      if (answer.error === PAIRING_SCREEN_REFUSAL || answer.error === DOCUMENT_REPLACED_REFUSAL) refused += 1;
       else if (answer.error === undefined) answered += 1;
       if ((answer.text ?? '').includes(FAKE_CODE)) held.push(answer.text ?? '');
     }

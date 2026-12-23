@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
 import { APP_EVAL_REFUSAL, PAIRING_SCREEN_REFUSAL } from '@ferretry/std/pairing-screen';
+import { DOCUMENT_REPLACED_REFUSAL } from '../../../daemon/pages/pairing-screen-guard.ts';
 import should from 'should';
 import type { BrowserTools } from '../../../daemon/tools/service.ts';
 import type { ToolCaller } from '../../../daemon/tools/types.ts';
@@ -674,10 +675,29 @@ describe('a document that came and went between the two looks (a code of ANOTHER
       // Act
       const { answer, error } = await attempt(tools, call);
 
-      // Assert
+      // Assert — with its OWN sentence: no code is live, and a ferret told of a pairing code would stop and ask the owner for nothing
       should(`${call.tool}: ${answer === undefined ? 'refused' : 'answered'}`).equal(`${call.tool}: refused`);
-      should(error?.message).equal(PAIRING_SCREEN_REFUSAL);
+      should(error?.message).equal(DOCUMENT_REPLACED_REFUSAL);
+      should(error?.message).not.equal(PAIRING_SCREEN_REFUSAL);
     }
+  });
+
+  it('should answer the very next read of the page an ordinary redirect brought in', async () => {
+    // Arrange — one call is discarded for the replaced document; nothing moves after it
+    let once = true;
+    const { tools } = await swappedWorld(3, acted => {
+      if (!once || !hands(acted)) return false;
+      once = false;
+      return true;
+    });
+
+    // Act
+    const first = await attempt(tools, { tool: 'browser.read', name: 'docs' });
+    const next = await tools.call(agent, { tool: 'browser.read', name: 'docs' });
+
+    // Assert
+    should(first.error?.message).equal(DOCUMENT_REPLACED_REFUSAL);
+    should(next.output).equal('hello');
   });
 
   it('should answer the same movement when no document was replaced (a pushState or a hash change alone)', async () => {

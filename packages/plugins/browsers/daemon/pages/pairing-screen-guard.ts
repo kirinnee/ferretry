@@ -21,6 +21,14 @@ export interface ProtectionWindows {
   liveSince(sinceMs: number): boolean;
 }
 
+/**
+ * What a ferret is told when a call that hands content back is discarded only because a new document loaded during it and
+ * an app origin was in the group: NOT the pairing sentence, because no code need be live — an ordinary redirect of an app
+ * page ends here too — and a ferret told "this page shows a pairing code" would stop and ask the owner for nothing.
+ */
+export const DOCUMENT_REPLACED_REFUSAL =
+  'not shown: the page loaded a new document during this call. Nothing was read; try again.';
+
 /** Scripts can outlive their answer; historical logs can outlive the document that wrote them. */
 export type GuardedKind = 'content' | 'script' | 'history';
 
@@ -95,7 +103,7 @@ const totalsMoved = (before: NavigationTotals, now: NavigationTotals, apps: Read
  *   that shows a code and is replaced before the second look takes its marker and its sighting count with it, so both looks
  *   say "nothing". The worker counts every real document commit and every frame that goes (`NavigationEvidence.documents`);
  *   when that moved during such a call and an app origin was in the group before, after or at any point between, the answer
- *   is discarded — whether or not a credential of this daemon was live, because a code another machine minted is not in
+ *   is discarded with its OWN sentence (`DOCUMENT_REPLACED_REFUSAL`: nothing was read, try again), not the pairing one — whether or not a credential of this daemon was live, because a code another machine minted is not in
  *   the daemon's own record. Pages that load frames all the time (an ad, a video) are not refused: the count only
  *   matters where an app origin is involved. A click or a form fill is not here: it hands back no content, and one that
  *   loads a new page would be reported refused although it happened.
@@ -116,6 +124,7 @@ export function pairingScreenGuard(
   kind: GuardedKind = 'content',
   refuseScript: () => Error = refuse,
   handsBack = false,
+  refuseReplaced: () => Error = refuse,
 ): BrowserActGuard {
   return async (page: BrowserGuardPage): Promise<BrowserActAfter> => {
     // Read BEFORE the first look at the page: a credential minted between this instant and the look is inside the window.
@@ -180,7 +189,8 @@ export function pairingScreenGuard(
       const remaining = new Set(now.targets.map(target => target.id));
       for (const { id, nav } of before.targets) if (!remaining.has(id)) involved ||= everApp(nav, apps);
       if (involved && windows.liveSince(started)) throw refuse();
-      if (handsBack && replaced && involved) throw refuse();
+      // Last, after every rule that names a code: this one is the call that loaded a new document and nothing more.
+      if (handsBack && replaced && involved) throw refuseReplaced();
     };
   };
 }

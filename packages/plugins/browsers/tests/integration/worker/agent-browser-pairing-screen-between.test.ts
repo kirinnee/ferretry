@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
 import { PAIRING_SCREEN_REFUSAL } from '@ferretry/std/pairing-screen';
+import { DOCUMENT_REPLACED_REFUSAL } from '../../../daemon/pages/pairing-screen-guard.ts';
 import should from 'should';
 import type { BrowserToolCall } from '../../../contract/wire/tool-call.ts';
 import { base, FAKE_CODE, pairingScreenWorld, site } from '../../support/pairing-screen-world.ts';
@@ -40,6 +41,21 @@ describe('the agent browser, in a real Chrome, between the two looks of a call',
     }
   }, 60_000);
 
+  it('should tell a ferret the truth on an ordinary redirect of the app page, with no code anywhere, and answer the next read', async () => {
+    // Arrange
+    await open('redirect', `${base}/redirects`);
+
+    // Act — the wait is for a word of the page the redirect brings in
+    const waited = await call({ tool: 'browser.wait_for', name: 'redirect', text: 'hello', timeoutMs: 5_000 });
+    const next = await call({ tool: 'browser.read', name: 'redirect' });
+
+    // Assert — its OWN sentence: no code was shown, so nothing is said of one, and nothing was read
+    should(waited.error).equal(DOCUMENT_REPLACED_REFUSAL);
+    should(waited.error).not.equal(PAIRING_SCREEN_REFUSAL);
+    should(next.error).be.undefined();
+    should(next.text).containEql('hello');
+  }, 60_000);
+
   it('should never refuse with the pairing sentence a page that swaps FOREIGN frames every 60 ms (another check, of sensitive fields, may)', async () => {
     // Arrange — opened under foreign.localhost (Chrome resolves it to this machine): every spelling of loopback is the app's, this one is not
     await open('foreign', `http://foreign.localhost:${String(site.port)}/foreign-swap`);
@@ -53,7 +69,9 @@ describe('the agent browser, in a real Chrome, between the two looks of a call',
 
     // Assert — a frame that changes while a read inspects the page is refused by an older check, with its own words; the
     // document counter never is the reason, because no app origin is in the group.
-    should(refusals.filter(refusal => refusal === PAIRING_SCREEN_REFUSAL)).eql([]);
+    should(refusals.filter(refusal => refusal === PAIRING_SCREEN_REFUSAL || refusal === DOCUMENT_REPLACED_REFUSAL)).eql(
+      [],
+    );
   }, 120_000);
 
   it('should answer most reads of a page that swaps FOREIGN frames slowly (every 1.5 s), and refuse none with the pairing sentence', async () => {
@@ -70,7 +88,9 @@ describe('the agent browser, in a real Chrome, between the two looks of a call',
     }
 
     // Assert — documents were replaced between looks of some of these reads, and none of them was refused for it
-    should(refusals.filter(refusal => refusal === PAIRING_SCREEN_REFUSAL)).eql([]);
+    should(refusals.filter(refusal => refusal === PAIRING_SCREEN_REFUSAL || refusal === DOCUMENT_REPLACED_REFUSAL)).eql(
+      [],
+    );
     should(answered).be.above(7);
   }, 120_000);
 });

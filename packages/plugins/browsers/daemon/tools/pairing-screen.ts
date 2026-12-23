@@ -1,5 +1,9 @@
 import { APP_EVAL_REFUSAL, PAIRING_SCREEN_REFUSAL } from '@ferretry/std/pairing-screen';
-import { type ProtectionWindows, pairingScreenGuard as guardWith } from '../pages/pairing-screen-guard.ts';
+import {
+  DOCUMENT_REPLACED_REFUSAL,
+  type ProtectionWindows,
+  pairingScreenGuard as guardWith,
+} from '../pages/pairing-screen-guard.ts';
 import type { BrowserActGuard } from '../pages/service.ts';
 import { BrowserToolError } from './service.ts';
 import type { BrowserToolCall } from '../../contract/wire/tool-call.ts';
@@ -76,5 +80,6 @@ export function pairingScreenGuard(
         : 'content',
     () => new BrowserToolError('forbidden', APP_EVAL_REFUSAL),
     HANDS_BACK.has(call.tool),
+    () => new BrowserToolError('conflict', DOCUMENT_REPLACED_REFUSAL),
   );
 }

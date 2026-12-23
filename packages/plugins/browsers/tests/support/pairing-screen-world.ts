@@ -179,6 +179,9 @@ export function pairingScreenWorld(): PairingScreenWorld {
           setInterval(() => { other = !other; document.getElementById('f').src = other ? '/d/m1?x=' + Date.now() : '/plain?x=' + Date.now(); }, Number(new URLSearchParams(location.search).get('every') ?? 60));
         </script>`,
           );
+        // An ordinary redirect of the app's own page, with no code anywhere: a new document replaces this one after 800 ms.
+        if (url.pathname === '/redirects')
+          return html('', `<p id="o">first</p><script>setTimeout(() => location.assign('/plain'), 800)</script>`);
         // A frame that answers 4 s late: the page's own load waits for it; `browser.open` does not (domcontentloaded).
         if (url.pathname === '/late-frame')
           return html('', '<p id="o">outer</p><iframe id="f" src="/slow-pair"></iframe>');
