@@ -563,6 +563,14 @@ describe('budgetNoticeText', () => {
     should(quiet.body).match(/^Start new work on another login, such as home, or raise the limit\. It resets /u);
     const stuck = budgetNoticeText({ ...notice, stopped: [], failed: [notice.anchor] }, 'fy', 'box');
     should(stuck.body).match(/Could not stop yet .*:hadi/u);
+    // Ferrets that could NOT be stopped were running: "No ferret was running" is only for stopped, moved AND failed all empty.
+    should(stuck.body).not.match(/No ferret was running/u);
+    should(stuck.body).not.match(/ {2}|\n\n|^ | $/mu);
+    should(quiet.body).match(/No ferret was running on it\./u);
+    should(quiet.body).not.match(/ {2}|\n\n|^ | $/mu);
+    const moved = budgetNoticeText({ ...notice, stopped: [], failed: [], relocated: [notice.anchor] }, 'fy', 'box');
+    should(moved.body).not.match(/No ferret was running/u);
+    should(moved.body).not.match(/ {2}|\n\n|^ | $/mu);
   });
 
   /** What the Updates row shows: the body with line breaks folded, cut at 160 (`summaryOf` in core Asks' rows.ts). */
