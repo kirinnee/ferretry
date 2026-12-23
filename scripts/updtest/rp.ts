@@ -381,6 +381,70 @@ if (ROWS.includes('d')) {
   }
 }
 
+
+// ================= r8: a ferret started BEFORE the swap (old build), then the daemon is swapped for the joined build
+if (ROWS.includes('r8')) {
+  out('\n=== ROW 8: Codex ferret started on the OLD build, mid-turn, then the daemon is swapped to the joined build');
+  const GREEN = process.env.UT_CBIN as string;
+  const OLD = process.env.UT_CBIN_RED as string;
+  out(`  old build ${OLD.split('/').pop()?.slice(0, 12)}  ->  new build ${GREEN.split('/').pop()?.slice(0, 12)}`);
+  await stopDaemon('SIGTERM');
+  process.env.UT_CBIN = OLD;
+  const upO = await startDaemon('r8old', TREE);
+  proxyOn();
+  await sleep(14_000);
+  const idle = await startCodex('R8-idle', 'hi');
+  for (let i = 0; i < 40 && !transcript(idle).includes('SYNTHETIC-REPLY'); i++) await sleep(1000);
+  const mid = await startCodex('R8-mid', 'SLOW45 hi');
+  await sleep(10_000);
+  const procs = (id: string): string => {
+    const names: string[] = [];
+    for (const pid of readdirSync('/proc').filter(n => /^\d+$/.test(n))) {
+      try {
+        if (readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`FY_SESSION_ID=${id}`)) names.push(readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').slice(0, 2).join(' ').split('/').pop()?.slice(0, 28) ?? '?');
+      } catch { /* gone */ }
+    }
+    return `${names.length} processes carry its credential: ${[...new Set(names)].join(' | ')}`;
+  };
+  const stBefore = await call('GET', `/v1/ferrets/${mid}`);
+  out(`  OLD daemon (ready=${upO.ready}): mid-turn ferret state=${String(stBefore.json?.state)}; idle ferret replied=${transcript(idle).includes('SYNTHETIC-REPLY')}; FY_HOME mid: ${homeInPane(mid)}; ${procs(mid)}`);
+  const modelCallsBefore = nModel;
+  proxyOff();
+  const t0 = Date.now();
+  await stopDaemon('SIGTERM');
+  process.env.UT_CBIN = GREEN;
+  const upN = await startDaemon('r8new', TREE);
+  proxyOn();
+  out(`  SWAPPED: new daemon ready=${upN.ready} after ${((Date.now() - t0) / 1000).toFixed(1)} s; ${procs(mid)}`);
+  const tl: string[] = [];
+  for (let t = 0; t <= 60; t += 3) {
+    const st = await call('GET', `/v1/ferrets/${mid}`);
+    const done = transcript(mid).includes('SYNTHETIC-REPLY');
+    tl.push(`${t}s ${String(st.json?.state)}${done ? '+reply' : ''}`);
+    if (done) break;
+    await sleep(3000);
+  }
+  out(`  mid-turn ferret after the swap: ${tl.join(' | ')}`);
+  await sleep(4000);
+  const count = (id: string): number => (transcript(id).match(/SYNTHETIC-REPLY/g) ?? []).length;
+  out(`  mid-turn ferret: reply count in the chat ${count(mid)} (a count of 1 = once); model asked ${nModel - modelCallsBefore} times since the swap; reports seen for it: [${(await arrived(mid)).note}] (expected none: it was launched without FY_HOME)`);
+  // new messages to both old ferrets
+  for (const [name, id] of [['mid', mid], ['idle', idle]] as const) {
+    const s = fy(TREE, ['send', id, `hello ${name} after swap`]);
+    await sleep(9000);
+    out(`  send to ${name} after swap -> exit ${s.code}; replies now ${count(id)}; state ${String((await call('GET', `/v1/ferrets/${id}`)).json?.state)}; reports seen: [${(await arrived(id)).note}]`);
+  }
+  // Restart CLI
+  const rs = fy(TREE, ['restart', mid]);
+  out(`  Restart CLI on the mid ferret -> exit ${rs.code}: ${(rs.out + rs.err).replace(/\s+/g, ' ').slice(0, 160)}`);
+  await sleep(16_000);
+  out(`  after Restart CLI: ${homeInPane(mid)}; ${procs(mid)}; state ${String((await call('GET', `/v1/ferrets/${mid}`)).json?.state)}`);
+  const before = count(mid);
+  fy(TREE, ['send', mid, 'hello after restart']);
+  await sleep(10_000);
+  out(`  message after Restart CLI: replies ${before} -> ${count(mid)}; reports seen for it: [${(await arrived(mid)).note}]`);
+  proxyOff();
+}
 out('\nRP DONE');
 model.stop(true);
 proxyOff();
