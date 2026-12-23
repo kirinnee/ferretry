@@ -93,6 +93,7 @@ const PALETTE_ONLY_TOKENS = [
   'user-bg',
   'user-border',
   'user-rail',
+  'veil',
   'warn-border',
 ] as const;
 

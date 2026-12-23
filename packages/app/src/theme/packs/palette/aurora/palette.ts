@@ -10,6 +10,7 @@ export default {
     'viz-4': 'color-mix(in srgb, var(--tool-bash), var(--tool-edit))',
     'viz-5': 'var(--tool-write)',
     // Aurora: northern-lights teal, green and blue glows blended behind opaque, readable panels
+    veil: '55%', // Paint's text veil: this palette's light lies under small text, so the page colour covers more of it
     bg: '#eefaf8',
     surface: '#ffffff',
     'surface-2': '#e1f3f0',
@@ -95,6 +96,7 @@ export default {
     'viz-1': 'var(--src-computer)',
     'viz-4': 'color-mix(in srgb, var(--tool-bash), var(--tool-edit))',
     'viz-5': 'var(--tool-write)',
+    veil: '55%', // same, dark
     bg: '#07161a',
     surface: '#0e2428',
     'surface-2': '#163035',

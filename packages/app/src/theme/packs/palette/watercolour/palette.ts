@@ -11,6 +11,7 @@ export default {
     'viz-4': 'var(--src-computer)',
     'viz-5': '#6f8a10',
     'viz-7': 'var(--tool-write)',
+    veil: '0%', // Paint's text veil: none, the sky is strong enough to read on
     bg: '#faf5ec',
     surface: '#fffdf8',
     'surface-2': '#f5eee2',
@@ -98,6 +99,7 @@ export default {
     'viz-1': 'var(--tool-read)',
     'viz-4': 'var(--src-computer)',
     'viz-5': 'color-mix(in srgb, var(--tool-bash), var(--tool-edit))',
+    veil: '0%', // same, dark
     bg: '#14152c',
     surface: '#1d1f3d',
     'surface-2': '#25284b',

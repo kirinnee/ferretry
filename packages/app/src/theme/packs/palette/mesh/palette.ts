@@ -8,6 +8,7 @@ export default {
     'viz-1': 'var(--src-computer)',
     'viz-4': 'var(--src-codex)',
     // Gradient mesh: violet, rose and sky glows blended behind opaque, readable panels
+    veil: '55%', // Paint's text veil: this palette's light lies under small text, so the page colour covers more of it
     bg: '#f6f3ff',
     surface: '#ffffff',
     'surface-2': '#efe9fd',
@@ -91,6 +92,7 @@ export default {
     // Chart series: `--tool-patch` and `--err` are one colour here, so the default series 4 repeats series 8 (E14b).
     'viz-1': 'var(--src-computer)',
     'viz-4': 'var(--src-codex)',
+    veil: '55%', // same, dark
     bg: '#0c0a1c',
     surface: '#15122c',
     'surface-2': '#1e1a3c',
