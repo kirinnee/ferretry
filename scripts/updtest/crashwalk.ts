@@ -271,8 +271,9 @@ if (baseBin !== undefined && wantE > 0) {
     const text2 = existsSync(p2.log) ? readFileSync(p2.log, 'utf8') : '';
     const quiet = !/cut off|The limit|Unfinished save/u.test(text2);
     kill(p2, 'SIGTERM'); await gone(p2, 20_000); if (alive(p2.pid)) kill(p2, 'SIGKILL'); endTmux(r);
-    const why = [...bad(v, 0, false), ...(v2.boots ? [] : ['second start did not boot']), ...(quiet ? [] : ['second start NOT quiet'])];
-    eRows.push(`E${found} (broken by the base build after ${tries} tries; marker ${dirty.join(',')}) | first start with the fix: boots ${v.boots}, dirty after ${v.dirty.length === 0 ? 'none' : v.dirty.join(',')}, file read ${v.read}, doctor ${v.doctor}; log says: ${said.join(' / ') || '(nothing about it)'} | second start: boots ${v2.boots}, quiet ${quiet}, dirty ${v2.dirty.length === 0 ? 'none' : v2.dirty.join(',')}, file read ${v2.read} | ${why.length === 0 ? 'OK' : 'RED: ' + why.join('; ')}`);
+    const limitFile = existsSync(join(r.home, 'state/kernel/fence-departed.limit.txt'));
+    const why = [...bad(v, 0, false), ...(v2.boots ? [] : ['second start did not boot']), ...(quiet ? [] : ['second start NOT quiet']), ...(limitFile ? [] : ['state/kernel/fence-departed.limit.txt MISSING after healing'])];
+    eRows.push(`E${found} (broken by the base build after ${tries} tries; marker ${dirty.join(',')}) | first start with the fix: boots ${v.boots}, dirty after ${v.dirty.length === 0 ? 'none' : v.dirty.join(',')}, file read ${v.read}, doctor ${v.doctor}; log says: ${said.join(' / ') || '(nothing about it)'} | fence-departed.limit.txt ${limitFile ? 'there' : 'MISSING'} | second start: boots ${v2.boots}, quiet ${quiet}, dirty ${v2.dirty.length === 0 ? 'none' : v2.dirty.join(',')}, file read ${v2.read} | ${why.length === 0 ? 'OK' : 'RED: ' + why.join('; ')}`);
     console.log(eRows[eRows.length - 1]);
   }
   if (found < wantE) console.log(`E: only ${found} of ${wantE} homes were broken by the base build within the tries — NOT ENOUGH to count`);
