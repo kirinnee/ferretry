@@ -123,7 +123,13 @@ const la = F(['login', 'add', 'deepseek', '--id', 'l-deepseek', ...(MODE === 'v5
 console.log(`login add -> ${la.code}: ${show(la)}`);
 const lt = F(['login', 'test', 'l-deepseek']);
 console.log(`login test -> ${lt.code}: ${show(lt)}`);
-if (MODE === 'v4') { const ra = F(['runtime', 'add', 'v4rt', '--credential', 'l-deepseek', '--agent', '--yes']); console.log(`runtime add (v4) -> ${ra.code}: ${show(ra)}`); }
+if (MODE === 'v4') {
+  const instrFile = join(process.env.UT_ROOT ?? '/tmp', 'instr.md');
+  writeFileSync(instrFile, 'Answer briefly.\n');
+  const c1 = F(['component', 'add', 'instructions/main', '--file', instrFile, '--yes']); console.log(`component add -> ${c1.code}: ${show(c1)}`);
+  const c2 = F(['profile', 'build', 'p1', '--layer', 'instructions/main', '--yes']); console.log(`profile build -> ${c2.code}: ${show(c2)}`);
+  const ra = F(['runtime', 'add', 'v4rt', '--credential', 'l-deepseek', '--profile', 'p1', '--agent', '--yes']); console.log(`runtime add (v4) -> ${ra.code}: ${show(ra)}`);
+}
 const rtsText = F(['runtimes']);
 console.log(`fy runtimes -> ${rtsText.code}: ${(rtsText.out + rtsText.err).replace(/\s+/g, ' ').slice(0, 700)}`);
 const rtName = MODE === 'v4' ? 'v4rt' : ((rtsText.out + ' ' + rtsText.err).match(/\bl-deepseek[A-Za-z0-9._-]*/) ?? ['l-deepseek'])[0];
