@@ -3526,24 +3526,14 @@ async function s27(rig: Rig, w: World): Promise<void> {
           p.page.locator('[data-transcript-kind="user"]').filter({ hasText: mark }).last();
         // the picture must SHOW the three cards and the owner's bubble: scroll the first ferret card to the top of the view
         const scrollToCards = async (pg: typeof w.phone): Promise<void> => {
-          // scroll EVERY scrollable ancestor so the first ferret card stands near the top, twice (the chat sticks to its end)
-          for (let k = 0; k < 2; k += 1) {
-            await pg.page
-              .locator('[data-transcript-kind]')
-              .filter({ hasText: 'S27 first from helper-a' })
-              .first()
-              .evaluate(el => {
-                el.scrollIntoView({ block: 'start' });
-                for (let n = el.parentElement; n !== null; n = n.parentElement) {
-                  if (n.scrollHeight > n.clientHeight + 4) {
-                    const top = el.getBoundingClientRect().top - n.getBoundingClientRect().top;
-                    n.scrollTop += top - 8;
-                  }
-                }
-              })
-              .catch(() => undefined);
-            await sleep(1500);
+          // like a person: the mouse over the chat, the wheel turned UP (a script's scrollTop is pulled back to the end by the chat)
+          const vp = pg.page.viewportSize() ?? { width: 390, height: 844 };
+          await pg.page.mouse.move(Math.round(vp.width / 2), Math.round(vp.height / 2));
+          for (let k = 0; k < 3; k += 1) {
+            await pg.page.mouse.wheel(0, -300);
+            await sleep(250);
           }
+          await sleep(1000);
         };
         const judge = async (label: string): Promise<void> => {
           const el = row();
