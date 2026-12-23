@@ -176,6 +176,7 @@ class FakeVoice implements SpeechThread {
   constructor(
     readonly calls: SpeechCall[],
     private readonly loadFails?: string,
+    private readonly nativeRuns = false,
   ) {}
   async call(request: SpeechCall) {
     this.calls.push(request);
@@ -187,6 +188,12 @@ class FakeVoice implements SpeechThread {
         return { id: 1, ok: true as const, kind: 'transcribe' as const, text: 'built in words', decodeMs: 30 };
       case 'detect':
         return { id: 1, ok: true as const, kind: 'detect' as const, spans: [{ start: 0, end: 1 }] };
+      case 'probe':
+        if (this.nativeRuns) return { id: 1, ok: true as const, kind: 'probe' as const, version: 'test' };
+        throw new Error('not used here');
+      case 'release':
+        if (this.nativeRuns) return { id: 1, ok: true as const, kind: 'release' as const };
+        throw new Error('not used here');
       default:
         throw new Error('not used here');
     }
@@ -216,6 +223,8 @@ function rig(
     spawnFails?: boolean;
     /** This machine has a native build too (its addon is a small pinned file). */
     native?: boolean;
+    /** That native build starts (without this its addon will not even load). */
+    nativeRuns?: boolean;
     /** The built-in engine's worker cannot load: it throws this. */
     wasmLoadFails?: string;
     /** A download whose address contains this answers 404. */
@@ -262,7 +271,7 @@ function rig(
     clock: { after: () => () => undefined },
     machine: () => 'Studio Mac',
     start: () => {
-      const voice = new FakeVoice(speechCalls, options.wasmLoadFails);
+      const voice = new FakeVoice(speechCalls, options.wasmLoadFails, options.nativeRuns);
       voices.push(voice);
       return voice;
     },
@@ -436,7 +445,7 @@ describe("Google cannot run here: today's engine runs, and the reason is said on
 
   test("the probe answers and the voice process dies as it closes: Google counts as unable to run here, its library goes, and Install ends ready on the machine's fast engine", async () => {
     const files = dyingAtClose(new Files(), MODEL.role, 1);
-    const { engine, requested, googleCalls } = rig({ native: true, files });
+    const { engine, requested, googleCalls } = rig({ native: true, nativeRuns: true, files });
     const view = await install(engine);
     expect(googleCalls.map(call => call.kind)).toEqual(['probe']);
     expect(view.state).toBe('ready');
