@@ -177,6 +177,9 @@ describe('the painted paper costs no readability', () => {
             expect(items.length, 'the page has text to measure').toBeGreaterThan(5);
             await tab.addStyleTag({ content: KILL_TEXT });
             await tab.waitForTimeout(150);
+            if (width === 390 && page.name === 'chat') {
+              await tab.screenshot({ path: `/home/kirin/runs/ppdbg-${mode}-hidden.jpg`, type: 'jpeg', quality: 80 });
+            }
             const withPaper = await tab.evaluate(measure, { png: await photograph(tab), items });
             await tab.addStyleTag({ content: KILL_TILES });
             await tab.waitForTimeout(150);
