@@ -1,5 +1,5 @@
 import type { BrowserStopAsk, BrowserStopChoice, BrowserStopRaised } from '@ferretry/plugin-browsers/contract';
-import type { CloseReason } from '@ferretry/core-asks/contract/v2';
+import { type CloseReason, clipAtWord } from '@ferretry/core-asks/contract/v2';
 import {
   type AccountRef,
   type SignInStopAnswer,
@@ -30,7 +30,9 @@ export const STOP_WAIT_MS = 30 * 60_000;
 /** The words of one stop's ask: the daemon's own (a fixed sentence, the ferret, the host, the step), never the page's. */
 export interface SignInStopAskCard {
   readonly id: SignInStopId;
-  readonly subject: string;
+  /** What happened, to follow the ferret's name in the title ("'s sign-in stopped" reads as part of the name). */
+  readonly ferretDoes: string;
+  readonly why: string;
   readonly context: string;
   readonly howToResolve: string;
 }
@@ -67,7 +69,7 @@ interface Held {
   readonly settle: (choice: BrowserStopChoice) => void;
 }
 
-const SUBJECT = 'A sign-in stopped and needs you';
+const WHAT = 'stopped signing in';
 const HOW_TO = 'Open the request, look at the picture, and choose I’ll finish it or Stop.';
 const STOPPED_WORDS =
   'The owner stopped this sign-in: the machine closed its window and nothing more was typed or pressed. Do not retry it on your own; ask the owner.';
@@ -84,12 +86,18 @@ export class SignInStops {
     const step = SignInStopStepSchema.safeParse(ask.step);
     if (!step.success) return undefined;
     const id = this.deps.ids();
-    const why = ask.why.slice(0, 400);
+    const why = clipAtWord(ask.why, 400);
     const raised = await this.deps.asks
       .raise(ask.ferret, {
         id,
-        subject: SUBJECT,
-        context: `The sign-in to ${ask.host} in browser profile ${ask.identity} stopped at the ${step.data} step: ${why}`,
+        ferretDoes: WHAT,
+        why: `It stopped signing in to ${clipAtWord(ask.host, 70)}. Look at the picture, then finish it or stop it.`,
+        context: [
+          `Site: ${ask.host}`,
+          `Browser profile: ${ask.identity}`,
+          `Stopped at: the ${step.data} step`,
+          `Why: ${why}`,
+        ].join('\n'),
         howToResolve: HOW_TO,
       })
       .catch(() => undefined);

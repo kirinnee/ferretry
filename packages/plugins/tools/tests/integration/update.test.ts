@@ -263,7 +263,7 @@ describe('update and undo on a real host', () => {
     expect(asked.status, JSON.stringify(asked.json)).toBe(200);
     const ask = asked.json.ask as string;
     const shown = await store.view('agenda').show(ask as never);
-    expect(shown?.title).toContain('f1 wants to update aws to 2.0.0 in ferretry');
+    expect(shown?.title).toContain('F1 wants to update aws');
     // The ask's page shows `why`: both versions and both programs, whole, ahead of the ferret's own words.
     for (const words of [
       'aws: 1.0.0 → 2.0.0',
@@ -271,7 +271,7 @@ describe('update and undo on a real host', () => {
       `hash \`${LOCK}\``,
       `revision \`${PIN}\``,
       `hash \`${NEW_LOCK}\``,
-      'f1 says:\n> a fix',
+      'F1 says:\n> a fix',
     ])
       expect(shown?.why).toContain(words);
     expect(

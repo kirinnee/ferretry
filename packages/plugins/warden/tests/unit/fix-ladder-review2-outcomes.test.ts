@@ -170,6 +170,6 @@ test.each([undefined, 'the cause ledger is unreadable'])(
     expect(report.happened).toContain('will not claim it stopped');
     expect(report.why).toContain(reason ?? 'could not both be confirmed');
     expect(leadMessage(report)).toContain(report.happened);
-    expect(leadOwnerNotice(report).subject).toContain('unknown');
+    expect(leadOwnerNotice(report).why).toContain('unknown');
   },
 );

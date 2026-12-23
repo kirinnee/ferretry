@@ -16,13 +16,13 @@ const stopId = (n: number): SignInStopId => `ss_${n.toString(16).padStart(24, '0
 
 function world() {
   const state = { now: 1_000_000, next: 1, asks: 0 };
-  const raised: { ferret: string; id: string; subject: string; context: string }[] = [];
+  const raised: { ferret: string; id: string; ferretDoes: string; why: string; context: string }[] = [];
   const closed: { id: string; reason: string }[] = [];
   const told: { ferret: string; stop: string; message: string }[] = [];
   const stops = new SignInStops({
     asks: {
       raise: async (ferret, card) => {
-        raised.push({ ferret, id: card.id, subject: card.subject, context: card.context });
+        raised.push({ ferret, id: card.id, ferretDoes: card.ferretDoes, why: card.why, context: card.context });
         state.asks += 1;
         return { ok: true, id: `A${String(state.asks)}` };
       },
