@@ -33,9 +33,14 @@ static_a_pool=()
 static_a_alone=(typecheck build)
 static_b_pool=(format gates)
 static_b_alone=(guards)
+# The names on one line, single-spaced even when a pool is empty (leg a has none).
+join_parts() {
+  local IFS=" "
+  echo "$*"
+}
 if [[ ${1:-} == --static && ${2:-} == --list ]]; then
-  echo "a: ${static_a_pool[*]} ${static_a_alone[*]}"
-  echo "b: ${static_b_pool[*]} ${static_b_alone[*]}"
+  echo "a: $(join_parts "${static_a_pool[@]}" "${static_a_alone[@]}")"
+  echo "b: $(join_parts "${static_b_pool[@]}" "${static_b_alone[@]}")"
   exit 0
 fi
 
@@ -105,9 +110,9 @@ if [[ ${1:-} == --static ]]; then
   fi
   if [[ ${dry_run} == 1 ]]; then
     case "${static_leg}" in
-    a) echo "DRY RUN static parts: ${static_a_pool[*]} ${static_a_alone[*]}" ;;
-    b) echo "DRY RUN static parts: ${static_b_pool[*]} ${static_b_alone[*]}" ;;
-    *) echo "DRY RUN static parts: ${static_parts[*]} ${static_alone[*]}" ;;
+    a) echo "DRY RUN static parts: $(join_parts "${static_a_pool[@]}" "${static_a_alone[@]}")" ;;
+    b) echo "DRY RUN static parts: $(join_parts "${static_b_pool[@]}" "${static_b_alone[@]}")" ;;
+    *) echo "DRY RUN static parts: $(join_parts "${static_parts[@]}" "${static_alone[@]}")" ;;
     esac
     exit 0
   fi
