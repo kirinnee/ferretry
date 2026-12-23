@@ -849,6 +849,38 @@ describe('the voice host stops while the fast engine is installed', () => {
       expect(asked(requests)).toEqual([...calls]);
     });
 
+    test.each([
+      ['the probe', 'probe'],
+      ['the proof', 'load'],
+    ] as const)(
+      'Cancel under the second try of %s, which stops too: the fast engine that was already here keeps its files',
+      async (_step, kind) => {
+        const script: Script = {};
+        const { engine, files, requests } = make(script);
+        await engine.install();
+        await engine.settled();
+        const before = [...files.held.keys()].sort();
+        requests.length = 0;
+        let tries = 0;
+        let cancelled: Promise<unknown> | undefined;
+        script[kind === 'probe' ? 'probeStops' : 'loadStops'] = 2;
+        script.onNative = asking => {
+          if (asking !== kind) return;
+          tries += 1;
+          if (tries === 2) cancelled = engine.cancelInstall();
+        };
+        await engine.install();
+        await engine.settled();
+        await cancelled;
+        expect(tries).toBe(2);
+        expect([...files.held.keys()].sort()).toEqual(before);
+        const view = await engine.view();
+        expect(view.state).toBe('ready');
+        expect(view.runtime?.kind).toBe('native');
+        expect(asked(requests)).not.toContain('load:wasm');
+      },
+    );
+
     test('a library that will not load is not tried again', async () => {
       const { engine, requests } = make({ probeFails: true });
       await engine.install();
