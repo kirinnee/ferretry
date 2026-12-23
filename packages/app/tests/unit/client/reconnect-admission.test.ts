@@ -427,7 +427,32 @@ describe('a call that opens the way to the machine', () => {
     client.stop();
   });
 
-  test('is sent again after a list that could not be read: that list says nothing about any plugin', async () => {
+  // A first list that fails on the way is told as nothing yet while the app opens, and as unreadable after that.
+  for (const [state, openingGraceMs, first] of [
+    ['is still loading', 10_000, undefined],
+    ['could not be read', 0, 'unreadable'],
+  ] as const)
+    test(`is sent again after a list that ${state}: that list says nothing about any plugin`, async () => {
+      let up = false;
+      const { client, offers } = introduced(
+        () => {
+          if (!up) throw new RelaySessionError('gone', 1006);
+          return json({ cards: [] });
+        },
+        false,
+        { rereadAfterMs: [5], openingGraceMs },
+      );
+      await client.start();
+      expect(client.inventory?.kind).toBe(first);
+      expect(offers).toEqual([1]);
+      up = true;
+      // The list is asked again by itself, over the same way.
+      await until(() => client.inventory?.kind === 'read', 'the plugin list');
+      expect(offers).toEqual([1, 2]);
+      client.stop();
+    });
+
+  test('is sent again when the opening ends unreadable while the way is still shut', async () => {
     let up = false;
     const { client, offers } = introduced(
       () => {
@@ -435,14 +460,14 @@ describe('a call that opens the way to the machine', () => {
         return json({ cards: [] });
       },
       false,
-      { rereadAfterMs: [5] },
+      { rereadAfterMs: [5], openingGraceMs: 40 },
     );
-    await client.start();
-    expect(client.inventory?.kind).toBe('unreadable');
+    void client.start();
+    await until(() => client.inventory?.kind === 'unreadable', 'the end of the opening');
+    const before = offers.length;
+    await until(() => offers.length > before, 'another offer');
     up = true;
-    // The list is asked again by itself, over the same way.
     await until(() => client.inventory?.kind === 'read', 'the plugin list');
-    expect(offers.length).toBeGreaterThan(1);
     client.stop();
   });
 
