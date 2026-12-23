@@ -161,7 +161,7 @@ describe('the browser end of the voice stream', () => {
       body: { error: 'This device already has a voice stream open.', code: 'voice_busy' },
     });
     expect(r.events.ended).toMatchObject([
-      { code: undefined, sentence: 'This device already has a voice stream open.' },
+      { code: undefined, status: 429, sentence: 'This device already has a voice stream open.' },
     ]);
   });
 

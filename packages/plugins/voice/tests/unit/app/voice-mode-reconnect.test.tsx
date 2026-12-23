@@ -90,6 +90,14 @@ const machine = (speech: 'ready' | 'not_installed' | 'unreachable' = 'ready') =>
       interact(() => listeners?.onFrame?.(replyUnit({ state: 'loading' }, (starts.at(-1)?.class ?? 'a') as 'a'))),
     open: () => interact(() => listeners?.onOpen?.()),
     close: (code: number | undefined, reason = 'gone') => interact(() => listeners?.onClose(reason, code)),
+    /** The machine refuses the stream before it opens, with a status and (as a rule) words of its own. */
+    refuse: (status: number, error?: string) =>
+      interact(() =>
+        listeners?.onClose(`the daemon refused this stream: ${status}`, undefined, {
+          status,
+          body: error === undefined ? '' : { error, code: 'refused' },
+        }),
+      ),
   };
 };
 
@@ -198,6 +206,53 @@ describe('a lost machine stream is reopened, never handed to the phone', () => {
     await until(() => !store.get('ferret-1').active, 'the last try to fail');
     expect(store.get('ferret-1')).toMatchObject({
       notice: 'Too many connections just now. Try again in a minute.',
+      retry: true,
+    });
+  }, 30_000);
+
+  test('a reopen refused for a permission (403) ends the call at once in the machine’s words, with no further try', async () => {
+    const r = machine();
+    const store = await begin(r);
+    await r.close(1006);
+    await until(() => r.sockets() === 2, 'the reopen');
+    await r.refuse(403, 'This device may not use voice on desk.');
+    expect(store.get('ferret-1')).toMatchObject({ active: false, notice: 'This device may not use voice on desk.' });
+    expect(store.get('ferret-1').retry).toBeUndefined();
+    await wait(1_000);
+    expect(r.sockets()).toBe(2);
+  });
+
+  test('a refusal without words still says why', async () => {
+    const r = machine();
+    const store = await begin(r);
+    await r.refuse(403);
+    expect(store.get('ferret-1')).toMatchObject({
+      active: false,
+      notice: 'This device may no longer use voice on this machine.',
+    });
+  });
+
+  test('a machine that wants an unlock first (401) ends the call at once with Retry, which asks for it', async () => {
+    const r = machine();
+    const store = await begin(r);
+    await r.refuse(401, 'Unlock desk first.');
+    expect(store.get('ferret-1')).toMatchObject({ active: false, notice: 'Unlock desk first.', retry: true });
+    await wait(1_000);
+    expect(r.sockets()).toBe(1);
+  });
+
+  test('a busy machine (429) is tried again, and its own words are said if it stays busy', async () => {
+    const r = machine();
+    const store = await begin(r);
+    for (let attempt = 1; attempt <= RECONNECT_ATTEMPTS; attempt += 1) {
+      await r.refuse(429, 'This device already has a voice stream open.');
+      expect(store.get('ferret-1').active).toBe(true);
+      await until(() => r.sockets() === attempt + 1, `reopen ${attempt}`);
+    }
+    await r.refuse(429, 'This device already has a voice stream open.');
+    expect(store.get('ferret-1')).toMatchObject({
+      active: false,
+      notice: 'This device already has a voice stream open.',
       retry: true,
     });
   }, 30_000);
