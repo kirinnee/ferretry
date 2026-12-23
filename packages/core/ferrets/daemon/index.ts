@@ -92,6 +92,7 @@ import { FerretRegistry } from './lib/registry/registry.ts';
 
 import { ConversationLeaseStateDisk } from './adapters/session/lifecycle/conversation-lease-disk.ts';
 import { processIncarnationFor } from './adapters/session/lifecycle/process-incarnation.ts';
+import { ownClientFolder } from './adapters/session/own-client-folder.ts';
 import { hostBootId } from './adapters/causes/host-boot-id.ts';
 import { stateCauseStore } from './adapters/causes/state-cause-store.ts';
 import { createCauseLedger } from './lib/ferrets/causes.ts';
@@ -790,6 +791,14 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     },
     launchParts: () => hooks.contributions(LaunchParts).map(contribution => contribution.item),
     daemonPath: () => kernel.hostFacts.launchGuard().searchPath,
+    launchFailed: (step, errorClass) => log.warn('a launch failed', { step, error: errorClass }),
+    ownClient: ownClientFolder(
+      kernel.roots,
+      kernel.identity.binaries.client,
+      () => kernel.hostFacts.launchGuard().searchPath,
+      errorClass =>
+        log.warn('the ferret’s own client folder could not be made', { step: 'client-folder', error: errorClass }),
+    ),
     // The kind that HOLDS the login answers (`LoginKind.holds`): no kind trial, no caught throw. Each failure is a
     // fixed sentence; a Logins error is never quoted, because it can sit beside a credential.
     loginEnv: async (login, harness) => {

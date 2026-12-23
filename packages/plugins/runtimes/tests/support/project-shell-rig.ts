@@ -95,7 +95,7 @@ export async function startProjectShellRig(shells: Readonly<Record<string, Shell
   let root = '';
   let probes = '';
   const folderOf = (name: string): string => path.join(root, 'shells', name, 'bin');
-  const seed = async (where: { root: string; bin: string; home: string }): Promise<void> => {
+  const seed = async (where: { root: string; bin: string }): Promise<void> => {
     root = where.root;
     probes = path.join(root, 'probes');
     await mkdir(probes, { recursive: true });
@@ -144,7 +144,6 @@ exec ${real} "$@"
             : `#!/bin/sh\necho "the shell's own ${program}"\n`;
         await writeFile(path.join(folder, program), body, { mode: 0o755 });
       }
-      await seedBuiltShell(where.home, name, folder);
     }
   };
 
@@ -172,6 +171,8 @@ exec ${real} "$@"
     }
   };
 
+  // A home that is not empty before its first boot is refused, so what a build leaves is written once the daemon is up.
+  for (const name of Object.keys(shells)) await seedBuiltShell(daemon.home, name, folderOf(name));
   await mkdir(path.join(daemon.home, 'config'), { recursive: true });
   await writeFile(path.join(daemon.home, 'config/limits.yaml'), 'enabled: false\n');
   await confirmHeld('limits');

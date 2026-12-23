@@ -318,7 +318,8 @@ describe('a ferret launch carries its login’s environment', () => {
 
     expect(f.asked[0]?.FOO).toBe('login');
     expect(f.asked[0]?.GITHUB_TOKEN).toBe('${secret:GH_TOKEN}');
-    expect(f.asked[0]?.PATH).toBe('/nix/shell/bin');
+    // The shell's folders first, the login's PATH behind them (the login's own PATH was the pane's before the shell).
+    expect(f.asked[0]?.PATH).toBe('/nix/shell/bin:login-path');
   });
 
   test('HOME, CLAUDE_CONFIG_DIR, CODEX_HOME and FY_* are never taken from a login', async () => {

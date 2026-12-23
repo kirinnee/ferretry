@@ -3933,6 +3933,20 @@ only way a part changes `PATH` is `pathPrepend`: absolute folders put first, the
 login's or a shell part's, so a devshell's tools stay), else the daemon's own `PATH` (the system folders when it has none). A relative folder, a `:`, a control character or a `..` step refuses the launch naming the
 plugin.
 
+**A project shell goes in front of the pane's `PATH`, never in its place.** A launch that enters a built shell (Shells' `shell`
+part) has the shell's folders first, then the `PATH` the pane would have had without it (its login's, else the daemon's, else the
+system folders), each folder once, an empty entry dropped. A nix shell's `PATH` holds `/nix/store/…` folders only, so replacing
+the pane's with it left the ferret with no `fy` (no tool server, no `fy signal done`). The one exception is the ferret's own
+client: for a launch with a shell Ferrets makes `<the ferret's session folder>/bin/fy` (`0700` folder, `0755` file, made anew at
+every launch, nothing else in it) and puts that folder in front of the shell. It is a small `sh` launcher that finds `fy` on the
+**daemon's** `PATH` at every call, so a machine update that moves `…/current/fy` is followed by the next call, and then hands the
+pane's own `PATH` back to the client; a shell's `fy` of another build can never be the one a pane runs. If the folder cannot be made,
+the launch goes on without it and the daemon log says so once (the step and the error's class, never its text). `tmux`, which the
+launch hands the ferret's whole environment to, is started by the absolute path the daemon's own `PATH` gives (`kernel.paths.which`),
+never found on the shell's: a shell that carries a `tmux` of its own can not become the server that holds every pane. The ferret's
+`systemd-run` and `env` (the limits wrapper) are found by the pane's `PATH`, shell first: **GAP** — a shell that brings its own
+`systemd-run` runs that one in its pane.
+
 `fy gh` also names the ferret's branch for `gh pr create`: it reads `.git/HEAD` as _text_ from the ferret's own folder
 (it runs as the ferret) and adds `--head <branch>`. In a linked **worktree** `.git` is a file; its `gitdir:` line is read
 as text and the `HEAD` there is the worktree's own branch (never the main checkout's). Each of those files is `lstat`ed

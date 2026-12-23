@@ -39,7 +39,9 @@ describe.skipIf(!nixInstalled)('a ferret on a runtime with a built project shell
     const folders = (seen.PATH ?? '').split(':');
     expect(folders.indexOf(rig.folderOf('shell-plain')), seen.PATH).toBeGreaterThanOrEqual(0);
     expect(folders).toContain(rig.daemon.bin);
-    expect(seen.FY).toBe(path.join(rig.daemon.bin, 'fy'));
+    // The ferret's own client: the launcher in its session folder, which reaches the daemon's `fy` (the signal below proves it).
+    expect(seen.FY).toMatch(/\/bin\/fy$/u);
+    expect(seen.FY).not.toBe(path.join(rig.folderOf('shell-plain'), 'fy'));
     expect(seen.TOOLS).toBe(seen.FY);
     expect(seen.SIGNAL_RC, seen.SIGNAL_OUT).toBe('0');
     expect(await rig.landed(started.id)).toBe(true);

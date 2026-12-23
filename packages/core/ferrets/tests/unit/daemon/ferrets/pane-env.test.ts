@@ -11,7 +11,7 @@ import {
   T0,
 } from '../../../../contract/testing/index.ts';
 import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferrets/service.ts';
-import { paneEnvironment } from '../../../../daemon/lib/ferrets/pane-env.ts';
+import { paneEnvironment, pathBehindShell } from '../../../../daemon/lib/ferrets/pane-env.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
 import { NO_ASKS } from '../../../support/no-asks.ts';
@@ -29,7 +29,7 @@ const pane = (env: Record<string, string>, plugin = 'git-accounts', pathPrepend?
 });
 const answering = (parts: readonly LaunchPart[]): LaunchPartSource => ({ parts: async () => parts });
 
-function fixture(sources: readonly LaunchPartSource[], searchPath?: string) {
+function fixture(sources: readonly LaunchPartSource[], searchPath?: string, extra: Partial<FerretsPorts> = {}) {
   const registry = new FerretRegistry([]);
   const tokens = new FerretTokenDirectory();
   const runner = new FakeRunner();
@@ -64,6 +64,7 @@ function fixture(sources: readonly LaunchPartSource[], searchPath?: string) {
       },
     },
     asks: NO_ASKS,
+    ...extra,
   };
   return { asked, runner, service: new FerretsService(registry, tokens, ports) };
 }
@@ -138,7 +139,7 @@ describe('a pane-env launch part', () => {
     expect(f.asked[0]?.PATH).toBe('/fy/shims:/fy/other:/usr/bin:/bin');
   });
 
-  test('a shell part’s PATH (the devshell’s tools) is kept: the shim goes in front of IT, not of the daemon’s PATH', async () => {
+  test('a shell part’s PATH (the devshell’s tools) comes first: the shim goes in front of IT, and the daemon’s PATH stays behind', async () => {
     const shell: LaunchPart = { kind: 'shell', name: 'nix', env: { PATH: '/nix/store/devshell/bin:/usr/bin' } };
     // The gh part comes first in the list on purpose: the order of the parts never decides which PATH is the base.
     const f = fixture([answering([pane({}, 'git-accounts', ['/fy/shims']), shell])], '/daemon/bin');
@@ -146,7 +147,95 @@ describe('a pane-env launch part', () => {
     const started = await f.service.start({ folder: '/work', by: 'owner' }, PERSON_ORIGIN);
 
     expect(started.ok).toBe(true);
-    expect(f.asked[0]?.PATH).toBe('/fy/shims:/nix/store/devshell/bin:/usr/bin');
+    expect(f.asked[0]?.PATH).toBe('/fy/shims:/nix/store/devshell/bin:/usr/bin:/daemon/bin');
+  });
+
+  test('a shell that holds only its own folders still leaves the daemon’s folders behind it, so fy and tmux are found', async () => {
+    const shell: LaunchPart = { kind: 'shell', name: 'nix', env: { PATH: '/nix/store/a/bin:/nix/store/b/bin' } };
+    const f = fixture([answering([shell])], '/home/me/.local/bin:/usr/bin');
+    await f.service.start({ folder: '/work', by: 'owner' }, PERSON_ORIGIN);
+    expect(f.asked[0]?.PATH).toBe('/nix/store/a/bin:/nix/store/b/bin:/home/me/.local/bin:/usr/bin');
+  });
+
+  test('a folder both in the shell and in the daemon’s PATH is once, where the shell has it', async () => {
+    const shell: LaunchPart = { kind: 'shell', name: 'nix', env: { PATH: '/nix/a:/usr/bin:/nix/a' } };
+    const f = fixture([answering([shell])], '/usr/bin:/daemon/bin:/nix/a');
+    await f.service.start({ folder: '/work', by: 'owner' }, PERSON_ORIGIN);
+    expect(f.asked[0]?.PATH).toBe('/nix/a:/usr/bin:/daemon/bin');
+  });
+
+  test('a shell on a daemon that knows no PATH has the system folders behind it, never nothing', async () => {
+    const shell: LaunchPart = { kind: 'shell', name: 'nix', env: { PATH: '/nix/a' } };
+    const f = fixture([answering([shell])]);
+    await f.service.start({ folder: '/work', by: 'owner' }, PERSON_ORIGIN);
+    expect(f.asked[0]?.PATH).toBe('/nix/a:/usr/local/bin:/usr/bin:/bin');
+  });
+
+  test('no shell: the pane’s environment is what it was, name by name (no PATH of its own, the daemon’s PATH never asked)', async () => {
+    const f = fixture([answering([pane({ A: '1' }), { kind: 'env', env: { B: '2' } }])], '/daemon/bin');
+    await f.service.start({ folder: '/work', by: 'owner' }, PERSON_ORIGIN);
+    expect(Object.keys(f.asked[0] ?? {}).toSorted()).toEqual(
+      ['A', 'B', 'FY_SESSION_ID', 'FY_SESSION_MODE', 'FY_SESSION_TOKEN'].filter(name => name in (f.asked[0] ?? {})),
+    );
+    expect(f.asked[0]).not.toHaveProperty('PATH');
+  });
+
+  test('a launch with a shell gets the folder of the ferret’s own client FIRST, and a launch without one never asks for it', async () => {
+    const asked: string[] = [];
+    const ownClient = async (ferret: string) => (asked.push(ferret), '/sessions/own/bin');
+    const shell: LaunchPart = { kind: 'shell', name: 'nix', env: { PATH: '/nix/a' } };
+    const withShell = fixture([answering([shell, pane({}, 'git-accounts', ['/fy/shims'])])], '/daemon/bin', {
+      ownClient,
+    });
+    await withShell.service.start({ folder: '/work', by: 'owner' }, PERSON_ORIGIN);
+    expect(asked).toHaveLength(1);
+    expect(withShell.asked[0]?.PATH).toBe('/sessions/own/bin:/fy/shims:/nix/a:/daemon/bin');
+
+    const without = fixture([answering([pane({ A: '1' })])], '/daemon/bin', { ownClient });
+    await without.service.start({ folder: '/work', by: 'owner' }, PERSON_ORIGIN);
+    expect(asked).toHaveLength(1);
+    expect(without.asked[0]).not.toHaveProperty('PATH');
+  });
+
+  test('a shell launch whose client folder could not be made goes on without it', async () => {
+    const shell: LaunchPart = { kind: 'shell', name: 'nix', env: { PATH: '/nix/a' } };
+    const f = fixture([answering([shell])], '/daemon/bin', { ownClient: async () => undefined });
+    const started = await f.service.start({ folder: '/work', by: 'owner' }, PERSON_ORIGIN);
+    expect(started.ok).toBe(true);
+    expect(f.asked[0]?.PATH).toBe('/nix/a:/daemon/bin');
+  });
+
+  test('a launch that throws says its step and the error’s class once, and never the message', async () => {
+    const said: Array<[string, string]> = [];
+    const f = fixture([], undefined, { launchFailed: (step, errorClass) => said.push([step, errorClass]) });
+    f.runner.start = async () => {
+      throw new TypeError('Executable not found in $PATH: "tmux" SECRET-VALUE');
+    };
+    const started = await f.service.start({ folder: '/work', by: 'owner' }, PERSON_ORIGIN);
+    expect(started.ok).toBe(false);
+    expect(said).toEqual([['runner-start', 'TypeError']]);
+    expect(JSON.stringify(started)).not.toContain('SECRET-VALUE');
+  });
+
+  test('a logger that throws does not change what the failed launch answers', async () => {
+    const f = fixture([], undefined, {
+      launchFailed: () => {
+        throw new Error('the log is gone');
+      },
+    });
+    f.runner.start = async () => {
+      throw new Error('boom');
+    };
+    const started = await f.service.start({ folder: '/work', by: 'owner' }, PERSON_ORIGIN);
+    expect(started).toMatchObject({ ok: false, error: { code: 'failed' } });
+  });
+
+  test('pathBehindShell: the shell first, then the rest; each folder once; no empty entry; the system folders when there is no rest', () => {
+    expect(pathBehindShell('/s', '/d:/e')).toBe('/s:/d:/e');
+    expect(pathBehindShell('/s:/d', '/d:/e')).toBe('/s:/d:/e');
+    expect(pathBehindShell('/s::/s', ':/d:')).toBe('/s:/d');
+    expect(pathBehindShell('/s', undefined)).toBe('/s:/usr/local/bin:/usr/bin:/bin');
+    expect(pathBehindShell('/s', '')).toBe('/s:/usr/local/bin:/usr/bin:/bin');
   });
 
   test('a shell part that left PATH empty is no PATH at all: the daemon’s is the base', async () => {
