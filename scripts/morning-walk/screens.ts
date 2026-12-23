@@ -1400,6 +1400,29 @@ function flickers(rec: Recording): string[] {
       found.push(`the number of rows went down (${a.n} -> ${b.n}) at ${b.t} ms`);
   }
   if (blank > 0) found.push(`${blank} frame(s) with no message at all`);
+  // the SAME words in two reply rows at once (a second copy of a reply)
+  const copies = new Map<string, { from: number; to: number; frames: number; len: number }>();
+  for (const fr of f) {
+    const seen = new Map<string, number>();
+    for (const r of fr.rows) {
+      if (r.len < 40 || r.kind === 'tool' || r.kind === 'command' || STATUS_ROW.test(r.head)) continue;
+      seen.set(r.head, (seen.get(r.head) ?? 0) + 1);
+    }
+    for (const [head, n] of seen) {
+      if (n < 2) continue;
+      const c = copies.get(head);
+      if (c === undefined) copies.set(head, { from: fr.t, to: fr.t, frames: 1, len: n });
+      else {
+        c.to = fr.t;
+        c.frames += 1;
+      }
+    }
+  }
+  for (const [head, c] of copies)
+    if (c.frames > 2)
+      found.push(
+        `the same words were in ${c.len} reply rows at once ("${head.trim()}"): from ${c.from} to ${c.to} ms (${c.frames} frames)`,
+      );
   // taken out and put back with a gap of whole frames: on screen it was missing
   const removed = rec.muts.filter(m => m.kind === 'removed' && m.len > 8);
   for (const r of removed) {
