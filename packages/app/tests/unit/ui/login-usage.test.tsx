@@ -39,7 +39,7 @@ describe('one login and what is left on it', () => {
     expect(tighterWindow(undefined, undefined)).toBeUndefined();
   });
 
-  test('a state stands where the reset would, beside the number', async () => {
+  test('a state stands in place of the number: one thing per row', async () => {
     const view = await mount(
       <LoginUsage
         fiveHour={{ left: 31, resets: 'full in 1 h' }}
@@ -48,7 +48,7 @@ describe('one login and what is left on it', () => {
         tightest
       />,
     );
-    expect(view.container.textContent).toBe('ClaudePaused by your limit31% left');
+    expect(view.container.textContent).toBe('ClaudePaused by your limit');
     await view.unmount();
   });
 

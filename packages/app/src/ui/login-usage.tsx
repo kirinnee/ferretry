@@ -65,16 +65,15 @@ export interface LoginUsageProps {
 
 /** The login's name line, and its bars or its money. A block with no box of its own: the list or card around it owns the edges. */
 export function LoginUsage({ name, detail, state, fiveHour, week, tightest, money, note }: LoginUsageProps) {
-  const one = tightest === true ? tighterWindow(fiveHour, week) : undefined;
+  // One thing per row: a login that is held says why, and what is left on it waits for its own page.
+  const one = tightest === true && state === undefined ? tighterWindow(fiveHour, week) : undefined;
   return (
     <div className="fy-login-usage">
       <div className="fy-login-usage__head">
         <span className="fy-login-usage__name" title={name}>
           {name}
         </span>
-        {one?.resets === undefined || state !== undefined ? null : (
-          <span className="fy-login-usage__aside">{one.resets}</span>
-        )}
+        {one?.resets === undefined ? null : <span className="fy-login-usage__aside">{one.resets}</span>}
         {tightest === true ? state : null}
         {one === undefined ? null : (
           <span className="fy-login-usage__money" data-tone={usageTone(one.left)}>
