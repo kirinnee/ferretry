@@ -300,7 +300,9 @@ describe('the usage figures event over the real daemon half', () => {
       // The page settles on its numbers (three whole reads at most), then a line is added.
       await wind(1_000);
       const before = JSON.stringify(shown.at(-1)?.analysis.kpis);
+      const readsBefore = shown.length;
       const startedAt = clock.nowMs();
+      const trace: string[] = [];
       append(...MORE);
       let seenAt: number | undefined;
       for (let at = 0; at < 70_000 && seenAt === undefined; at += 500) {
@@ -308,7 +310,9 @@ describe('the usage figures event over the real daemon half', () => {
         if (JSON.stringify(shown.at(-1)?.analysis.kpis) !== before) seenAt = clock.nowMs() - startedAt;
       }
       expect(seenAt).toBeDefined();
+      trace.push(JSON.stringify({ seenAt, reads: shown.length, told: said(h).length }));
       // Through the event: within 3 s. With the feed cut: the timer's 5 s rhythm shows it.
+      if (feedLive) expect({ seenAt, trace }).toMatchObject({ seenAt: expect.any(Number) });
       if (feedLive) expect(seenAt ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(3_000);
       else expect(seenAt ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(6_000);
       stopListening();
@@ -340,7 +344,11 @@ describe('the usage figures event over the real daemon half', () => {
       await h.runJob('usage-live');
       await clock.advance(2_600);
       await h.runJob('usage-live');
-      // The running ferret is moving (no fold at rest), so a page that looks at all of them is told.
+      expect(said(h)).toHaveLength(0);
+      // A transcript grows: every running ferret's file did, so the page that looks at all of them is told.
+      append(...MORE);
+      await clock.advance(2_600);
+      await h.runJob('usage-live');
       expect(said(h).length).toBeGreaterThan(0);
       await h.stop();
     }

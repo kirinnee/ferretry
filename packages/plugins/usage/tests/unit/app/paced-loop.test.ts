@@ -204,14 +204,18 @@ describe('usage#0 the paced loop', () => {
   it('a read that failed is asked again in 5 s whatever the feed says, and its time is not the cost of a read', async () => {
     const m = manual();
     const starts: number[] = [];
-    const answers = [{ changed: true, failed: true }, { changed: true }];
+    const answers = [
+      { took: 30_000, outcome: { changed: true, failed: true } },
+      { took: 0, outcome: { changed: true } },
+    ];
     const l = new PacedLoop({
       costly: true,
       fallbackMs: () => CONNECTED_FALLBACK_MS,
       read: async () => {
         starts.push(m.now());
-        await new Promise<void>(resolve => m.clock.setTimer(resolve, 30_000));
-        return answers.shift() ?? { changed: true };
+        const next = answers.shift() ?? { took: 0, outcome: { changed: true } };
+        if (next.took > 0) await new Promise<void>(resolve => m.clock.setTimer(resolve, next.took));
+        return next.outcome;
       },
       clock: m.clock,
     });
@@ -219,7 +223,6 @@ describe('usage#0 the paced loop', () => {
     await m.advance(30_000 + FAILED_RETRY_MS);
     expect(starts).toEqual([0, 30_000 + FAILED_RETRY_MS]);
     // The failed read took 30 s (a prompt): it did not become the cost, so an event is not held back 60 s by it.
-    await m.advance(30_000);
     l.event();
     await m.advance(EVENT_GAP_MS);
     expect(starts).toHaveLength(3);
