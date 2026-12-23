@@ -129,7 +129,8 @@ if (program === 'codex') {
   const keyName = PRESET === '' ? 'FIVE_KEY' : (PRESET_SECRET[PRESET] ?? 'FIVE_KEY');
   fy(tree, ['secret', 'set', keyName], `sk-made-up-${crypto.randomUUID()}`);
   fy(tree, ['runtime', 'link', 'claude-code', '--yes', '--name', 'five-claude-host']);
-  const env = PRESET === '' ? ['--env', 'ANTHROPIC_AUTH_TOKEN=${secret:FIVE_KEY}', '--env', `ANTHROPIC_BASE_URL=http://127.0.0.1:${server.port}`] : ['--env', `ANTHROPIC_BASE_URL=http://127.0.0.1:${server.port}`];
+  const KEEPADDR = process.env.UT_KEEPADDR === '1';
+  const env = PRESET === '' ? ['--env', 'ANTHROPIC_AUTH_TOKEN=${secret:FIVE_KEY}', '--env', `ANTHROPIC_BASE_URL=http://127.0.0.1:${server.port}`] : KEEPADDR ? [] : ['--env', `ANTHROPIC_BASE_URL=http://127.0.0.1:${server.port}`];
   const who = PRESET === '' ? 'claude-code' : PRESET;
   if (program === 'claude') {
     const r = fy(tree, ['login', 'add', who, '--id', 'five-env', ...(PRESET === '' ? ['--no-sign-in'] : []), '--yes', ...env]);
@@ -139,7 +140,7 @@ if (program === 'codex') {
   } else {
     // Ferretry's own agent: an Anthropic-compatible key login with a weak model, then the same runtime.put the Sign-in page makes
     const r = fy(tree, ['login', 'add', who, '--id', 'five-key', ...(PRESET === '' ? ['--no-sign-in'] : []), '--yes', ...env, ...(PRESET === '' ? ['--env', 'ANTHROPIC_MODEL=claude-haiku-4-5'] : [])]);
-    say(`login add five-key (${who}) -> ${r.code} ${r.code === 0 ? '' : r.out.slice(0, 300)}`);
+    say(`login add five-key (${who}${KEEPADDR ? ', provider own address kept' : ', pointed at the made-up server'}) -> ${r.code} ${r.code === 0 ? '' : (r.out + ' ' + r.err).replace(/\s+/g, ' ').slice(0, 400)}`);
     const refreshed = await call('POST', '/v1/logins/five-key/model-list/refresh', {});
     say(`model-list refresh -> ${refreshed.status} ${refreshed.text.slice(0, 300)}`);
     const staged = await call('POST', '/v1/runtimes/proposals', { change: { kind: 'runtime.put', name: 'ferretry-strict', credential: 'five-key', profile: 'plain', createPlainProfile: true, harness: 'ferretry-strict', create: true } });
@@ -156,6 +157,10 @@ say(`runtime for the proof: ${runtime}`);
 const harness = program === 'codex' ? 'codex' : program === 'claude' ? 'claude-code' : 'ferretry-strict';
 const started = await call('POST', '/v1/ferrets', { folder: PROJ, harness, mode: 'auto', runtime, name: `Five${program}`, prompt: 'hi' });
 say(`start: HTTP ${started.status} ${started.status >= 300 ? started.text.slice(0, 200) : ''}`);
+if (process.env.UT_STARTONLY === '1') {
+  console.log(`\nSTART ONLY (${program}, ${PRESET || 'custom gateway'}${process.env.UT_KEEPADDR === '1' ? ', provider address kept' : ''}): HTTP ${started.status} ${started.status >= 300 ? started.text.slice(0, 200) : 'started'}`);
+  peeking = false; await peek; await stopDaemon('SIGTERM'); server.stop(true); process.exit(started.status < 300 ? 0 : 1);
+}
 const id = String(started.json?.id ?? '');
 if (id === '') {
   console.log(`\nFIVE MESSAGES (${program}) NOT RUN: the first turn did not start: HTTP ${started.status} ${started.text.slice(0, 300)}`);
