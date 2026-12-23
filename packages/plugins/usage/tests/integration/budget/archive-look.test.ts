@@ -102,7 +102,7 @@ const settle = async (h: TestHost): Promise<void> => {
 
 const endedFerret = async (h: TestHost, name: string): Promise<FerretId> => {
   const started = await h.request('POST', '/v1/ferrets', {
-    body: { name, folder: `/work/${name}` },
+    body: { name, folder: `/work/${name}`, login: 'work' },
     headers: { 'x-fy-request-id': randomUUID() },
   });
   const id = started.json<{ id: FerretId }>().id;
