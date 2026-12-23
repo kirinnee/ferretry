@@ -14,7 +14,7 @@ setDefaultTimeout(240_000);
  * send), then the ferret's own home's memory file, which is what the harness reads.
  */
 const BUILTIN = 'Commit, push or open a pull request only when asked to.';
-const NEVER_MERGE = 'PERSON-RULE Never merge a PR yourself.';
+const NEVER_MERGE = 'PERSON-RULE Never merge a PR yourself. END-OF-HIS-RULES';
 const PACIFIC = 'PERSON-RULE Show every time in Pacific time.';
 const STYLE = 'PERSON-RULE Short plain sentences for ADHD and dyslexia.';
 
@@ -122,6 +122,8 @@ describe('a ferret on a runtime whose profile names instruction items', () => {
     const at = [BUILTIN, STYLE, PACIFIC, NEVER_MERGE].map(words => memory.indexOf(words));
     expect(at).toEqual([...at].sort((left, right) => left - right));
     expect(at[0]).toBeGreaterThan(0);
+    // His last word is the last word of the file: nothing of Ferretry's or a plugin's stands after it, and nothing was cut.
+    expect(memory.trimEnd().endsWith('END-OF-HIS-RULES')).toBe(true);
   });
 
   it('gives a Restart CLI the edited words, and says nothing twice', async () => {
@@ -166,6 +168,6 @@ describe('a ferret on a runtime whose profile names instruction items', () => {
 
     expect(memory).toContain(STYLE);
     expect(memory).toContain('does-not-exist');
-    expect(memory.toLowerCase()).toContain('could not be read');
+    expect(memory.toLowerCase()).toContain('could not read');
   });
 });

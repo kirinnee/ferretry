@@ -31,6 +31,7 @@ import {
   RuntimesChanged,
   RuntimesDefaultChanged,
   RuntimesLaunchFailed,
+  type InstructionsFile,
   type ModelSetFile,
   type ProfileFile,
   type RuntimeFile,
@@ -61,6 +62,7 @@ import {
 } from './host-assembly.ts';
 import { organizationTypeOfAccountDocument } from './lib/account-organization-type.ts';
 import { loginOrganizationType } from './lib/login-organization-type.ts';
+import { profileInstructionParts } from './lib/profile-instructions.ts';
 import { factsByFormerName, LaunchGate, type RuntimeLaunchFactsSource } from './lib/launch-gate.ts';
 import { presetElsewhere, readsAnotherCatalog } from './lib/launch-model.ts';
 import { modelCatalogSourcesOf } from './adapters/model-sources.ts';
@@ -92,6 +94,7 @@ import { GenericRuntimes } from './lib/generic-runtime.ts';
 const runtimeItems = RUNTIME_ITEMS as unknown as ConfigCollectionDef<RuntimeFile>;
 const profileItems = PROFILE_ITEMS as unknown as ConfigCollectionDef<ProfileFile>;
 const modelSetItems = MODEL_SET_ITEMS as unknown as ConfigCollectionDef<ModelSetFile>;
+const instructionItems = INSTRUCTION_ITEMS as unknown as ConfigCollectionDef<InstructionsFile>;
 const runtimesFile = RUNTIMES_CONFIG as unknown as ConfigFileDef<RuntimesFile>;
 
 /** What the routes and the port stand on. */
@@ -759,7 +762,20 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
         // Logins asks which runtimes use a login before it removes one (`logins.used-by`).
         hooks: {
           // The login's compaction trigger, from the facts `start.decide` read (never its environment: docs/secrets.md).
-          'launch.parts': () => [{ id: 'runtimes-compact-at', item: launchGate.parts }],
+          'launch.parts': () => [
+            { id: 'runtimes-compact-at', item: launchGate.parts },
+            // The person's own rules: the instruction items the launching runtime's profile names, read at every launch.
+            {
+              id: 'runtimes-profile-instructions',
+              // Last of every launch's parts (the default is 50): the person's words come after Ferretry's and every plugin's.
+              order: 90,
+              item: profileInstructionParts({
+                layers: async runtime => await layers.layers(runtime),
+                items: () => config.collection(instructionItems),
+                warn: sentence => ctx.kernel.log.warn(sentence),
+              }),
+            },
+          ],
           'logins.used-by:runtimes': loginUsers(
             () => config.collection(runtimeItems),
             async change => {

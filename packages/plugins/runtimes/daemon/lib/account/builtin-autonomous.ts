@@ -44,7 +44,7 @@ export const pinnedProfileName = (harness: HarnessKind, model: string): string =
   `${builtinProfileName(harness)}-pinned-${slugName(model, 'model')}`;
 
 /** The generic instructions component every built-in profile names. */
-const AUTONOMOUS_INSTRUCTIONS_NAME = 'ferretry-work-alone';
+export const AUTONOMOUS_INSTRUCTIONS_NAME = 'ferretry-work-alone';
 
 /** The comfort settings component of a harness (a component is named once across harnesses, so it says which). */
 const comfortName = (harness: HarnessKind): string => `ferretry-${harness}-comfort`;
