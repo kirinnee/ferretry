@@ -198,7 +198,7 @@ export interface ReadsApi {
   sitrep(ferret: FerretId): Promise<Sitrep | undefined>;
   /**
    * What a finished ferret handed back with `signal done`: its `summary.md` as it wrote it (today's session
-   * `summary.md`), or `undefined` when there is no such ferret, it has not finished (is not `stopped`), or it wrote
+   * `summary.md`), or `undefined` when there is no such ferret, it has not finished (is not `stopped`; an archived one is), or it wrote
    * none. NOT masked: a reader that shows it
    * masks it inside one `Redaction.read`. Read only.
    */

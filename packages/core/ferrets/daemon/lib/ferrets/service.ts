@@ -879,7 +879,9 @@ export class FerretsService
    */
   async summary(ferret: FerretId): Promise<string | undefined> {
     await this.ports.ready?.();
-    if (this.registry.get(ferret)?.state !== 'stopped' || this.ports.summaryText === undefined) return undefined;
+    // An archived ferret left memory but is stopped by definition: its record on disk says so, and a read brings nothing back.
+    const state = this.registry.get(ferret)?.state ?? (await this.ports.archived?.(ferret))?.state;
+    if (state !== 'stopped' || this.ports.summaryText === undefined) return undefined;
     return await this.ports.summaryText(ferret);
   }
 

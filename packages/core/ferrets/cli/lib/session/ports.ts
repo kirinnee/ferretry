@@ -1,5 +1,5 @@
 import type { CauseRecord } from '../../../contract/causes.ts';
-import type { FerretLiveRead, FerretSummary, StartOptions } from '../../../contract/index.ts';
+import type { FerretLiveRead, FerretResultRead, FerretSummary, StartOptions } from '../../../contract/index.ts';
 import type { SpendRead } from './spend.ts';
 
 /**
@@ -87,6 +87,8 @@ export interface ISessionApi {
   list(): Promise<readonly FerretSummary[]>;
   /** One ferret, by id or name; the daemon resolves the name. */
   get(reference: string): Promise<FerretSummary>;
+  /** What the finished ferret reported with `signal done` (masked, bounded); rejects when the daemon cannot say. */
+  result?(reference: string, signal?: AbortSignal): Promise<FerretResultRead>;
   /** The ferret's stored last screen (the gated, re-masked read), or `undefined` when none can be read. */
   lastScreen?(reference: string): Promise<string | undefined>;
   /** The latest causes of the ferret's starts, stops and revives, oldest first, or `undefined` when they cannot be read. */

@@ -1,4 +1,4 @@
-import type { FerretSummary, FyEvent } from '../../../contract/index.ts';
+import type { FerretResultRead, FerretSummary, FyEvent } from '../../../contract/index.ts';
 import { SessionCommandError } from '../session/errors.ts';
 import {
   decideWait,
@@ -25,6 +25,11 @@ export interface WaitPorts {
   startDeadline(milliseconds: number): WaitDeadline;
   /** The ferret's journal events after sequence `after`: how a request for a person reaches a wait. */
   events(reference: string, after: number, signal?: AbortSignal): Promise<readonly FyEvent[]>;
+  /**
+   * What the ferret reported with `signal done`, masked and bounded by the daemon. Read ONCE, when a wait ends settled:
+   * it rejects when the daemon cannot say (an older daemon has no such route), and the wait still ends as it did.
+   */
+  result(reference: string, signal?: AbortSignal): Promise<FerretResultRead>;
   /** Whether the deliverable named by `--until-marker` exists yet. */
   markerExists(path: string): Promise<boolean>;
   nowMs(): number;
@@ -73,12 +78,46 @@ export class WaitController {
     private readonly binaryName: string,
   ) {}
 
-  private finish(reference: string, options: WaitOptions, ferret: FerretSummary | undefined, outcome: EndedWait): void {
-    if (ferret !== undefined)
-      this.out.success(options.json === true ? JSON.stringify(ferret) : `${reference} is ${ferret.state}`);
+  /**
+   * The ending: the state line on stdout, then, for a wait that settled on a finished ferret, an empty line and its words.
+   * `--json` is the ferret summary plus `result` (the words). The words are read ONCE, here, never on a poll; a read that
+   * fails costs one line on stderr and nothing else — the state and the exit code are what they would have been. Nothing is
+   * printed of a half-read result: the daemon hands back the whole of it or none.
+   */
+  private async finish(
+    reference: string,
+    options: WaitOptions,
+    ferret: FerretSummary | undefined,
+    outcome: EndedWait,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (ferret !== undefined) {
+      const words = outcome.kind === 'settled' ? await this.#words(reference, signal) : undefined;
+      if (options.json === true)
+        this.out.success(JSON.stringify(words === undefined ? ferret : { ...ferret, result: words }));
+      else
+        this.out.success(
+          words === undefined ? `${reference} is ${ferret.state}` : `${reference} is ${ferret.state}\n\n${words}`,
+        );
+    }
     const explanation = renderWaitOutcome(outcome);
     if (explanation !== undefined) this.out.error(`${this.binaryName} wait: ${explanation}`);
     this.out.setExitCode(waitExitCode(outcome));
+  }
+
+  /** The ferret's words, or `undefined` with one line on stderr saying why there are none. */
+  async #words(reference: string, signal?: AbortSignal): Promise<string | undefined> {
+    try {
+      const read = await this.ports.result(reference, signal);
+      if (read.finished && read.summary === undefined)
+        this.out.error(`${this.binaryName} wait: the ferret said done without a message, so it reported no result`);
+      return read.summary;
+    } catch {
+      this.out.error(
+        `${this.binaryName} wait: the ferret’s result could not be read; the state and exit code are unchanged`,
+      );
+      return undefined;
+    }
   }
 
   async wait(reference: string, options: WaitOptions): Promise<void> {
@@ -116,7 +155,7 @@ export class WaitController {
       .catch(() => undefined);
     for (;;) {
       if (passed()) {
-        this.finish(reference, options, last, {
+        await this.finish(reference, options, last, {
           kind: 'timed-out',
           ...(last === undefined ? {} : { state: last.state }),
         });
@@ -127,7 +166,7 @@ export class WaitController {
         ferret = await this.ports.get(reference, deadline?.signal);
       } catch (error) {
         if (passed()) {
-          this.finish(reference, options, last, {
+          await this.finish(reference, options, last, {
             kind: 'timed-out',
             ...(last === undefined ? {} : { state: last.state }),
           });
@@ -135,7 +174,7 @@ export class WaitController {
         }
         const failure = this.ports.transport(error);
         if (failure === undefined) throw error;
-        this.finish(reference, options, last, {
+        await this.finish(reference, options, last, {
           kind: 'daemon-unavailable',
           failure,
           detail: error instanceof Error ? error.message : String(error),
@@ -167,7 +206,7 @@ export class WaitController {
       );
       notices = decision.notices;
       if (decision.outcome.kind !== 'keep-waiting') {
-        this.finish(reference, options, ferret, decision.outcome);
+        await this.finish(reference, options, ferret, decision.outcome, deadline?.signal);
         return;
       }
       if (decision.outcome.note !== undefined) this.out.error(`${this.binaryName} wait: ${decision.outcome.note}`);
