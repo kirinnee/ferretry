@@ -7,6 +7,16 @@
    ============================================================================ */
 :root[data-style='paint'],
 [data-swatch][data-style='paint'] {
+  /* OUTER ROOM: how far this style paints beyond a box, per side, from its shadows and focus ring (soft shadows by half their blur).
+     A box that cuts gives it back inside itself (`.fy-outer-room`); `theme-outer-room.test.ts` fails when these are smaller than what is drawn. */
+  --room-control-top: 4px;
+  --room-control-right: 4px;
+  --room-control-bottom: 4px;
+  --room-control-left: 4px;
+  --room-panel-top: 4px;
+  --room-panel-right: 6px;
+  --room-panel-bottom: 10px;
+  --room-panel-left: 6px;
   --font-display: 'Averia Serif Libre', Georgia, 'Times New Roman', serif;
   --tracking-display: -0.01em;
   --weight-display: 700;
