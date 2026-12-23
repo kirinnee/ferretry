@@ -418,8 +418,30 @@ failing (`packages/protocol/src/lib/daemon-restart.ts`):
   tools, which carry no such id, repeat only the tools that change nothing (`terminal.list|read|wait`,
   `browser.list|read|screenshot`, `config.read|validate`). A dropped `terminal.send` is never typed
   twice; it fails with the original error.
-- **`fy wait`** is a loop of short reads, so it simply resumes: the read that met the restart waits, and
-  the loop goes on.
+- **The daemon comes back on another build.** Before a request is sent again after the daemon was away, `fy`
+  checks the daemon's plugin list afresh, and a later request of the same command checks it again when the daemon's
+  run record names another process. When that check finds another build (a contract that differs, a missing or newer
+  core piece, a newer protocol, or a plugin list this `fy` can no longer read) in a process that had
+  **already seen that package match** (the list: any package), the machine was updated
+  while the command ran: `fy` sends nothing more and exits **69** with its own client-side code `machine_updated` —
+  "The machine was updated while this fy command was running, so nothing more was sent: run the command again." It
+  names no `fy daemon restart`: this process is the old build and a fresh `fy` is the remedy. The FIRST check of a
+  command, and a plugin the owner turned off, keep the sentences they always had (`plugin_paused`). A ferret's own
+  pane is never told to restart the owner's daemon or to turn a plugin on, not even on the first check: it is told what is
+  wrong and to tell its lead or the owner. `fy mcp serve` words a `machine_updated` tool call as "these tools are from
+  before the machine was updated; nothing was sent; trying again will not help; the tools come back when this ferret is
+  restarted".
+- **`fy wait`** is a loop of short reads. The read that meets the restart waits like any call. If the daemon is
+  still away after that, a wait that has read its ferret at least once goes on looking for up to **3 minutes** from
+  the first look that failed (never past `--timeout`) and then continues as if nothing had happened; its journal
+  cursor is kept, so a `fy signal help` raised around the restart is not lost. A look that ran out of time and any
+  `503` count as the machine being away; 401, 403, 404 and 409 are answers and stay the caller's. A wait whose first read fails has
+  nothing to wait for and ends as it always did. Away for longer, or back on another build (the `machine_updated`
+  above), it exits **69** with the last state line on stdout and one sentence on stderr: "the machine was restarted;
+  this wait does not know `<id>` to be finished; wait again: `fy wait <id>`" (with `--until-marker`, `--json` and
+  `--timeout` as they were given, and the file named instead of "finished"). The result is read once, at the end:
+  if that read meets the restart, the state and the exit code stay as they were and stderr says that
+  `fy wait <id>` prints the result once the machine is back. `--json` keeps its shape.
 - **A daemon that is still starting has not come back yet.** A new daemon binds its address before it
   mounts its routes, and until then answers every route `503` with code `daemon_starting` ("the daemon
   is starting (<boot step>); ask again shortly"). It ran nothing, so `fy` and the MCP tools alike read
