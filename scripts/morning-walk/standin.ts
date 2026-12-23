@@ -35,6 +35,30 @@ import { createInterface } from 'node:readline';
 const MODEL = process.env.WALK_STANDIN_MODEL ?? 'claude-sonnet-5-5';
 const VERSION = '2.1.327';
 
+// The daemon asks the program about itself before it launches (`--help`: does it accept Auto mode, which flags exist).
+if (process.argv.includes('--help') || process.argv.includes('-h')) {
+  console.log(`Usage: claude [options] [command] [prompt]
+
+Claude Code (stand-in for the morning walk)
+
+Options:
+  -v, --version                     Output the version number
+  -h, --help                        Display help for command
+  --session-id <uuid>               Use a specific session ID for the conversation
+  -r, --resume [value]              Resume a conversation by session ID
+  -c, --continue                    Continue the most recent conversation
+  --model <model>                   Model for the current session
+  --permission-mode <mode>          Permission mode to use for the session (choices: "acceptEdits", "auto", "bypassPermissions", "default", "dontAsk", "plan")
+  --dangerously-skip-permissions    Bypass all permission checks
+  --mcp-config <configs...>         Load MCP servers from JSON files or strings
+  --settings <file-or-json>         Path to a settings JSON file or a JSON string
+  --append-system-prompt <prompt>   Append a system prompt to the default system prompt
+  --add-dir <directories...>        Additional directories to allow tool access to
+  --channels <servers...>           Channels for this session
+`);
+  process.exit(0);
+}
+
 if (process.argv.includes('--version') || process.argv.includes('-v')) {
   console.log('2.1.327 (Claude Code)');
   process.exit(0);
