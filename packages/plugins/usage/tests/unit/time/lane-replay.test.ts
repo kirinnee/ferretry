@@ -117,7 +117,7 @@ describe('the pack folds a running ferret that did not move zero times', () => {
     expect(restarted.folded).toBe(1);
   });
 
-  test('a pack of many running ferrets, each lane shown in fewer pieces than it keeps, folds none of them again when the clock moves', async () => {
+  test('a pack of many running ferrets, each lane shown in fewer pieces than it keeps, folds none of them again when the clock moves or the pack gets smaller or bigger', async () => {
     const random = seeded(9);
     const members: Member[] = Array.from({ length: 20 }, (_, n) => {
       const events = script(random, 0, 4_000);
@@ -145,6 +145,14 @@ describe('the pack folds a running ferret that did not move zero times', () => {
       clock.now += move;
       expect(await look()).toBe(first);
     }
+    // the same ferrets in a smaller pack (each lane shown in more pieces), and in the big one again
+    const all = [...members];
+    members.length = 12;
+    clock.now += 1_000;
+    expect(await look()).toBe(first);
+    members.push(...all.slice(12));
+    clock.now += 1_000;
+    expect(await look()).toBe(first);
   });
 });
 
