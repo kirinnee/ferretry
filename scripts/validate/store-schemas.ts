@@ -612,6 +612,8 @@ export interface Loaded {
   readonly kernel: Kernel;
 }
 
+const idOf = (pkg: { id?: string; rel: string }): string => pkg.id ?? pkg.rel.split('/').pop() ?? pkg.rel;
+
 function testFiles(folder: string): string[] {
   if (!existsSync(folder)) return [];
   const found: string[] = [];
@@ -671,7 +673,7 @@ export async function load(root: string): Promise<Loaded> {
         } catch (error) {
           for (const entry of named)
             gaps.push({
-              id: `${pkg.id}:${entry.path ?? entry.name}`,
+              id: `${idOf(pkg)}:${entry.path ?? entry.name}`,
               where,
               why: `its module does not import here (${(error as Error).message})`,
             });
@@ -680,11 +682,11 @@ export async function load(root: string): Promise<Loaded> {
         const found = new Set<StateDef>();
         for (const value of Object.values(module))
           for (const def of defsIn(value)) if (own.has(def.name)) found.add(def);
-        for (const def of found) declared.push({ def, where, pkg: pkg.id });
+        for (const def of found) declared.push({ def, where, pkg: idOf(pkg) });
         for (const entry of named)
           if (![...found].some(def => def.name === entry.name))
             gaps.push({
-              id: `${pkg.id}:${entry.path ?? entry.name}`,
+              id: `${idOf(pkg)}:${entry.path ?? entry.name}`,
               where,
               why: 'a def the module does not export, so it cannot be hashed',
             });
@@ -704,7 +706,7 @@ export async function load(root: string): Promise<Loaded> {
           });
         } catch (error) {
           gaps.push({
-            id: `${pkg.id}:${where}`,
+            id: `${idOf(pkg)}:${where}`,
             where,
             why: `its worker module could not be read (${(error as Error).message})`,
           });
