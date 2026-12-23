@@ -582,5 +582,6 @@ Wherever the person is after a move, the call bar (`features/call/call-notes.tsx
 - **how the last turn ended** (a failed or cancelled turn) with a dismiss; a dismissal is forgotten when the outcome goes.
 - **the machine's kept words ("Not sent")** with Send and Drop, shared with the chat through the voice-mode store.
 - **a dropped connection**: the bar says "Reconnecting" (status `reconnecting`), not "Listening". A close with a turn open
-  (`4408` the page went silent, `1008` audio faster than real time, and the abrupt ones) says "The connection dropped. Please say
-  that again." (`DROPPED_SENTENCE`; `lostATurn` now counts `4408` and `1008`).
+  says what was lost: `4408` (the page went silent) and `1008` (audio faster than real time) say "The connection dropped.
+  Please say that again." (`DROPPED_SENTENCE`; `lostATurn` now counts both); the abrupt closes (no code, `1006`, `1012`) keep
+  `RESTART_SENTENCE` ("that turn may not have been sent ...").

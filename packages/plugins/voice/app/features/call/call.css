@@ -16,7 +16,7 @@
   border: 0;
   color: inherit;
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   font: inherit;
   font-size: var(--text-sm, 0.875rem);
   gap: var(--gap-sm);

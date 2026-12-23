@@ -488,7 +488,7 @@ describe('the call bar says what did not go, after a move', () => {
   test('a turn that failed says so in the bar', async () => {
     const r = await away();
     await frame(r, { state: 'listening', turn: 1, last: { turn: 1, outcome: 'failed', code: 'engine_timeout' } });
-    expect(note('outcome')).toContain('could not turn that into words');
+    expect(note('outcome')).toContain('That was not sent. Please say it again.');
   });
 
   test('a turn the machine could not hear back from this device says so in the bar', async () => {
