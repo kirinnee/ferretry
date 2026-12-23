@@ -520,21 +520,34 @@
   background-repeat: no-repeat;
   border-radius: 20px 7px 6px 18px / 22px 9px 11px 16px;
 }
-/* in dark the warm wash is the warn colour in a warm dark (the palette's warn background): yellow mixed into a blue surface turns grey */
+/* in dark the row is the palette's warm dark (its warn background), not yellow mixed into a blue surface (that turns grey); the amber is the left edge and its glow, which stand clear of the words: the grey words on it need a ground darker than about 2% luminance for 4.5:1 */
 [data-style='paint'][data-mode='dark']
 .fy-sbar__session[data-sbar-needs-you]:not([aria-current]):where(:not([data-swatch]:not([data-style='paint']) *)) {
   background-image:
-    linear-gradient(90deg, color-mix(in srgb, var(--warn) 95%, transparent), transparent),
+    linear-gradient(
+      90deg,
+      var(--warn) 0,
+      var(--warn) 5px,
+      color-mix(in srgb, var(--warn) 40%, transparent) 12px,
+      transparent 26px
+    ),
     radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 30%, transparent), transparent 72%),
     radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 30%, transparent), transparent 72%),
     radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 30%, transparent), transparent 72%),
     radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 30%, transparent), transparent 72%),
     linear-gradient(
       94deg,
-      color-mix(in srgb, var(--warn) 32%, var(--warn-bg)) 0%,
-      color-mix(in srgb, var(--warn) 26%, var(--warn-bg)) 90%,
-      color-mix(in srgb, var(--warn) 12%, transparent) 100%
+      color-mix(in srgb, var(--warn) 6%, var(--warn-bg)) 0%,
+      var(--warn-bg) 90%,
+      color-mix(in srgb, var(--warn-bg) 55%, transparent) 100%
     );
+  background-size:
+    26px 100%,
+    44% 2px,
+    30% 1.5px,
+    52% 2px,
+    20% 1.5px,
+    100% 80%;
 }
 [data-style='paint']
   .fy-sbar__session
