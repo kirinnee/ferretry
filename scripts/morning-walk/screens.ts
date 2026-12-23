@@ -2953,6 +2953,72 @@ async function s6b(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S20b THE SETUP PAGE WITHOUT A COPY OFFER, AND THE FIRST PAGE WHEN IT IS SET UP (everlee) ─────────────────────────────────────
+async function s20b(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S20b',
+    "the setup page (\"Continue setup\") says 'Copying a setup from another computer comes later' and offers no copy; then, once a ferret exists, the first page says 'This machine is set up'",
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      const first = `${APP}/d/${m.daemonId}/`;
+      for (const p of [w.desk, w.phone]) {
+        await p.page.goto(first, { waitUntil: 'domcontentloaded' });
+        await sleep(4500);
+        await dismissNotNow(p);
+        const cont = p.page.getByRole('button', { name: /continue setup/i }).first();
+        if (!(await cont.isVisible().catch(() => false))) {
+          api.notSeen(
+            `[${p.tag}] no "Continue setup" button on the first page: ${flat(
+              await p.page
+                .locator('body')
+                .innerText()
+                .catch(() => ''),
+            ).slice(0, 200)}`,
+          );
+          continue;
+        }
+        await cont.click().catch(() => undefined);
+        await sleep(4000);
+        const text = flat(
+          await p.page
+            .locator('body')
+            .innerText()
+            .catch(() => ''),
+        );
+        api.seen(`[${p.tag}] setup page text: ${text.slice(0, 700)}`);
+        api.check(
+          /copying a setup from another computer comes later/iu.test(text),
+          `[${p.tag}] the setup page says copying a setup from another computer comes later`,
+        );
+        const copyButtons = await p.page
+          .getByRole('button', { name: /copy (a )?setup|copy from|import from another|copy to/i })
+          .count()
+          .catch(() => 0);
+        api.check(copyButtons === 0, `[${p.tag}] no button offers to copy a setup (found ${String(copyButtons)})`);
+        api.picture(await rig.shot(p, 'S20b-setup-page'));
+      }
+      // after a ferret exists the machine is set up
+      if (!(await pack(rig, w))) api.notSeen('NOT TESTED: no ferret, so the machine is not set up');
+      for (const p of [w.desk, w.phone]) {
+        await p.page.goto(first, { waitUntil: 'domcontentloaded' });
+        await sleep(5000);
+        const text = flat(
+          await p.page
+            .locator('body')
+            .innerText()
+            .catch(() => ''),
+        );
+        api.check(
+          /this machine is set up/iu.test(text),
+          `[${p.tag}] the first page says "This machine is set up": ${text.slice(0, 240)}`,
+        );
+        api.picture(await rig.shot(p, 'S20b-first-page-set-up'));
+      }
+    },
+  );
+}
+
 async function s27(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S27',
@@ -3314,6 +3380,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     // the NO GO points of the night, named in --only (they are not part of an unqualified --final)
     if (only?.includes('S5c')) await s5c(rig, w);
     if (only?.includes('S6b')) await s6b(rig, w);
+    if (only?.includes('S20b')) await s20b(rig, w);
     if (only?.includes('S28')) await s28(rig, w);
     if (only?.includes('S28F')) await s28f(rig, w);
     if (only?.includes('S11b')) await s11b(rig, w);
@@ -3335,6 +3402,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S21')) await s21(rig, w);
     if (only?.includes('S5c')) await s5c(rig, w);
     if (only?.includes('S6b')) await s6b(rig, w);
+    if (only?.includes('S20b')) await s20b(rig, w);
     if (only?.includes('S28')) await s28(rig, w);
     if (only?.includes('S28F')) await s28f(rig, w);
     if (only?.includes('S11b')) await s11b(rig, w);
