@@ -15,7 +15,7 @@ import { BIN, PROJ, prepWorld, say, sleep } from './lib.ts';
 const tree = process.argv[2] ?? '';
 const CB = process.env.UT_CBIN as string;
 const ROOT = process.env.UT_ROOT as string;
-const N: Record<string, number> = { A: Number(process.env.UT_RA ?? 10), B: Number(process.env.UT_RB ?? 10), C: Number(process.env.UT_RC ?? 10), D: Number(process.env.UT_RD ?? 10), G: 3 * Number(process.env.UT_RG ?? 0) };
+const N: Record<string, number> = { A: Number(process.env.UT_RA ?? 10), B: Number(process.env.UT_RB ?? 10), C: Number(process.env.UT_RC ?? 10), D: Number(process.env.UT_RD ?? 10), G: (process.env.UT_GKINDS ?? 'kill,term,work').split(',').length * Number(process.env.UT_RG ?? 0) };
 prepWorld();
 const userHome = join(ROOT, 'userhome');
 let portCounter = Number(process.env.UT_BASEPORT ?? 7700);
@@ -182,8 +182,9 @@ for (const mode of ['G', 'A', 'B', 'C', 'D']) {
     let aimedKind = '';
     if (mode === 'G') {
       // AIMED: a watcher looks every ~1 ms for state/kernel/fence-departed.dirty and signals my own fyd the moment the file is there (SIGKILL after a SIGSTOP on sight; or SIGTERM)
-      const per = N.G / 3;
-      aimedKind = n <= per ? 'kill' : n <= 2 * per ? 'term' : 'work';
+      const kinds = (process.env.UT_GKINDS ?? 'kill,term,work').split(',');
+      const per = N.G / kinds.length;
+      aimedKind = kinds[Math.min(kinds.length - 1, Math.floor((n - 1) / per))] as string;
       const marker = join(r.home, 'state/kernel/fence-departed.dirty');
       if (aimedKind === 'work') {
         await ready(p);
@@ -193,8 +194,17 @@ for (const mode of ['G', 'A', 'B', 'C', 'D']) {
       }
       const t0 = Date.now();
       let seenAt = -1;
+      const moment = aimedKind.startsWith('m1') ? 1 : aimedKind.startsWith('m2') ? 2 : 0;
+      const kdir = join(r.home, 'state/kernel');
+      const sig = aimedKind.endsWith('term') ? 'SIGTERM' : 'SIGKILL';
       while (Date.now() - t0 < 25_000) {
-        if (existsSync(marker)) {
+        const hit = moment === 1 ? existsSync(kdir) : moment === 2 ? [p.log, join(r.home, 'logs/fyd.log')].some(x => existsSync(x) && readFileSync(x, 'utf8').includes('the daemon is serving')) : existsSync(marker);
+        if (moment > 0 && hit) {
+          seenAt = Date.now() - p.started;
+          kill(p, sig);
+          break;
+        }
+        if (moment === 0 && existsSync(marker)) {
           seenAt = Date.now() - p.started;
           if (aimedKind === 'term') kill(p, 'SIGTERM');
           else { if (isMine(p)) { try { process.kill(p.pid, 'SIGSTOP'); } catch { /* gone */ } } kill(p, 'SIGKILL'); }
@@ -203,12 +213,12 @@ for (const mode of ['G', 'A', 'B', 'C', 'D']) {
         await Bun.sleep(1);
       }
       if (seenAt < 0) { kill(p, 'SIGKILL'); how = `aimed ${aimedKind}: NO MARKER SEEN in 25 s (round not aimed)`; }
-      else how = `aimed ${aimedKind}: marker seen ${seenAt} ms after the boot began, ${aimedKind === 'term' ? 'SIGTERM' : 'SIGSTOP then SIGKILL'} sent at once`;
+      else how = `aimed ${aimedKind}: ${moment === 0 ? 'marker' : moment === 1 ? 'state/kernel appeared' : "'the daemon is serving' in the log"} seen ${seenAt} ms after the boot began, ${moment > 0 ? sig : aimedKind === 'term' ? 'SIGTERM' : 'SIGSTOP then SIGKILL'} sent at once`;
       if (seenAt >= 0) counts.G.aimed = (counts.G.aimed ?? 0) + 1;
       await gone(p, 20_000);
       how += ' ' + await evText(p);
-      if (aimedKind === 'term' && existsSync(marker)) { counts.G.termLeft = (counts.G.termLeft ?? 0) + 1; how += ' SIGTERM LEFT A MARKER'; }
-      if (aimedKind !== 'term' && seenAt >= 0 && existsSync(marker)) counts.G.markerLeft = (counts.G.markerLeft ?? 0) + 1;
+      if (aimedKind.endsWith('term') && existsSync(marker)) { counts.G.termLeft = (counts.G.termLeft ?? 0) + 1; how += ' SIGTERM LEFT A MARKER'; }
+      if (!aimedKind.endsWith('term') && seenAt >= 0 && existsSync(marker)) counts.G.markerLeft = (counts.G.markerLeft ?? 0) + 1;
     } else if (mode === 'B') {
       // shona: the failing stops came 0.3-1.5 s after the very first start (between 'serving' and 'ready'): most of B aims there; half SIGTERM, half SIGKILL
       const early = Math.random() < 0.75;
