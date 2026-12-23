@@ -105,6 +105,15 @@ export const shotOf = async (tab: Page, key: string): Promise<void> => {
   const { mkdir, writeFile } = await import('node:fs/promises');
   await mkdir(dir, { recursive: true });
   const width = tab.viewportSize()?.width ?? 0;
+  if (process.env.FY_FIRSTRUN_FOCUS === '1') {
+    await tab.keyboard.press('Shift');
+    await tab
+      .locator('[data-step-next]')
+      .first()
+      .focus()
+      .catch(() => undefined);
+    await tab.waitForTimeout(150);
+  }
   const dark = await tab.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches);
   shotCount += 1;
   const png = (await tab.screenshot({ type: 'png' })).toString('base64');
