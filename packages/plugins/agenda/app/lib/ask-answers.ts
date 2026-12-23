@@ -20,7 +20,7 @@ import {
 import { browserAgendaOutboxBackend } from '../features/outbox/agenda-outbox-storage.ts';
 import type { AskRow } from '../../contract/index.ts';
 import { type AgendaCall, agendaCall, requestIdHeaders } from './agenda-call.ts';
-import { type AnswerBody, boardOf, carriesWords } from './ask-answer.ts';
+import { type AnswerBody, carriesWords, routeOf } from './ask-answer.ts';
 import type { AskStore } from './ask-store.ts';
 import type { DaemonId } from './machine.ts';
 import { MACHINE_AGENDA_ACT, SESSION_AGENDA_ACT } from './agenda-wire.ts';
@@ -81,7 +81,7 @@ export class AgendaAnswers {
     try {
       const sent = await this.outbox.submit({
         daemonId: daemon,
-        ferretId: boardOf(ask),
+        ferretId: routeOf(ask, body),
         itemId: ask.id,
         request: { route: 'act', body },
       });

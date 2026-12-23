@@ -48,6 +48,9 @@ Nothing is stored twice: every place reads what the daemon already holds.
 - **Inbox.** A row acts in place: the answer it can give with one tap and no words (Approve for a permission, Got it for a notice,
   Done for a task) is on its face, never behind a swipe, and goes through the one answer path once. An agenda row offers Got it
   (a got-it round) or Use default (a choice whose writer named a default). A form, or a choice with no default, opens its own page.
+  **Later fits every open round** (the owner, 2026-12-23: Later works on everything; it replaces "this round asks for choice; the reply is later"):
+  the owner's `later` parks a choice, a got-it and a form like any other, the round is not used up (it is the same question when it
+  comes back), and the open, etag and Request-authority checks around it stay.
   **A tap answers the round the button showed.** The row is drawn from one read of the agenda (its etag, its action type and, for
   a choice, the option "Use default" stands for). The tap reads the agenda again and, when it no longer says what was shown (the
   writer rewrote the round, changed the default or moved the etag), sends nothing and says "This changed. Open it to answer."
