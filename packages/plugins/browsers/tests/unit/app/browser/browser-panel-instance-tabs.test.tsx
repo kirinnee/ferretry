@@ -314,10 +314,10 @@ describe('BrowserPanel new-page mark, whichever of the event, the list and the s
     store.list().find(tab => tab.key === key(id))?.status;
 
   test('a page the app was told of before the panel ever read the list is new on the first read', async () => {
-    noteOpened('daemon-a', 'ferret-early', 'p2');
+    noteOpened('daemon-a', 'ferret-early', 'p1');
     const { store, page } = await open('ready', 'ferret-early');
-    expect(status(store, 'p2')).toBe('new');
-    expect(status(store, 'p1'), 'a page nobody told the app about is the baseline').toBe('idle');
+    expect(status(store, 'p1')).toBe('new');
+    expect(status(store, 'p2'), 'a page nobody told the app about is the baseline').toBe('idle');
     await page.unmount();
   });
 

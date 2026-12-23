@@ -21,6 +21,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PAGE_LIVE_POLL_MS, PAGE_POLL_MS, pageChangeFeed } from '../../lib/page-feed.ts';
 import { fetchRemoteBrowserStatus, runRemoteBrowserAction } from '../../lib/remote-browser.ts';
 import type { BrowserDaemon, BrowserSessionScope } from '../../lib/scope.ts';
+import { eventsHeard } from '../../lib/unseen-pages.ts';
 import type { BrowserAction, BrowserPageSummary, BrowserStatus } from '../../../contract/wire/browser.ts';
 
 export interface SessionBrowserDependencies {
@@ -49,6 +50,11 @@ export interface SessionBrowser {
   readonly ended: readonly BrowserPageSummary[];
   /** Forgets one ended page (one tap). */
   readonly clearEnded: (pageId: string) => void;
+  /**
+   * How many `opened` events the app had heard for this ferret when the read behind `status` STARTED (`unseen-pages.ts`): an
+   * event after it is not settled by this list.
+   */
+  readonly askedAt: number;
 }
 
 /** Every fact about a page that a list row or a proof reads — and nothing that merely ticks. */
@@ -97,6 +103,7 @@ export function useSessionBrowser(
   const livePollMs = dependencies?.livePollMs ?? PAGE_LIVE_POLL_MS;
   const pollEnvironment = dependencies?.pollEnvironment;
   const epoch = useRef(0);
+  const [askedAt, setAskedAt] = useState(0);
   const [ended, setEnded] = useState<readonly BrowserPageSummary[]>([]);
   // The pages the last answer listed, and the ones this reader is closing (their disappearance is the close it asked for).
   const seen = useRef<ReadonlyMap<string, BrowserPageSummary>>(new Map());
@@ -132,10 +139,12 @@ export function useSessionBrowser(
     (mine: number): Promise<void> => {
       clock.current += 1;
       const started = clock.current;
+      const asked = eventsHeard(daemon.daemonId, scope.sessionId);
       // Returned, so the feed-aware poll skips a tick while this read is parked (behind a locked machine's unlock).
       return fetchRemoteBrowserStatus(daemon, scope)
         .then(next => {
           if (epoch.current !== mine || started < lastReply.current) return;
+          setAskedAt(asked);
           setStatus(next);
           if (next !== null) observe(next);
         })
@@ -168,12 +177,14 @@ export function useSessionBrowser(
     async (action: BrowserAction): Promise<BrowserStatus | null> => {
       const mine = epoch.current;
       const closed = action.action === 'close-page' ? action.pageId : undefined;
+      const asked = eventsHeard(daemon.daemonId, scope.sessionId);
       if (closed !== undefined) closing.current = new Set(closing.current).add(closed);
       try {
         const result = await runRemoteBrowserAction(daemon, scope, action);
         if (epoch.current !== mine) return null;
         clock.current += 1;
         lastReply.current = clock.current;
+        setAskedAt(asked);
         setStatus(result.status);
         observe(result.status);
         return result.status;
@@ -198,7 +209,7 @@ export function useSessionBrowser(
   // biome-ignore lint/correctness/useExhaustiveDependencies: identity is the stable key for status
   const stable = useMemo(() => status, [identity]);
   return useMemo(
-    () => ({ status: stable, activatePage, act, ended, clearEnded }),
-    [stable, activatePage, act, ended, clearEnded],
+    () => ({ status: stable, activatePage, act, ended, clearEnded, askedAt }),
+    [stable, activatePage, act, ended, clearEnded, askedAt],
   );
 }

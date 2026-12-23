@@ -88,3 +88,26 @@ describe('a page a ferret opens through the act route', () => {
     should(opened).eql([]);
   });
 });
+
+describe('a ferret’s announcement is of ITS OWN open, never of whatever else changed meanwhile', () => {
+  it('should not announce a page the person opened while the ferret’s write was in flight, and announce each of two overlapping ferret opens once', async () => {
+    // Arrange
+    const { routes, opened, first } = await world();
+    const act = (kind: 'agent' | 'host', url: string) =>
+      routes['POST /v1/ferrets/:ferretId/browser'](request(kind, { action: 'new-page', url }));
+
+    // Act
+    const answers = await Promise.all([
+      act('agent', 'https://app.example.test/a1'),
+      act('host', 'https://app.example.test/person'),
+      act('agent', 'https://app.example.test/a2'),
+    ]);
+
+    // Assert
+    const last = answers[2] as { status: { pages: { id: string; url: string; openedBy?: { by: string } }[] } };
+    const agentPages = last.status.pages.filter(page => page.id !== first.id && page.openedBy?.by === 'agent');
+    should(opened.map(entry => entry.page).sort()).eql(agentPages.map(page => page.id).sort());
+    should(opened.length).equal(new Set(opened.map(entry => entry.page)).size);
+    should(opened.length).equal(2);
+  });
+});

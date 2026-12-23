@@ -571,13 +571,19 @@ async function browserAction(
   }
   await writeAct(kernel.act, target, op, async () => await act());
   const afterAll = await browser.status(sessionId, viewer).catch(browserFailure);
-  // A page a FERRET opened by this act is announced like the agent tool's: the app hears of it when it happens (a person's own act is not).
-  if (caller !== undefined && opened !== undefined) {
+  const owned = caller === undefined ? undefined : await guard.owned(caller, sessionId, afterAll.pages);
+  // A page this FERRET opened by this act is announced like the agent tool's: the app hears of it when it happens. Only a page that is
+  // new since the act began, that the daemon records as opened BY THIS FERRET, and that is the ferret's own (the same scope its answer
+  // is cut to): a person's page, another ferret's, and a page that was already listed are never announced here.
+  if (caller !== undefined && owned !== undefined && opened !== undefined) {
     const known = new Set(before.pages.map(page => page.id));
-    for (const page of afterAll.pages) if (!known.has(page.id)) opened(sessionId, page.id);
+    for (const page of afterAll.pages) {
+      const by = page.openedBy;
+      if (!known.has(page.id) && owned.has(page.id) && by?.by === 'agent' && by.sessionId === caller)
+        opened(sessionId, page.id);
+    }
   }
-  const after =
-    caller === undefined ? afterAll : ferretStatus(afterAll, await guard.owned(caller, sessionId, afterAll.pages));
+  const after = caller === undefined || owned === undefined ? afterAll : ferretStatus(afterAll, owned);
   const shownAfter = await answerStatus(after);
   const status = await kernel.redaction.read(scope => maskedStatus(scope, shownAfter));
   return leaves({ status });
@@ -601,6 +607,19 @@ export function pageRoutes(
   gate?: SealedGate,
   opened?: PageOpenedBy,
 ) {
+  // Once per page: two writes of one ferret that overlap both see the page it just opened.
+  const announced = new Set<string>();
+  const once: PageOpenedBy | undefined =
+    opened === undefined
+      ? undefined
+      : (ferret, page) => {
+          const key = `${ferret}\u0000${page}`;
+          if (announced.has(key)) return;
+          announced.add(key);
+          // A page id is never reused, so the oldest entries can go: a bounded memory, not a ledger.
+          if (announced.size > 4096) announced.delete(announced.values().next().value as string);
+          opened(ferret, page);
+        };
   const handlers: EndpointHandlers<typeof rows> = {
     loginStatus: async ({ call }) => await answer(async () => await window.status(loginIdentity(call))),
     login: async ({ call, body }) => await loginAct(window, call, body),
@@ -613,7 +632,7 @@ export function pageRoutes(
         ferretGuard,
         protection,
         gate,
-        opened,
+        once,
         call,
         ferretIdOf(params.ferretId),
         body,

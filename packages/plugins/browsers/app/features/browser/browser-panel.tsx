@@ -9,7 +9,13 @@
  * daemon already masked, and an input request is raised through the Vault, not here.
  */
 
-import { useFullscreen, usePanelIntent, useWorkspaceInstanceList, useWorkspaceInstances } from '@ferretry/app';
+import {
+  announcePanelReveal,
+  useFullscreen,
+  usePanelIntent,
+  useWorkspaceInstanceList,
+  useWorkspaceInstances,
+} from '@ferretry/app';
 import type { PanelIntent } from '@ferretry/kernel/manifest';
 import { Button } from '@ferretry/app/ui';
 import { useCallback, useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
@@ -81,12 +87,23 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
   const page = activeId === undefined ? undefined : browserPageForKey(status, activeId);
   const key = page === undefined ? undefined : (page.name ?? page.id);
   const close = useBrowserPageClose(pages, candidate => control.driverFor(candidate.name ?? candidate.id));
-  const livePages = (status?.pages ?? []).filter(
-    candidate => candidate.ownerSessionId === undefined || candidate.ownerSessionId === sessionId,
+  const livePages = useMemo(
+    () =>
+      (status?.pages ?? []).filter(
+        candidate => candidate.ownerSessionId === undefined || candidate.ownerSessionId === sessionId,
+      ),
+    [status, sessionId],
   );
   const onShow = remoteBrowserPage(status);
   // A page a ferret opened stays behind with a "new" mark until its tab is selected (`unseen-pages.ts`).
   const unseen = useUnseenPages(daemon.daemonId, sessionId);
+  // What the last read listed decides which pages are new (`unseen-pages.ts`); when it took away the last one, the ferret's row and the
+  // closed column say so no more. `askedAt` changes with every read, so an identical list still settles an event that came before it.
+  useEffect(() => {
+    if (status === null) return;
+    if (notePagesListed(daemon.daemonId, sessionId, livePages, pages.askedAt))
+      announcePanelReveal({ daemon: daemon.daemonId, ferret: sessionId, panel: 'browsers.browser', clear: true });
+  }, [daemon.daemonId, sessionId, status, livePages, pages.askedAt]);
   // The tab that STAYS selected is the one being looked at, so it is never new, whichever of the event, the list and the
   // selection arrived first: this runs again when the new-set changes, not only when the selection does.
   useEffect(() => {
@@ -94,9 +111,6 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
     const looked = selectedTab.slice(PAGE_TAB_PREFIX.length);
     if (unseen.has(looked)) noteSeen(daemon.daemonId, sessionId, looked);
   }, [daemon.daemonId, sessionId, selectedTab, unseen]);
-  useEffect(() => {
-    if (status !== null) notePagesListed(daemon.daemonId, sessionId, livePages);
-  }, [daemon.daemonId, sessionId, status, livePages]);
   const workspace = useWorkspaceInstanceList(
     'browsers.browser',
     [
