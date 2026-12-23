@@ -409,6 +409,10 @@ test('a recount of 200 finished ferrets does not hold back the hard stop of a ru
       await Bun.sleep(1);
     }
     await recount;
+    // The recount really counted them: the 200 finished ferrets are in the index (so the test did not pass for want of work).
+    const insights = await w.h.request('GET', '/v1/usage/insights');
+    const indexed = /"indexedTranscriptSources":(\d+)/u.exec(JSON.stringify(insights.json()))?.[1];
+    expect(Number(indexed)).toBeGreaterThanOrEqual(200);
   } finally {
     await w.h.stop();
   }
