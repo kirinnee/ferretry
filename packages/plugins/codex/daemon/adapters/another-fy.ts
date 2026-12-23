@@ -61,7 +61,7 @@ export class AnotherFy {
     return USUAL_FY_PLACES.find((_, index) => verdicts[index] === true);
   }
 
-  /** The first usual place holding a client that is not the pane's own, or `undefined`. Asked at every launch; never throws, never waits past one limit; the caller says what it did with the answer. */
+  /** The first usual place holding a client that is not the pane's own, or `undefined`. Asked at every launch; a failed look is a no, it never waits past one limit; the caller says what it did with the answer. */
   async where(): Promise<string | undefined> {
     let cancel: (() => void) | undefined;
     try {
@@ -69,8 +69,6 @@ export class AnotherFy {
         cancel = this.#clock.after(this.#limit, () => resolve(undefined));
       });
       return await Promise.race([this.#look().catch(() => undefined), limit]);
-    } catch {
-      return undefined;
     } finally {
       cancel?.();
     }
