@@ -104,14 +104,21 @@ const CATALOGS: readonly ModelPriceCatalog[] = [
   },
 ];
 
-async function boot() {
+async function boot(runners = 1) {
   const fake = new FakeFerrets();
   const id = ferretId('lead');
   const lines: object[] = [...RECORDS];
   const encode = () => new TextEncoder().encode(`${lines.map(r => JSON.stringify(r)).join('\n')}\n`);
   fake.add({ id, harness: 'claude-code', state: 'stopped', login: 'work', createdAt: stamp(0) });
   // Another ferret that runs (Insights and the cost card look at the running ones) and one that is nobody's business to the lead.
-  fake.add({ id: ferretId('runner'), harness: 'claude-code', state: 'working', login: 'work', createdAt: stamp(0) });
+  for (let n = 0; n < runners; n += 1)
+    fake.add({
+      id: ferretId(n === 0 ? 'runner' : `runner${String(n)}`),
+      harness: 'claude-code',
+      state: 'working',
+      login: 'work',
+      createdAt: stamp(0),
+    });
   fake.add({ id: ferretId('other'), harness: 'claude-code', state: 'stopped', login: 'work', createdAt: stamp(0) });
   const ferrets = Object.assign(fake, {
     harness: async (_id: FerretId) =>
@@ -379,5 +386,26 @@ describe('the usage figures event over the real daemon half', () => {
       expect(said(h)).toHaveLength(2);
       await h.stop();
     }
+  });
+
+  test('MEASURE: what one open Insights page reads per minute with 60 running ferrets, today and with events', async () => {
+    const { h } = await boot(60);
+    const answer = await h.request('GET', '/v1/usage/cost');
+    expect(answer.status).toBe(200);
+    const runningLine = JSON.stringify(answer.json()).length;
+    // Today the page reads everything (about 583 KB, 32 requests, measured in docs/insights-refresh.md) once a minute and the
+    // running line with it. With events the whole read stays at once a minute and the running line is read on top, at most once per
+    // 2.5 s (24 a minute) while ferrets move.
+    const whole = 583_000;
+    const today = whole;
+    const events = whole + 24 * runningLine;
+    console.log(
+      JSON.stringify({
+        runningLineBytes: runningLine,
+        todayKBPerMin: today / 1000,
+        eventsKBPerMinWorst: events / 1000,
+      }),
+    );
+    await h.stop();
   });
 });
