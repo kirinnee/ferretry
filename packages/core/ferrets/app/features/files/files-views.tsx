@@ -190,6 +190,7 @@ export const BrowseList = ({ listing, dir, changes, onEnter, onOpenFile }: Brows
                 {change && <ChangeIndicator change={change} />}
               </span>
               {refusal && <span className="kt-fs-dim">{refusal}</span>}
+              {!refusal && entry.ignored && <span className="kt-fs-dim">{IGNORED_NOTICE}</span>}
             </span>
             <span className="kt-fs-meta">{isDir ? '' : formatBytes(entry.size)}</span>
           </>
@@ -433,6 +434,8 @@ export interface FileBodyProps {
 
 /** Said wherever masked bytes are shown: the daemon replaced a private value, so this is not the real file. */
 const MASKED_NOTICE = 'private values masked — this is not the file';
+/** Said above a Markdown file that Git ignores and the daemon showed anyway: it is not part of the repository, and it is read only. */
+const IGNORED_NOTICE = 'Ignored by git';
 
 export const FileBody = ({ file, path, raw = false, selection, targetLineRef, preview }: FileBodyProps) => {
   const refusal = fileRefusal(file);
@@ -461,6 +464,15 @@ export const FileBody = ({ file, path, raw = false, selection, targetLineRef, pr
       {MASKED_NOTICE}
     </Note>
   ) : null;
+  // A Markdown file Git ignores, shown to read: said above the text, beside the masked note when both apply.
+  const ignoredNote =
+    file.ignored === true && file.content != null ? <Note role="status">{IGNORED_NOTICE}</Note> : null;
+  const notes = (
+    <>
+      {ignoredNote}
+      {maskedNote}
+    </>
+  );
   const highlightNote = highlightingOff ? (
     <div className="kt-fs-note" role="status">
       Syntax highlighting is off above {HIGHLIGHT_LIMIT.toLocaleString()} characters.
@@ -488,7 +500,7 @@ export const FileBody = ({ file, path, raw = false, selection, targetLineRef, pr
   if (!raw && renderedMarkdown)
     return (
       <>
-        {maskedNote}
+        {notes}
         <div className="kt-fs-md">
           <WorkProse text={file.redacted ? inertMasks(content) : content} docKey={fileKey} fileKey={fileKey} />
         </div>
@@ -497,14 +509,14 @@ export const FileBody = ({ file, path, raw = false, selection, targetLineRef, pr
   if (selection)
     return (
       <>
-        {maskedNote}
+        {notes}
         {highlightNote}
         <SourceLines content={content} html={html} lang={lang} selection={selection} targetLineRef={targetLineRef} />
       </>
     );
   return (
     <>
-      {maskedNote}
+      {notes}
       {highlightNote}
       <NumberedCode lines={displayedLines(content)}>
         <CodePre content={content} html={html} lang={lang} />

@@ -264,6 +264,7 @@ export const separatorOf = (text: string): string | undefined => (lineEndings(te
 const READ_ONLY_WORDS: Readonly<Record<string, string>> = {
   masked: 'This file holds a private value, so it is shown masked and cannot be edited here.',
   'not-text': 'This file is not plain text the editor can save back exactly.',
+  ignored: 'This file is ignored by git, so it is shown here to read and cannot be edited.',
   'too-large': 'This file is too large to edit here (over 1 MB).',
   mixed:
     'This file mixes line endings (or holds a lone carriage return), so an editor could not give it back exactly as it is.',
@@ -285,6 +286,9 @@ export type EditOffer =
 
 export const editOffer = (file: FsFile | null): EditOffer => {
   if (file === null) return { kind: 'none' };
+  // An ignored file that is shown is only read: its version is for following a ferret's change, never for a save.
+  if (file.ignored === true)
+    return file.content === undefined ? { kind: 'none' } : { kind: 'read-only', why: READ_ONLY_WORDS.ignored ?? '' };
   if (file.version !== undefined && file.content !== undefined && file.redacted !== true) {
     if (lineEndings(file.content) === 'mixed') return { kind: 'read-only', why: READ_ONLY_WORDS.mixed ?? '' };
     return { kind: 'edit', version: file.version, content: file.content };

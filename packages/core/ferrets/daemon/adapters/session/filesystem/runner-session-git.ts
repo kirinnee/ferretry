@@ -168,7 +168,11 @@ export class RunnerSessionGit implements SessionGit {
    * 1 means "none of them"; anything other than 0 or 1 means we could not tell, and THROWS — a viewer that
    * cannot prove a file is unignored must not claim it is safe to serve.
    */
-  async ignoredPaths(cwd: GitWorkingDirectory, rels: readonly string[]): Promise<ReadonlySet<string>> {
+  async ignoredPaths(
+    cwd: GitWorkingDirectory,
+    rels: readonly string[],
+    options: { readonly noIndex?: true } = {},
+  ): Promise<ReadonlySet<string>> {
     const candidates = [...new Set(rels.filter(rel => rel.length > 0))];
     if (candidates.length === 0) return new Set();
     // The gate is vacuous outside a Git tree, and `check-ignore` would exit 128 there.
@@ -176,7 +180,7 @@ export class RunnerSessionGit implements SessionGit {
 
     const stdin = new TextEncoder().encode(`${candidates.map(rel => `./${rel}`).join(NUL)}${NUL}`);
     const execution = await this.runner.run({
-      args: ['check-ignore', '-z', '--stdin'],
+      args: ['check-ignore', '-z', '--stdin', ...(options.noIndex === true ? ['--no-index'] : [])],
       cwd,
       stdin,
       literalPathspecs: false,
