@@ -1081,9 +1081,11 @@ Default limits are deliberately configuration, not protocol constants:
 | Encoded bytes per minute  |    512 MiB |   4 GiB |
 | Encoded bytes per UTC day |     20 GiB | 200 GiB |
 
-The 24 are the 16 client sessions a rendezvous admits, the daemon's own socket, the 4 unproved daemon sockets
-a rendezvous holds at most (§9), and three spare: a daemon that redials while its dead socket is still counted
-must never be refused `4432`, because it then waits minutes and every device waits with it.
+The ordinary peak is 21: the 16 client sessions a rendezvous admits, the daemon's own socket and the 4 unproved
+daemon sockets a rendezvous holds at most (§9). 24 leaves three spare for connections that are counted for a
+moment longer than they live, so that a daemon redialling past its own dead socket finds room: refused `4432`
+it waits minutes, and every device waits with it. It is room, not a promise. The global ceiling, four unproved
+sockets a stranger holds, or many reservations stranded at once can still refuse that redial.
 
 At most 10,000 daemon metric rows are created. The operator can replace all limits through the same
 runtime configuration endpoint.
@@ -2457,8 +2459,8 @@ active terminal, as "What a stream session costs" says).
 Each live stream is one rendezvous session and one client socket, and the ceilings in §5, §9 and §13
 now bound product behaviour, so the arithmetic is stated rather than discovered. A tab showing a
 fleet holds a request session, an event stream, and one attached terminal — the reference client
-attaches only the active terminal in a deck — which is **3 of the 8 sessions** a rendezvous serves;
-a third tab on the same daemon exceeds the ceiling and is refused `4429`. That refusal must be
+attaches only the active terminal in a deck — which is **3 of the 16 sessions** a rendezvous admits;
+a sixth tab on the same daemon exceeds the ceiling and is refused `4429`. That refusal must be
 **rendered with its reason** — "this daemon already has as many relayed sessions as the rendezvous
 carries" — rather than surfacing as a stream that never opens, because a person with three tabs open
 did nothing wrong and can act on the sentence. **No surface renders it yet**, and this sentence is
@@ -2466,7 +2468,7 @@ therefore the obligation rather than a report: the client half that exists is `o
 the close code intact instead of demoting the carrier, and §13 carries the rest as an outstanding
 gap, including the live event feed that swallows the refusal entirely. Every session open is also a
 socket arrival against
-§9's 30-per-minute admission (shared with the daemon's own redial), and a hosted daemon holds at
+§9's 30-per-minute client admission (the daemon's redials have their own 30), and a hosted daemon holds at
 most 24 concurrent sockets (§13); a reconnect loop backing off to a 15-second cap costs about four
 arrivals a minute per stream, so the budgets hold — but they are budgets, not slack.
 
