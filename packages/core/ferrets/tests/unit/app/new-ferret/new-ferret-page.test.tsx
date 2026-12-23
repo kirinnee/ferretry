@@ -505,6 +505,42 @@ describe('NewFerretPage', () => {
     expect(post(harness)?.body).toMatchObject({ mode: 'interactive', model: 'opus', title: 'Port it' });
   });
 
+  it('F13803 Start again after a failed start sends the same words as a new start, once', async () => {
+    // What the daemon does: a start that fails, then, for that same request id, "that one is over".
+    const failed = new Set<string>();
+    let works = false;
+    const harness = page({
+      start: (init?: { readonly headers?: Readonly<Record<string, string>> }) => {
+        const id = init?.headers?.['x-fy-request-id'] ?? '';
+        if (failed.has(id))
+          throw Object.assign(new Error('use a new request id'), { status: 503, code: 'start_never_ran' });
+        if (works) return { id: 'second-try' };
+        failed.add(id);
+        throw Object.assign(new Error('Codex did not come to its prompt'), { status: 503, code: 'failed' });
+      },
+    });
+    fill(harness);
+    const submit = async (): Promise<void> => {
+      await runAsync(async () => {
+        button(harness.view, 'Start ferret').props.onClick();
+        for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+      });
+    };
+    const starts = () => harness.calls.filter(call => call.route === 'POST /v1/ferrets');
+
+    await submit();
+    expect(harness.view.root.findByProps({ role: 'alert' }).children.join('')).toBe('Codex did not come to its prompt');
+    expect(input(harness.view, 'fy-new-ferret-prompt').props.value).toBe('Port the page');
+
+    works = true;
+    await submit();
+    expect(starts()).toHaveLength(3);
+    expect(starts()[2]?.headers?.['x-fy-request-id']).not.toBe(starts()[0]?.headers?.['x-fy-request-id']);
+    expect(starts()[2]?.body).toEqual(starts()[0]?.body);
+    expect(harness.navigated).toHaveLength(1);
+    expect(harness.navigated[0]).toContain('second-try');
+  });
+
   it('resubmits the SAME draft after a lost answer with the same request id, and a changed draft with a new one', async () => {
     const harness = page({ start: new TypeError('fetch failed') });
     fill(harness);
