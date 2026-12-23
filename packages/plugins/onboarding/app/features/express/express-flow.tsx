@@ -27,6 +27,7 @@ import {
 } from './express-model.ts';
 import {
   type FirstAnswer,
+  type Made,
   FirstFerretFailed,
   finishSignIn,
   getTool,
@@ -38,7 +39,8 @@ import {
   signInLogin,
   startSignIn,
   takeKey,
-  within,
+  type Run,
+  runFor,
   wordsOf,
 } from './express-ops.ts';
 import { keepTry, leaveTry, noteTry, startTry, tidyUp } from './express-tidy.ts';
@@ -113,10 +115,14 @@ export function ExpressFlow({ client, machine, onAdvanced, onDone }: ExpressFlow
   }, [go, place]);
   // One clean-up at a time; the first one is for what a reload left behind.
   const tidying = useRef<Promise<void>>(Promise.resolve());
-  const tidy = useCallback((): Promise<void> => {
-    tidying.current = tidying.current.then(() => tidyUp(client, daemon));
-    return tidying.current;
-  }, [client, daemon]);
+  const tidy = useCallback<Tidy>(
+    left => {
+      const before = left === undefined ? undefined : left.run.settled.then(() => leaveTry(left.id));
+      tidying.current = tidying.current.then(() => before).then(() => tidyUp(client, daemon));
+      return tidying.current;
+    },
+    [client, daemon],
+  );
   useEffect(() => void tidy(), [tidy]);
   // Read quietly and early; a paste waits for it. Without it a key is simply taken for the company that was picked.
   const prefixes = useMemo(() => readPrefixes(client).catch((): readonly KeyPrefixes[] => []), [client]);
@@ -159,14 +165,20 @@ export function ExpressFlow({ client, machine, onAdvanced, onDone }: ExpressFlow
   );
 }
 
+/**
+ * Takes away what every left try made (`express-tidy.ts`). A try whose work may still be going is handed over with it: it is taken away once
+ * that work has ended, so nothing it does late is missed, and whatever is tried next waits for that. Never fails; what could not go now goes
+ * the next time.
+ */
+type Tidy = (left?: { readonly id: string; readonly run: Run<unknown> }) => Promise<void>;
+
 interface At<Name extends Place['at']> {
   readonly client: PluginClient;
   readonly daemon: string;
   readonly place: Extract<Place, { at: Name }>;
   readonly go: (next: Place) => void;
   readonly back: () => void;
-  /** Takes away what every left try made (`express-tidy.ts`). Never fails; what could not go now goes the next time. */
-  readonly tidy: () => Promise<void>;
+  readonly tidy: Tidy;
 }
 
 /** Whether the tool is here, read once and quietly; `undefined` while nobody knows. */
@@ -194,31 +206,33 @@ function Plan({ client, daemon, place, go, back, tidy }: At<'plan'>): ReactNode 
   const flow = useRef('');
   /** The login this page signs in to, once it is known. */
   const login = useRef('');
-  /** This try in the list of what was made. */
-  const attempt = useRef('');
+  /** This try and its work; nothing once it is over. */
+  const attempt = useRef<{ readonly id: string; readonly run: Run<SignIn> }>(undefined);
+  /** The try is over without a sign-in: it ends on the machine, and a login made only for it goes away. */
+  const leave = useCallback((): void => {
+    const left = attempt.current;
+    attempt.current = undefined;
+    login.current = '';
+    flow.current = '';
+    left?.run.stop();
+    void tidy(left);
+  }, [tidy]);
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
+    // Whichever way the person goes on, a sign-in that is not finished ends here.
     return () => {
       live.current = false;
+      if (attempt.current !== undefined) leave();
     };
-  }, []);
-  /** The try is over without a sign-in: it ends on the machine, and a login made only for it goes away. */
-  const leave = useCallback((): void => {
-    login.current = '';
-    flow.current = '';
-    leaveTry(attempt.current);
-    void tidy();
-  }, [tidy]);
+  }, [leave]);
   /** What the sign-in says now, on the page. */
   const show = useCallback(
     (now: SignIn): void => {
-      if (!live.current) {
-        leave();
-        return;
-      }
+      if (!live.current || attempt.current === undefined) return;
       if (now.kind === 'signed-in') {
-        keepTry(daemon, attempt.current);
+        keepTry(daemon, attempt.current.id);
+        attempt.current = undefined;
         go({ at: 'ready', have: place.have, tool, login: now.login });
       } else if (now.kind === 'failed') {
         leave();
@@ -250,20 +264,20 @@ function Plan({ client, daemon, place, go, back, tidy }: At<'plan'>): ReactNode 
     setProblem(undefined);
     setState({ kind: 'getting-ready', words: installed === true ? 'Starting…' : `Installing ${TOOL_NAME[tool]}…` });
     const id = crypto.randomUUID();
-    attempt.current = id;
-    getTool(client, tool)
-      .then(async () => {
-        await tidy();
-        // Left while the tool was installing: no login is made and no sign-in started.
-        if (!live.current) return;
-        startTry(daemon, { id });
-        const name = await signInLogin(client, tool, names => noteTry(daemon, { id, ...names }));
-        // Left meanwhile: nothing is started on it.
-        if (!live.current) return leave();
-        login.current = name;
-        show(await startSignIn(client, tool, name, started => noteTry(daemon, { id, flow: started })));
-      })
-      .catch(failed);
+    startTry(daemon, { id });
+    const run = runFor(client, TOOL_MS, async line => {
+      await getTool(line, tool);
+      await tidy();
+      const name = await signInLogin(line, tool, names => noteTry(daemon, { id, ...names }));
+      login.current = name;
+      return startSignIn(line, tool, name, started => noteTry(daemon, { id, flow: started }));
+    });
+    attempt.current = { id, run };
+    // Only this try's own end is shown: one that was left says nothing any more.
+    const mine = (now: SignIn): void => {
+      if (attempt.current?.id === id) show(now);
+    };
+    run.answer.then(mine, (cause: unknown) => mine({ kind: 'failed', words: wordsOf(cause) }));
   };
   return (
     <PlanPage
@@ -271,10 +285,7 @@ function Plan({ client, daemon, place, go, back, tidy }: At<'plan'>): ReactNode 
       installed={installed}
       state={state}
       problem={problem}
-      onBack={() => {
-        leave();
-        back();
-      }}
+      onBack={back}
       onSignIn={start}
       onOpen={() => {
         if (state.kind !== 'open') return;
@@ -288,10 +299,7 @@ function Plan({ client, daemon, place, go, back, tidy }: At<'plan'>): ReactNode 
         setState({ kind: 'checking', url: state.url });
         finishSignIn(client, flow.current, code).then(show, failed);
       }}
-      onKey={() => {
-        leave();
-        go({ at: 'key', have: have.id, tool: have.tools[0] });
-      }}
+      onKey={() => go({ at: 'key', have: have.id, tool: have.tools[0] })}
     />
   );
 }
@@ -347,17 +355,16 @@ function Key({
         const tool = owner.tools.includes(wanted) ? wanted : owner.tools[0];
         if (owner.id !== have.id) setSwitchedFrom(have.name);
         if (again || owner.id !== have.id || tool !== place.tool) go({ at: 'key', have: owner.id, tool });
-        await tidy();
         const id = crypto.randomUUID();
-        const answer = await within(
-          takeKey(client, owner, tool, key, names => startTry(daemon, { id, ...names })),
-          KEY_MS,
-        ).catch((cause: unknown): KeyAnswer => ({ kind: 'failed', words: wordsOf(cause) }));
-        if (live.current && (answer.kind === 'works' || answer.kind === 'unchecked')) keepTry(daemon, id);
-        else {
-          leaveTry(id);
+        const run = runFor(client, KEY_MS, async line => {
           await tidy();
-        }
+          return takeKey(line, owner, tool, key, names => startTry(daemon, { id, ...names }));
+        });
+        const answer = await run.answer.catch(
+          (cause: unknown): KeyAnswer => ({ kind: 'failed', words: wordsOf(cause) }),
+        );
+        if (live.current && (answer.kind === 'works' || answer.kind === 'unchecked')) keepTry(daemon, id);
+        else void tidy({ id, run });
         asking.current = false;
         if (!live.current) return;
         if (answer.kind !== 'works' && answer.kind !== 'unchecked') {
@@ -445,15 +452,18 @@ function Ready({
   const [problem, setProblem] = useState<string | undefined>();
   const [answer, setAnswer] = useState<FirstAnswer | undefined>();
   const [attempt, setAttempt] = useState(0);
-  /** The ferret of this try, as soon as it is there: a try that is given up ends it. */
-  const trying = useRef<string>(undefined);
-  /** Its ferret ends, and the next try asks for a new one. A start nobody answered keeps its request, so that same ferret is found again. */
-  const giveUp = (): void => {
-    const ferret = trying.current;
+  /** What this try started, and its work: a try that is given up ends exactly that ferret. */
+  const trying = useRef<{ readonly made: Made; readonly run: Run<unknown> }>(undefined);
+  /** The try is over, with `more` that it stood on. Its ferret ends, and the next one is a new one. */
+  const giveUp = (more: Made = {}): void => {
+    const left = trying.current;
     trying.current = undefined;
-    if (ferret === undefined) return;
     forgetRequest(daemon, place.login);
-    noteTry(daemon, { id: ferret, ferret });
+    const id = crypto.randomUUID();
+    startTry(daemon, { id, ...left?.made, ...more });
+    left?.run.stop();
+    if (left === undefined) leaveTry(id);
+    void tidy(left === undefined ? undefined : { id, run: left.run });
   };
   const failedFerret = useRef(false);
   const screenHref = useScreenHref();
@@ -464,15 +474,17 @@ function Ready({
     const run = async (): Promise<void> => {
       setProblem(undefined);
       setStep('tool');
-      await within(getTool(client, place.tool), TOOL_MS);
+      await runFor(client, TOOL_MS, line => getTool(line, place.tool)).answer;
       if (!live) return;
       setStep('answer');
-      const said = await within(
-        sayHello(client, have, place.tool, place.login, requestIdOf(daemon, place.login), id => {
-          trying.current = id;
+      let made: Made = {};
+      const hello = runFor(client, HELLO_MS, line =>
+        sayHello(line, have, place.tool, place.login, requestIdOf(daemon, place.login), more => {
+          made = { ...made, ...more };
+          trying.current = { made, run: hello };
         }),
-        HELLO_MS,
       );
+      const said = await hello.answer;
       if (!live) return;
       setAnswer(said);
       setStep('done');
@@ -534,22 +546,16 @@ function Ready({
       ferret={answer?.name === undefined ? undefined : displayCallsign(answer.name)}
       offers={offers}
       onBack={() => {
-        // It did not work, and another choice starts clean: a second try with the same company makes no second login.
-        giveUp();
-        if (place.secret !== undefined) {
-          // The login goes, and with it whatever ferret was started on it, answered or not.
-          forgetRequest(daemon, place.login);
-          noteTry(daemon, { id: place.login, login: place.login, secret: place.secret });
-        }
+        // Nothing of a try that did not work stays, so another one with the same company makes no second login.
+        giveUp(place.secret === undefined ? {} : { login: place.login, secret: place.secret });
         back();
-        void tidy();
       }}
       onRetry={() => {
         // A ferret that failed is ended and a new one is asked for; after a lost connection the same one is found again.
         setProblem(undefined);
         if (failedFerret.current) giveUp();
         failedFerret.current = false;
-        void tidy().then(() => setAttempt(count => count + 1));
+        setAttempt(count => count + 1);
       }}
       onStart={() => {
         if (answer === undefined) return;

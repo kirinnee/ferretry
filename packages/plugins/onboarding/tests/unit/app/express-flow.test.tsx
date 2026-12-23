@@ -329,6 +329,20 @@ describe('Express, as the person meets it', () => {
     expect([[...fake.logins], [...fake.secrets]]).toEqual([[], []]);
   });
 
+  it('Back never ends a ferret somebody else started on that login, and leaves them the login', async () => {
+    const fake = helloMachine({ hello: 'reported', busy: true });
+    fake.logins.add('deepseek');
+    fake.secrets.add('DEEPSEEK_API_KEY');
+    sessionStorage.setItem(PLACE, JSON.stringify(READY));
+    await draw(fake);
+    await turns(40);
+    await press('[data-step-back]');
+    await turns(40);
+    expect(fake.stops).toEqual(['f1']);
+    expect([[...fake.logins], [...fake.secrets]]).toEqual([['deepseek'], ['DEEPSEEK_API_KEY']]);
+    expect(sessionStorage.getItem(TRIES)).toBeNull();
+  });
+
   it('Back while a sign-in is still starting ends it when it comes', async () => {
     const machine = helloMachine();
     const ended: unknown[] = [];
@@ -349,10 +363,10 @@ describe('Express, as the person meets it', () => {
     await turns();
     await press('[data-step-back]');
     await turns();
-    expect([[...machine.logins], ended]).toEqual([[], []]);
+    expect(ended).toEqual([]);
     answer();
     await turns();
-    expect(ended).toEqual([{ flowId: 'f1' }]);
+    expect([[...machine.logins], ended]).toEqual([[], [{ flowId: 'f1' }]]);
     expect(sessionStorage.getItem(TRIES)).toBeNull();
   });
 
