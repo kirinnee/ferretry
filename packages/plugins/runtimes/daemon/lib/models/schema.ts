@@ -21,7 +21,7 @@ export type { ModelCatalogFile };
  * Claude Code's tier slots and the variable each is set through. `subagent` is the model Claude Code's
  * subagents run on. Pinned by Ferretry so `/model opus` lands on the catalog's model on every backend.
  */
-const CLAUDE_TIER_VARIABLES = {
+export const CLAUDE_TIER_VARIABLES = {
   opus: 'ANTHROPIC_DEFAULT_OPUS_MODEL',
   sonnet: 'ANTHROPIC_DEFAULT_SONNET_MODEL',
   haiku: 'ANTHROPIC_DEFAULT_HAIKU_MODEL',
