@@ -1,21 +1,21 @@
 import { describe, expect, test } from 'bun:test';
 import { type FerretId } from '@ferretry/core-ferrets/contract';
-import { FakeFerrets, ferretId, T0 } from '@ferretry/core-ferrets/contract/testing';
+import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { testHost } from '@ferretry/kernel/testing';
-import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import usage from '../../daemon/index.ts';
+import { conversationWithRequests, requestOf } from '../support/index-conversation.ts';
 
-// M4: Usage reads what a ferret spent THROUGH Ferrets' `turnUsage` (the harness is Ferrets' to name). A ferret whose
-// turns can be read is evidence; one that cannot is "unknown", never zero.
+// M4: Usage reads what a finished ferret spent from Context's fold, through Conversation's per-turn transcript read. A ferret whose
+// transcript can be read is evidence; one that cannot is "unknown", never zero.
 
-const host = async (ferrets: FakeFerrets) =>
+const host = async (ferrets: FakeFerrets, requests = new Map<string, never[]>()) =>
   await testHost({
     plugins: [usage],
     fakes: {
       ferrets,
-      conversation: fakeConversation(),
+      conversation: conversationWithRequests(requests),
       logins: fakeLogins([sampleLogin('work')]),
       vault: new FakeVault(),
     },
@@ -32,8 +32,7 @@ describe('M4 Usage reads a ferret’s turns through Ferrets', () => {
     const ferrets = new FakeFerrets();
     const id = ferretId('writer');
     ferrets.add({ id, state: 'stopped', login: 'work' });
-    ferrets.setTurnUsage(id, [{ turn: 1, at: T0, model: 'claude-sonnet-4-5', inputTokens: 1200, outputTokens: 300 }]);
-    const h = await host(ferrets);
+    const h = await host(ferrets, new Map([[id, [requestOf(1, 'm1', 1200, 300)] as never[]]]));
     const answer = JSON.stringify(await tokensOf(h, id));
     expect(answer).toContain('"known"');
     expect(answer).not.toContain('"unknown"');
@@ -44,7 +43,6 @@ describe('M4 Usage reads a ferret’s turns through Ferrets', () => {
     const ferrets = new FakeFerrets();
     const id = ferretId('ghost');
     ferrets.add({ id, state: 'stopped', login: 'work' });
-    ferrets.forgetTurnUsage(id);
     const h = await host(ferrets);
     const answer = JSON.stringify(await tokensOf(h, id));
     expect(answer).toContain('"unknown"');

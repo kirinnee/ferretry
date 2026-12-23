@@ -220,13 +220,18 @@ function aggregate(
       ]),
     ) as { readonly [K in AnalyticsMeasureKey]: AnalyticsMeasure };
     const costGaps = costGapCounts(group.rows);
+    // A rate is a share of the ENDED sessions: a ferret still running has not completed, failed or stalled, so counting it in the
+    // divisor would make every rate fall the moment the question asks for the running ferrets. No ended session, no rate.
+    const ended = group.rows.filter(row => row.state !== 'running');
+    const share = (count: number): number | null => (ended.length === 0 ? null : (100 * count) / ended.length);
     return {
       labels: group.labels,
       sessions,
+      ...(ended.length === sessions ? {} : { runningSessions: sessions - ended.length }),
       rates: {
-        stall: (100 * group.rows.filter(row => row.stalled).length) / sessions,
-        failure: (100 * group.rows.filter(row => row.failed).length) / sessions,
-        completion: (100 * group.rows.filter(row => row.status === 'completed').length) / sessions,
+        stall: share(ended.filter(row => row.stalled).length),
+        failure: share(ended.filter(row => row.failed).length),
+        completion: share(ended.filter(row => row.status === 'completed').length),
       },
       ...measures,
       ...(costGaps === undefined ? {} : { costGaps }),
@@ -345,6 +350,8 @@ export function queryAnalyticsRecords(
       allSessions: true as const,
       indexed: options.running === undefined ? options.index.sessions : records.length,
       matched: matched.length,
+      countedOldWay: matched.filter(record => record.countedOldWay === true).length,
+      atLeast: matched.filter(record => record.atLeast === true).length,
       keepsOldPrice: matched.filter(record => record.keepsOldPrice === true).length,
       ...(window === undefined
         ? {}

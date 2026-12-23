@@ -643,3 +643,73 @@ describe('merging analytics answers across machines', () => {
     });
   });
 });
+
+describe('merging rates when ferrets are running', () => {
+  const one = (patch: Partial<AnalyticsAggregateResult>): AnalyticsResponse => {
+    const base = answer(sessions(random(11), 1), [], 'sum');
+    if (base.kind !== 'aggregate') throw new Error('expected aggregate');
+    return AnalyticsResponseSchema.parse({ ...base, results: base.results.map(row => ({ ...row, ...patch })) });
+  };
+  const rates = (response: AnalyticsResponse) => {
+    if (response.kind !== 'aggregate') throw new Error('expected aggregate');
+    return response.results[0]!;
+  };
+
+  it('weighs a rate by the ENDED sessions of each machine, and adds the running counts', () => {
+    // machine A: 4 sessions, 2 running, of the 2 ended one failed (50%). machine B: 2 ended, none failed (0%).
+    const a = one({
+      sessions: 4,
+      runningSessions: 2,
+      rates: { stall: 0, failure: 50, completion: 50 },
+    });
+    const b = one({ sessions: 2, rates: { stall: 0, failure: 0, completion: 100 } });
+    const merged = rates(mergeAnalyticsResponses([a, b]));
+    // 1 failure of 4 ended: 25%, not 1 of 6
+    should(merged.rates).deepEqual({ stall: 0, failure: 25, completion: 75 });
+    should(merged.sessions).equal(6);
+    should(merged.runningSessions).equal(2);
+  });
+
+  it('keeps the other machine’s rate when one side has only running ferrets, and no rate when both do', () => {
+    const only = one({
+      sessions: 1,
+      runningSessions: 1,
+      rates: { stall: null, failure: null, completion: null },
+    });
+    const ended = one({ sessions: 2, rates: { stall: 0, failure: 50, completion: 50 } });
+    should(rates(mergeAnalyticsResponses([only, ended])).rates).deepEqual({ stall: 0, failure: 50, completion: 50 });
+    should(rates(mergeAnalyticsResponses([only, only])).rates).deepEqual({
+      stall: null,
+      failure: null,
+      completion: null,
+    });
+  });
+
+  it('names no running count when nobody is running', () => {
+    const merged = rates(mergeAnalyticsResponses([one({ sessions: 1 }), one({ sessions: 1 })]));
+    should(merged).not.have.property('runningSessions');
+  });
+});
+
+describe('the counts one machine reports and an older one does not', () => {
+  const next = random(7);
+  const left = sessions(next, 2);
+  const right = sessions(next, 2);
+  const withScope = (rows: readonly Session[], extra: object) => {
+    const base = answer(rows, [], 'sum');
+    return { ...base, scope: { ...base.scope, ...extra } } as AnalyticsResponse;
+  };
+  it('keeps a known count above zero (the "at least" and the old-way marks must not vanish)', () => {
+    const merged = mergeAnalyticsResponses([withScope(left, { atLeast: 1, countedOldWay: 2 }), withScope(right, {})]);
+    should(merged.scope).containEql({ atLeast: 1, countedOldWay: 2 });
+    const reversed = mergeAnalyticsResponses([withScope(right, {}), withScope(left, { atLeast: 1, countedOldWay: 2 })]);
+    should(reversed.scope).containEql({ atLeast: 1, countedOldWay: 2 });
+  });
+  it('says unknown only when the count is zero and the other machine is silent, and sums when both report', () => {
+    const merged = mergeAnalyticsResponses([withScope(left, { atLeast: 0, countedOldWay: 0 }), withScope(right, {})]);
+    should(merged.scope).not.have.property('atLeast');
+    should(merged.scope).not.have.property('countedOldWay');
+    const both = mergeAnalyticsResponses([withScope(left, { atLeast: 1 }), withScope(right, { atLeast: 2 })]);
+    should(both.scope).containEql({ atLeast: 3 });
+  });
+});

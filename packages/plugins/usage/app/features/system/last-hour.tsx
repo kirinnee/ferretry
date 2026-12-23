@@ -1,7 +1,7 @@
 /**
  * THE LAST HOUR on the System page: load, free memory and free disk, one bar per 30 seconds, drawn with the shared metric chart. The daemon
  * keeps the rows in memory only, so after a restart the first row says how far back the page really goes. A reading that was not there
- * is a hatched bar saying "not read", never a zero.
+ * is a dotted bar saying "not read", never a zero.
  */
 import { AnalyticsMetricChart, type MetricChartPoint } from '@ferretry/app/ui';
 import type { SystemView } from '../../../contract/index.ts';

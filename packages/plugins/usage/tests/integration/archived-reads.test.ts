@@ -146,7 +146,7 @@ const archivedFive = async (h: TestHost): Promise<FerretId[]> => {
   const ids: FerretId[] = [];
   for (let each = 0; each < 5; each += 1) ids.push(await endedFerret(h, `five${String(each)}`));
   for (const id of ids) HARNESS.bytes.set(id, bytesOf(requestLine(1, h.clock.nowMs())));
-  await h.clock.advance(73 * HOUR_MS);
+  await daysPass(h, 73 * HOUR_MS);
   await archiveOlderThan(h, 72);
   expect(await archivedCount(h)).toBe(5);
   expect(await liveIds(h)).toEqual([]);
@@ -351,3 +351,16 @@ describe('a read of an archived ferret’s transcript brings nothing back', () =
     }
   }, 120_000);
 });
+
+/**
+ * Days pass. What the daemon wrote down for "in a moment" (the lineage index, 1 to 2 s) is written FIRST: a leap fires every timer without
+ * a real turn of the loop, so a database call that starts inside it can never be answered, its database is taken for stuck and opened
+ * again and again, and what asks it next waits on a clock nobody turns.
+ */
+async function daysPass(h: TestHost, by: number): Promise<void> {
+  for (let second = 0; second < 5; second += 1) {
+    await h.clock.advance(1_000);
+    for (let turn = 0; turn < 10; turn += 1) await new Promise(resolve => setImmediate(resolve));
+  }
+  await h.clock.advance(by);
+}
