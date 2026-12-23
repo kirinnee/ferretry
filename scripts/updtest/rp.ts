@@ -247,6 +247,7 @@ if (ROWS.includes('r9')) {
   const up9 = await startDaemon('rp9', TREE);
   proxyOn();
   out(`  daemon started (ready=${up9.ready}); look-through ON`);
+  await sleep(14_000);
   const id = await startCodex('R9', 'hi');
   for (let i = 0; i < 40 && !transcript(id).includes('SYNTHETIC-REPLY'); i++) await sleep(1000);
   await sleep(6000);
@@ -309,6 +310,7 @@ if (ROWS.includes('p')) {
   const upP = await startDaemon('rpp', TREE);
   proxyOn();
   out(`  daemon started (ready=${upP.ready})`);
+  await sleep(14_000);
   const minePerm = (id: string): string => (proxy?.seen ?? []).filter(s => s.tok === tokHash(envOfFerret(id)?.FY_SESSION_TOKEN ?? '')).map(s => `${s.kind}:${s.status}`).join(', ');
   const scenario = async (label: string, mode: 'skip' | 'auto', holdS: number, answer: 'yes' | 'no' | 'none'): Promise<void> => {
     await setMode(mode);
@@ -349,6 +351,23 @@ if (ROWS.includes('p')) {
   await scenario('usualMode', 'skip', 20, 'none');
   proxyOff();
 }
+// ================= d: how long after a daemon start must a Codex ferret wait to report? (PR 4569 declares: not in the first seconds)
+if (ROWS.includes('d')) {
+  out('\n=== ROW D: first Codex ferret after a daemon start — after how many seconds does it report?');
+  for (const delay of (process.env.UT_DELAYS ?? '1,4,7,10,15').split(',').map(Number)) {
+    await stopDaemon('SIGTERM');
+    const ud = await startDaemon(`rpd${delay}`, TREE);
+    proxyOn();
+    await sleep(delay * 1000);
+    const id = await startCodex(`D${delay}`, 'hi');
+    for (let i = 0; i < 40 && !transcript(id).includes('SYNTHETIC-REPLY'); i++) await sleep(1000);
+    await sleep(8000);
+    const r = await arrived(id);
+    out(`  first ferret ${delay} s after the daemon was ready (ready=${ud.ready}): reply ${transcript(id).includes('SYNTHETIC-REPLY')}; reports seen: [${r.note}]`);
+    proxyOff();
+  }
+}
+
 out('\nRP DONE');
 model.stop(true);
 proxyOff();
