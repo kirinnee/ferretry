@@ -27,6 +27,14 @@ echo "## BASELINE (OLD running)"; ut inv 00-old "$OLD" | tail -1; ut check "$OLD
 START=$(date -u +%Y-%m-%dT%H:%M:%S)
 OLDFY=$UT_TREES/cbin/$(git -C $UT_TREES/wt-$OLD rev-parse HEAD)/fy; NEWFY=$UT_TREES/cbin/$(git -C $UT_TREES/wt-$NEW rev-parse HEAD)/fy
 cfy() { FY_HOME=$UT_ROOT/home HOME=$UT_ROOT/userhome FY_PORT=${UT_PORT:-7491} PATH=$UT_ROOT/bin:/usr/bin:/bin "$@" 2>&1 | cut -c1-300; }
+if [ "${UT_PREOFF:-}" = 1 ]; then
+  echo "## PRE-OFF: Work (board+agenda) OFF in the file and in the running OLD daemon, as on the owner's 5.0"
+  ut down term
+  cfy $OLDFY plugin off board --no-restart
+  cfy $OLDFY plugin off agenda --no-restart
+  ut up "$OLD" 05-work-off | head -1
+  cfy $OLDFY board status
+fi
 if [ -n "${UT_PRESTEP:-}" ]; then
   echo "## PRE-STEP (OLD daemon running, only FY_HOME, no FY_URL): fy $UT_PRESTEP"
   cfy $OLDFY $UT_PRESTEP
