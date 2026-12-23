@@ -1,9 +1,9 @@
 /**
- * THE PACK TREE'S LAYOUT: a pure, left-to-right tidy tree of the cards that are OPEN. A card whose id is in `open` shows the
- * ferrets it started, to its right; a card that is not shows none, so a folded branch costs nothing to lay out or to draw. A leaf
- * takes the next free row, a parent sits centred on its children, a column is one depth. It knows nothing of React or the DOM,
- * so its geometry and every view rule below are unit tests, and the canvas only draws what it returns. Cards never overlap: two
- * in one column are at least `CARD_H + ROW_GAP` apart.
+ * THE PACK TREE'S LAYOUT: a pure, top-down tree of the cards that are OPEN. "You are here" stands under the ferrets above it, and its
+ * helpers in a grid of columns under it (as many as the canvas width holds; one column is the phone's folder form); a card whose id
+ * is in `open` shows the ferrets it started BELOW it, stepped in; a card that is not shows none, so a folded branch costs nothing to
+ * lay out or to draw. It knows nothing of React or the DOM, so its geometry and every view rule below are unit tests, and the canvas
+ * only draws what it returns. Cards never overlap, and opening a branch only pushes what is below it further down.
  */
 import { type PackNode, toneOf } from '../../lib/pack-model.ts';
 
@@ -133,6 +133,8 @@ export const INDENT = 32;
 const MAX_INDENT_LEVELS = 6;
 /** A card never gets narrower than this when it is stepped in. */
 const MIN_CARD_W = 160;
+/** In the grid a card steps in at most this many levels (a level 3 card is already at the minimum width and ends at the column's edge). */
+const GRID_INDENT_LEVELS = 3;
 /** A stepped-in card keeps the right edge of its column: it starts `INDENT` further in per level and so is that much narrower. */
 const cardWidth = (level: number): number => Math.max(MIN_CARD_W, CARD_W - Math.min(level, MAX_INDENT_LEVELS) * INDENT);
 /** Where the rail leaves a card, from its left edge: the +N/− hangs under the card at this x. */
@@ -198,6 +200,8 @@ export function layoutTree(
 const GRID_GAP = 24;
 /** Between a card and the row of cards under it: room for the rail and an arrowhead. A card with ferrets under it has the +N/− hanging under it. */
 const RAIL_ROOM = 28;
+/** Between two rows of the grid: the +N/− hanging under the row above, then the next rail. */
+const ROW_ROOM = 48;
 const gapUnder = (hasKids: boolean): number => (hasKids ? RAIL_ROOM : ROW_GAP);
 
 /**
@@ -276,7 +280,9 @@ function arranged(
   const heads: LaidNode[][] = [];
   const inside: LaidNode[] = [];
   for (let row = 0; row < rowCount; row += 1) {
-    railYs.push(top - RAIL_ROOM / 2);
+    // The first rail is half way between "you are here" and the row; later ones stand just over their row, clear of the +N/− that hangs
+    // under the cards of the row above.
+    railYs.push(row === 0 ? top - RAIL_ROOM / 2 : top - 14);
     const heads_: LaidNode[] = [];
     let tallest = 0;
     blocks.slice(row * cols, (row + 1) * cols).forEach((blockId, col) => {
@@ -288,7 +294,7 @@ function arranged(
         const { id, rel } = walk.pop() as { id: string; rel: number };
         const node = stand(
           id,
-          x0 + Math.min(rel, MAX_INDENT_LEVELS) * INDENT,
+          x0 + Math.min(rel, GRID_INDENT_LEVELS) * INDENT,
           at,
           depthOf.get(id) ?? 0,
           isMore(id),
@@ -304,7 +310,7 @@ function arranged(
       tallest = Math.max(tallest, at - gap - top);
     });
     heads.push(heads_);
-    top += tallest + RAIL_ROOM;
+    top += tallest + ROW_ROOM;
   }
   // The rails: one stub under "you are here", one rail per row, a trunk down the left margin when there is more than one row.
   const hx = cx;
@@ -339,7 +345,7 @@ function arranged(
     rails,
     columns: cols,
     width: Math.max(...laid.map(node => node.x + node.w)) + PAD,
-    height: (blocks.length === 0 ? hereBottom : top - RAIL_ROOM) + PAD,
+    height: (blocks.length === 0 ? hereBottom : top - ROW_ROOM) + PAD,
     cut,
   };
 }
