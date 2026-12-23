@@ -347,7 +347,7 @@ const DIRECT_AND_RELAY = [
 ] as const;
 
 /** A socket that opens and then only ever answers heartbeats: a carrier, but no session. */
-const heartbeatsOnly = (): BrowserSocket => {
+const heartbeatsOnly = (answered: () => void = () => undefined): BrowserSocket => {
   const socket: BrowserSocket = {
     binaryType: 'blob',
     onopen: null,
@@ -362,6 +362,7 @@ const heartbeatsOnly = (): BrowserSocket => {
   setTimeout(() => {
     socket.onopen?.();
     socket.onmessage?.({ data: HEARTBEAT_RESPONSE });
+    answered();
   }, 0);
   return socket;
 };
@@ -369,6 +370,7 @@ const heartbeatsOnly = (): BrowserSocket => {
 describe('acceptance decides, not the first frame (connections-app R1 finding 1)', () => {
   test('a carrier that only answers heartbeats keeps its acceptance deadline; the unsent PUT then walks to the relay', async () => {
     // Arrange — direct opens and answers heartbeats but never carries a session; the relay carries the real daemon.
+    let heartbeatAnswered = false;
     const r = await rig(
       { [RELAY_HOST]: { kind: 'carries', carrier: 'relay' } },
       DIRECT_AND_RELAY,
@@ -377,7 +379,9 @@ describe('acceptance decides, not the first frame (connections-app R1 finding 1)
       network => url => {
         if (new URL(url).host !== DIRECT_HOST) return network.openSocket(url);
         network.dialled.push(url);
-        return heartbeatsOnly();
+        return heartbeatsOnly(() => {
+          heartbeatAnswered = true;
+        });
       },
     );
     const transport = await r.connect();
@@ -385,7 +389,12 @@ describe('acceptance decides, not the first frame (connections-app R1 finding 1)
 
     // Act — a write while direct holds the session; then direct's 4 s acceptance deadline passes.
     const put = transport.request({ method: 'PUT', path: '/v1/example', body: { enabled: true } });
-    await until(armed(r.timers, DIRECT_SESSION_DEADLINE_MS), "direct's acceptance deadline to be armed");
+    // The deadline is armed at the dial, BEFORE the heartbeat arrives: fire it only once direct has answered one, so the
+    // test still proves that a heartbeat does not disarm the acceptance deadline.
+    await until(
+      () => heartbeatAnswered && armed(r.timers, DIRECT_SESSION_DEADLINE_MS)(),
+      "direct's heartbeat to be answered with its acceptance deadline armed",
+    );
     const choiceBeforeDeadline = r.router.choice(r.fx.daemonId);
     r.timers.fireExactly(4_000);
     const answer = await put;
@@ -438,7 +447,7 @@ describe('retired generations (connections-app R1 finding 2)', () => {
   test('an unpair while the walk waits on discovery stops it: the relay is never dialled and no winner is recreated', async () => {
     // Arrange — direct is dead and the walk then waits on the hosted relay directory.
     let release: (url: string) => void = () => undefined;
-    let asked = false;
+    let asked = 0;
     const fx = await kernelFixture();
     const network = new BrowserNetwork(fx, { 'hosted.example': { kind: 'carries', carrier: 'relay' } });
     const router = new CarrierRouter({
@@ -448,7 +457,7 @@ describe('retired generations (connections-app R1 finding 2)', () => {
       preference: () => 'auto',
       hostedRelay: () =>
         new Promise<string>(resolve => {
-          asked = true;
+          asked += 1;
           release = resolve;
         }),
     });
@@ -468,7 +477,8 @@ describe('retired generations (connections-app R1 finding 2)', () => {
       onClose: (_code, reason) => closes.push(reason),
     });
     await until(
-      () => asked && network.dialled.length > 0,
+      // The router's constructor asks once; the second ask is the walk waiting on discovery.
+      () => asked >= 2 && network.dialled.length > 0,
       'the walk to dial direct and ask for the hosted relay directory',
     );
 
