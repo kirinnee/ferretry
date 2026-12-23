@@ -76,6 +76,7 @@ export async function fleetWorld(): Promise<FleetWorld> {
   const claimFor = (manifestPath: string, waitMs = 50, run?: string): ApplyLock =>
     applyClaimFor(disk, manifestPath, {
       ...(run === undefined ? {} : { run }),
+      graceMs: 0,
       reaped: sentence => reaped.push(sentence),
       now: () => clock,
       sleep: async ms => {

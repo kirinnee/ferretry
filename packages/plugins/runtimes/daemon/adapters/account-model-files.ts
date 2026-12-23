@@ -28,6 +28,37 @@ import type { ClaudeStatuslineCommand } from '../lib/account/adapt.ts';
 import type { AdapterHost, ConfigFilesPort, HostFiles, SharedHistoryPooling } from './ports.ts';
 import { FileFleetProvisioner } from './file-provisioner.ts';
 import { readPublishedManifest } from './manifest-file.ts';
+import { isOriginalsName } from './mutation-journal.ts';
+
+/**
+ * `ids.json` is not in the configuration files, so an apply that was killed while it was moved aside leaves a fleet whose
+ * published manifest names runtimes and no ids: planning from that would give every runtime a NEW id and an empty home
+ * (its login and history are keyed by the id). So while the fleet's folder holds an original an interrupted apply moved
+ * aside, and the manifest names runtimes (or cannot be read), the ids are not "absent": the change is refused, naming the
+ * originals, so a person puts the right one back (`mv .fy-fleet-backup-<name> ids.json`).
+ */
+async function refuseWhenMovedAside(host: AdapterHost, fleet: string, manifestPath: string): Promise<void> {
+  const text = await host.files.readText(manifestPath);
+  if (text === undefined) return;
+  let named = true;
+  try {
+    const manifest: unknown = JSON.parse(text);
+    named =
+      typeof manifest !== 'object' ||
+      manifest === null ||
+      !('runtimes' in manifest) ||
+      !Array.isArray(manifest.runtimes) ||
+      manifest.runtimes.length > 0;
+  } catch {
+    named = true;
+  }
+  if (!named) return;
+  const originals = (await host.disk.entries(fleet)).map(entry => entry.name).filter(isOriginalsName);
+  if (originals.length === 0) return;
+  throw new Error(
+    `the runtime ids file ${fleet}/ids.json is missing while the published fleet names runtimes, and an interrupted apply left originals beside it (${originals.toSorted().join(', ')}): one of them is the ids.json it moved aside; put it back (mv <that original> ${fleet}/ids.json) and run the change again, because planning without it would give every runtime a new id and an empty home`,
+  );
+}
 
 /** The fleet's folder of its own records (`setup/import.json`, `setup/clone-base.json`). */
 const SETUP_FOLDER = 'setup';
@@ -269,7 +300,9 @@ export function fileFleetCatalogDeps(options: FileFleetCatalogOptions): FleetCat
   const ids = async (): Promise<RuntimeIds | undefined> =>
     await options.publication.reading(async () => {
       const text = await host.files.readText(runtimeIdsPath(paths.fleet));
-      return text === undefined ? undefined : parseRuntimeIds(JSON.parse(text));
+      if (text !== undefined) return parseRuntimeIds(JSON.parse(text));
+      await refuseWhenMovedAside(host, paths.fleet, layout.manifestPath);
+      return undefined;
     });
   return {
     document: async fresh =>

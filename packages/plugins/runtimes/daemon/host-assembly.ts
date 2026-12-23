@@ -348,6 +348,8 @@ export function fleetHost(
   const fleet = kernel.roots.root('fleet');
   const directory = fleetDirectory(fleet);
   const userHome = kernel.paths.home();
+  // When this process started: a claim of a process that has ended is taken over only after it has run a while (apply-claim.ts).
+  const startedMs = kernel.clock.nowMs();
   const skillLinks = new SkillLinks(kernel.roots, { userHome, harnessHomes: harnessHomesOf(userHome) });
   const followed = skillLinks.mounts();
   const disk = new FleetDisk({
@@ -384,6 +386,7 @@ export function fleetHost(
         applyClaimFor(disk, manifestPath, {
           now: () => kernel.clock.nowMs(),
           sleep,
+          startedMs,
           reaped: claimTakenOver,
         }),
     },

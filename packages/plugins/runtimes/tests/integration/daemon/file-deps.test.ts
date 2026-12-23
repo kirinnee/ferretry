@@ -93,6 +93,26 @@ describe('the catalogue’s collaborators over the fleet folder', () => {
     expect(deps.mintId()).toMatch(/^[0-9a-f]{22}$/u);
   });
 
+  it('refuses the runtime ids, rather than answering "none", while an interrupted apply left ids.json moved aside', async () => {
+    const world = await fleetWorld();
+    const { directory, deps } = await catalogOver(world);
+    // The published fleet names a runtime; an apply was killed after it moved ids.json aside.
+    await writeFile(
+      join(directory, 'manifest.json'),
+      JSON.stringify({ version: 1, runtimes: [{ id: 'a'.repeat(22), name: 'main' }], accounts: [] }),
+    );
+    await writeFile(join(directory, '.fy-fleet-backup-0000'), JSON.stringify({ version: 1, runtimes: {} }));
+
+    await expect(deps.ids()).rejects.toThrow(/ids\.json is missing .* originals beside it \(\.fy-fleet-backup-0000\)/u);
+
+    // Without an original beside it, or with a fleet that names no runtime, there is nothing to put back: absent is absent.
+    await rm(join(directory, '.fy-fleet-backup-0000'));
+    expect(await deps.ids()).toBeUndefined();
+    await writeFile(join(directory, 'manifest.json'), JSON.stringify({ version: 1, runtimes: [], accounts: [] }));
+    await writeFile(join(directory, '.fy-fleet-backup-1111'), 'original');
+    expect(await deps.ids()).toBeUndefined();
+  });
+
   it('answers a document’s revision from the file, and the runtime ids only from a readable ids.json', async () => {
     const world = await fleetWorld();
     const { directory, deps } = await catalogOver(world);
