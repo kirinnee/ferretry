@@ -59,6 +59,8 @@ const link = fy(TREE, ['runtime', 'link', 'codex', '--yes', '--name', 'cx-host']
 out(`runtime link codex -> ${link.code}`);
 const rts = fy(TREE, ['runtime', 'ls']).out;
 out(`runtimes: ${rts.replace(/\s+/g, ' ').slice(0, 300)}`);
+const baseProfile = (/cx-host[^\n]*?Profile:\s*([\w-]+)/u.exec(rts)?.[1]) ?? 'codex-starter';
+out(`profile the host runtime uses (the rules profile builds on it, so Codex keeps its made-up provider): ${baseProfile}`);
 const loginOf = (/cx-host[^\n]*?Login:\s*([\w-]+)/u.exec(rts)?.[1]) ?? 'codex-you';
 out(`login used for the rules runtime: ${loginOf}`);
 const cfg = async (path: string, text: string): Promise<string> => {
@@ -73,14 +75,14 @@ out('  ' + await cfg('instructions/rule-a.yaml', y('PERSON-RULE-A first words EN
 out('  ' + await cfg('instructions/rule-c.yaml', y('PERSON-RULE-A first words END-A')) + ' (same text: once)');
 out('  ' + await cfg('instructions/rule-b.yaml', y('PERSON-RULE-B CODEXONLY-RULE answer in rhymes', 'harness: codex\n')) + ' (Codex-only item: must reach Codex ONCE)');
 out('  ' + await cfg('instructions/rule-d.yaml', y('PERSON-RULE-D CLAUDEONLY-RULE', 'harness: claude\n')) + ' (Claude-only item: must NOT reach Codex)');
-out('  ' + await cfg('profiles/rp3.yaml', 'contents:\n  - instructions/rule-a\n  - instructions/rule-b\n  - instructions/rule-c\n  - instructions/rule-d\n'));
+out('  ' + await cfg('profiles/rp3.yaml', `contents:\n  - profile/${baseProfile}\n  - instructions/rule-a\n  - instructions/rule-b\n  - instructions/rule-c\n  - instructions/rule-d\n`));
 out('  ' + await cfg('runtimes/cx-rules.yaml', `login: ${loginOf}\nprofile: rp3\n`));
 await sleep(3000);
-const find = (id: string): string[] => Bun.spawnSync(['find', HOME, '-name', 'AGENTS.md', '-path', '*' + id + '*'], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => l !== '');
+const find = (id: string): string[] => Bun.spawnSync(['find', HOME, '-name', 'AGENTS.md', '-path', '*agent-homes*' + id + '*'], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => l !== '');
 const show = (label: string, id: string): void => {
   const files = find(id); const text = files.map(f => readFileSync(f, 'utf8')).join('\n');
   const last = reqs[reqs.length - 1];
-  out(`  [${label}] AGENTS.md files of the ferret (${files.length}, ${text.length} bytes): rule-a words x${countIn(text, 'first words')}, Codex-only item x${countIn(text, 'CODEXONLY-RULE')}, Claude-only item x${countIn(text, 'CLAUDEONLY-RULE')}; the made-up server's LAST request (any ferret): first-words x${last?.first}, Codex-only x${last?.codexOnly}`);
+  out(`  [${label}] AGENTS.md files of the ferret (${files.length}: ${files.map(f => f.split('/').slice(-3).join('/')).join(' ')}; ${text.length} bytes): rule-a words x${countIn(text, 'first words')}, Codex-only item x${countIn(text, 'CODEXONLY-RULE')}, Claude-only item x${countIn(text, 'CLAUDEONLY-RULE')}; the made-up server's LAST request (any ferret): first-words x${last?.first}, Codex-only x${last?.codexOnly}`);
 };
 const waitReply = async (id: string, mk: string): Promise<boolean> => { for (let i = 0; i < 90; i++) { if (fy(TREE, ['transcript', id, '--json', '--limit', '80']).out.includes(`REPLY(${mk})`)) return true; await sleep(1000); } return false; };
 const start = async (name: string, prompt: string, extra: Record<string, unknown> = {}): Promise<string> => { for (let i = 0; i < 4; i++) { const r = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'codex', mode: 'auto', runtime: 'cx-rules', name, prompt, ...extra }); if (r.status < 300) return String(r.json?.id ?? ''); out(`  start refused: HTTP ${r.status} ${r.text.slice(0, 160)}`); await sleep(6000); } return ''; };
