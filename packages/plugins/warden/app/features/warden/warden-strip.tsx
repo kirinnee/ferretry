@@ -51,7 +51,7 @@ export function WardenStrip({ status, now = Date.now() }: WardenStripProps) {
   const digest = wardenFlagDigest(status.flags);
   const reporting = status.lastSweepAt !== undefined;
   const openNotice = wardenOpenNoticesLine(status);
-  // A machine notice that wants the owner (free the disk) is a need too, so the strip never says "nobody needs you" beside one.
+  // A machine notice that wants the owner (free the disk) is a need too: the number counts ferrets, held actions and notices.
   const needs = wardenNeedsYouCount(status) + wardenWaitingNotices(status).length;
   // The owner's view always carries the list (a ferret's, which has `wardenRunning`, never does): none means it was NOT read,
   // and an unread list is never an all-clear.

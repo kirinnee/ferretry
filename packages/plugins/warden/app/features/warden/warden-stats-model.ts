@@ -15,6 +15,7 @@
  *      Jev's decisions and its actions.
  */
 
+import type { ViewerClock } from '@ferretry/app';
 import type { WardenActor, WardenActorCounts, WardenDayStats, WardenOutcome, WardenStatusView } from '../../wire.ts';
 
 import type { MetricChartPoint, MetricChartSeries } from '@ferretry/app/ui';
@@ -198,7 +199,7 @@ const ratioOf = (spent: number, cap: number): number | undefined =>
   cap > 0 && Number.isFinite(spent) ? Math.min(1, Math.max(0, spent / cap)) : undefined;
 
 /** One compact line per layer the owner has switched on, from today's figures. */
-export const layerLines = (status: WardenStatusView): readonly LayerLine[] => {
+export const layerLines = (status: WardenStatusView, clock: ViewerClock = {}): readonly LayerLine[] => {
   const { spend, savings, config } = status;
   // A ferret's view has no fleet figures to summarise.
   if (spend === undefined || savings === undefined) return [];
@@ -207,7 +208,7 @@ export const layerLines = (status: WardenStatusView): readonly LayerLine[] => {
   const investigations = today?.investigations ?? savings.investigations;
   const lines: LayerLine[] = [];
   if (config.layers.jev) {
-    const paced = wardenPacedUntil(status, 'jev');
+    const paced = wardenPacedUntil(status, 'jev', clock);
     const capped = spend.capsHit.includes('jev');
     const checks = today?.jev;
     const pause =
@@ -240,7 +241,7 @@ export const layerLines = (status: WardenStatusView): readonly LayerLine[] => {
     });
   }
   if (config.layers.llm) {
-    const paced = wardenPacedUntil(status, 'investigation');
+    const paced = wardenPacedUntil(status, 'investigation', clock);
     const capped = spend.capsHit.includes('investigation');
     const pause = paced !== undefined ? ` · paused until ${paced}` : capped ? ' · cap hit, back at midnight UTC' : '';
     const pending = spend.pendingInvestigations > 0 ? ` · ${spend.pendingInvestigations} pending` : '';

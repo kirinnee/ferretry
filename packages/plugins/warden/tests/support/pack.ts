@@ -73,5 +73,5 @@ export function facts(parts: Partial<PackFleetFacts> = {}): PackFleetFacts {
       ? { ...credential, usage: { ...credential.usage, at: now } }
       : credential,
   );
-  return { runtimes: [], tools: [], unlaunchable: {}, ...parts, credentials, now };
+  return { runtimes: [], tools: [], unlaunchable: {}, reportedZone: undefined, ...parts, credentials, now };
 }

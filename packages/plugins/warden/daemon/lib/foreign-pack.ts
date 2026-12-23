@@ -316,6 +316,11 @@ export interface PackFleetFacts {
   readonly now?: string;
   /** How old a usage reading may be and still be a number ({@link quotaOf}); absent: 30 s (`staleAfterMs` in `warden.yaml`). */
   readonly staleAfterMs?: number;
+  /**
+   * The zone a device really reported (Usage's `reportedTimeZone`, read from memory): a budget's end is said in it, then in the
+   * budget's own zone, then in UTC (named). Absent: Usage is off or no device has reported. The caller passes it in; nothing here reads a port.
+   */
+  readonly reportedZone: string | undefined;
 }
 
 const refusal = (code: PackRefusal['code'], message: string, remedy?: string): PackRefusal => ({
@@ -342,7 +347,10 @@ export function runtimeRefusal(
       `${tool.label} is not installed on this machine, so ${name} cannot start.`,
       `Install ${tool.label}, or pick another runtime.`,
     );
-  const budget = overBudget(facts.credentials.find(candidate => candidate.id === runtime.credential.id));
+  const budget = overBudget(
+    facts.credentials.find(candidate => candidate.id === runtime.credential.id),
+    facts.reportedZone,
+  );
   if (budget !== undefined)
     return refusal(
       'over_budget',
@@ -399,7 +407,7 @@ export function runtimeRefusal(
  * "spent $41.20 of its $40.00 daily trigger on this machine; back at Sat 12:00 AM PDT" — or
  * `undefined` when the login's budget holds nothing. The worse period speaks; a tie goes to the longer.
  */
-function overBudget(credential: FleetCredentialView | undefined): string | undefined {
+function overBudget(credential: FleetCredentialView | undefined, reportedZone: string | undefined): string | undefined {
   const budget = credential?.budget;
   if (budget === undefined || budget.level === 'ok') return undefined;
   const periods = (['weekly', 'daily'] as const).flatMap(period => {
@@ -413,7 +421,7 @@ function overBudget(credential: FleetCredentialView | undefined): string | undef
   const limit = (hard ? view.hard : view.trigger) ?? 0;
   // A floor is said as one: the same rule as the budget page's (Logins' `budgetIsFloor`).
   const floor = budget.partial === true || (budget.unpriced ?? 0) > 0;
-  return `spent ${floor ? 'at least ' : ''}${usdWords(view.spentUsd)} of its ${usdWords(limit)} ${period} ${hard ? 'hard limit' : 'trigger'} on this machine; back at ${zonedWords(Date.parse(view.resetsAt), budget.timeZone ?? 'UTC', period === 'weekly')}`;
+  return `spent ${floor ? 'at least ' : ''}${usdWords(view.spentUsd)} of its ${usdWords(limit)} ${period} ${hard ? 'hard limit' : 'trigger'} on this machine; back at ${zonedWords(Date.parse(view.resetsAt), reportedZone ?? budget.timeZone ?? 'UTC', period === 'weekly')}`;
 }
 
 /** Whether a runtime offers a model, from its catalog when its login reads one, else its model set. */

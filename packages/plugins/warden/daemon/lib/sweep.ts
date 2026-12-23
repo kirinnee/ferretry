@@ -597,6 +597,8 @@ export interface WardenSweepPorts {
   readonly config: WardenConfigStore;
   readonly agents: WardenAgentInventory;
   readonly usage: WardenUsageReader;
+  /** The zone a device really reported (Usage's `reportedTimeZone`, memory only) for the times a message names; none: UTC, named. */
+  readonly reportedZone: () => string | undefined;
   /** Read AFTER detection, for the escalation reconciliation only. */
   readonly verdicts: WardenVerdictReader;
   /** Written AFTER detection, for the escalation reconciliation only. */
@@ -1009,7 +1011,7 @@ export class WardenSweepService {
       throw new WardenRequestError(
         'cap',
         capPaced(budget.spend, 'investigation')
-          ? `This hour’s share of the investigation cap ($${(stored.config.caps.investigationUsdPerDay * HOURLY_CAP_SHARE).toFixed(2)} of $${stored.config.caps.investigationUsdPerDay.toFixed(2)} a day) is spent. Try again at ${pacedUntilLabel(budget.spend.pacedUntil)}.`
+          ? `This hour’s share of the investigation cap ($${(stored.config.caps.investigationUsdPerDay * HOURLY_CAP_SHARE).toFixed(2)} of $${stored.config.caps.investigationUsdPerDay.toFixed(2)} a day) is spent. Try again at ${pacedUntilLabel(budget.spend.pacedUntil, this.ports.reportedZone())}.`
           : `Today’s investigation cap ($${stored.config.caps.investigationUsdPerDay.toFixed(2)}) is reached. Raise it in Settings › Warden, or wait until midnight UTC.`,
       );
     const at = new Date(nowMs).toISOString();
@@ -3371,7 +3373,12 @@ export class WardenSweepService {
     const held = investigating ? this.spawnHeldBack(config, state, input.fleet, budget, nowMs, force) : undefined;
     if (held !== undefined) return { state, outcome: { message: held } };
     if (!investigating)
-      return { state, outcome: { message: investigationsOffMessage(budget.layers, anomalies.length, budget.spend) } };
+      return {
+        state,
+        outcome: {
+          message: investigationsOffMessage(budget.layers, anomalies.length, budget.spend, this.ports.reportedZone()),
+        },
+      };
 
     const key = spawnSuppressionKey(state, fingerprintAnomalies(anomalies));
     if (!force && key === state.lastSpawnFingerprint)
