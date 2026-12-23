@@ -2,7 +2,12 @@ import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
 import { AGENT_ENV, type AgentMode } from '../../contract/index.ts';
 
 /** The variables the launch command sets, by name: what the ACP runner is asked to accept (`AcpApi.trustEnvironment`). */
-export const SETTABLE_NAMES: readonly string[] = [AGENT_ENV.mode, AGENT_ENV.home, AGENT_ENV.readable];
+export const SETTABLE_NAMES: readonly string[] = [
+  AGENT_ENV.mode,
+  AGENT_ENV.home,
+  AGENT_ENV.readable,
+  AGENT_ENV.stateHome,
+];
 
 /**
  * Inherited variables the agent must never see: somebody else's credential or another route. The login's own variables
@@ -30,21 +35,25 @@ function assertCanonical(path: string, what: string): string {
 }
 
 /**
- * `env -u … FY_AGENT_MODE=<mode> FY_AGENT_HOME=<home> FY_AGENT_READABLE=<folders> <absolute fy> acp`: the runner's closed `cli-acp`
- * shape, and the only way a Ferretry harness ferret is started or resumed. The variables carry no secret: a mode word and paths.
+ * `env -u … FY_HOME=<state home> FY_AGENT_MODE=<mode> FY_AGENT_HOME=<home> FY_AGENT_READABLE=<folders> <absolute fy> acp`: the runner's
+ * closed `cli-acp` shape, and the only way a Ferretry harness ferret is started or resumed. The variables carry no secret: a mode word
+ * and paths. They are set here, after everything a login or a plugin put in the environment, so neither can move the ferret's home.
  */
 export function agentCommand(
   mode: AgentMode,
   home: string,
   fy: string,
-  readable: readonly string[] = [],
+  readable: readonly string[],
+  stateHome: string,
 ): readonly string[] {
   assertCanonical(home, 'private home');
+  assertCanonical(stateHome, 'state home');
   assertCanonical(fy, 'fy program path');
   for (const folder of readable) assertCanonical(folder, 'hand-off folder');
   return [
     'env',
     ...UNSET.flatMap(name => ['-u', name]),
+    `${AGENT_ENV.stateHome}=${stateHome}`,
     `${AGENT_ENV.mode}=${mode}`,
     `${AGENT_ENV.home}=${home}`,
     ...(readable.length === 0 ? [] : [`${AGENT_ENV.readable}=${readable.join(':')}`]),

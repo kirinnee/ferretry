@@ -134,7 +134,7 @@ describe('the environment a command sees', () => {
         DB_PASSWORD: 'p',
         PLAIN: 'ok',
       },
-      { remove: ['PLAIN2'] },
+      { remove: ['PLAIN2', 'FY_SESSION_TOKEN'] },
     );
     expect(env).toEqual({ PATH: '/usr/bin', FY_SESSION_TOKEN: 'sess', PLAIN: 'ok' });
     expect(childEnvironment({ PLAIN2: 'x', B: 'y' }, { remove: ['PLAIN2'] })).toEqual({ B: 'y' });
