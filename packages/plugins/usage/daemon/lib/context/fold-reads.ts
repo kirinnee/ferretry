@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { ContextEventPage, ContextEventsOptions } from '@ferretry/plugin-conversation/contract';
 import type { Result } from '@ferretry/std';
@@ -16,9 +17,13 @@ import { foldEvents } from './turn-fold.ts';
 /** The one bounded, disposable in-memory cache shared by both consumers. */
 export interface FoldStore {
   read(ferret: string): Promise<FerretFold | undefined>;
-  write(ferret: string, fold: FerretFold): Promise<void | boolean>;
+  /** `folded`: a page was folded into the fold since its last write (omitted: assume so), so only then is it weighed whole again. */
+  write(ferret: string, fold: FerretFold, folded?: boolean): Promise<boolean | undefined>;
   remove?(ferret: string): void;
   pin?(ferret: string): () => void;
+  /** The snapshot a store holds of this fold in the state `key` names, and where it keeps one it has been given. Optional: none held, each read makes its own. */
+  snapshot?(ferret: string, fold: FerretFold, key: string): FoldSnapshot | undefined;
+  keepSnapshot?(ferret: string, fold: FerretFold, key: string, snapshot: FoldSnapshot): void;
 }
 
 type ConversationRefusal = { readonly code: string; readonly message: string };
@@ -115,7 +120,82 @@ export class FoldReads {
   onInvalidated(listener: (ferret: string) => void): void {
     this.#invalidated.add(listener);
   }
+  /**
+   * THE STATE OF A FOLD, by an id of its own (this reader's boot and a counter): every page folded makes a new state, and so does a
+   * fold made again from the same bytes (a fresh read, a restart, other prices). Never a count: two folds of one file are two states.
+   */
+  readonly #boot = randomUUID();
+  #states = 0;
+  readonly #state = new WeakMap<FerretFold, string>();
+  #stateOf(fold: FerretFold): string {
+    const known = this.#state.get(fold);
+    if (known !== undefined) return known;
+    return this.#newState(fold);
+  }
+  #newState(fold: FerretFold): string {
+    this.#states += 1;
+    const id = `${this.#boot}.${String(this.#states)}`;
+    this.#state.set(fold, id);
+    return id;
+  }
   constructor(private readonly deps: FoldReadsDeps) {}
+
+  /**
+   * THE ONE SNAPSHOT OF A FOLD'S STATE, handed to every reader until the fold changes. It is shared, so NOBODY MAY CHANGE IT (the
+   * readers only read it or sort a copy; tests freeze it). Made again only when a page was folded or the fold's place moved.
+   */
+  #snapshotOf(ferret: string, fold: FerretFold): FoldSnapshot {
+    const key = JSON.stringify([
+      this.#stateOf(fold),
+      fold.offset,
+      fold.size,
+      fold.launchesWhy,
+      fold.attributedWith,
+      fold.incompleteUsage,
+    ]);
+    const held = this.deps.store.snapshot?.(ferret, fold, key);
+    if (held !== undefined) return held;
+    const made = snapshotFold(fold);
+    this.deps.store.keepSnapshot?.(ferret, fold, key, made);
+    return made;
+  }
+
+  /**
+   * WHAT THE ANSWER BUILT FROM THIS FERRET'S FOLD STANDS ON, from a look at the file and nothing else: the fold's place and the
+   * file's, the history the fold was booked under. `undefined` unless the ferret is AT REST: a fold held, no read or pause in
+   * force, and the file ends exactly where the fold does and is the file the fold read. Nothing is folded, written or cloned.
+   */
+  async stamp(ferret: FerretId): Promise<string | undefined> {
+    const fold = await this.deps.store.read(ferret);
+    if (fold === undefined || fold.accountingOverflow || this.#inflight.has(ferret) || this.#stalled.has(ferret))
+      return undefined;
+    const page = await this.deps.events(ferret, {
+      from: fold.offset,
+      maxBytes: 1,
+      validateOnly: true,
+      ...(fold.file === '' ? {} : { file: fold.file }),
+      ...(fold.checkpoint === undefined ? {} : { checkpoint: fold.checkpoint }),
+    });
+    if (!page.ok) return undefined;
+    const now = page.value;
+    const rest =
+      fold.offset === fold.size &&
+      now.size === fold.size &&
+      now.file === fold.file &&
+      now.checkpoint === fold.checkpoint &&
+      now.spendFromOffset === fold.spendFromOffset &&
+      now.ownerCreatedAt === fold.ownerCreatedAt;
+    if (!rest) return undefined;
+    const timeline = await this.deps.logins?.(ferret).catch(() => undefined);
+    return JSON.stringify([
+      fold.file,
+      fold.offset,
+      fold.checkpoint,
+      fold.attributedWith,
+      this.#stateOf(fold),
+      generationKey(timeline),
+    ]);
+  }
 
   forget(ferret: string): void {
     this.#stalled.delete(ferret);
@@ -150,7 +230,7 @@ export class FoldReads {
           this.#stalled.set(ferret, { at, note: read.note });
           if (this.#stalled.size > 2_000) this.#stalled.delete(this.#stalled.keys().next().value as string);
         } else this.#stalled.delete(ferret);
-        return { ...read, fold: snapshotFold(read.fold) };
+        return { ...read, fold: this.#snapshotOf(ferret, read.fold) };
       })
       .finally(() => {
         release?.();
@@ -258,7 +338,7 @@ export class FoldReads {
         fold.file = read.file;
         fold.checkpoint = read.checkpoint;
         fold.size = read.size;
-        await this.deps.store.write(ferret, fold);
+        await this.deps.store.write(ferret, fold, false);
       }
       if (fold.accountingOverflow) return paused(fold, capacityNote);
       if (backoff && !restarted) return { ...paused(fold, stalledAt?.note), existingPause: true };
@@ -274,6 +354,7 @@ export class FoldReads {
       fold.ownerCreatedAt = read.ownerCreatedAt;
       fold.incompleteUsage ||= read.incompleteUsage === true;
       fold.attributedWith = attributionOf(timeline);
+      if (read.events.length > 0) this.#newState(fold);
       foldEvents(fold, read.events, catalog, timeline);
       const moved = read.end - read.from;
       budget.bytes -= moved;
@@ -290,7 +371,8 @@ export class FoldReads {
           note: `${fold.accountingDoubt} Its financial figures are omitted.`,
         };
       // Re-account the memory cap after each page, before yielding with a growing fold.
-      if ((await this.deps.store.write(ferret, fold)) === false) return paused(fold, capacityNote);
+      if ((await this.deps.store.write(ferret, fold, read.events.length > 0)) === false)
+        return paused(fold, capacityNote);
       if (fold.accountingOverflow) return paused(fold, capacityNote);
       const incompleteUsage = hasIncompleteUsage(fold);
       if (read.end >= read.size)

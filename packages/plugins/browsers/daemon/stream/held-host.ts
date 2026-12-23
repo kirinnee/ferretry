@@ -104,9 +104,9 @@ export function heldViewerHost(
         },
       };
     },
-    dispatchHumanInput: async (sessionId, input, viewerId, page) => {
+    dispatchHumanInput: async (sessionId, input, viewerId, page, layout) => {
       if (!mayType) throw new ViewerInputRefused();
-      await host.dispatchHumanInput(sessionId, input, { id: viewerId, caller }, page);
+      await host.dispatchHumanInput(sessionId, input, { id: viewerId, caller }, page, layout);
     },
   };
 }
