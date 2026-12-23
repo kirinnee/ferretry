@@ -21,6 +21,7 @@ const pathOf: Record<string, string> = {};
 const seen: Seen[] = [];
 const MARKS = ['five-1', 'five-2', 'five-3', 'five-4', 'five-5', 'hi-B', 'MID-1', 'hi-C', 'again-C', 'hi-D', 'SLOW-DONE'];
 const handedTool: Record<string, number> = {};
+let toolResultD = 0;
 let toolResultB = 0;
 const server = Bun.serve({
   hostname: '127.0.0.1',
@@ -51,6 +52,7 @@ const server = Bun.serve({
       const tr = lastUser.replace(/\\n/g, ' ').replace(/"cache_control":\{[^}]*\}/g, '').slice(0, 900);
       console.log(`[tool result seen by the model] ${tr}`);
       if (lastUser.includes('SLOW-DONE')) toolResultB = Date.now();
+      if (lastUser.includes('FY_HOME') || lastUser.includes('row 4 done')) { toolResultD = Date.now(); console.log(`[row 4 tool result, full] ${lastUser.replace(/\\n/g, ' ').replace(/"cache_control":\{[^}]*\}/g, '').slice(0, 2500)}`); }
     }
     const want = (mark: string): boolean => body.stream === true && !toolResult && tools > 0 && (firstMarks.includes(mark) || lastUser.includes(mark)) && handedTool[mark] === undefined;
     const message = { id: `msg_${seen.length}`, type: 'message', role: 'assistant', model: body.model ?? 'fake', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 5 } };
@@ -195,7 +197,10 @@ const atD = Date.now();
 const d = await start('row4', 'hi-D hello');
 await waitFor(() => handedTool['hi-D'] !== undefined, 60_000);
 await sleep(25_000);
+const stD25 = F(['status', d.id]);
+const gotD = await waitFor(() => toolResultD > 0, 150_000);
 const stD = F(['status', d.id]);
+console.log(`  25 s after the tool call the ferret's status was: ${show(stD25)}; the model got the shell's result: ${gotD}${gotD ? ` after ${Math.round((toolResultD - atD) / 1000)} s` : ' (not within 175 s)'}`);
 console.log(`ROW 4 RESULT: tool call handed out ${handedTool['hi-D'] !== undefined}; the ferret's status afterwards -> ${show(stD)}`);
 console.log(`  (the ferret's own shell printed FY_HOME, FY_URL, token set/not, the exit codes: see the '[tool result seen by the model]' lines above; ${Math.round((Date.now() - atD) / 1000)} s since start)`);
 
