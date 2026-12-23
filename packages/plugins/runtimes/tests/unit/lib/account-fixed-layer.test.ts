@@ -1185,7 +1185,7 @@ describe('SUB_FERRET_INSTRUCTION', () => {
     );
     // A lead waits for a helper that says it is done; one that only stops typing keeps `fy wait` waiting.
     should(text).containEql(
-      'End with `zz signal done "<result>"` when everything you were asked is done: `zz wait` prints it to your lead.',
+      'End with `zz signal done "<result>"` when everything you were asked is done and your own helpers have ended: `zz wait` prints it to your lead.',
     );
     should(text).containEql(
       'You may also `zz send <name>` a sibling (another sub-ferret of your lead) to coordinate; never stop or read one.',

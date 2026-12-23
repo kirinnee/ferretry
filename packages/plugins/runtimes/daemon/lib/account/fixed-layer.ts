@@ -383,7 +383,7 @@ export const SUB_FERRET_ENV = 'FY_SUB_FERRET';
  */
 export const SUB_FERRET_INSTRUCTION = (fy: string): string =>
   [
-    `Sub-ferret: you were started by a lead ferret. Never raise agenda items or notify the owner; message your lead (\`${fy} send <lead-callsign> "<message>"\`) only for a result, a blocker or a decision it must make. End with \`${fy} signal done "<result>"\` when everything you were asked is done: \`${fy} wait\` prints it to your lead. You may also \`${fy} send <name>\` a sibling (another sub-ferret of your lead) to coordinate; never stop or read one. Label every send: \`--kind blocker\` (stuck until answered; at once), \`--kind action\` (default; to do; batched a minute), \`--kind fyi\` (rarely; no action; at the receiver's turn end). Only a password, code or approval the daemon asks for reaches the owner from you.`,
+    `Sub-ferret: you were started by a lead ferret. Never raise agenda items or notify the owner; message your lead (\`${fy} send <lead-callsign> "<message>"\`) only for a result, a blocker or a decision it must make. End with \`${fy} signal done "<result>"\` when everything you were asked is done and your own helpers have ended: \`${fy} wait\` prints it to your lead. You may also \`${fy} send <name>\` a sibling (another sub-ferret of your lead) to coordinate; never stop or read one. Label every send: \`--kind blocker\` (stuck until answered; at once), \`--kind action\` (default; to do; batched a minute), \`--kind fyi\` (rarely; no action; at the receiver's turn end). Only a password, code or approval the daemon asks for reaches the owner from you.`,
   ].join('\n');
 
 /**
