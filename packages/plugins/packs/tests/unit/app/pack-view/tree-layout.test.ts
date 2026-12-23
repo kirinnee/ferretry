@@ -484,16 +484,16 @@ describe('the node that folds the waiting ferrets, and Fit all at a readable siz
 
 describe('the grid of helpers under "you are here"', () => {
   const tree = treeOf(membersOf(mockupPack()));
-  const grid = (width: number) => layoutTree(tree.root, tree.nodes, new Set(), undefined, undefined, width);
+  const grid = (width: number) => layoutTree(tree.root, tree.nodes, new Set(), undefined, tree.root, width);
   it('has as many columns as fit the width, never fewer or more for what is open', () => {
     expect(grid(390).columns).toBe(1);
-    expect(grid(900).columns).toBe(3);
-    const opened = layoutTree(tree.root, tree.nodes, new Set(tree.nodes.keys()), undefined, undefined, 900);
-    expect(opened.columns).toBe(3);
+    expect(grid(900).columns).toBe(2);
+    const opened = layoutTree(tree.root, tree.nodes, new Set(tree.nodes.keys()), undefined, tree.root, 900);
+    expect(opened.columns).toBe(2);
   });
   it('finds the neighbour column of the same row for the arrow keys, and nothing at the ends', () => {
     const big = treeOf(membersOf(bigPack(30, 0)));
-    const laid = layoutTree(big.root, big.nodes, new Set(), undefined, undefined, 900);
+    const laid = layoutTree(big.root, big.nodes, new Set(), undefined, big.root, 900);
     const heads = laid.nodes.filter(node => node.col !== undefined).map(node => node.id);
     const [first, second, third, fourth] = heads;
     expect(heads).toHaveLength(6);
