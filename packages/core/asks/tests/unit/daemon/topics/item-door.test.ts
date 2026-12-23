@@ -503,3 +503,21 @@ describe('what the build before this one does to an item it opens', () => {
     expect((await ask(agentIn('f-sub'))).status).toBe(403);
   });
 });
+
+describe('what the ferret is told when he answers a to-do', () => {
+  test('the delivery names what he ticked and what is still open, from the ticks the daemon holds', async () => {
+    const topic = await makeTopic('Delivery shed');
+    const made = await makeItem(topic.id);
+    await tick(made.id, { round: 1, step: 'level', done: true });
+    await tick(made.id, { round: 1, step: 'brace', done: true });
+    const current = await read(made.id);
+    const answered = await send('POST', `/v1/agendas/${made.id}/answer`, human, { etag: current.etag, reply: { type: 'form', values: {} } });
+    expect(answered.status).toBe(200);
+    const queued = await rig.db().read<{ effect_id: string; payload: string }>('SELECT effect_id, payload FROM outbox ORDER BY effect_id LIMIT 50');
+    const delivered = queued.ok ? queued.value.map(row => (JSON.parse(row.payload) as { text?: string }).text ?? '') : [];
+    const mine = delivered.find(text => text.includes(`^${made.id}`));
+    expect(mine).toContain('still open: «Paint the boards»');
+    expect(mine).toContain('done: «Check the base», «Fit the braces»');
+    expect(mine).not.toMatch(/\): done\b/u);
+  });
+});
