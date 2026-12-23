@@ -143,6 +143,8 @@ export interface Rig {
     args: readonly string[],
     options?: { readonly sessionToken?: string; readonly timeoutMs?: number },
   ): Promise<{ code: number; out: string; err: string }>;
+  /** A single executable file that runs the compiled `fy` against `machine` as its owner (for a script that takes "the fy command"). */
+  fyCommand(machine: Machine): string;
   openApp(machine: Machine, view: ViewName): Promise<Phone>;
   shot(phone: Phone, name: string): Promise<string>;
   /** Both viewports: a picture at 390 and one at 1280 of the same route, each in its own paired phone (opened on demand). */
@@ -673,6 +675,16 @@ export async function startRig(options: RigOptions): Promise<Rig> {
       log(
         `machine ${machine.name} restarted (${opts?.mode ?? 'term'}${opts?.swapBinary ? ', binary swapped' : ''}) on ${machine.url} (pid ${machine.child.pid}); stop took ${down - t0} ms, boot to ready ${Date.now() - down} ms`,
       );
+    },
+
+    fyCommand(machine) {
+      const file = join(work, `fy-for-${machine.name}`);
+      writeFileSync(
+        file,
+        `#!/bin/sh\nexport FY_HOME='${machine.home}' HOME='${join(machine.parent, 'user-home')}' NO_COLOR=1 FY_UPDATE_CHECK=off\nexec '${fyBin}' "$@"\n`,
+      );
+      chmodSync(file, 0o755);
+      return file;
     },
 
     async openApp(machine, view) {

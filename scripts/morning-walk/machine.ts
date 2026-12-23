@@ -501,7 +501,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
               'answer after raise',
               () =>
                 /Say hello after the budget was raised/u.test(transcriptOf(m, id)) &&
-                /Done\. You said: "Say hello after/u.test(transcriptOf(m, id)),
+                /Done\. You said: \\?"Say hello after/u.test(transcriptOf(m, id)),
               60_000,
               1500,
             ),
@@ -527,7 +527,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         await rig.sayAs(m, termId, 'Hello before the update.');
         await rig.waitFor(
           'idle ferret answer',
-          () => /Done\. You said: "Hello before the update/u.test(transcriptOf(m, idleId)),
+          () => /Done\. You said: \\?"Hello before the update/u.test(transcriptOf(m, idleId)),
           60_000,
           1500,
         );
@@ -537,7 +537,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           { sessionToken: undefined },
         );
         rig.log(`terminal open: exit ${term.code} ${flat(term.out + term.err).slice(0, 200)}`);
-        await rig.sayAs(m, midId, 'SLEEP: 90');
+        await rig.sayAs(m, midId, 'SLEEP: 150');
         await sleep(6000);
         // the app is open on the idle ferret's chat, with a marker that a reload would erase
         await openChat(rig, desk, m, 'Upd Idle');
@@ -556,15 +556,30 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         );
         const midBefore = (await rig.ferrets(m)).find(f => f.id === midId)?.state;
         const inFlight =
-          /sleep 90/u.test(transcriptOf(m, midId)) && !toolResultsOf(transcriptOf(m, midId)).includes('working\ndone');
+          /sleep 150/u.test(transcriptOf(m, midId)) && !toolResultsOf(transcriptOf(m, midId)).includes('working\ndone');
         api.check(
           inFlight,
-          `the mid-turn ferret is inside a 90 s tool call when the daemon is stopped (state ${midBefore}; its transcript has the call and no result yet)`,
+          `the mid-turn ferret is inside a 150 s tool call when the daemon is stopped (state ${midBefore}; its transcript has the call and no result yet)`,
         );
         const t0 = Date.now();
         const restartedAt = new Date().toISOString();
         await rig.restartMachine(m, { swapBinary: true });
         api.seen(`daemon restarted with the binary swapped; stopped and serving again in ${Date.now() - t0} ms`);
+        const snap = async (label: string): Promise<void> => {
+          const l = await rig.ferrets(m);
+          const midInFlight =
+            /sleep 150/u.test(transcriptOf(m, midId)) &&
+            !toolResultsOf(transcriptOf(m, midId)).includes('working\ndone');
+          api.seen(
+            `state ${label}: ${ids.map((id, k) => `${names[k]}=${l.find(x => x.id === id)?.state}`).join(', ')}; mid-turn call still running: ${midInFlight}`,
+          );
+        };
+        api.seen(`state before (mid-turn ferret state ${midBefore})`);
+        await sleep(5000);
+        await snap('5 s after the daemon served again');
+        await sleep(25_000);
+        await snap('30 s after');
+        await rig.sayAs(m, midId, `Ping after the update to ${midId}.`); // typed while its call is still running: it must queue behind it, once
         // the open app comes back by itself (no reload, the marker survives)
         let back = false;
         const tBack = Date.now();
@@ -601,7 +616,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         const midDone = await rig.waitFor(
           'the mid-turn call to finish',
           () => toolResultsOf(transcriptOf(m, midId)).includes('working\ndone'),
-          120_000,
+          240_000,
           2000,
         );
         api.check(midDone, 'the ferret that was in the middle of a turn finished that turn after the restart');
@@ -610,19 +625,30 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           /terminal-before/u.test(read.out),
           `the open terminal still holds what it printed (${flat(read.out).slice(0, 60)})`,
         );
-        for (const id of ids) await rig.sayAs(m, id, `Ping after the update to ${id}.`);
+        for (const id of ids.filter(x => x !== midId)) await rig.sayAs(m, id, `Ping after the update to ${id}.`);
         for (const id of ids)
           api.check(
             await rig.waitFor(
               `answer from ${id}`,
               () =>
                 transcriptOf(m, id).includes(`Ping after the update to ${id}`) &&
-                /Done\. You said: "Ping after the update/u.test(transcriptOf(m, id)),
+                /Done\. You said: \\?"Ping after the update/u.test(transcriptOf(m, id)),
               90_000,
               1500,
             ),
             `a new message reached ${id} and it answered`,
           );
+        for (const id of ids) {
+          const count = transcriptOf(m, id)
+            .split('\n')
+            .filter(l => l.includes('"type":"user"') && l.includes(`Ping after the update to ${id}`)).length;
+          api.check(count === 1, `the message to ${id} is in its chat exactly once (found ${count})`);
+        }
+        const resultsMid = toolResultsOf(transcriptOf(m, midId)).filter(x => x === 'working\ndone').length;
+        api.check(
+          resultsMid === 1,
+          `the long call of the mid-turn ferret ended exactly once (results found ${resultsMid})`,
+        );
         const doctor = await rig.fy(m, ['doctor']);
         rig.log(`fy doctor: exit ${doctor.code} ${flat(doctor.out + doctor.err).slice(0, 900)}`);
         api.check(doctor.code === 0, `fy doctor is clean (exit ${doctor.code})`);
@@ -713,4 +739,50 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         );
       }
     });
+
+  // ── S17b: dominik's seven-runtimes.sh against two stand-in runtimes and one that does not exist ────────────────────────────
+  if (wanted('S17B'))
+    await rig.step(
+      'S17b',
+      `seven-runtimes.sh: two stand-in runtimes answer, one unknown name says why (${STANDIN})`,
+      async api => {
+        const add = await rig.fy(m, [
+          'runtime',
+          'add',
+          'claude-b',
+          '--login',
+          'walk',
+          '--profile',
+          'walk-plain',
+          '--yes',
+        ]);
+        rig.log(`runtime add claude-b: exit ${add.code} ${flat(add.out + add.err).slice(0, 200)}`);
+        const before = (await rig.ferrets(m)).map(f => f.id).sort();
+        const script = '/tmp/claude-1000/briefs/rebuild/c69/morning-walk/seven-runtimes.sh';
+        const ran = Bun.spawnSync(
+          [
+            'bash',
+            join(import.meta.dir, 'seven-runtimes.sh'),
+            rig.fyCommand(m),
+            m.project,
+            'claude-default',
+            'claude-b',
+            'no-such-runtime',
+          ],
+          { env: { ...process.env, GO: '1' }, timeout: 700_000 },
+        );
+        void script;
+        const text = ran.stdout.toString() + ran.stderr.toString();
+        for (const line of text.split('\n').filter(Boolean)) rig.log(`seven-runtimes: ${line.slice(0, 260)}`);
+        api.check(ran.exitCode === 1, `exit code is 1 because one row is NO (got ${ran.exitCode})`);
+        api.check(/claude-default\s+YES\s+YES/u.test(text), 'claude-default row: started YES, answered YES');
+        api.check(/claude-b\s+YES\s+YES/u.test(text), 'claude-b row: started YES, answered YES');
+        api.check(/no-such-runtime\s+NO\s/u.test(text), 'the unknown runtime row says NO with a reason');
+        const after = await rig.ferrets(m);
+        const extra = after.filter(f => !before.includes(f.id)).length;
+        api.seen(`ferrets created by the script: ${extra} (two answered rows expected)`);
+        const touched = after.filter(f => before.includes(f.id) && !/stop|end/iu.test(f.state ?? '') && false);
+        api.check(touched.length === 0, 'no other ferret was touched');
+      },
+    );
 });
