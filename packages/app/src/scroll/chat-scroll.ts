@@ -31,7 +31,7 @@ export function useListPlaceSlot(machine: string | undefined): ListPlaceSlot | u
         : {
             read: () => {
               const top = memory.list(machine);
-              return top === null ? null : { top, lastChat: memory.lastChat() };
+              return top === null ? null : { top, lastChat: memory.chatAfterList(machine) };
             },
             write: (top: number) => memory.rememberList(machine, top),
           },

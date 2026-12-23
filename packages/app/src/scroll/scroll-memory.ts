@@ -118,10 +118,14 @@ export class ScrollMemory {
     this.#write(listKey(machine), { top: Math.max(0, top) });
   }
 
-  /** The conversation the reader was last in (the most recently written chat place), or `null`. Nothing new is stored for it. */
-  lastChat(): string | null {
+  /**
+   * The conversation the reader was last in, but ONLY when it was left AFTER the list was (the store's own order says which): a chat from
+   * long ago, with the list scrolled elsewhere since, must not pull the list back to it. `null` otherwise. Nothing new is stored for it.
+   */
+  chatAfterList(machine: string): string | null {
     const order = this.#read().order;
-    for (let at = order.length - 1; at >= 0; at -= 1) {
+    const list = order.indexOf(listKey(machine));
+    for (let at = order.length - 1; at > list; at -= 1) {
       const key = order[at];
       if (key?.startsWith(CHAT_PREFIX) === true) return key.slice(CHAT_PREFIX.length);
     }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { ScrollMemory, type ScrollMemoryStorage } from '@ferretry/app';
-import { ferretOfChatKey, rowOutOfSight } from '../../../app/features/list/use-list-place.ts';
+import { ferretOfChatKey, putBack, rowOutOfSight } from '../../../app/features/list/use-list-place.ts';
 
 const store = (): ScrollMemoryStorage => {
   const items = new Map<string, string>();
@@ -27,13 +27,17 @@ describe('the phone ferret list place', () => {
     expect(memory.list('ws')).toBe(0);
   });
 
-  it('names the chat the reader was last in, from the memory the shell already has', () => {
+  it('names the last chat only when it was left AFTER the list was', () => {
     const memory = new ScrollMemory(store());
-    expect(memory.lastChat()).toBeNull();
+    expect(memory.chatAfterList('ws')).toBeNull();
     memory.rememberChat('["ws","fx12"]', { top: 0, atLatest: true });
-    memory.rememberChat('["ws","fx28"]', { top: 3, atLatest: false });
+    expect(memory.chatAfterList('ws')).toBe('["ws","fx12"]'); // a chat and no list number yet
     memory.rememberList('ws', 900);
-    expect(memory.lastChat()).toBe('["ws","fx28"]');
+    expect(memory.chatAfterList('ws')).toBeNull(); // the list was written after the chat: the chat is old news
+    memory.rememberChat('["ws","fx28"]', { top: 3, atLatest: false });
+    expect(memory.chatAfterList('ws')).toBe('["ws","fx28"]');
+    memory.rememberList('ws', 1000);
+    expect(memory.chatAfterList('ws')).toBeNull(); // scrolled elsewhere since
   });
 
   it('reads a ferret from a chat key of this machine only, and never throws', () => {
@@ -51,5 +55,78 @@ describe('the phone ferret list place', () => {
     expect(rowOutOfSight({ top: 680, bottom: 740 }, view)).toBe(false);
     expect(rowOutOfSight({ top: 20, bottom: 100 }, view)).toBe(true);
     expect(rowOutOfSight({ top: 700, bottom: 760 }, view)).toBe(true);
+  });
+});
+
+/** A list as the put-back sees it: a box, some rows, no real layout. */
+const fakeList = (overflow: { scrollHeight: number; clientHeight: number }) => {
+  const listeners = new Map<string, () => void>();
+  const element = {
+    scrollTop: 0,
+    ...overflow,
+    style: { overflowAnchor: '' },
+    querySelector: (selector: string) => (selector.includes('data-sbar-session') ? {} : null),
+    addEventListener: (type: string, listener: () => void) => void listeners.set(type, listener),
+    removeEventListener: (type: string) => void listeners.delete(type),
+  };
+  return { element: element as unknown as HTMLElement, raw: element, listeners };
+};
+/** An `observe` that hands the put-back's own `changed` to the test, and watches nothing real. */
+const watcher =
+  (take: (changed: () => void) => void) =>
+  (_: HTMLElement, changed: () => void): (() => void) => {
+    take(changed);
+    return () => {};
+  };
+const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
+
+describe('the put-back', () => {
+  it('lands a list that got shorter at its foot at once, and follows it while it grows', () => {
+    const { element, raw } = fakeList({ scrollHeight: 900, clientHeight: 600 });
+    let changed = (): void => {};
+    const stop = putBack(element, 1320, null, {
+      observe: watcher(call => {
+        changed = call;
+      }),
+    });
+    expect(raw.scrollTop).toBe(300); // the nearest place there is, no wait
+    raw.scrollHeight = 2006;
+    changed();
+    expect(raw.scrollTop).toBe(1320); // the list grew: the number is reachable now
+    stop();
+  });
+
+  it('ends after its patience even when the list keeps changing', async () => {
+    const { element, raw } = fakeList({ scrollHeight: 2006, clientHeight: 686 });
+    let changed = (): void => {};
+    putBack(element, 500, null, {
+      patienceMs: 60,
+      quietMs: 40,
+      observe: watcher(call => {
+        changed = call;
+      }),
+    });
+    for (let at = 0; at < 8; at += 1) {
+      changed(); // a busy list: a change every 10 ms keeps the quiet timer from ever firing
+      await sleep(10);
+    }
+    await sleep(40);
+    raw.scrollTop = 0; // the reader moved it with no touch or key
+    changed();
+    expect(raw.scrollTop).toBe(0); // it let go
+  });
+
+  it("ends at the reader's own touch", () => {
+    const { element, raw, listeners } = fakeList({ scrollHeight: 2006, clientHeight: 686 });
+    let changed = (): void => {};
+    putBack(element, 500, null, {
+      observe: watcher(call => {
+        changed = call;
+      }),
+    });
+    listeners.get('touchstart')?.();
+    raw.scrollTop = 0;
+    changed();
+    expect(raw.scrollTop).toBe(0);
   });
 });

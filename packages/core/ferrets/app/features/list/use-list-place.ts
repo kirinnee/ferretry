@@ -8,12 +8,15 @@
  *
  *   - A FIRST VISIT has no number and starts at the top, as it always did.
  *   - THE LIST CHANGED meanwhile (a row above came or went, the order changed): the number may now point at other rows, so the ferret
- *     the reader was just in wins: when its row is not in sight after the number is put back, it is brought into the middle. A ferret
- *     that is not in the list (stopped and hidden, another filter) changes nothing.
+ *     the reader was just in wins: when its row is not in sight after the number is put back, it is brought into the middle. It wins
+ *     ONLY when its chat was left AFTER the list was (the store's order says so): an old chat never pulls a list scrolled elsewhere
+ *     since. A ferret that is not in the list (stopped and hidden, another filter) changes nothing.
+ *   - THE LIST GOT SHORTER (a ferret ended): the number is larger than the list; it lands at the foot as soon as rows are there and is
+ *     corrected while the list still grows. No wait, no late jump.
  *   - A CHAT OPENED FROM A LINK leaves no list number; the list then starts at the top, and a number from an earlier visit is simply
  *     used.
- *   - Rows arrive after the page mounts, so the put-back waits for the list to be tall enough and keeps landing until it has been quiet
- *     for half a second; the reader's own scroll, touch, key or click ends it at once.
+ *   - Rows arrive after the page mounts, so the put-back keeps landing while the list changes. IT ENDS FOR SURE: after 4 s in every case
+ *     (a busy list cannot hold the scroller), after half a second without a change, and at the reader's own wheel, touch, key or click.
  *
  * Only the page list on a phone: the wide side column and the drawer's list are left as they were. The list opts out of the shell's
  * per-entry memory (`data-scroll-memory="off"`) so two memories never pull one scroller.
@@ -21,7 +24,7 @@
 import { useListPlaceSlot } from '@ferretry/app';
 import { useEffect, useLayoutEffect } from 'react';
 
-/** How long a put-back waits for the rows before it settles for what there is. */
+/** The longest a put-back may hold the scroller, whatever the list does. */
 const PATIENCE_MS = 4_000;
 /** How long the list must go without a change before the put-back is over. */
 const QUIET_MS = 500;
@@ -77,40 +80,70 @@ export function useListPlace(element: HTMLElement | null, machine: string | unde
     element.dataset.scrollMemory = 'off';
     const saved = slot.read();
     if (saved === null) return;
-    const ferret = ferretOfChatKey(saved.lastChat, machine);
-    const previousAnchor = element.style.overflowAnchor;
-    let quiet: ReturnType<typeof setTimeout> | null = null;
-    let stopped = false;
-    const attempt = (final: boolean): void => {
-      if (stopped) return;
-      const rows = element.querySelector('[data-sbar-session]') !== null;
-      const max = Math.max(0, element.scrollHeight - element.clientHeight);
-      if (!final && (!rows || saved.top > max)) return;
-      element.style.overflowAnchor = 'none';
-      element.scrollTop = Math.min(saved.top, max);
-      const row = ferret === null ? null : element.querySelector(`[data-sbar-session="${CSS.escape(ferret)}"]`);
-      if (row !== null && rowOutOfSight(row.getBoundingClientRect(), element.getBoundingClientRect()))
-        row.scrollIntoView({ block: 'center' });
-      if (quiet !== null) clearTimeout(quiet);
-      quiet = setTimeout(stop, QUIET_MS);
-    };
-    const observer = new MutationObserver(() => attempt(false));
-    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => attempt(false));
-    const deadline = setTimeout(() => attempt(true), PATIENCE_MS);
-    function stop(): void {
-      if (stopped) return;
-      stopped = true;
-      observer.disconnect();
-      resize?.disconnect();
-      clearTimeout(deadline);
-      if (quiet !== null) clearTimeout(quiet);
-      element.style.overflowAnchor = previousAnchor;
-      for (const type of READER_INPUT) element.removeEventListener(type, stop, { capture: true });
-    }
-    observer.observe(element, { childList: true, subtree: true });
-    resize?.observe(element);
-    for (const type of READER_INPUT) element.addEventListener(type, stop, { capture: true, passive: true });
-    attempt(false);
-    return stop;
+    return putBack(element, saved.top, ferretOfChatKey(saved.lastChat, machine), { observe: observeChanges });
   }, [element, slot, machine]);
+}
+
+/** What a put-back is told about its surroundings, so a test can drive it without a browser. */
+export interface PutBackOptions {
+  readonly patienceMs?: number;
+  readonly quietMs?: number;
+  /** Calls `changed` whenever the list's rows or its size change; returns how to stop watching. */
+  readonly observe: (element: HTMLElement, changed: () => void) => () => void;
+}
+
+/** The real watch: rows added or removed, and the box resized. */
+export const observeChanges = (element: HTMLElement, changed: () => void): (() => void) => {
+  const mutations = new MutationObserver(changed);
+  const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(changed);
+  mutations.observe(element, { childList: true, subtree: true });
+  resize?.observe(element);
+  return () => {
+    mutations.disconnect();
+    resize?.disconnect();
+  };
+};
+
+/**
+ * Puts the list back at `top` (or the nearest place the list has: a list that got shorter lands at its foot AT ONCE, and is corrected
+ * while it grows), with the ferret just left in sight when `ferret` is named and its row is not. Returns how to end it.
+ *
+ * IT ENDS FOR SURE: after `patienceMs` in every case (a busy list that keeps changing cannot hold the scroller for somebody who scrolls
+ * without touch or keys), after `quietMs` without a change, and at the reader's own wheel, touch, key or click.
+ */
+export function putBack(
+  element: HTMLElement,
+  top: number,
+  ferret: string | null,
+  { patienceMs = PATIENCE_MS, quietMs = QUIET_MS, observe }: PutBackOptions,
+): () => void {
+  const previousAnchor = element.style.overflowAnchor;
+  let quiet: ReturnType<typeof setTimeout> | null = null;
+  let stopped = false;
+  let unwatch: (() => void) | null = null;
+  const attempt = (): void => {
+    if (stopped || element.querySelector('[data-sbar-session]') === null) return;
+    const max = Math.max(0, element.scrollHeight - element.clientHeight);
+    element.style.overflowAnchor = 'none';
+    element.scrollTop = Math.min(top, max);
+    const row = ferret === null ? null : element.querySelector(`[data-sbar-session="${CSS.escape(ferret)}"]`);
+    if (row !== null && rowOutOfSight(row.getBoundingClientRect(), element.getBoundingClientRect()))
+      row.scrollIntoView({ block: 'center' });
+    if (quiet !== null) clearTimeout(quiet);
+    quiet = setTimeout(stop, quietMs);
+  };
+  const deadline = setTimeout(stop, patienceMs);
+  function stop(): void {
+    if (stopped) return;
+    stopped = true;
+    unwatch?.();
+    clearTimeout(deadline);
+    if (quiet !== null) clearTimeout(quiet);
+    element.style.overflowAnchor = previousAnchor;
+    for (const type of READER_INPUT) element.removeEventListener(type, stop, { capture: true });
+  }
+  unwatch = observe(element, attempt);
+  for (const type of READER_INPUT) element.addEventListener(type, stop, { capture: true, passive: true });
+  attempt();
+  return stop;
 }
