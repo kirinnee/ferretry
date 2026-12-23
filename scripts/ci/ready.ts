@@ -26,6 +26,7 @@ import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, 
 import { cpus, loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { QUIET, QUIET_WAITS, groupsWords, readDiff } from './preflight.ts';
+import { BUN_TEST_FILE, sitFiles } from './sit-halves.ts';
 
 export type State = 'green' | 'red' | 'killed' | 'not-run' | 'skipped';
 
@@ -84,10 +85,11 @@ export const slotWaitOf = (log: string): SlotWait | undefined => {
 /** The file that makes the SIT lane run, or undefined: packages/cli, a SIT test, or a compile script. */
 export const COMPILE_SCRIPTS = /^scripts\/release\/compile(\.sh|-executable\.ts)$/u;
 /**
- * A SIT file is every `*.test.ts` / `*.test.tsx` under a `tests/sit/` folder of a package, whatever its name: the tier `scripts/ci/test.sh` counts
- * with `tier_file_count sit` (a `find` over packages with a `tests/sit` path filter) and `bunfig.sit.toml` runs. (A file named `*.sit.test.ts` outside it is no SIT file.)
+ * A SIT file is every file under a package's `/tests/sit/` folder that Bun takes as a test file, whatever its name. The rule has ONE owner,
+ * `scripts/ci/sit-halves.ts` (`sitFiles`, `BUN_TEST_FILE`), which CI deals the SIT jobs from: this is the same test for ONE path, not a second rule.
  */
-export const isSitFile = (file: string): boolean => /^packages\/.*\/tests\/sit\/.*\.test\.tsx?$/u.test(file);
+export const isSitFile = (file: string): boolean =>
+  file.startsWith('packages/') && file.includes('/tests/sit/') && BUN_TEST_FILE.test(file);
 
 /** A file under a package's `tests/support/`, which the tests of every tier import. */
 const isSupportFile = (file: string): boolean => /^packages\/.*\/tests\/support\//u.test(file);
@@ -359,9 +361,8 @@ const changedFiles = (): readonly string[] | undefined => {
 
 /** The text of every SIT file of this checkout, read only when a changed file under tests/support might be imported by one. */
 const sitSources = (): ReadonlyMap<string, string> => {
-  const listed = sh(['git', 'ls-files', '--', 'packages'])?.split('\n').filter(isSitFile) ?? [];
   const texts = new Map<string, string>();
-  for (const file of listed) {
+  for (const file of sitFiles('.')) {
     try {
       texts.set(file, readFileSync(file, 'utf8'));
     } catch {
