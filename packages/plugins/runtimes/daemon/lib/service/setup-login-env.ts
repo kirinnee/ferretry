@@ -29,12 +29,11 @@ interface PlannedLogin {
 
 /**
  * A login a copy brings, as Logins is asked to make it: an empty slot to sign in to, or a key login with its variables (a
- * secret stays the `${secret:NAME}` it is). A preset writes each tool's own half itself; without one the variables of the
- * login's own tool go along.
+ * secret stays the `${secret:NAME}` it is). The file keeps the variables in each tool's own half; Logins is asked with all of
+ * them together, as a person filling in the preset is, and splits them again. Where two halves differ the login's own tool wins.
  */
 export function copiedLogin(id: string, login: AccountModel['credentials'][string]): PlannedLogin {
-  const own = login.preset === undefined ? login[login.harness]?.env : undefined;
-  const env = { ...login.env, ...own };
+  const env = { ...login.claude?.env, ...login.codex?.env, ...login.env, ...login[login.harness]?.env };
   return {
     id,
     harness: login.harness,

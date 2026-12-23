@@ -11,6 +11,7 @@
  * Nothing here holds a value: a document is the component in the model's shape, whose `env` entries are plain values or
  * `${secret:NAME}` references exactly as the import made them.
  */
+import type { ComponentFolder } from '../../../contract/component-source.ts';
 import { harnessKeyOfKind, unsupportedHarnessSentence } from '../harness-kind.ts';
 import type { HarnessKind } from '../manifest.ts';
 import { parseSettings, settingsFormatOf, type SettingsKits } from '../settings.ts';
@@ -283,6 +284,8 @@ export type OwnerWriteOutcome =
 export interface ComponentWriter {
   /** Never throws: an owner that is off, slow, offers no write or refuses is a `refused` outcome. */
   put(write: OwnerComponentWrite & { readonly text: string }): Promise<OwnerWriteOutcome>;
+  /** The files of one installed skill, from the plugin that keeps them; `undefined` when it holds none by that name. */
+  skillFolder?(item: string): Promise<ComponentFolder | undefined>;
 }
 
 /**

@@ -518,10 +518,10 @@ export class FleetSetupService {
       else carry(path, content);
     }
     for (const directory of sources.directories) {
-      const folder = await this.deps.readFolder(asset(directory));
+      const folder = await this.#folder(directory, asset(directory));
       for (const file of folder.files) carry(`${directory}/${file.path}`, file.content);
       for (const skipped of folder.skipped)
-        notCopied.push({ path: `${directory}/${skipped.path}`, reason: skipped.reason });
+        notCopied.push({ path: [directory, skipped.path].filter(Boolean).join('/'), reason: skipped.reason });
     }
     const daemon = this.deps.daemonId();
     if (daemon === undefined) {
@@ -568,6 +568,13 @@ export class FleetSetupService {
       }
     }
     return { ...bundle, daemon, keys };
+  }
+
+  /** A folder a component names: an installed skill from the plugin that keeps it, anything else (and an older one) from the asset tree. */
+  async #folder(reference: string, path: string): Promise<FolderReading> {
+    const item = reference.startsWith('skills/') ? reference.slice('skills/'.length) : undefined;
+    const owned = item === undefined ? undefined : await this.deps.components?.skillFolder?.(item);
+    return owned ?? (await this.deps.readFolder(path));
   }
 
   /** The ids a clone export keys its origins by; ids an interrupted apply moved aside are refused in its own sentence. */
@@ -1230,7 +1237,7 @@ export class FleetSetupService {
       if (content !== undefined) files.push({ path, content });
     }
     for (const directory of sources.directories) {
-      const folder = await this.deps.readFolder(asset(directory));
+      const folder = await this.#folder(directory, asset(directory));
       for (const file of folder.files) files.push({ path: `${directory}/${file.path}`, content: file.content });
     }
     return files;
