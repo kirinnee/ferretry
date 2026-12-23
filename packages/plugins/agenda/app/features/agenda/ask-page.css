@@ -85,16 +85,9 @@
   padding: 0;
 }
 .fy-ask-page__meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 var(--gap-sm);
   margin: 0;
   color: var(--muted);
   font-size: var(--text-sm);
-}
-.fy-ask-page__meta span + span::before {
-  margin-inline-end: var(--gap-sm);
-  content: '·';
 }
 .fy-ask-parts {
   display: flex;
@@ -261,6 +254,12 @@
   flex-wrap: wrap;
   gap: var(--gap-xs);
   margin-inline-start: calc(var(--pad-control-x) * -0.8);
+}
+/* "Close it without an answer?" starts with words, not with a quiet button: it stands on the card's own edge. */
+.fy-ask-page__tools[data-ask-closing] {
+  align-items: center;
+  gap: var(--gap-xs) var(--gap-sm);
+  margin-inline-start: 0;
 }
 
 /* A task the round is about opens from here: a phone-sized target, not the 20px of a line of text. */
