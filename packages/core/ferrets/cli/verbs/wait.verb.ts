@@ -1,19 +1,8 @@
 import { SessionCommandError } from '../lib/session/errors.ts';
 import { count, on, text } from '../lib/verb-io.ts';
 import { WaitController } from '../lib/wait/controller.ts';
+import { waitFailureOf } from '../lib/wait/failure.ts';
 import { BINARY, defineVerbs } from './context.ts';
-
-/**
- * Whether a failed read lost the daemon (as against the daemon answering no): the shell's transport failures carry no
- * HTTP status. A wait that loses the daemon ends with its own exit code instead of looking like a ferret that ended.
- */
-function transportFailure(error: unknown): 'unavailable' | 'unresponsive' | undefined {
-  if (!(error instanceof Error)) return undefined;
-  const fields = error as { status?: unknown; exitCode?: unknown; timedOut?: unknown; name: string };
-  if (typeof fields.status === 'number' || typeof fields.exitCode === 'number') return undefined;
-  if (fields.timedOut === true) return 'unresponsive';
-  return /Transport/.test(fields.name) ? 'unavailable' : undefined;
-}
 
 export default defineVerbs(({ api, clock, sleep, exists, verb, first }) => ({
   'wait <id>': verb(async (invocation, _presenter, io) => {
@@ -50,7 +39,7 @@ export default defineVerbs(({ api, clock, sleep, exists, verb, first }) => ({
         markerExists: async path => await (exists?.(path) ?? Promise.resolve(false)).catch(() => false),
         nowMs: () => clock.nowMs(),
         sleep: async milliseconds => await sleep(milliseconds as never),
-        transport: transportFailure,
+        transport: waitFailureOf,
       },
       io,
       BINARY,

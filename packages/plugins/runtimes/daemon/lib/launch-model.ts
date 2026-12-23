@@ -16,7 +16,9 @@
  *
  * Pure.
  */
-import { signInCatalogOf } from './harness-kind.ts';
+import { type HarnessKind, signInCatalogOf } from './harness-kind.ts';
+import { loginModelCatalog, type ModelCatalogSources } from './models/catalog.ts';
+import type { LoginView } from '@ferretry/plugin-logins/contract';
 import type { FleetManifestAccount } from './manifest.ts';
 import { CLAUDE_TIER_VARIABLES } from './models/schema.ts';
 
@@ -24,6 +26,22 @@ import { CLAUDE_TIER_VARIABLES } from './models/schema.ts';
 export const CLAUDE_MODEL = 'ANTHROPIC_MODEL';
 const ADDRESS = 'ANTHROPIC_BASE_URL';
 const TIERS: readonly string[] = Object.values(CLAUDE_TIER_VARIABLES);
+
+/**
+ * The preset of a key that sends Claude Code to another address, from what Logins says of it (names only, and also while its file
+ * is held or damaged). `undefined` for a sign-in, a one-year token, a cloud, Claude's own key where it always goes, and a login made
+ * without a preset, which has no catalog to take a model from.
+ */
+export const presetElsewhere = (login: Pick<LoginView, 'store' | 'environment'>): string | undefined =>
+  login.store === 'environment' && login.environment?.variables.some(variable => variable.name === ADDRESS)
+    ? login.environment.preset?.id
+    : undefined;
+
+/** Whether a preset reads another company's catalog: then its runtime's row holds the names {@link launchModelEnvironment} hands on. */
+export function readsAnotherCatalog(preset: string, kind: HarnessKind, sources: ModelCatalogSources): boolean {
+  const { catalog } = loginModelCatalog({ store: 'environment', preset }, kind, sources);
+  return catalog !== undefined && catalog.id !== signInCatalogOf(kind);
+}
 
 /** The model variables a Claude launch of this runtime carries; `undefined` when it needs none. */
 export function launchModelEnvironment(
