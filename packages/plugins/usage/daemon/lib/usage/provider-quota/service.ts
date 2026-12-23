@@ -92,6 +92,10 @@ export const PROVIDER_QUOTA_NOTES = {
   unreadable: 'The provider answered its quota endpoint with something Ferretry cannot read.',
 } as const;
 
+/** Whether a reading failed for want of a good key, which only a changed secret puts right. */
+const wantsGoodKey = (note: string | undefined): boolean =>
+  note === PROVIDER_QUOTA_NOTES.rejected || note === PROVIDER_QUOTA_NOTES.missing;
+
 /** The first instant of this UTC calendar month. */
 export const monthStartMs = (nowMs: number): number => {
   const now = new Date(nowMs);
@@ -129,6 +133,8 @@ export class ProviderQuotaService {
   readonly #cache = new Map<string, CacheEntry>();
   readonly #restoring = new Map<string, Promise<void>>();
   readonly #pending = new Map<string, Promise<void>>();
+  /** Raised by every secret change: a read that began before one may have carried the old key. */
+  #secretChanges = 0;
   /** Each login's feed name, as of the last watch. */
   #byAgent: ReadonlyMap<string, string> = new Map();
 
@@ -179,11 +185,9 @@ export class ProviderQuotaService {
 
   /** A secret changed: a reading that failed for want of a good key is due now, not after its wait. */
   secretsChanged(): void {
-    for (const [id, entry] of this.#cache) {
-      const { note } = entry.reading;
-      if (note === PROVIDER_QUOTA_NOTES.rejected || note === PROVIDER_QUOTA_NOTES.missing)
-        this.#cache.set(id, { ...entry, attemptedAt: 0, failures: 0, retryMs: 0 });
-    }
+    this.#secretChanges += 1;
+    for (const [id, entry] of this.#cache)
+      if (wantsGoodKey(entry.reading.note)) this.#cache.set(id, { ...entry, attemptedAt: 0, failures: 0, retryMs: 0 });
   }
 
   /** One login due in Usage's steady-read job; the shared cache and in-flight read still apply. */
@@ -228,6 +232,7 @@ export class ProviderQuotaService {
 
   async #read(login: ProviderQuotaLogin, last: CacheEntry | undefined, minimumIntervalMs: number): Promise<void> {
     const attemptedAt = this.deps.clock.nowMs();
+    const secretChanges = this.#secretChanges;
     const source = login.source;
     const unverifiedPreset = login.unverified;
     const stamp = (
@@ -278,6 +283,9 @@ export class ProviderQuotaService {
     }
 
     const spend = await this.#spend(login, attemptedAt);
+    // A secret changed while this was asked: the answer may be about the old key, so ask once more.
+    if (wantsGoodKey(failure) && secretChanges !== this.#secretChanges)
+      return await this.#read(login, this.#cache.get(login.id), minimumIntervalMs);
     if (spend !== undefined) {
       return settle(
         stamp('transcript', { spend, ...(failure === undefined ? {} : { note: failure }) }),

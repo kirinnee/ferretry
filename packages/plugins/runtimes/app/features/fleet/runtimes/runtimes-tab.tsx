@@ -652,6 +652,7 @@ export function RuntimesTab({
                 machine={machine}
                 machineName={machineName}
                 runtimes={offered}
+                logins={data.credentials.logins}
                 words={words}
                 changes={changes}
                 picked={pickedDefault}

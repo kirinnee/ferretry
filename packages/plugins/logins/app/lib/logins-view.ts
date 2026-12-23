@@ -122,10 +122,10 @@ export const keyNames = (environment: LoginEnvironment): readonly string[] => [
 
 /** The sentence under the status on a login's page. */
 export const loginExplanation = (login: LoginView): string => {
+  if (keyRefused(login)) return 'The provider refused the key stored here. Paste a new one.';
   const missing = login.environment?.missingSecrets.length ?? 0;
   if (missing > 0)
     return missing === 1 ? 'Its key is not on this machine yet.' : 'Its keys are not on this machine yet.';
-  if (keyRefused(login)) return 'The provider refused the key stored here. Paste a new one.';
   if (login.status.word === 'needs_sign_in' && login.clonedFrom !== undefined)
     return `Empty slot. It was copied from ${login.clonedFrom} without the login itself. Sign in once and every runtime that uses it can launch.`;
   return login.status.explanation;

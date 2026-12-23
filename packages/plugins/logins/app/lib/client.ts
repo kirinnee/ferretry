@@ -34,6 +34,7 @@ const SELF_WORDED: ReadonlySet<string> = new Set([
   'DeviceKeyUnreadableError',
   'DeviceKeyUnsupportedError',
   'SecretStoreUnreadable',
+  'SecretStoreOutdated',
 ]);
 
 const detail = (value: unknown): string => {

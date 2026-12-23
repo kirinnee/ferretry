@@ -21,6 +21,7 @@ import { OLLAMA_PRESET_ID } from '../lib/local-models.ts';
 import { checkLogin, readLogins } from '../lib/logins-api.ts';
 import {
   hasSharedEmails,
+  keyNames,
   loginExplanation,
   loginGroups,
   loginHarnesses,
@@ -155,12 +156,13 @@ function Quota({
   readonly daemon: string | undefined;
   readonly machineName: string;
 }) {
-  const quota =
-    login.usage.provider !== undefined ? (
-      <ProviderQuota reading={login.usage.provider} now={now} />
-    ) : login.status.word === 'ready' ? (
-      <UsageBars login={login} now={now} />
-    ) : null;
+  // A refused key is what the login's status says already; the same words again would be noise.
+  const said = keyRefused(login) && login.usage.provider?.via === 'unknown';
+  const quota = said ? null : login.usage.provider !== undefined ? (
+    <ProviderQuota reading={login.usage.provider} now={now} />
+  ) : login.status.word === 'ready' ? (
+    <UsageBars login={login} now={now} />
+  ) : null;
   return (
     <div className="flex min-w-0 max-w-xl flex-col gap-2">
       {quota}
@@ -313,17 +315,14 @@ function LoginPage({ login, name, machineName, client, reload, onBack, now, cloc
         {login.environment === undefined ? null : (
           <MissingKeyForms
             environment={login.environment}
-            refused={keyRefused(login)}
+            refused={keyRefused(login) ? keyNames(login.environment) : []}
             client={client}
             machineName={machineName}
             authority={changes.authority}
             reload={reload}
           />
         )}
-        {/* A refused key is said by the status above; the same words again would be noise. */}
-        {keyRefused(login) && login.usage.provider?.via === 'unknown' ? null : (
-          <Quota login={login} now={now} daemon={daemon} machineName={machineName} />
-        )}
+        <Quota login={login} now={now} daemon={daemon} machineName={machineName} />
       </div>
 
       {login.environment === undefined ? null : (

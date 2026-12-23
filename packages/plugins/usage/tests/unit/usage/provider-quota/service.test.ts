@@ -319,6 +319,34 @@ describe('ProviderQuotaService — in which order', () => {
     should(service.peek('glm')?.via).equal('endpoint');
   });
 
+  it('should not keep a refusal of the old key when the secret changed while it was asked', async () => {
+    // Arrange
+    let refuseOldKey = (): void => undefined;
+    const oldKey = new Promise<AuthorizedOutcome>(resolve => {
+      refuseOldKey = () => resolve({ kind: 'status', status: 401 });
+    });
+    let asked = 0;
+    const { service } = harness(
+      [GLM],
+      new ScriptedAuthorizer(() => {
+        asked += 1;
+        return asked === 1 ? oldKey : { kind: 'completion', payload: ZAI_QUOTA };
+      }),
+    );
+    const watching = service.watch();
+    for (let step = 0; step < 50 && asked === 0; step++) await Promise.resolve();
+    should(asked).equal(1);
+
+    // Act
+    service.secretsChanged();
+    refuseOldKey();
+    await watching;
+
+    // Assert
+    should(asked).equal(2);
+    should(service.peek('glm')?.via).equal('endpoint');
+  });
+
   it('should not ask again early for a changed secret when nothing was refused', async () => {
     // Arrange
     let asked = 0;

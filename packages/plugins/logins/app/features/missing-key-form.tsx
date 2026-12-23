@@ -11,14 +11,13 @@ import { useId, useRef, useState } from 'react';
 import type { LoginEnvironment } from '../../contract/index.ts';
 import { type LoginsClient, refusalSentence } from '../lib/client.ts';
 import type { LoginChanges } from '../lib/login-changes.ts';
-import { keyNames } from '../lib/logins-view.ts';
-import { heldSecretNames, saveSecret } from '../lib/secrets-api.ts';
+import { heldSecretNames, SecretStoreOutdated, saveSecret } from '../lib/secrets-api.ts';
 import { ChangeApplyPanel, SecretInput, useSecretField } from '../ui.ts';
 
 export interface MissingKeyFormsProps {
   readonly environment: LoginEnvironment;
-  /** The provider refused the key that is stored: ask for a new one in its place. */
-  readonly refused: boolean;
+  /** The names of the stored keys to ask for anew, because the provider refused them; empty when it did not. */
+  readonly refused: readonly string[];
   readonly client: LoginsClient;
   readonly machineName: string;
   readonly authority: LoginChanges['authority'];
@@ -85,7 +84,9 @@ function MissingKeyForm({
       await reload();
     } catch (error) {
       const said = refusalSentence(error);
-      setRefusal(sent ? `${/[.!?]$/u.test(said) ? said : `${said}.`} To try again, paste the key again.` : said);
+      // On a machine that is too old the same key would only be refused again.
+      const again = sent && !(error instanceof SecretStoreOutdated);
+      setRefusal(again ? `${/[.!?]$/u.test(said) ? said : `${said}.`} To try again, paste the key again.` : said);
     } finally {
       inFlight.current = false;
       setSaving(false);
@@ -105,8 +106,9 @@ function MissingKeyForm({
           data-login-missing-key-input=""
         />
         <span className="fy-lg-field__hint break-words text-meta leading-base text-muted">
-          {replace ? 'Takes the place of the one in the secret store called' : 'Goes only into the secret store, as'}{' '}
-          <span className="break-all font-mono">{name}</span>. It is never shown.
+          {replace ? 'Takes the place of' : 'Goes only into the secret store, as'}{' '}
+          <span className="break-all font-mono">{name}</span>
+          {replace ? ' in the secret store, for every login that uses it' : ''}. It is never shown.
         </span>
       </label>
       <ChangeApplyPanel
@@ -124,17 +126,21 @@ function MissingKeyForm({
 
 export function MissingKeyForms({ environment, refused, ...form }: MissingKeyFormsProps) {
   const [done, setDone] = useState<string | null>(null);
-  const names = refused ? keyNames(environment) : environment.missingSecrets;
-  const kind = environment.preset === undefined ? 'Key' : `${environment.preset.label} key`;
-  const label = refused ? `New ${environment.preset === undefined ? 'key' : kind}` : kind;
+  const missing = environment.missingSecrets;
+  const names = [...refused.filter(name => !missing.includes(name)), ...missing];
+  const labelOf = (name: string): string => {
+    const provider = environment.preset === undefined ? '' : `${environment.preset.label} `;
+    const label = missing.includes(name) ? (provider === '' ? 'Key' : `${provider}key`) : `New ${provider}key`;
+    return names.length === 1 ? label : `${label}: ${name}`;
+  };
   return (
     <>
       {names.map(name => (
         <MissingKeyForm
           key={name}
           name={name}
-          replace={refused}
-          label={names.length === 1 ? label : `${label}: ${name}`}
+          replace={!missing.includes(name)}
+          label={labelOf(name)}
           testable={names.length === 1 && environment.test.available}
           onDone={setDone}
           {...form}

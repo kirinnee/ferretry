@@ -220,6 +220,25 @@ describe('a login whose key is missing', () => {
     await view.unmount();
   });
 
+  it('says in plain words that the machine is older than the app, when it does not know the save', async () => {
+    const { view, c, paste, button, save } = await page({
+      [LIST]: loginList(glm(['GLM_WORK'])),
+      [HELD]: held(),
+      [FILE]: () => {
+        const message = 'the request body is invalid — body: Unrecognized key: "onlyNew"';
+        throw Object.assign(new Error('x'), { status: 400, code: 'invalid_request', message });
+      },
+    });
+    await paste(KEY);
+    await until(() => !button().disabled, 'Save key, ready');
+    await save();
+    await until(() => c.querySelector('[data-change-refusal]') !== null, 'the refusal');
+    expect(c.querySelector('[data-change-refusal]')?.textContent).toBe(
+      'Ferretry on this machine is older than this app, so the key was not saved. Update it there, or add the key as GLM_WORK in Settings › Secrets.',
+    );
+    await view.unmount();
+  });
+
   it('asks again, and sends nothing, when the box was emptied while it looked', async () => {
     const calls: Call[] = [];
     let answer = (): void => undefined;
@@ -328,7 +347,11 @@ describe('a login whose key is missing', () => {
       [HELD]: held(),
       [FILE]: (call: Call) => {
         if ((call.body as { name: string }).name === 'GLM_WORK') return {};
-        throw Object.assign(new Error('x'), { status: 400, code: 'bad', message: 'The body is not understood' });
+        throw Object.assign(new Error('x'), {
+          status: 400,
+          code: 'invalid_request',
+          message: 'The body is not understood',
+        });
       },
     });
     const send = async (name: string) => {
