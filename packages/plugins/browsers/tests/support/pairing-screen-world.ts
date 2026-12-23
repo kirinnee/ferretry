@@ -165,7 +165,7 @@ export function pairingScreenWorld(): PairingScreenWorld {
         if (url.pathname === '/swap')
           return html(
             '',
-            `<p id="o">outer</p>${'<div>filler</div>'.repeat(4_000)}<iframe id="f" src="/plain"></iframe><script>
+            `<p id="o">outer</p><iframe id="f" src="/plain"></iframe><script>
           let shown = false;
           setInterval(() => { shown = !shown; document.getElementById('f').src = shown ? '/pair' : '/plain'; }, 60);
         </script>`,
