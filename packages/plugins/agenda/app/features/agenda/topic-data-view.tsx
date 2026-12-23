@@ -16,7 +16,7 @@ import type { DataColumn, DataTable, ViewSpec } from '../../lib/topic-data.ts';
 import { boardOf, timelineOf } from '../../lib/topic-data-models.ts';
 import { findView, type PageTab, readDataPage } from '../../lib/topic-pages.ts';
 import { WorkProse } from '../../shell.ts';
-import { TopicChart } from './topic-chart.tsx';
+import { chartFits, TopicChart } from './topic-chart.tsx';
 
 /** The key of the plain table every data page also has: never an id an author can write (ids have no colon). */
 const PLAIN_TABLE = ':table';
@@ -112,6 +112,7 @@ function Board({ table, view }: { readonly table: DataTable; readonly view: Extr
               <Cell text={card.title} />
               {card.lines.map(line => (
                 <small key={line.column}>
+                  <span className="fy-data__card-name">{`${table.columns[line.column]?.name ?? ''}: `}</span>
                   <Cell text={line.text} />
                 </small>
               ))}
@@ -172,7 +173,14 @@ function DrawnView({ table, view }: { readonly table: DataTable; readonly view: 
     case 'timeline':
       return <Timeline table={table} view={view} />;
     case 'chart':
-      return <TopicChart table={table} view={view} />;
+      return chartFits(table, view) ? (
+        <TopicChart table={table} view={view} />
+      ) : (
+        <>
+          <p className="fy-topic__muted">The numbers are too long for a chart.</p>
+          <Rows caption={`${view.title}, as a table`} shown={allColumns(table)} table={table} />
+        </>
+      );
   }
 }
 

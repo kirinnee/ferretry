@@ -7,8 +7,8 @@
  * text that has to go in it (`room`, a generous width per character at the drawing's own font size, which scales with the drawing),
  * the axis numbers get the width of the longest number, the end of a line gets the width of its label, a bar is as long as what is
  * left once its value has its room, a category name wraps onto more lines. If a label cannot hold even then (a series name longer
- * than the drawing), the series name is left out of it and the legend names the series. Every text box was measured against its drawing
- * in a real Chrome at 390 and 1280 px (light and dark) with a long series name and a 6-digit value: see the pull request.
+ * than the drawing), the series name is left out of it and the legend names the series. A label's room comes from its own text (a generous
+ * width per character) and a test holds every label inside the drawing; a number too long for any label is not drawn: the table shows it.
  *
  * Readable without colour: every mark carries its value as text, from two series on each value also says which series it is, and
  * the lines differ in their dashes as well as their colour. A table of the same rows is one tap away (the view's own switch).
@@ -176,6 +176,13 @@ function Line({ model, layout }: { readonly model: ChartModel; readonly layout: 
   );
 }
 
+/** Whether the chart can be drawn with every number whole: a number too long for its label is never cut, the table shows it instead. */
+export const chartFits = (table: DataTable, view: ChartView): boolean => {
+  const model = chartOf(table, view);
+  if ((model.series[0]?.points.length ?? 0) === 0) return true;
+  return (model.shape === 'bars' ? barsLayout(model) : lineLayout(model)).fits;
+};
+
 export function TopicChart({ table, view }: { readonly table: DataTable; readonly view: ChartView }) {
   const model = chartOf(table, view);
   const total = model.series[0]?.points.length ?? 0;
@@ -202,6 +209,9 @@ export function TopicChart({ table, view }: { readonly table: DataTable; readonl
       )}
       {model.shape === 'bars' && total > MAX_MARKS ? (
         <p className="fy-topic__muted">{`The picture shows the first ${String(MAX_MARKS)} of ${String(total)} rows; the table has them all.`}</p>
+      ) : null}
+      {view.unlisted > 0 ? (
+        <p className="fy-topic__muted">{`Only the first ${String(model.series.length)} of ${String(model.series.length + view.unlisted)} columns of numbers are drawn; name the ones you want with columns: [...] in the view.`}</p>
       ) : null}
       {model.left > 0 ? (
         <p className="fy-topic__muted">{`${String(model.left)} ${model.left === 1 ? 'row has' : 'rows have'} no date or number to place ${model.left === 1 ? 'it' : 'them'} by and ${model.left === 1 ? 'is' : 'are'} not on the line; the table has ${model.left === 1 ? 'it' : 'them'}.`}</p>

@@ -244,3 +244,7 @@
   color: var(--muted);
   font-size: var(--text-sm);
 }
+
+.fy-data__card-name {
+  color: var(--muted);
+}

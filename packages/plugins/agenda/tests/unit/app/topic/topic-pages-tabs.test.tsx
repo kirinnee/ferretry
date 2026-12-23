@@ -303,7 +303,7 @@ describe('read 1: keys, a broken page, the choice that stays on its own page', (
     const world = worldWith([{ id: 'flow', title: 'Flow', type: 'data', body: BOARD }]);
     const root = await draw(world, { tab: 'page:flow' });
     const cells = () => [...root.querySelectorAll('.fy-data__card small')].map(each => each.textContent);
-    expect(cells()).toEqual(['2', '2']);
+    expect(cells()).toEqual(['X: 2', 'Y: 2']);
     world.topic = topicRead({
       etag: 'e2',
       topic: {
@@ -313,7 +313,23 @@ describe('read 1: keys, a broken page, the choice that stays on its own page', (
     });
     await interact(() => world.changed());
     await spin();
-    expect(cells()).toEqual(['3', '2']);
+    expect(cells()).toEqual(['X: 3', 'Y: 2']);
+  });
+
+  it('shows the table and one sentence when the numbers are too long for the chart', async () => {
+    const long =
+      '| Day | A | B |\n| --- | --: | --: |\n| 2026-12-01 | 244444444444 | 1 |\n| 2026-12-02 | 244444444445 | 2 |\n\n```views\n- id: c\n  as: chart\n  columns: [A, B]\n```\n';
+    const root = await draw(worldWith([{ id: 'big', title: 'Big', type: 'data', body: long }]), { tab: 'page:big' });
+    expect(root.textContent).toContain('The numbers are too long for a chart.');
+    expect(root.querySelector('.fy-data__svg')).toBeNull();
+    expect(root.textContent).toContain('244444444445');
+  });
+
+  it('says when only the first four columns of numbers are drawn', async () => {
+    const wide =
+      '| W | A | B | C | D | E |\n| --- | --: | --: | --: | --: | --: |\n| x | 1 | 2 | 3 | 4 | 5 |\n| y | 2 | 3 | 4 | 5 | 6 |\n\n```views\n- id: c\n  as: chart\n```\n';
+    const root = await draw(worldWith([{ id: 'wide', title: 'Wide', type: 'data', body: wide }]), { tab: 'page:wide' });
+    expect(root.textContent).toContain('Only the first 4 of 5 columns of numbers are drawn');
   });
 
   it('says that a page cannot be read when the view asked for may be in it', async () => {

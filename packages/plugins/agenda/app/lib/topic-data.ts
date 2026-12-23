@@ -63,6 +63,8 @@ export type ViewSpec =
       readonly label: number;
       readonly series: readonly number[];
       readonly unit: string;
+      /** Columns of numbers left out because the view named none and a chart draws four: the page says so. */
+      readonly unlisted: number;
     });
 
 export type DataPageRead =
@@ -448,15 +450,12 @@ const resolveViews = (raws: readonly RawView[], table: DataTable): readonly View
       }
       default: {
         const label = column('label', 0) as number;
-        const listed =
-          columnList('columns') ??
-          table.columns
-            .flatMap((each, at) =>
-              at !== label && (each.kind === 'number' || (table.rows.length === 0 && each.kind === 'empty'))
-                ? [at]
-                : [],
-            )
-            .slice(0, MAX_SERIES);
+        const named = columnList('columns');
+        const candidates = table.columns.flatMap((each, at) =>
+          at !== label && (each.kind === 'number' || (table.rows.length === 0 && each.kind === 'empty')) ? [at] : [],
+        );
+        const listed = named ?? candidates.slice(0, MAX_SERIES);
+        const unlisted = named === undefined ? candidates.length - listed.length : 0;
         const line = raw.values.get('columns')?.line ?? raw.line;
         if (listed.length === 0)
           return bad(line, `the chart "${id}" has no column of numbers to draw (name them:  columns: [A, B]).`);
@@ -468,7 +467,7 @@ const resolveViews = (raws: readonly RawView[], table: DataTable): readonly View
               line,
               `"${(table.columns[at] as DataColumn).name}" is not a column of numbers, so a chart cannot draw it.`,
             );
-        return { ...base, as: 'chart', label, series: listed, unit: (text('unit') ?? '').trim() } as const;
+        return { ...base, as: 'chart', label, series: listed, unit: (text('unit') ?? '').trim(), unlisted } as const;
       }
     }
   });

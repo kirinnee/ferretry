@@ -52,6 +52,7 @@ export const wrapWords = (text: string, chars: number): readonly string[] => {
  * A mark with no series name is NUMBERED ("2: 239000 ms") and the legend carries the same number, so no mark is told apart by colour alone.
  */
 const LEAST_PLOT = 150;
+const LEAST_BARS = 40;
 interface Marks {
   readonly texts: readonly string[];
   readonly numbered: boolean;
@@ -133,6 +134,8 @@ export interface LineLayout {
   readonly numbered: boolean;
   /** The unit is too long to stand beside every number: the chart says it once, above. */
   readonly unitAbove: boolean;
+  /** False when even the shortest label leaves the plot less than its least width: a number would be cut, so the chart is not drawn. */
+  readonly fits: boolean;
 }
 
 export const lineLayout = (model: ChartModel): LineLayout => {
@@ -152,9 +155,10 @@ export const lineLayout = (model: ChartModel): LineLayout => {
   const values = lasts.map(end => (end === undefined ? undefined : String(end.value)));
   // The first step whose labels leave the plot its least width.
   const steps = ([0, 1, 2] as const).map(level => marksFor(names, values, model.unit, Math.floor(W * 0.38), level));
-  const marks =
-    steps.find(each => W - left - (widest(each.texts.filter((_, at) => lasts[at] !== undefined)) + 12) >= LEAST_PLOT) ??
-    (steps.at(-1) as Marks);
+  const roomLeft = (each: Marks): number =>
+    W - left - (widest(each.texts.filter((_, at) => lasts[at] !== undefined)) + 12);
+  const found = steps.find(each => roomLeft(each) >= LEAST_PLOT);
+  const marks = found ?? (steps.at(-1) as Marks);
   const texts = marks.texts.map((text, at) => (lasts[at] === undefined ? '' : text));
   const right = widest(texts) + 12;
   const plot = Math.max(LEAST_PLOT, W - left - right);
@@ -188,6 +192,7 @@ export const lineLayout = (model: ChartModel): LineLayout => {
     ),
     numbered: marks.numbered,
     unitAbove: marks.unitAbove,
+    fits: found !== undefined,
   };
 };
 
@@ -214,6 +219,8 @@ export interface BarsLayout {
   readonly step: number;
   readonly numbered: boolean;
   readonly unitAbove: boolean;
+  /** False when even the shortest label leaves the bars less than their least length. */
+  readonly fits: boolean;
 }
 
 export const barsLayout = (model: ChartModel): BarsLayout => {
@@ -248,7 +255,7 @@ export const barsLayout = (model: ChartModel): BarsLayout => {
     (levels.at(-1) as ReturnType<typeof textsAt>);
   const texts = chosen.map(row => row.texts);
   const valueRoom = widest(texts.flat());
-  const barMax = Math.max(40, W - pad - valueRoom - 10);
+  const barMax = Math.max(LEAST_BARS, W - pad - valueRoom - 10);
   const span = model.max - model.min || 1;
   const zero = pad + ((0 - model.min) / span) * barMax;
   const x = (value: number): number => pad + ((value - model.min) / span) * barMax;
@@ -285,5 +292,6 @@ export const barsLayout = (model: ChartModel): BarsLayout => {
     step: BAR + GAP,
     numbered: chosen.some(row => row.numbered),
     unitAbove: any?.unitAbove ?? false,
+    fits: W - pad - valueRoom - 10 >= LEAST_BARS,
   };
 };

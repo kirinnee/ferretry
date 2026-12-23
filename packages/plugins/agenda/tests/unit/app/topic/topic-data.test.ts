@@ -306,14 +306,30 @@ describe('what each view draws', () => {
 
   it('draws a line when the labels are dates or numbers, in the order of the labels, whatever the order of the rows', () => {
     const dated = ok('| Day | N |\n| --- | --- |\n| 2026-12-03 | 3 |\n| 2026-12-01 | 1 |\n| 2026-12-02 | 2 |\n');
-    const model = chartOf(dated.table, { id: 'c', title: 'C', as: 'chart', label: 0, series: [1], unit: '' });
+    const model = chartOf(dated.table, {
+      id: 'c',
+      title: 'C',
+      as: 'chart',
+      label: 0,
+      series: [1],
+      unit: '',
+      unlisted: 0,
+    });
     expect(model.shape).toBe('line');
     expect(model.series[0]?.points.map(point => point.label)).toEqual(['2026-12-01', '2026-12-02', '2026-12-03']);
   });
 
   it('keeps negative values on the scale', () => {
     const negative = ok('| A | N |\n| --- | --- |\n| a | -4 |\n| b | 3 |\n');
-    const model = chartOf(negative.table, { id: 'c', title: 'C', as: 'chart', label: 0, series: [1], unit: '' });
+    const model = chartOf(negative.table, {
+      id: 'c',
+      title: 'C',
+      as: 'chart',
+      label: 0,
+      series: [1],
+      unit: '',
+      unlisted: 0,
+    });
     expect(model.min).toBe(-4);
     expect(model.max).toBe(5);
   });
@@ -507,6 +523,30 @@ describe('the layout of a chart holds every label (read 1, must-fix 1; the guard
   });
 });
 
+describe('read 3: a number too long for its chart is never cut', () => {
+  const page = (cell: string, columns: string): string =>
+    `| Day | A | B |\n| --- | --: | --: |\n| 2026-12-01 | ${cell} | 1 |\n| 2026-12-02 | ${cell} | 2 |\n\n\`\`\`views\n- id: c\n  as: chart\n  columns: [${columns}]\n\`\`\`\n`;
+  const lineOf = (body: string) => {
+    const read = ok(body);
+    return lineLayout(chartOf(read.table, read.views[0] as Extract<(typeof read.views)[number], { as: 'chart' }>));
+  };
+
+  it('12 digits and two series do not fit a line (the table is shown), 12 digits and one series do not either, 8 digits and two do', () => {
+    expect(lineOf(page('244444444444', 'A, B')).fits).toBe(false);
+    expect(lineOf(page('244444444444', 'A')).fits).toBe(false);
+    expect(lineOf(page('24444444', 'A, B')).fits).toBe(true);
+    expect(lineOf(page('1234567', 'A')).fits).toBe(true);
+  });
+
+  it('when a chart fits, no label leaves the drawing', () => {
+    for (const cell of ['1', '12345', '1234567', '123456789']) {
+      const layout = lineOf(page(cell, 'A, B'));
+      if (!layout.fits) continue;
+      for (const end of layout.ends) expect((end?.x ?? 0) + (end?.room ?? 0)).toBeLessThanOrEqual(W);
+    }
+  });
+});
+
 describe('read 2: exact values, long units, quoted commas, 0 rows with many columns', () => {
   const BIG =
     '| Day | N |\n| --- | --: |\n| 2026-12-01 | 1234567 |\n| 2026-12-02 | 12345678 |\n| 2026-12-03 | 240000.5 |\n';
@@ -565,6 +605,7 @@ describe('read 2: exact values, long units, quoted commas, 0 rows with many colu
 
   it('draws a chart with no columns named over 0 rows and many columns: the first four', () => {
     const header = '| W | A | B | C | D | E | F |\n| --- | --- | --- | --- | --- | --- | --- |\n';
-    expect(ok(chartPage(header, '- id: c\n  as: chart')).views[0]).toMatchObject({ series: [1, 2, 3, 4] });
+    expect(ok(chartPage(header, '- id: c\n  as: chart')).views[0]).toMatchObject({ series: [1, 2, 3, 4], unlisted: 2 });
+    expect(ok(chartPage(header, '- id: c\n  as: chart\n  columns: [A, B]')).views[0]).toMatchObject({ unlisted: 0 });
   });
 });
