@@ -430,6 +430,22 @@ describe('a start that waited while only the CPU is busy', () => {
     expect(f.released).toEqual(['a', 'b']);
   });
 
+  test('a rollback is measured against release completion, including time spent in the release', async () => {
+    const f = await cpuLine();
+    f.state.release = async () => {
+      f.state.now += 120_000;
+    };
+    await looks(f, 24);
+    expect(f.released).toEqual(['a']);
+    f.state.release = undefined;
+    f.state.now -= 60_000;
+    await f.tick.run(signal);
+    await looks(f, 23);
+    expect(f.released).toEqual(['a']);
+    await looks(f, 1);
+    expect(f.released).toEqual(['a', 'b']);
+  });
+
   test.each(['success', 'failure', 'throw'] as const)(
     'spacing starts again at release completion (%s)',
     async outcome => {
