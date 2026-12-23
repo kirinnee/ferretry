@@ -1973,7 +1973,7 @@ async function s21(rig: Rig, w: World): Promise<void> {
           60_000,
         );
         await sleep(6000);
-        url = `${APP}${chatPath(chatty)}`;
+        url = `${APP}/d/${m.daemonId}/${chatPath(chatty)}`;
         await w.phone.page.goto(url, { waitUntil: 'domcontentloaded' }).catch(() => undefined);
         await sleep(5000);
       }
@@ -2703,7 +2703,7 @@ async function s28f(rig: Rig, w: World): Promise<void> {
       const switchTo = async (id: string): Promise<void> => {
         const link = w.desk.page.locator(`a[href*="/ferrets/${id}"]`).first();
         if (await link.isVisible().catch(() => false)) await link.click({ timeout: 4000 }).catch(() => undefined);
-        else await w.desk.page.goto(`${APP}${chatPath(id)}`, { waitUntil: 'domcontentloaded' });
+        else await w.desk.page.goto(`${APP}/d/${m.daemonId}/${chatPath(id)}`, { waitUntil: 'domcontentloaded' });
       };
       const typeIn = async (text: string, human: boolean): Promise<void> => {
         await boxClick(w.desk);
