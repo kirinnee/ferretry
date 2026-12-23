@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 
-const STARTING = { state: 'loading', voice: 'none', sentence: 'Starting voice mode…' } as const;
+const STARTING = { state: 'loading', voice: 'none', sentence: 'Starting voice mode…', micStarting: true } as const;
 
 describe('which ferrets are in voice mode', () => {
   test('a ferret starts off, and starting names the machine', () => {
