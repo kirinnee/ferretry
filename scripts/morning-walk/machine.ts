@@ -1992,6 +1992,147 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
       },
     );
 
+  // ── S31b: change the MODEL a runtime starts on (Settings › Model sets, the set's Default), reload, new ferret on it ──────────
+  if (wanted('S31B'))
+    await rig.step(
+      'S31B',
+      `MODEL OF A RUNTIME: change the default of its model set in Settings, reload, a new ferret starts on it, an old one is undisturbed (${STANDIN})`,
+      async api => {
+        const base = `${rig.app}/d/${encodeURIComponent(m.daemonId)}`;
+        const oldId = await rig.startFerret(m, { name: 'Model Before', brief: 'Say hello.' });
+        api.check(await waitReady(rig, m, oldId), `a ferret ${oldId} runs on the old model before the change`);
+        await sleep(5000);
+        const oldBefore = { state: (await rig.ferrets(m)).find(f => f.id === oldId)?.state, bytes: sizeOf(m, oldId) };
+        const argvOf = (id: string): string => {
+          for (const dir of new Glob('/proc/[0-9]*').scanSync({ onlyFiles: false })) {
+            try {
+              const env = readFileSync(`${dir}/environ`, 'utf8');
+              if (!env.includes(`FY_SESSION_ID=${id}\u0000`)) continue;
+              const cmd = readFileSync(`${dir}/cmdline`, 'utf8').split('\u0000').join(' ');
+              if (/standin\.ts|claude/u.test(cmd)) return cmd;
+            } catch {
+              /* gone or not ours */
+            }
+          }
+          return '(no process found)';
+        };
+        const modelArg = (cmd: string): string =>
+          /--model[ =](\S+)/u.exec(cmd)?.[1] ?? '(no --model in the start line)';
+        rig.log(`old ferret start line model: ${modelArg(argvOf(oldId))}`);
+        // a second model in the set (the app's Default list offers only the set's own models)
+        const cur = await rig.api(m, 'GET', '/v1/config/file?path=model-sets/walk-models.yaml');
+        const etag = (JSON.parse(cur.text) as { etag?: string }).etag ?? '';
+        const put = await rig.api(m, 'PUT', '/v1/config/file', {
+          path: 'model-sets/walk-models.yaml',
+          text: 'models:\n  - claude-sonnet-5-5\n  - claude-haiku-5-5\ndefault: claude-sonnet-5-5\n',
+          etag,
+        });
+        rig.log(`model set now has two models: ${put.status} ${put.text.slice(0, 100)}`);
+        // from the runtime row: how far is it to the screen where the model changes?
+        await desk.page.goto(`${base}/settings/runtimes/runtimes`, { waitUntil: 'domcontentloaded' });
+        await sleep(5000);
+        let clicks = 0;
+        await desk.page
+          .getByText('claude-default', { exact: true })
+          .first()
+          .click({ timeout: 6000 })
+          .then(
+            () => clicks++,
+            e => rig.log(`row click: ${String(e).slice(0, 80)}`),
+          );
+        await sleep(3000);
+        await dump(rig, desk, 'runtime detail');
+        const detail = await bodyText(desk);
+        const note =
+          /(From the profile[^.]*\.[^.]*\.?|No model set in this profile[^.]*\.)/u.exec(detail)?.[0] ??
+          '(no model note)';
+        const toModelSets = await desk.page.locator('a[href*="model-sets"], a[href*="modelSets"]').count();
+        api.seen(
+          `runtime row → detail took ${clicks} click; it says about the model: "${note.slice(0, 160)}"; links to Model sets on that page: ${toModelSets}`,
+        );
+        api.picture(await rig.shot(desk, 'S31b-runtime-detail'));
+        await desk.page.goto(`${base}/settings/runtimes/model-sets`, { waitUntil: 'domcontentloaded' });
+        await sleep(5000);
+        await dump(rig, desk, 'model sets page');
+        await desk.page
+          .getByText('walk-models', { exact: false })
+          .first()
+          .click({ timeout: 8000 })
+          .catch(e => rig.log(`set click: ${String(e).slice(0, 80)}`));
+        await sleep(3000);
+        await dump(rig, desk, 'model set open');
+        const box = desk.page.locator('[data-component-field="default"]').first();
+        const native = box.locator('select').first();
+        if (await native.count())
+          await native
+            .selectOption('claude-haiku-5-5', { timeout: 6000 })
+            .catch(e => rig.log(`selectOption: ${String(e).slice(0, 80)}`));
+        else {
+          await box
+            .getByRole('button')
+            .first()
+            .click({ timeout: 6000 })
+            .catch(e => rig.log(`select open: ${String(e).slice(0, 80)}`));
+          await sleep(600);
+          await desk.page
+            .getByRole('option', { name: /haiku/iu })
+            .first()
+            .click({ timeout: 6000 })
+            .catch(e => rig.log(`option click: ${String(e).slice(0, 80)}`));
+        }
+        await sleep(1000);
+        api.picture(await rig.shot(desk, 'S31b-default-chosen'));
+        await desk.page
+          .getByRole('button', { name: /^(Save|Apply|Review)/u })
+          .first()
+          .click({ timeout: 8000 })
+          .catch(e => rig.log(`save: ${String(e).slice(0, 80)}`));
+        await sleep(2500);
+        await dump(rig, desk, 'after save');
+        // a change panel may ask once more
+        await desk.page
+          .getByRole('button', { name: /^(Apply|Confirm|Save|Yes)/u })
+          .first()
+          .click({ timeout: 4000 })
+          .catch(() => undefined);
+        await sleep(3000);
+        await desk.page.reload({ waitUntil: 'domcontentloaded' });
+        await sleep(5000);
+        await desk.page
+          .getByText('walk-models', { exact: false })
+          .first()
+          .click({ timeout: 8000 })
+          .catch(() => undefined);
+        await sleep(3000);
+        const file = await rig.api(m, 'GET', '/v1/config/file?path=model-sets/walk-models.yaml');
+        const stands = /default:\s*claude-haiku-5-5/u.test(file.text);
+        api.check(
+          stands,
+          `after the save the model set file says default claude-haiku-5-5 (${flat(file.text).slice(0, 160)})`,
+        );
+        api.picture(await rig.shot(desk, 'S31b-after-reload'));
+        // a new ferret on that runtime
+        const nu = await rig.startFerret(m, { name: 'Model After', brief: 'Say hello.' });
+        api.check(await waitReady(rig, m, nu), `a new ferret ${nu} starts after the change`);
+        await sleep(4000);
+        const got = modelArg(argvOf(nu));
+        api.seen(`the NEW ferret's program got: ${got}`);
+        api.check(/haiku/u.test(got), `the new ferret starts on claude-haiku-5-5 (got ${got})`);
+        // the old ferret goes on undisturbed
+        const oldAfter = { state: (await rig.ferrets(m)).find(f => f.id === oldId)?.state, bytes: sizeOf(m, oldId) };
+        api.check(
+          oldAfter.state === oldBefore.state && oldAfter.bytes === oldBefore.bytes,
+          `the old ferret is undisturbed (state ${oldBefore.state}→${oldAfter.state}, transcript ${oldBefore.bytes}→${oldAfter.bytes} bytes)`,
+        );
+        api.seen(`the old ferret's program kept: ${modelArg(argvOf(oldId))}`);
+        await rig.sayAs(m, oldId, 'SAY: still here');
+        api.check(
+          await rig.waitFor('old ferret answers', () => /still here/u.test(transcriptOf(m, oldId)), 60_000, 1500),
+          'the old ferret still answers a new message',
+        );
+      },
+    );
+
   // ── END: the first page at 1280 at the end of the run (what does "Spend today" say) ───────────────────────────────────────────
   if (only === undefined || wanted('END'))
     await rig.step('END', `FIRST PAGE AT THE END of the run, 1280: what "Spend today" says (${STANDIN})`, async api => {
