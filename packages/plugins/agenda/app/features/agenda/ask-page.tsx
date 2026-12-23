@@ -440,7 +440,15 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
     setLaterNote(null);
     setLater(held => (held === null ? { at: until ?? new Date(), busy: true } : { ...held, busy: true }));
     try {
-      const outcome = await runtime.answers.give(daemon, subject, snoozeBody(subject, until?.toISOString() ?? null));
+      // An agenda round is put off by its own reply (the round's etag, the owner's time); everything else by the owner's snooze. Undo is an unsnooze in both.
+      const outcome =
+        agenda && readyRound !== undefined && until !== null
+          ? await answerAgendaRound(runtime.client, readyRound, { type: 'later', until: until.toISOString() }).then(
+              () => 'sent' as const,
+            )
+          : await runtime.answers.give(daemon, subject, snoozeBody(subject, until?.toISOString() ?? null));
+      // The round is read again: its etag is what the next Change is sent under.
+      if (agenda) setRoundTurn(turn => turn + 1);
       if (outcome === 'maybe') {
         // Nobody knows it arrived: only a Later the machine confirmed says "Back at"; this one says it is not sure.
         setLaterNote(NOT_SURE);
@@ -454,7 +462,8 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
       snoozing.current = false;
     }
   };
-  const canLater = putOff && !agenda && sendable;
+  /** Only a notice has no clock; an agenda round is put off by its own reply, which needs the round read and open. */
+  const canLater = putOff && sendable && (!agenda || (readyRound !== undefined && roundIsOpen(readyRound)));
   const sure = shown !== undefined && sureOf === shown.version && sendable;
   const closeAsNotNeeded = (): void => {
     if (shown === undefined) return;

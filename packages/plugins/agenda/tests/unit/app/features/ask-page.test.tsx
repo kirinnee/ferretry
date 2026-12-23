@@ -768,7 +768,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(root.querySelector('[data-ask-refused]')).toBeNull();
   });
 
-  it('draws a Later round as its own reply, and offers no generic snooze on an agenda round', async () => {
+  it('draws a Later round as its own reply, and the clock parks an agenda round with its own reply', async () => {
     const later = {
       ...SPEC_ROUND,
       action: { type: 'later' },
@@ -778,13 +778,27 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     const root = await open(table, 'A9');
 
     expect([...root.querySelectorAll('button')].map(button => button.textContent)).not.toContain('In 1 hour');
-    expect(root.querySelector('[data-ask-later]')).toBeNull();
+    expect(root.querySelector('[data-ask-later]')).not.toBeNull();
     await click(root, { text: 'Later' });
 
     expect(answers(table)).toHaveLength(1);
     expect(answers(table)[0]?.body).toEqual({ etag: 'etag-1', reply: { type: 'later' } });
     expect(table.world.daemon.asked.some(each => each.route === 'POST /v1/machine/agenda')).toBe(false);
     expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Sent');
+  });
+
+  it('the clock parks a choice round with the round’s etag and a time, says Back at, and Undo unsnoozes', async () => {
+    const table = setup();
+    let left = 0;
+    const root = await open(table, 'A9', () => {
+      left += 1;
+    });
+    await click(root, '[data-ask-later]');
+    const sent = answers(table)[0]?.body as { etag: string; reply: { type: string; until: string } };
+    expect([sent.etag, sent.reply.type]).toEqual(['etag-1', 'later']);
+    expect(new Date(sent.reply.until).getHours()).toBe(9);
+    expect(left).toBe(0);
+    expect(root.querySelector('[data-ask-later-bar]')?.textContent).toContain('Back at 9:00 AM');
   });
 
   it('answers a got-it round, draws a form in the page, and says when the round cannot be read', async () => {
