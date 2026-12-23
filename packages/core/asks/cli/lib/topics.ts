@@ -61,9 +61,14 @@ export class TopicsController {
     private readonly owner = true,
   ) {}
 
-  async newTopic(file: string | undefined): Promise<void> {
+  async newTopic(file: string | undefined, distinct = false, reason?: string): Promise<void> {
     const document = await this.#document(file, 'topic new --file <path | ->');
-    const wrapped = wrap(document, 'topic');
+    if (distinct && (reason === undefined || reason.trim() === ''))
+      throw new Error('--new needs --reason "<why this is a different topic>"');
+    if (!distinct && reason !== undefined) throw new Error('--reason goes with --new');
+    const wrapped: unknown = distinct
+      ? { ...(wrap(document, 'topic') as object), newItem: { reason: (reason as string).trim() } }
+      : wrap(document, 'topic');
     this.#made('topic', await this.#send('POST /v1/topics', this.#parse(TopicCreateSchema, wrapped, file)));
   }
 

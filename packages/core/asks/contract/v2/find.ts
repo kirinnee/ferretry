@@ -84,6 +84,8 @@ export const AskRowSchema = z.strictObject({
   raiser: z.string().min(1).max(128).optional(),
   at: z.string(),
   summary: z.string().max(200).optional(),
+  /** Only on an open notice: the ferret finished it and it waits for the owner's Got it (read from its last version row). `answered`: he had answered the question. */
+  finished: z.strictObject({ answered: z.boolean() }).optional(),
   /** Present (`true`) only on a ferret's wait on a permission prompt or harness dialog: its chat draws that card itself (`isHarnessPromptKey`). */
   harnessPrompt: z.literal(true).optional(),
   /** With `harnessPrompt`: which card its chat draws (`harnessPromptKindOfKey`). */

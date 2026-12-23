@@ -25,6 +25,10 @@ export interface AgendaAddOptions
   readonly bodyFile?: string;
   /** `--offer-close`: the owner's tap may also close the task the item belongs to. */
   readonly offerClose?: boolean;
+  /** `--new`: this is a different question from a near open item; needs `--reason`. */
+  readonly newItem?: boolean;
+  /** `--reason`: why it is different (with `--new`). */
+  readonly reason?: string;
 }
 
 /** Flags that resolve an item. */
@@ -32,6 +36,8 @@ export interface AgendaResolveOptions extends AgendaCommandOptions, AnswerFlags 
   readonly note?: string;
   /** `done --reason`: why a question the owner has not answered is closed (recorded as the note). */
   readonly reason?: string;
+  /** `done --result`: what came out; the item becomes this and a Got it. */
+  readonly result?: string;
 }
 
 /** Flags that snooze an item: exactly one of them. */
