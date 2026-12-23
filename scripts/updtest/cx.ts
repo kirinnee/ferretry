@@ -1,0 +1,157 @@
+/**
+ * cx.ts <tree> — S17: the REAL Codex program (pinned 0.170.0, no login) against a made-up model server, started through the daemon of <tree>
+ * (`bun fyd.ts`), by `fy new` and POST /v1/ferrets, in each permission mode (config/harness-codex.yaml permissionMode skip|auto) and each session
+ * mode, first prompt "hi". SEEN = the first turn was typed, the model server saw "hi", and its reply stands in the transcript.
+ * Run inside a run folder: UT_ROOT=<folder> (see run-codex-proof.sh). Prints a table; exit 1 when any row is not SEEN.
+ */
+import { chmodSync, existsSync, mkdirSync, symlinkSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { BIN, HOME, LOGS, PROJ, USER_HOME, call, fy, prepWorld, say, sleep, startDaemon, stopDaemon, TREES } from './lib.ts';
+
+const tree = process.argv[2] ?? '';
+if (tree === '' || !existsSync(TREES[tree] as string)) throw new Error(`usage: cx.ts <treeKey>; no worktree for '${tree}'`);
+const codexBinary = process.env.CODEX_SIT_BINARY ?? join(process.env.HOME ?? '', '.cache/ferretry/codex/0.170.0/codex');
+if (!existsSync(codexBinary)) throw new Error(`the pinned Codex is missing: ${codexBinary}`);
+
+// ── the made-up model server (the shape protocol-turns.test.ts serves): every request gets one streamed reply
+const REPLY = 'SYNTHETIC-REPLY-HI';
+const prompts: string[] = [];
+const model = Bun.serve({
+  hostname: '127.0.0.1',
+  port: 0,
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (request.method !== 'POST') return new Response('{}', { headers: { 'content-type': 'application/json' } });
+    const body = (await request.json().catch(() => ({}))) as { input?: unknown[] };
+    prompts.push(JSON.stringify(body.input ?? []));
+    const n = prompts.length;
+    const item = { type: 'message', id: `msg-${n}`, role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: REPLY, annotations: [] }] };
+    const response = { id: `response-${n}`, object: 'response', created_at: 1, model: 'fake-model', status: 'completed', output: [item], usage: { input_tokens: 10, output_tokens: 2, total_tokens: 12 } };
+    say(`model server: POST ${url.pathname} (#${n})`);
+    return new Response(
+      new ReadableStream({
+        start(controller) {
+          const emit = (event: Record<string, unknown>): void => controller.enqueue(new TextEncoder().encode(`event: ${String(event.type)}\ndata: ${JSON.stringify(event)}\n\n`));
+          emit({ type: 'response.created', response: { ...response, status: 'in_progress', output: [] } });
+          emit({ type: 'response.output_item.added', output_index: 0, item: { ...item, status: 'in_progress', content: [] } });
+          emit({ type: 'response.output_text.delta', item_id: item.id, output_index: 0, content_index: 0, delta: REPLY });
+          emit({ type: 'response.output_item.done', output_index: 0, item });
+          emit({ type: 'response.completed', response });
+          controller.close();
+        },
+      }),
+      { headers: { 'content-type': 'text/event-stream' } },
+    );
+  },
+});
+say(`model server on 127.0.0.1:${model.port}; pinned Codex ${codexBinary}`);
+
+prepWorld();
+const codexHome = join(USER_HOME, '.codex');
+mkdirSync(codexHome, { recursive: true, mode: 0o700 });
+writeFileSync(
+  join(codexHome, 'config.toml'),
+  `model = "fake-model"
+model_provider = "fake"
+check_for_update_on_startup = false
+[model_providers.fake]
+name = "fake"
+base_url = "http://127.0.0.1:${model.port}/v1"
+wire_api = "responses"
+[analytics]
+enabled = false
+[features]
+plugins = false
+apps = false
+responses_websockets = false
+responses_websockets_v2 = false
+[tui]
+screen_reader_detection_done = true
+[projects.${JSON.stringify(PROJ)}]
+trust_level = "trusted"
+`,
+);
+// A host sign-in the import can see: a made-up key, never a real login.
+writeFileSync(join(codexHome, 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'synthetic-not-a-real-key' }), { mode: 0o600 });
+if (!existsSync(join(BIN, 'codex'))) symlinkSync(codexBinary, join(BIN, 'codex'));
+chmodSync(join(BIN, 'codex'), 0o755);
+
+const rows: { how: string; perm: string; id: string; started: string; typed: string; reply: string; state: string; verdict: string; note: string }[] = [];
+let code = 0;
+const up = await startDaemon('cx', tree);
+if (!up.ready) {
+  say(`DAEMON DID NOT START: see ${up.log}`);
+  model.stop(true);
+  process.exit(2);
+}
+const scan = fy(tree, ['runtime', 'scan', '--json']);
+say(`runtime scan: ${scan.out.slice(0, 300)}`);
+const link = fy(tree, ['runtime', 'link', 'codex', '--yes', '--name', 'cx-host']);
+say(`runtime link codex -> ${link.code}: ${(link.out + link.err).trim().slice(0, 300)}`);
+const rts = fy(tree, ['runtime', 'ls']);
+say(`runtimes:\n${rts.out.trim().slice(0, 800)}`);
+const runtime = /\bcx-host\b/u.test(rts.out) ? 'cx-host' : (/(codex[-\w]*)/u.exec(rts.out)?.[1] ?? 'cx-host');
+
+const setPermission = async (perm: 'skip' | 'auto'): Promise<void> => {
+  const cur = await call('GET', '/v1/config/file?path=harness-codex.yaml');
+  const put = await call('PUT', '/v1/config/file', { path: 'harness-codex.yaml', text: `permissionMode: ${perm}\n`, etag: cur.json?.etag ?? '' });
+  say(`permissionMode ${perm}: HTTP ${put.status}`);
+  if (put.status >= 300) say(put.text.slice(0, 300));
+  await call('POST', '/v1/config/confirm', {}).catch(() => undefined);
+};
+
+const transcriptText = (id: string): string => {
+  const t = fy(tree, ['transcript', id, '--json', '--limit', '50']);
+  return t.out;
+};
+
+const attempt = async (how: string, perm: string, start: () => Promise<{ id: string; status: string; note: string }>): Promise<void> => {
+  const before = prompts.length;
+  const s = await start();
+  let state = '-';
+  let typed = false;
+  let reply = false;
+  if (s.id !== '') {
+    for (let i = 0; i < 90; i++) {
+      await sleep(1000);
+      const f = await call('GET', `/v1/ferrets/${s.id}`);
+      state = String(f.json?.state ?? '-');
+      typed = prompts.slice(before).some(p => /\bhi\b/u.test(p));
+      reply = transcriptText(s.id).includes(REPLY);
+      if (reply) break;
+      if (state === 'failed' || state === 'ended' || state === 'stopped') break;
+    }
+  }
+  const verdict = reply ? 'SEEN' : 'NOT SEEN';
+  if (!reply) code = 1;
+  rows.push({ how, perm, id: s.id.slice(-6), started: s.status, typed: typed ? 'yes' : 'no', reply: reply ? 'yes' : 'no', state, verdict, note: s.note.slice(0, 200) });
+  say(`${verdict}  ${how} perm=${perm}: start ${s.status}, model saw 'hi': ${typed}, reply in chat: ${reply}, state ${state} ${s.note.slice(0, 160)}`);
+};
+
+let n = 0;
+for (const perm of ['skip', 'auto'] as const) {
+  await setPermission(perm);
+  const folder = PROJ;
+  await attempt('POST /v1/ferrets mode=auto prompt=hi', perm, async () => {
+    const r = await call('POST', '/v1/ferrets', { folder, harness: 'codex', mode: 'auto', runtime, name: `CxPost${perm}A${n++}`, prompt: 'hi' });
+    return { id: String(r.json?.id ?? ''), status: `HTTP ${r.status}`, note: r.status >= 300 ? r.text : '' };
+  });
+  await attempt('POST /v1/ferrets mode=interactive prompt=hi', perm, async () => {
+    const r = await call('POST', '/v1/ferrets', { folder, harness: 'codex', mode: 'interactive', runtime, name: `CxPost${perm}I${n++}`, prompt: 'hi' });
+    return { id: String(r.json?.id ?? ''), status: `HTTP ${r.status}`, note: r.status >= 300 ? r.text : '' };
+  });
+  await attempt('fy new --mode auto "hi"', perm, async () => {
+    const r = fy(tree, ['new', '--runtime', runtime, '--mode', 'auto', '--name', `CxNew ${perm} ${n++}`, '--allow-scratch', '--json', 'hi']);
+    const id = /"id"\s*:\s*"([^"]+)"/u.exec(r.out)?.[1] ?? /\b(m[0-9a-z]{7}-[0-9a-f]{8})\b/u.exec(r.out + r.err)?.[1] ?? '';
+    return { id, status: `exit ${r.code}`, note: (r.out + r.err).replace(/\s+/gu, ' ').slice(0, 200) };
+  });
+}
+
+console.log('\nCODEX PROOF (real Codex 0.170.0, made-up model server, no login) on tree ' + tree);
+console.log('start path | permissionMode | ferret | start | model saw "hi" | reply in chat | state | verdict | note');
+for (const r of rows) console.log(`${r.how} | ${r.perm} | ${r.id} | ${r.started} | ${r.typed} | ${r.reply} | ${r.state} | ${r.verdict} | ${r.note}`);
+console.log(`\nVERDICT: ${code === 0 ? 'all SEEN' : 'FAULT REPRODUCED: ' + rows.filter(r => r.verdict !== 'SEEN').length + ' of ' + rows.length + ' not seen'}; daemon log ${LOGS} and ${HOME}/logs/fyd.log`);
+const down = await stopDaemon('SIGTERM');
+say(`stopped: ${JSON.stringify(down)}`);
+model.stop(true);
+process.exit(code);
