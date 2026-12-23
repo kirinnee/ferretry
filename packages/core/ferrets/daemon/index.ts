@@ -314,7 +314,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   kernel.jobs.add({
     id: 'ferrets.reattach-panes',
     schedule: { onceAfterStart: true },
-    run: async () => {
+    run: async signal => {
       await ready();
       // The panes that attached: each is given its lost first task (if it lost one) AFTER the whole loop, on its own, so a pane
       // that is not ready (its readiness wait is bounded by the harness, about 27 s, and a parked Codex waits longer) never holds
@@ -349,7 +349,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       // Each recovery is its own detached run in the ferret's own lifecycle lane; a failure is caught and said, per ferret.
       for (const [ferret, runner] of attachedPanes)
         void sessionFiles.serial
-          .run(ferret, async () => await service.recoverFirstTurn(ferret, runner))
+          .run(ferret, async () => await service.recoverFirstTurn(ferret, runner, () => signal.aborted))
           .then(
             recovered => logFirstTaskRecovery(log, ferret, recovered),
             () => logFirstTaskRecovery(log, ferret, 'failed'),

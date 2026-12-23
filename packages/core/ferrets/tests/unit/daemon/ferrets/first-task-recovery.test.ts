@@ -66,6 +66,18 @@ describe('recoverFirstTurn: the service decides, the ledger admits', () => {
     expect(w.runner.deliveries).toHaveLength(typed);
   });
 
+  test('a daemon that is stopping never starts the typing, so a stop cannot leave the first task begun and untyped', async () => {
+    const w = await world();
+    const id = await working(w);
+    const typed = w.runner.deliveries.length;
+    answering(w, { standing: 'unclaimed', prompt: 'Build the thing.', instruction: POINTER }, 'perform');
+    expect(await w.service.recoverFirstTurn(id, w.runner, () => true)).toBe('stopping');
+    expect(w.runner.deliveries).toHaveLength(typed);
+    // The same ferret, the daemon not stopping: typed.
+    expect(await w.service.recoverFirstTurn(id, w.runner, () => false)).toBe('typed');
+    expect(w.runner.deliveries).toHaveLength(typed + 1);
+  });
+
   test('a first turn the admission refuses is reported failed and types nothing', async () => {
     const w = await world();
     const id = await working(w);
@@ -93,7 +105,7 @@ describe('recoverFirstTurn: the service decides, the ledger admits', () => {
     const id = await working(w);
     const typed = w.runner.deliveries.length;
     answering(w, undefined);
-    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('unreadable');
+    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('no-task');
     (w.ports as { session: unknown }).session = {
       ...w.ports.session,
       firstTurnRecovery: async () => {
@@ -204,7 +216,9 @@ describe('the line a restart says about a lost first task', () => {
       'too-old',
       'not-first',
       'unreadable',
+      'stopping',
       'settled',
+      'no-task',
       'skipped',
     ] as const)
       logFirstTaskRecovery(log, id, outcome);
@@ -215,8 +229,9 @@ describe('the line a restart says about a lost first task', () => {
       'info:too-old',
       'info:not-first',
       'warn:unreadable',
+      'info:stopping',
     ]);
     expect(said.every(line => (line.fields as { ferret: string }).ferret === id)).toBe(true);
-    expect(new Set(said.map(line => line.message)).size).toBe(6);
+    expect(new Set(said.map(line => line.message)).size).toBe(7);
   });
 });
