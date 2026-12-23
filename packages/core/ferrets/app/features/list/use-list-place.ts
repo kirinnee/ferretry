@@ -90,6 +90,7 @@ export function useListPlace(element: HTMLElement | null, machine: string | unde
       page,
       onEnd: reason => {
         holding.current = false;
+        delete element.dataset.listPlace;
         // Written ONCE when the hold ends (quiet, patience, the reader), so a tap on a row stores the list first and the chat after it.
         // A list taken away is not where the reader left it.
         if (reason !== 'away' && element.isConnected && element.scrollHeight > element.clientHeight)
@@ -97,6 +98,8 @@ export function useListPlace(element: HTMLElement | null, machine: string | unde
       },
       onStart: () => {
         holding.current = true;
+        // A state anyone can wait for (a test, a screen reader's tooling): the list is still being put back.
+        element.dataset.listPlace = 'holding';
       },
     });
   }, [element, slot, machine]);

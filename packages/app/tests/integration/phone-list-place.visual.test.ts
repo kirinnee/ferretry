@@ -8,7 +8,7 @@
  *   - a chat from a link, then its neighbours (the first return puts the ferret in sight, every later one keeps that place).
  * The put-back's own rules (a list that got shorter, a changed list, the end for sure) are unit cases (`putBack()`, no browser).
  *
- * Every wait is for a STATE (the list at rest: its offset and height unchanged for 30 frames), never for a longer time: under load a
+ * Every wait is for a STATE (the put-back over, and the list at rest: its offset and height unchanged for 30 frames), never for a longer time: under load a
  * wheel's smooth scroll is still running after a fixed wait, and "before" would be measured too early.
  */
 import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
@@ -109,9 +109,16 @@ const viaMenu = async (tab: Page): Promise<void> => {
   await tab.locator('.fy-drawer--overlay a[href$="/ferrets"]').first().click();
 };
 
-/** Back on the list page: drawn, and at rest. */
+/** Back on the list page: drawn, the put-back over (the list says so: `data-list-place` is `holding` while it holds), and at rest. */
 const back = async (tab: Page): Promise<void> => {
   await ready(tab);
+  await tab.waitForFunction(
+    () => document.querySelector('.fy-sbar__list')?.getAttribute('data-list-place') !== 'holding',
+    undefined,
+    {
+      timeout: 15_000,
+    },
+  );
   await rest(tab);
 };
 
