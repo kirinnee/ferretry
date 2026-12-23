@@ -72,7 +72,16 @@ DROP or RENAME, so the format step does not cover it. The one other door is `ser
   list differs in other ways): it is not covered and stays untouched.
 - The proof is the plugin's test: a file built from `list` with rows in every table opens, keeps every row and takes the new
   value; a failing `rebuild` leaves it whole; a file of the current list opens untouched. Example: Loops (`LOOPS_EARLIER`,
-  `round_runs` gained `'completed'` in 8fa129e0df; the earlier list is the build at 784048c8f9).
+  `round_runs` gained `'completed'` in 8fa129e0df; the earlier list is the build at 784048c8f9, written out in
+  `schema-earlier.ts`).
+- A `rebuild` is **trusted**: its statements run as written (a DROP TABLE among them), because plugins are compiled in. The
+  plugin's own tests are the guard, so they must include (1) the fixture test (rows in every table, every nullable column set,
+  the rebuilt file equal to a fresh one) and (2) a wiring test that opens the plugin's REAL worker module on such a file: a
+  worker that forgets `earlier` is the damaged file again, and a unit test that calls `openSchema` directly cannot see it
+  (`earlier-wiring.test.ts`).
+- A later append to the plugin list is safe: the stamped hash is the current list's prefix of `list.length` statements, so the
+  tail builds the appended statement. Never cut or edit `list` to make a test pass: that would mark an old file current
+  without the table.
 
 ## What a step failing looks like
 
