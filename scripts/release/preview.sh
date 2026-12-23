@@ -204,7 +204,7 @@ live_app() {
     ((attempt == 1)) || sleep "${PREVIEW_POLL_SECONDS:-12}"
     dir="$(mktemp -d)"
     for file in release-manifest.json release-manifest.sig; do
-      curl --fail --silent --show-error --max-time 30 --header 'Cache-Control: no-cache' --output "${dir}/${file}" \
+      curl --fail --silent --show-error --connect-timeout 10 --max-time 30 --header 'Cache-Control: no-cache' --output "${dir}/${file}" \
         "${origin}/${file}?publish=${GITHUB_RUN_ID:-0}-${attempt}-$(date +%s%N)" || break
     done
     live=''
