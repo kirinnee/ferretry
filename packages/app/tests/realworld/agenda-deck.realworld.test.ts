@@ -201,6 +201,37 @@ test('a real touch drag sorts the deck', async () => {
   expect(await stateOf('p')).toEqual({ applied: 0, open: true });
 });
 
+test('an item rewritten in the middle of a drag sends nothing', async () => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+  await raise('r', 'Which snack for the trip', opts('Apples', 'Pears', 'Plums'));
+  await page.goto(agendaUrl());
+  await page.locator('[data-sort-quickly]').waitFor({ timeout: 90_000 });
+  await page.locator('[data-sort-quickly]').click();
+  await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
+  // Next, Next, Next: the three items left over from the first test, then the new one.
+  for (let step = 0; step < 8 && (await title()) !== 'Which snack for the trip'; step += 1) {
+    await page.locator('[data-deck-next]').click();
+    await sleep(700);
+  }
+  expect(await title()).toBe('Which snack for the trip');
+  // The finger goes down and moves right; meanwhile the ferret rewrites the question under it.
+  await drag(BODY, 200, 0, false);
+  const edited = await asTalk('POST', `/v1/ferrets/${TALK_FERRET}/agenda`, {
+    action: 'edit',
+    id: ids.r,
+    ask: opts('Figs', 'Dates', 'Grapes'),
+  });
+  expect(edited.status).toBe(200);
+  await page.locator('[data-answer="choice-2"]').filter({ hasText: 'Grapes' }).waitFor({ timeout: 30_000 });
+  await touch('touchEnd');
+  await sleep(1_000);
+  expect(await page.locator('[data-deck-undo]').count()).toBe(0);
+  expect(await title()).toBe('Which snack for the trip');
+  await sleep(7_000);
+  expect(await stateOf('r')).toEqual({ applied: 0, open: true });
+});
+
 for (const size of [
   { name: 'fold', width: 720, height: 900, touch: true },
   { name: '1280', width: 1280, height: 800, touch: false },

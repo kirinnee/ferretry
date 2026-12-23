@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'bun:test';
+import { yesNoOrder } from '@ferretry/core-asks/contract';
 import type { AskRow } from '../../../contract/index.ts';
 import { arrivals, deckOrder, keepOpen, openDeck } from '../../../app/features/deck/deck-order.ts';
 import { intentOf, isTouch, lockOf, swipeThreshold } from '../../../app/features/deck/swipe-gesture.ts';
 import {
   type DeckFacts,
   directionOfKey,
+  resolveSwipe,
+  snapshotOf,
   swipeBlocked,
   swipeKind,
   swipeMap,
@@ -24,8 +27,11 @@ describe('the order of the deck', () => {
     expect(deckOrder(rows).map(x => String(x.id))).toEqual(['c', 'b', 'a', 'd']);
     expect(openDeck(rows).map(String)).toEqual(['c', 'b', 'a', 'd']);
   });
-  it('drops what was answered elsewhere and offers what arrived after', () => {
-    expect(keepOpen(['c', 'b', 'a'].map(ask), [{ id: ask('a') }, { id: ask('c') }]).map(String)).toEqual(['c', 'a']);
+  it('drops what was answered elsewhere, keeps what this device itself is answering, and offers what arrived after', () => {
+    const deck = ['c', 'b', 'a'].map(ask);
+    expect(keepOpen(deck, [{ id: ask('a') }, { id: ask('c') }]).map(String)).toEqual(['c', 'a']);
+    // `b` was hidden by this device's own button: the card stays until the machine has the answer.
+    expect(keepOpen(deck, [{ id: ask('a') }], new Set(['b'])).map(String)).toEqual(['b', 'a']);
     expect(
       arrivals([ask('a')], [r('a', 1, '2026-12-23T10:00:00Z'), r('z', 2, '2026-12-23T12:00:00Z')]).map(x =>
         String(x.id),
@@ -34,75 +40,90 @@ describe('the order of the deck', () => {
   });
 });
 
-const answers = (...labels: string[]) => labels.map((label, i) => ({ key: `k${i}`, label, needsText: false }));
+const answers = (...labels: string[]) =>
+  labels.map((label, i) => ({ key: `k${i}`, label, needsText: false, guarded: true }));
 const base: DeckFacts = {
-  ask: { type: 'choice', state: 'open' },
+  ask: { type: 'choice', state: 'open', raisedBy: 'agent' },
+  fromFerret: true,
   notesReady: true,
+  boxEmpty: true,
   answers: answers('Blue', 'Red'),
   ownedByPlugin: false,
   round: undefined,
   asking: false,
+  version: '3:',
 };
 const kind = (change: Partial<DeckFacts>) => swipeKind({ ...base, ...change });
 const openRound = { state: 'open', action: { type: 'choice' } };
+const agenda = { type: 'agenda', state: 'open', raisedBy: 'agent' } as const;
 
 describe('what may be swiped', () => {
-  it('lets a plain choice, yes/no, notice and task be swiped', () => {
+  it('lets a ferret’s plain choice, yes/no and notice be swiped', () => {
     expect(kind({})).toBe('options');
-    expect(kind({ ask: { type: 'yesno', state: 'open' }, answers: answers('Yes', 'No') })).toBe('yesno');
-    expect(kind({ ask: { type: 'notice', state: 'open' }, answers: answers('Got it') })).toBe('options');
-    expect(kind({ ask: { type: 'task', state: 'open' }, answers: answers('Done', 'Need more info') })).toBe('options');
-  });
-  it('lets an open agenda round be swiped', () => {
-    expect(kind({ ask: { type: 'agenda', state: 'open' }, round: openRound })).toBe('options');
-  });
-  it('never swipes a permission, whoever raised it', () => {
-    expect(kind({ ask: { type: 'permission', state: 'open' }, answers: answers('Approve', 'Reject') })).toBe('none');
-  });
-  it('never swipes a secret, a form or an answer that needs words', () => {
-    expect(kind({ ask: { type: 'input', state: 'open' }, answers: [] })).toBe('none');
-    expect(
-      kind({ ask: { type: 'form', state: 'open' }, answers: [{ key: 'reply', label: 'Send', needsText: true }] }),
-    ).toBe('none');
-    expect(
-      kind({
-        ask: { type: 'review', state: 'open' },
-        answers: [
-          { key: 'g', label: 'Good', needsText: false },
-          { key: 'n', label: 'Not good', needsText: true },
-        ],
-      }),
-    ).toBe('none');
-    expect(kind({ ask: { type: 'agenda', state: 'open' }, round: { ...openRound, action: { type: 'form' } } })).toBe(
-      'none',
+    expect(kind({ ask: { type: 'yesno', state: 'open', raisedBy: 'agent' }, answers: answers('Yes', 'No') })).toBe(
+      'yesno',
+    );
+    expect(kind({ ask: { type: 'notice', state: 'open', raisedBy: 'agent' }, answers: answers('Got it') })).toBe(
+      'options',
     );
   });
-  it('never swipes more than three options', () => {
+  it('lets an open choice or got-it round with no request part be swiped', () => {
+    expect(kind({ ask: agenda, round: openRound })).toBe('options');
+    expect(kind({ ask: agenda, round: { ...openRound, action: { type: 'got-it' } }, answers: answers('Got it') })).toBe(
+      'options',
+    );
+  });
+  it('never swipes a permission, whoever raised it', () => {
+    expect(
+      kind({ ask: { type: 'permission', state: 'open', raisedBy: 'agent' }, answers: answers('Approve', 'Reject') }),
+    ).toBe('none');
+    expect(
+      kind({ ask: { type: 'permission', state: 'open', raisedBy: 'daemon' }, answers: answers('Approve', 'Reject') }),
+    ).toBe('none');
+  });
+  it('never swipes a secret, a form, a review, a task, or an answer that needs words', () => {
+    for (const type of ['input', 'form', 'reply', 'review', 'task', 'plan'] as const)
+      expect(kind({ ask: { type, state: 'open', raisedBy: 'agent' } }), type).toBe('none');
+    expect(kind({ answers: [{ key: 'reply', label: 'Send', needsText: true, guarded: true }] })).toBe('none');
+    expect(kind({ ask: agenda, round: { ...openRound, action: { type: 'form' } } })).toBe('none');
+    expect(kind({ ask: agenda, round: { ...openRound, action: { type: 'later' } } })).toBe('none');
+  });
+  it('never swipes more than three options, or an answer the machine could not refuse if the item changed', () => {
     expect(kind({ answers: answers('A', 'B', 'C') })).toBe('options');
     expect(kind({ answers: answers('A', 'B', 'C', 'D') })).toBe('none');
+    expect(kind({ answers: [{ key: 'k0', label: 'A', needsText: false, guarded: false }] })).toBe('none');
   });
-  it('never swipes a plugin’s own card', () => {
+  it('never swipes a plugin’s own card, or a machine’s own ask', () => {
     expect(kind({ ownedByPlugin: true })).toBe('none');
+    expect(kind({ fromFerret: false })).toBe('none');
+    expect(kind({ ask: { type: 'choice', state: 'open', raisedBy: 'daemon' } })).toBe('none');
   });
-  it('never swipes a risky yes, or a round that is not open', () => {
-    const agenda = { type: 'agenda', state: 'open' } as const;
+  it('never swipes a round with ANY request part: a risky yes, a held configuration change, a sign-in', () => {
     expect(kind({ ask: agenda, round: { ...openRound, request: { match: { yes: 'yes' } } } })).toBe('none');
-    expect(kind({ ask: agenda, round: { ...openRound, request: {} } })).toBe('options');
+    // The real shape of a held change: a Request of kind `loosened-limit` with no match at all.
+    expect(kind({ ask: agenda, round: { ...openRound, request: { kind: 'loosened-limit', yes: ['allow'] } } })).toBe(
+      'none',
+    );
+    expect(kind({ ask: agenda, round: { ...openRound, request: {} } })).toBe('none');
+  });
+  it('never swipes a round that is not open', () => {
     expect(kind({ ask: agenda, round: { ...openRound, state: 'answered' } })).toBe('none');
     expect(kind({ ask: agenda, round: { ...openRound, answering: true } })).toBe('none');
   });
   it('waits for the whole ask, its notes and its round', () => {
     expect(kind({ ask: undefined })).toBe('none');
     expect(kind({ notesReady: false })).toBe('none');
-    expect(kind({ ask: { type: 'agenda', state: 'open' }, round: undefined })).toBe('none');
-    expect(kind({ ask: { type: 'choice', state: 'answered' } })).toBe('none');
+    expect(kind({ ask: agenda, round: undefined })).toBe('none');
+    expect(kind({ ask: { type: 'choice', state: 'answered', raisedBy: 'agent' } })).toBe('none');
   });
   it('treats a kind it does not know as not swipeable', () => {
-    expect(kind({ ask: { type: 'something-new' as never, state: 'open' } })).toBe('none');
+    expect(kind({ ask: { type: 'something-new' as never, state: 'open', raisedBy: 'agent' } })).toBe('none');
   });
-  it('is none while a question waits in the box, and says why', () => {
+  it('is none with anything in the message box, and says why', () => {
+    expect(kind({ boxEmpty: false })).toBe('none');
     expect(kind({ asking: true })).toBe('none');
-    expect(swipeBlocked({ ...base, asking: true })).toBe('Send or clear your question first');
+    expect(swipeBlocked({ ...base, boxEmpty: false })).toBe('You have typed something: use the buttons or Send.');
+    expect(swipeBlocked({ ...base, asking: true })).toBe('You have typed something: use the buttons or Send.');
     expect(swipeBlocked(base)).toBeUndefined();
   });
 });
@@ -110,26 +131,44 @@ describe('what may be swiped', () => {
 describe('which answer each direction gives', () => {
   const [a, b, c] = answers('Blue', 'Red', 'Green');
   it('follows the options list: ←, ↑, →; two are ← and →; one is ↑', () => {
-    expect(swipeMap('options', [a, b, c].filter(Boolean) as never)).toEqual({ left: a, up: b, right: c });
+    expect(swipeMap('options', [a, b, c] as never)).toEqual({ left: a, up: b, right: c });
     expect(swipeMap('options', [a, b] as never)).toEqual({ left: a, right: b });
     expect(swipeMap('options', [a] as never)).toEqual({ up: a });
   });
-  it('puts No ← and Yes → whatever the listed order', () => {
+  it('puts No ← and Yes → whatever the listed order, by the rule every surface shares', () => {
     const [yes, no] = answers('Yes', 'No');
     expect(swipeMap('yesno', [yes, no] as never)).toEqual({ left: no, right: yes });
     expect(swipeMap('yesno', [no, yes] as never)).toEqual({ left: no, right: yes });
+    expect(yesNoOrder([yes, no], x => x?.label ?? '')[0]).toBe(no);
   });
   it('gives nothing to a card that cannot be swiped', () => {
     expect(swipeMap('none', [a] as never)).toEqual({});
   });
   it('reads the arrow keys', () => {
-    expect([
-      directionOfKey('ArrowLeft'),
-      directionOfKey('ArrowUp'),
-      directionOfKey('ArrowRight'),
-      directionOfKey('ArrowDown'),
-      directionOfKey('a'),
-    ]).toEqual(['left', 'up', 'right', 'down', undefined]);
+    expect(['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown', 'a'].map(key => directionOfKey(key))).toEqual([
+      'left',
+      'up',
+      'right',
+      'down',
+      undefined,
+    ]);
+  });
+});
+
+describe('a swipe answers what the finger saw', () => {
+  it('answers the choice that was shown when the finger locked', () => {
+    const held = snapshotOf(base);
+    expect(resolveSwipe('left', held, snapshotOf(base))).toEqual({ kind: 'answer', answer: base.answers[0] });
+    expect(resolveSwipe('up', held, snapshotOf(base))).toEqual({ kind: 'none' });
+  });
+  it('answers nothing when the item was rewritten meanwhile: another version, or another choice behind the same key', () => {
+    const held = snapshotOf(base);
+    expect(resolveSwipe('left', held, snapshotOf({ ...base, version: '4:' })).kind).toBe('changed');
+    expect(resolveSwipe('left', held, snapshotOf({ ...base, answers: answers('Green', 'Red') })).kind).toBe('changed');
+    // A round: its etag is part of the version.
+    expect(
+      resolveSwipe('left', snapshotOf({ ...base, version: '1:abc' }), snapshotOf({ ...base, version: '1:def' })).kind,
+    ).toBe('changed');
   });
 });
 
