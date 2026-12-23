@@ -997,6 +997,40 @@ describe('the sample buffer', () => {
     expect(buffer.length).toBe(11 * 16_000);
   });
 
+  test('a buffer fed in order has no gap however often its front is cut; a mute leaves one', () => {
+    const buffer = new SampleBuffer();
+    const unit = new Int16Array(640);
+    let cutAt = 0;
+    for (let index = 0; index < 5_000; index += 1) {
+      buffer.append(unit, index);
+      // Now and then the front is cut where a span ends (a multiple of 512 samples, or with a padding of 4800): offsets that are not whole units.
+      if (index % 37 === 36) {
+        cutAt = (index % 2 === 0 ? 512 : 512 * 3 + 4_800) % Math.max(1, buffer.length);
+        buffer.dropBefore(cutAt);
+      }
+    }
+    expect(buffer.lastGap()).toBeUndefined();
+    buffer.append(unit, 5_010); // units 5000 to 5009 were muted
+    expect(buffer.lastGap()).toBeDefined();
+  });
+
+  test('the hole where sound was dropped at the cap moves down with every cut and is forgotten once a cut passes it', () => {
+    const buffer = new SampleBuffer();
+    buffer.append(new Int16Array(10_000));
+    expect(buffer.holeAt()).toBeUndefined();
+    buffer.markHole();
+    buffer.markHole(); // the first of several stays
+    buffer.append(new Int16Array(3_000));
+    expect(buffer.holeAt()).toBe(10_000);
+    buffer.dropBefore(4_000);
+    expect(buffer.holeAt()).toBe(6_000);
+    buffer.clearHole();
+    expect(buffer.holeAt()).toBeUndefined();
+    buffer.markHole();
+    buffer.dropBefore(buffer.length);
+    expect(buffer.holeAt()).toBeUndefined();
+  });
+
   test("places every sample on the phone's capture clock, across a mute and after the front is forgotten", () => {
     const buffer = new SampleBuffer();
     const unit = new Int16Array(640);
