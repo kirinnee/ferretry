@@ -19,6 +19,7 @@ function callWord({ muted, status }: Pick<VoiceModeState, 'muted' | 'status'>, a
   if (asking) return 'Asks you';
   if (muted) return 'Muted';
   if (status.state === 'muted') return 'Mic paused';
+  if (status.behind === true) return 'Catching up';
   if (status.voice !== 'none') return 'Speaking';
   if (status.state === 'loading') return 'Connecting';
   return status.state === 'working' ? 'Working' : 'Listening';
