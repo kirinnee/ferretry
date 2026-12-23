@@ -24,6 +24,7 @@
  */
 import {
   type CarrierDial,
+  type CarrierControl,
   type CarrierDialer,
   CONTROL_UNREACHABLE,
   DaemonIdSchema,
@@ -42,7 +43,7 @@ import {
   WEBRTC_GATHER_CAP_MS,
 } from '../../contract/index.ts';
 import { type BrowserSocket, createBrowserRelayDial } from '../adapters/browser-relay-dial.ts';
-import type { IntroducerRequest } from '../lib/introducers.ts';
+import { type IntroducerLock, type IntroducerRequest, UNLOCK_REQUIRED_CODE } from '../lib/introducers.ts';
 import { DIRECT_ACCEPT_CAP_MS, directAcceptDeadlineMs } from '../lib/keepalive-timing.ts';
 import type { ConnectionStatsLog } from '../lib/connection-stats.ts';
 import type { MachineRtt } from '../lib/machine-rtt.ts';
@@ -120,6 +121,27 @@ export const WITHDRAWN_CARRIER_REASON = 'this rendezvous is not named in the car
 const CONTROL_PATHS: readonly string[] = Object.freeze(['/v1/tunnel', '/v1/webrtc/offer']);
 
 /**
+ * EVERY REQUEST AN UNLOCK NEEDS, and nothing else: Access's `unlockCeremony`, what its prompt reads, and the plugin list. A locked
+ * machine refuses the WebRTC offer and the tunnel lookup, so under "WebRTC only" and "Tunnel only" the unlock would wait
+ * for the carrier that waits for the unlock. While that is so these ride {@link CarrierRouter.control}, the way the
+ * offer went. Each is a route the machine already answers before an unlock.
+ */
+const UNLOCK_REQUESTS: ReadonlySet<string> = new Set([
+  // The shell lends the prompt no client before it has read which plugins run there: without it no press sends anything.
+  'GET /v1/plugins',
+  // How long the unlock lasts, and whether this device holds a passkey or may add its first one.
+  'GET /v1/security',
+  'GET /v1/passkeys',
+  // The unlock, and the report of a passkey sheet that failed.
+  'POST /v1/unlock/options',
+  'POST /v1/unlock',
+  'POST /v1/passkeys/failure',
+  // A device with no passkey adds its first one in the same press.
+  'POST /v1/passkeys/options',
+  'POST /v1/passkeys',
+]);
+
+/**
  * How long one tunnel lookup's answer stands before a walk may ask again (R636).
  *
  * Every panel of an open page walks on its own, and under "Tunnel only" with the tunnel down each of them would ask the
@@ -185,6 +207,8 @@ export interface CarrierRouterDependencies extends CarrierSocketDependencies {
    * and WebRTC's signalling. `undefined` while no half of Connections holds a client for that machine.
    */
   readonly introduce?: (daemonId: string) => IntroducerRequest | undefined;
+  /** The machine's lock as its introducer requests met it, for the pairing it is asked in. Absent: never in the way. */
+  readonly introducerLock?: (daemonId: string) => IntroducerLock;
   /** Told a tunnel a lookup found, so the stored set keeps it for the next load (R635). */
   readonly learned?: (daemonId: string, tunnel: TunnelCarrier) => void;
   /** Whether the machine itself said its tunnel is switched off — the reason "Tunnel only" names first. */
@@ -521,7 +545,28 @@ export class CarrierRouter {
       id: 'connections',
       order: 0,
       dial: daemon => this.dial(daemon),
-      control: { paths: CONTROL_PATHS, dial: daemon => this.control(daemon) },
+      control: {
+        paths: CONTROL_PATHS,
+        lane: daemon => this.#lane(daemon.daemon),
+        dial: daemon => this.control(daemon),
+      },
+    };
+  }
+
+  /** One transport's view of the machine's lock, bound to the pairing the transport was made for. */
+  #lane(daemonId: string): ReturnType<NonNullable<CarrierControl['lane']>> {
+    const lock = this.deps.introducerLock?.(daemonId);
+    return {
+      // An unlock request, under a choice that has no way to the machine until the machine is unlocked.
+      rides: (method, path) => {
+        if (!UNLOCK_REQUESTS.has(`${method} ${path}`)) return false;
+        const preference = this.#preference(daemonId);
+        return (preference === 'webrtc' || preference === 'tunnel') && lock?.held() === true;
+      },
+      // Confirmed: the chosen carrier can be introduced again, so the very next request is its own.
+      answered: (method, path, status) => {
+        if (method === 'POST' && path === '/v1/unlock' && status >= 200 && status < 300) lock?.confirmed();
+      },
     };
   }
 
@@ -1042,16 +1087,26 @@ export class CarrierRouter {
     const now = this.deps.now();
     const held = entry.lookup;
     if (held !== undefined && now - held.at < TUNNEL_LOOKUP_REUSE_MS) return await held.answer;
-    const answer = this.#readTunnel(request).catch(() => undefined);
+    let refusedForLock = false;
+    const answer = this.#readTunnel(request, () => {
+      refusedForLock = true;
+    }).catch(() => undefined);
     entry.lookup = { at: now, answer };
-    return await answer;
+    const found = await answer;
+    // A locked machine's refusal is not an answer about its tunnel: it is asked again as soon as it is unlocked.
+    if (refusedForLock && entry.lookup?.answer === answer) entry.lookup = undefined;
+    return found;
   }
 
-  async #readTunnel(request: IntroducerRequest): Promise<TunnelCarrier | undefined> {
+  async #readTunnel(request: IntroducerRequest, refusedForLock: () => void): Promise<TunnelCarrier | undefined> {
     const timeout = new AbortController();
     this.deps.after(TUNNEL_LOOKUP_TIMEOUT_MS, () => timeout.abort());
     const response = await request(TUNNEL_PATH, { cache: 'no-store', signal: timeout.signal });
-    if (!response.ok) return undefined;
+    if (!response.ok) {
+      const said = (await response.json().catch(() => undefined)) as { readonly code?: unknown } | undefined;
+      if (said?.code === UNLOCK_REQUIRED_CODE) refusedForLock();
+      return undefined;
+    }
     const view = TunnelStatusViewSchema.safeParse(await response.json().catch(() => undefined));
     // An answer that is not a tunnel status finds nothing, and keeps nothing.
     return view.success ? (keptTunnel(view.data) ?? undefined) : undefined;
