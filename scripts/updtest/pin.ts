@@ -47,7 +47,7 @@ say(`profiles on this machine: ${(profiles ?? []).map(p => p.name).join(', ')}`)
 for (const [preset, info] of Object.entries(PRESETS)) {
   console.log(`\n######## preset ${preset} (the preset's OWN address, invented key)`);
   fy(tree, ['secret', 'set', info.secret], `sk-made-up-${crypto.randomUUID()}`);
-  const id = `L-${preset}`;
+  const id = `l-${preset}`;
   const r = fy(tree, ['login', 'add', preset, '--id', id, '--yes']);
   console.log(`login add ${preset} -> ${r.code} ${r.code === 0 ? '' : (r.out + ' ' + r.err).slice(0, 1200)}`);
   const runtimes = (await call('GET', '/v1/runtimes')).json?.runtimes as { name: string; credential: { id: string }; profile?: string; launch?: { available: boolean; reason?: string } }[] | undefined;
