@@ -129,14 +129,14 @@ const relayName = (method: Extract<ConnectionMethod, { kind: 'relay' }>): string
  * What follows the status word, naming WHICH carrier of its kind: a relay's operator and host, a
  * tunnel's hostname (one random label, never the fingerprint). Direct and WebRTC need nothing more.
  */
-export const carrierDetail = (method: ConnectionMethod): string | undefined => {
+const carrierDetail = (method: ConnectionMethod): string | undefined => {
   if (method.kind === 'relay') return relayName(method);
   if (method.kind === 'tunnel') return new URL(method.tunnelUrl).host;
   return undefined;
 };
 
 /** Reconnecting outranks any measured carrier: the router's answer is the LAST one that won. */
-export const connectionStatusKind = (
+const connectionStatusKind = (
   method: ConnectionMethod | undefined,
   health: ConnectionHealthState | undefined,
 ): ConnectionStatusKind => (health?.kind === 'reconnecting' ? 'reconnecting' : (method?.kind ?? 'none'));
@@ -147,13 +147,13 @@ export const connectionStatusKind = (
  * them. Not "not measured yet": something was measured, and the answer was no. The machine-readable
  * status stays `none`, because no carrier is live.
  */
-const NOT_CONNECTED_LABEL = 'Not connected';
+export const NOT_CONNECTED_LABEL = 'Not connected';
 
 /** The lead word while the first walk is still looking for a carrier: Auto may try several, one after the other. */
 const CONNECTING_LABEL = 'Connecting…';
 
-/** The one lead word of a status, wherever it is drawn. */
-export const connectionStatusLabel = (
+/** The one lead word of a status. */
+const connectionStatusLabel = (
   status: ConnectionStatusKind,
   choice: ConnectionChoice | undefined,
   connecting: boolean,

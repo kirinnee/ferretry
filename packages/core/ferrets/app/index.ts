@@ -12,7 +12,16 @@ import type { LiveFerretsClient } from './lib/client.ts';
 /** Conversation's hook (`CONVERSATION_ASK_OWNERS_HOOK`), given by name: the name and the shape are the whole agreement. */
 const ASK_OWNERS_HOOK = 'conversation.ask-owners';
 
-type ViewName = 'list' | 'new-ferret' | 'move' | 'header' | 'info' | 'files' | 'device-settings' | 'instructions';
+type ViewName =
+  | 'home'
+  | 'list'
+  | 'new-ferret'
+  | 'move'
+  | 'header'
+  | 'info'
+  | 'files'
+  | 'device-settings'
+  | 'instructions';
 
 /**
  * A view module (React), loaded on first use. The specifier is a Vite dynamic-import variable (`./views/*.tsx`), which
@@ -66,6 +75,8 @@ export default provideToShell(
         actions: panel('header', 'createActionsPanel', client),
         files: panel('files', 'createFilesPanel', client),
         instructions: panel('instructions', 'createInstructionsPanel', client),
+        'home-ferrets': panel('home', 'createHomeFerretsPanel', client),
+        'home-parked': panel('home', 'createHomeParkedPanel', client),
         'needs-you': notDrawnPerDaemon,
       },
     }),
