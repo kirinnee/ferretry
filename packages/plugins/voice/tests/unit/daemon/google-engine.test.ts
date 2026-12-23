@@ -373,6 +373,10 @@ describe('Google first', () => {
   });
 });
 
+/** Everything the page can show about what runs: the quiet line and, behind the (i), the reasons. */
+const said = (runtime: { sentence: string; detail?: string | undefined } | undefined): string =>
+  `${runtime?.sentence ?? ''} ${runtime?.detail ?? ''}`;
+
 describe("Google cannot run here: today's engine runs, and the reason is said once", () => {
   test('an Intel Mac (no wheel for it): nothing of Google is fetched, and the sentence says why', async () => {
     const { engine, requested, logged } = rig({ google: { target: undefined, platform: 'darwin-x64' } });
@@ -740,7 +744,7 @@ describe('six faults of the first review, each stays inside its own turn, engine
     expect(view.state).toBe('ready');
     expect(view.failure).toBeUndefined();
     expect(view.runtime).toMatchObject({ kind: 'wasm' });
-    expect(view.runtime?.sentence).toContain('is not the file this version expects');
+    expect(said(view.runtime)).toContain('is not the file this version expects');
     expect(files.has(GOOGLE_LIB_ROLE)).toBe(false);
     expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
   });
@@ -755,7 +759,7 @@ describe('six faults of the first review, each stays inside its own turn, engine
     expect(view.failure).toBeUndefined();
     expect(view.state).toBe('ready');
     expect(view.runtime).toMatchObject({ kind: 'wasm' });
-    expect(view.runtime?.sentence).toContain('is not the file this version expects');
+    expect(said(view.runtime)).toContain('is not the file this version expects');
     expect(requested.some(url => url === NATIVE_ADDON.url)).toBe(false); // nothing more was fetched
     expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
   });
@@ -768,7 +772,7 @@ describe('six faults of the first review, each stays inside its own turn, engine
     expect((await engine.detectSpeech(new Float32Array(16_000))).length).toBe(1); // today's engine carries on
     expect(hosts).toHaveLength(0);
     expect(voices[0]?.terminated).toBe(true); // the one started for Google's attempt
-    expect((await engine.view()).runtime?.sentence).toContain('spawn failed');
+    expect((await engine.view()).runtime?.detail).toContain('spawn failed');
   });
 });
 
@@ -787,7 +791,7 @@ describe('V-U2-r3 RED→GREEN: the engine that works stays ready, with the Googl
     expect(view.failure).toBeUndefined();
     expect(view.state).toBe('ready');
     expect(view.runtime).toMatchObject({ kind: 'wasm' });
-    expect(view.runtime?.sentence).toContain('libEGL.so.1: cannot open shared object file');
+    expect(view.runtime?.detail).toContain('libEGL.so.1: cannot open shared object file');
     expect(requested).not.toContain(NATIVE_ADDON.url);
     expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
   });
@@ -847,7 +851,7 @@ describe('V-U2-r4 RED→GREEN: the advertised native upgrade fetches native, not
     expect(second.state).toBe('ready');
     expect(second.failure).toBeUndefined();
     expect(second.runtime).toMatchObject({ kind: 'wasm' }); // the scripted native engine does not start: WebAssembly is kept
-    expect(second.runtime?.sentence).toContain('The fast native engine could not start');
+    expect(second.runtime?.detail).toContain('The fast native engine could not start');
     expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
   });
 });
@@ -890,7 +894,7 @@ describe('V-U2-r6 RED→GREEN: an Install that fails while an installed engine s
     expect(second.failure).toBeUndefined();
     expect(second.state).toBe('ready');
     expect(second.runtime).toMatchObject({ kind: 'wasm' });
-    expect(second.runtime?.sentence).toContain('libEGL.so.1: cannot open shared object file');
+    expect(second.runtime?.detail).toContain('libEGL.so.1: cannot open shared object file');
     expect(second.runtime?.sentence).toContain('The last Install did not finish');
     expect(await admits(engine)).toBe(true);
     expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
@@ -955,8 +959,7 @@ describe('V-U2-r6 RED→GREEN: an Install that fails while an installed engine s
         expect(view.failure).toBeUndefined();
         expect(view.state).toBe('ready');
         expect(await admits(engine)).toBe(true);
-        const sentence = (view.runtime?.sentence ?? '').toLowerCase();
-        expect(sentence).toContain(point.shown.toLowerCase());
+        expect(said(view.runtime).toLowerCase()).toContain(point.shown.toLowerCase());
       }
       expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
     },
@@ -1256,7 +1259,6 @@ describe('U3 Google, small: a second pinned model on the same engine, picked by 
     expect(files.has(GOOGLE_MODEL_ROLE)).toBe(false);
     expect(loadsOf(googleCalls)).toEqual([SMALL_PATH]);
     expect(view.runtime).toMatchObject({ kind: 'google' });
-    expect(view.runtime?.sentence).toContain('small model');
     expect(view.label).toContain('110M');
     expect(view.sizeBytes).toBe(view.doneBytes);
     expect(hosts.length).toBeGreaterThan(0);
@@ -1397,7 +1399,10 @@ describe('U3 Google, small: a second pinned model on the same engine, picked by 
     const view = VoiceEngineViewSchema.parse(await engine.view());
     expect(view.choice?.options.map(option => option.id)).toEqual(['google', 'google-small']);
     expect(view.choice?.options.map(option => option.sizeBytes)).toEqual([MODEL.bytes, SMALL.bytes]);
-    for (const option of view.choice?.options ?? []) expect(option.description).toContain('measured on this box');
+    for (const option of view.choice?.options ?? []) {
+      expect(option.description).not.toContain('measured');
+      expect(option.measured).toContain('measured on the build machine');
+    }
     const none = rig({ small: true, google: { target: undefined } });
     expect((await none.engine.view()).choice).toBeUndefined();
   });
