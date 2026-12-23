@@ -4,7 +4,8 @@
  *
  * - WORKING: working or starting. IDLE: at its prompt. STOPPED: stopped within the last 24 hours. NEED YOU: in `ferrets.needs-you`
  *   or parked on a person; such a ferret is counted here and nowhere else. Agent-born ferrets count like any other.
- * - THE ROWS: at most {@link HOME_ROWS}; those that need the person first, then by `stateAt`, newest first.
+ * - THE ROWS: at most {@link HOME_ROWS}; the ferrets that do NOT wait on the person first, newest first (Needs you already lists
+ *   their questions); the waiting ones only fill the places left over.
  * - THE LINE: what a ferret waits for (its question), what it does (its last step, when one was read), why it ended, else the state
  *   word and the folder it works in.
  */
@@ -95,11 +96,9 @@ export function lineOf(
   return fallbackLine(ferret, title);
 }
 
-/** Which ferrets the card draws a "what it does" line for: working ones, read from their lead's subtree. */
+/** Which ferrets the card draws a "what it does" line for: the working ones that do not wait on the person (theirs is the question). */
 export const wantsDoingLine = (ferret: ListedFerret, needing: ReadonlyMap<string, FerretNeedsYou>): boolean =>
-  (ferret.state === 'working' || ferret.state === 'starting') &&
-  ferret.parent !== undefined &&
-  !needsPerson(ferret, needing);
+  (ferret.state === 'working' || ferret.state === 'starting') && !needsPerson(ferret, needing);
 
 export function homeFerrets(
   ferrets: readonly ListedFerret[],
@@ -124,7 +123,7 @@ export function homeFerrets(
   const rows = shown
     .sort(
       (a, b) =>
-        Number(b.needs) - Number(a.needs) ||
+        Number(a.needs) - Number(b.needs) ||
         instantMs(b.ferret.stateAt) - instantMs(a.ferret.stateAt) ||
         a.ferret.id.localeCompare(b.ferret.id),
     )

@@ -7,6 +7,7 @@ import { referenceProofHooks } from './reference-proof-hooks.ts';
 import { lazyComponent } from './lazy.ts';
 import type { RuntimeClient } from './lib/agenda-runtime.ts';
 import { inboxBadgeOf } from './lib/agenda-nav-badge.ts';
+import { fleetIn } from './lib/agenda-fleet.ts';
 import { needsYouOf } from './lib/needs-you-hook.ts';
 
 type Surfaces = {
@@ -145,7 +146,8 @@ export default provideToShell(half, {
   forget: daemon => import('./lib/agenda-fleet.ts').then(({ fleetIn }) => fleetIn(fleet).answers.outbox.wipe(daemon)),
   // Ferrets' list gathers the ferrets that wait on the owner (`ferrets.needs-you`); which they are is this half's fact.
   hooks: {
-    'ferrets.needs-you': ({ client }) => needsYouOf(client),
+    // Over the device's one ask store (the nav panel and the badge read the same list), so the list is read once.
+    'ferrets.needs-you': ({ client }) => needsYouOf(client, fleetIn(fleet).store),
     ...referenceProofHooks,
   },
   // The count on the Agenda nav entry: this machine's share of the Inbox page's own number (`lib/inbox-count.ts`),

@@ -39,9 +39,10 @@ export function createNeedsYou(
   client: Pick<PluginClient, 'call'> & Partial<Pick<PluginClient, 'subscribe' | 'conditional' | 'heldStore' | 'keeps'>>,
   environment: ListRefreshEnvironment = browserListRefreshEnvironment,
   lines: ChatLineMode = chatLineMode,
+  /** The device's one ask store, when the half has it: the list is then read once for the nav panel, the badge and this. */
+  store: AskStore = new AskStore(),
 ): AgendaNeedsYou {
   const connection = daemonConnection({ daemonId: daemonOfClient(client) ?? 'this-daemon' });
-  const store = new AskStore();
   const refresh = new ListRefresh(
     async () => {
       await store.read(connection.daemonId, client, ME_QUERY);
@@ -69,6 +70,20 @@ export function createNeedsYou(
           waitingOnOwner: ferret.count,
           lineShown: lines.shown(connection.daemonId, ferret.ferret),
         });
+    // The store is shared: it moves for every list of the machine, and this answer only when ITS entries changed.
+    const same =
+      next.size === held.size &&
+      [...next].every(([ferret, entry]) => {
+        const before = held.get(ferret);
+        return (
+          before !== undefined &&
+          before.count === entry.count &&
+          before.latestAt === entry.latestAt &&
+          before.ask === entry.ask &&
+          before.lineShown === entry.lineShown
+        );
+      });
+    if (same) return;
     held = next;
     for (const listener of listeners) listener();
   };
@@ -106,10 +121,10 @@ export function createNeedsYou(
 const SHARED = new WeakMap<object, FerretsNeedsYou>();
 
 /** One machine's needs-you value, made once per client: Ferrets' list (`ferrets.needs-you`) reads it. */
-export const needsYouOf = (client: Parameters<typeof createNeedsYou>[0]): FerretsNeedsYou => {
+export const needsYouOf = (client: Parameters<typeof createNeedsYou>[0], store?: AskStore): FerretsNeedsYou => {
   const known = SHARED.get(client);
   if (known !== undefined) return known;
-  const made = createNeedsYou(client);
+  const made = createNeedsYou(client, undefined, undefined, store);
   SHARED.set(client, made);
   return made;
 };

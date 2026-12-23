@@ -7,11 +7,19 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { NeedsBoard, useNeedsTotal } from '@ferretry/app';
 import { ensureDom, type Mounted } from '@ferretry/app/testing';
-import type { PanelProps } from '@ferretry/kernel/manifest';
 import { createAgendaHomeNeedsPanel } from '../../../app/views/agenda-home-needs-panel.tsx';
 import { HOME_NEEDS_CAP, homeNeedLines, homeNeedsAnswer } from '../../../app/lib/home-needs.ts';
 import { askWorld, page, row } from '../../support/app/ask-world.ts';
-import { AGENDA_SCREENS, click, goTo, here, mountShell, tableOf } from '../../support/app/agenda-mount.tsx';
+import {
+  AGENDA_SCREENS,
+  click,
+  goTo,
+  here,
+  listRequests,
+  mountShell,
+  tableOf,
+} from '../../support/app/agenda-mount.tsx';
+import { ME_QUERY } from '../../../app/lib/ask-find.ts';
 
 ensureDom();
 
@@ -28,7 +36,12 @@ const Total = () => {
   return <output data-total={`${String(count)}|${reading ? 'reading' : 'read'}|${failed.join(',')}`} />;
 };
 
-const draw = async (rows: ReturnType<typeof row>[], configure?: (world: ReturnType<typeof askWorld>) => void) => {
+const draw = async (
+  rows: ReturnType<typeof row>[],
+  configure?: (world: ReturnType<typeof askWorld>) => void,
+  /** What another panel (the nav's Needs you) already did before this one drew. */
+  before?: (table: ReturnType<typeof tableOf>) => Promise<void>,
+) => {
   const world = askWorld({ '': page(rows) });
   configure?.(world);
   const table = tableOf(world, DAEMON);
@@ -36,11 +49,14 @@ const draw = async (rows: ReturnType<typeof row>[], configure?: (world: ReturnTy
     { id: 'ferret-1', name: 'ms-98' },
     { id: 'ferret-2', name: 'zoe' },
   ];
+  // The nav's Needs you panel reads the ferret names; this one only draws what it read.
+  await table.runtime.names.read(table.runtime.client);
+  await before?.(table);
   const Panel = createAgendaHomeNeedsPanel(table.runtime);
   mounted = await mountShell(
     <NeedsBoard>
       <Total />
-      <Panel {...({} as PanelProps)} />
+      <Panel />
     </NeedsBoard>,
     AGENDA_SCREENS,
   );
@@ -68,8 +84,8 @@ describe('the lines Agenda draws', () => {
       name,
     );
     expect(lines.map(line => [line.title, line.why, line.act])).toEqual([
-      ['Zoe asks you', 'Approve it', 'Answer'],
-      ['Ms-98 asks you', 'Pick a size and 1 more', 'Answer'],
+      ['Zoe', 'Approve it', 'Answer'],
+      ['Ms-98', '2 questions. Pick a size', 'Answer'],
     ]);
   });
 
@@ -116,7 +132,7 @@ describe('the panel', () => {
 
   it('draws a line for a ferret that asks, counts it, and its button opens that ask', async () => {
     const view = await draw([row(1, { title: 'Pick a colour', from: 'ferret-1' })]);
-    expect(view.titles()).toEqual(['Ms-98 asks you']);
+    expect(view.titles()).toEqual(['Ms-98']);
     expect(view.whys()).toEqual(['Pick a colour']);
     expect(view.total()).toBe('1|read|');
     await click(view.root, { text: 'Answer' });
@@ -142,5 +158,17 @@ describe('the panel', () => {
       world.daemon.refuse = 500;
     });
     expect(failed.total()).toBe('0|read|questions');
+  });
+  it('adds NO request when the list was already read, and asks once when nobody has', async () => {
+    const readOnce = await draw([row(1, { from: 'ferret-1' })], undefined, async table => {
+      await table.runtime.store.read(table.runtime.connection.daemonId, table.runtime.client, ME_QUERY);
+    });
+    expect(listRequests(readOnce.table)).toBe(1);
+    expect(readOnce.titles()).toEqual(['Ms-98']);
+    await mounted?.unmount();
+    const unread = await draw([row(1, { from: 'ferret-1' })]);
+    expect(listRequests(unread.table)).toBe(1);
+    // It never asks for the ferret names itself, and never walks further pages.
+    expect(unread.table.routes.filter(route => route === 'GET /v1/ferrets')).toHaveLength(1);
   });
 });

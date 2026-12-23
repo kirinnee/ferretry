@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import type { AskId, AskRow, CloseInput, RaiseInput } from '@ferretry/core-asks/contract/v2';
+import {
+  type AskId,
+  type AskRow,
+  type CloseInput,
+  OWNER_QUESTION_KINDS,
+  type RaiseInput,
+} from '@ferretry/core-asks/contract/v2';
 import type { Instant } from '@ferretry/std';
 import type { Question } from '../../../contract/index.ts';
 import {
@@ -188,5 +194,26 @@ describe('a raise Asks could not take', () => {
     await expect(asks.raise('lead', question('call_1'))).rejects.toThrow('asks is down');
     expect(asks.waiting).toBe(0);
     expect(said).toEqual([]);
+  });
+});
+
+describe('the kind a question is raised under', () => {
+  test('is one the first page counts as a question (form with a pick or a box, reply when the board cannot hold the form)', async () => {
+    const { asks, raised } = board({});
+    await asks.raise('lead', question('call_form'));
+    await asks.raise('lead', question('call_blank', { options: [] }));
+    // More fields than a form holds: the card is an open question, which the owner still answers.
+    await asks.raise(
+      'lead',
+      question('call_wide', {
+        more: Array.from({ length: 40 }, (_, at) => ({
+          text: `Question ${String(at)}?`,
+          options: [],
+          multiple: false,
+        })),
+      }),
+    );
+    expect(raised.map(input => input.kind)).toEqual(['form', 'form', 'reply']);
+    for (const input of raised) expect(OWNER_QUESTION_KINDS).toContain(input.kind as never);
   });
 });
