@@ -99,9 +99,25 @@ const completed = (db: SqliteHandle): void => {
 
 describe("the earlier loops list is the old build's", () => {
   test('its hash is the one the old 5.0 build stored, and it differs from the current one', () => {
+    expect(EARLIER.list).toBe(LOOPS_SCHEMA_784048C8F9);
     expect(schemaHash(EARLIER.list)).toBe(OLD_BUILD_HASH);
     expect(schemaHash(LOOPS_SCHEMA)).not.toBe(OLD_BUILD_HASH);
-    expect(EARLIER.list).toHaveLength(LOOPS_SCHEMA.length);
+    expect(EARLIER.list).toHaveLength(56);
+  });
+
+  test("it is today's list but for the one edited statement (so a rebuilt file IS the current prefix)", () => {
+    const edited = EARLIER.list.flatMap((statement, at) => (statement === LOOPS_SCHEMA[at] ? [] : [at]));
+    expect(edited).toHaveLength(1);
+    const at = edited[0] as number;
+    expect(EARLIER.list[at]).toContain('CREATE TABLE round_runs');
+    expect(EARLIER.list[at]).not.toContain("'completed'");
+    expect(LOOPS_SCHEMA[at]).toContain("'completed'");
+  });
+
+  test('the loops worker hands the kernel this list (the wiring a real daemon uses)', () => {
+    const served = takeServed(() => createRequire(import.meta.url)('../../daemon/worker/loops-db.worker.ts'));
+    expect(served.schema).toBe(LOOPS_SCHEMA);
+    expect(served.earlier).toBe(LOOPS_EARLIER);
   });
 });
 
