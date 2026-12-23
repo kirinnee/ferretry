@@ -3,7 +3,7 @@
  * a sleep or another ferret is under "This ferret". A tap on a call zooms that timeline to it. Tokens and dollars are Context's.
  * Every CPU and memory number says "at least".
  */
-import { Button, SegmentedChoice } from '@ferretry/app/ui';
+import { Button, Fold, FoldPage, SegmentedChoice } from '@ferretry/app/ui';
 import { type ReactNode, useState } from 'react';
 import type { CallRow, TimeCalls } from '../../../contract/index.ts';
 import { useInsightsTimeZone } from '../../lib/insights-time-zone.ts';
@@ -18,6 +18,8 @@ import {
   toolCells,
   toolName,
 } from './calls-model.ts';
+import { CommandTreeBody } from './command-tree.tsx';
+import { treeSummary } from './calls-tree-model.ts';
 import { clockStyle, clockText } from './format.ts';
 import { Section } from './time-section.tsx';
 import { useCallsAnalysis } from './use-time.ts';
@@ -222,6 +224,16 @@ export function CallsView({
       <p className="tm-say" data-time-say="">
         {callsHeadline(calls)}
       </p>
+      <FoldPage page="usage-time-calls">
+        <Fold
+          className="tm-sec"
+          id="command-tree"
+          summary={treeSummary(calls.tree, { meter: calls.meter, live: calls.live })}
+          title="Command tree"
+        >
+          <CommandTreeBody state={{ meter: calls.meter, live: calls.live }} tree={calls.tree} />
+        </Fold>
+      </FoldPage>
       <Section title="Slowest calls">
         <p className="tm-cap">Tap a call to see it on the timeline.</p>
         <CallTable clock={clock} kind="slowest" meter={meter} onShow={onShow} rows={calls.slowest} />
