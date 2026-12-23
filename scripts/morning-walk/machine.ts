@@ -1892,11 +1892,23 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
       if (waitId !== '') {
         for (const ph of [phone, desk]) {
           let found = false;
-          for (const tail of ['', '/chat', '/mcp', '/settings']) {
+          for (const tail of ['/chat']) {
             await ph.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/ferrets/${waitId}${tail}`, {
               waitUntil: 'domcontentloaded',
             });
             await sleep(4500);
+            await ph.page
+              .getByRole('tab', { name: /^MCP/u })
+              .first()
+              .click({ timeout: 5000 })
+              .catch(async () => {
+                await ph.page
+                  .getByRole('button', { name: /^MCP/u })
+                  .first()
+                  .click({ timeout: 5000 })
+                  .catch(() => undefined);
+              });
+            await sleep(3500);
             const region = ph.page.getByLabel('Repository files waiting for approval').first();
             const seenRegion = await region.isVisible().catch(() => false);
             api.seen(
