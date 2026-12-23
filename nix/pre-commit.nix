@@ -508,6 +508,16 @@ pre-commit-lib.run {
       language = "system";
     };
 
+    # The message of a commit is public too: its lines must not equal a line of a person's own files either (commit-msg stage).
+    a-no-home-content-msg = {
+      enable = true;
+      name = "No line of a person's own files in a commit message";
+      entry = validator "scripts/validate/no-home-content.sh --message-file";
+      stages = [ "commit-msg" ];
+      pass_filenames = true;
+      language = "system";
+    };
+
     a-no-home-content-push = {
       enable = true;
       name = "No line of a person's own files in a pushed commit";

@@ -1,5 +1,6 @@
 // Refuses an ADDED line that equals a line of one of the person's own files (their agent instructions, settings, hooks,
 // shell start files). The repo is public; a copy of a home file must never reach it, however the commit was made.
+// The same rule holds for the lines of a commit message, a tag message and the NAME of a pushed ref: they are public too.
 //
 // NEVER LEAKS. The guard holds the home lines in memory only: no line, no hash and no temp file is ever written, and a
 // refusal names the repo file, its line number and the home FILE, never the line. Candidate lines go to `git grep` on
@@ -163,7 +164,14 @@ export const loadHome = (home: string): HomeLines => {
   return { lines, notCompared, existing, read };
 };
 
+/** What a hit stands in. A file line has the repo path; the rest have a fixed word, so the refusal never repeats the text. */
+export const MESSAGE = 'commit-message';
+export const TAG_MESSAGE = 'tag-message';
+export const REF_NAME = 'ref-name';
+export const MAX_FILE_ADDED = 200_000;
+
 export interface Hit {
+  /** The commit (or, for the staged change and a message file, the tree) the line belongs to: the one-line escape names it. */
   readonly commit: string;
   readonly path: string;
   readonly line: number;
@@ -172,9 +180,14 @@ export interface Hit {
   readonly form: string;
 }
 
+export interface NotCompared {
+  readonly path: string;
+  readonly why: string;
+}
+
 export interface ScanResult {
   readonly hits: Hit[];
-  readonly tooLong: number;
+  readonly notCompared: NotCompared[];
 }
 
 const unquote = (text: string): string =>
@@ -182,53 +195,82 @@ const unquote = (text: string): string =>
     ? text.slice(1, -1).replace(/\\(["\\])/gu, '$1')
     : text.replace(/\t.*$/u, '');
 
+export interface Scanner {
+  push: (line: string) => void;
+  finish: () => ScanResult;
+}
+
 /**
- * Reads `git log -p --cc` / `git diff` output and returns every ADDED line that a home file holds. A merge counts only lines no
- * parent has (the `++` columns of a combined diff). One pass, one Map lookup per added line, no process per line.
+ * Reads `git log -p --cc` / `git diff` output line by line and collects every ADDED line that a home file holds. A merge counts
+ * only lines no parent has (the `++` columns of a combined diff). One pass, one Map lookup per added line, no process per line.
+ * What it cannot compare is collected, not passed in silence: a binary file, a file with more added lines than MAX_FILE_ADDED, and
+ * any path with a line over MAX_LINE characters.
  */
-export const scanDiff = (diff: Iterable<string>, home: ReadonlyMap<string, string>): ScanResult => {
+export const createScanner = (home: ReadonlyMap<string, string>): Scanner => {
   const hits: Hit[] = [];
-  let tooLong = 0;
+  const skipped = new Map<string, NotCompared>();
+  const skip = (path: string, why: string): void => {
+    skipped.set(`${path}\0${why}`, { path, why });
+  };
   let commit = '';
   let path = '';
+  let headerPath = '';
   let inHunk = false;
   let columns = 1;
   let next = 0;
-  for (const line of diff) {
+  let added = 0;
+  let tooMany = false;
+  const push = (line: string): void => {
     if (!inHunk || !/^[-+ \\]/u.test(line)) {
       if (line.startsWith('commit ')) {
         commit = line.slice(7).trim();
         inHunk = false;
-        continue;
+        return;
       }
       if (line.startsWith('diff ')) {
         inHunk = false;
         path = '';
-        continue;
+        added = 0;
+        tooMany = false;
+        const combined = /^diff --(?:cc|combined) (.*)$/u.exec(line);
+        headerPath = combined?.[1] === undefined ? '' : unquote(combined[1]);
+        return;
       }
       if (line.startsWith('@@')) {
         const header = /^(@{2,}) (?:-\d+(?:,\d+)? )+\+(\d+)/u.exec(line);
         columns = (header?.[1]?.length ?? 2) - 1;
         next = Number(header?.[2] ?? 0);
         inHunk = true;
-        continue;
+        return;
       }
       if (!inHunk && line.startsWith('+++ ')) {
         const name = unquote(line.slice(4));
         path = name === '/dev/null' ? '' : name.replace(/^b\//u, '');
+        return;
       }
-      continue;
+      if (!inHunk && (line.startsWith('Binary files ') || line === 'GIT binary patch')) {
+        const named = /^Binary files .* and b\/(.*) differ$/u.exec(line);
+        const target = named?.[1] === undefined ? headerPath : unquote(named[1]);
+        if (target !== '') skip(target, 'binary');
+      }
+      return;
     }
-    if (line.startsWith('\\')) continue;
+    if (line.startsWith('\\')) return;
     const marks = line.slice(0, columns);
-    if (marks.includes('-')) continue; // removed from a parent: not in the result
+    if (marks.includes('-')) return; // removed from a parent: not in the result
     const number = next;
     next += 1;
-    if (marks !== '+'.repeat(columns) || path === '') continue; // context, or a line a parent already has
+    if (marks !== '+'.repeat(columns) || path === '' || tooMany) return; // context, a line a parent already has, or a skipped file
+    added += 1;
+    if (added > MAX_FILE_ADDED) {
+      tooMany = true;
+      skip(path, `over ${MAX_FILE_ADDED} added lines`);
+      return;
+    }
     const text = line.slice(columns);
     if (text.length > MAX_LINE) {
-      tooLong += 1;
-      continue;
+      skip(path, `a line over ${MAX_LINE} characters`);
+      return;
     }
     for (const form of forms(text)) {
       const label = home.get(form);
@@ -237,19 +279,76 @@ export const scanDiff = (diff: Iterable<string>, home: ReadonlyMap<string, strin
         break;
       }
     }
-  }
-  return { hits, tooLong };
+  };
+  return { push, finish: () => ({ hits, notCompared: [...skipped.values()] }) };
 };
 
-/** Splits a `FY_HOME_CONTENT_OK` value into `path:line` entries (comma or space separated). */
-export const parseAllowed = (value: string | undefined): { path: string; line: number }[] =>
+export const scanDiff = (diff: Iterable<string>, home: ReadonlyMap<string, string>): ScanResult => {
+  const scanner = createScanner(home);
+  for (const line of diff) scanner.push(line);
+  return scanner.finish();
+};
+
+/** The lines of a commit or tag message that a home file holds (a `#` line is a comment git drops, so it is never public). */
+export const scanMessage = (text: string, home: ReadonlyMap<string, string>, commit: string, path: string): Hit[] => {
+  const hits: Hit[] = [];
+  const rows = text.split('\n');
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index] ?? '';
+    if (row.startsWith('#') || row.length > MAX_LINE) continue;
+    for (const form of forms(row)) {
+      const label = home.get(form);
+      if (label !== undefined) {
+        hits.push({ commit, path, line: index + 1, label, form });
+        break;
+      }
+    }
+  }
+  return hits;
+};
+
+/** What a name is compared as: letters and digits only, lower case (`fix/never-leave-a-half-finished-sentence` equals the sentence). */
+export const nameKey = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+/** Home lines as name keys, for the names of pushed refs. Built only when a name is to be checked. */
+export const homeNameKeys = (home: ReadonlyMap<string, string>): Map<string, string> => {
+  const keys = new Map<string, string>();
+  for (const [form, label] of home) {
+    const key = nameKey(form);
+    if (key.length >= MIN_LETTERS && !keys.has(key)) keys.set(key, label);
+  }
+  return keys;
+};
+
+/** The home file a ref name copies (the whole name equals, holds or sits inside a home line), else undefined. */
+export const nameHit = (name: string, keys: ReadonlyMap<string, string>): string | undefined => {
+  const key = nameKey(name.replace(/^refs\/(?:heads|tags|remotes)\//u, ''));
+  if (key.length < MIN_LETTERS) return undefined;
+  for (const [home, label] of keys) if (home.includes(key) || key.includes(home)) return label;
+  return undefined;
+};
+
+export interface Allowed {
+  readonly id: string;
+  readonly path: string;
+  readonly line: number;
+}
+
+/**
+ * Splits a `FY_HOME_CONTENT_OK` value into `<commit>:<path>:<line>` entries (comma or space separated). The commit is a hex prefix of
+ * 7 to 40 characters, so an entry ends by itself with the commit it was given for: it can stay exported in a shell and still lets
+ * nothing later through. (For the staged change and a message file the id is the staged tree.)
+ */
+export const parseAllowed = (value: string | undefined): Allowed[] =>
   (value ?? '')
     .split(/[\s,]+/u)
     .filter(entry => entry !== '')
     .flatMap(entry => {
-      const at = entry.lastIndexOf(':');
-      const line = Number(entry.slice(at + 1));
-      return at > 0 && Number.isInteger(line) && line > 0 ? [{ path: entry.slice(0, at), line }] : [];
+      const match = /^([0-9a-f]{7,40}):(.+):(\d+)$/u.exec(entry);
+      const line = Number(match?.[3]);
+      return match?.[1] !== undefined && match[2] !== undefined && line > 0
+        ? [{ id: match[1], path: match[2], line }]
+        : [];
     });
 
 /** Drops the hits whose line the base already has (compared trimmed, in memory). `baseLines` are raw lines of base files. */
@@ -290,35 +389,35 @@ async function* linesOf(stream: ReadableStream<Uint8Array>): AsyncGenerator<stri
   if (rest !== '') yield rest;
 }
 
-const gitLines = async (args: string[], stdin?: string): Promise<{ lines: string[]; code: number }> => {
-  const child = Bun.spawn([...GIT, ...args], {
+const spawnGit = (args: string[], stdin?: string) =>
+  Bun.spawn([...GIT, ...args], {
     stdin: stdin === undefined ? 'ignore' : new Blob([stdin]),
     stdout: 'pipe',
     stderr: 'ignore',
     env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
   });
+
+const gitLines = async (args: string[], stdin?: string): Promise<{ lines: string[]; code: number }> => {
+  const child = spawnGit(args, stdin);
   const lines: string[] = [];
   for await (const line of linesOf(child.stdout)) lines.push(line);
   return { lines, code: await child.exited };
 };
 
-const gitScan = async (args: string[], home: ReadonlyMap<string, string>): Promise<ScanResult> => {
-  const child = Bun.spawn([...GIT, ...args], {
-    stdin: 'ignore',
-    stdout: 'pipe',
-    stderr: 'ignore',
-    env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
-  });
-  const result = scanDiff(await collect(linesOf(child.stdout)), home);
-  const code = await child.exited;
-  if (code !== 0) throw new Error(`git ${args[0] ?? ''} failed (exit ${code})`);
-  return result;
+const gitText = async (args: string[]): Promise<{ text: string; code: number }> => {
+  const child = spawnGit(args);
+  const text = await new Response(child.stdout).text();
+  return { text, code: await child.exited };
 };
 
-const collect = async (source: AsyncGenerator<string>): Promise<string[]> => {
-  const out: string[] = [];
-  for await (const line of source) out.push(line);
-  return out;
+/** Streams the diff through the scanner: nothing is held but the hits. */
+const gitScan = async (args: string[], home: ReadonlyMap<string, string>): Promise<ScanResult> => {
+  const child = spawnGit(args);
+  const scanner = createScanner(home);
+  for await (const line of linesOf(child.stdout)) scanner.push(line);
+  const code = await child.exited;
+  if (code !== 0) throw new Error(`git ${args[0] ?? ''} failed (exit ${code})`);
+  return scanner.finish();
 };
 
 /** The base files' lines: ONE `git grep` over the base trees, patterns on stdin, no -x (the base line may be indented). */
@@ -356,32 +455,46 @@ const logArgs = (tips: readonly string[], exclude: readonly string[]): string[] 
 export interface Judgement {
   readonly hits: Hit[];
   readonly allowed: Hit[];
-  readonly unusedAllowed: { path: string; line: number }[];
-  readonly tooLong: number;
+  readonly unusedAllowed: Allowed[];
+  readonly notCompared: NotCompared[];
 }
 
-const judge = (found: Hit[], tooLong: number, allowEnv: string | undefined): Judgement => {
+const judge = (found: Hit[], notCompared: NotCompared[], allowEnv: string | undefined): Judgement => {
   const allow = parseAllowed(allowEnv);
   const used = new Set<number>();
   const hits: Hit[] = [];
   const allowed: Hit[] = [];
   for (const hit of found) {
-    const index = allow.findIndex(entry => entry.path === hit.path && entry.line === hit.line);
+    const index = allow.findIndex(
+      entry => hit.commit.startsWith(entry.id) && entry.path === hit.path && entry.line === hit.line,
+    );
     if (index === -1) hits.push(hit);
     else {
       used.add(index);
       allowed.push(hit);
     }
   }
-  return { hits, allowed, unusedAllowed: allow.filter((_, index) => !used.has(index)), tooLong };
+  return { hits, allowed, unusedAllowed: allow.filter((_, index) => !used.has(index)), notCompared };
 };
 
 interface Sources {
-  /** git arguments of the diff to read (staged diff, a log, a tree diff) */
-  readonly diff: string[];
+  /** git arguments of the diff to read (staged diff, a log, a tree diff); none for a message file alone */
+  readonly diff?: string[];
   /** the commits the base is read from */
   readonly base: () => Promise<string[]>;
+  /** git arguments that list the messages of the commits of the range, NUL separated: `<sha>\n<message>` */
+  readonly messages?: string[];
+  /** a commit message file (the commit-msg hook, server-commit.sh) */
+  readonly messageFile?: string;
+  /** tag objects pushed: their messages are public too */
+  readonly tags?: readonly string[];
+  /** the names of the refs pushed */
+  readonly refs?: readonly string[];
+  /** the id of what has no commit yet (the staged tree): the one-line escape names it */
+  readonly ownId?: () => Promise<string>;
 }
+
+const stagedTree = async (): Promise<string> => (await gitLines(['write-tree'])).lines[0] ?? '';
 
 const staged = (): Sources => ({
   diff: ['diff', '--cached', ...DIFF_FLAGS],
@@ -391,32 +504,94 @@ const staged = (): Sources => ({
     for (const rev of heads) if (await isCommit(rev)) found.push(rev);
     return found;
   },
+  ownId: stagedTree,
 });
 
-const range = (tips: readonly string[], exclude: readonly string[]): Sources => ({
+const messageFileSources = (path: string): Sources => ({
+  base: async () => [],
+  messageFile: path,
+  ownId: stagedTree,
+});
+
+const range = (
+  tips: readonly string[],
+  exclude: readonly string[],
+  extra: { tags?: readonly string[]; refs?: readonly string[] } = {},
+): Sources => ({
   diff: logArgs(tips, exclude),
   base: () => boundary(tips, exclude),
+  messages: ['log', '-z', '--format=%H%n%B', ...tips, '--not', ...exclude],
+  ...extra,
 });
 
 const tree = async (rev: string, base: string | undefined): Promise<Sources> => {
   const from = base ?? EMPTY_TREE;
-  return { diff: ['diff', ...DIFF_FLAGS, from, rev], base: async () => (base === undefined ? [] : [base]) };
+  const resolved = (await gitLines(['rev-parse', '--verify', '--quiet', `${rev}^{tree}`])).lines[0] ?? '';
+  return {
+    diff: ['diff', ...DIFF_FLAGS, from, rev],
+    base: async () => (base === undefined ? [] : [base]),
+    ownId: async () => resolved,
+  };
 };
 
 /** One `<local ref> <local sha> <remote ref> <remote sha>` line per ref, as git feeds a pre-push hook. */
 export const pushSources = async (stdin: string, remote: string): Promise<Sources | undefined> => {
   const tips: string[] = [];
+  const tags: string[] = [];
+  const refs: string[] = [];
   const exclude: string[] = [`--remotes=${remote}`];
   for (const row of stdin.split('\n')) {
     const parts = row.trim().split(/\s+/u);
     if (parts.length < 4) continue;
-    const [, local, , remoteSha] = parts as [string, string, string, string];
+    const [localRef, local, remoteRef, remoteSha] = parts as [string, string, string, string];
     if (ZERO.test(local)) continue; // a delete
+    const named = (name: string): boolean => !/^[0-9a-f]{40}$/u.test(name);
+    if (named(remoteRef)) refs.push(remoteRef);
+    if (named(localRef) && !localRef.startsWith('refs/heads/')) refs.push(localRef);
+    const kind = (await gitLines(['cat-file', '-t', local])).lines[0];
+    if (kind === 'tag') tags.push(local);
     if (!(await isCommit(local))) continue; // a tag of a tree, a note: no commit to read
     tips.push(local);
     if (!ZERO.test(remoteSha) && (await isCommit(remoteSha))) exclude.push(remoteSha);
   }
-  return tips.length === 0 ? undefined : range(tips, exclude);
+  if (tips.length === 0 && tags.length === 0 && refs.length === 0) return undefined;
+  if (tips.length === 0) return { base: async () => [], tags, refs };
+  return range(tips, exclude, { tags, refs });
+};
+
+const messageHits = async (sources: Sources, home: ReadonlyMap<string, string>): Promise<Hit[]> => {
+  const hits: Hit[] = [];
+  if (sources.messages !== undefined) {
+    const { text, code } = await gitText(sources.messages);
+    if (code !== 0) throw new Error(`git log failed (exit ${code})`);
+    for (const chunk of text.split('\0')) {
+      const at = chunk.indexOf('\n');
+      const sha = (at === -1 ? chunk : chunk.slice(0, at)).trim();
+      if (sha === '' || at === -1) continue;
+      hits.push(...scanMessage(chunk.slice(at + 1), home, sha, MESSAGE));
+    }
+  }
+  for (const tag of sources.tags ?? []) {
+    const { text } = await gitText(['cat-file', 'tag', tag]);
+    const body = text.indexOf('\n\n');
+    if (body !== -1) hits.push(...scanMessage(text.slice(body + 2), home, tag, TAG_MESSAGE));
+  }
+  if (sources.messageFile !== undefined) {
+    const own = (await sources.ownId?.()) ?? '';
+    hits.push(...scanMessage(readFileSync(sources.messageFile, 'utf8'), home, own, MESSAGE));
+  }
+  return hits;
+};
+
+const refHits = (sources: Sources, home: ReadonlyMap<string, string>): Hit[] => {
+  if (sources.refs === undefined || sources.refs.length === 0) return [];
+  const keys = homeNameKeys(home);
+  const hits: Hit[] = [];
+  for (const [index, name] of sources.refs.entries()) {
+    const label = nameHit(name, keys);
+    if (label !== undefined) hits.push({ commit: '', path: REF_NAME, line: index + 1, label, form: '' });
+  }
+  return hits;
 };
 
 export const judgeSources = async (
@@ -424,33 +599,50 @@ export const judgeSources = async (
   home: ReadonlyMap<string, string>,
   allowEnv: string | undefined,
 ): Promise<Judgement> => {
-  const found = await gitScan(sources.diff, home);
-  if (found.hits.length === 0) return judge([], found.tooLong, allowEnv);
-  const trees = await sources.base();
-  const patterns = [...new Set(found.hits.map(hit => hit.form))];
-  const kept = withoutBase(found.hits, await baseLinesOf(trees, patterns));
-  return judge(kept, found.tooLong, allowEnv);
+  const found =
+    sources.diff === undefined
+      ? ({ hits: [], notCompared: [] } satisfies ScanResult)
+      : await gitScan(sources.diff, home);
+  let kept: Hit[] = [];
+  if (found.hits.length > 0) {
+    const trees = await sources.base();
+    const patterns = [...new Set(found.hits.map(hit => hit.form))];
+    kept = withoutBase(found.hits, await baseLinesOf(trees, patterns));
+  }
+  const own = sources.ownId === undefined ? '' : await sources.ownId();
+  const all = [...kept, ...(await messageHits(sources, home)), ...refHits(sources, home)].map(hit =>
+    hit.commit === '' ? { ...hit, commit: own } : hit,
+  );
+  return judge(all, found.notCompared, allowEnv);
 };
 
 // ---- the command ---------------------------------------------------------------------------------------------------
 
 const USAGE = `usage: no-home-content.sh <mode>
   --staged                         the staged change (pre-commit)
-  --range <base>..<tip>            every commit of the range, each commit's own added lines
+  --message-file <file>            a commit message (commit-msg hook, server-commit.sh)
+  --range <base>..<tip>            every commit of the range: each commit's own added lines and its message
   --unpushed <remote> <rev>...     the commits of <rev>... that <remote> does not have
-  --push <remote>                  the ref lines git gives a pre-push hook, on stdin (every ref)
+  --push <remote>                  the ref lines git gives a pre-push hook, on stdin (every ref; names and tag messages too)
   --pre-push-env                   the one ref pre-commit hands a pre-push hook (PRE_COMMIT_*)
   --tree <rev> [--base <rev>]      the net change from <base> (default: nothing) to <rev>
-Refuses when an ADDED line equals a line of your own files. Exit 0 clean, 1 a copy found, 2 cannot judge.`;
+Refuses when an ADDED line, a commit or tag message line or a pushed ref name equals a line of your own files.
+Exit 0 clean, 1 a copy found, 2 cannot judge.`;
 
 const out = (text: string): void => {
   process.stderr.write(`${text}\n`);
 };
 
+const where = (hit: Hit): string =>
+  `${hit.path}${hit.path === REF_NAME ? ` ${hit.line}` : `:${hit.line}`}${hit.commit === '' ? '' : ` (${hit.commit.slice(0, 10)})`}`;
+
+const token = (hit: Hit): string => `${hit.commit.slice(0, 12)}:${hit.path}:${hit.line}`;
+
 const run = async (argv: readonly string[]): Promise<number> => {
   const mode = argv[0];
   let sources: Sources | undefined;
   if (mode === '--staged') sources = staged();
+  else if (mode === '--message-file' && argv[1] !== undefined) sources = messageFileSources(argv[1]);
   else if (mode === '--range' && argv[1]?.includes('..')) {
     const [base = '', tip = ''] = argv[1].split('..');
     sources = range([tip === '' ? 'HEAD' : tip], base === '' ? [] : [base]);
@@ -462,7 +654,16 @@ const run = async (argv: readonly string[]): Promise<number> => {
     const from = process.env.PRE_COMMIT_FROM_REF ?? '';
     const remote = process.env.PRE_COMMIT_REMOTE_NAME ?? 'origin';
     if (to === '' || ZERO.test(to)) return 0;
-    sources = range([to], from !== '' && !ZERO.test(from) ? [from, `--remotes=${remote}`] : [`--remotes=${remote}`]);
+    const refs = [process.env.PRE_COMMIT_REMOTE_BRANCH ?? '', process.env.PRE_COMMIT_LOCAL_BRANCH ?? ''].filter(
+      name => name !== '' && !/^[0-9a-f]{40}$/u.test(name),
+    );
+    sources = range(
+      to === '' ? [] : [to],
+      from !== '' && !ZERO.test(from) ? [from, `--remotes=${remote}`] : [`--remotes=${remote}`],
+      {
+        refs,
+      },
+    );
   } else if (mode === '--tree' && argv[1] !== undefined)
     sources = await tree(argv[1], argv[2] === '--base' ? argv[3] : undefined);
   else {
@@ -487,22 +688,19 @@ const run = async (argv: readonly string[]): Promise<number> => {
     out(`no-home-content: cannot judge: ${error instanceof Error ? error.message : 'git failed'}`);
     return 2;
   }
-  if (result.tooLong > 0) out(`not compared: ${result.tooLong} added line(s) over ${MAX_LINE} characters`);
-  for (const hit of result.allowed)
-    out(
-      `allowed by FY_HOME_CONTENT_OK: ${hit.path}:${hit.line}${hit.commit === '' ? '' : ` (commit ${hit.commit.slice(0, 10)})`}`,
-    );
-  for (const entry of result.unusedAllowed) out(`FY_HOME_CONTENT_OK entry ${entry.path}:${entry.line} matched no line`);
+  const SHOWN = 30;
+  for (const skipped of result.notCompared.slice(0, SHOWN)) out(`not compared: ${skipped.path} (${skipped.why})`);
+  if (result.notCompared.length > SHOWN) out(`not compared: ${result.notCompared.length - SHOWN} more file(s)`);
+  for (const hit of result.allowed) out(`allowed by FY_HOME_CONTENT_OK: ${token(hit)}`);
+  for (const entry of result.unusedAllowed)
+    out(`FY_HOME_CONTENT_OK entry ${entry.id}:${entry.path}:${entry.line} matched no line`);
   if (result.hits.length === 0) return 0;
-  for (const hit of result.hits)
-    out(
-      `❌ ${hit.path}:${hit.line}${hit.commit === '' ? '' : ` (commit ${hit.commit.slice(0, 10)})`} — this line stands in your own ${hit.label}`,
-    );
+  for (const hit of result.hits) out(`❌ ${where(hit)} — this line stands in your own ${hit.label}`);
   out(
-    `${result.hits.length} added line(s) copy your own files; the repo is public.\n` +
+    `${result.hits.length} line(s), message line(s) or ref name(s) copy your own files; the repo is public.\n` +
       "Go on: change the line. If it is really the repo's own text, the lead decides, and then\n" +
-      '  FY_HOME_CONTENT_OK=<path>:<line> <the same command again>\n' +
-      'lets exactly that line through for that one run (it says so in the output; nothing is stored). server-commit.sh does not honour it.',
+      `  FY_HOME_CONTENT_OK=${[...new Set(result.hits.filter(hit => hit.commit !== '').map(token))].join(',')} <the same command again>\n` +
+      'lets exactly these through, for these commits only (an entry names its commit, so it ends by itself; it says so in the output; nothing is stored). server-commit.sh does not honour it.',
   );
   return 1;
 };

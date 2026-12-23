@@ -260,15 +260,38 @@ test('FY_HOME_CONTENT_OK lets exactly that line through for that run and says so
   commit(w, { 'README.md': 'hello\n' });
   put(join(w.repo, 'two.md'), `${COPIED}\n${OTHER}\n`);
   git(w, 'add', '-A');
-  const one = guard(w, ['--staged'], { env: { FY_HOME_CONTENT_OK: 'two.md:1' } });
+  const id = git(w, 'write-tree').slice(0, 12);
+  const one = guard(w, ['--staged'], { env: { FY_HOME_CONTENT_OK: `${id}:two.md:1` } });
   expect(one.code).toBe(1); // the second line is still a copy
-  expect(one.out).toContain('allowed by FY_HOME_CONTENT_OK: two.md:1');
+  expect(one.out).toContain(`allowed by FY_HOME_CONTENT_OK: ${id}:two.md:1`);
   expect(one.out).toContain('two.md:2');
-  const both = guard(w, ['--staged'], { env: { FY_HOME_CONTENT_OK: 'two.md:1,two.md:2,gone.md:9' } });
+  expect(one.out).toContain(`FY_HOME_CONTENT_OK=${id}:two.md:2`); // the refusal says exactly what to export
+  const both = guard(w, ['--staged'], { env: { FY_HOME_CONTENT_OK: `${id}:two.md:1,${id}:two.md:2,${id}:gone.md:9` } });
   expect(both.code).toBe(0);
-  expect(both.out).toContain('allowed by FY_HOME_CONTENT_OK: two.md:2');
-  expect(both.out).toContain('FY_HOME_CONTENT_OK entry gone.md:9 matched no line');
+  expect(both.out).toContain(`allowed by FY_HOME_CONTENT_OK: ${id}:two.md:2`);
+  expect(both.out).toContain(`FY_HOME_CONTENT_OK entry ${id}:gone.md:9 matched no line`);
   noLeak(both);
+  // an entry stays valid for its commit only: a later change of the stage is another tree, and the exported value lets nothing through
+  put(join(w.repo, 'three.md'), 'a different and entirely harmless line of text\n');
+  git(w, 'add', '-A');
+  const later = guard(w, ['--staged'], { env: { FY_HOME_CONTENT_OK: `${id}:two.md:1,${id}:two.md:2` } });
+  expect(later.code).toBe(1);
+  expect(later.out).not.toContain('allowed by');
+  // the same for a commit: the entry names the commit it was given for
+  const head = commit(w, {}, 'the copy, committed');
+  const sha = git(w, 'rev-parse', 'HEAD');
+  expect(sha).toBe(head);
+  const base = git(w, 'rev-parse', 'HEAD~1');
+  expect(
+    guard(w, ['--range', `${base}..${sha}`], {
+      env: { FY_HOME_CONTENT_OK: `${sha.slice(0, 12)}:two.md:1,${sha.slice(0, 12)}:two.md:2` },
+    }).code,
+  ).toBe(0);
+  expect(
+    guard(w, ['--range', `${base}..${sha}`], {
+      env: { FY_HOME_CONTENT_OK: `${base.slice(0, 12)}:two.md:1,${base.slice(0, 12)}:two.md:2` },
+    }).code,
+  ).toBe(1);
 });
 
 test('a copy inside a patch (leading +), a quote, or with CRLF and indentation is found; a short line is not', () => {
@@ -335,6 +358,7 @@ test('a home file over the size limit is not compared; a binary repo file is nev
   const run = guard(w, ['--staged']);
   expect(run.code).toBe(0);
   expect(run.out).toContain('not compared: ~/.bashrc (too large)');
+  expect(run.out).toContain('not compared: blob.bin (binary)');
 });
 
 test('a merge counts only lines no parent has; a line a conflict resolution writes anew is counted', () => {
@@ -429,9 +453,13 @@ test('pure parts: forms, scanDiff, withoutBase and parseAllowed', () => {
   const found = scanDiff(diff, home);
   expect(found.hits.map(hit => `${hit.path}:${hit.line}`)).toEqual(['x.md:1', 'y.md:2']);
   expect(withoutBase(found.hits, [`   ${COPIED}`])).toHaveLength(1);
-  expect(parseAllowed('a/b.ts:3, c.md:x d.md:0 e:7')).toEqual([
-    { path: 'a/b.ts', line: 3 },
-    { path: 'e', line: 7 },
+  expect(
+    parseAllowed(
+      'abcdef1:a/b.ts:3, c.md:5 abcdef12:c.md:x deadbee:d.md:0 12345:e:7 ABCDEF12:f:1 0123456789abcdef:dir/f.md:7:9',
+    ),
+  ).toEqual([
+    { id: 'abcdef1', path: 'a/b.ts', line: 3 },
+    { id: '0123456789abcdef', path: 'dir/f.md:7', line: 9 },
   ]);
 });
 
@@ -452,4 +480,70 @@ test('the pre-commit pre-push hook mode reads the ref pair pre-commit hands it, 
   expect(guard(w, ['--pre-push-env'], { env: env(dirty, dirty) })).toEqual({ code: 0, out: '' });
   expect(guard(w, ['--pre-push-env'], { env: env(ZERO, base) })).toEqual({ code: 0, out: '' });
   expect(guard(w, ['--pre-push-env'])).toEqual({ code: 0, out: '' });
+});
+
+test('a repo file with a line over the limit is said, not passed in silence', () => {
+  const w = world();
+  homeFile(w, '.claude/CLAUDE.md', `${COPIED}\n`);
+  commit(w, { 'README.md': 'hello\n' });
+  put(join(w.repo, 'long.txt'), `${'x'.repeat(25_000)}\nan ordinary short line of harmless text here\n`);
+  git(w, 'add', '-A');
+  const run = guard(w, ['--staged']);
+  expect(run.code).toBe(0);
+  expect(run.out).toContain('not compared: long.txt (a line over 20000 characters)');
+});
+
+test('a commit message line, a tag message line and the name of a pushed ref are judged, and never printed', () => {
+  const w = world();
+  homeFile(w, '.claude/CLAUDE.md', `${COPIED}\n`);
+  const base = commit(w, { 'README.md': 'hello\n' });
+  git(w, 'push', '-q', 'origin', 'main');
+  const clean = commit(
+    w,
+    { 'a.md': 'an ordinary file with entirely harmless words in it\n' },
+    'a short and harmless subject',
+  );
+  expect(guard(w, ['--unpushed', 'origin', clean])).toEqual({ code: 0, out: '' });
+  const said = commit(w, { 'b.md': 'another ordinary file with entirely harmless words\n' }, `subject\n\n${COPIED}\n`);
+  const run = guard(w, ['--unpushed', 'origin', said]);
+  expect(run.code).toBe(1);
+  expect(run.out).toContain(`commit-message:3 (${said.slice(0, 10)})`);
+  noLeak(run);
+  expect(guard(w, ['--range', `${base}..${clean}`])).toEqual({ code: 0, out: '' });
+  // a tag message
+  git(w, 'tag', '-a', '-m', `release\n\n${COPIED}`, 'v-test', clean);
+  const tagSha = git(w, 'rev-parse', 'v-test');
+  const tag = guard(w, ['--push', 'origin'], { stdin: refLine('refs/tags/v-test', tagSha, 'refs/tags/v-test') });
+  expect(tag.code).toBe(1);
+  expect(tag.out).toContain('tag-message:3');
+  noLeak(tag);
+  // the name of a pushed ref
+  const named = guard(w, ['--push', 'origin'], {
+    stdin: refLine(
+      'refs/heads/x',
+      clean,
+      'refs/heads/fix/never-leave-a-half-finished-sentence-in-the-shared-instructions-file',
+    ),
+  });
+  expect(named.code).toBe(1);
+  expect(named.out).toContain('ref-name 1');
+  expect(named.out).not.toContain('half-finished');
+  expect(
+    guard(w, ['--push', 'origin'], { stdin: refLine('refs/heads/x', clean, 'refs/heads/fix/home-content-guard') }).code,
+  ).toBe(0);
+});
+
+test('a commit message file is judged (comment lines are not), as the commit-msg hook and server-commit.sh give it', () => {
+  const w = world();
+  homeFile(w, '.claude/CLAUDE.md', `${COPIED}\n`);
+  commit(w, { 'README.md': 'hello\n' });
+  const file = join(dirname(w.repo), 'MSG');
+  put(file, `fix: something small\n\n# ${COPIED}\n`);
+  expect(guard(w, ['--message-file', file])).toEqual({ code: 0, out: '' });
+  put(file, `fix: something small\n\n${COPIED}\n`);
+  const run = guard(w, ['--message-file', file]);
+  expect(run.code).toBe(1);
+  expect(run.out).toContain('commit-message:3');
+  noLeak(run);
+  expect(guard(w, ['--message-file', join(dirname(w.repo), 'NO-SUCH-FILE')]).code).toBe(2);
 });

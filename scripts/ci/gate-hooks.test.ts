@@ -11,6 +11,7 @@ const configured = [
   { id: 'treefmt' },
   { id: 'a-commit-msg', stages: ['commit-msg'] },
   { id: 'a-pre-push-fresh', stages: ['pre-push'] },
+  { id: 'a-no-home-content-msg', stages: ['commit-msg'] },
   { id: 'a-no-home-content-push', stages: ['pre-push'] },
 ];
 
@@ -25,6 +26,7 @@ test('sortHooks: quick, full and alone keep their meaning; everything else is le
       'a-commit-msg',
       'a-deadcode',
       'a-deadcode-production',
+      'a-no-home-content-msg',
       'a-no-home-content-push',
       'a-pre-push-fresh',
       'treefmt',
