@@ -549,7 +549,8 @@ export type ItemCreate = z.output<typeof ItemCreateSchema>;
 export const ItemReplaceSchema = z.strictObject({
   etag: WriteEtagSchema,
   item: ItemDocumentSchema,
-  stillTrue: z.array(z.string().min(1).max(40)).max(12).optional(),
+  /** Field names (`premise`, `tab:plan`) and `step:<id>` for a ticked step reworded but the same job. */
+  stillTrue: z.array(z.string().min(1).max(48)).max(16).optional(),
 });
 export type ItemReplace = z.output<typeof ItemReplaceSchema>;
 
@@ -557,6 +558,8 @@ export type ItemReplace = z.output<typeof ItemReplaceSchema>;
 export const TickInputSchema = z.strictObject({
   round: z.number().int().min(1),
   step: z.string().regex(SLUG, 'a step id is lowercase letters, digits and - (up to 40)'),
+  /** The step's words EXACTLY as the screen drew them: if the step says something else now (a rewrite came first) the tick is refused 409 and the app reads again. */
+  text: z.string().min(1).max(MAX_OPTION),
   done: z.boolean(),
 });
 export type TickInput = z.infer<typeof TickInputSchema>;
@@ -603,16 +606,55 @@ export function eitherBody<Old extends z.ZodType, Item extends z.ZodType>(
   }) as never;
 }
 
-/** The ticks of a page after a put: kept for the same round and a step that is still there, else none. */
+/** What a rewrite does to his ticks: the ticks that stay, what refuses the rewrite, and the words of the ticked steps it takes out. */
+export interface TickMerge {
+  readonly ticks: PageTicks;
+  /** Sentences that refuse the rewrite, each naming the step ids and the way out. */
+  readonly problems: readonly string[];
+  /** The words of the steps he had ticked that the rewrite takes out (allowed, and said in the answer). */
+  readonly hadTicked: readonly string[];
+}
+
+/**
+ * The ticks of a page after a put. A tick never moves to another job and is never lost without a word: kept for the same round, the same id AND the same
+ * words; refused when the words of a stored step sit under another id, or the words of a TICKED step changed (unless `sameJob` names its id: the ferret
+ * says it is the same job reworded); a ticked step taken out goes, and its words are returned so the answer can say so.
+ */
 export function mergeTicks(
   stored: PageTicks | undefined,
+  storedSteps: readonly ItemStep[] | undefined,
   round: number,
   steps: readonly ItemStep[] | undefined,
-): PageTicks {
-  if (stored === undefined || stored.round !== round || steps === undefined) return { round, done: {} };
-  const ids = new Set(steps.map(step => step.id));
-  const done = Object.fromEntries(Object.entries(stored.done).filter(([id]) => ids.has(id)));
-  return { round, ...(stored.at === undefined ? {} : { at: stored.at }), done };
+  sameJob: ReadonlySet<string> = new Set(),
+): TickMerge {
+  const empty: PageTicks = { round, done: {} };
+  if (stored === undefined || stored.round !== round) return { ticks: empty, problems: [], hadTicked: [] };
+  const next = steps ?? [];
+  const problems: string[] = [];
+  const hadTicked: string[] = [];
+  const done: Record<string, PageTicks['done'][string]> = {};
+  for (const old of storedSteps ?? []) {
+    const ticked = Object.hasOwn(stored.done, old.id);
+    const sameId = next.find(step => step.id === old.id);
+    const elsewhere = next.find(step => step.text === old.text && step.id !== old.id);
+    if (elsewhere !== undefined && sameId?.text !== old.text)
+      problems.push(
+        `the words «${old.text}» of step ${old.id} now sit under ${elsewhere.id}: keep the id ${old.id} for those words (a tick follows the id)`,
+      );
+    if (!ticked) continue;
+    if (sameId === undefined) {
+      hadTicked.push(old.text);
+      continue;
+    }
+    if (sameId.text !== old.text && !sameJob.has(old.id)) {
+      problems.push(
+        `step ${old.id} («${old.text}») is ticked and now says «${sameId.text}»: if it is the same job, say \`--still-true step:${old.id}\`; if it is another job, give it a new id`,
+      );
+      continue;
+    }
+    done[old.id] = stored.done[old.id] as PageTicks['done'][string];
+  }
+  return { ticks: { round, ...(stored.at === undefined ? {} : { at: stored.at }), done }, problems, hadTicked };
 }
 
 /** The page as stored: the projection's page with its ticks. */

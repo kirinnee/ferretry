@@ -275,9 +275,11 @@ try {
     if (typeof created.json?.id === 'string') made.set(name, created.json.id as string);
   }
   const todoId = made.get('todo') as string;
-  const tick = await call(d, 'PUT', `/v1/agendas/${todoId}/ticks`, { round: 1, step: 'level', done: true });
+  const wordsOf = async (id: string, step: string): Promise<string> =>
+    ((await call(d, 'GET', `/v1/agendas/${id}`)).json?.page?.steps ?? []).find((each: { id: string }) => each.id === step)?.text ?? '';
+  const tick = await call(d, 'PUT', `/v1/agendas/${todoId}/ticks`, { round: 1, step: 'level', text: await wordsOf(todoId, 'level'), done: true });
   check('new: a tick is taken', tick.status === 200 && tick.json?.changed === true, tick.text);
-  const tick2 = await call(d, 'PUT', `/v1/agendas/${todoId}/ticks`, { round: 1, step: 'paint', done: true });
+  const tick2 = await call(d, 'PUT', `/v1/agendas/${todoId}/ticks`, { round: 1, step: 'paint', text: await wordsOf(todoId, 'paint'), done: true });
   check('new: a second tick is taken', tick2.status === 200 && tick2.json?.changed === true, tick2.text);
   const before = await call(d, 'GET', `/v1/agendas/${todoId}`);
   const newRead = before.json;
@@ -289,6 +291,13 @@ try {
   check('new: the version did not move on a tick', newRead?.etag === `${todoId}.v1`, String(newRead?.etag));
   await d.stop();
 
+  if (made.has('todo-left-out')) {
+    const leftOut = made.get('todo-left-out') as string;
+    const t3 = await call(d, 'PUT', `/v1/agendas/${leftOut}/ticks`, { round: 1, step: 'restart', text: await wordsOf(leftOut, 'restart'), done: true });
+    check('new: the left-out todo is ticked', t3.status === 200, t3.text);
+    const stale = await call(d, 'PUT', `/v1/agendas/${leftOut}/ticks`, { round: 1, step: 'restart', text: 'Other words', done: false });
+    check('new: a tap on words the step no longer has is refused 409', stale.status === 409, stale.text);
+  }
   // ─── 2. the OLD build opens the same home ──────────────────────────────────────────────────────────────────
 
   d = await boot(OLD);
@@ -327,11 +336,14 @@ try {
       shown.err + shown.out.slice(0, 200),
     );
   }
-  const yaml = await fy(d, ['topic', 'agenda', 'show', todoId, '--yaml']);
-  const file = join(root, 'todo-as-old-wrote-it.yaml');
-  await writeFile(file, yaml.out);
-  const same = await fy(d, ['topic', 'agenda', 'put', todoId, '--file', file]);
-  check('old: its own unchanged file is accepted', same.code === 0, same.err + same.out);
+  for (const name of names) {
+    const id = made.get(name) as string;
+    const yaml = await fy(d, ['topic', 'agenda', 'show', id, '--yaml']);
+    const file = join(root, `${name}-as-old-wrote-it.yaml`);
+    await writeFile(file, yaml.out);
+    const same = await fy(d, ['topic', 'agenda', 'put', id, '--file', file]);
+    check(`old: its own unchanged file of ${name} is accepted as no change`, same.code === 0 && /no change/iu.test(same.out + same.err), same.err + same.out);
+  }
   const changes0 = await fy(d, ['topic', 'agenda', 'show', todoId, '--changes']);
   check('old: --changes answers (no earlier version yet)', changes0.code === 0, changes0.err + changes0.out);
   // answer one (the choice, or the todo when only one item)
@@ -347,6 +359,13 @@ try {
         reply: { type: 'choice', choice: 'green' },
       });
   check('old: answers one item', answer.status === 200, answer.text);
+  // rewrite a TICKED todo too: a real change by the old build drops the page and its ticks, the words stay
+  if (made.has('todo-left-out')) {
+    const ticked = made.get('todo-left-out') as string;
+    const current = await call(d, 'GET', `/v1/agendas/${ticked}`);
+    const rewritten = await call(d, 'PUT', `/v1/agendas/${ticked}`, { etag: current.json.etag, agenda: { ...current.json.agenda, whereWeAre: 'The old build rewrote a ticked item.' } });
+    check('old: rewrites a ticked item', rewritten.status === 200 && rewritten.json?.changed === true, rewritten.text);
+  }
   // rewrite one: a real change, so its put drops the page
   const rewriteTarget = made.get('form') ?? made.get('got-it') ?? todoId;
   const rewriteTargetName = [...made.entries()].find(([, id]) => id === rewriteTarget)?.[0] ?? 'todo';
@@ -378,7 +397,7 @@ try {
   d = await boot(NEW);
   console.log('# new build again on the same home');
   // A put of the old build writes the document without `page` (it does not know the key): the words stay, his ticks do not. An answer or an unchanged put keeps the page.
-  const touched = new Set([rewriteTarget === answerTarget ? undefined : rewriteTarget]);
+  const touched = new Set([rewriteTarget === answerTarget ? undefined : rewriteTarget, made.get('todo-left-out')]);
   for (const name of names) {
     const id = made.get(name) as string;
     const read = await call(d, 'GET', `/v1/agendas/${id}`);
@@ -389,12 +408,10 @@ try {
         read.json?.page === undefined && read.json?.agenda?.title !== undefined,
         read.text.slice(0, 300),
       );
-      if (id === rewriteTarget && rewriteTarget !== answerTarget)
-        check(
-          `new again: ${name} holds the old build's rewrite`,
-          read.json?.agenda?.whereWeAre === 'The old build rewrote this line.',
-          read.text.slice(0, 300),
-        );
+      if (id === made.get('todo-left-out'))
+        check(`new again: ${name} holds the old build's rewrite of a ticked item`, read.json?.agenda?.whereWeAre === 'The old build rewrote a ticked item.', read.text.slice(0, 300));
+      else if (id === rewriteTarget && rewriteTarget !== answerTarget)
+        check(`new again: ${name} holds the old build's rewrite`, read.json?.agenda?.whereWeAre === 'The old build rewrote this line.', read.text.slice(0, 300));
     } else {
       if (id === answerTarget)
         check(
