@@ -635,7 +635,7 @@ class WalkingSocket implements ScopedSocket {
         resolve(false);
         return;
       }
-      const dialledAt = this.#mono();
+      let dialledAt = this.#mono();
       if (race === undefined) {
         this.#socket = socket;
         this.#leg = leg;
@@ -668,7 +668,7 @@ class WalkingSocket implements ScopedSocket {
       };
       // THE ACCEPTANCE DEADLINE (today's `driveRelaySession` `deadline`): it covers getting the session ACCEPTED, not
       // just a first frame — a carrier that only ever answers heartbeats has not opened a session.
-      const cancelDeadline = once(this.deps, leg.deadlineMs, () => {
+      const missed = (): void => {
         if (stage === 'dialling') {
           socket.close(RELAY_CLOSE_CODES.heartbeatTimeout, 'no session');
           passOver(RELAY_CLOSE_CODES.heartbeatTimeout, 'the rendezvous did not open a session in time', true);
@@ -679,7 +679,16 @@ class WalkingSocket implements ScopedSocket {
           close: 'no session',
           acceptanceDeadline: true,
         });
-      });
+      };
+      let cancelDeadline = once(this.deps, leg.deadlineMs, missed);
+      // One that waited for its place is timed from its dial: the wait is neither a silent carrier nor a slow link.
+      socket.onDial = () => {
+        if (stage !== 'dialling') return;
+        cancelDeadline();
+        cancelDeadline = once(this.deps, leg.deadlineMs, missed);
+        dialledAt = this.#mono();
+        if (this.#socket === socket) this.#dialledAt = dialledAt;
+      };
       /** Only the leg the session is bound to speaks to it; a leg the walk moved past is closed and ignored. */
       const current = (): boolean => this.#socket === socket;
       const carry = (): void => {
@@ -791,6 +800,7 @@ class WalkingSocket implements ScopedSocket {
     this.#cancelAcceptance?.();
     this.#cancelAcceptance = undefined;
     this.#phase = 'accepted';
+    this.#socket?.proved?.();
     this.#acceptedAt = this.#mono();
     this.#servingSince = this.deps.now();
     // The walk of an ended pairing publishes nothing, nor does a session being closed under it. A walk whose entry a
