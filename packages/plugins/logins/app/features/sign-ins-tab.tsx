@@ -50,6 +50,7 @@ import { type LoginChanges, useLoginChanges } from '../lib/login-changes.ts';
 import { LocalModelsPanel } from './local-models-panel.tsx';
 import { environmentChip, LoginEnvironmentSection } from './login-environment.tsx';
 import { MissingKeyForms } from './missing-key-form.tsx';
+import { usePasskeyFirst } from '../lib/passkey-first.ts';
 import { LoginSignIn } from './login-sign-in.tsx';
 import { UsedByLine } from './used-by-line.tsx';
 import { useLocalModels } from './use-local-models.ts';
@@ -250,6 +251,7 @@ function LoginPage({ login, name, machineName, client, reload, onBack, now, cloc
   // An Ollama login lists what Ollama has installed: read once when its page opens, then on Check again.
   const ollama = login.environment?.preset?.id === OLLAMA_PRESET_ID;
   const local = useLocalModels({ client, enabled: ollama });
+  const passkeyFirst = usePasskeyFirst('saving this key');
 
   const check = async (): Promise<void> => {
     setNotice(null);
@@ -314,6 +316,7 @@ function LoginPage({ login, name, machineName, client, reload, onBack, now, cloc
             client={client}
             machineName={machineName}
             authority={changes.authority}
+            passkeyFirst={passkeyFirst}
             reload={reload}
           />
         )}
