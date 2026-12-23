@@ -12,7 +12,7 @@ import type {
   SocketHandler,
 } from '@ferretry/kernel/contract';
 import { decodeFrame, FRAME_KINDS } from '@ferretry/kernel/wire';
-import { type RealSessionLayer, realSessionLayer, settle } from '../../support/kernel-layer.ts';
+import { type RealSessionLayer, realSessionLayer } from '../../support/kernel-layer.ts';
 import { openKernelSession } from '../../../daemon/index.ts';
 import { DIRECT_UPGRADES_PER_PEER, type DirectSession } from '../../../daemon/lib/relay/direct-carrier.ts';
 import { directCarrierSocketRoute } from '../../../daemon/lib/runtime/mounts/direct-carrier.ts';
@@ -92,7 +92,7 @@ async function rig() {
     else if (how === 'guest') await fx.claimGuest(socket.link(), socket.sessionId);
     else if (how !== 'silent') await fx.failDevice(socket.link(), socket.sessionId, how);
     const closed = socket.closed;
-    socket.handler?.close(1001, 'the page went away');
+    socket.handler?.close();
     return closed;
   };
   return { route, visit };
