@@ -55,18 +55,18 @@ function machine(script: { engine?: readonly Read[]; reply?: readonly Read[] }, 
           schema: { parse: (value: unknown) => unknown },
           options?: { method?: string },
         ) => {
-          if (options?.method === 'POST' && path.endsWith('/cancel')) {
+          if (options?.method === 'POST' && path.split('?')[0]?.endsWith('/cancel')) {
             posts.push(path);
             const done = full('x', cancelAnswer);
             if (done instanceof Error) throw done;
             return schema.parse(done);
           }
-          if (path === '/v1/voice/engine') {
+          if (path.split('?')[0] === '/v1/voice/engine') {
             const read = full('Parakeet', next(script.engine ?? [idle], engineAt));
             if (read instanceof Error) throw read;
             return schema.parse(read);
           }
-          if (path === '/v1/voice/reply-voice') {
+          if (path.split('?')[0] === '/v1/voice/reply-voice') {
             const read = full('Kokoro 82M', next(script.reply ?? [idle], replyAt));
             if (read instanceof Error) throw read;
             return schema.parse(read);
@@ -121,7 +121,7 @@ describe('the speech install keeps its progress honest', () => {
     await open(fake);
     expect(q('[data-voice-engine-cancel]')?.textContent).toContain('Cancel install');
     await press('[data-voice-engine-cancel]');
-    expect(fake.posts).toEqual(['/v1/voice/engine/cancel']);
+    expect(fake.posts).toEqual(['/v1/voice/engine/cancel?detail=1']);
     expect(text()).toContain(CANCELLED);
     expect(q('[data-voice-engine-state="failed"]')?.textContent).toBe('Cancelled');
     expect(q('[data-voice-engine-progress]')).toBeNull();
@@ -157,7 +157,7 @@ describe('the reply voice install keeps its progress honest too', () => {
     const fake = machine({ reply: [installing] });
     await open(fake);
     await press('[data-voice-reply-cancel]');
-    expect(fake.posts).toEqual(['/v1/voice/reply-voice/cancel']);
+    expect(fake.posts).toEqual(['/v1/voice/reply-voice/cancel?detail=1']);
     expect(q('[data-voice-reply-failure="cancelled"]')?.textContent).toContain(CANCELLED);
     expect(q('[data-voice-reply-state="failed"]')?.textContent).toBe('Cancelled');
     expect(q('[data-voice-reply-progress]')).toBeNull();

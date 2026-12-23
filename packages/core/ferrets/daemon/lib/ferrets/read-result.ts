@@ -3,10 +3,10 @@ import { type FerretResultRead, type FerretSummary, RESULT_READ_LIMIT } from '..
 import { DEFAULT_COMPLETION_SUMMARY } from '../session/signal/policy.ts';
 
 /** Why a finished ferret's words are not handed back when its `summary.md` is missing or cannot be read. */
-export const RESULT_UNREAD = 'the ferret finished, but its summary could not be read';
+const RESULT_UNREAD = 'the ferret finished, but its summary could not be read';
 
 /** Why a finished ferret's words are withheld: masking them failed, so they are not handed back unchecked. */
-export const RESULT_UNCHECKED = 'the result could not be checked for secrets, so it is withheld';
+const RESULT_UNCHECKED = 'the result could not be checked for secrets, so it is withheld';
 
 /** What a reader sees where the words were cut: how much is missing, and who can supply it. */
 const cutSentence = (missing: number): string =>

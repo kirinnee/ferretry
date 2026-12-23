@@ -405,6 +405,20 @@ describe('the reply voice: use', () => {
   });
 });
 
+describe('the reply voice: a voice that will not start', () => {
+  test('says what to do in the line and keeps what the engine said behind the (i)', async () => {
+    const { engine } = build({ failLoad: true });
+    await engine.install();
+    await engine.settled();
+    const view = await engine.view();
+    expect(view.state).toBe('failed');
+    expect(view.failure?.code).toBe('load_failed');
+    expect(view.failure?.sentence).toContain('Try again');
+    expect(view.failure?.sentence).not.toContain('would not load');
+    expect(view.failure?.detail).toContain('the voice would not load');
+  });
+});
+
 describe('the reply voice: loading', () => {
   test('a worker that cannot load is ended, and the caller is told load_failed', async () => {
     const built = build({ failLoad: true });
