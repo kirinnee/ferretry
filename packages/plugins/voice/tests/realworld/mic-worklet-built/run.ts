@@ -38,7 +38,11 @@ export async function main(): Promise<void> {
   const { build } = (await import(Bun.resolveSync('vite', app))) as typeof import('vite');
   const config = (await import(join(app, 'vite.config.ts'))).default;
   await build({
-    ...config,
+    // The app's own build settings for what this page needs (worker format and plugins, aliases, define, target); not its page plugins:
+    // one of them checks that the headers' script hashes belong to the pages the FULL build emits, which this one page is not.
+    define: config.define,
+    worker: config.worker,
+    resolve: config.resolve,
     configFile: false,
     root: here,
     publicDir: false,
