@@ -86,6 +86,17 @@ describe('fileLinkCandidates, the forms a link is written in', () => {
     ]);
   });
 
+  it('looks for the next opener after the target it just read, never inside it', () => {
+    // Each opener is scanned once: what a target already covered is not walked again (a crafted file of openers froze the page).
+    expect(fileLinkCandidates('a.md', '[a](b](c.md)')).not.toContain('c.md');
+    expect(fileLinkCandidates('a.md', '[a](<b](c.md>)')).not.toContain('c.md');
+    expect(fileLinkCandidates('a.md', '[a](one.md) then [b](<two.md>) and [c](three.md)')).toEqual([
+      'one.md',
+      'two.md',
+      'three.md',
+    ]);
+  });
+
   it('asks about at most 100 files, and reads a text of nothing but openers in one pass', () => {
     const many = Array.from({ length: 150 }, (_, i) => `[f](./f${String(i)}.md)`).join(' ');
     expect(fileLinkCandidates('a.md', many)).toHaveLength(100);
