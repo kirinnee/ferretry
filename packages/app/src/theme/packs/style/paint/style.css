@@ -472,12 +472,7 @@
       color-mix(in srgb, var(--nav-sel-edge, var(--accent)) 33%, transparent) 55%,
       transparent 90%
     ),
-    linear-gradient(
-      94deg,
-      var(--nav-sel-bg, var(--accent-soft)) 0%,
-      var(--nav-sel-bg, var(--accent-soft)) 90%,
-      color-mix(in srgb, var(--nav-sel-bg, var(--accent-soft)) 60%, transparent) 100%
-    );
+    linear-gradient(94deg, var(--nav-sel-bg, var(--accent-soft)) 0%, var(--nav-sel-bg, var(--accent-soft)) 100%);
   background-size:
     5px 100%,
     44% 2px,
@@ -582,7 +577,7 @@
   }
   [data-style='paint'] .fy-sbar__session[aria-current]:where(:not([data-swatch]:not([data-style='paint']) *)) {
     background-image: none;
-    background-color: var(--accent-soft);
+    background-color: var(--nav-sel-bg, var(--accent-soft));
   }
   [data-style='paint']
     .fy-sbar__session[aria-current]:not(:focus-visible):where(:not([data-swatch]:not([data-style='paint']) *)) {
