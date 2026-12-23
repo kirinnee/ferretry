@@ -45,7 +45,7 @@ import {
   TOOL_NAME,
 } from './express-model.ts';
 
-type Client = Pick<PluginClient, 'call'>;
+export type Client = Pick<PluginClient, 'call'>;
 
 const SecretNamesSchema = z.object({ secrets: z.array(z.object({ name: z.string() })) });
 /** Only what Express reads of a runtime. */
@@ -67,9 +67,23 @@ const StartedSchema = z.object({ id: z.string().min(1) });
 const RowsSchema = z.object({
   rows: z.array(z.object({ kind: z.string(), text: z.string().optional() })),
 });
+const FerretsSchema = z.array(z.object({ id: z.string(), login: z.string().optional(), state: FerretStateSchema }));
 const FerretSchema = z.object({ name: z.string().optional(), state: FerretStateSchema });
 /** The question a ferret waits on, its words only. */
 const QuestionSchema = z.object({ question: z.object({ text: z.string() }).nullable() });
+
+/** The work, or a failure once `ms` are over. Nothing here waits for ever on a machine that went silent. */
+export async function within<T>(work: Promise<T>, ms: number, words = NO_ANSWER): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(words)), ms);
+  });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 const NO_ANSWER = 'This computer did not answer. Check that it is awake, then try again.';
 const UNREADABLE = 'This computer answered something this page does not understand. Reload the page, then try again.';
@@ -140,21 +154,43 @@ const loginsOf = async (client: Client) =>
 export const readPrefixes = async (client: Client): Promise<readonly KeyPrefixes[]> =>
   (await presetsOf(client)).map(preset => ({ id: preset.id, keyPrefixes: preset.detect?.keyPrefixes ?? [] }));
 
-/** What one accepted key made on the machine. */
-export interface MadeByKey {
+/** What a try made on the machine, by name. */
+export interface Made {
   readonly login?: string | undefined;
   readonly secret?: string | undefined;
+  readonly flow?: string | undefined;
+  readonly ferret?: string | undefined;
 }
-/** Takes a login and its key away again. What cannot be taken away is left: it is listed in Settings. */
-export async function takeBack(client: Client, made: MadeByKey): Promise<void> {
-  try {
+const secretsOf = async (client: Client): Promise<readonly string[]> =>
+  SecretNamesSchema.parse(await client.call('GET /v1/secrets')).secrets.map(item => item.name);
+
+/** How long one clean-up may take before it is put off. */
+const UNDO_MS = 20_000;
+/**
+ * Takes away what a try made; what is gone already counts as taken away. False when the machine could not do it now (it did not answer, or it
+ * refused): nothing is taken for gone that was not seen to be.
+ */
+export async function undo(client: Client, made: Made): Promise<boolean> {
+  const all = async (): Promise<boolean> => {
+    // The first read also proves that the machine answers.
+    const logins = await loginsOf(client);
+    // A sign-in the machine no longer knows has ended by itself.
+    if (made.flow !== undefined)
+      await client.call('DELETE /v1/logins/sign-in/:flowId', { params: { flowId: made.flow } }).catch(() => undefined);
+    // A ferret whose start was never answered is found by its login: nobody but Express has used that one yet.
+    const mine = (ferret: { id: string; login?: string | undefined }): boolean =>
+      ferret.id === made.ferret || (made.login !== undefined && ferret.login === made.login);
+    for (const ferret of FerretsSchema.parse(await client.call('GET /v1/ferrets', { quiet: true })))
+      if (mine(ferret) && ferret.state !== 'stopped')
+        await client.call('POST /v1/ferrets/:ferretId/stop', { params: { ferretId: ferret.id }, body: {} });
     // The key goes only once its login is gone: a login left without its key could not even say why.
-    if (made.login !== undefined && (await loginsOf(client)).some(login => login.id === made.login))
-      await changeLogin(client, { kind: 'login.remove', id: made.login });
-    if (made.secret !== undefined) await client.call('DELETE /v1/secrets/:name', { params: { name: made.secret } });
-  } catch {
-    // Left as it is, whole.
-  }
+    if (logins.some(login => login.id === made.login))
+      await changeLogin(client, { kind: 'login.remove', id: made.login ?? '' });
+    if (made.secret !== undefined && (await secretsOf(client)).includes(made.secret))
+      await client.call('DELETE /v1/secrets/:name', { params: { name: made.secret } });
+    return true;
+  };
+  return within(all(), UNDO_MS).catch(() => false);
 }
 
 /**
@@ -166,16 +202,12 @@ export async function takeKey(
   have: Have,
   tool: ExpressTool,
   key: string,
-  making: (names: MadeByKey) => void = () => undefined,
+  making: (names: Made) => void = () => undefined,
 ): Promise<KeyAnswer> {
   let secret: string | undefined;
   let login: string | undefined;
   try {
-    const [presets, logins, held] = await Promise.all([
-      presetsOf(client),
-      loginsOf(client),
-      client.call('GET /v1/secrets').then(answer => SecretNamesSchema.parse(answer).secrets.map(item => item.name)),
-    ]);
+    const [presets, logins, held] = await Promise.all([presetsOf(client), loginsOf(client), secretsOf(client)]);
     const preset = presets.find(candidate => candidate.id === have.preset);
     const variable = preset?.variables.find(item => item.kind === 'secret' && item.harnesses.includes(tool));
     if (preset === undefined || variable === undefined)
@@ -203,7 +235,7 @@ export async function takeKey(
     if (test.code === 'not_testable' || test.code === 'consent_required')
       return { kind: 'unchecked', login: id, secret: name };
     if (!test.ok) {
-      await takeBack(client, { login, secret });
+      await undo(client, { login, secret });
       return test.code === 'rejected' || test.code === 'malformed'
         ? { kind: 'refused' }
         : { kind: 'failed', words: test.message };
@@ -214,7 +246,7 @@ export async function takeKey(
     );
     return { kind: 'works', login: id, secret: name, ...(left === undefined ? {} : { left }) };
   } catch (cause) {
-    await takeBack(client, { login, secret });
+    await undo(client, { login, secret });
     // A sentence that carries the key back is never shown, whoever wrote it.
     const words = wordsOf(cause);
     return { kind: 'failed', words: words.includes(key) ? NO_ANSWER : words };
@@ -240,15 +272,11 @@ export async function getTool(client: Client, tool: ExpressTool): Promise<void> 
   if (outcome?.outcome === 'failed') throw new Error(`${TOOL_NAME[tool]} was not installed. ${outcome.reason}`);
 }
 
-/** The login of a plan's tool that works now, if there is one. */
-export const signedIn = async (client: Client, tool: ExpressTool): Promise<string | undefined> =>
-  (await loginsOf(client)).find(
-    login =>
-      login.harness === tool &&
-      login.store !== 'environment' &&
-      login.disabled === undefined &&
-      (login.status.word === 'ready' || login.status.word === 'refresh_due'),
-  )?.id;
+/** Whether THIS login is signed in now: another one of the same tool that works is another plan. */
+export const signedIn = async (client: Client, id: string): Promise<boolean> =>
+  (await loginsOf(client)).some(
+    login => login.id === id && (login.status.word === 'ready' || login.status.word === 'refresh_due'),
+  );
 
 /** A plan's sign-in as Express shows it: open one page, bring one thing back. */
 export type SignIn =
@@ -310,11 +338,12 @@ async function followSignIn(client: Client, first: HarnessLoginFlow, sent = fals
   );
 }
 
-/** The login a plan signs in to: the empty one of that tool that is there, or a new one (`made`: Express takes it away when the person leaves). */
+/** The login a plan signs in to: the empty one of that tool that is there, or a new one. `making` hears the name of a new one before it is made. */
 export async function signInLogin(
   client: Client,
   tool: ExpressTool,
-): Promise<{ readonly login: string; readonly made: boolean }> {
+  making: (names: Made) => void = () => undefined,
+): Promise<string> {
   const logins = await loginsOf(client);
   const waiting = logins.find(
     login =>
@@ -325,25 +354,24 @@ export async function signInLogin(
   );
   const id =
     waiting?.id ?? freeName(tool === 'codex' ? 'chatgpt' : 'claude', new Set(logins.map(login => login.id)), '-');
-  if (waiting === undefined) await changeLogin(client, { kind: 'login.add', id, harness: tool });
-  return { login: id, made: waiting === undefined };
+  if (waiting !== undefined) return id;
+  making({ login: id });
+  await changeLogin(client, { kind: 'login.add', id, harness: tool });
+  return id;
 }
 
-/** The person left a sign-in: it is ended, and a login made only for it goes away. */
-export async function leaveSignIn(
+/** Starts the plan's own sign-in on that login; `started` hears its id at once. */
+export async function startSignIn(
   client: Client,
-  left: { readonly flow: string | undefined; readonly login: string; readonly made: boolean },
-): Promise<void> {
-  if (left.flow !== undefined)
-    await client.call('DELETE /v1/logins/sign-in/:flowId', { params: { flowId: left.flow } }).catch(() => undefined);
-  if (left.made) await takeBack(client, { login: left.login });
-}
-
-/** Starts the plan's own sign-in on that login. */
-export async function startSignIn(client: Client, tool: ExpressTool, id: string): Promise<SignIn> {
+  tool: ExpressTool,
+  id: string,
+  started: (flow: string) => void = () => undefined,
+): Promise<SignIn> {
   // ChatGPT signs in with a link, as Settings does: a one-time code is refused by accounts that have it switched off.
   const body = HarnessLoginStartRequestSchema.parse({ loginId: id, ...(tool === 'codex' ? { method: 'link' } : {}) });
-  return followSignIn(client, HarnessLoginFlowSchema.parse(await client.call('POST /v1/logins/sign-in', { body })));
+  const flow = HarnessLoginFlowSchema.parse(await client.call('POST /v1/logins/sign-in', { body }));
+  started(flow.flowId);
+  return followSignIn(client, flow);
 }
 
 /** Brings back the one thing the sign-in page gave (Claude's code, the address ChatGPT ended on). It is kept nowhere. */
@@ -431,18 +459,13 @@ export class FirstFerretFailed extends Error {}
 
 /** How long the first words may take before Express says so: a cold start and a slow model, not a hang. */
 const ANSWER_MS = 180_000;
+/** How long each small thing after the answer may take. */
+const AFTER_MS = 8_000;
 
 const askedOf = async (client: Client, ferret: string): Promise<string | undefined> =>
   QuestionSchema.parse(
     await client.call('GET /v1/ferrets/:ferretId/question', { params: { ferretId: ferret }, quiet: true }),
   ).question?.text.trim();
-
-/** Ends a first ferret nobody goes on with. */
-export const endFerret = async (client: Client, ferret: string): Promise<void> => {
-  await client
-    .call('POST /v1/ferrets/:ferretId/stop', { params: { ferretId: ferret }, body: {} })
-    .catch(() => undefined);
-};
 
 /**
  * Starts the first ferret on the login and waits for its first words. `requestId` makes a repeat answer the same ferret; `started` hears
@@ -474,6 +497,7 @@ export async function sayHello(
   started(ferret);
   const ferretNow = async () =>
     FerretSchema.parse(await client.call('GET /v1/ferrets/:ferretId', { params: { ferretId: ferret }, quiet: true }));
+  const tooLong = `${have.name} did not answer within 3 minutes. It may be busy. Try again.`;
   const words = await until(
     async () => {
       // Its words count once its turn is over: what it says on the way ("I will read the task first") is not the answer.
@@ -501,10 +525,10 @@ export async function sayHello(
     1_000,
     ANSWER_MS,
   );
-  if (words === undefined) throw new Error(`${have.name} did not answer within 3 minutes. It may be busy. Try again.`);
-  // Only a runtime that answered becomes the default, and a default that could not be set does not spoil the answer.
-  await keepDefault(client, runtime.name).catch(() => undefined);
-  const name = await ferretNow().then(
+  if (words === undefined) throw new Error(tooLong);
+  // Only a runtime that answered becomes the default. The answer is there: neither this nor the name may spoil it or hold it up.
+  await within(keepDefault(client, runtime.name), AFTER_MS).catch(() => undefined);
+  const name = await within(ferretNow(), AFTER_MS).then(
     now => now.name,
     () => undefined,
   );

@@ -14,12 +14,14 @@ export function expressMachine(
   const calls: { route: string; body: unknown }[] = [];
   const logins = new Set<string>();
   const secrets = new Set(vault);
-  let staged: { kind: string; id: string } | undefined;
+  let staged: { kind: string; id: string; harness?: string } | undefined;
   const client = {
     call: async (route: string, init: { params?: Record<string, string>; body?: unknown } = {}): Promise<unknown> => {
       calls.push({ route, body: init.body });
       if (route === fail) throw new Error(`refused while holding ${KEY}`);
       switch (route) {
+        case 'GET /v1/ferrets':
+          return [];
         case 'GET /v1/logins/presets':
           return REAL_PROVIDER_PRESET_CATALOG;
         case 'GET /v1/secrets':
@@ -81,6 +83,7 @@ export function helloMachine({
   const starts: { body: unknown; requestId: string | undefined }[] = [];
   const defaults: unknown[] = [];
   const stops: string[] = [];
+  const running = new Set<string>();
   const machine = expressMachine('ok');
   let installed = false;
   const words = {
@@ -157,11 +160,19 @@ export function helloMachine({
         }
         case 'POST /v1/ferrets':
           starts.push({ body: init.body, requestId: init.headers?.['x-fy-request-id'] });
-          return { id: 'f1' };
+          running.add(`f${starts.length}`);
+          return { id: `f${starts.length}` };
+        case 'GET /v1/ferrets':
+          // Another ferret, on another login: nobody may stop it.
+          return [
+            { id: 'theirs', login: 'mine', state: 'idle' },
+            ...[...running].map(id => ({ id, login: 'deepseek', state: 'idle' })),
+          ];
         case 'GET /v1/ferrets/:ferretId':
           return { name: 'juniper', state: hello === 'stopped' ? 'stopped' : 'idle' };
         case 'POST /v1/ferrets/:ferretId/stop':
           stops.push(init.params?.ferretId ?? '');
+          running.delete(init.params?.ferretId ?? '');
           return {};
         case 'GET /v1/ferrets/:ferretId/question':
           return { question: hello === 'question' ? { text: 'What should we build?' } : null };
