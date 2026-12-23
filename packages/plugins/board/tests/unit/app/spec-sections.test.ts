@@ -109,6 +109,13 @@ describe('the title', () => {
   });
 });
 
+describe('headings', () => {
+  it('keeps a # that is part of the words, and drops closing hashes after a space, as the daemon does', () => {
+    expect(splitSections('## Use C#\n\nx\n\n## Goal ##\n\ny').map(section => section.heading)).toEqual(['Use C#', 'Goal']);
+    expect(diffSections('## Use C\n\nx', '## Use C#\n\nx').sections.map(section => section.change)).toEqual(['new']);
+  });
+});
+
 describe('comments', () => {
   it('do not cut a section: a heading inside one is no heading', () => {
     const sections = splitSections('## A\n\n<!--\n## Hidden\n-->\n\n## B\n\nx');
@@ -169,6 +176,18 @@ describe('noteRead', () => {
     for (let task = 0; task < KEPT + 1; task += 1) noteRead(store, 'd1', `F${task}`, { version: 1, markdown: 'a' });
     expect(noteRead(store, 'd1', 'F0', { version: 1, markdown: 'a' })).toEqual({ kind: 'none' });
     expect(noteRead(store, 'd1', 'FNEWER', { version: 1, markdown: 'a' })).toEqual({ kind: 'none' });
+  });
+  it('still compares with an older copy that is there when the store refuses the new write', () => {
+    const store = keeper();
+    noteRead(store, 'd1', 'F1', { version: 1, markdown: 'a' });
+    const refusing: ReadKeeper = {
+      getItem: key => store.getItem(key),
+      setItem: () => {
+        throw new Error('full');
+      },
+      removeItem: () => undefined,
+    };
+    expect(noteRead(refusing, 'd1', 'F1', { version: 2, markdown: 'b' })).toEqual({ kind: 'newer', before: { version: 1, markdown: 'a' } });
   });
   it('says nothing about a list it cannot read', () => {
     const store = keeper();

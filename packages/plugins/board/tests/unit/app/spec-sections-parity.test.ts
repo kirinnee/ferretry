@@ -50,6 +50,7 @@ const SPECS: Record<string, { readonly text: string; readonly names: readonly st
     names: ['goal', 'hidden', 'lid'],
   },
   'a comment that never closes': { text: '## Goal\n\n<!--\n## Hidden\n\n## Lid\n', names: ['goal', 'hidden', 'lid'] },
+  'a hash that is part of the words': { text: '## Use C#\n\nx\n\n## Goal\n\ny\n', names: ['use c#', 'use c', 'goal'] },
   'a deeper heading is no section name': { text: '## Goal\n\n### Lid\n\nRound.\n', names: ['goal', 'lid'] },
 };
 

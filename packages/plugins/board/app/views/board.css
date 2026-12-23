@@ -1604,10 +1604,6 @@
 .fy-item-work__section > .kt-badge {
   align-self: flex-start;
 }
-.fy-item-work__newer .kt-btn {
-  border: 1px solid currentColor;
-  background: var(--accent-soft);
-}
 .fy-item-work__section[data-change='new'],
 .fy-item-work__section[data-change='changed'] {
   padding: var(--gap-xs) var(--gap-sm);
