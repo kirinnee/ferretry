@@ -14,6 +14,11 @@ describe('noticeWordFaults', () => {
     expect(noticeWordFaults(GOOD)).toEqual([]);
   });
 
+  test('a name that holds one of our words, and a context the app reads as data, are no fault', () => {
+    expect(noticeWordFaults({ ...GOOD, why: 'It moves to claude-b-wrapper now.' })).toEqual([]);
+    expect(noticeWordFaults({ ...GOOD, context: '{"until":"2026-12-18T10:00:00.000Z"}' })).toEqual([]);
+  });
+
   test.each([
     ['a long title', { title: 'Willow is waiting for its login because no other one is set up' }, 'the title is'],
     ['a ferret id in the title', { title: 'mxko2u9z-c3d4b16d is waiting' }, 'the title holds an id'],
@@ -23,6 +28,8 @@ describe('noticeWordFaults', () => {
     ['a text cut at its cap', { why: `Ok.\n${'word '.repeat(600)}`.slice(0, 2_048) }, 'why was cut'],
     ['an id outside backticks', { context: 'It is mxko2u9z-c3d4b16d.' }, 'context holds an id'],
     ['a machine time', { why: 'It goes on at 2026-12-13T18:00:00.000Z.' }, 'a machine time'],
+    ['a word a plain one replaces', { title: 'Willow is waiting on a prompt' }, 'title says "prompt"'],
+    ['the same in the second line', { why: 'Its inbox is full.' }, 'the first line of why says "inbox"'],
     ['a word of ours', { why: 'No other login of the same harness.' }, '"harness"'],
   ])('%s is a fault', (_name, words, said) => {
     expect(noticeWordFaults({ ...GOOD, ...words }).join('\n')).toContain(said);
