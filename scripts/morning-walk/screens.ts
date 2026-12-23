@@ -3917,40 +3917,44 @@ async function s35(rig: Rig, w: World): Promise<void> {
             .innerText()
             .catch(() => ''),
         );
-      // (4501) series
-      await p.page.goto(`${APP}/d/${m.daemonId}/${chatPath(a)}`, { waitUntil: 'domcontentloaded' });
-      await sleep(5000);
-      await dismissNotNow(p);
-      let back = 0;
-      let notRun = 0;
-      for (let k = 1; k <= n; k += 1) {
-        const words = `cureone${String(k)} words that were sent`;
-        const box = p.page.getByRole('textbox').last();
-        await box.click({ timeout: 5000 }).catch(() => undefined);
-        await box.fill(words).catch(() => undefined);
-        await p.page.keyboard.press('Enter');
-        // AT ONCE: the other ferret's link in the list
-        const other = p.page.locator(`a[href*="${b}"][href$="/chat"]`).first();
-        await other.click({ timeout: 3000 }).catch(() => {
-          notRun += 1;
-        });
-        await sleep(1200);
-        const mine = p.page.locator(`a[href*="${a}"][href$="/chat"]`).first();
-        await mine.click({ timeout: 3000 }).catch(() => {
-          notRun += 1;
-        });
-        await sleep(2500);
-        const inBox = await boxWordsOf(p.page);
-        if (inBox.includes(`cureone${String(k)}`)) back += 1;
-        await sleep(300);
+      if (process.env.MW_S35_SKIP4501 !== '1') {
+        // (4501) series
+        await p.page.goto(`${APP}/d/${m.daemonId}/${chatPath(a)}`, { waitUntil: 'domcontentloaded' });
+        await sleep(5000);
+        await dismissNotNow(p);
+        let back = 0;
+        let notRun = 0;
+        for (let k = 1; k <= n; k += 1) {
+          const words = `cureone${String(k)} words that were sent`;
+          const box = p.page.getByRole('textbox').last();
+          await box.click({ timeout: 5000 }).catch(() => undefined);
+          await box.fill(words).catch(() => undefined);
+          await p.page.keyboard.press('Enter');
+          // AT ONCE: the other ferret's link in the list
+          const other = p.page.locator(`a[href*="${b}"][href$="/chat"]`).first();
+          await other.click({ timeout: 3000 }).catch(() => {
+            notRun += 1;
+          });
+          await sleep(1200);
+          const mine = p.page.locator(`a[href*="${a}"][href$="/chat"]`).first();
+          await mine.click({ timeout: 3000 }).catch(() => {
+            notRun += 1;
+          });
+          await sleep(2500);
+          const inBox = await boxWordsOf(p.page);
+          if (inBox.includes(`cureone${String(k)}`)) back += 1;
+          await sleep(300);
+        }
+        api.seen(
+          `4501 series (${String(n)} rounds, 1280): the sent words stood in the box again after Enter + another ferret + back: ${String(back)} of ${String(n)} (link clicks that failed: ${String(notRun)})`,
+        );
+        api.check(back === 0, `4501: the sent words never stood in the box again (${String(back)} of ${String(n)})`);
       }
-      api.seen(
-        `4501 series (${String(n)} rounds, 1280): the sent words stood in the box again after Enter + another ferret + back: ${String(back)} of ${String(n)} (link clicks that failed: ${String(notRun)})`,
-      );
-      api.check(back === 0, `4501: the sent words never stood in the box again (${String(back)} of ${String(n)})`);
       // (4515) series
       let twice = 0;
       let missing = 0;
+      const boxLog: string[] = [];
+      const missingRounds: string[] = [];
       const ctx = p.page.context();
       for (let k = 1; k <= n; k += 1) {
         const words = `curetwo${String(k)} words once`;
@@ -3965,16 +3969,34 @@ async function s35(rig: Rig, w: World): Promise<void> {
         await sleep(1000);
         const again = await ctx.newPage();
         await again.goto(`${APP}/d/${m.daemonId}/${chatPath(a)}`, { waitUntil: 'domcontentloaded' });
-        await sleep(6000);
+        // the MESSAGE BOX 1, 3 and 6 s after opening again (since 4515 the box fills a moment after the page is drawn)
+        await sleep(1000);
+        const box1 = await boxWordsOf(again);
+        await sleep(2000);
+        const box3 = await boxWordsOf(again);
+        await sleep(3000);
+        const box6 = await boxWordsOf(again);
+        boxLog.push(
+          `round ${String(k)}: box at 1 s "${box1.slice(0, 40)}", 3 s "${box3.slice(0, 40)}", 6 s "${box6.slice(0, 40)}"`,
+        );
         // the OWNER'S rows only: the stand-in's answer quotes the words, so the whole page would count them again
         const rows = await again
           .locator('[data-transcript-kind="user"]')
           .evaluateAll(els => els.map(e => ((e as HTMLElement).innerText ?? '').replace(/\s+/gu, ' ').trim()));
         const count = rows.filter(t => t.includes(`curetwo${String(k)} `)).length;
         if (count > 1) twice += 1;
-        if (count === 0) missing += 1;
+        if (count === 0) {
+          missing += 1;
+          missingRounds.push(
+            `round ${String(k)}: box 1 s "${box1.slice(0, 30)}" 3 s "${box3.slice(0, 30)}" 6 s "${box6.slice(0, 30)}"`,
+          );
+        }
         await again.close().catch(() => undefined);
       }
+      api.seen(
+        `4515: words NOT on the page as an owner row in ${String(missing)} round(s); what the message box held then: ${missingRounds.join(' // ') || 'n/a'}`,
+      );
+      api.seen(`4515: the box in every round: ${boxLog.join(' // ').slice(0, 900)}`);
       // WHAT THE DAEMON HOLDS: how many sends of each round's words it recorded
       let sendTwice = 0;
       let sendOnce = 0;
