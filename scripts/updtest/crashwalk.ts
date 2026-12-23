@@ -131,9 +131,15 @@ for (const mode of ['A', 'B', 'C', 'D']) {
     let expectFerrets = 0, expectSecret = false, how = '';
     let p = boot(r, 'b1');
     if (mode === 'B') {
-      const at = Math.floor(Math.random() * 8000);
+      // shona: the failing stops came 0.3-1.5 s after the very first start (between 'serving' and 'ready'): most of B aims there; half SIGTERM, half SIGKILL
+      const early = Math.random() < 0.75;
+      const at = early ? 300 + Math.floor(Math.random() * 1200) : Math.floor(Math.random() * 8000);
       await sleep(at);
-      const ok = kill(p, 'SIGKILL'); how = `kill -9 at ${at} ms after the boot began (${ok ? 'killed' : 'NOT MY PID'})`;
+      const term = n % 2 === 0;
+      const ok = kill(p, term ? 'SIGTERM' : 'SIGKILL');
+      let escalated = false;
+      if (term) { await sleep(1000); if (alive(p.pid)) escalated = kill(p, 'SIGKILL'); }
+      how = `${term ? 'SIGTERM' : 'kill -9'} at ${at} ms after the first boot began${term ? (escalated ? ' (still up after 1 s: SIGKILL)' : ' (it exited)') : ''} (${ok ? 'sent' : 'NOT MY PID'})`;
       await gone(p);
     } else {
       if (!(await ready(p))) { say(`${mode}${n}: first boot did not get ready`); }
