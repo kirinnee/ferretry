@@ -71,6 +71,15 @@ describe('whether a ferret waits for the person or works', () => {
     expect(await ask({})).toBe('unknown');
     expect(await ask({ ...WORKS, unreadable: true })).toBe('unknown');
     expect(await ask(WORKS, { said: null })).toBe('unknown');
+    expect(await ask(WORKS, { said: [] })).toBe('unknown');
+    expect(
+      await ask(WORKS, {
+        said: [
+          ['tool', 'ls'],
+          ['tool', 'cat'],
+        ],
+      }),
+    ).toBe('unknown');
     const clock = fixedClock();
     const broken = { prompt: () => Promise.reject(new Error('gone')), conversation: () => undefined, clock };
     expect(await ferretNow(broken, 'fer-1')).toBe('unknown');

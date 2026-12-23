@@ -10,7 +10,7 @@ export interface ShortWordsPart {
 
 /**
  * What happens to a lone noise: `send` it at once, `hold` it for the words that follow (none come: it stays unsent, one press
- * sends it), or `drop` it (unsent at once, joined to nothing). `undefined`: it is not one, or it goes the ordinary way.
+ * sends it), or `drop` it (unsent at once, joined to nothing). `undefined`: it is not one, and goes the ordinary way.
  */
 type LoneVerdict = 'send' | 'hold' | 'drop' | undefined;
 
@@ -37,18 +37,18 @@ export class LoneTurns {
   async judge({ turn, text, joined }: LoneTurn): Promise<LoneVerdict> {
     const { part } = this.host;
     const ferretId = this.host.ferretId();
-    const letter = loneWords(text) === 'letter';
-    const kind = letter ? 'letter' : loneWords(joined);
+    // A letter is judged by this turn alone (it joins nothing it does not answer); a nod and a noise with the noise held before them.
+    const own = loneWords(text);
+    const kind = own === 'letter' || own === 'a' ? own : loneWords(joined);
     if (part === undefined || ferretId === undefined || kind === undefined || part.sendAll()) return undefined;
-    if (kind === 'a') return 'send';
-    const ferret = kind === 'noise' ? undefined : await part.ferret(ferretId);
-    const verdict = kind === 'noise' ? 'hold' : ferret !== 'works' ? undefined : letter ? 'drop' : 'hold';
-    if (verdict !== undefined) this.acted += 1;
+    const ferret = kind === 'nod' || kind === 'letter' ? await part.ferret(ferretId) : undefined;
+    const verdict = kind === 'noise' ? 'hold' : ferret !== 'works' ? 'send' : kind === 'letter' ? 'drop' : 'hold';
+    if (verdict !== 'send') this.acted += 1;
     this.host.log.info('voice.stream.lone', {
       stream: this.host.streamId,
       turn,
       kind,
-      did: verdict ?? 'send',
+      did: verdict,
       acted: this.acted,
       ...(ferret === undefined ? {} : { ferret }),
     });
