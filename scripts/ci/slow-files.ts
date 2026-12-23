@@ -308,7 +308,8 @@ export const secondRunFailure = (
   const tail = stderr
     .trim()
     .split('\n')
-    .filter(line => !/^::(end)?group::/u.test(line))
+    .map(line => line.trim())
+    .filter(line => line !== '' && !/^::(end)?group::/u.test(line))
     .slice(-3)
     .join(' | ');
   return `the second run ended red (exit ${String(exitCode)})${tail ? `: ${tail}` : ''}`;
