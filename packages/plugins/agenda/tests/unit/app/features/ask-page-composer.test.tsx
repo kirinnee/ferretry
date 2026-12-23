@@ -14,6 +14,7 @@ import { AGENDA_QUERY } from '../../../../app/lib/ask-find.ts';
 import { AGENDA_CONVERSATION_SLOT } from '../../../../contract/index.ts';
 import { click, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
 import { askWorld, full, page, row, tabsPage } from '../../../support/app/ask-world.ts';
+import { waitFor } from '../../../support/app/learning-dom.ts';
 
 ensureDom();
 
@@ -318,7 +319,8 @@ describe('the composer under an open ask', () => {
     globalThis.setTimeout = ((run: () => void, ms?: number) => real(run, ms === 4_000 ? 0 : ms)) as typeof setTimeout;
     try {
       const { root } = await open({ type: 'reply' }, undefined, { usable: null });
-      expect(root.querySelector('textarea')).not.toBeNull();
+      // A real timer, even of 0 ms, runs when the machine gets to it: wait for the box, never look once.
+      await waitFor(() => root.querySelector('textarea') !== null, 'the page’s own box');
     } finally {
       globalThis.setTimeout = real;
     }
