@@ -8,12 +8,13 @@ import { mount, must } from '../support/dom.ts';
 const ALL: StepperFacts = { passkey: true, name: true, setup: true, project: true };
 
 describe('the stepper view', () => {
-  it('the card holds no living background: its own ground is all there is behind the title', async () => {
+  it('the card keeps the breathing dots the owner asked for and draws no glow (the glow read as a grey smudge behind the title)', async () => {
     for (const facts of [{ ...ALL, setup: false, project: false }, ALL]) {
       const view = await mount(<StepperView onDismiss={() => undefined} steps={deriveSteps(facts)} />);
-      // a moving grey smudge stood behind "Get this machine ready" / "This machine is set up" (worst in Paint light)
-      expect(view.container.querySelector('[data-living-background]')).toBeNull();
-      expect(view.container.querySelector('[data-first-run-stepper]')).not.toBeNull();
+      const living = view.container.querySelector('[data-living-background]');
+      expect(living, 'the card has the living background').not.toBeNull();
+      expect(living?.querySelector('.fy-lb-grid'), 'with the dots').not.toBeNull();
+      expect(living?.querySelector('.fy-lb-glow'), 'and no glow').toBeNull();
       await view.unmount();
     }
   });
