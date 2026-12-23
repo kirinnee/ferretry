@@ -5019,7 +5019,7 @@ async function s40(rig: Rig, w: World): Promise<void> {
       const seenRaisers = new Set<string>();
       const picked: Record<string, unknown>[] = [];
       for (const r of rows) {
-        const key = text(r.raiser) + '|' + text(r.type);
+        const key = text(r.raiser) + '|' + text(r.type) + '|' + text(r.title);
         if (seenRaisers.has(key)) continue;
         seenRaisers.add(key);
         picked.push(r);
@@ -5051,7 +5051,16 @@ async function s40(rig: Rig, w: World): Promise<void> {
           ...(text(r.howToResolve) !== '' ? ['--resolve', text(r.howToResolve).slice(0, 300)] : []),
           ...(options.length >= 2
             ? ['--kind', 'choice', ...options.slice(0, 4).flatMap(o => ['-o', o.slice(0, 60)])]
-            : ['--kind', 'info']),
+            : [
+                '--kind',
+                text(r.type) === 'permission'
+                  ? 'permission'
+                  : text(r.type) === 'task'
+                    ? 'todo'
+                    : text(r.type) === 'yesno'
+                      ? 'yesno'
+                      : 'info',
+              ]),
           '--session',
           helperA,
         ];
