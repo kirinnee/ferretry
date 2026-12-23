@@ -515,7 +515,7 @@ grammar; the words a lead ferret reads are `packages/plugins/voice/instructions/
 | The changed text (this change): "Your very first output must be …, before you call any tool, even a read" | 20 / 20                          | 20 / 20                           | 20 / 20                         | **20 / 20 (100 %), passes** |
 
 **Codex: not run.** Ferretry 5.0 cannot use a host Codex login yet (`store: host` answers "not in 5.0 yet", and a Ferretry-kept login
-refuses a linked or hard-linked sign-in file), so the only way in was to copy the owner's `codex-personal` sign-in file into the test
+refuses a linked or hard-linked sign-in file), so the only way in was to copy an existing Codex sign-in file into the test
 home. That was refused on purpose (a copied sign-in can rotate its refresh token and sign the owner out). **A real gap:** the Codex
 half of A3 stays unmeasured until a Codex login can be added to a test daemon without copying a credential. Until then nothing here
 says Codex follows the teaching.
