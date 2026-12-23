@@ -22,6 +22,7 @@ import {
   resetBrowserSurfaceSessions,
 } from '../../../../app/features/browser/unified-browser-model.ts';
 import { browserSessionScope } from '../../../../app/lib/scope.ts';
+import { resetUnseenPages } from '../../../../app/lib/unseen-pages.ts';
 import { browserDaemon, recordingClient } from '../../../support/app/client.ts';
 
 ensureDom();
@@ -51,6 +52,7 @@ let clock: ManualClock | null = null;
 afterEach(() => {
   clock?.restore();
   clock = null;
+  resetUnseenPages();
   resetBrowserSurfaceSessions();
   globalThis.localStorage?.removeItem('fy:app:ask-before-closing');
   writeAskBeforeClosing('on');
@@ -114,6 +116,16 @@ const open = async (pageState: 'ready' | 'error' = 'ready') => {
     store,
     page,
     closed,
+    /** A ferret opened another page (its own `fy browser open`, which sends no event the app acts on): the panel reads the list again. */
+    openElsewhere: async (added: BrowserPageSummary) => {
+      pages = [...pages, added];
+      await interact(() => heard.emit(PageChanged, { ferret: 'session-a', page: added.id, change: 'updated' }));
+      await interact(async () => {
+        clock?.advance(320);
+      });
+      await settle();
+      await settle();
+    },
     /** The daemon closed a page without this reader asking, and says so. */
     closeElsewhere: async (id: string) => {
       pages = pages.filter(item => item.id !== id);
@@ -152,6 +164,32 @@ describe('BrowserPanel instance tabs', () => {
       [key('p2'), 'idle'],
     ]);
     await broken.page.unmount();
+  });
+
+  test('a page a ferret opens after the first read is new until its tab is selected; a person’s page and the pages already there are not', async () => {
+    const { store, page, openElsewhere } = await open();
+    const status = (id: string): string | undefined => store.list().find(tab => tab.key === key(id))?.status;
+    expect([status('p1'), status('p2')], 'listed at the start: nobody could have looked').toEqual(['idle', 'idle']);
+    await openElsewhere({
+      id: 'p3',
+      url: 'https://example.test/p3',
+      title: 'report',
+      openedBy: { by: 'agent', sessionId: 'kit' },
+      ownerName: 'Kit',
+    });
+    expect(status('p3')).toBe('new');
+    expect(status('p1')).toBe('idle');
+    await interact(() => store.select(key('p3')));
+    await settle();
+    expect(status('p3'), 'selecting its tab is looking at it').toBe('idle');
+    await openElsewhere({
+      id: 'p4',
+      url: 'https://example.test/p4',
+      title: 'mine',
+      openedBy: { by: 'human', deviceId: 'phone' },
+    });
+    expect(status('p4'), 'a person’s own page is never marked').toBe('idle');
+    await page.unmount();
   });
 
   test('× on a page a ferret opened asks once; Keep it leaves the tab and the page', async () => {

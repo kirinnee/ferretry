@@ -12,7 +12,7 @@
 import { useFullscreen, usePanelIntent, useWorkspaceInstanceList, useWorkspaceInstances } from '@ferretry/app';
 import type { PanelIntent } from '@ferretry/kernel/manifest';
 import { Button } from '@ferretry/app/ui';
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
 import { useBrowserControl } from '../../hooks/use-browser-control.ts';
 import { useBrowserLogin } from '../../hooks/use-browser-login.ts';
 import type { DaemonBrowserLoginStore } from '../../lib/browser-login.ts';
@@ -41,6 +41,11 @@ export interface BrowserPanelProps {
   readonly intent?: PanelIntent;
 }
 
+/** The workspace key of a page's tab is the panel's key, a colon and the page id. */
+const PAGE_TAB_PREFIX = 'browsers.browser:';
+const noSubscription = (): (() => void) => () => undefined;
+const noSelection = (): string => '';
+
 /** The panel for one ferret. Without a ferret there is no browser to show. */
 export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, intent }: BrowserPanelProps) {
   const login = useBrowserLogin(daemon, loginStore);
@@ -53,6 +58,9 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
   const control = useBrowserControl(scope, daemon);
   const fullscreen = useFullscreen<HTMLDivElement>();
   const owner = useWorkspaceInstances();
+  // Looking at a page is having its tab selected: read off the workspace's own selection, so the tab a reveal passes through on its
+  // way to the page it wants is not a look (only the one that stays selected is).
+  const selectedTab = useSyncExternalStore(owner?.subscribe ?? noSubscription, owner?.active ?? noSelection);
   const [focused, setFocused] = useState<{ readonly request: number; readonly pageId: string }>();
   // The ended tab the reader selected: a page that no longer exists is never activated, it is read here (see `endedView`).
   const [endedId, setEndedId] = useState<string>();
@@ -80,6 +88,10 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
   // A page a ferret opened stays behind with a "new" mark until its tab is selected (`unseen-pages.ts`).
   const unseen = useUnseenPages(daemon.daemonId, sessionId);
   useEffect(() => {
+    if (selectedTab.startsWith(PAGE_TAB_PREFIX))
+      noteSeen(daemon.daemonId, sessionId, selectedTab.slice(PAGE_TAB_PREFIX.length));
+  }, [daemon.daemonId, sessionId, selectedTab]);
+  useEffect(() => {
     if (status !== null) notePagesListed(daemon.daemonId, sessionId, livePages);
   }, [daemon.daemonId, sessionId, status, livePages]);
   const workspace = useWorkspaceInstanceList(
@@ -106,7 +118,6 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
         const gone = pages.ended.some(item => item.id === pageId) && !livePages.some(item => item.id === pageId);
         setEndedId(gone ? pageId : undefined);
         if (!gone) setFocused({ request: owner?.nextRequest() ?? 0, pageId });
-        noteSeen(daemon.daemonId, sessionId, pageId);
       },
       // The tab's × is the page list's ✕: one ask, only when a ferret opened or drives the page. A declined ask or a
       // refused close returns false, so the tab and the page both stay.
