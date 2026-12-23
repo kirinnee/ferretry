@@ -201,7 +201,10 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
     useEffect(() => {
       if (!wide || report === undefined) return;
       const onKey = (event: KeyboardEvent) => {
-        if (event.key !== 'Escape') return;
+        if (event.key !== 'Escape' || event.defaultPrevented) return;
+        // Another field of the app (the chat's, say) keeps its Escape: only from this page, or from nowhere in particular.
+        const at = document.activeElement;
+        if (at !== null && at !== document.body && at.closest('[data-pack-panel]') === null) return;
         returnTo.current = report;
         setReport(undefined);
       };

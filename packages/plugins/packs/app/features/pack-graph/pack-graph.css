@@ -449,15 +449,21 @@
 /* A touch screen gives every link 44 px of height (design-system.css). On a card that would make line one 44 px tall and push line
    four out, so the 44 px stays as press area only: padding grows the box, an equal negative margin takes the room back. */
 @media (pointer: coarse) {
-  .fy-tc .fy-tc-name {
-    margin-block: -8px;
-    min-height: 0;
-    padding-block: 8px;
-  }
-  .fy-tx-chip .fy-tx-name {
+  /* :root in front: the design system's own touch rule (`:root a[href]`) is one step more specific than a bare class. */
+  :root .fy-tc .fy-tc-name {
     margin-block: -12px;
     min-height: 0;
     padding-block: 12px;
+  }
+  :root .fy-tx-chip .fy-tx-name {
+    margin-block: -12px;
+    min-height: 0;
+    padding-block: 12px;
+  }
+  /* A 2 px border takes 2 px more at the top and the foot: the card gives them back so line four keeps its whole height. */
+  .fy-tc[data-here],
+  .fy-tc[data-tone='needs'] {
+    padding-block: 6px;
   }
 }
 [data-pack-sheet] {

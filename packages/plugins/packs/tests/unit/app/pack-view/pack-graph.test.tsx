@@ -401,6 +401,18 @@ describe('the tree and the List', () => {
       expect(document.activeElement).toBe(details());
     }
   });
+  it('leaves Escape to a field outside the page: the details stay open', async () => {
+    await page({ tree: true });
+    await click(view?.container.querySelector('[data-pack-card="f-tobi"] .fy-tc-details'));
+    const outside = document.createElement('input');
+    document.body.append(outside);
+    outside.focus();
+    await act(async () => {
+      outside.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    outside.remove();
+    expect(view?.container.querySelector('[data-pack-details="f-tobi"]')).not.toBeNull();
+  });
   it('Open all opens the "+N waiting" chip too, is there when only that chip is folded, and Fold all folds it again', async () => {
     const base = mockupPack();
     const waiting = base.rows.find(row => row.state === 'waiting') as PackRow;

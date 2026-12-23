@@ -29,7 +29,7 @@ const trouble = (page: Page) =>
         const box = card.getBoundingClientRect();
         return [...card.querySelectorAll<HTMLElement>('.fy-tc-l1, .fy-tc-l2, .fy-tc-l3, .fy-tc-l4')].some(line => {
           const at = line.getBoundingClientRect();
-          return at.bottom > box.bottom + 1 || at.right > box.right + 1;
+          return at.bottom > box.bottom - 2 || at.right > box.right + 1;
         });
       })
       .map(name);
