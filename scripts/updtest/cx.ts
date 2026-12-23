@@ -128,6 +128,28 @@ const attempt = async (how: string, perm: string, start: () => Promise<{ id: str
   say(`${verdict}  ${how} perm=${perm}: start ${s.status}, model saw 'hi': ${typed}, reply in chat: ${reply}, state ${state} ${s.note.slice(0, 160)}`);
 };
 
+// A look at every pane while a start runs: what the real Codex printed, so a failure says where it stopped (peek.log)
+const peekFile = join(process.env.UT_ROOT ?? '.', 'peek.log');
+let peeking = true;
+const seen = new Set<string>();
+const peek = (async (): Promise<void> => {
+  while (peeking) {
+    const socks = Bun.spawnSync(['find', HOME, '-maxdepth', '5', '-name', '*.sock', '-not', '-name', 'fyd.sock'], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => l !== '');
+    for (const sock of socks) {
+      const panes = Bun.spawnSync(['tmux', '-S', sock, 'list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index} #{pane_pid} #{pane_current_command}'], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => l !== '');
+      for (const p of panes) {
+        const target = p.split(' ')[0] ?? '';
+        const shot = Bun.spawnSync(['tmux', '-S', sock, 'capture-pane', '-p', '-t', target], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().replace(/\n+$/u, '');
+        const key = target + shot;
+        if (!seen.has(key)) {
+          seen.add(key);
+          writeFileSync(peekFile, `\n--- ${new Date().toISOString()} ${sock.split('/').slice(-3).join('/')} ${p}\n${shot}\n`, { flag: 'a' });
+        }
+      }
+    }
+    await sleep(150);
+  }
+})();
 let n = 0;
 for (const perm of ['skip', 'auto'] as const) {
   await setPermission(perm);
@@ -150,7 +172,10 @@ for (const perm of ['skip', 'auto'] as const) {
 console.log('\nCODEX PROOF (real Codex 0.170.0, made-up model server, no login) on tree ' + tree);
 console.log('start path | permissionMode | ferret | start | model saw "hi" | reply in chat | state | verdict | note');
 for (const r of rows) console.log(`${r.how} | ${r.perm} | ${r.id} | ${r.started} | ${r.typed} | ${r.reply} | ${r.state} | ${r.verdict} | ${r.note}`);
+if (existsSync(peekFile)) console.log(`\nPANE VIEW (first 60 lines of ${peekFile}):\n${readFileSync(peekFile, 'utf8').split('\n').slice(0, 60).join('\n')}`);
 console.log(`\nVERDICT: ${code === 0 ? 'all SEEN' : 'FAULT REPRODUCED: ' + rows.filter(r => r.verdict !== 'SEEN').length + ' of ' + rows.length + ' not seen'}; daemon log ${LOGS} and ${HOME}/logs/fyd.log`);
+peeking = false;
+await peek;
 const down = await stopDaemon('SIGTERM');
 say(`stopped: ${JSON.stringify(down)}`);
 model.stop(true);
