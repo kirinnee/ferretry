@@ -374,7 +374,12 @@ export function fleetHost(
       disk,
       skillLinks,
       now: () => kernel.clock.nowMs(),
-      claimFor: manifestPath => applyClaimFor(disk, manifestPath, { now: () => kernel.clock.nowMs(), sleep }),
+      claimFor: manifestPath =>
+        applyClaimFor(disk, manifestPath, {
+          now: () => kernel.clock.nowMs(),
+          sleep,
+          reaped: sentence => kernel.log.warn(sentence),
+        }),
     },
   };
 }

@@ -528,3 +528,21 @@ describe('copying and publishing', () => {
     await expect(readFile(link, 'utf8')).rejects.toThrow();
   });
 });
+
+describe('an apply after one that was killed', () => {
+  it('goes through, publishes forwards, and keeps the originals the killed apply moved aside', async () => {
+    const world = await fleetWorld();
+    // A killed apply: its claim is still there, made by a process that has ended, and one original sits moved aside.
+    await world.claimFor(join(world.fleet, 'manifest.json'), 50, 'killed-run').acquire();
+    await writeFile(join(world.fleet, '.fy-fleet-backup-only-copy'), 'original');
+    const operation = { kind: 'directory', path: join(world.fleet, 'bin'), mode: 0o700 } as const;
+
+    const result = await world.provisioner().apply(planFor(world, [operation]));
+
+    expect(result.manifestPath).toBe(join(world.fleet, 'manifest.json'));
+    expect(result.lockResidue).toBeUndefined();
+    expect((await readdir(world.fleet)).filter(name => name.startsWith('.fy-fleet-apply'))).toEqual([]);
+    expect(await readFile(join(world.fleet, '.fy-fleet-backup-only-copy'), 'utf8')).toBe('original');
+    expect(world.reaped).toHaveLength(1);
+  });
+});

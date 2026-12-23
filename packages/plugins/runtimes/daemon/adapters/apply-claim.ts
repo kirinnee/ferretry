@@ -18,14 +18,25 @@
  * root has no remove-if-empty, so the last step is a look (empty, same folder) and then a remove; the window between
  * them is the instant after this holder's own token went, and it is named in `ports-pending.json`.
  *
- * **Nothing is taken over automatically, on purpose.** Reclaiming a dead holder's claim needs an atomic
- * compare-and-replace that a file system does not offer, and a reaper that gets it wrong lets two applies run, which is
- * the one thing the claim exists to prevent. A holder that dies leaves its claim; the refusal then names it, when it was
- * made and who made it, and a person removes it. That is a worse failure to recover from and a much better one to have.
+ * **A claim whose holder is provably gone is taken over, and only that.** Every claim names the RUN that made it: one id
+ * minted when this process started. Only ONE daemon process serves a state home (the home lock is an operating-system
+ * lock, released with the process), so a claim made by a run that is not this one was made by a process that has ended;
+ * a claim made by this run is a live holder in this process and is always respected. No clock and no process table is
+ * read, so a clock set back, a recycled process id or an unreadable `/proc` cannot make a live claim look dead. A claim
+ * written before runs were recorded names none and counts as a dead run's too, for the same reason.
  *
- * The honest limits: a plugin cannot signal a process, so the refusal says when the claim was made, not whether its
- * holder is still alive; an EMPTY directory at the lock name (residue of a release that was interrupted) is not taken
- * over either, and is reported as a claim that cannot be read.
+ * The takeover removes exactly the dead run's own token file (a name no live claim can have, so a successor that already
+ * took the name is never touched) and then the folder it emptied, only while it is still empty; the lock's name is never
+ * moved. The originals the dead apply moved aside (`.fy-fleet-backup-*`) are NEVER touched: each is the only copy of what
+ * it replaced, and the journal that knew what each one replaced was in that process's memory. The next apply publishes
+ * the fleet again from the configuration files (it is the same desired state), so the interrupted work is finished
+ * forwards, never half-undone; the originals stay, are named in the one line said when the claim is taken over, and a
+ * person removes them when they have looked.
+ *
+ *  * An EMPTY directory at the lock name is what a release leaves when its process dies between removing the token file and
+ * the folder. It is taken over the same way (removed only while still empty and still the same folder), unless a release
+ * in this very process is between those two steps. A folder holding anything else, or a claim that cannot be read, is
+ * never taken over and is reported as a claim that cannot be read.
  */
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -42,15 +53,25 @@ const STAGED_CLAIM_PREFIX = '.fy-fleet-apply.';
 /** The most entries the refusal looks through for originals an interrupted apply left moved aside. */
 const MAX_LEFTOVER_SCAN = 5000;
 
+/** The most dead claims one acquire takes over: a claim that keeps coming back is not residue, and is then reported. */
+const MAX_TAKEOVERS = 5;
 const DEFAULT_WAIT_MS = 60 * 1000;
 const DEFAULT_POLL_MS = 25;
 const MAX_CLAIM_BYTES = 4096;
+
+/** Lock paths a release in THIS process is in the middle of, with how many: an empty folder there is not residue yet. */
+const RELEASING = new Map<string, number>();
+
+/** This process's run: minted once at start; a claim that names another run was made by a process that has ended. */
+const PROCESS_RUN = randomUUID();
 
 const ClaimSchema = z.strictObject({
   /** Unguessable per-claim value, so a holder can prove a lock is still the one it took. */
   token: z.string().min(1),
   /** Epoch milliseconds the claim was made. */
   at: z.number().int().nonnegative(),
+  /** The run (process) that made the claim; absent on a claim written before runs were recorded. */
+  run: z.string().min(1).optional(),
 });
 type Claim = z.output<typeof ClaimSchema>;
 
@@ -69,6 +90,10 @@ export interface ApplyClaimOptions {
   readonly sleep: (ms: number) => Promise<void>;
   readonly waitMs?: number;
   readonly pollMs?: number;
+  /** This process's run id; tests give a second one to stand for a process that was killed. Defaults to the process's own. */
+  readonly run?: string;
+  /** Told once when a dead run's claim was taken over, with the originals it left (the one line a person reads). */
+  readonly reaped?: (sentence: string) => void;
 }
 
 /** The claim for the fleet whose manifest is at `manifestPath`: it sits in the manifest's folder. */
@@ -82,6 +107,8 @@ class FleetApplyClaim implements ApplyLock {
   readonly #pollMs: number;
   readonly #now: () => number;
   readonly #sleep: (ms: number) => Promise<void>;
+  readonly #run: string;
+  readonly #reaped: ((sentence: string) => void) | undefined;
   /** The folder each claim this object published was moved onto the lock's name as, by its token. */
   readonly #published = new Map<string, string | undefined>();
 
@@ -95,13 +122,21 @@ class FleetApplyClaim implements ApplyLock {
     this.#pollMs = options.pollMs ?? DEFAULT_POLL_MS;
     this.#now = options.now;
     this.#sleep = options.sleep;
+    this.#run = options.run ?? PROCESS_RUN;
+    this.#reaped = options.reaped;
   }
 
   async acquire(): Promise<string> {
     const deadline = this.#now() + this.#waitMs;
+    let takeovers = 0;
     for (;;) {
       const token = randomUUID();
       if (await this.#claim(token)) return token;
+      // A claim of a run that has ended is taken over at once and the claim is tried again, without waiting.
+      if (takeovers < MAX_TAKEOVERS && (await this.#takeOverDead())) {
+        takeovers += 1;
+        continue;
+      }
       if (this.#now() >= deadline) throw new Error(await this.#refusal());
       await this.#sleep(this.#pollMs);
     }
@@ -118,7 +153,7 @@ class FleetApplyClaim implements ApplyLock {
     // move below is only ever the race of two claimers, never a reason to build a claim for nothing.
     if ((await this.disk.lstat(this.path)) !== undefined) return false;
     const staged = `${this.folder}/${STAGED_CLAIM_PREFIX}${randomUUID()}`;
-    const claim: Claim = { token, at: this.#now() };
+    const claim: Claim = { token, at: this.#now(), run: this.#run };
     await this.disk.makeFolder(staged, 0o700);
     try {
       await this.disk.create(
@@ -140,6 +175,44 @@ class FleetApplyClaim implements ApplyLock {
     } finally {
       await this.disk.remove(staged).catch(() => undefined);
     }
+  }
+
+  /**
+   * Takes over the claim at the lock's name when it was made by a run that has ended; answers whether it did. A claim of
+   * this run, one that cannot be read, an empty folder and anything else is left exactly as it is.
+   */
+  async #takeOverDead(): Promise<boolean> {
+    try {
+      const state = await this.#read(this.path);
+      if (state.kind === 'unreadable') return await this.#takeOverEmptied();
+      if (state.kind !== 'held' || state.claim.run === this.#run) return false;
+      const identity = await this.disk.identity(this.path);
+      // Only the dead claim's own token file: no live claim can have this name, so a successor is never reached.
+      await this.disk.remove(this.#tokenFile(this.path, state.claim.token));
+      if ((await this.disk.entries(this.path)).length === 0 && (await this.disk.identity(this.path)) === identity) {
+        await this.disk.remove(this.path);
+      }
+      const left = await this.#leftovers();
+      this.#reaped?.(
+        `took over the fleet apply claim at ${this.path}, made at ${isoOf(state.claim.at)} by a process that has ended; its apply was interrupted${left === '' ? '' : left}. The next apply publishes the fleet again from its configuration files`,
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** The folder a killed release emptied: removed only while it is still empty, still the same folder, and no release here is mid-way. */
+  async #takeOverEmptied(): Promise<boolean> {
+    if (RELEASING.has(this.path)) return false;
+    const identity = await this.disk.identity(this.path);
+    if (identity === undefined || (await this.disk.entries(this.path)).length !== 0) return false;
+    if (RELEASING.has(this.path) || (await this.disk.identity(this.path)) !== identity) return false;
+    await this.disk.remove(this.path);
+    this.#reaped?.(
+      `took over an empty fleet apply claim folder at ${this.path}, left by a release in a process that has ended; nothing was inside it`,
+    );
+    return true;
   }
 
   async #refusal(): Promise<string> {
@@ -196,6 +269,7 @@ class FleetApplyClaim implements ApplyLock {
    * this holder published. The lock's name is never moved, so it is never free under somebody else's claim.
    */
   async release(token: string): Promise<string | undefined> {
+    RELEASING.set(this.path, (RELEASING.get(this.path) ?? 0) + 1);
     try {
       const tokenFile = this.#tokenFile(this.path, token);
       if ((await this.#exists(tokenFile)) === false) {
@@ -214,6 +288,9 @@ class FleetApplyClaim implements ApplyLock {
       return this.path;
     } finally {
       this.#published.delete(token);
+      const left = (RELEASING.get(this.path) ?? 1) - 1;
+      if (left <= 0) RELEASING.delete(this.path);
+      else RELEASING.set(this.path, left);
     }
   }
 

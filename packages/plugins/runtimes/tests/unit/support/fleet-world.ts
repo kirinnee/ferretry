@@ -27,7 +27,9 @@ export interface FleetWorld {
   readonly roots: RootsPort;
   readonly disk: FleetDisk;
   /** The claim for the fleet, on a manual clock that never really waits. */
-  readonly claimFor: (manifestPath: string, waitMs?: number) => ApplyLock;
+  readonly claimFor: (manifestPath: string, waitMs?: number, run?: string) => ApplyLock;
+  /** What every claim of this world said when it took over a dead run's claim. */
+  readonly reaped: string[];
   provisioner(options?: {
     readonly sharedHistory?: SharedHistoryPooling;
     readonly publishing?: <T>(mutate: () => Promise<T>) => Promise<T>;
@@ -70,8 +72,11 @@ export async function fleetWorld(): Promise<FleetWorld> {
     credentials: credentialMounts(roots, fleet),
   });
   let clock = 0;
-  const claimFor = (manifestPath: string, waitMs = 50): ApplyLock =>
+  const reaped: string[] = [];
+  const claimFor = (manifestPath: string, waitMs = 50, run?: string): ApplyLock =>
     applyClaimFor(disk, manifestPath, {
+      ...(run === undefined ? {} : { run }),
+      reaped: sentence => reaped.push(sentence),
       now: () => clock,
       sleep: async ms => {
         clock += ms;
@@ -87,6 +92,7 @@ export async function fleetWorld(): Promise<FleetWorld> {
     roots,
     disk,
     claimFor,
+    reaped,
     provisioner: options =>
       new FileFleetProvisioner(
         options?.disk ?? disk,
