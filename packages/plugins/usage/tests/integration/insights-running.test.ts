@@ -14,6 +14,7 @@ import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import { ok } from '@ferretry/std';
 import { type AnalyticsResponse, LiveCostSchema } from '../../contract/index.ts';
+import { sessionMoney } from '../../app/features/analytics/session-live-money.ts';
 import usage from '../../daemon/index.ts';
 import { message, turn, usage as usageEvent } from '../support/context-fixtures.ts';
 
@@ -276,6 +277,23 @@ describe("one running ferret's own page (GET /v1/usage/insights?session=<id>&run
     expect(row?.equivalentApiCostUsdMicros).toBe(info?.total?.usdMicros);
     // The budget page shows spent money rounded to cents; it is that figure of the same fold.
     expect(budget).toBeCloseTo((row?.equivalentApiCostUsdMicros ?? 0) / 1_000_000, 2);
+    await w.h.stop();
+  });
+
+  test("NAMES the children of a parent with two children (one ended) and the page's sum is the cost route's, to the micro-dollar", async () => {
+    const w = await boot(0, 0);
+    w.ferrets.add({ id: ferretId('lead'), state: 'working', login: 'work' });
+    w.ferrets.add({ id: ferretId('kid-a'), state: 'working', login: 'work', parent: ferretId('lead') });
+    w.ferrets.add({ id: ferretId('kid-b'), state: 'stopped', login: 'work', parent: ferretId('lead') });
+    await costRead(w);
+    const raw = (await w.h.request('GET', '/v1/usage/cost', { query: { under: 'lead' } })).json();
+    const cost = LiveCostSchema.parse(raw);
+    expect(cost.sessions.map(each => String(each.id)).sort()).toEqual(['kid-a', 'kid-b', 'lead']);
+    const money = sessionMoney(cost, 'lead');
+    const sum = cost.sessions.reduce((total, each) => total + (each.total?.usdMicros ?? 0), 0);
+    expect(money?.children).toBe(2);
+    expect(money?.totalMicros).toBe(sum);
+    expect(money?.running).toBe(true);
     await w.h.stop();
   });
 
