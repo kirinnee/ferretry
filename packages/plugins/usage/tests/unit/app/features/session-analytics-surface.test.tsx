@@ -189,6 +189,82 @@ describe('SessionAnalyticsSurface', () => {
     expect(link.props.href).toContain(encodeURIComponent('{tree=="root"}'));
   });
 
+  describe('a ferret that is not in the index', () => {
+    const FERRET = 'GET /v1/ferrets/:ferretId';
+    const notCounted = (client: ReturnType<typeof fakeClient>, opened: unknown[] = []) =>
+      mount(
+        <SessionAnalyticsSurface
+          connection={daemonA}
+          client={client}
+          scope={scope}
+          requestAnalytics={scoped([])}
+          requestFleetAnalytics={fleet([])}
+          openTime={target => opened.push(target)}
+        />,
+      );
+
+    it('says a RUNNING ferret is still running, that its cost comes when it ends and that Time counts live', async () => {
+      for (const state of ['starting', 'working', 'idle']) {
+        const client = fakeClient({ [FERRET]: { id: 'root', name: 'Marin', state } });
+        const renderer = notCounted(client);
+        await settle();
+        expect(text(renderer)).toContain(
+          'This ferret is still running. Its cost comes here when it ends. Time counts live.',
+        );
+        expect(text(renderer)).not.toContain('Not counted yet');
+        expect(client.calls.map(call => [call.route, call.params])).toEqual([[FERRET, { ferretId: 'root' }]]);
+      }
+    });
+
+    it('opens the Time of the SAME ferret on the SAME machine from a link that is at least 44 px', async () => {
+      const opened: unknown[] = [];
+      const renderer = notCounted(fakeClient({ [FERRET]: { id: 'root', name: 'Marin', state: 'working' } }), opened);
+      await settle();
+      const link = renderer.root.find(node => node.type === 'button' && node.props['data-open-time'] === '');
+      expect(link.props.className).toContain('min-h-[44px]');
+      run(() => link.props.onClick());
+      expect(opened).toEqual([{ daemon: 'daemon-a', ferret: 'root' }]);
+    });
+
+    it('says an ENDED ferret that is not indexed yet comes with the next read, and offers no Time link', async () => {
+      const renderer = notCounted(fakeClient({ [FERRET]: { id: 'root', name: 'Marin', state: 'stopped' } }));
+      await settle();
+      expect(text(renderer)).toContain('Not counted yet. It comes with the next read.');
+      expect(text(renderer)).not.toContain('still running');
+      expect(renderer.root.findAll(node => node.props['data-open-time'] === '')).toHaveLength(0);
+    });
+
+    it('claims neither state when the registry cannot be read or answers a state it does not know', async () => {
+      for (const client of [
+        fakeClient({}),
+        fakeClient({ [FERRET]: { id: 'root', state: 'dreaming' } }),
+        fakeClient({ [FERRET]: {} }),
+      ]) {
+        const renderer = notCounted(client);
+        await settle();
+        expect(text(renderer)).toContain('Not counted yet. Whether this ferret is still running could not be read.');
+        expect(text(renderer)).not.toContain('still running. Its cost');
+        expect(text(renderer)).not.toContain('comes with the next read');
+        expect(renderer.root.findAll(node => node.props['data-open-time'] === '')).toHaveLength(0);
+      }
+    });
+
+    it('reads the registry only for a ferret the index does not have', async () => {
+      const client = fakeClient({ [FERRET]: { id: 'root', state: 'working' } });
+      mount(
+        <SessionAnalyticsSurface
+          connection={daemonA}
+          client={client}
+          scope={scope}
+          requestAnalytics={scoped([ROOT])}
+          requestFleetAnalytics={fleet([ROOT])}
+        />,
+      );
+      await settle();
+      expect(client.calls).toEqual([]);
+    });
+  });
+
   it('reports a failed read without inventing a zero', async () => {
     const renderer = mount(
       <SessionAnalyticsSurface
