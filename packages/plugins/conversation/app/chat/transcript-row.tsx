@@ -28,6 +28,7 @@ import {
   type HandoffReading,
   HandoffVia,
   HandoffViaDetail,
+  HandoffPart,
   HandoffView,
   useHandoffReading,
 } from './handoff-message.tsx';
@@ -254,7 +255,9 @@ function OwnSendRow({
           sendRow={travelling ? 'travelling' : 'landed'}
           viaTurnFile={viaFile && (pointer === undefined || reading.state !== 'gone')}
         >
-          {viaFile ? (
+          {pointer === undefined && !travelling && draft !== undefined && source !== null ? (
+            <HandoffPart attachmentIds={record.attachmentIds} draft={draft} source={source} text={entry.text} />
+          ) : viaFile ? (
             <HandoffView
               draft={draft}
               pointer={pointer}

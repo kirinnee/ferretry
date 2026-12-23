@@ -284,7 +284,7 @@ describe('runtimeRefusal', () => {
     should(refusal).deepEqual({
       code: 'over_budget',
       message:
-        "claude-main's login (claude-main-login) spent $41.20 of its $40.00 daily trigger on this machine; back at 2026-10-31T00:00:00.000Z",
+        "claude-main's login (claude-main-login) spent $41.20 of its $40.00 daily trigger on this machine; back at Sat 12:00 AM UTC",
       remedy: 'Pick another model; this one is back when the budget resets.',
     });
     should(runtimeRefusal(readyClaude, 'opus', within)).be.undefined();

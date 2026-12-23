@@ -20,7 +20,8 @@ import { EndPage } from './end-page.tsx';
 import { NextPagePrefetch } from './next-page-prefetch.tsx';
 import { type FlowDeps, useSetupFlow } from './use-setup-flow.ts';
 import { FlowPage, ONBOARDING_WAIT_MS } from './page-frame.tsx';
-import { END, pickedOf } from './flow-model.ts';
+import { ExpressFlow } from '../express/express-flow.tsx';
+import { AGENTS_KEY, END, pickedOf } from './flow-model.ts';
 import './flow.css';
 
 /**
@@ -147,6 +148,9 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
       opened.current = true;
       router.navigate(opening);
     }, [goes, flow.at, flow.toSettle.length, router, opening]);
+    // The first question, Express or Advanced: asked in place of the run's first page. Advanced is the pages below, as they are.
+    const [advanced, setAdvanced] = useState(false);
+    const atFirst = flow.at === AGENTS_KEY && !flow.canBack && flow.journey !== 'pair';
     const body = ((): ReactNode => {
       if (flow.loading === 'failed')
         return (
@@ -194,6 +198,18 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
         );
       }
       const { page, visit } = flow;
+      if (atFirst && !advanced)
+        return (
+          <ExpressFlow
+            client={client}
+            machine={page.appliesTo.find(row => row.daemon === flow.target)?.name}
+            onAdvanced={() => setAdvanced(true)}
+            onDone={(href, ferret) => {
+              flow.remember(PROJECTS_PLUGIN, { openHref: href, firstFerretId: ferret });
+              flow.finish();
+            }}
+          />
+        );
       return (
         <FlowPage
           key={page.key}
@@ -205,7 +221,7 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
           }
           progress={flow.progress}
           direction={flow.direction}
-          canBack={flow.canBack}
+          canBack={flow.canBack || atFirst}
           segment={() => flow.memoryOf(page.plugin)}
           picked={() => pickedOf(flow.memoryOf('onboarding'))?.on}
           remember={patch => flow.remember(page.plugin, patch)}
@@ -213,7 +229,7 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
           onSkip={why => flow.skip(page, why, visit)}
           onNotNeeded={() => flow.notNeeded(page, visit)}
           onNext={() => flow.next(page.key, visit)}
-          onBack={() => flow.back(page.key, visit)}
+          onBack={() => (atFirst ? setAdvanced(false) : flow.back(page.key, visit))}
           onLater={() => flow.later(page, visit)}
           onShown={() => flow.shown(page)}
           {...(page.plugin === PROJECTS_PLUGIN ? { laterLabel: 'Skip for now' } : {})}

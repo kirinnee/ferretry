@@ -39,6 +39,13 @@ const SIGN_IN_TOOLS: readonly string[] = HARNESS_SIGN_IN_SLOTS.map(slot => slot.
 /** A tool whose own CLI holds the machine's sign-in AND is on this machine: there is something to sign in to. */
 const isMachineSignIn = (tool: HarnessView): boolean => tool.signIn === 'machine' && tool.install?.found === true;
 
+const hasRow = (tool: HarnessView): boolean =>
+  SIGN_IN_TOOLS.includes(tool.key) || isMachineSignIn(tool) || isOffered(tool);
+
+/** Whether the page will have a sign-in row for the tool once it is on this machine: only then may the page before it say "signs in next". */
+export const signsInHere = (tool: Pick<HarnessView, 'key' | 'signIn'>): boolean =>
+  SIGN_IN_TOOLS.includes(tool.key) || tool.signIn === 'machine';
+
 /** The two ways a row offers when it is not ready. */
 export type Way = 'sign-in' | 'key';
 
@@ -144,11 +151,7 @@ export function tickedKeys(
     typeof said === 'string'
       ? said.split(',').filter(key => key !== '')
       : tools.filter(tool => tool.install?.found === true).map(tool => tool.key);
-  return tools
-    .filter(
-      tool => keys.includes(tool.key) && (SIGN_IN_TOOLS.includes(tool.key) || isMachineSignIn(tool) || isOffered(tool)),
-    )
-    .map(tool => tool.key);
+  return tools.filter(tool => keys.includes(tool.key) && hasRow(tool)).map(tool => tool.key);
 }
 
 /** The rows of the page, in the order the registry lists the tools. */

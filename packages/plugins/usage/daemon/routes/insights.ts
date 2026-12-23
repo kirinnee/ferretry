@@ -6,9 +6,10 @@ import {
 } from '../../contract/index.ts';
 import type { AnalyticsIndexRead } from '../lib/analytics/ingestion.ts';
 import { AnalyticsQueryError, parseAnalyticsQuery, scopeAnalyticsQuery } from '../lib/analytics/query.ts';
-import { queryAnalyticsRecords } from '../lib/analytics/results.ts';
+import { analyticsQueryUsesTree, queryAnalyticsRecords } from '../lib/analytics/results.ts';
 import { type JoinRunningInput, joinRunning } from '../lib/analytics/running.ts';
 import { isTimeZone } from '../lib/analytics/time-zone.ts';
+import { type TreeMember, type TreeOptions, treeReader } from '../lib/analytics/tree.ts';
 
 /**
  * The insights read: one bounded PromQL-like query over every finished ferret the daemon has INGESTED into its index.
@@ -92,6 +93,14 @@ export function wantsRunning(request: ApiRequest): boolean {
   return true;
 }
 
+/** What `tree` is read from besides the index's rows: the registry's live list and the caller's reach. */
+export interface InsightsTree extends TreeOptions {
+  readonly members: readonly TreeMember[];
+}
+
+/** Whether this question needs the packs read (see `analyticsQueryUsesTree`): when not, the registry's list is not even asked for. */
+export const insightsUsesTree = (request: ApiRequest): boolean => analyticsQueryUsesTree(queryText(request));
+
 /** What the running ferrets are joined from: everything in {@link JoinRunningInput} but the index's own rows and clock. */
 export type InsightsLive = Omit<JoinRunningInput, 'rows' | 'now'>;
 
@@ -116,6 +125,7 @@ export function insightsForPort(
       index: read.status,
       now: read.now,
       machine,
+      tree: treeReader(read.rows),
       ...(request.timeZone === undefined ? {} : { timeZone: request.timeZone }),
     });
   } catch (error) {
@@ -152,6 +162,10 @@ function narrowedTo(read: AnalyticsIndexRead, lineage: InsightsLineage): Analyti
  *
  * `live` is the running ferrets, already narrowed to what the caller may read, and is given only for a question that asked for
  * them (`wantsRunning`): the rows are then the index's plus theirs, joined so a ferret is running OR ended, never both.
+ *
+ * `registry.members` is the ferrets the registry lists now (id and parent), ALREADY narrowed to what the caller may read: with the rows,
+ * which keep `parent` for good, it is what `tree` is read from (daemon/lib/analytics/tree.ts). `canSee` and `touches` are the caller's
+ * reach: a ferret never sees a root above what it may read.
  */
 export function insightsAnswer(
   subsystem: InsightsSubsystem,
@@ -159,6 +173,7 @@ export function insightsAnswer(
   machine: string | null,
   lineage?: InsightsLineage,
   live?: InsightsLive,
+  registry?: InsightsTree,
 ): ApiResponse {
   const source = queryText(request);
   const timeZone = timeZoneOf(request);
@@ -171,10 +186,12 @@ export function insightsAnswer(
     parseAnalyticsQuery(source);
     const read = lineage === undefined ? subsystem.index() : narrowedTo(subsystem.index(), lineage);
     const joined = asked && live !== undefined ? joinRunning({ ...live, rows: read.rows, now: read.now }) : undefined;
-    const response: AnalyticsResponse = queryAnalyticsRecords(joined?.rows ?? read.rows, source, {
+    const rows = joined?.rows ?? read.rows;
+    const response: AnalyticsResponse = queryAnalyticsRecords(rows, source, {
       index: read.status,
       now: read.now,
       machine,
+      ...(registry === undefined ? {} : { tree: treeReader([...registry.members, ...rows], registry) }),
       ...(timeZone === undefined ? {} : { timeZone }),
       ...(joined === undefined ? {} : { running: joined.running }),
     });

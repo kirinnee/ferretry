@@ -24,6 +24,7 @@ import { GoogleTurns, type GoogleThread } from '../google/turns.ts';
 import type { KeywordPort } from '../stream/keyword-spotter.ts';
 import type { DetectorEngine } from './detector-engine.ts';
 import { detailOf } from './detail.ts';
+import { FAST_VOICE, slowVoice } from './voice-words.ts';
 import { OfflineTurn } from './offline-turn.ts';
 import { NATIVE_ADDON_ROLE, type NativeParts } from '../native/catalog.ts';
 import { asUnavailable, installNativeFirst, NativeUnavailable, reasonOf, type RuntimeKind } from '../native/install.ts';
@@ -47,6 +48,9 @@ import {
   type PinnedFile,
   SPEECH_SAMPLE_RATE,
 } from './protocol.ts';
+
+/** A time in seconds to the hundredth: a log line carries numbers a person can read. */
+const roundSeconds = (seconds: number): number => Math.round(seconds * 100) / 100;
 
 /** The models leave memory this long after the last use. */
 export const IDLE_UNLOAD = minutes(10);
@@ -181,11 +185,33 @@ export class SpeechEngine implements VoiceEngineApi {
   /** Bumped by every {@link unload}: a load that began before it is superseded and ends its own thread. */
   private generation = 0;
   /** Why the native library is not what runs, once this process saw it fail; forgotten at a restart. */
-  private nativeFailure: string | undefined;
+  private get nativeFailure(): string | undefined {
+    return this.nativeReason;
+  }
+  /** A new reason is a start that failed until its site says otherwise (`nativeCause`, set right after); no reason has no cause. */
+  private set nativeFailure(reason: string | undefined) {
+    this.nativeReason = reason;
+    this.nativeCause = 'start';
+  }
+  private nativeReason: string | undefined;
+  private nativeCause: 'start' | 'stopped' = 'start';
   /** Why Google's engine is not what runs, once this process saw it fail (said once here and once in the log); forgotten at a restart or a new Install. */
-  private googleFailure: string | undefined;
+  private get googleFailure(): string | undefined {
+    return this.googleReason;
+  }
+  /** As {@link nativeFailure}: assigning a reason resets its cause to a start that failed; `googleCause` is set right after where it is another. */
+  private set googleFailure(reason: string | undefined) {
+    this.googleReason = reason;
+    this.googleCause = 'start';
+  }
+  private googleReason: string | undefined;
+  private googleCause: 'start' | 'stopped' | 'install' = 'start';
   /** Why the last Install did not finish, when an installed engine kept carrying speech anyway: said beside that engine, never a failed state. */
   private installFailure: string | undefined;
+  /** Why the fast engine would not start during the Install that is running now: only the failure detail of THAT Install reads it. */
+  private nativeUnavailable: string | undefined;
+  /** Which engine the last self-test proved: a measurement of another engine is never shown beside the one that runs now. */
+  private selfTestKind: EngineKind | undefined;
   /** The engine that made the ledger's latest stop, so the line never blames another engine for it. */
   private stoppedBy: EngineKind | undefined;
   /** The reasons behind {@link installFailure}, for the (i). */
@@ -333,12 +359,11 @@ export class SpeechEngine implements VoiceEngineApi {
 
   /** Why the fast native engine is not the one that runs, when it was tried and failed here. */
   private nativeWhy(): string | undefined {
-    return this.nativeFailure === undefined
-      ? undefined
-      : `The fast native engine could not start on ${this.parts.machine()} (${this.nativeFailure})`;
+    const why = this.nativeFailure ?? this.nativeUnavailable;
+    return why === undefined ? undefined : `The fast native engine could not start on ${this.parts.machine()} (${why})`;
   }
 
-  /** What Settings says when Google's engine was given up on and nothing else is installed to take over. */
+  /** What Settings says when an engine was given up on (Google's, or the fast one that stopped) and nothing else is installed to take over. */
   private strandedFailure(): VoiceFailure {
     const machine = this.parts.machine();
     return {
@@ -346,8 +371,19 @@ export class SpeechEngine implements VoiceEngineApi {
       // The line says what to do; Google's own words (a library name, a path) wait behind the (i) and in the log.
       // True in every state: what Try again fetches (Google's files, the fast engine or the built-in one) is the machine's to choose.
       sentence: `Speech could not start on ${machine}. Try again.`,
-      ...detailOf([`Google's speech engine could not start on ${machine} (${this.googleFailure ?? 'it stopped'})`]),
+      ...detailOf([
+        this.googleFailure === undefined
+          ? undefined
+          : `Google's speech engine could not start on ${machine} (${this.googleFailure})`,
+        this.nativeWhy(),
+      ]),
     };
+  }
+
+  /** Why the fast engine is not what runs: the cause of the failure of the engine that was given up last (the fast native one, else Google's). */
+  private slowCause(): 'start' | 'stopped' | 'install' | undefined {
+    if (this.nativeFailure !== undefined) return this.nativeCause;
+    return this.googleFailure === undefined ? undefined : this.googleCause;
   }
 
   private planOf(kind: EngineKind): readonly EngineFile[] {
@@ -365,8 +401,10 @@ export class SpeechEngine implements VoiceEngineApi {
     if (google === undefined) return undefined;
     const machine = this.parts.machine();
     if (google.target === undefined) return `There is no Google speech engine for ${google.platform}`;
-    return this.googleFailure === undefined
-      ? undefined
+    if (this.googleFailure === undefined) return undefined;
+    // Files that would not download, verify or save never got as far as starting.
+    return this.googleCause === 'install'
+      ? `Google's speech engine could not be installed on ${machine} (${this.googleFailure})`
       : `Google's speech engine could not start on ${machine} (${this.googleFailure})`;
   }
 
@@ -391,10 +429,7 @@ export class SpeechEngine implements VoiceEngineApi {
       // The library sizes its own thread pool and has no setting for it, so no thread count is said here.
       return {
         kind,
-        sentence:
-          stopped !== undefined
-            ? `${stoppedLine}${unfinished}`
-            : `Speech works on ${machine}, with Google's speech engine.${unfinished}`,
+        sentence: stopped !== undefined ? `${stoppedLine}${unfinished}` : `${FAST_VOICE}${unfinished}`,
         ...detailOf([
           stopped === undefined ? undefined : `Google's speech engine stopped: ${stopped}`,
           this.installDetail,
@@ -411,10 +446,7 @@ export class SpeechEngine implements VoiceEngineApi {
       return {
         kind,
         threads,
-        sentence:
-          stopped !== undefined
-            ? `${stoppedLine}${unfinished}`
-            : `Speech works on ${machine}, with the fast engine.${unfinished}`,
+        sentence: stopped !== undefined ? `${stoppedLine}${unfinished}` : `${FAST_VOICE}${unfinished}`,
         ...detailOf([
           ...reasons,
           this.installDetail,
@@ -430,11 +462,17 @@ export class SpeechEngine implements VoiceEngineApi {
         : native.target === undefined
           ? `There is no native engine for ${native.platform}`
           : this.nativeWhy();
-    const offer = upgradeBytes === undefined ? '' : ' A faster engine can be installed.';
+    const google = this.parts.google;
     return {
       kind,
       threads: 1,
-      sentence: `Speech works on ${machine}, with the built-in engine.${offer}${unfinished}`,
+      sentence: `${slowVoice({
+        gaveUp: this.slowCause(),
+        installable: upgradeBytes !== undefined,
+        nothingHere:
+          (native === undefined || native.target === undefined) &&
+          (google === undefined || google.target === undefined),
+      })}${unfinished}`,
       ...detailOf([...reasons, nativeReason, this.installDetail]),
       ...(upgradeBytes === undefined ? {} : { upgradeBytes }),
     };
@@ -457,12 +495,13 @@ export class SpeechEngine implements VoiceEngineApi {
     const present = (await this.bytesPresent(plan)) + (companion === undefined ? 0 : await companion.bytesOnDisk());
     // Saved is not ready: a failure after the download (the models would not load) keeps it `failed` until a retry.
     // Google's engine was given up on and nothing else is installed: failed, with the reason, not a bare "not installed".
+    // The same when the fast engine stopped (or would not start) and the built-in one is not there either: not "Not installed".
     const stranded =
       this.installing === undefined &&
       this.failure === undefined &&
       installed === undefined &&
-      this.googleFailure !== undefined &&
-      (await this.googleOnDisk());
+      ((this.googleFailure !== undefined && (await this.googleOnDisk())) ||
+        (this.nativeFailure !== undefined && (await this.has(this.nativeSet))));
     const failure = this.failure ?? (stranded ? this.strandedFailure() : undefined);
     const state =
       this.installing !== undefined
@@ -497,7 +536,9 @@ export class SpeechEngine implements VoiceEngineApi {
       doneBytes: state === 'installing' ? Math.max(this.doneBytes, present) : present,
       loaded: this.thread !== undefined && this.loading === undefined,
       ...(failure !== undefined && state === 'failed' ? { failure } : {}),
-      ...(this.selfTest !== undefined && state === 'ready' ? { selfTest: this.selfTest } : {}),
+      ...(this.selfTest !== undefined && state === 'ready' && this.selfTestKind === kind
+        ? { selfTest: this.selfTest }
+        : {}),
       ...(kind !== undefined && state === 'ready' ? { runtime: this.runtimeOf(kind, upgradable) } : {}),
       ...this.choiceView(),
       ...(companion === undefined
@@ -572,6 +613,7 @@ export class SpeechEngine implements VoiceEngineApi {
           }
         })
         .finally(() => {
+          this.nativeUnavailable = undefined;
           this.installing = undefined;
           this.installKind = undefined;
           this.installAbort = undefined;
@@ -712,6 +754,12 @@ export class SpeechEngine implements VoiceEngineApi {
         await this.proveItLoads(kind);
       },
       retrying: reason => this.parts.log.warn('voice.engine.native_retry', { reason }),
+      unavailable: reason => {
+        // Kept NOW, before the built-in engine is fetched: a download that then fails must still carry why the fast engine is not running. It is not
+        // the engine's failure yet: a Cancel after this leaves the fast engine exactly as it was.
+        this.nativeUnavailable = reason;
+        this.parts.log.warn('voice.engine.native_unavailable', { reason });
+      },
       dropNative: async () => {
         await this.unloadIfFree();
         // The files may be a working engine's from before: a cancelled Install never deletes them.
@@ -722,10 +770,7 @@ export class SpeechEngine implements VoiceEngineApi {
         for (const file of this.wasmOnly) await files.remove(file);
       },
     });
-    if (result.reason !== undefined) {
-      this.nativeFailure = result.reason;
-      this.parts.log.warn('voice.engine.native_unavailable', { reason: result.reason });
-    }
+    if (result.reason !== undefined) this.nativeFailure = result.reason;
   }
 
   /**
@@ -776,6 +821,7 @@ export class SpeechEngine implements VoiceEngineApi {
         // that, and that engine stays ready. Otherwise it is the person's to see (the Install's own handler proves what is saved).
         if (!(await this.carriesFallback())) throw error;
         this.googleFailure = reasonOf(error);
+        this.googleCause = 'install';
         this.parts.log.warn('voice.engine.google_unavailable', { reason: this.googleFailure });
         return true;
       }
@@ -857,6 +903,7 @@ export class SpeechEngine implements VoiceEngineApi {
         );
       const decodeMs = (await this.transcribeOn(loadedAt, new Float32Array(SPEECH_SAMPLE_RATE))).decodeMs;
       this.selfTest = { loadMs: loadedAt.loadMs, decodeMs, memoryMb: loadedAt.memoryMb };
+      this.selfTestKind = loadedAt.kind;
       this.parts.log.info('voice.engine.ready', { ...this.selfTest, engine: loadedAt.kind });
     } catch (error) {
       let thrown = error;
@@ -894,7 +941,45 @@ export class SpeechEngine implements VoiceEngineApi {
   }
 
   async transcribe(samples: Float32Array): Promise<VoiceTranscription> {
-    return await this.transcribeOn(await this.ensureLoaded(), samples);
+    const loaded = await this.ensureLoaded();
+    const heard = await this.transcribeOn(loaded, samples);
+    this.noteHeard(loaded.kind, heard, samples.length);
+    return heard;
+  }
+
+  /** One hearing in the log: which engine ran and how many seconds, numbers only (what was said never reaches a log). */
+  private noteHeard(engine: EngineKind, heard: VoiceTranscription, samples: number): void {
+    this.parts.log.info('voice.engine.heard', {
+      engine,
+      seconds: roundSeconds(heard.decodeMs / 1000),
+      audioSeconds: roundSeconds(samples / SPEECH_SAMPLE_RATE),
+    });
+  }
+
+  /** A turn that says, once it is finished, which engine heard it and for how long (the interim decodes are not hearings of their own). */
+  private counted(turn: VoiceTurn, engine: () => EngineKind): VoiceTurn {
+    let pushed = 0;
+    let ended = false;
+    return {
+      get decoded() {
+        return turn.decoded;
+      },
+      push: async samples => {
+        pushed += samples.length;
+        return await turn.push(samples);
+      },
+      finish: async () => {
+        const heard = await turn.finish();
+        // Once, and never for a turn that was given up while it was decoding.
+        if (!ended) this.noteHeard(engine(), heard, pushed);
+        ended = true;
+        return heard;
+      },
+      cancel: () => {
+        ended = true;
+        turn.cancel();
+      },
+    };
   }
 
   private async transcribeOn({ thread, google }: Loaded, samples: Float32Array): Promise<VoiceTranscription> {
@@ -931,16 +1016,26 @@ export class SpeechEngine implements VoiceEngineApi {
    */
   async openTurn(): Promise<VoiceTurn> {
     const { thread, google, kind } = await this.ensureLoaded();
-    if (google !== undefined) return await this.guard(google.turns, await google.turns.open());
-    return new OfflineTurn({
-      // Native decodes fast enough to show words the whole turn; WebAssembly only for a short one.
-      runtime: kind === 'native' ? 'native' : 'wasm',
-      transcribe: async samples => await this.transcribe(samples),
-      // A decode that does not come back cannot be interrupted: its thread is ended, and the next use starts a new one.
-      abandon: () => {
-        if (this.thread === thread) void this.unload();
-      },
-    });
+    if (google !== undefined)
+      return this.counted(await this.guard(google.turns, await google.turns.open()), () => 'google');
+    // The engine of the FINAL decode is the one the log names: the turn's last decode loads again if the engine was swapped meanwhile.
+    let ranOn: EngineKind = kind;
+    return this.counted(
+      new OfflineTurn({
+        // Native decodes fast enough to show words the whole turn; WebAssembly only for a short one.
+        runtime: kind === 'native' ? 'native' : 'wasm',
+        transcribe: async samples => {
+          const loaded = await this.ensureLoaded();
+          ranOn = loaded.kind;
+          return await this.transcribeOn(loaded, samples);
+        },
+        // A decode that does not come back cannot be interrupted: its thread is ended, and the next use starts a new one.
+        abandon: () => {
+          if (this.thread === thread) void this.unload();
+        },
+      }),
+      () => ranOn,
+    );
   }
 
   /** A Google turn that notes the engine answered (so stops are "in a row") and keeps it from unloading while it is open. */
@@ -1036,8 +1131,13 @@ export class SpeechEngine implements VoiceEngineApi {
     this.stoppedBy = kind;
     if (this.stops.note(reason)) {
       const why = `it stopped ${MAX_CONSECUTIVE_STOPS} times in a row; the last time ${reason}`;
-      if (kind === 'google') this.googleFailure = why;
-      else this.nativeFailure = why;
+      if (kind === 'google') {
+        this.googleFailure = why;
+        this.googleCause = 'stopped';
+      } else {
+        this.nativeFailure = why;
+        this.nativeCause = 'stopped';
+      }
       this.parts.log.warn('voice.engine.native_given_up', { reason: why, engine: kind });
     }
   }

@@ -42,7 +42,7 @@ export type SessionAnalyticsRequest = (
 ) => Promise<AnalyticsResponse>;
 
 /** The query "Open in Insights" carries: cost by model across this session's whole tree. */
-export const sessionAnalyticsLinkQuery = (session: Pick<AnalyticsRawSession, 'id' | 'tree'>): string =>
+export const sessionAnalyticsLinkQuery = (session: Pick<AnalyticsRawSession, 'id'>): string =>
   `sum by (model) ${sessionTreeMatcher(session)}`;
 
 export interface SessionAnalyticsSurfaceProps {

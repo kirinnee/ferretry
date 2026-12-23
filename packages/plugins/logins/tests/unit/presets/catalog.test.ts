@@ -8,6 +8,7 @@ import {
 } from '../../../daemon/lib/presets/catalog.ts';
 import { type ProviderPreset, ProviderPresetFileSchema, presetHarnesses } from '../../../daemon/lib/presets/schema.ts';
 import { findRawSecrets } from '../../../contract/secret-shape.ts';
+import { manifestHosts } from '../../support/manifest-hosts.ts';
 
 const PRESETS = builtInPresets();
 const preset = (id: string): ProviderPreset => PRESETS.find(entry => entry.id === id) as ProviderPreset;
@@ -22,6 +23,17 @@ describe('the built-in preset catalogue', () => {
   it.each(builtInPresets().map(entry => entry.id))('should ship %s as a file the catalogue lists as a built-in', id => {
     should(preset(id).id).equal(id);
     should(preset(id).origin).equal('built-in');
+  });
+
+  // The kernel drops a request to a host the manifest does not name, so a Test left out here can never be sent.
+  it('should declare the host of every preset whose Test has a fixed address', () => {
+    const urls = PRESETS.flatMap(({ test }) =>
+      test !== undefined && 'url' in test && test.url.startsWith('https://') && !test.url.includes('{')
+        ? [test.url]
+        : [],
+    );
+    should(urls.length).be.above(5);
+    should(urls.map(url => new URL(url).hostname).filter(host => !manifestHosts().includes(host))).eql([]);
   });
 
   it('should hold no raw secret in any shipped preset file', () => {

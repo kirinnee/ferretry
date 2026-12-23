@@ -157,10 +157,10 @@ describe('the same proof over the parsed entries a harness plugin reads (&F4744)
     ...overrides,
   });
 
-  it('reads the entries through the harness seam of the ferret, and has none for a ferret without one', async () => {
+  it('reads the entries through the read-only door of the ferret, and has none for a ferret without one', async () => {
     const seen: string[] = [];
     const seamed = harnessEntries({
-      harness: async id => {
+      reading: async id => {
         seen.push(id);
         return { transcript: { read: async () => [rewound, REPLY] } } as never;
       },
@@ -168,7 +168,7 @@ describe('the same proof over the parsed entries a harness plugin reads (&F4744)
     should(await seamed.entries(ID)).eql([rewound, REPLY]);
     should(seen).eql([ID]);
     should(await harnessEntries({}).entries(ID)).be.undefined();
-    should(await harnessEntries({ harness: async () => undefined }).entries(ID)).be.undefined();
+    should(await harnessEntries({ reading: async () => undefined }).entries(ID)).be.undefined();
   });
 
   it('proves a Claude send settled on its own user record, and nothing else', async () => {

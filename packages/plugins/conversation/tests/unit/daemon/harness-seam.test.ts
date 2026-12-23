@@ -135,7 +135,7 @@ class HarnessFerrets extends FakeFerrets {
     | readonly { readonly id: string; readonly at: string; readonly role: string; readonly text: string }[]
     | undefined;
 
-  async harness(ferret: FerretId, caller?: FerretId): Promise<FerretHarness | undefined> {
+  override async harness(ferret: FerretId, caller?: FerretId): Promise<FerretHarness | undefined> {
     this.opens.push({ ferret, caller });
     if (this.refuseOpen !== undefined) throw this.refuseOpen;
     if ((await this.get(ferret)) === undefined) return undefined;
