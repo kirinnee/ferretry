@@ -2169,6 +2169,208 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
       },
     );
 
+  // ── S55: an ask answered ON ITS PAGE: by an option, by own words in the message box (choice and question) ────────────────────────
+  if (wanted('S55'))
+    await rig.step(
+      'S55',
+      `ASK PAGE ANSWERS: option, option + own words, plain Send on a choice, Send on a question (${STANDIN})`,
+      async api => {
+        const kinds = [
+          { key: 'opt', name: 'Asker Opt', title: 'Colour opt', choice: true },
+          { key: 'both', name: 'Asker Both', title: 'Colour both', choice: true },
+          { key: 'send', name: 'Asker Send', title: 'Colour send', choice: true },
+          { key: 'ques', name: 'Asker Ques', title: 'Name ques', choice: false },
+        ] as const;
+        const ids: Record<string, string> = {};
+        for (const k of kinds) {
+          const id = await rig.startFerret(m, { name: k.name, brief: 'You are the lead. Wait for instructions.' });
+          api.check(await waitReady(rig, m, id), `${k.name} ${id} is up`);
+          ids[k.key] = id;
+        }
+        await sleep(6000);
+        for (const k of kinds) {
+          const opts = k.choice ? '--option Blue --option Green ' : '';
+          await rig.sayAs(
+            m,
+            ids[k.key] as string,
+            `RUN: sh -c 'fy agenda add --title "${k.title}" --premise "Needs a pick" --context "Made up" ${opts}"${k.choice ? 'Which colour' : 'What name'} for ${k.title}?"; echo raised; sleep 45'`,
+          );
+        }
+        await sleep(12_000);
+        const home = `${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`;
+        const words = (k: string): string => `my own words for ${k} fourteen`;
+        const mineOf = (id: string, k: string): number =>
+          userTurnsOf(m, id).filter(t => t.includes(words(k)) && !/RUN: /u.test(t)).length;
+        for (const k of kinds) {
+          await phone.page.goto(home, { waitUntil: 'domcontentloaded' });
+          await sleep(4000);
+          await phone.page
+            .getByText(new RegExp(k.title, 'u'))
+            .first()
+            .click({ timeout: 8000 })
+            .catch(e => rig.log(`open ${k.key}: ${String(e).slice(0, 80)}`));
+          await sleep(3500);
+          const controls = await phone.page.evaluate(() =>
+            [...document.querySelectorAll('textarea,input,[contenteditable=true],button')]
+              .map(e =>
+                (
+                  e.tagName +
+                  ':' +
+                  ((e as HTMLElement).innerText || e.getAttribute('aria-label') || e.getAttribute('placeholder') || '')
+                ).slice(0, 40),
+              )
+              .join(' | '),
+          );
+          api.seen(`[390] ${k.key}: ask page controls: ${controls.slice(0, 700)}`);
+          api.picture(await rig.shot(phone, `S55-${k.key}-open`));
+          const box = phone.page.locator('textarea, [contenteditable=true], input[type=text]').last();
+          if (k.key !== 'opt') {
+            await box.click({ timeout: 6000 }).catch(e => rig.log(`box ${k.key}: ${String(e).slice(0, 80)}`));
+            await box.fill(words(k.key)).catch(async () => {
+              await phone.page.keyboard.type(words(k.key));
+            });
+            await sleep(600);
+            api.picture(await rig.shot(phone, `S55-${k.key}-typed`));
+          }
+          if (k.key === 'opt' || k.key === 'both') {
+            await phone.page
+              .getByRole('button', { name: 'Green', exact: true })
+              .first()
+              .click({ timeout: 6000 })
+              .catch(e => rig.log(`green ${k.key}: ${String(e).slice(0, 80)}`));
+          } else {
+            const sendBtn = phone.page.getByRole('button', { name: /^(send|reply)/iu }).first();
+            const ok = await sendBtn.isVisible().catch(() => false);
+            api.seen(`[390] ${k.key}: a Send/Reply button: ${ok}`);
+            if (ok) await sendBtn.click({ timeout: 5000 }).catch(() => undefined);
+            else await phone.page.keyboard.press('Enter');
+          }
+          await sleep(3000);
+          api.seen(`[390] ${k.key} right after: ${flat(await bodyText(phone)).slice(0, 420)}`);
+          const boxNow = await box.inputValue().catch(() => '(not an input)');
+          api.seen(`[390] ${k.key}: the box afterwards holds: ${JSON.stringify(boxNow).slice(0, 80)}`);
+          api.picture(await rig.shot(phone, `S55-${k.key}-after`));
+        }
+        // each ferret's turn ends (45 s) and then the message arrives; wait, then count
+        await sleep(100_000);
+        for (const k of kinds) {
+          const id = ids[k.key] as string;
+          const all = userTurnsOf(m, id).filter(t => !/RUN: /u.test(t));
+          const hasWords = mineOf(id, k.key);
+          const greens = all.filter(t => /Green/u.test(t) && new RegExp(k.title, 'u').test(t)).length;
+          api.seen(
+            `${k.key} (${k.choice ? 'choice' : 'question'}): messages with the own words: ${hasWords}; messages with Green and the title: ${greens}; all non-command messages: ${all.length}; first: ${(all[0] ?? '').slice(0, 260).replace(/\s+/gu, ' ')}`,
+          );
+          const st = (await rig.ferrets(m)).find(f => f.id === id)?.state;
+          api.seen(`${k.key}: ferret state afterwards: ${st}`);
+        }
+        await phone.page.goto(home, { waitUntil: 'domcontentloaded' });
+        await sleep(4000);
+        api.seen(`[390] the Inbox at the end: ${flat(await bodyText(phone)).slice(0, 360)}`);
+        api.picture(await rig.shot(phone, 'S55-end-list'));
+      },
+    );
+
+  // ── S55: an ask answered ON ITS PAGE: by an option, by own words typed key by key (choice and question), at 390 and 1280 ───────
+  if (wanted('S55'))
+    await rig.step(
+      'S55',
+      `ASK PAGE ANSWERS: option, option + own words, plain Send on a choice, Send on a question (${STANDIN})`,
+      async api => {
+        const kinds = [
+          { key: 'opt', name: 'Asker Opt', title: 'Colour opt', choice: true, view: 'phone' },
+          { key: 'both', name: 'Asker Both', title: 'Colour both', choice: true, view: 'phone' },
+          { key: 'send', name: 'Asker Send', title: 'Colour send', choice: true, view: 'phone' },
+          { key: 'ques', name: 'Asker Ques', title: 'Name ques', choice: false, view: 'phone' },
+          { key: 'both2', name: 'Asker Both2', title: 'Colour bothtwo', choice: true, view: 'desk' },
+          { key: 'send2', name: 'Asker Send2', title: 'Colour sendtwo', choice: true, view: 'desk' },
+          { key: 'ques2', name: 'Asker Ques2', title: 'Name questwo', choice: false, view: 'desk' },
+        ] as const;
+        const ids: Record<string, string> = {};
+        for (const k of kinds) {
+          const id = await rig.startFerret(m, { name: k.name, brief: 'You are the lead. Wait for instructions.' });
+          api.check(await waitReady(rig, m, id), `${k.name} ${id} is up`);
+          ids[k.key] = id;
+        }
+        await sleep(6000);
+        for (const k of kinds) {
+          const opts = k.choice ? '--option Blue --option Green ' : '';
+          await rig.sayAs(
+            m,
+            ids[k.key] as string,
+            `RUN: sh -c 'fy agenda add --title "${k.title}" --premise "Needs a pick" --context "Made up" ${opts}"${k.choice ? 'Which colour' : 'What name'} for ${k.title}?"; echo raised; sleep 45'`,
+          );
+        }
+        await sleep(12_000);
+        const home = `${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`;
+        const words = (k: string): string => `my own words for ${k} fourteen`;
+        for (const k of kinds) {
+          const pg = k.view === 'desk' ? desk : phone;
+          await pg.page.goto(home, { waitUntil: 'domcontentloaded' });
+          await sleep(4000);
+          await pg.page
+            .getByText(new RegExp(k.title, 'u'))
+            .first()
+            .click({ timeout: 8000 })
+            .catch(e => rig.log(`open ${k.key}: ${String(e).slice(0, 80)}`));
+          await sleep(3500);
+          const controls = await pg.page.evaluate(() =>
+            [...document.querySelectorAll('textarea,input,[contenteditable=true],button')]
+              .map(e =>
+                (
+                  e.tagName +
+                  ':' +
+                  ((e as HTMLElement).innerText || e.getAttribute('aria-label') || e.getAttribute('placeholder') || '')
+                ).slice(0, 40),
+              )
+              .join(' | '),
+          );
+          api.seen(`[${pg.tag}] ${k.key}: ask page controls: ${controls.slice(0, 700)}`);
+          api.picture(await rig.shot(pg, `S55-${k.key}-open`));
+          const box = pg.page.locator('textarea, [contenteditable=true], input[type=text]').last();
+          if (k.key !== 'opt') {
+            await box.click({ timeout: 6000 }).catch(e => rig.log(`box ${k.key}: ${String(e).slice(0, 80)}`));
+            await pg.page.keyboard.type(words(k.key), { delay: 35 });
+            await sleep(600);
+            api.picture(await rig.shot(pg, `S55-${k.key}-typed`));
+          }
+          if (k.key === 'opt' || k.key.startsWith('both')) {
+            await pg.page
+              .getByRole('button', { name: 'Green', exact: true })
+              .first()
+              .click({ timeout: 6000 })
+              .catch(e => rig.log(`green ${k.key}: ${String(e).slice(0, 80)}`));
+          } else {
+            const sendBtn = pg.page.getByRole('button', { name: /^(send|reply)/iu }).first();
+            const ok = await sendBtn.isVisible().catch(() => false);
+            api.seen(`[${pg.tag}] ${k.key}: a Send/Reply button: ${ok}`);
+            if (ok) await sendBtn.click({ timeout: 5000 }).catch(() => undefined);
+            else await pg.page.keyboard.press('Enter');
+          }
+          await sleep(3000);
+          api.seen(`[${pg.tag}] ${k.key} right after: ${flat(await bodyText(pg)).slice(0, 420)}`);
+          const boxNow = await box.inputValue().catch(() => '(not an input)');
+          api.seen(`[${pg.tag}] ${k.key}: the box afterwards holds: ${JSON.stringify(boxNow).slice(0, 80)}`);
+          api.picture(await rig.shot(pg, `S55-${k.key}-after`));
+        }
+        await sleep(100_000);
+        for (const k of kinds) {
+          const id = ids[k.key] as string;
+          const all = userTurnsOf(m, id).filter(t => !/RUN: /u.test(t));
+          const hasWords = all.filter(t => t.includes(words(k.key))).length;
+          const greens = all.filter(t => /Green/u.test(t)).length;
+          api.seen(
+            `${k.key} (${k.choice ? 'choice' : 'question'}): messages with the own words: ${hasWords}; messages with Green: ${greens}; all non-command messages: ${all.length}; first: ${(all[0] ?? '').slice(0, 280).replace(/\s+/gu, ' ')}`,
+          );
+          api.seen(`${k.key}: ferret state afterwards: ${(await rig.ferrets(m)).find(f => f.id === id)?.state}`);
+        }
+        await phone.page.goto(home, { waitUntil: 'domcontentloaded' });
+        await sleep(4000);
+        api.seen(`[390] the Inbox at the end: ${flat(await bodyText(phone)).slice(0, 360)}`);
+        api.picture(await rig.shot(phone, 'S55-end-list'));
+      },
+    );
+
   // ── S12 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
   if (wanted('S12'))
     await rig.step(
