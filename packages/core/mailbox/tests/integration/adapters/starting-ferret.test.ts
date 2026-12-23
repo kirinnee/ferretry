@@ -105,7 +105,7 @@ class World {
 
   /** Moves the clock to `seconds` after the test began, letting every look due on the way run. */
   async at(seconds: number): Promise<void> {
-    for (let step = 0; step < 40 && this.clock.nowMs() - this.began < seconds * 1000; step += 1) {
+    for (let step = 0; step < Math.ceil(seconds) + 5 && this.clock.nowMs() - this.began < seconds * 1000; step += 1) {
       await this.clock.advance(Math.min(1_000, seconds * 1000 - (this.clock.nowMs() - this.began)));
       await settle();
     }
@@ -138,7 +138,8 @@ describe('a message to a ferret that is still starting', () => {
         should(world.keys).eql([]);
         world.status = 'running';
         await world.deliverer.changed(ID);
-        await world.at(startsAt + 6);
+        // A ferret's message also keeps its own coalescing window (it is due after it, not before).
+        await world.at(startsAt + (kind === 'agent' ? 130 : 6));
         should(world.keys.map(key => key.words)).eql(['after your task, report']);
         should(world.state('q-1')).equal('delivered');
         // Typed once, and never before the start was done.
