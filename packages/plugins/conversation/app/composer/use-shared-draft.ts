@@ -313,6 +313,14 @@ export function useSharedDraft({
   /** The box the tap emptied while its clear was still being worked out: not an edit of the person's, so never published as one. */
   const emptiedByTap = useRef<string | null>(null);
 
+  /** Puts the draft's text into the box, unless the box shows what a tap emptied: the sent words stay out of it until their clear goes. */
+  const show = useCallback((remote?: TextOp): void => {
+    const next = state.current.text;
+    if (next === textNow.current || textNow.current === emptiedByTap.current) return;
+    textNow.current = next;
+    if (remote !== undefined) callbacks.current.onRemote?.(remote, next);
+    callbacks.current.setText(next);
+  }, []);
   const run = useCallback(
     (step: SharedDraftStep, local = false): void => {
       if (step.remote !== undefined) carry(step.remote);
@@ -330,18 +338,39 @@ export function useSharedDraft({
         offer(keepRestore(restoreNow.current, scopeObjectNow.current, step.conflict));
       }
       setItems(step.state.items);
-      if (step.state.text !== textNow.current) {
-        textNow.current = step.state.text;
-        if (step.remote !== undefined) callbacks.current.onRemote?.(step.remote, step.state.text);
-        callbacks.current.setText(step.state.text);
-      }
+      show(step.remote);
       // A refusal: start again from the whole draft. Closing schedules the reconnect.
       if (step.resync === true) link.current?.close();
       if (step.state.inflight === undefined && step.state.buffer === undefined)
         for (const listener of [...settled.current]) listener();
     },
-    [carry, offer],
+    [carry, offer, show],
   );
+
+  // The person's own changes, however they were made, become edits.
+  const typingReported = useRef(0);
+  const stopTyping = useRef<(() => void) | undefined>(undefined);
+  /**
+   * THE NEWEST TEXT, NEVER THE DRAWN ONE. A frame can land between a drawing and the effect that follows it. Read from
+   * that drawing, words another edit (a send's clear, above all) had just taken out looked newly typed, and went back into
+   * the draft on every device.
+   */
+  const publish = useCallback((): void => {
+    const next = textNow.current;
+    if (!enabled || next === state.current.text || next === emptiedByTap.current) return;
+    carry(diffToTextOp(state.current.text, next));
+    run(applyLocalText(state.current, next, ids), true);
+    const now = timers.now();
+    if (now - typingReported.current >= SHARED_DRAFT_TYPING_REPORT_MS) {
+      typingReported.current = now;
+      tell({ typing: true });
+    }
+    stopTyping.current?.();
+    stopTyping.current = timers.after(SHARED_DRAFT_TYPING_IDLE_MS, () => {
+      typingReported.current = 0;
+      tell({ typing: false });
+    });
+  }, [enabled, ids, run, tell, timers, carry]);
 
   // The stream: opened per ferret, reopened whenever it ends, until this composer goes.
   useEffect(() => {
@@ -369,7 +398,8 @@ export function useSharedDraft({
      * saved as that ferret's draft: one ferret's words sent to another ferret's agent.
      */
     const handle = (frame: DraftServerFrame): void => {
-      if (stopped) return;
+      // The render that switches ferrets comes a moment before this run is stopped: the ferret left is not heard then either.
+      if (stopped || scopeNow.current !== copyKey) return;
       // Defence in depth: a draft that names another ferret or another slot is never this composer's.
       if (
         frame.kind === 'snapshot' &&
@@ -399,6 +429,8 @@ export function useSharedDraft({
         return;
       }
       if (frame.kind === 'ready' || frame.kind === 'snapshot') attempt = 0;
+      // Words of this box not yet made an edit go first, so the frame is merged with them, never drawn over them.
+      publish();
       run(applyServerFrame(state.current, frame, ids));
     };
     const retry = (): void => {
@@ -457,27 +489,10 @@ export function useSharedDraft({
     };
     // `scope` is memoised by the composer, and `timers` and `ids` are fixed for its life, so this runs
     // once per ferret the composer shows.
-  }, [client, enabled, ids, offer, run, scope, tell, timers]);
+  }, [client, enabled, ids, offer, publish, run, scope, tell, timers]);
 
-  // The person's own changes, however they were made, become edits.
-  const typingReported = useRef(0);
-  const stopTyping = useRef<(() => void) | undefined>(undefined);
-  useEffect(() => {
-    if (!enabled || text === state.current.text) return;
-    if (text === emptiedByTap.current) return;
-    carry(diffToTextOp(state.current.text, text));
-    run(applyLocalText(state.current, text, ids), true);
-    const now = timers.now();
-    if (now - typingReported.current >= SHARED_DRAFT_TYPING_REPORT_MS) {
-      typingReported.current = now;
-      tell({ typing: true });
-    }
-    stopTyping.current?.();
-    stopTyping.current = timers.after(SHARED_DRAFT_TYPING_IDLE_MS, () => {
-      typingReported.current = 0;
-      tell({ typing: false });
-    });
-  }, [enabled, ids, run, tell, text, timers, carry]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new text is what this answers; `publish` reads the newest itself
+  useEffect(publish, [publish, text]);
   useEffect(() => () => stopTyping.current?.(), []);
 
   const markSend = useCallback((): SharedDraftSendMark => {
@@ -557,7 +572,7 @@ export function useSharedDraft({
   const sent = useCallback(
     (mark: SharedDraftSendMark, requestId?: string): string | null => {
       const current = marked.current;
-      const ours = current?.mark === mark ? current : undefined;
+      let ours = current?.mark === mark ? current : undefined;
       // The clear this send carries may still be on its way: the mark stays until it is computed, and the shared
       // draft's own edit waits for it, so the clear is named against the draft as the person left it.
       const waiting = ours === undefined ? undefined : clearing.current.get(mark);
@@ -598,14 +613,18 @@ export function useSharedDraft({
         waiting.push(() => {
           emptiedByTap.current = null;
           // A send that failed meanwhile gave its words back (`abandonSend`): nothing is taken out of the draft.
-          if (marked.current?.mark !== mark) return;
-          marked.current = null;
-          apply();
+          if (marked.current?.mark === mark) {
+            // As it stands NOW: what another device added during the wait has moved the sent words.
+            ours = marked.current;
+            marked.current = null;
+            apply();
+          }
+          show();
         });
       }
       return left;
     },
-    [enabled, ids, run, tell],
+    [enabled, ids, run, show, tell],
   );
 
   const changeItems = useCallback(
