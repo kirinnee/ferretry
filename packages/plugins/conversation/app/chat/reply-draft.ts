@@ -33,7 +33,10 @@ export interface HeldDraft {
   readonly ended?: true;
   /** When the chat heard it end (ms). */
   readonly endedAt?: number;
-  /** The stream dropped while it grew: the words stay, and whether they still grow is not known until the new stream says. */
+  /**
+   * The stream dropped while it grew, and no newer stream has named it since: the words stay, and can lack the ones written while it
+   * was away. With `ended`, the new stream was silent about it.
+   */
   readonly dropped?: true;
 }
 
@@ -238,7 +241,8 @@ const drawable = (
     !entries.some(
       entry =>
         // A message sent while the stream is away opens no turn until the transcript holds it.
-        (entry.kind === 'user' || (entry.kind === 'ledger' && draft.dropped !== true)) && !atEnd.has(entry.id),
+        (entry.kind === 'user' || (entry.kind === 'ledger' && (draft.dropped !== true || draft.ended === true))) &&
+        !atEnd.has(entry.id),
     )
   );
 };
@@ -423,7 +427,12 @@ export const withDraft = (
   const taken = new Set(speech.keys());
   const rows: TranscriptEntry[] = [...waitingBlocks(entries, remembered, draft, taken, now)];
   if (covering === undefined && drawable(entries, draft, note, taken, now))
-    rows.push({ id: draftRowId(draft.id), kind: 'assistant', text: draft.text });
+    rows.push({
+      id: draftRowId(draft.id),
+      kind: 'assistant',
+      text: draft.text,
+      ...(draft.dropped === true ? { awaitsMessage: true as const } : {}),
+    });
   if (rows.length === 0) return { entries: stamped, memory: remembered };
   const slot = draftSlot(stamped, note.sendId);
   return { entries: [...stamped.slice(0, slot), ...rows, ...stamped.slice(slot)], memory: remembered };

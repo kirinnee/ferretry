@@ -142,3 +142,23 @@ test('a worker-rendered row pins before the next frame without waiting for resiz
     globalThis.cancelAnimationFrame = originalCancel;
   }
 });
+
+test('the message that replaces a live draft keeps its place on screen: the same row, never taken down and made again', async () => {
+  const before: TranscriptEntry[] = [{ id: 'u1', kind: 'user', text: 'Look' }];
+  const draw = (tail: TranscriptEntry) => <Transcript daemonId="d" sessionId="s" entries={[...before, tail]} live />;
+  view = await mount(draw({ id: 'draft:t:0', kind: 'assistant', text: 'The folder' }));
+  const reply = () =>
+    must(view?.container.querySelector('[data-transcript-kind="assistant"]') ?? undefined, 'the reply row');
+  const live = reply();
+  await view.render(draw({ id: 'a2', kind: 'assistant', text: 'The folder holds nine repos.', speechId: 'draft:t:0' }));
+  expect(reply().textContent).toContain('nine repos.');
+  expect(reply()).toBe(live);
+});
+
+test('a draft that is the first row of its piece keeps the piece when its message lands', async () => {
+  const draw = (only: TranscriptEntry) => <Transcript daemonId="d" sessionId="s" entries={[only]} live />;
+  view = await mount(draw({ id: 'draft:t:0', kind: 'assistant', text: 'The folder' }));
+  const piece = must(view.container.querySelector('[data-transcript-piece]') ?? undefined, 'the piece');
+  await view.render(draw({ id: 'a2', kind: 'assistant', text: 'The folder holds', speechId: 'draft:t:0' }));
+  expect(piece.isConnected).toBe(true);
+});

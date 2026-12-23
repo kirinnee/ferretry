@@ -85,8 +85,8 @@ describe('the live text through a dropped stream', () => {
     opened[1]?.onFrame(idle);
     expect(fire(2_000)).toBe(true);
     expect(heard).toHaveLength(3);
-    expect(heard[2]).toMatchObject({ id: 't:0', text: 'The folder holds', ended: true });
-    expect(heard[2]?.dropped).toBeUndefined();
+    // Still marked as dropped: its words may not be whole.
+    expect(heard[2]).toMatchObject({ id: 't:0', text: 'The folder holds', ended: true, dropped: true });
   });
 
   test('a second drop before the new stream spoke keeps it too, and closing the chat leaves no timer', () => {

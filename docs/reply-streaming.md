@@ -231,8 +231,8 @@ draft's or was already on screen when the chat first held this one.
 **Words once shown stay until their message replaces them, in the same place:**
 
 - **The next block starts first.** When the stream goes on to the next block of the same turn before the transcript brings the
-  message of the one before it, the earlier draft stays above the new one, by the same rules as an ended draft. Such a row is
-  drawn and not offered to other plugins: it can lack its last characters, and Voice would take it for finished. Its message,
+  message of the one before it, the earlier draft stays above the new one, by the same rules as an ended draft. Such a row, and a
+  draft whose stream dropped, is drawn and not offered to other plugins: it can lack its last characters, and Voice would take it for finished. Its message,
   when it comes, is what Voice reads.
 - **The person's own message is late.** A message the daemon has proved delivered, but whose transcript row this device does
   not have yet, is what the next draft answers, typed or spoken: that draft, and the turn's later blocks, are drawn below it.
@@ -242,7 +242,8 @@ draft's or was already on screen when the chat first held this one.
 
 ## Voice
 
-The message that covered a draft carries the draft's row id as its `speechId`, and Voice's reader keys every row by
+The message that covered a draft is the same row on screen as the draft, redrawn in place: a new row would show its raw
+text until it is read. It carries the draft's row id as its `speechId`, and Voice's reader keys every row by
 `speechId ?? id`. So the `<voice>` lines a draft closed are spoken while it grows, and the real message does not speak them
 again. The unclosed answer is said once at turn end, as before (`docs/voice/reply-voice.md`).
 

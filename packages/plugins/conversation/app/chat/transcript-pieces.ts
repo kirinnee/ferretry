@@ -1,4 +1,4 @@
-import type { AgentRunMark, TranscriptItem } from './transcript-entries.ts';
+import { screenIdOf, type AgentRunMark, type TranscriptItem } from './transcript-entries.ts';
 
 export interface TranscriptSettledPiece {
   readonly id: string;
@@ -51,16 +51,16 @@ export class TranscriptPieces {
     };
     for (let index = start; index < items.length; index++) {
       const item = items[index]!;
-      const known = this.#owner.get(item.entry.id);
+      const known = this.#owner.get(screenIdOf(item.entry));
       if (
         part !== undefined &&
         ((known !== undefined && known !== part.id) || (known === undefined && part.items.length >= 32))
       )
         flush();
-      part ??= { id: known ?? item.entry.id, items: [], runs: [] };
+      part ??= { id: known ?? screenIdOf(item.entry), items: [], runs: [] };
       part.items.push(item);
       part.runs.push(runs[index]);
-      this.#owner.set(item.entry.id, part.id);
+      this.#owner.set(screenIdOf(item.entry), part.id);
     }
     flush();
     this.#pieces = pieces;
@@ -68,7 +68,7 @@ export class TranscriptPieces {
     this.#runs = runs;
     if (this.#owner.size > items.length * 2 + 64) {
       this.#owner.clear();
-      for (const piece of pieces) for (const item of piece.items) this.#owner.set(item.entry.id, piece.id);
+      for (const piece of pieces) for (const item of piece.items) this.#owner.set(screenIdOf(item.entry), piece.id);
     }
     return pieces;
   }

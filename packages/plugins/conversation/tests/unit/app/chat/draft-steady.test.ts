@@ -124,31 +124,51 @@ describe('a voice line in a block whose own message is late', () => {
   /** What the daemon can show of it: a draft never carries its last characters. */
   const partial = whole.slice(0, -11);
 
-  test('is spoken once and whole, never cut off where the draft stopped', () => {
+  /** One chat with Voice listening: what it speaks as the chat is drawn. */
+  const listener = () => {
     let memory = emptyDrawMemory();
     const voice = createReader((text, final) =>
       splitVoice(text, { final }).flatMap(part => (part.kind === 'voice' && part.open !== true ? [part.text] : [])),
     );
     const spoken: string[] = [];
-    const look = (rows: readonly ChatLogRow[], draft: HeldDraft | null): void => {
+    const look = (rows: readonly ChatLogRow[], draft: HeldDraft | null, ended = false): void => {
       const drawn = drawConversation(conversationEntries(rows), [], draft, memory, T0);
       memory = drawn.memory;
       const offered = drawn.entries.flatMap(entry => {
         const row = rowSlotEntry(entry);
         return row === null ? [] : [row.id.startsWith('draft:') ? row : { ...row, landed: true as const }];
       });
-      for (const line of voice.observe(offered, { live: true, visible: true, ended: false }).lines) {
+      for (const line of voice.observe(offered, { live: true, visible: true, ended }).lines) {
         spoken.push(line.text);
         voice.accepted(line.id)('played');
       }
     };
+    return { look, spoken };
+  };
+  const spokenWhole = ['I will check the logs of the daemon now, then report back.'];
+
+  test('and whose stream dropped is spoken whole when the message lands, even when the ferret reads as ended first', () => {
+    const { look, spoken } = listener();
+    const cut: HeldDraft = { id: 't:0', turn: 't', text: partial, after: v(1) };
+    look([question], null);
+    look([question], cut);
+    look([question], { ...cut, dropped: true });
+    look([question], { ...cut, dropped: true }, true);
+    look([question], { ...cut, dropped: true, ended: true, endedAt: T0 }, true);
+    expect(spoken).toEqual([]);
+    look([question, said(2, whole)], { ...cut, dropped: true, ended: true, endedAt: T0 }, true);
+    expect(spoken).toEqual(spokenWhole);
+  });
+
+  test('is spoken once and whole, never cut off where the draft stopped', () => {
+    const { look, spoken } = listener();
     const blockB: HeldDraft = { id: 't:1', turn: 't', text: 'The logs', after: v(1) };
     look([question], null);
     look([question], { id: 't:0', turn: 't', text: partial, after: v(1) });
     look([question], blockB);
     expect(spoken).toEqual([]);
     look([question, said(2, whole)], blockB);
-    expect(spoken).toEqual(['I will check the logs of the daemon now, then report back.']);
+    expect(spoken).toEqual(spokenWhole);
   });
 });
 

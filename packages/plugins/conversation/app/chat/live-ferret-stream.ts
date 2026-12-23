@@ -140,9 +140,7 @@ export function openLiveFerretStream(
           if (frame.kind === 'draft') clearTimeout(resumed);
           else if (unconfirmed && draft !== null && draft.ended !== true)
             resumed = setTimeout(() => {
-              if (draft === null) return;
-              const { dropped: _answered, ...rest } = draft;
-              setDraft({ ...rest, ended: true, endedAt: Date.now() });
+              if (draft !== null) setDraft({ ...draft, ended: true, endedAt: Date.now() });
             }, RESUMED_DRAFT_MS);
           unconfirmed = false;
           if (frame.kind === 'live') hub.publish(frame.live);
