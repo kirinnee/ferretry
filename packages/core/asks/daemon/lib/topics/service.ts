@@ -77,7 +77,7 @@ import { type AsksStorePort, unwrap } from '../store/ports.ts';
 import { planAskRow } from '../store/queries.ts';
 import { KeyedQueue } from '../keyed-queue.ts';
 import { type NearCandidate, nearItem, nearSentence } from '../near.ts';
-import { changedAnything, stillTrueProblem, unchangedFields } from '../unchanged.ts';
+import { askedAgain, changedAnything, stillTrueProblem, unchangedFields } from '../unchanged.ts';
 import { type AskDb, idNumber, idText, waitingOf } from '../store/rows.ts';
 import { clipText } from '../../../contract/v2/text.ts';
 import { insertMessage } from '../store/statements.ts';
@@ -276,7 +276,7 @@ export class TopicsService {
     const rows = await this.deps.store.rows<{ id: number; title: string; why: string; raiser: string }>(
       kind === 'agenda' && topic !== undefined
         ? {
-            sql: "SELECT a.id, a.title, a.why, a.raiser FROM asks a JOIN ask_objects o ON o.ask_id = a.id WHERE o.topic_id = ? AND a.kind = 'agenda' AND a.state = 'open' AND a.raised_by = 'agent' AND a.raise_key IS NULL ORDER BY a.id DESC LIMIT 50",
+            sql: "SELECT a.id, a.title, a.why, a.raiser FROM asks a JOIN ask_objects o ON o.ask_id = a.id WHERE o.topic_id = ? AND a.kind = 'agenda' AND a.state = 'open' AND a.raised_by = 'agent' AND a.raise_key IS NULL AND o.request_json IS NULL ORDER BY a.id DESC LIMIT 50",
             params: [Number(topic.slice(1))],
           }
         : {
@@ -553,12 +553,53 @@ export class TopicsService {
         const answered = row.state === 'answered';
         if (options.ferret === true) {
           // A ferret's whole write names what it left as it was: an empty part is "left out" (never compared, never named).
-          const was = { premise: row.why, context: row.context ?? '', whereWeAre: stored.whereWeAre };
+          // The round the ferret is rewriting in place carries options, a recommendation or form fields too: they are compared like the words.
+          const sameRound = parsed.agenda.rounds.length === stored.rounds.length;
+          const shape = (action: unknown) => {
+            const found = action as
+              | { type?: string; options?: unknown[]; recommended?: string; fields?: unknown[] }
+              | undefined;
+            return {
+              options: found?.type === 'choice' ? found.options : undefined,
+              recommendation: found?.type === 'choice' ? found.recommended : undefined,
+              fields: found?.type === 'form' ? found.fields : undefined,
+            };
+          };
+          const was = {
+            premise: row.why,
+            context: row.context ?? '',
+            whereWeAre: stored.whereWeAre,
+            ...(sameRound ? shape((stored.rounds.at(-1) as { action?: unknown } | undefined)?.action) : {}),
+          };
           const now = {
             premise: parsed.agenda.premise,
             context: parsed.agenda.context,
             whereWeAre: parsed.agenda.whereWeAre,
+            ...(sameRound ? shape(parsed.agenda.rounds.at(-1)?.action) : {}),
           };
+          // The owner answered a choice or a form: the same question with the same options is not asked a second time.
+          if (answered && !sameRound) {
+            const before = (
+              stored.rounds.at(-1) as
+                | { action?: { type: string; why?: string; options?: unknown[]; fields?: unknown[] } }
+                | undefined
+            )?.action;
+            const next = parsed.agenda.rounds.at(-1)?.action as
+              | { type: string; why?: string; options?: unknown[]; fields?: unknown[] }
+              | undefined;
+            if (
+              before !== undefined &&
+              next !== undefined &&
+              askedAgain(
+                { type: before.type, question: before.why, options: before.options ?? before.fields },
+                { type: next.type, question: next.why, options: next.options ?? next.fields },
+              )
+            )
+              throw new AskRefusedError(
+                'the owner already answered this question with these options: change the question or the options, or finish with a Got it',
+                'invalid',
+              );
+          }
           const unchanged = unchangedFields(was, now);
           const changed =
             changedAnything(was, now) ||

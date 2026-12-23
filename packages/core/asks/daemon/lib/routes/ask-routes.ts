@@ -592,10 +592,12 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
         ...(request.note === undefined ? {} : { note: request.note }),
       };
       if (request.askVersion === undefined) await asks.close(ref, closing, meta);
-      else if (!(await asks.closeIfRevision(ref, request.askVersion, closing, meta)).consumed) {
-        // Not closed by THIS call: either the item moved (refused), or it is already closed, which a replay of a lost response is.
-        const now = await service.row(request.id);
-        if (now === undefined || now.state === 'open')
+      else {
+        // The exact request again (a lost response) finds its receipt and is a success; an old version of an item that moved or was closed
+        // elsewhere is refused.
+        const repeated = await service.hasReceipt(by, meta.requestId);
+        const done = await asks.closeIfRevision(ref, request.askVersion, closing, meta);
+        if (!done.consumed && !repeated)
           throw new NoEffectError(
             409,
             'the item changed since you read it: read it again, then dismiss',

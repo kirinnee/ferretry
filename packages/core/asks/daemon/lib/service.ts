@@ -589,6 +589,11 @@ export class AsksService {
    * (an agenda patch, a standing re-word) makes the stale close `consumed: false` and leaves the ask open. A replay of the
    * same request answers `false` too (its first result is not kept): the caller reads the ask, never assumes.
    */
+  /** Whether this caller already has a receipt for this request id: a repeat of a request that landed (a lost response), not a new one. */
+  async hasReceipt(caller: string, requestId: string): Promise<boolean> {
+    return (await this.#deps.store.seen(caller, requestId)) !== undefined;
+  }
+
   async closeIfRevision(
     caller: string,
     ref: AskRef,
@@ -874,9 +879,20 @@ export class AsksService {
         // The question the owner saw: the title, and the real ask sentence when a short title was given beside it.
         const sentence = (row.how_to_resolve ?? '').split(/\n\s*\n/u)[0]?.trim() ?? '';
         const question = sentence === '' || sentence === row.title ? row.title : `${row.title}: ${sentence}`;
-        const why = finishedWords({ result: text, question: clipText(question, 400), decided, answered });
+        // The whole decision stays whole in a tab; the Got it itself says it in at most a few lines.
+        const shortDecided = decided === undefined ? undefined : clipText(decided, 300);
+        const why = finishedWords({ result: text, question: clipText(question, 240), decided: shortDecided, answered });
         const words = documentWords(
-          { etag: etagOf(idText(row.id), row.version), kind: 'notice', title: row.title, why, tabs: [] },
+          {
+            etag: etagOf(idText(row.id), row.version),
+            kind: 'notice',
+            title: row.title,
+            why,
+            tabs:
+              decided !== undefined && decided !== shortDecided
+                ? [{ id: 'decided', name: 'What you decided', body: decided }]
+                : [],
+          },
           {
             about: { kind: row.about_kind, ...(row.about_ref === null ? {} : { ref: row.about_ref }) } as never,
             urgency: Math.min(row.urgency, 1),

@@ -96,3 +96,44 @@ describe('topic agenda new and put carry the same checks as add and put', () => 
     expect((await put(human, { ...body, premise: 'Owner words.' }, after.etag)).status).toBe(200);
   });
 });
+
+describe('a ferret’s whole write of a choice round names the options and recommendation it kept', () => {
+  test('the options of the round being rewritten are compared like the words', async () => {
+    const lead = agentIn('f-ag-3');
+    const topic = await topicOf(lead, 'Cache work');
+    const choice = {
+      action: {
+        type: 'choice',
+        options: [
+          { id: 'one', label: 'Small cache' },
+          { id: 'two', label: 'Large cache' },
+        ],
+        recommended: 'one',
+        why: 'It is cheaper.',
+      },
+      after: 'It is set.',
+    };
+    const made = jsonBody(
+      await send('POST', '/v1/agendas', lead, { agenda: agenda(topic, 'Pick the cache', { rounds: [choice] }) }),
+    ) as { id: string };
+    const read = jsonBody(await send('GET', `/v1/agendas/${made.id}`, human)) as {
+      etag: string;
+      agenda: Record<string, unknown>;
+    };
+    const rounds = (read.agenda.rounds as Record<string, unknown>[]).map(({ reply: _reply, ...round }) => round);
+    const body = { ...read.agenda, premise: 'A new reason.', rounds };
+    const refused = await send('PUT', `/v1/agendas/${made.id}`, lead, {
+      etag: read.etag,
+      agenda: body,
+      stillTrue: ['context', 'whereWeAre'],
+    });
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(refused.body)).toContain('options');
+    const ok = await send('PUT', `/v1/agendas/${made.id}`, lead, {
+      etag: read.etag,
+      agenda: body,
+      stillTrue: ['context', 'whereWeAre', 'options', 'recommendation'],
+    });
+    expect(ok.status).toBe(200);
+  });
+});
