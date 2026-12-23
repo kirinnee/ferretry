@@ -262,6 +262,12 @@ describe('the other reasons the slow voice gives', () => {
       'Slow voice, because the fast voice could not be installed.',
     );
   });
+
+  test('with no cause known, the slow voice still says so plainly', () => {
+    expect(slowVoice({ gaveUp: undefined, installable: false, nothingHere: false })).toBe(
+      'Slow voice, because the fast voice is not available on this machine.',
+    );
+  });
 });
 
 describe('a native engine that stopped is not "Not installed"', () => {
@@ -369,6 +375,8 @@ describe('the log says which engine ran and for how many seconds, and never a wo
     const made = speechRig({ onDisk: NATIVE_ONLY.speech });
     const turn = await made.engine.openTurn();
     await turn.push(new Float32Array(16_000));
+    // The wrapper hands on what the turn decoded so far, as the turn itself would.
+    expect(['undefined', 'object']).toContain(typeof turn.decoded);
     await turn.finish();
     await turn.finish();
     expect(made.lines.filter(entry => entry.message === 'voice.engine.heard')).toHaveLength(1);
