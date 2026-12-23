@@ -10,7 +10,7 @@ function fakeAsks(options: { refuse?: boolean } = {}) {
   const asks: SshGrantAsksPort = {
     raise: async (_ferret, card) => {
       if (options.refuse === true) return { ok: false, message: 'asks is off' };
-      raised.push(`${card.subject}|${card.context}`);
+      raised.push(`${card.ferretDoes}|${card.why}|${card.context}`);
       const id = `ask-${String(next++)}`;
       open.set(id, 1);
       return { ok: true, id };

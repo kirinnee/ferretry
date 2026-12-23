@@ -49,15 +49,31 @@ export const createAgendaRuntime = (
 ): AgendaRuntime => {
   const id = daemonOfClient(client);
   const connection = id === undefined ? THIS_MACHINE : daemonConnection({ daemonId: id });
-  const read = new ListRefresh(() => store.refresh(connection.daemonId, client), environment, REFRESH_MIN_MS);
-  const refresh = (): void => void read.invalidate().catch(() => undefined);
+  // The feed coming live for the FIRST time is the page opening: a first read that is out does for it. Anything else was a change.
+  let told = false;
+  const read = new ListRefresh(
+    () => {
+      const changed = told;
+      told = false;
+      return store.refresh(connection.daemonId, client, changed);
+    },
+    environment,
+    REFRESH_MIN_MS,
+  );
+  const again = (): void => void read.invalidate().catch(() => undefined);
+  const refresh = (): void => {
+    told = true;
+    again();
+  };
   const transport = [client.subscribe?.(AsksChangedV2, refresh)];
   // The bus has no memory: when the feed comes live after being away, what it said meanwhile is re-read.
   let wasLive = client.feed?.isLive() ?? false;
+  let everLive = wasLive;
   const feed = client.feed?.subscribeLive(live => {
     const reopened = live && !wasLive;
     wasLive = live;
-    if (reopened) refresh();
+    if (reopened) (everLive ? refresh : again)();
+    everLive ||= live;
   });
   return {
     dispose: () => {

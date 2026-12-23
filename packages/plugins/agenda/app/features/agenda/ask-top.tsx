@@ -160,7 +160,8 @@ export function AskLaterBar({
   return (
     <div data-ask-later-bar="" role="status">
       <p className="fy-ask-page__line">
-        <span>Back at {backAt(back, new Date())}</span>
+        {/* A time is said only once the machine has it. */}
+        <span>{busy ? 'Sending…' : `Back at ${backAt(back, new Date())}`}</span>
         {' · '}
         <Button
           data-ask-change=""

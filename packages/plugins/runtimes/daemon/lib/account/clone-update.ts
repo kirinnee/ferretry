@@ -54,6 +54,7 @@ import {
   type CloneReviewItem,
   type CloneReviewKind,
   type CloneReviewLogin,
+  labelTaken,
 } from '../../../contract/index.ts';
 import { cloneItemDigest } from '../clone-digest.ts';
 import { matchCloneSignIn } from '../clone-logins.ts';
@@ -145,6 +146,11 @@ export interface CloneUpdateInput {
   /** The documents this machine holds for its own items, by path in the asset tree. */
   readonly targetFiles: readonly CloneFile[];
   readonly logins: CloneLoginResolution;
+  /**
+   * The MCP servers, skills, tool settings and hooks here are another plugin's files. A copy can add one of the first three;
+   * it can change or remove none of them, so such an item says so instead of being offered.
+   */
+  readonly ownedElsewhere?: boolean;
   /** The harnesses installed here. */
   readonly installed: readonly HarnessKind[];
   /** Skill items the store here already holds. */
@@ -166,6 +172,13 @@ export interface CloneUpdateChoices {
    */
   readonly skip?: readonly string[];
 }
+
+/** The kinds whose files another plugin owns ({@link CloneUpdateInput.ownedElsewhere}). */
+const isOwnedElsewhere = (kind: ItemKind): boolean => ['mcp', 'skills', 'settings', 'hooks'].includes(kind);
+const NOT_CHANGED_BY_A_COPY =
+  'A copy cannot change one that is already here yet, so it stays as it is. Change it here, or delete it here and copy again.';
+const HOOKS_STAY = 'Hooks are not copied yet, so it stays behind. Add it here by hand.';
+const NOT_REMOVED_BY_A_COPY = 'A copy cannot remove it, so it stays here. Delete it on its own page.';
 
 // ── The analysis ─────────────────────────────────────────────────────────────────────────────────
 
@@ -572,6 +585,8 @@ export function analyseCloneUpdate(input: CloneUpdateInput): CloneAnalysis {
    * the write is refused rather than the owner dropped from what decides where things land.
    */
   const blockedBy = (entry: Entry, found: Entry | undefined): string | undefined => {
+    if (input.ownedElsewhere === true && found !== undefined && isOwnedElsewhere(found.kind))
+      return NOT_CHANGED_BY_A_COPY;
     const owned = ownedOf(entry, found, resolve);
     const first = owned[0];
     if (first === undefined) return undefined;
@@ -779,7 +794,8 @@ export function analyseCloneUpdate(input: CloneUpdateInput): CloneAnalysis {
           : maybe.claimed
             ? `${names.join(' and ')} here each say they are a copy of this, so none was picked. You may already have this as ${names.join(' or ')}.`
             : `You may already have this as ${names.join(' or ')}.`;
-      const newNote = [maybeNote, blocked].filter(sentence => sentence !== undefined).join(' ');
+      const stays = input.ownedElsewhere === true && entry.kind === 'hooks' ? HOOKS_STAY : undefined;
+      const newNote = [maybeNote, blocked, stays].filter(sentence => sentence !== undefined).join(' ');
       analysed.push({
         ref: landing(entry, entry.name),
         kind: entry.kind,
@@ -897,6 +913,7 @@ export function analyseCloneUpdate(input: CloneUpdateInput): CloneAnalysis {
     const key = entry.value.clonedFromKey as string;
     if (base?.items[key]?.settled === true) continue;
     const users = usersOf(target, entry);
+    const kept = input.ownedElsewhere === true && isOwnedElsewhere(entry.kind);
     analysed.push({
       ref: entry.ref,
       kind: entry.kind,
@@ -904,8 +921,10 @@ export function analyseCloneUpdate(input: CloneUpdateInput): CloneAnalysis {
       match: 'key',
       target: entry,
       key,
-      note:
-        users.length === 0
+      ...(kept ? { blocked: NOT_REMOVED_BY_A_COPY } : {}),
+      note: kept
+        ? `The source no longer has it. ${NOT_REMOVED_BY_A_COPY}`
+        : users.length === 0
           ? 'The source no longer has it. It stays here unless you remove it.'
           : `The source no longer has it. ${users.join(', ')} still use${users.length === 1 && !users[0]?.startsWith('the ') ? 's' : ''} it, so it stays unless they go too.`,
       fields: [],
@@ -1080,6 +1099,7 @@ export function reviewCloneUpdate(analysis: CloneAnalysis): CloneReview {
           }
         : {}),
       ...(wanted === undefined ? {} : { needs: [...wanted] }),
+      ...(item.blocked !== undefined && item.target !== undefined ? { stays: true as const } : {}),
       ...(item.note === undefined ? {} : { note: item.note }),
     });
   }
@@ -1187,7 +1207,8 @@ function resolveCloneDecisions(
   }
   const writes = (choice: CloneChoice | undefined): boolean => choice === 'take' || choice === 'add';
   for (const item of byRef.values()) {
-    if (item.blocked !== undefined && writes(chosen.get(item.ref))) throw new CloneRefusal(item.blocked);
+    const choice = chosen.get(item.ref);
+    if (item.blocked !== undefined && (writes(choice) || choice === 'remove')) throw new CloneRefusal(item.blocked);
   }
   for (const [ref, wanted] of analysis.needs) {
     if (!writes(chosen.get(ref))) continue;
@@ -1464,8 +1485,15 @@ export function planCloneUpdate(analysis: CloneAnalysis, choices: CloneUpdateCho
       // Switched off, and who typed the name, are this machine's own say: a take keeps both, an add never copies disabled.
       const disabled = choice === 'take' ? target.runtimes[name]?.disabled : undefined;
       const namedByOwner = choice === 'take' ? target.runtimes[name]?.namedByOwner : theirRuntime.namedByOwner;
-      // The name shown is this machine's own say, and two runtimes never show one name: a take keeps it, an add has none.
-      const label = choice === 'take' ? target.runtimes[name]?.label : undefined;
+      // The name shown is this machine's own say, and two runtimes never show one name: a take keeps it, an add brings a free one.
+      const shownHere = Object.values(runtimes).map(runtime => runtime.label);
+      const theirLabel = theirRuntime.label;
+      const label =
+        choice === 'take'
+          ? target.runtimes[name]?.label
+          : theirLabel !== undefined && !labelTaken(shownHere, theirLabel)
+            ? theirLabel
+            : undefined;
       runtimes[name] = {
         credential,
         profile: profile.slice('profile/'.length),
@@ -1572,7 +1600,11 @@ export function planCloneUpdate(analysis: CloneAnalysis, choices: CloneUpdateCho
     same: analysis.same,
     runnables,
     notCopied: bundle.notCopied,
-    base: cloneBaseEntries(bundle, bundle, new Map([...analysis.input.logins.matched, ...loginFor])),
+    // What a copy cannot change stays recorded as it was, so the next copy says the same of it again.
+    base: cloneBaseEntries(bundle, bundle, new Map([...analysis.input.logins.matched, ...loginFor])).filter(
+      entry =>
+        !analysis.items.some(item => item.key === entry.key && item.blocked !== undefined && item.target !== undefined),
+    ),
     sourceKeys: new Set(analysis.keys.values()),
     settled,
   };
@@ -1589,12 +1621,10 @@ const plural = (count: number, one: string, many = `${one}s`): string => `${Stri
 /** What applying the update would do, as the confirm card says it. */
 export function describeCloneUpdate(plan: CloneUpdatePlan, machine: string, sourceName: string): readonly string[] {
   const lines: string[] = [];
-  const { taken, added, removed, linked } = plan.done;
+  const { taken, added, removed } = plan.done;
   lines.push(
     `Updates ${machine} from ${sourceName}: ${plural(taken.length, 'item')} updated, ${plural(added.length, 'item')} added, ${plural(removed.length, 'item')} removed. ${plural(plan.same.count, 'item')} already the same.`,
   );
-  if (linked.length > 0)
-    lines.push(`Links ${plural(linked.length, 'item')} to ${sourceName} by name; their content is unchanged.`);
   if (plan.runnables.length > 0) {
     lines.push(
       `${plural(plan.runnables.length, 'component')} from ${sourceName} can make ${machine} run something: ${plan.runnables.map(runnable => runnable.reference).join(', ')}.`,

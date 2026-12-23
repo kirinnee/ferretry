@@ -10,7 +10,6 @@ import {
   signedInSentence,
   signInCoverage,
   slotBadge,
-  terminalBadge,
   usageBars,
   usageBarText,
 } from '../../../app/lib/logins-view.ts';
@@ -77,9 +76,7 @@ describe('how a login is worded', () => {
     expect(signedInSentence(3)).toBe('Signed in. 3 runtimes can launch now.');
   });
 
-  it('badges a login shared with the terminal or copied as an empty slot, and explains a copied slot', () => {
-    expect(terminalBadge(login({ sharedWithTerminal: true }))).toBe('Shared with the claude command');
-    expect(terminalBadge(login())).toBeNull();
+  it('badges a login copied as an empty slot, and explains it', () => {
     expect(slotBadge(login({ clonedFrom: 'mac' }))).toBe('Copied slot from mac');
     expect(
       loginExplanation(

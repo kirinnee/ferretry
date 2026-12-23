@@ -25,6 +25,7 @@ import {
   decodeSpeakerFrame,
   decodeUplinkUnit,
   isStopWordOnly,
+  loneWords,
   SPEAKER_DROP_CODES,
 } from '../../../contract/index.ts';
 import { Announcer } from './announce.ts';
@@ -35,6 +36,7 @@ import { decodeWithin } from './decode-within.ts';
 import { dictationDone, isDictation } from './dictate.ts';
 import { Corrector } from './correct.ts';
 import { KeptOffer } from './kept.ts';
+import { LoneTurns } from './lone-turns.ts';
 import { logStreamEnd } from './end-log.ts';
 import { CLOSE_FOR, codeOf, sentenceOf } from './refusals.ts';
 import { ReplyOut } from './reply-out.ts';
@@ -120,6 +122,10 @@ export class VoiceStream implements SocketHandler {
   private holdSamples = 0;
   /** Words that read as unfinished, waiting for the person to carry on (chat only). */
   private readonly held = new HeldWords(() => this.deliverer.sendNow.vouched.has(this.turn));
+  /** Judges a turn that is only a noise ("um", a nod to a ferret that works): held or unsent. */
+  private readonly lone: LoneTurns;
+  /** While such a turn is judged: whether "It's me" was tapped meanwhile (its drop of the held words waits until the turn has gone its way). */
+  private judging: { tapped: boolean } | undefined;
   private words: PendingWords | undefined;
   private last: TurnOutcome | undefined;
   /** Numbers about the turn that just ended (how long after the reply, what the lock heard): the log line of a refusal carries them. */
@@ -161,6 +167,12 @@ export class VoiceStream implements SocketHandler {
       backlogBytes: () => this.parts.downstream.bufferedBytes(),
       backlogLimitBytes: () => (this.start === undefined ? 0 : backlogLimitBytesOf(this.start.class)),
       areaBytes: () => CLASS_UNIT_SIZES[this.start?.class ?? 'clean'].downOpusBytes,
+    });
+    this.lone = new LoneTurns({
+      part: parts.shortWords,
+      streamId: parts.streamId,
+      ferretId: () => this.ferretId,
+      log: parts.log,
     });
     this.announcer = new Announcer(parts.announced);
     this.deliverer = new Deliverer({
@@ -216,7 +228,12 @@ export class VoiceStream implements SocketHandler {
   private onText(text: string): void {
     if (this.start !== undefined) {
       const answer = decodeSpeakerFrame(text);
-      if (answer !== undefined) return void (this.speaker.answer(answer, this.samples) && this.expireShort(false));
+      if (answer !== undefined) {
+        const relearn = this.speaker.answer(answer, this.samples);
+        if (relearn && this.judging !== undefined) this.judging.tapped = true;
+        else if (relearn) this.expireShort(false);
+        return;
+      }
       if (onClaimFrame(text, this.speaker, this.deliverer, this.turn)) return;
       // One line to speak. A device that did not ask for the reply voice has no business sending one: that is a protocol error.
       if (this.start.reply !== 'machine') throw new StreamProtocolError('this stream did not ask for the reply voice');
@@ -617,7 +634,34 @@ export class VoiceStream implements SocketHandler {
     }
     if (this.held.short && isStopWordOnly(text)) this.expireShort(false); // a bare stop the lock let through is never held or joined: the held words are dropped first
     const words = this.held.join(text); // held words are the start of this one: "Our budget for dinner is" + "thirty dollars" is one message
-    if (other === SHORT_HOLD || (this.start?.purpose === 'chat' && this.held.holds(words, heardLength, ending))) {
+    // Only a noise, after nothing or after another noise (what carries on an unfinished sentence is part of it).
+    const chat = this.start?.purpose === 'chat';
+    // A turn the lock holds waits anyway: only a cut-off letter, which joins nothing, is judged for it.
+    const alone =
+      chat &&
+      (other === SHORT_HOLD ? !this.held.active && loneWords(text) === 'letter' : !this.held.active || this.held.short);
+    const verdict = alone ? this.lone.judge({ turn, text, joined: words }) : undefined;
+    let lone: Awaited<typeof verdict>;
+    let tapped = false;
+    if (verdict instanceof Promise) {
+      ({ lone, tapped } = await this.reserved(turn, words, other === SHORT_HOLD, verdict));
+      if (this.ended) return;
+    } else lone = verdict;
+    if (lone === 'drop') {
+      // Kept for "That was me", with the lock's evidence when the lock was holding this very turn.
+      if (other === SHORT_HOLD) this.speaker.expireHold(turn, text);
+      else this.speaker.keepUnsent(turn, text);
+      this.setWords(text, true);
+      this.settle({ turn, outcome: 'dropped', code: SPEAKER_DROP_CODES.unsure });
+      if (tapped) {
+        this.emit(() => undefined); // this turn's outcome goes down before the held words' own
+        this.expireShort(false);
+      }
+      return;
+    }
+    const roomy = this.held.room(words, heardLength, ending);
+    const unfinished = chat && lone !== 'send' && this.held.holds(words, heardLength, ending);
+    if (other === SHORT_HOLD || lone === 'hold' || unfinished) {
       // Unfinished (or too short to tell): keep listening instead of sending half a sentence. No outcome is settled: the turn is not over.
       this.held.hold(
         words,
@@ -625,7 +669,7 @@ export class VoiceStream implements SocketHandler {
         speechEndMs,
         heardLength,
         marks.flushStartMs - marks.heardMs,
-        other === SHORT_HOLD,
+        other === SHORT_HOLD || lone === 'hold',
         onset,
       );
       this.parts.log.info('voice.stream.held', { stream: this.parts.streamId, turn });
@@ -633,9 +677,30 @@ export class VoiceStream implements SocketHandler {
       this.opened = undefined;
       this.failures = 0;
       this.phase = 'idle';
+      // A chain of noises that has no room left, or a mute, waits for nothing more: unsent at once, never sent for being long.
+      if (lone === 'hold' && !roomy) this.expireShort(true);
+      else if (tapped) this.expireShort(false);
       return;
     }
     return this.sendWords(words, turn, marks);
+  }
+
+  /** Waits (half a second at most) for what to do with a nod or a letter. Until then its words are kept if the stream ends. */
+  private async reserved<T>(
+    turn: number,
+    words: string,
+    short: boolean,
+    verdict: Promise<T>,
+  ): Promise<{ lone: T; tapped: boolean }> {
+    const release = this.held.reserve(words, turn, short);
+    const judging = { tapped: false };
+    this.judging = judging;
+    try {
+      return { lone: await verdict, tapped: judging.tapped };
+    } finally {
+      this.judging = undefined;
+      if (!this.ended) release();
+    }
   }
 
   private async sendHeld(): Promise<void> {
@@ -843,7 +908,7 @@ export class VoiceStream implements SocketHandler {
     if (this.ended) return;
     // Words still held for more speech are kept like a phone-silent turn's, never lost (the keep needs the stream still open).
     const held = this.held.take();
-    if (held !== undefined && held.short !== true) this.deliverer.keep(held.text, held.turn); // a short turn the lock never judged is not offered back
+    if (held !== undefined && !held.short) this.deliverer.keep(held.text, held.turn); // a short turn the lock never judged, or a noise, is not offered back
     this.ended = true;
     const end = { purpose: this.start?.purpose, code, openedAt: this.openedAt };
     logStreamEnd(this.parts, { ...end, unitsIn: this.uplink.unitsIn, linesSpoken: this.replyOut.linesSpoken });

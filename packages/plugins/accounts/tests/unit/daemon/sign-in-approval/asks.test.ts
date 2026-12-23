@@ -43,11 +43,12 @@ const card = {
   context: 'The ferret says: deploy',
   howToResolve: 'Open it',
 };
-const recipe = { sourceRef: PROPOSAL, signIn: SIGN_IN, ...card, subject: card.ask };
+const recipe = { sourceRef: PROPOSAL, signIn: SIGN_IN, ...card, ferretDoes: 'proposes a recipe change', why: card.ask };
 const approvalCard = (approvalId: string) => ({
   approvalId,
   title: 't',
-  subject: 'Approve the sign-in on your phone',
+  ferretDoes: 'needs a phone approval',
+  agentName: 'Willow',
   why: 'a sign-in waits',
   context: 'c',
   howToResolve: 'h',
@@ -92,7 +93,7 @@ describe('the accounts asks', () => {
       from: 's1',
       about: { kind: 'ferret', ref: 's1' },
       type: 'task',
-      title: card.ask,
+      title: 'A ferret proposes a recipe change',
     });
   });
 
@@ -101,7 +102,7 @@ describe('the accounts asks', () => {
     const adapter = new RecipeAsksAdapter(new SignInApprovalAsks(asks));
     const first = await adapter.raise('s1', recipe);
     const again = await adapter.raise('s1', recipe);
-    const reworded = await adapter.raise('s1', { ...recipe, subject: 'A different sentence?' });
+    const reworded = await adapter.raise('s1', { ...recipe, why: 'A different sentence?' });
     if (!first.ok || !again.ok || !reworded.ok) throw new Error('not raised');
     should(again.id).equal(first.id);
     should(reworded.id).equal(first.id);
@@ -111,7 +112,7 @@ describe('the accounts asks', () => {
   it('I140 should raise a recipe proposal naming the sign-in and the proposal only, and close it with its words', async () => {
     const { store, asks, closed } = world();
     const adapter = new RecipeAsksAdapter(new SignInApprovalAsks(asks));
-    const raised = await adapter.raise('s1', { sourceRef: PROPOSAL, signIn: SIGN_IN, ...card, subject: card.ask });
+    const raised = await adapter.raise('s1', recipe);
     should(raised).match({ ok: true });
     should([...store.asks.values()][0]?.full.raiseKey).equal(`accounts.recipe-proposal:${SIGN_IN}:${PROPOSAL}`);
     should([...store.asks.values()][0]?.full.type).equal('task');
@@ -131,7 +132,8 @@ describe('the accounts asks', () => {
       sourceRef: 'GITHUB_WORK',
       signIn: SIGN_IN,
       ...card,
-      subject: card.ask,
+      ferretDoes: 'proposes a recipe change',
+      why: card.ask,
     });
     should(raised).match({ ok: false });
     should(store.asks.size).equal(0);
@@ -146,7 +148,7 @@ describe('the accounts asks', () => {
     should([...store.asks.values()][0]?.full).match({
       raiseKey: `accounts.phone-approval:${APPROVAL}`,
       type: 'notice',
-      title: 'Approve the sign-in on your phone',
+      title: 'Willow needs a phone approval',
       why: 'a sign-in waits',
       raisedBy: 'daemon',
       from: 's1',
@@ -197,7 +199,7 @@ describe('the accounts asks', () => {
       should(made).eql([
         {
           key: KEY,
-          title: 'Approve the sign-in on your phone',
+          title: 'Willow needs a phone approval',
           premise: 'a sign-in waits',
           context: 'c',
           after: 'Nothing happens until you approve on your phone; Ferretry closes this when the approval ends.',
@@ -291,6 +293,7 @@ describe('the accounts asks', () => {
       key: `accounts.rule-suggestion:${SUGGESTION}`,
       kind: 'notice',
       subject: 'a notice',
+      why: 'w',
       context: 'c',
       howToResolve: 'h',
     });
@@ -369,6 +372,7 @@ describe('the accounts asks', () => {
       key: 'has spaces and !',
       kind: 'permission',
       subject: 's',
+      why: 'w',
       context: 'c',
       howToResolve: 'h',
     });
@@ -407,6 +411,7 @@ describe('the accounts asks', () => {
       key: `accounts.phone-approval:${APPROVAL}`,
       kind: 'permission',
       subject: 's',
+      why: 'w',
       context: 'c',
       howToResolve: 'h',
     });
@@ -431,7 +436,9 @@ describe('a device code’s ask', () => {
   const KEY = (id: string) => `accounts.device-code:${id}`;
   const codeCard = (id: string) => ({
     id,
-    subject: 'Approve a GitHub sign-in?',
+    ferretDoes: 'needs a device sign-in',
+    why: 'Approve the GitHub sign-in on your phone only if you asked for it.',
+    agentName: 'marlow',
     context: 'marlow ran gh in terminal dev.',
     howToResolve: 'Compare the code',
     agendaContext: 'The code is in the window.',
@@ -447,7 +454,7 @@ describe('a device code’s ask', () => {
 
     should((await open(KEY(CODE('a'))))?.type).equal('notice');
     const agenda = await open(oneOffKey(KEY(CODE('a'))));
-    should(agenda).match({ title: 'Approve a GitHub sign-in?', state: 'open' });
+    should(agenda).match({ title: 'Marlow needs a device sign-in', state: 'open' });
     should(agenda?.type).not.equal('notice');
 
     await adapter.close(raised.id, 'expired', 'The code ran out of time.');
