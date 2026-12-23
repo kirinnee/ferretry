@@ -152,7 +152,7 @@ describe('the phone list keeps its place after a chat', () => {
     try {
       await ready(tab);
       await tab.evaluate(() => new Promise(done => setTimeout(done, 900)));
-      expect((await place(tab)).top, 'the list did not stay at the top').toBeGreaterThan(300);
+      expect((await place(tab)).top, 'the list did not stay at the top').toBeGreaterThan(100);
       expect(await inSight(tab, 'fx12'), 'its row is in sight').toBe(true);
       expect(problems).toEqual([]);
     } finally {

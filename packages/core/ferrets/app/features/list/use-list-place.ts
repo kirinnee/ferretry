@@ -56,6 +56,8 @@ export function useListPlace(element: HTMLElement | null, machine: string | unde
     let frame: number | null = null;
     const write = (): void => {
       frame = null;
+      // A list being taken away (or emptied) is clamped to 0 by the browser and says so with a scroll: that is not where the reader left it.
+      if (!element.isConnected || element.clientHeight === 0 || element.scrollHeight <= element.clientHeight) return;
       slot.write(element.scrollTop);
     };
     const onScroll = (): void => {
