@@ -117,12 +117,17 @@ export function internalRootPins(stateEntries: readonly string[]): readonly stri
 const INDEXES = new WeakMap<HostFs, Map<string, PrivateIndex>>();
 
 const DEPARTED = new WeakMap<HostFs, Map<string, ReturnType<typeof departedStore>>>();
+/** Who logs that a start finished a save a crash had cut off; the host names itself before the first look of this disk. */
+const RECOVERY_LOG = new WeakMap<HostFs, (sentence: string) => void>();
+export function logPrivateRecovery(fs: HostFs, tell: (sentence: string) => void): void {
+  RECOVERY_LOG.set(fs, tell);
+}
 function departedOf(fs: HostFs, real: string): ReturnType<typeof departedStore> {
   const homes = DEPARTED.get(fs) ?? new Map();
   DEPARTED.set(fs, homes);
   let store = homes.get(real);
   if (store === undefined) {
-    store = departedStore(fs, real);
+    store = departedStore(fs, real, sentence => RECOVERY_LOG.get(fs)?.(sentence));
     homes.set(real, store);
   }
   return store;

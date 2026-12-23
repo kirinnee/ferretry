@@ -10,11 +10,20 @@ const SHARD_BYTES = Number(SHARD_ROWS) * (ROW_BYTES + 256);
 const DEPARTED_FAILURE =
   'Cannot verify or preserve state/kernel/fence-departed.json; all fenced file reads, including public work/project files and private openings, are refused. For EACCES, check ownership and permissions of state/kernel and its ledger files first. Stop the daemon, restore this checkpoint from a trusted backup with its shards, then restart; see docs/grants.md.';
 const DIRTY_FAILURE =
-  'Unfinished save at state/kernel/fence-departed.dirty; all fenced file reads, including public work/project files and private openings, are refused. Stop the daemon and quarantine all old served trees (including external work/project roots), then establish a clean state home. There is no automatic identity-recovery tool. Only after that recovery remove state/kernel/fence-departed.dirty and restart; see docs/grants.md. A declaration-only look cannot recover moved identities.';
+  'Unfinished save at state/kernel/fence-departed.dirty, and that file cannot be read or is damaged; all fenced file reads, including public work/project files and private openings, are refused. Restart once: a marker that can be read is finished by itself. If this stays, stop the daemon and quarantine all old served trees (including external work/project roots), then establish a clean state home. There is no automatic identity-recovery tool. Only after that recovery remove state/kernel/fence-departed.dirty and restart; see docs/grants.md. A declaration-only look cannot recover moved identities.';
 const SAVE_FAILURE =
   'Cannot finish saving state/kernel/fence-departed.json; the dirty marker is set and all fenced file reads are refused. Restore storage before restarting so this process can save its retained observations. For EACCES, check ownership and permissions first. If already restarted, follow the dirty-start quarantine steps in docs/grants.md.';
 const MARKER_FAILURE =
   'Cannot flush state/kernel/fence-departed.dirty; unsaved sightings are retained only in memory and fenced reads are refused. A total write fault followed by restart can lose them; restore storage before restarting. For EACCES, check ownership and permissions first. See docs/grants.md.';
+
+/** Said in the log when a start finds a save a crash had cut off, BEFORE it is finished: the marker held every entry of it. */
+const REPLAYED =
+  'A save of the private-file list was cut off (a crash, a hard stop or a power loss). Every entry of it was kept in state/kernel/fence-departed.dirty and is being saved again; none is lost.';
+/** The same for a marker that names no entry (an older build wrote it): what it cannot know is said, never hidden. */
+const REBUILT =
+  'A save of the private-file list was cut off, and the marker state/kernel/fence-departed.dirty does not say which entries it held (an older build wrote it). The list is being rebuilt from the private files on disk now. The limit: a private file first seen in that save AND moved out of its place before this start is not known to be private; if you moved one, delete it or move it back. See docs/grants.md.';
+/** The marker of an older build, or of a save too large to be held in one. An empty file is a power loss before its bytes were flushed. */
+const UNNAMED_MARKER = '{"format":1}';
 
 /** Fixed diagnostics only: never forward filesystem error text, private paths or history bytes. */
 export function departedFailureSentence(error: unknown): string | undefined {
@@ -29,7 +38,7 @@ const RELEASE = new FinalizationRegistry<Map<string, OpenedFile>>(held => {
 });
 
 /** Exact identity history: unlink proofs compact churn; moves persist, without a device-wide overflow refusal. */
-export function departedStore(fs: HostFs, home: string) {
+export function departedStore(fs: HostFs, home: string, tell: (sentence: string) => void = () => undefined) {
   const folderPath = join(home, 'state/kernel');
   const path = join(folderPath, 'fence-departed.json');
   const shards = join(folderPath, 'fence-departed');
@@ -49,6 +58,10 @@ export function departedStore(fs: HostFs, home: string) {
   let started = false;
   let dirtyStart = false;
   let marked = false;
+  /** What the marker on disk says, so a save with more entries than it names writes it again before anything else. */
+  let markerText: string | undefined;
+  /** The save being finished was cut off with a marker that names no entry: kept in the marker until that save is whole. */
+  let unnamed = false;
   let newSightings = false;
   const witnesses = new Map<string, OpenedFile>();
   let witnessCeiling = 8;
@@ -101,24 +114,81 @@ export function departedStore(fs: HostFs, home: string) {
       birthNs = BigInt(row[2]);
     return { key: keyOf({ device, inode }), device, inode, birthNs, path: join(home, row[3]) };
   };
-  const read = async (name: string, limit: number): Promise<unknown> => {
+  /**
+   * The marker names every entry the save under way must not lose, so a start after a crash can finish that save itself.
+   * It is written whole (temp file, flush, rename) before anything it covers, and read back only when its checksum holds.
+   */
+  const markerOf = (changes: ReadonlyMap<string, IndexedPlace | undefined>): string => {
+    const places = [...changes.values()].filter((p): p is IndexedPlace => p !== undefined);
+    if (places.length > checkpointLimit) return UNNAMED_MARKER;
+    try {
+      const rows = places.map(rowOf);
+      const text = JSON.stringify({ format: 2, unnamed, places: rows, checksum: checksum(rows, unnamed) });
+      return Buffer.byteLength(text) <= maxBytes ? text : UNNAMED_MARKER;
+    } catch {
+      return UNNAMED_MARKER; // A row that cannot be written fails the save itself; the marker must stand all the same.
+    }
+  };
+  /** The entries of a marker found at start, and whether it (or the one it replaced) named none. Throws when it is damaged. */
+  const markedPlaces = async (): Promise<{ readonly unnamed: boolean; readonly places: readonly IndexedPlace[] }> => {
+    const text = await readBounded(dirtyPath, maxBytes);
+    markerText = text;
+    if (text === '' || text === UNNAMED_MARKER) return { unnamed: true, places: [] };
+    const saved = JSON.parse(text) as {
+      format?: unknown;
+      unnamed?: unknown;
+      places?: unknown;
+      checksum?: unknown;
+    } | null;
+    if (
+      saved === null ||
+      saved.format !== 2 ||
+      typeof saved.unnamed !== 'boolean' ||
+      !Array.isArray(saved.places) ||
+      saved.places.length > checkpointLimit ||
+      saved.checksum !== checksum(saved.places, saved.unnamed)
+    )
+      throw new Error();
+    return { unnamed: saved.unnamed, places: saved.places.map(placeOf) };
+  };
+  /** Adds a sighting beside what is held for the same object: a birth time the two do not agree on is unknown (stricter). */
+  const sighted = (into: Map<string, IndexedPlace | undefined>, place: IndexedPlace): void => {
+    const before = into.get(place.key);
+    into.set(
+      place.key,
+      before === undefined
+        ? place
+        : { ...before, birthNs: before.birthNs && before.birthNs === place.birthNs ? before.birthNs : 0n },
+    );
+  };
+  const readBounded = async (name: string, limit: number): Promise<string> => {
     const file = await fs.openRead(name);
     try {
       if (file.identity.kind !== 'file' || file.identity.links !== 1 || file.identity.size > limit) throw new Error();
       const bytes = await file.read(limit + 1);
       if (bytes.length > limit) throw new Error();
-      return JSON.parse(new TextDecoder().decode(bytes));
+      return new TextDecoder().decode(bytes);
     } finally {
       await file.close();
     }
   };
+  const read = async (name: string, limit: number): Promise<unknown> => JSON.parse(await readBounded(name, limit));
   const load = async (): Promise<void> => {
     if (!started) {
-      // An unreadable marker may already cover lost observations. Never erase that uncertainty in this epoch.
-      dirtyStart = await fs.identity(dirtyPath).then(
-        id => id !== undefined,
-        () => true,
-      );
+      // A marker this start cannot read whole may cover lost observations. Never erase that uncertainty in this epoch.
+      try {
+        if ((await fs.identity(dirtyPath)) !== undefined) {
+          const found = await markedPlaces();
+          // Held as pending and with the marker still armed: a crash before the next save ends finds the same entries again.
+          for (const place of found.places) sighted(pending, place);
+          marked = true;
+          newSightings = true;
+          unnamed = found.unnamed;
+          tell(unnamed ? REBUILT : REPLAYED);
+        }
+      } catch {
+        dirtyStart = true;
+      }
       started = true;
     }
     if (dirtyStart) throw Object.assign(new Error(DIRTY_FAILURE), { code: 'FENCE_DIRTY' });
@@ -275,13 +345,15 @@ export function departedStore(fs: HostFs, home: string) {
       const mark = async (): Promise<void> => {
         if (synced || (!newSightings && !marked)) return;
         try {
-          if (!marked) {
+          const text = markerOf(changes);
+          if (!marked || (!dirtyStart && text !== markerText)) {
             if (dirtyStart) {
               // Exclusive creation preserves an existing epoch even when its startup lookup failed.
-              await fs.writeNew(dirtyPath, '{"format":1}', 0o600).catch((error: unknown) => {
+              await fs.writeNew(dirtyPath, UNNAMED_MARKER, 0o600).catch((error: unknown) => {
                 if ((error as { code?: string }).code !== 'EEXIST') throw error;
               });
-            } else await fs.writeAtomic(dirtyPath, '{"format":1}', 0o600);
+            } else await fs.writeAtomic(dirtyPath, text, 0o600);
+            markerText = text;
           }
           marked = true;
           await parent.sync();
@@ -301,6 +373,8 @@ export function departedStore(fs: HostFs, home: string) {
         });
         // The name is already gone even if its directory flush fails: the next save must create it again.
         marked = false;
+        markerText = undefined;
+        unnamed = false;
         await parent.sync();
       };
       await mark();
@@ -480,16 +554,7 @@ export function departedStore(fs: HostFs, home: string) {
             // A failed look still saw these private objects: persist them before returning the refusal.
             for (const place of places) {
               newSightings = true;
-              const before = pending.get(place.key);
-              pending.set(
-                place.key,
-                before === undefined
-                  ? place
-                  : {
-                      ...before,
-                      birthNs: before.birthNs && before.birthNs === place.birthNs ? before.birthNs : 0n,
-                    },
-              );
+              sighted(pending, place);
             }
             await save(pending, true);
             pending.clear();

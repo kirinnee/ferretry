@@ -27,7 +27,7 @@ async function world() {
   return { home, fs, file, id, row, marker: `${home}/state/kernel/fence-departed.dirty` };
 }
 for (const existing of [false, true])
-  test(`startup marker lookup error persists sightings and keeps dirty restart, existing=${existing}`, async () => {
+  test(`startup marker lookup error persists sightings and refuses until a restart can read it, existing=${existing}`, async () => {
     const w = await world();
     await mkdir(`${w.home}/state/kernel`, { recursive: true, mode: 0o700 });
     if (existing) await writeFile(w.marker, 'FAKE-unfinished-epoch', { mode: 0o600 });
@@ -49,9 +49,10 @@ for (const existing of [false, true])
     await rename(w.file, `${w.home}/moved`);
     failing = false;
     await expect(store.hold([], declarations)).rejects.toThrow('Unfinished save');
-    await expect(departedStore(w.fs, w.home).hold([], declarations)).rejects.toThrow('Unfinished save');
+    // A marker that reads now but is damaged still refuses; the one this process wrote itself is finished by the restart.
+    if (existing) await expect(departedStore(w.fs, w.home).hold([], declarations)).rejects.toThrow('Unfinished save');
     // Simulate trusted-history inspection: the emergency side holds the exact moved identity independently.
-    await rm(w.marker);
+    if (existing) await rm(w.marker);
     expect((await departedStore(w.fs, w.home).hold([], declarations)).departed.has(w.row.key)).toBe(true);
   });
 for (const removal of ['kernel deletion', 'unlink witness', 'path-only move'])
