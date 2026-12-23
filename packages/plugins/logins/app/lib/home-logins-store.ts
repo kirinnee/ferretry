@@ -1,0 +1,126 @@
+/**
+ * ONE READ OF `GET /v1/logins` FOR THE FIRST PAGE, shared by both of Logins' places on it ("What is left" and the signed-out
+ * lines of "Needs you"): one store per client, so two panels cost one request.
+ *
+ * It reads when the first panel mounts, again when Logins says a login changed or a sign-in finished, and again when the page is
+ * shown again after being hidden. There is no timer. A burst of events is one read (`ListRefresh`'s trailing read), and the last
+ * panel to leave stops the subscriptions. A failed read keeps the last good list: it is only "failed" while nothing was ever read.
+ */
+import { browserListRefreshEnvironment, ListRefresh, type ListRefreshEnvironment } from '@ferretry/app';
+import { whenBackOnScreen } from '@ferretry/app/ui';
+import type { PluginClient } from '@ferretry/kernel/manifest';
+import { useEffect, useState } from 'react';
+import { type LoginList, LoginChanged, LoginSignedIn } from '../../contract/index.ts';
+import { readLogins } from './logins-api.ts';
+
+export type HomeLoginsClient = Pick<PluginClient, 'call'> & Partial<Pick<PluginClient, 'subscribe'>>;
+
+/** What the first page knows of the logins: not yet, the list, or that it could not be read. */
+export type HomeLoginsRead =
+  | { readonly kind: 'reading' }
+  | { readonly kind: 'ready'; readonly list: LoginList }
+  | { readonly kind: 'failed' };
+
+/** The shortest gap between two reads: events that arrive together are one read. */
+export const HOME_LOGINS_MIN_MS = 750;
+
+export interface HomeLoginsDocument {
+  readonly visibilityState: DocumentVisibilityState;
+  addEventListener(type: 'visibilitychange', listener: () => void): void;
+  removeEventListener(type: 'visibilitychange', listener: () => void): void;
+}
+
+export class HomeLogins {
+  readonly #listeners = new Set<() => void>();
+  readonly #refresh: ListRefresh<void>;
+  #read: HomeLoginsRead = { kind: 'reading' };
+  #watching = 0;
+  #stops: (() => void)[] = [];
+  /** Requests made, for the measure of what opening the page costs. */
+  requests = 0;
+
+  constructor(
+    private readonly client: HomeLoginsClient,
+    environment: ListRefreshEnvironment = browserListRefreshEnvironment,
+    private readonly doc: HomeLoginsDocument | undefined = typeof document === 'undefined' ? undefined : document,
+  ) {
+    this.#refresh = new ListRefresh(() => this.#load(), environment, HOME_LOGINS_MIN_MS);
+  }
+
+  readonly snapshot = (): HomeLoginsRead => this.#read;
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  };
+
+  /** Something on screen needs the list: start reading and listening. The answer stops it. */
+  watch(): () => void {
+    this.#watching += 1;
+    if (this.#watching === 1) this.#start();
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.#watching -= 1;
+      if (this.#watching === 0) this.#stop();
+    };
+  }
+
+  #start(): void {
+    const again = (): void => void this.#refresh.invalidate().catch(() => undefined);
+    void this.#refresh.request().catch(() => undefined);
+    const stops = [
+      this.client.subscribe?.(LoginChanged, again),
+      this.client.subscribe?.(LoginSignedIn, again),
+      this.doc === undefined ? undefined : whenBackOnScreen(this.doc)(again),
+    ];
+    this.#stops = stops.filter((stop): stop is () => void => stop !== undefined);
+  }
+
+  #stop(): void {
+    for (const stop of this.#stops) stop();
+    this.#stops = [];
+  }
+
+  async #load(): Promise<void> {
+    this.requests += 1;
+    try {
+      const list = await readLogins(this.client);
+      this.#set({ kind: 'ready', list });
+    } catch {
+      if (this.#read.kind !== 'ready') this.#set({ kind: 'failed' });
+    }
+  }
+
+  #set(next: HomeLoginsRead): void {
+    this.#read = next;
+    for (const listener of this.#listeners) listener();
+  }
+}
+
+const SHARED = new WeakMap<object, HomeLogins>();
+
+/** One machine's logins read, made once per client: both panels share it. */
+export const homeLoginsOf = (client: HomeLoginsClient): HomeLogins => {
+  const known = SHARED.get(client);
+  if (known !== undefined) return known;
+  const made = new HomeLogins(client);
+  SHARED.set(client, made);
+  return made;
+};
+
+/** The logins as the first page knows them; mounting this is what starts (and unmounting stops) the reading. */
+export function useHomeLogins(client: HomeLoginsClient, store: HomeLogins = homeLoginsOf(client)): HomeLoginsRead {
+  const [read, setRead] = useState<HomeLoginsRead>(store.snapshot());
+  useEffect(() => {
+    const stopListening = store.subscribe(() => setRead(store.snapshot()));
+    const release = store.watch();
+    setRead(store.snapshot());
+    return () => {
+      stopListening();
+      release();
+    };
+  }, [store]);
+  return read;
+}
