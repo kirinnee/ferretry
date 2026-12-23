@@ -446,6 +446,11 @@
     border-color: var(--border-strong);
   }
   [data-style='paint']
+    .fy-cc__card:not([aria-disabled='true']):hover:where(:not([data-swatch]:not([data-style='paint']) *)) {
+    background: var(--surface-3);
+    border-color: var(--muted);
+  }
+  [data-style='paint']
     .fy-cc__card[data-selected='true']:not([aria-disabled='true']):where(
       :not([data-swatch]:not([data-style='paint']) *)
     ) {
