@@ -3,11 +3,13 @@
  *
  * One store per client (a `WeakMap`), so two panels of this plugin ask the machine once, not twice. It reads when the first
  * panel is drawn, again each minute while one is shown (and the tab is visible), and stops with the last. A read that fails
- * after a good one keeps the good one (the page says what it last knew); a read that never worked says so: it is `failed`,
- * never an empty "all clear".
+ * after a good one keeps the good one for its lines, but once {@link WARDEN_HOME_FAILED_AFTER} polls in a row have failed (two
+ * minutes) it says so (`newestFailed`) so the page can not say "nothing" on an old answer; one failed poll alone changes nothing
+ * (no flicker). A read that never worked is `failed`, never an empty "all clear".
  */
 
 import type { PluginClient } from '@ferretry/kernel/manifest';
+import { staleAfterGap, useComputerBack } from '@ferretry/app';
 import { useSyncExternalStore } from 'react';
 import type { WardenStatusView } from '../wire.ts';
 import { every as repeatEvery } from './every.ts';
@@ -17,11 +19,13 @@ import { wardenClientOf } from './warden-client.ts';
 export type WardenHomeRead =
   | { readonly kind: 'reading' }
   | { readonly kind: 'failed' }
-  | { readonly kind: 'ok'; readonly status: WardenStatusView };
+  | { readonly kind: 'ok'; readonly status: WardenStatusView; readonly newestFailed?: true };
 
 export interface WardenHomeStore {
   readonly subscribe: (listener: () => void) => () => void;
   readonly snapshot: () => WardenHomeRead;
+  /** The computer came back after being down since `before`: poll now if the answer failed or is older than the gap. */
+  readonly back: (before: number) => void;
 }
 
 export interface WardenHomeOptions {
@@ -32,6 +36,9 @@ export interface WardenHomeOptions {
 
 /** A sweep changes on the warden's own schedule, minutes apart: a minute between reads keeps an idle page quiet. */
 export const WARDEN_HOME_POLL_MS = 60_000;
+
+/** Failed polls in a row before the page says it could not check: two, so 2 × 60 s = two minutes (one is a blip, not a flicker). */
+export const WARDEN_HOME_FAILED_AFTER = 2;
 
 const READING: WardenHomeRead = { kind: 'reading' };
 const FAILED: WardenHomeRead = { kind: 'failed' };
@@ -46,6 +53,12 @@ export function createWardenHomeStore(
   let held: WardenHomeRead = READING;
   let stop: (() => void) | undefined;
   let live = false;
+  let failures = 0;
+  let lastOkAt: number | undefined;
+  let inFlight = false;
+  /** The computer came back while a poll was out: one more is made after it. */
+  let again = false;
+  let returning = false;
 
   const set = (next: WardenHomeRead): void => {
     held = next;
@@ -53,11 +66,23 @@ export function createWardenHomeStore(
   };
   const poll = async (): Promise<void> => {
     if (isHidden()) return;
+    inFlight = true;
     try {
       const status = await wardenClientOf(client).status();
+      failures = 0;
+      lastOkAt = Date.now();
       if (live) set({ kind: 'ok', status });
     } catch {
+      failures += 1;
       if (live && held.kind !== 'ok') set(FAILED);
+      else if (live && held.kind === 'ok' && held.newestFailed !== true && failures >= WARDEN_HOME_FAILED_AFTER)
+        set({ ...held, newestFailed: true });
+    } finally {
+      inFlight = false;
+      if (again && live) {
+        again = false;
+        void poll();
+      }
     }
   };
 
@@ -81,6 +106,16 @@ export function createWardenHomeStore(
       };
     },
     snapshot: () => held,
+    back: before => {
+      if (!live || returning) return;
+      returning = true;
+      queueMicrotask(() => {
+        returning = false;
+        if (!live) return;
+        if (inFlight) again = true;
+        else if (staleAfterGap(lastOkAt, before)) void poll();
+      });
+    },
   };
 }
 
@@ -99,5 +134,7 @@ export function useWardenHomeRead(
   client: PluginClient,
   store: WardenHomeStore = wardenHomeStore(client),
 ): WardenHomeRead {
+  // The computer comes back: one poll now, not at the next minute (only if it failed or is older than the gap).
+  useComputerBack(before => store.back(before));
   return useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
 }

@@ -25,7 +25,13 @@ export function HomePausedPanel({
   const lines = read.kind === 'ready' ? pausedLines(read.list.logins) : [];
   useNeeds(
     'logins.paused',
-    read.kind === 'reading' ? undefined : read.kind === 'failed' ? { failed: 'limits' } : lines.length,
+    read.kind === 'reading'
+      ? undefined
+      : read.kind === 'failed'
+        ? { failed: 'limits' }
+        : read.newestFailed === true
+          ? { failed: 'limits', drawn: lines.length }
+          : lines.length,
   );
   if (read.kind !== 'ready') return null;
   const daemon = daemonOfClient(client);

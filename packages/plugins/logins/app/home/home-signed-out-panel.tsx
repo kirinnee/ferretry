@@ -21,7 +21,13 @@ export function HomeSignedOutPanel({
   const lines = read.kind === 'ready' ? signedOutLines(read.list.logins) : [];
   useNeeds(
     'logins.signed-out',
-    read.kind === 'reading' ? undefined : read.kind === 'failed' ? { failed: 'sign-ins' } : lines.length,
+    read.kind === 'reading'
+      ? undefined
+      : read.kind === 'failed'
+        ? { failed: 'sign-ins' }
+        : read.newestFailed === true
+          ? { failed: 'sign-ins', drawn: lines.length }
+          : lines.length,
   );
   if (read.kind !== 'ready') return null;
   const to = daemon === undefined ? undefined : daemonSettingsHref(daemon, 'logins', 'logins');

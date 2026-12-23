@@ -21,7 +21,15 @@ export const createNeedsPanel = (client: PluginClient) =>
     const need = read.kind === 'ok' ? updatesNeed(read.view) : undefined;
     useNeeds(
       'updates.updates-needs',
-      read.kind === 'reading' ? undefined : read.kind === 'failed' ? { failed: 'updates' } : need === undefined ? 0 : 1,
+      read.kind === 'reading'
+        ? undefined
+        : read.kind === 'failed'
+          ? { failed: 'updates' }
+          : read.newestFailed === true
+            ? { failed: 'updates', drawn: need === undefined ? 0 : 1 }
+            : need === undefined
+              ? 0
+              : 1,
     );
     if (need === undefined) return null;
     return (

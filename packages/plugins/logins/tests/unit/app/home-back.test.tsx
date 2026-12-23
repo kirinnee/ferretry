@@ -136,3 +136,80 @@ describe('the logins panels when the computer comes back', () => {
     await view.unmount();
   });
 });
+
+describe('logins are never "all signed in" on an old answer', () => {
+  /** One good read (none signed out, none paused), then the link fails and comes back: the read after it fails. */
+  const gap = async (panel: 'signed-out' | 'paused') => {
+    let broken = false;
+    const client = {
+      call: async () => {
+        if (broken) throw new Error('link lost');
+        return loginList(login({ id: 'a' }));
+      },
+    } as never;
+    const store = new HomeLogins(client, env, undefined);
+    let set: (online: boolean) => void = () => undefined;
+    function Page() {
+      const [online, setOnline] = useState(true);
+      set = setOnline;
+      return (
+        <WithViewPlace place={place(online)}>
+          <NeedsBoard>
+            {panel === 'signed-out' ? (
+              <HomeSignedOutPanel client={client} store={store} />
+            ) : (
+              <HomePausedPanel client={client} store={store} />
+            )}
+            <Count />
+          </NeedsBoard>
+        </WithViewPlace>
+      );
+    }
+    const view = await mount(<Page />);
+    await settle();
+    const said = () => view.container.querySelector('[data-count]')?.textContent;
+    expect(said()).toBe('0|');
+    broken = true;
+    await interact(async () => set(false));
+    later = 5000;
+    await interact(async () => set(true));
+    await settle();
+    const after = said();
+    await view.unmount();
+    later = 0;
+    return after;
+  };
+
+  it('L1 signed out: a good read, a gap, and the read after it fails says it could not check', async () => {
+    expect(await gap('signed-out')).toBe('0|sign-ins');
+  });
+
+  it('paused: the same, in its own words', async () => {
+    expect(await gap('paused')).toBe('0|limits');
+  });
+
+  it('a read that works again clears it', async () => {
+    const state = { broken: false };
+    const client = {
+      call: async () => {
+        if (state.broken) throw new Error('link lost');
+        return loginList(login({ id: 'a' }));
+      },
+    } as never;
+    const store = new HomeLogins(client, env, undefined);
+    const stop = store.watch();
+    await settle();
+    state.broken = true;
+    store.back(Date.now() + 10_000);
+    later = 5000;
+    await settle();
+    expect((store.snapshot() as { newestFailed?: true }).newestFailed).toBe(true);
+    state.broken = false;
+    store.back(Date.now() + 20_000);
+    later = 10_000;
+    await settle();
+    expect((store.snapshot() as { newestFailed?: true }).newestFailed).toBeUndefined();
+    stop();
+    later = 0;
+  });
+});

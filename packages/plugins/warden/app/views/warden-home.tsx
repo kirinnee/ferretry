@@ -5,16 +5,40 @@
  * The recent results the old dashboard listed are on the Warden page ("Recent triggers", each opens its report).
  */
 
-import { daemonOfClient, NeedLine, QuietFact, useNeeds, useOptionalRouter, useScreenHref } from '@ferretry/app';
+import {
+  daemonOfClient,
+  NeedLine,
+  type NeedsAnswer,
+  QuietFact,
+  useNeeds,
+  useOptionalRouter,
+  useScreenHref,
+} from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { CircleHelp, HardDrive, ShieldAlert } from 'lucide-react';
 import { wardenFootFact, wardenHomeNeeds } from '../features/warden/warden-home-model.ts';
-import { useWardenHomeRead } from '../lib/warden-home-read.ts';
+import { type WardenHomeRead, useWardenHomeRead } from '../lib/warden-home-read.ts';
+import { wardenWaitingNotices } from '../features/warden/warden-status-model.ts';
 
 /** Where the Warden page is: the shell's address for it, else the plain path. */
 function useWardenPageHref(daemon: string): string {
   return useScreenHref()(daemon, 'warden', 'warden') ?? `/d/${encodeURIComponent(daemon)}/warden`;
+}
+
+/**
+ * What the Warden tells "Needs you": a plain number only when it is sure it is all and known now. An old answer (the newest polls failed) or
+ * a status that left `notices` out (the daemon could not read them: unknown, never none) says `failed` beside what is drawn. `asks` is how many
+ * open asks on the owner of a kind other than a notice (its machine-own `task`, "Disk is nearly full") the lines stand for, the ones behind
+ * "N more" included, so the Asks card does not say them a second time.
+ */
+export function wardenNeedsAnswer(read: WardenHomeRead, drawn: number): NeedsAnswer {
+  if (read.kind === 'reading') return undefined;
+  if (read.kind === 'failed') return { failed: 'ferret checks' };
+  const asks = wardenWaitingNotices(read.status).length;
+  const sure = read.newestFailed !== true && read.status.notices !== undefined;
+  if (sure && asks === 0) return drawn;
+  return { ...(sure ? {} : { failed: 'ferret checks' }), drawn, ...(asks === 0 ? {} : { asks }) };
 }
 
 export function createWardenNeedsPanel(client: PluginClient) {
@@ -25,10 +49,7 @@ export function createWardenNeedsPanel(client: PluginClient) {
     const router = useOptionalRouter();
     const page = useWardenPageHref(daemon);
     const needs = read.kind === 'ok' ? wardenHomeNeeds(read.status) : [];
-    useNeeds(
-      'warden.warden-needs',
-      read.kind === 'reading' ? undefined : read.kind === 'failed' ? { failed: 'ferret checks' } : needs.length,
-    );
+    useNeeds('warden.warden-needs', wardenNeedsAnswer(read, needs.length));
     return (
       <>
         {needs.map(need => {
