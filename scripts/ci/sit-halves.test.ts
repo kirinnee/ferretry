@@ -180,7 +180,7 @@ test('a SIT file with any ending Bun takes is found (x.spec.ts, x_test.ts, x.tes
 });
 
 test('the files that run in a process of their own are in exactly one half, and the half and its tail are that half together', () => {
-  const halves = deal(whole, seconds);
+  const halves = deal(whole, seconds, heavy);
   for (const file of ISOLATED) expect(whole, `${file} is a SIT file`).toContain(file);
   const tails = [run('a-tail'), run('b-tail')];
   for (const [index, half] of (['a', 'b'] as const).entries()) {
