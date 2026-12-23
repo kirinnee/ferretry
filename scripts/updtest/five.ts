@@ -134,6 +134,7 @@ if (program === 'codex') {
   if (program === 'claude') {
     const r = fy(tree, ['login', 'add', who, '--id', 'five-env', ...(PRESET === '' ? ['--no-sign-in'] : []), '--yes', ...env]);
     say(`login add five-env (${who}) -> ${r.code} ${r.code === 0 ? '' : r.out.slice(0, 300)}`);
+    if (PRESET !== '') { const t = fy(tree, ['login', 'test', 'five-env']); say(`login test five-env -> ${t.code} ${(t.out + t.err).replace(/\s+/g, ' ').slice(0, 260)}`); const rf = await call('POST', '/v1/logins/five-env/model-list/refresh', {}); say(`model-list refresh -> ${rf.status} ${rf.text.slice(0, 200)}`); }
     runtime = 'five-env';
   } else {
     // Ferretry's own agent: an Anthropic-compatible key login with a weak model, then the same runtime.put the Sign-in page makes
