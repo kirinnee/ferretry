@@ -428,6 +428,65 @@ describe('the composer under an open ask', () => {
     expect(root.querySelector('[data-ask-skip]')).not.toBeNull();
   });
 
+  describe('Skip and Not needed', () => {
+    const NOT_NEEDED = { action: 'dismiss', id: 'A1', askVersion: 1 };
+
+    it('Skip goes back and sends nothing: the item stays open, and the words stay in the box', async () => {
+      const { root, box, posts } = await open({ type: 'yesno' });
+      box.draft = 'half a thought';
+      await click(root, '[data-ask-skip]');
+      expect(box.closed).toBe(1);
+      await mounted?.unmount();
+      mounted = null;
+      expect(posts()).toEqual([]);
+      expect(box.draft).toBe('half a thought');
+    });
+
+    it('Not needed asks once more, with the focus on the harmless answer, and sends nothing when it is kept or left', async () => {
+      const { root, posts } = await open({ type: 'yesno' });
+      await interact(() => {
+        const button = root.querySelector<HTMLButtonElement>('[data-ask-not-needed]');
+        button?.click();
+        button?.click();
+      });
+      expect(root.querySelector('[data-ask-closing]')?.textContent).toContain('Close it without an answer?');
+      expect(document.activeElement).toBe(root.querySelector('[data-ask-keep]'));
+      await click(root, '[data-ask-keep]');
+      expect(root.querySelector('[data-ask-closing]')).toBeNull();
+      expect(root.querySelector('[data-ask-not-needed]')).not.toBeNull();
+      await click(root, '[data-ask-not-needed]');
+      await mounted?.unmount();
+      mounted = null;
+      await spin();
+      expect(posts()).toEqual([]);
+    });
+
+    it('closes it once, with the words that were typed', async () => {
+      const { root, box, posts } = await open({ type: 'yesno' });
+      box.draft = 'we moved on';
+      await click(root, '[data-ask-not-needed]');
+      await interact(() => {
+        const button = root.querySelector<HTMLButtonElement>('[data-ask-close-it]');
+        button?.click();
+        button?.click();
+        root.querySelector<HTMLButtonElement>('[data-answer]')?.click();
+      });
+      await spin();
+      expect(posts().map(each => each.body)).toEqual([{ ...NOT_NEEDED, note: 'we moved on' }]);
+      expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Closed as not needed.');
+      expect(box.draft).toBe('');
+    });
+
+    it('takes the question away when the item is rewritten: only words on screen are ever closed', async () => {
+      const { root, posts, world } = await open({ type: 'yesno' });
+      await click(root, '[data-ask-not-needed]');
+      world.daemon.asks.A1 = full(1, { from: FERRET, type: 'yesno', version: 2, title: 'Another question' });
+      await interact(() => world.changed());
+      await waitFor(() => root.querySelector('[data-ask-closing]') === null, 'the question taken away');
+      expect(posts()).toEqual([]);
+    });
+  });
+
   it('still says what was asked once the ask is closed', async () => {
     const { root } = await open({ type: 'reply', state: 'answered', howToResolve: 'What should it be called?' });
     expect(root.querySelector('[data-ask-part="needed"]')?.textContent).toContain('What should it be called?');
