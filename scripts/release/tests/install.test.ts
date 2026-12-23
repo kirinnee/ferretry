@@ -251,7 +251,7 @@ describe('install.sh puts a working service behind the programs', () => {
 
 describe('install.sh preflight', () => {
   test('stops before downloading when tmux is missing, naming the apt line', async () => {
-    const result = await run({ stubs: { tmux: null, 'apt-get': 'exit 0' } });
+    const result = await run({ stubs: { tmux: null, 'apt-get': 'exit 0', sudo: 'exit 0', id: 'echo 1000' } });
     expect(result.code).toBe(1);
     expect(result.err).toContain('tmux is missing');
     expect(result.err).toContain('sudo apt install tmux');
@@ -260,7 +260,7 @@ describe('install.sh preflight', () => {
   });
 
   test('names the dnf line on a Fedora-like host', async () => {
-    const result = await run({ stubs: { tmux: null, dnf: 'exit 0' } });
+    const result = await run({ stubs: { tmux: null, dnf: 'exit 0', sudo: 'exit 0', id: 'echo 1000' } });
     expect(result.err).toContain('sudo dnf install tmux');
   });
 
@@ -272,7 +272,9 @@ describe('install.sh preflight', () => {
   });
 
   test('reports every missing tool at once so one re-run is enough', async () => {
-    const result = await run({ stubs: { tmux: null, git: null, 'apt-get': 'exit 0' } });
+    const result = await run({
+      stubs: { tmux: null, git: null, 'apt-get': 'exit 0', sudo: 'exit 0', id: 'echo 1000' },
+    });
     expect(result.err).toContain('tmux is missing');
     expect(result.err).toContain('git is missing');
     expect(result.err).toContain('sudo apt install git');
@@ -521,7 +523,10 @@ const manager = (name: string, appears: readonly string[] = ['tmux', 'git'], exi
     `exit ${exitCode}`,
   ].join('\n'),
 });
-const SUDO = 'echo "sudo $*" >>"$LOG"; exec "$@"';
+/** sudo: logs its call, `-v` (the one password question) succeeds, and anything else runs. */
+const SUDO = 'echo "sudo $*" >>"$LOG"; case "$1" in -v) exit 0 ;; esac; exec "$@"';
+/** An account sudo refuses, the way a real one does: `-v` fails and nothing else ever runs. */
+const SUDO_REFUSES = 'echo "sudo $*" >>"$LOG"; echo "bob is not in the sudoers file." >&2; exit 1';
 const USER_ID = 'echo 1000';
 const ROOT_ID = 'echo 0';
 
@@ -534,7 +539,8 @@ describe('install.sh installs a missing tmux and git after one question', () => 
     expect(result.out).toContain('Install git and tmux now? [Y/n]');
     expect(result.out).toContain('$ sudo apt-get update');
     expect(result.out).toContain('$ sudo apt-get install -y git tmux');
-    expect(result.calls.slice(0, 4)).toEqual([
+    expect(result.calls.slice(0, 5)).toEqual([
+      'sudo -v',
       'sudo apt-get update',
       'apt-get update',
       'sudo apt-get install -y git tmux',
@@ -557,9 +563,11 @@ describe('install.sh installs a missing tmux and git after one question', () => 
         answers: `${answer}\n`,
       });
       expect(result.code).toBe(1);
-      expect(result.err).toContain('tmux is missing');
+      // Said once, as the question's own preface; the lines to run come after it, never the same sentences again.
+      expect(result.out.split('tmux is missing').length - 1 + result.err.split('tmux is missing').length - 1).toBe(1);
+      expect(result.out).toContain('git is missing');
       expect(result.err).toContain('sudo apt install tmux');
-      expect(result.err).toContain('git is missing');
+      expect(result.err).not.toContain('is missing');
       expect(result.calls).toEqual([]);
       expect(existsSync(join(result.binDir, 'fy'))).toBe(false);
     });
@@ -586,6 +594,8 @@ describe('install.sh installs a missing tmux and git after one question', () => 
     expect(result.code).toBe(1);
     expect(result.err).toContain('sudo apt install tmux');
     expect(result.out).not.toContain('[Y/n]');
+    const said = (text: string): number => text.split('tmux is missing').length - 1;
+    expect(said(result.out) + said(result.err)).toBe(1);
     expect(result.calls).toEqual([]);
   });
 
@@ -594,14 +604,6 @@ describe('install.sh installs a missing tmux and git after one question', () => 
     expect(result.code).toBe(0);
     expect(result.calls.slice(0, 2)).toEqual(['apt-get update', 'apt-get install -y git tmux']);
     expect(result.out).not.toContain('sudo');
-  });
-
-  test("not root and no sudo on the machine: today's lines, no question", async () => {
-    const result = await run({ stubs: { ...missing, ...manager('apt-get'), id: USER_ID }, answers: 'y\n' });
-    expect(result.code).toBe(1);
-    expect(result.err).toContain('sudo apt install tmux');
-    expect(result.out).not.toContain('[Y/n]');
-    expect(result.calls).toEqual([]);
   });
 
   test('a manager that fails is named, the lines are printed, exit 1 and nothing is installed', async () => {
@@ -1006,5 +1008,64 @@ describe('install.sh package manager, review round 1', () => {
     expect(result.code).toBe(1);
     expect(result.err).toContain('too old');
     expect(result.err).toContain("distribution's tmux package");
+  });
+});
+
+describe('install.sh for an account that cannot use sudo', () => {
+  const missing = { tmux: null, git: null };
+  const said = (result: Outcome, text: string): number =>
+    result.out.split(text).length - 1 + result.err.split(text).length - 1;
+
+  test('sudo refuses the account: one password question, one sentence with the line for an administrator, nothing installed', async () => {
+    const result = await run({
+      stubs: { ...missing, ...manager('apt-get'), sudo: SUDO_REFUSES, id: USER_ID },
+      answers: 'y\n',
+    });
+    expect(result.code).toBe(1);
+    expect(result.calls).toEqual(['sudo -v']);
+    expect(result.err).toContain('This account may not install programs.');
+    expect(result.err).toContain('apt-get update && apt-get install -y git tmux');
+    expect(result.err).toContain('Then run this installer again.');
+    expect(result.err).not.toContain('sudo apt');
+    expect(result.out).not.toContain('trying the install anyway');
+    expect(said(result, 'tmux is missing')).toBe(1);
+    expect(existsSync(join(result.binDir, 'fy'))).toBe(false);
+  });
+
+  test('the administrator line follows the package manager and the tools that are missing', async () => {
+    const result = await run({
+      stubs: { git: null, ...manager('dnf', ['git']), sudo: SUDO_REFUSES, id: USER_ID },
+      answers: 'y\n',
+    });
+    expect(result.err).toContain('dnf install -y git');
+    expect(result.err).not.toContain('tmux');
+  });
+
+  test('no sudo and not root: the missing lines once, then the same sentence, never "sudo apt install"', async () => {
+    const result = await run({ stubs: { ...missing, ...manager('apt-get'), id: USER_ID }, answers: 'y\n' });
+    expect(result.code).toBe(1);
+    expect(said(result, 'tmux is missing')).toBe(1);
+    expect(said(result, 'git is missing')).toBe(1);
+    expect(result.err).toContain('This account may not install programs.');
+    expect(result.err).toContain('apt-get update && apt-get install -y git tmux');
+    expect(result.err).not.toContain('sudo apt install');
+    expect(result.calls).toEqual([]);
+  });
+
+  test('no sudo, not root and no terminal: the same single print', async () => {
+    const result = await run({ stubs: { ...missing, ...manager('apt-get'), id: USER_ID } });
+    expect(result.code).toBe(1);
+    expect(said(result, 'tmux is missing')).toBe(1);
+    expect(result.err).toContain('This account may not install programs.');
+  });
+
+  test('FY_INSTALL_YES with no terminal does not read a failed sudo as "this account may not"', async () => {
+    const result = await run({
+      stubs: { ...missing, ...manager('apt-get'), sudo: SUDO_REFUSES, id: USER_ID },
+      env: { FY_INSTALL_YES: '1' },
+    });
+    expect(result.code).toBe(1);
+    expect(result.err).not.toContain('This account may not install programs.');
+    expect(result.err).toContain('that command failed');
   });
 });

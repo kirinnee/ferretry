@@ -320,7 +320,7 @@ What it may change on your machine, and only after a yes:
   (after `apt-get update`), `dnf`, `yum`, `pacman`, `zypper` or `apk`, with `sudo` unless you are root — and checks again
   before it goes on. On a Mac, tmux comes from Homebrew when you have it (the installer does not install Homebrew, and never
   runs it with `sudo`), and git is `xcode-select --install`: the installer waits while that window finishes. With no
-  `sudo`, no known package manager or no terminal, it only prints the lines.
+  `sudo`, no known package manager or no terminal, it only prints the lines. An account that may not use `sudo` (or has none, and is not root) is not asked for a password twice: it is told to ask whoever looks after the computer to run one exact line, then run the installer again.
 - **The `PATH` line.** If `BIN_DIR` is not on `PATH`, `Add it to ~/.bashrc now? [Y/n]` (the file for your shell; fish uses
   `fish_add_path`). The line is added once: a file that already names `BIN_DIR` on a `PATH` line is left alone.
   Open a new terminal afterwards.

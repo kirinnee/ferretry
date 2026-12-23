@@ -133,27 +133,28 @@ find_missing() {
   fi
 }
 
-# Says each missing tool in plain words under the marker $1 (the Install line follows when $2 is 1).
+# Says each missing tool under the marker $1. $2 picks what is said: 0 = the plain sentence only, 1 = the sentence and
+# the line that installs it, 2 = only the line (the sentence was already said, so it is never said twice).
 say_missing() {
   if [ "${missing_tmux}" = 1 ]; then
-    echo "$1 tmux is missing. ${BINARY} runs every Claude Code and Codex ferret inside tmux."
-    [ "$2" != 1 ] || echo "   Install it:  $(package_line tmux)"
+    [ "$2" = 2 ] || echo "$1 tmux is missing. ${BINARY} runs every Claude Code and Codex ferret inside tmux."
+    [ "$2" = 0 ] || echo "   Install ${2#1}${2#2}tmux:  $(package_line tmux)" | sed 's/Install 1\?2\?/Install /'
   fi
   if [ "${missing_git}" = 1 ]; then
-    echo "$1 git is missing. Projects and the board need it."
-    if [ "$2" = 1 ]; then
+    [ "$2" = 2 ] || echo "$1 git is missing. Projects and the board need it."
+    if [ "$2" != 0 ]; then
       if [ "${os}" = "darwin" ]; then
-        echo "   Install it:  xcode-select --install"
+        echo "   Install git:  xcode-select --install"
       else
-        echo "   Install it:  $(package_line git)"
+        echo "   Install git:  $(package_line git)"
       fi
     fi
   fi
 }
 
-# Today's refusal: every missing tool with the line that fixes it, then exit 1.
+# Today's refusal: every missing tool with the line that fixes it ($1 = 2: only the lines, the sentences were said), exit 1.
 stop_with_lines() {
-  say_missing "❌" 1 >&2
+  say_missing "❌" "${1:-1}" >&2
   echo "   Then run this installer again. (To install only the programs, set FY_INSTALL_SKIP_PREFLIGHT=1.)" >&2
   exit 1
 }
@@ -181,10 +182,36 @@ find_installer() {
   done
   [ -n "${pm}" ] || return 1
   if [ "$(id -u)" != 0 ]; then
-    command -v sudo >/dev/null 2>&1 || return 1
+    if ! command -v sudo >/dev/null 2>&1; then
+      # Not root and no sudo: this account cannot install programs, and "sudo apt install" would not help it.
+      no_admin=1
+      return 1
+    fi
     elevate="sudo"
   fi
   return 0
+}
+
+# Sets pkgs to the names of the missing tools, as the package manager spells them.
+want_pkgs() {
+  pkgs=""
+  [ "${missing_git}" != 1 ] || pkgs="git"
+  [ "${missing_tmux}" != 1 ] || pkgs="${pkgs:+${pkgs} }tmux"
+}
+
+# For an account that cannot install programs: the one sentence, with the exact line an administrator runs as root.
+say_ask_admin() {
+  want_pkgs
+  case "${pm}" in
+  apt-get) admin_line="apt-get update && apt-get install -y ${pkgs}" ;;
+  dnf | yum) admin_line="${pm} install -y ${pkgs}" ;;
+  pacman) admin_line="pacman -S --noconfirm ${pkgs}" ;;
+  zypper) admin_line="zypper --non-interactive install ${pkgs}" ;;
+  *) admin_line="apk add ${pkgs}" ;;
+  esac
+  echo "❌ This account may not install programs. Ask the person who looks after this computer to run:" >&2
+  echo "     ${admin_line}" >&2
+  echo "   Then run this installer again. (To install only the programs, set FY_INSTALL_SKIP_PREFLIGHT=1.)" >&2
 }
 
 # Runs one command in plain view, saying it first. sudo asks for the password on its own terminal, never through
@@ -231,9 +258,7 @@ install_missing() {
     fi
     return 0
   fi
-  pkgs=""
-  [ "${missing_git}" != 1 ] || pkgs="git"
-  [ "${missing_tmux}" != 1 ] || pkgs="${pkgs:+${pkgs} }tmux"
+  want_pkgs
   # shellcheck disable=SC2086 # pkgs is a short list of fixed names that must split into words
   case "${pm}" in
   apt-get)
@@ -275,12 +300,31 @@ check_tmux_release() {
 preflight() {
   find_missing
   if [ -n "${missing_names}" ]; then
-    say_missing "ℹ️ " 0
+    no_admin=0
     if ! find_installer; then
+      if [ "${no_admin}" = 1 ]; then
+        say_missing "❌" 0 >&2
+        say_ask_admin
+        exit 1
+      fi
       stop_with_lines
     fi
+    # Nobody to ask: print the lines once, as they always were.
+    if [ "${ASSUME_YES}" != "1" ] && ! open_terminal; then
+      stop_with_lines
+    fi
+    say_missing "ℹ️ " 0
     wanted="${missing_names}"
-    confirm "Install ${wanted} now?" || stop_with_lines
+    confirm "Install ${wanted} now?" || stop_with_lines 2
+    # Ask sudo ONCE, on its own terminal, whether this account may use it at all: a refusal ends here, with no second
+    # password question and nothing half installed. (With no terminal a failure means "no terminal", so it is not read.)
+    if [ "${elevate}" = "sudo" ] && open_terminal; then
+      echo '   $ sudo -v'
+      if ! sudo -v </dev/null; then
+        say_ask_admin
+        exit 1
+      fi
+    fi
     install_failed=0
     install_missing || install_failed=1
     # Look again whatever the manager said: it can report an unrelated error and still have installed both.
@@ -291,7 +335,7 @@ preflight() {
       else
         echo "❌ the install finished, but ${missing_names} still cannot be found." >&2
       fi
-      stop_with_lines
+      stop_with_lines 2
     fi
     if [ "${install_failed}" = 1 ]; then
       echo "ℹ️  the package manager reported an error, but ${wanted} is here, so the install goes on."
@@ -489,6 +533,7 @@ main() {
   # nothing is installed or edited and the lines are only printed.
   ASSUME_YES="${FY_INSTALL_YES:-0}"
   tty_open=0
+  no_admin=0
   installed_now=0
 
   # Where the release files come from. Only a test changes this.
