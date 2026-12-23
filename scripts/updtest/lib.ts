@@ -83,6 +83,7 @@ export function envFor(): Record<string, string> {
     FY_PORT: String(PORT),
     FY_URL: URL,
     LANG: 'C.UTF-8',
+    ...(process.env.UT_TERM === undefined ? {} : { TERM: process.env.UT_TERM }),
     FY_MODEL_CATALOG: 'off',
     FY_LOCAL_MODELS: 'off',
     FY_RELAY_DIRECTORY_ORIGIN: 'off',

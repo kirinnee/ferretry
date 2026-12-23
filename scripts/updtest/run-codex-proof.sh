@@ -5,7 +5,7 @@ set -u
 KEY=$1; NAME=${2:-cx-$1-$(date +%m%d-%H%M)}
 HERE=$(cd "$(dirname "$0")" && pwd)
 export UT_TREES=${UT_TREES:-/home/kirin/updtest}
-export UT_ROOT=$UT_TREES/runs/$NAME UT_FAKE_FROM=$KEY
+export UT_ROOT=$UT_TREES/runs/$NAME UT_FAKE_FROM=$KEY UT_TERM=${UT_TERM:-xterm-256color}
 [ -e "$UT_ROOT" ] && { echo "run folder exists: $UT_ROOT"; exit 2; }
 mkdir -p "$UT_ROOT"
 exec > >(tee "$UT_ROOT/report.txt") 2>&1
