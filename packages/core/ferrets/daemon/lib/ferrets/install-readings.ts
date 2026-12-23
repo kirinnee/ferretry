@@ -32,14 +32,16 @@ export interface InstallReadingsDeps {
 /**
  * Whether each harness is on this machine, as the LAST `discover()` said. Never awaited by a caller (never-block):
  * `discover()` may start the tool to ask its version (docs/harness-paths.md: "nothing is launched to find out" holds on
- * the request path), so a read answers from memory at once and, when it has no reading or a stale one, starts ONE
+ * the request path; {@link reread}, after an install, is the one call that waits), so a read answers from memory at once
+ * and, when it has no reading or a stale one, starts ONE
  * background `discover()` for that key. Nothing starts a read but a read: a daemon that nobody asks about its harnesses
  * runs none. A `discover()` that throws or outlives {@link INSTALL_DEADLINE_MS} is read as not installed (a late answer
  * is ignored), and only found/version/reason leave. The reason is the harness's own sentence and may itself name the binary's path (claude-code and codex do); the same sentence already reaches a `fleet.use` caller through `GET /v1/runtimes`.
  */
 export class InstallReadings {
   readonly #entries = new Map<string, Entry>();
-  readonly #running = new Set<string>();
+  /** The reading under way per key. A {@link reread} replaces it, and the replaced one's answer is dropped: it may predate the install. */
+  readonly #running = new Map<string, object>();
   readonly #deps: InstallReadingsDeps;
 
   constructor(deps: InstallReadingsDeps) {
@@ -50,22 +52,32 @@ export class InstallReadings {
     if (!this.#deps.keys().includes(key)) return undefined;
     const held = this.#entries.get(key);
     if (!this.#running.has(key) && (held === undefined || this.#deps.now() - held.at >= ttl(held.reading)))
-      this.#refresh(key);
+      void this.#refresh(key);
     return held?.reading;
   }
 
-  #refresh(key: string): void {
+  /** Reads `key` anew and answers when that reading is held (or its deadline passed): what an install just changed is seen at once. */
+  async reread(key: string): Promise<void> {
+    if (this.#deps.keys().includes(key)) await this.#refresh(key);
+  }
+
+  #refresh(key: string): Promise<void> {
     const harness = this.#deps.harness(key);
-    if (harness === undefined) return;
-    this.#running.add(key);
+    if (harness === undefined) return Promise.resolve();
+    const run = {};
+    this.#running.set(key, run);
+    const { promise: held, resolve: done } = Promise.withResolvers<void>();
     let settled = false;
     let cancel: (() => void) | undefined;
     const finish = (reading: HarnessInstallReading): void => {
       if (settled) return;
       settled = true;
       cancel?.();
-      this.#entries.set(key, { reading, at: this.#deps.now() });
-      this.#running.delete(key);
+      if (this.#running.get(key) === run) {
+        this.#entries.set(key, { reading, at: this.#deps.now() });
+        this.#running.delete(key);
+      }
+      done();
     };
     cancel = this.#deps.after?.(INSTALL_DEADLINE_MS, () =>
       finish({ found: false, reason: 'did not answer in time, so it is read as not installed' }),
@@ -82,6 +94,7 @@ export class InstallReadings {
           ),
         () => finish({ found: false, reason: 'could not be checked' }),
       );
+    return held;
   }
 }
 
