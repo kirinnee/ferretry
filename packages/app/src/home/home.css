@@ -329,12 +329,14 @@
 .fy-hm-ferret:hover {
   background: var(--hover-fill, var(--surface-2));
 }
+/* Two lines each before a cut: on a phone the END of a name or a step is often what tells two ferrets apart ("… with every column"). */
 .fy-hm-ferret__title,
 .fy-hm-ferret__sub {
-  display: block;
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 .fy-hm-ferret__title {
   font-size: var(--hm-row);

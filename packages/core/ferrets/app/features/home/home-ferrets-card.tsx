@@ -167,7 +167,8 @@ export function HomeFerretsCard({ client }: { readonly client: LiveFerretsClient
             line={row.line}
             title={row.title}
             to={ferretChatHref(daemon, row.ferret.id)}
-            when={sinceWords(row.ferret.stateAt, now, row.ferret.state)}
+            // Since when it WORKS is not since when it waits for an answer, so an asking ferret says no time here.
+            when={needing.has(row.ferret.id) ? '' : sinceWords(row.ferret.stateAt, now, row.ferret.state)}
           />
         ))}
       </ul>
