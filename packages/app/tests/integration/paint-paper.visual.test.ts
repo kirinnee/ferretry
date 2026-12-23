@@ -284,8 +284,11 @@ const statusShapes = async (): Promise<Record<string, string[]>> => {
     return await tab.evaluate(() => {
       const out: Record<string, Set<string>> = {};
       for (const wrapper of document.querySelectorAll<HTMLElement>("[data-sbar-session] [role='img']")) {
-        const style = getComputedStyle(wrapper.firstElementChild as HTMLElement);
+        const dot = wrapper.firstElementChild;
         const label = wrapper.getAttribute('aria-label') ?? '';
+        // other images in a row (a ring, an icon) are not status marks: a mark's words start with its class
+        if (!(dot instanceof HTMLElement) || !/^(active|waiting|finished)/u.test(label)) continue;
+        const style = getComputedStyle(dot);
         const kind = label.startsWith('active') ? 'working' : label.startsWith('waiting') ? 'waiting' : 'finished';
         const round = style.borderTopLeftRadius.includes('%') || Number.parseFloat(style.borderTopLeftRadius) > 3;
         const rotated = style.transform !== 'none' || style.rotate !== 'none';
