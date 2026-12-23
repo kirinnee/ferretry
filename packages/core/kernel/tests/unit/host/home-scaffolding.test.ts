@@ -1,0 +1,164 @@
+/**
+ * A first boot makes `config`, `state`, `state/kernel`, `run` and `logs` (and takes `run/daemon.lock`) BEFORE it writes
+ * `home.json`. A kill or a power loss in that few-ms window left a folder with no `home.json`, and the next boot refused
+ * it as "not empty" with the remedy "delete the folder". A home holding only that scaffolding is empty; anything else in
+ * it keeps the refusal. Real files in a temporary home, through the real probe and the real decision.
+ */
+import { afterEach, describe, expect, test } from 'bun:test';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { instantFromEpochMs } from '@ferretry/std';
+import { decideHome } from '../../../contract/home.ts';
+import { nodeFs } from '../../../host/adapters/node-fs.ts';
+import { openHome, probeHome } from '../../../host/home.ts';
+
+const roots: string[] = [];
+afterEach(async () => {
+  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
+});
+
+const fs = nodeFs(() => 'r');
+const NOW = instantFromEpochMs(Date.UTC(2026, 11, 23));
+const SCAFFOLDING = ['config', 'state', 'state/kernel', 'run', 'logs'];
+
+/** A home folder holding exactly the folders named (parents first), nothing else. */
+async function homeWith(folders: readonly string[]): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), 'fy-home-scaffold-'));
+  roots.push(root);
+  const home = join(root, 'home');
+  await mkdir(home, { mode: 0o700 });
+  for (const folder of folders) await mkdir(join(home, folder), { recursive: true, mode: 0o700 });
+  return home;
+}
+
+const decide = async (home: string) => decideHome(home, await probeHome(fs, home));
+
+describe('a home with nothing but our own scaffolding is empty', () => {
+  test('an empty folder and a missing one are created', async () => {
+    expect((await decide(await homeWith([]))).kind).toBe('create');
+    const home = await homeWith([]);
+    await rm(home, { recursive: true });
+    expect((await decide(home)).kind).toBe('create');
+  });
+
+  test('only the five scaffolding folders: created', async () => {
+    expect((await decide(await homeWith(SCAFFOLDING))).kind).toBe('create');
+  });
+
+  test('only some of them: created', async () => {
+    expect((await decide(await homeWith(['config', 'state']))).kind).toBe('create');
+    expect((await decide(await homeWith(['state/kernel']))).kind).toBe('create');
+  });
+
+  test('the home lock (run/daemon.lock) taken before them is ours too: created', async () => {
+    const home = await homeWith(['run']);
+    await writeFile(join(home, 'run/daemon.lock'), '');
+    expect((await decide(home)).kind).toBe('create');
+    const more = await homeWith(SCAFFOLDING);
+    await writeFile(join(more, 'run/daemon.lock'), '');
+    expect((await decide(more)).kind).toBe('create');
+  });
+
+  test('openHome on that home sets it up: home.json is written and the folders are kept', async () => {
+    const home = await homeWith(SCAFFOLDING);
+    const outcome = await openHome(fs, home, 'fyd 5.0.0', NOW);
+    expect(outcome.kind).toBe('ready');
+    expect(outcome.kind === 'ready' && outcome.created).toBe(true);
+    expect(JSON.parse(await readFile(join(home, 'home.json'), 'utf8')).format).toBe(1);
+    expect((await decide(home)).kind).toBe('start');
+  });
+});
+
+describe('anything else keeps the refusal', () => {
+  const refused = async (home: string) => {
+    const decision = await decide(home);
+    expect(decision.kind).toBe('refuse');
+    expect(decision.kind === 'refuse' && decision.found).toBe('not-empty-no-home-json');
+  };
+
+  test('scaffolding plus one file at the top', async () => {
+    const home = await homeWith(SCAFFOLDING);
+    await writeFile(join(home, 'notes.txt'), 'mine');
+    await refused(home);
+  });
+
+  test('a file inside a scaffolding folder (a log line, a config, a lock with the wrong name)', async () => {
+    for (const file of ['logs/fyd.log', 'config/machine.yaml', 'state/kernel/identity.json', 'run/daemon.pid']) {
+      const home = await homeWith(SCAFFOLDING);
+      await writeFile(join(home, file), 'x');
+      await refused(home);
+    }
+  });
+
+  test('a file named like a scaffolding folder, and a lock that is a folder', async () => {
+    const asFile = await homeWith(['state']);
+    await writeFile(join(asFile, 'config'), 'x');
+    await refused(asFile);
+    const asFolder = await homeWith(['run/daemon.lock']);
+    await refused(asFolder);
+  });
+
+  test('scaffolding plus an unknown folder, at the top or inside one', async () => {
+    const top = await homeWith([...SCAFFOLDING, 'cache']);
+    await refused(top);
+    const inside = await homeWith([...SCAFFOLDING, 'state/vault']);
+    await refused(inside);
+  });
+
+  test('a link in place of a folder, or in place of the lock', async () => {
+    const elsewhere = await homeWith([]);
+    const linked = await homeWith(['config', 'state']);
+    await symlink(elsewhere, join(linked, 'run'));
+    await refused(linked);
+    const lockLinked = await homeWith(['run']);
+    await symlink(join(elsewhere, 'x'), join(lockLinked, 'run/daemon.lock'));
+    await refused(lockLinked);
+  });
+
+  test('more than 200 entries is not scaffolding, however empty', async () => {
+    const home = await homeWith(['config']);
+    for (let n = 0; n < 201; n += 1) await mkdir(join(home, `config/d${n}`));
+    const probe = await probeHome(fs, home);
+    expect(probe.kind === 'no-home-json' && probe.entries).toBe('too-many');
+    await refused(home);
+  });
+
+  test('a refused home is left exactly as it was', async () => {
+    const home = await homeWith(SCAFFOLDING);
+    await writeFile(join(home, 'logs/fyd.log'), 'line\n');
+    const outcome = await openHome(fs, home, 'fyd 5.0.0', NOW);
+    expect(outcome.kind).toBe('refused');
+    expect(await readFile(join(home, 'logs/fyd.log'), 'utf8')).toBe('line\n');
+    await expect(readFile(join(home, 'home.json'))).rejects.toThrow();
+  });
+});
+
+describe('a home with a home.json is read as before', () => {
+  test('format 1 starts, whatever folders sit beside it', async () => {
+    const home = await homeWith(['config', 'cache']);
+    await writeFile(
+      join(home, 'home.json'),
+      JSON.stringify({ format: 1, createdBy: 'fyd 5.0.0', createdAt: '2026-12-23T09:00:00Z' }),
+    );
+    expect((await decide(home)).kind).toBe('start');
+  });
+});
+
+describe('decideHome on facts alone', () => {
+  const folder = (path: string) => ({ path, kind: 'directory' as const });
+  test('a probe that did not look (no entries) is a refusal, as before', () => {
+    expect(decideHome('/h', { kind: 'no-home-json' }).kind).toBe('refuse');
+  });
+  test('only our folders is empty; one file, link or unknown name is not', () => {
+    expect(decideHome('/h', { kind: 'no-home-json', entries: [folder('run'), folder('logs')] }).kind).toBe('create');
+    for (const entry of [
+      { path: 'notes', kind: 'file' as const },
+      { path: 'run', kind: 'link' as const },
+      { path: 'other', kind: 'other' as const },
+      folder('cache'),
+    ])
+      expect(decideHome('/h', { kind: 'no-home-json', entries: [folder('run'), entry] }).kind).toBe('refuse');
+    expect(decideHome('/h', { kind: 'no-home-json', entries: 'too-many' }).kind).toBe('refuse');
+  });
+});
