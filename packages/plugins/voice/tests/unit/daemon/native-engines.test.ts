@@ -829,7 +829,8 @@ describe('the voice host stops while the fast engine is installed', () => {
       const view = await engine.view();
       expect(view.state).toBe('ready');
       expect(view.runtime?.kind).toBe('native');
-      expect(view.runtime?.sentence).not.toContain('could not start');
+      // Nothing is said of the stop: the reasons stand in the detail, never in the sentence.
+      expect(view.runtime?.detail).toBe('The fast native engine runs on up to 4 threads.');
       for (const file of TARGET.files) expect(files.has(file.role)).toBe(true);
       expect(asked(requests)).toEqual([...calls]);
     });
