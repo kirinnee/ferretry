@@ -799,18 +799,32 @@ describe('Add runtime: a login that drives both CLIs', () => {
   const runsAt = (container: ParentNode): string | undefined =>
     harnessesOf(container).find(key => harnessRadio(container, key).checked);
 
-  it('is offered once, with a radio for each tool it drives', async () => {
+  it('is offered once, with a radio for each tool it drives, none chosen beforehand', async () => {
     const view = await mountHost({ data: DUAL_DATA });
     expect(await loginsOf(view.container)).toEqual(['Claude · personal', 'API key']);
     await pickLogin(view.container, 'deepseek', DUAL_DATA);
     expect(harnessesOf(view.container)).toEqual(['claude-code', 'codex']);
-    expect(runsAt(view.container)).toBe('claude-code');
+    expect(runsAt(view.container)).toBeUndefined();
+    expect(text(view.container, '[data-add-runtime-part="harness"] legend')).toBe('Harness: pick one');
+    // Nothing can be added until the person picked one.
+    expect(submit(view.container).disabled).toBe(true);
+    await click(view.container, '[data-add-runtime-harness="claude-code"] input');
+    expect(submit(view.container).disabled).toBe(false);
+  });
+
+  it('says under each harness what it is', async () => {
+    const view = await mountHost({ data: DUAL_DATA });
+    await pickLogin(view.container, 'deepseek', DUAL_DATA);
+    const about = (key: string) =>
+      text(view.container, `[data-add-runtime-harness="${key}"] [data-add-runtime-harness-about]`);
+    expect([about('claude-code'), about('codex')]).toEqual(['Anthropic’s coding agent.', 'OpenAI’s coding agent.']);
   });
 
   it('follows the harness chosen: the profiles that fit it, the name it is offered, and the harness it sends', async () => {
     const calls: Call[] = [];
     const view = await mountHost({ data: DUAL_DATA, calls, routes: STAGED_ROUTES(DUAL_DATA) });
     await pickLogin(view.container, 'deepseek', DUAL_DATA);
+    await click(view.container, '[data-add-runtime-harness="claude-code"] input');
     expect(view.container.querySelector('[data-add-runtime-more]'), 'one profile fits Claude Code').toBeNull();
     expect(nameInput(view.container).value).toBe('API key');
     await click(view.container, '[data-add-runtime-harness="codex"] input');
@@ -825,7 +839,7 @@ describe('Add runtime: a login that drives both CLIs', () => {
     ]);
   });
 
-  it('opens a login whose only runtime Ferretry made on another tool, and picking Claude Code there is not called a duplicate', async () => {
+  it('chooses nothing on a login that has a runtime already, and picking Claude Code there is not called a duplicate', async () => {
     const made = runtime({
       name: 'claude-deepseek',
       harness: 'claude-code',
@@ -843,20 +857,20 @@ describe('Add runtime: a login that drives both CLIs', () => {
         },
         made,
       );
-    // Ferretry made the Claude Code runtime itself, and it runs Claude Code: the form opens on the tool still missing.
+    // Ferretry made the Claude Code runtime itself, and it runs Claude Code.
     const view = await mountHost({ data: derived(false) });
     await pickLogin(view.container, 'deepseek', derived(false));
-    expect(runsAt(view.container)).toBe('codex');
+    expect(runsAt(view.container)).toBeUndefined();
     await click(view.container, '[data-add-runtime-harness="claude-code"] input');
     expect(runsAt(view.container)).toBe('claude-code');
     expect(nameInput(view.container).value).not.toBe('');
     expect(view.container.querySelector('[data-add-runtime-duplicate]')).toBeNull();
     expect(submit(view.container).disabled).toBe(false);
 
-    // The same runtime made by the person is a runtime they have: the form opens on the tool it does not run yet.
+    // The same runtime made by the person.
     const own = await mountHost({ data: derived(true) });
     await pickLogin(own.container, 'deepseek', derived(true));
-    expect(runsAt(own.container)).toBe('codex');
+    expect(runsAt(own.container)).toBeUndefined();
   });
 
   it('draws one harness, and no choice, for a login that drives one CLI', async () => {
