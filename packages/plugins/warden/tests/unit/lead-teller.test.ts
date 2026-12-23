@@ -1849,6 +1849,19 @@ describe('a report that falls back to the owner keeps the reason and the way out
     should(h.notes.at(-1)?.sourceRef).startWith('warden-stopped.cannot_move.');
   });
 
+  it('should keep a move report pending when the list fails or cannot tell', async () => {
+    for (const answer of [
+      async (): Promise<boolean> => Promise.reject(new Error('the list could not be written')),
+      async (): Promise<boolean | undefined> => undefined,
+    ]) {
+      const h = harness([view({ id: 'child', status: 'stopped' })]);
+      h.ports.noteMove = answer;
+      should(await h.tell(request({ cause: REFUSED, causeKey: 'refused' }))).equal('unsent');
+      should(Object.values(h.stored())[0]?.pending).equal(true);
+      should(h.notes).have.length(0);
+    }
+  });
+
   it('should keep a move report pending while the roster is not complete, and call the ferret gone only when it is', async () => {
     const unsure = harness([]);
     unsure.ports.noteMove = async () => false;
