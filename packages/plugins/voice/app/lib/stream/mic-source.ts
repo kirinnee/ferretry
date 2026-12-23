@@ -67,8 +67,12 @@ const LATE_S = 0.1;
 const STALE_S = 5;
 /** No block this long after the start, while the audio context runs: the worklet is given up for today's reader. */
 const FIRST_BLOCK_MS = 1_000;
-/** What is blanked after an Unmute or a reopen, in audio seconds: one block, as the first block after it always was. */
-const AFTER_MS = (BLOCK / STREAM_SAMPLE_RATE) * 1_000;
+/**
+ * What is blanked after an Unmute or a reopen, on top of everything captured before it: a block that BEGAN less than this after the
+ * call is zeros. The context's clock the call reads can be a render quantum (about 3 ms) behind the real moment, so the margin is
+ * several of them; the first block after an Unmute is blank by this rule exactly as it always was.
+ */
+const AFTER_MS = 20;
 
 /** Where the build put the worklet's script; the page's entry (`app/index.ts`) gives a loader for `mic-worklet-assets.ts`. */
 let workletUrlLoader: (() => Promise<string>) | undefined;
@@ -153,13 +157,15 @@ export function browserMic(
   let localSpans: { from: number; to: number }[] = [];
   /** The capture context's own clock, which a worklet block's time is on. */
   const audioNow = (): number => context?.currentTime ?? 0;
-  const setLocal = (value: boolean): void => {
+  /** The audio time a `release` was asked at: the page's own voice was over then, however long the queued release takes to run. */
+  let releaseAt = 0;
+  const setLocal = (value: boolean, at = audioNow()): void => {
     if (value === localOnly) return;
     localOnly = value;
-    if (value) localSpans.push({ from: audioNow(), to: Number.POSITIVE_INFINITY });
+    if (value) localSpans.push({ from: at, to: Number.POSITIVE_INFINITY });
     else {
       const last = localSpans.at(-1);
-      if (last !== undefined) last.to = audioNow();
+      if (last !== undefined) last.to = at;
       localSpans = localSpans.filter(span => span.to > audioNow() - STALE_S - 1);
     }
   };
@@ -310,6 +316,7 @@ export function browserMic(
       if (releasing || !localOnly) return;
       releasing = true;
       afterRelease = false;
+      releaseAt = audioNow();
       queueRelease();
     },
     setMuted(next) {
@@ -399,7 +406,7 @@ export function browserMic(
         encoding = encoding.then(() => {
           const burst = kept;
           kept = [];
-          setLocal(afterRelease);
+          setLocal(afterRelease, afterRelease ? audioNow() : releaseAt);
           releasing = false;
           if (wanted !== generation || muted) return;
           // The kept sound goes first, in the order it was heard; live audio follows it.
@@ -520,7 +527,8 @@ export function browserMic(
             // The canceller counts back two blocks from the playback time to find where the block began: hand it the block's own time.
             end - length / captureContext.sampleRate + (2 * length) / STREAM_SAMPLE_RATE,
             {
-              mutedAtCapture: muted || straddles || startAt < silenceUntil,
+              // Everything before the Unmute (and a moment after) is zeros whenever it comes: the block's own time decides, not the order.
+              mutedAtCapture: muted || startAt < silenceUntil,
               localAtCapture: localSpans.some(span => startAt < span.to && end > span.from),
               // What was playing, and where the reply's sound was, belong to the moment of capture: a late block cannot say.
               heard: late ? false : heardNow(),

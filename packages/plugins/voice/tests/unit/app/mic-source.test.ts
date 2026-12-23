@@ -142,7 +142,7 @@ function fake(sampleRate: number, reader: Reader = READER): Fake {
   const context = {
     sampleRate,
     currentTime: 0,
-    state: 'running',
+    state: 'running' as string,
     audioWorklet:
       reader === 'worklet'
         ? {
@@ -280,6 +280,7 @@ function fake(sampleRate: number, reader: Reader = READER): Fake {
     page,
     show: visible => {
       page.visible = visible;
+      context.state = visible ? 'running' : 'suspended'; // a hidden page's audio context is not running
       for (const run of [...visibility]) run();
     },
     advance: ms => {
