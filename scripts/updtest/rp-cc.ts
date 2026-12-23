@@ -432,7 +432,33 @@ for (const row of ROWS.filter(r => /^f/.test(r))) {
   if (row === 'f1') await clearFlow('F1', 'none');
   if (row === 'f2r') await clearFlow('F2R', 'restart');
   if (row === 'f2m') await clearFlow('F2M', 'move');
-  if (row === 'f4') await clearFlow('F4', 'resume');
+  if (row === 'f4old') await clearFlow('F4', 'resume');
+  if (row === 'f4') {
+    const m = (n: string): string => 'MK-F4' + n;
+    const id = await startCC('F4', m('a') + ' first'); const lineage = startLineage(id);
+    out('  ferret ' + id + '; reply a: ' + await waitReply(id, m('a'), 60));
+    out('  ' + send(id, m('b') + ' second') + '; reply b: ' + await waitReply(id, m('b'), 60));
+    const oldId = await recConv(id); out('  the OLD conversation (record before /clear): ' + oldId.slice(0, 8));
+    out('  typed /clear: ' + await typePane(id, '/clear')); await sleep(12000);
+    out('  after /clear + the rig line: record ' + (await recConv(id)).slice(0, 8) + '; journal: ' + journalOf(id));
+    out('  typed /resume of the OLD conversation: ' + await typePane(id, '/resume ' + oldId)); await sleep(12000);
+    await fsnap(id, 'F4 after /resume of the old one', ['MK-F4a', 'MK-F4b', 'MK-F4x']);
+    const turnFiles = (): string[] => Bun.spawnSync(['find', HOME, '-path', '*' + id + '*', '-name', 'turn-*.md'], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => l !== '').map(p => p.split('/').pop() ?? '').sort();
+    const before = new Set(turnFiles());
+    const t0 = Date.now(); out('  fy send ONE message ' + m('x') + ' at ' + hhmmss() + ' UTC: ' + send(id, m('x') + ' one message'));
+    const nWatch = Number(process.env.UT_WATCH_S ?? '300');
+    for (let t = 0; t <= nWatch; t += 15) {
+      while (Date.now() - t0 < t * 1000) await sleep(200);
+      const newTurn = turnFiles().filter(x => !before.has(x));
+      const scroll = Bun.spawnSync(['tmux', '-S', paneOf(id)?.sock ?? '', 'capture-pane', '-p', '-S', '-3000', '-t', paneOf(id)?.target ?? ''], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString();
+      const typed = newTurn.length === 0 ? -1 : newTurn.reduce((a, n) => a + countIn(scroll.replace(/\s+/g, ''), n.replace(/\s+/g, '')), 0);
+      const asked = reqs.filter(r => r.k === 0 && !r.nested && r.prompt.includes(m('x'))).length;
+      const q = fy(TREE, ['queue', id]); const tr = transcriptOf(id);
+      out('  [F4 watch +' + String(t).padStart(3) + 's] record ' + (await recConv(id)).slice(0, 8) + ' state=' + (await record(id)).state + '; new turn files ' + JSON.stringify(newTurn) + '; typed text seen in the pane scrollback x' + typed + '; model asked for it (new-prompt requests) x' + asked + '; transcript: reply x' + countIn(tr, 'REPLY(' + m('x') + ')') + ' of ' + chatMessages(id) + '; fy queue: ' + (q.out + q.err).replace(/\s+/g, ' ').slice(0, 140));
+    }
+    await fsnap(id, 'F4 after the 5 minute watch', ['MK-F4a', 'MK-F4b', 'MK-F4x']);
+    lineage.stop();
+  }
   if (row === 'f5s') { out('  F5: the line names a made-up STRANGER id'); await clearFlow('F5S', 'none', { mode: 'stranger' }); }
   if (row === 'f5o') {
     out('  F5: the line names ANOTHER ferret\'s conversation');
