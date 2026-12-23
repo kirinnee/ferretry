@@ -105,6 +105,7 @@ const rig = () => {
     createMic,
     streams,
     open: async () => {
+      await interact(flush);
       await interact(() => streams.at(-1)?.listeners.onOpen?.());
       await interact(flush);
     },
@@ -148,12 +149,12 @@ const call = async (r: ReturnType<typeof rig>) => {
   return store;
 };
 
-type Up = { control: ReturnType<typeof sentUnit>['control']; sound: boolean };
-const SILENT: Up[] = [
+type Up = ReturnType<ReturnType<typeof rig>['up']>;
+const SILENT: Up = [
   { control: 'muted', sound: false },
   { control: 'none', sound: false },
 ];
-const LIVE: Up[] = [
+const LIVE: Up = [
   { control: 'none', sound: true },
   { control: 'none', sound: true },
 ];
