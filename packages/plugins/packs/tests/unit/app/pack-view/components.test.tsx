@@ -29,6 +29,8 @@ const { LastReported } = await import('../../../../app/features/pack-tree/last-r
 const { StateLog } = await import('../../../../app/features/pack-tree/state-log.tsx');
 const { DetailsBody } = await import('../../../../app/features/pack-graph/pack-details.tsx');
 const { PackCard } = await import('../../../../app/features/pack-graph/pack-card.tsx');
+const { CardActionsContext } = await import('../../../../app/features/pack-graph/helper-card.tsx');
+const cardActions = { hrefOf: () => undefined, open: () => {}, toggle: () => {}, report: () => {}, select: () => {} };
 const { createPanel } = await import('../../../../app/views/pack-panel.tsx');
 const { createPanel: createRowPanel } = await import('../../../../app/views/pack-row-panel.tsx');
 
@@ -259,11 +261,19 @@ describe('last reported and state changes', () => {
 
 describe('the last line of a narrow card', () => {
   it('says "9 turns · 3.8M · 81%" in short words on screen and the full words for a screen reader', async () => {
-    view = await mount(<PackCard here={false} member={mockupPack().rows[0] as PackRow} narrow />);
+    view = await mount(
+      <CardActionsContext.Provider value={cardActions}>
+        <PackCard here={false} member={mockupPack().rows[0] as PackRow} narrow />
+      </CardActionsContext.Provider>,
+    );
     const line = view.container.querySelector('.fy-tc-l4') as HTMLElement;
     expect(line.querySelector('[aria-hidden="true"]')?.textContent).toMatch(/^\d+ turns? · [\d.]+[kM]? · \d+%$/);
     expect(line.querySelector('.fy-tc-sr')?.textContent).toMatch(/tokens · \d+% context$/);
-    await view.render(<PackCard here={false} member={mockupPack().rows[0] as PackRow} narrow={false} />);
+    await view.render(
+      <CardActionsContext.Provider value={cardActions}>
+        <PackCard here={false} member={mockupPack().rows[0] as PackRow} narrow={false} />
+      </CardActionsContext.Provider>,
+    );
     expect(view.container.querySelector('.fy-tc-l4')?.textContent).toMatch(/tokens · \d+% context$/);
     expect(view.container.querySelector('.fy-tc-sr')).toBeNull();
   });
