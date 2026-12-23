@@ -7,7 +7,7 @@ import { CaptureFields, type CaptureRect, type CaptureScan } from './fields.ts';
 import { CapturePixels } from './pixels.ts';
 import { CaptureValues } from './values.ts';
 import { CaptureFrameWindow } from './frame-window.ts';
-import { PictureCover } from '../adapters/picture-cover.ts';
+import { PictureCover } from './cover.ts';
 import { PictureWatch } from './picture-watch.ts';
 
 export interface CaptureFrameEvent {

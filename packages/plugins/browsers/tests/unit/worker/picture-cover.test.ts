@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { CDPSession } from 'playwright-core';
-import { PictureCover } from '../../../daemon/worker/adapters/picture-cover.ts';
+import { PictureCover } from '../../../daemon/worker/capture/cover.ts';
 import { PictureWatch } from '../../../daemon/worker/capture/picture-watch.ts';
 
 const VALUE = 'synthetic-known-value-551';

@@ -36,8 +36,10 @@ const PLACE = `function (ms, ...nodes) {
     if (getComputedStyle(element).opacity !== '0') hide({ clipPath: ['${CLIP}', '${CLIP}'] });
     return cover;
   });
-  // The animations end by themselves, but not on a page that paused them.
-  setTimeout(() => { for (const { animations } of covers) for (const each of animations) each.cancel(); }, ms);
+  // The covers end by themselves, but not on a page that paused them: this one is on no element, so the page cannot find it.
+  const end = new Animation(new KeyframeEffect(null, null, ms));
+  end.onfinish = () => { for (const { animations } of covers) for (const each of animations) each.cancel(); };
+  end.play();
   return covers;
 }`;
 const HOLDS = `function () {
