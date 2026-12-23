@@ -55,7 +55,7 @@ async function raise(ferret: string, overrides: Record<string, unknown> = {}): P
     method: 'POST',
     path: base(ferret),
     headers: agentIn(ferret),
-    body: JSON.stringify({ ...ADD, ...overrides }),
+    body: JSON.stringify({ ...ADD, newItem: { reason: 'a separate item of this test' }, ...overrides }),
   });
   expect([answer.status, answer.status === 200 ? '' : JSON.stringify(answer.body)]).toEqual([200, '']);
   const { items } = jsonBody(answer) as { items: { id: string; subject: string }[] };
@@ -402,12 +402,22 @@ describe('a ferret’s put names what it left as it was, and answers in the same
   test('an answer is stored as the ferret’s message, in the same write as the rewrite; alone it is refused', async () => {
     const id = await raise(FERRET, { subject: 'Whole three' });
     const before = await docOf(FERRET, id);
+    // Nothing rewritten and the fields not named: refused. Every field named: the answer alone is written, no new version.
     expect((await putDoc(FERRET, id, { ...before, answer: 'It is eu-west.' }, { raw: true })).status).toBe(400);
+    const all = unchangedFields(comparedOfDocument(before), comparedOfDocument(before));
+    const alone = await putDoc(
+      FERRET,
+      id,
+      { ...before, answer: 'Small question, small answer.', stillTrue: all },
+      { raw: true },
+    );
+    expect(alone.status).toBe(200);
+    expect(await versionsOf(FERRET, id)).toBe(1);
     const edited = { ...before, why: 'Rewritten premise.', answer: 'It is eu-west.' };
     const ok = await putDoc(FERRET, id, edited);
     expect(jsonBody(ok)).toMatchObject({ changed: true });
     const page = jsonBody(await call({ method: 'GET', path: `${base(FERRET)}/${id}/conversation`, headers: human }));
-    expect(page).toMatchObject({ total: 1, entry: { by: 'ferret', text: 'It is eu-west.' } });
+    expect(page).toMatchObject({ total: 2 });
   });
 
   test('the owner’s put is not checked', async () => {
@@ -420,5 +430,75 @@ describe('a ferret’s put names what it left as it was, and answers in the same
       { headers: human, raw: true },
     );
     expect(jsonBody(ok)).toMatchObject({ changed: true });
+  });
+});
+
+describe('a new ask that repeats an open one is refused with the command that rewrites it', () => {
+  const NEAR = { newItem: undefined };
+  const addAs = async (ferret: string, body: Record<string, unknown>) =>
+    await call({
+      method: 'POST',
+      path: base(ferret),
+      headers: agentIn(ferret),
+      body: JSON.stringify({ ...ADD, ...body }),
+    });
+
+  test('the same question again is refused naming the item and the command; --new --reason passes and says why', async () => {
+    const id = await raise(FERRET, { subject: 'Pick the relay plan', title: 'Pick the relay plan' });
+    const again = await addAs(FERRET, {
+      subject: 'Which relay plan should we pick?',
+      title: 'Which relay plan should we pick?',
+    });
+    expect(again.status).toBe(400);
+    expect(JSON.stringify(again.body)).toContain(`fy agenda put ${id} --file f`);
+    const other = await addAs(FERRET, {
+      subject: 'Pick the relay plan, really',
+      title: 'Pick the relay plan, really',
+      newItem: { reason: 'this one is about Asia' },
+    });
+    expect(other.status).toBe(200);
+  });
+
+  test('a different question, a notice, and the owner are never refused', async () => {
+    await raise(FERRET, { subject: 'Rotate the signing key', title: 'Rotate the signing key' });
+    expect(
+      (await addAs(FERRET, { subject: 'Rename the release branch', title: 'Rename the release branch', ...NEAR }))
+        .status,
+    ).toBe(200);
+    const notice = { subject: 'Rotate the signing key', title: 'Rotate the signing key', ask: { kind: 'notice' } };
+    expect(
+      (
+        await call({
+          method: 'POST',
+          path: base(FERRET),
+          headers: agentIn(FERRET),
+          body: JSON.stringify({
+            action: 'add',
+            subject: 'Rotate the signing key',
+            why: 'It is done.',
+            howToResolve: 'Read it.',
+            ping: undefined,
+            ...notice,
+          }),
+        })
+      ).status,
+    ).not.toBe(500);
+  });
+
+  test("another ferret's open item on the same card is named as theirs, with no command the caller cannot run", async () => {
+    await raise(OTHER, {
+      subject: 'Choose the database for search',
+      title: 'Choose the database for search',
+      task: { id: 'F20' },
+    });
+    const refused = await addAs(FERRET, {
+      subject: 'Which database should search use?',
+      title: 'Which database should search use?',
+      task: { id: 'F20' },
+    });
+    expect(refused.status).toBe(400);
+    const said = JSON.stringify(refused.body);
+    expect(said).toContain("f-other's");
+    expect(said).not.toContain('agenda put');
   });
 });

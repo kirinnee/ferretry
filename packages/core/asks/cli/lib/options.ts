@@ -25,6 +25,10 @@ export interface AgendaAddOptions
   readonly bodyFile?: string;
   /** `--offer-close`: the owner's tap may also close the task the item belongs to. */
   readonly offerClose?: boolean;
+  /** `--new`: this is a different question from a near open item; needs `--reason`. */
+  readonly newItem?: boolean;
+  /** `--reason`: why it is different (with `--new`). */
+  readonly reason?: string;
 }
 
 /** Flags that resolve an item. */

@@ -75,6 +75,7 @@ import { readDocument } from '../document.ts';
 import type { AsksService } from '../service.ts';
 import { type AsksStorePort, unwrap } from '../store/ports.ts';
 import { planAskRow } from '../store/queries.ts';
+import type { NearCandidate } from '../near.ts';
 import { type AskDb, idNumber, idText, waitingOf } from '../store/rows.ts';
 import { insertMessage } from '../store/statements.ts';
 import {
@@ -223,6 +224,15 @@ export class TopicsService {
     };
     this.#fits(write);
     return await this.#created(by, requestId, digestOf('topic.create', parsed), write, who, { raiseKey });
+  }
+
+  /** The open topics `by` raised (index `asks_raiser`), newest first, at most 50: what a near check compares a new topic with. */
+  async nearTopics(by: string): Promise<readonly NearCandidate[]> {
+    const rows = await this.deps.store.rows<{ id: number; title: string; why: string; raiser: string }>({
+      sql: "SELECT id, title, why, raiser FROM asks WHERE raiser = ? AND state = 'open' AND kind = 'topic' ORDER BY id DESC LIMIT 50",
+      params: [by],
+    });
+    return rows.map(row => ({ id: idText(row.id), title: row.title, ask: row.why, from: row.raiser, card: undefined }));
   }
 
   /** Creates an agenda on a topic: the topic must exist and be open, and the writer is the owner, the topic's lead or the topic's own raiser. */
