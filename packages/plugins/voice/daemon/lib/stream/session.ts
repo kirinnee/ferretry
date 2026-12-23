@@ -650,7 +650,7 @@ export class VoiceStream implements SocketHandler {
     if (lone === 'drop') {
       // Kept for "That was me", with the lock's evidence when the lock was holding this very turn.
       if (other === SHORT_HOLD) this.speaker.expireHold(turn, text);
-      else this.speaker.keepEchoed(turn, text);
+      else this.speaker.keepUnsent(turn, text);
       this.setWords(text, true);
       this.settle({ turn, outcome: 'dropped', code: SPEAKER_DROP_CODES.unsure });
       if (tapped) {
