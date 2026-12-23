@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   launchModelEnvironment,
+  launchStartModel,
   presetElsewhere,
   readsAnotherCatalog,
   resumedModel,
@@ -108,6 +109,28 @@ describe('launchModelEnvironment', () => {
     ).toBeUndefined();
     expect(launchModelEnvironment({ ...DEEPSEEK, kind: 'codex', launchEnv: { DEEPSEEK_HOME: 'x' } })).toBeUndefined();
     expect(launchModelEnvironment({ ...DEEPSEEK, modelCatalog: undefined })).toBeUndefined();
+  });
+});
+
+describe('launchStartModel', () => {
+  const CLAUDE = {
+    kind: 'claude' as const,
+    defaultModel: 'claude-opus-5-6',
+    secretEnv: {},
+    modelCatalog: { id: 'anthropic', label: 'Claude', customIds: false },
+  };
+  test('names the default the picker shows, or what the person asked for more exactly', () => {
+    expect(launchStartModel(CLAUDE)).toBe('claude-opus-5-6');
+    expect(launchStartModel({ ...CLAUDE, launchEnv: { ANTHROPIC_MODEL: 'claude-opus-5-6[1m]' } })).toBe(
+      'claude-opus-5-6[1m]',
+    );
+  });
+  test('names nothing on another company, on a cloud, with no list, and where the model is a secret', () => {
+    expect(launchStartModel(DEEPSEEK)).toBeUndefined();
+    expect(launchStartModel({ ...CLAUDE, launchEnv: { CLAUDE_CODE_USE_BEDROCK: '1' } })).toBeUndefined();
+    expect(launchStartModel({ ...CLAUDE, modelCatalog: undefined })).toBeUndefined();
+    expect(launchStartModel({ ...CLAUDE, defaultModel: null })).toBeUndefined();
+    expect(launchStartModel({ ...CLAUDE, secretEnv: { ANTHROPIC_MODEL: '${secret:M}' } })).toBeUndefined();
   });
 });
 

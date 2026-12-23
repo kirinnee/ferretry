@@ -19,8 +19,9 @@
  * Pure.
  */
 import type { LocalModels } from '@ferretry/plugin-logins/contract';
-import { displayNameOf } from '../harness-kind.ts';
-import type { ResolvedModelSet } from '../account/layering.ts';
+import { displayNameOf, signInCatalogOf } from '../harness-kind.ts';
+import { builtinProfileName } from '../account/builtin-autonomous.ts';
+import type { ResolvedModelSet, ResolvedProfile } from '../account/layering.ts';
 import type { Credential } from '../account/schema.ts';
 import type { HarnessKind } from '../manifest.ts';
 import { loginModelCatalog, type ModelCatalogSources } from './catalog.ts';
@@ -33,7 +34,11 @@ import {
   catalogTierEnvironment,
   type ModelCatalog,
   type ModelTier,
+  slotModelId,
 } from './schema.ts';
+
+/** A `[1m]`-style selector at the end of a model name. */
+const WINDOW_SELECTOR = /\[[^\]]*\]$/u;
 
 /** One model a runtime offers. `id` is the value the CLI is handed (with a context suffix). */
 interface RuntimeModelEntry {
@@ -67,6 +72,11 @@ export interface RuntimeModels {
   readonly models: readonly RuntimeModelEntry[];
   /** What the runtime launches with; `undefined` when it can use none of them. */
   readonly default: string | undefined;
+  /**
+   * The model the person asked for when {@link default} could not be it: one the catalog does not know, or one this login cannot
+   * use. A start names THIS one, so it runs as asked or is refused, and is never swapped for another without a word.
+   */
+  readonly asked?: string;
   /** The variables the catalog pins for this runtime, to be laid over the login's. */
   readonly env: Readonly<Record<string, string>>;
   /** What the last read of the local server found, when this catalog detects one and it was read. */
@@ -76,6 +86,8 @@ export interface RuntimeModels {
 export interface RuntimeModelsInput {
   readonly harness: HarnessKind;
   readonly modelSet: ResolvedModelSet | undefined;
+  /** The `model` of the harness settings the profile gives the runtime, when they name one. */
+  readonly settingsModel?: string;
   readonly catalog?: ModelCatalog;
   /** Variables the login's preset declares as the person's: a catalog pin never replaces them. */
   readonly personOwned?: ReadonlySet<string>;
@@ -157,6 +169,14 @@ export function noModelReason(
     : undefined;
 }
 
+/** The `model` a profile's harness settings name, as `runtimeModels` takes it. */
+export const settingsModelOf = (
+  resolved: Pick<ResolvedProfile, 'settings'> | undefined,
+): { readonly settingsModel?: string } => {
+  const model = resolved?.settings.value.model;
+  return typeof model === 'string' && model !== '' ? { settingsModel: model } : {};
+};
+
 /** The runtime's models, default and pinned variables (module doc). */
 export function runtimeModels(input: RuntimeModelsInput): RuntimeModels {
   const half = input.catalog === undefined ? undefined : catalogHalf(input.catalog, input.harness);
@@ -168,12 +188,25 @@ export function runtimeModels(input: RuntimeModelsInput): RuntimeModels {
     input.local,
   );
   const isAvailable = (value: string) => models.some(model => model.id === value && model.available);
-  const declared =
-    input.modelSet?.source === 'model-set' ? catalogModelFor(half, input.modelSet.declaredDefault) : undefined;
+  // WHICH DEFAULT WINS: the model set the person chose for this runtime, then the `model` in their own harness settings, then
+  // the model set Ferretry ships. The picker shows the winner and a start with no model runs on it: one answer for both.
+  const set = input.modelSet?.source === 'model-set' ? input.modelSet : undefined;
+  // Only on the harness maker's own models, and only Claude Code (the one half with tiers): a Claude name in the person's
+  // settings means nothing to another company, whose own default stands as before.
+  const own = half.tiers !== undefined && input.catalog.id === signInCatalogOf(input.harness);
+  const shipped = set === undefined || set.layer?.name === builtinProfileName(input.harness);
+  const asked = own ? ((shipped ? undefined : set.declaredDefault) ?? input.settingsModel) : undefined;
+  const known = asked === undefined ? undefined : catalogModelFor(half, asked);
+  const declared = known ?? (set === undefined ? undefined : catalogModelFor(half, set.declaredDefault));
   const preferred = [declared, catalogDefault(half)].flatMap(model =>
     model === undefined ? [] : [catalogModelValue(model)],
   );
   const chosen = preferred.find(isAvailable) ?? models.find(model => model.available)?.id;
+  // A `[1m]` the person wrote is kept: the list names the bare model, and the longer window is theirs to ask for.
+  const askedValue =
+    asked === undefined || known === undefined
+      ? asked
+      : `${slotModelId(catalogModelValue(known))}${WINDOW_SELECTOR.exec(asked)?.[0] ?? known.suffix ?? ''}`;
   const personOwned = input.personOwned ?? new Set<string>();
   const { catalog } = input;
   return {
@@ -187,6 +220,7 @@ export function runtimeModels(input: RuntimeModelsInput): RuntimeModels {
     },
     models,
     default: chosen,
+    ...(askedValue === undefined || askedValue === chosen ? {} : { asked: askedValue }),
     env: Object.fromEntries(
       Object.entries(catalogTierEnvironment(half)).filter(([variable]) => !personOwned.has(variable)),
     ),

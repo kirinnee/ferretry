@@ -217,6 +217,15 @@ describe('homeText', () => {
       should(overlayOf({})).not.have.property('autoCompactWindow');
     });
 
+    it('writes a model part as the home’s own `model`, over the settings items, and never into the overlay a project cannot beat', () => {
+      const settings = new Map([['mine', { settings: { model: 'opus[1m]', cleanupPeriodDays: 9 } }]]) as never;
+      const text = homeText({ ...base, settings, parts: [{ kind: 'model', model: 'claude-opus-5-6[1m]' }] });
+      should(JSON.parse(text.settings)).match({ model: 'claude-opus-5-6[1m]', cleanupPeriodDays: 9 });
+      should(JSON.parse(text.overlay)).not.have.property('model');
+      // With no part (a resume, another company's key) the person's own settings stand as they are.
+      should(JSON.parse(homeText({ ...base, settings, parts: [] }).settings).model).equal('opus[1m]');
+    });
+
     it('carries fast mode and the compaction trigger together in the one overlay, and into no other file; env parts are not in it', () => {
       const text = homeText({
         ...base,

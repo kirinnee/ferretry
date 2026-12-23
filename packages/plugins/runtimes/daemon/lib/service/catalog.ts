@@ -77,7 +77,7 @@ import { MIN_SECRET_VALUE_LENGTH } from '@ferretry/core-vault/contract';
 import { WITHHELD_WORDS_TEXT } from '../../../contract/index.ts';
 import { fastSupportOf, harnessKey, scopeKey } from './foreign.ts';
 import { loginModelCatalog, type ModelCatalogSources } from '../models/catalog.ts';
-import { noModelReason, runtimeModels } from '../models/runtime.ts';
+import { noModelReason, runtimeModels, settingsModelOf } from '../models/runtime.ts';
 import { runtimeDisabledView } from './disabled-view.ts';
 import { resolvedEntries } from './resolved-view.ts';
 import {
@@ -1227,6 +1227,7 @@ function modelsView(
   const derived = runtimeModels({
     harness,
     modelSet: resolved?.modelSet,
+    ...settingsModelOf(resolved),
     ...loginModelCatalog(credential, harness, sources),
   });
   if (derived.catalog === undefined) return {};

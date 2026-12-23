@@ -346,6 +346,40 @@ describe('LaunchGate.parts: the models a key login’s Claude asks for', () => {
   });
 });
 
+describe('LaunchGate: the model a new Claude ferret starts on when nobody names one', () => {
+  const STARTS = { ...FACTS, startModel: 'claude-opus-5-6[1m]' };
+  const modelParts = async (facts: typeof FACTS, asked: Partial<StartDecideInput>, launched: Partial<LaunchSpec>) => {
+    const checked = gate(facts);
+    should(await checked.decide(input(asked))).eql({ allow: true });
+    return (await checked.parts.parts(spec(launched))).filter(part => part.kind === 'model');
+  };
+
+  it('should name the runtime’s default for a new ferret, a helper’s from the helper’s own runtime', async () => {
+    should(await modelParts(STARTS, {}, {})).eql([{ kind: 'model', model: 'claude-opus-5-6[1m]' }]);
+    should(await modelParts({ ...STARTS, startModel: 'claude-haiku-5-5' } as typeof FACTS, { by: 'ferret' }, {})).eql([
+      { kind: 'model', model: 'claude-haiku-5-5' },
+    ]);
+  });
+
+  it('should name nothing where a model was picked, and nothing for a conversation that goes on', async () => {
+    for (const by of ['owner', 'ferret', 'warden'] as const)
+      should(await modelParts(STARTS, { by, model: 'claude-haiku-5-5' }, { model: 'claude-haiku-5-5' })).be.empty();
+    should(await modelParts(STARTS, { by: 'resume' }, { harnessConversation: 'c1' } as Partial<LaunchSpec>)).be.empty();
+    should(await modelParts(FACTS, {}, {})).be.empty();
+  });
+
+  it('should refuse a start whose own model this login cannot use, and only that start', async () => {
+    const gone = gate({ ...STARTS, startModelGone: 'Haiku 5.5' } as typeof FACTS);
+    should(await gone.decide(input())).eql({
+      allow: false,
+      reason:
+        'runtime work was not started: its model Haiku 5.5 is not available on this login; pick another model for this ferret, or change the runtime’s default',
+    });
+    should(await gone.decide(input({ model: 'claude-opus-5-6' }))).eql({ allow: true });
+    should(await gone.decide(input({ by: 'resume' }))).eql({ allow: true });
+  });
+});
+
 describe('LaunchGate, a runtime nothing is published for', () => {
   const world = (needs: boolean | 'unknown', facts?: typeof FACTS) => {
     const calls: string[] = [];

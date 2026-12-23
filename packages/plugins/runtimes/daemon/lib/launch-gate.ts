@@ -46,6 +46,10 @@ interface RuntimeLaunchFacts {
   readonly windows: ModelWindows;
   /** The model variables a key login of another company needs (`launchModelEnvironment`); absent for every other login. */
   readonly modelEnv?: Readonly<Record<string, string>>;
+  /** What a new Claude ferret starts on when nobody names a model (`launchStartModel`). */
+  readonly startModel?: string;
+  /** The name of {@link startModel} when this login cannot use it: a start that names no other is refused. */
+  readonly startModelGone?: string;
 }
 
 export interface RuntimeLaunchFactsSource {
@@ -154,6 +158,11 @@ export class LaunchGate {
         reason: `runtime ${input.runtime} was not started: its models are not ready yet, and without them it would ask for one your key may not have; try again in a moment`,
       };
     }
+    if (input.by !== 'resume' && input.model === undefined && facts?.startModelGone !== undefined)
+      return {
+        allow: false,
+        reason: `runtime ${input.runtime} was not started: its model ${facts.startModelGone} is not available on this login; pick another model for this ferret, or change the runtime’s default`,
+      };
     this.#checked.set(input.ferret, { runtime: input.runtime, facts });
     return { allow: true };
   };
@@ -205,6 +214,10 @@ export class LaunchGate {
         spec.login === undefined ? undefined : await this.deps.organizationType?.(spec.login).catch(() => undefined);
       return [
         ...(at === undefined ? [] : [{ kind: 'compact' as const, at }]),
+        // A conversation that goes on keeps the model it is on by itself, but only while nothing names another (measured).
+        ...(facts.startModel === undefined || spec.model !== undefined || spec.harnessConversation !== undefined
+          ? []
+          : [{ kind: 'model' as const, model: facts.startModel }]),
         ...(facts.modelEnv === undefined
           ? []
           : [{ kind: 'env' as const, env: { ...facts.modelEnv, ...(await this.#resumed(spec, facts.windows)) } }]),

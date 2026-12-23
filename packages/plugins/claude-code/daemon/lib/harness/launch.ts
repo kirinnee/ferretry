@@ -163,7 +163,13 @@ export function homeText(inputs: HomeInputs): HomeText {
     // channel is loaded from, with its marker only when the channel is on).
     [FERRETRY_MCP_SERVER]: toolsServer(inputs.fyCommand ?? 'fy', inputs.channels === true) as never,
   };
-  const settings = deepMergeSettings(settingsDocument(inputs), fixed.settings);
+  // The runtime's default model (a `model` part) stands where the person's own `model` would: the runtime was published with
+  // that one already weighed (`runtimeModels`), and here a project's settings and a resumed conversation still win over it.
+  const model = inputs.parts.flatMap(part => (part.kind === 'model' ? [part.model] : [])).at(-1);
+  const settings = deepMergeSettings(
+    { ...settingsDocument(inputs), ...(model === undefined ? {} : { model }) },
+    fixed.settings,
+  );
   // The compaction trigger a login publishes (a `compact` part), where Claude reads it: `autoCompactWindow`.
   const compactAt = inputs.parts.flatMap(part => (part.kind === 'compact' ? [part.at] : [])).at(-1);
   const ownOverlay = {

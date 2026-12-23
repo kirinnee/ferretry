@@ -92,6 +92,9 @@ manifest, the wrapper and the runtime list can never disagree:
 - **The models** are exactly the catalog's for the runtime's CLI. The profile's model set no longer
   chooses the list (a profile is shared by logins on different providers), but **its default wins** when
   it names one of the catalog's models, by id or by a tier alias (`opus`).
+- **Which default wins on Claude's own models** (a sign-in, or a key of Claude's maker): the model set the person chose for
+  the runtime, then the `model` in their own Claude settings, then the model set Ferretry ships. The list shows the winner.
+  A window they asked for (`opus[1m]`) is kept. A model the list does not know is still the one a start names.
 - **The tier pins** are set in the wrapper's environment (`ANTHROPIC_DEFAULT_OPUS_MODEL`,
   `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL`). A pin
   REPLACES the login file's value for that variable — that is how a login made before a model changed
@@ -101,10 +104,15 @@ manifest, the wrapper and the runtime list can never disagree:
 - **The launch** hands these names on for Claude Code on another company's key (`packages/plugins/runtimes/daemon/lib/launch-model.ts`):
   every start, helper, copy, resume and restart carries the runtime's own model as `ANTHROPIC_MODEL` and the tier pins above, as
   variables, never in the ferret's record. A model the ferret names (`--model`) wins, and so does `ANTHROPIC_MODEL` on the login
-  or in the profile. A resumed conversation stays on the listed model it was switched to. A sign-in, a key of Claude's own
-  maker and Claude on a cloud (Bedrock, Vertex, Foundry) are left to Claude Code. The names come from the published fleet, which is
+  or in the profile. A resumed conversation stays on the listed model it was switched to. The names come from the published fleet, which is
   published again when a tool was installed (a key can be saved before its tool is there). A start on another company's key whose
   runtime is still not published is refused in a sentence and asks for a publish; it never goes out without a model.
+- **A new ferret on Claude's own models** starts on exactly the default the list shows: Ferretry writes it as the `model` of the
+  settings file it makes for that ferret. It is not a variable, because one would beat a project's own `.claude/settings.json` and
+  move a resumed conversation. So a model named for the ferret wins, then a project's settings, then this default; a resume or
+  a restart is handed none and stays on its model. Left alone, Claude Code reads `opus` as the version IT knows: 2.1.353 ran Opus 5.5
+  where the list said 5.6. A default the login cannot use refuses the start in a sentence. Claude on a cloud (Bedrock, Vertex,
+  Foundry) is left to Claude Code.
 - **The efforts** a picker offers follow the model in force: its `efforts`, or none at all for a model
   that has none. A Warden investigation offers the Warden's levels (`low`, `medium`, `high`) that the
   model takes. A login with no catalog keeps Claude Code's own levels.

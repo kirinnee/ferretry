@@ -106,6 +106,61 @@ describe('runtimeModels', () => {
     ).equal('deepseek-v4-pro[1m]');
   });
 
+  describe('which default wins on Claude’s own models', () => {
+    const anthropic = CATALOGS.anthropic as ModelCatalog;
+    /** Whatever the shipped list calls Opus today, so a new version never turns this red. */
+    const OPUS = runtimeModels({ harness: 'claude', modelSet: modelSet('opus'), catalog: anthropic }).default as string;
+    const shipped = (declaredDefault: string) => {
+      const set = modelSet(declaredDefault);
+      return { ...set, layer: { ...set.layer, name: 'ferretry-claude' } } as const;
+    };
+    const of = (more: Partial<Parameters<typeof runtimeModels>[0]>) => {
+      const { default: starts, asked } = runtimeModels({
+        harness: 'claude',
+        modelSet: undefined,
+        catalog: anthropic,
+        ...more,
+      });
+      return [starts, asked];
+    };
+
+    it('should take the model set the person chose, then their settings, then the one Ferretry ships', () => {
+      should(of({ modelSet: modelSet('claude-haiku-5-5'), settingsModel: 'opus' })).eql([
+        'claude-haiku-5-5',
+        undefined,
+      ]);
+      should(of({ modelSet: shipped(OPUS), settingsModel: 'claude-sonnet-5-5' })).eql(['claude-sonnet-5-5', undefined]);
+      should(of({ settingsModel: 'haiku' })).eql(['claude-haiku-5-5', undefined]);
+      should(of({ modelSet: shipped(OPUS) })).eql([OPUS, undefined]);
+    });
+
+    it('should keep a window the person asked for: the list shows the model, the start names it with its selector', () => {
+      should(of({ modelSet: shipped(OPUS), settingsModel: 'opus[1m]' })).eql([OPUS, `${OPUS}[1m]`]);
+      should(of({ modelSet: modelSet('opus[1m]') })).eql([OPUS, `${OPUS}[1m]`]);
+    });
+
+    it('should hand on what it cannot make the default: a model the list lacks, and one this login cannot use', () => {
+      should(of({ settingsModel: 'claude-next' })).eql([OPUS, 'claude-next']);
+      should(of({ modelSet: modelSet('claude-haiku-5-5'), availableModels: [OPUS] })).eql([OPUS, 'claude-haiku-5-5']);
+    });
+
+    it('should leave another company’s login alone: a Claude name in the settings means nothing there', () => {
+      should(of({ catalog: zai, modelSet: modelSet('claude-opus-5'), settingsModel: 'opus[1m]' })).eql([
+        'glm-5.3',
+        undefined,
+      ]);
+      should(of({ catalog: zai, settingsModel: 'haiku' })).eql(['glm-5.3', undefined]);
+    });
+
+    it('should leave Codex alone, whatever its settings name', () => {
+      const openai = CATALOGS.openai as ModelCatalog;
+      const plain = runtimeModels({ harness: 'codex', modelSet: undefined, catalog: openai });
+      should(runtimeModels({ harness: 'codex', modelSet: undefined, catalog: openai, settingsModel: 'gpt-9' })).eql(
+        plain,
+      );
+    });
+  });
+
   it("should never pin a variable the preset leaves to the person, and mark what the login can't use", () => {
     // Act
     const derived = runtimeModels({

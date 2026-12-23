@@ -1407,6 +1407,26 @@ describe('materialiseFleet', () => {
       should(result.manifest.accounts[0]?.defaultModel).equal('glm-5.3-flash');
     });
 
+    it('should publish the model the person’s Claude settings name, window and all, when they chose no model set', () => {
+      const own = (layers: readonly string[]) =>
+        plan(
+          modelOf({
+            components: { ...COMPONENTS, settings: { own: { harness: 'claude', file: 'own.json' } } },
+            profiles: { default: { layers: [...layers] } },
+          }),
+          { modelCatalogs: sources, bodies: { settings: { own: { model: 'haiku[1m]' } } } },
+        ).manifest.accounts[0];
+
+      const settings = own([...DEFAULT_LAYERS.filter(layer => layer !== 'modelSets/claude'), 'settings/own']);
+      should(settings?.defaultModel).equal('claude-haiku-5-5');
+      should(settings?.launchEnv).containEql({ ANTHROPIC_MODEL: 'claude-haiku-5-5[1m]' });
+
+      // A model set they chose for this runtime is closer than their general settings.
+      const chosen = own([...DEFAULT_LAYERS, 'settings/own']);
+      should(chosen?.defaultModel).equal('claude-opus-5-5');
+      should(chosen?.launchEnv ?? {}).not.have.property('ANTHROPIC_MODEL');
+    });
+
     describe("a Codex runtime's own picker", () => {
       const deepseekModel = (settings?: Record<string, unknown>) =>
         modelOf({

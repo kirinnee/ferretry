@@ -75,6 +75,24 @@ export function launchModelEnvironment(
   return { ...(model === null ? {} : { [CLAUDE_MODEL]: model }), ...Object.fromEntries(slots) };
 }
 
+/** What says that Claude Code runs on a cloud, whose model names may be the owner's own deployments. */
+const ON_A_CLOUD = /^CLAUDE_CODE_USE_/u;
+
+/**
+ * The model a NEW ferret on a sign-in, or on a key of Claude's own maker, starts on when nobody names one: the runtime's default,
+ * exactly as the picker shows it, so what is shown is what runs (left alone, Claude Code reads `opus` as the version IT knows).
+ * `undefined` where {@link launchModelEnvironment} names the models already, on a cloud, and with no list.
+ */
+export function launchStartModel(
+  account: Pick<FleetManifestAccount, 'kind' | 'defaultModel' | 'launchEnv' | 'secretEnv' | 'modelCatalog'>,
+): string | undefined {
+  const { kind, defaultModel, modelCatalog, launchEnv = {}, secretEnv } = account;
+  if (modelCatalog === undefined || modelCatalog.id !== signInCatalogOf(kind) || CLAUDE_MODEL in secretEnv)
+    return undefined;
+  if ([...Object.keys(launchEnv), ...Object.keys(secretEnv)].some(name => ON_A_CLOUD.test(name))) return undefined;
+  return launchEnv[CLAUDE_MODEL] || defaultModel || undefined;
+}
+
 /** OpenRouter's "newest of a family" (`~anthropic/claude-opus-latest`), which reports the model it stands for. */
 const NEWEST = /^~(.+-)latest$/u;
 
