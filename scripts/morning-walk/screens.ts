@@ -7,7 +7,8 @@
  * `fy send`, `fy browser page open`, nested nix > bun > tsc that really use CPU and memory for the real call meter); nothing is
  * answered by a faked route. What cannot be reached is said NOT SEEN with the reason.
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import {
   APP as PRODUCTION_APP,
@@ -2207,6 +2208,47 @@ async function s27(rig: Rig, w: World): Promise<void> {
       api.seen(
         `typed in the app at ${typedAt}; the third helper message reached the lead: ${String(arrived)}; proof: ${proof}`,
       );
+      // DIAGNOSIS for the case that the delivery is proven but the lead never answers it: what the lead's transcript and pane hold
+      try {
+        const pool = join(m.home, 'state', 'claude-code', 'history-pool', 'projects');
+        const hits: string[] = [];
+        const walk = (dir: string): void => {
+          for (const entry of readdirSync(dir, { withFileTypes: true })) {
+            const p2 = join(dir, entry.name);
+            if (entry.isDirectory()) walk(p2);
+            else if (entry.name.endsWith('.jsonl')) {
+              const lines = readFileSync(p2, 'utf8')
+                .split('\n')
+                .filter(l => l.includes(mark));
+              if (lines.length > 0)
+                hits.push(
+                  `${entry.name}: ${String(lines.length)} line(s) with the owner marker; first: ${lines[0]?.slice(0, 160)}`,
+                );
+            }
+          }
+        };
+        if (existsSync(pool)) walk(pool);
+        api.seen(
+          `lead transcript files holding the owner words: ${hits.length === 0 ? 'NONE (the lead never wrote the delivery as a user entry)' : hits.join(' || ')}`,
+        );
+        const sock = join(m.home, 'state', 'terminals', 'tmux.sock');
+        if (existsSync(sock)) {
+          const sessions = spawnSync('tmux', ['-S', sock, 'list-sessions', '-F', '#{session_name}'], {
+            encoding: 'utf8',
+          })
+            .stdout.split('\n')
+            .filter(x => x !== '');
+          for (const name of sessions) {
+            const pane = spawnSync('tmux', ['-S', sock, 'capture-pane', '-p', '-t', name], { encoding: 'utf8' }).stdout;
+            if (pane.includes(mark) || pane.includes('S27 first'))
+              api.seen(`lead pane (${name}) now shows: ${flat(pane).slice(-420)}`);
+          }
+        }
+        const q = await rig.fy(m, ['queue', lead]);
+        api.seen(`fy queue of the lead: ${flat(q.out + q.err).slice(0, 500)}`);
+      } catch (error) {
+        api.seen(`diagnosis failed: ${String(error).slice(0, 160)}`);
+      }
       if (!tested) {
         api.notSeen(
           `NOT TESTED (never SEEN): the scene did not make one delivery with two ferret messages and the owner's: ${proof}`,
