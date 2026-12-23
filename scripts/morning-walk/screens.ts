@@ -65,10 +65,24 @@ const dismissNotNow = async (p: Phone): Promise<void> => {
   if (await notNow.isVisible().catch(() => false)) await notNow.click({ timeout: 3000 }).catch(() => undefined);
 };
 
+/** Red sentences the app shows on a page (a paused plugin list, a failed read): collected on every visit, reported at the end. */
+const warnings = new Map<string, string>();
+const WARN = /could not be read|stays paused|something went wrong|could not load|failed to load|unexpected error/iu;
+const watch = async (p: Phone, where: string): Promise<void> => {
+  const text = await bodyText(p);
+  const hit = WARN.exec(text);
+  if (hit !== null) {
+    const snippet = text.slice(Math.max(0, hit.index - 60), hit.index + 100);
+    const key = `${p.tag} ${snippet}`;
+    if (!warnings.has(key)) warnings.set(key, where);
+  }
+};
+
 const go = async (p: Phone, m: Machine, path: string, settle = 3000): Promise<void> => {
   await p.page.goto(`${APP}/d/${m.daemonId}/${path}`, { waitUntil: 'domcontentloaded' });
   await sleep(settle);
   await dismissNotNow(p);
+  await watch(p, path);
 };
 
 const chatPath = (id: string): string => `ferrets/${id}/chat`;
@@ -648,6 +662,7 @@ async function s11(rig: Rig, w: World): Promise<void> {
             await p.page.goto(target, { waitUntil: 'domcontentloaded' });
             await sleep(1800);
             const text = await bodyText(p);
+            await watch(p, href);
             const alert = await count(p, '[role="alert"]');
             const errorish = /something went wrong|unexpected error|failed to load|could not load|error:/i.test(text);
             if (text.length < 80) empty.push(href);
@@ -750,6 +765,8 @@ async function s14(rig: Rig, w: World): Promise<void> {
 
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
+  // config/plugins.yaml is read at boot and the rig writes it after the first boot: boot again so ferrets can start (rig fault, told to joeseph)
+  await rig.restartMachine(m);
   rig.log(`screens walk: sha ${rig.sha}; ${STAND_IN}`);
   const phone = await rig.openApp(m, 'phone');
   const desk = await rig.openApp(m, 'desktop');
@@ -761,4 +778,10 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
   if (wanted('S6')) await s6(rig, w);
   if (wanted('S11')) await s11(rig, w);
   if (wanted('S9')) await s9(rig, w);
+  await rig.step('W', 'WARNINGS: red sentences the app showed on any page walked', async api => {
+    api.seen(STAND_IN);
+    for (const p of [phone, desk]) await watch(p, 'end');
+    if (warnings.size === 0) api.seen('no red warning sentence on any page walked');
+    for (const [text, where] of warnings) api.broken(`${text} (at ${where})`);
+  });
 });
