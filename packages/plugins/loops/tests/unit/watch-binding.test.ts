@@ -142,9 +142,13 @@ describe('the start has an identity that does not depend on the clock', () => {
     const before = r.time.clock.nowMs();
     await r.service.start(LIMITED, 'req-2', 'F1', { spec: spec() });
     expect(r.time.clock.nowMs()).toBe(before);
-    expect((await r.service.show('F1')).digest).not.toBe(first);
+    const second = (await r.service.show('F1')).digest;
+    expect(second).not.toBe(first);
+    // starts 2 and 3 are at the very same instant: only the stored start number tells them apart
     await r.service.stop({ kind: 'owner' }, 'F1');
     await r.service.start(LIMITED, 'req-3', 'F1', { spec: spec() });
+    expect(r.time.clock.nowMs()).toBe(before);
+    expect((await r.service.show('F1')).digest).not.toBe(second);
     expect((await r.store.get('F1'))?.generation).toBe(3);
   });
 
