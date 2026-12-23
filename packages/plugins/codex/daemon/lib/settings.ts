@@ -191,3 +191,24 @@ function withoutToolsServer(document: Record<string, unknown>): Record<string, u
   const { mcp_servers: _servers, ...rest } = document;
   return Object.keys(others).length === 0 ? rest : { ...rest, mcp_servers: others };
 }
+
+/**
+ * Whether the chosen settings name the PATH Codex's commands get (`shell_environment_policy.set.PATH`, as a document key or a
+ * kept `-c` flag, or the whole `set` table by a flag): then it is the person's, and a launch pins nothing over it.
+ */
+export function settingsNamePath(items: ReadonlyMap<string, SettingsItem>): boolean {
+  const policy = settingsDocument(items).shell_environment_policy;
+  const set = isPlainObject(policy) ? policy.set : undefined;
+  if (isPlainObject(set) && 'PATH' in set) return true;
+  if (set !== undefined && !isPlainObject(set)) return true;
+  return launchFlagsKept(settingsFlags(items)).some(flag => {
+    const assignment = flag.startsWith('-c') ? flag.slice(2) : flag.startsWith('--config=') ? flag.slice(9) : '';
+    const key = assignment
+      .slice(0, Math.max(0, assignment.indexOf('=')))
+      .trim()
+      .replace(/["'\s]/gu, '');
+    return ['shell_environment_policy', 'shell_environment_policy.set', 'shell_environment_policy.set.PATH'].includes(
+      key,
+    );
+  });
+}
