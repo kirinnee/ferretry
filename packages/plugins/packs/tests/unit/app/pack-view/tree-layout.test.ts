@@ -110,7 +110,8 @@ describe('layoutTree', () => {
       fromHere.find(d => d.startsWith('M16') || (/^M\d+ [\d.]+H/u.test(d) && !d.includes('V'))) ?? '',
     );
     const railY = Number(second?.[1]);
-    expect(railY).toBeGreaterThan(lead0.y + lead0.h + 26);
+    // 12 px between the foot of the button and the rail.
+    expect(railY).toBeGreaterThanOrEqual(lead0.y + lead0.h + 26 + 12);
     expect(railY).toBeLessThan(lead3.y);
     expect(laid.links[0]?.d).toMatch(/^M[\d.]+ [\d.]+V[\d.]+$/u);
   });
@@ -119,7 +120,12 @@ describe('layoutTree', () => {
     expect(laid.columns).toBe(1);
     expect(laid.links).toHaveLength(laid.nodes.length - 1);
     expect(laid.rails.map(rail => rail.from).sort()).toEqual(['f-mara', 'f-tobi']);
-    const mara = laid.nodes.find(node => node.id === 'f-mara') as { x: number };
+    const mara = laid.nodes.find(node => node.id === 'f-mara') as { x: number; w: number };
+    // The one column is as wide as the canvas allows, up to 320 px (with its margins), not the grid's 256.
+    expect(layoutOf(mockupPack(), undefined, undefined, 390).nodes.find(node => node.id === 'f-mara')?.w).toBe(320);
+    expect(layoutOf(mockupPack(), undefined, undefined, 300).nodes.find(node => node.id === 'f-mara')?.w).toBe(268);
+    expect(layoutOf(mockupPack(), undefined, undefined, 200).nodes.find(node => node.id === 'f-mara')?.w).toBe(CARD_W);
+    expect(mara.w).toBe(320);
     expect(laid.rails.find(rail => rail.from === 'f-mara')?.d).toContain(`M${mara.x + RAIL_X} `);
   });
   it('draws at most the limit, breadth first, so no child is drawn without its parent', () => {
