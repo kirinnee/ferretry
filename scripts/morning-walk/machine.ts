@@ -1350,7 +1350,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         const acc = await rig.fy(m, [
           'account',
           'add',
-          'gh-test',
+          'GH_TEST',
           '--label',
           'GitHub test',
           '--tool',
