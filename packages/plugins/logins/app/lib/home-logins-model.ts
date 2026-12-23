@@ -1,0 +1,162 @@
+/**
+ * WHAT A COMPUTER'S FIRST PAGE SAYS ABOUT ITS LOGINS, as pure functions of `GET /v1/logins` (`HOME_SLOTS.left` and the signed-out
+ * lines of `HOME_SLOTS.needs`). Two panels, one list: neither reads anything.
+ *
+ *   - The daemon says percent USED; the page says percent LEFT.
+ *   - Unknown is not zero: a window nobody measured is left out, and a login with nothing measured is named at the end of the
+ *     card ("No usage data: OpenRouter, ElevenLabs"), never drawn as a bar.
+ *   - A login that is signed out has no usage to report, so it is NOT in "What is left" (it is in "Needs you"), unless every
+ *     login is signed out: then one line says so.
+ *   - Names are `chipNames`: the harness or provider, and the owner's own label. Never an email.
+ */
+import type { LoginView } from '../../contract/index.ts';
+import { chipNames } from '../../contract/index.ts';
+import { quotaOf } from './login-glance.ts';
+import { formatQuotaMoney } from './quota-text.ts';
+
+/** The most logins "What is left" draws before "Show all N". */
+export const LEFT_VISIBLE = 6;
+/** The most lines "Signed out" draws before it folds the rest into one. */
+export const SIGNED_OUT_LINES = 4;
+
+const DAY_MS = 86_400_000;
+
+/** Whole percent left, from the daemon's percent USED. */
+export const percentLeft = (used: number): number => Math.max(0, Math.min(100, Math.round(100 - used)));
+
+/**
+ * When a window is full again, in short words: "full in 1 h 40 min" within a day, else "full Sat" (the weekday in the viewer's own
+ * zone). `undefined` when the instant is unknown or already past: a stale reset time is not shown as a promise.
+ */
+export function fullAgain(at: string | undefined, now: number): string | undefined {
+  if (at === undefined) return undefined;
+  const ms = Date.parse(at);
+  if (Number.isNaN(ms) || ms <= now) return undefined;
+  if (ms - now >= DAY_MS) return `full ${new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(ms)}`;
+  const minutes = Math.max(1, Math.round((ms - now) / 60_000));
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (hours === 0) return `full in ${String(minutes)} min`;
+  return `full in ${String(hours)} h${rest === 0 ? '' : ` ${String(rest)} min`}`;
+}
+
+export interface LeftWindow {
+  readonly left: number;
+  readonly resets?: string;
+}
+
+/** One login of "What is left", ready to hand to `LoginUsage`. */
+export interface LeftRow {
+  readonly id: string;
+  readonly name: string;
+  readonly fiveHour?: LeftWindow;
+  readonly week?: LeftWindow;
+  readonly money?: string;
+  /** Said at the end of the name's line where the login is not simply fine: "Out of quota", "paused by your limit". */
+  readonly state?: string;
+}
+
+export type LeftCard =
+  /** Not a single login on this machine. */
+  | { readonly kind: 'none' }
+  /** Every login is signed out: nothing to report but that. */
+  | { readonly kind: 'all-signed-out' }
+  | {
+      readonly kind: 'rows';
+      /** Lowest first; the card draws the first {@link LEFT_VISIBLE} and "Show all" the rest. */
+      readonly rows: readonly LeftRow[];
+      /** Logins nobody measured, by name. */
+      readonly unmeasured: readonly string[];
+    };
+
+const isSignedOut = (login: LoginView): boolean => login.status.word === 'needs_sign_in';
+const isPausedByBudget = (login: LoginView): boolean => login.budget !== undefined && login.budget.level !== 'ok';
+
+interface Ranked {
+  readonly row: LeftRow;
+  /** 0: at its limit or paused; 1: has a window, lowest tighter-window first; 2: money. */
+  readonly group: 0 | 1 | 2;
+  readonly tight: number;
+}
+
+/** What "What is left" holds, from the list as the daemon sent it. `now` is injected so the reset words are output a test can pin. */
+export function leftCard(logins: readonly LoginView[], now: number): LeftCard {
+  if (logins.length === 0) return { kind: 'none' };
+  const names = chipNames(logins);
+  const ranked: Ranked[] = [];
+  const unmeasured: string[] = [];
+  let signedIn = 0;
+  logins.forEach((login, index) => {
+    if (isSignedOut(login)) return;
+    signedIn += 1;
+    const name = names[index] ?? login.id;
+    const facts = quotaOf(login);
+    const paused = isPausedByBudget(login);
+    const fiveUsed = facts?.fiveHourPercent;
+    const weekUsed = facts?.weeklyPercent;
+    const fiveResets = fullAgain(login.usage.fiveHour.resetsAt, now);
+    const weekResets = fullAgain(login.usage.weekly.resetsAt, now);
+    const money =
+      facts?.balance === undefined
+        ? undefined
+        : `${formatQuotaMoney(facts.balance.amount, facts.balance.currency)} left`;
+    const atLimit = facts?.atLimit === true;
+    const measured = fiveUsed !== undefined || weekUsed !== undefined || money !== undefined || atLimit;
+    if (!measured && !paused) {
+      unmeasured.push(name);
+      return;
+    }
+    const fiveHour: LeftWindow | undefined =
+      fiveUsed === undefined
+        ? undefined
+        : { left: percentLeft(fiveUsed), ...(fiveResets === undefined ? {} : { resets: fiveResets }) };
+    const week: LeftWindow | undefined =
+      weekUsed === undefined
+        ? undefined
+        : { left: percentLeft(weekUsed), ...(weekResets === undefined ? {} : { resets: weekResets }) };
+    const state = paused ? 'paused by your limit' : atLimit ? 'Out of quota' : undefined;
+    const row: LeftRow = {
+      id: login.id,
+      name,
+      ...(fiveHour === undefined ? {} : { fiveHour }),
+      ...(week === undefined ? {} : { week }),
+      ...(money === undefined ? {} : { money }),
+      ...(state === undefined ? {} : { state }),
+    };
+    const lefts = [fiveHour?.left, week?.left].filter((left): left is number => left !== undefined);
+    const tight = lefts.length === 0 ? Number.POSITIVE_INFINITY : Math.min(...lefts);
+    ranked.push({ row, group: atLimit || paused ? 0 : lefts.length > 0 ? 1 : 2, tight });
+  });
+  if (signedIn === 0) return { kind: 'all-signed-out' };
+  const order = ranked
+    .map((entry, at) => ({ entry, at }))
+    .sort((a, b) => a.entry.group - b.entry.group || a.entry.tight - b.entry.tight || a.at - b.at)
+    .map(({ entry }) => entry.row);
+  return { kind: 'rows', rows: order, unmeasured };
+}
+
+/** "No usage data: OpenRouter, ElevenLabs". */
+export const unmeasuredWords = (names: readonly string[]): string => `No usage data: ${names.join(', ')}`;
+
+export type SignedOutLine =
+  | { readonly kind: 'login'; readonly id: string; readonly title: string }
+  | { readonly kind: 'more'; readonly count: number; readonly title: string };
+
+/**
+ * One line per login that needs sign-in, never twice. Past {@link SIGNED_OUT_LINES} the last line says how many more there are
+ * ("3 more logins are signed out") instead of naming them, and leads to the full list.
+ */
+export function signedOutLines(logins: readonly LoginView[]): readonly SignedOutLine[] {
+  const names = chipNames(logins);
+  const out: SignedOutLine[] = [];
+  logins.forEach((login, index) => {
+    if (!isSignedOut(login) || login.disabled !== undefined) return;
+    out.push({ kind: 'login', id: login.id, title: `${names[index] ?? login.id} is signed out` });
+  });
+  if (out.length <= SIGNED_OUT_LINES) return out;
+  const more = out.length - (SIGNED_OUT_LINES - 1);
+  return [
+    ...out.slice(0, SIGNED_OUT_LINES - 1),
+    { kind: 'more', count: more, title: `${String(more)} more logins are signed out` },
+  ];
+}
