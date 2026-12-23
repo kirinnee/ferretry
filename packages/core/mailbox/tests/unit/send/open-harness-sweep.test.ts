@@ -73,10 +73,16 @@ describe('a harness the mailbox has no family for', () => {
     expect(handoffReadArguments('codex', ['work/a'])).toEqual([]);
   });
 
-  it('proves no send by an input of its own: the send is not called delivered on a Claude guess', () => {
-    const verdicts = judgeWatchedSends([record()], new Set(), [inputOf(THIRD)], 5_000);
+  it('proves a send by its user record, and never by a queue record whose shape is not known', () => {
+    const judged = (patch: Partial<ObservedHumanInput>) =>
+      judgeWatchedSends([record()], new Set(), [{ ...inputOf(THIRD), ...patch }], 5_000).get('send-1');
 
-    expect(verdicts.get('send-1')?.delivered).toBeUndefined();
+    expect(judged({})?.delivered).toMatchObject({ harness: THIRD, kind: 'chat.user', proof: 'normal-user-record' });
+    // Other words, or words from before the send, prove nothing.
+    expect(judged({ text: 'FIXTURE something else' })?.delivered).toBeUndefined();
+    expect(judged({ observedAt: at('2026-11-06T08:20:00.000Z') })?.delivered).toBeUndefined();
+    expect(judged({ proof: 'native-queue-drain' })?.delivered).toBeUndefined();
+    expect(judged({ proof: 'native-queue-hold' })?.holding).toBe(false);
     // The shipped two keep their evidence kinds.
     expect(judgeWatchedSends([record()], new Set(), [inputOf('claude')], 5_000).get('send-1')?.delivered?.kind).toBe(
       'chat.user',

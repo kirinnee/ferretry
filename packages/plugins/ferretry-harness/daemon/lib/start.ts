@@ -7,7 +7,7 @@ const NO_LOGIN =
 
 /** One plain sentence (and the closed code, when there is one) for a start this harness cannot serve, or `undefined` to allow it. */
 export async function ferretryStartRefusal(
-  input: Pick<StartDecideInput, 'harness' | 'login' | 'fast'>,
+  input: Pick<StartDecideInput, 'harness' | 'login' | 'fast' | 'model' | 'by'>,
   logins: Pick<LoginsApi, 'launchRefusal'> | undefined,
   plan: (login: string) => Promise<PlanAnswer>,
 ): Promise<{ readonly reason: string; readonly code?: StartRefusalCode } | undefined> {
@@ -18,5 +18,11 @@ export async function ferretryStartRefusal(
   if (!answer.ok) return { reason: answer.reason };
   if (input.fast === true)
     return { reason: 'The Ferretry harness does not offer Ferretry fast mode', code: 'unservable_model' };
+  // Without a name the agent would ask the company for no model at all. A resume carries none here: its ferret's own record does.
+  if (input.model === undefined && answer.plan.defaultModel === undefined && input.by !== 'resume')
+    return {
+      reason: `No model is known for login ${input.login}. Pick a model, then start again`,
+      code: 'unservable_model',
+    };
   return undefined;
 }

@@ -135,6 +135,11 @@ export interface RunnerDelivery {
   readonly text: string;
   readonly resumeMenuChoice?: 'full' | 'summary';
   readonly beforeWrite?: () => Promise<void>;
+  /**
+   * The harness was launched for this very message and may still be drawing its first screen: a key that met a redraw is
+   * tried again on a fresh look. Left out, such a key fails the delivery at once.
+   */
+  readonly starting?: true;
 }
 
 /** Today's `InjectionOutcome`: the text started a turn, or the harness handled it locally (a slash command). */

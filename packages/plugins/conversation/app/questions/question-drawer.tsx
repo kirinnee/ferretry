@@ -1,5 +1,5 @@
 import { ChevronUp } from 'lucide-react';
-import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import type { PendingQuestion } from './question-form.tsx';
 import './questions.css';
 
@@ -22,6 +22,8 @@ export interface QuestionDrawerProps {
   readonly children: ReactNode;
   /** Marks the variant for tests and styles (`data-question-drawer="unavailable"`). */
   readonly variant?: 'question' | 'unavailable';
+  /** A choice was pressed in the chat's card: each new value opens the drawer (never folds it). */
+  readonly openSignal?: number | undefined;
 }
 
 /** The words the one line names the question by: its first header, else its first question's text. */
@@ -38,8 +40,14 @@ export function QuestionDrawer({
   label,
   children,
   variant = 'question',
+  openSignal,
 }: QuestionDrawerProps) {
   const [open, setOpen] = useState(false);
+  const seenSignal = useRef(openSignal);
+  useEffect(() => {
+    if (openSignal !== undefined && openSignal !== seenSignal.current) setOpen(true);
+    seenSignal.current = openSignal;
+  }, [openSignal]);
   const panelId = useId();
   const trigger = useRef<HTMLButtonElement | null>(null);
 

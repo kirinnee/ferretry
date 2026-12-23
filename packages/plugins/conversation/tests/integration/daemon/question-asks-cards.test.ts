@@ -31,13 +31,19 @@ const cardOf = (id: string, about: 'ferret' | 'task' = 'ferret') =>
   ({ id, about: { kind: about, ref: 'lead' }, state: 'open' }) as unknown as AskRow;
 
 /** An Asks holding open cards by raise key: what a reconcile reads, closes and raises against. */
-function board(cards: Record<string, string | undefined>, over: Partial<QuestionAsksPort> = {}) {
+function board(
+  cards: Record<string, string | undefined>,
+  over: Partial<QuestionAsksPort> = {},
+  nameOf?: (ferret: string) => Promise<string | undefined>,
+) {
   const raised: RaiseInput[] = [];
+  const keys: (string | undefined)[] = [];
   const closed: { id: string; input: CloseInput }[] = [];
   const reads: (string | undefined)[] = [];
   const port: QuestionAsksPort = {
-    raise: async input => {
+    raise: async (input, meta) => {
       raised.push(input);
+      keys.push(meta?.raiseKey);
       return 'A9' as AskId;
     },
     find: async query => {
@@ -56,7 +62,7 @@ function board(cards: Record<string, string | undefined>, over: Partial<Question
     },
     ...over,
   };
-  return { raised, closed, reads, asks: new QuestionAsks(port) };
+  return { raised, keys, closed, reads, port, asks: new QuestionAsks(port, undefined, nameOf) };
 }
 
 describe('the keys a question card carries', () => {
@@ -105,6 +111,148 @@ describe('the card a question is', () => {
     await asks.raise('lead', question('call_2', { text: '   ', options: [] }));
     expect(raised[1]?.title).toBe('A question for you');
     expect(raised[1]?.context).toBeUndefined();
+  });
+});
+
+describe('who the card says is waiting', () => {
+  const why = (card: RaiseInput | undefined) => (card as { why?: string } | undefined)?.why;
+
+  test('is the ferret’s name as a person reads it, never its id', async () => {
+    const { asks, raised } = board({}, {}, async ferret => (ferret === 'mxzj6ovx-050525da' ? 'derron' : undefined));
+    await asks.raise('mxzj6ovx-050525da', question('call_1'));
+    expect(why(raised[0])).toBe('Derron is waiting on your answer.');
+  });
+
+  test('is "This ferret" when the name is unknown or cannot be read, and the raise still goes through', async () => {
+    for (const nameOf of [
+      async () => undefined,
+      async () => '  ',
+      async (): Promise<string> => Promise.reject(new Error('no roster')),
+    ]) {
+      const { asks, raised } = board({}, {}, nameOf);
+      await asks.raise('mxzj6ovx-050525da', question('call_1'));
+      expect(why(raised[0])).toBe('This ferret is waiting on your answer.');
+    }
+  });
+
+  test('a name that is too slow to read is no name: the card says "This ferret" and the raise is not held up', async () => {
+    const timers: (() => void)[] = [];
+    const port = board({}, {}, () => new Promise<string | undefined>(() => undefined));
+    const asks = new QuestionAsks(port.port, undefined, () => new Promise<string | undefined>(() => undefined), {
+      after: (_delay, fn) => {
+        timers.push(fn);
+        return () => undefined;
+      },
+    });
+    const raising = asks.raise('mxzj6ovx-050525da', question('call_1'));
+    await Promise.resolve();
+    for (const fire of timers) fire();
+    await raising;
+    expect(why(port.raised[0])).toBe('This ferret is waiting on your answer.');
+  });
+
+  test('a rename or a retry raises under the same key, so the board keeps its one card', async () => {
+    const names = ['derron', 'tanna'];
+    const { asks, keys } = board({}, {}, async () => names.shift());
+    await asks.raise('mxzj6ovx-050525da', question('call_1'));
+    await asks.raise('mxzj6ovx-050525da', question('call_1'));
+    expect(keys).toEqual([
+      'conversation.question:mxzj6ovx-050525da:call_1',
+      'conversation.question:mxzj6ovx-050525da:call_1',
+    ]);
+  });
+});
+
+describe('a close that comes while the ferret’s name is being read', () => {
+  test('is not undone by the raise that was waiting for the name: no card is raised', async () => {
+    let release: (name: string) => void = () => undefined;
+    const hanging = new Promise<string | undefined>(resolve => {
+      release = resolve;
+    });
+    const { asks, raised } = board({}, {}, async () => await hanging);
+    const raising = asks.raise('lead', question('call_1'));
+    await asks.close('lead', 'call_1', 'answered');
+    release('derron');
+    await raising;
+    expect(raised).toEqual([]);
+  });
+});
+
+describe('two raises of one question at once', () => {
+  test('raise one card between them while the name is read', async () => {
+    let release: (name: string) => void = () => undefined;
+    const hanging = new Promise<string | undefined>(resolve => {
+      release = resolve;
+    });
+    const { asks, raised } = board({}, {}, async () => await hanging);
+    const both = Promise.all([asks.raise('lead', question('call_1')), asks.raise('lead', question('call_1'))]);
+    release('derron');
+    await both;
+    expect(raised).toHaveLength(1);
+  });
+});
+
+describe('a close that comes during a pass over several questions', () => {
+  const keyOf = (ferret: string, toolUseId: string) => `conversation.question:${questionEntry(ferret, toolUseId)}`;
+  const waitOn = (hangFor: string) => {
+    let release: () => void = () => undefined;
+    let started: () => void = () => undefined;
+    const hanging = new Promise<undefined>(resolve => {
+      release = () => resolve(undefined);
+    });
+    const begun = new Promise<void>(resolve => {
+      started = resolve;
+    });
+    return {
+      release: () => release(),
+      begun,
+      nameOf: async (ferret: string): Promise<string | undefined> => {
+        if (ferret !== hangFor) return undefined;
+        started();
+        return await hanging;
+      },
+    };
+  };
+
+  test('a reconcile does not raise a question that was closed while it waited on another one’s name', async () => {
+    const wait = waitOn('a');
+    const { asks, keys } = board({}, {}, wait.nameOf);
+    const reconciling = asks.reconcile(
+      new Map([
+        ['a', question('call_1')],
+        ['b', question('call_2')],
+      ]),
+    );
+    await wait.begun;
+    await asks.close('b', 'call_2', 'answered');
+    wait.release();
+    await reconciling;
+    expect(keys).toEqual([keyOf('a', 'call_1')]);
+  });
+
+  test('a settle does not retry a raise that was closed while it waited on an earlier one’s name', async () => {
+    const wait = waitOn('a');
+    let down = true;
+    const raisedKeys: (string | undefined)[] = [];
+    const { asks } = board(
+      {},
+      {
+        raise: async (_input, meta) => {
+          if (down) throw new Error('asks is down');
+          raisedKeys.push(meta?.raiseKey);
+          return 'A9' as AskId;
+        },
+      },
+      async ferret => (down ? undefined : await wait.nameOf(ferret)),
+    );
+    for (const ferret of ['a', 'b']) await asks.raise(ferret, question('call_1')).catch(() => undefined);
+    down = false;
+    const settling = asks.settle();
+    await wait.begun;
+    await asks.close('b', 'call_1', 'answered');
+    wait.release();
+    await settling;
+    expect(raisedKeys).toEqual([keyOf('a', 'call_1')]);
   });
 });
 
