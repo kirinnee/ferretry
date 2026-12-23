@@ -243,3 +243,46 @@ describe('what the strain names, whichever reason wins', () => {
     expect(guard.strain().delayed).toBe(true);
   });
 });
+
+describe('machine pressure: when ONLY the CPU holds starts', () => {
+  const ok = { ...healthy, freeMemoryRatio: 0.5 };
+  const fine = 0.5; // free disk fraction
+  const sample = (pressure: Parameters<MachineLoadGuard['sample']>[2], lag = 0, disk: number | undefined = fine) =>
+    new MachineLoadGuard().sample(0, lag, pressure, disk);
+
+  test.each([
+    ['a high load average', { ...ok, loadPerCpu: 4.97 }],
+    ['a closed CPU stall', { ...ok, stalls: { cpu: 80 } }],
+    ['both', { ...ok, loadPerCpu: 4.97, stalls: { cpu: 80, memory: 0, io: 0 } }],
+  ])('is flagged for %s', (_name, pressure) => {
+    const hold = sample(pressure);
+    expect(hold.holdStarts).toBe(true);
+    expect(hold.cpuOnly).toBe(true);
+  });
+
+  test.each([
+    ['low free memory', { ...ok, loadPerCpu: 4, freeMemoryRatio: 0.04 }, 0],
+    ['daemon memory', { ...ok, loadPerCpu: 4, daemonRssBytes: 4 * 1024 ** 3 }, 0],
+    ['a closed memory stall', { ...ok, loadPerCpu: 4, stalls: { cpu: 80, memory: 20 } }, 0],
+    ['a closed IO stall', { ...ok, loadPerCpu: 4, stalls: { cpu: 80, io: 40 } }, 0],
+    ['a slow daemon loop', { ...ok, loadPerCpu: 4 }, 2_001],
+    ['free memory that cannot be read', { loadPerCpu: 4, daemonRssBytes: 1024 ** 3 }, 0],
+  ])('is not flagged while %s also holds', (_name, pressure, lag) => {
+    const hold = sample(pressure, lag);
+    expect(hold.holdStarts).toBe(true);
+    expect(hold.cpuOnly).toBeUndefined();
+  });
+
+  test('is not flagged with a nearly full disk, or a disk that cannot be read', () => {
+    expect(sample({ ...ok, loadPerCpu: 4 }, 0, 0.01).cpuOnly).toBeUndefined();
+    expect(sample({ ...ok, loadPerCpu: 4 }, 0, undefined).cpuOnly).toBeUndefined();
+  });
+
+  test('is not flagged when nothing holds, and a memory stall that stays closed below its close line still blocks it', () => {
+    expect(sample(ok).cpuOnly).toBeUndefined();
+    const guard = new MachineLoadGuard();
+    guard.sample(0, 0, { ...ok, stalls: { memory: 20 } }, fine);
+    // memory stall now 5 % (above its 2 % reopen line): still closed, so the CPU is not alone
+    expect(guard.sample(1_000, 0, { ...ok, loadPerCpu: 4, stalls: { memory: 5 } }, fine).cpuOnly).toBeUndefined();
+  });
+});
