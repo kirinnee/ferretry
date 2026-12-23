@@ -195,6 +195,104 @@ if (ROWS.includes('r1')) {
   out(`  S3 compaction: model asked ${modelLog.filter(m => m.kind === 'compact').length} compaction summaries; reports that reached the daemon (turn + compaction start + end expected 3): ${JSON.stringify(await arrived(id4))}; one-turn ferret read before: ${JSON.stringify(before)}`);
   out(`  pane (last 10 lines): ${paneText().split('\n').slice(-10).join(' | ').replace(/\s+/g, ' ').slice(0, 400)}`);
 }
+
+// ================= r9: the daemon is away (stopped / there but silent) while a ferret works
+const paneOf = (id: string): { sock: string; target: string } | undefined => {
+  const socks = Bun.spawnSync(['find', HOME, '-maxdepth', '5', '-name', '*.sock', '-not', '-name', 'fyd*.sock'], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => l !== '');
+  for (const sock of socks) {
+    for (const line of Bun.spawnSync(['tmux', '-S', sock, 'list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index} #{pane_pid}'], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => l !== '')) {
+      const [target, pid] = line.split(' ');
+      try {
+        if (readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`FY_SESSION_ID=${id}`)) return { sock, target: target ?? '' };
+      } catch { /* gone */ }
+    }
+  }
+  return undefined;
+};
+const shot = (p: { sock: string; target: string }): string => Bun.spawnSync(['tmux', '-S', p.sock, 'capture-pane', '-p', '-t', p.target], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().replace(/\n+$/u, '');
+/** Types a prompt into the harness pane itself (the daemon may be away) and returns the seconds until the model was asked AND the pane is idle again; -1 = it never finished in 60 s */
+const paneTurn = async (p: { sock: string; target: string }, text: string): Promise<number> => {
+  const asked = nModel;
+  const t0 = Date.now();
+  Bun.spawnSync(['tmux', '-S', p.sock, 'send-keys', '-t', p.target, '-l', text]);
+  await sleep(150);
+  Bun.spawnSync(['tmux', '-S', p.sock, 'send-keys', '-t', p.target, 'Enter']);
+  while (Date.now() - t0 < 60_000) {
+    await sleep(100);
+    const s = shot(p);
+    if (nModel > asked && /Ask Codex to do anything/.test(s) && !/Working \(/.test(s)) return (Date.now() - t0) / 1000;
+  }
+  return -1;
+};
+const stats = (xs: number[]): string => (xs.length === 0 ? 'none' : `n=${xs.length} min ${Math.min(...xs).toFixed(2)} s, median ${[...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]?.toFixed(2)} s, max ${Math.max(...xs).toFixed(2)} s${xs.includes(-1) ? ' (a -1 = never finished)' : ''}`);
+const PANE_ERR = /curl|refused|No such file|timed out|couldn't connect|Failed to connect|hook.*(fail|error)|error:/i;
+/** A turn that makes Codex ask a permission: types it, looks at the pane after 8 s (does a question stand there?), answers it with Enter, waits for the idle prompt. */
+const paneAsk = async (p: { sock: string; target: string }, text: string): Promise<string> => {
+  const asked = nModel;
+  Bun.spawnSync(['tmux', '-S', p.sock, 'send-keys', '-t', p.target, '-l', text]);
+  await sleep(150);
+  Bun.spawnSync(['tmux', '-S', p.sock, 'send-keys', '-t', p.target, 'Enter']);
+  await sleep(8000);
+  const s = shot(p);
+  const q = /Would you like to run|Yes, proceed|Allow|approve/i.test(s);
+  Bun.spawnSync(['tmux', '-S', p.sock, 'send-keys', '-t', p.target, 'Enter']);
+  const t0 = Date.now();
+  while (Date.now() - t0 < 30_000) { await sleep(200); const t = shot(p); if (nModel > asked && /Ask Codex to do anything/.test(t) && !/Working \(/.test(t)) break; }
+  return `model asked ${nModel - asked} times; a question stood in the pane after 8 s: ${q}; pane error text: ${PANE_ERR.test(s)}`;
+};
+if (ROWS.includes('r9')) {
+  out('\n=== ROW 9: the daemon is AWAY while a Codex ferret ends turns, compacts, asks a permission');
+  await stopDaemon('SIGTERM');
+  const up9 = await startDaemon('rp9', TREE);
+  proxyOn();
+  out(`  daemon started (ready=${up9.ready}); look-through ON`);
+  const id = await startCodex('R9', 'hi');
+  for (let i = 0; i < 40 && !transcript(id).includes('SYNTHETIC-REPLY'); i++) await sleep(1000);
+  await sleep(6000);
+  const p = paneOf(id);
+  if (p === undefined) { out('  NOT RUN: no pane found for the ferret'); } else {
+    const mine = (): Seen[] => (proxy?.seen ?? []).filter(s => s.tok === tokHash(envOfFerret(id)?.FY_SESSION_TOKEN ?? ''));
+    // A: the daemon there and answering
+    const a: number[] = [];
+    for (let i = 0; i < 5; i++) a.push(await paneTurn(p, `hi A${i}`));
+    await sleep(5000);
+    out(`  A  daemon UP and answering: seconds per turn ${stats(a)}; reports seen ${mine().map(s => `${s.kind}:${s.status}`).join(', ')}`);
+    // B: the daemon stopped for 60 s
+    proxyOff();
+    await stopDaemon('SIGTERM');
+    out(`  B  daemon STOPPED at ${new Date().toISOString().slice(11, 19)} UTC (socket present: ${existsSync(join(HOME, 'run/fyd.sock'))})`);
+    const t1 = Date.now();
+    const b: number[] = [];
+    for (let i = 0; i < 4; i++) b.push(await paneTurn(p, `hi B${i}`));
+    b.push(await paneTurn(p, '/compact'));
+    const b9 = shot(p);
+    out(`  B  permission while stopped: ${await paneAsk(p, 'PERM b')}`);
+    out(`  B  while stopped: 4 turns + 1 compaction, seconds ${stats(b)}; pane shows an error line about the report: ${PANE_ERR.test(b9)}; pane alive: ${/Ask Codex to do anything/.test(b9)}`);
+    while (Date.now() - t1 < 62_000) await sleep(500);
+    const b10 = shot(p);
+    out(`  B  after 62 s stopped: pane error text: ${PANE_ERR.test(b10)}; pane tail: ${b10.split('\n').slice(-6).join(' / ').replace(/\s+/g, ' ').slice(0, 300)}`);
+    const up10 = await startDaemon('rp9b', TREE);
+    proxyOn();
+    await sleep(8000);
+    const st = await call('GET', `/v1/ferrets/${id}`);
+    out(`  B  daemon back (ready=${up10.ready}); ferret state ${String(st.json?.state)}`);
+    // C: the daemon there and silent (takes the report, never answers)
+    proxy?.mute(true);
+    const c: number[] = [];
+    const t2 = Date.now();
+    for (let i = 0; i < 4; i++) c.push(await paneTurn(p, `hi C${i}`));
+    c.push(await paneTurn(p, '/compact'));
+    out(`  C  daemon SILENT (listens, never answers): 4 turns + 1 compaction, seconds ${stats(c)}; reports seen ${mine().filter(s => s.muted).map(s => `${s.kind}:${s.status ?? 'no-answer'}`).join(', ')}; pane error text: ${PANE_ERR.test(shot(p))}`);
+    out(`  C  permission while silent: ${await paneAsk(p, 'PERM c')}`);
+    while (Date.now() - t2 < 62_000) await sleep(500);
+    proxy?.mute(false);
+    out(`  C  after 62 s silent: pane error text: ${PANE_ERR.test(shot(p))}; pane alive: ${/Ask Codex to do anything/.test(shot(p))}`);
+    const d: number[] = [];
+    for (let i = 0; i < 3; i++) d.push(await paneTurn(p, `hi D${i}`));
+    await sleep(4000);
+    out(`  D  daemon answering again: seconds ${stats(d)}; reports since the unmute ${mine().filter(s => !s.muted).map(s => `${s.kind}:${s.status}`).join(', ')}`);
+  }
+}
 out('\nRP DONE');
 model.stop(true);
 proxyOff();
