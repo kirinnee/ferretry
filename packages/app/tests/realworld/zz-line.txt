@@ -1,0 +1,1 @@
+jq '{hooks}' ~/.claude/settings.json && printf '\nEnter = add these hooks to Ferretry. Ctrl+C = stop. ' && read -r ok && jq '{hooks}' ~/.claude/settings.json | fy5 harness claude-code hooks add my-hooks --file -
