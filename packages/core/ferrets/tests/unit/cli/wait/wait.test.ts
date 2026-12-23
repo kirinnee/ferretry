@@ -349,6 +349,7 @@ describe('the deadline bounds a read in flight', () => {
     const err: string[] = [];
     const ports: WaitPorts = {
       events: async () => [],
+      result: async () => Promise.reject(new Error('never asked: the wait never settles')),
       // A hung daemon: the read settles only when its signal aborts, as the client's read does.
       get: async (_reference, signal) => {
         handed = signal;
