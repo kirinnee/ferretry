@@ -3,6 +3,7 @@
  * These replace the tests of the pan-and-zoom canvas and of the phone list, rule for rule (see the pull request).
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { rememberOwn } from '../../support/own-property.ts';
 import { act, type ComponentType } from 'react';
 import type { PackRow, PackTable } from '../../../../contract/index.ts';
 import { ChatShell } from '../../support/chat-shell.tsx';
@@ -48,13 +49,13 @@ const reread = async (): Promise<void> => {
   await settle();
 };
 const withWidth = async (width: number, run: () => Promise<void>): Promise<void> => {
-  const original = HTMLElement.prototype.getBoundingClientRect;
+  const restoreRect = rememberOwn(HTMLElement.prototype, 'getBoundingClientRect');
   HTMLElement.prototype.getBoundingClientRect = () =>
     ({ width, height: 400, top: 0, left: 0, right: width, bottom: 400, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
   try {
     await run();
   } finally {
-    HTMLElement.prototype.getBoundingClientRect = original;
+    restoreRect();
   }
 };
 
