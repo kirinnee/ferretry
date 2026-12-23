@@ -71,6 +71,31 @@ const page = () => {
 };
 
 describe('updates when the computer comes back', () => {
+  test('an answer that was still out when it came back is not sure, and one more read follows', async () => {
+    const answers: (() => void)[] = [];
+    const client = {
+      call: async () => {
+        await new Promise<void>(resolve => answers.push(resolve));
+        return behind();
+      },
+      subscribe: () => () => undefined,
+    } as unknown as PluginClient;
+    const store = createUpdatesHomeStore(client);
+    const stop = store.subscribe(() => undefined);
+    store.back(Date.now());
+    await settle();
+    expect(answers).toHaveLength(1);
+    answers[0]?.();
+    await settle();
+    expect(store.snapshot()).toMatchObject({ kind: 'ok', checking: true });
+    expect(answers).toHaveLength(2);
+    answers[1]?.();
+    await settle();
+    expect(store.snapshot().kind).toBe('ok');
+    expect(store.snapshot()).not.toHaveProperty('checking');
+    stop();
+  });
+
   test('a failed first read is read again once the feed is live, with one request', async () => {
     const p = page();
     const view = await mount(<p.Page />);

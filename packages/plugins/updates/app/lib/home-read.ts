@@ -52,7 +52,8 @@ export function createUpdatesHomeStore(client: PluginClient): UpdatesHomeStore {
     try {
       const view = DaemonUpdateViewSchema.parse(await client.call('GET /v1/daemon/update'));
       lastOkAt = Date.now();
-      if (live) set({ kind: 'ok', view });
+      // One more read follows when the link came back meanwhile: this answer left before that, so it is not sure yet.
+      if (live) set({ kind: 'ok', view, ...(again ? { checking: true } : {}) });
     } catch {
       if (live && held.kind !== 'ok') set(FAILED);
       else if (live && held.kind === 'ok') set({ kind: 'ok', view: held.view, newestFailed: true });

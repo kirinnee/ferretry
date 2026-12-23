@@ -212,6 +212,30 @@ describe('logins are never "all signed in" on an old answer', () => {
     expect(await gap('paused')).toBe('0|limits');
   });
 
+  it('an answer that was still out when the computer came back is not sure, and one more read follows', async () => {
+    const answers: (() => void)[] = [];
+    const client = {
+      call: async () => {
+        await new Promise<void>(resolve => answers.push(resolve));
+        return loginList(login({ id: 'a' }));
+      },
+    } as never;
+    const store = new HomeLogins(client, env, undefined);
+    const stop = store.watch();
+    store.back(Date.now() + 10_000);
+    await settle();
+    expect(answers).toHaveLength(1);
+    answers[0]?.();
+    await settle();
+    expect(store.snapshot()).toMatchObject({ kind: 'ready', checking: true });
+    expect(answers).toHaveLength(2);
+    answers[1]?.();
+    await settle();
+    expect(store.snapshot().kind).toBe('ready');
+    expect(store.snapshot()).not.toHaveProperty('checking');
+    stop();
+  });
+
   it('a read that works again clears it', async () => {
     const state = { broken: false };
     const client = {

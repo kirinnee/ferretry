@@ -84,7 +84,8 @@ export function createWardenHomeStore(
       const status = await wardenClientOf(client).status();
       failures = 0;
       lastOkAt = Date.now();
-      if (live) set({ kind: 'ok', status });
+      // One more read follows when the link came back meanwhile: this answer left before that, so it is not sure yet.
+      if (live) set({ kind: 'ok', status, ...(again ? { checking: true } : {}) });
     } catch {
       failures += 1;
       if (live && held.kind !== 'ok') set(FAILED);

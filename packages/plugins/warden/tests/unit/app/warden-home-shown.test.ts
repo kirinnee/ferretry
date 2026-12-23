@@ -53,6 +53,32 @@ const rig = async () => {
   };
 };
 
+describe('the link comes back while a read is still out', () => {
+  it('should not take that older answer as sure, and read once more', async () => {
+    const answers: (() => void)[] = [];
+    const client = {
+      call: async () => {
+        await new Promise<void>(resolve => answers.push(resolve));
+        return wardenStatus({ notices: [], ferretNotices: [] } as never);
+      },
+    } as never;
+    const store = createWardenHomeStore(client, { isHidden: () => false, every: () => () => undefined });
+    stop = store.subscribe(() => undefined);
+    store.back(Date.now());
+    await settle();
+    expect(answers).toHaveLength(1);
+    answers[0]?.();
+    await settle();
+    expect(store.snapshot()).toMatchObject({ kind: 'ok', checking: true });
+    expect(answers).toHaveLength(2);
+    answers[1]?.();
+    await settle();
+    expect(store.snapshot().kind).toBe('ok');
+    expect(store.snapshot()).not.toHaveProperty('checking');
+    expect(answers).toHaveLength(2);
+  });
+});
+
 describe('the tab is shown again soon after a good read', () => {
   it('should read again when the link came back while it was hidden, and not stay on "Checking"', async () => {
     const tab = await rig();

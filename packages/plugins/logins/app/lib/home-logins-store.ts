@@ -47,6 +47,9 @@ export class HomeLogins {
   /** When the last read that answered did (epoch ms); `undefined` while none has, or after the first one failed. */
   #lastOkAt: number | undefined;
   #returning = false;
+  #loading = false;
+  /** The computer came back while a read was out: that answer left before the return, and one more read follows it. */
+  #behind = false;
   /** Requests made, for the measure of what opening the page costs. */
   requests = 0;
 
@@ -89,7 +92,9 @@ export class HomeLogins {
     this.#doubt();
     queueMicrotask(() => {
       this.#returning = false;
-      if (this.#watching > 0) void this.#refresh.invalidate().catch(() => undefined);
+      if (this.#watching === 0) return;
+      this.#behind = this.#loading;
+      void this.#refresh.invalidate().catch(() => undefined);
     });
   }
 
@@ -120,13 +125,17 @@ export class HomeLogins {
 
   async #load(): Promise<void> {
     this.requests += 1;
+    this.#loading = true;
     try {
       const list = await readLogins(this.client);
       this.#lastOkAt = Date.now();
-      this.#set({ kind: 'ready', list });
+      this.#set({ kind: 'ready', list, ...(this.#behind ? { checking: true } : {}) });
     } catch {
       if (this.#read.kind !== 'ready') this.#set({ kind: 'failed' });
       else this.#set({ kind: 'ready', list: this.#read.list, newestFailed: true });
+    } finally {
+      this.#loading = false;
+      this.#behind = false;
     }
   }
 
