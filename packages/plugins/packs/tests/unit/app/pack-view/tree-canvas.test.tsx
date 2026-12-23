@@ -892,3 +892,37 @@ describe('folding the waiting ferrets again', () => {
     expect(document.activeElement).toBe(parts(view).card('more:f-mara'));
   });
 });
+
+describe('the columns follow the canvas width the browser measures, also later', () => {
+  it('has 4 columns at 1248 px and 3 once the right column has taken its part (884 px), by the resize observer alone', async () => {
+    const originalRect = HTMLElement.prototype.getBoundingClientRect;
+    const originalObserver = (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
+    let width = 1_248;
+    const watchers: (() => void)[] = [];
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class {
+      constructor(callback: () => void) {
+        watchers.push(callback);
+      }
+      observe(): void {}
+      disconnect(): void {}
+    };
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      return this.classList.contains('fy-pk-surface')
+        ? ({ width, height: 600, left: 0, top: 0, right: width, bottom: 600, x: 0, y: 0 } as DOMRect)
+        : originalRect.call(this);
+    };
+    try {
+      const wide = treeOf(membersOf(bigPack(30, 0)));
+      view = await mount(canvas({ nodes: wide.nodes, root: wide.root, here: wide.root, open: new Set() }));
+      expect(parts(view).surface.getAttribute('data-columns')).toBe('4');
+      width = 884;
+      await act(async () => {
+        for (const watcher of watchers) watcher();
+      });
+      expect(parts(view).surface.getAttribute('data-columns')).toBe('3');
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = originalRect;
+      (globalThis as { ResizeObserver?: unknown }).ResizeObserver = originalObserver;
+    }
+  });
+});

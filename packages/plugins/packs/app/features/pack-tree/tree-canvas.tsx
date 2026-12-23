@@ -146,7 +146,13 @@ export function TreeCanvas({
     };
     measure();
     window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
+    // The canvas's own width changes without the window's: the page's right column takes its part after the first drawing.
+    const watcher = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => measure());
+    if (frame.current !== null) watcher?.observe(frame.current);
+    return () => {
+      window.removeEventListener('resize', measure);
+      watcher?.disconnect();
+    };
   }, [treeHeight]);
   /** Every move goes through here, so none can leave the window without a card. */
   // Once the reader has moved the view (or asked for one), the canvas no longer re-opens it by itself when its own height settles.
@@ -512,6 +518,7 @@ export function TreeCanvas({
           aria-label="Pack tree. Drag to move it, Ctrl or ⌘ and scroll or pinch to zoom, arrow keys to move between ferrets."
           aria-orientation="horizontal"
           className="fy-pk-surface"
+          data-columns={layout.columns}
           data-scale={view.scale.toFixed(2)}
           data-fits={fits ? '' : undefined}
           onClickCapture={onClickCapture}
