@@ -158,8 +158,10 @@ the gate (start, resume, restart, revive; it is a required `launch.parts` source
 from an optional source is skipped). Then, at once:
 
 1. the ferret is remembered as waiting for **that repository and that digest** (`state/mcp/catalog.json`, `waiting`);
-2. ONE agenda ask is raised about the ferret (one per repository and digest), naming each file and showing each command in full;
+2. ONE agenda ask is raised about the ferret (one per repository and digest): a short title naming the topic (`Approve 3 commands in app`) and a plain reason. The ask page draws the approval itself, in the place of the generic Approve / Reject (which would approve nothing): it reads the ferret's files now, shows every entry in full at once, and its button approves exactly the digest it shows — the same route, passkey step-up and one gate as the panel. If the files changed since the ask was raised it says so and shows what they say now; if the files cannot be read it shows the ask's own list as text and offers no approve. Declining is the page's own Not needed (Skip leaves it open). The inbox row says Review and opens the page, and a generic Approve or Reject that arrives anyway (an older app, the command line) is refused with that sentence: the ask stays open;
 3. the ferret's MCP panel shows the same one line with **Review** and the approve button.
+
+**An ask does not outlive its reason.** On every `ferret.changed` of a ferret that waits, the row and its ask (closed as `withdrawn`, with a plain note) go when the ferret is gone or archived; when a person stopped it (its end cause is `stopped` — a REFUSED start ends `start_failed`, exactly when the ask is needed, so a failed ferret keeps it); or when it runs with its files approved (started some other way). New files that raise a second ask for the same ferret close the first. The check reads the ferret's state and files now, never the event's words. A daemon restart does not sweep rows of ferrets that vanished while it was down.
 
 The tap claims, **in one write, only the waiting ferrets of that repository and that digest** and starts them by themselves
 (Ferrets' resume, as the person who approved). A ferret that did not start goes back to waiting; an ask is closed only after every

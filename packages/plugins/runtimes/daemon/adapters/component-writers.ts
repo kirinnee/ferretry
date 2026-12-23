@@ -12,6 +12,15 @@ const refused = (reason: string): OwnerWriteOutcome => ({ outcome: 'refused', re
 
 export function componentWriters(lookup: ComponentSourceLookup, within: Within): ComponentWriter {
   return {
+    skillFolder: async item => {
+      const hook = sourceHookFor('skills', undefined);
+      const owner = hook === undefined ? 'unavailable' : lookup(hook);
+      if (owner === 'unavailable' || owner.folder === undefined) return undefined;
+      const answered = await within(owner.folder(item));
+      return answered === TIMED_OUT
+        ? { files: [], skipped: [{ path: '', reason: 'Skills did not hand it over in time' }] }
+        : answered;
+    },
     put: async write => {
       const hook = sourceHookFor(write.kind, write.harness);
       if (hook === undefined) return refused('no part of Ferretry owns these components');

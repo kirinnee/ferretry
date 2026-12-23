@@ -129,7 +129,15 @@ export function heldSentence(sentence: string): string {
   const line = sentence.replaceAll(/[\p{C}\s]+/gu, ' ').trim();
   if (line === '') return 'a change this machine did not describe';
   if (rawTextHoldsSecret(line) || hiddenValue('', line, 'words')) return HIDDEN_SENTENCE;
-  return line.length > MAX_SENTENCE ? `${line.slice(0, MAX_SENTENCE - 1)}…` : line;
+  return cutAtWord(line, MAX_SENTENCE);
+}
+
+/** A line that fits `limit`, cut at a word with a `…` when it does not (the kernel is a leaf: it cannot take `clipAtWord` from Asks). */
+function cutAtWord(line: string, limit: number): string {
+  if (line.length <= limit) return line;
+  const room = line.slice(0, limit - 1);
+  const space = room.lastIndexOf(' ');
+  return `${(space >= limit / 2 ? room.slice(0, space) : room).trimEnd()}…`;
 }
 
 /** The lines of the bulleted list: at most {@link MAX_SENTENCES}, the rest counted. */
@@ -174,6 +182,15 @@ function heldAuthorLine(author: HeldAuthor, callsign?: string): string {
   return extras.length === 0 ? `${named}.` : `${named}, and ${extras.join(', and ')}.`;
 }
 
+/**
+ * The file a title names: its last segment (`limits.yaml`) when that is short, else `undefined`: the title then says "a settings
+ * file" and the whole path stays in the details. Never cut.
+ */
+const fileInTitle = (path: string): string | undefined => {
+  const name = path.split('/').at(-1) || path;
+  return name.length <= 28 ? name : undefined;
+};
+
 /** The Request for one held edit, in the daemon's words only. `key` is the raise key this Request is made under. */
 export function heldRequestOf(
   edit: HeldConfigEdit,
@@ -182,11 +199,16 @@ export function heldRequestOf(
   callsign?: string,
 ): HeldRequestInput {
   const changes = heldChanges(edit.sentences);
-  const what = edit.removal ? `the removal of ${edit.path}` : `a change to ${edit.path}`;
+  const shown = edit.sentences.slice(0, 3).map(heldSentence);
+  const file = fileInTitle(edit.path);
+  const what = edit.removal ? `The removal of \`${edit.path}\`` : `A change to \`${edit.path}\``;
   return {
-    title: `Held change to ${edit.path}`,
-    premise: `${what[0]?.toUpperCase() ?? ''}${what.slice(1)} loosens what this machine allows, so it is held. The earlier version stays in effect until you decide.`,
+    title: edit.removal
+      ? `Allow removing ${file ?? 'a settings file'}?`
+      : `Allow a change to ${file ?? 'a settings file'}?`,
+    premise: 'It loosens what this computer allows. The old setting stays until you decide.',
     context: [
+      `${what} is held.`,
       'What it changes:',
       ...changes,
       '',
@@ -203,10 +225,7 @@ export function heldRequestOf(
           { id: 'refuse', label: 'Refuse', detail: 'Drop the change; the earlier version stays.' },
         ],
         recommended: 'refuse',
-        why: `It loosens what this machine allows (${edit.sentences.slice(0, 3).map(heldSentence).join('; ')}). Allow it only if you meant it.`.slice(
-          0,
-          2_000,
-        ),
+        why: `It loosens what this machine allows (${shown.join('; ')}). Allow it only if you meant it.`,
       },
       after:
         'Allow puts the change into effect; Refuse drops it. Only the Requests screen or Settings › Files does either: this answer changes nothing.',
@@ -219,7 +238,7 @@ export function heldRequestOf(
       default: 'wait-for-reset',
       problemKey: key,
       yes: ['allow'],
-      unlocks: `Puts the change to ${edit.path} into effect.`.slice(0, 240),
+      unlocks: `Puts the change to ${file ?? 'the settings file'} into effect.`,
     },
     raiseKey: key,
   };

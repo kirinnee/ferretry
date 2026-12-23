@@ -3,6 +3,7 @@ import { implementApp } from '@ferretry/kernel/manifest';
 import { createElement } from 'react';
 import manifest from '../manifest.ts';
 import { ConnectPanel } from './features/connect/connect-panel.tsx';
+import { createSignedOutPanel } from './features/home/signed-out-panel.tsx';
 import { accountsTab } from './surfaces.tsx';
 import { projectKeyStatus } from './lib/project-key-status.ts';
 
@@ -21,7 +22,10 @@ const CONNECT_ACCOUNT_HOOK = 'projects.connect-account';
  */
 export default provideToShell(
   implementApp(manifest, {
-    build: ({ client }) => ({ settings: { accounts: accountsTab(client) } }),
+    build: ({ client }) => ({
+      settings: { accounts: accountsTab(client) },
+      panels: { 'signed-out': createSignedOutPanel(client) },
+    }),
   }),
   {
     hooks: {

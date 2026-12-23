@@ -1,6 +1,8 @@
 import { NETWORKS, offlineGate } from '../support/offline.ts';
 import { describe, it } from 'bun:test';
 import should from 'should';
+import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
+import { teachSentence } from '../../daemon/lib/dialog-teach.ts';
 import { fakeAsks, wardenAsks } from '../support/asks.ts';
 import { findAll } from '../../daemon/ask-reads.ts';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
@@ -114,12 +116,23 @@ describe('the dialog notice', () => {
     // Assert
     should(notice.sessionId).equal('f1');
     should(notice.ref).equal(dialogNoticeRef('aaaaaaaaaaaaaaaa'));
-    should(notice.subject).equal('F1-Name is waiting on a mcp-servers prompt in Claude Code');
-    should(notice.why).equal(
-      'F1-Name is waiting on a mcp-servers prompt in Claude Code; open its terminal to read and choose.',
+    should(notice.subject).equal('F1-Name is waiting for your choice');
+    should(notice.why).equal('F1-Name is stopped on a screen. Open its terminal, read it and choose.');
+    should(notice.context).equal(
+      [
+        'Screen: `mcp-servers`',
+        'Program: Claude Code',
+        'Ferretry never chooses for you.',
+        'This notice closes itself when the screen is gone.',
+      ].join('\n'),
     );
-    should(notice.howToResolve).containEql('never chooses');
     should(notice.howToResolve).containEql('terminal');
+    checkNoticeWords({
+      title: notice.subject,
+      why: notice.why,
+      context: notice.context,
+      howToResolve: notice.howToResolve,
+    });
   });
 
   it('should carry NO pane text: a screen read off a ferret’s state keeps only its id, harness and kind', () => {
@@ -174,7 +187,8 @@ describe('the dialog notice', () => {
     const everything = JSON.stringify(notice);
     for (const leaked of ['abc123', 'Bearer', 'curl', 'example.test', 'Bash', "don't ask again", 'Do you want'])
       should(everything).not.containEql(leaked);
-    should(notice.subject).equal('Ada is waiting on a permission prompt in Claude Code');
+    should(notice.subject).equal('Ada is waiting for permission');
+    should(notice.context).startWith('Screen: `permission`');
   });
 
   it('should name Codex, and read a dialog with no harness', () => {
@@ -183,8 +197,8 @@ describe('the dialog notice', () => {
     const unnamed = dialogNotice(watched('f3', { harness: undefined }));
 
     // Assert
-    should(notice.subject).containEql('in Codex');
-    should(unnamed.subject).containEql('in its harness');
+    should(notice.context).containEql('Program: Codex');
+    should(unnamed.context).containEql('Program: its program');
   });
 
   it('should not let a kind that is not a plain slug into the notice', () => {
@@ -193,7 +207,7 @@ describe('the dialog notice', () => {
 
     // Assert
     should(JSON.stringify(notice)).not.containEql('abc123');
-    should(notice.subject).containEql('other prompt');
+    should(notice.context).startWith('Screen: `other`');
   });
 
   it('should read a tool-permission prompt as a dialog of kind permission with NONE of its words, and refuse what is not one', () => {
@@ -752,10 +766,10 @@ describe('the dialog notice names the ferret the way a person does', () => {
     const blank = dialogNotice({ sessionId: 'f1', name: '  ', dialog: words() });
 
     // Assert
-    should(named.subject).startWith('Derron is waiting on');
-    should(named.context).equal('Harness dialog (mcp-servers) seen on Derron.');
-    should(unnamed.subject).startWith('A ferret is waiting on');
-    should(blank.subject).startWith('A ferret is waiting on');
+    should(named.subject).equal('Derron is waiting for your choice');
+    should(named.context).startWith('Screen: `mcp-servers`');
+    should(unnamed.subject).equal('A ferret is waiting for your choice');
+    should(blank.subject).equal('A ferret is waiting for your choice');
   });
 });
 
@@ -1759,4 +1773,30 @@ it('keeps the receipt of a notice it raised when the link drops before the look 
   const events = h.log.events.length;
   await h.watch.look(true);
   should(h.log.events.slice(events).filter(each => each === 'fleet.warden_dialog_raised')).have.length(1);
+});
+
+describe('the dialog notice words, worst input', () => {
+  it('should keep the title short for a very long name, and say nothing a person cannot read', () => {
+    // Arrange
+    const longName = 'aurelia-the-second-of-her-name-queen-of-the-long-names';
+
+    // Act
+    const notice = dialogNotice({ sessionId: 'mxko2u9z-c3d4b16d', name: longName, dialog: words() });
+    const how = `${notice.howToResolve} ${teachSentence('mxko2u9z-c3d4b16d')}`;
+
+    // Assert
+    should(notice.subject.length).be.belowOrEqual(50);
+    should(notice.subject).endWith('is waiting for your choice');
+    should(notice.why.split('\n')[0]?.length).be.belowOrEqual(160);
+    checkNoticeWords({ title: notice.subject, why: notice.why, context: notice.context, howToResolve: how });
+  });
+
+  it('should name an unnamed ferret "A ferret", never its id', () => {
+    // Act
+    const notice = dialogNotice({ sessionId: 'mxko2u9z-c3d4b16d', name: 'mxko2u9z-c3d4b16d', dialog: words() });
+
+    // Assert
+    should(notice.subject).equal('A ferret is waiting for your choice');
+    checkNoticeWords({ title: notice.subject, why: notice.why, context: notice.context });
+  });
 });

@@ -5,6 +5,16 @@ import { fragment } from '../kit.ts';
 
 export default fragment({
   routes: [
+    // A call was opened on the page: the models load while the browser still asks about the microphone. The stream's own right.
+    route('POST /v1/voice/warm', {
+      minimum: 'operator',
+      caller: 'person',
+      capability: cap('voice', 'use'),
+      noStore: true,
+      audit: { skip: 'loads the installed models into memory, as opening the stream does; no audio and no words' },
+      guard: { none: 'nothing in; one yes or no out' },
+      naturallyIdempotent: 'a repeat joins the load already running, or finds the models loaded',
+    }),
     route('POST /v1/voice/kept/:turn/send', {
       minimum: 'operator',
       caller: 'person',

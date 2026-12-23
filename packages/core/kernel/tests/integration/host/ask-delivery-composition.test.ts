@@ -39,7 +39,7 @@ const ASK = {
   ask: { kind: 'multiple-choice', options: [{ label: 'Yes' }, { label: 'No' }] },
 };
 /** What the ferret is told: who acted, the ask (its reference and its question) and the choice. */
-const TOLD = 'The owner answered ^A1 (Ship it?): chose';
+const TOLD = 'The owner answered ^A1 (Release unblock): chose';
 
 type Entry = { id: string; role: string; text: string; at: string };
 

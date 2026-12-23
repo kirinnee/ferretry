@@ -7,6 +7,7 @@ import {
   inboxCounts,
   inboxRows,
   inPlaceAnswer,
+  opensForReview,
   isRequest,
   opensRequestModal,
   PLACE_LABELS,
@@ -112,6 +113,20 @@ describe('the answer a row gives in place', () => {
     expect(approve?.body('')).toMatchObject({ action: 'resolve', id: 'A1' });
     expect(inPlaceAnswer(row(2, { type: 'notice' }))?.label).toBe('Got it');
     expect(inPlaceAnswer(row(3, { type: 'task' }))?.label).toBe('Done');
+  });
+
+  it('is nothing for the approval of a repository’s commands: its row opens the page that shows them', () => {
+    const asked = row(1, { type: 'permission', raiser: 'mcp' });
+    expect(inPlaceAnswer(asked)).toBeUndefined();
+    expect(opensForReview(asked)).toBe(true);
+    expect(opensForReview({ ...asked, state: 'answered' })).toBe(false);
+    // Every other row answers as before: MCP's own tasks and notices, Accounts' and a ferret's permissions.
+    expect(inPlaceAnswer(row(2, { type: 'task', raiser: 'mcp' }))?.label).toBe('Done');
+    expect(inPlaceAnswer(row(3, { type: 'notice', raiser: 'mcp' }))?.label).toBe('Got it');
+    for (const raiser of ['accounts', 'ferret-1']) {
+      expect(inPlaceAnswer(row(4, { type: 'permission', raiser }))?.label).toBe('Approve');
+      expect(opensForReview(row(4, { type: 'permission', raiser }))).toBe(false);
+    }
   });
 
   it('is nothing for a kind that needs the owner’s words, a closed row or a secure entry', () => {
