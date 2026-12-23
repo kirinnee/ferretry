@@ -285,7 +285,7 @@ export function VoiceModeSession({
   const [state, setState] = useState<StreamState>('loading');
   const [outcome, setOutcome] = useState<string | null>(null);
   /** The turn the outcome sentence is about: the call bar hides it when a chip for that turn says more. */
-  const outcomeTurn = useRef(0);
+  const [outcomeTurn, setOutcomeTurn] = useState(0);
   // The page's echo canceller is this session's: its counts logged per reply, and all it learned forgotten when the session ends.
   useEffect(() => echoSession(counts => console.info('[voice-mode] echo', counts)), []);
   // The person's Mute is the shared session's, so a stream reopened under the same session keeps it.
@@ -582,7 +582,7 @@ export function VoiceModeSession({
             setOutcome(null);
           }
           if (snapshot.last !== undefined) {
-            outcomeTurn.current = snapshot.last.turn;
+            setOutcomeTurn(snapshot.last.turn);
             setOutcome(outcomeSentence(snapshot.last));
           }
           watchRefusal(snapshot.last);
@@ -615,7 +615,7 @@ export function VoiceModeSession({
               return;
             }
             if (lost) {
-              outcomeTurn.current = turnNumber;
+              setOutcomeTurn(turnNumber);
               setOutcome(RESTART_SENTENCE);
             }
             setReconnecting(true);
@@ -774,9 +774,9 @@ export function VoiceModeSession({
       state: shownState,
       voice,
       sentence,
-      outcome: outcome === null ? null : { turn: outcomeTurn.current, sentence: outcome },
+      outcome: outcome === null ? null : { turn: outcomeTurn, sentence: outcome },
     });
-  }, [store, ferretId, shownState, voice, sentence, outcome]);
+  }, [store, ferretId, shownState, voice, sentence, outcome, outcomeTurn]);
 
   // The slots are handed the state the Talk button shows, and the call that ends voice mode.
   const end = () => store.end(ferretId);
