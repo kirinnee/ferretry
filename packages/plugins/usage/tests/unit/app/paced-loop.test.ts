@@ -1,0 +1,186 @@
+import { describe, expect, it } from 'bun:test';
+import {
+  CONNECTED_FALLBACK_MS,
+  COST_FACTOR,
+  EVENT_GAP_MS,
+  type LoopClock,
+  PacedLoop,
+  QUIET_GAP_MS,
+} from '../../../app/features/live/paced-loop.ts';
+
+/** A clock that only moves when told, with the timers it was given, in due order. */
+function manual() {
+  let now = 0;
+  const timers: { id: number; due: number; run: () => void }[] = [];
+  let next = 1;
+  const clock: LoopClock = {
+    now: () => now,
+    setTimer: (run, delay) => {
+      const id = next++;
+      timers.push({ id, due: now + delay, run });
+      return id;
+    },
+    clearTimer: id => {
+      const at = timers.findIndex(timer => timer.id === id);
+      if (at >= 0) timers.splice(at, 1);
+    },
+  };
+  const settle = async () => {
+    for (let n = 0; n < 6; n += 1) await Promise.resolve();
+  };
+  return {
+    clock,
+    timers: () => timers.length,
+    advance: async (ms: number) => {
+      const end = now + ms;
+      for (;;) {
+        timers.sort((a, b) => a.due - b.due);
+        const first = timers[0];
+        if (first === undefined || first.due > end) break;
+        timers.shift();
+        now = Math.max(now, first.due);
+        first.run();
+        await settle();
+      }
+      now = end;
+      await settle();
+    },
+    settle,
+    now: () => now,
+  };
+}
+
+/** A read that takes `took` ms of the manual clock and answers `changed` from a queue (true when the queue is empty). */
+function reads(m: ReturnType<typeof manual>, took = 0, answers: boolean[] = []) {
+  const starts: number[] = [];
+  let open = 0;
+  let most = 0;
+  const read = async (_signal: AbortSignal) => {
+    starts.push(m.now());
+    open += 1;
+    most = Math.max(most, open);
+    if (took > 0) await new Promise<void>(resolve => m.clock.setTimer(resolve, took));
+    open -= 1;
+    return { changed: answers.shift() ?? true };
+  };
+  return { read, starts, most: () => most };
+}
+
+const loop = (
+  m: ReturnType<typeof manual>,
+  r: ReturnType<typeof reads>,
+  extra: { connected?: boolean; costly?: boolean } = {},
+) =>
+  new PacedLoop({
+    read: r.read,
+    fallbackMs: () => (extra.connected === false ? 5_000 : CONNECTED_FALLBACK_MS),
+    ...(extra.costly === undefined ? {} : { costly: extra.costly }),
+    clock: m.clock,
+  });
+
+describe('usage#0 the paced loop', () => {
+  it('reads at once, then on the slow fallback while the feed is connected', async () => {
+    const m = manual();
+    const r = reads(m);
+    loop(m, r).start();
+    await m.settle();
+    expect(r.starts).toEqual([0]);
+    await m.advance(CONNECTED_FALLBACK_MS - 1);
+    expect(r.starts).toEqual([0]);
+    await m.advance(1);
+    expect(r.starts).toEqual([0, CONNECTED_FALLBACK_MS]);
+  });
+
+  it('keeps today’s rhythm while the feed is not connected', async () => {
+    const m = manual();
+    const r = reads(m);
+    loop(m, r, { connected: false }).start();
+    await m.settle();
+    await m.advance(15_000);
+    expect(r.starts).toEqual([0, 5_000, 10_000, 15_000]);
+  });
+
+  it('an event reads at once when the gap has passed, and never more than once per 2.5 s', async () => {
+    const m = manual();
+    const r = reads(m);
+    const l = loop(m, r);
+    l.start();
+    await m.settle();
+    await m.advance(10_000);
+    l.event();
+    await m.settle();
+    expect(r.starts).toEqual([0, 10_000]);
+    for (let n = 0; n < 20; n += 1) l.event();
+    await m.advance(EVENT_GAP_MS - 1);
+    expect(r.starts).toEqual([0, 10_000]);
+    await m.advance(1);
+    expect(r.starts).toEqual([0, 10_000, 10_000 + EVENT_GAP_MS]);
+  });
+
+  it('events during a read ask for ONE more read after it, never a second one at the same time', async () => {
+    const m = manual();
+    const r = reads(m, 1_000);
+    const l = loop(m, r);
+    l.start();
+    await m.advance(500);
+    for (let n = 0; n < 5; n += 1) l.event();
+    await m.advance(5_000);
+    expect(r.most()).toBe(1);
+    expect(r.starts).toEqual([0, EVENT_GAP_MS]);
+  });
+
+  it('two event reads that found nothing slow the page to one per 5 s; one that finds something brings 2.5 s back', async () => {
+    const m = manual();
+    const r = reads(m, 0, [true, false, false, true]);
+    const l = loop(m, r);
+    l.start();
+    await m.settle();
+    const fire = async () => {
+      l.event();
+      await m.advance(0);
+    };
+    await m.advance(EVENT_GAP_MS);
+    await fire();
+    await m.advance(EVENT_GAP_MS);
+    await fire();
+    await m.advance(EVENT_GAP_MS);
+    await fire();
+    // two unchanged event reads: the next event waits 5 s
+    const before = r.starts.length;
+    await m.advance(EVENT_GAP_MS);
+    await fire();
+    expect(r.starts.length).toBe(before);
+    await m.advance(QUIET_GAP_MS - EVENT_GAP_MS);
+    expect(r.starts.length).toBe(before + 1);
+    // that read changed: the gap is 2.5 s again
+    l.event();
+    await m.advance(EVENT_GAP_MS);
+    expect(r.starts.length).toBe(before + 2);
+  });
+
+  it('a page whose reads are not cheap keeps 50 times the last read between reads', async () => {
+    const m = manual();
+    const r = reads(m, 300);
+    const l = loop(m, r, { costly: true });
+    l.start();
+    await m.advance(300);
+    l.event();
+    await m.advance(COST_FACTOR * 300 - 301);
+    expect(r.starts).toEqual([0]);
+    await m.advance(1);
+    expect(r.starts).toEqual([0, COST_FACTOR * 300]);
+  });
+
+  it('a stopped loop reads nothing, hears nothing and holds no timer', async () => {
+    const m = manual();
+    const r = reads(m);
+    const l = loop(m, r);
+    l.start();
+    await m.settle();
+    l.stop();
+    l.event();
+    await m.advance(CONNECTED_FALLBACK_MS * 2);
+    expect(r.starts).toEqual([0]);
+    expect(m.timers()).toBe(0);
+  });
+});

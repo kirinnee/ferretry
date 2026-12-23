@@ -3,6 +3,7 @@ import { MAX_WHY, NOTICE_BUZZ_URGENCY, RaiseKeySchema } from '@ferretry/core-ask
 import { ferretOf } from '@ferretry/core-gate/contract';
 import {
   type ApiResponse,
+  decodeParameter,
   errorResponse,
   jsonResponse,
   type RouteHandler,
@@ -19,6 +20,7 @@ import {
   type FerretBudgetsView,
   INSIGHTS_STATE,
   LoginIdSchema,
+  FiguresChanged,
   InsightsChanged,
   LoginPaused,
   LoginResumed,
@@ -70,6 +72,7 @@ import {
   WatchedUsageFeed,
   unattendedUsageFeed,
 } from './lib/usage/index.ts';
+import { FiguresWatch } from './lib/live/figures-watch.ts';
 import { buildContext } from './routes/context.ts';
 import { buildTime } from './routes/time.ts';
 import { indexedPacks } from './lib/context/indexed-packs.ts';
@@ -94,6 +97,8 @@ const PROMETHEUS_CONTENT_TYPE = 'text/plain; version=0.0.4; charset=utf-8';
 
 /** How often the budgets are measured. */
 const BUDGET_TICK = milliseconds(60_000);
+/** How often the ferrets a page is looking at are looked at (nothing at all while no page is). */
+const LIVE_TICK = milliseconds(1_000);
 /** The slow backstop under the ingestion trigger: a pass is also owed after any turn that ended. */
 const INGEST_BACKSTOP = milliseconds(15 * 60_000);
 /** How long after a turn ended its ferret's last records are settled enough to read once. */
@@ -538,12 +543,24 @@ export default implementDaemon(manifest, {
       packs: indexedPacks(opened.store),
     });
 
+    // WHO IS LOOKING: a read of a page is the sign. Only while one was read in the last 90 s are the ferrets it named looked at,
+    // and then at most one event per 2.5 s says the figures moved (no ferret id in it). No page open: no look, no event.
+    const figuresWatch = new FiguresWatch({
+      nowMs,
+      ferrets: async () => await needs.ferrets.list(),
+      stamp: async ferret => await context.reads.stamp(ferret),
+      announce: () => kernel.events.publish(FiguresChanged, {}),
+    });
+    kernel.jobs.add({ id: 'usage-live', schedule: { every: LIVE_TICK }, run: async () => await figuresWatch.tick() });
+
     // A Context or Time page being read: the commands' filler gives way while one is, and for a moment after.
     let pagesReading = 0;
     let pageReadAt = Number.NEGATIVE_INFINITY;
     const watchingPages =
       (handler: RouteHandler): RouteHandler =>
       async call => {
+        const named = decodeParameter(call.params.get('ferretId') ?? '');
+        if (named !== undefined && named !== '') figuresWatch.touch(named);
         pagesReading += 1;
         try {
           return await handler(call);
@@ -609,7 +626,10 @@ export default implementDaemon(manifest, {
             ? textResponse(renderUsageMetrics(await snapshotOf(scraped), nowMs()), 200, PROMETHEUS_CONTENT_TYPE)
             : unrouted(call.request.method, call.request.path),
         // The app polls this while a quota is on screen: somebody is looking, so a due provider quota may be read.
-        'GET /v1/usage': async () => jsonResponse(await feedView(feed)),
+        'GET /v1/usage': async () => {
+          figuresWatch.touchAll();
+          return jsonResponse(await feedView(feed));
+        },
         // The owner and a person read every login's measured budget; a FERRET reads only whether its own logins are paused.
         'GET /v1/usage/budgets': async call => {
           const caller = ferretOf(call);
@@ -619,6 +639,7 @@ export default implementDaemon(manifest, {
         // same `mayTouch` rule Ferrets applies to every other per-ferret read). The caller is the standing Gate admitted,
         // never a header or a query value.
         'GET /v1/usage/insights': async call => {
+          if (wantsRunning(call.request)) figuresWatch.touchAll();
           const caller = ferretOf(call);
           const lineage =
             caller === undefined
