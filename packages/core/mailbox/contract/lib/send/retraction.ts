@@ -101,11 +101,11 @@ export interface SendTranscriptEntries {
 }
 
 /**
- * The entries of a ferret's own conversation, read through the harness seam Ferrets hands out for it (&B153): the same
- * reader the send tracker proves a send by. A ferret with no seam, or no entries to read, answers `undefined`.
+ * The entries of a ferret's own conversation, read through Ferrets' read-only door (`reading`, &B153): the same
+ * reader the send tracker proves a send by, and a read that brings no archived ferret back to the live list. A ferret with no seam, or no entries to read, answers `undefined`.
  */
-export const harnessEntries = (ferrets: Pick<FerretsApi, 'harness'>): SendTranscriptEntries => ({
-  entries: async id => await (await ferrets.harness?.(id))?.transcript.read(),
+export const harnessEntries = (ferrets: Pick<FerretsApi, 'reading'>): SendTranscriptEntries => ({
+  entries: async id => await (await ferrets.reading?.(id))?.transcript.read(),
 });
 
 /** {@link TranscriptRetractionProof}'s rule over parsed entries: the same gate, the same `false` for every failure. */
