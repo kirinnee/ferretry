@@ -150,11 +150,11 @@ describe('the put-back', () => {
   it('is not ended by a quiet moment while the list is still too short for the number', async () => {
     const { element, raw } = fakeList({ scrollHeight: 900, clientHeight: 600 });
     let changed = (): void => {};
-    const placed: number[] = [];
+    const ends: string[] = [];
     putBack(element, 1320, null, {
       quietMs: 20,
       patienceMs: 500,
-      placed: { set: top => void placed.push(top) },
+      onEnd: reason => void ends.push(reason),
       observe: watcher(call => {
         changed = call;
       }),
@@ -164,6 +164,29 @@ describe('the put-back', () => {
     raw.scrollHeight = 2006;
     changed();
     expect(raw.scrollTop).toBe(1320);
-    expect(placed).toEqual([300, 1320]); // what the put-back set is told, so it is never written as the reader's place
+    expect(ends).toEqual([]); // nothing ended it while the list was too short
+    await sleep(40);
+    expect(ends).toEqual(['quiet']); // the place is written once, when it ends
+  });
+
+  it('says why it ended: the reader, patience, or the list taken away (which writes nothing)', async () => {
+    const reasons: string[] = [];
+    const run = (
+      options: Record<string, unknown>,
+      end: (list: ReturnType<typeof fakeList>, stop: () => void) => void,
+    ) => {
+      const list = fakeList({ scrollHeight: 2006, clientHeight: 686 });
+      const stop = putBack(list.element, 500, null, {
+        onEnd: reason => void reasons.push(reason),
+        observe: watcher(() => {}),
+        ...options,
+      });
+      end(list, stop);
+    };
+    run({}, ({ listeners }) => listeners.get('pointerdown')?.());
+    run({}, (_, stop) => stop());
+    run({ patienceMs: 20, quietMs: 1000 }, () => {});
+    await sleep(60);
+    expect(reasons).toEqual(['reader', 'away', 'patience']);
   });
 });

@@ -52,8 +52,8 @@ export const ferretOfChatKey = (key: string | null, machine: string): string | n
 /** `element` is the list's scroll box once it is drawn (a state set by a callback ref: the list is not drawn while the machine answers). */
 export function useListPlace(element: HTMLElement | null, machine: string | undefined, active: boolean): void {
   const slot = useListPlaceSlot(active ? machine : undefined);
-  /** The offset the put-back itself set last: a scroll to it is its doing, not the reader's, and is never written. */
-  const placedAt = useRef<number | null>(null);
+  /** True while a put-back holds the list: its own scrolls are not the reader's place and are never written. */
+  const holding = useRef(false);
 
   // ---- REMEMBER: the offset, once per frame ------------------------------------------------------------------------
   useEffect(() => {
@@ -63,8 +63,7 @@ export function useListPlace(element: HTMLElement | null, machine: string | unde
       frame = null;
       // A list being taken away (or emptied) is clamped to 0 by the browser and says so with a scroll: that is not where the reader left it.
       if (!element.isConnected || element.clientHeight === 0 || element.scrollHeight <= element.clientHeight) return;
-      if (placedAt.current === element.scrollTop) return;
-      placedAt.current = null;
+      if (holding.current) return;
       slot.write(element.scrollTop);
     };
     const onScroll = (): void => {
@@ -89,23 +88,32 @@ export function useListPlace(element: HTMLElement | null, machine: string | unde
     return putBack(element, saved.top, ferretOfChatKey(saved.lastChat, machine), {
       observe: observeChanges,
       page,
-      placed: {
-        set: top => {
-          placedAt.current = top;
-        },
+      onEnd: reason => {
+        holding.current = false;
+        // Written ONCE when the hold ends (quiet, patience, the reader), so a tap on a row stores the list first and the chat after it.
+        // A list taken away is not where the reader left it.
+        if (reason !== 'away' && element.isConnected && element.scrollHeight > element.clientHeight)
+          slot.write(element.scrollTop);
+      },
+      onStart: () => {
+        holding.current = true;
       },
     });
   }, [element, slot, machine]);
 }
 
 /** What a put-back is told about its surroundings, so a test can drive it without a browser. */
+export type PutBackEnd = 'quiet' | 'patience' | 'reader' | 'away';
+
 export interface PutBackOptions {
   readonly patienceMs?: number;
   readonly quietMs?: number;
   /** Where the reader's own wheel, touch, key or click is heard: the whole page of the list, not only its box. */
   readonly page?: HTMLElement;
-  /** Told the offset the put-back itself set, so the memory never writes a number the put-back caused. */
-  readonly placed?: { set(top: number): void };
+  /** The put-back holds the list from here until `onEnd`: nothing it does is written as the reader's place. */
+  readonly onStart?: () => void;
+  /** Why it ended: a quiet moment, its patience, the reader's own input, or the list being taken away. */
+  readonly onEnd?: (reason: PutBackEnd) => void;
   /** Calls `changed` whenever the list's rows or its size change; returns how to stop watching. */
   readonly observe: (element: HTMLElement, changed: () => void) => () => void;
 }
@@ -133,7 +141,7 @@ export function putBack(
   element: HTMLElement,
   top: number,
   ferret: string | null,
-  { patienceMs = PATIENCE_MS, quietMs = QUIET_MS, observe, page = element, placed }: PutBackOptions,
+  { patienceMs = PATIENCE_MS, quietMs = QUIET_MS, observe, page = element, onStart, onEnd }: PutBackOptions,
 ): () => void {
   const previousAnchor = element.style.overflowAnchor;
   let quiet: ReturnType<typeof setTimeout> | null = null;
@@ -153,21 +161,23 @@ export function putBack(
     }
     if (quiet !== null) clearTimeout(quiet);
     // A list still too short for the number is still arriving: only the patience and the reader end it, never a quiet moment.
-    quiet = top > max ? null : setTimeout(stop, quietMs);
-    placed?.set(element.scrollTop);
+    quiet = top > max ? null : setTimeout(() => stop('quiet'), quietMs);
   };
-  const deadline = setTimeout(stop, patienceMs);
-  function stop(): void {
+  const deadline = setTimeout(() => stop('patience'), patienceMs);
+  const byReader = (): void => stop('reader');
+  function stop(reason: PutBackEnd): void {
     if (stopped) return;
     stopped = true;
     unwatch?.();
     clearTimeout(deadline);
     if (quiet !== null) clearTimeout(quiet);
     element.style.overflowAnchor = previousAnchor;
-    for (const type of READER_INPUT) page.removeEventListener(type, stop, { capture: true });
+    onEnd?.(reason);
+    for (const type of READER_INPUT) page.removeEventListener(type, byReader, { capture: true });
   }
   unwatch = observe(element, attempt);
-  for (const type of READER_INPUT) page.addEventListener(type, stop, { capture: true, passive: true });
+  for (const type of READER_INPUT) page.addEventListener(type, byReader, { capture: true, passive: true });
+  onStart?.();
   attempt();
-  return stop;
+  return () => stop('away');
 }
