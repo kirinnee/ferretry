@@ -2,15 +2,20 @@
  * HOW A LOGIN IS NAMED to the owner, in one place: Logins' first-page cards and Usage's "paused by your limit" line say the same
  * name. The harness or provider ("Claude", "DeepSeek"), with the owner's own label after it when there is one ("Codex · kirin"; an
  * environment login's label replaces the provider). Never an email.
+ *
+ * A Codex sign-in is called by its ACCOUNT, "ChatGPT" ("ChatGPT · kirin"), not by the tool: the owner signs in to an account, and
+ * `harness-words.ts` still says "Codex" where the tool is meant.
  */
 import { harnessWords } from './harness-words.ts';
 import type { LoginView } from './wire.ts';
 
-/** "Claude", "Codex", "DeepSeek": the harness as a person says it, or the provider an environment login is for. */
+/** "Claude", "ChatGPT", "DeepSeek": the account or provider a login is for (an environment login says its preset). */
 const baseName = (login: LoginView): string =>
   login.store === 'environment'
     ? (login.environment?.preset?.label ?? 'API key')
-    : (harnessWords(login.harness)?.short ?? login.harness);
+    : login.harness === 'codex'
+      ? 'ChatGPT'
+      : (harnessWords(login.harness)?.short ?? login.harness);
 
 /**
  * Short names for a list of logins, in the same order. Two logins that would read the same get a number, so one is never
