@@ -2276,6 +2276,78 @@ async function s28(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S11b ONE HARMLESS SWITCH: change it, reload, does it stand, put it back ──────────────────────────────────────────────
+// Looks only at pages that cannot loosen spend or authority (Tidy, Web search, Performance, Model pricing and the like); the first switch
+// found there is flipped, the page is reloaded, the state is read back, and the switch is put back and read again.
+async function s11b(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S11b',
+    'SETTINGS: one harmless switch: change it, reload, read it back, put it back, read again',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      const p = w.desk;
+      await p.page.goto(`${APP}/d/${m.daemonId}/settings`, { waitUntil: 'domcontentloaded' });
+      await sleep(4000);
+      await dismissNotNow(p);
+      const hrefs = await p.page
+        .locator('a[href*="/settings"]')
+        .evaluateAll(els => Array.from(new Set(els.map(e => (e as HTMLAnchorElement).getAttribute('href') ?? ''))));
+      const harmless = /tidy|web-search|websearch|performance|pricing|appearance|look|notification|display|language/iu;
+      const candidates = hrefs.filter(h => harmless.test(h));
+      api.seen(`harmless candidates among ${String(hrefs.length)} pages: ${candidates.join(' ') || 'none'}`);
+      const state = async (): Promise<string> =>
+        p.page
+          .locator('[role="switch"], input[type="checkbox"]')
+          .evaluateAll(els =>
+            els
+              .map(
+                e =>
+                  `${(e.getAttribute('aria-label') ?? e.getAttribute('name') ?? e.id) || '?'}=${e.getAttribute('aria-checked') ?? String((e as HTMLInputElement).checked)}`,
+              )
+              .join(' | '),
+          )
+          .catch(() => '');
+      for (const href of candidates) {
+        await p.page.goto(href.startsWith('http') ? href : `${APP}${href}`, { waitUntil: 'domcontentloaded' });
+        await sleep(2500);
+        const sw = p.page.locator('[role="switch"], input[type="checkbox"]').first();
+        if ((await sw.count().catch(() => 0)) === 0) {
+          api.seen(`${href}: no switch on this page`);
+          continue;
+        }
+        const label =
+          (await sw.getAttribute('aria-label').catch(() => null)) ??
+          (await sw.getAttribute('name').catch(() => null)) ??
+          '?';
+        const before = await state();
+        api.seen(`${href}: first switch "${label}"; all switches before: ${before}`);
+        await sw.click({ timeout: 5000 }).catch(() => undefined);
+        await sleep(2500);
+        const changed = await state();
+        api.picture(await rig.shot(p, 'S11b-changed'));
+        await p.page.reload({ waitUntil: 'domcontentloaded' });
+        await sleep(3500);
+        const afterReload = await state();
+        api.check(
+          afterReload === changed && changed !== before,
+          `${href}: the changed state stands after a reload (before: ${before}; changed: ${changed}; after reload: ${afterReload})`,
+        );
+        const sw2 = p.page.locator('[role="switch"], input[type="checkbox"]').first();
+        await sw2.click({ timeout: 5000 }).catch(() => undefined);
+        await sleep(2500);
+        await p.page.reload({ waitUntil: 'domcontentloaded' });
+        await sleep(3500);
+        const back = await state();
+        api.check(back === before, `${href}: put back, the state is the first one again (${back})`);
+        api.picture(await rig.shot(p, 'S11b-put-back'));
+        return;
+      }
+      api.notSeen('no harmless page with a switch was found among the candidates');
+    },
+  );
+}
+
 async function s27(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S27',
@@ -2636,6 +2708,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (wanted('S14')) await s14(rig, w);
     // the NO GO points of the night, named in --only (they are not part of an unqualified --final)
     if (only?.includes('S28')) await s28(rig, w);
+    if (only?.includes('S11b')) await s11b(rig, w);
     if (only?.includes('S27')) await s27(rig, w);
     if (only?.includes('S21')) await s21(rig, w);
   } else {
@@ -2653,6 +2726,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (wanted('S20')) await s20(rig, w);
     if (only?.includes('S21')) await s21(rig, w);
     if (only?.includes('S28')) await s28(rig, w);
+    if (only?.includes('S11b')) await s11b(rig, w);
     if (only?.includes('S27')) await s27(rig, w);
     if (only?.includes('S8c')) await s8c(rig, w);
     if (wanted('S11')) await s11(rig, w);
