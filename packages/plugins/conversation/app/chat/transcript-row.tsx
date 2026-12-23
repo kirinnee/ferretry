@@ -488,9 +488,10 @@ function TranscriptTextRow({
   // Only the first text of a run names the agent; a continuation keeps the name for a screen reader.
   const continued = run?.role === 'continue';
   const footer = <MessageFooter clock={clockOfInstant(entry.at)} side="other" />;
-  // While the ferret works, its newest text may not be the run's last: a time shown now goes again when the next text
-  // comes, and everything below moves up by a line. It comes once, when the turn is over; until then as on any other text.
-  const timed = run === undefined || (run.end && !arriving);
+  // While the ferret works, the newest text of a run nothing closed may not be its last: a time shown now goes again when
+  // the next text comes, and everything below moves up by a line. It comes once, when the turn is over; until then as on
+  // any other text. An answer from before the person's newest message is closed and keeps its time.
+  const timed = run === undefined || (run.end && !(arriving && run.open === true));
   return (
     <article
       className={`fy-message fy-message-${entry.kind}${chrome ? ' fy-message-chrome' : ''}`}
