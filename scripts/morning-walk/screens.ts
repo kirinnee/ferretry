@@ -1065,7 +1065,7 @@ async function s8(rig: Rig, w: World): Promise<void> {
             continue;
           }
           const before = clicks;
-          await p.page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.62);
+          await p.page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.65);
           await sleep(2500);
           api.check(
             clicks > before,
