@@ -80,7 +80,8 @@ test('a budget stops the ferrets on its login', async () => {
   if (!up.ready) throw new Error(`the daemon did not start: ${up.log}`);
   // UT_AGENDA=1: the agenda on, as on the owner's machine (the daemon picks its plugins at boot, so it starts once more)
   if (process.env.UT_AGENDA === '1') {
-    const on = fy(tree, ['plugin', 'on', 'agenda', '--yes']);
+    const on = fy(tree, ['plugin', 'on', 'agenda']);
+    if (on.code !== 0) throw new Error(`agenda not on: ${flat(on.out + on.err)}`);
     say(`fy plugin on agenda -> ${on.code} ${flat(on.out + on.err).slice(0, 300)}`);
     await stopDaemon('SIGTERM');
     const again = await startDaemon('budget-agenda', tree);
