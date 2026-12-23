@@ -1915,7 +1915,9 @@ async function s21(rig: Rig, w: World): Promise<void> {
       // every sentence stays on record with its milliseconds, the console and network lines around it
       const SENTENCE = /can.t read what .* offers|session on it failed|plugin list could not be read/iu;
       // MW_S21=desk: the NO GO count: 1280 ONLY, reload and a closed tab opened again, alternately (MW_S21_N opens, default 30); red = any error page or a first page later than 5 s
-      const DESK = process.env.MW_S21 === 'desk';
+      // MW_S21=human: the HUMAN PACE series: 1280, one open every 20 s (MW_S21_N, default 15), reload and reopen mixed, beside a second tab that stays open
+      const HUMAN = process.env.MW_S21 === 'human';
+      const DESK = process.env.MW_S21 === 'desk' || HUMAN;
       const openOnce = async (n: number, load: boolean): Promise<void> => {
         const p = DESK || n % 2 !== 0 ? w.desk : w.phone;
         const mode = DESK
@@ -2037,8 +2039,26 @@ async function s21(rig: Rig, w: World): Promise<void> {
           await sleep(2500);
         }
       };
-      const total = DESK ? Number(process.env.MW_S21_N ?? 30) : 40;
-      for (let n = 0; n < total; n += 1) await openOnce(n, false);
+      const total = DESK ? Number(process.env.MW_S21_N ?? (HUMAN ? 15 : 30)) : 40;
+      let second: Awaited<ReturnType<typeof w.desk.context.newPage>> | undefined;
+      if (HUMAN) {
+        // a second tab of the same device stays open on the first page the whole time
+        second = await w.desk.context.newPage();
+        await second.goto(url, { waitUntil: 'domcontentloaded' }).catch(() => undefined);
+        await sleep(4000);
+        await w.desk.page.bringToFront().catch(() => undefined);
+      }
+      const series0 = Date.now();
+      for (let n = 0; n < total; n += 1) {
+        const started = Date.now();
+        await openOnce(n, false);
+        if (HUMAN) await sleep(Math.max(0, 20_000 - (Date.now() - started)));
+      }
+      const minutes = (Date.now() - series0) / 60_000;
+      api.seen(
+        `pace: ${String(total)} opens in ${minutes.toFixed(1)} min = ${(total / minutes).toFixed(1)} opens per minute (the daemon limit is 30 new sessions a minute per address)${HUMAN ? '; a second tab stayed open beside' : ''}`,
+      );
+      await second?.close().catch(() => undefined);
       // under load: busy loops on half of the cores, niced, ended by their own PIDs
       const cores = Math.max(2, Math.floor((await import('node:os')).cpus().length / 2));
       const busy = Array.from({ length: cores }, () =>
