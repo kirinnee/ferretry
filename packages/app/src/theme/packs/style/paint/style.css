@@ -503,10 +503,9 @@
     radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 44%, transparent), transparent 72%),
     linear-gradient(
       94deg,
-      color-mix(in srgb, var(--warn-border) 71%, var(--surface)) 0%,
-      color-mix(in srgb, var(--warn-bg) 80%, var(--surface)) 50%,
-      color-mix(in srgb, var(--warn-bg) 30%, transparent) 84%,
-      transparent 100%
+      var(--warn-bg) 0%,
+      color-mix(in srgb, var(--warn-bg) 88%, var(--surface)) 90%,
+      color-mix(in srgb, var(--warn-bg) 50%, transparent) 100%
     );
   background-size:
     44% 2px,
