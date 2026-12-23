@@ -41,7 +41,7 @@ import { analyticsIdQuery } from './session-analytics-query.ts';
 import { type SessionCost, sessionCost, sessionTreeMatcher } from './session-cost.ts';
 
 /** What a read asks beyond its query: `running` adds the ferrets running now, as rows made when it is asked. */
-export interface SessionAnalyticsAsk {
+interface SessionAnalyticsAsk {
   readonly running?: boolean;
 }
 
