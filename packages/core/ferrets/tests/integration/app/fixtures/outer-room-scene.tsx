@@ -4,8 +4,10 @@
  *
  *   ?style=<pack>   the style (default studio)        ?mode=light|dark        ?rows=<n>   how many ferrets (default 40)
  *   ?width=<css>    the drawer's width (default 280px; 390 for a phone page)
+ *   ?pane=1         the OPEN side pane instead of the drawer: the real `PanelSlot` of the ferret's side column (`fy-ferret-side`), one panel on show
+ *                   that holds a button and a panel at its edges (the Info and Files panels' shape)
  */
-import { deviceControls } from '@ferretry/app';
+import { deviceControls, PanelSlot } from '@ferretry/app';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { WithSlotPanels } from '@ferretry/app/testing/settings-shell';
 import { createRoot } from 'react-dom/client';
@@ -51,33 +53,60 @@ const scope = {
   },
   snapshot: { scope: null, known: true, groupOf: () => null },
 };
+/** What a side-pane panel draws at its edges: a primary button and a panel (the shape of Info's and Files' first things), real design-system classes. */
+const SidePanelView = () => (
+  <div style={{ display: 'grid', gap: 12 }}>
+    <button className="kt-btn kt-btn--primary" data-pane-btn="" type="button">
+      Open a file
+    </button>
+    <section className="kt-panel" style={{ padding: 12 }}>
+      A panel of the open side pane, with its own shadow.
+    </section>
+  </div>
+);
+const pane = params.get('pane') === '1';
 const screens = [{ plugin: 'ferrets', id: 'ferrets', path: 'ferrets', label: 'Ferrets' }];
 window.history.pushState(null, '', '/d/alpha/ferrets');
 
 createRoot(document.getElementById('root') as HTMLElement).render(
   <RouterProvider screens={screens}>
-    <WithSlotPanels slots={{}}>
+    <WithSlotPanels slots={pane ? { 'ferret.side': [{ plugin: 'demo', id: 'tools', view: SidePanelView }] } : {}}>
       <div style={{ display: 'flex', height: '100vh' }}>
-        <aside className="fy-drawer" data-drawer-box="" style={{ width: params.get('width') ?? '280px' }}>
-          <div className="fy-drawer__list fy-outer-room" data-holds="ferret-list" data-slot="side">
-            <RowMenuContext value={() => undefined}>
-              <FerretListBody client={client} needing={new Map() as never} scope={scope as never} />
-            </RowMenuContext>
-          </div>
-          {/* The dock under the list slot, as the real drawer has it (`fy-nav--dock`): the list is never the last thing before the window's edge. */}
-          <nav
-            aria-label="Places"
-            className="fy-nav--dock fy-nav--dock-icons"
-            style={{ boxSizing: 'border-box', height: 56 }}
+        {pane ? (
+          <div
+            className="fy-ferret-side"
+            data-pane-box=""
+            style={{ width: params.get('width') ?? '400px', minWidth: 0 }}
           >
-            <a href="#home" style={{ flex: 1, lineHeight: '24px' }}>
-              Home
-            </a>
-            <a href="#inbox" style={{ flex: 1, lineHeight: '24px' }}>
-              Inbox
-            </a>
-          </nav>
-        </aside>
+            <PanelSlot
+              daemon="alpha"
+              phone={{ active: 'demo.tools', labelledBy: () => 'chip' }}
+              slot="ferret.side"
+              subject="f-1"
+            />
+          </div>
+        ) : (
+          <aside className="fy-drawer" data-drawer-box="" style={{ width: params.get('width') ?? '280px' }}>
+            <div className="fy-drawer__list fy-outer-room" data-holds="ferret-list" data-slot="side">
+              <RowMenuContext value={() => undefined}>
+                <FerretListBody client={client} needing={new Map() as never} scope={scope as never} />
+              </RowMenuContext>
+            </div>
+            {/* The dock under the list slot, as the real drawer has it (`fy-nav--dock`): the list is never the last thing before the window's edge. */}
+            <nav
+              aria-label="Places"
+              className="fy-nav--dock fy-nav--dock-icons"
+              style={{ boxSizing: 'border-box', height: 56 }}
+            >
+              <a href="#home" style={{ flex: 1, lineHeight: '24px' }}>
+                Home
+              </a>
+              <a href="#inbox" style={{ flex: 1, lineHeight: '24px' }}>
+                Inbox
+              </a>
+            </nav>
+          </aside>
+        )}
       </div>
     </WithSlotPanels>
   </RouterProvider>,
