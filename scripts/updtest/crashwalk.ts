@@ -15,7 +15,7 @@ import { BIN, PROJ, prepWorld, say, sleep } from './lib.ts';
 const tree = process.argv[2] ?? '';
 const CB = process.env.UT_CBIN as string;
 const ROOT = process.env.UT_ROOT as string;
-const N: Record<string, number> = { A: Number(process.env.UT_RA ?? 10), B: Number(process.env.UT_RB ?? 10), C: Number(process.env.UT_RC ?? 10), D: Number(process.env.UT_RD ?? 10) };
+const N: Record<string, number> = { A: Number(process.env.UT_RA ?? 10), B: Number(process.env.UT_RB ?? 10), C: Number(process.env.UT_RC ?? 10), D: Number(process.env.UT_RD ?? 10), G: 3 * Number(process.env.UT_RG ?? 0) };
 prepWorld();
 const userHome = join(ROOT, 'userhome');
 let portCounter = Number(process.env.UT_BASEPORT ?? 7700);
@@ -170,8 +170,8 @@ const bad = (v: Verdict, expectFerrets: number, expectSecret: boolean): string[]
   if (v.boots && v.doctor !== '0') why.push(`doctor ${v.doctor}`);
   return why;
 };
-const counts: Record<string, { rounds: number; bad: number; reasons: string[] }> = {};
-for (const mode of ['A', 'B', 'C', 'D']) {
+const counts: Record<string, { rounds: number; bad: number; reasons: string[]; aimed?: number; termLeft?: number; markerLeft?: number }> = {};
+for (const mode of ['G', 'A', 'B', 'C', 'D']) {
   counts[mode] = { rounds: 0, bad: 0, reasons: [] };
   for (let n = 1; n <= (N[mode] as number); n++) {
     portCounter += 1;
@@ -179,7 +179,37 @@ for (const mode of ['A', 'B', 'C', 'D']) {
     mkdirSync(join(ROOT, 'homes'), { recursive: true });
     let expectFerrets = 0, expectSecret = false, how = '';
     let p = boot(r, 'b1');
-    if (mode === 'B') {
+    let aimedKind = '';
+    if (mode === 'G') {
+      // AIMED: a watcher looks every ~1 ms for state/kernel/fence-departed.dirty and signals my own fyd the moment the file is there (SIGKILL after a SIGSTOP on sight; or SIGTERM)
+      const per = N.G / 3;
+      aimedKind = n <= per ? 'kill' : n <= 2 * per ? 'term' : 'work';
+      const marker = join(r.home, 'state/kernel/fence-departed.dirty');
+      if (aimedKind === 'work') {
+        await ready(p);
+        const ids = await seed(r, 3);
+        expectFerrets = ids.length; expectSecret = true;
+        for (const id of ids) void call(r, 'POST', `/v1/ferrets/${id}/stop`, {}).then(() => call(r, 'POST', `/v1/ferrets/${id}/resume`, {}));
+      }
+      const t0 = Date.now();
+      let seenAt = -1;
+      while (Date.now() - t0 < 25_000) {
+        if (existsSync(marker)) {
+          seenAt = Date.now() - p.started;
+          if (aimedKind === 'term') kill(p, 'SIGTERM');
+          else { if (isMine(p)) { try { process.kill(p.pid, 'SIGSTOP'); } catch { /* gone */ } } kill(p, 'SIGKILL'); }
+          break;
+        }
+        await Bun.sleep(1);
+      }
+      if (seenAt < 0) { kill(p, 'SIGKILL'); how = `aimed ${aimedKind}: NO MARKER SEEN in 25 s (round not aimed)`; }
+      else how = `aimed ${aimedKind}: marker seen ${seenAt} ms after the boot began, ${aimedKind === 'term' ? 'SIGTERM' : 'SIGSTOP then SIGKILL'} sent at once`;
+      if (seenAt >= 0) counts.G.aimed = (counts.G.aimed ?? 0) + 1;
+      await gone(p, 20_000);
+      how += ' ' + await evText(p);
+      if (aimedKind === 'term' && existsSync(marker)) { counts.G.termLeft = (counts.G.termLeft ?? 0) + 1; how += ' SIGTERM LEFT A MARKER'; }
+      if (aimedKind !== 'term' && seenAt >= 0 && existsSync(marker)) counts.G.markerLeft = (counts.G.markerLeft ?? 0) + 1;
+    } else if (mode === 'B') {
       // shona: the failing stops came 0.3-1.5 s after the very first start (between 'serving' and 'ready'): most of B aims there; half SIGTERM, half SIGKILL
       const early = Math.random() < 0.75;
       const at = early ? 300 + Math.floor(Math.random() * 1200) : Math.floor(Math.random() * 8000);
@@ -232,6 +262,7 @@ for (const mode of ['A', 'B', 'C', 'D']) {
     const p2 = boot(r, 'final');
     const v = await check(r, p2, expectFerrets, expectSecret);
     const why = bad(v, expectFerrets, expectSecret);
+    if (how.includes('SIGTERM LEFT A MARKER')) why.push('SIGTERM left a marker');
     counts[mode].rounds += 1;
     if (why.length > 0) { counts[mode].bad += 1; counts[mode].reasons.push(`${mode}${n}: ${why.join('; ')}${v.log ? ` | ${v.log}` : ''}`); }
     console.log(`${mode}${n} | ${how} | boots ${v.boots} | dirty ${v.dirty.length === 0 ? 'none' : v.dirty.join(',')} | file read ${v.read} | probe: ${v.probe} | open folder ${v.open} | project files ${v.projfiles} | ferrets ${v.ferrets} | secret ${v.secret} | doctor ${v.doctor} | ${why.length === 0 ? 'OK' : 'RED: ' + why.join('; ')}`);
@@ -279,7 +310,7 @@ if (baseBin !== undefined && wantE > 0) {
   if (found < wantE) console.log(`E: only ${found} of ${wantE} homes were broken by the base build within the tries — NOT ENOUGH to count`);
 }
 console.log('\nCRASH WALK COUNT (tree ' + tree + ', compiled, own throwaway homes):');
-for (const [m, c] of Object.entries(counts)) console.log(`  ${m}: ${c.rounds} rounds, ${c.bad} RED`);
+for (const [m, c] of Object.entries(counts)) console.log(`  ${m}: ${c.rounds} rounds, ${c.bad} RED${m === 'G' ? `; aimed (marker seen and signalled) ${c.aimed ?? 0}; marker still there after SIGKILL ${c.markerLeft ?? 0}; SIGTERM left a marker ${c.termLeft ?? 0}` : ''}`);
 for (const [, c] of Object.entries(counts)) for (const line of c.reasons) console.log(`  RED ${line}`);
 if (eRows.length > 0) console.log(`  E (recover a home broken by the base build): ${eRows.length} homes, ${eRows.filter(x => x.includes('RED')).length} RED`);
 console.log(`  device: not exercised (needs a browser's key); doctor 0 counted`);
