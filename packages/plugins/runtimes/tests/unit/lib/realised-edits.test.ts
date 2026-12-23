@@ -99,7 +99,7 @@ describe('a change that brings a profile with the name of a generated one', () =
     profiles: { ...before.model.profiles, [own]: { ...before.model.profiles[own], ...profile } as never },
     runtimes: {
       ...before.model.runtimes,
-      copied: { credential: 'theirs', profile: own } as never,
+      copied: { credential: 'theirs', profile: own, clonedFromKey: 'bcdefghijklmnopqrstuvwxyza' } as never,
       // A second runtime on the login of the generated one, so that one is saved in the same change.
       beside: { credential: 'mine', profile: own } as never,
     },
@@ -117,6 +117,23 @@ describe('a change that brings a profile with the name of a generated one', () =
       clonedFromKey: 'abcdefghijklmnopqrstuvwxyz',
     });
     expect(files.get(`model-sets/${own}.yaml`)).toMatchObject({ models: ['claude-a'], default: 'claude-a' });
+  });
+
+  it('gives a runtime that was here nothing of a profile another computer brought', () => {
+    const plain = before.model.profiles[own]?.layers ?? [];
+    const brought = { layers: [...plain, 'mcp/notes'], clonedFromKey: 'abcdefghijklmnopqrstuvwxyz' };
+    const files = saved(arrives(brought));
+
+    expect(files.get('runtimes/copied.yaml')).toMatchObject({ profile: own });
+    expect(files.get('runtimes/mine.yaml')).toMatchObject({ login: 'mine', profile: `${own}-own` });
+    expect(files.get(`profiles/${own}-own.yaml`)).toEqual({
+      contents: plain.map(layer => (layer === `modelSets/${own}` ? `${layer}-own` : layer)),
+    });
+    expect(files.get(`model-sets/${own}-own.yaml`)).toEqual({ models: ['claude-a'], default: 'claude-a' });
+    // One that brings the very same setup is shared, as ever.
+    expect(saved(arrives({ clonedFromKey: brought.clonedFromKey })).get('runtimes/mine.yaml')).toMatchObject({
+      profile: own,
+    });
   });
 
   it('keeps a runtime on the model its profile names, whatever its login would start with here', () => {
