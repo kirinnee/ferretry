@@ -341,13 +341,16 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
       const pins = statePins(ctx.kernel.state, sentence => {
         ctx.kernel.log.warn(sentence);
       });
+      // The SAME files the roster's model derives from (a tool of its own, such as OpenCode, is `generic`'s): read raw here, a
+      // start refused a runtime the list showed as ready.
+      const account = generic.accountKernel().config;
       const catalogs = loginsModelCatalogs(ctx.needs.logins, sentence => {
         ctx.kernel.log.warn(sentence);
       });
       const { listFor, derived, ...api } = generic.api(
         createRuntimesApi({
-          runtimes: () => config.collection(runtimeItems),
-          profiles: () => config.collection(profileItems),
+          runtimes: () => account.collection(runtimeItems),
+          profiles: () => account.collection(profileItems),
           defaultSetting: () => config.file(runtimesFile)?.defaultRuntime,
           // Every harness the registry holds; the API refuses (by name) the ones Runtimes has no behaviour for.
           harnesses: () => ctx.needs.ferrets.harnesses(),
