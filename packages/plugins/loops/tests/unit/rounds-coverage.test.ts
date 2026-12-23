@@ -331,6 +331,13 @@ describe('the adapters over the plugins', () => {
     expect(await adapter.standing('z')).toBe('gone');
     expect(await adapter.leadExists('a')).toBe(true);
     expect(await adapter.leadExists('z')).toBe(false);
+    // not found is GONE only with every record loaded; a roster still loading (or an unreadable record) is unknown
+    expect(await adapter.leadStanding('a')).toBe('live');
+    expect(await adapter.leadStanding('z')).toBe('gone');
+    expect(await ferretsAdapter({ ...api, rosterComplete: async () => false } as never).leadStanding('z')).toBe('unknown');
+    expect(
+      await ferretsAdapter({ ...api, rosterComplete: async () => { throw new Error('unreadable'); } } as never).leadStanding('z'),
+    ).toBe('unknown');
     await adapter.stop('a', 'why');
     expect(stops[0]).toEqual(['a', 'polite', 'why']);
   });

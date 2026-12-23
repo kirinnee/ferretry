@@ -44,7 +44,7 @@ describe('the loops-owned rounds panel', () => {
         ledger: held,
         queue: { toStart: held.rounds.at(-1)?.verify ?? [], pending: [] },
         round: { ...ROUND, missed: true },
-        decision: TRIP,
+        decision: STALLED_TRIP,
         watch: WATCH,
         askId: '^A12',
       }),
