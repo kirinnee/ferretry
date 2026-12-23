@@ -144,6 +144,19 @@ describe('ScratchCollector', () => {
     expect(folders.removed).toEqual([]);
   });
 
+  test('keeps a folder when what is at a parent cannot be looked at', async () => {
+    const { folders, collector, stopped } = world();
+    stopped('s', `${ROOT}/p/q`);
+    folders.dir(`${ROOT}/p`).dir(`${ROOT}/p/q`).file(`${ROOT}/p/q/n`, 3);
+    const lstat = folders.lstat.bind(folders);
+    folders.lstat = async path => {
+      if (path === `${ROOT}/p`) throw new Error('EACCES');
+      return await lstat(path);
+    };
+    expect(await collector.sweep(true)).toEqual({ ferrets: 0, bytes: 0, failures: 0 });
+    expect(folders.removed).toEqual([]);
+  });
+
   test('keeps a folder holding a bare repository, and a live ferret above or below it keeps it too', async () => {
     const bare = world();
     bare.stopped('b', `${ROOT}/b`);
@@ -183,6 +196,24 @@ describe('ScratchCollector', () => {
     expect(await late.sweep(true)).toEqual({ ferrets: 0, bytes: 0, failures: 0 });
     expect(folders.removed).toEqual([]);
     expect(reads).toBe(2);
+  });
+
+  test('looks at the parents again right before deleting: a .git that appeared in a parent after the plan keeps the folder', async () => {
+    const { folders, collector, stopped } = world();
+    stopped('s', `${ROOT}/p/q`);
+    folders.dir(`${ROOT}/p`).dir(`${ROOT}/p/q`).file(`${ROOT}/p/q/n`, 3);
+    const list = folders.list.bind(folders);
+    let parentReads = 0;
+    folders.list = async path => {
+      const names = await list(path);
+      if (path !== `${ROOT}/p`) return names;
+      parentReads += 1;
+      // the plan reads the parent once; the look right before the act is the second read, and now a repository is there
+      return parentReads >= 2 ? [...names, '.git'] : names;
+    };
+    expect(await collector.sweep(true)).toEqual({ ferrets: 0, bytes: 0, failures: 0 });
+    expect(folders.removed).toEqual([]);
+    expect(parentReads).toBe(2);
   });
 
   test('looks inside the folder again before deleting: a .git, a new file or a fresh edit that appeared after the plan keeps it', async () => {
