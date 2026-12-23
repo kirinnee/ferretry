@@ -10,7 +10,7 @@ show() { grep -a "CLAUDE\|PANES THAT\|MODEL SERVER\|^--- \|CODEX PROOF\|compiled
 echo "##### FORTY $NAME tree=$KEY compiled=$UT_COMPILED sh=$UT_SH host=$(hostname) cores=$(nproc)"
 if [ "${UT_ONLY:-}" != busy ]; then
   echo "== QUIET (20 starts, one after the other) load before: $(uptime | sed 's/.*load average/load average/')"
-  UT_LOOP=20 bash "$HERE/${UT_PROOF:-run-codex-proof.sh}" "$KEY" "$NAME-quiet" 2>&1 | show
+  UT_LOOP=${UT_N:-20} bash "$HERE/${UT_PROOF:-run-codex-proof.sh}" "$KEY" "$NAME-quiet" 2>&1 | show
   echo "load after: $(uptime | sed 's/.*load average/load average/')"
 fi
 for old in ${UT_STALE:-}; do pf="$UT_TREES/runs/$old/daemon.pid"; [ -f "$pf" ] || continue; p=$(cat "$pf"); if tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null | grep -q "fyd"; then kill -TERM "$p" 2>/dev/null && echo "ended the left-over daemon $p of $old"; fi; done
@@ -20,7 +20,7 @@ trap cleanup EXIT
 for _ in $(seq 1 $(( $(nproc) * 2 ))); do (while :; do :; done) & PIDS="$PIDS $!"; done
 sleep 20
 echo "== BUSY (20 starts while $(( $(nproc) * 2 )) CPU hogs run) load before: $(uptime | sed 's/.*load average/load average/')"
-UT_LOOP=20 bash "$HERE/${UT_PROOF:-run-codex-proof.sh}" "$KEY" "$NAME-busy" 2>&1 | show
+UT_LOOP=${UT_N:-20} bash "$HERE/${UT_PROOF:-run-codex-proof.sh}" "$KEY" "$NAME-busy" 2>&1 | show
 echo "load after: $(uptime | sed 's/.*load average/load average/')"
 cleanup
 echo "##### FORTY $NAME done; evidence $UT_TREES/runs/$NAME-quiet and -busy (report.txt, peek.log, home/logs/fyd.log)"
