@@ -11,6 +11,7 @@ import {
   type SuccessorProcess,
 } from '../../../cli/lib/serve/hand-over.ts';
 import { Relay } from '../../../cli/lib/serve/relay.ts';
+import { serveTools } from '../../../cli/serve.ts';
 import { McpServer } from '../../../cli/lib/serve/server.ts';
 
 const PLAIN = 'these tools are from before the update; nothing was sent';
@@ -232,5 +233,85 @@ describe('what the server hands over', () => {
     );
     should(await pump.start()).equal('stopped');
     should(polls.length).equal(1);
+  });
+});
+
+describe('a fresh server refused for another build as well', () => {
+  const buildRefusal = () => Object.assign(new Error('another build'), { build: 'updated' });
+  const encoded = (messages: readonly unknown[]) =>
+    new TextEncoder().encode(messages.map(m => `${JSON.stringify(m)}\n`).join(''));
+
+  it('hands back what it refused, lets the request it holds settle, and leaves only then', async () => {
+    const out: string[] = [];
+    const notes: string[] = [];
+    const left: number[] = [];
+    let release: () => void = () => undefined;
+    const slow = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const client = {
+      tool: async (_name: string, input: { slow?: boolean }) => {
+        if (input.slow === true) {
+          await slow;
+          return { text: 'settled' };
+        }
+        throw buildRefusal();
+      },
+    };
+    const shell: HandOverShell = {
+      role: 'successor',
+      otherBuild: error => ((error as { build?: string }).build === 'updated' ? 'updated' : undefined),
+      start: async () => await Promise.reject(new Error('a successor starts none')),
+      leave: async code => {
+        left.push(code);
+        return await new Promise<never>(() => undefined);
+      },
+      plain: PLAIN,
+      unknown: UNKNOWN,
+      note: message => void notes.push(message),
+      sleep: async ms => await new Promise<void>(resolve => setTimeout(resolve, ms)),
+      now: () => performance.now(),
+    };
+    async function* input() {
+      yield encoded([
+        { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'terminal_list', arguments: {} } },
+        { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'terminal_list', arguments: { slow: true } } },
+      ]);
+      await new Promise<never>(() => undefined);
+    }
+    void serveTools({
+      client: client as never,
+      io: { out: line => void out.push(line), err: line => void notes.push(line) },
+      stdin: input,
+      version: '1',
+      instructions: '',
+      handOver: shell,
+    });
+
+    await settle();
+    await settle();
+    should(notes).containEql(`${HAND_BACK_PREFIX}[1]`);
+    should(left).eql([]);
+    release();
+    for (let tries = 0; left.length === 0 && tries < 100; tries += 1) await settle();
+    should(left).eql([EXIT_UPDATED_AGAIN]);
+    should(out.map(line => JSON.parse(line) as { id: number; result: { content: { text: string }[] } })).match([
+      { id: 2, result: { content: [{ text: 'settled' }] } },
+    ]);
+  });
+});
+
+describe('the relay when a successor spells a response its own way', () => {
+  it('still counts the request answered, so the successor’s end answers nothing twice', async () => {
+    const { relay, successors, answers } = rig();
+    await relay.pass(CALL(1));
+    const [fresh] = successors;
+    (fresh as FakeSuccessor).answers = false;
+    relay.divert(JSON.stringify(CALL(2)));
+    fresh?.say({ id: 2, jsonrpc: '2.0', result: { content: [{ type: 'text', text: 'done' }] } });
+    fresh?.end(1);
+    await settle();
+
+    should(answers().filter(answer => answer.id === 2)).have.length(1);
   });
 });

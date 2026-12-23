@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { MachineUpdatedError, PluginPausedError } from '../../src/lib/guard.ts';
 import { toolFailure } from '../../src/lib/tool-answers.ts';
+import { UnreadableInventory } from '../../src/lib/client.ts';
 import { buildRefusalOf, successorCommand } from '../../src/lib/tools-hand-over.ts';
 
 describe('which refusals mean the daemon is another build', () => {
@@ -10,13 +11,18 @@ describe('which refusals mean the daemon is another build', () => {
     expect(buildRefusalOf(toolFailure(updated))).toBe('updated');
   });
 
-  test('a build this process never saw match: older, newer, missing, different or a core piece', () => {
+  test('a build this process never saw match: another protocol, a piece missing, a contract that differs, a plugin list it cannot read', () => {
     for (const reason of ['daemon-older', 'daemon-newer', 'missing', 'different', 'core'] as const)
-      expect(buildRefusalOf(new PluginPausedError('mcp', reason, 'paused'))).toBe('other');
+      expect(buildRefusalOf(new PluginPausedError('mcp', reason, 'paused', true))).toBe('other');
+    expect(buildRefusalOf(new UnreadableInventory('the plugin list is in a shape this fy does not know'))).toBe(
+      'other',
+    );
   });
 
   test('a plugin turned off, a daemon away and any other failure are not a build', () => {
     expect(buildRefusalOf(new PluginPausedError('board', 'off', 'off'))).toBeUndefined();
+    // A core piece that is not running is not a build either.
+    expect(buildRefusalOf(new PluginPausedError('gate', 'core', 'gate is not running'))).toBeUndefined();
     expect(buildRefusalOf(toolFailure(Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })))).toBeUndefined();
     expect(buildRefusalOf(new Error('boom'))).toBeUndefined();
     expect(buildRefusalOf(undefined)).toBeUndefined();

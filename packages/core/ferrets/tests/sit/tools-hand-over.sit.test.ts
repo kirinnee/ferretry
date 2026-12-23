@@ -247,3 +247,68 @@ test('when the fy on the PATH is still the old build the call gets one plain ans
   tools.child.stdin.end();
   expect(await tools.child.exited).toBe(0);
 }, 180_000);
+
+/** Waits for every process in `pids` to be gone; a fresh server left running is the failure. */
+async function expectGone(pids: readonly string[]): Promise<void> {
+  for (const pid of pids) {
+    const until = Date.now() + 15_000;
+    const alive = (): boolean => {
+      try {
+        process.kill(Number(pid), 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    while (alive() && Date.now() < until) await Bun.sleep(50);
+    expect(alive(), `fresh server ${pid} was left running`).toBe(false);
+  }
+}
+
+test('two calls made at once at the second update are both handed on and answered, none as one that may have run', async () => {
+  await installed('');
+  const tools = harness();
+  await tools.start();
+  tools.call(2);
+  const first = await tools.answer(2);
+
+  await update('build-b');
+  await installed('build-b');
+  tools.call(3);
+  await tools.answer(3);
+
+  await update('build-c');
+  await installed('build-c');
+  tools.call(4);
+  tools.call(5);
+  for (const id of [4, 5]) {
+    const answer = await tools.answer(id);
+    expect(words(answer), tools.said()).toBe(words(first));
+    expect(words(answer)).not.toContain('may or may not have run');
+  }
+  expect(await launches()).toHaveLength(2);
+  expect(new Set(tools.lines.map(line => line.id)).size).toBe(tools.lines.length);
+
+  tools.child.stdin.end();
+  expect(await tools.child.exited).toBe(0);
+  await expectGone(await launches());
+}, 180_000);
+
+for (const signal of ['SIGTERM', 'SIGKILL'] as const)
+  test(`the outer server ended by ${signal} leaves no fresh server behind`, async () => {
+    await installed('');
+    const tools = harness();
+    await tools.start();
+    tools.call(2);
+    await tools.answer(2);
+    await update('build-b');
+    await installed('build-b');
+    tools.call(3);
+    expect(words(await tools.answer(3)), tools.said()).not.toContain(PLAIN);
+    const started = await launches();
+    expect(started).toHaveLength(1);
+
+    tools.child.kill(signal);
+    await tools.child.exited;
+    await expectGone(started);
+  }, 180_000);
