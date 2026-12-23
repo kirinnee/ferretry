@@ -300,10 +300,7 @@
 /* THE TEXT VEIL: the palette says how much of the page colour covers its own light behind small text (`--veil`): none for Watercolour, whose sky is calm, a good half
    for the glowing palettes (Mesh, Aurora, Afterglow), a little for the rest. A flat veil to the foot of the page, the chat included (the chat's soft paper below adds to it). */
 [data-style='paint'] .fy-frame .fy-main:where(:not([data-swatch]:not([data-style='paint']) *)) {
-  background-image: linear-gradient(
-    color-mix(in srgb, var(--bg) var(--veil), transparent),
-    color-mix(in srgb, var(--bg) var(--veil), transparent)
-  );
+  background-image: linear-gradient(var(--veil), var(--veil));
 }
 /* the soft paper: behind the chat's own text the ground is veiled, so the grain there is half as loud */
 [data-style='paint'] .fy-frame[data-chat-chrome] .fy-main:where(:not([data-swatch]:not([data-style='paint']) *)) {

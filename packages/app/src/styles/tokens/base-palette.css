@@ -119,9 +119,9 @@
   --hill-far: var(--surface-2);
   --hill-mid: var(--surface-2);
   --hill-near: var(--surface-2);
-  /* How much of the page colour a style may lay over the palette's own light behind small text (Paint's text veil): 0% where the sky is calm, more
+  /* The colour a style may lay over the palette's own light behind small text (Paint's text veil): transparent where the sky is calm, more of the page colour
      where a palette glows under the words. The default holds 4.5:1 on every palette's muted ink; a glowing palette names its own. */
-  --veil: 28%;
+  --veil: color-mix(in srgb, var(--bg) 28%, transparent);
   --scrim: rgba(24, 24, 27, 0.38);
   /* ---- focus + selection ---- */
   --ring: rgba(79, 82, 214, 0.38);
