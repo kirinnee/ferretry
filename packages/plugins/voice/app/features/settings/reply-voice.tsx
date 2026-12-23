@@ -413,7 +413,12 @@ export function ReplyVoiceRow({ state, speechReady, hear, provider = 'kokoro' }:
           </span>
         ) : (
           <span
-            className="rounded-control bg-surface-2 px-2 py-0.5 text-meta font-medium text-faint"
+            // The same amber as the speech row's "Needs attention": a voice that stopped is not a quiet grey "not installed".
+            className={
+              view.state === 'failed' && view.failure?.code !== 'cancelled'
+                ? 'rounded-control bg-warn-bg px-2 py-0.5 text-meta font-medium text-warn'
+                : 'rounded-control bg-surface-2 px-2 py-0.5 text-meta font-medium text-faint'
+            }
             data-voice-reply-state={view.state}
           >
             {view.state === 'installing'
