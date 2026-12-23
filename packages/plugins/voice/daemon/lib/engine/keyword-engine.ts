@@ -102,7 +102,10 @@ export class KeywordEngine {
       const [state, reason] = await this.statusNow();
       this.parts.log.info('voice.keywords.status', { state, reason });
     } catch (error) {
-      this.parts.log.info('voice.keywords.status', { state: 'unknown', reason: reasonOf(error).slice(0, 120) });
+      // The error's CODE only (ENOENT, EACCES): its message may hold a path, and this line holds none.
+      const code = (error as { code?: unknown } | null)?.code;
+      const reason = typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,30}$/u.test(code) ? code : 'unreadable';
+      this.parts.log.info('voice.keywords.status', { state: 'unknown', reason });
     }
   }
 

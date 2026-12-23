@@ -229,6 +229,27 @@ describe('the one status line of a daemon start', () => {
     await expect(broken.engine.report()).resolves.toBeUndefined();
     expect(said(broken)[0]?.state).toBe('unknown');
   });
+  test('a failing disk says its error CODE only, never the message (which may hold a path), and none without a code', async () => {
+    const withCode = rig({ model: true });
+    (withCode.files as { size: Files['size'] }).size = async () => {
+      throw Object.assign(new Error("EACCES: permission denied, stat '/home/someone/secret/path'"), { code: 'EACCES' });
+    };
+    await withCode.engine.report();
+    expect(said(withCode)).toEqual([{ state: 'unknown', reason: 'EACCES' }]);
+    const plain = rig({ model: true });
+    (plain.files as { size: Files['size'] }).size = async () => {
+      throw new Error('cannot read /home/someone/secret/path');
+    };
+    await plain.engine.report();
+    expect(said(plain)).toEqual([{ state: 'unknown', reason: 'unreadable' }]);
+    const odd = rig({ model: true });
+    (odd.files as { size: Files['size'] }).size = async () => {
+      throw Object.assign(new Error('x'), { code: '/home/someone/secret/path' });
+    };
+    await odd.engine.report();
+    expect(said(odd)).toEqual([{ state: 'unknown', reason: 'unreadable' }]);
+    expect(JSON.stringify([said(withCode), said(plain), said(odd)])).not.toContain('/home');
+  });
 });
 
 describe('when this machine has no spotter', () => {
