@@ -17,8 +17,18 @@ set -eu
 #
 # What it does, in order: checks the host tools a fresh machine may lack (tmux, git), downloads and
 # SHA-256-checks the release archive, copies every executable into BIN_DIR, installs the user service
-# under that daemon, and prints the pairing link. It never installs system packages and never edits a
-# shell rc file: it prints the one line to run instead.
+# under that daemon, and prints the pairing link.
+#
+# It touches the system in exactly two ways, and each is behind ONE question that it asks first:
+#   - a missing tmux or git is installed with the host's package manager ("Install git and tmux now? [Y/n]"). The
+#     command is printed and run in plain view; sudo asks for its password itself, on its own terminal, so a password
+#     never passes through this script. Homebrew is never run with sudo, and on a Mac git is the Command Line Tools
+#     (xcode-select --install). Homebrew itself is never installed.
+#   - when BIN_DIR is not on PATH, one line is appended to the shell's startup file ("Add it to ~/.bashrc now? [Y/n]"),
+#     and only if that file does not already put it there; fish gets `fish_add_path`.
+# The answer is read from the terminal (/dev/tty), because this script itself arrives on stdin. Enter or y is yes;
+# anything else is no, and then, like a run with no terminal, it only prints the line to run instead. FY_INSTALL_YES=1
+# answers yes without asking. It never installs or edits anything without a yes. Any program it starts that could read stdin is given </dev/null.
 #
 # A TRUNCATED DOWNLOAD DOES NOTHING. Everything that touches the machine lives inside `main`, and `main`
 # is called on the LAST line. A shell reads a piped script as it arrives, so a stream cut anywhere either
@@ -67,27 +77,219 @@ git_is_usable() {
   return 0
 }
 
-# Stops with every missing tool named once, each with the line that fixes it, so one re-run is enough.
-preflight() {
-  failed=0
-  if ! command -v tmux >/dev/null 2>&1; then
-    echo "❌ tmux is missing. ${BINARY} runs every Claude Code and Codex ferret inside tmux." >&2
-    echo "   Install it:  $(package_line tmux)" >&2
-    failed=1
+# ---- asking -----------------------------------------------------------------------------------------------
+
+# The script itself arrives on stdin (`curl | sh`), so an answer is read from the terminal, never from stdin. The
+# terminal is opened once, on fd 3; FY_INSTALL_TTY names another file for a test. Returns 1 when none can be opened.
+open_terminal() {
+  [ "${tty_open}" = 1 ] && return 0
+  tty_file="${FY_INSTALL_TTY:-/dev/tty}"
+  # Tried in a subshell first: a failed `exec` redirection ends a POSIX shell.
+  if (exec 3<"${tty_file}") 2>/dev/null; then
+    exec 3<"${tty_file}"
+    tty_open=1
+    return 0
   fi
-  if ! git_is_usable; then
-    echo "❌ git is missing. Projects and the board need it." >&2
-    if [ "${os}" = "darwin" ]; then
-      echo "   Install it:  xcode-select --install" >&2
-    else
-      echo "   Install it:  $(package_line git)" >&2
+  return 1
+}
+
+# Asks "<question> [Y/n]" and returns 0 only for Enter, y or yes. Anything else, and a closed terminal, is no.
+# FY_INSTALL_YES=1 answers yes without asking. Returns 2 when there is nobody to ask (no terminal, no FY_INSTALL_YES).
+confirm() {
+  if [ "${ASSUME_YES}" = "1" ]; then
+    echo "${1} yes (FY_INSTALL_YES=1)"
+    return 0
+  fi
+  open_terminal || return 2
+  printf '%s [Y/n] ' "${1}"
+  answer=""
+  if IFS= read -r answer <&3 || [ -n "${answer}" ]; then
+    :
+  else
+    echo
+    return 1
+  fi
+  case "$(printf '%s' "${answer}" | tr '[:upper:]' '[:lower:]')" in
+  '' | y | yes) return 0 ;;
+  *) return 1 ;;
+  esac
+}
+
+# ---- the host tools ---------------------------------------------------------------------------------------
+
+# Sets missing_git and missing_tmux (1 = missing) and missing_names ("git and tmux", "tmux", "git" or "").
+find_missing() {
+  missing_git=0
+  missing_tmux=0
+  command -v tmux >/dev/null 2>&1 || missing_tmux=1
+  git_is_usable || missing_git=1
+  missing_names=""
+  if [ "${missing_git}" = 1 ] && [ "${missing_tmux}" = 1 ]; then
+    missing_names="git and tmux"
+  elif [ "${missing_git}" = 1 ]; then
+    missing_names="git"
+  elif [ "${missing_tmux}" = 1 ]; then
+    missing_names="tmux"
+  fi
+}
+
+# Says each missing tool in plain words under the marker $1 (the Install line follows when $2 is 1).
+say_missing() {
+  if [ "${missing_tmux}" = 1 ]; then
+    echo "$1 tmux is missing. ${BINARY} runs every Claude Code and Codex ferret inside tmux."
+    [ "$2" != 1 ] || echo "   Install it:  $(package_line tmux)"
+  fi
+  if [ "${missing_git}" = 1 ]; then
+    echo "$1 git is missing. Projects and the board need it."
+    if [ "$2" = 1 ]; then
+      if [ "${os}" = "darwin" ]; then
+        echo "   Install it:  xcode-select --install"
+      else
+        echo "   Install it:  $(package_line git)"
+      fi
     fi
-    failed=1
   fi
-  if [ "${failed}" -ne 0 ]; then
-    echo "   Then run this installer again. (To install only the programs, set FY_INSTALL_SKIP_PREFLIGHT=1.)" >&2
+}
+
+# Today's refusal: every missing tool with the line that fixes it, then exit 1.
+stop_with_lines() {
+  say_missing "❌" 1 >&2
+  echo "   Then run this installer again. (To install only the programs, set FY_INSTALL_SKIP_PREFLIGHT=1.)" >&2
+  exit 1
+}
+
+# Decides HOW this host could install the missing tools itself: sets pm (apt-get, dnf, yum, pacman, zypper, apk or
+# brew) and elevate ("" for root, "sudo" otherwise). Returns 1 when it cannot, and the person is given the lines.
+find_installer() {
+  pm=""
+  elevate=""
+  if [ "${os}" = "darwin" ]; then
+    if [ "${missing_tmux}" = 1 ]; then
+      command -v brew >/dev/null 2>&1 || return 1
+      pm="brew"
+    fi
+    if [ "${missing_git}" = 1 ]; then
+      command -v xcode-select >/dev/null 2>&1 || return 1
+    fi
+    return 0
+  fi
+  for candidate in apt-get dnf yum pacman zypper apk; do
+    if command -v "${candidate}" >/dev/null 2>&1; then
+      pm="${candidate}"
+      break
+    fi
+  done
+  [ -n "${pm}" ] || return 1
+  if [ "$(id -u)" != 0 ]; then
+    command -v sudo >/dev/null 2>&1 || return 1
+    elevate="sudo"
+  fi
+  return 0
+}
+
+# Runs one command in plain view, saying it first. sudo asks for the password on its own terminal, never through
+# this script, and nothing here can read the rest of the script from stdin.
+visible() {
+  echo "   \$ ${elevate:+${elevate} }$*"
+  if ${elevate} "$@" </dev/null; then
+    return 0
+  fi
+  echo "❌ that command failed: ${elevate:+${elevate} }$*" >&2
+  return 1
+}
+
+# Waits for the Mac's command line tools: the install runs in a window of its own, so poll for it.
+wait_for_command_line_tools() {
+  wait_tries=0
+  wait_max="${FY_INSTALL_WAIT_TRIES:-360}"
+  echo "⏳ waiting for the Command Line Tools to finish installing (a window opened; press Ctrl-C to stop) ..."
+  while ! xcode-select -p >/dev/null 2>&1; do
+    wait_tries=$((wait_tries + 1))
+    if [ "${wait_tries}" -gt "${wait_max}" ]; then
+      echo "❌ gave up waiting for the Command Line Tools." >&2
+      return 1
+    fi
+    if [ $((wait_tries % 6)) = 0 ]; then
+      echo "   still waiting for the Command Line Tools ..."
+    fi
+    sleep "${FY_INSTALL_POLL_SECONDS:-5}"
+  done
+  echo "✅ Command Line Tools are installed"
+}
+
+# Installs what find_missing found, by the manager find_installer chose. Returns 1 on the first failure.
+install_missing() {
+  if [ "${os}" = "darwin" ]; then
+    if [ "${missing_tmux}" = 1 ]; then
+      visible brew install tmux || return 1
+    fi
+    if [ "${missing_git}" = 1 ]; then
+      # Prints a window prompt and returns at once; it also returns nonzero when a request is already open.
+      echo '   $ xcode-select --install'
+      xcode-select --install </dev/null || true
+      wait_for_command_line_tools || return 1
+    fi
+    return 0
+  fi
+  pkgs=""
+  [ "${missing_git}" != 1 ] || pkgs="git"
+  [ "${missing_tmux}" != 1 ] || pkgs="${pkgs:+${pkgs} }tmux"
+  # shellcheck disable=SC2086 # pkgs is a short list of fixed names that must split into words
+  case "${pm}" in
+  apt-get)
+    visible apt-get update || return 1
+    visible apt-get install -y ${pkgs} || return 1
+    ;;
+  dnf | yum) visible "${pm}" install -y ${pkgs} || return 1 ;;
+  pacman) visible pacman -S --noconfirm ${pkgs} || return 1 ;;
+  zypper) visible zypper --non-interactive install ${pkgs} || return 1 ;;
+  apk) visible apk add ${pkgs} || return 1 ;;
+  esac
+}
+
+# tmux before 3.2 cannot run Ferretry (its session workers attach with `attach-session -f ignore-size`, new in 3.2; and
+# before 3.1 there is no `source-file -`). From 3.2 to 3.6 it works but can lose every session at once when one is ended
+# from outside Ferretry; 3.7 removes that. An answer this cannot read says nothing.
+check_tmux_release() {
+  tmux_label="$(tmux -V 2>/dev/null </dev/null | head -n 1 || true)"
+  tmux_numbers="$(printf '%s' "${tmux_label}" | sed -n 's/^tmux [a-z-]*\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p')"
+  [ -n "${tmux_numbers}" ] || return 0
+  tmux_major="${tmux_numbers% *}"
+  tmux_minor="${tmux_numbers#* }"
+  if [ "${tmux_major}" -lt 3 ] || { [ "${tmux_major}" -eq 3 ] && [ "${tmux_minor}" -lt 2 ]; }; then
+    echo "❌ ${tmux_label} is too old: ${BINARY} needs tmux 3.2 or newer, and 3.7 or newer is best." >&2
+    echo "   Install a newer tmux, then run this installer again. (To install only the programs, set FY_INSTALL_SKIP_PREFLIGHT=1.)" >&2
     exit 1
   fi
+  if [ "${tmux_major}" -eq 3 ] && [ "${tmux_minor}" -lt 7 ]; then
+    echo "ℹ️  ${tmux_label} works. Before 3.7, tmux can lose every session at once if one is ended from outside ${BINARY}; 3.7 or newer removes that."
+  fi
+}
+
+# Finds what is missing (tmux, git), asks ONE question, installs it, checks again, and goes on. It never installs
+# without a yes, and with no terminal and no FY_INSTALL_YES=1 it only prints the lines, as it always did.
+preflight() {
+  find_missing
+  if [ -n "${missing_names}" ]; then
+    say_missing "ℹ️ " 0
+    if ! find_installer; then
+      stop_with_lines
+    fi
+    wanted="${missing_names}"
+    confirm "Install ${wanted} now?" || stop_with_lines
+    install_missing || {
+      find_missing
+      echo "❌ ${wanted} was not installed." >&2
+      stop_with_lines
+    }
+    find_missing
+    if [ -n "${missing_names}" ]; then
+      echo "❌ the install finished, but ${missing_names} still cannot be found." >&2
+      stop_with_lines
+    fi
+    echo "✅ installed what was missing"
+  fi
+  check_tmux_release
   echo "✅ tmux and git are present"
 }
 
@@ -113,26 +315,86 @@ verify_file() {
   )
 }
 
-# Print how to put BIN_DIR on PATH, when it is not already. A `curl | sh` shell rarely has it (a Mac never does
-# by default), so this is said plainly instead of leaving a person with "command not found".
+# True when the shell startup file $1 already puts BIN_DIR on PATH: our own line, or any PATH line that names BIN_DIR
+# (also as $HOME/… or ~/…). Appending again would only stack a second copy.
+rc_has_bin_dir() {
+  [ -f "$1" ] || return 1
+  rel=""
+  case "${BIN_DIR}" in
+  "${HOME}"/*) rel="${BIN_DIR#"${HOME}"}" ;;
+  esac
+  if [ -n "${rel}" ]; then
+    grep -F -e "${BIN_DIR}" -e "\$HOME${rel}" -e "\${HOME}${rel}" -e "~${rel}" "$1" 2>/dev/null | grep -q PATH
+  else
+    grep -F -e "${BIN_DIR}" "$1" 2>/dev/null | grep -q PATH
+  fi
+}
+
+# The command a person runs themselves to put BIN_DIR on PATH, for the shell they have.
+print_path_command() {
+  if [ "${hint_fish}" = 1 ]; then
+    echo "     fish_add_path \"${BIN_DIR}\""
+  else
+    echo "     echo 'export PATH=\"${BIN_DIR}:\$PATH\"' >> \$HOME/${hint_rc}"
+  fi
+}
+
+# When BIN_DIR is not on PATH, say so and offer to add it (a `curl | sh` shell rarely has it, and a Mac never does by
+# default). Asked the same way as the host tools: Enter is yes, FY_INSTALL_YES=1 is yes, and with no terminal the line is
+# only printed. The rc file is only appended to when it does not already put BIN_DIR on PATH, so a second run adds nothing.
 path_hint() {
   case ":${PATH}:" in
   *":${BIN_DIR}:"*) return 0 ;;
   esac
+  hint_fish=0
+  hint_rc=""
   case "${SHELL:-}" in
-  */fish)
-    echo "📝 ${BIN_DIR} is not on your PATH. Run this once, then open a new terminal:"
-    echo "     fish_add_path \"${BIN_DIR}\""
-    return 0
-    ;;
+  */fish) hint_fish=1 ;;
   */zsh) hint_rc='.zshrc' ;;
   */bash)
     if [ "${os}" = "darwin" ]; then hint_rc='.bash_profile'; else hint_rc='.bashrc'; fi
     ;;
   *) hint_rc='.profile' ;;
   esac
-  echo "📝 ${BIN_DIR} is not on your PATH. Run this once, then open a new terminal:"
-  echo "     echo 'export PATH=\"${BIN_DIR}:\$PATH\"' >> \$HOME/${hint_rc}"
+  if [ "${ASSUME_YES}" != "1" ] && ! open_terminal; then
+    echo "📝 ${BIN_DIR} is not on your PATH. Run this once, then open a new terminal:"
+    print_path_command
+    return 0
+  fi
+  echo "📝 ${BIN_DIR} is not on your PATH."
+  if [ "${hint_fish}" = 1 ]; then
+    if ! command -v fish >/dev/null 2>&1; then
+      echo "   Run this in fish once, then open a new terminal:"
+      print_path_command
+      return 0
+    fi
+    if confirm "Add it with fish_add_path now?"; then
+      if fish -c "fish_add_path \"${BIN_DIR}\"" </dev/null; then
+        echo "✅ added ${BIN_DIR} to fish's PATH. Open a new terminal to use it."
+        return 0
+      fi
+      echo "   fish_add_path failed. Run this once, then open a new terminal:"
+    else
+      echo "   Run this once, then open a new terminal:"
+    fi
+    print_path_command
+    return 0
+  fi
+  if rc_has_bin_dir "${HOME}/${hint_rc}"; then
+    echo "ℹ️  ~/${hint_rc} already puts it on your PATH. Open a new terminal to use it."
+    return 0
+  fi
+  if confirm "Add it to ~/${hint_rc} now?"; then
+    # shellcheck disable=SC2016 # the $PATH written to the file must stay literal
+    if { printf 'export PATH="%s:$PATH"\n' "${BIN_DIR}" >>"${HOME}/${hint_rc}"; } 2>/dev/null; then
+      echo "✅ added the line to ~/${hint_rc}. Open a new terminal to use it."
+      return 0
+    fi
+    echo "   ~/${hint_rc} could not be written. Run this once, then open a new terminal:"
+  else
+    echo "   Run this once, then open a new terminal:"
+  fi
+  print_path_command
 }
 
 # A Linux user service stops at logout unless lingering is on. Said only when it is known to be off.
@@ -168,6 +430,10 @@ main() {
   INSTALL_SERVICE="${FY_INSTALL_SERVICE:-1}"
   INSTALL_PAIR="${FY_INSTALL_PAIR:-1}"
   SKIP_PREFLIGHT="${FY_INSTALL_SKIP_PREFLIGHT:-0}"
+  # FY_INSTALL_YES=1 answers every question yes, for a run with nobody at the keyboard. With neither it nor a terminal,
+  # nothing is installed or edited and the lines are only printed.
+  ASSUME_YES="${FY_INSTALL_YES:-0}"
+  tty_open=0
 
   # Where the release files come from. Only a test changes this.
   RELEASES_URL="${FY_INSTALL_RELEASES_URL:-https://github.com/${REPO}/releases}"

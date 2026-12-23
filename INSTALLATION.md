@@ -59,6 +59,11 @@ curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferre
 PATH="$HOME/.local/bin:$PATH" fy setup
 ```
 
+If `tmux` or `git` is missing it asks one question — `Install git and tmux now? [Y/n]` — and installs them with your
+package manager, showing the command first (`sudo` asks for your password itself; the installer never sees it). If
+`~/.local/bin` is not on your `PATH`, it asks `Add it to ~/.bashrc now? [Y/n]` the same way. Details under
+[GitHub release](#github-release-one-line-installer).
+
 Sharing one Linux machine between several people, each with their own daemon? Follow
 [docs/multi-user-host.md](docs/multi-user-host.md) before the second person runs `fy setup`.
 
@@ -307,6 +312,22 @@ Downloads the right archive for your OS/arch, verifies the checksum, and install
 curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/latest/download/install.sh | bash
 ```
 
+What it may change on your machine, and only after a yes:
+
+- **tmux and git, when missing.** One question, `Install git and tmux now? [Y/n]` (only the names that are missing). The
+  answer is read from your terminal, so it works through `curl | sh`. Enter or `y` is yes; anything else is no, and the
+  installer prints the command to run yourself and stops. On yes it runs your package manager in plain view — `apt-get`
+  (after `apt-get update`), `dnf`, `yum`, `pacman`, `zypper` or `apk`, with `sudo` unless you are root — and checks again
+  before it goes on. On a Mac, tmux comes from Homebrew when you have it (the installer does not install Homebrew, and never
+  runs it with `sudo`), and git is `xcode-select --install`: the installer waits while that window finishes. With no
+  `sudo`, no known package manager or no terminal, it only prints the lines.
+- **The `PATH` line.** If `BIN_DIR` is not on `PATH`, `Add it to ~/.bashrc now? [Y/n]` (the file for your shell; fish uses
+  `fish_add_path`). The line is added once: a file that already names `BIN_DIR` on a `PATH` line is left alone.
+  Open a new terminal afterwards.
+- `FY_INSTALL_YES=1` answers both questions yes, for a run with no one at the keyboard (`curl … | FY_INSTALL_YES=1 sh`).
+  With no terminal and no `FY_INSTALL_YES=1`, nothing is installed or edited.
+- It refuses a tmux older than 3.2 (see [First run](#first-run)).
+
 Or grab a specific archive manually from the
 [releases page](https://github.com/kirinnee/ferretry/releases) — `fy_<os>_<arch>.tar.gz` —
 verify it against `checksums.txt`, and extract both binaries onto your `PATH`.
@@ -342,11 +363,15 @@ fyd --version
 ## First run
 
 A few commands take you from a fresh install to a phone watching an agent work. Install `claude`
-(Claude Code) or `codex` first, and `tmux`, which runs each session — 3.7 or newer. tmux 3.6 and older
-can crash their whole server, ending every session at once, when one session ends; `fy doctor` says
-which release you run. tmux 3.1 is the hard floor: a pane's environment and the keys typed into it reach
-tmux through `source-file -` on stdin, never on a command line, and older releases cannot read a script from
-stdin — they refuse the command rather than fall back to exposing it. To move to a newer tmux, install it and let the running server end on its own
+(Claude Code) or `codex` first, and `tmux`, which runs each session — 3.2 or newer works, 3.7 or newer is best.
+The one-line installer installs `tmux` and `git` for you if they are missing (it asks first). The tmux your
+distribution ships is fine: Ubuntu 22.04 (3.2a), Debian 12 (3.3a) and Ubuntu 24.04 (3.4) all work. What they lack is
+a fix: tmux 3.6 and older can crash their whole server, ending every session at once, when one session ends from
+outside Ferretry (Ferretry's own stops are made safe, and a pane that finishes is kept, so this is rare);
+`fy doctor` says which release you run. 3.2 is the hard floor, and the installer refuses anything older: session
+workers attach with `attach-session -f ignore-size`, which first appeared in 3.2, and a pane's environment and the
+keys typed into it reach tmux through `source-file -` on stdin (never on a command line), which first appeared in 3.1.
+Ubuntu 20.04 (3.0a) and Debian 11 (3.1c) are too old. To move to a newer tmux, install it and let the running server end on its own
 (after the last session, or at the next restart): never kill it to switch.
 
 1. **Start the daemon.**
