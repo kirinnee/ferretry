@@ -723,7 +723,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Sent');
   });
 
-  it('answers a got-it round, says a form is answered with the CLI, and says when the round cannot be read', async () => {
+  it('answers a got-it round, draws a form in the page, and says when the round cannot be read', async () => {
     const gotIt = {
       ...SPEC_ROUND,
       action: { type: 'got-it' },
@@ -735,7 +735,8 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(answers(table)[0]?.body).toEqual({ etag: 'etag-1', reply: { type: 'got-it' } });
 
     const form = await open(setup({ ...SPEC_ROUND, action: { type: 'form', fields: [] } }), 'A9');
-    expect(form.querySelector('[data-agenda-form]')?.textContent).toContain('fy topic agenda answer A9');
+    expect(form.querySelector('[data-agenda-form]')).not.toBeNull();
+    expect(form.textContent).not.toContain('fy topic agenda answer');
     expect(form.querySelector('[data-ask-not-needed]')).not.toBeNull();
 
     const broken = await open(setup({ not: 'an agenda' }), 'A9');

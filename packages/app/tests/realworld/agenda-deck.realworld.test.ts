@@ -362,8 +362,15 @@ const raiseAgenda = async (key: string, title: string, action: Record<string, un
   ids[key] = (JSON.parse(made.text) as { id: string }).id;
 };
 
-/** What a real daemon says to a Later on an agenda round: refused, so the deck offers Skip only there (proved here, not assumed). */
-test('an agenda round takes no Later: the right swipe says "Only Skip here" and sends nothing', async () => {
+let lastAgenda = '';
+const agendaSnoozed = async (key: string): Promise<boolean> => {
+  const read = await asTalk('GET', `/v1/agendas/${ids[key]}`);
+  expect(read.status, read.text.slice(0, 300)).toBe(200);
+  lastAgenda = read.text.slice(0, 600);
+  return /snooz/iu.test(read.text);
+};
+
+test('Later works on an agenda round (a choice and a got-it); Undo wakes it; Change is a second later', async () => {
   await raiseAgenda('g1', 'Pick the trip month', {
     type: 'choice',
     options: [
@@ -381,16 +388,31 @@ test('an agenda round takes no Later: the right swipe says "Only Skip here" and 
   await page.locator('[data-sort-quickly]').click();
   await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
   await sleep(2_000);
-  for (const name of ['Pick the trip month', 'The tent is booked']) {
+  for (const [key, name] of [
+    ['g1', 'Pick the trip month'],
+    ['g2', 'The tent is booked'],
+  ] as const) {
     for (let step = 0; step < 12 && (await title()) !== name; step += 1) {
+      await sleep(700);
       await page.locator('[data-ask-skip]').click();
-      await sleep(500);
+      await sleep(700);
     }
     expect(await title()).toBe(name);
+    await sleep(700);
     await drag('[data-deck] [data-agenda-after]', 200, 0);
-    await sleep(800);
-    expect(await laterBar().count()).toBe(0);
-    expect(await page.locator('[data-deck-notice]').innerText()).toBe('Only Skip here');
+    await laterBar().waitFor({ timeout: 10_000 });
+    await sleep(1_500);
+    expect(
+      await agendaSnoozed(key),
+      `${key} snoozed? notice=${await page.locator('[data-deck-notice]').allInnerTexts()} read=${lastAgenda}`,
+    ).toBe(true);
+    await page.locator('[data-deck-change]').click();
+    await page.locator('[data-deck-change-row] button', { hasText: '1 hour' }).click();
+    await sleep(1_500);
+    expect(await agendaSnoozed(key), `${key} still snoozed after Change`).toBe(true);
+    await page.locator('[data-deck-undo-button]').click();
+    await sleep(2_000);
+    expect(await agendaSnoozed(key), `${key} woken`).toBe(false);
     expect(await title()).toBe(name);
   }
 });

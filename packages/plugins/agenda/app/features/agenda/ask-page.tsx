@@ -35,7 +35,7 @@ import { useAsk } from '../../hooks/use-ask.ts';
 import { useAskTabs } from '../../hooks/use-ask-tabs.ts';
 import { useKept } from '../../hooks/use-kept.ts';
 import { agendaReferenceSurface } from '../../lib/agenda-references.ts';
-import { type AgendaRound, type AgendaRoundReply, answerAgendaRound } from '../../lib/agenda-round.ts';
+import { type AgendaRound, type AgendaRoundReply, answerAgendaRound, readAgendaRound } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { type AskAnswer, askAnswers, descriptionTextTarget, notNeededBody, snoozeBody } from '../../lib/ask-answer.ts';
 import { pacificMoment } from '../../lib/ask-time.ts';
@@ -68,7 +68,7 @@ import {
 import { WhatChanged } from '../changes/what-changed.tsx';
 import { DeckReporter } from '../deck/deck-reporter.tsx';
 import type { AskDeckSeam, LaterAct } from '../deck/deck-seam.ts';
-import { AgendaRoundWords, roundChoices, roundIsOpen, useAgendaRound } from './agenda-round.tsx';
+import { AgendaRoundForm, AgendaRoundWords, roundChoices, roundIsOpen, useAgendaRound } from './agenda-round.tsx';
 import { AskHead } from './ask-head.tsx';
 import { type AskChoice, AskNeed, SNOOZES } from './ask-need.tsx';
 import { askFormFor, askFromOf } from './ask-renderers.tsx';
@@ -253,6 +253,8 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
 
   /** Set the moment a press starts, so a second press in the same frame (before the page redraws) sends nothing. */
   const giving = useRef(false);
+  /** Sort quickly: whether this round has already been put off once (a Change then reads it again for its new etag). */
+  const laterUsed = useRef(false);
   const give = async (key: string, body: ReturnType<AskAnswer['body']>, said = '', label?: string): Promise<void> => {
     if (subject === undefined || giving.current) return;
     if (deck?.onSending(id) === false) return;
@@ -421,14 +423,31 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   const putOff =
     open && shown !== undefined && shown.type !== 'notice' && (forms.planForm === undefined || shown.raiser === 'mcp');
   /**
-   * Sort quickly: the one thing a swipe can do for this item, a Later the machine takes; `null` where it cannot. An agenda round never
-   * can: the owner's snooze route refuses an agenda and the round's own reply must be of the round's own type (a choice asks for a
-   * choice, a got-it for a got-it), so `later` is refused there. Proved on a real daemon: "this round asks for choice; the reply is later".
+   * Sort quickly: the one thing a swipe can do for this item, a Later the machine takes; `null` where it cannot (a notice). A plain item
+   * is the owner's snooze. An agenda round is the round's own reply `later` under the etag it was read at; Undo is the owner's
+   * unsnooze; Change is a second `later`, sent under the etag read again (the first Later moved it).
    */
+  const roundLater =
+    (held: AgendaRound): LaterAct =>
+    async until => {
+      if (subject === undefined) throw new Error('The item could not be read.');
+      if (until === null) return await runtime.answers.give(daemon, subject, snoozeBody(subject, null));
+      const round = laterUsed.current ? await readAgendaRound(runtime.client, id) : held;
+      if (round === undefined) throw new Error('The item could not be read again.');
+      laterUsed.current = true;
+      await answerAgendaRound(runtime.client, round, { type: 'later', until });
+      return 'sent';
+    };
   const later: LaterAct | null =
-    deck === undefined || subject === undefined || !open || agenda || !putOff
+    deck === undefined || subject === undefined || !open
       ? null
-      : async until => await runtime.answers.give(daemon, subject, snoozeBody(subject, until));
+      : agenda
+        ? readyRound !== undefined && roundIsOpen(readyRound)
+          ? roundLater(readyRound)
+          : null
+        : putOff
+          ? async until => await runtime.answers.give(daemon, subject, snoozeBody(subject, until))
+          : null;
   const after = readyRound?.agenda.rounds.at(-1)?.after;
   const note = (
     <>
@@ -668,9 +687,18 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
               >
                 {need === undefined || owned ? null : <WorkProse docKey={`agenda:${id}:need`} text={need} />}
                 {shown.type === 'input' ? <p data-ask-input-note="">Answer it in its input form.</p> : null}
-                {readyRound?.action.type === 'form' ? (
-                  <p data-agenda-form="">This agenda takes a form: answer it with fy topic agenda answer {id}.</p>
-                ) : null}
+                {readyRound === undefined ? null : (
+                  <AgendaRoundForm
+                    daemon={daemon}
+                    disabled={!sendable || !roundIsOpen(readyRound)}
+                    onSend={reply => void choose(readyRound, reply, true)}
+                    owner={runtime.store}
+                    round={readyRound}
+                    sending={phase.kind === 'sending'}
+                    taken={phase.kind === 'sent'}
+                    wordsStay={words() !== ''}
+                  />
+                )}
               </AskNeed>
             )}
             {after === undefined ? null : (
