@@ -96,7 +96,18 @@ describe('the tree of one command, by stack of program words', () => {
     expect(l.attributed).toBe(15);
     expect(l.ticks).toBe(35); // the command's number holds all of it
     expect(l.away).toBe(true);
-    expect(l.stacks.get('bun')?.aliveMs).toBe(2_000);
+    expect(l.stacks.get('bun')?.aliveMs).toBe(1_000); // the look that saw nix become bun gives time to neither
+    expect(l.stacks.get('nix')?.aliveMs).toBe(0);
+  });
+
+  it('leaves the short children of a process that ran another program in "not told apart" too', () => {
+    const l = run(
+      look(1_000, proc(10, 1, 'nix', { cpu: 10 })),
+      look(2_000, proc(10, 1, 'bun', { cpu: 12, kids: 50 })), // nix's own git children ended (50) and it became bun: whose are they?
+      look(3_000, proc(10, 1, 'bun', { cpu: 13, kids: 70 })), // the same word again: 20 of short children are bun's
+    );
+    expect(stacksOf(l)).toEqual({ nix: 10, bun: 1, 'bun>short': 20 });
+    expect(l.ticks).toBe(83);
   });
 
   it('counts a child that ended once: what was seen is subtracted from its parent’s rise; the rest (too short to be seen, and the last stretch of the child) is `short`', () => {
@@ -218,7 +229,7 @@ describe('the tree of one command, by stack of program words', () => {
     expect(stacksOf(d)['nix>bash>bun>git>bash>bun>git>bash']).toBe(6); // the 5 deepest are counted at their ancestor of depth 8, with it
   });
 
-  it('forgets a process that has been gone for a minute, and a leader that is gone drops its book', () => {
+  it('forgets a process that has been gone for a minute, and keeps the book of a leader that is gone, so it is not new when found again', () => {
     const leaders = new Map<string, Leader>();
     track(leaders, look(1_000, proc(10, 1, 'bash'), proc(11, 10, 'bun', { cpu: 5 })), 1);
     track(leaders, look(30_000, proc(10, 1, 'bash')), 1);
@@ -227,7 +238,13 @@ describe('the tree of one command, by stack of program words', () => {
     expect([...(rec.book?.procs.keys() ?? [])]).toEqual(['10:10']);
     track(leaders, look(110_000), 1);
     expect(rec.goneAt).toBe(110_000);
-    expect(rec.book).toBeUndefined();
+    expect(rec.book).toBeDefined();
+    // one look loses the leader and the next finds it: what was counted is not counted again
+    const found = new Map<string, Leader>();
+    track(found, look(1_000, proc(10, 1, 'bash', { cpu: 7 })), 1);
+    track(found, look(2_000), 1);
+    track(found, look(3_000, proc(10, 1, 'bash', { cpu: 9 })), 1);
+    expect((found.get('10:10') as Leader).attributed).toBe(9);
   });
 
   it('marks a command that ran a program that may have worked elsewhere', () => {
@@ -254,6 +271,16 @@ describe('the stacks of a row', () => {
       { words: ['bun'], cpuMs: 90, seenMs: 0, selfMs: 0, peakBytes: 8_192 },
       { words: ['bash'], cpuMs: 30, seenMs: 10, selfMs: 5, peakBytes: null },
     ]);
+  });
+  it('rank by the longer of CPU and time alive: a program that waited five minutes is kept beside ones that worked', () => {
+    const words = CALL_WORDS.filter(w => w !== 'other' && w !== 'short' && w !== 'nix');
+    const m = new Map([
+      ...words.slice(0, 24).map((w, i) => [w, stack(w, 100 - i, i)] as const),
+      ['nix', stack('nix', 8, 300_000, 1)],
+    ]);
+    const rows = treeOf(m);
+    expect(rows[0]).toMatchObject({ words: ['nix'], cpuMs: 80, seenMs: 300_000 }); // first, though it used 80 ms of processor
+    expect(rows).toHaveLength(LIMITS.row);
   });
   it('are at most 20: the largest 19 and `other`, which takes what did not fit and any `other` of its own', () => {
     const words = CALL_WORDS.filter(w => w !== 'other' && w !== 'short');

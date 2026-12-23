@@ -184,6 +184,11 @@ caller's reach is checked before the call meter is asked**: the meter's port doe
   table of Calls; those waits are under "This ferret". They are only counted (`waited`), so a ferret that did nothing else reads "Only waiting so far."
 - **One pass, bounded, in Time's own fold.** It keeps the 50 slowest runs, the 1,000 longest SHELL runs, and per tool (at most 120)
   a time histogram. The keys are names a transcript chose (a tool called `constructor` is a tool), so the fold uses maps. About 117 bytes a kept record: ~170 KB a ferret at the most; counted in the fold cache's own estimate.
+- **The command tree** (`tree` in the answer, the "Command tree" section of Calls): what ran INSIDE the kept shell runs, by kind of work and by program (the
+  call meter's closed words, docs/call-meter.md "The command tree"). A kind carries its totals; each stack carries the processor time and memory of the program
+  ITSELF, and "itself" (the time with nothing running under it). A program's time with nothing under it is never more than the run's own time (`alone`, built in `daemon/lib/time/calls-tree.ts`), so
+  three `tsc` side by side in a 5-minute run say at most 5 minutes (a limit, not exact: three side by side for only the last 2 minutes still say 5); two different programs side by side each keep their minutes. Runs with no tree, no known end or left out
+  are counted (`unmeasured`, `noEnd`, `leftOut`), never added to a number. Work done outside the ferret (nix, docker, ssh, aws) is not measured, and the page says so.
 - **Typical (median) time** comes from fixed buckets, each 1.2 times as wide as the one below, answered by the bucket's middle: the
   error is under 10% (9.1% at most), and never above the slowest.
 - **CPU and memory** come from the call meter (`docs/call-meter.md`), joined by (ferret, transcript file, byte offset), and mean

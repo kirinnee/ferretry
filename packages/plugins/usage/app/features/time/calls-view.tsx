@@ -21,6 +21,8 @@ import {
   toolName,
   toolsSummary,
 } from './calls-model.ts';
+import { treeSummary } from './calls-tree-model.ts';
+import { CommandTreeBody } from './command-tree.tsx';
 import { clockStyle, clockText } from './format.ts';
 import { useCallsAnalysis } from './use-time.ts';
 
@@ -228,6 +230,14 @@ export function CallsView({
         <FoldControls className="mt-3" />
         <Fold
           className="mt-4 border-t border-border"
+          id="command-tree"
+          summary={treeSummary(calls.tree, { meter: calls.meter, live: calls.live })}
+          title="Command tree"
+        >
+          <CommandTreeBody state={{ meter: calls.meter, live: calls.live }} tree={calls.tree} />
+        </Fold>
+        <Fold
+          className="mt-2 border-t border-border"
           id="slowest"
           summary={slowestSummary(calls)}
           title="Slowest calls"
