@@ -94,6 +94,12 @@ export const loadAware = (idleMs: number, frameMs: number): number =>
 // ─── PROBE (not for a PR): a webp of every page the flow reaches, when FY_FIRSTRUN_SHOTS is set ─────────────────────
 let shotCount = 0;
 export const shotOf = async (tab: Page, key: string): Promise<void> => {
+  if (process.env.FY_FIRSTRUN_CONTRAST === '1') {
+    const { contrastOf } = await import('./zz-contrast-probe.ts');
+    shotCount += 1;
+    await contrastOf(tab, `${tab.viewportSize()?.width ?? 0}-${key}-${shotCount}`);
+    return;
+  }
   const dir = process.env.FY_FIRSTRUN_SHOTS ?? '';
   if (dir === '') return;
   const { mkdir, writeFile } = await import('node:fs/promises');
