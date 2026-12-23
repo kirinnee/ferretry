@@ -3,7 +3,7 @@
  * fact at the foot. Plain words only; a flag's own words come from `warden-vocabulary.ts`.
  */
 
-import type { WardenFlag, WardenStatusView } from '../../wire.ts';
+import type { WardenAnomalyKind, WardenFlag, WardenStatusView } from '../../wire.ts';
 import { displayCallsign } from '../../lib/callsign.ts';
 import {
   wardenExhaustionLabel,

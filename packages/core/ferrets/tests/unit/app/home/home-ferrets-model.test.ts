@@ -106,9 +106,9 @@ describe('the rows', () => {
     );
     const { rows } = homeFerrets(many, new Map([['f20', asks()]]), new Map(), NOW);
     expect(rows).toHaveLength(HOME_ROWS);
-    expect(rows.map(row => row.ferret.id)).toEqual(['f00', 'f01', 'f02', 'f03', 'f04', 'f05']);
+    expect(rows.map(row => String(row.ferret.id))).toEqual(['f00', 'f01', 'f02', 'f03', 'f04', 'f05']);
     const few = homeFerrets(many.slice(0, 4), new Map([['f01', asks()]]), new Map(), NOW);
-    expect(few.rows.map(row => row.ferret.id)).toEqual(['f00', 'f02', 'f03', 'f01']);
+    expect(few.rows.map(row => String(row.ferret.id))).toEqual(['f00', 'f02', 'f03', 'f01']);
     expect(few.rows.at(-1)?.needs).toBe(true);
     expect(few.counts.needYou).toBe(1);
   });

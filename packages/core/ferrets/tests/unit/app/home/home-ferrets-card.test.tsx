@@ -25,7 +25,9 @@ afterEach(async () => {
 });
 
 /** Moves the clock the 20-second rule reads. */
-const advance = (ms: number): void => setSystemTime(new Date(Date.now() + ms));
+const advance = (ms: number): void => {
+  setSystemTime(new Date(Date.now() + ms));
+};
 
 const settle = async (): Promise<void> => {
   await interact(async () => {
