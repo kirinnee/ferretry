@@ -7,9 +7,9 @@ import { join } from 'node:path';
 // downloads to carrying the record from the one to the other. A judge that ran the file itself would run it in a job with no setup of its own.
 const ROOT = join(import.meta.dir, '..', '..');
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8');
-const at = (text: string, needle: string | RegExp): number => {
-  const index = typeof needle === 'string' ? text.indexOf(needle) : text.search(needle);
-  if (index < 0) throw new Error(`not found: ${String(needle)}`);
+const at = (text: string, needle: string, from = 0): number => {
+  const index = text.indexOf(needle, from);
+  if (index < 0) throw new Error(`not found after ${String(from)}: ${needle}`);
   return index;
 };
 
@@ -29,7 +29,7 @@ test('quick.sh: a --job run records its second looks before it stops, the judge 
     at(quick, 'slow-files.ts junit "${slow_args[@]}"'),
   );
   // The record is made only where tests ran: a --judge never records.
-  expect(quick.match(/slow-files\.ts record/gu)?.length).toBe(1);
+  expect(quick.match(/bun scripts\/ci\/slow-files\.ts record/gu)?.length).toBe(1);
 });
 
 test('integration.sh: a shards run records its second looks before it stops, the ledger reads them, a local run looks itself', () => {
@@ -42,7 +42,7 @@ test('integration.sh: a shards run records its second looks before it stops, the
   expect(integration).toContain("find coverage/int -name 'slow-alone-*.tsv'");
   expect(integration).toContain('if [[ ${mode} == ledger ]]; then\n    slow_args=(--recorded)');
   expect(integration).toContain('slow-files.ts junit "${slow_args[@]}" "${slow_reports[@]}"');
-  expect(integration.match(/slow-files\.ts record/gu)?.length).toBe(1);
+  expect(integration.match(/bun scripts\/ci\/slow-files\.ts record/gu)?.length).toBe(1);
 });
 
 test('ci.yaml carries each record from its test job to its judge: uploaded with the reports, merged into the folder the judge reads', () => {
