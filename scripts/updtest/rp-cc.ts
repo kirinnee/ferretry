@@ -1,0 +1,337 @@
+/**
+ * rp-cc.ts — the CLAUDE CODE half of the reports proof (dominik's order of 2026-12-23, rows 10, 3, 2, 11; task F13960 for emogene's F13783).
+ * The real Claude Code program (UT_CC_BIN) at a made-up /v1/messages server, through the compiled daemon in UT_CBIN, with the look-through proxy (rp-proxy.ts)
+ * on the daemon socket so every hook report is counted (kind + answer status, one-way credential hash). Nothing here is a real login: a key this script invents.
+ * UT_ROWS = comma list of r10,r3,r2,r11. Prints plain lines; never a credential value.
+ *
+ * The made-up model reads the typed prompt (through its turns/turn-NNN.md file) and answers by keyword:
+ *   NEST      a Bash call `claude -p "say hi"` (the nested program), then 8 x `sleep 4`, then a text reply
+ *   PERM tag  a Bash call `echo ran >> $UT_ROOT/marker-tag` (a mode that asks makes the program ask a person first)
+ *   SLOW n    n x `sleep 4`, then a text reply
+ *   anything else: a text reply `REPLY(MK-xxx)` naming the marker MK-xxx of the prompt.
+ */
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { startProxy, tokHash } from './rp-proxy.ts';
+import { BIN, HOME, PROJ, U, USER_HOME, call, fy, prepWorld, say, sleep, startDaemon, stopDaemon } from './lib.ts';
+
+const TREE = process.env.UT_TREE_KEY ?? 'f5-base';
+const ROWS = (process.env.UT_ROWS ?? 'r10').split(',');
+const ccBin = process.env.UT_CC_BIN ?? '/home/kirin/updtest/cc/node_modules/.bin/claude';
+const out = (line = ''): void => console.log(line);
+const KEY = `made-up-key-${crypto.randomUUID()}`;
+const NSLEEP = Number(process.env.UT_NSLEEP ?? '8');
+
+// ---------------- the made-up model server
+type Req = { at: number; nested: boolean; k: number; kind: string; n: number; first: string; prompt: string; stream: boolean };
+const reqs: Req[] = [];
+const flatText = (c: unknown): string => (typeof c === 'string' ? c : Array.isArray(c) ? c.map(b => (b?.type === 'text' ? String(b.text) : '')).join('\n') : '');
+const hasToolResult = (c: unknown): boolean => Array.isArray(c) && c.some(b => b?.type === 'tool_result');
+const sse = (events: [string, unknown][]): Response => new Response(events.map(([n, d]) => `event: ${n}\ndata: ${JSON.stringify(d)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } });
+const server = Bun.serve({
+  hostname: '127.0.0.1', port: 0, idleTimeout: 0,
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (request.method === 'GET') return Response.json({ data: [], has_more: false });
+    const text = await request.text();
+    if (url.pathname.endsWith('/count_tokens')) return Response.json({ input_tokens: 10 });
+    const body = (() => { try { return JSON.parse(text); } catch { return {}; } })() as { stream?: boolean; model?: string; messages?: { role?: string; content?: unknown }[]; tools?: unknown[] };
+    const msgs = body.messages ?? [];
+    const stream = body.stream === true;
+    const message = { id: `msg_${Date.now()}`, type: 'message', role: 'assistant', model: body.model ?? 'fake', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 5 } };
+    const firstUser = msgs.find(m => m.role === 'user');
+    const firstText = flatText(firstUser?.content);
+    let lastPrompt = -1;
+    msgs.forEach((m, i) => { if (m.role === 'user' && !hasToolResult(m.content) && flatText(m.content).trim() !== '') lastPrompt = i; });
+    let k = 0;
+    msgs.forEach((m, i) => { if (i > lastPrompt && m.role === 'user' && hasToolResult(m.content)) k++; });
+    let prompt = lastPrompt >= 0 ? flatText(msgs[lastPrompt]?.content) : '';
+    const fileM = /(\/\S*turns\/turn-\d+\.md)/.exec(prompt);
+    if (fileM !== null) { try { prompt += ' ' + readFileSync(fileM[1] as string, 'utf8'); } catch { /* none */ } }
+    const lastMsgText = flatText(msgs[msgs.length - 1]?.content);
+    const nested = firstText.includes('say hi') && !/turns\/turn-\d+\.md/.test(firstText) && (body.tools?.length ?? 0) >= 0 && !/MK-|NEST|PERM|SLOW/.test(firstText);
+    const compaction = /detailed summary of the conversation|create a detailed summary/i.test(lastMsgText) && !nested;
+    let kind = 'plain'; let command = ''; let reply = `REPLY(${/MK-\w+/.exec(prompt)?.[0] ?? 'none'})`;
+    if (!stream) { reqs.push({ at: Date.now(), nested, k, kind: 'side', n: msgs.length, first: firstText.slice(0, 30), prompt: '', stream }); return Response.json({ ...message, content: [{ type: 'text', text: 'OK' }], stop_reason: 'end_turn' }); }
+    if (nested) { kind = 'nested'; reply = 'NESTED-HI'; }
+    else if (compaction) { kind = 'compact'; reply = '<analysis>none</analysis><summary>SYNTHETIC-SUMMARY</summary>'; }
+    else if (/NEST/.test(prompt)) { kind = 'NEST'; if (k === 0) command = 'echo "NEST-BEFORE $(date +%T) claude=$(command -v claude)"; claude -p "say hi" < /dev/null 2>&1 | head -5; echo "NEST-AFTER $(date +%T)"'; else if (k <= NSLEEP) command = 'sleep 4'; }
+    else if (/PERM (\w+)/.test(prompt)) { kind = 'PERM'; if (k === 0) command = `echo ran >> ${process.env.UT_ROOT}/marker-${/PERM (\w+)/.exec(prompt)?.[1]}`; }
+    else if (/SLOW(\d+)/.test(prompt)) { kind = 'SLOW'; if (k < Number(/SLOW(\d+)/.exec(prompt)?.[1])) command = 'sleep 4'; }
+    reqs.push({ at: Date.now(), nested, k, kind, n: msgs.length, first: firstText.slice(0, 30), prompt: prompt.slice(-60), stream });
+    const ev: [string, unknown][] = [['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }]];
+    if (command !== '') ev.push(['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: `toolu_${Date.now()}_${k}`, name: 'Bash', input: {} } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ command, description: 'rig work', timeout: 120000 }) } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 5 } }]);
+    else ev.push(['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: reply } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 5 } }]);
+    ev.push(['message_stop', { type: 'message_stop' }]);
+    return sse(ev);
+  },
+});
+say(`made-up /v1/messages server on 127.0.0.1:${server.port}; real program ${ccBin}`);
+
+prepWorld();
+rmSync(join(BIN, 'claude'), { force: true });
+symlinkSync(ccBin, join(BIN, 'claude'));
+chmodSync(join(BIN, 'claude'), 0o755);
+const bash = Bun.which('bash');
+if (bash !== null && !existsSync(join(BIN, 'sh'))) symlinkSync(bash, join(BIN, 'sh'));
+const ver = Bun.spawnSync([join(BIN, 'claude'), '--version'], { stdout: 'pipe', stderr: 'pipe' }).stdout.toString().trim();
+
+const cbin = process.env.UT_CBIN as string;
+out(`##### RP-CC build ${cbin.split('/').pop()} rows ${ROWS.join(',')}; Claude Code ${ver}; made-up model; no login of a person`);
+const up = await startDaemon('rpcc', TREE);
+if (!up.ready) { out('DAEMON DID NOT START'); process.exit(2); }
+const secret = fy(TREE, ['secret', 'set', 'CC_MADE_UP_KEY'], KEY);
+fy(TREE, ['runtime', 'link', 'claude-code', '--yes', '--name', 'cc-host']);
+const mkLogin = (id: string): string => { const r = fy(TREE, ['login', 'add', 'claude-code', '--id', id, '--no-sign-in', '--yes', '--env', 'ANTHROPIC_AUTH_TOKEN=${secret:CC_MADE_UP_KEY}', '--env', `ANTHROPIC_BASE_URL=http://127.0.0.1:${server.port}`]); return `login ${id} -> ${r.code}`; };
+out(`setup: secret ${secret.code}; ${mkLogin('cc-env')}; ${mkLogin('cc-env2')}`);
+await call('POST', '/v1/config/confirm', {}).catch(() => undefined);
+out(`runtimes: ${fy(TREE, ['runtime', 'ls']).out.replace(/\s+/g, ' ').slice(0, 300)}`);
+
+// ---------------- helpers
+const hhmmss = (): string => new Date().toISOString().slice(11, 19);
+const sockPanes = (): { sock: string; target: string; pid: string }[] => {
+  const socks = Bun.spawnSync(['find', HOME, '-maxdepth', '5', '-name', '*.sock', '-not', '-name', 'fyd*.sock'], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => l !== '');
+  const res: { sock: string; target: string; pid: string }[] = [];
+  for (const sock of socks) for (const line of Bun.spawnSync(['tmux', '-S', sock, 'list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index} #{pane_pid}'], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => l !== '')) { const [target, pid] = line.split(' '); res.push({ sock, target: target ?? '', pid: pid ?? '' }); }
+  return res;
+};
+const paneOf = (id: string): { sock: string; target: string } | undefined => {
+  for (const p of sockPanes()) { try { if (readFileSync(`/proc/${p.pid}/environ`, 'utf8').split('\0').includes(`FY_SESSION_ID=${id}`)) return { sock: p.sock, target: p.target }; } catch { /* gone */ } }
+  return undefined;
+};
+const shot = (p: { sock: string; target: string } | undefined): string => (p === undefined ? '' : Bun.spawnSync(['tmux', '-S', p.sock, 'capture-pane', '-p', '-t', p.target], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().replace(/\n+$/u, ''));
+const typePane = async (id: string, text: string): Promise<boolean> => {
+  const p = paneOf(id); if (p === undefined) return false;
+  Bun.spawnSync(['tmux', '-S', p.sock, 'send-keys', '-t', p.target, '-l', text]); await sleep(400);
+  Bun.spawnSync(['tmux', '-S', p.sock, 'send-keys', '-t', p.target, 'Enter']); return true;
+};
+const keyPane = (id: string, key: string): void => { const p = paneOf(id); if (p !== undefined) Bun.spawnSync(['tmux', '-S', p.sock, 'send-keys', '-t', p.target, key]); };
+const envOfFerret = (id: string): Record<string, string> | undefined => {
+  for (const pid of readdirSync('/proc').filter(n => /^\d+$/.test(n))) {
+    try { const env = readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0'); if (env.includes(`FY_SESSION_ID=${id}`) && env.some(e => e.startsWith('FY_SESSION_TOKEN='))) return Object.fromEntries(env.filter(e => e.includes('=')).map(e => [e.slice(0, e.indexOf('=')), e.slice(e.indexOf('=') + 1)])); } catch { /* gone */ }
+  }
+  return undefined;
+};
+/** the program's own command line of a ferret: only the flags that name a conversation */
+const claudeArgs = (id: string): string => {
+  const found: string[] = [];
+  for (const pid of readdirSync('/proc').filter(n => /^\d+$/.test(n))) {
+    try {
+      const env = readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0'); if (!env.includes(`FY_SESSION_ID=${id}`)) continue;
+      const args = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(a => a !== '');
+      if (!args.some(a => /claude|node/.test(a))) continue;
+      const i = args.findIndex(a => /^--(resume|session-id|continue|fork-session)$/.test(a));
+      if (i >= 0) found.push(`pid ${pid} ${args[i]} ${args[i + 1]?.startsWith('--') ? '' : (args[i + 1] ?? '').slice(0, 8)}`);
+    } catch { /* gone */ }
+  }
+  return found.length === 0 ? '(no --resume/--session-id flag seen)' : [...new Set(found)].join('; ');
+};
+let proxy: ReturnType<typeof startProxy> | undefined;
+const proxyOn = (): void => { proxy = startProxy(HOME); };
+const proxyOff = (): void => { proxy?.stop(); proxy = undefined; };
+const mine = (id: string): { kind: string; status: number | undefined; at: number }[] => { const t = envOfFerret(id)?.FY_SESSION_TOKEN; return t === undefined ? [] : (proxy?.seen ?? []).filter(s => s.tok === tokHash(t)).map(s => ({ kind: s.kind, status: s.status, at: s.at })); };
+const kinds = (id: string): string => { const m = mine(id); const c: Record<string, number> = {}; for (const r of m) { const key = `${r.kind}:${r.status ?? 'none'}`; c[key] = (c[key] ?? 0) + 1; } return `${m.length} report(s) ${JSON.stringify(c)}`; };
+const startCC = async (name: string, prompt: string, runtime = 'cc-env'): Promise<string> => {
+  for (let i = 0; i < 4; i++) { const r = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', mode: 'auto', runtime, name, prompt }); if (r.status < 300) return String(r.json?.id ?? ''); await sleep(6000); }
+  return '';
+};
+const record = async (id: string): Promise<{ state: string; fields: string }> => {
+  const r = await call('GET', `/v1/ferrets/${id}`); const j = (r.json ?? {}) as Record<string, unknown>;
+  const flat: string[] = [];
+  const walk = (o: unknown, path: string, depth: number): void => { if (o === null || typeof o !== 'object' || depth > 2) return; for (const [key, v] of Object.entries(o as Record<string, unknown>)) { const p = path === '' ? key : `${path}.${key}`; if (typeof v === 'object' && v !== null) walk(v, p, depth + 1); else if (/conv|state|status|wait|resume|session|turn|busy|ask|permission|harness|runtime/i.test(p) && !/token|secret|key$/i.test(p)) flat.push(`${p}=${String(v).slice(0, 36)}`); } };
+  walk(j, '', 0);
+  return { state: String(j.state ?? `HTTP ${r.status}`), fields: flat.join(' ') };
+};
+const jsonls = (): { path: string; short: string; lines: number; text: string }[] => {
+  const files = Bun.spawnSync(['find', U, '-maxdepth', '12', '-name', '*.jsonl', '-path', '*projects*'], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => l !== '');
+  return files.map(path => { const text = readFileSync(path, 'utf8'); return { path, short: (path.split('/').pop() ?? '').slice(0, 8), lines: text.split('\n').filter(l => l !== '').length, text, m: statSync(path).mtimeMs }; }).sort((a, b) => a.m - b.m).map(({ path, short, lines, text }) => ({ path, short, lines, text }));
+};
+const jsonlLine = (): string => jsonls().map(j => `${j.short}(${j.lines} lines)`).join(' ') || '(none)';
+const whereMarker = (mk: string): string => { const hits = jsonls().filter(j => j.text.includes(mk)).map(j => `${j.short}x${j.text.split(mk).length - 1}`); return hits.length === 0 ? 'in no conversation file' : hits.join(', '); };
+const transcriptOf = (id: string): string => fy(TREE, ['transcript', id, '--json', '--limit', '300']).out;
+const countIn = (s: string, needle: string): number => s.split(needle).length - 1;
+const waitReply = async (id: string, mk: string, max = 60): Promise<boolean> => { for (let i = 0; i < max; i++) { if (transcriptOf(id).includes(`REPLY(${mk})`)) return true; await sleep(1000); } return false; };
+const marks = (id: string, list: string[]): string => { const t = transcriptOf(id); return list.map(m => `${m}: reply x${countIn(t, `REPLY(${m})`)}`).join(', '); };
+const chatMessages = (id: string): string => { try { const j = JSON.parse(transcriptOf(id)) as unknown; const arr = Array.isArray(j) ? j : ((j as { messages?: unknown[]; entries?: unknown[] }).messages ?? (j as { entries?: unknown[] }).entries ?? []); return `${arr.length} messages in fy transcript`; } catch { return 'fy transcript: not a JSON list'; } };
+const snap = async (id: string, label: string, mks: string[]): Promise<void> => {
+  const r = await record(id);
+  out(`  [${label}] state=${r.state}; record: ${r.fields}`);
+  out(`  [${label}] program flag: ${claudeArgs(id)}; conversation files: ${jsonlLine()}`);
+  out(`  [${label}] app chat: ${chatMessages(id)}; ${marks(id, mks)}; where each marker went: ${mks.map(m => `${m} -> ${whereMarker(m)}`).join(' | ')}`);
+  out(`  [${label}] reports so far: ${kinds(id)}`);
+};
+const send = (id: string, text: string): string => { const r = fy(TREE, ['send', id, text]); return `fy send -> ${r.code}`; };
+const setHarness = async (perm: 'skip' | 'auto'): Promise<void> => {
+  const cur = await call('GET', '/v1/config/file?path=harness-claude-code.yaml');
+  const put = await call('PUT', '/v1/config/file', { path: 'harness-claude-code.yaml', text: `permissionMode: ${perm}\n`, etag: cur.json?.etag ?? '' });
+  const c = await call('POST', '/v1/config/confirm', {}).catch(() => undefined);
+  out(`  harness-claude-code.yaml permissionMode ${perm}: HTTP ${put.status} (confirm ${c?.status ?? 'none'})`);
+};
+const setWarden = async (on: boolean): Promise<void> => {
+  const cur = await call('GET', '/v1/config/file?path=warden.yaml');
+  const put = await call('PUT', '/v1/config/file', { path: 'warden.yaml', text: String(cur.json?.text ?? '').replace(/^enabled:.*$/m, '') + `\nenabled: ${on}\n`, etag: cur.json?.etag ?? '' });
+  const c = await call('POST', '/v1/config/confirm', {}).catch(() => undefined);
+  out(`  Warden ${on ? 'ON' : 'OFF'} (warden.yaml): HTTP ${put.status} (confirm ${c?.status ?? 'none'})`);
+  await sleep(3000);
+};
+const settle = async (): Promise<void> => { proxyOn(); out(`  look-through ON; ${process.env.UT_FIRST_DELAY ?? '15'} s wait after the daemon was ready before the first ferret`); await sleep(Number(process.env.UT_FIRST_DELAY ?? '15') * 1000); };
+
+// ================= row 10: a nested `claude -p` in the ferret's own shell
+if (ROWS.includes('r10')) {
+  out('\n=== ROW 10: a nested `claude -p "say hi"` inside the ferret\'s own turn');
+  await settle();
+  const id = await startCC('R10', 'NEST MK-N1');
+  out(`  ferret ${id}; first words NEST MK-N1; the model hands the nested call at its first tool step, then ${NSLEEP} x sleep 4 (about ${NSLEEP * 4} s more of the outer turn)`);
+  const t0 = Date.now();
+  const samples: { t: number; state: string; nestedSeen: boolean; k: number }[] = [];
+  const nestedAt = (): number[] => reqs.filter(r => r.nested).map(r => r.at);
+  let announced = false;
+  for (let i = 0; i < 75; i++) {
+    const r = await record(id);
+    const outer = reqs.filter(q => !q.nested && q.kind === 'NEST' && q.at >= t0);
+    const lastOuter = outer[outer.length - 1];
+    const nestedNow = nestedAt().filter(a => a >= t0);
+    const nestedDone = nestedNow.length > 0 && (lastOuter?.k ?? 0) >= 1;
+    samples.push({ t: Math.round((Date.now() - t0) / 1000), state: r.state, nestedSeen: nestedDone, k: lastOuter?.k ?? -1 });
+    out(`  t+${String(Math.round((Date.now() - t0) / 1000)).padStart(3)}s state=${r.state.padEnd(10)} outer step k=${lastOuter?.k ?? '-'} nested requests so far ${nestedNow.length}; reports ${mine(id).map(m => m.kind).join(',') || '-'}; files ${jsonlLine()}`);
+    if (!announced && nestedDone) { announced = true; out(`  >>> the nested program has finished (outer is at step ${lastOuter?.k}); keep watching the state`); await snap(id, 'right after nested', ['MK-N1']); }
+    if (lastOuter !== undefined && lastOuter.k >= NSLEEP + 1) break;
+    if (transcriptOf(id).includes('REPLY(MK-N1)')) break;
+    await sleep(2000);
+  }
+  const during = samples.filter(s => s.nestedSeen);
+  const states = [...new Set(during.map(s => s.state))];
+  out(`  RESULT after the nested one ended while the outer turn still ran: ${during.length} samples, states seen ${JSON.stringify(states)}; the state before the nested one began: ${JSON.stringify([...new Set(samples.filter(s => !s.nestedSeen).map(s => s.state))])}`);
+  out(`  reports (kind:status @ seconds from start): ${mine(id).map(m => `${m.kind}:${m.status ?? 'none'}@${Math.round((m.at - t0) / 1000)}`).join(', ') || 'none'}`);
+  out(`  nested program output in the outer's tool result: ${/NEST-AFTER/.test(transcriptOf(id)) ? 'seen in the chat' : 'NOT seen in the chat'}; nested model requests: ${reqs.filter(r => r.nested).length}`);
+  await waitReply(id, 'MK-N1', 70);
+  await snap(id, 'outer turn finished', ['MK-N1']);
+  // stop + resume in the middle of a second long turn
+  const id2 = id;
+  out(`  --- second long turn, then Stop and resume`);
+  out(`  ${send(id2, 'NEST MK-N2')}`);
+  const t1 = Date.now();
+  for (let i = 0; i < 40; i++) { const o = reqs.filter(q => !q.nested && q.kind === 'NEST' && q.at >= t1); if ((o[o.length - 1]?.k ?? 0) >= 2) break; await sleep(1000); }
+  await snap(id2, 'before Stop (nested done, outer mid-turn)', ['MK-N1', 'MK-N2']);
+  const stop = fy(TREE, ['stop', id2]); out(`  fy stop -> ${stop.code} ${(stop.out + stop.err).replace(/\s+/g, ' ').slice(0, 120)}`);
+  await sleep(6000);
+  await snap(id2, 'after Stop', ['MK-N1', 'MK-N2']);
+  const res = fy(TREE, ['resume', id2]); out(`  fy resume -> ${res.code} ${(res.out + res.err).replace(/\s+/g, ' ').slice(0, 160)}`);
+  await sleep(14000);
+  await snap(id2, 'after resume', ['MK-N1', 'MK-N2']);
+  out(`  ${send(id2, 'say MK-N3 now')}`);
+  const ok3 = await waitReply(id2, 'MK-N3', 60);
+  await snap(id2, 'after a prompt on the resumed ferret', ['MK-N1', 'MK-N2', 'MK-N3']);
+  out(`  the prompt after resume got its reply: ${ok3}; the model saw that prompt in a conversation of ${reqs.filter(r => /MK-N3/.test(r.prompt)).map(r => `${r.n} messages (first: ${JSON.stringify(r.first)})`).join(' | ') || 'none'}`);
+  proxyOff();
+}
+
+// ================= row 3: two prompts, /clear, a prompt, /compact, then Copy and continue
+if (ROWS.includes('r3')) {
+  out('\n=== ROW 3: two prompts, /clear, a prompt, a compaction, then Copy and continue');
+  if (proxy === undefined) await settle();
+  const id = await startCC('R3', 'MK-A1 first');
+  const all = ['MK-A1', 'MK-A2', 'MK-A3', 'MK-A4', 'MK-A5'];
+  out(`  ferret ${id}; reply to A1: ${await waitReply(id, 'MK-A1', 60)}`);
+  await snap(id, 'step 1: first prompt', all);
+  out(`  ${send(id, 'MK-A2 second')}; reply to A2: ${await waitReply(id, 'MK-A2', 60)}`);
+  await snap(id, 'step 2: second prompt', all);
+  out(`  typed /clear in the pane: ${await typePane(id, '/clear')}`); await sleep(8000);
+  await snap(id, 'step 3: after /clear', all);
+  out(`  ${send(id, 'MK-A3 third')}; reply to A3: ${await waitReply(id, 'MK-A3', 60)}`);
+  await snap(id, 'step 4: prompt after /clear', all);
+  out(`  typed /compact in the pane: ${await typePane(id, '/compact')}`); await sleep(20000);
+  out(`  pane tail: ${shot(paneOf(id)).split('\n').slice(-8).join(' / ').replace(/\s+/g, ' ').slice(0, 300)}; compaction summaries the model was asked: ${reqs.filter(r => r.kind === 'compact').length}`);
+  await snap(id, 'step 5: after /compact', all);
+  out(`  ${send(id, 'MK-A4 fourth')}; reply to A4: ${await waitReply(id, 'MK-A4', 60)}`);
+  await snap(id, 'step 6: prompt after compaction', all);
+  const mv = fy(TREE, ['ferret', 'move', id, '-a', 'cc-env2', '--yes']); out(`  Copy and continue = fy ferret move ${id.slice(-6)} -a cc-env2 -> ${mv.code}: ${(mv.out + mv.err).replace(/\s+/g, ' ').slice(0, 500)}`);
+  if (mv.code !== 0) { const mv2 = fy(TREE, ['ferret', 'move', id, '-a', 'cc-env2']); out(`  retry without --yes -> ${mv2.code}: ${(mv2.out + mv2.err).replace(/\s+/g, ' ').slice(0, 400)}`); }
+  await sleep(20000);
+  const rec = await call('GET', '/v1/ferrets'); const list = (Array.isArray(rec.json) ? rec.json : (rec.json?.ferrets ?? [])) as { id: string; name?: string; runtime?: string; state?: string }[];
+  out(`  ferrets after the move: ${list.map(f => `${f.name ?? f.id.slice(-6)}(${f.id.slice(-6)}) runtime=${f.runtime ?? '?'} state=${f.state ?? '?'}`).join('; ')}`);
+  await snap(id, 'step 7: after Copy and continue (same id)', all);
+  out(`  ${send(id, 'MK-A5 fifth')}; reply to A5: ${await waitReply(id, 'MK-A5', 60)}`);
+  await snap(id, 'step 8: prompt after the move', all);
+}
+
+// ================= row 2: reports reach the daemon (turn done, waiting, compaction) and a permission question that stands
+if (ROWS.includes('r2')) {
+  out('\n=== ROW 2: turn done, waiting (a permission question) and compaction reach the daemon');
+  if (proxy === undefined) await settle();
+  // usual new-ferret mode, Warden ON
+  out('  --- A: usual mode (permissionMode skip), Warden ON');
+  await setHarness('skip');
+  const a = await startCC('R2-usual', 'MK-B1 hello');
+  out(`  ferret ${a}; reply: ${await waitReply(a, 'MK-B1', 60)}; ${await sleep(6000).then(() => kinds(a))}`);
+  out(`  typed /compact: ${await typePane(a, '/compact')}`); await sleep(20000);
+  out(`  after turn + compaction (expect turn-done, compaction-start, compaction-done): ${kinds(a)}; reports (kind@s): ${mine(a).map(m => m.kind).join(', ')}; compaction asked of the model: ${reqs.filter(r => r.kind === 'compact').length}`);
+  await snap(a, 'usual mode', ['MK-B1']);
+  const mk0 = join(process.env.UT_ROOT ?? '.', 'marker-u1');
+  out(`  ${send(a, 'PERM u1 MK-B2')}`); await sleep(15000);
+  out(`  usual mode PERM u1: command ran ${existsSync(mk0) ? readFileSync(mk0, 'utf8').split('\n').filter(l => l !== '').length : 0} time(s); state=${(await record(a)).state}; pane tail: ${shot(paneOf(a)).split('\n').slice(-6).join(' / ').replace(/\s+/g, ' ').slice(0, 260)}`);
+  // asking mode, Warden OFF
+  out('  --- B: a mode that asks (permissionMode auto), Warden OFF');
+  await setWarden(false);
+  await setHarness('auto');
+  const scenario = async (tag: string, answer: 'yes' | 'no'): Promise<void> => {
+    const marker = join(process.env.UT_ROOT ?? '.', `marker-${tag}`);
+    const id = await startCC(`R2-${tag}`, `PERM ${tag} MK-${tag}`);
+    const t0 = Date.now();
+    let questionAt = -1;
+    for (let t = 0; t <= (answer === 'no' ? 60 : 20); t += 2) {
+      while (Date.now() - t0 < t * 1000) await sleep(100);
+      const s = shot(paneOf(id));
+      const q = /Do you want to|proceed\?|1\. Yes|Yes, and/i.test(s);
+      if (q && questionAt < 0) questionAt = t;
+      const r = await record(id);
+      if (t % 4 === 0 || t < 12) out(`  [${tag}] t+${String(t).padStart(2)}s state=${r.state.padEnd(10)} question in pane=${q} command ran=${existsSync(marker) ? readFileSync(marker, 'utf8').split('\n').filter(l => l !== '').length : 0} reports=${kinds(id)} | ${r.fields.slice(0, 200)}`);
+    }
+    out(`  [${tag}] the question stood from t+${questionAt}s (-1 = never seen); pane: ${shot(paneOf(id)).split('\n').slice(-12).join(' / ').replace(/\s+/g, ' ').slice(0, 420)}`);
+    if (answer === 'no') keyPane(id, 'Escape'); else keyPane(id, 'Enter');
+    await sleep(12000);
+    const r = await record(id);
+    out(`  [${tag}] after answering ${answer.toUpperCase()}: command ran ${existsSync(marker) ? readFileSync(marker, 'utf8').split('\n').filter(l => l !== '').length : 0} time(s) (expect ${answer === 'yes' ? 1 : 0}); state=${r.state}; reports ${kinds(id)}; reports (kind): ${mine(id).map(m => m.kind).join(', ')}; pane tail: ${shot(paneOf(id)).split('\n').slice(-6).join(' / ').replace(/\s+/g, ' ').slice(0, 260)}`);
+  };
+  await scenario('askNo', 'no');
+  await scenario('askYes', 'yes');
+  await setHarness('skip');
+  await setWarden(true);
+  proxyOff();
+}
+
+// ================= row 11: /clear, a prompt, /resume of the OLD conversation, a prompt, Restart CLI
+if (ROWS.includes('r11')) {
+  out('\n=== ROW 11: /clear, a prompt, /resume of the OLD conversation, a prompt, Restart CLI');
+  if (proxy === undefined) await settle();
+  const all = ['MK-R1', 'MK-R2', 'MK-R3', 'MK-R4'];
+  const id = await startCC('R11', 'MK-R1 one');
+  out(`  ferret ${id}; reply to R1: ${await waitReply(id, 'MK-R1', 60)}`);
+  await sleep(4000);
+  const old = jsonls().filter(j => j.text.includes('MK-R1'))[0];
+  out(`  the OLD conversation file: ${old?.short ?? 'not found'}`);
+  await snap(id, 'step 1: first conversation', all);
+  out(`  typed /clear: ${await typePane(id, '/clear')}`); await sleep(8000);
+  await snap(id, 'step 2: after /clear', all);
+  out(`  ${send(id, 'MK-R2 two')}; reply: ${await waitReply(id, 'MK-R2', 60)}`);
+  await snap(id, 'step 3: prompt after /clear (new conversation)', all);
+  const oldId = old === undefined ? '' : (old.path.split('/').pop() ?? '').replace('.jsonl', '');
+  out(`  typed /resume ${oldId.slice(0, 8)}...: ${await typePane(id, `/resume ${oldId}`)}`); await sleep(10000);
+  out(`  pane after /resume: ${shot(paneOf(id)).split('\n').slice(-12).join(' / ').replace(/\s+/g, ' ').slice(0, 500)}`);
+  await snap(id, 'step 4: after /resume of the old conversation', all);
+  out(`  ${send(id, 'MK-R3 three')}; reply: ${await waitReply(id, 'MK-R3', 60)}`);
+  await snap(id, 'step 5: prompt after /resume', all);
+  const rs = fy(TREE, ['restart', id]); out(`  Restart CLI = fy restart ${id.slice(-6)} -> ${rs.code}: ${(rs.out + rs.err).replace(/\s+/g, ' ').slice(0, 300)}`);
+  await sleep(20000);
+  await snap(id, 'step 6: after Restart CLI', all);
+  out(`  ${send(id, 'MK-R4 four')}; reply: ${await waitReply(id, 'MK-R4', 60)}`);
+  await snap(id, 'step 7: prompt after Restart CLI', all);
+  out(`  model-side view of each prompt: ${reqs.filter(r => /MK-R\d/.test(r.prompt)).map(r => `${/MK-R\d/.exec(r.prompt)?.[0]}: ${r.n} messages, conversation starts "${r.first.slice(0, 20)}"`).join(' | ')}`);
+}
+
+out('\nRP-CC DONE');
+server.stop(true);
+proxyOff();
+await stopDaemon('SIGTERM').catch(() => undefined);
+void USER_HOME; void writeFileSync; void mkdirSync; void secret;
+process.exit(0);
