@@ -413,7 +413,7 @@ describe('deadlines', () => {
 
   describe('a use while the host before is still ending', () => {
     /** A host that went idle and was asked to end, but does not go until `release` (its SIGKILL is held too); every later host stops at once. */
-    const leaving = async () => {
+    const leaving = async (failNext = false) => {
       const clock = fixedClock();
       const started: number[] = [];
       const kills: (() => void)[] = [];
@@ -421,6 +421,10 @@ describe('deadlines', () => {
       const slow: typeof spawns = {
         ...spawns,
         start: (program, args, options) => {
+          if (failNext && started.length === 1) {
+            failNext = false;
+            throw new Error('spawn: no more processes');
+          }
           const child = spawns.start(program, args, options);
           started.push(child.pid);
           const isFirst = started.length === 1;
@@ -490,6 +494,17 @@ describe('deadlines', () => {
       release();
       expect((await next).pid).not.toBe(old);
       expect(started).toHaveLength(2);
+      await host.terminate();
+    });
+
+    test('is told when the new host cannot be started after the wait; the use after that starts one', async () => {
+      const { host, started, old, release } = await leaving(true);
+      const pending = failureOf(open(host).call(speak('again')));
+      release();
+      expect(await pending).toBeInstanceOf(ChildStopped);
+      expect(started).toEqual([old]);
+      const { pid } = await open(host).call(speak('later'));
+      expect(started).toEqual([old, pid]);
       await host.terminate();
     });
 
