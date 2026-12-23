@@ -279,7 +279,7 @@ export const itemName = (reference: string): string => parseItem(reference).name
 
 // ── The first view: plain sections ───────────────────────────────────────────────────────────────
 
-export type SectionKey = 'model' | 'instructions' | 'tools' | 'settings' | 'profiles';
+type SectionKey = 'model' | 'instructions' | 'tools' | 'settings' | 'profiles';
 
 /** One section of the first view: its words, and the kinds its Add offers. */
 export interface ProfileSectionDef {
@@ -336,7 +336,7 @@ export const PROFILE_SECTIONS: readonly ProfileSectionDef[] = [
 ];
 
 /** One row of a section: the item, and where it sits in the contents (what Remove takes out). */
-export interface SectionRow {
+interface SectionRow {
   readonly item: ProfileItem;
   readonly index: number;
 }

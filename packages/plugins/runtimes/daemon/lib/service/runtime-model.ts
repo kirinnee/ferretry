@@ -38,7 +38,7 @@ export function unknownModelSentence(
 }
 
 /** The model a profile starts a runtime on (the model set's default), or `undefined` when it names none. */
-export function profileStartsOn(model: AccountModel, profile: string, harness: HarnessKind): string | undefined {
+function profileStartsOn(model: AccountModel, profile: string, harness: HarnessKind): string | undefined {
   const resolved = resolveProfile({ model, profile, harness });
   return resolved.ok && resolved.resolved.modelSet.source === 'model-set'
     ? resolved.resolved.modelSet.default

@@ -59,7 +59,7 @@ export interface DisableSwitchProps {
   readonly children?: (parts: DisableSwitchParts) => ReactNode;
 }
 
-export interface DisableSwitchParts {
+interface DisableSwitchParts {
   /** The small switch itself: put it in the header row, right-aligned beside the name. */
   readonly toggle: ReactNode;
   /** Everything else, only when there is something to say: the off note, the lock, an error, the form. */

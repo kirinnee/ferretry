@@ -22,7 +22,7 @@ import { OLD_READING, foldedWords } from '../lib/runtime-tile-model.ts';
 import { Badge, cn } from '../ui.ts';
 import './runtime-words.css';
 
-export interface RuntimeTile {
+interface RuntimeTile {
   readonly option: AccountPickerOption;
   /** Why it cannot be chosen now; `null` when it can. */
   readonly blocked: string | null;
