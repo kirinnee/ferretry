@@ -126,6 +126,14 @@ describe('the answer of the slot', () => {
     });
   });
 
+  test('a file of another name, which a sign-in may not run, is said with the key to correct, never "install it again"', async () => {
+    expect(await locate({ locate: async () => ({ found: true, path: '/opt/codex-0.170' }) })).toEqual({
+      found: false,
+      reason: 'Ferretry is told to run Codex from /opt/codex-0.170, and a sign-in can only run a file named codex.',
+      remedy: 'Correct `binary` in config/harness-codex.yaml, or remove it, then look again.',
+    });
+  });
+
   test('a lookup that throws, or answers anything but a path, reads as absent', async () => {
     const absent = { found: false, reason: 'Codex is not on this machine yet.' };
     expect(

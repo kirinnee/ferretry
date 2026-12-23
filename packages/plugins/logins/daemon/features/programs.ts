@@ -16,15 +16,18 @@ export function harnessProgram(hooks: Pick<LoginsContext['hooks'], 'provider'>) 
     const source = hooks.provider(LoginsHarnessPrograms, harnessKey(harness));
     if (source === 'unavailable') return { found: true, path: PROGRAMS[harness] };
     const answer = HarnessProgramSchema.safeParse(await source.locate().catch(() => undefined));
-    if (answer.success && answer.data.found) return answer.data;
     const name = harnessName(harnessKey(harness));
-    const named = answer.success && !answer.data.found ? answer.data.named : undefined;
-    return named === undefined
-      ? programAbsent(name)
-      : {
-          found: false,
-          reason: `Ferretry is told to run ${name} from ${named}, and nothing there runs.`,
-          remedy: `Correct \`binary\` in config/harness-${harnessKey(harness)}.yaml, or remove it, then look again.`,
-        };
+    if (!answer.success) return programAbsent(name);
+    const toldTo = (path: string, wrong: string): LocatedProgram => ({
+      found: false,
+      reason: `Ferretry is told to run ${name} from ${path}, and ${wrong}.`,
+      remedy: `Correct \`binary\` in config/harness-${harnessKey(harness)}.yaml, or remove it, then look again.`,
+    });
+    if (!answer.data.found)
+      return answer.data.named === undefined ? programAbsent(name) : toldTo(answer.data.named, 'nothing there runs');
+    // The spawn permission is a NAME: only a path somebody wrote down can end in another one, and the kernel refuses it.
+    return answer.data.path.endsWith(`/${PROGRAMS[harness]}`)
+      ? answer.data
+      : toldTo(answer.data.path, `a sign-in can only run a file named ${PROGRAMS[harness]}`);
   };
 }
