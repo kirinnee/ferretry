@@ -256,7 +256,8 @@ describe('the harness-dialog panel', () => {
   });
 
   it('stands back for the sign-in card on “your sign-in ended”, still covering its ask, and for no other dialog', async () => {
-    const ended = { ...DIALOG, kind: 'login-ended', title: 'Login expired', options: [], selected: undefined };
+    const line = { kind: 'login-ended', title: 'Login expired', options: [], selected: undefined, escape: 'dismiss' };
+    const ended = { ...DIALOG, ...line };
     const client = daemon([{ turnState: 'needs-input', dialog: ended }]);
     const root = await draw(client, 'harness-dialog');
     expect(root.querySelector('[data-dialog-kind="login-ended"]')).not.toBeNull();

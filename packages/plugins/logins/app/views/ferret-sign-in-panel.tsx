@@ -308,7 +308,8 @@ function SignInCard({
       ref={card}
       tabIndex={-1}
     >
-      <div className="fy-lg-chat__line">
+      {/* An open sign-in carries the login's name itself: on a phone the room goes to its steps, and a reader still hears this. */}
+      <div className={fixing && !keyed ? 'sr-only' : 'fy-lg-chat__line'}>
         <div className="fy-lg-chat__words">
           <p className="fy-lg-chat__title" id={headingId} role="status">
             {words.title}

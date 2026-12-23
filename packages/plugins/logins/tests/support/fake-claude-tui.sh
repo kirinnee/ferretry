@@ -31,7 +31,8 @@ if [ "${1:-}" = "auth" ] && [ "${2:-}" = "login" ]; then
   while IFS= read -r pasted; do
     case "${pasted}" in
     ?*'#'?*)
-      config="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}"
+      # A login Ferretry keeps sits in its secure storage folder, apart from the settings; the host's own names none.
+      config="${CLAUDE_SECURESTORAGE_CONFIG_DIR:-${CLAUDE_CONFIG_DIR:-${HOME}/.claude}}"
       mkdir -p "${config}"
       expires=$((($(date +%s) + 3600) * 1000))
       printf '{"claudeAiOauth":{"accessToken":"fake-e2e-access","refreshToken":"fake-e2e-refresh","expiresAt":%s,"scopes":["user:inference"]}}' \

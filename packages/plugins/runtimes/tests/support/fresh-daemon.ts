@@ -44,6 +44,8 @@ export interface FreshDaemon {
     method: string,
     route: string,
     body?: unknown,
+    /** The request's own id, where a route ties it to one in the body (a message's `sendId`). */
+    requestId?: string,
   ) => Promise<{ status: number; text: string; json: any }>;
   readonly stop: () => Promise<void>;
 }
@@ -193,13 +195,13 @@ export async function startFreshDaemon(options: FreshDaemonOptions = {}): Promis
     project,
     logs: () => logs,
     stop,
-    call: async (method, route, body) => {
+    call: async (method, route, body, requestId = crypto.randomUUID()) => {
       const response = await fetch(`${url}${route}`, {
         method,
         headers: {
           authorization: `Bearer ${admin}`,
           'content-type': 'application/json',
-          'x-fy-request-id': crypto.randomUUID(),
+          'x-fy-request-id': requestId,
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });

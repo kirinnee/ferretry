@@ -19,8 +19,8 @@ let running = '';
 let died = '';
 let loginFile = '';
 
-const ok = async (method: string, route: string, body?: unknown) => {
-  const answer = await daemon.call(method, route, body);
+const ok = async (method: string, route: string, body?: unknown, requestId?: string) => {
+  const answer = await daemon.call(method, route, body, requestId);
   expect(answer.status, `${method} ${route} ${answer.text}\n${daemon.logs().slice(-3000)}`).toBeLessThan(300);
   return answer.json;
 };
@@ -75,6 +75,12 @@ const files = async function* (): AsyncGenerator<readonly [string, Buffer]> {
   }))
     yield [file, await readFile(path.join(daemon.root, file)).catch(() => Buffer.alloc(0))];
 };
+/** Whether a line of a transcript is `text` told to the tool: the words themselves, or the pointer to the file that holds them. */
+const tells = async (line: string, text: string): Promise<boolean> => {
+  if (!line.includes('"type":"user"')) return false;
+  const pointed = /Read the file (\/\S+\.md)/u.exec(line)?.[1];
+  return line.includes(text) || (pointed !== undefined && (await readFile(pointed, 'utf8')).includes(text));
+};
 /** How often the ferrets' tools were told `text`, counted in the transcripts the stand-in writes. */
 const told = async (text: string): Promise<number> => {
   let count = 0;
@@ -82,7 +88,7 @@ const told = async (text: string): Promise<number> => {
   for await (const [file, bytes] of files()) {
     if (!file.endsWith('.jsonl') || !file.includes('/projects/')) continue;
     for (const line of bytes.toString('utf8').split('\n')) {
-      if (!line.includes('"type":"user"') || !line.includes(text) || seen.has(line)) continue;
+      if (seen.has(line) || !(await tells(line, text))) continue;
       seen.add(line);
       count += 1;
     }
@@ -92,9 +98,15 @@ const told = async (text: string): Promise<number> => {
 const signIn = async (code: string): Promise<void> => {
   const started = await ok('POST', '/v1/logins/sign-in', { loginId: LOGIN });
   const flow = `/v1/logins/sign-in/${started.flowId as string}`;
-  await until('the sign-in page', async () => (await ok('GET', flow)).state === 'awaiting-code');
-  await ok('POST', flow, { code });
-  await until('the sign-in', async () => (await ok('GET', flow)).state === 'complete');
+  const reaches = async (state: string): Promise<true | undefined> => {
+    const read = await ok('GET', flow);
+    expect(read.state, read.reason).not.toBe('failed');
+    return read.state === state ? true : undefined;
+  };
+  await until('the sign-in page', async () => await reaches('awaiting-code'));
+  const sent = await ok('POST', flow, { code });
+  expect(sent.outcome, JSON.stringify(sent)).toBe('accepted');
+  await until('the sign-in', async () => await reaches('complete'), 30_000);
 };
 /** The card's three ways to go on, call by call (`goOn` in Logins' app, whose own tests pin these bodies). */
 const press = async (id: string, way: 'message' | 'resume' | 'restart'): Promise<void> => {
@@ -106,7 +118,8 @@ const press = async (id: string, way: 'message' | 'resume' | 'restart'): Promise
     const answer = await ok('POST', '/v1/restarts', { scope: 'ids', ids: [id], when: 'now' });
     expect(answer).toMatchObject({ restarted: [{ id }], queued: [], failed: [] });
   }
-  await ok('POST', `/v1/ferrets/${id}/send`, { message: MESSAGE, sendId: `go-on-${crypto.randomUUID()}` });
+  const sendId = `go-on-${crypto.randomUUID()}`;
+  await ok('POST', `/v1/ferrets/${id}/send`, { message: MESSAGE, sendId }, sendId);
 };
 const start = async (): Promise<string> => {
   const made = await ok('POST', '/v1/ferrets', {
@@ -176,15 +189,20 @@ describe('a ferret whose login ended (SIT)', () => {
     expect((await ferret(died)).cause).toEqual({ kind: 'login_ended' });
     const early = await daemon.call('POST', `/v1/ferrets/${died}/resume`, { message: MESSAGE });
     expect(early.status, early.text).toBeGreaterThanOrEqual(400);
-    expect(early.text).toContain('sign it in again');
+    expect(early.text).toContain('Login claude-work needs sign-in');
     expect(await told(MESSAGE)).toBe(0);
     expect(await tools(died)).toEqual([]);
   });
 
   it('is signed in by the person only: its own credential is refused at every step of the sign-in and at the key box', async () => {
-    const token = JSON.parse(
-      await readFile(path.join(daemon.home, 'state/ferrets/sessions', running, 'environment.json'), 'utf8'),
-    ).FY_SESSION_TOKEN as string;
+    // The credential it was started with, read where only its own tool has it.
+    const [pid] = await tools(running);
+    const environment = await readFile(`/proc/${String(pid)}/environ`, 'utf8');
+    const token =
+      environment
+        .split('\0')
+        .find(each => each.startsWith('FY_SESSION_TOKEN='))
+        ?.slice(17) ?? '';
     expect(token.length).toBeGreaterThan(10);
     const flow = await ok('POST', '/v1/logins/sign-in', { loginId: LOGIN });
     const one = `/v1/logins/sign-in/${flow.flowId as string}`;

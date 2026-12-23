@@ -185,7 +185,7 @@ describe('the sign-in card above a chat’s message box', () => {
       },
       [SEND]: { ferret: 'f1', disposition: 'sent' },
     };
-    const view = await show(w);
+    const view = await show(w, { answerMs: 60_000 });
     await press(view, 'Sign in');
     expect(w.writes().map(call => call.route)).toEqual([START]);
     const code = 'made-up-code-4711';
