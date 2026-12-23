@@ -99,6 +99,13 @@ export interface NavigationEvidence {
    * brought in after the pairing was over.
    */
   readonly documentAt: number;
+  /**
+   * How many real documents this target's frames have committed, plus how many frames have gone: it rises when a document
+   * is REPLACED (a navigation, a frame's new address, a frame removed) and NOT on a hash change or a pushState, and it
+   * never falls. It exists because a document can come and go between two looks and take its marker and its sighting count
+   * with it: two equal looks do not say it did not.
+   */
+  readonly documents: number;
   /** The worker's totals over every page (see {@link NavigationTotals}); the same whichever page is asked. */
   readonly totals: NavigationTotals;
 }
@@ -154,6 +161,8 @@ export class NavigationLedger {
   #mainFrame: string | undefined;
   #overflow = false;
   #taintSeq = 0;
+  /** Real documents committed and frames gone; see {@link NavigationEvidence.documents}. */
+  #documents = 0;
   /** The frames whose current document was entered by a link. */
   readonly #linkedFrames = new Set<string>();
   /** When each frame's current document began. */
@@ -176,6 +185,7 @@ export class NavigationLedger {
   /** A frame committed an address (DevTools: `frameNavigated`, or `navigatedWithinDocument` for a hash or a pushState). */
   commit(frameId: string, address: string, main?: boolean, sameDocument = false): void {
     this.#seq += 1;
+    if (!sameDocument) this.#documents += 1;
     const origin = originOf(address);
     if (main === true) this.#mainFrame = frameId;
     this.#frames.set(frameId, origin);
@@ -204,6 +214,7 @@ export class NavigationLedger {
   /** A frame went away: its documents are gone, and this ledger is what is left of what they were. */
   detached(frameId: string): void {
     this.#seq += 1;
+    this.#documents += 1;
     this.#frames.delete(frameId);
     this.#linkedFrames.delete(frameId);
     this.#documentAt.delete(frameId);
@@ -222,6 +233,7 @@ export class NavigationLedger {
       linked: this.#linkedFrames.size > 0,
       watchedSince: this.#watchedSince,
       documentAt: this.#documentAt.size === 0 ? this.now() : Math.min(...this.#documentAt.values()),
+      documents: this.#documents,
       totals: this.totals.snapshot(),
     };
   }
@@ -304,14 +316,22 @@ export function parseNavigationEvidence(raw: unknown): NavigationEvidence | unde
       'linked',
       'watchedSince',
       'documentAt',
+      'documents',
       'totals',
     ])
   )
     return undefined;
-  const { seq, origins, overflow, frames, taintSeq, linked, watchedSince, documentAt } = value;
+  const { seq, origins, overflow, frames, taintSeq, linked, watchedSince, documentAt, documents } = value;
   const totals = parseTotals(value.totals);
   if (totals === undefined) return undefined;
-  if (!isCount(seq) || !isCount(watchedSince) || !isCount(documentAt) || !isCount(taintSeq) || taintSeq > seq)
+  if (
+    !isCount(seq) ||
+    !isCount(watchedSince) ||
+    !isCount(documentAt) ||
+    !isCount(documents) ||
+    !isCount(taintSeq) ||
+    taintSeq > seq
+  )
     return undefined;
   if (typeof overflow !== 'boolean' || typeof linked !== 'boolean') return undefined;
   if (!Array.isArray(origins) || origins.length > MAX_COMMITTED_ORIGINS) return undefined;
@@ -336,6 +356,7 @@ export function parseNavigationEvidence(raw: unknown): NavigationEvidence | unde
     linked,
     watchedSince,
     documentAt,
+    documents,
     totals,
   };
 }
