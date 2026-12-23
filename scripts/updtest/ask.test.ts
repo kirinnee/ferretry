@@ -80,8 +80,8 @@ fy(OLD, ['secret', 'set', 'PAGE_KEY'], `sk-made-up-${crypto.randomUUID()}`);
 console.log(`  runtime link -> ${JSON.stringify(fy(OLD, ['runtime', 'link', 'claude-code', '--yes', '--name', 'ask-host']).out.slice(0, 80))}`);
 fy(OLD, ['login', 'add', 'claude-code', '--id', 'page-env', '--no-sign-in', '--yes', '--env', 'ANTHROPIC_AUTH_TOKEN=${secret:PAGE_KEY}', '--env', `ANTHROPIC_BASE_URL=http://127.0.0.1:${model.port}`]);
 await call('POST', '/v1/config/confirm', {}).catch(() => undefined);
-let started = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: 'page-env', mode: 'interactive', name: 'AskFerret', prompt: 'hi from the ask test' });
-for (let k = 0; k < 8 && started.status === 409; k++) { await sleep(5000); console.log(`  retry ${k + 1}: ${started.text.slice(0, 120)}`); started = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: 'page-env', mode: 'interactive', name: 'AskFerret', prompt: 'hi from the ask test' }); }
+let started = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: 'page-env', mode: 'auto', name: 'AskFerret', prompt: 'hi from the ask test' });
+for (let k = 0; k < 8 && started.status === 409; k++) { await sleep(5000); console.log(`  retry ${k + 1}: ${started.text.slice(0, 120)}`); started = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: 'page-env', mode: 'auto', name: 'AskFerret', prompt: 'hi from the ask test' }); }
 const ferretId = String(started.json?.id ?? '');
 say(`ferret ${ferretId} start HTTP ${started.status} ${started.status >= 300 ? started.text.slice(0, 300) : ''}`);
 await sleep(8000);
@@ -147,8 +147,8 @@ await sleep(7000);
 await page.getByRole('button', { name: 'Skip for now' }).first().click({ timeout: 3000 }).catch(() => undefined);
 await sleep(3000);
 await report('BEFORE the ferret asks');
-const send = fy(OLD, ['send', ferretId, 'RUN-ASK please']);
-console.log(`  send RUN-ASK -> exit ${send.code}`);
+const send = fy(OLD, ['agenda', 'add', '--session', ferretId, '-k', 'yesno', '--title', 'Should I go on', '--premise', 'A ferret needs a yes or no', '--context', 'It wants to continue with the plan after the swap', 'May I continue with the plan?']);
+console.log(`  agenda add as that ferret's session (raised by the rig, the ferret's own shell was refused: its turn had ended) -> exit ${send.code}: ${(send.out + send.err).replace(/\s+/g, ' ').slice(0, 200)}`);
 await sleep(15_000);
 await report('AFTER the ferret asked (home)');
 const linksNow = async (): Promise<string[]> => page.evaluate(() => [...new Set([...document.querySelectorAll('a[href]')].map(x => (x as HTMLAnchorElement).getAttribute('href') ?? '').filter(h => h.startsWith('/d/')))]);
