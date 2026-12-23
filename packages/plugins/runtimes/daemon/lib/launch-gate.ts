@@ -51,6 +51,22 @@ export interface RuntimeLaunchFactsSource {
   facts(runtime: string): Promise<RuntimeLaunchFacts | undefined>;
 }
 
+/**
+ * The same facts for a ferret whose record still holds a runtime's FORMER name (a rename that was cut off before it reached the
+ * record): `current` says what that runtime is called now. Asked only when nothing is published under the name given.
+ */
+export const factsByFormerName = (
+  source: RuntimeLaunchFactsSource,
+  current: (runtime: string) => Promise<string | undefined>,
+): RuntimeLaunchFactsSource => ({
+  facts: async runtime => {
+    const found = await source.facts(runtime);
+    if (found !== undefined) return found;
+    const now = await current(runtime);
+    return now === undefined || now === runtime ? undefined : await source.facts(now);
+  },
+});
+
 const CLAUDE_CODE = 'claude-code';
 
 /** No window is declared anywhere: an unstated window is UNKNOWN, and only the compact-at floor is checked. */

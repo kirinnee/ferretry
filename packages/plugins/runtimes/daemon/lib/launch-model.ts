@@ -27,13 +27,19 @@ const TIERS: readonly string[] = Object.values(CLAUDE_TIER_VARIABLES);
 
 /** The model variables a Claude launch of this runtime carries; `undefined` when it needs none. */
 export function launchModelEnvironment(
-  account: Pick<FleetManifestAccount, 'kind' | 'defaultModel' | 'launchEnv' | 'modelCatalog'>,
+  account: Pick<FleetManifestAccount, 'kind' | 'defaultModel' | 'launchEnv' | 'secretEnv' | 'modelCatalog'>,
 ): Readonly<Record<string, string>> | undefined {
-  const { kind, defaultModel, modelCatalog, launchEnv = {} } = account;
+  const { kind, defaultModel, modelCatalog, launchEnv = {}, secretEnv } = account;
   // The address variable is Claude Code's alone, so another tool's runtime never gets here past it.
-  if (!launchEnv[ADDRESS] || modelCatalog === undefined || modelCatalog.id === signInCatalogOf(kind)) return undefined;
+  // A value kept in the secret store counts by its name alone; it is never read or passed on here.
+  if (
+    !(launchEnv[ADDRESS] || ADDRESS in secretEnv) ||
+    modelCatalog === undefined ||
+    modelCatalog.id === signInCatalogOf(kind)
+  )
+    return undefined;
   // A model the owner wrote on the login or in the profile wins over the runtime's default.
-  const model = launchEnv[CLAUDE_MODEL] || defaultModel;
+  const model = CLAUDE_MODEL in secretEnv ? null : launchEnv[CLAUDE_MODEL] || defaultModel;
   return {
     ...(model === null ? {} : { [CLAUDE_MODEL]: model }),
     ...Object.fromEntries(Object.entries(launchEnv).filter(([name, value]) => TIERS.includes(name) && value !== '')),

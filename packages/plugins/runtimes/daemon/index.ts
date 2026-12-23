@@ -61,7 +61,7 @@ import {
 } from './host-assembly.ts';
 import { organizationTypeOfAccountDocument } from './lib/account-organization-type.ts';
 import { loginOrganizationType } from './lib/login-organization-type.ts';
-import { LaunchGate, type RuntimeLaunchFactsSource } from './lib/launch-gate.ts';
+import { factsByFormerName, LaunchGate, type RuntimeLaunchFactsSource } from './lib/launch-gate.ts';
 import { FleetPublication } from './lib/service/publication.ts';
 import { type RepliesSource, repliesCatalog } from './lib/service/replies-catalog.ts';
 import { startableCatalog } from './lib/service/startable-catalog.ts';
@@ -655,7 +655,10 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           harnessKits(hook => ctx.hooks.provider(hook, PROFILE_COMPONENTS_KEY)),
         );
       const launchGate = new LaunchGate({
-        source: launchFacts,
+        source: factsByFormerName(launchFacts, async runtime => {
+          const resolved = await api.resolve(runtime as RuntimeId).catch(() => undefined);
+          return resolved?.ok === true ? resolved.runtime.id : undefined;
+        }),
         organizationType,
         lastModel: async ferret => (await ctx.needs.ferrets.launchFacts(ferret))?.model,
       });

@@ -4,6 +4,7 @@ import { launchModelEnvironment, resumedModel } from '../../../daemon/lib/launch
 const DEEPSEEK = {
   kind: 'claude' as const,
   defaultModel: 'deepseek-flash[1m]',
+  secretEnv: { ANTHROPIC_AUTH_TOKEN: '${secret:DEEPSEEK_API_KEY}' },
   modelCatalog: { id: 'deepseek', label: 'DeepSeek', customIds: false },
   launchEnv: {
     ANTHROPIC_BASE_URL: 'https://api.deepseek.com/anthropic',
@@ -33,6 +34,16 @@ describe('launchModelEnvironment', () => {
       modelCatalog: { ...DEEPSEEK.modelCatalog, id: 'openrouter' },
     };
     expect(launchModelEnvironment(openrouter)?.ANTHROPIC_MODEL).toBe('~anthropic/claude-sonnet-latest[1m]');
+  });
+  test('an address or a model kept in the secret store counts by its name, and its value goes nowhere', () => {
+    const { ANTHROPIC_BASE_URL: _address, ...rest } = DEEPSEEK.launchEnv;
+    const secretEnv = { ANTHROPIC_BASE_URL: '${secret:ADDRESS}' };
+    expect(launchModelEnvironment({ ...DEEPSEEK, launchEnv: rest, secretEnv })?.ANTHROPIC_MODEL).toBe(
+      'deepseek-flash[1m]',
+    );
+    const named = launchModelEnvironment({ ...DEEPSEEK, secretEnv: { ANTHROPIC_MODEL: '${secret:MODEL}' } });
+    expect(named).not.toHaveProperty('ANTHROPIC_MODEL');
+    expect(named?.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('deepseek-flash');
   });
   test('a field the owner left empty names nothing', () => {
     const empty = { ...DEEPSEEK, launchEnv: { ANTHROPIC_BASE_URL: 'https://a.test', ANTHROPIC_MODEL: '' } };

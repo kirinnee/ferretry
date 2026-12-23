@@ -7,7 +7,7 @@
 import { describe, it } from 'bun:test';
 import { LaunchPartsRefusal, type LaunchSpec, type StartDecideInput } from '@ferretry/core-ferrets/contract';
 import should from 'should';
-import { LaunchGate, type RuntimeLaunchFactsSource } from '../../../daemon/lib/launch-gate.ts';
+import { factsByFormerName, LaunchGate, type RuntimeLaunchFactsSource } from '../../../daemon/lib/launch-gate.ts';
 import { FleetManifestUnreadableError } from '../../../daemon/lib/manifest-reading.ts';
 
 const FACTS = {
@@ -343,5 +343,23 @@ describe('LaunchGate.parts: the models a key login’s Claude asks for', () => {
     const checked = gate(FACTS);
     await checked.decide(input());
     should((await checked.parts.parts(spec())).some(part => part.kind === 'env')).be.false();
+  });
+});
+
+describe('factsByFormerName', () => {
+  const published: RuntimeLaunchFactsSource = { facts: async name => (name === 'now' ? FACTS : undefined) };
+
+  it('should find a runtime by the name it had before, asking for its name only when nothing has the one given', async () => {
+    const asked: string[] = [];
+    const source = factsByFormerName(published, async name => {
+      asked.push(name);
+      return { before: 'now', same: 'same' }[name];
+    });
+
+    should(await source.facts('now')).equal(FACTS);
+    should(asked).eql([]);
+    should(await source.facts('before')).equal(FACTS);
+    should(await source.facts('same')).be.undefined();
+    should(await source.facts('gone')).be.undefined();
   });
 });
