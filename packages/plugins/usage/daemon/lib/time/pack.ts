@@ -127,7 +127,7 @@ function costOf(cost: CostRead | undefined): { usdMicros: number | null; why: st
 }
 
 /** The ferrets in tree order: a helper right under the ferret that started it, oldest first. Depth is from the root. */
-function treeOrder(
+export function treeOrder(
   root: FerretSummary,
   members: readonly FerretSummary[],
 ): { order: FerretSummary[]; depth: Map<string, number> } {
@@ -176,6 +176,24 @@ export function chooseLanes(order: readonly FerretSummary[], now: number, limit:
   return kept;
 }
 
+/**
+ * The order every pack read keeps: the lead first, alone; the helpers after it, {@link CONTEXT_LIMITS}.ferrets at a time, so a limit that
+ * cuts the answer short cuts the helpers, not the lead.
+ */
+export async function readLeadFirst(
+  lead: FerretSummary,
+  members: readonly FerretSummary[],
+  readOne: (member: FerretSummary) => Promise<void>,
+): Promise<void> {
+  await readOne(lead);
+  const rest = members.filter(member => member.id !== lead.id);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    for (let at = next++; at < rest.length; at = next++) await readOne(rest[at] as FerretSummary);
+  };
+  await Promise.all(Array.from({ length: Math.min(CONTEXT_LIMITS.ferrets, rest.length) }, worker));
+}
+
 export class TimePackAnalyzer {
   readonly #cache: LaneCache;
   constructor(private readonly deps: TimePackDeps) {
@@ -205,17 +223,9 @@ export class TimePackAnalyzer {
     const stamp = stampOf(rates);
     const budget: Budget = { bytes: CONTEXT_LIMITS.readBytes, deadline: now + CONTEXT_LIMITS.elapsedMs };
     const reads = new Map<string, LaneRead>();
-    // The root is read first, alone; the rest three at a time, so a limit that cuts the answer short cuts the helpers, not the lead.
-    const readOne = async (member: FerretSummary): Promise<void> => {
+    await readLeadFirst(summary, members, async member => {
       reads.set(member.id, await this.#read(member, stamp, budget, now));
-    };
-    await readOne(summary);
-    const rest = members.filter(member => member.id !== summary.id);
-    let next = 0;
-    const worker = async (): Promise<void> => {
-      for (let at = next++; at < rest.length; at = next++) await readOne(rest[at] as FerretSummary);
-    };
-    await Promise.all(Array.from({ length: Math.min(CONTEXT_LIMITS.ferrets, rest.length) }, worker));
+    });
 
     const starts = members.flatMap(member => {
       const lane = reads.get(member.id)?.lane;

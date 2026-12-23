@@ -18,6 +18,7 @@ import { TimeFoldCache } from '../lib/time/cache.ts';
 import { TimeAnalyzer } from '../lib/time/analyzer.ts';
 import { TimeCallsAnalyzer } from '../lib/time/calls-analyzer.ts';
 import { TimePackAnalyzer } from '../lib/time/pack.ts';
+import { TimePackCallsAnalyzer } from '../lib/time/pack-calls.ts';
 
 /** A window edge: whole milliseconds from the start of the timeline. Anything else is no window. */
 const edge = (value: string | undefined, name: string): number | undefined => {
@@ -92,6 +93,21 @@ export function timeCallsHandler(
   return async call => jsonResponse(await analyzer.analyze(askedFor(call, ferrets).id));
 }
 
+/**
+ * `GET /v1/ferrets/:ferretId/time/pack/calls`: what ran inside the shell commands of a lead and everything under it, added up
+ * (`contract/time-pack-calls.ts`). The same reach as the pack: every ferret of the answer passes the caller's `mayTouch`, and the meter
+ * is asked only for ferrets the caller may read.
+ */
+export function timePackCallsHandler(
+  analyzer: Pick<TimePackCallsAnalyzer, 'analyze'>,
+  ferrets: Pick<FerretsApi, 'mayTouch'>,
+): RouteHandler {
+  return async call => {
+    const { id, mayRead } = askedFor(call, ferrets);
+    return jsonResponse(await analyzer.analyze(id, mayRead));
+  };
+}
+
 /** The Time view's one route over what Usage already holds: Conversation's event read, Ferrets, the rates and Context's folds. */
 export function buildTime(deps: {
   readonly kernel: Pick<KernelPorts, 'clock'>;
@@ -101,7 +117,12 @@ export function buildTime(deps: {
   readonly costs: Pick<FoldReads, 'read' | 'onInvalidated'>;
   /** The call meter of Terminals, when that plugin is on and this daemon runs one. */
   readonly meter?: () => CallMeterApi | undefined;
-}): { readonly time: RouteHandler; readonly pack: RouteHandler; readonly calls: RouteHandler } {
+}): {
+  readonly time: RouteHandler;
+  readonly pack: RouteHandler;
+  readonly calls: RouteHandler;
+  readonly packCalls: RouteHandler;
+} {
   const { kernel, ferrets, conversation } = deps;
   const events: FoldReadsDeps['events'] = async (ferret, options) => {
     if (conversation.events === undefined)
@@ -132,9 +153,18 @@ export function buildTime(deps: {
     meter: deps.meter ?? (() => undefined),
     nowMs: () => kernel.clock.nowMs(),
   });
+  const packCalls = new TimePackCallsAnalyzer({
+    analyzer,
+    get: async ferret => await ferrets.get(ferret),
+    list: async () => await ferrets.list(),
+    meter: deps.meter ?? (() => undefined),
+    nowMs: () => kernel.clock.nowMs(),
+    yieldToLoop: async () => await kernel.clock.sleep(milliseconds(0)),
+  });
   return {
     time: timeHandler(analyzer, ferrets),
     pack: timePackHandler(pack, ferrets),
     calls: timeCallsHandler(calls, ferrets),
+    packCalls: timePackCallsHandler(packCalls, ferrets),
   };
 }
