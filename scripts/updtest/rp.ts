@@ -6,6 +6,7 @@
  */
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { startProxy, tokHash, type Seen } from './rp-proxy.ts';
 import { BIN, HOME, PROJ, USER_HOME, call, fy, prepWorld, say, sleep, startDaemon, stopDaemon } from './lib.ts';
 
 const TREE = process.env.UT_TREE_KEY ?? 'f5-base';
@@ -117,7 +118,7 @@ const envOfFerret = (id: string): Record<string, string> | undefined => {
   return undefined;
 };
 /** Reports that reached the daemon in this ferret's current 60 s window: send probes with its own credential until the first 429. */
-const arrived = async (id: string): Promise<{ arrived: number; note: string }> => {
+const arrivedByLimiter = async (id: string): Promise<{ arrived: number; note: string }> => {
   const env = envOfFerret(id);
   const token = env?.FY_SESSION_TOKEN;
   if (token === undefined) return { arrived: -1, note: 'no harness process with that ferret credential found' };
@@ -130,6 +131,17 @@ const arrived = async (id: string): Promise<{ arrived: number; note: string }> =
     accepted++;
   }
   return { arrived: 30 - accepted, note: `${accepted} probes accepted before the first 429` };
+};
+void arrivedByLimiter;
+let proxy: ReturnType<typeof startProxy> | undefined;
+const proxyOn = (): void => { proxy = startProxy(HOME); };
+const proxyOff = (): void => { proxy?.stop(); proxy = undefined; };
+/** What the proxy SAW for one ferret (tied by a one-way hash of its credential): every report, its kind, and the answer's status. */
+const arrived = async (id: string): Promise<{ arrived: number; note: string }> => {
+  const token = envOfFerret(id)?.FY_SESSION_TOKEN;
+  if (token === undefined) return { arrived: -1, note: 'no harness process with that ferret credential found' };
+  const mine: Seen[] = (proxy?.seen ?? []).filter(s => s.tok === tokHash(token));
+  return { arrived: mine.length, note: mine.map(s => `${s.kind}:${s.status ?? 'no-answer'}${s.muted ? '(muted)' : ''}`).join(', ') };
 };
 const startCodex = async (name: string, prompt: string): Promise<string> => {
   for (let i = 0; i < 4; i++) {
@@ -147,6 +159,8 @@ if (ROWS.includes('r1')) {
   out('\n=== ROW 1: Codex — the first ferret 10 s after its start, and what reaches the daemon');
   await stopDaemon('SIGTERM');
   const up2 = await startDaemon('rp2', TREE);
+  proxyOn();
+  out('  look-through on the daemon socket: ON (run/fyd.sock renamed run/fyd-real.sock; every report written down with kind and answer status, never the credential)');
   out(`  the daemon was started again with the Codex runtime already linked (ready=${up2.ready}); first ferret after ${process.env.UT_FIRST_DELAY ?? '10'} s`);
   await sleep(Number(process.env.UT_FIRST_DELAY ?? '10') * 1000);
   const id = await startCodex('R1-first', 'hi');
@@ -183,5 +197,6 @@ if (ROWS.includes('r1')) {
 }
 out('\nRP DONE');
 model.stop(true);
+proxyOff();
 await stopDaemon('SIGTERM').catch(() => undefined);
 process.exit(0);
