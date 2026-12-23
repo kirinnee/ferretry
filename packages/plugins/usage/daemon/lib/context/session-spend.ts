@@ -244,6 +244,15 @@ export class SessionSpendReader {
     return { spend: entry?.spend ?? { status: 'unreadable', note: 'Not read to its end.' }, model: undefined };
   }
 
+  /**
+   * A page was told this ferret MOVED (its transcript grew, or its state changed): the figure held for it is older than the news, so
+   * the next ask reads it again now, not after the running ferret's own re-check time. Nothing is read here.
+   */
+  stale(session: string): void {
+    const entry = this.#entries.get(session);
+    if (entry !== undefined) this.#entries.set(session, { ...entry, checkedAt: Number.NEGATIVE_INFINITY });
+  }
+
   /** When the read the cells of a session come from BEGAN (epoch ms); `undefined` when it has not been read. */
   readAtOf(session: string): number | undefined {
     return this.#entries.get(session)?.checkedAt;

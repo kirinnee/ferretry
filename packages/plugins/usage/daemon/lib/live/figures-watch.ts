@@ -30,6 +30,8 @@ interface FiguresWatchDeps {
   readonly mark: (ferret: FerretId) => Promise<string | undefined>;
   /** Says "something moved" to everyone who listens. */
   readonly announce: () => void;
+  /** This ferret moved: what is held of it (its figure) is older than the news. Optional; nothing is read by it. */
+  readonly moved?: (ferret: FerretId) => void;
 }
 
 export class FiguresWatch {
@@ -151,7 +153,10 @@ export class FiguresWatch {
           this.#last.set(id, mark);
           this.#states.set(id, state);
         }
-        if (moved) this.#dirty = true;
+        if (moved) {
+          this.#dirty = true;
+          this.deps.moved?.(id as FerretId);
+        }
       }
       for (const [id, passes] of this.#settling) {
         if (passes <= 1) {
