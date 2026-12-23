@@ -78,7 +78,33 @@ const watcher =
     take(changed);
     return () => {};
   };
-const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
+/** A clock moved by hand: nothing waits for real time, so a loaded machine cannot change what a case sees. */
+const handClock = () => {
+  let now = 0;
+  let next = 0;
+  const due = new Map<number, { at: number; run: () => void }>();
+  return {
+    after: (run: () => void, ms: number): number => {
+      next += 1;
+      due.set(next, { at: now + ms, run });
+      return next;
+    },
+    cancel: (handle: unknown): void => void due.delete(handle as number),
+    advance: (ms: number): void => {
+      const until = now + ms;
+      for (;;) {
+        const soonest = [...due.entries()]
+          .filter(([, timer]) => timer.at <= until)
+          .sort((a, b) => a[1].at - b[1].at)[0];
+        if (soonest === undefined) break;
+        due.delete(soonest[0]);
+        now = Math.max(now, soonest[1].at);
+        soonest[1].run();
+      }
+      now = until;
+    },
+  };
+};
 
 describe('the put-back', () => {
   it('lands a list that got shorter at its foot at once, and follows it while it grows', () => {
@@ -96,21 +122,26 @@ describe('the put-back', () => {
     stop();
   });
 
-  it('ends after its patience even when the list keeps changing', async () => {
+  it('ends after its patience even when the list keeps changing', () => {
     const { element, raw } = fakeList({ scrollHeight: 2006, clientHeight: 686 });
+    const clock = handClock();
     let changed = (): void => {};
     putBack(element, 500, null, {
-      patienceMs: 60,
-      quietMs: 40,
+      patienceMs: 4000,
+      quietMs: 500,
+      clock,
       observe: watcher(call => {
         changed = call;
       }),
     });
-    for (let at = 0; at < 8; at += 1) {
-      changed(); // a busy list: a change every 10 ms keeps the quiet timer from ever firing
-      await sleep(10);
+    for (let at = 0; at < 39; at += 1) {
+      changed(); // a busy list: a change every 100 ms keeps the quiet timer from ever firing
+      clock.advance(100);
     }
-    await sleep(40);
+    raw.scrollTop = 0;
+    changed();
+    expect(raw.scrollTop).toBe(500); // still holding at 3.9 s
+    clock.advance(200); // 4.1 s: the patience is over
     raw.scrollTop = 0; // the reader moved it with no touch or key
     changed();
     expect(raw.scrollTop).toBe(0); // it let go
@@ -147,30 +178,33 @@ describe('the put-back', () => {
     expect(raw.scrollTop).toBe(0);
   });
 
-  it('is not ended by a quiet moment while the list is still too short for the number', async () => {
+  it('is not ended by a quiet moment while the list is still too short for the number', () => {
     const { element, raw } = fakeList({ scrollHeight: 900, clientHeight: 600 });
+    const clock = handClock();
     let changed = (): void => {};
     const ends: string[] = [];
     putBack(element, 1320, null, {
-      quietMs: 20,
-      patienceMs: 500,
+      quietMs: 500,
+      patienceMs: 4000,
+      clock,
       onEnd: reason => void ends.push(reason),
       observe: watcher(call => {
         changed = call;
       }),
     });
     expect(raw.scrollTop).toBe(300);
-    await sleep(60); // rows come in two pieces, more than a quiet moment apart
+    clock.advance(1800); // rows come in two pieces, far more than a quiet moment apart
     raw.scrollHeight = 2006;
     changed();
     expect(raw.scrollTop).toBe(1320);
     expect(ends).toEqual([]); // nothing ended it while the list was too short
-    await sleep(40);
+    clock.advance(500);
     expect(ends).toEqual(['quiet']); // the place is written once, when it ends
   });
 
-  it('says why it ended: the reader, patience, or the list taken away (which writes nothing)', async () => {
+  it('says why it ended: the reader, patience, or the list taken away (which writes nothing)', () => {
     const reasons: string[] = [];
+    const clock = handClock();
     const run = (
       options: Record<string, unknown>,
       end: (list: ReturnType<typeof fakeList>, stop: () => void) => void,
@@ -179,6 +213,7 @@ describe('the put-back', () => {
       const stop = putBack(list.element, 500, null, {
         onEnd: reason => void reasons.push(reason),
         observe: watcher(() => {}),
+        clock,
         ...options,
       });
       end(list, stop);
@@ -186,7 +221,7 @@ describe('the put-back', () => {
     run({}, ({ listeners }) => listeners.get('pointerdown')?.());
     run({}, (_, stop) => stop());
     run({ patienceMs: 20, quietMs: 1000 }, () => {});
-    await sleep(60);
+    clock.advance(60);
     expect(reasons).toEqual(['reader', 'away', 'patience']);
   });
 });

@@ -84,7 +84,7 @@ export function useListPlace(element: HTMLElement | null, machine: string | unde
     const saved = slot.read();
     if (saved === null) return;
     // The reader's tap on Mine / All / Agents sits beside the list box, so the whole ferret page is listened to.
-    const page = element.closest('[data-ferret-list]') ?? element;
+    const page = element.closest<HTMLElement>('[data-ferret-list]') ?? element;
     return putBack(element, saved.top, ferretOfChatKey(saved.lastChat, machine), {
       observe: observeChanges,
       page,
@@ -105,11 +105,23 @@ export function useListPlace(element: HTMLElement | null, machine: string | unde
 /** What a put-back is told about its surroundings, so a test can drive it without a browser. */
 export type PutBackEnd = 'quiet' | 'patience' | 'reader' | 'away';
 
+export interface PutBackClock {
+  after(run: () => void, ms: number): unknown;
+  cancel(handle: unknown): void;
+}
+
+const realClock: PutBackClock = {
+  after: (run, ms) => setTimeout(run, ms),
+  cancel: handle => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
 export interface PutBackOptions {
   readonly patienceMs?: number;
   readonly quietMs?: number;
   /** Where the reader's own wheel, touch, key or click is heard: the whole page of the list, not only its box. */
   readonly page?: HTMLElement;
+  /** The timers it waits with; a test hands in a clock it moves by hand, so no unit case depends on how busy the machine is. */
+  readonly clock?: PutBackClock;
   /** The put-back holds the list from here until `onEnd`: nothing it does is written as the reader's place. */
   readonly onStart?: () => void;
   /** Why it ended: a quiet moment, its patience, the reader's own input, or the list being taken away. */
@@ -141,10 +153,18 @@ export function putBack(
   element: HTMLElement,
   top: number,
   ferret: string | null,
-  { patienceMs = PATIENCE_MS, quietMs = QUIET_MS, observe, page = element, onStart, onEnd }: PutBackOptions,
+  {
+    patienceMs = PATIENCE_MS,
+    quietMs = QUIET_MS,
+    observe,
+    page = element,
+    clock = realClock,
+    onStart,
+    onEnd,
+  }: PutBackOptions,
 ): () => void {
   const previousAnchor = element.style.overflowAnchor;
-  let quiet: ReturnType<typeof setTimeout> | null = null;
+  let quiet: unknown = null;
   let stopped = false;
   let unwatch: (() => void) | null = null;
   const attempt = (): void => {
@@ -159,18 +179,18 @@ export function putBack(
       const at = row.getBoundingClientRect();
       if (rowOutOfSight(at, box)) element.scrollTop += at.top + at.height / 2 - (box.top + box.height / 2);
     }
-    if (quiet !== null) clearTimeout(quiet);
+    if (quiet !== null) clock.cancel(quiet);
     // A list still too short for the number is still arriving: only the patience and the reader end it, never a quiet moment.
-    quiet = top > max ? null : setTimeout(() => stop('quiet'), quietMs);
+    quiet = top > max ? null : clock.after(() => stop('quiet'), quietMs);
   };
-  const deadline = setTimeout(() => stop('patience'), patienceMs);
+  const deadline = clock.after(() => stop('patience'), patienceMs);
   const byReader = (): void => stop('reader');
   function stop(reason: PutBackEnd): void {
     if (stopped) return;
     stopped = true;
     unwatch?.();
-    clearTimeout(deadline);
-    if (quiet !== null) clearTimeout(quiet);
+    clock.cancel(deadline);
+    if (quiet !== null) clock.cancel(quiet);
     element.style.overflowAnchor = previousAnchor;
     onEnd?.(reason);
     for (const type of READER_INPUT) page.removeEventListener(type, byReader, { capture: true });
