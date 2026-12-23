@@ -428,13 +428,14 @@
 }
 /* On a touch screen the button is still drawn 24 px; the 44 px is its PRESS area: 10 px to each side and over it, but not further under it
    than the card below begins (28 px under a card with ferrets under it), so it never steals a tap from that card. */
+/* (`.fy-pk-card .fy-pk-fold` is one class more than the design system's `:root button` 44 px floor, which would otherwise win.) */
 @media (pointer: coarse) {
-  .fy-pk-fold {
+  .fy-pk-card .fy-pk-fold {
     height: 24px;
     min-height: 24px;
     min-width: 24px;
   }
-  .fy-pk-fold::before {
+  .fy-pk-card .fy-pk-fold::before {
     content: '';
     inset: -10px -10px -2px;
     position: absolute;
