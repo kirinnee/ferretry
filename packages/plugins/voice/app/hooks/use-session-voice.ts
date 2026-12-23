@@ -11,8 +11,8 @@ import { createSessionVoice, createWaitingMeter } from '../lib/voice-mode/sessio
 interface LineCarry {
   /** The stream is going away: what waits for one is kept. */
   readonly keep: (lines: LiveLines | undefined) => void;
-  /** The next stream is open: what was kept is said by the machine, in the order it came. */
-  readonly give: (lines: LiveLines | undefined) => void;
+  /** The next stream is open: what was kept is said by the machine, in the order it came; with the reply voice muted, none of it is. */
+  readonly give: (lines: LiveLines | undefined, replyMuted: boolean) => void;
 }
 
 export function useSessionVoice(machine: string) {
@@ -40,8 +40,9 @@ export function useSessionVoice(machine: string) {
         held = [...held, ...(lines?.takePending() ?? [])];
         if (left) tellUnplayed();
       },
-      give: (lines: LiveLines | undefined) => {
-        lines?.adopt(held);
+      give: (lines: LiveLines | undefined, replyMuted: boolean) => {
+        if (replyMuted) for (const each of held) each.ended('hushed');
+        else lines?.adopt(held);
         held = [];
       },
       open: () => {
