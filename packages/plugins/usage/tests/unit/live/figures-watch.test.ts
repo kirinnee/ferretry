@@ -18,6 +18,7 @@ function rig(rows: readonly { id: string; state?: string; parent?: string }[]) {
   let now = 1_000_000;
   const marks = new Map<string, string | undefined>();
   const looked: string[] = [];
+  const stale: string[] = [];
   let told = 0;
   const watch = new FiguresWatch({
     nowMs: () => now,
@@ -36,11 +37,15 @@ function rig(rows: readonly { id: string; state?: string; parent?: string }[]) {
     announce: () => {
       told += 1;
     },
+    moved: (ferret: FerretId) => {
+      stale.push(ferret);
+    },
   });
   return {
     watch,
     marks,
     looked,
+    stale,
     told: () => told,
     advance: (ms: number) => {
       now += ms;
@@ -49,6 +54,22 @@ function rig(rows: readonly { id: string; state?: string; parent?: string }[]) {
 }
 
 describe('usage#0 the figures watch', () => {
+  test('a ferret whose file moved is named as moved (its held figure is stale), and one whose file stood still is not', async () => {
+    const r = rig([{ id: 'a' }, { id: 'b' }]);
+    r.marks.set('a', 's1');
+    r.marks.set('b', 't1');
+    r.watch.touch('a');
+    r.watch.touch('b');
+    await r.watch.tick();
+    // the first look at each is a move
+    expect([...r.stale].sort()).toEqual(['a', 'b']);
+    r.stale.length = 0;
+    r.marks.set('a', 's2');
+    r.advance(ANNOUNCE_GAP_MS);
+    await r.watch.tick();
+    expect(r.stale).toEqual(['a']);
+  });
+
   test('nobody looking: nothing is looked at and nothing is said', async () => {
     const r = rig([{ id: 'a' }]);
     r.marks.set('a', 's1');

@@ -16,6 +16,6 @@ const callInit = async (run: (client: never) => Promise<unknown>): Promise<{ qui
 describe('usage#0 Insights reads on the page rhythm are quiet', () => {
   it('the overview read never raises an unlock prompt; a person’s own Run may', async () => {
     expect((await callInit(client => fetchAnalytics(client, 'x', 'UTC'))).quiet).toBe(true);
-    expect((await callInit(client => fetchAnalytics(client, 'x', 'UTC', false))).quiet).toBeUndefined();
+    expect((await callInit(client => fetchAnalytics(client, 'x', 'UTC', undefined, false))).quiet).toBeUndefined();
   });
 });
