@@ -90,4 +90,20 @@ describe('Paint on the parts', () => {
       expect(block).toContain(part);
     expect(block).toMatch(/background-image: none/u);
   });
+
+  it('in the plain look the message box goes back to its own 1px border and padding, and its focus colour stands on the border', () => {
+    const block =
+      /@media \(prefers-reduced-transparency: reduce\), \(prefers-contrast: more\), \(forced-colors: active\) \{([\s\S]*?)\n\}\n/u.exec(
+        css.slice(css.indexOf('THE PARTS')),
+      )?.[1] ?? '';
+    const rest = /\.fy-composer-row:where\([^{]*\{([^}]*)\}/u.exec(block)?.[1] ?? '';
+    expect(rest).toMatch(/border-width:\s*var\(--stroke-control, 1px\)/u);
+    expect(rest).toMatch(/padding:\s*var\(--composer-inset-y\) var\(--composer-inset-x\)/u);
+    const focus = /\.fy-composer-row:focus-within:where\([^{]*\{([^}]*)\}/u.exec(block)?.[1] ?? '';
+    expect(focus).toMatch(/border-color:\s*var\(--focus-color/u);
+    // and the plain block stands AFTER the rule that gives the box its 3px edge: the later rule of equal weight wins
+    expect(css.lastIndexOf('border-width: var(--stroke-control, 1px)')).toBeGreaterThan(
+      css.indexOf('border-width: var(--pp-ew)'),
+    );
+  });
 });

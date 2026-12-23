@@ -105,6 +105,11 @@
   background: transparent;
 }
 
+/* The wide ferret column has an opaque ground of its own: a column that lets the page's grain through costs 2 to 3 ms a frame (6x slower CPU, 200 rows, light, two of three servers; none in dark). */
+[data-style='paint'] .fy-drawer:not(.fy-drawer--overlay):where(:not([data-swatch]:not([data-style='paint']) *)) {
+  background: var(--surface);
+}
+
 /* The step pages' stuck foot (a page taller than the window, as with the keyboard open) fills the page colour inside the column, a
    flat block with hard edges on the painted page. The same fill and the line above it, carried out to the window's edges at any
    width (an image border 100vw wide on each side; it paints, it takes no room, so nothing scrolls sideways). */
@@ -359,6 +364,7 @@
 }
 /* The message box shows the whole brush edge: its border takes the edge's width and gives the same width back from its padding, so the box is as big as before. */
 [data-style='paint'] .fy-composer-row:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  --pp-ink: color-mix(in srgb, var(--accent) 42%, var(--surface));
   border-width: var(--pp-ew);
   padding: calc(var(--composer-inset-y) - var(--pp-ew) + var(--stroke-control, 1px))
     calc(var(--composer-inset-x) - var(--pp-ew) + var(--stroke-control, 1px));
@@ -519,7 +525,7 @@
   background-repeat: no-repeat;
   border-radius: 20px 7px 6px 18px / 22px 9px 11px 16px;
 }
-/* in dark the warn background is a dark brown that reads quieter than the chosen row: the warm wash is made of the warn colour itself */
+/* in dark the warm wash is the warn colour in a warm dark (the palette's warn background): yellow mixed into a blue surface turns grey */
 [data-style='paint'][data-mode='dark']
 .fy-sbar__session[data-sbar-needs-you]:not([aria-current]):where(:not([data-swatch]:not([data-style='paint']) *)) {
   background-image:
@@ -530,8 +536,8 @@
     radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 30%, transparent), transparent 72%),
     linear-gradient(
       94deg,
-      color-mix(in srgb, var(--warn) 30%, var(--surface)) 0%,
-      color-mix(in srgb, var(--warn) 24%, var(--surface)) 90%,
+      color-mix(in srgb, var(--warn) 32%, var(--warn-bg)) 0%,
+      color-mix(in srgb, var(--warn) 26%, var(--warn-bg)) 90%,
       color-mix(in srgb, var(--warn) 12%, transparent) 100%
     );
 }
@@ -605,6 +611,15 @@
   [data-style='paint'] .fy-sbar__seg[aria-pressed='true']:where(:not([data-swatch]:not([data-style='paint']) *)) {
     background-image: none;
     background-color: var(--accent-soft);
+  }
+  /* the message box goes back to its own 1px border and padding (the edge's 3px is for the brush), and its focus colour stands on the border */
+  [data-style='paint'] .fy-composer-row:where(:not([data-swatch]:not([data-style='paint']) *)) {
+    border-width: var(--stroke-control, 1px);
+    padding: var(--composer-inset-y) var(--composer-inset-x);
+  }
+  [data-style='paint'] .fy-composer-row:focus-within:where(:not([data-swatch]:not([data-style='paint']) *)) {
+    border-color: var(--focus-color, var(--accent, var(--fy-accent)));
+    background: var(--pp-fill);
   }
 }
 
