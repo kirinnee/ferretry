@@ -121,7 +121,11 @@ async function world() {
     // The drain runs after the run answers: let it finish (a delivery is a few turns of the event loop).
     for (let turn = 0; turn < 50; turn += 1) await new Promise(resolve => setTimeout(resolve, 2));
   };
-  return { host, ferrets, asks, toLeads, tick };
+  /** Ticks until `done`: the first tick only ASKS the background reader for the transcripts, a later one finds the spend. */
+  const tickUntil = async (done: () => boolean | Promise<boolean>, on = host): Promise<void> => {
+    for (let round = 0; round < 30 && !(await done()); round += 1) await tick(on);
+  };
+  return { host, ferrets, asks, toLeads, tick, tickUntil };
 }
 
 const hardNotices = async (asks: Awaited<ReturnType<typeof world>>['asks']) =>
@@ -129,9 +133,9 @@ const hardNotices = async (asks: Awaited<ReturnType<typeof world>>['asks']) =>
 
 describe('the hard spend cap, end to end', () => {
   test('stops every ferret on the login with the cap as its reason, tells the owner once and each lead once', async () => {
-    const { host, ferrets, asks, toLeads, tick } = await world();
+    const { host, ferrets, asks, toLeads, tickUntil } = await world();
 
-    await tick();
+    await tickUntil(() => toLeads.some(sent => sent.to === 'boss'));
     await waitFor(() => toLeads.some(sent => sent.to === 'boss'), 'the lead was told');
 
     // Every ferret on `work` was stopped, politely, with the cap as the reason; the ferret on another login runs on.
@@ -156,16 +160,17 @@ describe('the hard spend cap, end to end', () => {
   });
 
   test('a second tick and a daemon restart say nothing twice', async () => {
-    const { host, asks, toLeads, tick } = await world();
-    await tick();
+    const { host, asks, toLeads, tick, tickUntil } = await world();
+    await tickUntil(() => toLeads.some(sent => sent.to === 'boss'));
     const leadMessages = toLeads.length;
 
     await tick();
     expect(await hardNotices(asks)).toHaveLength(1);
     expect(toLeads).toHaveLength(leadMessages);
 
+    // After the restart the meter holds nothing: it reads the past again (a few ticks) and finds the same limit, and says nothing.
     const restarted = await host.restart();
-    await tick(restarted);
+    for (let round = 0; round < 8; round += 1) await tick(restarted);
     expect(await hardNotices(asks)).toHaveLength(1);
     expect(toLeads).toHaveLength(leadMessages);
     await restarted.stop();
