@@ -17,9 +17,10 @@ The value is `auto` (the harness's own trigger — the default, no change in beh
 | Every ferret on a runtime or a profile | `compactAt:` in `runtimes/<name>.yaml` or `profiles/<name>.yaml` ([config-files.md](config-files.md))                                        |
 | Read it                                | `fy status <session>` (the ferret's own value), `fy session compact-at <session>` (the same; without one it says that the runtime's applies) |
 
-**A gap:** a ferret without a size of its own is told that its runtime's size applies, or Auto when the runtime sets none. The daemon
-does not yet say which size that is; look at the runtime. In `--json` such a ferret has no `own`, and its `effective` reads `auto`
-whatever the runtime sets.
+**A gap:** a ferret without a size of its own is told that its runtime's size applies, or Auto when the runtime sets none or its model
+cannot take it. The daemon does not yet say which size that is; look at the runtime. In `--json` such a ferret has no `own`, and its
+`effective` reads `auto` whatever the runtime sets. Nor does the daemon compare with what the process runs on: after a change, a later
+read, or the same change again, does not repeat that a restart is needed.
 
 A size is `250k`, `1m`, `250000` or `auto`. The runtime's value wins over its profile's, and the ferret's own
 value wins over both. A ferret with no value of its own follows the default; an explicit `auto` on the ferret
@@ -33,8 +34,8 @@ ferret was started with, which does not come back after a clear.
 - At most the **model's context window**, when the daemon can tell it. A larger value could never trigger.
 
 The value that would be **in force** is checked, not only one a person typed. A login default larger than a
-ferret's model window is not used: the launch falls back to Auto rather than refuse to start, and the ferret's
-compact-at answer says so. A request that would leave a ferret on such a value — a number above the window, or
+ferret's model window is not used: the launch falls back to Auto rather than refuse to start, and the daemon's
+log says so. A request that would leave a ferret on such a value — a number above the window, or
 `inherit` onto a default the model cannot honour — is refused. A **start**'s own number above its model's window is refused the same way, before anything is written
 (`fy start --compact-at 500k` on a 128k model); only a login default, or a value on a later relaunch after the model changed,
 falls back to Auto. `--compact-at` takes `auto`, or a count such as `250k`, `1m`, `0.4m` or `250000` (v4's grammar); one

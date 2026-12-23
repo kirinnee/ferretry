@@ -116,7 +116,7 @@ export function CompactAtForm({
       noValidate
       onSubmit={event => void submit(event)}
     >
-      <fieldset className="fy-action-form__fieldset">
+      <fieldset aria-describedby={`${id}-note`} className="fy-action-form__fieldset">
         <legend className="fy-action-form__label">Compact memory at</legend>
         <div className="fy-segmented">
           {options.map(option => (
@@ -166,7 +166,7 @@ export function CompactAtForm({
           />
         </FormField>
       ) : null}
-      <p className="fy-action-form__note">
+      <p className="fy-action-form__note" id={`${id}-note`}>
         {current === undefined && following !== undefined && following !== 'auto'
           ? `Following this login’s default (${describeCompactAt(following)}). `
           : ''}

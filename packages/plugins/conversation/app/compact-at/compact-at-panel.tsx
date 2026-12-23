@@ -132,6 +132,9 @@ function CompactAtControl({
   );
 }
 
+/** What the form says when the setting could not be read: a choice made there is saved all the same. */
+const NOT_READ = 'The current setting could not be read. You can still choose one.';
+
 /** What a save says when the person dismissed the machine's unlock, so nothing was sent. */
 const NOT_UNLOCKED = 'Nothing was changed: this machine wants your passkey first.';
 
@@ -166,7 +169,7 @@ export function CompactAtLoader({
 
   if (reading === 'pending') return <Loading compact kind="page" label="Reading the current setting…" />;
   const unknown = reading === 'unavailable' || unknownOf(reading);
-  const standing = reading === 'unavailable' ? undefined : unknown ? reading.note : unusedOf(reading);
+  const standing = reading === 'unavailable' ? NOT_READ : unknown ? reading.note : unusedOf(reading);
   return (
     <CompactAtForm
       current={reading === 'unavailable' ? own : reading.own}

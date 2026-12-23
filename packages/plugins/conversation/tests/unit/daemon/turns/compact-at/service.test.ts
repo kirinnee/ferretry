@@ -22,7 +22,8 @@ function world(facts: CompactAtFacts | undefined) {
   return { service, writes };
 }
 
-const NO_OWN = 'This ferret has no size of its own: its runtime’s size applies, or Auto when the runtime sets none.';
+const NO_OWN =
+  'This ferret has no size of its own: its runtime’s size applies, or Auto when the runtime sets none or its model cannot take it.';
 
 const facts = (over: Partial<CompactAtFacts> = {}): CompactAtFacts => ({
   own: undefined,

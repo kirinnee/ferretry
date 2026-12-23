@@ -166,6 +166,26 @@ describe('Compact memory at in the ferret toolbar', () => {
     expect(root.querySelectorAll('input[type="radio"]:checked')).toHaveLength(0);
     expect(said()).toBe('Its runtime decides.');
     expect(save().disabled).toBe(true);
+    // A screen reader hears why nothing is marked where the choices are.
+    const group = must(root.querySelector('.fy-action-form__fieldset'), 'the choices');
+    expect(must(root.querySelector('.fy-action-form__note'), 'the line').id).toBe(
+      group.getAttribute('aria-describedby') ?? 'none',
+    );
+  });
+
+  it('marks no choice and says so when the setting cannot be read and the ferret has none that is known', async () => {
+    const client = fakeClient({
+      [READ_ROUTE]: () => {
+        throw refusal(500, 'internal', 'nope');
+      },
+    });
+    mounted = await mount(
+      <CompactAtLoader client={client} ferretId="f1" host={host([], [])} onSaved={() => undefined} own={undefined} />,
+    );
+    const root = mounted.container;
+    await settle(() => radio(root, 'auto') !== null, 'the form');
+    expect(root.querySelectorAll('input[type="radio"]:checked')).toHaveLength(0);
+    expect(root.textContent).toContain('The current setting could not be read. You can still choose one.');
   });
 
   it('saves Auto for one ferret whose runtime sets 250k', async () => {

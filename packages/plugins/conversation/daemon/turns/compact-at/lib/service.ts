@@ -76,7 +76,7 @@ const sentence = (value: CompactAt): string =>
  * called Auto.
  */
 const NO_OWN_SIZE =
-  'This ferret has no size of its own: its runtime’s size applies, or Auto when the runtime sets none.';
+  'This ferret has no size of its own: its runtime’s size applies, or Auto when the runtime sets none or its model cannot take it.';
 
 /** Whether what a launch would use is not known here: no size of its own, and nobody said what its runtime sets. */
 const followsUnknown = (facts: Pick<CompactAtFacts, 'own' | 'accountDefault'>): boolean =>
