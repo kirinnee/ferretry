@@ -344,6 +344,7 @@ describe('a start that waited while only the CPU is busy', () => {
     first.state.now = Date.parse('2026-12-22T11:00:00.000Z'); // both have waited about an hour
     await first.tick.run(signal);
     expect(first.released).toEqual(['a']);
+    files.delete('a'); // the release removes its queue file, as the service does
     // The daemon restarts: a new tick over the files that are still there. Its first look rebuilds and releases nothing.
     const second = fixture(files);
     second.state.hold = CPU_ONLY;

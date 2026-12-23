@@ -247,8 +247,8 @@ describe('what the strain names, whichever reason wins', () => {
 describe('machine pressure: when ONLY the CPU holds starts', () => {
   const ok = { ...healthy, freeMemoryRatio: 0.5 };
   const fine = 0.5; // free disk fraction
-  const sample = (pressure: Parameters<MachineLoadGuard['sample']>[2], lag = 0, disk: number | undefined = fine) =>
-    new MachineLoadGuard().sample(0, lag, pressure, disk);
+  const sample = (pressure: Parameters<MachineLoadGuard['sample']>[2], lag = 0, ...disk: [] | [number | undefined]) =>
+    new MachineLoadGuard().sample(0, lag, pressure, disk.length === 0 ? fine : disk[0]);
 
   test.each([
     ['a high load average', { ...ok, loadPerCpu: 4.97 }],
