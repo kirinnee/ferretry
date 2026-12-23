@@ -90,6 +90,7 @@ Voice › **Voice mode** installs, shows the state, removes, and offers **Talk t
   or the Terminals cgroup code), which the voice plugin may not spawn (`permissions.spawn: ['$daemon']`): **declared, waits for
   component-map P-3** (`limits.yaml` components + kernel `SpawnOptions.slice`, another lane). Until then the slice's CPU weight
   and memory ceiling do not apply to the host.
+- **The newer fields of the engine and reply voice views are asked for.** `runtime.detail`, `failure.detail` (the raw reasons, behind the (i)) and `choice.options[].measured` are in an answer only when the request carries `?detail=1`, on EVERY route that answers with the view (read, install, cancel, remove: `daemon/lib/engine/old-page.ts`). The schemas are strict, so a page opened before an update would refuse an answer with a field it does not know, and Talk would say the machine cannot be reached until a reload. A new page asking of a daemon that does not know the flag just gets no such field (they are optional). `tests/unit/daemon/old-page-answers.test.ts` parses every unflagged answer with the schemas as they were (`tests/support/base-voice-schemas.ts`).
 - **Install** (`POST /v1/voice/engine/install`, answers 202; Settings › Voice › Voice mode) downloads seven pinned
   files, **698,905,830 bytes** in all, into `state/voice/models/parakeet-tdt-0.6b-v3/`: Parakeet's three graphs and
   vocabulary and Silero (Hugging Face, by commit), and the two WebAssembly runtimes (jsDelivr, by version). Each file

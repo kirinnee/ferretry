@@ -121,12 +121,12 @@ describe('the engine line in Settings › Voice mode (owner, 2026-12-22: "Google
       state: 'failed',
       failure: {
         code: 'load_failed',
-        sentence: 'Speech could not start on Studio Mac. Try again to fetch the built-in engine.',
+        sentence: 'Speech could not start on Studio Mac. Try again.',
         detail: RAW,
       },
     });
     const failure = panel.querySelector('[data-voice-engine-failure]') as HTMLElement;
-    expect(failure.textContent).toContain('Try again to fetch the built-in engine.');
+    expect(failure.textContent).toContain('Speech could not start on Studio Mac. Try again.');
     expect(panel.textContent).not.toMatch(/libEGL|libmediapipe|\/home\//u);
     await interact(() => openInfo(panel));
     expect(panel.querySelector('[data-voice-technical-detail]')?.textContent).toContain('libEGL.so.1');

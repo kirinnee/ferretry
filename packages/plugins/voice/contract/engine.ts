@@ -51,6 +51,12 @@ export const VoiceRuntimeSchema = z.strictObject({
 });
 export type VoiceRuntime = z.infer<typeof VoiceRuntimeSchema>;
 
+/**
+ * The query a page adds to every request that answers with an engine or reply voice view when it understands the fields an older
+ * page does not (`detail`, `measured`): `?detail=1`. Without it the answer holds none of them (the schemas are strict).
+ */
+export const VOICE_DETAIL_QUERY = 'detail';
+
 /** Why an install or a load stopped: a plain sentence saying what to do, and the raw reason behind it for the (i). */
 export const VoiceFailureSchema = z.strictObject({
   code: VoiceEngineFailureCodeSchema,

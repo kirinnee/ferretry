@@ -109,7 +109,8 @@ function machine(
     async (path, schema, init) => {
       // Over a network the reads the frame started end AFTER the save's own answer: they wait here until the test lets them through.
       if (gating && init?.method !== 'PUT') await new Promise<void>(resolve => queued.push(resolve));
-      if (path === '/v1/voice/engine') return schema.parse(view());
+      // Every call asks for the newer fields (?detail=1): the route is the path before the query.
+      if (path.split('?')[0] === '/v1/voice/engine') return schema.parse(view());
       if (path.startsWith('/v1/config/file?'))
         return schema.parse({ text: file, etag: `etag-${writes.length}`, ...(waiting ? { state: 'pending' } : {}) });
       if (path === '/v1/config/file' && init?.method === 'PUT') {
@@ -313,7 +314,7 @@ describe('the speech model row', () => {
     const { client } = machine(FILE);
     const none = fake(async (path, schema, init) => {
       const read = (await client.request(path, { parse: value => value }, init as never)) as Record<string, unknown>;
-      if (path !== '/v1/voice/engine') return schema.parse(read);
+      if (path.split('?')[0] !== '/v1/voice/engine') return schema.parse(read);
       const { choice: _gone, ...rest } = read;
       return schema.parse({ ...rest, state: 'installing' });
     });
@@ -323,7 +324,7 @@ describe('the speech model row', () => {
     await mounted?.unmount();
     const installing = fake(async (path, schema, init) => {
       const read = (await client.request(path, { parse: value => value }, init as never)) as Record<string, unknown>;
-      return schema.parse(path === '/v1/voice/engine' ? { ...read, state: 'installing' } : read);
+      return schema.parse(path.split('?')[0] === '/v1/voice/engine' ? { ...read, state: 'installing' } : read);
     });
     expect((await renderPanel(installing)).querySelector('[data-voice-engine-choice]')).toBeNull();
   });

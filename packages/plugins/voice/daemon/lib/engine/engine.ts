@@ -23,7 +23,7 @@ import { installLibrary } from '../google/install.ts';
 import { GoogleTurns, type GoogleThread } from '../google/turns.ts';
 import type { KeywordPort } from '../stream/keyword-spotter.ts';
 import type { DetectorEngine } from './detector-engine.ts';
-import { capped, detailOf } from './detail.ts';
+import { detailOf } from './detail.ts';
 import { OfflineTurn } from './offline-turn.ts';
 import { NATIVE_ADDON_ROLE, type NativeParts } from '../native/catalog.ts';
 import { asUnavailable, installNativeFirst, NativeUnavailable, reasonOf, type RuntimeKind } from '../native/install.ts';
@@ -181,6 +181,8 @@ export class SpeechEngine implements VoiceEngineApi {
   private googleFailure: string | undefined;
   /** Why the last Install did not finish, when an installed engine kept carrying speech anyway: said beside that engine, never a failed state. */
   private installFailure: string | undefined;
+  /** The engine that made the ledger's latest stop, so the line never blames another engine for it. */
+  private stoppedBy: EngineKind | undefined;
   /** The reasons behind {@link installFailure}, for the (i). */
   private installDetail: string | undefined;
   /** Whether an engine was READY (installed, and not failed) when the running Install began: files saved by an Install that failed its proof are not one. */
@@ -337,8 +339,9 @@ export class SpeechEngine implements VoiceEngineApi {
     return {
       code: 'load_failed',
       // The line says what to do; Google's own words (a library name, a path) wait behind the (i) and in the log.
-      sentence: `Speech could not start on ${machine}. Try again to fetch the built-in engine.`,
-      detail: capped(`Google's speech engine could not start on ${machine} (${this.googleFailure ?? 'it stopped'}).`),
+      // True in every state: what Try again fetches (Google's files, the fast engine or the built-in one) is the machine's to choose.
+      sentence: `Speech could not start on ${machine}. Try again.`,
+      ...detailOf([`Google's speech engine could not start on ${machine} (${this.googleFailure ?? 'it stopped'})`]),
     };
   }
 
@@ -377,7 +380,7 @@ export class SpeechEngine implements VoiceEngineApi {
     const machine = this.parts.machine();
     const upgrade = this.installFailure;
     const unfinished = upgrade === undefined ? '' : ` The last Install did not finish: ${upgrade}`;
-    const stopped = this.stops.latest;
+    const stopped = this.stoppedBy === kind ? this.stops.latest : undefined;
     const stoppedLine = `Speech stopped on ${machine} for a moment. It starts again the next time it is needed.`;
     if (kind === 'google') {
       // The library sizes its own thread pool and has no setting for it, so no thread count is said here.
@@ -1012,13 +1015,13 @@ export class SpeechEngine implements VoiceEngineApi {
   /** A native host ended on its own: said in Settings, and after too many in a row the slower engine takes over. */
   private noteStopped(reason: string, kind: 'google' | 'native'): void {
     this.parts.log.warn('voice.engine.native_stopped', { reason, engine: kind });
+    // Which engine the ledger's latest stop belongs to: the COUNT is shared and untouched (it is what gives an engine up), the line is not.
+    this.stoppedBy = kind;
     if (this.stops.note(reason)) {
       const why = `it stopped ${MAX_CONSECUTIVE_STOPS} times in a row; the last time ${reason}`;
       if (kind === 'google') this.googleFailure = why;
       else this.nativeFailure = why;
       this.parts.log.warn('voice.engine.native_given_up', { reason: why, engine: kind });
-      // The reason now lives in googleFailure / nativeFailure: what runs next is not the engine that stopped.
-      this.stops.clear();
     }
   }
 

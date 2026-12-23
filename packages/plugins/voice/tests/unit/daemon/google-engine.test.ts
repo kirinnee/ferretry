@@ -194,7 +194,15 @@ class FakeVoice implements SpeechThread {
   async terminate() {
     this.terminated = true;
   }
-  onEnd() {}
+  private readonly ended: ((stopped?: string) => void)[] = [];
+  onEnd(listener: (stopped?: string) => void) {
+    this.ended.push(listener);
+  }
+  /** The thread ends on its own: a native host that crashed. */
+  crash(sentence: string) {
+    this.terminated = true;
+    for (const listener of this.ended) listener(sentence);
+  }
 }
 
 function rig(
@@ -488,7 +496,7 @@ describe("Google cannot run here: today's engine runs, and the reason is said on
     await expect(engine.openTurn()).rejects.toThrow();
     const view = await engine.view();
     expect(view.state).toBe('failed');
-    expect(view.failure?.sentence).toContain('Speech could not start on Studio Mac');
+    expect(view.failure?.sentence).toBe('Speech could not start on Studio Mac. Try again.');
     expect(view.failure?.sentence).toContain('Try again');
     expect(view.failure?.detail).toContain("Google's speech engine could not start on Studio Mac");
     // Install is also the remedy: the swapped library was deleted when it failed its hash, so Install fetches it again and Google runs.
@@ -557,6 +565,30 @@ describe('a fault in the library ends the child, never the daemon', () => {
     expect(view.runtime?.sentence).not.toContain('SIGSEGV');
     expect(view.runtime?.detail).toContain('it stopped 3 times in a row');
     expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
+  });
+
+  test('the stop COUNT is shared, as it always was: Google given up after three stops leaves the next engine ONE stop from being given up too', async () => {
+    const files = new Files();
+    await install(rig({ files, google: 'none' }).engine); // today's engine on disk
+    files.held.set(NATIVE_ADDON.role, body(NATIVE_ADDON.text)); // and the native addon beside it
+    const { engine, hosts, voices } = rig({ files, native: true });
+    await install(engine); // Google installs and runs
+    for (let stop = 0; stop < 3; stop += 1) {
+      const turn = await engine.openTurn();
+      (hosts.at(-1) as FakeGoogle).crash('it crashed (SIGSEGV)');
+      await turn.push(new Float32Array(10)).catch(() => undefined);
+    }
+    // Google is given up; the fast native engine takes over, and its line does not blame it for Google's stops.
+    await engine.transcribe(new Float32Array(16_000));
+    const native = await engine.view();
+    expect(native.runtime).toMatchObject({ kind: 'native' });
+    expect(native.runtime?.sentence).not.toContain('stopped');
+    // ONE native stop gives it up as well (the count was not reset when Google was given up): the built-in engine runs.
+    voices.at(-1)?.crash('it crashed (SIGBUS)');
+    const after = await engine.view();
+    expect(after.runtime).toMatchObject({ kind: 'wasm' });
+    expect(after.runtime?.sentence).not.toContain('stopped');
+    expect(after.runtime?.detail).toContain('it crashed (SIGBUS)');
   });
 
   test('V-B38 RED→GREEN: a stuck turn that is cancelled ends its child at once, and the next turn is served by a new one with no wait', async () => {
