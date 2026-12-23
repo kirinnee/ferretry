@@ -86,14 +86,30 @@ const seed = async (r: Round, ferrets: number): Promise<string[]> => {
 };
 const readOnce = async (r: Round, id: string): Promise<number> => (await call(r, 'GET', `/v1/ferrets/${id}/fs/file?path=README.md`)).status;
 
-interface Verdict { open: string; projfiles: string; boots: boolean; dirty: string[]; read: string; ferrets: string; secret: string; doctor: string; log: string }
+interface Verdict { probe: string; open: string; projfiles: string; boots: boolean; dirty: string[]; read: string; ferrets: string; secret: string; doctor: string; log: string }
 const check = async (r: Round, p: Proc, expectFerrets: number, expectSecret: boolean): Promise<Verdict> => {
-  const v: Verdict = { open: 'n/a', projfiles: 'n/a', boots: false, dirty: [], read: 'n/a', ferrets: 'n/a', secret: 'n/a', doctor: 'n/a', log: '' };
+  const v: Verdict = { probe: 'n/a', open: 'n/a', projfiles: 'n/a', boots: false, dirty: [], read: 'n/a', ferrets: 'n/a', secret: 'n/a', doctor: 'n/a', log: '' };
   v.boots = await ready(p);
   v.dirty = dirtyFiles(r.home);
   const logText = existsSync(p.log) ? readFileSync(p.log, 'utf8') : '';
   v.log = (logText.split('\n').find(l => /fence|FENCE|Unfinished save/u.test(l)) ?? '').slice(0, 200);
   if (!v.boots) return v;
+  // shona's probe: after 10 s of running, broken = the marker still there, 'Unfinished save' in the log, 'a job failed' (plugin-host.scan) growing, 'root refused: fenced'
+  await sleep(10_000);
+  const fydLog = (): string => { try { return readFileSync(join(r.home, 'logs/fyd.log'), 'utf8'); } catch { return ''; } };
+  const cnt = (re: RegExp, t: string): number => (t.match(re) ?? []).length;
+  const t1 = fydLog() + '\n' + (existsSync(p.log) ? readFileSync(p.log, 'utf8') : '');
+  const failing1 = cnt(/a job failed[^\n]*plugin-host\.scan|plugin-host\.scan[^\n]*a job failed/gu, t1);
+  await sleep(4000);
+  const t2 = fydLog() + '\n' + (existsSync(p.log) ? readFileSync(p.log, 'utf8') : '');
+  const failing2 = cnt(/a job failed[^\n]*plugin-host\.scan|plugin-host\.scan[^\n]*a job failed/gu, t2);
+  const stillDirty = dirtyFiles(r.home);
+  const unfinished = cnt(/Unfinished save at state\/kernel\/fence-departed\.dirty/gu, t2);
+  const fenced = cnt(/root refused: fenced/gu, t2);
+  const cutOff = cnt(/A save of the private-file list was cut off/gu, t2);
+  v.probe = `marker after 10 s ${stillDirty.length === 0 ? 'gone' : 'STILL THERE'}; 'Unfinished save' x${unfinished}; failing plugin-host.scan jobs ${failing1} then ${failing2} 4 s later${failing2 > failing1 ? ' (GROWING)' : ''}; 'root refused: fenced' x${fenced}; 'cut off' line x${cutOff}${stillDirty.length === 0 && cutOff > 0 ? ' (healed)' : ''}`;
+  v.dirty = stillDirty;
+  (v as Verdict & { broken?: boolean }).broken = stillDirty.length > 0 || unfinished > 0 || failing2 > failing1 || fenced > 0;
   const list = await call(r, 'GET', '/v1/ferrets');
   const ids = ((list.json?.ferrets ?? list.json ?? []) as { id: string }[]).map(f => f.id).filter(Boolean);
   v.ferrets = `${ids.length}/${expectFerrets}`;
@@ -122,7 +138,7 @@ const check = async (r: Round, p: Proc, expectFerrets: number, expectSecret: boo
 const bad = (v: Verdict, expectFerrets: number, expectSecret: boolean): string[] => {
   const why: string[] = [];
   if (!v.boots) why.push('did not boot');
-  if (v.dirty.length > 0) why.push(`dirty file ${v.dirty.join(',')}`);
+  if ((v as Verdict & { broken?: boolean }).broken) why.push(`REFUSES: ${v.probe}`);
   if (v.boots && !v.read.startsWith('200')) why.push(`file read ${v.read}`);
   if (v.boots && !v.open.startsWith('20')) why.push(`opening a folder ${v.open}`);
   if (v.boots && v.projfiles !== 'n/a' && !v.projfiles.startsWith('200')) why.push(`project files ${v.projfiles}`);
@@ -177,10 +193,11 @@ for (const mode of ['A', 'B', 'C', 'D']) {
       } else {
         for (const id of ids) void call(r, 'POST', `/v1/ferrets/${id}/stop`, {}).then(() => call(r, 'POST', `/v1/ferrets/${id}/resume`, {}));
         await sleep(300);
+        const tT = Date.now();
         const t = kill(p, 'SIGTERM');
-        await sleep(1000);
-        const k = alive(p.pid) ? kill(p, 'SIGKILL') : false;
-        how = `SIGTERM (${t ? 'sent' : 'NOT MY PID'}), SIGKILL 1 s later (${k ? 'daemon was still up: killed' : 'daemon had already exited'})`;
+        const ex = await Promise.race([p.exited.then(c => `exited by itself with code ${c} after ${Date.now() - tT} ms`), sleep(1000).then(() => '')]);
+        const k = ex === '' && alive(p.pid) ? kill(p, 'SIGKILL') : false;
+        how = `SIGTERM (${t ? 'sent' : 'NOT MY PID'}), SIGKILL 1 s later (${k ? 'daemon was still up: killed' : ex})`;
         await gone(p);
       }
     }
@@ -190,7 +207,7 @@ for (const mode of ['A', 'B', 'C', 'D']) {
     const why = bad(v, expectFerrets, expectSecret);
     counts[mode].rounds += 1;
     if (why.length > 0) { counts[mode].bad += 1; counts[mode].reasons.push(`${mode}${n}: ${why.join('; ')}${v.log ? ` | ${v.log}` : ''}`); }
-    console.log(`${mode}${n} | ${how} | boots ${v.boots} | dirty ${v.dirty.length === 0 ? 'none' : v.dirty.join(',')} | file read ${v.read} | open folder ${v.open} | project files ${v.projfiles} | ferrets ${v.ferrets} | secret ${v.secret} | doctor ${v.doctor} | ${why.length === 0 ? 'OK' : 'RED: ' + why.join('; ')}`);
+    console.log(`${mode}${n} | ${how} | boots ${v.boots} | dirty ${v.dirty.length === 0 ? 'none' : v.dirty.join(',')} | file read ${v.read} | probe: ${v.probe} | open folder ${v.open} | project files ${v.projfiles} | ferrets ${v.ferrets} | secret ${v.secret} | doctor ${v.doctor} | ${why.length === 0 ? 'OK' : 'RED: ' + why.join('; ')}`);
     kill(p2, 'SIGTERM'); await gone(p2, 20_000); if (alive(p2.pid)) kill(p2, 'SIGKILL'); endTmux(r);
   }
 }
