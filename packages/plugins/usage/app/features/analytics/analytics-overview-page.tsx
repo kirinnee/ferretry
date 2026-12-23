@@ -849,7 +849,7 @@ function TopSessionRow({
   const unknown = orderUnknown(session, order);
   const meta = [
     // First, so a line cut at the edge (390 px) keeps it.
-    ...(session.rootCounted ? [] : ['its own cost is not counted here']),
+    ...(session.rootCounted ? [] : ['its own session is not counted here']),
     session.runtime,
     session.project,
     ...(showMachine ? [session.machine] : []),
