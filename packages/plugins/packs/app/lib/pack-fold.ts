@@ -127,7 +127,7 @@ export function openAll(members: readonly Member[]): ReadonlySet<string> {
 }
 
 /** A ferret with more than this many children folds its waiting ones into one chip. */
-export const MORE_FROM = 8;
+const MORE_FROM = 8;
 
 /** Whether a ferret, or one anywhere below it, needs you. */
 function needsUnder(nodes: ReadonlyMap<string, PackNode>): ReadonlyMap<string, boolean> {

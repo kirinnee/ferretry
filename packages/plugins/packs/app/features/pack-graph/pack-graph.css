@@ -638,3 +638,9 @@
 .fy-tc[data-here]:not(:has(.fy-tc-l2)) {
   align-content: space-evenly;
 }
+/* The wide details: the heading on the left, Close at the right edge of the column. */
+.fy-pk-sec-details .fy-pk-h {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+}
