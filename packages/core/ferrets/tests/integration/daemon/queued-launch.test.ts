@@ -23,6 +23,7 @@ async function step(directory: string, action: string, harness: string) {
     decides: number;
     reads: number;
     starts: number;
+    parts: { kind: string; at?: number }[];
     state: string;
     queue: number;
     result?: { ok: boolean; error?: { code: string; reason: string } };
@@ -59,6 +60,7 @@ for (const harness of ['claude-code', 'codex', 'other-harness']) {
       const second = await step(directory, 'release', harness);
       expect(second.pid).not.toBe(first.pid);
       expect(second).toMatchObject({ decides: 1, reads: 1, starts: 1, queue: 0, result: { ok: true } });
+      expect(second.parts).toEqual(harness === 'claude-code' ? [{ kind: 'compact', at: 200_000 }] : []);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

@@ -47,7 +47,7 @@ f.ports.decide = async (input: StartDecideInput) => {
     autoChildren: 1,
   });
 };
-f.ports.launchParts = () => [{ id: 'runtimes', item: gate.parts }];
+f.ports.launchParts = () => [gate.parts];
 const queueFile = join(directory, 'start-queue.json');
 const recordFile = join(directory, 'ferret.json');
 f.ports.save = async record => {
@@ -99,6 +99,7 @@ console.log(
     decides,
     reads,
     starts: f.runner.starts,
+    parts: f.harness.launched[0]?.parts ?? [],
     state: f.registry.get(id)?.state,
     result: result?.result,
     queue: line.size(),

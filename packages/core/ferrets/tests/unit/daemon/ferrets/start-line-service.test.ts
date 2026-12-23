@@ -165,12 +165,9 @@ describe('its turn comes', () => {
       if (outcome === 'launch-failed')
         f.ports.launchParts = () => [
           {
-            id: 'required',
-            item: {
-              required: true,
-              parts: async () => {
-                throw new LaunchPartsRefusal('launch refused');
-              },
+            required: true,
+            parts: async () => {
+              throw new LaunchPartsRefusal('launch refused');
             },
           },
         ];
