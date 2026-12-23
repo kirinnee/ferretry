@@ -55,8 +55,11 @@ export const EDITED_WORDS =
 export const REFUSE_ALSO_DROPS =
   'Refuse puts back the version in effect (or removes the file, if no version of it was in effect). This also drops everything else saved in this file since then.';
 
-/** What the card says when the passkey prompt was dismissed: nothing was sent, so the edit still waits. */
-export const NOT_CONFIRMED = 'You did not confirm with your passkey, so this change still waits.';
+/**
+ * What the card says when no passkey was confirmed: nothing was sent, so the edit still waits. The prompt may have been dismissed or
+ * never have opened, so the words blame nobody.
+ */
+export const NOT_CONFIRMED = 'No passkey was confirmed, so this change still waits.';
 
 /** The shell's passkey prompt for putting one held edit into effect: `true` once the person confirmed. */
 export type AskPasskey = (path: string) => Promise<boolean>;
