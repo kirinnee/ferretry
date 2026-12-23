@@ -39,8 +39,9 @@ reads) and **"in the numbers" is counted from the rows on the page**: the runnin
 A running ferret that started before the period (14 days, 7 days) is in no bar, so the sentence says "1 started before this period,
 so it is not in these numbers" instead of counting it. A busy day lists only its newest 100 rows, so a ferret that started early on a busy
 day and still runs would be missing for another reason: the page therefore reads `{state="running"}` once more per machine and joins it
-to the rows by id (one request beside the 30 to 60 of a poll). If that list is itself cut off or fails, the sentence gives no reason: "1 is
-not in these numbers". A second line says how many just ended and are not in the index yet. A
+to the rows by id (one request beside the 30 to 60 of a poll). The reason "started before this period" is counted only from those joined
+rows whose day really lies outside the period; whatever is left over (a ferret that ended between two requests, a list that was cut
+off or failed) is said without a reason: "1 more is not in these numbers". A second line says how many just ended and are not in the index yet. A
 machine whose Insights answered but whose cost route did not is not called silent: "its cost so far is not known". A machine that does not know the question (400 `unknown_parameter`, taken
 once and remembered by `withRunningFallback`; **it is asked the old way until the page is reloaded or the time zone changes**) is asked the old way, and the sentence names it: its ferrets join when they end. With no
 machine counting them, the old line stands: "Running now: 5 ferrets, ~$12.40 so far. They join the numbers below when they end."
