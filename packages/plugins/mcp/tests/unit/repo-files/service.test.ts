@@ -1014,6 +1014,13 @@ describe('a deny or ask path rule with one leading slash in the pin', () => {
     }
   });
 
+  test('a ferret working in the root folder is not refused: its rule is Read(//private/**)', async () => {
+    const { files } = world({ settings: { '.claude/settings.json': RULES } });
+    const { pin, read } = await files.read(subject({ folder: '/' }));
+    expect(read.state).not.toBe('unreadable');
+    expect(pin?.documents[0]?.permissions).toMatchObject({ deny: ['Read(//private/**)', 'Bash(rm:*)'] });
+  });
+
   test('a repository with no such rule is pinned exactly as before', async () => {
     const { files } = world({
       settings: { '.claude/settings.json': { ...HOOK, permissions: { deny: ['Read(//abs/x)', 'Read(~/y)'] } } },

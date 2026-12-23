@@ -467,7 +467,9 @@ export class RepoFiles {
       entries: await this.#scrubbed([...settings, ...scripts]),
       pin: {
         // The entries above are of the files as they are; the PIN carries their path rules anchored to the working folder (rule-paths.ts).
-        documents: documents.flatMap(({ document }) => (isRecord(document) ? [anchorRulePaths(document, folder)] : [])),
+        documents: documents.flatMap(({ document }) =>
+          isRecord(document) ? [anchorRulePaths(document, subject.folder)] : [],
+        ),
         directories: [subject.folder],
       },
     };

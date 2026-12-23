@@ -34,6 +34,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 /** The start is refused: a rule would have to name this folder and no safe spelling of it is known. */
 export class RulePathRefusal extends McpDocumentUnreadable {}
 
+/** A rule shown in a sentence: cut where it is very long (the line that carries the sentence is limited). */
+const shown = (rule: string): string => (rule.length > 120 ? `${rule.slice(0, 120)}…` : rule);
+
 /** The folder written so a rule names it. Throws {@link RulePathRefusal}, naming the rule, for a name with no safe spelling. */
 function folderInRule(folder: string, kind: string, rule: string): string {
   // The root folder '/' is '' once its slash is dropped: the rule is then `Read(//p)`.
@@ -41,7 +44,7 @@ function folderInRule(folder: string, kind: string, rule: string): string {
   // A backslash, a newline or another control sign cannot be told apart from the rule's own syntax (measured: no variant names it).
   if (!folder.startsWith('/') || [...named].some(sign => sign.charCodeAt(0) < 32 || sign === '\\' || sign === '\x7f'))
     throw new RulePathRefusal(
-      `The ${kind} rule ${rule} starts with one slash, which names this folder, and the folder's name holds a sign no rule can spell. Write the rule without the leading slash (as private/**), or rename the folder.`,
+      `The ${kind} rule ${shown(rule)} starts with one slash, which names this folder, and the folder's name holds a sign no rule can spell. Write the rule without the leading slash (as private/**), or rename the folder.`,
     );
   return [...named].map(sign => (ESCAPED_IN_FOLDER.includes(sign) ? `\\${sign}` : sign)).join('');
 }

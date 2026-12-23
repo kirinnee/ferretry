@@ -111,6 +111,21 @@ describe('the folder’s own name', () => {
     },
   );
 
+  test('a very long rule is cut in the sentence that refuses the start', () => {
+    const long = `Read(/${'a'.repeat(3000)})`;
+    const message = (() => {
+      try {
+        anchorRulePaths(deny(long), '/work/a\nb');
+      } catch (error) {
+        return (error as Error).message;
+      }
+      return '';
+    })();
+    expect(message).toContain('The deny rule Read(/aaa');
+    expect(message).toContain('…');
+    expect(message.length).toBeLessThan(400);
+  });
+
   test('a document with no rule to rewrite never looks at the name', () => {
     const document = deny('Read(//abs/p)');
     expect(anchorRulePaths(document, '/work/a\nb')).toBe(document);
