@@ -21,7 +21,7 @@ const sbuild = (c: string): string => `${c.split('/').pop()?.slice(0, 12)} (${(r
 
 // ---- made-up model servers; `asked` = how many model requests began with each mark (a new prompt, not a tool round)
 const asked = new Map<string, number>();
-const note = (text: string, first: boolean): void => { if (!first) return; for (const m of text.match(/MK-\w+/g) ?? []) asked.set(m, (asked.get(m) ?? 0) + 1); };
+const note = (text: string, first: boolean): void => { if (!first) return; for (const m of text.match(/MK-\w+|Alpha/g) ?? []) asked.set(m, (asked.get(m) ?? 0) + 1); };
 const flat = (c: unknown): string => (typeof c === 'string' ? c : Array.isArray(c) ? c.map(b => (b?.type === 'text' ? String(b.text) : '')).join('\n') : '');
 const hasTR = (c: unknown): boolean => Array.isArray(c) && c.some(b => b?.type === 'tool_result');
 const sse = (events: [string, unknown][]): Response => new Response(events.map(([n, d]) => `event: ${n}\ndata: ${JSON.stringify(d)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } });
@@ -46,7 +46,7 @@ const claudeSrv = Bun.serve({
     if (/summary of the conversation/i.test(flat(msgs[msgs.length - 1]?.content))) return sse([['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }], ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '<summary>S</summary>' } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 5 } }], ['message_stop', { type: 'message_stop' }]]);
     note(prompt, k === 0);
     const slow = /SLOW(\d+)/.exec(prompt);
-    const command = /ASK/.test(prompt) && k === 0 ? 'fy agenda add "MK-ask the walk needs one answer" 2>&1 | head -3; echo asked' : slow !== null && k < Number(slow[1]) ? 'sleep 4' : '';
+    const command = /ASK/.test(prompt) && k === 0 ? 'fy agenda add "MK-ask which one do you want" --kind choice --option Alpha --option Beta --title "Walk question" --premise "the walk needs one answer" --context "made-up test question" 2>&1 | head -3; echo asked' : slow !== null && k < Number(slow[1]) ? 'sleep 4' : '';
     const mk = /MK-\w+/.exec(prompt)?.[0] ?? 'none';
     const ev: [string, unknown][] = [['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }]];
     if (command !== '') ev.push(['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: `toolu_${Date.now()}_${k}`, name: 'Bash', input: {} } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ command, description: 'wait' }) } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 5 } }]);
@@ -177,6 +177,16 @@ await sleep(10_000);
 await snap('right after the swap');
 for (let i = 0; i < (WALK === 'b' ? 80 : 0); i++) { const t = transcript(ferrets.m1 as string); if (['MK-m1', 'MK-q1', 'MK-q2', 'MK-q3'].every(m => t.includes(`REPLY(${m})`)) && transcript(ferrets.m2 as string).includes('REPLY(MK-m2)')) break; await sleep(4000); }
 await snap('after the mid-turn ferrets and the 3 queued messages had time (new build)');
+if (WALK === 'b') {
+  const open0 = fy(TREE, ['agenda', 'open']);
+  const aid = /\^[A-Z]\d+/.exec(open0.out)?.[0] ?? /\b[A-Z]\d+\b/.exec(open0.out)?.[0] ?? '';
+  out('\n=== OPEN ASK made on the OLD build, now on the NEW: agenda open = ' + (open0.out + open0.err).replace(/\s+/g, ' ').slice(0, 300) + ' | id ' + aid);
+  const alphaBefore = asked.get('Alpha') ?? 0;
+  const dn = fy(TREE, ['agenda', 'done', aid, '--choice', 'Alpha']);
+  out('  answer Alpha -> exit ' + dn.code + ' ' + (dn.out + dn.err).replace(/\s+/g, ' ').slice(0, 200));
+  await sleep(30_000);
+  out('  model asked with the answer word Alpha: ' + ((asked.get('Alpha') ?? 0) - alphaBefore) + ' time(s) (exactly 1 wanted); m1 transcript has Alpha ' + (transcript(ferrets.m1 as string).split('Alpha').length - 1) + ' time(s); agenda open after: ' + (fy(TREE, ['agenda', 'open']).out).replace(/\s+/g, ' ').slice(0, 120));
+}
 const newTwo = [await start('claude-code', 'n1', 'MK-n1 hello'), await start('codex', 'n2', 'MK-n2 hello')];
 ferrets.n1 = newTwo[0] as string; ferrets.n2 = newTwo[1] as string;
 await sleep(25_000);
