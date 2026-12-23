@@ -39,7 +39,7 @@ const owning = (collection: string): Declared => {
 };
 const MCP = owning('mcp');
 const HOOKS = owning('claude-code/hooks');
-const nameOf = (path: string): string => path.slice(path.indexOf('/') + 1, -'.yaml'.length);
+const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1, -'.yaml'.length);
 const nameIn = (collection: string, path: string): string => path.slice(collection.length + 1, -'.yaml'.length);
 
 const ferretCall = { credential: { kind: 'authenticated', tokenClass: 'ferret', ferret: 'wren' } };
