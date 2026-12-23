@@ -94,32 +94,48 @@ const press = async (page: Page, re: RegExp, label: string, shotName: string): P
 const devList = async (): Promise<{ name?: string; id?: string }[]> => (((await call('GET', '/v1/pair/devices')).json as { devices?: { name?: string; id?: string }[] })?.devices ?? []);
 const devicesNow = async (label: string): Promise<void> => { out(`  [${label}] the machine lists devices: ${JSON.stringify((await devList()).map(x => `${x.name}`))}`); };
 
-// ===== UT_ONLY=fypair: the link `fy pair --phone` prints, opened at the NEW address, with the CLI kept running as a person would
+// ===== UT_ONLY=fypair: `fy pair` and `fy pair --phone [--no-wait]` as the owner will use them: the link opened at the NEW address, Connect
 if (process.env.UT_ONLY === 'fypair') {
   delete process.env.UT_PREVIEW;
   useBuild(cbVar);
   const upF = await startDaemon('f5m-fypair', TREE);
-  out(`\n######## fypair: NORMAL build alone on :7457, ready=${upF.ready}`);
-  const pF = await newDevice(NEW, 'phone', 'PF');
-  const child = Bun.spawn([join(cbVar, 'fy'), 'pair', '--phone'], { env: { ...process.env, PATH: `${BIN}:/usr/bin:/bin`, HOME: join(U, 'userhome'), FY_HOME: process.env.UT_HOME ?? join(U, 'home'), FY_URL: 'http://127.0.0.1:7457', FY_RELAY_DIRECTORY_ORIGIN: 'off', LANG: 'C.UTF-8' } as Record<string, string>, stdout: 'pipe', stderr: 'pipe' });
-  let seen = '';
-  const reader = child.stdout.getReader();
-  const until = Date.now() + 20_000;
-  while (Date.now() < until && !/#v1[^\s]*/.test(seen)) { const { value, done } = await Promise.race([reader.read(), sleep(3000).then(() => ({ value: undefined, done: false }))]); if (done) break; if (value !== undefined) seen += new TextDecoder().decode(value); }
-  const m = seen.match(/https?:\/\/\S+#(v1[^\s]*)/);
-  out(`  the CLI printed (link hidden): ${seen.replace(/\s+/g, ' ').replace(/#v1\S*/g, '#<link>').slice(0, 500)}`);
-  if (m !== null) {
-    await pF.goto(`${NEW}/pair`);
-    await pF.evaluate(h => { window.location.hash = h; }, m[1] as string);
+  out(`\n######## fypair: NORMAL build alone on :7457, ready=${upF.ready}; the pairing code lives 2 minutes`);
+  const cenv = { ...process.env, PATH: `${BIN}:/usr/bin:/bin`, HOME: join(U, 'userhome'), FY_HOME: process.env.UT_HOME ?? join(U, 'home'), FY_URL: 'http://127.0.0.1:7457', FY_RELAY_DIRECTORY_ORIGIN: 'off', LANG: 'C.UTF-8' } as Record<string, string>;
+  const mintLink = async (args: string[]): Promise<{ hash: string; words: string; child: ReturnType<typeof Bun.spawn> }> => {
+    const child = Bun.spawn([join(cbVar, 'fy'), 'pair', ...args], { env: cenv, stdout: 'pipe', stderr: 'pipe' });
+    let seen = ''; const reader = (child.stdout as ReadableStream<Uint8Array>).getReader(); const until = Date.now() + 25_000;
+    while (Date.now() < until && !/#v1[^\s]*/.test(seen)) { const r = await Promise.race([reader.read(), sleep(3000).then(() => ({ value: undefined, done: false }))]); if (r.done) break; if (r.value !== undefined) seen += new TextDecoder().decode(r.value); }
+    const m = seen.match(/https?:\/\/\S+#(v1[^\s]*)/);
+    return { hash: m === null ? '' : (m[1] as string), words: seen.replace(/\s+/g, ' ').replace(/#v1\S*/g, '#<link>').slice(0, 300), child };
+  };
+  const connect = async (label: string, hash: string, shotName: string): Promise<string> => {
+    const pg = await newDevice(NEW, 'phone', label);
+    await pg.goto(`${NEW}/pair`);
+    await pg.evaluate(h => { window.location.hash = h; }, hash);
     await sleep(1500);
-    await look(pF, 'F1 the `fy pair --phone` link opened at the NEW address', 'H1-fypair-link');
-    const cb = pF.getByRole('button', { name: 'Connect', exact: true });
-    if ((await cb.count()) > 0) { await cb.click().catch(() => undefined); await sleep(7000); await look(pF, 'F2 after Connect', 'H2-fypair-connected'); }
-    let off = false; try { await pF.locator('[data-first-passkey-offer]').waitFor({ timeout: 8000 }); off = true; } catch { /* no */ }
-    out(`  F3 offered a passkey at once: ${off}`);
-    if (off) await press(pF, /add a passkey now/i, 'F4 pressed Add a passkey now', 'H3-fypair-passkey');
-  } else out('  no link in the CLI output');
-  child.kill();
+    const cb = pg.getByRole('button', { name: 'Connect', exact: true });
+    if ((await cb.count()) === 0) return `no Connect button: ${await text(pg)}`;
+    await cb.click().catch(() => undefined);
+    await sleep(6000);
+    await pg.screenshot({ path: join(shots, `${shotName}.png`) }).catch(() => undefined);
+    return (await text(pg)).slice(0, 260);
+  };
+  const trial = async (label: string, args: string[], how: 'running' | 'ended' | 'second-mint'): Promise<void> => {
+    const t0 = Date.now();
+    const a = await mintLink(args);
+    if (a.hash === '') { out(`  ${label}: no link printed: ${a.words}`); a.child.kill(); return; }
+    if (how === 'ended') { a.child.kill(); await sleep(1500); }
+    if (how === 'second-mint') { const b = await mintLink(['--no-wait', '--phone']); b.child.kill(); await sleep(500); }
+    const r = await connect(label, a.hash, `I-${label}`);
+    out(`  ${label} (${how}, ${Math.round((Date.now() - t0) / 1000)} s after the command started): the page says: ${r}`);
+    a.child.kill();
+  };
+  out('  the CLI says: ' + (await mintLink(['--phone'])).words);
+  for (let i = 1; i <= 3; i++) await trial(`running-${i}`, ['--phone'], 'running');
+  for (let i = 1; i <= 3; i++) await trial(`nowait-${i}`, ['--phone', '--no-wait'], 'running');
+  await trial('ended-1', ['--phone'], 'ended');
+  await trial('second-mint-1', ['--phone', '--no-wait'], 'second-mint');
+  await trial('plain-running-1', [], 'running');
   out(`\npage console problems (${logs.length}): ${logs.slice(0, 12).join(' | ')}`);
   await browser.close();
   await stopDaemon('SIGTERM').catch(() => undefined);
