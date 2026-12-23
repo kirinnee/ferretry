@@ -1,0 +1,316 @@
+/**
+ * AUTO LIVE over the real daemon half: the real routes, the real Conversation reader over a transcript file, the daemon's own
+ * `usage-live` job and the event it publishes, and the app's own loop (`PacedLoop`, `fetchContext`) reading through a client that
+ * hears that event. Only the carrier between them is a few lines (the same as held-reads-real-daemon.test.ts).
+ *
+ * What is asked: nobody looking, nothing said; a page read starts the look; one more line in the transcript is ONE empty event
+ * (no id, strict), never more than one per 2.5 s; the open page shows the new line within 3 s of it; with the event feed cut the
+ * timer shows it instead; the look ends 90 s after the last page read.
+ */
+import { describe, expect, test } from 'bun:test';
+import type { FerretId, AccountingTranscriptBytes as HarnessTranscriptBytes } from '@ferretry/core-ferrets/contract';
+import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
+import { FakeMailbox } from '@ferretry/core-mailbox/contract/testing';
+import { FakeVault } from '@ferretry/core-vault/contract/testing';
+import { fixedClock, testHost } from '@ferretry/kernel/testing';
+import type { PluginConditionalAnswer, PluginConditionalInit } from '@ferretry/kernel/manifest';
+import conversation from '@ferretry/plugin-conversation/daemon';
+import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
+import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
+import { instantFromEpochMs } from '@ferretry/std';
+import { FiguresChanged } from '../../contract/index.ts';
+import usage from '../../daemon/index.ts';
+import { CONNECTED_FALLBACK_MS, type LoopClock, PacedLoop, listenFor } from '../../app/features/live/paced-loop.ts';
+import { fetchContext } from '../../app/features/context/context-api.ts';
+import { fetchPack } from '../../app/features/time/time-api.ts';
+import { DaemonCallError, type UsageClient } from '../../app/shell.ts';
+
+const stamp = (n: number) => instantFromEpochMs(Date.UTC(2026, 11, 20, 9) + n * 1_000);
+
+const CLAUDE_USAGE = (write: number, read: number) => ({
+  input_tokens: 10,
+  output_tokens: 20,
+  cache_read_input_tokens: read,
+  cache_creation_input_tokens: write,
+  cache_creation: { ephemeral_5m_input_tokens: write, ephemeral_1h_input_tokens: 0 },
+});
+const claude = (n: number, type: string, message: object, extra: object = {}) => ({
+  type,
+  uuid: `${type}-${String(n)}`,
+  sessionId: 'invented-claude',
+  timestamp: stamp(n),
+  message,
+  ...extra,
+});
+const assistant = (n: number, id: string, content: object[], write = 0, read = 4_000) =>
+  claude(n, 'assistant', {
+    id,
+    model: 'claude-sonnet-5-5',
+    role: 'assistant',
+    type: 'message',
+    content,
+    usage: CLAUDE_USAGE(write, read),
+  });
+const user = (n: number, content: string | object[], extra: object = {}) =>
+  claude(n, 'user', { role: 'user', content }, extra);
+
+const RECORDS = [
+  user(0, 'Invented private brief.'),
+  assistant(2, 'req-1', [{ type: 'text', text: 'Invented reply.' }], 4_000, 0),
+  user(10, 'Invented follow-up.'),
+  assistant(12, 'req-2', [{ type: 'text', text: 'Invented reply.' }], 0, 4_000),
+];
+
+const CATALOGS: readonly ModelPriceCatalog[] = [
+  {
+    id: 'anthropic',
+    claude: {
+      models: [
+        {
+          id: 'claude-sonnet-5-5',
+          price: {
+            provider: 'anthropic',
+            input: 3,
+            output: 15,
+            cacheRead: 0.3,
+            cacheWrite5m: 3.75,
+            cacheWrite1h: 6,
+            source: 'https://prices.example.test/catalog',
+            verified: '2026-01-01',
+          },
+        },
+      ],
+    },
+  },
+  {
+    id: 'openai',
+    codex: {
+      models: [
+        {
+          id: 'gpt-6.2-sol',
+          price: {
+            provider: 'openai',
+            input: 1,
+            output: 8,
+            cacheRead: 0.1,
+            reasoning: 8,
+            source: 'https://prices.example.test/catalog',
+            verified: '2026-01-01',
+          },
+        },
+      ],
+    },
+  },
+];
+
+async function boot() {
+  const fake = new FakeFerrets();
+  const id = ferretId('lead');
+  const lines: object[] = [...RECORDS];
+  const encode = () => new TextEncoder().encode(`${lines.map(r => JSON.stringify(r)).join('\n')}\n`);
+  fake.add({ id, harness: 'claude-code', state: 'stopped', login: 'work', createdAt: stamp(0) });
+  const ferrets = Object.assign(fake, {
+    harness: async (_id: FerretId) =>
+      ({
+        transcriptBytes: async (): Promise<HarnessTranscriptBytes | undefined> => {
+          // A handle on a FILE: what it reads and how big it is are the file's now, as a real one's are (the reader keeps a
+          // handle it has opened, so a handle that froze its bytes would show a transcript that never grows).
+          const now = () => encode();
+          return {
+            format: 'claude',
+            file: 'invented-file-lead',
+            size: now().length,
+            mtimeMs: 1,
+            ownerCreatedAt: stamp(0),
+            spendFromOffset: 0,
+            read: async (offset: number, length: number) => now().slice(offset, offset + length),
+            stat: async () => ({ size: now().length, mtimeMs: now().length }),
+            close: async () => undefined,
+          };
+        },
+      }) as never,
+  });
+  const logins = fakeLogins([sampleLogin('work')]);
+  logins.setModelPrices(CATALOGS);
+  const clock = fixedClock(stamp(1_000));
+  const h = await testHost({
+    plugins: [conversation, usage],
+    clock,
+    fakes: { ferrets, logins, vault: new FakeVault(), asks: new StubAsksV2(), mailbox: new FakeMailbox() },
+  });
+  return { h, clock, append: (...more: object[]) => void lines.push(...more) };
+}
+
+/** What the page's client does against this daemon: the route's own answer, and every read as it was sent. */
+function carrier(h: Awaited<ReturnType<typeof boot>>['h']) {
+  const sent: {
+    readonly route: string;
+    readonly kind: 'conditional' | 'call';
+    readonly tag: string | undefined;
+    readonly status: number;
+  }[] = [];
+  const pathOf = (route: string, params: Readonly<Record<string, string>>): string =>
+    route.slice(route.indexOf(' ') + 1).replace(/:(\w+)/gu, (_, name: string) => params[name] ?? '');
+  const client = {
+    call: (async (route: string, init: { params?: Record<string, string>; query?: Record<string, string> } = {}) => {
+      const answer = await h.request('GET', pathOf(route, init.params ?? {}), { query: init.query ?? {} });
+      sent.push({ route, kind: 'call', tag: undefined, status: answer.status });
+      if (answer.status !== 200) throw new DaemonCallError(answer.status, 'refused', answer.body);
+      return answer.json();
+    }) as UsageClient['call'],
+    conditional: async (
+      route: string,
+      params: Readonly<Record<string, string>>,
+      init: PluginConditionalInit = {},
+    ): Promise<PluginConditionalAnswer> => {
+      const answer = await h.request('GET', pathOf(route, params), {
+        query: init.query ?? {},
+        ...(init.ifNoneMatch === undefined ? {} : { headers: { 'if-none-match': init.ifNoneMatch } }),
+      });
+      sent.push({ route, kind: 'conditional', tag: init.ifNoneMatch, status: answer.status });
+      const etag = answer.headers.get('etag');
+      if (answer.status === 304) return { status: 304, ...(etag === undefined ? {} : { etag }) };
+      if (answer.status !== 200) throw new DaemonCallError(answer.status, 'refused', answer.body);
+      return { status: 200, ...(etag === undefined ? {} : { etag }), body: answer.json() };
+    },
+  } as unknown as UsageClient;
+  return { client, sent };
+}
+
+const MORE = [
+  user(300, 'One more line.'),
+  assistant(302, 'req-3', [{ type: 'text', text: 'One more reply.' }], 0, 8_000),
+];
+const MORE_STILL = [user(400, 'And one more.'), assistant(402, 'req-4', [{ type: 'text', text: 'Reply.' }], 0, 9_000)];
+
+const said = (h: Awaited<ReturnType<typeof boot>>['h']) =>
+  h.published.filter(each => each.event === 'usage.figures-changed');
+
+describe('the usage figures event over the real daemon half', () => {
+  test('nobody looking: the job says nothing; a page read starts the look, one more line is one empty event, at most one per 2.5 s', async () => {
+    const { h, clock, append } = await boot();
+    const { client } = carrier(h);
+    await h.runJob('usage-live');
+    append(...MORE);
+    await h.runJob('usage-live');
+    expect(said(h)).toHaveLength(0);
+    // A page reads: from now on the daemon looks at that ferret's fold.
+    await fetchContext(client, 'lead', 'self', { fresh: false, press: false });
+    await h.runJob('usage-live');
+    expect(said(h)).toHaveLength(0);
+    append(...MORE_STILL);
+    await fetchContext(client, 'lead', 'self', { fresh: false, press: false });
+    await h.runJob('usage-live');
+    expect(said(h)).toHaveLength(1);
+    // The event carries no id, and the contract refuses one.
+    expect(said(h)[0]?.payload).toEqual({});
+    expect(FiguresChanged.schema.safeParse({}).success).toBe(true);
+    expect(FiguresChanged.schema.safeParse({ ferrets: ['lead'] }).success).toBe(false);
+    // Moving again within 2.5 s is not said; after 2.5 s it is, once.
+    append(user(500, 'Again.'), assistant(502, 'req-5', [{ type: 'text', text: 'Reply.' }], 0, 9_500));
+    await fetchContext(client, 'lead', 'self', { fresh: false, press: false });
+    await clock.advance(1_000);
+    await h.runJob('usage-live');
+    expect(said(h)).toHaveLength(1);
+    await clock.advance(1_600);
+    await h.runJob('usage-live');
+    expect(said(h)).toHaveLength(2);
+    await clock.advance(2_600);
+    await h.runJob('usage-live');
+    expect(said(h)).toHaveLength(2);
+    // Nobody reads for 90 s: the look ends, and what moves after is not said.
+    await clock.advance(91_000);
+    append(user(600, 'Late.'), assistant(602, 'req-6', [{ type: 'text', text: 'Reply.' }], 0, 9_900));
+    await h.runJob('usage-live');
+    await clock.advance(3_000);
+    await h.runJob('usage-live');
+    expect(said(h)).toHaveLength(2);
+    await h.stop();
+  });
+
+  test('a line added to the transcript shows on the open page within 3 s through the event; with the feed cut the timer does it', async () => {
+    for (const feedLive of [true, false]) {
+      const { h, clock, append } = await boot();
+      const { client: base } = carrier(h);
+      const listeners = new Set<() => void>();
+      let heard = 0;
+      const client = {
+        ...base,
+        subscribe: (_event: unknown, listener: () => void) => {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+        feed: { isLive: () => feedLive, subscribeLive: () => () => undefined },
+      } as unknown as UsageClient;
+      // The bus: an event the daemon published reaches every listener, as the real feed's would (only while it is live).
+      const deliver = () => {
+        const events = said(h);
+        for (; heard < events.length; heard += 1) if (feedLive) for (const listener of listeners) listener();
+      };
+      // The loop's time is the daemon's clock, driven by the test.
+      const timers: { due: number; run: () => void }[] = [];
+      const loopClock: LoopClock = {
+        now: () => clock.nowMs(),
+        setTimer: (run, delay) => {
+          const timer = { due: clock.nowMs() + delay, run };
+          timers.push(timer);
+          return timer;
+        },
+        clearTimer: timer => void timers.splice(timers.indexOf(timer as (typeof timers)[number]), 1),
+      };
+      const shown: { analysis: Awaited<ReturnType<typeof fetchContext>>['value'] }[] = [];
+      const page = new PacedLoop({
+        fallbackMs: () => (feedLive ? CONNECTED_FALLBACK_MS : 5_000),
+        clock: loopClock,
+        read: async signal => {
+          const { value, unchanged } = await fetchContext(
+            client,
+            'lead',
+            'self',
+            { fresh: false, press: false },
+            signal,
+          );
+          shown.push({ analysis: value });
+          return { changed: !unchanged };
+        },
+      });
+      page.start();
+      const stopListening = listenFor(client, page);
+      const wind = async (ms: number) => {
+        const end = clock.nowMs() + ms;
+        for (;;) {
+          timers.sort((a, b) => a.due - b.due);
+          const next = timers[0];
+          const step =
+            next === undefined || next.due > end ? end - clock.nowMs() : Math.max(0, next.due - clock.nowMs());
+          await clock.advance(step);
+          await h.runJob('usage-live');
+          deliver();
+          for (let n = 0; n < 8; n += 1) await Promise.resolve();
+          if (next === undefined || next.due > end) break;
+          timers.splice(timers.indexOf(next), 1);
+          next.run();
+          for (let n = 0; n < 20; n += 1) await new Promise<void>(resolve => setImmediate(resolve));
+        }
+      };
+      // The page settles on its numbers (three whole reads at most), then a line is added.
+      await wind(1_000);
+      const before = JSON.stringify(shown.at(-1)?.analysis.kpis);
+      const startedAt = clock.nowMs();
+      append(...MORE);
+      let seenAt: number | undefined;
+      for (let at = 0; at < 70_000 && seenAt === undefined; at += 500) {
+        await wind(500);
+        if (JSON.stringify(shown.at(-1)?.analysis.kpis) !== before) seenAt = clock.nowMs() - startedAt;
+      }
+      expect(seenAt).toBeDefined();
+      // Through the event: within 3 s. With the feed cut: the timer's 5 s rhythm shows it.
+      if (feedLive) expect(seenAt ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(3_000);
+      else expect(seenAt ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(6_000);
+      stopListening();
+      page.stop();
+      await h.stop();
+    }
+  });
+});
