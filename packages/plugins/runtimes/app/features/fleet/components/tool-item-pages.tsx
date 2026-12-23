@@ -12,7 +12,7 @@ import type { HarnessKey } from '@ferretry/core-ferrets/contract';
 import { ITEM_NAME_PATTERN, type ComponentKind, type ComponentView } from '../../../../contract/index.ts';
 import { harnessName, supportedHarnessKeys } from '../../../../contract/harness-words.ts';
 import type { RuntimesClient } from '../../../lib/client.ts';
-import { configErrorCode, readConfigFile, reasonOf, removeConfigFile } from '../../../lib/config-files.ts';
+import { noSuchFile, nothingThere, readConfigFile, reasonOf, removeConfigFile } from '../../../lib/config-files.ts';
 import { Button, SelectBox } from '../../../ui.ts';
 import type { FileEditorProps } from '../profiles/profile-editor.tsx';
 import { CatalogNote, Hint, LinkRow, PageHead, RowList } from './catalog-ui.tsx';
@@ -47,14 +47,10 @@ function toolItemNameProblem(name: string, kind: ComponentKind, existing: readon
   return undefined;
 }
 
-/** What the machine answers for a file no plugin that is on declares: a tool that is switched off has no items. */
-const NO_SUCH_FILE = 'bad_request';
-
 /**
  * Why a new item cannot have this name, read from the machine, or `undefined` when it is free. A name is taken for BOTH tools,
- * because a profile names an item without its tool; and it is taken by a file somebody made since the list was read, by one that
- * waits for the owner, and by one whose removal waits (it is off the disk and still in effect). A question the machine did not
- * answer THROWS: that is not a free name.
+ * because a profile names an item without its tool. It is free only where the machine says that nothing is there, or that the
+ * tool is switched off (it has no items then). A question the machine did not answer THROWS: that is not a free name.
  */
 async function nameTaken(client: RuntimesClient, kind: ToolItemKind, name: string): Promise<string | undefined> {
   const answers = await Promise.all(
@@ -62,10 +58,12 @@ async function nameTaken(client: RuntimesClient, kind: ToolItemKind, name: strin
       try {
         const file = await readConfigFile(client, toolItemPath(key, kind, name));
         if (file.exists) return `You already have one called ${name}, for ${harnessName(key)}.`;
-        if (file.state !== 'pending') return undefined;
-        return `${name}, for ${harnessName(key)}, still waits to be deleted. Confirm that first, or choose another name.`;
+        if (nothingThere(file)) return undefined;
+        return file.state === 'pending'
+          ? `${name}, for ${harnessName(key)}, still waits to be deleted. Confirm that first, or choose another name.`
+          : `${name}, for ${harnessName(key)}, is there but cannot be read. Choose another name.`;
       } catch (cause) {
-        if (configErrorCode(cause) === NO_SUCH_FILE) return undefined;
+        if (noSuchFile(cause)) return undefined;
         throw cause;
       }
     }),
