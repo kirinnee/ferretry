@@ -105,6 +105,13 @@ describe('the catalogue’s collaborators over the fleet folder', () => {
 
     await expect(deps.ids()).rejects.toThrow(/ids\.json is missing .* originals beside it \(\.fy-fleet-backup-0000\)/u);
 
+    // A manifest that cannot be read is no proof that no runtime was named: refused too.
+    await writeFile(join(directory, 'manifest.json'), 'not json');
+    await expect(deps.ids()).rejects.toThrow(/ids\.json is missing/u);
+    await writeFile(
+      join(directory, 'manifest.json'),
+      JSON.stringify({ version: 1, runtimes: [{ id: 'a'.repeat(22), name: 'main' }], accounts: [] }),
+    );
     // Without an original beside it, or with a fleet that names no runtime, there is nothing to put back: absent is absent.
     await rm(join(directory, '.fy-fleet-backup-0000'));
     expect(await deps.ids()).toBeUndefined();

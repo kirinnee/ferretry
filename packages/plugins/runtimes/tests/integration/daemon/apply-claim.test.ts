@@ -651,6 +651,37 @@ describe('a claim whose process has ended', () => {
     }
   });
 
+  it('leaves a dead claim as it is, and refuses, when the disk will not let it look at the token file', async () => {
+    const world = await fleetWorld();
+    const dead = await world.claimFor(manifestOf(world.fleet), 50, 'killed-run').acquire();
+    const broken = faulting(world.disk, async (call, args) => {
+      if (call === 'lstat' && String(args[0]).includes('/claim-')) throw new Error('the disk refused the look');
+    });
+    const taker = applyClaimFor(broken, manifestOf(world.fleet), {
+      now: () => 0,
+      sleep: async () => undefined,
+      waitMs: 0,
+      run: 'next-run',
+      graceMs: 0,
+    });
+
+    await expect(taker.acquire()).rejects.toThrow(/another fleet apply holds|could not be read/u);
+
+    expect(await readdir(lockOf(world.fleet))).toEqual([`claim-${dead}.json`]);
+    expect(world.reaped).toEqual([]);
+  });
+
+  it('two releases of one claim at once both finish, and the lock is gone after them', async () => {
+    const world = await fleetWorld();
+    const holder = world.claimFor(manifestOf(world.fleet), 50, 'live-run');
+    const token = await holder.acquire();
+
+    const both = await Promise.all([holder.release(token), holder.release(token)]);
+
+    expect(both.filter(left => left !== undefined).length).toBeLessThanOrEqual(1);
+    expect((await readdir(world.fleet)).filter(name => name.startsWith('.fy-fleet-apply'))).toEqual([]);
+  });
+
   it("leaves a malformed lock exactly as it is: a link at the name, and a link as the claim's token file", async () => {
     const world = await fleetWorld();
     await mkdir(join(world.fleet, 'elsewhere'));
