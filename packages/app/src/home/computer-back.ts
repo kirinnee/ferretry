@@ -38,9 +38,16 @@ export function useComputerBack(again: (before: number) => void, now: () => numb
   }, [online]);
 }
 
+/** An answer up to this old is still "now": a tab looked away from for a moment is not asked about again before it may say "nothing". */
+export const ANSWERED_NOW_MS = 10_000;
+
+/** Whether what was read at `lastReadAt` may still be called known NOW when a place is shown again; an older answer waits for its fresh read. */
+export const answeredNow = (lastReadAt: number | undefined, now: number): boolean =>
+  lastReadAt !== undefined && now - lastReadAt <= ANSWERED_NOW_MS;
+
 /**
  * Whether a place must read after the computer came back: it never read well (`undefined`: nothing answered yet, or the last read
  * failed), or what it holds was read before `before`, so a change may have been missed while the feed was down.
  */
 export const staleAfterGap = (lastReadAt: number | undefined, before: number): boolean =>
-  lastReadAt === undefined || lastReadAt < before;
+  lastReadAt === undefined || lastReadAt <= before;

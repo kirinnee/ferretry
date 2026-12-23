@@ -213,3 +213,42 @@ describe('logins are never "all signed in" on an old answer', () => {
     later = 0;
   });
 });
+
+describe('logins read before the page was left are not today’s answer', () => {
+  it('coming back to the page is "checking" until the fresh read is in', async () => {
+    let release: () => void = () => undefined;
+    let held = false;
+    const client = {
+      call: async () => {
+        if (held) await new Promise<void>(resolve => (release = resolve));
+        return loginList(login({ id: 'a' }));
+      },
+    } as never;
+    const store = new HomeLogins(client, env, undefined);
+    const Total = () => {
+      const { count, reading } = useNeedsTotal();
+      return <p data-total>{`${String(count)}|${reading ? 'reading' : 'sure'}`}</p>;
+    };
+    const page = (
+      <NeedsBoard>
+        <HomeSignedOutPanel client={client} store={store} />
+        <HomePausedPanel client={client} store={store} />
+        <Total />
+      </NeedsBoard>
+    );
+    const first = await mount(page);
+    await settle();
+    expect(first.container.querySelector('[data-total]')?.textContent).toBe('0|sure');
+    await first.unmount();
+    held = true;
+    later = 3_600_000;
+    const second = await mount(page);
+    await settle();
+    expect(second.container.querySelector('[data-total]')?.textContent).toBe('0|reading');
+    release();
+    await settle();
+    expect(second.container.querySelector('[data-total]')?.textContent).toBe('0|sure');
+    await second.unmount();
+    later = 0;
+  });
+});

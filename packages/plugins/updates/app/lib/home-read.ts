@@ -19,8 +19,8 @@ import {
 export type UpdatesHomeRead =
   | { readonly kind: 'reading' }
   | { readonly kind: 'failed' }
-  /** `newestFailed`: the read after this one failed, so it is old: the line may stand, "up to date" may not be said. */
-  | { readonly kind: 'ok'; readonly view: DaemonUpdateView; readonly newestFailed?: true };
+  /** `checking`: from before the page was left, and its fresh read is still out. `newestFailed`: the read after this one failed, so it is old: the line may stand, "up to date" may not be said. */
+  | { readonly kind: 'ok'; readonly view: DaemonUpdateView; readonly newestFailed?: true; readonly checking?: true };
 
 export interface UpdatesHomeStore {
   readonly subscribe: (listener: () => void) => () => void;
@@ -55,7 +55,7 @@ export function createUpdatesHomeStore(client: PluginClient): UpdatesHomeStore {
       if (live) set({ kind: 'ok', view });
     } catch {
       if (live && held.kind !== 'ok') set(FAILED);
-      else if (live && held.kind === 'ok' && held.newestFailed !== true) set({ ...held, newestFailed: true });
+      else if (live && held.kind === 'ok') set({ kind: 'ok', view: held.view, newestFailed: true });
     } finally {
       inFlight = false;
       if (again && live) {
@@ -76,6 +76,8 @@ export function createUpdatesHomeStore(client: PluginClient): UpdatesHomeStore {
           live = false;
           offAvailable();
           offFinished();
+          // Nobody listens from here on: the next to draw this waits for a fresh read before it may say "up to date".
+          if (held.kind === 'ok') held = { ...held, checking: true };
         };
       }
       return () => {

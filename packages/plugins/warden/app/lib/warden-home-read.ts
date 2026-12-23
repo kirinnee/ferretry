@@ -9,7 +9,8 @@
  */
 
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { staleAfterGap, useComputerBack } from '@ferretry/app';
+import { answeredNow, staleAfterGap, useComputerBack } from '@ferretry/app';
+import { whenBackOnScreen } from '@ferretry/app/ui';
 import { useSyncExternalStore } from 'react';
 import type { WardenStatusView } from '../wire.ts';
 import { every as repeatEvery } from './every.ts';
@@ -19,7 +20,8 @@ import { wardenClientOf } from './warden-client.ts';
 export type WardenHomeRead =
   | { readonly kind: 'reading' }
   | { readonly kind: 'failed' }
-  | { readonly kind: 'ok'; readonly status: WardenStatusView; readonly newestFailed?: true };
+  /** `checking`: from before the page was left or hidden, and its fresh poll is still out. */
+  | { readonly kind: 'ok'; readonly status: WardenStatusView; readonly newestFailed?: true; readonly checking?: true };
 
 export interface WardenHomeStore {
   readonly subscribe: (listener: () => void) => () => void;
@@ -32,6 +34,8 @@ export interface WardenHomeOptions {
   readonly pollMs?: number;
   readonly isHidden?: () => boolean;
   readonly every?: (run: () => void, ms: number) => () => void;
+  /** Tells when the tab is looked at again. */
+  readonly whenShown?: (listener: () => void) => () => void;
 }
 
 /** A sweep changes on the warden's own schedule, minutes apart: a minute between reads keeps an idle page quiet. */
@@ -43,11 +47,18 @@ export const WARDEN_HOME_FAILED_AFTER = 2;
 const READING: WardenHomeRead = { kind: 'reading' };
 const FAILED: WardenHomeRead = { kind: 'failed' };
 
+const documentShown = (listener: () => void): (() => void) =>
+  typeof document === 'undefined' ? () => undefined : whenBackOnScreen(document)(listener);
 const documentHidden = (): boolean => typeof document !== 'undefined' && document.hidden;
 
 export function createWardenHomeStore(
   client: PluginClient,
-  { pollMs = WARDEN_HOME_POLL_MS, isHidden = documentHidden, every = repeatEvery }: WardenHomeOptions = {},
+  {
+    pollMs = WARDEN_HOME_POLL_MS,
+    isHidden = documentHidden,
+    every = repeatEvery,
+    whenShown = documentShown,
+  }: WardenHomeOptions = {},
 ): WardenHomeStore {
   const listeners = new Set<() => void>();
   let held: WardenHomeRead = READING;
@@ -75,8 +86,9 @@ export function createWardenHomeStore(
     } catch {
       failures += 1;
       if (live && held.kind !== 'ok') set(FAILED);
-      else if (live && held.kind === 'ok' && held.newestFailed !== true && failures >= WARDEN_HOME_FAILED_AFTER)
-        set({ ...held, newestFailed: true });
+      // An answer already in doubt needs no second failure.
+      else if (live && held.kind === 'ok' && (held.checking === true || failures >= WARDEN_HOME_FAILED_AFTER))
+        set({ kind: 'ok', status: held.status, newestFailed: true });
     } finally {
       inFlight = false;
       if (again && live) {
@@ -93,9 +105,18 @@ export function createWardenHomeStore(
         live = true;
         void poll();
         const cancel = every(() => void poll(), pollMs);
+        // No poll is made while the tab is hidden, so the moment it is shown again is when the next one is due.
+        const offShown = whenShown(() => {
+          if (answeredNow(lastOkAt, Date.now())) return;
+          if (held.kind === 'ok') set({ ...held, checking: true });
+          void poll();
+        });
         stop = () => {
           live = false;
           cancel();
+          offShown();
+          // Nobody listens from here on: the next to draw this waits for a fresh poll before it may say "nothing".
+          if (held.kind === 'ok') held = { ...held, checking: true };
         };
       }
       return () => {

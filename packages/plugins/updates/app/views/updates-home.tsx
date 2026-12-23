@@ -27,9 +27,11 @@ export const createNeedsPanel = (client: PluginClient) =>
           ? { failed: 'updates' }
           : read.newestFailed === true
             ? { failed: 'updates', drawn: need === undefined ? 0 : 1 }
-            : need === undefined
-              ? 0
-              : 1,
+            : read.checking === true
+              ? { reading: true, drawn: need === undefined ? 0 : 1 }
+              : need === undefined
+                ? 0
+                : 1,
     );
     if (need === undefined) return null;
     return (

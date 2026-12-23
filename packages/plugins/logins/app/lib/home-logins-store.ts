@@ -7,6 +7,7 @@
  * panel to leave stops the subscriptions. A failed read keeps the last good list but says so (`newestFailed`): the list may stand, the all-clear may not.
  */
 import {
+  answeredNow,
   browserListRefreshEnvironment,
   ListRefresh,
   type ListRefreshEnvironment,
@@ -24,8 +25,11 @@ export type HomeLoginsClient = Pick<PluginClient, 'call'> & Partial<Pick<PluginC
 /** What the first page knows of the logins: not yet, the list, or that it could not be read. */
 export type HomeLoginsRead =
   | { readonly kind: 'reading' }
-  /** `newestFailed`: the read after this list failed, so the list is old and may be missing a change: lines may stay, an all-clear may not. */
-  | { readonly kind: 'ready'; readonly list: LoginList; readonly newestFailed?: true }
+  /**
+   * `checking`: the list is from before the page was left or hidden, and its fresh read is still out.
+   * `newestFailed`: the read after this list failed, so the list is old and may be missing a change: lines may stay, an all-clear may not.
+   */
+  | { readonly kind: 'ready'; readonly list: LoginList; readonly newestFailed?: true; readonly checking?: true }
   | { readonly kind: 'failed' };
 
 /** The shortest gap between two reads: events that arrive together are one read. */
@@ -93,7 +97,12 @@ export class HomeLogins {
     const stops = [
       this.client.subscribe?.(LoginChanged, again),
       this.client.subscribe?.(LoginSignedIn, again),
-      this.doc === undefined ? undefined : whenBackOnScreen(this.doc)(again),
+      this.doc === undefined
+        ? undefined
+        : whenBackOnScreen(this.doc)(() => {
+            if (!answeredNow(this.#lastOkAt, Date.now())) this.#doubt();
+            again();
+          }),
     ];
     this.#stops = stops.filter((stop): stop is () => void => stop !== undefined);
   }
@@ -101,6 +110,12 @@ export class HomeLogins {
   #stop(): void {
     for (const stop of this.#stops) stop();
     this.#stops = [];
+    // Nobody listens from here on: whoever draws this list next waits for a fresh read before it may say "nothing".
+    this.#doubt();
+  }
+
+  #doubt(): void {
+    if (this.#read.kind === 'ready' && this.#read.checking !== true) this.#set({ ...this.#read, checking: true });
   }
 
   async #load(): Promise<void> {
@@ -111,7 +126,7 @@ export class HomeLogins {
       this.#set({ kind: 'ready', list });
     } catch {
       if (this.#read.kind !== 'ready') this.#set({ kind: 'failed' });
-      else if (this.#read.newestFailed !== true) this.#set({ ...this.#read, newestFailed: true });
+      else this.#set({ kind: 'ready', list: this.#read.list, newestFailed: true });
     }
   }
 

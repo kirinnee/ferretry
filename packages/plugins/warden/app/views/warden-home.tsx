@@ -37,8 +37,14 @@ export function wardenNeedsAnswer(read: WardenHomeRead, drawn: number): NeedsAns
   if (read.kind === 'failed') return { failed: 'ferret checks' };
   const asks = wardenWaitingNotices(read.status).length;
   const sure = read.newestFailed !== true && read.status.notices !== undefined;
-  if (sure && asks === 0) return drawn;
-  return { ...(sure ? {} : { failed: 'ferret checks' }), drawn, ...(asks === 0 ? {} : { asks }) };
+  const checking = sure && read.checking === true;
+  if (sure && !checking && asks === 0) return drawn;
+  return {
+    ...(sure ? {} : { failed: 'ferret checks' }),
+    ...(checking ? { reading: true as const } : {}),
+    drawn,
+    ...(asks === 0 ? {} : { asks }),
+  };
 }
 
 export function createWardenNeedsPanel(client: PluginClient) {

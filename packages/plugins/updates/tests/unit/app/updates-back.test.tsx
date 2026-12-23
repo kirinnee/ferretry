@@ -153,3 +153,29 @@ describe('updates are never "up to date" on an old answer', () => {
     expect(store.snapshot().kind).toBe('ok');
   });
 });
+
+describe('an update answer from before the page was left', () => {
+  test('is "checking" until the fresh read is in, and failed when that read fails', async () => {
+    const p = page();
+    p.state.broken = false;
+    const store = createUpdatesHomeStore({
+      call: async () => {
+        p.state.reads += 1;
+        if (p.state.broken) throw new Error('link lost');
+        return behind();
+      },
+      subscribe: () => () => undefined,
+    } as unknown as PluginClient);
+    const leave = store.subscribe(() => undefined);
+    await settle();
+    expect(store.snapshot()).not.toHaveProperty('checking');
+    leave();
+    expect(store.snapshot()).toMatchObject({ kind: 'ok', checking: true });
+    p.state.broken = true;
+    const leaveAgain = store.subscribe(() => undefined);
+    await settle();
+    expect(store.snapshot()).toMatchObject({ kind: 'ok', newestFailed: true });
+    expect(store.snapshot()).not.toHaveProperty('checking');
+    leaveAgain();
+  });
+});

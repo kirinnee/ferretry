@@ -1,5 +1,5 @@
 import '../../../../support/app/dom.ts';
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, setSystemTime } from 'bun:test';
 import { InstantSchema } from '@ferretry/std';
 import { NeedsBoard, useNeedsTotal, type ViewPlace } from '@ferretry/app';
 import { WithViewPlace } from '@ferretry/app/testing';
@@ -589,6 +589,46 @@ describe('the new-device lines on a computer’s first page', () => {
     await until(() => failedOf(unreachable) === 'devices', 'the failure');
     expect(counted(unreachable)).toBe('0');
     await unreachable.unmount();
+  });
+
+  it('is not sure on an old list: the read after a good one failed, or the tab was hidden for an hour', async () => {
+    const { schedule, fire } = manualSchedule();
+    const inner = pool({ alpha: machine([device('old', ago(3 * DAY))]) });
+    let down = false;
+    let gate: Promise<void> | undefined;
+    const clients: NewDeviceNoticeClients = {
+      client: async connection => {
+        await gate;
+        if (down) throw new Error('unreachable');
+        return await inner.client(connection);
+      },
+    };
+    const storage = memory(seenAlpha('old'));
+    const shown = await mount(
+      <NeedsBoard>
+        <Count />
+        <NewDeviceNotices clients={clients} connections={[alpha]} now={now} schedule={schedule} storage={storage} />
+      </NeedsBoard>,
+    );
+    await until(() => counted(shown) === '0', 'the first list');
+    down = true;
+    await interact(async () => fire());
+    await until(() => failedOf(shown) === 'devices', 'the failure of the newer read');
+    down = false;
+    await interact(async () => fire());
+    await until(() => failedOf(shown) === '', 'a good read again');
+    let open: () => void = () => undefined;
+    gate = new Promise<void>(resolve => (open = resolve));
+    setSystemTime(new Date(Date.now() + 60 * MINUTE));
+    try {
+      await interact(async () => document.dispatchEvent(new Event('visibilitychange')));
+      expect(counted(shown)).toBe('reading');
+      open();
+      await until(() => counted(shown) === '0', 'the fresh list');
+    } finally {
+      setSystemTime();
+      await shown.unmount();
+    }
   });
 
   it('answers none, with no failure, when the machine REFUSES this device the list', async () => {

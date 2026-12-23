@@ -89,7 +89,7 @@ describe('staleAfterGap', () => {
   test('reads what never answered, or answered before the gap; keeps what answered after it began', () => {
     expect(staleAfterGap(undefined, 100)).toBe(true);
     expect(staleAfterGap(99, 100)).toBe(true);
-    expect(staleAfterGap(100, 100)).toBe(false);
+    expect(staleAfterGap(100, 100)).toBe(true);
     expect(staleAfterGap(500, 100)).toBe(false);
   });
 });

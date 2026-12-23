@@ -27,8 +27,8 @@
  * away is the same as before — "That was me" remembers the device as seen, "Remove it" removes it.
  */
 
-import { NeedLine, staleAfterGap, useComputerBack, useNeeds } from '@ferretry/app';
-import { Button } from '@ferretry/app/ui';
+import { answeredNow, NeedLine, staleAfterGap, useComputerBack, useNeeds } from '@ferretry/app';
+import { Button, whenBackOnScreen } from '@ferretry/app/ui';
 import { ShieldAlert } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { type PairedDevice, type PairedDevicesView, PairedDevicesViewSchema } from '../../../contract/index.ts';
@@ -93,6 +93,8 @@ function MachineNewDevices({
   const [client, setClient] = useState<PairingClient | null>(null);
   /** The first read did not work: `refused` (this device may not read it) says nothing; `failed` says it could not check. */
   const [unread, setUnread] = useState<'refused' | 'failed' | null>(null);
+  /** The list is from before the tab was hidden, and its fresh read is still out: its lines stand, but it is not sure to be all. */
+  const [checking, setChecking] = useState(false);
   /** This page's own copy of the set, so the notice works with no storage at all. */
   const [seen, setSeen] = useState<ReadonlySet<string> | null>(() => readDevicesSeen(storage, daemonId));
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -137,6 +139,7 @@ function MachineNewDevices({
           setClient(next);
           setView(answer);
           setUnread(null);
+          setChecking(false);
           // First look on this browser: everything but the recently paired is already seen. Held here
           // as well as stored, so this machine's own notice never depends on storage working.
           setSeen(previous => {
@@ -151,13 +154,21 @@ function MachineNewDevices({
           const refused = isRefusedRead(cause);
           if (refused) lastOkAt.current = Date.now();
           setUnread(refused ? 'refused' : 'failed');
+          setChecking(false);
         });
     };
     readAgain.current = read;
     read();
     const stop = schedule(read);
+    // No read is made while the tab is hidden, so the moment it is shown again is when the next one is due.
+    const offShown = whenBackOnScreen(document)(() => {
+      if (answeredNow(lastOkAt.current, Date.now())) return;
+      setChecking(true);
+      read();
+    });
     return () => {
       current = false;
+      offShown();
       stop();
     };
   }, [clients, connection, daemonId, schedule, storage]);
@@ -181,7 +192,15 @@ function MachineNewDevices({
   // Still reading until the list answers; never a number before. A refused read is none, a failed one is "could not check".
   useNeeds(
     'access.new-devices',
-    view !== null ? fresh.length : unread === null ? undefined : unread === 'refused' ? 0 : { failed: 'devices' },
+    unread === 'refused'
+      ? fresh.length
+      : unread === 'failed'
+        ? { failed: 'devices', drawn: view === null ? 0 : fresh.length }
+        : view === null
+          ? undefined
+          : checking
+            ? { reading: true, drawn: fresh.length }
+            : fresh.length,
   );
 
   const thatWasMe = (device: PairedDevice): void => {

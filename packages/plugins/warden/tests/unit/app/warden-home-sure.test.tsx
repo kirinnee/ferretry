@@ -7,10 +7,10 @@ import { NeedsBoard, useNeedsAnswers, useNeedsTotal, type ViewPlace } from '@fer
 import { ensureDom, interact, mount, WithViewPlace } from '@ferretry/app/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { InstantSchema } from '@ferretry/std';
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, setSystemTime } from 'bun:test';
 import { useState } from 'react';
 import { createWardenHomeStore, WARDEN_HOME_FAILED_AFTER } from '../../../app/lib/warden-home-read.ts';
-import { createWardenNeedsPanel } from '../../../app/views/warden-home.tsx';
+import { createWardenNeedsPanel, wardenNeedsAnswer } from '../../../app/views/warden-home.tsx';
 import { wardenFlag, wardenStatus } from '../../support/app/warden.ts';
 
 ensureDom();
@@ -188,5 +188,58 @@ describe('the Warden when the computer comes back', () => {
     await settle();
     expect(client.calls.length).toBe(1);
     await view.unmount();
+  });
+});
+
+describe('a Warden answer from before the page was left or hidden', () => {
+  const quiet = () => ({ ...wardenStatus({}), notices: [], flags: [], held: [] });
+
+  it('is "checking" for the next to draw it, and one failed poll is enough to say so', async () => {
+    let down = false;
+    const store = createWardenHomeStore(
+      clientOf(() => {
+        if (down) throw new Error('x');
+        return quiet();
+      }),
+      { every: manual().every, whenShown: () => () => undefined },
+    );
+    const leave = store.subscribe(() => undefined);
+    await settle();
+    expect(store.snapshot()).not.toHaveProperty('checking');
+    leave();
+    expect(wardenNeedsAnswer(store.snapshot(), 0)).toEqual({ reading: true, drawn: 0 });
+    down = true;
+    const leaveAgain = store.subscribe(() => undefined);
+    await settle();
+    expect(wardenNeedsAnswer(store.snapshot(), 0)).toEqual({ failed: 'ferret checks', drawn: 0 });
+    leaveAgain();
+  });
+
+  it('a tab shown again polls at once, not at the next minute; a glance away does not', async () => {
+    let show: () => void = () => undefined;
+    const client = clientOf(quiet);
+    const store = createWardenHomeStore(client, {
+      every: manual().every,
+      whenShown: listener => {
+        show = listener;
+        return () => undefined;
+      },
+    });
+    const leave = store.subscribe(() => undefined);
+    await settle();
+    show();
+    await settle();
+    expect(client.calls).toHaveLength(1);
+    setSystemTime(new Date(Date.now() + 3_600_000));
+    try {
+      show();
+      expect(store.snapshot()).toMatchObject({ checking: true });
+      await settle();
+      expect(client.calls).toHaveLength(2);
+      expect(wardenNeedsAnswer(store.snapshot(), 0)).toBe(0);
+    } finally {
+      setSystemTime();
+      leave();
+    }
   });
 });

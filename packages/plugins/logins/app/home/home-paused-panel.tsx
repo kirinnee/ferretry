@@ -31,7 +31,9 @@ export function HomePausedPanel({
         ? { failed: 'limits' }
         : read.newestFailed === true
           ? { failed: 'limits', drawn: lines.length }
-          : lines.length,
+          : read.checking === true
+            ? { reading: true, drawn: lines.length }
+            : lines.length,
   );
   if (read.kind !== 'ready') return null;
   const daemon = daemonOfClient(client);

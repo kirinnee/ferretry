@@ -27,7 +27,9 @@ export function HomeSignedOutPanel({
         ? { failed: 'sign-ins' }
         : read.newestFailed === true
           ? { failed: 'sign-ins', drawn: lines.length }
-          : lines.length,
+          : read.checking === true
+            ? { reading: true, drawn: lines.length }
+            : lines.length,
   );
   if (read.kind !== 'ready') return null;
   const to = daemon === undefined ? undefined : daemonSettingsHref(daemon, 'logins', 'logins');
