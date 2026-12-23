@@ -46,7 +46,12 @@ export const repoFileEntryWord = (entry: Pick<RepoFileEntry, 'kind' | 'label'>):
   const event = /^hooks\.([A-Za-z]+)/u.exec(place)?.[1];
   const moment = event === undefined ? undefined : HOOK_MOMENT[event];
   if (moment === undefined) return REPO_FILE_KIND_WORD.hook;
-  if (event === 'PreToolUse' && matcher === 'Bash') return 'Runs a command before each Bash command';
+  if ((event === 'PreToolUse' || event === 'PostToolUse') && matcher !== undefined) {
+    const when = event === 'PreToolUse' ? 'before' : 'after';
+    return matcher === 'Bash'
+      ? `Runs a command ${when} each Bash command`
+      : `Runs a command ${when} each ${matcher} call`;
+  }
   return `Runs a command ${moment}`;
 };
 

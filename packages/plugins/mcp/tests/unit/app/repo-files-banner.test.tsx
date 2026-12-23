@@ -158,6 +158,12 @@ describe('the repository-files banner', () => {
     expect(repoFileEntryWord({ kind: 'hook', label: 'hooks.PreToolUse[0] · Bash' })).toBe(
       'Runs a command before each Bash command',
     );
+    expect(repoFileEntryWord({ kind: 'hook', label: 'hooks.PreToolUse[0] · Edit' })).toBe(
+      'Runs a command before each Edit call',
+    );
+    expect(repoFileEntryWord({ kind: 'hook', label: 'hooks.PostToolUse[0] · Bash' })).toBe(
+      'Runs a command after each Bash command',
+    );
     expect(repoFileEntryWord({ kind: 'hook', label: 'hooks.Stop[0].hooks[0]' })).toBe(
       'Runs a command when it finishes',
     );
