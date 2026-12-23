@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { ENGINE_HOSTS, VoiceEngineViewSchema } from '../../../contract/index.ts';
+import { ENGINE_HOSTS, VoiceEngineError, VoiceEngineViewSchema } from '../../../contract/index.ts';
 import { fakeCodecs } from '../../support/daemon/stream-codec.ts';
 import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
 import { SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
@@ -416,6 +416,70 @@ describe("Google cannot run here: today's engine runs, and the reason is said on
     expect(logged.filter(line => line === 'voice.engine.google_unavailable')).toHaveLength(1);
     // Voice mode works: today's engine decodes.
     expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
+  });
+
+  /** The voice host dies when Google's library is closed after a good probe: the next download meets the dead process. */
+  const dyingAtClose = (files: Files, role: string, times: number) => {
+    const put = files.put.bind(files);
+    let left = times;
+    files.put = async (file, chunks) => {
+      if (file.role === role && left > 0) {
+        left -= 1;
+        throw new VoiceEngineError('write_failed', `${file.label} was not saved because the voice host stopped.`, {
+          cause: new ChildStopped('The voice host stopped.'),
+        });
+      }
+      await put(file, chunks);
+    };
+    return files;
+  };
+
+  test("the probe answers and the voice process dies as it closes: Google counts as unable to run here, its library goes, and Install ends ready on the machine's fast engine", async () => {
+    const files = dyingAtClose(new Files(), MODEL.role, 1);
+    const { engine, requested, googleCalls } = rig({ native: true, files });
+    const view = await install(engine);
+    expect(googleCalls.map(call => call.kind)).toEqual(['probe']);
+    expect(view.state).toBe('ready');
+    expect(view.runtime?.kind).toBe('native');
+    expect(view.runtime?.sentence).not.toMatch(/Google|stopped|disk/u);
+    expect(view.runtime?.detail).toContain('The voice host stopped');
+    expect(files.has(GOOGLE_LIB_ROLE)).toBe(false);
+    expect(files.has(NATIVE_ADDON.role)).toBe(true);
+    expect(requested.filter(url => url === LIBRARY.wheel.url)).toHaveLength(1);
+    expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
+  });
+
+  test('the same on a machine with no fast engine: the built-in one', async () => {
+    const files = dyingAtClose(new Files(), MODEL.role, 1);
+    const view = await install(rig({ files }).engine);
+    expect(view).toMatchObject({ state: 'ready', runtime: { kind: 'wasm' } });
+    expect(files.has(GOOGLE_LIB_ROLE)).toBe(false);
+  });
+
+  test('the voice process stops under the other downloads too: the failure says that, never the disk', async () => {
+    const files = dyingAtClose(new Files(), MODEL.role, 1);
+    const put = files.put.bind(files);
+    files.put = async (file, chunks) => {
+      if (file.role === MODEL.role) return await put(file, chunks);
+      throw new VoiceEngineError('write_failed', 'not saved', { cause: new ChildStopped('The voice host stopped.') });
+    };
+    const view = await install(rig({ files }).engine);
+    expect(view.failure?.code).toBe('write_failed');
+    expect(view.failure?.sentence).toBe(
+      'The speech files could not be saved, because the voice process on this machine stopped. Try again.',
+    );
+  });
+
+  test('a file the disk would not take is still the disk, and Google is not given up for it', async () => {
+    const files = new Files();
+    files.put = async () => {
+      throw new VoiceEngineError('write_failed', 'not saved', { cause: new Error('ENOSPC') });
+    };
+    const { engine, requested } = rig({ native: true, files });
+    const view = await install(engine);
+    expect(view.failure).toMatchObject({ code: 'write_failed' });
+    expect(view.failure?.sentence).toContain('free disk space');
+    expect(requested).not.toContain(NATIVE_ADDON.url);
   });
 
   test('an Install after the reason was fixed tries Google again', async () => {
