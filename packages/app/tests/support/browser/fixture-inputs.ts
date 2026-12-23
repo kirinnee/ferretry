@@ -41,6 +41,8 @@ export const sceneInputPatterns: readonly string[] = [
   'packages/plugins/*/package.json',
   'packages/core/*/tests/integration/app/**',
   'packages/plugins/*/tests/integration/app/**',
+  // The scenes of the nightly, hand-run and speed tests live beside those tests (Usage's `fixtures`, Voice's rigs, the chat log).
+  'packages/plugins/*/tests/{perf,realworld}/**',
   'packages/plugins/*/tests/support/**',
   'packages/app/tests/integration/fixtures/**',
   'package.json',

@@ -136,9 +136,9 @@ export function SideBySide({ rows }: { readonly rows: readonly OverviewRow[] }) 
       data-analytics-side-by-side=""
     >
       <div className="flex flex-wrap items-center justify-between gap-x-md gap-y-sm">
-        <h3 id="analytics-side-by-side" className="m-0 text-cell font-semibold text-fg">
+        <h4 id="analytics-side-by-side" className="m-0 text-cell font-semibold text-fg">
           Side by side
-        </h3>
+        </h4>
         <div className="w-44">
           <Segmented<Split>
             label="Compare"

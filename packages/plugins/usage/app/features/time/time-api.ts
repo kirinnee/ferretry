@@ -23,11 +23,16 @@ export const fetchTime = async (
   ferret: string,
   window: TimeWindowQuery | undefined,
   signal?: AbortSignal,
+  /** Ask for the exact sum by what the ferret did; only a page that draws it does. */
+  breakdown = false,
 ): Promise<TimeAnalysis> =>
   TimeAnalysisSchema.parse(
     await client.call('GET /v1/ferrets/:ferretId/time', {
       params: { ferretId: ferret },
-      query: window === undefined ? {} : { from: String(Math.floor(window.from)), to: String(Math.ceil(window.to)) },
+      query: {
+        ...(window === undefined ? {} : { from: String(Math.floor(window.from)), to: String(Math.ceil(window.to)) }),
+        ...(breakdown ? { breakdown: '1' } : {}),
+      },
       // The page reads on its own when it opens: an unlock prompt waits for something the person does.
       quiet: true,
       ...(signal === undefined ? {} : { signal }),
@@ -35,10 +40,16 @@ export const fetchTime = async (
   );
 
 /** One read of `GET /v1/ferrets/:ferretId/time/pack`, parsed against the contract like Time's. */
-export const fetchPack = async (client: UsageClient, ferret: string, signal?: AbortSignal): Promise<TimePack> =>
+export const fetchPack = async (
+  client: UsageClient,
+  ferret: string,
+  signal?: AbortSignal,
+  breakdown = false,
+): Promise<TimePack> =>
   TimePackSchema.parse(
     await client.call('GET /v1/ferrets/:ferretId/time/pack', {
       params: { ferretId: ferret },
+      query: breakdown ? { breakdown: '1' } : {},
       quiet: true,
       ...(signal === undefined ? {} : { signal }),
     }),
