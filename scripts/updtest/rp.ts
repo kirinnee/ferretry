@@ -1,0 +1,179 @@
+/**
+ * rp.ts — DO A FERRET'S OWN REPORTS REALLY ARRIVE? (dominik's order of 2026-12-23 11:03 AM PT; task F13783). The real pinned Codex (0.170.0) and the real Claude Code at made-up model servers,
+ * through the daemon of the build in UT_CBIN (compiled). A report is a hook that POSTs /v1/ferrets/hook-event with the ferret's own credential; the daemon stores nothing of it, so ARRIVAL is
+ * COUNTED through the daemon's own per-ferret limiter (30 reports a minute, then 429): after a scenario the rig sends probes with the ferret's credential until the first 429; arrived = 30 - accepted.
+ * Rows (UT_ROWS, comma list): r1 (Codex reports + 'Hooks need review'), r9 (daemon away: seconds per turn). Prints plain lines; never a credential value.
+ */
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { BIN, HOME, PROJ, USER_HOME, call, fy, prepWorld, say, sleep, startDaemon, stopDaemon } from './lib.ts';
+
+const TREE = process.env.UT_TREE_KEY ?? 'f5-base';
+const ROWS = (process.env.UT_ROWS ?? 'r1').split(',');
+const codexBinary = process.env.CODEX_SIT_BINARY ?? join(process.env.HOME ?? '', '.cache/ferretry/codex/0.170.0/codex');
+const out = (line = ''): void => console.log(line);
+const toolNames = new Set<string>();
+
+// ---- the made-up Codex model server (Responses API)
+const sseEvent = (e: Record<string, unknown>): Uint8Array => new TextEncoder().encode(`event: ${String(e.type)}\ndata: ${JSON.stringify(e)}\n\n`);
+let nModel = 0;
+const modelLog: { at: number; kind: string }[] = [];
+const model = Bun.serve({
+  hostname: '127.0.0.1', port: 0, idleTimeout: 0,
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (request.method !== 'POST') return new Response('{}', { headers: { 'content-type': 'application/json' } });
+    const body = (await request.json().catch(() => ({}))) as { input?: { role?: string; type?: string; content?: { text?: string }[] | string }[]; tools?: { name?: string; type?: string }[] };
+    for (const t of body.tools ?? []) if (t.name) toolNames.add(t.name);
+    const inputs = body.input ?? [];
+    const flat = JSON.stringify(inputs);
+    const n = ++nModel;
+    const userTexts = inputs.filter(i => i.role === 'user').map(i => (typeof i.content === 'string' ? i.content : (i.content ?? []).map(c => c.text ?? '').join(' ')));
+    const lastUser = userTexts[userTexts.length - 1] ?? '';
+    const toolDone = inputs.some(i => i.type === 'function_call_output');
+    const wantsPerm = /PERM/.test(lastUser) && !toolDone;
+    const slow = /SLOW(\d+)/.exec(lastUser);
+    modelLog.push({ at: Date.now(), kind: wantsPerm ? 'perm' : slow ? 'slow' : /summar|compact|handoff/i.test(lastUser) ? 'compact' : 'plain' });
+    if (slow) await sleep(Number(slow[1]) * 1000);
+    const text = /summar|compact|handoff/i.test(lastUser) ? 'SYNTHETIC-SUMMARY' : 'SYNTHETIC-REPLY';
+    void flat; void url;
+    let item: Record<string, unknown>;
+    if (wantsPerm) {
+      const name = [...toolNames].find(t => /^shell$|shell_command|exec_command/.test(t)) ?? 'shell';
+      const args = name === 'shell' ? { command: ['bash', '-lc', 'touch /tmp/rp-perm-probe'], with_escalated_permissions: true, justification: 'rig: asks the person' }
+        : name === 'exec_command' ? { cmd: 'touch /tmp/rp-perm-probe', sandbox_permissions: 'require_escalated', justification: 'rig: asks the person' }
+          : { command: 'touch /tmp/rp-perm-probe', with_escalated_permissions: true, justification: 'rig: asks the person' };
+      item = { type: 'function_call', id: `fc-${n}`, call_id: `call-${n}`, name, arguments: JSON.stringify(args), status: 'completed' };
+    } else item = { type: 'message', id: `msg-${n}`, role: 'assistant', status: 'completed', content: [{ type: 'output_text', text, annotations: [] }] };
+    const response = { id: `response-${n}`, object: 'response', created_at: 1, model: 'fake-model', status: 'completed', output: [item], usage: { input_tokens: 10, output_tokens: 2, total_tokens: 12 } };
+    return new Response(new ReadableStream({
+      start(c) {
+        c.enqueue(sseEvent({ type: 'response.created', response: { ...response, status: 'in_progress', output: [] } }));
+        c.enqueue(sseEvent({ type: 'response.output_item.added', output_index: 0, item: { ...item, status: 'in_progress', ...(item.type === 'message' ? { content: [] } : {}) } }));
+        if (item.type === 'message') c.enqueue(sseEvent({ type: 'response.output_text.delta', item_id: item.id, output_index: 0, content_index: 0, delta: text }));
+        c.enqueue(sseEvent({ type: 'response.output_item.done', output_index: 0, item }));
+        c.enqueue(sseEvent({ type: 'response.completed', response }));
+        c.close();
+      },
+    }), { headers: { 'content-type': 'text/event-stream' } });
+  },
+});
+say(`model server on 127.0.0.1:${model.port}`);
+
+prepWorld();
+const codexHome = join(USER_HOME, '.codex');
+mkdirSync(codexHome, { recursive: true, mode: 0o700 });
+writeFileSync(join(codexHome, 'config.toml'), `model = "fake-model"
+model_provider = "fake"
+check_for_update_on_startup = false
+[model_providers.fake]
+name = "fake"
+base_url = "http://127.0.0.1:${model.port}/v1"
+wire_api = "responses"
+[analytics]
+enabled = false
+[features]
+plugins = false
+apps = false
+responses_websockets = false
+responses_websockets_v2 = false
+[tui]
+screen_reader_detection_done = true
+[projects.${JSON.stringify(PROJ)}]
+trust_level = "trusted"
+`);
+writeFileSync(join(codexHome, 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'synthetic-not-a-real-key' }), { mode: 0o600 });
+if (!existsSync(join(BIN, 'codex'))) symlinkSync(codexBinary, join(BIN, 'codex'));
+chmodSync(join(BIN, 'codex'), 0o755);
+const bash = Bun.which('bash');
+if (bash !== null && !existsSync(join(BIN, 'sh'))) symlinkSync(bash, join(BIN, 'sh'));
+
+const cbin = process.env.UT_CBIN as string;
+out(`##### RP build ${cbin.split('/').pop()} rows ${ROWS.join(',')}`);
+const up = await startDaemon('rp', TREE);
+if (!up.ready) { out('DAEMON DID NOT START'); process.exit(2); }
+const link = fy(TREE, ['runtime', 'link', 'codex', '--yes', '--name', 'cx-host']);
+out(`runtime link codex -> ${link.code}`);
+const rts = fy(TREE, ['runtime', 'ls']);
+const runtime = /\bcx-host\b/u.test(rts.out) ? 'cx-host' : (/(codex[-\w]*)/u.exec(rts.out)?.[1] ?? 'cx-host');
+
+// ---- helpers: panes, the harness process, the report count
+const panes = (): { sock: string; target: string; cmd: string }[] => {
+  const socks = Bun.spawnSync(['find', HOME, '-maxdepth', '5', '-name', '*.sock', '-not', '-name', 'fyd.sock'], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => l !== '');
+  const res: { sock: string; target: string; cmd: string }[] = [];
+  for (const sock of socks) for (const p of Bun.spawnSync(['tmux', '-S', sock, 'list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index} #{pane_current_command}'], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => l !== '')) res.push({ sock, target: p.split(' ')[0] ?? '', cmd: p.split(' ').slice(1).join(' ') });
+  return res;
+};
+const paneText = (): string => panes().map(p => Bun.spawnSync(['tmux', '-S', p.sock, 'capture-pane', '-p', '-t', p.target], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().replace(/\n+$/u, '')).join('\n=====\n');
+const envOfFerret = (id: string): Record<string, string> | undefined => {
+  for (const pid of readdirSync('/proc').filter(n => /^\d+$/.test(n))) {
+    try {
+      const env = readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0');
+      if (env.includes(`FY_SESSION_ID=${id}`) && env.some(e => e.startsWith('FY_SESSION_TOKEN='))) return Object.fromEntries(env.filter(e => e.includes('=')).map(e => [e.slice(0, e.indexOf('=')), e.slice(e.indexOf('=') + 1)]));
+    } catch { /* gone */ }
+  }
+  return undefined;
+};
+/** Reports that reached the daemon in this ferret's current 60 s window: send probes with its own credential until the first 429. */
+const arrived = async (id: string): Promise<{ arrived: number; note: string }> => {
+  const env = envOfFerret(id);
+  const token = env?.FY_SESSION_TOKEN;
+  if (token === undefined) return { arrived: -1, note: 'no harness process with that ferret credential found' };
+  let accepted = 0;
+  for (let i = 0; i < 40; i++) {
+    const r = await fetch('http://localhost/v1/ferrets/hook-event', { unix: join(HOME, 'run/fyd.sock'), method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'turn-done' }) } as RequestInit).catch(() => undefined);
+    if (r === undefined) return { arrived: -1, note: 'the daemon did not answer the probe' };
+    if (r.status === 429) break;
+    if (r.status >= 300) return { arrived: -1, note: `probe answered ${r.status}` };
+    accepted++;
+  }
+  return { arrived: 30 - accepted, note: `${accepted} probes accepted before the first 429` };
+};
+const startCodex = async (name: string, prompt: string): Promise<string> => {
+  for (let i = 0; i < 4; i++) {
+    const r = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'codex', mode: 'auto', runtime, name, prompt });
+    if (r.status < 300) return String(r.json?.id ?? '');
+    await sleep(6000);
+  }
+  return '';
+};
+const transcript = (id: string): string => fy(TREE, ['transcript', id, '--json', '--limit', '80']).out;
+const homeInPane = (id: string): string => { const e = envOfFerret(id); return e === undefined ? 'no process found' : `FY_HOME ${e.FY_HOME === undefined ? 'NOT in the pane' : 'is in the pane'}`; };
+
+// ================= r1: Codex, a first ferret, reports
+if (ROWS.includes('r1')) {
+  out('\n=== ROW 1: Codex — the first ferret 10 s after its start, and what reaches the daemon');
+  const id = await startCodex('R1-first', 'hi');
+  await sleep(10_000);
+  const p10 = paneText();
+  out(`  first ferret ${id}: 10 s after the start the pane ${/Hooks? need(s)? review|need review|review hooks/i.test(p10) ? 'SHOWS a hooks review question' : 'shows NO "Hooks need review"'}; ${homeInPane(id)}`);
+  out(`  pane (last 14 lines): ${p10.split('\n').slice(-14).join(' | ').replace(/\s+/g, ' ').slice(0, 500)}`);
+  for (let i = 0; i < 40 && !transcript(id).includes('SYNTHETIC-REPLY'); i++) await sleep(1000);
+  await sleep(2000);
+  out(`  S1 one turn: reply in the chat: ${transcript(id).includes('SYNTHETIC-REPLY')}; reports that reached the daemon: ${JSON.stringify(await arrived(id))}`);
+  out(`  tools the model was offered: ${[...toolNames].join(', ').slice(0, 200)}`);
+  // permission question
+  const id2 = await startCodex('R1-perm', 'PERM please');
+  await sleep(18_000);
+  const pp = paneText();
+  out(`  S2 permission: pane ${/approve|Allow|permission|Would you like|escalat|Yes, proceed|\(y\/n\)/i.test(pp) ? 'shows a question' : 'shows NO question'}; ${homeInPane(id2)}; reports that reached the daemon: ${JSON.stringify(await arrived(id2))}`);
+  out(`  pane (last 12 lines): ${pp.split('\n').slice(-12).join(' | ').replace(/\s+/g, ' ').slice(0, 500)}`);
+  // compaction
+  const id3 = await startCodex('R1-compact', 'hi');
+  for (let i = 0; i < 40 && !transcript(id3).includes('SYNTHETIC-REPLY'); i++) await sleep(1000);
+  await sleep(1500);
+  const before = await arrived(id3);
+  // the probe above spent the window's budget: a fresh ferret for the compaction count
+  const id4 = await startCodex('R1-compact2', 'hi');
+  for (let i = 0; i < 40 && !transcript(id4).includes('SYNTHETIC-REPLY'); i++) await sleep(1000);
+  await sleep(1500);
+  const s = fy(TREE, ['send', id4, '/compact']);
+  out(`  S3 compaction: sent /compact -> ${s.code}`);
+  await sleep(14_000);
+  out(`  S3 compaction: model asked ${modelLog.filter(m => m.kind === 'compact').length} compaction summaries; reports that reached the daemon (turn + compaction start + end expected 3): ${JSON.stringify(await arrived(id4))}; one-turn ferret read before: ${JSON.stringify(before)}`);
+  out(`  pane (last 10 lines): ${paneText().split('\n').slice(-10).join(' | ').replace(/\s+/g, ' ').slice(0, 400)}`);
+}
+out('\nRP DONE');
+model.stop(true);
+await stopDaemon('SIGTERM').catch(() => undefined);
+process.exit(0);
