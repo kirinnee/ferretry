@@ -165,7 +165,12 @@ function world(
       slept.push(ms);
       time += ms;
     },
-    transport: error => ((error as { lost?: boolean }).lost === true ? 'unavailable' : undefined),
+    transport: error => {
+      const fields = error as { lost?: boolean; away?: boolean; updated?: boolean };
+      if (fields.updated === true) return 'updated';
+      if (fields.away === true) return 'away';
+      return fields.lost === true ? 'unavailable' : undefined;
+    },
   };
   const controller = new WaitController(
     ports,
@@ -215,7 +220,7 @@ describe('the wait loop', () => {
     await slow.controller.wait('lead', { timeout: 3, interval: 1 });
     expect(slow.code()).toBe(124);
     expect(slow.slept).toEqual([1_000, 1_000, 1_000]);
-    const lost = world([at({ state: 'working' }), Object.assign(new Error('refused'), { lost: true })]);
+    const lost = world([Object.assign(new Error('refused'), { lost: true })]);
     await lost.controller.wait('lead', {});
     expect(lost.code()).toBe(69);
     expect(lost.err.join()).toContain('the daemon became unavailable');
@@ -336,6 +341,85 @@ describe('what a finished ferret reported (fy wait prints its result)', () => {
       0,
       ['fy wait: the ferret’s result could not be read; ask it, or read its chat'],
     ]);
+  });
+});
+
+describe('a daemon that goes away after the ferret was read', () => {
+  const away = () => Object.assign(new Error('Unable to connect'), { away: true });
+  const working = at({ state: 'working' });
+  const bound = 180_000;
+  const slept = (w: { slept: number[] }): number => w.slept.reduce((sum, ms) => sum + ms, 0);
+
+  test('V-wait the same build comes back inside the bound: the wait goes on as if nothing happened', async () => {
+    const words: FerretResultRead = { id: 'lead' as never, state: 'stopped', finished: true, summary: 'Fixed it.' };
+    const w = world(
+      [working, away(), away(), working, at({ state: 'stopped', finishedAt: FINISHED })],
+      false,
+      [],
+      words,
+    );
+    await w.controller.wait('lead', {});
+    expect([w.code(), w.out, w.err]).toEqual([0, ['lead is stopped\n\nFixed it.'], []]);
+  });
+
+  test('V-wait the cursor is kept: a signal help raised around the restart is not lost', async () => {
+    const ask = journal(7, 'interaction.help', { reason: 'which database?' });
+    const w = world([working, away(), working], false, [[], [], [ask]]);
+    await w.controller.wait('lead', {});
+    expect([w.code(), w.err.join()]).toEqual([3, expect.stringContaining('which database?')]);
+    expect(w.cursors).toEqual([0, 0, 0]);
+  });
+
+  test('V-wait away for longer than the bound exits 69 with the state line as before and one sentence saying to wait again', async () => {
+    const w = world([working, away()]);
+    await w.controller.wait('nadia', {});
+    expect([w.code(), w.out]).toEqual([69, ['nadia is working']]);
+    expect(w.err).toEqual([
+      'fy wait: the machine was restarted; this wait does not know nadia to be finished; wait again: fy wait nadia',
+    ]);
+    expect(slept(w)).toBeGreaterThanOrEqual(bound);
+    expect(slept(w)).toBeLessThan(bound + 10_000);
+  });
+
+  test('V-wait the bound counts from the first failed look, and an answer in between starts it again', async () => {
+    const w = world([working, away(), working, away()]);
+    await w.controller.wait('lead', { interval: 60 });
+    // Away at 60 s, back at 120 s, away again from 180 s: the second bound ran out at 360 s, not the first at 240 s.
+    expect([w.code(), slept(w)]).toEqual([69, 360_000]);
+  });
+
+  test('V-wait the caller’s --timeout is never passed by the time it keeps looking', async () => {
+    const w = world([working, away()]);
+    await w.controller.wait('lead', { timeout: 90 });
+    expect([w.code(), w.out]).toEqual([124, ['lead is working']]);
+    expect(slept(w)).toBe(90_000);
+  });
+
+  test('V-wait a wait whose first read fails is not given this time: it ends as it always did', async () => {
+    const lost = world([Object.assign(new Error('refused'), { lost: true })]);
+    await lost.controller.wait('lead', {});
+    expect([lost.code(), lost.slept]).toEqual([69, []]);
+    expect(lost.err.join()).toContain('the daemon became unavailable');
+    const raw = world([away()]);
+    await expect(raw.controller.wait('lead', {})).rejects.toThrow('Unable to connect');
+    expect(raw.slept).toEqual([]);
+  });
+
+  test('V-wait the machine back on another build ends 69 at once, saying to wait again; the state line is as before', async () => {
+    const w = world([working, Object.assign(new Error('updated'), { updated: true })]);
+    await w.controller.wait('lead', {});
+    expect([w.code(), w.out, w.slept.length]).toEqual([69, ['lead is working'], 1]);
+    expect(w.err.join()).toContain('wait again: fy wait lead');
+  });
+
+  test('V-wait the words are read once, at the end: a read that meets the restart changes neither the state nor the exit code', async () => {
+    const done = at({ state: 'stopped', finishedAt: FINISHED });
+    for (const meeting of [away(), Object.assign(new Error('updated'), { updated: true })]) {
+      const w = world([done], false, [], meeting);
+      await w.controller.wait('lead', {});
+      expect([w.code(), w.out]).toEqual([0, ['lead is stopped']]);
+      expect(w.err.join()).toContain('`fy wait lead` prints it once the machine is back');
+    }
   });
 });
 
