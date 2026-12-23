@@ -115,7 +115,7 @@ test('a copied line in a staged test file is refused, naming the file, the line 
   expect(run.out).toContain('src/a.test.ts:2');
   expect(run.out).toContain('this line stands in your own ~/.claude/CLAUDE.md');
   noLeak(run);
-  expect(readdirSync(w.home).sort()).toEqual(['.claude']); // nothing written beside the home files
+  expect(readdirSync(w.home).filter(name => name !== '.bun')).toEqual(['.claude']); // nothing written beside the home files (bun keeps its own .bun)
 });
 
 test('a clean staged change, and a staged change of short lines, pass silently', () => {
@@ -218,8 +218,8 @@ test('a line added in one commit and taken out in the next is still found over t
 
 test('a new branch with no upstream is judged from what the remote does not have; already public commits are not', () => {
   const w = world();
-  homeFile(w, '.claude/CLAUDE.md', `${COPIED}\n`);
-  commit(w, { 'old.md': `${COPIED}\n` }, 'public long ago');
+  homeFile(w, '.claude/CLAUDE.md', `${COPIED}\n${OTHER}\n`);
+  commit(w, { 'old.md': `${OTHER}\n` }, 'public long ago');
   git(w, 'push', '-q', 'origin', 'main');
   git(w, 'checkout', '-q', '-b', 'feature');
   const fresh = commit(w, { 'new.md': 'nothing special about this ordinary sentence here\n' });
@@ -433,4 +433,23 @@ test('pure parts: forms, scanDiff, withoutBase and parseAllowed', () => {
     { path: 'a/b.ts', line: 3 },
     { path: 'e', line: 7 },
   ]);
+});
+
+test('the pre-commit pre-push hook mode reads the ref pair pre-commit hands it, and a delete or an empty push passes', () => {
+  const w = world();
+  homeFile(w, '.claude/CLAUDE.md', `${COPIED}\n`);
+  const base = commit(w, { 'README.md': 'hello\n' });
+  git(w, 'push', '-q', 'origin', 'main');
+  const dirty = commit(w, { 'd.md': `${COPIED}\n` });
+  const env = (to: string, from: string): Record<string, string> => ({
+    PRE_COMMIT_TO_REF: to,
+    PRE_COMMIT_FROM_REF: from,
+    PRE_COMMIT_REMOTE_NAME: 'origin',
+  });
+  const run = guard(w, ['--pre-push-env'], { env: env(dirty, base) });
+  expect(run.code).toBe(1);
+  expect(run.out).toContain('d.md:1');
+  expect(guard(w, ['--pre-push-env'], { env: env(dirty, dirty) })).toEqual({ code: 0, out: '' });
+  expect(guard(w, ['--pre-push-env'], { env: env(ZERO, base) })).toEqual({ code: 0, out: '' });
+  expect(guard(w, ['--pre-push-env'])).toEqual({ code: 0, out: '' });
 });
