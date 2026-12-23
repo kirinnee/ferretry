@@ -4734,33 +4734,82 @@ async function s38(rig: Rig, w: World): Promise<void> {
           const at = await where('Walk to snooze');
           api.check(at === 'Later', `[${t}] after Later (first entry) the item stands under: ${at}`);
         } else api.notSeen(`[${t}] the snooze item is not in the Inbox`);
-        // Skip and Not needed: where the item stands 3 s, 15 s and 40 s later
-        for (const [n, name, scene] of [
-          ['Walk to skip', /^Skip$/u, 'skip'],
-          ['Walk not needed', /^Not needed$/u, 'not-needed'],
-        ] as const) {
-          if (!(await openItem(n))) {
-            api.notSeen(`[${t}] the ${scene} item is not in the Inbox`);
-            continue;
-          }
-          await snap(`${scene}-before`);
+        // SKIP leaves the item open on purpose and sends nothing: back in the list, item still there, the ferret gets no message
+        const ownerRows = async (id: string): Promise<number> => {
+          await p.page.goto(`${APP}/d/${m.daemonId}/${chatPath(id)}`, { waitUntil: 'domcontentloaded' });
+          await sleep(3500);
+          return p.page
+            .locator('[data-transcript-kind="user"], [data-transcript-kind="sent"]')
+            .count()
+            .catch(() => 0);
+        };
+        if (await openItem('Walk to skip')) {
+          const before = await ownerRows(helperA);
+          await openItem('Walk to skip');
+          await snap('skip-before');
+          const urlBefore = p.page.url();
           await p.page
-            .getByRole('button', { name })
+            .getByRole('button', { name: /^Skip$/u })
             .first()
             .click({ timeout: 3000 })
             .catch(() => undefined);
           await sleep(3000);
-          await snap(`${scene}-after`);
-          const at3 = await where(n);
-          await sleep(12_000);
-          const at15 = await where(n);
-          await sleep(25_000);
-          const at40 = await where(n);
-          api.seen(`[${t}] after ${scene}: the item stands under: ${at3} (3 s) / ${at15} (15 s) / ${at40} (40 s)`);
-          api.check(
-            !at40.includes('Needs an answer'),
-            `[${t}] ${scene}: 40 s later the item no longer asks for an answer (${at40})`,
+          await snap('skip-after');
+          const urlAfter = p.page.url().replace(/fy_daemon_[^/]+/u, '<daemon>');
+          api.seen(
+            `[${t}] after Skip the page is ${urlAfter} (was ${urlBefore.replace(/fy_daemon_[^/]+/u, '<daemon>')})`,
           );
+          const at = await where('Walk to skip');
+          api.check(at.includes('Needs an answer'), `[${t}] Skip leaves the item open: it stands under: ${at}`);
+          const after = await ownerRows(helperA);
+          api.check(
+            after === before,
+            `[${t}] Skip sent nothing to the ferret: owner rows in its chat ${String(before)} before, ${String(after)} after`,
+          );
+        } else api.notSeen(`[${t}] the skip item is not in the Inbox`);
+        // NOT NEEDED asks once more: 'Keep it open' keeps it, 'Close it' closes it (Done), and it stays there after a reload
+        if (await openItem('Walk not needed')) {
+          await snap('not-needed-before');
+          await p.page
+            .getByRole('button', { name: /^Not needed$/u })
+            .first()
+            .click({ timeout: 3000 })
+            .catch(() => undefined);
+          await sleep(1500);
+          const asks = await p.page
+            .getByRole('button')
+            .evaluateAll(els => els.map(e => (e.textContent ?? '').trim()).filter(Boolean))
+            .catch(() => [] as string[]);
+          api.seen(`[${t}] after the first Not needed the buttons are: ${asks.join(' | ').slice(0, 220)}`);
+          await snap('not-needed-asks-again');
+          await p.page
+            .getByRole('button', { name: /keep it open/iu })
+            .first()
+            .click({ timeout: 3000 })
+            .catch(() => undefined);
+          await sleep(2500);
+          const kept = await where('Walk not needed');
+          api.check(kept.includes('Needs an answer'), `[${t}] Keep it open: the item stands under: ${kept}`);
+          await openItem('Walk not needed');
+          await p.page
+            .getByRole('button', { name: /^Not needed$/u })
+            .first()
+            .click({ timeout: 3000 })
+            .catch(() => undefined);
+          await sleep(1500);
+          await p.page
+            .getByRole('button', { name: /close it/iu })
+            .first()
+            .click({ timeout: 3000 })
+            .catch(() => undefined);
+          await sleep(3500);
+          await snap('not-needed-closed');
+          const closed = await where('Walk not needed');
+          api.check(closed === 'Done', `[${t}] after Close it the item stands under: ${closed}`);
+          await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+          await sleep(3000);
+          const again = await where('Walk not needed');
+          api.check(again === 'Done', `[${t}] after a reload the item still stands under: ${again}`);
           await toInbox();
           await p.page
             .getByText(/^Done/u)
@@ -4768,41 +4817,43 @@ async function s38(rig: Rig, w: World): Promise<void> {
             .click({ timeout: 2500 })
             .catch(() => undefined);
           await sleep(1000);
-          await snap(`${scene}-done-list`);
-        }
-        // X: the notification banner's close button, read from the banner
-        await p.page.goto(`${APP}/d/${m.daemonId}/agenda`, { waitUntil: 'domcontentloaded' });
-        await sleep(4500);
-        const banner = p.page.getByText(/Notifications are off/u).first();
-        if ((await banner.count().catch(() => 0)) === 0) {
-          api.notSeen(`[${t}] no notification banner on the Agenda page (nothing to close)`);
-        } else {
-          await snap('x-before');
+          await snap('not-needed-done-list');
+        } else api.notSeen(`[${t}] the not-needed item is not in the Inbox`);
+        // X on the ASK PAGE (top right): back to where you came from, the item still open, the half-written words still there when it is opened again
+        if (await openItem('Walk reply')) {
+          const words = `words kept past X ${wd}`;
           await p.page
-            .getByRole('button', { name: /dismiss this reminder/iu })
-            .first()
-            .click({ timeout: 2500 })
+            .getByRole('textbox')
+            .last()
+            .fill(words)
             .catch(() => undefined);
-          await sleep(1500);
-          await snap('x-after');
-          const still =
-            (await p.page
-              .getByText(/Notifications are off/u)
-              .count()
-              .catch(() => 0)) > 0;
-          api.check(
-            !still,
-            `[${t}] after X ("Dismiss this reminder") the banner is gone (${still ? 'still there' : 'gone'})`,
-          );
-          await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
-          await sleep(3500);
-          const back =
-            (await p.page
-              .getByText(/Notifications are off/u)
-              .count()
-              .catch(() => 0)) > 0;
-          api.seen(`[${t}] after a reload the banner is ${back ? 'back' : 'still gone'}`);
-        }
+          const closeBtn = p.page.getByRole('button', { name: /^(close|dismiss|back)/iu }).first();
+          const names = await p.page
+            .getByRole('button')
+            .evaluateAll(els => els.slice(0, 8).map(e => e.getAttribute('aria-label') ?? (e.textContent ?? '').trim()))
+            .catch(() => [] as string[]);
+          api.seen(`[${t}] first buttons on the ask page (aria-label or text): ${names.join(' | ').slice(0, 200)}`);
+          await snap('ask-x-before');
+          await closeBtn.click({ timeout: 3000 }).catch(() => undefined);
+          await sleep(2500);
+          await snap('ask-x-after');
+          api.seen(`[${t}] after X the page is ${p.page.url().replace(/fy_daemon_[^/]+/u, '<daemon>')}`);
+          const stands = await where('Walk reply');
+          api.check(stands.includes('Needs an answer'), `[${t}] after X the item is still open: ${stands}`);
+          if (await openItem('Walk reply')) {
+            const kept = await readBox();
+            api.check(
+              kept === words,
+              `[${t}] opened again the half-written words are still there ("${kept.slice(0, 50)}")`,
+            );
+            await snap('ask-x-reopened');
+            await p.page
+              .getByRole('textbox')
+              .last()
+              .fill('')
+              .catch(() => undefined);
+          }
+        } else api.notSeen(`[${t}] the reply item is not in the Inbox for the X check`);
       }
     },
   );
