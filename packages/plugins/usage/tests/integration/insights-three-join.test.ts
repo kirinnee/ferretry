@@ -37,6 +37,13 @@ const USAGE = (write: number, read: number) => ({
   cache_creation_input_tokens: write,
   cache_creation: { ephemeral_5m_input_tokens: write, ephemeral_1h_input_tokens: 0 },
 });
+/** A cache write with NO split by lifetime: the reading is a floor ("at least") for a reason that has nothing to do with a price. */
+const USAGE_NO_SPLIT = (write: number) => ({
+  input_tokens: 10,
+  output_tokens: 20,
+  cache_read_input_tokens: 0,
+  cache_creation_input_tokens: write,
+});
 const line = (n: number, type: string, message: object) => ({
   type,
   uuid: `${type}-${String(n)}`,
@@ -104,7 +111,7 @@ const PRICED: readonly ModelPriceCatalog[] = [
   },
 ];
 
-async function boot(extraRunners = 0, twoModels = false) {
+async function boot(extraRunners = 0, twoModels = false, withFloor = false, prices?: readonly ModelPriceCatalog[]) {
   const fake = new FakeFerrets();
   const counters = { reads: 0, bytes: 0 };
   const transcripts = new Map<string, object[]>([
@@ -152,8 +159,24 @@ async function boot(extraRunners = 0, twoModels = false) {
       asked(20),
       answered(22, 'req-3', 3_000, 0, 'claude-haiku-5-5'),
     ]);
+  if (withFloor) {
+    transcripts.set('floor', [
+      asked(0),
+      line(2, 'assistant', {
+        id: 'floor-1',
+        model: 'claude-sonnet-5-5',
+        role: 'assistant',
+        type: 'message',
+        content: [{ type: 'text', text: 'Invented reply.' }],
+        usage: USAGE_NO_SPLIT(4_000),
+      }),
+      asked(10),
+      answered(12, 'floor-2', 0, 4_000),
+    ]);
+    fake.add({ id: ferretId('floor'), harness: 'claude-code', state: 'stopped', login: 'work', createdAt: stamp(0) });
+  }
   const logins = fakeLogins([sampleLogin('work')]);
-  logins.setModelPrices(twoModels ? TWO_PRICED(3) : PRICED);
+  logins.setModelPrices(prices ?? (twoModels ? TWO_PRICED(3) : PRICED));
   const clock = fixedClock(stamp(1_000));
   const h = await testHost({
     plugins: [real('conversation'), real('usage')],
@@ -397,6 +420,30 @@ describe('the index, the running rows and the figures event, together', () => {
     // The three later passes read nothing of the kept ferret: the price list and its end time are what they were.
     expect(w.counters.reads - afterKeep).toBeLessThanOrEqual(0);
     expect((await rowsOf(w)).find(row => row.id === 'lead')?.keepsOldPrice).toBe(true);
+    await w.h.stop();
+  });
+
+  test('A1: a price that is CORRECTED reaches an "at least" row too (a floor made for a reason that is not a missing price)', async () => {
+    // The list says 10 times too much; two ended ferrets, one exact and one "at least" (a cache write with no split by lifetime).
+    const w = await boot(0, false, true, ONE_PRICED(30));
+    await settleCost(w);
+    await w.h.runJob('usage-ingest');
+    const before = await rowsOf(w);
+    const exactBefore = before.find(row => row.id === 'lead')?.equivalentApiCostUsdMicros ?? 0;
+    const floorBefore = before.find(row => row.id === 'floor');
+    expect(exactBefore).toBeGreaterThan(0);
+    expect(floorBefore?.equivalentApiCostUsdMicros ?? 0).toBeGreaterThan(0);
+    // The list is corrected: every call is still priced, only cheaper.
+    w.logins.setModelPrices(ONE_PRICED(3));
+    await w.clock.advance(60_000);
+    await w.h.runJob('usage-ingest');
+    const after = await rowsOf(w);
+    console.log(`A1DEBUG before ${JSON.stringify(before)} after ${JSON.stringify(after)}`);
+    const exactAfter = after.find(row => row.id === 'lead')?.equivalentApiCostUsdMicros ?? 0;
+    const floorAfter = after.find(row => row.id === 'floor')?.equivalentApiCostUsdMicros ?? 0;
+    expect(exactAfter).toBeLessThan(exactBefore / 5);
+    expect(floorAfter).toBeLessThan((floorBefore?.equivalentApiCostUsdMicros ?? 0) / 5);
+    expect(after.find(row => row.id === 'floor')?.keepsOldPrice).toBeUndefined();
     await w.h.stop();
   });
 });
