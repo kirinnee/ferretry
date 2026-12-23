@@ -12,7 +12,7 @@ import { FerretTokensSchema } from '../../contract/state.ts';
 // A ferret's `fy mcp serve` outlives an update of the machine. Real server process over stdio, real daemon found through the
 // run record with the ferret's own `fys_` credential, and "another build after the restart" made the way an update makes it:
 // the daemon reports another hash for a package, and the `fy` found on the PATH is the real program built with that hash
-// (`support/patch-build.ts`). The launcher on the PATH is the only stand-in, and it records every start. The run record's pid
+// (`fixtures/patch-build.ts`). The launcher on the PATH is the only stand-in, and it records every start. The run record's pid
 // is changed after a restart because a daemon of this fixture lives in this process and keeps its pid; a real update does not.
 const ROOT = resolve(import.meta.dir, '../../../../..');
 const AT = '2026-12-01T00:00:00.000Z';
@@ -74,7 +74,7 @@ beforeEach(async () => {
 echo "$$" >> ${join(scratch, 'launches')}
 to=$(cat ${join(scratch, 'to')} 2>/dev/null)
 if [ -n "$to" ]; then
-  FY_TEST_BUILD="asks=$to" exec ${process.execPath} --preload ${join(import.meta.dir, 'support/patch-build.ts')} ${join(ROOT, 'packages/cli/bin/fy.ts')} "$@"
+  FY_TEST_BUILD="asks=$to" exec ${process.execPath} --preload ${join(import.meta.dir, 'fixtures/patch-build.ts')} ${join(ROOT, 'packages/cli/bin/fy.ts')} "$@"
 fi
 exec ${process.execPath} ${join(ROOT, 'packages/cli/bin/fy.ts')} "$@"
 `,
