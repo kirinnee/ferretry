@@ -17,7 +17,8 @@ import { type FoldStore, FoldReads, type FoldReadsDeps, generationKey } from '..
 import { UNKNOWN_LOGIN } from '../lib/context/fold-state.ts';
 import type { MeterRead } from '../lib/budget/meter.ts';
 import { SessionSpendReader } from '../lib/context/session-spend.ts';
-import { usagePageOf } from '../lib/context/usage-page.ts';
+import { priceCall } from '../lib/context/call-cost.ts';
+import { modelResolver, usagePageOf } from '../lib/context/usage-page.ts';
 import { MemoryFoldCache } from '../lib/context/fold-cache.ts';
 import type { PackFigures } from '../lib/context/median-pack.ts';
 import { costHandler, generationsOf } from './cost.ts';
@@ -61,7 +62,16 @@ export function buildContext(deps: {
   readonly kernel: Pick<KernelPorts, 'clock'>;
   readonly ferrets: Pick<
     FerretsApi,
-    'get' | 'list' | 'mayTouch' | 'launchRecord' | 'summary' | 'loginTimeline' | 'resolve' | 'turnUsage'
+    | 'get'
+    | 'list'
+    | 'mayTouch'
+    | 'launchRecord'
+    | 'summary'
+    | 'loginTimeline'
+    | 'resolve'
+    | 'turnUsage'
+    | 'ingestEvidence'
+    | 'displayModel'
   >;
   readonly conversation: Pick<ConversationApi, 'events'>;
   readonly rates: () => Promise<readonly AnalyticsPricingRate[]>;
@@ -99,7 +109,19 @@ export function buildContext(deps: {
     // first turn) stays unreadable, and its login says 'at least': an empty report is not proof that nothing was spent.
     if (page.ok || page.error.code !== 'unsupported') return page;
     const turns = await ferrets.turnUsage(ferret as FerretId).catch(() => undefined);
-    return turns === undefined || turns.length === 0 ? page : usagePageOf(turns, options);
+    if (turns === undefined || turns.length === 0) return page;
+    const catalog = await deps.rates();
+    const priced = (model: string): boolean =>
+      'micros' in
+      priceCall(
+        { model, at: Date.parse(String(turns[0]?.at)), input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+        catalog,
+      );
+    // No model named: the one the ferret was SELECTED with, else the one it reports running (never the word `default`).
+    const selected = (await ferrets.ingestEvidence?.(ferret as FerretId).catch(() => undefined))?.selectedModel;
+    const running = selected ?? (await ferrets.displayModel?.(ferret as FerretId).catch(() => undefined));
+    const fallback = running === undefined || running === null || running === 'default' ? undefined : running;
+    return usagePageOf(turns, options, modelResolver(priced, fallback));
   };
   // Who each call ran on: the SIGN-IN the ferret started on, then each change (Ferrets' `loginTimeline`: login ids, never the
   // runtime names a move records, which can share a login or differ from it). A Ferrets that keeps none, or cannot read it,

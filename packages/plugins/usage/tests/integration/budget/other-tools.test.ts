@@ -1,7 +1,9 @@
 /**
  * A budget must count the tools that keep NO transcript bytes (OpenCode, Copilot, Kiro, dsh, the Ferretry harness): Conversation
  * answers `unsupported` for them, and they report what they spent only through their harness's `usage.turns` (Ferrets'
- * `turnUsage`). The daemon as wired (real Usage plugin, real Conversation, the background reader of the folds, the budget and
+ * `turnUsage`). Each tool's report is shaped as its OWN reader writes it (see the fixtures named at `SHAPES`): OpenCode names the
+ * model `provider/model`, the ACP tools (Kiro, dsh, the Ferretry harness) name no model at all, and a cache write comes with no
+ * split by lifetime. The daemon as wired (real Usage plugin, real Conversation, the background reader of the folds, the budget and
  * its tick): a ferret of such a tool past the hard limit IS stopped, the login says 'at least' when a tool reports nothing at all
  * (never a clean 0), and a request on a model with no price is said, never counted as nothing.
  */
@@ -44,16 +46,19 @@ const CATALOGS: readonly ModelPriceCatalog[] = [
 ];
 
 /** One request of 5M uncached input on a priced model: $15 apiece at $3 per million. */
-const turn = (n: number, model: string | undefined = 'claude-sonnet-5-5'): TurnUsage => ({
+const turn = (n: number, model: string | null = 'claude-sonnet-5-5'): TurnUsage => ({
   turn: n,
   at: stamp(10 + n),
-  ...(model === undefined ? {} : { model }),
+  ...(model === null ? {} : { model }),
   inputTokens: 5_000_000,
   outputTokens: 0,
 });
 
 interface Spec {
   readonly id: string;
+  readonly harness?: string;
+  /** The model the ferret was selected with (its own document), which stands in where a tool names none. */
+  readonly selected?: string;
   readonly state: 'working' | 'stopped';
   /** What the tool reports; `undefined` is a tool that reports nothing at all. */
   readonly turns: readonly TurnUsage[] | undefined;
@@ -67,12 +72,13 @@ async function boot(specs: readonly Spec[]) {
     fake.add({
       id,
       name: spec.id,
-      harness: 'opencode',
+      harness: spec.harness ?? 'opencode',
       state: spec.state,
       login: 'work',
       createdAt: stamp(0),
       stateAt: stamp(50),
     });
+    if (spec.selected !== undefined) fake.setIngestEvidence(id, { selectedModel: spec.selected });
     if (spec.turns !== undefined) fake.setTurnUsage(id, spec.turns);
     else fake.forgetTurnUsage(id);
   }
@@ -92,12 +98,12 @@ async function boot(specs: readonly Spec[]) {
   const standing = async (): Promise<Standing | undefined> =>
     (await h.request('GET', '/v1/usage/budgets')).json<{ budgets: Standing[] }>().budgets[0];
   /** Tick the budget until the background reader has read every ferret (the first ticks only ask for them). */
-  const settle = async (rounds = 400): Promise<Standing | undefined> => {
+  const settle = async (wholeOnly = true, rounds = 400): Promise<Standing | undefined> => {
     let last: Standing | undefined;
     for (let round = 0; round < rounds; round += 1) {
       await h.runJob('usage-budget');
       last = await standing();
-      if (last?.budget.measured === true && last.budget.partial !== true) return last;
+      if (last?.budget.measured === true && (!wholeOnly || last.budget.partial !== true)) return last;
       await new Promise<void>(resolve => setTimeout(resolve, 5));
     }
     return last;
@@ -105,24 +111,79 @@ async function boot(specs: readonly Spec[]) {
   return { h, fake, settle, standing };
 }
 
-test('a ferret of a tool with no transcript bytes, past the HARD limit, IS stopped', async () => {
-  // Arrange: $15 a request. The finished ferret made one, the running one two: $45, past the $20 hard limit.
-  const w = await boot([
-    { id: 'running', state: 'working', turns: [turn(1), turn(2)] },
-    { id: 'finished', state: 'stopped', turns: [turn(1)] },
-  ]);
-  try {
-    // Act
-    const standing = await w.settle();
-    // Assert: counted through the tool's own report, stopped, and the amount is the report's, never 'at least'.
-    expect(standing?.budget.partial).not.toBe(true);
-    expect(standing?.budget.level).toBe('over_hard');
-    expect(standing?.budget.daily?.spentUsd).toBeCloseTo(45, 2);
-    expect(w.fake.stops.map(stop => stop.ferret)).toEqual([ferretId('running')]);
-  } finally {
-    await w.h.stop();
-  }
-});
+/**
+ * The report each tool's own reader writes (the recorded shapes, with invented numbers: the models and counts are the shapes'
+ * own, the figures are made up so that every request costs a round sum):
+ * - OpenCode: `plugins/opencode/tests/fixtures/spike/export-deny.json` names the model by `providerID` + `id` and the reader
+ *   (`exportUsage`) joins them as `provider/model`; its cache write comes with no split by lifetime.
+ * - Copilot: `plugins/copilot/tests/fixtures/events-1.0.121-usage.jsonl`: a model name, input, output and the cache counts.
+ * - Kiro, dsh, the Ferretry harness: the ACP `usage` record (`inputTokens`, `outputTokens`) and NOTHING else: no model, no cache.
+ */
+const SHAPES: readonly {
+  readonly tool: string;
+  readonly harness: string;
+  readonly selected?: string;
+  readonly request: (n: number) => TurnUsage;
+  /** Dollars one request costs, and whether the amount is only a floor (a cache write with no split is priced as the cheaper). */
+  readonly dollars: number;
+  readonly floor: boolean;
+}[] = [
+  {
+    tool: 'OpenCode',
+    harness: 'opencode',
+    request: n => ({ ...turn(n, 'anthropic/claude-sonnet-5-5'), cacheWriteTokens: 1_000_000 }),
+    dollars: 18.75,
+    floor: true,
+  },
+  { tool: 'Copilot', harness: 'copilot', request: n => turn(n, 'claude-sonnet-5.5'), dollars: 15, floor: false },
+  {
+    tool: 'Kiro',
+    harness: 'kiro',
+    selected: 'claude-sonnet-5-5',
+    request: n => turn(n, null),
+    dollars: 15,
+    floor: false,
+  },
+  {
+    tool: 'dsh',
+    harness: 'dsh',
+    selected: 'claude-sonnet-5-5',
+    request: n => turn(n, null),
+    dollars: 15,
+    floor: false,
+  },
+  {
+    tool: 'the Ferretry harness',
+    harness: 'ferretry-harness',
+    selected: 'claude-sonnet-5-5',
+    request: n => turn(n, null),
+    dollars: 15,
+    floor: false,
+  },
+];
+
+for (const shape of SHAPES) {
+  test(`${shape.tool}: a ferret past the HARD limit IS stopped, and the amount is the report's`, async () => {
+    // Arrange: the running ferret made two requests, the finished one made one: past the $20 hard limit.
+    const spec = { harness: shape.harness, ...(shape.selected === undefined ? {} : { selected: shape.selected }) };
+    const w = await boot([
+      { id: 'running', state: 'working', turns: [shape.request(1), shape.request(2)], ...spec },
+      { id: 'finished', state: 'stopped', turns: [shape.request(1)], ...spec },
+    ]);
+    try {
+      // Act
+      const standing = await w.settle(!shape.floor);
+      // Assert: priced (nothing unpriced), stopped, and a floor says so while it still stops.
+      expect(standing?.budget.unpriced).toBe(0);
+      expect(standing?.budget.level).toBe('over_hard');
+      expect(standing?.budget.daily?.spentUsd).toBeCloseTo(3 * shape.dollars, 2);
+      expect(standing?.budget.partial === true).toBe(shape.floor);
+      expect(w.fake.stops.map(stop => stop.ferret)).toEqual([ferretId('running')]);
+    } finally {
+      await w.h.stop();
+    }
+  });
+}
 
 test('a tool that reports nothing at all stays "at least", never a clean 0', async () => {
   const w = await boot([
@@ -145,12 +206,19 @@ test('a tool that reports nothing at all stays "at least", never a clean 0', asy
   }
 });
 
-test('a request of such a tool on a model with no price is SAID, never counted as nothing', async () => {
-  const w = await boot([{ id: 'running', state: 'working', turns: [turn(1), turn(2), turn(3, 'invented-model')] }]);
+test('a request on a model with no price is SAID, never counted as nothing; a near name is never guessed', async () => {
+  // Arrange: two priced requests ($30, past the hard limit) and two that stay unpriced: another provider's model that the list
+  // does not hold (OpenCode's recorded `deepseek/deepseek-flash`) and a near spelling of a priced one.
+  const w = await boot([
+    {
+      id: 'running',
+      state: 'working',
+      turns: [turn(1), turn(2), turn(3, 'deepseek/deepseek-flash'), turn(4, 'anthropic/claude-sonnet-9')],
+    },
+  ]);
   try {
-    const standing = await w.settle();
-    expect(standing?.budget.unpriced).toBe(1);
-    // The two priced requests ($30) are past the hard limit: the unpriced one does not hide that.
+    const standing = await w.settle(false);
+    expect(standing?.budget.unpriced).toBe(2);
     expect(standing?.budget.level).toBe('over_hard');
     expect(w.fake.stops.map(stop => stop.ferret)).toEqual([ferretId('running')]);
   } finally {
