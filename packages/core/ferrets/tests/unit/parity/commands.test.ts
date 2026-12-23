@@ -278,6 +278,13 @@ describe('commands parity', () => {
         { route: 'GET /v1/ferrets/:ferretId/subtree', init: { params: { ferretId: 'wren' } } },
         { route: 'GET /v1/usage/cost', init: { query: { under: 'lead' }, quiet: true } },
       ]);
+      // A lead checking its own helpers names nobody: it is the ferret the command runs inside.
+      const own = run({ answers: { [FERRET_ROUTES.subtree]: subtreeView }, env: { FY_SESSION_ID: 'lead' } });
+      expect(await own.verb('status [id]', [], { subtree: true })).toBe(0);
+      expect(own.calls[0]).toEqual({
+        route: 'GET /v1/ferrets/:ferretId/subtree',
+        init: { params: { ferretId: 'lead' } },
+      });
       const none = run();
       expect(await none.verb('status [id]')).toBe(2);
       expect(none.err.join('\n')).toContain('status <id>');
@@ -802,6 +809,23 @@ describe('commands parity', () => {
       const note = run({ answers });
       expect(await note.verb('signal <kind> [message...]', ['waiting'], { session: 'wren', on: 'CI' })).toBe(0);
       expect(note.out.join('\n')).toContain('waiting recorded for CI');
+      // Typed as every ferret is told to: no --session, the ferret is the one the command runs inside. A named one wins.
+      const env = { FY_SESSION_ID: 'wren' };
+      for (const [args, body] of [
+        [['done', 'all', 'green'], { kind: 'done', message: 'all green' }],
+        [['help', 'which', 'one?'], { kind: 'help', message: 'which one?' }],
+        [['working'], { kind: 'working' }],
+        [['waiting'], { kind: 'waiting' }],
+      ] as const) {
+        const inside = run({ answers, env });
+        expect(await inside.verb('signal <kind> [message...]', [...args])).toBe(0);
+        expect(inside.calls).toEqual([
+          { route: 'POST /v1/ferrets/:ferretId/signal', init: { params: { ferretId: 'wren' }, body } },
+        ]);
+      }
+      const named = run({ answers, env });
+      expect(await named.verb('signal <kind> [message...]', ['done'], { session: 'fern' })).toBe(0);
+      expect(named.calls[0]?.init?.params).toEqual({ ferretId: 'fern' });
       const refusals: readonly [string[], Options, string][] = [
         [['bogus'], { session: 'wren' }, 'kind must be one of done, help, waiting, working'],
         [['done'], {}, '--session'],
