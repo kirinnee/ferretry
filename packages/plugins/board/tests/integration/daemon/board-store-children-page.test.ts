@@ -6,7 +6,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import type { DbFailure } from '@ferretry/kernel/worker-db';
 import type { Task, TaskId } from '../../../contract/index.ts';
-import { type BoardDb } from '../../../daemon/adapters/store/lazy-db.ts';
+import type { BoardDb } from '../../../daemon/adapters/store/lazy-db.ts';
 import { SqliteTaskStore } from '../../../daemon/adapters/store/sqlite-task-store.ts';
 import { KeyedSerial } from '../../../daemon/lib/projects/index.ts';
 import { boardTask, MACHINE } from '../../support/board.ts';

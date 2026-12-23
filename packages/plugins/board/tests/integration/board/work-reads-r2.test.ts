@@ -17,7 +17,7 @@ import { DB_LIMITS } from '@ferretry/kernel/worker-db';
 import { SqliteRetentionStore } from '../../../daemon/adapters/store/retention-db.ts';
 import { MAX_TASK_ROW_BYTES } from '../../../daemon/adapters/store/row-budget.ts';
 import { FindReader } from '../../../daemon/find/index.ts';
-import { BoardError, BoardService, FindViews } from '../../../daemon/lib/board/index.ts';
+import { type BoardError, BoardService, FindViews } from '../../../daemon/lib/board/index.ts';
 import { PROJECT, world, FakeProjects } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 import { TOPIC, workTask } from '../../support/work.ts';

@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { AgendaListSnapshotSchema, AgendaSnapshotSchema } from '../../../../contract/index.ts';
+import type { AskDocument } from '../../../../contract/v2/index.ts';
+import { comparedOfDocument, unchangedFields } from '../../../../daemon/lib/unchanged.ts';
 import { actorId, askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
 import { GONE_ACTIONS } from '../../../../daemon/lib/routes/gone.ts';
 import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
@@ -62,6 +64,23 @@ const page = async (id: string, query: Record<string, string | undefined>) =>
     Object.entries(query).flatMap(([key, value]) => (value === undefined ? [] : [[key, value] as const])),
   );
 
+/**
+ * The ferret speaks on its item the one way left: it rewrites the item (a different premise each time) and puts its answer with it,
+ * naming every other field that is still true.
+ */
+let spoken = 0;
+const speak = async (ferret: string, id: string, text: string) => {
+  const read = jsonBody(await get(ferret, agentIn(ferret), `/${id}/document`)) as { document: AskDocument };
+  spoken += 1;
+  const document = { ...read.document, why: `${read.document.why} (${spoken})`, answer: text };
+  const unchanged = unchangedFields(comparedOfDocument(read.document), comparedOfDocument(document));
+  return await call({
+    method: 'PUT',
+    path: path(ferret, `/${id}`),
+    headers: { ...(agentIn(ferret) as object), 'x-fy-request-id': `speak-${id}-${spoken}` } as never,
+    body: JSON.stringify({ ...document, stillTrue: unchanged }),
+  });
+};
 const ADD = {
   action: 'add',
   subject: 'Ship it?',
@@ -366,12 +385,12 @@ describe('the brief, the focus and the ferret’s own words', () => {
     ).rows.map(tab => tab.tab);
     expect(tabs).toEqual(['Where we are', 'Full picture']);
 
-    const said = await send(FERRET, agentIn(FERRET), { action: 'edit', id, questionAnswer: 'Going with the first.' });
+    const said = await speak(FERRET, id, 'Going with the first.');
     expect(said.status).toBe(200);
     const page = jsonBody(await get(FERRET, human, `/${id}/conversation`));
     expect(page).toMatchObject({ total: 1, index: 0, entry: { by: 'ferret', text: 'Going with the first.' } });
     // Nobody else speaks for the ferret, and an edit that is anything but its own words is gone.
-    expect((await send(FERRET, human, { action: 'edit', id, questionAnswer: 'x' })).status).toBe(403);
+    expect((await send(FERRET, agentIn(FERRET), { action: 'edit', id, questionAnswer: 'x' })).status).toBe(410);
     expect((await send(FERRET, agentIn(FERRET), { action: 'edit', id, subject: 'new' })).status).toBe(410);
   });
 
@@ -477,8 +496,8 @@ describe('the conversation of an ask, a page at a time', () => {
   test('an empty thread is one empty page, a long message is paged, and a cursor off the thread is 400', async () => {
     const id = idOf(await send(FERRET, agentIn(FERRET), { ...ADD, subject: 'Chatty' }), 'Chatty');
     expect(jsonBody(await get(FERRET, human, `/${id}/conversation`))).toMatchObject({ total: 0, index: 0, offset: 0 });
-    await send(FERRET, agentIn(FERRET), { action: 'edit', id, questionAnswer: 'w'.repeat(5_000) });
-    await send(FERRET, agentIn(FERRET), { action: 'edit', id, questionAnswer: 'second' });
+    await speak(FERRET, id, 'w'.repeat(2_048));
+    await speak(FERRET, id, 'second');
     const first = jsonBody(await get(FERRET, human, `/${id}/conversation`)) as {
       total: number;
       entry: { text: string };

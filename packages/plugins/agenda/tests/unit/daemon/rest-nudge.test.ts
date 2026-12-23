@@ -119,12 +119,12 @@ describe('the words and the send id', () => {
     const message = restNudgeMessage([resting('A1'), resting('A2')], 'fy');
     expect(message.startsWith(AGENDA_NUDGE_MARK)).toBe(true);
     expect(message).toContain('^A1 «Ask A1», ^A2 «Ask A2»');
-    expect(message).toContain('Answer each:');
-    expect(message).toContain('fy agenda answer A1 "<text>"');
+    expect(message).toContain('Rewrite each and answer in it:');
+    expect(message).toContain('fy agenda put A1 --file f');
     expect(message).not.toContain('agenda rest');
     expect(message).toContain('fy agenda done A1');
-    expect(restNudgeMessage([resting('A1')], 'fy')).toContain('Answer it:');
-    expect(restNudgeMessage([], 'fy')).toContain('fy agenda answer A1');
+    expect(restNudgeMessage([resting('A1')], 'fy')).toContain('Rewrite it and answer in it:');
+    expect(restNudgeMessage([], 'fy')).toContain('fy agenda put A1');
   });
 
   test('the send id names the ferret, the first item, the rest it is in and which nudge it is', () => {

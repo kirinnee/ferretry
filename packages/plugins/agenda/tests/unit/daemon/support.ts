@@ -1,5 +1,5 @@
 import type { AskKind, AskRef } from '@ferretry/core-asks/contract/v2';
-import { type StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import type { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 
 /** Raises one ask as a ferret would (a v2 raise by the ferret's own caller id, so its authority is its own). */
 export async function raiseAsk(

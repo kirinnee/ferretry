@@ -9,12 +9,12 @@ import {
   CopySaveIdSchema,
   signInApprovalKey,
 } from '../../../contract/index.ts';
-import {
-  type AccountRecord,
-  type AccountSummary,
-  type CopySaveView,
-  type PutAccountRequest,
-  type SaveCopyRequest,
+import type {
+  AccountRecord,
+  AccountSummary,
+  CopySaveView,
+  PutAccountRequest,
+  SaveCopyRequest,
 } from '../../../contract/routes/index.ts';
 import type { AccountDraft } from '../accounts.ts';
 import type { AuditSink, ClockPort } from '../local-ports.ts';

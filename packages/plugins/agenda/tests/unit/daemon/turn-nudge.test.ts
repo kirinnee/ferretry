@@ -124,7 +124,7 @@ describe('the last finished turn of a transcript tail', () => {
     );
     const turn = finishedTurn([
       said('user', opener),
-      call('Bash', { command: 'fy agenda answer A5 "Frankfurt"' }),
+      call('Bash', { command: 'fy agenda put A5 --file f' }),
       result(),
       said('assistant', 'EU is Frankfurt.'),
     ]);
@@ -135,7 +135,7 @@ describe('the last finished turn of a transcript tail', () => {
     const opener = agendaReMessage([{ id: 'A5', quote: 'Region' }], 'what is EU?');
     const turn = finishedTurn([
       said('user', opener),
-      call('Bash', { command: 'fy agenda answer A50 "x"' }),
+      call('Bash', { command: 'fy agenda put A50 --file f' }),
       call('Bash', { command: 'echo A5' }),
       result(),
       said('assistant', 'EU is Frankfurt.'),
@@ -194,7 +194,7 @@ describe('whether a finished turn gets a nudge', () => {
     expect(nudge?.message).toBe(discussionNudgeMessage(['A5'], 'fy'));
     expect(nudge?.message.startsWith(AGENDA_NUDGE_MARK)).toBe(true);
     expect(nudge?.message).toContain('Owner replied about ^A5; it rests, waiting on you.');
-    expect(nudge?.message).toContain('fy agenda answer A5 "<text>"');
+    expect(nudge?.message).toContain('fy agenda put A5 --file f');
     expect(nudge?.message).toContain('fy agenda done A5');
   });
 
