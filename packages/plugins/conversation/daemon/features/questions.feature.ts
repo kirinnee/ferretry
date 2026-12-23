@@ -58,6 +58,7 @@ export default {
         const summary = id === undefined ? undefined : await ferrets.get(id);
         return summary === undefined ? undefined : nameOfFerret(summary);
       },
+      kernel.clock,
     );
     /** Asks failing is never the question's failure: it is logged, owed and tried again on the watch's next look. */
     const askFailure =

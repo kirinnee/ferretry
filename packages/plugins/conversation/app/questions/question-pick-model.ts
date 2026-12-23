@@ -8,7 +8,7 @@ import type { PendingQuestion } from './question-form.tsx';
 const PANE_ID = 'pane:';
 
 /** Whitespace collapsed: the rule the daemon matches a pane question with its call by. */
-export const collapsed = (text: string): string => text.replace(/\s+/gu, ' ').trim();
+const collapsed = (text: string): string => text.replace(/\s+/gu, ' ').trim();
 
 /** One question call of the transcript, as far as naming its card needs. */
 export interface AskedCall {

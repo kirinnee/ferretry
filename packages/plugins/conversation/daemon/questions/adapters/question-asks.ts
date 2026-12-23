@@ -9,6 +9,8 @@ import {
   agendaFormProblems,
 } from '@ferretry/core-asks/contract/v2';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
+import type { Clock } from '@ferretry/kernel/contract';
+import { milliseconds } from '@ferretry/std';
 import { ZodError } from 'zod';
 import type { Question } from '../../../contract/index.ts';
 
@@ -146,20 +148,20 @@ export class QuestionAsks {
       undefined,
     /** The ferret's name as Ferrets lists it, or `undefined` when it has none: only the card's words use it. */
     private readonly nameOf: (ferret: string) => Promise<string | undefined> = async () => undefined,
+    /** Bounds the name's wait. */
+    private readonly clock: Pick<Clock, 'after'> = { after: () => () => undefined },
   ) {}
 
   /** The ferret's name, or `undefined`: a name that cannot be read (an error, or slower than {@link NAME_WAIT_MS}) is no name. */
   async #name(ferret: string): Promise<string | undefined> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let cancel: () => void = () => undefined;
     try {
       const late = new Promise<undefined>(resolve => {
-        timer = setTimeout(() => resolve(undefined), NAME_WAIT_MS);
+        cancel = this.clock.after(milliseconds(NAME_WAIT_MS), () => resolve(undefined));
       });
       return await Promise.race([this.nameOf(ferret).catch((): undefined => undefined), late]);
-    } catch {
-      return undefined;
     } finally {
-      if (timer !== undefined) clearTimeout(timer);
+      cancel();
     }
   }
 

@@ -56,7 +56,7 @@ function board(
     },
     ...over,
   };
-  return { raised, keys, closed, reads, asks: new QuestionAsks(port, undefined, nameOf) };
+  return { raised, keys, closed, reads, port, asks: new QuestionAsks(port, undefined, nameOf) };
 }
 
 describe('the keys a question card carries', () => {
@@ -127,6 +127,22 @@ describe('who the card says is waiting', () => {
       await asks.raise('mxzj6ovx-050525da', question('call_1'));
       expect(why(raised[0])).toBe('This ferret is waiting on your answer.');
     }
+  });
+
+  test('a name that is too slow to read is no name: the card says "This ferret" and the raise is not held up', async () => {
+    const timers: (() => void)[] = [];
+    const port = board({}, {}, () => new Promise<string | undefined>(() => undefined));
+    const asks = new QuestionAsks(port.port, undefined, () => new Promise<string | undefined>(() => undefined), {
+      after: (_delay, fn) => {
+        timers.push(fn);
+        return () => undefined;
+      },
+    });
+    const raising = asks.raise('mxzj6ovx-050525da', question('call_1'));
+    await Promise.resolve();
+    for (const fire of timers) fire();
+    await raising;
+    expect(why(port.raised[0])).toBe('This ferret is waiting on your answer.');
   });
 
   test('a rename or a retry raises under the same key, so the board keeps its one card', async () => {
