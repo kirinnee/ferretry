@@ -136,7 +136,9 @@ export class WaitController {
         this.out.error(`${this.binaryName} wait: the ferret said done without a message, so it reported no result`);
       return read.summary;
     } catch (error) {
-      const failure = this.ports.transport(error);
+      // An answer the daemon gave to this read (its own 503s included) never goes away by waiting: it keeps its own sentence.
+      const answered = typeof (error as { status?: unknown } | null)?.status === 'number';
+      const failure = answered ? undefined : this.ports.transport(error);
       this.out.error(
         failure === 'unavailable' || failure === 'away' || failure === 'updated'
           ? `${this.binaryName} wait: the machine was restarted before the result could be read; \`${this.binaryName} wait ${reference}\` prints it once the machine is back`
