@@ -32,14 +32,6 @@ export interface LiveCall extends CallSeat {
 interface CallView {
   readonly element: HTMLElement;
   readonly turn: CallTurn | undefined;
-  /**
-   * Who the call is with, in words: the ferret's callsign, else its task's name, else its id. ONE place for the bar, the question
-   * before a second call, the lock-screen words and the screen reader, so a page that never loaded the chat still has it. It is
-   * read when a surface seats the ferret (the chat draws its Talk button), long before the bar can show.
-   */
-  readonly name: (ferretId: string) => string;
-  /** Keeps the name current while a call is on: read now, and again whenever Ferrets says this ferret changed (a rename). Returns how to stop. */
-  readonly followName: (ferretId: string, client: CallClient) => () => void;
 }
 
 /** The end-of-turn reading of the call, as the host runs it: how to stop what is being read, `null` while nothing is. */
@@ -65,6 +57,14 @@ export interface CallBoard {
   /** The host reads this ferret's replies (`undefined`: it does not, and the chat's own panel reads as ever). */
   readonly setReading: (ferretId: string, reading: CallReading | undefined) => void;
   readonly reading: (ferretId: string) => CallReading | undefined;
+  /**
+   * Who the call is with, in words: the ferret's callsign, else its task's name, else its id. ONE place for the bar, the question
+   * before a second call, the lock-screen words and the screen reader, so a page that never loaded the chat still has it. It is
+   * read when a surface seats the ferret (the chat draws its Talk button), long before the bar can show.
+   */
+  readonly name: (ferretId: string) => string;
+  /** Keeps the name current while a call is on: read now, and again whenever Ferrets says this ferret changed (a rename). Returns how to stop. */
+  readonly followName: (ferretId: string, client: CallClient) => () => void;
 }
 
 export function createCallBoard(voiceMode: VoiceModeStore): CallBoard {

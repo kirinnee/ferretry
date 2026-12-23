@@ -870,16 +870,16 @@ describe('the call names the ferret, not its id', () => {
     expect(mounted?.container.textContent).not.toContain('Mwbn0003');
   });
 
-  test('a ferret with no callsign is named by its task, and one that cannot be read by its id as it is', async () => {
-    const task = await onCall(REAL, { name: REAL, title: 'Fix the call bar', unnamed: true });
-    await mounted?.render(task.app(null));
+  test('a ferret with no callsign is named by its task', async () => {
+    const r = await onCall(REAL, { name: REAL, title: 'Fix the call bar', unnamed: true });
+    await mounted?.render(r.app(null));
     await settle();
     expect(q('.fy-call-bar__name')?.textContent).toBe('Fix the call bar');
-    await mounted?.unmount();
-    mounted = null;
+  });
 
-    const unread = await onCall(REAL);
-    await mounted?.render(unread.app(null));
+  test('a ferret the machine cannot read is named by its id as it is', async () => {
+    const r = await onCall(REAL);
+    await mounted?.render(r.app(null));
     await settle();
     expect(q('.fy-call-bar__name')?.textContent).toBe(REAL);
   });
