@@ -35,6 +35,8 @@ export class Uplink {
       readonly samples: SampleBuffer;
       /** The most sound ever held, so a stuck engine call cannot grow memory without bound: the excess is dropped. */
       readonly cap: number;
+      /** Sound was dropped at the cap: the open turn would be sent with a hole, so it must fail (never go with a gap). */
+      readonly overflowed: () => void;
       /** Each unit's sound as it reaches the buffer, with its index on the capture clock (the keyword spotter's ears). */
       readonly heard?: (samples: Int16Array, captured: number) => void;
     },
@@ -90,7 +92,10 @@ export class Uplink {
       const samples = decoded.subarray(index * UNIT_SAMPLES, (index + 1) * UNIT_SAMPLES);
       const room = this.deps.cap - this.deps.samples.length;
       if (room >= samples.length) this.deps.samples.append(samples, captured);
-      else if (room > 0) this.deps.samples.append(samples.subarray(0, room), captured);
+      else {
+        if (room > 0) this.deps.samples.append(samples.subarray(0, room), captured);
+        this.deps.overflowed();
+      }
       this.deps.heard?.(samples, captured);
     }
   }
