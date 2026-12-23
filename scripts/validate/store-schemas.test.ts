@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { schemaHash } from '../../packages/core/kernel/worker-db/ops.ts';
@@ -8,11 +10,13 @@ import {
   type Declared,
   type Row,
   RECORD,
+  baseRecord,
   canonical,
   compute,
   coverage,
   documentHash,
   judge,
+  load,
   parseRecord,
   renderRecord,
 } from './store-schemas.ts';
@@ -229,5 +233,66 @@ describe('the record file', () => {
     expect(rows.length).toBeGreaterThan(100);
     expect(new Set(rows.map(item => item.id)).size).toBe(rows.length);
     for (const item of rows) expect(item.hash).toMatch(/^[0-9a-f]{64}$/u);
+  });
+});
+
+describe('format moves one step at a time', () => {
+  test('1 → 3 with a step from 2 leaves a file at 1 too_old: REFUSED; `none` may jump', () => {
+    const v1 = docStore(STATES_V1);
+    const jump = docStore(STATES_V2, { format: 3, upgrade: { from: 2, run: (old: unknown) => old } });
+    expect(said(run([jump], [row(jump)], [row(v1)]).refusals)[0]).toContain('too_old');
+    const none = docStore(STATES_V2, { format: 3, upgrade: { none: 'dropped on purpose' } });
+    expect(run([none], [row(none, 'none')], [row(v1)]).refusals).toEqual([]);
+  });
+});
+
+describe('the base record is read from the base, even in a clone that has no merge-base with it', () => {
+  const git = (cwd: string, ...args: string[]): void => void execFileSync('git', args, { cwd, stdio: 'ignore' });
+  const repo = (): string => {
+    const dir = mkdtempSync(join(tmpdir(), 'store-schemas-'));
+    git(dir, 'init', '-q', '-b', 'main');
+    git(dir, 'config', 'user.email', 't@example.invalid');
+    git(dir, 'config', 'user.name', 't');
+    writeFileSync(join(dir, 'a.txt'), 'a');
+    git(dir, 'add', '.');
+    git(dir, 'commit', '-qm', 'a');
+    return dir;
+  };
+  test('an unrelated base commit (what a depth-1 fetch gives CI) is read by its tip', () => {
+    const dir = repo();
+    try {
+      const rows = [row(docStore(STATES_V1))];
+      git(dir, 'checkout', '-q', '--orphan', 'base');
+      mkdirSync(join(dir, 'config'));
+      writeFileSync(join(dir, RECORD), renderRecord(rows));
+      git(dir, 'add', RECORD);
+      git(dir, 'commit', '-qm', 'base');
+      git(dir, 'checkout', '-q', 'main');
+      expect(baseRecord(dir, 'base').rows).toEqual(rows);
+      expect(baseRecord(dir, 'main')).toEqual({}); // a base with no record yet: the change that introduces it
+      expect(baseRecord(dir, 'origin/nowhere')).toEqual({ unreadable: true });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('the real tree', () => {
+  test('every sqlite file (declared or the Tail host’s) is hashed, and no worker module goes unread', async () => {
+    const loaded = await load(join(import.meta.dir, '..', '..'));
+    const sqlite = loaded.stores.filter(store => store.kind === 'sqlite').map(store => store.id);
+    for (const id of [
+      'asks:asks.sqlite',
+      'board:board.sqlite',
+      'lineage:lineage.sqlite',
+      'loops:loops.sqlite',
+      'receipts:receipts.db',
+      'reservations:reservations.sqlite',
+      'tail-log:tails.sqlite',
+      'launch-ledger:launches.sqlite',
+    ])
+      expect(sqlite).toContain(id);
+    expect(loaded.uncovered.filter(gap => gap.why.includes('worker module could not be read'))).toEqual([]);
+    expect(loaded.uncovered.filter(gap => gap.why.includes('no worker module'))).toEqual([]);
   });
 });

@@ -120,3 +120,7 @@ The check says:
 Way forward only: old data read by new code. Nothing checks that an old release can read a newer file; the product does not support that.
 The two sqlite files the Tail host keeps (`tails.sqlite`, `launches.sqlite`) are declared in the check itself because no
 `defineState` names them; they have no `format`, so only appending is covered.
+
+The base record is read from the merge-base with `origin/rebuild/5.0-after` (or `FY_CHECK_BASE`); a shallow clone has no merge-base, so
+the ref's own tip is read. A base the checkout does not hold compares nothing locally and **fails the job in GitHub Actions**. A step
+upgrades from `format - 1` only: a record at format 1 and code at 3 is refused (`too_old`), unless the def says `{ none }`.

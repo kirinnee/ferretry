@@ -258,6 +258,10 @@ export function coverage(
           : `Bump \`format\` and add \`upgrade: { from: ${before.format}, run }\` (or \`{ none: '<why the data is dropped>' }\`)`
       } (see ${POINTER}).`,
     };
+  if (now.format > before.format + 1 && now.step !== 'none')
+    return {
+      refusal: `${sayings}: a step upgrades from ${now.format - 1} only, so a file recorded at format ${before.format} would be \`too_old\`. Bump one format at a time (see ${POINTER}).`,
+    };
   if (now.step === '-')
     return {
       refusal: `${sayings}: the format moved but the def has no \`upgrade\`. Add \`upgrade: { from: ${now.format - 1}, … }\` or \`upgrade: { none: '<why the data is dropped>' }\` (see ${POINTER}).`,
@@ -356,12 +360,18 @@ const git = (root: string, args: readonly string[]): string | undefined => {
   }
 };
 
-/** The base branch's record: `undefined` when the checkout cannot say, or when the base has none (first introduction). */
-export function baseRecord(root: string, ref: string): Row[] | undefined {
+/**
+ * The base branch's record. `rows` is absent when the base holds none yet (the change that introduces the file); `unreadable`
+ * is set when the base ref itself is not in this checkout. The merge-base is preferred (a branch that is behind must not
+ * be blamed for the base's newer rows); a shallow clone has no merge-base, so the ref's own tip is used then: in CI the ref is
+ * the pull request's base commit (`scripts/ci/check-base.sh`), which IS the tip a change is compared with.
+ */
+export function baseRecord(root: string, ref: string): { rows?: Row[]; unreadable?: true } {
+  if (git(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]) === undefined) return { unreadable: true };
   const mergeBase = git(root, ['merge-base', 'HEAD', ref])?.trim();
-  if (mergeBase === undefined || mergeBase === '') return undefined;
-  const text = git(root, ['show', `${mergeBase}:${RECORD}`]);
-  return text === undefined ? undefined : parseRecord(text);
+  const at = mergeBase === undefined || mergeBase === '' ? ref : mergeBase;
+  const text = git(root, ['show', `${at}:${RECORD}`]);
+  return text === undefined ? {} : { rows: parseRecord(text) };
 }
 
 /**
@@ -484,8 +494,17 @@ export const check: Check = {
     const loaded = await load(ctx.root, ctx.packageId);
     const path = join(ctx.root, RECORD);
     const record = existsSync(path) ? parseRecord(readFileSync(path, 'utf8')) : [];
-    const base = baseRecord(ctx.root, ctx.base ?? 'origin/rebuild/5.0-after');
-    const { findings } = judge({ ...loaded, record, ...(base === undefined ? {} : { base }) });
+    const ref = ctx.base ?? 'origin/rebuild/5.0-after';
+    const base = baseRecord(ctx.root, ref);
+    const { findings } = judge({ ...loaded, record, ...(base.rows === undefined ? {} : { base: base.rows }) });
+    // Locally a checkout without the base compares nothing (as `upgrade-fixture` does); in CI a base that cannot be read
+    // would turn rule 2 off for every change, so it fails the job instead.
+    if (base.unreadable === true && process.env.GITHUB_ACTIONS === 'true')
+      findings.push({
+        check: CHECK,
+        where: RECORD,
+        message: `the base ${ref} is not in this checkout, so no change can be compared with the base record: fetch it (scripts/ci/check-base.sh sets FY_CHECK_BASE).`,
+      });
     // `--package` reads one package, so a row of another one is not "gone".
     return ctx.packageId === undefined
       ? findings
@@ -504,7 +523,7 @@ async function main(argv: readonly string[]): Promise<never> {
   const loaded = await load(root);
   const path = join(root, RECORD);
   const record = existsSync(path) ? parseRecord(readFileSync(path, 'utf8')) : [];
-  const base = baseRecord(root, 'origin/rebuild/5.0-after');
+  const base = baseRecord(root, 'origin/rebuild/5.0-after').rows;
   if (list) {
     for (const store of loaded.stores)
       console.log(`${store.id}\t${store.kind}\tformat ${store.format}\t${short(store.hash)}`);
