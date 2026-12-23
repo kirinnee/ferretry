@@ -27,6 +27,8 @@ export type ScriptedHost =
       readonly kind: 'carries';
       readonly carrier: 'direct' | 'relay' | 'tunnel' | 'webrtc';
       readonly dropAfterFrames?: number;
+      /** Says nothing until this settles: a carrier that answers late. */
+      readonly when?: Promise<void>;
     }
   | { readonly kind: 'dead' }
   | { readonly kind: 'silent' }
@@ -94,7 +96,7 @@ export class BrowserNetwork {
       link?.closed('the socket closed');
       void tick().then(() => socket.onclose?.({ code, reason }));
     };
-    void tick().then(() => {
+    void Promise.all([tick(), script.kind === 'carries' ? script.when : undefined]).then(() => {
       if (closed) return;
       if (script.kind === 'dead') {
         end(1006, '');

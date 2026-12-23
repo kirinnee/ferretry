@@ -12,6 +12,7 @@ import { raceHeadStartMs } from '../../../app/carriers/router.ts';
 import type { CarrierPreference } from '../../../app/lib/carrier-preference.ts';
 import { DaemonConnectionHealth, reconnectDelayMs } from '../../../app/lib/connection-health.ts';
 import type { ScriptedHost } from '../../support/browser-network.ts';
+import { DIRECT_ACCEPT_CAP_MS } from '../../../app/lib/keepalive-timing.ts';
 import { carriedOver, promptBusyRetries, rig } from '../../support/router-rig.ts';
 
 const RELAY = { kind: 'relay', url: 'wss://relay.example' };
@@ -27,12 +28,20 @@ const settle = async (): Promise<void> => {
 
 /** A page whose machine is away: the outage is known, and the loop's own read asks through the page's transport. */
 async function away(
-  options: { preference?: CarrierPreference | 'default'; carriers?: readonly unknown[]; read?: boolean } = {},
+  options: {
+    preference?: CarrierPreference | 'default';
+    carriers?: readonly unknown[];
+    read?: boolean;
+    /** Nothing has been asked yet, so nobody knows that the machine is away. */
+    unknown?: boolean;
+  } = {},
 ) {
   let now = 1_000;
   const absent: ScriptedHost = { kind: 'absent', code: 4404 };
   const hosts: Record<string, ScriptedHost> = { [DIRECT_HOST]: { kind: 'dead' }, [RELAY_HOST]: absent };
   const dialled: string[] = [];
+  /** What the page counts: the drops it books, and the carriers its live figures name. */
+  const booked = { drops: [] as string[], figures: new Set<string>() };
   const page: { read?: () => Promise<unknown>; health?: DaemonConnectionHealth } = {};
   const r = await rig(
     hosts,
@@ -68,6 +77,12 @@ async function away(
         now: () => now,
         health,
         outages: health,
+        drops: { dropped: (_id, kind) => void booked.drops.push(kind), reconnected: () => undefined },
+        stats: {
+          pinged: (_id, kind) => void booked.figures.add(kind),
+          ponged: (_id, kind) => void booked.figures.add(kind),
+          carried: (_id, kind) => void booked.figures.add(kind),
+        },
         introduce: () => async (path: string) => {
           const answer = await transport.request({ method: 'GET', path });
           return new Response(JSON.stringify(answer.body), { status: answer.status });
@@ -100,9 +115,20 @@ async function away(
     r.timers.fireExactly(ms);
     await settle();
   };
-  const first = await ask();
+  const first = options.unknown === true ? '' : await ask();
   dialled.length = 0;
-  return { r, hosts, dialled, ask, stream, passes, first, health: page.health, pass: (ms: number) => (now += ms) };
+  return {
+    r,
+    hosts,
+    dialled,
+    booked,
+    ask,
+    stream,
+    passes,
+    first,
+    health: page.health,
+    pass: (ms: number) => (now += ms),
+  };
 }
 const back = (w: Awaited<ReturnType<typeof away>>): void => {
   w.hosts[RELAY_HOST] = { kind: 'carries', carrier: 'relay' };
@@ -239,6 +265,155 @@ describe('while the machine is away', () => {
 
     expect([chat.seen, bus.seen]).toEqual([['open'], ['open']]);
     expect(w.dialled.filter(host => host === RELAY_HOST)).toHaveLength(1);
+    w.r.fx.layer.close();
+  });
+
+  test('and the overtaken race is over: it neither times out the winner nor wins late', async () => {
+    const late = Promise.withResolvers<void>();
+    const w = await away({ preference: 'default', carriers: [RELAY, { kind: 'tunnel', url: TUNNEL_URL }] });
+    w.hosts[RELAY_HOST] = { kind: 'carries', carrier: 'relay', when: late.promise };
+    w.hosts[TUNNEL_HOST] = { kind: 'silent' };
+    const chat = w.stream('/v1/events');
+    await settle();
+    await w.passes(FIRST_RETRY_MS);
+    await w.passes(raceHeadStartMs(undefined));
+    w.hosts[TUNNEL_HOST] = { kind: 'carries', carrier: 'tunnel' };
+    await w.passes(TURN_LASTS_MS);
+    await w.passes(STREAM_LEADS_AFTER_MS);
+    expect(chat.seen).toEqual(['open']);
+    const shown = () => {
+      const choice = w.r.router.choice(w.r.fx.daemonId);
+      return choice?.ok === true ? choice.method.kind : 'none';
+    };
+
+    const heard: string[] = [];
+    w.health.subscribe(w.r.fx.daemonId, () => heard.push(w.health.state(w.r.fx.daemonId).kind));
+
+    // The deadline of its tunnel leg, then its relay answers after all.
+    await w.passes(DIRECT_ACCEPT_CAP_MS);
+    expect(shown()).toBe('tunnel');
+    late.resolve();
+    await settle();
+    w.r.timers.fire(RELAY_SESSION_DEADLINE_MS);
+    await settle();
+
+    expect(shown()).toBe('tunnel');
+    expect(w.health.state(w.r.fx.daemonId)).toEqual({ kind: 'connected' });
+    // The loop's own read, which led that race, went the winner's way; so does the next request.
+    w.dialled.length = 0;
+    expect(await w.ask()).toBe('200');
+    expect(w.dialled).toEqual([]);
+    expect(new Set(carriedOver(w.r.fx).map(line => line.split(' ')[1]))).toEqual(new Set(['tunnel']));
+    // Its closed legs are no outage, no drop and no part of the live figures.
+    expect(heard).toEqual([]);
+    expect(w.booked).toEqual({ drops: [], figures: new Set(['tunnel']) });
+    w.r.fx.layer.close();
+  });
+
+  test('the overtaken race and the one beside it get in at the same moment: one winner, and everybody is in', async () => {
+    const late = Promise.withResolvers<void>();
+    const w = await away({ preference: 'default', carriers: [RELAY, { kind: 'tunnel', url: TUNNEL_URL }] });
+    w.hosts[RELAY_HOST] = { kind: 'carries', carrier: 'relay', when: late.promise };
+    w.hosts[TUNNEL_HOST] = { kind: 'silent' };
+    const streams = ['/v1/events', '/v1/bus', '/v1/draft'].map(path => w.stream(path));
+    const panel = w.ask();
+    await settle();
+    await w.passes(FIRST_RETRY_MS);
+    await w.passes(raceHeadStartMs(undefined));
+    w.hosts[TUNNEL_HOST] = { kind: 'carries', carrier: 'tunnel' };
+    await w.passes(TURN_LASTS_MS);
+    late.resolve();
+    await w.passes(STREAM_LEADS_AFTER_MS);
+    await w.passes(DIRECT_ACCEPT_CAP_MS);
+    w.r.timers.fire(RELAY_SESSION_DEADLINE_MS);
+    await settle();
+
+    expect(streams.map(stream => stream.seen)).toEqual([['open'], ['open'], ['open']]);
+    expect(await panel).toBe('200');
+    expect(w.health.state(w.r.fx.daemonId)).toEqual({ kind: 'connected' });
+    expect(w.r.router.choice(w.r.fx.daemonId)?.ok).toBe(true);
+    expect(await w.ask()).toBe('200');
+    expect(w.booked.drops).toEqual([]);
+    w.r.fx.layer.close();
+  });
+
+  test('a session that has got in, and whose write is not answered yet, is never closed by a later one', async () => {
+    const [first, second, answer] = [0, 1, 2].map(() => Promise.withResolvers<void>()) as [
+      PromiseWithResolvers<void>,
+      PromiseWithResolvers<void>,
+      PromiseWithResolvers<void>,
+    ];
+    const w = await away({ read: false });
+    let writes = 0;
+    w.r.fx.route = async request => {
+      if (request.method === 'POST') {
+        writes += 1;
+        await answer.promise;
+      }
+      return jsonResponse({});
+    };
+    w.pass(5_000);
+    w.hosts[RELAY_HOST] = { kind: 'carries', carrier: 'relay', when: first.promise };
+    const pressed = w.ask('POST');
+    await settle();
+    w.hosts[RELAY_HOST] = { kind: 'carries', carrier: 'relay', when: second.promise };
+    const chat = w.stream('/v1/events');
+    await settle();
+    await w.passes(FIRST_RETRY_MS);
+    await w.passes(STREAM_LEADS_AFTER_MS);
+    expect(w.dialled.filter(host => host === RELAY_HOST)).toHaveLength(2);
+    first.resolve();
+    await settle();
+    expect(writes).toBe(1);
+
+    second.resolve();
+    await settle();
+    expect(chat.seen).toEqual(['open']);
+    answer.resolve();
+
+    expect(await pressed).toBe('200');
+    expect(writes).toBe(1);
+    expect(w.booked.drops).toEqual([]);
+    w.r.fx.layer.close();
+  });
+
+  test('sessions that joined a silent race before the outage was known go the way of the one that gets in later', async () => {
+    const w = await away({
+      preference: 'default',
+      unknown: true,
+      carriers: [RELAY, { kind: 'tunnel', url: TUNNEL_URL }],
+    });
+    w.hosts[RELAY_HOST] = { kind: 'silent' };
+    w.hosts[TUNNEL_HOST] = { kind: 'silent' };
+    const leads = w.stream('/v1/events');
+    const joined = w.stream('/v1/bus');
+    await settle();
+    expect(w.dialled).toEqual([TUNNEL_HOST]);
+    // The last session that was alive is lost, which is how the page learns of it.
+    w.health.outage(w.r.fx.daemonId, { failures: [], daemonAbsent: false, relaysNeverOpened: false });
+    w.hosts[TUNNEL_HOST] = { kind: 'carries', carrier: 'tunnel' };
+    await w.passes(FIRST_RETRY_MS);
+
+    expect([leads.seen, joined.seen]).toEqual([['open'], ['open']]);
+    w.r.fx.layer.close();
+  });
+
+  test('a press that shares a hanging read goes through as soon as another session gets in', async () => {
+    const w = await away();
+    w.hosts[RELAY_HOST] = { kind: 'silent' };
+    const chat = w.stream('/v1/events');
+    await settle();
+    await w.passes(FIRST_RETRY_MS);
+    w.pass(4_000);
+    const pressed = w.ask('POST');
+    await settle();
+
+    back(w);
+    await w.passes(TURN_LASTS_MS);
+    await w.passes(STREAM_LEADS_AFTER_MS);
+
+    expect(chat.seen).toEqual(['open']);
+    expect(await pressed).toBe('200');
     w.r.fx.layer.close();
   });
 

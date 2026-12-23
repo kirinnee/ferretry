@@ -342,6 +342,11 @@ interface WalkPlan {
   waitedOut?: GateClose | undefined;
   /** A link had no place left for this walk: true for whoever waits behind it as well. */
   full?: GateClose;
+  /** Its place among the walks that were let dial, and — when it asked for a machine that was away — that it did. */
+  order?: number;
+  asked?: true;
+  /** The session it is walking for now. */
+  socket?: ScopedSocket;
   /** The current socket ended: it cannot lead a race. A replacement session re-arms the same walk. */
   over?: true;
 }
@@ -514,6 +519,8 @@ export class CarrierRouter {
   readonly #racing = new Map<string, RaceFlight>();
   /** The walks each machine's own sessions are on that no carrier has answered yet: what "Connecting…" is said from. */
   readonly #searching = new Map<string, Set<WalkPlan>>();
+  /** How many walks were let dial so far: {@link WalkPlan.order}. */
+  #dialled = 0;
   readonly #listeners = new Set<() => void>();
   /** Each machine's record as it was stored at its last rewalk: a transport keeps the one it was made with. */
   readonly #records = new Map<string, PairedDaemon>();
@@ -674,7 +681,7 @@ export class CarrierRouter {
         this.deps,
         failures => this.#gated(daemon, plan, entry, failures, purposeOf(events)),
         this.#observer(daemon, plan, true, entry),
-        this.#scope(daemon.daemon, entry),
+        this.#scope(daemon.daemon, entry, plan),
       )(events);
     };
   }
@@ -690,8 +697,12 @@ export class CarrierRouter {
     plan.turn = this.#gate?.enter(daemon.daemon, purpose, entry.live.size > 0);
     plan.waitedOut = await plan.turn?.admitted;
     if (plan.waitedOut !== undefined) return;
-    // Let through because the one before it is stuck: that one's race, silent for as long, is not waited on (up to 49 s).
-    if (plan.turn?.asks() === true) this.#racing.delete(daemon.daemon);
+    plan.order = this.#dialled += 1;
+    if (plan.turn?.asks() === true) {
+      plan.asked = true;
+      // The race of a walk before it, silent for as long, is not waited on (up to 49 s).
+      this.#racing.delete(daemon.daemon);
+    }
     yield* this.#steps(daemon, plan, entry, failures);
   }
 
@@ -705,9 +716,24 @@ export class CarrierRouter {
         this.deps,
         () => this.#introducers(daemon),
         this.#observer(daemon, plan, false, entry),
-        this.#scope(daemon.daemon, entry),
+        this.#scope(daemon.daemon, entry, plan),
       )(events);
     };
+  }
+
+  /**
+   * A walk that asked for a machine that was away has got in. The ones let dial BEFORE it that have heard nothing are
+   * silent, not slow: left alone, their legs would time out on the winner's own carrier and forget it, or win late and
+   * move the page. So they take the winner's way, and whoever waits on their race or shares their session goes on.
+   */
+  #overtake(daemon: PairedDaemon, by: WalkPlan, method: ConnectionMethod): void {
+    if (by.asked !== true) return;
+    const { order = 0 } = by;
+    for (const plan of this.#searching.get(daemon.daemon) ?? []) {
+      if (plan.order === undefined || plan.order >= order) continue;
+      const step = this.#leg(daemon, method);
+      if (step.kind === 'leg') plan.socket?.follow(step.leg);
+    }
   }
 
   /** This walk's record: the one read at the last rewalk while it is still the same pairing, else the transport's own. */
@@ -744,7 +770,7 @@ export class CarrierRouter {
    * it carries the set the daemon has since corrected. Its sessions belong to the generation, so a republish leaves
    * those on a still-published carrier open.
    */
-  #scope(daemonId: string, entry: CarrierEntry): WalkScope {
+  #scope(daemonId: string, entry: CarrierEntry, plan: WalkPlan): WalkScope {
     return {
       stale: () =>
         entry.generation.endedWith() ?? (this.#entries.get(daemonId) === entry ? undefined : STALE_WALK_REASON),
@@ -752,7 +778,10 @@ export class CarrierRouter {
         this.#holding(daemonId, entry.generation) === undefined
           ? (entry.generation.endedWith() ?? STALE_WALK_REASON)
           : undefined,
-      track: socket => entry.generation.track(socket),
+      track: socket => {
+        plan.socket = socket;
+        return entry.generation.track(socket);
+      },
     };
   }
 
@@ -1275,6 +1304,7 @@ export class CarrierRouter {
             this.#announce();
           }
         }
+        this.#overtake(daemon, plan, method);
         // Otherwise a relay session came up while another lane still sends direct: the disclosure stays until that
         // lane (or stream) ends, because the connection is not fully back on the relay.
         return () => this.#sessionEnded(daemonId, walked.generation, entry.live, session);

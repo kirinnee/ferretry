@@ -109,6 +109,8 @@ interface Race {
   readonly contenders: Contender[];
   /** The leg whose first frame bound the session, once there is one. */
   bound: Contender | undefined;
+  /** Given up for the way another session got in ({@link ScopedSocket.follow}): no leg of it is dialled any more. */
+  passed: boolean;
   /** Asked by a leg that has a frame: `true` if it is first, and the others have been closed. */
   won(contender: Contender): boolean;
   /** A stream the rendezvous refused for its session ceiling, said once the race has nothing left to try. */
@@ -232,6 +234,8 @@ export interface ScopedSocket {
   carrier(): ConnectionMethod | undefined;
   /** Close the session, saying why: it may not go on crossing this carrier for this pairing. */
   cancel(reason: string): void;
+  /** A session dialled later has got in: while no leg of this one has answered, they are closed and it dials `leg`. */
+  follow(leg: WalkLeg): void;
   /** Prove the carrier is alive within {@link LIVENESS_CHECK_DEADLINE_MS}, or end; a session the daemon has not accepted says nothing. */
   checkLiveness(): void;
 }
@@ -344,6 +348,8 @@ class WalkingSocket implements ScopedSocket {
   #cancelAcceptance: (() => void) | undefined;
   /** The race this session is running, until it is decided. */
   #race: Race | undefined;
+  /** The leg it is dialling outside a race. */
+  #alone: Contender | undefined;
   /** This side closed the session (the shell, the router, or the heartbeat): nothing after it is a drop. */
   #closedHere = false;
   #ended = false;
@@ -442,6 +448,21 @@ class WalkingSocket implements ScopedSocket {
     this.#end(1000, reason, undefined, true);
   }
 
+  /** Nothing of the session has left or arrived yet, so the silent legs are closed unbooked: they neither fail nor win. */
+  follow(leg: WalkLeg): void {
+    if (this.#ended || this.#phase !== 'walking') return;
+    const race = this.#race;
+    const silent = race?.contenders ?? (this.#alone === undefined ? [] : [this.#alone]);
+    if (race === undefined && silent.every(each => each.over())) return;
+    if (race !== undefined) {
+      race.passed = true;
+      race.busy.length = 0;
+      race.refusal = undefined;
+    }
+    this.walk.owe(() => Promise.resolve(leg));
+    for (const each of silent) each.abort();
+  }
+
   /**
    * The session wrote before any frame arrived. It does not today; if it ever does, the leg it wrote on is the
    * session's carrier from that byte on, because a byte that left cannot be replayed on another.
@@ -534,10 +555,11 @@ class WalkingSocket implements ScopedSocket {
     const race: Race = {
       contenders: [],
       bound: undefined,
+      passed: false,
       refusal: undefined,
       busy: [],
       won: winner => {
-        if (race.bound !== undefined || this.#ended) return false;
+        if (race.bound !== undefined || race.passed || this.#ended) return false;
         race.bound = winner;
         for (const other of race.contenders) {
           if (other === winner || other.over()) continue;
@@ -569,18 +591,18 @@ class WalkingSocket implements ScopedSocket {
         }
         running -= 1;
         if (running > 0) return;
-        if (!started && race.bound === undefined) startFollower();
+        if (!started && race.bound === undefined && !race.passed) startFollower();
         else resolve(false);
       };
       const dialFollower = async (): Promise<boolean> => {
         const leg = await resolveFollower();
-        if (leg === undefined || race.bound !== undefined || this.#ended || this.#staleReason() !== undefined)
-          return false;
+        if (leg === undefined || race.bound !== undefined || race.passed) return false;
+        if (this.#ended || this.#staleReason() !== undefined) return false;
         followerDialled = true;
         return await this.#tryLeg(leg, race);
       };
       const startFollower = (): void => {
-        if (started || race.bound !== undefined || this.#ended) return;
+        if (started || race.bound !== undefined || race.passed || this.#ended) return;
         started = true;
         cancelHeadStart();
         running += 1;
@@ -714,8 +736,10 @@ class WalkingSocket implements ScopedSocket {
         carry,
         over: () => stage !== 'dialling',
       };
-      if (race === undefined) this.#carryLeg = carry;
-      else race.contenders.push(contender);
+      if (race === undefined) {
+        this.#carryLeg = carry;
+        this.#alone = contender;
+      } else race.contenders.push(contender);
       const inbound = (): boolean => {
         if (stage === 'dialling') carry();
         return stage === 'carrying' && current() && !this.#ended;
