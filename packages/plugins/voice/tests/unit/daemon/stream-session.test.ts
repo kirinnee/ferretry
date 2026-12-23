@@ -624,7 +624,7 @@ describe('the voice stream: an engine that cannot keep up fails out loud', () =>
     r.start(test_);
     await r.talk(1_500);
     await r.talk(2_500, { loud: true });
-    await r.talk(15_000); // the interim decode hangs (skipped after its 5 s budget); the final one then hangs too and the turn is lost, out loud
+    await r.talk(23_000); // the interim decode hangs (skipped after its own budget); the final one then hangs too and, after 20 s plus half the turn, the turn is lost, out loud
     expect(r.snapshot().last).toMatchObject({ outcome: 'failed', code: 'engine_timeout' });
     hung = false;
     await r.talk(1_200);
@@ -979,7 +979,7 @@ describe('the voice stream: edges', () => {
     for (let turn = 0; turn < 3; turn += 1) {
       await r.talk(1_500);
       await r.talk(2_500, { loud: true });
-      await r.talk(12_000);
+      await r.talk(23_000); // a final decode is given up after 20 s plus half the turn
     }
     expect(r.snapshots().some(snapshot => snapshot.error?.code === 'engine_overloaded')).toBe(true);
     expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.overloaded);
@@ -1178,9 +1178,9 @@ describe('the voice stream: bounded memory and empty words (review 2481, d and b
       },
     });
     r.start(test_);
-    for (let at = 0; at < 140_000; at += 200) await r.talk(200, { loud: true });
+    for (let at = 0; at < 160_000; at += 200) await r.talk(200, { loud: true });
     const held = (r.stream as unknown as { samples: SampleBuffer }).samples.length;
-    expect(held).toBeLessThanOrEqual((120 + 5) * 16_000);
+    expect(held).toBeLessThanOrEqual((120 + 20) * 16_000); // a whole turn plus the 20 s it may be behind
     expect(held).toBeGreaterThan(100 * 16_000);
   }, 60_000);
 
@@ -1317,7 +1317,7 @@ describe('the voice stream: a turn is a stream, heard as it is spoken', () => {
     r.start(chat);
     await r.talk(1_500);
     await r.talk(2_500, { loud: true });
-    await r.talk(15_000); // the final decode never answers: its budget runs out and the turn is lost, out loud
+    await r.talk(23_000); // the final decode never answers: its budget (20 s plus half the turn) runs out and the turn is lost, out loud
     expect(r.snapshot().last).toMatchObject({ outcome: 'failed', code: 'engine_timeout' });
     expect(live.log.cancelled).toBe(1);
     // The next turn takes the engine at once: it was freed by the cancel, not by the stuck call coming back.
@@ -1571,7 +1571,7 @@ describe('the voice stream: interim decodes are best-effort on a busy machine (e
     r.start(test_);
     await r.talk(1_500);
     await r.talk(2_500, { loud: true });
-    await r.talk(12_000);
+    await r.talk(23_000);
     expect(r.snapshot().last).toMatchObject({ outcome: 'failed', code: 'engine_timeout' });
     expect(r.sent).toEqual([]);
   });

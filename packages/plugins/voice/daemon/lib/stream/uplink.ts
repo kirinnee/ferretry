@@ -21,6 +21,8 @@ export class Uplink {
   muted = false;
   /** How many units have been decoded and counted. */
   unitsIn = 0;
+  /** How many mutes have been taken: a mute ends the sentence it falls in, so what comes after it is a new one. */
+  mutes = 0;
   private readonly inbox: Arrived[] = [];
   private pumping = false;
 
@@ -86,7 +88,10 @@ export class Uplink {
   private take(batch: readonly Arrived[], decoded: Int16Array): void {
     for (const [index, { unit, captured }] of batch.entries()) {
       this.unitsIn += 1;
-      if (unit.control === 'muted') this.muted = true;
+      if (unit.control === 'muted') {
+        this.muted = true;
+        this.mutes += 1;
+      }
       if (unit.control === 'unmuted') this.muted = false;
       if (this.muted || unit.control === 'muted') continue;
       const samples = decoded.subarray(index * UNIT_SAMPLES, (index + 1) * UNIT_SAMPLES);

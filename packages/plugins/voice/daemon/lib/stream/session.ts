@@ -140,6 +140,8 @@ export class VoiceStream implements SocketHandler {
   private headless = false;
   /** Sound was dropped at the cap since the last turn began or failed: the turn it belongs to must fail, never be sent with a hole. */
   private overflowed = false;
+  /** The uplink's mute count when the open turn was last looked at: a mute since then ended the sentence, so nothing is skipped after it. */
+  private mutesSeen = 0;
   /** When the open turn's final decode began (the stream's clock), while it runs. */
   private finalSince: number | undefined;
 
@@ -397,9 +399,6 @@ export class VoiceStream implements SocketHandler {
 
   /** No turn is open: look at what has arrived for a voice. `true`: a voice began after the held words' `deadlineMs`, so no turn is opened (they go first). */
   private async listen(deadlineMs?: number): Promise<boolean> {
-    // Sound that waited more than `BEHIND` unlooked-at is checked for a voice first (silence is not a lost turn).
-    const waiting = this.samples.length - this.seenLength;
-    this.overflowed = false; // nothing is open: what was dropped at the cap is only judged below, by what the scan finds
     const at = this.samples.length;
     if (at < SECOND / 4) return false;
     const spans = await this.call(() => this.parts.engine.detectSpeech(this.samples.slice(0, at)));
@@ -412,11 +411,11 @@ export class VoiceStream implements SocketHandler {
       this.seenLength = at - voiceEnd;
       return false;
     }
-    if (first !== undefined && waiting > BEHIND) {
-      // A voice sat unlooked-at for more than `BEHIND`: that turn is given up out loud. If the voice runs to the end of what was
-      // looked at, the person is still speaking and the rest of that sentence is skipped; a pause after it means a new sentence.
+    // Sound was dropped at the cap while nothing was looked at: a voice in what is kept would be sent with a hole after it, so it is
+    // given up out loud and the rest of that sentence is skipped. (Silence that waited, however long, is nothing: no voice, no turn.)
+    if (this.overflowed && first !== undefined) {
       this.turn += 1;
-      this.failTurn('engine_behind', { through: at, skip: at - voiceEnd < this.doneSamples });
+      this.failTurn('engine_behind', { through: at, skip: true });
       return false;
     }
     // Only the scanned prefix `[0, at)` may be trimmed; what arrived during the pass is unseen, and seenLength moves down with the cut.
@@ -429,6 +428,7 @@ export class VoiceStream implements SocketHandler {
     const onsetMs = began === undefined ? undefined : this.capture.at(began);
     if (onsetMs !== undefined && startsAfter(onsetMs, deadlineMs)) return true;
     this.turn += 1;
+    this.mutesSeen = this.uplink.mutes;
     // Whether the reply was being heard when the person STARTED speaking: placed by that same capture time, so a stalled or
     // always-slow uplink cannot move a "yes" said before the reply inside it.
     const timeline = this.start?.timeline === 1;
@@ -447,12 +447,14 @@ export class VoiceStream implements SocketHandler {
   /** A turn is open: find the end of the voice, and give the turn's stream the audio as it comes, so its words show while the person speaks. */
   private async hear(muted = false): Promise<void> {
     const at = this.samples.length;
+    const mutes = this.uplink.mutes;
     if (this.overflowed || at - this.seenLength > BEHIND) return this.failTurn('engine_behind');
     const from = Math.max(this.turnStart, Math.min(this.seenLength - SECOND, at - (this.doneSamples + SECOND))); // the pause + 1 s, back to the last point scanned: no unscanned gap
     const spans = await this.call(() => this.parts.engine.detectSpeech(this.samples.slice(from, at)));
     // Sound was dropped at the cap while the engine held this call: the turn would go with a hole in it.
     if (this.overflowed) return this.failTurn('engine_behind');
     this.seenLength = at;
+    this.mutesSeen = mutes;
     const last = spans[spans.length - 1];
     const spoken = last === undefined ? this.lastSpeechEnd : Math.max(this.lastSpeechEnd, from + last.end);
     this.lastSpeechEnd = this.speaker.limit(spoken, this.turnStart);
@@ -649,6 +651,7 @@ export class VoiceStream implements SocketHandler {
   private settle(outcome: TurnOutcome): void {
     this.opened = undefined;
     this.finalSince = undefined;
+    this.mutesSeen = this.uplink.mutes;
     this.last = outcome;
     this.failures = 0;
     this.phase = 'idle';
@@ -671,7 +674,9 @@ export class VoiceStream implements SocketHandler {
     this.failures += 1;
     this.words = undefined;
     if (this.phase !== 'working') this.samples.dropBefore(options.through ?? this.samples.length);
-    this.headless = options.skip ?? this.phase === 'hearing';
+    // A mute since the turn was last looked at ended the sentence: what comes after it is whole, so nothing is skipped.
+    this.headless = (options.skip ?? this.phase === 'hearing') && this.uplink.mutes === this.mutesSeen;
+    this.mutesSeen = this.uplink.mutes;
     this.overflowed = false;
     this.finalSince = undefined;
     this.seenLength = 0;
