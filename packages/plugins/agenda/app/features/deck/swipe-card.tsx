@@ -1,59 +1,79 @@
 /**
- * THE CARD'S FINGER: wraps one card, reads a TOUCH drag with the rules of `swipe-gesture.ts`, stamps what letting go would do while
- * the finger is down, and flies the card off when it commits. It decides nothing about answers: `gives` says which directions mean
- * something, `onCommit` says what happened. A drag never starts on a control; the page's own scrolling is never taken.
+ * THE CARD'S FINGER: wraps one card, reads a TOUCH drag with the rules of `swipe-gesture.ts`, MOVES the card with the finger and
+ * shows what letting go would do on the ground the card uncovers (never over the card's head). There is no fly-off: the next card simply comes. It decides nothing about answers:
+ * `says` names the directions that mean something, `capture` takes what the card showed when the finger locked, and `onCommit`
+ * hands that back at release (a card rewritten meanwhile must not answer for what it shows now). A drag never starts on a control;
+ * the page's own scrolling is never taken; a drag holds to the axis it locked on and is cancelled if the finger leaves it.
  */
 
 import { type CSSProperties, type PointerEvent, type ReactNode, useRef, useState } from 'react';
 import { type Direction, intentOf, isTouch, lockOf, startsOnInteractive } from './swipe-gesture.ts';
 
-export interface SwipeCardProps {
+export interface SwipeCardProps<Held> {
   readonly children: ReactNode;
-  /** The words each direction says while the finger is down ("No", "Next: stays open"); a direction with none gives nothing. */
+  /** The words each direction says on the ground while the finger is down; a direction with none gives nothing. */
   readonly says: Readonly<Partial<Record<Direction, string>>>;
+  /** What the card shows right now: called when the finger locks, and handed back to `onCommit` at release. */
+  readonly capture: () => Held;
   /** Tells the deck the owner let go past the threshold. `false`: nothing was done (the card springs back). */
-  readonly onCommit: (direction: Direction) => boolean;
+  readonly onCommit: (direction: Direction, held: Held) => boolean;
   readonly reduced: boolean;
 }
 
-interface Drag {
+interface Drag<Held> {
   readonly id: number;
   readonly x: number;
   readonly y: number;
   /** The touch began in the card's head, which does not scroll: there up and down are answers, not scrolling. */
   readonly fromHead: boolean;
   lock: 'sideways' | 'vertical' | null;
+  held: Held | null;
   dx: number;
   dy: number;
 }
 
-export function SwipeCard({ children, says, onCommit, reduced }: SwipeCardProps) {
-  const drag = useRef<Drag | null>(null);
+const AXIS: Readonly<Record<'sideways' | 'vertical', readonly Direction[]>> = {
+  sideways: ['left', 'right'],
+  vertical: ['up', 'down'],
+};
+
+export function SwipeCard<Held>({ children, says, capture, onCommit, reduced }: SwipeCardProps<Held>) {
+  const drag = useRef<Drag<Held> | null>(null);
   const box = useRef<HTMLDivElement | null>(null);
   const [pull, setPull] = useState<{ dx: number; dy: number; direction: Direction | null; progress: number } | null>(
     null,
   );
-  const [gone, setGone] = useState<Direction | null>(null);
   const gives = new Set(Object.keys(says) as Direction[]);
 
   const end = (event: PointerEvent<HTMLDivElement>, cancelled: boolean): void => {
-    const held = drag.current;
-    if (held === null || held.id !== event.pointerId) return;
+    const current = drag.current;
+    if (current === null || current.id !== event.pointerId) return;
     drag.current = null;
-    const width = box.current?.clientWidth ?? 0;
-    const intent = intentOf(held.dx, held.dy, width, gives);
     setPull(null);
-    if (cancelled || held.lock === null || !intent.committed || intent.direction === null) return;
-    if (!onCommit(intent.direction)) return;
-    if (reduced) return;
-    setGone(intent.direction);
+    if (cancelled || current.lock === null || current.held === null) return;
+    const intent = intentOf(current.dx, current.dy, box.current?.clientWidth ?? 0, gives);
+    // The finger left the axis it locked on: nothing was meant.
+    if (!intent.committed || intent.direction === null || !AXIS[current.lock].includes(intent.direction)) return;
+    onCommit(intent.direction, current.held);
   };
+
+  // The card moves along the axis it locked on, with a little tilt sideways.
+  const moved = pull === null || reduced ? undefined : pull;
+  const style =
+    moved === undefined
+      ? undefined
+      : ({
+          '--deck-dx': `${moved.dx}px`,
+          '--deck-dy': `${moved.dy}px`,
+          '--deck-tilt': `${moved.dx / 40}deg`,
+        } as CSSProperties);
+  const stamp = pull?.direction != null ? says[pull.direction] : undefined;
 
   return (
     <div
-      className="fy-deck__card"
-      data-deck-card=""
-      data-gone={gone ?? undefined}
+      className="fy-deck__stage"
+      data-deck-stage=""
+      data-reduced={reduced ? '' : undefined}
       onPointerCancel={event => end(event, true)}
       onPointerDown={event => {
         if (!isTouch(event) || drag.current !== null || startsOnInteractive(event.target)) return;
@@ -63,48 +83,58 @@ export function SwipeCard({ children, says, onCommit, reduced }: SwipeCardProps)
           y: event.clientY,
           fromHead: event.target instanceof Element && event.target.closest('.fy-ask-head') !== null,
           lock: null,
+          held: null,
           dx: 0,
           dy: 0,
         };
       }}
       onPointerMove={event => {
-        const held = drag.current;
-        if (held === null || held.id !== event.pointerId) return;
-        held.dx = event.clientX - held.x;
-        held.dy = event.clientY - held.y;
-        if (held.lock === null) {
-          const lock = lockOf(held.dx, held.dy);
+        const current = drag.current;
+        if (current === null || current.id !== event.pointerId) return;
+        const dx = event.clientX - current.x;
+        const dy = event.clientY - current.y;
+        if (current.lock === null) {
+          const lock = lockOf(dx, dy);
           // Up or down from the body is the reader scrolling: handed to the browser. Only the head keeps them.
-          if (lock === 'vertical' && !held.fromHead) {
+          if (lock === 'vertical' && !current.fromHead) {
             drag.current = null;
             return;
           }
-          held.lock = lock;
-          if (lock !== null) event.currentTarget.setPointerCapture(event.pointerId);
+          if (lock === null) return;
+          current.lock = lock;
+          // What the card shows NOW is what this swipe answers for, whatever it shows when the finger lets go.
+          current.held = capture();
+          event.currentTarget.setPointerCapture?.(event.pointerId);
         }
-        if (held.lock === null) return;
-        const intent = intentOf(held.dx, held.dy, box.current?.clientWidth ?? 0, gives);
-        setPull({ dx: held.dx, dy: held.dy, direction: intent.direction, progress: intent.progress });
+        // Held to its axis: the other one does not move the card.
+        current.dx = dx;
+        current.dy = dy;
+        const sideways = current.lock === 'sideways';
+        const intent = intentOf(dx, dy, box.current?.clientWidth ?? 0, gives);
+        setPull({
+          dx: sideways ? dx : 0,
+          dy: sideways ? 0 : dy,
+          direction: intent.direction,
+          progress: intent.progress,
+        });
       }}
       onPointerUp={event => end(event, false)}
       ref={box}
-      style={
-        pull === null || reduced
-          ? undefined
-          : ({ '--deck-dx': `${pull.dx}px`, '--deck-dy': `${Math.max(0, pull.dy)}px` } as CSSProperties)
-      }
+      style={style}
     >
-      {children}
-      {pull?.direction != null && says[pull.direction] !== undefined ? (
+      {stamp === undefined ? null : (
         <p
-          className="fy-deck__stamp"
-          data-committed={pull.progress >= 1 ? '' : undefined}
-          data-direction={pull.direction}
+          className="fy-deck__ground"
+          data-committed={pull !== null && pull.progress >= 1 ? '' : undefined}
+          data-direction={pull?.direction ?? undefined}
           role="status"
         >
-          {says[pull.direction]}
+          {stamp}
         </p>
-      ) : null}
+      )}
+      <div className="fy-deck__card" data-deck-card="">
+        {children}
+      </div>
     </div>
   );
 }

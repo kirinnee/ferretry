@@ -4,7 +4,7 @@
  * - TOUCH ONLY ({@link isTouch}): decided by the gesture's `pointerType`, never by width. A mouse uses the buttons.
  * - NEVER ON A CONTROL ({@link startsOnInteractive}) and never inside a field that is being typed in.
  * - THE DIRECTION LOCKS ONCE, after {@link LOCK_PX} ({@link lockOf}): mostly sideways is a swipe; up or down is the reader
- *   scrolling and is handed to the browser — except a pull DOWN from a body that is already at its top, which is Next,
+ *   scrolling and is handed to the browser — except a pull DOWN from a body that is already at its top, which is Skip,
  *   and anything from the card's head (it does not scroll).
  * - A DRAG MUST TRAVEL {@link swipeThreshold} to commit: a clear distance, never a flick.
  */
@@ -28,14 +28,22 @@ const INTERACTIVE =
   'a[href], button, input, textarea, select, summary, label, [role="button"], [role="link"], [role="menuitem"], [role="slider"], [contenteditable="true"], [data-deck-no-swipe]';
 
 /** Whether a touch went down on a link, a button, a field or anything else that answers a touch itself. */
+/**
+ * The head's title is a button (a tap shows the rest of a long title) across the whole row: a finger that pulls from it is pulling the
+ * item, and a tap on it still taps, because the card takes the touch only after it has moved.
+ */
+const HEAD_TITLE = '.fy-ask-head__title';
+
 export const startsOnInteractive = (target: EventTarget | null): boolean =>
-  target instanceof Element && target.closest(INTERACTIVE) !== null;
+  target instanceof Element && target.closest(HEAD_TITLE) === null && target.closest(INTERACTIVE) !== null;
 
 /** Whether a key pressed at `target` belongs to a field, menu or dialog it is in: then no arrow key is the deck's. */
 export const ownsKeys = (target: EventTarget | null): boolean =>
   target instanceof HTMLElement &&
   (target.isContentEditable ||
-    target.closest('input, textarea, select, [contenteditable="true"], [role="menu"], [role="listbox"]') !== null);
+    target.closest(
+      'input, textarea, select, [contenteditable="true"], [role="menu"], [role="menuitem"], [role="listbox"], [role="dialog"], [role="slider"]',
+    ) !== null);
 
 export type Lock = 'sideways' | 'vertical';
 
