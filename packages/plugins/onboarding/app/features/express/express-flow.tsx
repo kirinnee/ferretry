@@ -119,7 +119,21 @@ export function ExpressFlow({ client, machine, onAdvanced, onDone }: ExpressFlow
   if (place.at === 'plan') return <Plan key={have.id} client={client} place={place} go={go} back={back} />;
   if (place.at === 'key')
     return <Key client={client} place={place} machine={machine} prefixes={prefixes} go={go} back={back} />;
-  return <Ready key={place.login} client={client} daemon={daemon} place={place} go={go} back={back} onDone={onDone} />;
+  return (
+    <Ready
+      key={place.login}
+      client={client}
+      daemon={daemon}
+      place={place}
+      go={go}
+      back={back}
+      onDone={(href, ferret) => {
+        // It is over: opened again in this tab, the setup asks its first question again.
+        keep(daemon, START);
+        onDone(href, ferret);
+      }}
+    />
+  );
 }
 
 interface At<Name extends Place['at']> {
@@ -364,6 +378,8 @@ function Ready({
       live = false;
     };
   }, [client, daemon, have, place.login, place.tool, attempt]);
+  const done = useRef(onDone);
+  done.current = onDone;
   const ferret = answer?.ferret;
   const runtime = answer?.runtime;
   // The question nobody was asked: the row says what the machine's own files say now, never a guess.
@@ -379,7 +395,7 @@ function Ready({
   const offers = useMemo<readonly Offer[]>(() => {
     if (ferret === undefined) return [];
     const at = (id: string, title: string, line: string, href: string | undefined): readonly Offer[] =>
-      href === undefined ? [] : [{ id, title, line, onPress: () => onDone(href, ferret) }];
+      href === undefined ? [] : [{ id, title, line, onPress: () => done.current(href, ferret) }];
     return [
       ...at(
         'name',
@@ -400,7 +416,7 @@ function Ready({
         daemonSettingsHref(daemon, 'runtimes', 'import'),
       ),
     ];
-  }, [daemon, ferret, onDone, place.tool, runtime, standing.words]);
+  }, [daemon, ferret, place.tool, runtime, standing.words]);
   if (have === undefined) return null;
   return (
     <ReadyPage

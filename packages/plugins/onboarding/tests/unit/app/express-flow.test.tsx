@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, RouterProvider } from '@ferretry/app/testing';
 import { ExpressFlow } from '../../../app/features/express/express-flow.tsx';
-import { expressMachine, KEY } from '../../fixtures/express-machine.ts';
+import { expressMachine, helloMachine, KEY } from '../../fixtures/express-machine.ts';
 
 ensureDom();
 
@@ -26,14 +26,18 @@ const turns = (count = 12) =>
   });
 const text = (): string => view?.container.textContent ?? '';
 
-async function draw(fake: ReturnType<typeof expressMachine>, onAdvanced = () => {}) {
+async function draw(
+  fake: { readonly client: ReturnType<typeof expressMachine>['client'] },
+  onAdvanced = () => {},
+  onDone: (href: string, ferret: string) => void = () => {},
+) {
   view = await mount(
     <RouterProvider>
       <ExpressFlow
         client={{ ...fake.client, subscribe: () => () => undefined }}
         machine="Studio"
         onAdvanced={onAdvanced}
-        onDone={() => {}}
+        onDone={onDone}
       />
     </RouterProvider>,
   );
@@ -129,6 +133,75 @@ describe('Express, as the person meets it', () => {
     await turns();
     expect(text()).toContain('What do you have?');
     expect([[...fake.logins], [...fake.secrets]]).toEqual([[], []]);
+  });
+
+  it('shows the first real answer, and Start opens that ferret and ends Express for this tab', async () => {
+    const at = { at: 'ready', have: 'deepseek', tool: 'claude-code', login: 'deepseek', secret: 'DEEPSEEK_API_KEY' };
+    sessionStorage.setItem('fy:onboarding:express:', JSON.stringify(at));
+    const opened: string[] = [];
+    await draw(helloMachine(), undefined, (href, ferret) => opened.push(ferret, href));
+    await turns(40);
+    expect(find('[data-express-answer]')?.textContent).toBe('Hello! What should we build?');
+    expect(text()).toContain('Juniper, your first ferret, just answered.');
+    await press('[data-step-next]');
+    expect(opened[0]).toBe('f1');
+    expect(opened[1]).toContain('f1');
+    expect(sessionStorage.getItem('fy:onboarding:express:')).toBe('{"at":"start"}');
+  });
+
+  it('a plan opens one page, takes one code back and goes on by itself; a refused code asks again', async () => {
+    const at = '2026-12-22T19:00:00.000Z';
+    const flow = (state: string, more: object = {}) => ({
+      harness: 'claude-code',
+      flowId: 'f1',
+      loginId: 'claude',
+      identity: 'claude-code:claude',
+      startedAt: at,
+      expiresAt: at,
+      state,
+      ...(state === 'complete' ? {} : { verificationUrl: 'https://claude.example.test/oauth' }),
+      ...more,
+    });
+    const machine = helloMachine();
+    const codes: unknown[] = [];
+    const { call } = machine.client;
+    const client = {
+      ...machine.client,
+      call: (async (route: string, init: { body?: { code?: string } } = {}) => {
+        if (route === 'POST /v1/logins/sign-in') return flow('awaiting-code');
+        if (route === 'POST /v1/logins/sign-in/:flowId') {
+          codes.push(init.body?.code);
+          return {
+            outcome: 'accepted',
+            flow: codes.length === 1 ? flow('awaiting-code', { lastCode: 'rejected' }) : flow('complete'),
+          };
+        }
+        return call(route as never, init as never);
+      }) as unknown as typeof call,
+    };
+    const pages: unknown[] = [];
+    const real = window.open;
+    window.open = ((url: string) => pages.push(url)) as unknown as typeof window.open;
+    try {
+      await draw({ client });
+      await press('[data-express-go="express"]');
+      await press('[data-express-go="claude"]');
+      await turns();
+      expect(text()).toContain('Claude will run in Claude Code. We install it for you.');
+      await press('[data-step-next]');
+      await turns();
+      await press('[data-step-next]');
+      expect(pages).toEqual(['https://claude.example.test/oauth']);
+      await paste('wrong');
+      expect(find('[data-express-problem]')?.textContent).toContain('Claude did not accept that.');
+      await paste('right');
+      expect(codes).toEqual(['wrong', 'right']);
+      await turns(40);
+      expect(JSON.stringify({ ...sessionStorage })).not.toContain('right');
+      expect(sessionStorage.getItem('fy:onboarding:express:')).toContain('"login":"claude"');
+    } finally {
+      window.open = real;
+    }
   });
 
   it('a key that plainly belongs to another company is asked there, and the page says so', async () => {

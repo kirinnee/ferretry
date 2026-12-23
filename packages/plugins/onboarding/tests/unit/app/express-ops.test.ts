@@ -2,15 +2,19 @@ import { describe, expect, it } from 'bun:test';
 import { REAL_PROVIDER_PRESET_CATALOG } from '@ferretry/plugin-logins/contract/testing';
 import { type ExpressTool, haveOf } from '../../../app/features/express/express-model.ts';
 import {
+  FirstFerretFailed,
   finishSignIn,
   freeName,
+  getTool,
+  HELLO,
   leftWords,
   loginEnvironment,
+  sayHello,
   takeKey,
   wordsOf,
 } from '../../../app/features/express/express-ops.ts';
 import { z } from 'zod';
-import { expressMachine as machine, KEY } from '../../fixtures/express-machine.ts';
+import { expressMachine as machine, helloMachine, KEY } from '../../fixtures/express-machine.ts';
 
 const AT = '2026-12-22T19:00:00.000Z' as never;
 const have = (id: string) => {
@@ -146,5 +150,49 @@ describe('finishSignIn', () => {
   it('a refused code asks for a new one', async () => {
     const client = answering([flow('awaiting-code', { verificationUrl: url, lastCode: 'rejected' })]);
     expect(await finishSignIn(client, 'f1', 'code')).toMatchObject({ kind: 'open', rejected: true });
+  });
+});
+
+describe('the first ferret', () => {
+  const hello = (fake: ReturnType<typeof helloMachine>) =>
+    sayHello(fake.client, have('deepseek'), 'claude-code', 'deepseek', 'request-1');
+
+  it('starts in the small project on the login’s own runtime, and its last words are the answer', async () => {
+    const fake = helloMachine({ folderTaken: true });
+    await getTool(fake.client, 'claude-code');
+    expect(await hello(fake)).toEqual({
+      ferret: 'f1',
+      name: 'juniper',
+      runtime: 'deepseek',
+      words: 'Hello! What should we build?',
+    });
+    expect(fake.starts).toEqual([
+      {
+        requestId: 'request-1',
+        body: {
+          runtime: '/bin/deepseek',
+          folder: '/home/sam/my-first-ferret-project',
+          mode: 'interactive',
+          prompt: HELLO,
+        },
+      },
+    ]);
+  });
+
+  it('becomes the default only when the default there cannot start', async () => {
+    const old = (available: boolean) => helloMachine({ defaultRuntime: 'mine', others: [{ name: 'mine', available }] });
+    const [working, broken, none] = [old(true), old(false), helloMachine()];
+    for (const fake of [working, broken, none]) await hello(fake);
+    expect([working.defaults, broken.defaults, none.defaults]).toEqual([[], ['deepseek'], ['deepseek']]);
+  });
+
+  it.each([
+    ['reported', 'There is no money left on your DeepSeek account.'],
+    ['error', 'DeepSeek answered with an error: the request was refused'],
+    ['stopped', 'Claude Code stopped before DeepSeek answered.'],
+  ] as const)('a first ferret that %s is a failure in one sentence, never an answer', async (how, words) => {
+    const failed = await hello(helloMachine({ hello: how })).catch((cause: unknown) => cause);
+    expect(failed).toBeInstanceOf(FirstFerretFailed);
+    expect((failed as Error).message).toContain(words);
   });
 });
