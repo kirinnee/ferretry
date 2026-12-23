@@ -5,8 +5,8 @@
  * their lanes; an unknown or unreadable task is one sentence. Every name is invented.
  */
 
-import { afterAll, afterEach, describe, expect, it } from 'bun:test';
-import { interact, type Mounted, mount, settleUntil, WithViewPlace } from '@ferretry/app/testing';
+import { afterEach, describe, expect, it, jest } from 'bun:test';
+import { ensureDom, interact, type Mounted, mount, settleUntil, WithViewPlace } from '@ferretry/app/testing';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import { createElement, type FunctionComponent, type ReactElement } from 'react';
 import { specBytes, type TaskView } from '../../../contract/index.ts';
@@ -20,29 +20,16 @@ import { boardAnswer, boardTask, fakeEnvironment, fakePort, flush, PROJECT, serv
 import { specState, specTask } from './work-detail-support.ts';
 
 let view: Mounted | null = null;
-const device = new Map<string, string>();
-const realStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-Object.defineProperty(globalThis, 'localStorage', {
-  configurable: true,
-  value: {
-    getItem: (key: string) => device.get(key) ?? null,
-    setItem: (key: string, value: string) => void device.set(key, value),
-    removeItem: (key: string) => void device.delete(key),
-  },
-});
+ensureDom();
 afterEach(async () => {
   await view?.unmount();
   view = null;
-  device.clear();
-});
-afterAll(() => {
-  if (realStorage === undefined) Reflect.deleteProperty(globalThis, 'localStorage');
-  else Object.defineProperty(globalThis, 'localStorage', realStorage);
+  localStorage.clear();
 });
 
 /** What this device last read of a task's spec on a machine, as the reader keeps it. */
 const deviceRead = (daemon: string, task: string, read: { version: number; markdown: string }): void =>
-  void device.set(`fy:board:item-work-spec:${daemon}:${task}`, JSON.stringify({ read, before: null }));
+  localStorage.setItem(`fy:board:item-work-spec:${daemon}:${task}`, JSON.stringify({ read, before: null }));
 
 const names = ferretNamer(new Map());
 const V1 = '# Kettle\n\nBoils water.\n\n## Lid\n\nA round lid.\n\n## Handle\n\nWood.\n';
@@ -108,8 +95,15 @@ const world = (tasks: TaskView[], fail: Set<string> = new Set()): World => {
   return { store: new DaemonBoardStore(port, environment), environment, tasks: byId, approvals, state, refuse };
 };
 
-const panelOf = (w: World): FunctionComponent<PanelProps> =>
-  itemWork({ store: w.store } as unknown as BoardRuntime, () => names) as FunctionComponent<PanelProps>;
+// ONE component per world: a re-render with new props must keep the tab mounted, as the shell does.
+const panels = new WeakMap<World, FunctionComponent<PanelProps>>();
+const panelOf = (w: World): FunctionComponent<PanelProps> => {
+  const known = panels.get(w);
+  if (known !== undefined) return known;
+  const made = itemWork({ store: w.store } as unknown as BoardRuntime, () => names) as FunctionComponent<PanelProps>;
+  panels.set(w, made);
+  return made;
+};
 
 const element = (w: World, props: Record<string, unknown>, daemon = 'daemon/laptop'): ReactElement =>
   createElement(
@@ -182,20 +176,23 @@ describe('the spec tab', () => {
     expect(root.textContent).toContain('A round lid.');
     expect(root.textContent).not.toContain('A square lid.');
     expect(approve(root)).toBeNull();
-    await interact(() => root.querySelector<HTMLButtonElement>('[data-newer] button')?.click());
-    await interact(() => flush());
-    expect(root.textContent).toContain('A square lid.');
-    expect(root.querySelector('[data-newer]')).toBeNull();
-    // Its place stays empty for a moment, then the button is there for the version on screen.
-    expect(approve(root)).toBeNull();
-    expect(root.querySelector('[data-approve-waits]')).not.toBeNull();
-    expect(document.activeElement?.matches('.fy-work-state')).toBe(true);
-    await settleUntil(
-      () => approve(root) !== null,
-      () => `no Approve after ${APPROVE_SETTLE_MS} ms`,
-      interact,
-    );
-    expect(approve(root)?.textContent).toContain('Approve version 3');
+    jest.useFakeTimers();
+    try {
+      await interact(() => root.querySelector<HTMLButtonElement>('[data-newer] button')?.click());
+      await interact(() => flush());
+      expect(root.textContent).toContain('A square lid.');
+      expect(root.querySelector('[data-newer]')).toBeNull();
+      // Its place stays empty for a moment, then the button is there for the version on screen.
+      expect(approve(root)).toBeNull();
+      expect(root.querySelector('[data-approve-waits]')).not.toBeNull();
+      expect(document.activeElement?.matches('.fy-work-state')).toBe(true);
+      await interact(async () => {
+        jest.advanceTimersByTime(APPROVE_SETTLE_MS);
+      });
+      expect(approve(root)?.textContent).toContain('Approve version 3');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('announces a newer version after a MISSED event, once the beat passes', async () => {
@@ -267,7 +264,9 @@ describe('the spec tab', () => {
     deviceRead('daemon/laptop', 'F1', { version: 1, markdown: V2 });
     const skipped = await show(world([withSpec(3, V3)]), { task: 'F1', kind: 'spec' });
     expect(skipped.querySelector('[data-since="1"]')?.textContent).toContain('not the version just before this one');
-    expect(skipped.querySelector('[data-change="changed"]')?.textContent).toContain('A square lid.');
+    const marked = [...skipped.querySelectorAll('[data-change="changed"]')].map(node => node.textContent ?? '');
+    expect(marked).toHaveLength(2);
+    expect(marked.join(' ')).toContain('A square lid.');
   });
 
   it('keeps what one machine read apart from a task of the same id on another', async () => {
