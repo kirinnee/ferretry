@@ -6,6 +6,7 @@ import {
   type AskedQuestionFile,
   type DeliveryOutcome,
   type FerretHarness,
+  type FerretRecord,
   type FerretId,
   type FormKey,
   type FormKeyOnly,
@@ -110,6 +111,106 @@ function harnessDeliveryFailure(failure: RunnerDeliveryFailure): HarnessDelivery
 }
 
 /**
+ * The two members that only READ a ferret's transcript, bound to ONE ferret: its entries reader and its proved bytes. The ONE
+ * place they are built, so the seam that does everything (`openHarness`) and the one that only reads (`openReading`) can
+ * never differ. `recordOf` answers the ferret's record on every call (a held ferret's can change; an archived one's is read
+ * once from its documents); `undefined` is a ferret that is gone, and reads as one whose harness is off.
+ *
+ * G162: a harness that offers no bytes (OpenCode, Copilot, Kiro, Antigravity, the ACP harnesses) gets NO `transcriptBytes`,
+ * so Conversation reads its entries instead. Answering `undefined` here would mean "no transcript proved yet", and
+ * Conversation would refuse every read of such a ferret as unproved. A harness that is off when the seam opens keeps the
+ * method, which then answers the 503. Both are resolved on every call, so an off harness is a 503.
+ */
+export function transcriptMembers(
+  recordOf: () => FerretRecord | undefined,
+  ports: Pick<FerretsPorts, 'harness'>,
+  ferret: FerretId,
+): Pick<FerretHarness, 'transcript' | 'transcriptBytes'> {
+  const harnessOf = (record: FerretRecord | undefined): Harness | undefined =>
+    record === undefined ? undefined : ports.harness(record.harness);
+  const reader = (): TranscriptReader => {
+    const harness = harnessOf(recordOf());
+    if (harness === undefined)
+      throw new ApiError(503, 'the harness that wrote this conversation is off', 'plugin_unavailable');
+    return harness.transcript;
+  };
+  const opened = harnessOf(recordOf());
+  const offersBytes = opened === undefined || opened.transcriptBytes !== undefined;
+  return {
+    // Bound to the ferret this seam was opened for: there is no target to name, so it cannot read another ferret's.
+    transcript: {
+      read: async (after, limit) => await reader().read(ferret, after, limit),
+      readCovering: async since => {
+        const current = reader();
+        return current.readCovering === undefined
+          ? { entries: await current.read(ferret), covered: true }
+          : await current.readCovering(ferret, since);
+      },
+      follow: signal => reader().follow(ferret, signal),
+      find: async entry => await reader().find(ferret, entry),
+    },
+    ...(offersBytes
+      ? {
+          transcriptBytes: async () => {
+            const record = recordOf();
+            const harness = harnessOf(record);
+            if (harness === undefined)
+              throw new ApiError(503, 'the harness that wrote this conversation is off', 'plugin_unavailable');
+            const bytes = await harness.transcriptBytes?.(ferret);
+            const boundary = record?.spendFrom;
+            return bytes === undefined
+              ? undefined
+              : {
+                  ...bytes,
+                  read: bytes.read.bind(bytes),
+                  stat: bytes.stat.bind(bytes),
+                  close: bytes.close.bind(bytes),
+                  ...(record === undefined ? {} : { ownerCreatedAt: record.createdAt }),
+                  ...(boundary === undefined || boundary.conversation !== record?.harnessConversation
+                    ? {}
+                    : { spendFromOffset: boundary.offset }),
+                };
+          },
+        }
+      : {}),
+  };
+}
+
+/**
+ * What a ferret's `harness` door would need for a READ, and nothing it writes through. `archivedRecord` answers an archived
+ * ferret's record from its documents on disk (`undefined`: not archived, purged, or unreadable).
+ */
+export interface ReadingDeps extends HarnessFacadeDeps {
+  readonly registry: Pick<FerretRegistry, 'get' | 'lineage'>;
+  readonly archivedRecord: (ferret: FerretId) => Promise<FerretRecord | undefined>;
+}
+
+/**
+ * The read-only door (`FerretsApi.reading`): the transcript members of the seam {@link openHarness} gives, for a held ferret
+ * exactly the same (same `mayTouch` rule, same 503, same `ownerCreatedAt` and `spendFromOffset`), and for an ARCHIVED ferret
+ * built from its record read from disk. It puts nothing into the registry and announces nothing, so a read never brings an
+ * archived ferret back (docs/session-archive.md). `undefined` for a ferret that is unknown, purged (also when the purge begins
+ * while the record is read) or whose record cannot be read.
+ */
+export async function openReading(
+  { registry, ports, requireMayTouch, archivedRecord }: ReadingDeps,
+  ferret: FerretId,
+  caller?: FerretId,
+): Promise<Pick<FerretHarness, 'transcript' | 'transcriptBytes'> | undefined> {
+  await ports.ready?.();
+  if (registry.get(ferret) === undefined) {
+    if (!registry.lineage.isArchived(ferret) || registry.lineage.isPurged(ferret)) return undefined;
+    requireMayTouch(caller, ferret);
+    const record = await archivedRecord(ferret);
+    // The purge may have begun while the documents were read: a half-deleted ferret is not offered.
+    if (record === undefined || registry.lineage.isPurged(ferret)) return undefined;
+    return transcriptMembers(() => (registry.lineage.isPurged(ferret) ? undefined : record), ports, ferret);
+  }
+  requireMayTouch(caller, ferret);
+  return transcriptMembers(() => registry.get(ferret), ports, ferret);
+}
+
+/**
  * A ferret's harness seam (`FerretsApi.harness`): the pane side of message delivery (deliver, queue, interrupt, the
  * composer and question acts, the transcript), bound to ONE ferret. A caller that is a ferret reaches only itself and
  * its helpers (the same rule as stop and resume): a refusal is a 403, and an unknown ferret answers `undefined`.
@@ -149,13 +250,6 @@ export async function openHarness(
       return err(harnessDeliveryFailure(failure));
     }
   };
-  const reader = (): TranscriptReader => {
-    const record = registry.get(ferret);
-    const harness = record === undefined ? undefined : ports.harness(record.harness);
-    if (harness === undefined)
-      throw new ApiError(503, 'the harness that wrote this conversation is off', 'plugin_unavailable');
-    return harness.transcript;
-  };
   /** The send-now chord this ferret's harness names, read from the harness itself on every ask (never a list of names). */
   const chord = (): SendNowChord | undefined => {
     const record = registry.get(ferret);
@@ -188,15 +282,8 @@ export async function openHarness(
   const attachmentsFolder = ports.session?.attachmentsFolder?.bind(ports.session);
   const attach = ports.session?.attach?.bind(ports.session);
   const media = ports.session?.media?.bind(ports.session);
-  /**
-   * G162: a harness that offers no bytes (OpenCode, Copilot, Kiro, Antigravity, the ACP harnesses) gets a seam with NO
-   * `transcriptBytes`, so Conversation reads its entries instead. Answering `undefined` here would mean "no transcript
-   * proved yet", and Conversation would refuse every read of such a ferret as unproved. A harness that is off when the
-   * seam opens keeps the method, which then answers the 503.
-   */
   const opened = registry.get(ferret);
   const openedHarness = opened === undefined ? undefined : ports.harness(opened.harness);
-  const offersBytes = openedHarness === undefined || openedHarness.transcriptBytes !== undefined;
   return {
     ...(openedHarness?.deliveryChannel === undefined
       ? {}
@@ -505,42 +592,6 @@ export async function openHarness(
       const seen = await capture(handle, ferret).catch(() => undefined);
       return seen === undefined ? err({ refused: 'no_pane' }) : ok(seen);
     },
-    // Bound to the ferret this seam was opened for: there is no target to name, so it cannot read another ferret's.
-    transcript: {
-      read: async (after, limit) => await reader().read(ferret, after, limit),
-      readCovering: async since => {
-        const current = reader();
-        return current.readCovering === undefined
-          ? { entries: await current.read(ferret), covered: true }
-          : await current.readCovering(ferret, since);
-      },
-      follow: signal => reader().follow(ferret, signal),
-      find: async entry => await reader().find(ferret, entry),
-    },
-    // G162: resolved on every call like the reader, so an off harness is a 503 and an entries-only one has no bytes.
-    ...(offersBytes
-      ? {
-          transcriptBytes: async () => {
-            const record = registry.get(ferret);
-            const harness = record === undefined ? undefined : ports.harness(record.harness);
-            if (harness === undefined)
-              throw new ApiError(503, 'the harness that wrote this conversation is off', 'plugin_unavailable');
-            const bytes = await harness.transcriptBytes?.(ferret);
-            const boundary = record?.spendFrom;
-            return bytes === undefined
-              ? undefined
-              : {
-                  ...bytes,
-                  read: bytes.read.bind(bytes),
-                  stat: bytes.stat.bind(bytes),
-                  close: bytes.close.bind(bytes),
-                  ...(record === undefined ? {} : { ownerCreatedAt: record.createdAt }),
-                  ...(boundary === undefined || boundary.conversation !== record?.harnessConversation
-                    ? {}
-                    : { spendFromOffset: boundary.offset }),
-                };
-          },
-        }
-      : {}),
+    ...transcriptMembers(() => registry.get(ferret), ports, ferret),
   };
 }

@@ -160,7 +160,8 @@ describe('a read of an archived ferret’s transcript brings nothing back', () =
       const ids = await archivedFive(h);
       for (const id of ids) {
         const answer = await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } });
-        expect(answer.status).toBe(200);
+        // The answer's own words when it is not a 200: a refusal here is what the fault looks like.
+        if (answer.status !== 200) throw new Error(`${String(answer.status)} ${JSON.stringify(answer.json())}`);
         const body = answer.json<ContextAnalysis>();
         expect(body.partial).toBeNull();
         expect(body.kpis).toMatchObject({ ferrets: 1, calls: 1 });
