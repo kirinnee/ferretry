@@ -1,0 +1,184 @@
+/**
+ * u.ts — the owner's UPDATE WALK (TRAIN-A U1/U2): a home of his shape on the OLD build, then the daemon swapped to the HEAD build on the SAME folder (U1),
+ * then back to the OLD build (U2). Real Claude Code 2.1.353 and real Codex 0.170.0 at made-up model servers, no login of a person, relay off.
+ * Home: two runtimes (Claude Code, Codex), Work + Agenda on, 3 quiet Claude ferrets + 1 quiet Codex ferret, one Claude ferret and one Codex ferret in the MIDDLE of a turn,
+ * one open agenda ask, 3 messages queued behind the busy Claude ferret. Every prompt carries a mark MK-<name>: "each message once" = the model was asked for it once
+ * and its reply stands once in the ferret's transcript. UT_CBIN_OLD / UT_CBIN_NEW = the two compiled builds (folders with fy and fyd).
+ */
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, chmodSync } from 'node:fs';
+import { join } from 'node:path';
+import { BIN, PROJ, USER_HOME, call, fy, prepWorld, say, sleep, startDaemon, stopDaemon } from './lib.ts';
+
+const TREE = process.env.UT_TREE_KEY ?? 'f5-base';
+const WALK = process.env.UT_WALK ?? 'b'; // a = his home today (2 runtimes, no ferret), then one new ferret of each program; b = ferrets mid-turn, an ask raised by a ferret, queued messages
+const OLD = process.env.UT_CBIN_OLD as string;
+const NEW = process.env.UT_CBIN_NEW as string;
+const ccBin = process.env.UT_CC_BIN ?? '/home/kirin/updtest/cc/node_modules/.bin/claude';
+const codexBinary = process.env.CODEX_SIT_BINARY ?? join(process.env.HOME ?? '', '.cache/ferretry/codex/0.170.0/codex');
+const out = (line = ''): void => console.log(line);
+const KEY = `made-up-key-${crypto.randomUUID()}`;
+const sbuild = (c: string): string => `${c.split('/').pop()?.slice(0, 12)} (${(readFileSync(join(c, 'BUILT-FROM-SHA'), 'utf8').trim()).slice(0, 10)})`;
+
+// ---- made-up model servers; `asked` = how many model requests began with each mark (a new prompt, not a tool round)
+const asked = new Map<string, number>();
+const note = (text: string, first: boolean): void => { if (!first) return; for (const m of text.match(/MK-\w+/g) ?? []) asked.set(m, (asked.get(m) ?? 0) + 1); };
+const flat = (c: unknown): string => (typeof c === 'string' ? c : Array.isArray(c) ? c.map(b => (b?.type === 'text' ? String(b.text) : '')).join('\n') : '');
+const hasTR = (c: unknown): boolean => Array.isArray(c) && c.some(b => b?.type === 'tool_result');
+const sse = (events: [string, unknown][]): Response => new Response(events.map(([n, d]) => `event: ${n}\ndata: ${JSON.stringify(d)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } });
+const claudeSrv = Bun.serve({
+  hostname: '127.0.0.1', port: 0, idleTimeout: 0,
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (request.method === 'GET') return Response.json({ data: [], has_more: false });
+    const text = await request.text();
+    if (url.pathname.endsWith('/count_tokens')) return Response.json({ input_tokens: 10 });
+    const body = (() => { try { return JSON.parse(text); } catch { return {}; } })() as { stream?: boolean; model?: string; messages?: { role?: string; content?: unknown }[] };
+    const msgs = body.messages ?? [];
+    const message = { id: `msg_${Date.now()}`, type: 'message', role: 'assistant', model: body.model ?? 'fake', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 5 } };
+    if (body.stream !== true) return Response.json({ ...message, content: [{ type: 'text', text: 'OK' }], stop_reason: 'end_turn' });
+    let lastPrompt = -1;
+    msgs.forEach((m, i) => { if (m.role === 'user' && !hasTR(m.content) && flat(m.content).trim() !== '') lastPrompt = i; });
+    let k = 0;
+    msgs.forEach((m, i) => { if (i > lastPrompt && m.role === 'user' && hasTR(m.content)) k++; });
+    let prompt = lastPrompt >= 0 ? flat(msgs[lastPrompt]?.content) : '';
+    const fileM = /(\/\S*turns\/turn-\d+\.md)/.exec(prompt);
+    if (fileM !== null) { try { prompt += ' ' + readFileSync(fileM[1] as string, 'utf8'); } catch { /* none */ } }
+    if (/summary of the conversation/i.test(flat(msgs[msgs.length - 1]?.content))) return sse([['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }], ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '<summary>S</summary>' } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 5 } }], ['message_stop', { type: 'message_stop' }]]);
+    note(prompt, k === 0);
+    const slow = /SLOW(\d+)/.exec(prompt);
+    const command = /ASK/.test(prompt) && k === 0 ? 'fy agenda add "MK-ask the walk needs one answer" 2>&1 | head -3; echo asked' : slow !== null && k < Number(slow[1]) ? 'sleep 4' : '';
+    const mk = /MK-\w+/.exec(prompt)?.[0] ?? 'none';
+    const ev: [string, unknown][] = [['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }]];
+    if (command !== '') ev.push(['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: `toolu_${Date.now()}_${k}`, name: 'Bash', input: {} } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ command, description: 'wait' }) } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 5 } }]);
+    else ev.push(['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: `REPLY(${mk})` } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 5 } }]);
+    ev.push(['message_stop', { type: 'message_stop' }]);
+    return sse(ev);
+  },
+});
+const sseE = (e: Record<string, unknown>): Uint8Array => new TextEncoder().encode(`event: ${String(e.type)}\ndata: ${JSON.stringify(e)}\n\n`);
+let nCodex = 0;
+const codexSrv = Bun.serve({
+  hostname: '127.0.0.1', port: 0, idleTimeout: 0,
+  async fetch(request) {
+    if (request.method !== 'POST') return new Response('{}', { headers: { 'content-type': 'application/json' } });
+    const body = (await request.json().catch(() => ({}))) as { input?: { role?: string; type?: string; content?: { text?: string }[] | string }[] };
+    const inputs = body.input ?? [];
+    const n = ++nCodex;
+    const users = inputs.filter(i => i.role === 'user').map(i => (typeof i.content === 'string' ? i.content : (i.content ?? []).map(c => c.text ?? '').join(' ')));
+    let last = users[users.length - 1] ?? '';
+    const fileM = /(\/\S*turns\/turn-\d+\.md)/.exec(last);
+    if (fileM !== null) { try { last += ' ' + readFileSync(fileM[1] as string, 'utf8'); } catch { /* none */ } }
+    note(last, !inputs.some(i => i.type === 'function_call_output'));
+    const slow = /SLOW(\d+)/.exec(last);
+    if (slow !== null) await sleep(Number(slow[1]) * 1000);
+    const mk = /MK-\w+/.exec(last)?.[0] ?? 'none';
+    const item = { type: 'message', id: `msg-${n}`, role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: /summar|compact/i.test(last) ? 'S' : `REPLY(${mk})`, annotations: [] }] };
+    const response = { id: `response-${n}`, object: 'response', created_at: 1, model: 'fake-model', status: 'completed', output: [item], usage: { input_tokens: 10, output_tokens: 2, total_tokens: 12 } };
+    return new Response(new ReadableStream({ start(c) { c.enqueue(sseE({ type: 'response.created', response: { ...response, status: 'in_progress', output: [] } })); c.enqueue(sseE({ type: 'response.output_item.added', output_index: 0, item: { ...item, status: 'in_progress', content: [] } })); c.enqueue(sseE({ type: 'response.output_text.delta', item_id: item.id, output_index: 0, content_index: 0, delta: item.content[0]?.text })); c.enqueue(sseE({ type: 'response.output_item.done', output_index: 0, item })); c.enqueue(sseE({ type: 'response.completed', response })); c.close(); } }), { headers: { 'content-type': 'text/event-stream' } });
+  },
+});
+say(`made-up servers: claude :${claudeSrv.port}, codex :${codexSrv.port}`);
+
+// ---- the world
+prepWorld();
+rmSync(join(BIN, 'claude'), { force: true });
+symlinkSync(ccBin, join(BIN, 'claude'));
+const relink = (cb: string): void => { rmSync(join(BIN, 'fy'), { force: true }); symlinkSync(join(cb, 'fy'), join(BIN, 'fy')); };
+relink(OLD);
+const bash = Bun.which('bash');
+if (bash !== null && !existsSync(join(BIN, 'sh'))) symlinkSync(bash, join(BIN, 'sh'));
+const codexHome = join(USER_HOME, '.codex');
+mkdirSync(codexHome, { recursive: true, mode: 0o700 });
+writeFileSync(join(codexHome, 'config.toml'), `model = "fake-model"\nmodel_provider = "fake"\ncheck_for_update_on_startup = false\n[model_providers.fake]\nname = "fake"\nbase_url = "http://127.0.0.1:${codexSrv.port}/v1"\nwire_api = "responses"\n[analytics]\nenabled = false\n[features]\nplugins = false\napps = false\nresponses_websockets = false\nresponses_websockets_v2 = false\n[tui]\nscreen_reader_detection_done = true\n[projects.${JSON.stringify(PROJ)}]\ntrust_level = "trusted"\n`);
+writeFileSync(join(codexHome, 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'synthetic-not-a-real-key' }), { mode: 0o600 });
+if (!existsSync(join(BIN, 'codex'))) symlinkSync(codexBinary, join(BIN, 'codex'));
+
+out(`##### U-WALK old=${sbuild(OLD)} new=${sbuild(NEW)}; Claude Code ${Bun.spawnSync([join(BIN, 'claude'), '--version'], { stdout: 'pipe' }).stdout.toString().trim()}; made-up models, no login of a person`);
+process.env.UT_CBIN = OLD;
+let up = await startDaemon('u-old', TREE);
+if (!up.ready) { out('OLD DAEMON DID NOT START'); process.exit(2); }
+out(`secret ${fy(TREE, ['secret', 'set', 'CC_MADE_UP_KEY'], KEY).code}; claude runtime ${fy(TREE, ['runtime', 'link', 'claude-code', '--yes', '--name', 'cc-host']).code}; codex runtime ${fy(TREE, ['runtime', 'link', 'codex', '--yes', '--name', 'cx-host']).code}`);
+const lg = fy(TREE, ['login', 'add', 'claude-code', '--id', 'cc-env', '--no-sign-in', '--yes', '--env', 'ANTHROPIC_AUTH_TOKEN=${secret:CC_MADE_UP_KEY}', '--env', `ANTHROPIC_BASE_URL=http://127.0.0.1:${claudeSrv.port}`]);
+out(`login cc-env ${lg.code}`);
+await call('POST', '/v1/config/confirm', {}).catch(() => undefined);
+const pl = fy(TREE, ['plugin', 'ls']);
+const names = (pl.out.match(/\b(agenda|board|work)\b/gi) ?? []).map(s => s.toLowerCase());
+out(`plugins before: ${[...new Set(names)].join(',') || '(none matched)'}; ${pl.out.replace(/\s+/g, ' ').slice(0, 260)}`);
+for (const nm of ['board', 'work', 'agenda']) { const r = fy(TREE, ['plugin', 'on', nm, '--no-restart']); out(`plugin on ${nm}: ${r.code} ${(r.out + r.err).replace(/\s+/g, ' ').slice(0, 90)}`); }
+await stopDaemon('SIGTERM');
+up = await startDaemon('u-old2', TREE);
+out(`runtimes: ${fy(TREE, ['runtime', 'ls']).out.replace(/\s+/g, ' ').slice(0, 260)}`);
+await sleep(14_000);
+
+const start = async (harness: 'claude-code' | 'codex', name: string, prompt: string): Promise<string> => {
+  for (let i = 0; i < 4; i++) {
+    const r = await call('POST', '/v1/ferrets', { folder: PROJ, harness, mode: 'auto', runtime: harness === 'codex' ? 'cx-host' : 'cc-host', ...(harness === 'claude-code' ? { login: 'cc-env' } : {}), name, prompt });
+    if (r.status < 300) return String(r.json?.id ?? '');
+    out(`  start ${name} refused: ${r.status} ${r.text.slice(0, 160)}`);
+    await sleep(5000);
+  }
+  return '';
+};
+const transcript = (id: string): string => fy(TREE, ['transcript', id, '--json', '--limit', '200']).out;
+const count = (s: string, needle: string): number => s.split(needle).length - 1;
+
+// ---- the home, on the OLD build
+const ferrets: Record<string, string> = {};
+if (WALK === 'b') {
+for (const [name, h, mk] of [['c1', 'claude-code', 'MK-c1'], ['c2', 'claude-code', 'MK-c2'], ['c3', 'claude-code', 'MK-c3'], ['x1', 'codex', 'MK-x1']] as const) ferrets[name] = await start(h, name, `${mk} hello`);
+for (let i = 0; i < 60; i++) { if (['c1', 'c2', 'c3', 'x1'].every(n => transcript(ferrets[n] as string).includes(`REPLY(MK-${n})`))) break; await sleep(2000); }
+ferrets.m1 = await start('claude-code', 'm1-mid', 'MK-m1 ASK SLOW30');
+ferrets.m2 = await start('codex', 'm2-mid', 'MK-m2 SLOW75');
+await sleep(12_000);
+for (const q of ['MK-q1', 'MK-q2', 'MK-q3']) { const s = fy(TREE, ['send', ferrets.m1 as string, `${q} queued while busy`]); out(`queued ${q}: send -> ${s.code} ${(s.out + s.err).replace(/\s+/g, ' ').slice(0, 80)}`); await sleep(500); }
+}
+const snap = async (label: string): Promise<void> => {
+  const l = await call('GET', '/v1/ferrets');
+  const arr = (Array.isArray(l.json) ? l.json : (l.json?.ferrets ?? [])) as Record<string, unknown>[];
+  out(`\n--- ${label}: ${arr.length} ferrets in the list: ${arr.map(f => `${String(f.name)}[${String(f.state)}]`).join(' ')}`);
+  for (const [name, id] of Object.entries(ferrets)) {
+    const t = transcript(id);
+    const marks = [...new Set(t.match(/MK-\w+/g) ?? [])];
+    out(`  ${name} ${id.slice(-8)}: transcript ${t.length} chars; replies ${marks.map(m => `${m}:${count(t, `REPLY(${m})`)}`).join(' ') || '(none)'}`);
+  }
+  out(`  model asked per mark: ${[...asked.entries()].map(([k, v]) => `${k}:${v}`).join(' ')}`);
+  const ag = fy(TREE, ['agenda', 'open']);
+  out(`  agenda open: exit ${ag.code}: ${(ag.out + ag.err).replace(/\s+/g, ' ').slice(0, 200)}`);
+  const dr = fy(TREE, ['doctor']);
+  out(`  fy doctor: exit ${dr.code}: ${(dr.out + dr.err).replace(/\s+/g, ' ').slice(0, 260)}`);
+};
+await snap('BEFORE the swap (old build, mid-turn ferrets still working)');
+
+// ---- U1: swap to the head build, same folder
+const t0 = Date.now();
+await stopDaemon('SIGTERM');
+process.env.UT_CBIN = NEW;
+relink(NEW);
+up = await startDaemon('u-new', TREE);
+out(`\n=== U1 SWAP old -> new: new daemon ready=${up.ready} after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+await sleep(10_000);
+await snap('right after the swap');
+for (let i = 0; i < (WALK === 'b' ? 80 : 0); i++) { const t = transcript(ferrets.m1 as string); if (['MK-m1', 'MK-q1', 'MK-q2', 'MK-q3'].every(m => t.includes(`REPLY(${m})`)) && transcript(ferrets.m2 as string).includes('REPLY(MK-m2)')) break; await sleep(4000); }
+await snap('after the mid-turn ferrets and the 3 queued messages had time (new build)');
+const newTwo = [await start('claude-code', 'n1', 'MK-n1 hello'), await start('codex', 'n2', 'MK-n2 hello')];
+ferrets.n1 = newTwo[0] as string; ferrets.n2 = newTwo[1] as string;
+await sleep(25_000);
+await snap('new starts on the new build');
+
+// ---- U2: way back to the old build
+await stopDaemon('SIGTERM');
+process.env.UT_CBIN = OLD;
+relink(OLD);
+up = await startDaemon('u-back', TREE);
+out(`\n=== U2 WAY BACK new -> old: old daemon ready=${up.ready}`);
+await sleep(10_000);
+await snap('after the way back (old build reads the folder the new build wrote)');
+ferrets.b1 = await start('claude-code', 'b1', 'MK-b1 hello');
+ferrets.b2 = await start('codex', 'b2', 'MK-b2 hello');
+await sleep(25_000);
+await snap('starts on the old build after the way back');
+out('\nU DONE');
+claudeSrv.stop(true);
+codexSrv.stop(true);
+await stopDaemon('SIGTERM').catch(() => undefined);
+process.exit(0);
