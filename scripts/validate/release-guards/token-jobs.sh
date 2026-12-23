@@ -11,11 +11,12 @@ status=0
 for workflow in .github/workflows/{pwa-pages,pwa-pages-v5,pwa-pages-try,relay-hosted,link-store-hosted,model-feed,model-feed-key}.yaml; do
   [[ -f ${workflow} ]] || continue
   document="$(yq -o=json '.' "${workflow}")"
+  # A job that can write to the repository is reviewed the same way: its token is a deployment credential too.
   # Any secret, regardless of its name, whitespace or case. GITHUB_TOKEN alone is not a deployment credential.
   holders="$(jq -r '
     def secret: tostring | gsub("secrets\\s*\\.\\s*github_token\\b|secrets\\s*\\[\\s*[\u0027\"]github_token[\u0027\"]\\s*\\]"; ""; "i") | test("\\bsecrets\\b"; "i");
     . as $workflow | .jobs | to_entries[]
-    | select((.value | secret) or (($workflow.env // {}) | secret)) | .key' <<<"${document}")"
+    | select((.value | secret) or (($workflow.env // {}) | secret) or ((.value.permissions | objects | .contents) == "write") or .value.permissions == "write-all") | .key' <<<"${document}")"
   while IFS= read -r job; do
     [[ -n ${job} ]] || continue
     ref="github.ref == 'refs/heads/main'"

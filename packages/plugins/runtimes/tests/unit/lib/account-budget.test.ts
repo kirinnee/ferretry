@@ -44,7 +44,7 @@ describe('budgetHoldPhrase', () => {
   it('should name the limit reached and the reset, and carry no running amount', () => {
     const trigger: BudgetHold = { period: 'daily', level: 'over_trigger', limitUsd: 40, resetsAtMs, timeZone: 'UTC' };
     should(budgetHoldPhrase(trigger)).equal(
-      'over its daily budget on this machine (its $40.00 trigger) until Sat 00:00 (UTC)',
+      'over its daily budget on this machine (its $40.00 trigger) until Sat 12:00 AM UTC',
     );
     should(budgetHoldPhrase({ ...trigger, level: 'over_hard', limitUsd: 60 })).match(/its \$60\.00 hard limit/u);
   });
@@ -57,6 +57,19 @@ describe('budgetHoldPhrase', () => {
       resetsAtMs: Date.parse('2026-10-31T07:00:00Z'),
       timeZone: 'America/Los_Angeles',
     };
-    should(budgetHoldPhrase(hold)).match(/until Sat 00:00 \(America\/Los_Angeles\)$/u);
+    should(budgetHoldPhrase(hold)).match(/until Sat, Oct 31, 12:00 AM PDT$/u);
+  });
+
+  it("should use the words Usage gave when the hold carries them (the owner's zone), and never an ISO time", () => {
+    const hold: BudgetHold = {
+      period: 'daily',
+      level: 'over_hard',
+      limitUsd: 60,
+      resetsAtMs,
+      timeZone: 'UTC',
+      phrase: 'over its daily budget on this machine (its $60.00 hard limit) until Fri 5:00 PM PDT',
+    };
+    should(budgetHoldPhrase(hold)).equal(hold.phrase);
+    should(budgetHoldPhrase({ ...hold, phrase: undefined })).not.match(/\dT\d|Z$/u);
   });
 });

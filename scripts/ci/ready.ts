@@ -1,0 +1,565 @@
+#!/usr/bin/env bun
+/**
+ * THE READY CHECK, side by side: ONE command (`./scripts/ci/ready.sh`) for what a lead used to run one part after the other
+ * (preflight, then tsc, then both knips, then SIT where asked). Nothing is dropped and nothing is copied: every part is the script
+ * it already was.
+ *
+ *   P1 preflight   `scripts/ci/preflight.ts` (static gates, counter gates, int and unit groups, ledgers, slow files), unchanged
+ *   P2 tsc         every hook of `gate-hooks.ts alone`  (today: typecheck), through `scripts/ci/gate-hook.sh`, as CI runs it
+ *   P3 knip        every hook of `gate-hooks.ts full`   (today: both knip runs), through the same `gate-hook.sh`
+ *   P4 SIT         `scripts/ci/test.sh sit`, only when the diff touches packages/cli, a *.sit.test.* file or a compile script
+ *                  (or FY_READY_SIT=1 asks for it), and the table says which file asked
+ *
+ * ORDER. P2 (tsc) starts FIRST, at t=0, when the server has room: typecheck.sh counts its slots once, from the load at its start, and
+ * with the groups already running that load is our own (one slot, a wait behind any neighbour's typecheck). P1 starts a moment later.
+ * P3 starts beside P1 only while the 1-minute load average is below the cores, looked at again every 15 s; otherwise it starts when P1
+ * ends, in any case (never worse than one after the other). A server with no room at t=0 starts tsc like P3. The table says
+ * `waited N s: server full`. The tsc slot (a per-user lock, scripts/local/typecheck-lock.sh) stays with typecheck.sh: this script never
+ * takes it, but it reads how long tsc waited for it (READY_VERBOSE=1 makes the hook print it) and says so apart from the work.
+ * The old way (FY_READY_SERIAL=1) keeps the old order: preflight, tsc, knip, SIT, one after the other.
+ *
+ * VERDICT. One table (part, seconds, GREEN / RED / KILLED / NOT RUN / SKIPPED) and a last line `READY: GREEN` or `READY: RED (parts)`.
+ * Exit 0 ONLY when every part that must run ran to its end and was green. A part with no result (never started, killed, crashed)
+ * is red. A red part does not stop the others. A preflight that exits 0 without printing its READY line is red too.
+ */
+import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpus, loadavg, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { groupsWords, readDiff } from './preflight.ts';
+
+export type State = 'green' | 'red' | 'killed' | 'not-run' | 'skipped';
+
+export interface Part {
+  readonly id: string;
+  readonly title: string;
+  /** What starts it; absent for a part that is not asked this time (then `skipped` says why). */
+  readonly command?: readonly string[];
+  /** `first`: before everything, when the server has room (else like `beside`). `now`: starts at once. `beside`: starts beside the groups while the server has room, else after them. */
+  readonly start: 'first' | 'now' | 'beside';
+  /** The log tells how long the part waited for the typecheck slot (tsc). */
+  readonly slotLog?: true;
+  /** For a part that is not asked: the reason shown in the table. */
+  readonly skipped?: string;
+  /** A line the log must contain for a zero exit to count (the preflight's READY line). */
+  readonly mustSay?: RegExp;
+  /** A line the log must NOT contain for a zero exit to count (a hook the caller's `SKIP` turned off says "Skipped" and exits 0). */
+  readonly mustNotSay?: RegExp;
+  /** Added to the part's environment. */
+  readonly env?: Readonly<Record<string, string>>;
+  /** Taken out of the part's environment (`CI`: typecheck.sh takes its one-at-a-time slot only when it is empty). */
+  readonly dropEnv?: readonly string[];
+  /** Why it runs (SIT: which file asked). */
+  readonly note?: string;
+}
+
+export interface Result {
+  /** Undefined: the part left no result at all. */
+  readonly code?: number;
+  /** Set when the process ended by a signal. */
+  readonly signal?: string;
+  readonly seconds?: number;
+  /** Seconds this part waited for room beside the groups, when a look found the server full. */
+  readonly waited?: number;
+  /** True when the log held the line the part must say. */
+  readonly said?: boolean;
+  /** True when the log held a line the part must not say. */
+  readonly saidTooMuch?: boolean;
+  /** How long a part with a typecheck slot waited for it, and whether it gave up waiting and checked anyway. */
+  readonly slot?: SlotWait;
+}
+
+export interface SlotWait {
+  readonly seconds: number;
+  readonly anyway: boolean;
+}
+
+/** What a typecheck log says about its slot: `still held after N s; checking anyway` (the limit ran out) or `slot taken after N s`. */
+export const slotWaitOf = (log: string): SlotWait | undefined => {
+  const gaveUp = /still held after (\d+) s; checking anyway/u.exec(log);
+  if (gaveUp?.[1] !== undefined) return { seconds: Number(gaveUp[1]), anyway: true };
+  const got = /typecheck slot taken after (\d+) s/u.exec(log);
+  return got?.[1] === undefined ? undefined : { seconds: Number(got[1]), anyway: false };
+};
+
+/** The file that makes the SIT lane run, or undefined: packages/cli, a SIT test, or a compile script. */
+export const COMPILE_SCRIPTS = /^scripts\/release\/compile(\.sh|-executable\.ts)$/u;
+export const sitReason = (changed: readonly string[]): string | undefined =>
+  changed.find(
+    file => /^packages\/cli\//u.test(file) || /\.sit\.test\.[cm]?[jt]sx?$/u.test(file) || COMPILE_SCRIPTS.test(file),
+  );
+
+/**
+ * pre-commit's own line for a hook it did not run: the hook's name, dots, then `Skipped` at the end of the line (a hook the caller's `SKIP`
+ * turned off, or one with no files). With `--verbose` a hook's OWN words are in the log too: they may say "Skipped" and are not that line.
+ */
+export const SKIPPED_LINE = /\.{3,}(?:\(no files to check\))?Skipped\s*$/mu;
+
+/** A part that cannot be decided is RED, never skipped: it fails at once and says why. */
+const broken = (id: string, title: string, why: string): Part => ({
+  id,
+  title,
+  start: 'beside',
+  command: ['bash', '-c', `echo "❌ ${why.replaceAll('"', "'")}"; exit 1`],
+  note: why,
+});
+
+/** The parts of one run, from the hooks CI keeps in `gate-hooks.ts` (`alone`, `full`) and the changed files. A list or a diff that could not be read is `undefined`. */
+export const planParts = (input: {
+  readonly alone: readonly string[] | undefined;
+  readonly full: readonly string[] | undefined;
+  readonly changed: readonly string[] | undefined;
+  readonly forceSit: boolean;
+  readonly preflightArgs: readonly string[];
+  /** The host's compile target for the SIT binary (`COMPILE_TARGETS`), when a compile script changed. */
+  readonly compileTarget?: string;
+}): readonly Part[] => {
+  /** Every hook of a list through CI's own runner; one red hook does not stop the next, and the part is red if any was. */
+  const chain = (ids: readonly string[]): readonly string[] => [
+    'bash',
+    '-c',
+    'fail=0; for id in "$@"; do ./scripts/ci/gate-hook.sh "$id" || fail=1; done; exit "$fail"',
+    'ready',
+    ...ids,
+  ];
+  const hookPart = (id: string, name: string, list: readonly string[] | undefined, own: Partial<Part> = {}): Part =>
+    list === undefined || list.length === 0
+      ? broken(
+          id,
+          name,
+          `the hook list for ${name} could not be read or is empty (bun scripts/ci/gate-hooks.ts): it cannot be judged`,
+        )
+      : {
+          id,
+          title: `${name} (${list.join(', ')})`,
+          start: 'beside',
+          command: chain(list),
+          mustNotSay: SKIPPED_LINE,
+          env: { SKIP: '', READY_VERBOSE: '1' },
+          dropEnv: ['CI', 'PRE_COMMIT_COLOR'],
+          ...own,
+        };
+  const reason = input.forceSit ? 'FY_READY_SIT=1' : input.changed === undefined ? undefined : sitReason(input.changed);
+  const compile = input.changed?.some(file => COMPILE_SCRIPTS.test(file)) === true;
+  const sit: Part =
+    input.changed === undefined && !input.forceSit
+      ? broken('sit', 'SIT', 'the diff could not be read, so it is not known whether SIT is asked')
+      : reason === undefined
+        ? {
+            id: 'sit',
+            title: 'SIT',
+            start: 'beside',
+            skipped: 'not asked: no packages/cli, *.sit.test or compile script in the diff',
+          }
+        : {
+            id: 'sit',
+            title: compile ? 'SIT (compiled first)' : 'SIT',
+            start: 'beside',
+            command: compile
+              ? [
+                  'bash',
+                  '-c',
+                  `COMPILE_TARGETS=${input.compileTarget ?? 'linux-x64-baseline'} ./scripts/release/compile.sh && ./scripts/ci/test.sh sit`,
+                ]
+              : ['./scripts/ci/test.sh', 'sit'],
+            note: `asked by ${reason}`,
+            // Without CI: with CI=true two SIT files demand a compiled daemon in dist/bin. The pinned Codex is still required.
+            env: { SKIP: '', CODEX_SIT_REQUIRED: '1' },
+            dropEnv: ['CI'],
+          };
+  return [
+    {
+      id: 'preflight',
+      title: 'preflight (static gates, groups, ledgers)',
+      start: 'now',
+      command: ['bun', 'scripts/ci/preflight.ts', ...input.preflightArgs],
+      mustSay: /✅ READY/u,
+      env: { SKIP: '' },
+    },
+    hookPart('tsc', 'tsc', input.alone, { start: 'first', slotLog: true }),
+    hookPart('knip', 'knip', input.full),
+    sit,
+  ];
+};
+
+/** The state of one part from what it left behind. A part that must run and left nothing is NOT RUN, and that is red. */
+export const stateOf = (part: Part, result: Result | undefined): State => {
+  if (part.command === undefined) return 'skipped';
+  if (result === undefined || result.code === undefined) return result?.signal === undefined ? 'not-run' : 'killed';
+  if (result.signal !== undefined) return 'killed';
+  if (result.code !== 0) return 'red';
+  if (part.mustSay !== undefined && result.said !== true) return 'red';
+  if (result.saidTooMuch === true) return 'red';
+  return 'green';
+};
+
+const LABEL: Record<State, string> = {
+  green: 'GREEN',
+  red: 'RED',
+  killed: 'KILLED',
+  'not-run': 'NOT RUN',
+  skipped: 'SKIPPED',
+};
+
+export interface Verdict {
+  readonly ok: boolean;
+  readonly table: string;
+  readonly last: string;
+  readonly red: readonly string[];
+}
+
+export const judge = (parts: readonly Part[], results: ReadonlyMap<string, Result>): Verdict => {
+  const rows = parts.map(part => {
+    const result = results.get(part.id);
+    const state = stateOf(part, result);
+    const extra = [
+      part.note,
+      state === 'skipped' ? part.skipped : undefined,
+      result?.waited !== undefined ? `waited ${String(result.waited)} s: server full` : undefined,
+      result?.slot === undefined
+        ? undefined
+        : result.slot.anyway
+          ? `waited ${String(result.slot.seconds)} s, checked anyway`
+          : `waited ${String(result.slot.seconds)} s for the typecheck slot, worked ${String(Math.max(0, (result.seconds ?? 0) - result.slot.seconds))} s`,
+      state === 'red' && result?.code === 0 && result.saidTooMuch === true
+        ? 'exit 0 but its log says Skipped: a hook was turned off'
+        : undefined,
+      state === 'red' && result?.code === 0 && result.saidTooMuch !== true
+        ? 'exit 0 but its READY line is missing'
+        : undefined,
+      state === 'red' && result?.code !== undefined && result.code !== 0 ? `exit ${String(result.code)}` : undefined,
+      state === 'killed' ? `signal ${result?.signal ?? '?'}` : undefined,
+    ].filter(Boolean);
+    return { part, state, seconds: result?.seconds, extra: extra.join('; ') };
+  });
+  const wide = Math.max(...rows.map(row => row.part.title.length));
+  const table = rows
+    .map(
+      row =>
+        `${row.state === 'green' ? '✅' : row.state === 'skipped' ? '➖' : '❌'} ${row.part.title.padEnd(wide)}  ${(row.seconds === undefined ? '-' : `${String(row.seconds)} s`).padStart(7)}  ${LABEL[row.state].padEnd(7)}${row.extra === '' ? '' : `  ${row.extra}`}`,
+    )
+    .join('\n');
+  const red = rows.filter(row => row.state !== 'green' && row.state !== 'skipped').map(row => row.part.id);
+  return {
+    ok: red.length === 0,
+    table,
+    last: red.length === 0 ? 'READY: GREEN' : `READY: RED (${red.join(', ')})`,
+    red,
+  };
+};
+
+/** The lines a green preflight lists after "NOT everything in this diff is judged". */
+export const notJudgedOf = (log: string): readonly string[] => {
+  const lines = log.split('\n');
+  const at = lines.findIndex(line => line.includes('NOT everything in this diff is judged'));
+  if (at < 0) return [];
+  const list: string[] = [];
+  for (const line of lines.slice(at + 1)) {
+    if (!line.startsWith('   - ')) break;
+    list.push(line.slice(5));
+  }
+  return list;
+};
+
+/**
+ * The lines of the slow-file gate that name a test file over 30 s: `<file> takes N s, over the 30 s a test file may take: ...` (a file with no row) and
+ * `<file> grew to N s; <table> lets it take M s at most, ...` (a file with a row that grew past its cap). Both are a red of that gate.
+ */
+export const slowFilesOf = (log: string): readonly string[] => [
+  ...new Set(
+    log
+      .split('\n')
+      .filter(line =>
+        /takes \d+ s, over the \d+ s a test file may take|grew to \d+ s; .* lets it take \d+ s at most/u.test(line),
+      )
+      .map(line => line.trim()),
+  ),
+];
+
+/** MemAvailable of /proc/meminfo in GB; undefined where there is none (macOS). */
+export const freeGbOf = (meminfo: string): number | undefined => {
+  const kb = /^MemAvailable:\s+(\d+) kB/mu.exec(meminfo)?.[1];
+  return kb === undefined ? undefined : Number(kb) / 1024 / 1024;
+};
+
+/** Whether a part that may start beside the groups can start now: the 1-minute load is below the cores. */
+export const hasRoom = (load1: number, cores: number): boolean => load1 < cores;
+
+const tail = (file: string, lines: number): string => {
+  try {
+    return readFileSync(file, 'utf8').split('\n').slice(-lines).join('\n');
+  } catch {
+    return '(no log)';
+  }
+};
+
+/** One command; `undefined` when it fails, so a failure is never read as an empty answer. */
+const sh = (args: readonly string[]): string | undefined => {
+  const run = Bun.spawnSync([...args], { stdout: 'pipe', stderr: 'pipe' });
+  return run.exitCode === 0 ? run.stdout.toString() : undefined;
+};
+
+/**
+ * The files this diff changes, for the SIT decision: the preflight's own `readDiff` over the base it reads, fetched the way it fetches
+ * (a named FY_PREFLIGHT_BASE is used as given; otherwise origin/rebuild/5.0-after is refreshed). `undefined` when the diff cannot be read:
+ * SIT is then a red part, never "not asked".
+ */
+const changedFiles = (): readonly string[] | undefined => {
+  const named = process.env.FY_PREFLIGHT_BASE;
+  const base = named ?? 'origin/rebuild/5.0-after';
+  if (named === undefined) sh(['git', 'fetch', '--quiet', 'origin', 'rebuild/5.0-after']);
+  else if (sh(['git', 'rev-parse', '--verify', '--quiet', `${base}^{commit}`]) === undefined)
+    sh(['git', 'fetch', '--quiet', 'origin']);
+  const diff = readDiff(base);
+  return diff.ok ? [...diff.changed, ...diff.deleted] : undefined;
+};
+
+/** The hooks of one of `gate-hooks.ts`'s lists; `undefined` when the script failed (never an empty list that reads as "nothing to run"). */
+const listOf = (mode: 'alone' | 'full'): readonly string[] | undefined =>
+  sh(['bun', 'scripts/ci/gate-hooks.ts', mode])?.split('\n').filter(Boolean);
+
+/** The host's compile target name for `COMPILE_TARGETS` (the SIT binary). */
+const compileTarget = (): string => {
+  const arch = process.arch === 'arm64' ? 'arm64' : 'x64-baseline';
+  return `${process.platform === 'darwin' ? 'darwin' : 'linux'}-${arch}`;
+};
+
+export interface RunOptions {
+  /** Where this run's own log folder is made (a fresh `ready-XXXXXX` inside it). */
+  readonly root: string;
+  readonly cores: number;
+  /** The 1-minute load average, read at every look. */
+  readonly load: () => number;
+  /** How long between two looks. */
+  readonly lookMs: number;
+  readonly log: (line: string) => void;
+  /** The old way, for the comparison only: each part waits for the one before it (preflight, then tsc, then knip, then SIT). */
+  readonly serial?: boolean;
+  /** The free memory of the machine in GB, read at every look; the run says the least it saw. */
+  readonly freeGb?: () => number | undefined;
+  /** How long the first part runs alone before the preflight starts (tsc counts its typecheck slots in that time). */
+  readonly firstGapMs?: number;
+}
+
+export interface Run {
+  readonly dir: string;
+  readonly verdict: Verdict;
+  readonly loadMax: number;
+  /**
+   * The least free memory (GB) SEEN during the run, when the options could read it: the whole server's MemAvailable, looked at once at the start,
+   * every `lookMs` (15 s) while parts run and once at the end. A dip between two looks is not seen, and it is not one process's peak.
+   */
+  readonly memMinGb?: number;
+  /** The test files over 30 s the preflight's slow-file gate named (its `takes N s, over the 30 s` lines). */
+  readonly slowFiles: readonly string[];
+  readonly seconds: number;
+  /** What a green preflight said it did NOT judge (its `   - ` lines): READY says how many. */
+  readonly notJudged: readonly string[];
+  /** The tests SIT skipped, by name (`(skip)` lines of its log). */
+  readonly sitSkipped: readonly string[];
+}
+
+/** Runs the parts side by side and judges them. Never throws for a part: a part that cannot start or dies is a red row. */
+export const runParts = async (parts: readonly Part[], options: RunOptions): Promise<Run> => {
+  const started = Date.now();
+  mkdirSync(options.root, { recursive: true });
+  // Its own log folder, named by this run: two checks on one machine share no path.
+  const dir = mkdtempSync(join(options.root, 'ready-'));
+  options.log(
+    `🛫 ready: ${parts
+      .filter(p => p.command !== undefined)
+      .map(p => p.id)
+      .join(' | ')} ${options.serial === true ? 'one after the other' : 'side by side'}; logs in ${dir}`,
+  );
+  for (const part of parts) if (part.command === undefined) options.log(`➖ ${part.id}: ${part.skipped ?? ''}`);
+
+  const results = new Map<string, Result>();
+  const running = new Map<string, Promise<void>>();
+  let loadMax = 0;
+  let memMin: number | undefined;
+  /** The load and the least free memory, read at every look (and once at the start and the end). */
+  const sample = (): void => {
+    loadMax = Math.max(loadMax, options.load());
+    const free = options.freeGb?.();
+    if (free !== undefined) memMin = memMin === undefined ? free : Math.min(memMin, free);
+  };
+  const launch = (part: Part, waited: number | undefined): void => {
+    if (part.command === undefined) return;
+    const log = join(dir, `${part.id}.log`);
+    const fd = openSync(log, 'w');
+    const at = Date.now();
+    options.log(`▶️  ${part.id} starts${waited === undefined ? '' : ` (after ${String(waited)} s: server full)`}`);
+    let child: ReturnType<typeof Bun.spawn>;
+    try {
+      const env: Record<string, string | undefined> = {
+        ...process.env,
+        FY_CI_SETUP_DONE: '1',
+        CI: 'true',
+        ...part.env,
+      };
+      for (const name of part.dropEnv ?? []) delete env[name];
+      child = Bun.spawn([...part.command], {
+        env,
+        stdout: fd,
+        stderr: fd,
+      });
+    } catch (error) {
+      // A part that cannot even start leaves no result: the table says NOT RUN and the run is red.
+      closeSync(fd);
+      options.log(`❌ ${part.id} could not start: ${error instanceof Error ? error.message : String(error)}`);
+      return;
+    }
+    running.set(
+      part.id,
+      child.exited.then(code => {
+        closeSync(fd);
+        const signal = child.signalCode ?? undefined;
+        const seconds = Math.round((Date.now() - at) / 1000);
+        results.set(part.id, {
+          code,
+          ...(signal === undefined || signal === null ? {} : { signal: String(signal) }),
+          seconds,
+          ...(waited === undefined ? {} : { waited }),
+          said: part.mustSay === undefined ? true : part.mustSay.test(readFileSync(log, 'utf8')),
+          saidTooMuch: part.mustNotSay === undefined ? false : part.mustNotSay.test(readFileSync(log, 'utf8')),
+          ...(part.slotLog === true && slotWaitOf(readFileSync(log, 'utf8')) !== undefined
+            ? { slot: slotWaitOf(readFileSync(log, 'utf8')) as SlotWait }
+            : {}),
+        });
+        options.log(
+          `${code === 0 && (signal === undefined || signal === null) ? '✅' : '❌'} ${part.id} ended in ${String(seconds)} s`,
+        );
+      }),
+    );
+  };
+
+  const finish = (): Run => {
+    const verdict = judge(parts, results);
+    for (const id of verdict.red)
+      options.log(
+        `\n──── ${id}: the end of its log (${join(dir, `${id}.log`)}${results.has(id) ? '' : ', never ran'})\n${tail(join(dir, `${id}.log`), id === 'preflight' ? 160 : 60)}`,
+      );
+    const seconds = Math.round((Date.now() - started) / 1000);
+    writeFileSync(join(dir, 'verdict.txt'), `${verdict.last}\n`);
+    const logOf = (id: string): string => {
+      try {
+        return readFileSync(join(dir, `${id}.log`), 'utf8');
+      } catch {
+        return '';
+      }
+    };
+    return {
+      dir,
+      verdict,
+      loadMax,
+      ...(memMin === undefined ? {} : { memMinGb: memMin }),
+      slowFiles: results.has('preflight') ? slowFilesOf(logOf('preflight')) : [],
+      seconds,
+      notJudged: results.has('preflight') ? notJudgedOf(logOf('preflight')) : [],
+      sitSkipped: results.has('sit')
+        ? logOf('sit')
+            .split('\n')
+            .filter(line => line.startsWith('(skip)'))
+        : [],
+    };
+  };
+
+  const first = parts.find(part => part.start === 'now');
+  if (options.serial === true) {
+    // One after the other, in the order of the table: the way the check was run before this script. The maximum load is read here too.
+    const sampler = setInterval(sample, options.lookMs);
+    sample();
+    try {
+      for (const part of parts) {
+        launch(part, undefined);
+        await running.get(part.id);
+      }
+    } finally {
+      clearInterval(sampler);
+    }
+    return finish();
+  }
+  const t0 = Date.now();
+  // A part that leads (tsc) starts BEFORE the others when the server has room, so that its slot count sees the neighbours' load only.
+  const lead = parts.filter(part => part.start === 'first' && part.command !== undefined);
+  sample();
+  const early = hasRoom(options.load(), options.cores) ? lead : [];
+  for (const part of early) launch(part, undefined);
+  if (early.length > 0 && first !== undefined) await Bun.sleep(options.firstGapMs ?? 3000);
+  if (first !== undefined) launch(first, undefined);
+  let sawFull = false;
+  // The others start beside the groups while the server has room (looked at at every look, one start per look, since a start changes
+  // the load), and in any case the moment the groups end.
+  const waiting = parts.filter(
+    part =>
+      (part.start === 'beside' || (part.start === 'first' && !early.includes(part))) && part.command !== undefined,
+  );
+  while (waiting.length > 0) {
+    const load = options.load();
+    sample();
+    const groups = first === undefined ? undefined : running.get(first.id);
+    const groupsDone = first === undefined || groups === undefined || results.has(first.id);
+    const waited = sawFull ? Math.round((Date.now() - t0) / 1000) : undefined;
+    if (groupsDone) for (const part of waiting.splice(0)) launch(part, waited);
+    else if (hasRoom(load, options.cores)) {
+      const next = waiting.shift();
+      if (next !== undefined) launch(next, waited);
+    } else sawFull = true;
+    if (waiting.length > 0) await Promise.race([Bun.sleep(options.lookMs), groups ?? Bun.sleep(options.lookMs)]);
+  }
+  const sampler = setInterval(sample, options.lookMs);
+  try {
+    await Promise.all(running.values());
+  } finally {
+    clearInterval(sampler);
+  }
+  return finish();
+};
+
+const main = async (): Promise<number> => {
+  const parts = planParts({
+    alone: listOf('alone'),
+    full: listOf('full'),
+    changed: changedFiles(),
+    forceSit: process.env.FY_READY_SIT === '1',
+    preflightArgs: process.argv.slice(2),
+    compileTarget: compileTarget(),
+  });
+  const cores = cpus().length;
+  const run = await runParts(parts, {
+    root: process.env.FY_READY_DIR ?? tmpdir(),
+    cores,
+    load: () => loadavg()[0] ?? 0,
+    lookMs: 15_000,
+    freeGb: () => {
+      try {
+        return freeGbOf(readFileSync('/proc/meminfo', 'utf8'));
+      } catch {
+        return undefined;
+      }
+    },
+    log: line => console.log(line),
+    serial: process.env.FY_READY_SERIAL === '1',
+  });
+  console.log(`\n${run.verdict.table}`);
+  if (run.sitSkipped.length > 0)
+    console.log(
+      `SIT skipped ${String(run.sitSkipped.length)} test(s):\n${run.sitSkipped
+        .slice(0, 30)
+        .map(line => `   ${line}`)
+        .join('\n')}`,
+    );
+  if (run.notJudged.length > 0)
+    console.log(`NOT judged here (the preflight's own list):\n${run.notJudged.map(line => `   - ${line}`).join('\n')}`);
+  console.log(
+    `load: 1-minute maximum ${run.loadMax.toFixed(1)} on ${String(cores)} cores; least free memory ${run.memMinGb === undefined ? 'unknown' : `${run.memMinGb.toFixed(1)} GB`}; slow-file gate reds ${String(run.slowFiles.length)}; whole run ${String(run.seconds)} s; ${groupsWords(process.env)}; logs ${run.dir}`,
+  );
+  for (const line of run.slowFiles) console.log(`   slow file: ${line}`);
+  console.log(
+    run.verdict.ok && run.notJudged.length > 0
+      ? `${run.verdict.last} (${String(run.notJudged.length)} not judged)`
+      : run.verdict.last,
+  );
+  return run.verdict.ok ? 0 : 1;
+};
+
+if (import.meta.main) process.exit(await main());

@@ -567,6 +567,19 @@ describe('a runtime’s own page', () => {
     });
   });
 
+  it('a login that is a key says it needs a key, with Add key', async () => {
+    const view = await pageWith({
+      name: 'claude-glm',
+      credential: { id: 'claude-glm', store: 'environment', status: 'needs_sign_in' },
+    });
+    const note = must(view.container.querySelector('[data-runtime-note="sign-in"]'), 'the note');
+    expect(note.textContent).toContain('This login needs a key');
+    expect(note.textContent).toContain('Add it once and every runtime that uses it can launch.');
+    expect(note.querySelector('[data-runtime-sign-in]')?.textContent).toBe('Add key');
+    expect(note.textContent?.toLowerCase()).not.toContain('sign');
+    await view.unmount();
+  });
+
   it('a login that needs sign-in says so and links to where it is signed in', async () => {
     const view = await pageWith({
       name: 'claude-work',

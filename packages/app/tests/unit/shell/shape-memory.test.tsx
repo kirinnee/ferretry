@@ -569,6 +569,7 @@ describe('a bootstrap read that never answers cannot hold sockets for ever', () 
       remembered: remembered(),
       bootstrapDeadlineMs: 30,
       rereadAfterMs: [20],
+      openingGraceMs: 0,
     });
     const { closes, listeners } = closing();
     client.forPackage('stream').socket('GET /v1/stream', {}, listeners);

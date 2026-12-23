@@ -219,6 +219,7 @@ export const AnalyticsRawSessionSchema = z.object({
   label: z.string().nullable(),
   cwd: z.string().nullable(),
   parent: z.string().nullable(),
+  /** The root of the pack the session belongs to (docs/insights-query.md, "Packs"); filled when the answer is made, never stored. */
   tree: z.string().nullable().optional(),
   /** What the ferret was started for; null when none was named (and for every session from before the field). */
   purpose: z.string().nullable().optional(),

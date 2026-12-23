@@ -94,7 +94,7 @@ as a switch, not as an update.
 
 ## The rolling preview build
 
-A test build of 5.0 is published as the GitHub pre-release `v5-preview` on every green build of `rebuild/5.0-after`
+A test build of 5.0 is the GitHub pre-release `v5-preview`, replaced each time the preview app of a newer green build goes live
 ([CI/CD](standards/ci-cd/index.md#rolling-preview)). Install it, or update to the newest, by running the installer again:
 
 ```bash
@@ -428,9 +428,15 @@ failing (`packages/protocol/src/lib/daemon-restart.ts`):
   names no `fy daemon restart`: this process is the old build and a fresh `fy` is the remedy. The FIRST check of a
   command, and a plugin the owner turned off, keep the sentences they always had (`plugin_paused`). A ferret's own
   pane is never told to restart the owner's daemon or to turn a plugin on, not even on the first check: it is told what is
-  wrong and to tell its lead or the owner. `fy mcp serve` words a `machine_updated` tool call as "these tools are from
-  before the machine was updated; nothing was sent; trying again will not help; the tools come back when this ferret is
-  restarted".
+  wrong and to tell its lead or the owner. `fy mcp serve` words a `machine_updated` tool call, when it could hand its line to no fresh server, as
+  "these tools are from before the machine was updated; nothing was sent; trying again right away will not help (it may in
+  a minute, once the new fy is installed); the tools come back when this ferret is restarted".
+- **`fy mcp serve` after an update.** A ferret keeps one tools server for its life, so after an update it is the old
+  build and refuses every call. It does not stay refused: it passes the harness's line to a fresh `fy mcp serve` found
+  on the pane's `PATH` and the same call is answered over the same line, also after a second update. Only when no fresh
+  one can be started (the `fy` on the PATH is still old, or it dies) does the call get the plain "these tools are from
+  before the machine was updated" answer, and the ferret must be restarted; a start is tried at most once in 30 s. The
+  contract is [agent-tools.md](agent-tools.md#the-tools-server-in-every-agent-runtime).
 - **`fy wait`** is a loop of short reads. The read that meets the restart waits like any call. If the daemon is
   still away after that, a wait that has read its ferret at least once goes on looking for up to **3 minutes** from
   the first look that failed (never past `--timeout`) and then continues as if nothing had happened; its journal

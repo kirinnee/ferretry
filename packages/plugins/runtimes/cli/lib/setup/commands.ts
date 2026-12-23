@@ -50,10 +50,6 @@ export function renderHarnessScan(scan: HarnessScan): string {
   ].join('\n');
 }
 
-/** Whether a harness's own login is one a runtime could launch with now. */
-const signedIn = (scan: HarnessScan): boolean =>
-  scan.account.state === 'signed-in' || scan.account.state === 'refresh-due';
-
 /**
  * A tool that is not installed, with the command that would install it (or, when none is known, what to install).
  * A tool with an install plan also names `machine install`, the same install the app's button runs; one with no plan
@@ -110,12 +106,20 @@ export async function runtimeScan(deps: AccountCommandDeps, invocation: VerbInvo
   );
 }
 
-/** After an import: what to run next, including the sign-in a login that is not signed in still needs. */
-function reportNext(deps: AccountCommandDeps, scan: SetupScan, include: readonly HarnessScan['harness'][]): void {
+/**
+ * After an import: what to run next, including the sign-in a login that is not signed in still needs. It looks AGAIN: the
+ * scan before the import had no login to ask, so it knows nothing of one. The import is done, so a look that fails is no error.
+ */
+async function reportNext(deps: AccountCommandDeps, include: readonly HarnessScan['harness'][]): Promise<void> {
   const bin = deps.binaryName;
+  const scan = await deps.gateway.scan().catch(() => undefined);
   for (const harness of include) {
-    const found = scan.harnesses.find(candidate => candidate.harness === harness);
-    if (found !== undefined && !signedIn(found))
+    const state = scan?.harnesses.find(candidate => candidate.harness === harness)?.account.state ?? 'unknown';
+    if (state === 'unknown')
+      deps.out.report(
+        `Ferretry cannot tell yet whether ${harnessName(harness)} is signed in: \`${bin} login ls\` says it.`,
+      );
+    if (state === 'not-signed-in')
       deps.out.report(
         `${harnessName(harness)} is not signed in yet: find its login with \`${bin} login ls\`, then run \`${bin} login signin <login>\` before you launch.`,
       );
@@ -168,5 +172,5 @@ export async function runtimeLink(deps: AccountCommandDeps, invocation: VerbInvo
     ...(name === undefined ? {} : { names: { [harness]: name } }),
   };
   const outcome = await runChange(deps, { change, destructive: false, options });
-  if (outcome !== undefined && options.json !== true) reportNext(deps, scan, [harness]);
+  if (outcome !== undefined && options.json !== true) await reportNext(deps, [harness]);
 }

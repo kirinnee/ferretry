@@ -1,11 +1,12 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { EmptyFerret } from '../ui/empty-ferret.tsx';
 import { HOME_HREF, pairAgainHref } from '../router/routes.ts';
 import { useRouter } from '../router/router.tsx';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { PAIR_SCREEN } from './first-run.ts';
 import { Link } from './link.tsx';
-import { describeStop, STOP_SETTINGS_HREF, type StopFacts } from './machine-stop.ts';
+import { describeStop, STOP_SETTINGS_HREF, type StopFacts, waitsForNewerApp } from './machine-stop.ts';
+import { type AppSite, browserAppSite, type NewerApp, type NewerAppWatch, watchForNewerApp } from './newer-app.ts';
 import './machine-stop-page.css';
 
 /**
@@ -17,23 +18,44 @@ import './machine-stop-page.css';
 /** The stops that are nobody's trouble (a first visit, a reload or an update away): a calm ferret, not a worried one. */
 const RESTS: ReadonlySet<StopFacts['kind']> = new Set(['not-paired', 'needs-reload', 'needs-update', 'ferretry-4']);
 
-export function MachineStopPage({ daemon, facts }: { readonly daemon: string | undefined; readonly facts: StopFacts }) {
+export function MachineStopPage({
+  daemon,
+  facts,
+  site = browserAppSite,
+}: {
+  readonly daemon: string | undefined;
+  readonly facts: StopFacts;
+  readonly site?: AppSite;
+}) {
   const { runtime, views, routes } = useShell();
   useRuntimeVersion(runtime);
   const { navigate } = useRouter();
   const headline = useRef<HTMLHeadingElement>(null);
-  const stop = describeStop(facts);
-  // Focus follows the state, not every render: a machine that moves from one stop to another is a new page.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `stop.kind` IS the trigger.
+  const waits = waitsForNewerApp(facts);
+  const [newerApp, setNewerApp] = useState<NewerApp>('unknown');
+  const watch = useRef<NewerAppWatch>(undefined);
+  useEffect(() => {
+    if (!waits) return;
+    const watching = watchForNewerApp(site, setNewerApp);
+    watch.current = watching;
+    return () => watching.stop();
+  }, [waits, site]);
+  const stop = describeStop(waits && newerApp !== 'unknown' ? { ...facts, newerApp } : facts);
+  // Focus follows the headline, not every render: a machine that moves from one stop to another is a new page, and so is
+  // "needs a reload" that turns into "not here yet" once the site has answered.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `stop.headline` IS the trigger.
   useEffect(() => {
     headline.current?.focus({ preventScroll: true });
-  }, [stop.kind]);
+  }, [stop.headline]);
   const others = runtime.daemons.snapshot().daemons.filter(paired => paired.daemon !== daemon);
   const pair = views.screens.get(PAIR_SCREEN);
   const main = (): void => {
     switch (stop.primary.action) {
       case 'pair-again':
         if (daemon !== undefined) navigate(pairAgainHref(daemon, stop.kind === 'replaced' ? 'replaced' : 'refused'));
+        return;
+      case 'look':
+        watch.current?.lookNow();
         return;
       case 'reload':
         window.location.reload();

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { ok } from '@ferretry/std';
+import { err, ok } from '@ferretry/std';
 import type { MachineHold } from '@ferretry/kernel/contract';
-import { AGENT_ORIGIN } from '../../../../contract/index.ts';
+import { AGENT_ORIGIN, type StartFailure } from '../../../../contract/index.ts';
 import type { QueuedStart } from '../../../../contract/state/start-queue.state.ts';
 import { ferretId, T0 } from '../../../../contract/testing/index.ts';
 import { StartLine } from '../../../../daemon/lib/ferrets/start-line.ts';
@@ -36,6 +36,8 @@ function fixture(files: Map<string, QueuedStart>) {
     hold: HELD as MachineHold | undefined,
     leads: new Map<string, LeadState>([['lead', 'alive']]),
     now: Date.parse('2026-12-22T10:06:00.000Z'),
+    release: undefined as (() => Promise<void>) | undefined,
+    failure: undefined as StartFailure | undefined,
   };
   const released: string[] = [];
   const stopped: { ferret: string; reason: string }[] = [];
@@ -58,8 +60,11 @@ function fixture(files: Map<string, QueuedStart>) {
     leadState: ferret => state.leads.get(ferret) ?? 'ended',
     release: async ferret => {
       released.push(ferret);
+      await state.release?.();
       const left = line.leave(ferret);
-      return left === undefined ? undefined : { left, result: ok(ferret) };
+      return left === undefined
+        ? undefined
+        : { left, result: state.failure === undefined ? ok(ferret) : err(state.failure) };
     },
     stop: async (ferret, reason) => {
       stopped.push({ ferret, reason });
@@ -309,54 +314,187 @@ describe('the notice to the asker', () => {
   });
 });
 
-/**
- * A start that has waited while ONLY the CPU holds (`cpuOnly`) goes after five minutes, then one every two; every other
- * hold still holds for ever. Counted from the queue file's `since`, so a restart does not reset it and is no burst.
- */
+/** CPU-only exceptions share one spacing across the whole line. */
 const CPU_ONLY: MachineHold = { reason: 'load', holdStarts: true, shedOptional: true, cpuOnly: true };
-const MIN = 60_000;
+
+async function looks(f: ReturnType<typeof fixture>, count: number, step = 5_000): Promise<void> {
+  for (let i = 0; i < count; i += 1) {
+    f.state.now += step;
+    await f.tick.run(signal);
+  }
+}
+
+async function cpuLine(files = FILES()) {
+  const f = fixture(files);
+  f.state.hold = CPU_ONLY;
+  f.state.now = Date.parse('2026-12-22T11:00:00.000Z');
+  await f.tick.run(signal);
+  return f;
+}
 
 describe('a start that waited while only the CPU is busy', () => {
-  test('goes once it has waited five minutes, and the next one only two minutes after', async () => {
+  test('pins the five-minute age and two-minute spacing', () => {
+    expect(CPU_ONLY_AFTER_MS).toBe(300_000);
+    expect(CPU_ONLY_EVERY_MS).toBe(120_000);
+  });
+
+  test('goes at five minutes of queue age, then waits two minutes and twelve looks', async () => {
     const f = fixture(FILES());
-    await f.tick.run(signal);
     f.state.hold = CPU_ONLY;
-    f.state.now = Date.parse('2026-12-22T10:04:00.000Z'); // a waited 4 min
+    f.state.now = Date.parse('2026-12-22T10:00:00.000Z');
+    await f.tick.run(signal);
+    await looks(f, 12);
+    f.state.now = Date.parse('2026-12-22T10:00:00.000Z') + 299_999;
     await f.tick.run(signal);
     expect(f.released).toEqual([]);
-    f.state.now = Date.parse('2026-12-22T10:05:00.000Z'); // a waited 5 min (the line is CPU_ONLY_AFTER_MS)
-    expect(CPU_ONLY_AFTER_MS).toBe(5 * MIN);
+    f.state.now += 1;
     await f.tick.run(signal);
     expect(f.released).toEqual(['a']);
-    f.state.now += MIN; // b has waited 5 min too, but the last one went one minute ago
+    await looks(f, 23);
+    expect(f.released).toEqual(['a']);
+    await looks(f, 1);
+    expect(f.released).toEqual(['a', 'b']);
+  });
+
+  test('a restart waits a full two minutes after rebuilding, with C already in the initial files', async () => {
+    const files = FILES();
+    files.set('c', doc('2026-12-22T10:02:00.000Z', 'lead'));
+    const first = await cpuLine(files);
+    await looks(first, 24);
+    expect(first.released).toEqual(['a']);
+    files.delete('a');
+    const second = fixture(files);
+    second.state.hold = CPU_ONLY;
+    second.state.now = first.state.now + 60_000;
+    const rebuiltAt = second.state.now;
+    await second.tick.run(signal);
+    expect(second.line.size()).toBe(2);
+    await looks(second, 23);
+    second.state.now = rebuiltAt + 119_999;
+    await second.tick.run(signal);
+    expect(second.released).toEqual([]);
+    second.state.now += 1;
+    await second.tick.run(signal);
+    expect(second.released).toEqual(['b']);
+    await looks(second, 23);
+    expect(second.released).toEqual(['b']);
+    await looks(second, 1);
+    expect(second.released).toEqual(['b', 'c']);
+  });
+
+  test('a forward clock step still needs twelve looks since the last exception', async () => {
+    const f = await cpuLine();
+    await looks(f, 24);
+    expect(f.released).toEqual(['a']);
+    f.state.now += 3_600_000;
+    await looks(f, 11, 0);
+    expect(f.released).toEqual(['a']);
+    await looks(f, 1, 0);
+    expect(f.released).toEqual(['a', 'b']);
+  });
+
+  test('a backward clock step restarts the wall spacing instead of waiting for the old clock', async () => {
+    const f = await cpuLine();
+    await looks(f, 24);
+    expect(f.released).toEqual(['a']);
+    f.state.now -= 600_000;
+    const resetAt = f.state.now;
+    await f.tick.run(signal);
+    await looks(f, 23);
+    f.state.now = resetAt + 119_999;
     await f.tick.run(signal);
     expect(f.released).toEqual(['a']);
-    f.state.now += CPU_ONLY_EVERY_MS - MIN;
+    f.state.now += 1;
     await f.tick.run(signal);
     expect(f.released).toEqual(['a', 'b']);
   });
 
-  test('counts from the queue file, so a restart resets nothing and starts no burst', async () => {
-    const files = FILES();
-    const first = fixture(files);
-    await first.tick.run(signal);
-    first.state.hold = CPU_ONLY;
-    first.state.now = Date.parse('2026-12-22T11:00:00.000Z'); // both have waited about an hour
-    await first.tick.run(signal);
-    expect(first.released).toEqual(['a']);
-    files.delete('a'); // the release removes its queue file, as the service does
-    // The daemon restarts: a new tick over the files that are still there. Its first look rebuilds and releases nothing.
-    const second = fixture(files);
-    second.state.hold = CPU_ONLY;
-    second.state.now = Date.parse('2026-12-22T11:01:00.000Z');
-    await second.tick.run(signal);
-    expect(second.released).toEqual([]);
-    await second.tick.run(signal);
-    expect(second.released).toEqual(['b']);
-    // and then no second one inside two minutes
-    files.set('c', doc('2026-12-22T10:00:00.000Z', 'lead'));
-    await second.tick.run(signal);
-    expect(second.released).toEqual(['b']);
+  test.each([
+    [115_000, 110_000],
+    [600_000, 300_000],
+  ] as const)('a rollback from +%i to +%i above the spacing anchor starts a new window', async (before, after) => {
+    const f = await cpuLine();
+    await looks(f, 24);
+    const anchor = f.state.now;
+    f.state.hold = HELD;
+    await looks(f, 12, 0);
+    f.state.now = anchor + before;
+    await f.tick.run(signal);
+    f.state.now = anchor + after;
+    f.state.hold = CPU_ONLY;
+    await f.tick.run(signal);
+    expect(f.released).toEqual(['a']);
+    await looks(f, 23);
+    expect(f.released).toEqual(['a']);
+    await looks(f, 1);
+    expect(f.released).toEqual(['a', 'b']);
+  });
+
+  test('a rollback is measured against release completion, including time spent in the release', async () => {
+    const f = await cpuLine();
+    f.state.release = async () => {
+      f.state.now += 120_000;
+    };
+    await looks(f, 24);
+    expect(f.released).toEqual(['a']);
+    f.state.release = undefined;
+    f.state.now -= 60_000;
+    await f.tick.run(signal);
+    await looks(f, 23);
+    expect(f.released).toEqual(['a']);
+    await looks(f, 1);
+    expect(f.released).toEqual(['a', 'b']);
+  });
+
+  test.each(['success', 'failure', 'throw'] as const)(
+    'spacing starts again at release completion (%s)',
+    async outcome => {
+      const f = await cpuLine();
+      await looks(f, 23);
+      expect(f.released).toEqual([]);
+      let finish: (() => void) | undefined;
+      f.state.release = () =>
+        new Promise<void>((resolve, reject) => {
+          finish = outcome === 'throw' ? () => reject(new Error('no pane')) : resolve;
+        });
+      if (outcome === 'failure') f.state.failure = { code: 'failed', reason: 'no pane' };
+      f.state.now += 5_000;
+      const running = f.tick.run(signal);
+      // stopOrphans and the release are asynchronous; let the release reach its deferred completion.
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+      expect(finish).toBeDefined();
+      expect(f.released).toEqual(['a']);
+      f.state.now += 120_000;
+      finish?.();
+      await running;
+      if (outcome === 'throw') f.line.leave(ferretId('a'));
+      f.state.release = undefined;
+      f.state.failure = undefined;
+      await looks(f, 23);
+      expect(f.released).toEqual(['a']);
+      await looks(f, 1);
+      expect(f.released).toEqual(['a', 'b']);
+    },
+  );
+
+  test('passes the oldest down lead, then shares spacing between two live leads', async () => {
+    const f = await cpuLine(
+      new Map([
+        ['a', doc('2026-12-22T10:00:00.000Z', 'away')],
+        ['b', doc('2026-12-22T10:01:00.000Z', 'lead')],
+        ['c', doc('2026-12-22T10:02:00.000Z', 'other')],
+      ]),
+    );
+    f.state.leads.set('away', 'down');
+    f.state.leads.set('other', 'alive');
+    await looks(f, 24);
+    expect(f.released).toEqual(['b']);
+    expect(f.line.has(ferretId('a'))).toBe(true);
+    await looks(f, 23);
+    expect(f.released).toEqual(['b']);
+    await looks(f, 1);
+    expect(f.released).toEqual(['b', 'c']);
+    expect(f.told.map(each => each.lead)).toEqual(['lead', 'other']);
   });
 
   test.each([
@@ -370,23 +508,18 @@ describe('a start that waited while only the CPU is busy', () => {
     ['a load hold that is not the CPU alone', { reason: 'load', holdStarts: true, shedOptional: true } as MachineHold],
     ['no reading', undefined],
   ])('never goes, however long it waited, while %s', async (_name, hold) => {
-    const f = fixture(FILES());
-    await f.tick.run(signal);
+    const f = await cpuLine();
     f.state.hold = hold;
-    f.state.now = Date.parse('2026-12-23T10:00:00.000Z'); // a day later
-    await f.tick.run(signal);
-    await f.tick.run(signal);
+    f.state.now += 86_400_000;
+    await looks(f, 24);
     expect(f.released).toEqual([]);
     expect(f.line.size()).toBe(2);
   });
 
-  test('does not start a helper whose lead is not up, and never lets the exception skip the order', async () => {
-    const f = fixture(FILES());
-    await f.tick.run(signal);
-    f.state.hold = CPU_ONLY;
-    f.state.now = Date.parse('2026-12-22T11:00:00.000Z');
+  test('a helper whose lead is down never starts through the exception', async () => {
+    const f = await cpuLine();
     f.state.leads.set('lead', 'down');
-    await f.tick.run(signal);
+    await looks(f, 24);
     expect(f.released).toEqual([]);
   });
 });

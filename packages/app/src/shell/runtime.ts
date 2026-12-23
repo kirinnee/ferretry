@@ -139,6 +139,8 @@ export interface ShellRuntimeOptions {
    * first render and before any lazy chunk — and on every arrival. Absent, no fragment is ever read or held.
    */
   readonly address?: AddressBrowser;
+  /** How long a machine whose plugin list fails on the way stays "loading" (`DaemonClientOptions.openingGraceMs`); a test hands 0. */
+  readonly openingGraceMs?: number;
   /** The clock held fragments and hand-offs expire on; a test hands a fake one. */
   readonly clock?: HoldClock;
   /**
@@ -251,9 +253,12 @@ export class ShellRuntime {
   /** The one machine this device lets change the whole app (an overlay, a layout), and its plugin-layout switch. */
   readonly home: HomeMachine;
 
+  readonly #openingGraceMs: number | undefined;
+
   constructor(options: ShellRuntimeOptions) {
     this.#shape = options.shape ?? new ShapeMemory(options.daemons.store);
     this.#held = options.held ?? undefined;
+    this.#openingGraceMs = options.openingGraceMs;
     this.#drafts = options.drafts;
     this.#syncPorts = options.sync ?? undefined;
     this.#grants = new GrantsCache(
@@ -848,6 +853,7 @@ export class ShellRuntime {
       learnName: name => this.daemons.learnMachine(paired.daemon, name),
       ...(this.#held === undefined ? {} : { heldStore: this.#held.for(paired.daemon) }),
       personActing: () => this.#personActing(),
+      ...(this.#openingGraceMs === undefined ? {} : { openingGraceMs: this.#openingGraceMs }),
     });
     if (this.#syncPorts !== undefined) {
       void this.#syncs.get(paired.daemon)?.dispose();

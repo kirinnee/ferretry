@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, jest } from 'bun:test';
 import type { BrowserInputEvent, BrowserStatus } from '../../../../contract/wire/browser.ts';
 import { encodeBrowserStreamChunks } from '../../../../contract/wire/stream.ts';
 import { withPictureLayout } from '../../../../contract/wire/picture-layout.ts';
@@ -217,26 +217,42 @@ describe('RemoteBrowserViewer', () => {
     expect(JSON.stringify(renderer.toJSON())).toContain('blob:new-grant');
   });
 
-  it('renders only the active page frame and exposes a stalled stream instead of freezing silently', async () => {
-    const socket = new FakeSocket();
-    const renderer = render(
-      <RemoteBrowserViewer
-        daemon={daemonA}
-        scope={daemonSessionScope(daemonA, 'session-a')}
-        status={running('session-a')}
-        socketFactory={() => socket}
-        createObjectUrl={() => 'blob:latest-frame'}
-        revokeObjectUrl={() => undefined}
-        stallAfterMs={1}
-      />,
-    );
-    run(() => socket.emit('open', new Event('open')));
-    run(() => socket.emit('message', new MessageEvent('message', { data: frame('page-b') })));
-    expect(JSON.stringify(renderer.toJSON())).not.toContain('blob:latest-frame');
-    run(() => socket.emit('message', new MessageEvent('message', { data: frame('page-a') })));
-    expect(JSON.stringify(renderer.toJSON())).toContain('blob:latest-frame');
-    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 5)));
-    expect(JSON.stringify(renderer.toJSON())).toContain('Display stalled');
+  it('says nothing about a page that stays quiet: Chrome sends a picture only when the page changes', () => {
+    jest.useFakeTimers();
+    try {
+      const socket = new FakeSocket();
+      const states: string[] = [];
+      const renderer = render(
+        <RemoteBrowserViewer
+          daemon={daemonA}
+          scope={daemonSessionScope(daemonA, 'session-a')}
+          status={running('session-a')}
+          socketFactory={() => socket}
+          createObjectUrl={() => 'blob:latest-frame'}
+          revokeObjectUrl={() => undefined}
+          onDisplayStateChange={state => states.push(state)}
+        />,
+      );
+      run(() => socket.emit('open', new Event('open')));
+      run(() => socket.emit('message', new MessageEvent('message', { data: frame('page-b') })));
+      expect(JSON.stringify(renderer.toJSON())).not.toContain('blob:latest-frame');
+      run(() => socket.emit('message', new MessageEvent('message', { data: frame('page-a') })));
+      expect(JSON.stringify(renderer.toJSON())).toContain('blob:latest-frame');
+      // A minute, then ten: the page sent no second picture because nothing on it changed.
+      run(() => jest.advanceTimersByTime(60_000));
+      run(() => jest.advanceTimersByTime(600_000));
+      const shown = JSON.stringify(renderer.toJSON());
+      expect(shown).toContain('Live display');
+      expect(shown).not.toContain('stalled');
+      expect(shown).not.toContain('recovers');
+      expect(states).not.toContain('stalled');
+      expect(renderer.root.findAllByType('section')[0]?.props['data-display-state']).toBe('live');
+      // The link itself being cut still has its own words.
+      run(() => socket.emit('close', new CloseEvent('close', { code: 1006 })));
+      expect(JSON.stringify(renderer.toJSON())).toContain('Remote display disconnected; reconnecting');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('reconnects after every unexpected close and every manual retry', async () => {

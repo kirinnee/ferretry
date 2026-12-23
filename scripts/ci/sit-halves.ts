@@ -1,0 +1,120 @@
+#!/usr/bin/env bun
+/**
+ * THE SIT TIER IN HALVES. SIT (every `packages/**\/tests/sit/*.test.ts(x)`: the black-box tests of the SHIPPED binaries) is one bun process
+ * that runs its files one after another, ~225-235 s on a 2x4 (GitHub's own numbers of three rounds). CI runs it as two jobs, `SIT (a)` and
+ * `SIT (b)`, each one half of the files, so the compile chain is one half long instead of the whole.
+ *
+ *   sit-halves.ts <a|b>     the files of that half, one `./path` per line (what `test.sh sit <half>` runs)
+ *   sit-halves.ts list      every SIT file, one `./path` per line (what a whole-tier run, `test.sh sit`, runs)
+ *   sit-halves.ts check     the halves together are exactly the list and share no file; exit 1 and say which, if not
+ *
+ * THE DEAL: longest file first, each to the lighter half so far (ties: half a), on the measured seconds in config/sit-seconds.tsv (the
+ * per-file wall time in GitHub's logs, the mean of three green train rounds). The same input gives every job the same answer, so no
+ * file list lives in a config file. A file with no row weighs the table's MEAN row (a new file is counted, never free).
+ * A SIT file is one under a `/tests/sit/` folder that Bun takes as a test file: `.test`, `_test`, `.spec` or `_spec` before any of js, jsx,
+ * ts, tsx, mjs, cjs, mts, cts. `sit-halves.test.ts` proves that Bun, with the SIT bunfig, would collect no other file, so no file can fall
+ * out of both halves.
+ */
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+export const HALVES = ['a', 'b'] as const;
+type Half = (typeof HALVES)[number];
+export const TABLE = 'config/sit-seconds.tsv';
+
+/** `file -> seconds`; a bad row throws, naming its line. */
+export const parseSeconds = (text: string): Map<string, number> => {
+  const out = new Map<string, number>();
+  for (const [index, line] of text.split('\n').entries()) {
+    if (line.trim() === '' || line.startsWith('#')) continue;
+    const [seconds, file] = line.split('\t');
+    if (!file || !Number.isFinite(Number(seconds)))
+      throw new Error(`${TABLE}:${index + 1}: expected "<seconds><TAB><file>", got "${line}"`);
+    out.set(file, Number(seconds));
+  }
+  return out;
+};
+
+/** The endings Bun takes as a test file (`x.test.ts`, `x_test.ts`, `x.spec.mjs`, `x_spec.cts` ...). */
+export const BUN_TEST_FILE = /[._](?:test|spec)\.[cm]?[jt]sx?$/u;
+
+/** Every SIT test file under `root/packages`, relative to `root`, sorted: the files `bun test` would take under a `/tests/sit/` folder. */
+export const sitFiles = (root: string): string[] => {
+  const found: string[] = [];
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
+      if (entry.name === 'node_modules') continue;
+      const path = `${dir}/${entry.name}`;
+      if (entry.isDirectory()) walk(path);
+      else if (BUN_TEST_FILE.test(entry.name) && path.includes('/tests/sit/')) found.push(path);
+    }
+  };
+  walk('packages');
+  return found.sort();
+};
+
+/** Deal the files into the halves, longest first to the lighter one. Pure and total: every file lands in exactly one half. */
+export const deal = (files: readonly string[], seconds: ReadonlyMap<string, number>): Record<Half, string[]> => {
+  const known = files.map(file => seconds.get(file)).filter((value): value is number => value !== undefined);
+  const mean = known.length === 0 ? 0 : known.reduce((a, b) => a + b, 0) / known.length;
+  const weight = (file: string): number => seconds.get(file) ?? mean;
+  const halves: Record<Half, string[]> = { a: [], b: [] };
+  const load: Record<Half, number> = { a: 0, b: 0 };
+  for (const file of [...files].sort((x, y) => weight(y) - weight(x) || x.localeCompare(y))) {
+    const half: Half = load.b < load.a ? 'b' : 'a';
+    halves[half].push(file);
+    load[half] += weight(file);
+  }
+  for (const half of HALVES) halves[half].sort();
+  return halves;
+};
+
+/** What is wrong with a deal against the whole list (empty = right): a file in no half, in two, or a half that is empty. */
+export const problems = (halves: Record<Half, readonly string[]>, whole: readonly string[]): string[] => {
+  const out: string[] = [];
+  const seen = new Map<string, Half>();
+  for (const half of HALVES) {
+    if (halves[half].length === 0) out.push(`half ${half} runs no file`);
+    for (const file of halves[half]) {
+      const other = seen.get(file);
+      if (other !== undefined) out.push(`${file} is in half ${other} and half ${half}`);
+      seen.set(file, half);
+    }
+  }
+  for (const file of whole) if (!seen.has(file)) out.push(`${file} is in no half`);
+  for (const file of seen.keys()) if (!whole.includes(file)) out.push(`${file} is dealt but is not a SIT file`);
+  return out;
+};
+
+const main = (): number => {
+  const [command] = process.argv.slice(2);
+  const whole = sitFiles('.');
+  const seconds = existsSync(TABLE) ? parseSeconds(readFileSync(TABLE, 'utf8')) : new Map<string, number>();
+  const halves = deal(whole, seconds);
+  if (command === 'list') {
+    console.log(whole.map(file => `./${file}`).join('\n'));
+    return 0;
+  }
+  if (command === 'check') {
+    const wrong = problems(halves, whole);
+    for (const line of wrong) console.error(`❌ SIT halves: ${line}`);
+    if (wrong.length === 0)
+      console.log(
+        `✅ SIT halves: a ${halves.a.length} files, b ${halves.b.length} files, together the ${whole.length} SIT files`,
+      );
+    return wrong.length === 0 ? 0 : 1;
+  }
+  if (command === 'a' || command === 'b') {
+    const wrong = problems(halves, whole);
+    if (wrong.length > 0) {
+      for (const line of wrong) console.error(`❌ SIT halves: ${line}`);
+      return 1;
+    }
+    console.log(halves[command].map(file => `./${file}`).join('\n'));
+    return 0;
+  }
+  console.error('usage: sit-halves.ts a | b | list | check');
+  return 2;
+};
+
+if (import.meta.main) process.exit(main());

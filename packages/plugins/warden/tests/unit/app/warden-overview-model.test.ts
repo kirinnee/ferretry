@@ -265,13 +265,13 @@ describe('wardenStatusLine', () => {
     ];
 
     // Act
-    const warnings = statuses.map(status => wardenStatusLine(status, NOW).warning);
+    const warnings = statuses.map(status => wardenStatusLine(status, NOW, { timeZone: 'America/Los_Angeles' }).warning);
 
     // Assert
     expect(warnings).toEqual([
-      'Full checks paused until 07:00 UTC — new flags wait for you',
-      'Jev paused until 07:00 UTC — new flags go to a full check',
-      'Jev paused until 07:00 UTC — new flags wait for you',
+      'Full checks paused until Thu 12:00 AM PDT — new flags wait for you',
+      'Jev paused until Thu 12:00 AM PDT — new flags go to a full check',
+      'Jev paused until Thu 12:00 AM PDT — new flags wait for you',
     ]);
   });
 

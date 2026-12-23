@@ -4,15 +4,14 @@
  * chat again; Mute; End.
  */
 import { useOptionalRouter, useScreenHref } from '@ferretry/app';
-import { displayCallsign } from '@ferretry/core-ferrets/contract';
-import { AudioLines, Mic, MicOff, PhoneOff, X } from 'lucide-react';
+import { AudioLines, Mic, MicOff, Phone, X } from 'lucide-react';
 import { useReadAloudController } from '../../hooks/use-read-aloud.ts';
 import { useVoiceMode, type VoiceModeState } from '../../lib/voice-mode/voice-mode-store.ts';
 import { Button } from '../../shell-voice.ts';
 import { CallNotes } from './call-notes.tsx';
 import { useLockMark } from '../speaker-lock/lock-mark.tsx';
 import type { CallBoard, LiveCall } from './call-board.ts';
-import { useCall } from './use-call.ts';
+import { useCall, useCallName } from './use-call.ts';
 import './call.css';
 
 /** One short word for what the call is doing. A question or a paused microphone says to come back. */
@@ -35,7 +34,7 @@ export function CallBar({ board, call }: { readonly board: CallBoard; readonly c
   const router = useOptionalRouter();
   const to = useScreenHref()(daemon, 'conversation', 'chat', { ferret: ferretId });
   const reader = useReadAloudController();
-  const name = displayCallsign(ferretId);
+  const name = useCallName(board, ferretId);
   return (
     <section aria-label={`Voice call with ${name}`} className="fy-call-bar" data-call-bar={ferretId}>
       <button
@@ -75,9 +74,10 @@ export function CallBar({ board, call }: { readonly board: CallBoard; readonly c
         size="sm"
         title="End call"
         type="button"
-        variant="ghost"
+        variant="destructive"
       >
-        <PhoneOff aria-hidden="true" size={18} />
+        {/* The plain handset put down: its own shape, not the slashed mark Mute wears while the mic is off. */}
+        <Phone aria-hidden="true" size={18} style={{ transform: 'rotate(135deg)' }} />
       </Button>
       <CallNotes board={board} call={call} />
     </section>
@@ -89,8 +89,8 @@ export function CallEndedBar({ board, call }: { readonly board: CallBoard; reado
   const { ferretId } = call;
   const { notice } = useVoiceMode(board.voiceMode, ferretId);
   const view = useCall(board, b => b?.view(ferretId));
+  const name = useCallName(board, ferretId);
   if (notice === null || view !== undefined) return null;
-  const name = displayCallsign(ferretId);
   return (
     <section aria-label={`Voice call with ${name} ended`} className="fy-call-bar" data-call-ended={ferretId}>
       <p className="fy-call-bar__why" role="alert">

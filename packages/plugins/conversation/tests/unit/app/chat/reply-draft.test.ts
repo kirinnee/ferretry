@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { SessionReplyDraft } from '@ferretry/core-ferrets/contract';
+import { normalizeForCover } from '@ferretry/std';
 import {
   COVER_PREFIX_CHARS,
   DRAFT_LINGER_MS,
@@ -7,7 +8,6 @@ import {
   type DraftMemory,
   draftRowId,
   type HeldDraft,
-  normalizeForCover,
   reduceDraft,
   withDraft,
 } from '../../../../app/chat/reply-draft.ts';

@@ -685,6 +685,32 @@ describe('a real apply through the composed daemon', () => {
     expect(wrapper).toContain('over its daily budget');
   });
 
+  it('M3 words a held login the way Usage worded it, in the zone the owner’s device reported', async () => {
+    const pause = {
+      period: 'daily',
+      level: 'over_trigger',
+      limitUsd: 40,
+      resetsAtMs: 1_800_000_000_000,
+      timeZone: 'UTC',
+    };
+    const phrase = 'over its daily budget on this machine (its $40.00 trigger) until Sun 4:00 PM PST';
+    const { host, world } = await compose({
+      assemble: ctx =>
+        hostAssembly({
+          ...ctx,
+          uses: { usage: { current: () => ({ pauses: () => [{ login: 'claude-you', pause, phrase }] }) } },
+        } as never),
+    });
+
+    const applied = await stageAndApply(host, put('claude-work'));
+
+    expect(applied.status).toBe(200);
+    const wrapper = await readFile(join(world.fleet, 'bin', 'claude-work'), 'utf8');
+    expect(wrapper).toContain(phrase);
+    // The budget's own zone (UTC) is what it would have said without Usage's words.
+    expect(wrapper).not.toContain('UTC');
+  });
+
   it('M3 refuses an apply when Usage’s pauses changed since the preview, and writes nothing', async () => {
     const pause = {
       period: 'daily',

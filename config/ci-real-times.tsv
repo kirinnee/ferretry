@@ -1,11 +1,19 @@
 # THE REAL TIMES OF CI, measured from GitHub: scripts/ci/real-times.ts documents the columns and `refresh` rewrites this file.
-# Rounds (green at their first attempt, train/* branches): 51343932523 51338716882 51327288903 51314827236 51282611629 51266835036; newest ended 2026-12-23T13:35:36Z.
+# Rounds (green at their first attempt, train/* branches): 51367196416 51343932523 51338716882 51327288903 51314827236 51282611629; newest ended 2026-12-23T15:27:55Z.
+run	51367196416	2026-12-23T15:27:55Z	06126a901fc9cc1ad76bd5dc169fd0498b1c12f3
 run	51343932523	2026-12-23T13:35:36Z	5d20879d7bfbd4223c24da616a58fcbc79d11507
 run	51338716882	2026-12-23T13:09:33Z	e483a2486c117b4050f5b2f059ee6c1ca5aaf144
 run	51327288903	2026-12-23T12:09:47Z	6be75d489adab6d111b4c98eab9aa2550c7d70d4
 run	51314827236	2026-12-23T11:06:10Z	73293c8341ac004b8159dcae70bae2341d2fb1ca
 run	51282611629	2026-12-23T08:13:22Z	e27478fb0bbde1fd917cf7e0800ce0142d58141f
-run	51266835036	2026-12-23T06:40:44Z	f7f3d138f7ec53e230e57822808eb07058495d3a
+job	51367196416	Quick Shards (b)	280	36	238	6
+job	51367196416	Quick Shards (a)	181	42	134	5
+job	51367196416	Integration Shards (b)	295	32	257	6
+job	51367196416	Integration Shards (c)	270	32	231	7
+job	51367196416	Integration Shards (a)	331	38	287	6
+job	51367196416	Integration Shards (d)	277	33	238	6
+job	51367196416	Quick Checks	61	33	20	8
+job	51367196416	Integration Tests	63	25	12	26
 job	51343932523	Integration Shards (a)	310	32	271	7
 job	51343932523	Quick Shards (b)	258	37	216	5
 job	51343932523	Integration Shards (c)	275	34	235	6
@@ -46,16 +54,49 @@ job	51282611629	Integration Shards (d)	276	35	235	6
 job	51282611629	Quick Shards (b)	275	37	232	6
 job	51282611629	Quick Checks	58	31	19	8
 job	51282611629	Integration Tests	49	30	11	8
-job	51266835036	Integration Shards (c)	270	33	230	7
-job	51266835036	Integration Shards (d)	256	32	218	6
-job	51266835036	Integration Shards (a)	274	37	230	7
-job	51266835036	Quick Shards (a)	190	37	148	5
-job	51266835036	Integration Shards (b)	319	32	281	6
-job	51266835036	Quick Shards (b)	277	37	235	5
-job	51266835036	Quick Checks	60	31	20	9
-job	51266835036	Integration Tests	45	26	11	8
+group	51367196416	int	shard-1	a	273	262.0
+group	51367196416	int	shard-6	a	99	72.4
+group	51367196416	int	shard-2	a	177	119.5
+group	51367196416	int	shard-4	a	244	237.1
+group	51367196416	int	shard-5	a	57	49.1
+group	51367196416	int	shard-3	a	43	36.9
+group	51367196416	int	shard-12	b	81	55.2
+group	51367196416	int	shard-7	b	115	97.3
+group	51367196416	int	shard-9	b	71	56.4
+group	51367196416	int	shard-11	b	38	28.9
+group	51367196416	int	shard-8	b	244	176.8
+group	51367196416	int	shard-10	b	37	31.3
+group	51367196416	int	shard-14	c	120	95.5
+group	51367196416	int	shard-18	c	77	62.3
+group	51367196416	int	shard-17	c	52	38.9
+group	51367196416	int	shard-16	c	74	59.6
+group	51367196416	int	shard-15	c	98	78.0
+group	51367196416	int	shard-13	c	216	191.5
+group	51367196416	int	shard-24	d	78	50.7
+group	51367196416	int	shard-21	d	115	108.3
+group	51367196416	int	shard-23	d	22	11.8
+group	51367196416	int	shard-20	d	70	63.3
+group	51367196416	int	shard-19	d	218	207.1
+group	51367196416	int	shard-22	d	125	118.4
+group	51367196416	unit	ferrets-daemon	a	34	28.9
+group	51367196416	unit	ferrets	a	32	27.0
+group	51367196416	unit	voice-app	a	47	41.0
+group	51367196416	unit	app	a	26	19.4
+group	51367196416	unit	core-and-board	a	66	58.6
+group	51367196416	unit	plugins-a	a	57	50.5
+group	51367196416	unit	kernel	a	27	20.9
+group	51367196416	unit	conversation	b	29	20.0
+group	51367196416	unit	everything-else-core-a-l	b	57	50.2
+group	51367196416	scripts	scripts-2	b	94	65.9
+group	51367196416	unit	kernel-host-config	b	13	6.7
+group	51367196416	unit	voice-daemon	b	26	21.0
+group	51367196416	unit	kernel-host-private	b	42	37.2
+group	51367196416	unit	runtimes	b	46	38.8
+group	51367196416	scripts	scripts-1	b	102	90.6
+group	51367196416	scripts	scripts-3	b	61	59.9
+group	51367196416	unit	everything-else	b	135	126.1
 group	51343932523	int	shard-1	a	256	245.2
-group	51343932523	int	shard-6	a	96	90.7
+group	51343932523	int	shard-6	a	96	70.1
 group	51343932523	int	shard-2	a	167	112.5
 group	51343932523	int	shard-4	a	228	221.8
 group	51343932523	int	shard-5	a	54	47.2
@@ -96,7 +137,7 @@ group	51343932523	scripts	scripts-1	b	79	78.1
 group	51343932523	scripts	scripts-3	b	61	56.3
 group	51343932523	unit	everything-else	b	129	120.6
 group	51338716882	int	shard-1	a	225	214.8
-group	51338716882	int	shard-6	a	94	89.9
+group	51338716882	int	shard-6	a	94	69.4
 group	51338716882	int	shard-2	a	157	105.6
 group	51338716882	int	shard-4	a	200	193.9
 group	51338716882	int	shard-5	a	53	46.4
@@ -259,44 +300,3 @@ group	51282611629	unit	runtimes	b	58	50.1
 group	51282611629	scripts	scripts-1	b	81	79.4
 group	51282611629	scripts	scripts-3	b	60	55.1
 group	51282611629	unit	everything-else	b	128	119.0
-group	51266835036	int	shard-1	a	216	205.7
-group	51266835036	int	shard-6	a	84	59.5
-group	51266835036	int	shard-2	a	152	101.5
-group	51266835036	int	shard-4	a	201	194.1
-group	51266835036	int	shard-5	a	53	45.9
-group	51266835036	int	shard-3	a	42	35.8
-group	51266835036	int	shard-12	b	97	69.6
-group	51266835036	int	shard-7	b	126	106.1
-group	51266835036	int	shard-9	b	81	63.7
-group	51266835036	int	shard-11	b	44	33.7
-group	51266835036	int	shard-8	b	266	189.8
-group	51266835036	int	shard-10	b	42	35.7
-group	51266835036	int	shard-14	c	122	94.1
-group	51266835036	int	shard-18	c	78	62.3
-group	51266835036	int	shard-17	c	55	40.9
-group	51266835036	int	shard-16	c	59	41.0
-group	51266835036	int	shard-15	c	92	71.8
-group	51266835036	int	shard-13	c	216	190.2
-group	51266835036	int	shard-24	d	74	49.4
-group	51266835036	int	shard-21	d	113	107.0
-group	51266835036	int	shard-23	d	20	11.2
-group	51266835036	int	shard-20	d	64	57.6
-group	51266835036	int	shard-19	d	206	195.8
-group	51266835036	int	shard-22	d	141	134.4
-group	51266835036	unit	ferrets-daemon	a	35	30.3
-group	51266835036	unit	ferrets	a	34	28.0
-group	51266835036	unit	voice-app	a	51	43.2
-group	51266835036	unit	app	a	28	20.7
-group	51266835036	unit	core-and-board	a	74	65.4
-group	51266835036	unit	plugins-a	a	63	54.7
-group	51266835036	unit	kernel	a	32	23.6
-group	51266835036	unit	conversation	b	36	25.0
-group	51266835036	unit	everything-else-core-a-l	b	63	54.2
-group	51266835036	scripts	scripts-2	b	89	61.2
-group	51266835036	unit	kernel-host-config	b	14	7.9
-group	51266835036	unit	voice-daemon	b	31	26.0
-group	51266835036	unit	kernel-host-private	b	52	46.2
-group	51266835036	unit	runtimes	b	57	49.3
-group	51266835036	scripts	scripts-1	b	78	76.9
-group	51266835036	scripts	scripts-3	b	66	60.2
-group	51266835036	unit	everything-else	b	128	118.8

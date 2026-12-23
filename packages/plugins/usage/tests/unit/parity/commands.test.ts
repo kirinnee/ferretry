@@ -117,7 +117,9 @@ describe('fy login budget (was fy credential budget)', () => {
     expect(t.out[0]).toContain('work:');
     expect(t.out[0]).toContain('60');
     // v4's line ends with where to see what it spent; what waits comes after, WHAT first and the command second.
-    expect(t.out[0]).toContain('What it spent: `fy login check work`.');
+    // `login ls` answers for every login; `login check` says "nothing to check" for one made from environment variables.
+    expect(t.out[0]).toContain('What it spent: `fy login ls`.');
+    expect(t.out[0]).not.toContain('login check');
     expect(t.out[0]).toContain('holds a change that is not in effect yet: “a limit goes up”');
     expect(t.calls.some(call => call.route === 'GET /v1/config/file')).toBe(false);
   });

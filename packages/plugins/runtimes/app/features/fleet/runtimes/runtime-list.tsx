@@ -75,19 +75,20 @@ function Help({
         className="min-h-[44px]"
       />
     );
-  const signIn = missing.help === 'sign-in';
+  // Both are put right on the login's own page.
+  const atLogin = missing.help === 'sign-in' || missing.help === 'key';
   return (
     <a
       className={BUTTON}
       href={
-        signIn
+        atLogin
           ? tabHref(currentDaemon(), list.machineName, 'sign-ins', runtime.credential.id)
           : machineDetailHash(list.machineName, 'runtimes', runtime.name)
       }
-      {...(signIn ? { onClick: followInApp } : {})}
+      {...(atLogin ? { onClick: followInApp } : {})}
       data-runtime-help={missing.help}
     >
-      {signIn ? 'Sign in' : 'See why'}
+      {missing.help === 'sign-in' ? 'Sign in' : missing.help === 'key' ? 'Add key' : 'See why'}
     </a>
   );
 }

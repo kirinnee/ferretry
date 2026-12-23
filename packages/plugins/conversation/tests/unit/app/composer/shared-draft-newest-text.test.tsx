@@ -10,7 +10,7 @@ import { useLayoutEffect, useMemo, useState } from 'react';
 import { DaemonDraftStore } from '../../../../app/composer/drafts.ts';
 import { daemonConnection, daemonFerretScope } from '../../../../app/composer/seam.ts';
 import { type SharedDraft, useSharedDraft } from '../../../../app/composer/use-shared-draft.ts';
-import { type DraftClientFrame, DraftClientFrameSchema, type TextOp } from '../../../../contract/index.ts';
+import { applyTextOp, type DraftClientFrame, DraftClientFrameSchema, type TextOp } from '../../../../contract/index.ts';
 
 ensureDom();
 
@@ -25,6 +25,8 @@ const theirs = (text: TextOp, rev: number) => ({
   rev,
   applied: applied(text, rev),
 });
+/** This page's own edit, told again by the catch-up of a new stream. */
+const theirsAs = (id: string, text: TextOp, rev: number) => ({ ...theirs(text, rev), id });
 const ack = (id: string, text: TextOp, rev: number) => ({
   kind: 'ack',
   id,
@@ -75,12 +77,14 @@ const openPage = async (
   /** To the first ferret's stream, or the one of the ferret switched to. */
   const down = (frame: object, stream = 0): void => streams[stream]?.(JSON.stringify(frame));
   const up: DraftClientFrame[] = [];
+  /** The streams this page closed, in order. */
+  const closed: number[] = [];
   const client: Pick<PluginClient, 'socket'> = {
     socket: (_key, _params, listeners) => {
-      streams.push(frame => listeners.onFrame(frame));
+      const stream = streams.push(frame => listeners.onFrame(frame)) - 1;
       return {
         send: frame => up.push(DraftClientFrameSchema.parse(JSON.parse(String(frame)))),
-        close: () => undefined,
+        close: () => closed.push(stream),
       };
     },
   };
@@ -137,6 +141,8 @@ const openPage = async (
     frames,
     drawn,
     box: () => drawn.at(-1),
+    closed: () => closed,
+    down,
     endFirstWait: () => run(gap.endFirstWait),
     enter: (text: string) => run(() => setBox(text)),
     /** The other ferret and its own words, in one render, as the composer switches. */
@@ -157,6 +163,11 @@ const openPage = async (
       await settle();
     },
     edits: () => up.flatMap(frame => (frame.kind === 'edit' ? [{ id: frame.id, text: frame.edit.text }] : [])),
+    /** Enter in a composer that keeps the words in the box until the send has landed. */
+    sendAndHold: () =>
+      run(() => {
+        if (shared !== undefined) void shared.sendClear(shared.markSend());
+      }),
     /** Enter pressed: what the composer does with the words, the clear waiting for the last key's answer. */
     send: (requestId: string) =>
       run(() => {
@@ -389,4 +400,83 @@ test('two messages sent while the line is slow: the end of the first wait does n
   await settle();
 
   expect({ redrawn: page.drawn.slice(before), box: page.box() }).toEqual({ redrawn: [], box: '' });
+});
+
+test('Enter, then another ferret before the last key is answered: the sent words leave the draft, and stay out', async () => {
+  // Arrange — two keys, the first on its way, then Enter: the clear waits for the answers.
+  const page = await openPage();
+  page.enter('o');
+  page.enter('ok');
+  page.send('send-1');
+  // Act — the person opens another ferret and types there; then the machine answers the first one.
+  await page.show('sess-two', '');
+  const before = page.edits().length;
+  await page.frames(ack('me-1', ['o'], 2));
+  // Assert — the box of the ferret shown is untouched, and the draft left behind ends empty.
+  expect(page.box()).toBe('');
+  const [, last] = page.edits();
+  expect(before).toBe(1);
+  expect(applyTextOp('o', last?.text as TextOp)).toBe('');
+  expect(page.closed()).toEqual([]);
+  await page.frames(ack(last?.id as string, last?.text as TextOp, 3));
+  expect(page.closed()).toEqual([0]);
+  // Back again: the box is empty, whatever the machine says of the time before.
+  await page.show('sess-one', '');
+  expect(page.box()).toBe('');
+  expect(page.edits()).toHaveLength(2);
+});
+
+test('back before the machine has answered: the old stream ends, and the sent words do not come back', async () => {
+  const page = await openPage();
+  page.enter('o');
+  page.enter('ok');
+  page.send('send-1');
+  await page.show('sess-two', '');
+  await page.show('sess-one', '');
+  expect(page.closed()).toContain(0);
+  // The new stream catches up: the first key had landed, and its answer is followed by the emptying.
+  run(() => {
+    page.down({ kind: 'ready' }, 2);
+    page.down(theirsAs('me-1', ['o'], 2), 2);
+  });
+  await settle();
+  expect(page.box()).toBe('');
+  const last = page.edits().at(-1);
+  expect(applyTextOp('o', last?.text as TextOp)).toBe('');
+});
+
+test('a ferret left with nothing being sent closes its stream at once, with the words kept', async () => {
+  const page = await openPage();
+  page.enter('later');
+  await page.show('sess-two', '');
+  expect(page.closed()).toEqual([0]);
+  expect(page.edits()).toHaveLength(1);
+});
+
+test('left while the box still holds the words being sent: they stay in the draft until the send has landed', async () => {
+  const page = await openPage();
+  page.enter('o');
+  page.enter('ok');
+  page.sendAndHold();
+  await page.show('sess-two', '');
+  expect(page.closed()).toEqual([0]);
+  expect(page.edits()).toHaveLength(1);
+});
+
+test('a letter taken out and typed again after Enter, before the last key is answered, stays', async () => {
+  const page = await openPage();
+  page.enter('a');
+  page.enter('ab');
+  page.send('send-1');
+  await page.frames(theirs([' more'], 2));
+  expect(page.box()).toBe(' more');
+  // Act — the last letter goes, and comes back: the box reads as it did, and the draft must too.
+  page.enter(' mor');
+  page.enter(' more');
+  await page.frames(ack('me-1', [5, 'a'], 3));
+  const second = page.edits()[1];
+  // Assert — what the machine holds after this edit is the box's text, without the sent words.
+  expect(applyTextOp(' morea', second?.text as TextOp)).toBe(' more');
+  await page.frames(ack(second?.id as string, second?.text as TextOp, 4));
+  expect(page.box()).toBe(' more');
 });

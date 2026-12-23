@@ -1,8 +1,6 @@
 # Test files over 30 s of measured test time when scripts/ci/slow-files.ts landed: <seconds it may NOT grow past><TAB><file>.
 # A ratchet. A cut or a fake clock deletes a line; nothing is ever added (split the file instead). Refresh the seconds from a real run with
 # scripts/ci/test-seconds.ts refresh; a file that fell under 30 s is a warning until its line is gone.
-# Added 2026-12-22 at the visual cut: two browsers-plugin Chrome files that were not in the table before it (measured in the one browser process on a
-# server). They are the longest files left in the repo; the browsers owner should cut or split them, then delete these lines.
 # GitHub's own seconds + 25% (run 50971932819, 2026-12-22; owner order: limits come from GitHub, the test servers are faster). Each line is a file a
 # GitHub run measured over 30 s; ferrets (trash, maryan) and the others cut or split them and delete the line.
 50	packages/plugins/warden/tests/integration/done-check.test.ts

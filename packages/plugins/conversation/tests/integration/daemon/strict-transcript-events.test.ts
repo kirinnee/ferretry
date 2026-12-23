@@ -17,7 +17,7 @@ test('strict public transcriptEvents refuses a parser gap while the ordinary rea
   const ferrets = new FakeFerrets();
   ferrets.add({ id: ferretId('f'), harness: 'claude', state: 'working' });
   Object.assign(ferrets, {
-    harness: async () => ({
+    reading: async () => ({
       transcriptBytes: async () => ({
         format: 'claude',
         file: 'checked-file',
