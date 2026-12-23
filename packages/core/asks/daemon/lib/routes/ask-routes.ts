@@ -512,11 +512,16 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     };
     const all = (await asks.child(id as never, 'versions', { limit: 200 })).rows;
     const latest = all.at(-1)?.v ?? number;
-    // The version the owner answered: the last one written at or before his answer. It shows what he said, and is closed, never active.
-    const act = found.row.state === 'open' ? undefined : await service.lastAnswerAct(id);
-    const answeredNumber = act === undefined ? undefined : all.filter(each => each.at <= act.at).at(-1)?.v;
-    const answeredHere = act !== undefined && answeredNumber === number && number !== latest;
-    const closed = found.row.state !== 'open' && (number === latest || answeredHere);
+    // The answer this version got: the owner's act written while it was the newest version, whatever the item is now. It shows what he
+    // said and the version is closed, never active.
+    const from = kept.at;
+    const until = all.find(each => each.v === number + 1)?.at;
+    const acts = (await service.answerActs(id)).filter(
+      each => each.at >= from && (until === undefined || each.at < until),
+    );
+    const act = acts.at(-1);
+    const answeredHere = act !== undefined;
+    const closed = answeredHere || (found.row.state !== 'open' && number === latest);
     return jsonResponse({
       version: number,
       at: kept.at,
@@ -524,7 +529,10 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       change: number === 1 ? 'created' : 'edited',
       lifecycle: closed ? 'addressed' : 'active',
       item: closed
-        ? resolvedOf(answeredHere ? { ...then, answer_json: act.json } : then, await service.dismissers([found.row.id]))
+        ? resolvedOf(
+            act === undefined ? then : { ...then, state: 'answered', answer_json: act.json, closed_at: act.at },
+            await service.dismissers([found.row.id]),
+          )
         : itemOf({ ...then, state: 'open', closed_at: null }, clock.now()),
     });
   });
@@ -599,11 +607,10 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       };
       if (request.askVersion === undefined) await asks.close(ref, closing, meta);
       else {
-        // The exact request again (a lost response) finds its receipt and is a success; an old version of an item that moved or was closed
-        // elsewhere is refused.
-        const repeated = await service.hasReceipt(by, meta.requestId);
+        // The receipt of a request keeps whether it took effect: the same request again answers as it first did, and an old version of an item
+        // that moved or was closed elsewhere is refused every time.
         const done = await asks.closeIfRevision(ref, request.askVersion, closing, meta);
-        if (!done.consumed && !repeated)
+        if (!done.consumed)
           throw new NoEffectError(
             409,
             'the item changed since you read it: read it again, then dismiss',
