@@ -677,7 +677,9 @@ export default implementDaemon(manifest, {
         'ferrets.changed': wrapping.ferretChanged,
       },
       hooks: {
-        'ferret.changed': async ({ ferret, change }) => {
+        'ferret.changed': async ({ ferret, change, replacing }) => {
+          // An ask for a ferret that waits for nobody any more closes; a failure here must not hold up the others.
+          await repoFiles.changed(ferret, change, replacing === true).catch(() => undefined);
           if (change === 'removed' || change === 'archived') await screenBindings.forget(ferret);
           else await wrapping.committed(ferret);
         },
