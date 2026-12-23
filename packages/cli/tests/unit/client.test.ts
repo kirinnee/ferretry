@@ -3,7 +3,8 @@ import { defineEvent } from '@ferretry/kernel/contract';
 import { definePlugin, tool } from '@ferretry/kernel/manifest';
 import should from 'should';
 import { z } from 'zod';
-import { pluginClient, type SendOptions } from '../../src/lib/client.ts';
+import { inventoryCache } from '../../src/adapters/daemon/ferret-connection.ts';
+import { pluginClient, type SendOptions, surfacesOf } from '../../src/lib/client.ts';
 import { DaemonRefusal } from '../../src/lib/errors.ts';
 import { PluginPausedError } from '../../src/lib/guard.ts';
 import { PERSON_ONLY_REFUSAL } from '../../src/lib/credential.ts';
@@ -519,6 +520,43 @@ describe('the guard keeps up with the daemon (§9.6)', () => {
       should(ferret).be.instanceOf(PluginPausedError);
       should(ferret.message).containEql('Tell your lead or the owner').and.not.containEql('daemon restart');
       should((await failure(false)).message).containEql('fy daemon restart');
+    });
+
+    it('should say the machine was updated when the daemon’s list is in a shape this fy cannot read, once it had read one', async () => {
+      // The real inventory reader: a newer protocol, or any field this fy does not know, fails its parse.
+      const unreadable = { ...healthy, protocol: healthy.protocol + 1 };
+      let pid = '100';
+      const transport = new RecordingTransport();
+      const deps = {
+        transport,
+        inventory: inventoryCache(transport, async () => pid),
+        surfaces: surfacesOf(registry),
+        inPane: false,
+        binary: 'fy',
+      };
+      transport.replies.push({ status: 200, body: healthy }, { status: 200, body: {} });
+      const client = pluginClient(deps, 'board');
+      await client.call('GET /v1/cards/:id', { params: { id: 'a' } });
+
+      pid = '200';
+      transport.replies.push({ status: 200, body: unreadable }, { status: 200, body: unreadable });
+      const error = await client
+        .call('GET /v1/cards/:id', { params: { id: 'b' } })
+        .catch((failure: unknown) => failure);
+
+      updated(error);
+
+      // The first check of a command keeps its own words and exit code.
+      const first = new RecordingTransport();
+      first.replies.push({ status: 200, body: unreadable }, { status: 200, body: unreadable });
+      const fresh = await pluginClient(
+        { ...deps, transport: first, inventory: inventoryCache(first, async () => '1') },
+        'board',
+      )
+        .call('GET /v1/cards/:id', { params: { id: 'a' } })
+        .catch((failure: unknown) => failure);
+      should((fresh as Error).message).containEql('update fy or the daemon');
+      should((fresh as { exitCode?: number }).exitCode).equal(1);
     });
 
     it('should keep a plugin that was turned off, and the first check of a command, as they were', async () => {

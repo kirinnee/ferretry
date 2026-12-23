@@ -412,6 +412,17 @@ describe('a daemon that goes away after the ferret was read', () => {
     expect(w.err.join()).toContain('wait again: fy wait lead');
   });
 
+  test('V-wait waiting again repeats the options that matter: the file a lead waits for is not forgotten', async () => {
+    const w = world([working, away()]);
+    await w.controller.wait('nadia', { untilMarker: 'out dir/out.md', json: true });
+    expect(w.code()).toBe(69);
+    expect(w.err.join()).toContain("wait again: fy wait nadia --until-marker 'out dir/out.md' --json");
+    // The ferret is stopped in that run's last look, so the sentence must not say it is not known to be finished.
+    const done = world([at({ state: 'stopped', finishedAt: FINISHED }), away()], false);
+    await done.controller.wait('nadia', { untilMarker: 'out.md' });
+    expect(done.err.join()).not.toContain('to be finished');
+  });
+
   test('V-wait the words are read once, at the end: a read that meets the restart changes neither the state nor the exit code', async () => {
     const done = at({ state: 'stopped', finishedAt: FINISHED });
     for (const meeting of [away(), Object.assign(new Error('updated'), { updated: true })]) {
