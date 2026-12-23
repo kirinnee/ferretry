@@ -14,7 +14,7 @@ const cbOld = process.env.UT_CBIN_OLD as string;
 const cbNew = process.env.UT_CBIN_NEW as string;
 const ccBin = process.env.UT_CC_BIN ?? '/home/kirin/updtest/cc/node_modules/.bin/claude';
 const REPLY = 'SYNTHETIC-REPLY-LESSONS';
-const TEXT = ['LSN-ONE: Always answer rivers questions with the word pelican-ALPHA.', 'LSN-TWO: Prefer "double quotes" & <angle> brackets, and keep accents: ünïcode café.', 'LSN-THREE: Never end a reply with an ellipsis…'].join('\n') + '\n';
+const TEXT = ['- LSN-ONE: Always answer rivers questions with the word pelican-ALPHA.', '- LSN-TWO: Prefer "double quotes" & <angle> brackets, and keep accents: ünïcode café.', '- LSN-THREE: Never end a reply with an ellipsis…'].join('\n') + '\n';
 interface Seen { at: number; stream: boolean; model: string; tools: number; system: string; messages: unknown[] }
 const seen: Seen[] = [];
 const flat = (c: unknown): string => (typeof c === 'string' ? c : Array.isArray(c) ? c.map(b => (b?.type === 'text' ? String(b.text) : '')).join('\n') : JSON.stringify(c));
@@ -73,9 +73,9 @@ const analyse = (label: string, from: number): void => {
   const sys = first.system; const msgs = JSON.stringify(first.messages);
   const out: string[] = [];
   for (const mk of ['LSN-ONE', 'LSN-TWO', 'LSN-THREE']) { const inSys = sys.split(mk).length - 1; const inMsg = msgs.split(mk).length - 1; out.push(`${mk}: system ${inSys}x, messages ${inMsg}x`); }
-  const whole = TEXT.trim().split('\n').every(l => (sys + '\n' + flat(first.messages)).includes(l));
   const all = sys + '\n' + (first.messages as { content?: unknown }[]).map(m => flat(m.content)).join('\n');
-  console.log(`${label}: first main request: ${out.join(' | ')}; every rule line whole (exact bytes) in it: ${whole}`);
+  const whole = TEXT.trim().split('\n').every(l => all.includes(l)); const exactBlock = all.includes(TEXT.trim());
+  console.log(`${label}: first main request: ${out.join(' | ')}; every rule line whole (exact bytes) in it: ${whole}; the whole text as ONE block: ${exactBlock}`);
   const k = all.indexOf('LSN-ONE');
   if (k >= 0) console.log(`  context: ${all.slice(Math.max(0, k - 160), k + 60).replace(/\s+/g, ' ')}`);
 };
