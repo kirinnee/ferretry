@@ -1,0 +1,111 @@
+/**
+ * The box a missing key is pasted into, on the login's own page: where "Add key" ends. One field for each secret the login names and
+ * the Vault does not hold, its NAME already filled in. The key follows the one-click provider form's contract (`quick-key-form.tsx`):
+ * typed into a hidden, uncontrolled field, read from it on submit, sent once to `POST /v1/secrets` and emptied, never put anywhere else.
+ * A name the Vault turns out to hold after all is left as it is: this form adds a missing key, it never replaces one.
+ */
+
+import { useId, useRef, useState } from 'react';
+import type { LoginEnvironment } from '../../contract/index.ts';
+import { type LoginsClient, refusalSentence } from '../lib/client.ts';
+import type { LoginChanges } from '../lib/login-changes.ts';
+import { heldSecretNames, saveSecret } from '../lib/secrets-api.ts';
+import { ChangeApplyPanel, SecretInput, useSecretField } from '../ui.ts';
+
+export interface MissingKeyFormsProps {
+  readonly environment: LoginEnvironment;
+  readonly client: LoginsClient;
+  readonly machineName: string;
+  readonly authority: LoginChanges['authority'];
+  readonly reload: () => Promise<void>;
+}
+
+type MissingKeyFormProps = Omit<MissingKeyFormsProps, 'environment'> & {
+  readonly name: string;
+  readonly label: string;
+  readonly onDone: (sentence: string) => void;
+};
+
+function MissingKeyForm({ name, label, client, machineName, authority, reload, onDone }: MissingKeyFormProps) {
+  const field = useSecretField(typed => typed.trim().length);
+  const inputId = useId();
+  /** Set synchronously the moment a submit starts: a second press in the same tick finds it taken. */
+  const inFlight = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+
+  const save = async (): Promise<void> => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setSaving(true);
+    setRefusal(null);
+    try {
+      const held = (await heldSecretNames(client)).has(name);
+      if (!held) await saveSecret(client, name, field.read().trim());
+      field.clear();
+      onDone(
+        held
+          ? `${name} was already in the secret store, so the key you typed was not saved.`
+          : 'Key saved. Press Test to check it with the provider.',
+      );
+      await reload();
+    } catch (error) {
+      setRefusal(refusalSentence(error));
+    } finally {
+      inFlight.current = false;
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-3" data-login-missing-key={name}>
+      <label htmlFor={inputId} className="fy-lg-field text-cell text-fg">
+        <span className="font-semibold">{label}</span>
+        <SecretInput
+          field={field}
+          id={inputId}
+          className="kt-input font-mono"
+          placeholder="Paste it here"
+          disabled={saving}
+          data-login-missing-key-input=""
+        />
+        <span className="fy-lg-field__hint break-words text-meta leading-base text-muted">
+          Goes only into the secret store, as <span className="break-all font-mono">{name}</span>. It is never shown.
+        </span>
+      </label>
+      <ChangeApplyPanel
+        machineName={machineName}
+        authority={authority}
+        busy={saving}
+        refusal={refusal}
+        disabled={!field.filled}
+        submitLabel="Save key"
+        onSubmit={() => void save()}
+      />
+    </div>
+  );
+}
+
+export function MissingKeyForms({ environment, ...form }: MissingKeyFormsProps) {
+  const [done, setDone] = useState<string | null>(null);
+  const names = environment.missingSecrets;
+  const label = environment.preset === undefined ? 'Key' : `${environment.preset.label} key`;
+  return (
+    <>
+      {names.map(name => (
+        <MissingKeyForm
+          key={name}
+          name={name}
+          label={names.length === 1 ? label : `${label}: ${name}`}
+          onDone={setDone}
+          {...form}
+        />
+      ))}
+      {done === null ? null : (
+        <p role="status" className="m-0 break-words text-cell leading-base text-fg" data-login-key-saved="">
+          {done}
+        </p>
+      )}
+    </>
+  );
+}

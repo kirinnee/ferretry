@@ -49,6 +49,7 @@ import {
 import { type LoginChanges, useLoginChanges } from '../lib/login-changes.ts';
 import { LocalModelsPanel } from './local-models-panel.tsx';
 import { environmentChip, LoginEnvironmentSection } from './login-environment.tsx';
+import { MissingKeyForms } from './missing-key-form.tsx';
 import { LoginSignIn } from './login-sign-in.tsx';
 import { UsedByLine } from './used-by-line.tsx';
 import { useLocalModels } from './use-local-models.ts';
@@ -307,6 +308,15 @@ function LoginPage({ login, name, machineName, client, reload, onBack, now, cloc
           )}
         </p>
         <RenewalLine login={login} now={now} />
+        {login.environment === undefined ? null : (
+          <MissingKeyForms
+            environment={login.environment}
+            client={client}
+            machineName={machineName}
+            authority={changes.authority}
+            reload={reload}
+          />
+        )}
         <Quota login={login} now={now} daemon={daemon} machineName={machineName} />
       </div>
 
@@ -589,6 +599,17 @@ function LoginRow({
               }}
             >
               Sign in
+            </Button>
+          ) : null}
+          {(login.environment?.missingSecrets.length ?? 0) > 0 ? (
+            <Button
+              type="button"
+              variant="primary"
+              data-login-card-add-key={login.id}
+              aria-label={`Add the key of ${name}`}
+              onClick={onOpen}
+            >
+              Add key
             </Button>
           ) : null}
         </div>

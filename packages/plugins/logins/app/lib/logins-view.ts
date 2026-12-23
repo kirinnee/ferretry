@@ -105,6 +105,9 @@ export const slotBadge = (login: LoginView): string | null =>
 export const loginExplanation = (login: LoginView): string => {
   if (login.status.word === 'needs_sign_in' && login.clonedFrom !== undefined)
     return `Empty slot. It was copied from ${login.clonedFrom} without the login itself. Sign in once and every runtime that uses it can launch.`;
+  const missing = login.environment?.missingSecrets.length ?? 0;
+  if (missing > 0)
+    return missing === 1 ? 'Its key is not on this machine yet.' : 'Its keys are not on this machine yet.';
   return login.status.explanation;
 };
 
