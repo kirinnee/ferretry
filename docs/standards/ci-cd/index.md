@@ -294,7 +294,7 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
 - **Why Quick is two jobs, and no group is over 780 s.** The unit groups and the scripts parts add up to ~2,850 s of test time; one 8x16 ran them three at a
   time for 17.4 min. `quick-shards` (a, b) now runs a balanced half each (~1,430 s over three slots, ~9 min on a loaded server), and the judge `Quick Checks` merges
   both reports (ledger, guarantees, parity ticks) in ~2 min. The scripts tests are dealt by `scripts/ci/test-seconds.ts partition` (longest first, the lightest part next)
-  into `scripts-1` .. `scripts-3`, so no config lists their files; `release-guards.test.ts` (288 s) stays one file in `scripts-1`.
+  into `scripts-1` .. `scripts-3`, so no config lists their files; `release-guards.test.ts` was one file (288 s of cases, 48 s as a file) until PR 4583 split it into `release-guards.test.ts`, `release-guards-pwa-deploy.test.ts` and `release-guards-hosted.test.ts` (about 10, 19 and 20 s), so `partition` deals the parts like any other file.
 - **Why `Integration Shards (b)` was red so often (measured 2026-12-17 from every `integration-parts-b` artifact GitHub kept:
   300 runs, 2026-12-14 13:49 → 2026-12-17 09:00 PT, PRs and `int-after`).** 63 of 300 runs had a failing test; no shard hit
   its ceiling and `oom_kill` was 0 in every `memory-b.log`. **39** of the 63 were one test: `layout-shift.visual.test.ts`,
