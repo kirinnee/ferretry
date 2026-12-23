@@ -208,11 +208,6 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
       document.addEventListener('keydown', onKey);
       return () => document.removeEventListener('keydown', onKey);
     }, [wide, report]);
-    // The wide details stand sticky at the top of the right column; this only brings them in when the column itself is out of the window.
-    useEffect(() => {
-      if (!wide || report === undefined) return;
-      document.querySelector<HTMLElement>('[data-pack-details-panel]')?.scrollIntoView?.({ block: 'nearest' });
-    }, [wide, report]);
     const reported = report === undefined ? undefined : [...above, ...members].find(member => member.id === report);
 
     if (subject === undefined) return null;

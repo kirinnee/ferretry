@@ -114,7 +114,11 @@ describe('Open chat and Reply open the registered Conversation page of the machi
       await click(buttons.find(node => node.textContent === 'Reply'));
       expect(landed()).toMatchObject(chatOf('desktop-2', 'f-wren'));
       window.history.pushState({}, '', '/');
-      await click(buttons.find(node => node.textContent === 'Open chat'));
+      // Opening the chat closes the sheet, so it is opened again for the second button.
+      expect(view.container.querySelector('[data-pack-sheet]')).toBeNull();
+      await click(view.container.querySelector('[data-pack-said="f-wren"]'));
+      const again = [...(view.container.querySelector('[data-pack-sheet="f-wren"]')?.querySelectorAll('button') ?? [])];
+      await click(again.find(node => node.textContent === 'Open chat'));
       expect(landed()).toMatchObject(chatOf('desktop-2', 'f-wren'));
     });
   });
