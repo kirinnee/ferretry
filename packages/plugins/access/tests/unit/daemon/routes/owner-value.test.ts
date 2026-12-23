@@ -59,7 +59,7 @@ test('every reveal alerts other devices by name only and excludes the device tha
   });
   expect(buzzes.map(each => [each.body, each.exceptDevice])).toEqual([
     ['My phone revealed WORK · password', phone.deviceId],
-    ['other revealed API_KEY · project:shop', 'other'],
+    ['A device revealed API_KEY · project:shop', 'other'],
     ['My phone revealed TOKEN · machine', phone.deviceId],
   ]);
   expect(JSON.stringify(buzzes)).not.toMatch(/prefix|length|hash/u);

@@ -100,6 +100,7 @@ function world(options: { asks?: boolean; waitMs?: number; sleep?: () => Promise
     new MergeConsent({
       state,
       lineage: async () => w.lineage,
+      nameOf: async () => 'willow',
       reviewProof: async request =>
         w.passed === request.headSha
           ? { passed: true }
@@ -348,10 +349,23 @@ describe('without a grant the owner is asked, once, for this merge', () => {
     expect(first).toMatchObject({ allowed: false, sentence: expect.stringContaining('Still waiting') });
     const [ask] = [...w.store.asks.values()];
     expect(ask?.full).toMatchObject({ type: 'yesno', state: 'open', urgency: 2 });
-    expect(ask?.full.title).toContain('ferret-1 wants to merge acme/app#12');
+    expect(ask?.full.title).toBe('Willow wants to merge acme/app#12');
     // Asking again does not raise a second question.
     await w.consent.decide(target());
     expect(w.store.asks.size).toBe(1);
+  });
+
+  test('the question says who wants what in a short title, and keeps every fact in the details', async () => {
+    const w = world();
+    const repo = 'a-very-long-organisation-name/an-equally-long-repository-name';
+    await w.consent.decide(target({ repo, title: 'Fix the thing' }));
+    const [ask] = [...w.store.asks.values()];
+    expect(ask?.full.title).toMatch(/^Willow wants to merge /u);
+    expect(ask?.full.title.length).toBeLessThanOrEqual(50);
+    expect(ask?.full.why).toBe('Yes lets this one merge go through; it covers nothing else.');
+    expect(ask?.full.context).toContain(`Pull request: ${repo}#12`);
+    expect(ask?.full.context).toContain('“Fix the thing”');
+    expect(ask?.full.context).toContain(`\`${target().headSha}\``);
   });
 
   test('the owner says yes: this merge is allowed, naming the ask', async () => {
@@ -1451,13 +1465,13 @@ describe('a direct push to the default branch asks the owner about that push (D1
     expect(slept).toBe(0);
     expect(w.asked).toEqual([]);
     const [ask] = [...w.store.asks.values()];
-    expect(ask?.full.title).toBe('ferret-1 wants to merge by pushing straight to main of acme/app');
+    expect(ask?.full.title).toBe('Willow wants to merge by pushing to main');
   });
 
   test('deleting the branch is asked in those words', async () => {
     const w = world();
     await w.consent.decidePush(push({ newSha: '0'.repeat(40) }));
-    expect([...w.store.asks.values()][0]?.full.title).toContain('by deleting main of acme/app');
+    expect([...w.store.asks.values()][0]?.full.title).toContain('by deleting main');
   });
 
   test('his yes is one push of those commits, and no other', async () => {

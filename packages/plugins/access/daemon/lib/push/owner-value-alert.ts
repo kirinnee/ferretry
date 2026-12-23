@@ -12,7 +12,7 @@ export async function ownerValueAlert(
     await access.buzz({
       tag: 'owner-export',
       title: 'Accounts were exported',
-      body: `${named?.name ?? device} exported ${target.accounts.slice(0, 3).join(', ')}${target.accounts.length > 3 ? ' and other selected accounts' : ''}`,
+      body: `${named?.name ?? 'A device'} exported ${target.accounts.slice(0, 3).join(', ')}${target.accounts.length > 3 ? ' and other selected accounts' : ''}`,
       url: '/',
       exceptDevice: device,
     });
@@ -25,7 +25,7 @@ export async function ownerValueAlert(
   await access.buzz({
     tag: 'owner-reveal',
     title: 'A value was revealed',
-    body: `${named?.name ?? device} revealed ${field}`,
+    body: `${named?.name ?? 'A device'} revealed ${field}`,
     url: '/',
     exceptDevice: device,
   });
