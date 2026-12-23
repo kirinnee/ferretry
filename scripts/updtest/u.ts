@@ -111,11 +111,12 @@ out(`runtimes: ${fy(TREE, ['runtime', 'ls']).out.replace(/\s+/g, ' ').slice(0, 2
 await sleep(14_000);
 
 const start = async (harness: 'claude-code' | 'codex', name: string, prompt: string): Promise<string> => {
-  for (let i = 0; i < 4; i++) {
+  const t0s = Date.now();
+  for (let i = 0; i < 20; i++) {
     const r = await call('POST', '/v1/ferrets', { folder: PROJ, harness, mode: 'auto', runtime: harness === 'codex' ? 'cx-host' : 'cc-env', name, prompt });
-    if (r.status < 300) return String(r.json?.id ?? '');
-    out(`  start ${name} refused: ${r.status} ${r.text.slice(0, 160)}`);
-    await sleep(5000);
+    if (r.status < 300) { if (i > 0) out(`  start ${name} accepted after ${i} refusal(s), ${((Date.now() - t0s) / 1000).toFixed(0)} s`); return String(r.json?.id ?? ''); }
+    if (i === 0 || i === 19) out(`  start ${name} refused (try ${i + 1}): ${r.status} ${r.text.slice(0, 200)}`);
+    await sleep(6000);
   }
   return '';
 };
