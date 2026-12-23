@@ -1274,6 +1274,106 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
       },
     );
 
+  // ── S21: the OWNER speaks to a helper that a lead has just started (typed in the helper's chat in the app, and by the CLI) ──
+  if (wanted('S21'))
+    await rig.step(
+      'S21',
+      `OWNER TO A JUST-STARTED HELPER: a lead runs fy new, the owner types in that helper's chat d s later (and once by fy send) (${STANDIN})`,
+      async api => {
+        const dir = join(rig.work, 'early21');
+        mkdirSync(dir, { recursive: true });
+        const script = join(dir, 'start.sh');
+        writeFileSync(
+          script,
+          [
+            '#!/bin/sh',
+            'r=$1; out=$2; proj=$3',
+            'n=$(fy new --runtime claude-default --cwd "$proj" --name "Own $r" "Help the lead. Say hello when asked." 2>&1)',
+            'echo "new: $n" > "$out"',
+            '',
+          ].join('\n'),
+        );
+        const delays = (
+          process.argv.includes('--delays') ? (process.argv[process.argv.indexOf('--delays') + 1] ?? '') : '2,8'
+        )
+          .split(',')
+          .map(Number);
+        for (const d of delays) {
+          const lead = await rig.startFerret(m, {
+            name: `Own Lead ${d}`,
+            brief: 'You are the lead. Wait for instructions.',
+          });
+          api.check(await waitReady(rig, m, lead), `the lead ${lead} is up`);
+          await sleep(8000);
+          const outs = [1, 2, 3, 4].map(r => join(dir, `out-${d}-${r}.txt`));
+          for (const [i, o] of outs.entries())
+            await rig.sayAs(m, lead, `RUN: sh -c 'sh ${script} ${i + 1} ${o} ${m.project} > /dev/null 2>&1 \&'`);
+          await rig.waitFor(
+            `delay ${d}: the four helpers to be started`,
+            () => outs.every(o => existsSync(o) && /mx[a-z0-9]+-[a-z0-9]+/u.test(readFileSync(o, 'utf8'))),
+            120_000,
+            1000,
+          );
+          const t0 = Date.now();
+          const ids = outs.map(o => /\((mx[a-z0-9]+-[a-z0-9]+)\)/u.exec(readFileSync(o, 'utf8'))?.[1] ?? '');
+          await sleep(Math.max(0, d * 1000 - (Date.now() - t0)));
+          const told: string[] = [];
+          for (const [i, id] of ids.entries()) {
+            const text = `owner early ${d}-${i + 1}`;
+            if (i < 3) {
+              let said = '';
+              try {
+                await desk.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/ferrets/${id}/chat`, {
+                  waitUntil: 'domcontentloaded',
+                });
+                await sleep(2500);
+                const composer = desk.page.locator('textarea:visible, [contenteditable=true]:visible').last();
+                await composer.fill(text, { timeout: 8000 });
+                await composer.press('Enter');
+                await sleep(3000);
+                said = /fail|could not|not start|error|no live agent/iu.exec(await bodyText(desk))?.[0] ?? '';
+                if (i === 0) api.picture(await rig.shot(desk, `S21-owner-chat-${d}s`));
+              } catch (e) {
+                said = `rig: ${String(e).slice(0, 90)}`;
+              }
+              told.push(`app chat, page said: ${said === '' ? 'nothing about a failure' : said}`);
+            } else {
+              const sent = await rig.fy(m, ['send', id, text]);
+              told.push(`CLI fy send, exit ${sent.code}: ${flat(sent.out + sent.err).slice(0, 110)}`);
+            }
+          }
+          await sleep(30_000);
+          for (const [i, id] of ids.entries()) {
+            const text = `owner early ${d}-${i + 1}`;
+            const queue = (() => {
+              try {
+                return readFileSync(join(m.home, 'state', 'conversation', id, 'queue.jsonl'), 'utf8');
+              } catch {
+                return '';
+              }
+            })();
+            const mine = queue.split('\n').filter(l => l.includes(text));
+            const mid = /"id":"([^"]+)"/u.exec(mine[0] ?? '')?.[1];
+            const moves = queue
+              .split('\n')
+              .filter(l => mid !== undefined && l.includes(mid) && l.includes('"kind":"moved"'));
+            const ledger =
+              moves
+                .map(
+                  l =>
+                    `${/"state":"([a-z]+)"/u.exec(l)?.[1]}${/"failure":"([^"]+)"/u.exec(l)?.[1] ? ` (${/"failure":"([^"]+)"/u.exec(l)?.[1]})` : ''}`,
+                )
+                .join(' > ') || (mine.length > 0 ? 'queued only' : 'never queued');
+            const state = (await rig.ferrets(m)).find(f => f.id === id)?.state ?? '?';
+            const times = userTurnsOf(m, id).filter(t => t.includes(text)).length;
+            const line = `OWNER->HELPER ${d} s #${i + 1} (${told[i]}) | MESSAGE: ${ledger.slice(0, 170)} | in the pane ${times}x | helper now ${state}`;
+            rig.log(line);
+            api.seen(line);
+          }
+        }
+      },
+    );
+
   // ── S19 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
   if (wanted('S19'))
     await rig.step(
