@@ -31,6 +31,7 @@ import {
   type SpeechRequest,
   SPEECH_SAMPLE_RATE,
 } from '../lib/engine/protocol.ts';
+import { keywordAgoS } from './keyword-clock.ts';
 import { readPinned } from './pinned.ts';
 import { spansFromProbabilities, VAD_CHUNK } from '../lib/engine/spans.ts';
 import { heardWords } from '../lib/engine/heard-words.ts';
@@ -240,8 +241,7 @@ function hearKeyword(key: number, samples: Float32Array): { keyword: string; ago
     };
     if (result.keyword !== undefined && result.keyword !== '') {
       keywordStreams.delete(key);
-      const onsetS = (result.start_time ?? 0) + (result.timestamps?.[0] ?? 0);
-      return { keyword: result.keyword, agoS: Math.max(0, stream.fed / SPEECH_SAMPLE_RATE - onsetS) };
+      return { keyword: result.keyword, agoS: keywordAgoS(result, stream.fed / SPEECH_SAMPLE_RATE) };
     }
   }
   return undefined;
