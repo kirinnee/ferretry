@@ -44,10 +44,12 @@ const post = async (requestId: string, name: string): Promise<{ status: number; 
   try { id = String((JSON.parse(text) as { id?: string }).id ?? ''); } catch { /* not json */ }
   return { status: r.status, id, text };
 };
-const listNamed = async (name: string): Promise<number> => {
+/** How many ferrets the daemon lists in all (any list shape). */
+const total = async (): Promise<number> => {
   const r = await fetch(`${URL}/v1/ferrets`, { headers: { authorization: `Bearer ${token}` } });
-  const j = (await r.json().catch(() => ({}))) as { ferrets?: { name?: string }[] };
-  return (j.ferrets ?? []).filter(f => f.name === name).length;
+  const j = (await r.json().catch(() => ({}))) as unknown;
+  const arr = Array.isArray(j) ? j : ((j as { ferrets?: unknown[]; items?: unknown[] }).ferrets ?? (j as { items?: unknown[] }).items ?? []);
+  return (arr as unknown[]).length;
 };
 const rows: string[] = [];
 let bad = 0;
@@ -55,15 +57,16 @@ for (const shape of ['one after the other x2', 'at the same moment x2', 'at the 
   for (let k = 1; k <= rounds; k++) {
     const name = `Retry-${shape.replace(/\W+/gu, '')}-${k}`;
     const rid = crypto.randomUUID();
+    const before = await total();
     const n = shape.endsWith('x3') ? 3 : 2;
     const results: { status: number; id: string; text: string }[] = [];
     if (shape.startsWith('one after')) { for (let i = 0; i < n; i++) results.push(await post(rid, name)); } else results.push(...(await Promise.all(Array.from({ length: n }, () => post(rid, name)))));
     await sleep(2500);
-    const count = await listNamed(name);
+    const count = (await total()) - before;
     const ids = [...new Set(results.filter(r => r.id !== '').map(r => r.id))];
     const ok = count === 1 && ids.length <= 1;
     if (!ok) bad += 1;
-    rows.push(`${shape} #${k}: HTTP ${results.map(r => r.status).join('/')}; ferrets named so: ${count}; ids returned: ${ids.length} | ${ok ? 'OK exactly one' : 'RED'}${ok ? '' : ' ' + results.map(r => r.text.slice(0, 100)).join(' // ')}`);
+    rows.push(`${shape} #${k}: HTTP ${results.map(r => r.status).join('/')}; new ferrets in the list: ${count}; ids returned: ${ids.length} | ${ok ? 'OK exactly one' : 'RED'}${ok ? '' : ' ' + results.map(r => r.text.slice(0, 100)).join(' // ')}`);
     say(rows[rows.length - 1] as string);
     for (const id of ids) await fetch(`${URL}/v1/ferrets/${id}/stop`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'x-fy-request-id': crypto.randomUUID() }, body: '{}' }).catch(() => undefined);
   }
