@@ -39,11 +39,12 @@ const server = Bun.serve({
     if (process.env.UT_DEBUG !== '0') console.log(`[req] stream=${body.stream === true} model=${body.model} tools=${(body as { tools?: unknown[] }).tools?.length ?? 0} lastUser=${lastUser.replace(/\\n/g, ' ').replace(/"cache_control":\{[^}]*\}/g, '').slice(0, 220)}`);
     const tools = (body as { tools?: unknown[] }).tools?.length ?? 0;
     // the first message of a ferret is a FILE it is told to read (turns/turn-001.md): read the same file here
-    const pathM = lastUser.match(/\/[A-Za-z0-9_.\/-]*\/turns\/turn-\d+\.md/);
+    const hasAssistant = ((body.messages ?? []) as { role?: string }[]).some(m => m.role === 'assistant');
+    const pathM = messages.match(/\/[A-Za-z0-9_.\/-]*\/turns\/turn-\d+\.md/);
     let fileText = '';
-    if (pathM !== null && tools > 0 && !toolResult) { try { fileText = readFileSync(pathM[0], 'utf8'); } catch { fileText = ''; } }
+    if (pathM !== null && tools > 0 && !toolResult && !hasAssistant) { try { fileText = readFileSync(pathM[0], 'utf8'); } catch { fileText = ''; } }
     const firstMarks = MARKS.filter(m => fileText.includes(m));
-    if (pathM !== null) for (const m of firstMarks) pathOf[m] ??= pathM[0];
+    if (pathM !== null && !hasAssistant) for (const m of firstMarks) pathOf[m] ??= pathM[0];
     const hasPath = Object.values(pathOf).some(p => messages.includes(p));
     seen.push({ at: Date.now(), stream: body.stream === true, model: String(body.model ?? '(none)'), lastUser, hasConv, toolResult, tools, firstMarks, hasPath });
     if (toolResult) {
