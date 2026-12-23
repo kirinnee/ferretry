@@ -168,10 +168,13 @@ test('while the ferret works no text’s time line comes and goes: the last one 
   await view.render(chat(2, false));
   expect(timed()).toEqual(['Step 1']);
 
-  // The next message is sent: the answer before it is over and keeps its time, until and after the new text comes.
-  const again: TranscriptEntry[] = [...said(2), { id: 'more', kind: 'user', text: 'And then?', at: at + 60_000 }];
+  // The next message is sent: the answer before it is over and keeps its time, until and after the new text comes. The rows
+  // keep their identity, as the page's do, so whatever the row caches compare is under test too.
+  const before = said(2);
+  const again: TranscriptEntry[] = [...before, { id: 'more', kind: 'user', text: 'And then?', at: at + 60_000 }];
   const next: TranscriptEntry[] = [...again, { id: 'b', kind: 'assistant', text: 'Step 7', at: at + 63_000 }];
   for (const [entries, busy, times] of [
+    [before, false, ['Step 1']],
     [again, false, ['Step 1']],
     [again, true, ['Step 1']],
     [next, true, ['Step 1']],
