@@ -1298,7 +1298,8 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         }),
         ingestEvidence: ingestEvidenceOf,
         // The archive as the lineage index holds it, in memory; unknown (not empty) until the index was read.
-        archivedFerrets: () => (hydrated && lineageRead ? registry.lineage.archivedIdsNewestFirst() : undefined),
+        archivedFerrets: sinceMs =>
+          hydrated && lineageRead ? registry.lineage.archivedIdsNewestFirst(sinceMs) : undefined,
         // Purged for good, or never held on this machine (no index row and no record on disk); anything unreadable is kept.
         foldersGone: async ferrets => {
           if (!(hydrated && lineageRead)) return undefined;
