@@ -3283,7 +3283,17 @@ async function s30(rig: Rig, w: World): Promise<void> {
         await rig.sayAs(m, id, 'SAY: S30 two || SLEEP: 3');
         await sleep(2500);
       }
-      await sleep(30_000); // the usage index reads the transcripts
+      // Top sessions lists FINISHED sessions only (the index takes a session on a durable terminal state): end the whole pack, then give the index time
+      const ended = await rig.fy(m, [
+        'stop',
+        'cascade',
+        '--yes',
+        '--reason',
+        'S30 ends the pack so the index takes it',
+        lead,
+      ]);
+      api.seen(`ended the pack with fy stop cascade (exit ${String(ended.code)}): ${ended.out.slice(0, 200)}`);
+      await sleep(90_000);
       const names = new Map((await rig.ferrets(m)).map(f => [f.id, f.name ?? '']));
       const leadName = names.get(lead) ?? '';
       for (const p of [w.phone, w.desk]) {
