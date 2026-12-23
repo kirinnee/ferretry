@@ -330,8 +330,8 @@ export interface FleetCatalogServiceDeps {
   loginStores?(): Promise<readonly LoginLaunchStore[]>;
   /** The fleet manifest as it is published now, unparsed; `undefined` when there is none. */
   publishedManifest?(): Promise<unknown>;
-  /** Whether a publish the daemon makes by itself is left to the end of the first moment (`first-moment.ts`). */
-  rowsStand?(): Promise<boolean>;
+  /** Whether a publish keeps the models of the last rows for now (`models/last-row.ts`). */
+  keepsModels?(): boolean;
   /** The last auto-resume pass after a restart, for the Machine view; `null` when none has run. */
   lastAutoResume?(): Promise<AutoResumeSummary | null>;
   /** What agents may control now: `limits.yaml` is Ferrets' file, and the Machine view shows what it says, never a copy. */
@@ -595,7 +595,6 @@ export class FleetCatalogService {
    * BEFORE that apply and prune what the apply added.
    */
   async republish(options: { readonly rebuild?: boolean } = {}): Promise<'applied' | 'unchanged' | 'skipped'> {
-    if (options.rebuild !== true && (await this.deps.rowsStand?.()) === true) return 'skipped';
     return await this.#exclusively(async () => await this.#republish(options.rebuild === true));
   }
 
@@ -607,17 +606,15 @@ export class FleetCatalogService {
    * publish, and a fleet whose manifest would be identical is left exactly as it is.
    */
   async publishFromFiles(): Promise<'applied' | 'unchanged' | 'skipped'> {
-    if ((await this.deps.rowsStand?.()) === true) return 'skipped';
     return await this.#exclusively(async () => await this.#republish(true));
   }
 
   /**
    * Publish when a runtime has no row yet, or its row is another tool's: a tool that has come since a login was saved changes what
    * that login runs while no file moved. With every row there it writes nothing, whatever else would read differently now, and it
-   * never leaves a runtime with fewer models than it was published with (`missing-rows.ts`). `awaited`: a person waits for it.
+   * never leaves a runtime with fewer models than it was published with (`missing-rows.ts`).
    */
-  async publishMissing(awaited = false): Promise<'applied' | 'unchanged' | 'skipped'> {
-    if (!awaited && (await this.deps.rowsStand?.()) === true) return 'skipped';
+  async publishMissing(): Promise<'applied' | 'unchanged' | 'skipped'> {
     return await this.#exclusively(async () => await this.#republish(true, true));
   }
 
@@ -634,10 +631,12 @@ export class FleetCatalogService {
       throw new FleetCatalogRefusal('fleet_change_refused', unreadableSentence(reading.unreadable));
     const standingIn = standInsNamedBy(reading.model, reading.stoodInLogins);
     if (standingIn.length > 0) throw new FleetCatalogRefusal('fleet_change_refused', stoodInLoginSentence(standingIn));
+    const published = (await this.deps.publishedManifest?.()) as FleetManifest | undefined;
     let plan: FleetModelApplyPlan;
     try {
       plan = materialiseFleet({
         model: reading.model,
+        ...(this.deps.keepsModels?.() === true && published !== undefined ? { last: published } : {}),
         layout: this.deps.layout,
         ids: (await this.deps.ids()) ?? EMPTY_RUNTIME_IDS,
         mint: () => this.deps.mint(),
@@ -655,9 +654,8 @@ export class FleetCatalogService {
     } catch (error) {
       throw new FleetCatalogRefusal('fleet_change_refused', errorMessage(error));
     }
-    const published = await this.deps.publishedManifest?.();
     if (onlyMissing) {
-      const rows = missingRows(published as FleetManifest | undefined, plan.manifest);
+      const rows = missingRows(published, plan.manifest);
       if (rows !== 'missing') return rows === 'complete' ? 'unchanged' : 'skipped';
     }
     if (sameManifest(plan.manifest, published) && (await this.deps.wrappersCurrent?.(plan)) !== false)

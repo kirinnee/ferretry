@@ -60,7 +60,6 @@ import { type FleetManifest, type HarnessKind, harnessKindOfKey } from './lib/ma
 import { claudeStatuslineFor } from './lib/account/statusline.ts';
 import { assembleServices, unavailableSetupDeps } from './lib/service/assembly.ts';
 import type { FleetCatalogServiceDeps } from './lib/service/catalog-service.ts';
-import type { FirstMoment } from './lib/service/first-moment.ts';
 import { FleetPublication } from './lib/service/publication.ts';
 import type { FleetSetupServiceDeps } from './lib/service/setup-service.ts';
 import { RuntimeSessionRecords, SESSION_STATUS_OF } from './adapters/runtime-session-records.ts';
@@ -120,7 +119,7 @@ async function publishedFleet(
 /** The job that rebuilds an unreadable manifest: once after start, and whenever a launch reader meets the damage. */
 export const MANIFEST_REPAIR_JOB = 'runtimes.manifest-repair';
 
-/** The job that ends the first moment after a start, when nothing else has (`lib/service/first-moment.ts`). */
+/** The job that publishes once more when the last rows' models no longer stand (`lib/models/last-row.ts`). */
 export const FIRST_MOMENT_JOB = 'runtimes.first-moment';
 
 /**
@@ -226,7 +225,6 @@ export function launchFactsSource(
           const modelEnv = launchModelEnvironment(account);
           return {
             kind: account.kind,
-            login: published.credential,
             ...(modelEnv === undefined ? {} : { modelEnv }),
             ...(typeof account.compactAt === 'number' ? { compactAt: account.compactAt } : {}),
             ...(account.autoRefusal === undefined ? {} : { autoRefusal: account.autoRefusal }),
@@ -436,7 +434,8 @@ export function fileAssembly(
     readonly uses?: { readonly usage: { current(): Pick<UsageApi, 'pauses'> | undefined } };
   },
   publication: FleetPublication,
-  firstMoment?: Pick<FirstMoment, 'lasts'>,
+  /** Whether the models of the last rows stand for now (`lib/models/last-row.ts`). */
+  keepsModels: () => boolean = () => false,
 ): Pick<ReturnType<typeof assembleServices>, 'catalog' | 'setup'> & {
   /** The etag of one profile file right now: the revision a change to it is pinned to. */
   readonly profileEtag: (profile: string) => Promise<string>;
@@ -515,7 +514,7 @@ export function fileAssembly(
   });
   const catalog: FleetCatalogServiceDeps = {
     ...unguarded,
-    rowsStand: async () => firstMoment?.lasts === true && (await unguarded.publishedManifest?.()) !== undefined,
+    keepsModels,
     // What the last auto-resume pass after a restart did, for the Machine view; Ferrets keeps it (`null` before any pass).
     lastAutoResume: async () => {
       const report = await ctx.needs.ferrets.lastAutoResume?.();

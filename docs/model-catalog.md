@@ -116,12 +116,13 @@ whenever what a catalog makes the runtimes offer would change: when it starts wi
 catalog, when another published catalog or local model list is in effect (`logins.models-changed`), and whenever the
 configuration files are reloaded. A manifest that would read the same is left alone.
 
-**The first moment after a start.** The published rows stand as they are until the published catalog has been read, 3 seconds
-at the most: until then only the built-in catalogs are known, and they may name models the login does not have. Whatever the
-daemon would publish by itself meanwhile (an edited file, a runtime with no row yet, a login that moved, a budget pause) is
-published at its end, and a start is refused in a sentence until then when its runtime has no row, or a row of another login.
-What a person does and waits for (an Apply, a tool install) is published at once, and the end puts its rows right. So is a home
-with no manifest, or one that cannot be read.
+**The first moment after a start.** The daemon publishes at once, before the published catalog has been read: until then only
+the built-in catalogs are known, and they may name models a login does not have. So for 3 seconds at the most, a publish the
+daemon makes takes a runtime's model values (its list, default and tier pins) from its last published row wherever the login
+still reads that row's catalog and only the built-in one is known (`daemon/lib/models/last-row.ts`). All else is written fresh:
+the login, its address, the settings, and every model a file names. A runtime with no row, a login that became another
+company's and a catalog file of the machine's own are derived as at any other time. An Apply in that moment writes the rows it
+showed. An automatic resume after a restart waits for the first publish, so it runs on what was edited while the daemon was off.
 
 ## Codex's own picker
 

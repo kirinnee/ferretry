@@ -27,7 +27,6 @@ import {
   fakeLogins,
   sampleLogin,
 } from '@ferretry/plugin-logins/contract/testing';
-import { FIRST_MOMENT_JOB } from '../../../daemon/host-assembly.ts';
 import { hostAssembly, runtimesDaemon } from '../../../daemon/index.ts';
 import type { FleetManifest } from '../../../daemon/lib/manifest.ts';
 import { settingsOwners } from '../../support/settings-owners.ts';
@@ -143,9 +142,6 @@ async function emptyComputer() {
     },
   });
   hosts.push(host);
-  // Whoever sets a computer up does it long after its daemon started: the first moment is over (`first-moment.ts`).
-  await host.runJob(FIRST_MOMENT_JOB);
-  await clock.advance(60_000);
   if (hooks === undefined) throw new Error('the daemon was not built');
   const taken = hooks;
   const published = async () =>
