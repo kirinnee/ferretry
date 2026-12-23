@@ -1,0 +1,57 @@
+import { loneWords } from '../../../contract/index.ts';
+import type { FerretNow } from './ferret-now.ts';
+
+/** What a stream needs to judge a turn that is only a noise. Without it (a suite) every turn is sent. */
+export interface ShortWordsPart {
+  /** The person's switch "Send short words too" (`voice.yaml`), read at each such turn: on, every word is sent. */
+  readonly sendAll: () => boolean;
+  readonly ferret: (ferretId: string) => Promise<FerretNow>;
+}
+
+/**
+ * What happens to a lone noise: `send` it at once, `hold` it for the words that follow (none come: it stays unsent, one press
+ * sends it), or `drop` it (unsent at once, joined to nothing). `undefined`: it is not one, or it goes the ordinary way.
+ */
+type LoneVerdict = 'send' | 'hold' | 'drop' | undefined;
+
+interface LoneTurn {
+  readonly turn: number;
+  /** The words of this turn alone, and with the noise held before them. */
+  readonly text: string;
+  readonly joined: string;
+}
+
+interface Host {
+  readonly part: ShortWordsPart | undefined;
+  readonly streamId: string;
+  readonly ferretId: () => string | undefined;
+  readonly log: { info(message: string, fields?: Record<string, string | number | boolean>): void };
+}
+
+/** Judges the turns that are only a noise, and counts in the log how often that changed what happened (kinds and numbers, never a word). */
+export class LoneTurns {
+  private acted = 0;
+
+  constructor(private readonly host: Host) {}
+
+  async judge({ turn, text, joined }: LoneTurn): Promise<LoneVerdict> {
+    const { part } = this.host;
+    const ferretId = this.host.ferretId();
+    const letter = loneWords(text) === 'letter';
+    const kind = letter ? 'letter' : loneWords(joined);
+    if (part === undefined || ferretId === undefined || kind === undefined || part.sendAll()) return undefined;
+    if (kind === 'a') return 'send';
+    const ferret = kind === 'noise' ? undefined : await part.ferret(ferretId);
+    const verdict = kind === 'noise' ? 'hold' : ferret !== 'works' ? undefined : letter ? 'drop' : 'hold';
+    if (verdict !== undefined) this.acted += 1;
+    this.host.log.info('voice.stream.lone', {
+      stream: this.host.streamId,
+      turn,
+      kind,
+      did: verdict ?? 'send',
+      acted: this.acted,
+      ...(ferret === undefined ? {} : { ferret }),
+    });
+    return verdict;
+  }
+}

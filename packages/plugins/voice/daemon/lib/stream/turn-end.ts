@@ -74,6 +74,9 @@ export function joinHeld(held: string, next: string): string {
   return `${held} ${tail}`;
 }
 
+/** Why words wait that are never sent from the hold: the lock could not judge them (`true`), or they are only a noise (`lone`, `lone-turns.ts`). */
+type ShortHold = boolean | 'lone';
+
 /**
  * The words that have not gone yet (chat only), from the moment the person stops on an unfinished sentence until a send takes
  * them: ONE transcript, so a close can never lose it and a proof failure can never keep it twice.
@@ -93,7 +96,7 @@ export class HeldWords {
         speechEndMs: number;
         heard: number;
         behindMs: number;
-        short: boolean;
+        short: ShortHold;
         began?: number;
       }
     | undefined;
@@ -132,7 +135,7 @@ export class HeldWords {
 
   /** Whether the waiting words are a short turn the lock could not judge (never sent from the hold). */
   get short(): boolean {
-    return this.held?.short === true;
+    return this.held !== undefined && this.held.short !== false;
   }
 
   /** `behindMs`: how far the phone's sound was behind the machine's clock when the words were held. `short`: held for the lock, not for the sentence. `began`: where THIS turn began (stream clock), kept so a stop held here is judged there when it goes, never at a later turn's onset. */
@@ -142,7 +145,7 @@ export class HeldWords {
     speechEndMs: number,
     heard: number,
     behindMs: number,
-    short = false,
+    short: ShortHold = false,
     began?: number,
   ): void {
     const total = (this.held?.heard ?? 0) + heard;
@@ -167,7 +170,7 @@ export class HeldWords {
 
   /** The waiting words, still held. */
   waiting():
-    | { readonly text: string; readonly turn: number; readonly short: boolean; readonly began?: number }
+    | { readonly text: string; readonly turn: number; readonly short: ShortHold; readonly began?: number }
     | undefined {
     return this.held;
   }
@@ -194,7 +197,7 @@ export class HeldWords {
   }
 
   /** The one transcript that has not gone (waiting or proving), and nothing is held any more: whoever takes it keeps or sends it. */
-  take(): { readonly text: string; readonly turn: number; readonly short?: boolean } | undefined {
+  take(): { readonly text: string; readonly turn: number; readonly short?: ShortHold } | undefined {
     const words = this.proving ?? this.held;
     this.held = undefined;
     this.proving = undefined;

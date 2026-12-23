@@ -99,6 +99,8 @@ export async function rig(
     /** The keyword spotter of a playing reply. */
     spotter?: StreamParts['spotter'];
     decode?: () => Promise<void>;
+    /** The switch "Send short words too" and what the ferret is doing (default: none, so every turn is sent). */
+    shortWords?: StreamParts['shortWords'];
     /** What the ferret's mailbox answers (default: accepted); every attempt is recorded in `sentIds` first. */
     send?: (
       message: string,
@@ -159,6 +161,7 @@ export async function rig(
     ...(options.spotter === undefined ? {} : { spotter: options.spotter }),
     ...('speaker' in options && options.speaker !== undefined ? { speaker: options.speaker } : {}),
     ...(options.prints === undefined ? {} : { prints: options.prints }),
+    ...(options.shortWords === undefined ? {} : { shortWords: options.shortWords }),
     clock,
     downstream,
     streamId: 'spk123',
