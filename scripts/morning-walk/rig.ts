@@ -653,9 +653,16 @@ export async function startRig(options: RigOptions): Promise<Rig> {
       const parent = join(work, name);
       const home = join(parent, 'h');
       mkdirSync(join(parent, 'user-home'), { recursive: true });
+      // A pane does not carry FY_HOME. The preview build listens on the default port, which a pane's fy finds by itself; a normal-build
+      // walk uses a free port, so its panes get a `fy` that names this machine's home (rig only: the panes of a real machine use the default home).
+      const paneBin = join(parent, 'pane-bin');
+      mkdirSync(paneBin, { recursive: true });
+      writeFileSync(join(paneBin, 'fy'), `#!/bin/sh\nexport FY_HOME='${home}'\nexec '${runBin}/fy' "$@"\n`, {
+        mode: 0o755,
+      });
       const env: Record<string, string> = {
         // the stand-in `claude` first; then the ordinary tools (tmux, sh, bun)
-        PATH: `${shimDir}:${runBin}:${dirname(process.execPath)}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+        PATH: `${shimDir}:${build === 'preview' ? '' : `${paneBin}:`}${runBin}:${dirname(process.execPath)}:${process.env.PATH ?? '/usr/bin:/bin'}`,
         HOME: join(parent, 'user-home'),
         FY_HOME: home,
         // the preview build boots only on port 7457 with its marker (docs/grants.md: Test builds ask no passkey)
