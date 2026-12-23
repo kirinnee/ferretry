@@ -966,6 +966,7 @@ export class GenericRuntimes {
               )) ?? old.defaultRuntime,
             tools: [...old.tools, ...tools],
             ...(nativeModels.length === 0 ? {} : { nativeModels }),
+            setUp: old.setUp || rows.length > 0,
             runtimeCount: old.runtimeCount + rows.length,
             ...(notices.length === 0 ? {} : { notices }),
           };
