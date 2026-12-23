@@ -489,7 +489,12 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     later,
     shown,
     retry: () => setAttempt(count => count + 1),
-    finish: () => setRun(state => finishRun(state, pages, new Set([...answered, ...answeredKeys()]))),
+    finish: () => {
+      // Its last page is answered: the first ferret is there. (That page is this device's own, so nobody else writes it down.)
+      const last = pages.find(step => step.key === PROJECT_SETUP_STEP);
+      if (last !== undefined) done(last);
+      setRun(state => finishRun(state, pages, new Set([...answered, ...answeredKeys()])));
+    },
     summary: withRuntimesRead(
       withUnfinished(
         ready === undefined ? [] : summaryOf(ready.flow, { hidden, outcomes, answered, unaskedAnswered, applied }),

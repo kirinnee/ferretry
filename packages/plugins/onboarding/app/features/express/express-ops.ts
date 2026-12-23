@@ -61,7 +61,6 @@ const RuntimesSchema = z.object({
   ),
 });
 const StagedSchema = z.object({ id: z.string().min(1) });
-const AppliedSchema = z.object({ outcome: z.string(), apply: z.object({ outcome: z.string() }).optional() });
 const FolderSchema = z.object({ path: z.string().min(1) });
 const ProjectSchema = z.object({ path: z.string().min(1) });
 const StartedSchema = z.object({ id: z.string().min(1) });
@@ -69,6 +68,8 @@ const RowsSchema = z.object({
   rows: z.array(z.object({ kind: z.string(), text: z.string().optional() })),
 });
 const FerretSchema = z.object({ name: z.string().optional(), state: FerretStateSchema });
+/** The question a ferret waits on, its words only. */
+const QuestionSchema = z.object({ question: z.object({ text: z.string() }).nullable() });
 
 const NO_ANSWER = 'This computer did not answer. Check that it is awake, then try again.';
 const UNREADABLE = 'This computer answered something this page does not understand. Reload the page, then try again.';
@@ -148,15 +149,25 @@ export interface MadeByKey {
 export async function takeBack(client: Client, made: MadeByKey): Promise<void> {
   try {
     // The key goes only once its login is gone: a login left without its key could not even say why.
-    if (made.login !== undefined) await changeLogin(client, { kind: 'login.remove', id: made.login });
+    if (made.login !== undefined && (await loginsOf(client)).some(login => login.id === made.login))
+      await changeLogin(client, { kind: 'login.remove', id: made.login });
     if (made.secret !== undefined) await client.call('DELETE /v1/secrets/:name', { params: { name: made.secret } });
   } catch {
     // Left as it is, whole.
   }
 }
 
-/** Files the key, makes its login for one tool and asks the provider about it. Never throws; never says the key. */
-export async function takeKey(client: Client, have: Have, tool: ExpressTool, key: string): Promise<KeyAnswer> {
+/**
+ * Files the key, makes its login for one tool and asks the provider about it. Never throws; never says the key. `making` hears the two
+ * NAMES before anything is written, so a reload in the middle can still take away what was made.
+ */
+export async function takeKey(
+  client: Client,
+  have: Have,
+  tool: ExpressTool,
+  key: string,
+  making: (names: MadeByKey) => void = () => undefined,
+): Promise<KeyAnswer> {
   let secret: string | undefined;
   let login: string | undefined;
   try {
@@ -170,9 +181,12 @@ export async function takeKey(client: Client, have: Have, tool: ExpressTool, key
     if (preset === undefined || variable === undefined)
       return { kind: 'failed', words: `This computer cannot use a ${have.keyOf} key in ${TOOL_NAME[tool]}.` };
     const name = freeName(variable.secret ?? variable.name, new Set(held));
-    await client.call('POST /v1/secrets', { body: { name, value: key } });
-    secret = name;
     const id = freeName(have.id, new Set(logins.map(item => item.id)), '-');
+    making({ login: id, secret: name });
+    // Named before the write: a write whose answer was lost is taken away like any other.
+    secret = name;
+    await client.call('POST /v1/secrets', { body: { name, value: key } });
+    login = id;
     await changeLogin(client, {
       kind: 'login.add',
       id,
@@ -182,12 +196,13 @@ export async function takeKey(client: Client, have: Have, tool: ExpressTool, key
       preset: preset.id,
       env: loginEnvironment(preset, tool, name),
     });
-    login = id;
     const test = LoginTestResultSchema.parse(
       await client.call('POST /v1/logins/:loginId/test', { params: { loginId: id }, body: {} }),
     );
-    // A provider with no free check is not a bad key: the first answer is the check then.
-    if (!test.ok && test.code !== 'not_testable' && test.code !== 'consent_required') {
+    // A provider with no free check is not a bad key: the first answer is the check then, and nobody says it works before.
+    if (test.code === 'not_testable' || test.code === 'consent_required')
+      return { kind: 'unchecked', login: id, secret: name };
+    if (!test.ok) {
       await takeBack(client, { login, secret });
       return test.code === 'rejected' || test.code === 'malformed'
         ? { kind: 'refused' }
@@ -295,8 +310,11 @@ async function followSignIn(client: Client, first: HarnessLoginFlow, sent = fals
   );
 }
 
-/** Starts the plan's own sign-in on a login of that tool: the empty one that is there, or a new one. */
-export async function startSignIn(client: Client, tool: ExpressTool): Promise<SignIn> {
+/** The login a plan signs in to: the empty one of that tool that is there, or a new one (`made`: Express takes it away when the person leaves). */
+export async function signInLogin(
+  client: Client,
+  tool: ExpressTool,
+): Promise<{ readonly login: string; readonly made: boolean }> {
   const logins = await loginsOf(client);
   const waiting = logins.find(
     login =>
@@ -308,6 +326,21 @@ export async function startSignIn(client: Client, tool: ExpressTool): Promise<Si
   const id =
     waiting?.id ?? freeName(tool === 'codex' ? 'chatgpt' : 'claude', new Set(logins.map(login => login.id)), '-');
   if (waiting === undefined) await changeLogin(client, { kind: 'login.add', id, harness: tool });
+  return { login: id, made: waiting === undefined };
+}
+
+/** The person left a sign-in: it is ended, and a login made only for it goes away. */
+export async function leaveSignIn(
+  client: Client,
+  left: { readonly flow: string | undefined; readonly login: string; readonly made: boolean },
+): Promise<void> {
+  if (left.flow !== undefined)
+    await client.call('DELETE /v1/logins/sign-in/:flowId', { params: { flowId: left.flow } }).catch(() => undefined);
+  if (left.made) await takeBack(client, { login: left.login });
+}
+
+/** Starts the plan's own sign-in on that login. */
+export async function startSignIn(client: Client, tool: ExpressTool, id: string): Promise<SignIn> {
   // ChatGPT signs in with a link, as Settings does: a one-time code is refused by accounts that have it switched off.
   const body = HarnessLoginStartRequestSchema.parse({ loginId: id, ...(tool === 'codex' ? { method: 'link' } : {}) });
   return followSignIn(client, HarnessLoginFlowSchema.parse(await client.call('POST /v1/logins/sign-in', { body })));
@@ -360,12 +393,10 @@ async function keepDefault(client: Client, name: string): Promise<void> {
   const staged = StagedSchema.parse(
     await client.call('POST /v1/runtimes/proposals', { body: AccountChangeRequestSchema.parse({ change }) }),
   );
-  AppliedSchema.parse(
-    await client.call('POST /v1/runtimes/proposals/:proposalId/apply', {
-      params: { proposalId: staged.id },
-      body: ProposalApplyRequestSchema.parse({}),
-    }),
-  );
+  await client.call('POST /v1/runtimes/proposals/:proposalId/apply', {
+    params: { proposalId: staged.id },
+    body: ProposalApplyRequestSchema.parse({}),
+  });
 }
 
 /** The first project: the same folder the Advanced way makes. */
@@ -401,18 +432,33 @@ export class FirstFerretFailed extends Error {}
 /** How long the first words may take before Express says so: a cold start and a slow model, not a hang. */
 const ANSWER_MS = 180_000;
 
-/** Starts the first ferret on the login and waits for its first words. `requestId` makes a repeat answer the same ferret. */
+const askedOf = async (client: Client, ferret: string): Promise<string | undefined> =>
+  QuestionSchema.parse(
+    await client.call('GET /v1/ferrets/:ferretId/question', { params: { ferretId: ferret }, quiet: true }),
+  ).question?.text.trim();
+
+/** Ends a first ferret nobody goes on with. */
+export const endFerret = async (client: Client, ferret: string): Promise<void> => {
+  await client
+    .call('POST /v1/ferrets/:ferretId/stop', { params: { ferretId: ferret }, body: {} })
+    .catch(() => undefined);
+};
+
+/**
+ * Starts the first ferret on the login and waits for its first words. `requestId` makes a repeat answer the same ferret; `started` hears
+ * which one it is as soon as it is there, so a try that is given up can end it.
+ */
 export async function sayHello(
   client: Client,
   have: Have,
   tool: ExpressTool,
   login: string,
   requestId: string,
+  started: (ferret: string) => void = () => undefined,
 ): Promise<FirstAnswer> {
   const runtime = await until(() => runtimeOf(client, login, tool), 500, 15_000);
   if (runtime === undefined)
     throw new Error(`${TOOL_NAME[tool]} is here, but it cannot start with ${have.name} yet. Try again.`);
-  await keepDefault(client, runtime.name);
   const folder = await projectFolder(client);
   const ferret = StartedSchema.parse(
     await client.call('POST /v1/ferrets', {
@@ -425,13 +471,13 @@ export async function sayHello(
       headers: { 'x-fy-request-id': requestId },
     }),
   ).id;
+  started(ferret);
   const ferretNow = async () =>
     FerretSchema.parse(await client.call('GET /v1/ferrets/:ferretId', { params: { ferretId: ferret }, quiet: true }));
   const words = await until(
     async () => {
       // Its words count once its turn is over: what it says on the way ("I will read the task first") is not the answer.
       const { state } = await ferretNow();
-      const over = state === 'idle' || state === 'stopped';
       const { rows } = RowsSchema.parse(
         await client.call('GET /v1/ferrets/:ferretId/conversation-rows', {
           params: { ferretId: ferret },
@@ -439,15 +485,15 @@ export async function sayHello(
           quiet: true,
         }),
       );
-      const failed = rows.find(row => row.kind === 'error')?.text;
-      if (failed !== undefined) throw new FirstFerretFailed(`${have.name} answered with an error: ${failed}`);
-      const said = rows
-        .filter(row => row.kind === 'assistant-text')
-        .at(-1)
-        ?.text?.trim();
-      if (state === 'stopped' && (said === undefined || said === ''))
+      if (state !== 'idle' && state !== 'stopped') return undefined;
+      const last = rows.filter(row => row.kind === 'assistant-text' || row.kind === 'error').at(-1);
+      if (last?.kind === 'error')
+        throw new FirstFerretFailed(`${have.name} answered with an error: ${last.text ?? ''}`);
+      if (state === 'stopped')
         throw new FirstFerretFailed(`${TOOL_NAME[tool]} stopped before ${have.name} answered. Try again.`);
-      if (!over || said === undefined || said === '') return undefined;
+      // A model may ask "what should we work on?" as a question of its own; that is an answer too, and the chat takes the reply.
+      const said = last?.text?.trim() || (await askedOf(client, ferret));
+      if (said === undefined || said === '') return undefined;
       const problem = answerProblem(have, said);
       if (problem !== undefined) throw new FirstFerretFailed(problem);
       return said;
@@ -456,6 +502,8 @@ export async function sayHello(
     ANSWER_MS,
   );
   if (words === undefined) throw new Error(`${have.name} did not answer within 3 minutes. It may be busy. Try again.`);
+  // Only a runtime that answered becomes the default, and a default that could not be set does not spoil the answer.
+  await keepDefault(client, runtime.name).catch(() => undefined);
   const name = await ferretNow().then(
     now => now.name,
     () => undefined,

@@ -45,6 +45,28 @@ describe('takeKey', () => {
     await takeKey(fake.client, have('deepseek'), 'claude-code', KEY);
     expect([...fake.secrets]).toEqual(['DEEPSEEK_API_KEY']);
   });
+  it('takes away a key whose saving was never answered, and names both before it writes', async () => {
+    const fake = machine('ok');
+    const { call } = fake.client;
+    const said: unknown[] = [];
+    const client = {
+      call: (async (route: string, init?: never) => {
+        const answer = await call(route as never, init as never);
+        if (route === 'POST /v1/secrets') throw new Error('the connection was lost');
+        return answer;
+      }) as unknown as typeof call,
+    };
+    const answer = await takeKey(client, have('deepseek'), 'claude-code', KEY, names => said.push(names));
+    expect(answer.kind).toBe('failed');
+    expect(said).toEqual([{ login: 'deepseek', secret: 'DEEPSEEK_API_KEY' }]);
+    expect([...fake.secrets]).toEqual([]);
+  });
+  it('never touches a login that was there before', async () => {
+    const fake = machine('rejected', ['DEEPSEEK_API_KEY']);
+    fake.logins.add('deepseek');
+    await takeKey(fake.client, have('deepseek'), 'claude-code', KEY);
+    expect([[...fake.logins], [...fake.secrets]]).toEqual([['deepseek'], ['DEEPSEEK_API_KEY']]);
+  });
   it('a company that cannot be reached is not a bad key', async () => {
     expect(await takeKey(machine('unreachable').client, have('glm'), 'claude-code', KEY)).toEqual({
       kind: 'failed',
@@ -52,7 +74,7 @@ describe('takeKey', () => {
     });
   });
   it('a company with no free check goes on: the first answer is the check', async () => {
-    expect((await takeKey(machine('not_testable').client, have('kimi'), 'codex', KEY)).kind).toBe('works');
+    expect((await takeKey(machine('not_testable').client, have('kimi'), 'codex', KEY)).kind).toBe('unchecked');
   });
   it('never says the key, whoever wrote the sentence', async () => {
     const answer = await takeKey(machine('ok', [], 'POST /v1/logins/changes').client, have('glm'), 'claude-code', KEY);
@@ -184,6 +206,13 @@ describe('the first ferret', () => {
     const [working, broken, none] = [old(true), old(false), helloMachine()];
     for (const fake of [working, broken, none]) await hello(fake);
     expect([working.defaults, broken.defaults, none.defaults]).toEqual([[], ['deepseek'], ['deepseek']]);
+  });
+
+  it.each([
+    ['question', 'What should we build?'],
+    ['recovered', 'Hello!'],
+  ] as const)('a %s is an answer too', async (how, words) => {
+    expect((await hello(helloMachine({ hello: how }))).words).toBe(words);
   });
 
   it.each([

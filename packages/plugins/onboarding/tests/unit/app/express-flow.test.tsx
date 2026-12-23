@@ -6,11 +6,28 @@ import { expressMachine, helloMachine, KEY } from '../../fixtures/express-machin
 
 ensureDom();
 
+/** Where the tab keeps the place (this made-up client has no machine id), and the page a DeepSeek key leads to. */
+const PLACE = 'fy:onboarding:express:';
+const READY = { at: 'ready', have: 'deepseek', tool: 'claude-code', login: 'deepseek', secret: 'DEEPSEEK_API_KEY' };
+
 let view: Mounted | undefined;
 beforeEach(() => sessionStorage.clear());
 afterEach(async () => {
   await view?.unmount();
   view = undefined;
+});
+
+const AT = '2026-12-22T19:00:00.000Z';
+const signInFlow = (state: string, more: object = {}) => ({
+  harness: 'claude-code',
+  flowId: 'f1',
+  loginId: 'claude',
+  identity: 'claude-code:claude',
+  startedAt: AT,
+  expiresAt: AT,
+  state,
+  ...(state === 'complete' ? {} : { verificationUrl: 'https://claude.example.test/oauth' }),
+  ...more,
 });
 
 const find = (selector: string): HTMLElement | null => view?.container.querySelector<HTMLElement>(selector) ?? null;
@@ -121,23 +138,56 @@ describe('Express, as the person meets it', () => {
     expect([[...fake.logins], [...fake.secrets]]).toEqual([[], []]);
   });
 
-  it('Back from a first ferret that could not start takes the login and its key away', async () => {
+  it('a reload while the company was still asked takes away what that try made', async () => {
+    const fake = expressMachine('ok', ['DEEPSEEK_API_KEY']);
+    fake.logins.add('deepseek');
+    sessionStorage.setItem(`${PLACE}:trying`, JSON.stringify({ login: 'deepseek', secret: 'DEEPSEEK_API_KEY' }));
+    sessionStorage.setItem(PLACE, JSON.stringify({ at: 'key', have: 'deepseek', tool: 'claude-code' }));
+    await draw(fake);
+    expect([[...fake.logins], [...fake.secrets]]).toEqual([[], []]);
+    expect(sessionStorage.getItem(`${PLACE}:trying`)).toBeNull();
+  });
+
+  it('a reload after "It works" goes on with that key', async () => {
     const fake = expressMachine('ok');
+    await draw(fake);
+    await toKeyPage();
+    await paste(KEY);
+    expect(JSON.parse(sessionStorage.getItem(PLACE) ?? '')).toEqual(READY);
+    expect(sessionStorage.getItem(`${PLACE}:trying`)).toBeNull();
+  });
+
+  it('a company with no free check is never said to work: the first answer is the check', async () => {
+    await draw(expressMachine('not_testable'));
+    await toKeyPage();
+    await paste(KEY);
+    expect(text()).not.toContain('Your key works');
+    expect(JSON.parse(sessionStorage.getItem(PLACE) ?? '')).toEqual(READY);
+  });
+
+  it('Back from a first ferret that did not answer ends it and takes the login and its key away', async () => {
+    const fake = helloMachine({ hello: 'reported' });
     fake.logins.add('deepseek');
     fake.secrets.add('DEEPSEEK_API_KEY');
-    const at = { at: 'ready', have: 'deepseek', tool: 'claude-code', login: 'deepseek', secret: 'DEEPSEEK_API_KEY' };
-    sessionStorage.setItem('fy:onboarding:express:', JSON.stringify(at));
+    sessionStorage.setItem(PLACE, JSON.stringify(READY));
     await draw(fake);
-    expect(text()).toContain('That did not work');
+    await turns(40);
+    expect(find('[data-express-problem]')?.textContent).toContain('There is no money left on your DeepSeek account.');
+    // Try again asks for a new ferret, and the one that failed is ended.
+    await press('[data-step-next]');
+    await turns(40);
+    expect(fake.stops).toEqual(['f1']);
+    expect(new Set(fake.starts.map(start => start.requestId)).size).toBe(2);
     await press('[data-step-back]');
     await turns();
     expect(text()).toContain('What do you have?');
+    expect(fake.stops).toEqual(['f1', 'f1']);
     expect([[...fake.logins], [...fake.secrets]]).toEqual([[], []]);
+    expect(sessionStorage.getItem(`${PLACE}:hello:deepseek`)).toBeNull();
   });
 
   it('shows the first real answer, and Start opens that ferret and ends Express for this tab', async () => {
-    const at = { at: 'ready', have: 'deepseek', tool: 'claude-code', login: 'deepseek', secret: 'DEEPSEEK_API_KEY' };
-    sessionStorage.setItem('fy:onboarding:express:', JSON.stringify(at));
+    sessionStorage.setItem(PLACE, JSON.stringify(READY));
     const opened: string[] = [];
     await draw(helloMachine(), undefined, (href, ferret) => opened.push(ferret, href));
     await turns(40);
@@ -146,34 +196,22 @@ describe('Express, as the person meets it', () => {
     await press('[data-step-next]');
     expect(opened[0]).toBe('f1');
     expect(opened[1]).toContain('f1');
-    expect(sessionStorage.getItem('fy:onboarding:express:')).toBe('{"at":"start"}');
+    expect(sessionStorage.getItem(PLACE)).toBe('{"at":"start"}');
   });
 
   it('a plan opens one page, takes one code back and goes on by itself; a refused code asks again', async () => {
-    const at = '2026-12-22T19:00:00.000Z';
-    const flow = (state: string, more: object = {}) => ({
-      harness: 'claude-code',
-      flowId: 'f1',
-      loginId: 'claude',
-      identity: 'claude-code:claude',
-      startedAt: at,
-      expiresAt: at,
-      state,
-      ...(state === 'complete' ? {} : { verificationUrl: 'https://claude.example.test/oauth' }),
-      ...more,
-    });
     const machine = helloMachine();
     const codes: unknown[] = [];
     const { call } = machine.client;
     const client = {
       ...machine.client,
       call: (async (route: string, init: { body?: { code?: string } } = {}) => {
-        if (route === 'POST /v1/logins/sign-in') return flow('awaiting-code');
+        if (route === 'POST /v1/logins/sign-in') return signInFlow('awaiting-code');
         if (route === 'POST /v1/logins/sign-in/:flowId') {
           codes.push(init.body?.code);
           return {
             outcome: 'accepted',
-            flow: codes.length === 1 ? flow('awaiting-code', { lastCode: 'rejected' }) : flow('complete'),
+            flow: codes.length === 1 ? signInFlow('awaiting-code', { lastCode: 'rejected' }) : signInFlow('complete'),
           };
         }
         return call(route as never, init as never);
@@ -198,10 +236,34 @@ describe('Express, as the person meets it', () => {
       expect(codes).toEqual(['wrong', 'right']);
       await turns(40);
       expect(JSON.stringify({ ...sessionStorage })).not.toContain('right');
-      expect(sessionStorage.getItem('fy:onboarding:express:')).toContain('"login":"claude"');
+      expect(sessionStorage.getItem(PLACE)).toContain('"login":"claude"');
     } finally {
       window.open = real;
     }
+  });
+
+  it('another way in the middle of a plan’s sign-in ends it and takes its empty login away', async () => {
+    const machine = helloMachine();
+    const ended: unknown[] = [];
+    const { call } = machine.client;
+    const client = {
+      ...machine.client,
+      call: (async (route: string, init: { params?: object } = {}) => {
+        if (route === 'POST /v1/logins/sign-in') return signInFlow('awaiting-code');
+        if (route === 'DELETE /v1/logins/sign-in/:flowId') return ended.push(init.params);
+        return call(route as never, init as never);
+      }) as unknown as typeof call,
+    };
+    await draw({ client });
+    await press('[data-express-go="express"]');
+    await press('[data-express-go="claude"]');
+    await press('[data-step-next]');
+    await turns();
+    expect([...machine.logins]).toEqual(['claude']);
+    await press('[data-step-back]');
+    await turns();
+    expect(ended).toEqual([{ flowId: 'f1' }]);
+    expect([...machine.logins]).toEqual([]);
   });
 
   it('a key that plainly belongs to another company is asked there, and the page says so', async () => {
