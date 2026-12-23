@@ -29,6 +29,7 @@
 /* The text of a message whose document is on its way (`plain-fallback.tsx`): the document's type, so the first words of a live reply do
    not show in the code face and then change. */
 .fy-hm > pre.fy-hm-awaited {
+  color: var(--fg-soft);
   font-family: var(--hm-font, var(--font-prose));
   font-feature-settings: inherit;
   font-size: var(--md-font-size);
