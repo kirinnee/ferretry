@@ -305,6 +305,13 @@ describe('a ferret parked on a prompt', () => {
     expect(asks.open()[0]?.draft.context).toBe(`${prefix} second`);
   });
 
+  test('a short prompt of several lines keeps its line breaks in the details', async () => {
+    const { prompts, asks, state } = harness();
+    state.read = () => ({ turnState: 'needs-input', prompt: 'Pick one:\n  1. yes\n  2. no' });
+    await prompts.sweep(idle('f1'));
+    expect(asks.open()[0]?.draft.context).toBe('Pick one:\n  1. yes\n  2. no');
+  });
+
   test('is not raised twice by a restart: a new sweeper finds the card the last one raised', async () => {
     const { prompts, asks, make } = harness();
 

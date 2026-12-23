@@ -186,5 +186,7 @@ test('the ask to spend reads well with the worst input: a long description, a lo
   });
   // The prompt is cut at a whole line, and the cut says so.
   expect(shown!.context).toContain('a fox in the snow\n…');
-  expect(shown!.context).toContain('Made with a-model-with-a-very-long-name-from-a-maker.');
+  // What the page draws is `why`: the model stands there, under the first line, and is not repeated in the details.
+  expect(shown!.why?.split('\n')[1]).toBe('- Made with a-model-with-a-very-long-name-from-a-maker');
+  expect(shown!.context).not.toContain('Made with');
 });

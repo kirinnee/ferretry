@@ -99,12 +99,19 @@ describe('the evening overnight sign-in job', () => {
     await many.build().tick();
     const list = many.asks[0]!.input;
     expect(list.title).toBe('Sign in tonight: 2 sign-ins end');
-    expect(list.why.split('\n')).toEqual([
-      'They end before 9 AM and cannot renew themselves. Sign in before bed.',
-      '- aws · work ends Fri, Dec 18, 2:10 AM PST',
-      '- github ends Fri, Dec 18, 3:00 AM PST',
-    ]);
+    expect(list.why).toBe('They end before 9 AM and cannot renew themselves. Sign in before bed.');
     checkNoticeWords({ title: list.title, why: list.why });
+  });
+
+  it('still raises for a long list of sign-ins: the rows are in the details, never in the words', async () => {
+    const long = world();
+    long.credentials = Array.from({ length: 40 }, (_, n) =>
+      credential(`a-sign-in-with-a-long-name-from-vendor-${String(n)}`, '2026-12-18T10:10:00Z'),
+    );
+    await long.build().tick();
+    expect(long.asks).toHaveLength(1);
+    expect(long.asks[0]!.input.why.length).toBeLessThan(160);
+    expect(long.state().nights[0]?.sent).toBe(true);
   });
 
   it.each(['2026-12-18T04:59:59Z', '2026-12-18T06:00:00Z', '2026-12-18T17:00:00Z'])(

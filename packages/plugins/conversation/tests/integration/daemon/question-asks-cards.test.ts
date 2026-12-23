@@ -106,7 +106,10 @@ describe('the card a question is', () => {
     expect(first.length).toBeLessThanOrEqual(160);
     expect(first.startsWith('A ferret asks: long long')).toBe(true);
     expect(first.endsWith('long…')).toBe(true);
-    expect(raised[0]?.context).toContain('end');
+    // The first line is cut, so the whole question follows it in why (the page draws why); the details repeat nothing.
+    expect(first.split('\n')[1]).toBe('');
+    expect((raised[0] as { why: string }).why.endsWith('long end')).toBe(true);
+    expect(raised[0]?.context).toBeUndefined();
 
     await asks.raise('lead', question('call_2', { text: '   ', options: [] }));
     expect(raised[1]?.title).toBe('A question for you');
@@ -163,6 +166,27 @@ describe('who the card says is waiting', () => {
       why: card.why,
       ...(card.context === undefined ? {} : { context: card.context }),
     });
+  });
+
+  test('a question with an id or a command in it gets a plain title and first line; its exact words follow in why', async () => {
+    const text = 'Run `rm -rf build` for mxko2u9z-c3d4b16d?';
+    const { asks, raised } = board({}, {}, async () => 'derron');
+    await asks.raise('mxzj6ovx-050525da', question('call_1', { text }));
+    const card = raised[0] as unknown as { title: string; why: string; context?: string };
+    expect(card.title).toBe('A question for you');
+    expect(card.why).toBe(`Derron asks you a question.\n\n${text}`);
+    expect(card.context).toBeUndefined();
+    await asks.raise('mxzj6ovx-050525da', question('call_2', { text, header: 'Cleanup' }));
+    expect((raised[1] as unknown as { title: string }).title).toBe('Cleanup');
+  });
+
+  test('a question too long even for why keeps the whole of it in the details', async () => {
+    const { asks, raised } = board({}, {}, async () => undefined);
+    await asks.raise('mxzj6ovx-050525da', question('call_1', { text: 'A long line of words. '.repeat(150) }));
+    const card = raised[0] as unknown as { why: string; context?: string };
+    expect(card.why.length).toBeLessThanOrEqual(2048);
+    expect(card.why.endsWith('…')).toBe(true);
+    expect(card.context).toBeDefined();
   });
 
   test('a rename or a retry raises under the same key, so the board keeps its one card', async () => {

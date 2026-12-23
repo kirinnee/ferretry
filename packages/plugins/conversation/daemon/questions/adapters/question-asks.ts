@@ -9,7 +9,9 @@ import {
   agendaFormProblems,
   clipAtWord,
   clipLines,
+  FERRET_ID_SHAPE,
   ferretInTitle,
+  MAX_WHY,
   NOTICE_LINE_LENGTH,
   NOTICE_TITLE_LENGTH,
 } from '@ferretry/core-asks/contract/v2';
@@ -47,24 +49,42 @@ const requestIdOf = (verb: string, ...parts: readonly unknown[]): string =>
 /** The longest the ferret's name is waited for: a raise is never held up, or failed, by a name that is slow to read. */
 const NAME_WAIT_MS = 1_500;
 
+/** Words the owner should not meet in a title or first line: an id, or a command in backticks. */
+const unclean = (text: string): boolean => FERRET_ID_SHAPE.test(text) || text.includes('`');
+
 /**
  * The card's title is the TOPIC: the question itself, cut at a word to a title's length. When the harness gave the question a short
- * header that the question's words do not already hold, the header leads ("Mode: Which one do you want?").
+ * header that the question's words do not already hold, the header leads ("Mode: Which one do you want?"). A title that would hold
+ * an id or a backtick is the header when that is clean, else "A question for you".
  */
 const titleOf = (question: Pick<Question, 'text' | 'header'>): string => {
   const text = clipAtWord(question.text, NOTICE_TITLE_LENGTH);
   const header = clipAtWord(question.header ?? '', 20);
   const adds = header !== '' && !question.text.toLowerCase().includes(header.toLowerCase());
-  return adds
+  const topic = adds
     ? clipAtWord(`${header}: ${question.text}`, NOTICE_TITLE_LENGTH)
     : text === ''
       ? 'A question for you'
       : text;
+  if (!unclean(topic)) return topic;
+  return header !== '' && !unclean(header) ? header : 'A question for you';
 };
 
-/** What the owner reads first under the title: who asks and what, cut at a word. The whole question is the card's context. */
-const leadOf = (name: string | undefined, text: string): string =>
-  clipAtWord(`${ferretInTitle(name)} asks: ${text.trim() === '' ? 'it needs your answer.' : text}`, NOTICE_LINE_LENGTH);
+/**
+ * What the owner reads under the title. The first line says who asks and what, cut at a word. When the question holds an id or a
+ * command it is only "<Name> asks you a question."; when the first line could not hold the whole question, the exact question
+ * follows after an empty line (the card's page draws `why`, not the context). `whole` is false when even that was cut.
+ */
+const whyOf = (name: string | undefined, text: string): { readonly why: string; readonly whole: boolean } => {
+  const who = ferretInTitle(name);
+  const asked = text.trim();
+  if (asked === '') return { why: clipAtWord(`${who} asks: it needs your answer.`, NOTICE_LINE_LENGTH), whole: true };
+  const full = `${who} asks: ${asked}`;
+  const lead = unclean(asked) ? `${who} asks you a question.` : clipAtWord(full, NOTICE_LINE_LENGTH);
+  if (lead === full) return { why: lead, whole: true };
+  const why = clipLines(`${lead}\n\n${asked}`, MAX_WHY);
+  return { why, whole: !why.endsWith('…') };
+};
 
 const MAX_CONTEXT = 8_000;
 /** The most pages of open asks a reconcile reads: the owner's open question cards are far fewer. */
@@ -191,13 +211,14 @@ export class QuestionAsks {
       const name = await this.#name(ferret);
       // Answered or withdrawn while the name was read (or another raise of it took the turn): no card is raised here.
       if (!this.#naming.delete(entry)) return;
+      const { why, whole } = whyOf(name, shown.text);
       const raise = {
         kind: fields === undefined ? ('reply' as const) : ('form' as const),
         ...(fields === undefined ? {} : { fields: [...fields] }),
         title: titleOf(shown),
-        why: leadOf(name, shown.text),
+        why,
         howToResolve: 'Answer the question here or in the ferret’s chat; the answer is typed into its own form.',
-        ...(shown.text.trim() === '' ? {} : { context: clipLines(shown.text, MAX_CONTEXT) }),
+        ...(whole ? {} : { context: clipLines(shown.text, MAX_CONTEXT) }),
         urgency: 2,
         about: { kind: 'ferret' as const, ref: ferret },
         from: ferret,

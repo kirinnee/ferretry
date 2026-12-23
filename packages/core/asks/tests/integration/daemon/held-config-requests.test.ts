@@ -136,5 +136,5 @@ test('the Request for a held edit reads well with the worst input: a long path, 
     expect(input.title.length).toBeLessThanOrEqual(50);
     checkNoticeWords({ title: input.title, why: input.premise, context: input.context });
   }
-  expect(config.heldRequestOf({ ...held('e1'), path: longPath }).title).toStartWith('Allow a change to …');
+  expect(config.heldRequestOf({ ...held('e1'), path: longPath }).title).toBe('Allow a change to a settings file?');
 });
