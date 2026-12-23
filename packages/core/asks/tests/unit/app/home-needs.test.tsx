@@ -2,16 +2,27 @@
  * ASKS ON A COMPUTER'S FIRST PAGE (`home.needs`), Agenda OFF: the cards the Requests modal lists, as lines. Reading, nothing,
  * some, many, failed; a button that opens that card in the modal; and nothing at all (a 0) while Agenda is on.
  */
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, setSystemTime } from 'bun:test';
+import { type ReactNode, useState } from 'react';
 import {
   NeedsBoard,
   type RequestCard,
   type RequestKind,
+  useNeeds,
   useNeedsTotal,
   useRegisterRequestKind,
   requestOpens,
 } from '@ferretry/app';
-import { ensureDom, interact, type Mounted, mount, must, RouterProvider, WithAppHooks } from '@ferretry/app/testing';
+import {
+  ensureDom,
+  interact,
+  type Mounted,
+  mount,
+  must,
+  RouterProvider,
+  WithAppHooks,
+  WithViewPlace,
+} from '@ferretry/app/testing';
 import { scriptedSync, summaryOf } from './support-sync.ts';
 import { HomeNeeds } from '../../../app/features/home/home-needs-panel.tsx';
 import { listKind, REUSE_MS } from '../../../app/features/requests/kind-reads.ts';
@@ -62,10 +73,23 @@ const NO_QUESTIONS = summaryOf({});
 const draw = async (
   kind: RequestKind | readonly RequestKind[] | undefined,
   provided: Record<string, unknown> = {},
-  summary: ReturnType<typeof summaryOf> | 'none' | 'polled' = NO_QUESTIONS,
+  summary:
+    | ReturnType<typeof summaryOf>
+    | 'none'
+    | 'polled'
+    /** The copy this device kept from last time, not confirmed by the machine, and where the link stands. */
+    | {
+        readonly stale: ReturnType<typeof summaryOf>;
+        readonly connection?: 'connecting' | 'live' | 'offline';
+      } = NO_QUESTIONS,
+  /** Other places on the page, saying what they say. */
+  extra: ReactNode = null,
 ) => {
   const sync = scriptedSync();
-  if (summary !== 'none' && summary !== 'polled') sync.put('agenda:summary', { value: summary });
+  if (typeof summary === 'object' && 'stale' in summary) {
+    sync.put('agenda:summary', { status: 'stale', value: summary.stale, asOf: 1 });
+    sync.setConnection(summary.connection ?? 'live');
+  } else if (summary !== 'none' && summary !== 'polled') sync.put('agenda:summary', { value: summary });
   if (summary === 'polled') sync.setMode('polled');
   window.history.pushState(null, '', '/d/alpha');
   mounted = await mount(
@@ -76,6 +100,7 @@ const draw = async (
           {kind === undefined
             ? null
             : [kind].flat().map((each, at) => <Register key={String(at)} kind={each} name={`fake${String(at)}`} />)}
+          {extra}
           <HomeNeeds daemon={DAEMON} />
         </NeedsBoard>
       </RouterProvider>
@@ -154,7 +179,8 @@ describe('the panel (Agenda off)', () => {
 
   it('says it could not read when every kind fails', async () => {
     const view = await draw({ list: () => Promise.reject(new Error('no')) });
-    expect(view.total()).toBe('0|read|requests');
+    // Not "nothing": its own line says the requests could not be checked, and that is one line.
+    expect(view.total()).toBe('1|reading|');
   });
 
   it('reads a kind again when it says it changed, never on a timer', async () => {
@@ -383,13 +409,15 @@ describe('several kinds of request cards', () => {
 
   it('one kind that answered with none does not make an all-clear when another failed', async () => {
     const view = await draw([listing([]), broken]);
-    expect(view.total()).toBe('0|read|requests');
+    // Not "nothing": its own line says the requests could not be checked, and that is one line.
+    expect(view.total()).toBe('1|reading|');
   });
 
   it('shows the cards that exist at once while another kind is still reading', async () => {
     const view = await draw([listing([card('1', { title: 'Type the password' })]), never]);
     expect(view.titles()).toEqual(['Type the password']);
-    expect(view.total()).toBe('1|read|');
+    // The card stands, but the count is not final while a kind still reads.
+    expect(view.total()).toBe('1|reading|');
   });
 
   it('shows the cards AND says what could not be checked when one kind failed', async () => {
@@ -399,7 +427,7 @@ describe('several kinds of request cards', () => {
       summaryOf({ input: 1, task: 1 }),
     );
     expect(view.titles()).toEqual(['Type the password', 'Some requests could not be checked']);
-    expect(view.total()).toBe('2|read|');
+    expect(view.total()).toBe('2|reading|');
   });
 
   it('reads the failed kind again when the person asks, and the line goes when it answers', async () => {
@@ -417,5 +445,194 @@ describe('several kinds of request cards', () => {
     await interact(() => must(button, 'the Try again button').click());
     await settle();
     expect(view.titles()).toEqual(['Approve the sign-in', 'Type the password']);
+  });
+});
+
+describe('what is not final is not an all-clear (round 4)', () => {
+  /** Another place on the page, saying what it says (Warden, here). */
+  const Other = ({ id, said }: { readonly id: string; readonly said: Parameters<typeof useNeeds>[1] }) => {
+    useNeeds(id, said);
+    return null;
+  };
+
+  it('a saved copy of the summary that says none is not the machine’s answer: reading, and failed while the link is down', async () => {
+    const reading = await draw(listing([]), {}, { stale: summaryOf({}) });
+    expect(reading.total()).toBe('0|reading|');
+    await mounted?.unmount();
+    const down = await draw(listing([]), {}, { stale: summaryOf({}), connection: 'offline' });
+    expect(down.total()).toBe('0|read|questions');
+  });
+
+  it('a saved copy WITH questions draws them, and says they are not final', async () => {
+    const view = await draw(listing([]), {}, { stale: summaryOf({ form: 2 }) });
+    expect(view.titles()).toEqual(['2 questions wait for you']);
+    expect(view.total()).toBe('1|reading|');
+    // The machine confirms: the same words, now final.
+    await interact(async () => view.sync.put('agenda:summary', { value: summaryOf({ form: 2 }) }));
+    expect(view.total()).toBe('1|read|');
+  });
+
+  it('does not say "more things wait" while another kind of card is still being read, then says it once all answered', async () => {
+    let answer: (() => void) | undefined;
+    const slow: RequestKind = {
+      list: () =>
+        new Promise(resolve => {
+          answer = () => resolve([]);
+        }),
+    };
+    const view = await draw(
+      [listing([card('1', { title: 'Type the password' })]), slow],
+      {},
+      summaryOf({ input: 1, task: 1 }),
+    );
+    expect(view.titles()).toEqual(['Type the password']);
+    expect(view.total()).toBe('1|reading|');
+    await interact(async () => answer?.());
+    await settle();
+    expect(view.titles()).toEqual(['1 more thing waits for you', 'Type the password']);
+    expect(view.total()).toBe('2|read|');
+  });
+
+  it('waits for the other places before it says "more things wait", and takes off the asks they stand for', async () => {
+    // Warden's "Disk is nearly full" is a task on the owner and Warden draws its own line for it.
+    const reading = await draw(listing([]), {}, summaryOf({ task: 1 }), <Other id="warden.home" said={undefined} />);
+    expect(reading.titles()).toEqual([]);
+    expect(reading.total()).toBe('0|reading|');
+    await mounted?.unmount();
+    const standing = await draw(
+      listing([]),
+      {},
+      summaryOf({ task: 1 }),
+      <Other id="warden.home" said={{ drawn: 1, asks: 1 }} />,
+    );
+    expect(standing.titles()).toEqual([]);
+    expect(standing.total()).toBe('1|read|');
+    await mounted?.unmount();
+    // Still said when Warden stands for fewer than wait.
+    const more = await draw(
+      listing([]),
+      {},
+      summaryOf({ task: 3 }),
+      <Other id="warden.home" said={{ drawn: 1, asks: 1 }} />,
+    );
+    expect(more.titles()).toEqual(['2 more things wait for you']);
+  });
+
+  it('does not wait for a place that itself waits for Asks (parked ferrets), or the two would wait for each other', async () => {
+    const view = await draw(
+      listing([]),
+      {},
+      summaryOf({ task: 1 }),
+      <Other id="ferrets.home-parked" said={undefined} />,
+    );
+    expect(view.titles()).toEqual(['1 more thing waits for you']);
+  });
+
+  it('a page with no card and a failed kind offers Try again in its own line', async () => {
+    const view = await draw([listing([]), { list: () => Promise.reject(new Error('no')) }]);
+    expect(view.titles()).toEqual(['Could not check your requests']);
+    expect(view.total()).toBe('1|reading|');
+    expect([...view.root.querySelectorAll('button')].map(each => each.textContent)).toEqual(['Try again']);
+  });
+
+  it('reads a kind that failed again when the computer comes back (and one read before the gap)', async () => {
+    let broken = true;
+    let reads = 0;
+    const kind: RequestKind = {
+      list: async () => {
+        reads += 1;
+        if (broken) throw new Error('down');
+        return [];
+      },
+    };
+    const sync = scriptedSync();
+    sync.put('agenda:summary', { value: summaryOf({}) });
+    let set: (online: boolean) => void = () => undefined;
+    const Page = () => {
+      const [online, setOnline] = useState(true);
+      set = setOnline;
+      return (
+        <WithViewPlace place={placeOf(online)}>
+          <NeedsBoard>
+            <Total />
+            <Register kind={kind} name="k" />
+            <HomeNeeds daemon={DAEMON} />
+          </NeedsBoard>
+        </WithViewPlace>
+      );
+    };
+    mounted = await mount(
+      <WithAppHooks provided={{}} sync={() => sync.sync}>
+        <RouterProvider screens={[]}>
+          <Page />
+        </RouterProvider>
+      </WithAppHooks>,
+    );
+    await settle();
+    const total = () => mounted?.container.querySelector('[data-total]')?.getAttribute('data-total');
+    expect(total()).toBe('1|reading|');
+    const before = reads;
+    broken = false;
+    await interact(async () => set(false));
+    await interact(async () => set(true));
+    await settle();
+    expect(reads).toBeGreaterThan(before);
+    expect(total()).toBe('0|read|');
+  });
+});
+
+const placeOf = (online: boolean) =>
+  ({
+    daemon: DAEMON,
+    machine: 'x',
+    online,
+    authority: () => ({ kind: 'open' }),
+    authorityOf: () => ({ kind: 'open' }),
+    press: (act: () => void) => act(),
+  }) as never;
+
+describe('an answer kept from before the tab was hidden is not "now" (round 4)', () => {
+  it('a kind read long ago is read again when the tab is shown, and the head hears reading until it is in', async () => {
+    const start = Date.now();
+    let reads = 0;
+    let answer: (() => void) | undefined;
+    let slow = false;
+    const kind: RequestKind = {
+      list: () => {
+        reads += 1;
+        if (!slow) return Promise.resolve([card('1', { title: 'Type the password' })]);
+        return new Promise(resolve => {
+          answer = () => resolve([]);
+        });
+      },
+    };
+    const view = await draw(kind);
+    expect(view.total()).toBe('1|read|');
+    expect(reads).toBe(1);
+    try {
+      setSystemTime(new Date(start + 60 * 60_000));
+      slow = true;
+      await interact(async () => void document.dispatchEvent(new Event('visibilitychange')));
+      await settle();
+      expect(reads).toBe(2);
+      // The card from the old read still stands; the head does not call it final.
+      expect(view.titles()).toEqual(['Type the password']);
+      expect(view.total()).toBe('1|reading|');
+      await interact(async () => answer?.());
+      await settle();
+      expect(view.titles()).toEqual([]);
+      expect(view.total()).toBe('0|read|');
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  it('an answer read a moment ago counts as now: showing the tab again reads nothing', async () => {
+    const kind = listing([card('1')]);
+    const view = await draw(kind);
+    await interact(async () => void document.dispatchEvent(new Event('visibilitychange')));
+    await settle();
+    expect(kind.reads()).toBe(1);
+    expect(view.total()).toBe('1|read|');
   });
 });

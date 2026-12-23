@@ -2,9 +2,10 @@
  * THE CARDS THE REQUESTS MODAL LISTS, READ FOR THE FIRST PAGE: every kind registered on this machine (`useRequestKinds`) is
  * listed once on open and again whenever THAT kind says it changed. At most one read of a kind is out, a change meanwhile
  * marks it dirty and it is read once more, and what a kind last listed stays while the next read is out. No timer: the
- * modal's own 3-second poll is for a card on screen, not for a page.
+ * modal's own 3-second poll is for a card on screen, not for a page. When the computer comes back after a gap, or the tab is shown
+ * again (`useReturnedAt`), a kind that failed or was read more than a few seconds before is read again, and `old` says so until it is.
  */
-import { type RequestCard, type RequestKind, useRequestKinds } from '@ferretry/app';
+import { answeredNow, type RequestCard, type RequestKind, useRequestKinds, useReturnedAt } from '@ferretry/app';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { listKind } from '../requests/kind-reads.ts';
 
@@ -12,9 +13,15 @@ export type RequestCardsRead =
   | { readonly status: 'reading' }
   /**
    * Cards that exist are shown at once, whatever the other kinds are doing. `unchecked` is how many kinds could NOT be read (their
-   * cards, if any, are not here): a page that says "nothing" never counts them as none. 0 when every kind answered.
+   * cards, if any, are not here): a page that says "nothing" never counts them as none. 0 when every kind answered. `reading` is how
+   * many kinds have not answered yet: while it is above 0 nothing is final.
    */
-  | { readonly status: 'ready'; readonly cards: readonly RequestCard[]; readonly unchecked: number }
+  | {
+      readonly status: 'ready';
+      readonly cards: readonly RequestCard[];
+      readonly unchecked: number;
+      readonly reading: number;
+    }
   /** No card to show, and at least one kind could not be read (none is still being read). */
   | { readonly status: 'failed' };
 
@@ -23,17 +30,20 @@ export type RequestCardsRead =
  * failed when one could not be read, and an empty "ready" only when EVERY kind answered with none.
  */
 export function readOf(states: readonly KindState[]): RequestCardsRead {
-  if (states.length === 0) return { status: 'ready', cards: [], unchecked: 0 };
+  if (states.length === 0) return { status: 'ready', cards: [], unchecked: 0, reading: 0 };
   const cards = states.flatMap(state => state.cards ?? []);
   const unchecked = states.filter(state => state.failed).length;
-  if (cards.length > 0) return { status: 'ready', cards, unchecked };
-  if (states.some(state => state.cards === undefined && !state.failed)) return { status: 'reading' };
-  return unchecked > 0 ? { status: 'failed' } : { status: 'ready', cards: [], unchecked: 0 };
+  const reading = states.filter(state => state.cards === undefined && !state.failed).length;
+  if (cards.length > 0) return { status: 'ready', cards, unchecked, reading };
+  if (reading > 0) return { status: 'reading' };
+  return unchecked > 0 ? { status: 'failed' } : { status: 'ready', cards: [], unchecked: 0, reading: 0 };
 }
 
 export interface KindState {
   cards: readonly RequestCard[] | undefined;
   failed: boolean;
+  /** When the kind last answered (epoch ms); `undefined` if it never has. */
+  readAt?: number | undefined;
   inFlight: boolean;
   dirty: boolean;
 }
@@ -41,11 +51,25 @@ export interface KindState {
 export function useRequestCards(
   daemon: string,
   enabled: boolean,
-): RequestCardsRead & { /** Reads the kinds that failed once more. */ readonly retry: () => void } {
+): RequestCardsRead & {
+  /** Reads the kinds that failed once more. */
+  readonly retry: () => void;
+  /** A kind's answer was read before this visit (or this return) by more than a few seconds: lines may stand, the all-clear may not. */
+  readonly old: boolean;
+} {
   const kinds = useRequestKinds(daemon);
   const [read, setRead] = useState<RequestCardsRead>({ status: 'reading' });
   const again = useRef<() => void>(() => undefined);
   const retry = useCallback(() => again.current(), []);
+  // This visit, or a return (the computer came back, the tab was shown again): a kind that never answered well, or answered before it
+  // by more than a few seconds, is read again (no timer, no poll). The first value is the opening, whose reads are already out.
+  const returnedAt = useReturnedAt();
+  const opened = useRef(returnedAt);
+  const held = useRef<ReadonlyMap<RequestKind, KindState>>(new Map());
+  const back = useRef<(at: number) => void>(() => undefined);
+  useEffect(() => {
+    if (returnedAt !== opened.current) back.current(returnedAt);
+  }, [returnedAt]);
   useEffect(() => {
     if (!enabled) {
       setRead({ status: 'reading' });
@@ -70,6 +94,7 @@ export function useRequestCards(
           state.inFlight = false;
           state.cards = cards;
           state.failed = false;
+          state.readAt = Date.now();
           publish();
           if (state.dirty) readKind(kind, true);
         },
@@ -88,11 +113,19 @@ export function useRequestCards(
     again.current = () => {
       for (const [kind, state] of states) if (state.failed) readKind(kind, true);
     };
+    held.current = states;
+    back.current = at => {
+      for (const [kind, state] of states) if (!answeredNow(state.readAt, at)) readKind(kind, true);
+    };
     return () => {
       alive = false;
       again.current = () => undefined;
+      back.current = () => undefined;
       for (const stop of stops) stop?.();
     };
   }, [kinds, enabled]);
-  return { ...read, retry };
+  const old = [...held.current.values()].some(
+    state => state.cards !== undefined && !answeredNow(state.readAt, returnedAt),
+  );
+  return { ...read, retry, old };
 }

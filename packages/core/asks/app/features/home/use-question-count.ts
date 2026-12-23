@@ -25,6 +25,11 @@ export type QuestionCount =
       readonly questions: number;
       /** Asks on the owner of any other kind but a notice (the cards of the Requests modal are among them). */
       readonly others: number;
+      /**
+       * The copy this device kept from last time, not yet confirmed by the machine: its counts may be drawn (a question that waited
+       * is still worth a line), but it is never the machine's answer of NOW, so the page cannot say "nothing" from it.
+       */
+      readonly stale?: true;
     };
 
 /** Kinds that ask nothing of the person (a notice) or are not asks of theirs (a Work topic): never counted. */
@@ -47,13 +52,25 @@ export function countsOf(document: unknown): { readonly questions: number; reado
   return { questions, others };
 }
 
-/** What one view of the object says. */
-export function countOf(view: ObjectView | undefined, linked: boolean): QuestionCount {
+/**
+ * What one view of the object says. A `stale` copy (sealed on this device, or live once and the link dropped) is not the machine's
+ * word of now: with something in it the counts are said as stale (drawn, never final); with nothing in it it is still being read while
+ * the link is coming up or up (the machine confirms with its first frame), and failed while the link is down.
+ */
+export function countOf(
+  view: ObjectView | undefined,
+  linked: boolean,
+  connection: 'connecting' | 'live' | 'offline' = 'live',
+): QuestionCount {
   if (!linked) return { status: 'failed' };
   if (view === undefined || view.status === 'loading') return { status: 'reading' };
   if (view.status === 'gone' || view.status === 'unsupported') return { status: 'failed' };
   const counts = view.value === undefined ? undefined : countsOf(view.value);
   if (counts === undefined) return { status: view.status === 'unreadable' ? 'failed' : 'reading' };
+  if (view.status === 'stale')
+    return counts.questions + counts.others > 0
+      ? { status: 'ready', ...counts, stale: true }
+      : { status: connection === 'offline' ? 'failed' : 'reading' };
   return { status: 'ready', ...counts };
 }
 
@@ -76,8 +93,13 @@ export function useQuestionCount(daemon: string | undefined, enabled: boolean): 
     () => (enabled && linked ? sync?.store.get(AGENDA_SUMMARY) : undefined),
     () => undefined,
   );
+  const connection = useSyncExternalStore(
+    subscribe,
+    () => sync?.store.connection() ?? 'offline',
+    () => 'offline' as const,
+  );
   useEffect(() => follow(sync, enabled && linked), [sync, enabled, linked]);
-  return enabled ? countOf(view, linked) : { status: 'reading' };
+  return enabled ? countOf(view, linked, connection) : { status: 'reading' };
 }
 
 /** Follows the object while this view shows it; the returned function lets go. */

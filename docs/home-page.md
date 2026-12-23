@@ -83,8 +83,28 @@ nothing to draw and more pages behind it is not an all-clear: the panel walks on
 draws its own line (its `signed-out` panel placed and allowed here), and kept where it cannot. Its reminders (a token or a subscription
 about to end) always stay: nobody else says them.
 
+The notices of Warden about a ferret are lines of Agenda too, except about a ferret one of Warden own lines names (`NeedsSaid.about`): some
+have no flag behind them, and nobody else says them.
+
 ## Requests on opening
 
 The page must open in fewer than 38 requests. Panels of one plugin share reads: one `GET /v1/ferrets` per client (the list and the
 card; a reader that was told of a change never joins a read that began before it), one read per request kind (the Requests modal and the
 Asks panel), and the Agenda panel adds no read of the asks list it shares with the nav (it reads only when nobody has).
+
+## Known NOW, not just known
+
+A plain number in `useNeeds` means "this is all, and it is known now". Anything less sure is a `NeedsSaid` (`failed`, `reading`, `drawn`, `asks`):
+lines may stay on an old answer, the all-clear may not.
+
+- A kept copy (Device Sync `stale`) of `agenda:summary` with something in it is drawn and said as `{ drawn, reading }`; with nothing in it it is
+  reading (failed while the link is down). The store's own signal is `connection()`; a copy that stays stale on a live link has no other
+  signal than that, so it stays "reading", never 0 (the page's own "does not answer" note covers a link that never confirms).
+- A read that failed, also after a good one, is `{ failed, drawn }` until a good read comes (Agenda's ask list, each Asks request kind).
+- A store outlives the page: an answer read more than 10 s before this visit (`answeredNow`), or before the computer or tab came back
+  (`useReturnedAt`), is an old answer: the lines stand, the head hears "reading", and the place reads again (one conditional read).
+- "N more things wait for you" (Asks, Agenda off) is drawn only once every request kind and every other place has answered (or failed),
+  and takes off the asks they stand for (`NeedsSaid.asks`). `ferrets.home-parked` waits for Asks, so Asks never waits for it.
+- A ferret parked on the person that no other line names gets a line from Ferrets (`home-parked`, after the asks): with Agenda on only
+  those without an ask on the owner; with Agenda off only while Asks says a sure 0.
+- Warden draws its machine-own notices and tasks; its approval about a ferret ("Move Zoe to Claude 2?", type `permission`) is Agenda's line, with Answer.

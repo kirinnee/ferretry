@@ -72,6 +72,10 @@ const fallbackLine = (ferret: ListedFerret, title: string): string => {
   return folder === '' || folder === title ? word : `${word} · ${folder}`;
 };
 
+/** What a ferret parked on a person says it waits for, in the words the card uses ("Waits for you: you to approve"). */
+export const waitsWords = (ferret: ListedFerret): string =>
+  `Waits for you${ferret.waiting?.condition === undefined ? '' : `: ${ferret.waiting.condition}`}`;
+
 /** The one line under a ferret's title. `doing` is the last step read for it, when one was. */
 export function lineOf(
   ferret: ListedFerret,
@@ -81,8 +85,7 @@ export function lineOf(
 ): string {
   const asked = needing.get(ferret.id);
   if (asked !== undefined) return asked.ask.trim() === '' ? 'Asks you a question' : `Asks you: ${asked.ask.trim()}`;
-  if (parkedOnPerson(ferret))
-    return `Waits for you${ferret.waiting?.condition === undefined ? '' : `: ${ferret.waiting.condition}`}`;
+  if (parkedOnPerson(ferret)) return waitsWords(ferret);
   const wait = ferret.waiting;
   if (wait !== undefined && ferret.state !== 'stopped') {
     const peer = wait.peerName === undefined ? '' : ` for ${wait.peerName}`;

@@ -8,6 +8,7 @@ export interface ScriptedSync {
   readonly registered: string[];
   readonly put: (id: string, over?: Partial<ObjectView>) => void;
   readonly setMode: (mode: 'sync' | 'polled') => void;
+  readonly setConnection: (connection: 'connecting' | 'live' | 'offline') => void;
 }
 
 export function scriptedSync(): ScriptedSync {
@@ -15,11 +16,13 @@ export function scriptedSync(): ScriptedSync {
   const listeners = new Set<() => void>();
   const modeListeners = new Set<() => void>();
   let mode: 'sync' | 'polled' = 'sync';
+  let connection: 'connecting' | 'live' | 'offline' = 'live';
   const followed: string[] = [];
   const registered: string[] = [];
   const sync = {
     store: {
       get: (id: string) => views.get(id),
+      connection: () => connection,
       follow: (id: string) => {
         followed.push(id);
         return () => undefined;
@@ -53,6 +56,10 @@ export function scriptedSync(): ScriptedSync {
         more: false,
         ...over,
       });
+      for (const listener of listeners) listener();
+    },
+    setConnection: next => {
+      connection = next;
       for (const listener of listeners) listener();
     },
     setMode: next => {

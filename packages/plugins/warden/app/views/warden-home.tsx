@@ -19,7 +19,7 @@ import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { CircleHelp, HardDrive, ShieldAlert } from 'lucide-react';
 import { wardenFootFact, wardenHomeNeeds } from '../features/warden/warden-home-model.ts';
 import { type WardenHomeRead, useWardenHomeRead } from '../lib/warden-home-read.ts';
-import { wardenWaitingNotices } from '../features/warden/warden-status-model.ts';
+import { wardenNeedsYouFerrets, wardenWaitingNotices } from '../features/warden/warden-status-model.ts';
 
 /** Where the Warden page is: the shell's address for it, else the plain path. */
 function useWardenPageHref(daemon: string): string {
@@ -30,7 +30,8 @@ function useWardenPageHref(daemon: string): string {
  * What the Warden tells "Needs you": a plain number only when it is sure it is all and known now. An old answer (the newest polls failed) or
  * a status that left `notices` out (the daemon could not read them: unknown, never none) says `failed` beside what is drawn. `asks` is how many
  * open asks on the owner of a kind other than a notice (its machine-own `task`, "Disk is nearly full") the lines stand for, the ones behind
- * "N more" included, so the Asks card does not say them a second time.
+ * "N more" included, so the Asks card does not say them a second time; `about` names the ferrets the lines are about, so Agenda draws a notice
+ * of the Warden's about any OTHER ferret (a notice no flag stands behind, such as "it is not restarted any more") and no second copy.
  */
 export function wardenNeedsAnswer(read: WardenHomeRead, drawn: number): NeedsAnswer {
   if (read.kind === 'reading') return undefined;
@@ -38,12 +39,14 @@ export function wardenNeedsAnswer(read: WardenHomeRead, drawn: number): NeedsAns
   const asks = wardenWaitingNotices(read.status).length;
   const sure = read.newestFailed !== true && read.status.notices !== undefined;
   const checking = sure && read.checking === true;
-  if (sure && !checking && asks === 0) return drawn;
+  const about = wardenNeedsYouFerrets(read.status);
+  if (sure && !checking && asks === 0 && about.length === 0) return drawn;
   return {
     ...(sure ? {} : { failed: 'ferret checks' }),
     ...(checking ? { reading: true as const } : {}),
     drawn,
     ...(asks === 0 ? {} : { asks }),
+    ...(about.length === 0 ? {} : { about }),
   };
 }
 

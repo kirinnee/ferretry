@@ -42,6 +42,8 @@ export interface AskList {
   readonly total: number | undefined;
   /** A page is being read now. */
   readonly reading: boolean;
+  /** When a LIVE read of the machine last answered this list well (epoch ms); `undefined` if none has. The store outlives the page: a copy read hours ago is not "now". */
+  readonly readAt: number | undefined;
 }
 
 const NOTHING: AskList = {
@@ -53,6 +55,7 @@ const NOTHING: AskList = {
   failed: false,
   total: undefined,
   reading: false,
+  readAt: undefined,
 };
 
 /** The list a query holds before anything was read of it. */
@@ -139,7 +142,7 @@ export class AskStore {
           const now = this.list(daemon, query);
           // A `304` against a live list: what is held is what the machine says, so nothing is replaced and nothing redraws.
           if (unchanged && !now.held && now.next !== undefined && !now.failed)
-            return void this.#set(key, { ...now, reading: false });
+            return void this.#set(key, { ...now, reading: false, readAt: this.now() });
           if (page.reset === true) return void (await this.#reread(daemon, client, query, generation));
           this.#set(key, {
             rows: this.#visible(daemon, page.rows),
@@ -148,6 +151,7 @@ export class AskStore {
             savedAt: undefined,
             complete: page.next === null,
             failed: false,
+            readAt: this.now(),
             total: totalOf(page),
             reading: false,
           });
@@ -177,6 +181,7 @@ export class AskStore {
       savedAt: undefined,
       complete: page.next === null,
       failed: false,
+      readAt: this.now(),
       total: totalOf(page),
       reading: false,
     });
@@ -194,7 +199,13 @@ export class AskStore {
     await Promise.all(
       known.map(async ([key, { query }]) => {
         const before = this.#lists.get(key);
-        if (before === undefined || before.held || before.next === undefined) return;
+        if (before === undefined || before.held) return;
+        // A list that never answered (its first read failed) and that somebody shows is read as a first read: nothing else would,
+        // and "could not check" would stay for good after the computer came back.
+        if (before.next === undefined) {
+          if (this.#retained.has(key)) await this.read(daemon, client, query).catch(() => undefined);
+          return;
+        }
         try {
           let rows: readonly AskRow[] = [];
           let page = (await readAskPage(client, query)).page;
@@ -217,6 +228,7 @@ export class AskStore {
             savedAt: undefined,
             complete: next === null,
             failed: false,
+            readAt: this.now(),
             total,
             reading: false,
           });
@@ -273,6 +285,7 @@ export class AskStore {
         next: page.next,
         complete: page.next === null,
         failed: false,
+        readAt: this.now(),
         total: totalOf(page) ?? latest.total,
         reading: false,
       });
@@ -384,6 +397,7 @@ export class AskStore {
         failed: false,
         total: undefined,
         reading: this.list(daemon, query).reading,
+        readAt: undefined,
       });
     });
   }

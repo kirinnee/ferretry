@@ -4,8 +4,8 @@
  * answer the panel gives the page: reading, nothing, some, many, failed.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { NeedsBoard, useNeedsTotal } from '@ferretry/app';
+import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
+import { type NeedsAnswer, NeedsBoard, useNeedsTotal } from '@ferretry/app';
 import { ensureDom, interact as act, type Mounted } from '@ferretry/app/testing';
 import { createAgendaHomeNeedsPanel } from '../../../app/views/agenda-home-needs-panel.tsx';
 import { HOME_NEEDS_CAP, homeNeedLines, homeNeedsAnswer } from '../../../app/lib/home-needs.ts';
@@ -47,6 +47,8 @@ const draw = async (
     /** The later pages the machine serves, by cursor. */
     readonly pages?: Record<string, ReturnType<typeof page>>;
     readonly firstNext?: string;
+    /** What Warden's place on the page has said; `null` while it has said nothing. Absent: no Warden on the page. */
+    readonly warden?: NeedsAnswer | null;
   } = {},
 ) => {
   const world = askWorld({ '': page(rows, options.firstNext ?? null), ...options.pages });
@@ -67,7 +69,11 @@ const draw = async (
   await before?.(table);
   const Panel = createAgendaHomeNeedsPanel(table.runtime);
   mounted = await mountShell(
-    <NeedsBoard>
+    <NeedsBoard
+      {...(options.warden === undefined
+        ? {}
+        : { expected: new Map([['warden.warden-needs', options.warden ?? undefined]]) })}
+    >
       <Total />
       <Panel />
     </NeedsBoard>,
@@ -131,16 +137,67 @@ describe('the lines Agenda draws', () => {
   });
 });
 
+describe('Warden’s notices about a ferret', () => {
+  const stopped = (n: number, ferret: string) =>
+    row(n, {
+      title: `${name(ferret)} is not restarted any more`,
+      from: undefined,
+      type: 'notice',
+      raiser: 'warden',
+      about: { kind: 'ferret', ref: ferret },
+    });
+
+  it('are drawn, unless one of Warden’s own lines is about that ferret', () => {
+    const rows = [stopped(1, 'ferret-1'), stopped(2, 'ferret-2')];
+    expect(homeNeedLines(rows, name).map(line => line.title)).toHaveLength(2);
+    expect(
+      homeNeedLines(rows, name, { loginsDraws: false, wardenAbout: new Set(['ferret-1']) }).map(line => line.title),
+    ).toEqual(['Zoe is not restarted any more']);
+  });
+
+  it('wait for Warden’s word, and the page is not told "nothing" meanwhile', async () => {
+    const waiting = await draw([stopped(1, 'ferret-1')], undefined, undefined, { warden: null });
+    expect(waiting.titles()).toEqual([]);
+    expect(waiting.total()).toContain('reading');
+    await mounted?.unmount();
+    const said = await draw([stopped(1, 'ferret-1')], undefined, undefined, {
+      warden: { drawn: 1, about: ['ferret-1'] },
+    });
+    expect(said.titles()).toEqual([]);
+    await mounted?.unmount();
+    const none = await draw([stopped(1, 'ferret-1')], undefined, undefined, { warden: 0 });
+    expect(none.titles()).toEqual(['Ms-98 is not restarted any more']);
+    await mounted?.unmount();
+    const broken = await draw([stopped(1, 'ferret-1')], undefined, undefined, { warden: { failed: 'ferret checks' } });
+    expect(broken.titles()).toEqual(['Ms-98 is not restarted any more']);
+  });
+});
+
 describe('what the panel tells the page', () => {
   it('says nothing is known while only a held page is in hand, and failed when no live read came', () => {
     expect(homeNeedsAnswer({ held: true, failed: false, next: null }, 0)).toBeUndefined();
     expect(homeNeedsAnswer({ held: false, failed: false, next: undefined }, 0)).toBeUndefined();
-    expect(homeNeedsAnswer({ held: false, failed: true, next: undefined }, 0)).toEqual({ failed: 'questions' });
-    expect(homeNeedsAnswer({ held: true, failed: true, next: null }, 0)).toEqual({ failed: 'questions' });
+    expect(homeNeedsAnswer({ held: false, failed: true, next: undefined }, 0)).toEqual({
+      failed: 'questions',
+      drawn: 0,
+    });
+    expect(homeNeedsAnswer({ held: true, failed: true, next: null }, 0)).toEqual({ failed: 'questions', drawn: 0 });
+    // A read that failed AFTER a good one (a change was heard and its read failed) is never a plain 0: the lines stand, the word is failed.
+    expect(homeNeedsAnswer({ held: false, failed: true, next: null }, 0)).toEqual({ failed: 'questions', drawn: 0 });
+    expect(homeNeedsAnswer({ held: false, failed: true, next: null }, 2)).toEqual({ failed: 'questions', drawn: 2 });
+    // Lines kept while the list is read again from page one are an old answer.
+    expect(homeNeedsAnswer({ held: false, failed: false, next: 'p2' }, 1, 'running')).toEqual({
+      reading: true,
+      drawn: 1,
+    });
+    expect(homeNeedsAnswer({ held: false, failed: false, next: 'p2' }, 0, 'running')).toBeUndefined();
     expect(homeNeedsAnswer({ held: false, failed: false, next: null }, 3)).toBe(3);
     // Nothing drawn and more pages: reading while the walk goes on, failed when it ended short, 0 only at the real end.
     expect(homeNeedsAnswer({ held: false, failed: false, next: 'p2' }, 0)).toBeUndefined();
-    expect(homeNeedsAnswer({ held: false, failed: false, next: 'p2' }, 0, 'done')).toEqual({ failed: 'questions' });
+    expect(homeNeedsAnswer({ held: false, failed: false, next: 'p2' }, 0, 'done')).toEqual({
+      failed: 'questions',
+      drawn: 0,
+    });
     expect(homeNeedsAnswer({ held: false, failed: false, next: 'p2' }, 2, 'done')).toBe(2);
     expect(homeNeedsAnswer({ held: false, failed: false, next: null }, 0, 'done')).toBe(0);
   });
@@ -263,5 +320,162 @@ describe('the panel', () => {
     expect(listRequests(unread.table)).toBe(1);
     // It never asks for the ferret names itself, and a first page that draws a line walks no further.
     expect(unread.table.routes.filter(route => route === 'GET /v1/ferrets')).toHaveLength(0);
+  });
+});
+
+describe('what Warden draws and what it does not (round 4)', () => {
+  const warden = (n: number, over: Record<string, unknown>) =>
+    row(n, { from: undefined, raiser: 'warden', raisedBy: 'daemon', ...over });
+
+  it('leaves out Warden’s machine-own notices and tasks (Warden draws them) but draws its approval about a ferret, with Answer', () => {
+    const lines = homeNeedLines(
+      [
+        warden(1, { title: 'Disk is nearly full', type: 'task', about: { kind: 'machine' } }),
+        warden(2, { title: 'Held action', type: 'notice', about: { kind: 'machine' } }),
+        warden(3, { title: 'Move Zoe to Claude 2?', type: 'permission', about: { kind: 'ferret', ref: 'ferret-2' } }),
+      ],
+      name,
+      { loginsDraws: true },
+    );
+    expect(lines.map(line => [line.title, line.act, line.to])).toEqual([
+      ['Move Zoe to Claude 2?', 'Answer', { kind: 'ask', ferret: 'ferret-2', ask: 'A3' }],
+    ]);
+  });
+
+  it('cuts the approvals at four and says how many more wait', () => {
+    const lines = homeNeedLines(
+      Array.from({ length: 6 }, (_, at) =>
+        warden(at + 1, {
+          title: `Move ${String(at)}?`,
+          type: 'permission',
+          about: { kind: 'ferret', ref: 'ferret-1' },
+        }),
+      ),
+      name,
+    );
+    expect(lines).toHaveLength(HOME_NEEDS_CAP + 1);
+    expect(lines.at(-1)).toMatchObject({ title: '2 more approvals wait for you', act: 'Open Agenda' });
+  });
+
+  it('counts an approval of Warden’s on the page, and answers it from the line', async () => {
+    const view = await draw([
+      warden(1, { title: 'Move Zoe to Claude 2?', type: 'permission', about: { kind: 'ferret', ref: 'ferret-2' } }),
+    ]);
+    expect(view.titles()).toEqual(['Move Zoe to Claude 2?']);
+    expect(view.total()).toBe('1|read|');
+    await click(view.root, { text: 'Answer' });
+    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-2/A1`);
+  });
+});
+
+describe('a read that failed or never came is not an all-clear (round 4)', () => {
+  const refreshed = async (view: Awaited<ReturnType<typeof draw>>): Promise<void> => {
+    await act(
+      async () =>
+        void (await view.table.runtime.store.refresh(
+          view.table.runtime.connection.daemonId,
+          view.table.runtime.client,
+        )),
+    );
+    await settle();
+  };
+
+  it('a change was heard and the read of it failed: the word is failed, never 0', async () => {
+    let world!: ReturnType<typeof askWorld>;
+    const view = await draw([], w => {
+      world = w;
+    });
+    expect(view.total()).toBe('0|read|');
+    world.daemon.pages[''] = page([row(1, { from: 'ferret-1' })]);
+    world.daemon.refuse = 500;
+    await refreshed(view);
+    expect(view.total()).toBe('0|read|questions');
+  });
+
+  it('the first read failed and the computer is back: the list is read again, and the line comes', async () => {
+    let world!: ReturnType<typeof askWorld>;
+    const view = await draw([row(1, { from: 'ferret-1', title: 'Pick' })], w => {
+      world = w;
+      w.daemon.refuse = 500;
+    });
+    expect(view.total()).toBe('0|read|questions');
+    world.daemon.refuse = undefined;
+    await refreshed(view);
+    expect(view.titles()).toEqual(['Ms-98']);
+    expect(view.total()).toBe('1|read|');
+  });
+
+  it('a question found on page two stays while the list is read again from page one (same cursor), then is found again', async () => {
+    const noise = Array.from({ length: 25 }, (_, at) => row(at + 1, { from: 'ferret-1', waiting: 'ferret' }));
+    let world!: ReturnType<typeof askWorld>;
+    const view = await draw(
+      noise,
+      w => {
+        world = w;
+      },
+      undefined,
+      { firstNext: 'p2', pages: { p2: page([row(90, { title: 'Pick a size', from: 'ferret-2' })]) } },
+    );
+    await settle();
+    expect(view.titles()).toEqual(['Zoe']);
+    expect(view.total()).toBe('1|read|');
+    // Any row of page one changes, its cursor does not: the needs-you hook and the badge read page one again.
+    world.daemon.pages[''] = page(
+      [{ ...(noise[0] as (typeof noise)[number]), title: 'reworded' }, ...noise.slice(1)],
+      'p2',
+    );
+    await act(
+      async () =>
+        void (await view.table.runtime.store.read(
+          view.table.runtime.connection.daemonId,
+          view.table.runtime.client,
+          ME_QUERY,
+        )),
+    );
+    // While it is walked again the line stands, as an old answer: not final, and never gone.
+    expect(view.titles()).toEqual(['Zoe']);
+    await settle();
+    expect(view.titles()).toEqual(['Zoe']);
+    expect(view.total()).toBe('1|read|');
+  });
+});
+
+describe('an answer kept from an earlier visit is not "now" (round 4)', () => {
+  it('lines stand and the head hears reading until the read of this visit is in', async () => {
+    const start = Date.now();
+    let world!: ReturnType<typeof askWorld>;
+    const view = await draw(
+      [row(1, { title: 'Pick a colour', from: 'ferret-1' })],
+      w => {
+        world = w;
+      },
+      async table => {
+        // The store read it an hour ago, and the machine does not answer this time.
+        await table.runtime.store.read(table.runtime.connection.daemonId, table.runtime.client, ME_QUERY);
+        setSystemTime(new Date(start + 60 * 60_000));
+        world.daemon.hang = true;
+      },
+    );
+    try {
+      expect(view.titles()).toEqual(['Ms-98']);
+      expect(view.total()).toBe('1|reading|');
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  it('a read within a few seconds counts as now: no second read, a plain number', async () => {
+    const view = await draw([row(1, { title: 'Pick a colour', from: 'ferret-1' })], undefined, async table => {
+      await table.runtime.store.read(table.runtime.connection.daemonId, table.runtime.client, ME_QUERY);
+    });
+    expect(view.total()).toBe('1|read|');
+    expect(listRequests(view.table)).toBe(1);
+  });
+
+  it('says so in the answer: a number from an old read is reading with its lines', () => {
+    const list = { held: false, failed: false, next: null };
+    expect(homeNeedsAnswer(list, 2, 'idle', true)).toBe(2);
+    expect(homeNeedsAnswer(list, 2, 'idle', false)).toEqual({ reading: true, drawn: 2 });
+    expect(homeNeedsAnswer(list, 0, 'idle', false)).toEqual({ reading: true, drawn: 0 });
   });
 });

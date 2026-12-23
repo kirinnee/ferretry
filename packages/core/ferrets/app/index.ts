@@ -76,6 +76,7 @@ export default provideToShell(
         files: panel('files', 'createFilesPanel', client),
         instructions: panel('instructions', 'createInstructionsPanel', client),
         'home-ferrets': panel('home', 'createHomeFerretsPanel', client),
+        'home-parked': panel('home', 'createHomeParkedPanel', client),
         'needs-you': notDrawnPerDaemon,
       },
     }),

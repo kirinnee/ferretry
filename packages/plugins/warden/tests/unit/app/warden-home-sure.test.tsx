@@ -243,3 +243,14 @@ describe('a Warden answer from before the page was left or hidden', () => {
     }
   });
 });
+
+describe('which ferrets the Warden’s lines are about', () => {
+  it('says every one of them, so Agenda leaves out its second copy', () => {
+    const status = {
+      ...wardenStatus({}),
+      notices: [],
+      flags: [wardenFlag({ ferret: 'a' }), wardenFlag({ ferret: 'b' })],
+    };
+    expect(wardenNeedsAnswer({ kind: 'ok', status }, 2)).toMatchObject({ drawn: 2, about: ['a', 'b'] });
+  });
+});
