@@ -76,7 +76,8 @@ export function createCallBoard(voiceMode: VoiceModeStore): CallBoard {
   const readings = new Map<string, CallReading>();
   const holders = new Map<string, number>();
   const names = new Map<string, string>();
-  const reads = new Map<string, number>();
+  const issued = new Map<string, number>();
+  const landed = new Map<string, number>();
   const listeners = new Set<() => void>();
   let live: LiveCall | undefined;
   let ended: LiveCall | undefined;
@@ -103,13 +104,15 @@ export function createCallBoard(voiceMode: VoiceModeStore): CallBoard {
     for (const id of older) voiceMode.end(id);
     tell();
   };
-  /** One read of the ferret's name; of several in flight only the newest lands, so an old answer never undoes a rename. */
+  /** One read of the ferret's name. Replies may come in any order: the newest one that arrives wins. */
   const readName = async (ferretId: string, client: CallClient, signal?: AbortSignal): Promise<void> => {
     if (client.call === undefined) return;
-    const mine = (reads.get(ferretId) ?? 0) + 1;
-    reads.set(ferretId, mine);
+    const mine = (issued.get(ferretId) ?? 0) + 1;
+    issued.set(ferretId, mine);
     const facts = await readCallNameFacts({ call: client.call }, ferretId, signal);
-    if (facts === undefined || signal?.aborted === true || reads.get(ferretId) !== mine) return;
+    // A reply older than one that already landed never undoes it; a newer read that was cancelled or failed never blocks this one.
+    if (facts === undefined || signal?.aborted === true || mine < (landed.get(ferretId) ?? 0)) return;
+    landed.set(ferretId, mine);
     const name = callNameOf(ferretId, facts);
     if (names.get(ferretId) === name) return;
     names.set(ferretId, name);

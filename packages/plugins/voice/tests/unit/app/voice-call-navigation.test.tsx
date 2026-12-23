@@ -80,7 +80,7 @@ const rig = () => {
   const ferrets = new Map<string, Record<string, unknown>>();
   const changes = new Set<(change: { ferret: string; generation: number }) => void>();
   /** What the page asked for ferret reads: whether each was quiet, and the ones held open until their signal aborts. */
-  const nameReads = { quiet: [] as boolean[], hold: false, parked: 0, started: 0 };
+  const nameReads = { quiet: [] as boolean[], hold: false, parked: 0, started: 0, release: [] as (() => void)[] };
   const client = {
     call: async (
       route: string,
@@ -91,12 +91,16 @@ const rig = () => {
         if (nameReads.hold) {
           nameReads.parked += 1;
           nameReads.started += 1;
-          await new Promise<never>((_resolve, reject) =>
+          await new Promise<void>((resolve, reject) => {
+            nameReads.release.push(() => {
+              nameReads.parked -= 1;
+              resolve();
+            });
             request?.signal?.addEventListener('abort', () => {
               nameReads.parked -= 1;
               reject(new Error('aborted'));
-            }),
-          );
+            });
+          });
         }
         const facts = ferrets.get(request?.params?.['ferretId'] ?? '');
         if (facts === undefined) throw new Error('no such ferret');
@@ -1049,5 +1053,26 @@ describe('the call’s name reads are the page’s own', () => {
     expect(r.nameReads.parked).toBe(0);
     await clockWait(120_000);
     expect(r.nameReads.started).toBe(1);
+  });
+});
+
+describe('a name read that outlives its follower', () => {
+  const REAL = 'mwbn0003-5e55c4ee';
+  test('still names the ended bar: a cancelled newer read never blocks an older one that finishes', async () => {
+    const r = rig();
+    r.ferrets.set(REAL, { name: 'jaydin', title: 'Fix the call bar', state: 'working' });
+    r.nameReads.hold = true;
+    mounted = await mount(r.app(REAL));
+    await interact(() => r.store.start(REAL, 'desk'));
+    await settle();
+    expect(r.nameReads.parked).toBe(2);
+    await mounted.render(r.app(null));
+    await interact(() => r.store.end(REAL, 'The machine went away.'));
+    await settle();
+    // The follower's own read was cancelled; the page's first read is still out.
+    expect(r.nameReads.parked).toBe(1);
+    await interact(() => r.nameReads.release[0]?.());
+    await settle();
+    expect(q(`[data-call-ended="${REAL}"] .fy-call-bar__name`)?.textContent).toBe('Jaydin');
   });
 });
