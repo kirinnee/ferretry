@@ -116,6 +116,36 @@ describe('the pack folds a running ferret that did not move zero times', () => {
     await restarted.analyze(root, () => true);
     expect(restarted.folded).toBe(1);
   });
+
+  test('a pack of many running ferrets, each lane shown in fewer pieces than it keeps, folds none of them again when the clock moves', async () => {
+    const random = seeded(9);
+    const members: Member[] = Array.from({ length: 12 }, (_, n) => {
+      const events = script(random, 0, 1_500);
+      return {
+        id: n === 0 ? 'lead' : `child${String(n)}`,
+        ...(n === 0 ? {} : { parent: 'lead' }),
+        born: 0,
+        events,
+        visible: events.length - 40,
+        state: 'working',
+        stateAt: 10,
+      } as Member;
+    });
+    const clock = { now: T0 + 400_000_000 };
+    const { pack } = stack(TimePackAnalyzer, members, clock);
+    const look = async (): Promise<number> => {
+      const answer = await pack.analyze(root, () => true);
+      const fresh = stack(TimePackAnalyzer, members, clock).pack;
+      expect(JSON.stringify(answer)).toBe(JSON.stringify(await fresh.analyze(root, () => true)));
+      return pack.folded;
+    };
+    const first = await look();
+    expect(first).toBeGreaterThan(0);
+    for (const move of [1, 1_000, 600_000, 1_000, -2_000]) {
+      clock.now += move;
+      expect(await look()).toBe(first);
+    }
+  });
 });
 
 describe('what a kept lane was made from', () => {
