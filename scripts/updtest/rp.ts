@@ -6,7 +6,7 @@
  */
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { startProxy, tokHash, type Seen } from './rp-proxy.ts';
+import { proxyStats, startProxy, tokHash, type Seen } from './rp-proxy.ts';
 import { BIN, HOME, PROJ, USER_HOME, call, fy, prepWorld, say, sleep, startDaemon, stopDaemon } from './lib.ts';
 
 const TREE = process.env.UT_TREE_KEY ?? 'f5-base';
@@ -445,6 +445,26 @@ if (ROWS.includes('r8')) {
   out(`  message after Restart CLI: replies ${before} -> ${count(mid)}; reports seen for it: [${(await arrived(mid)).note}]`);
   proxyOff();
 }
+// ================= x: does every Codex ferret report? N starts, with or without a config write just before
+if (ROWS.includes('x')) {
+  out('\n=== ROW X: repeated Codex ferret starts, reports per ferret');
+  await stopDaemon('SIGTERM');
+  const ux = await startDaemon('rpx', TREE);
+  proxyOn();
+  out(`  daemon ready=${ux.ready}; waiting 14 s`);
+  await sleep(14_000);
+  const n = Number(process.env.UT_XN ?? '6');
+  for (let k = 1; k <= n; k++) {
+    if (process.env.UT_XPUT === '1') await setMode(k % 2 === 0 ? 'skip' : 'auto');
+    const id = await startCodex(`X${k}`, 'hi');
+    for (let i = 0; i < 40 && !transcript(id).includes('SYNTHETIC-REPLY'); i++) await sleep(1000);
+    await sleep(6000);
+    const r = await arrived(id);
+    out(`  ferret ${k}: reply ${transcript(id).includes('SYNTHETIC-REPLY')}; ${homeInPane(id)}; reports [${r.note}]; proxy: ${proxyStats.conns} connections, ${proxyStats.unparsedFirst} unparsed, ${proxyStats.nonHook} other requests`);
+  }
+  proxyOff();
+}
+
 out('\nRP DONE');
 model.stop(true);
 proxyOff();

@@ -13,6 +13,7 @@ type Conn = { up: { write(d: Uint8Array | string): number; end(): void } | undef
 
 export const tokHash = (token: string): string => createHash('sha256').update(token).digest('hex').slice(0, 8);
 
+export const proxyStats = { conns: 0, unparsedFirst: 0, nonHook: 0 };
 export function startProxy(home: string): { seen: Seen[]; mute(on: boolean): void; stop(): void } {
   const front = join(home, 'run/fyd.sock');
   const real = join(home, 'run/fyd-real.sock');
@@ -24,6 +25,7 @@ export function startProxy(home: string): { seen: Seen[]; mute(on: boolean): voi
     unix: front,
     socket: {
       open(s) {
+        proxyStats.conns++;
         const c: Conn = { up: undefined, pre: [], reqs: [], open: undefined, closed: false };
         s.data = c;
         void Bun.connect<undefined>({
@@ -50,6 +52,7 @@ export function startProxy(home: string): { seen: Seen[]; mute(on: boolean): voi
         const c = s.data;
         const text = Buffer.from(d).toString('latin1');
         const first = /^(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS) (\S+) HTTP\/1\.[01]/.exec(text);
+        if (first === null && c.reqs.length === 0) proxyStats.unparsedFirst++;
         if (first !== null) {
           const path = first[2] ?? '';
           const hook = path.startsWith('/v1/ferrets/hook-event');
@@ -60,6 +63,7 @@ export function startProxy(home: string): { seen: Seen[]; mute(on: boolean): voi
             seen.push(entry);
             c.open = entry;
           }
+          if (!hook) proxyStats.nonHook++;
           c.reqs.push({ hook, entry });
         }
         if (c.open !== undefined && c.open.kind === '?') {
