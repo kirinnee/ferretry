@@ -83,7 +83,7 @@ describe('Paint, the paper', () => {
     expect(cards).toContain('border-color: transparent');
     expect(cards).not.toMatch(/border(-width)?:\s*\S*px/u);
     // the plain control edge is the floor under the brush; the grain tile lies only on that edge layer (border-box), never on the fill
-    expect(cards).toContain('linear-gradient(var(--pp-base), var(--pp-base)) border-box');
+    expect(cards).toContain('linear-gradient(var(--border-strong), var(--border-strong)) border-box');
     expect(cards).toMatch(/var\(--pp-grain\) 0 0 \/ 256px border-box/u);
     expect(cards).not.toMatch(/var\(--pp-(?:grain|mottle)\)[^,]*padding-box/u);
     // a disabled card and a disabled or busy button get no paint, and the pills are not in this block at all

@@ -353,7 +353,6 @@
 [data-style='paint']
 :is(.fy-cc__card, .fy-cl__list):not([aria-disabled='true']):where(:not([data-swatch]:not([data-style='paint']) *)) {
   --pp-fill: linear-gradient(var(--surface-2), var(--surface-2));
-  --pp-base: var(--border-strong);
   background:
     var(--pp-fill) padding-box,
     var(--pp-bt) 0 0 / 100% var(--pp-ew) no-repeat border-box,
@@ -361,7 +360,7 @@
     var(--pp-bl) 0 0 / var(--pp-ew) 100% no-repeat border-box,
     var(--pp-br) 100% 0 / var(--pp-ew) 100% no-repeat border-box,
     var(--pp-grain) 0 0 / 256px border-box,
-    linear-gradient(var(--pp-base), var(--pp-base)) border-box;
+    linear-gradient(var(--border-strong), var(--border-strong)) border-box;
   background-blend-mode: normal, normal, normal, normal, normal, overlay, normal;
   border-color: transparent;
   border-radius: var(--pp-cut-lg);
@@ -375,18 +374,25 @@
     :not([data-swatch]:not([data-style='paint']) *)
   ) {
   --pp-fill: linear-gradient(var(--accent-soft), var(--accent-soft));
-  --pp-base: var(--accent);
+  background:
+    var(--pp-fill) padding-box,
+    var(--pp-bt) 0 0 / 100% var(--pp-ew) no-repeat border-box,
+    var(--pp-bb) 0 100% / 100% var(--pp-ew) no-repeat border-box,
+    var(--pp-bl) 0 0 / var(--pp-ew) 100% no-repeat border-box,
+    var(--pp-br) 100% 0 / var(--pp-ew) 100% no-repeat border-box,
+    var(--pp-grain) 0 0 / 256px border-box,
+    linear-gradient(var(--accent), var(--accent)) border-box;
+  background-blend-mode: normal, normal, normal, normal, normal, overlay, normal;
 }
 
 /* THE MAIN BUTTON: its own colour under the words, the paper's grain only in a rim of 5px round it. Hover keeps its colour change
-   (`--pp-btn` follows it); a disabled one, a busy one and a keyboard ring are untouched. */
+   (its rim colour follows it); a disabled one, a busy one and a keyboard ring are untouched. */
 [data-style='paint']
   .fy-spf__footer
   .kt-btn[data-variant='primary']:not(:disabled, [aria-disabled='true']):where(
     :not([data-swatch]:not([data-style='paint']) *)
   ) {
-  --pp-btn: var(--accent);
-  background-image: linear-gradient(var(--pp-btn), var(--pp-btn)), var(--pp-grain);
+  background-image: linear-gradient(var(--accent), var(--accent)), var(--pp-grain);
   background-position:
     50% 50%,
     0 0;
@@ -401,7 +407,7 @@
   .kt-btn[data-variant='primary']:not(:disabled, [aria-disabled='true']):hover:where(
     :not([data-swatch]:not([data-style='paint']) *)
   ) {
-  --pp-btn: var(--accent-strong);
+  background-image: linear-gradient(var(--accent-strong), var(--accent-strong)), var(--pp-grain);
 }
 
 /* THE PROGRESS BAR: the filled steps carry the grain (they hold no words); the unfilled ones stay the plain hairline colour. */
