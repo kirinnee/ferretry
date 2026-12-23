@@ -585,6 +585,62 @@ describe('the reply voice: a load that is overtaken', () => {
     expect(threads.map(thread => thread.terminated)).toEqual([true, true, false]);
   });
 
+  test('a Cancel in the same moment as Install, after an earlier Remove, deletes nothing of the working voice', async () => {
+    const { engine, files } = await ready();
+    await engine.remove();
+    await engine.install();
+    await engine.settled();
+    const pressed = engine.install();
+    const view = await engine.cancelInstall();
+    await pressed;
+    expect(files.held.size).toBe(CATALOG.length);
+    expect(view).toMatchObject({ state: 'ready' });
+  });
+
+  test('a Cancel while Install still waits for a Remove ends as cancelled, and the Remove goes on', async () => {
+    const { engine, files } = await ready();
+    const gate = Promise.withResolvers<void>();
+    const remove = files.remove.bind(files);
+    files.remove = async file => {
+      await gate.promise;
+      await remove(file);
+    };
+    const removing = engine.remove();
+    await engine.install();
+    const cancelled = engine.cancelInstall();
+    gate.resolve();
+    await removing;
+    expect(await cancelled).toMatchObject({ state: 'failed', failure: { code: 'cancelled' } });
+    expect(files.held.size).toBe(0);
+  });
+
+  test('a Cancel while the proof lets go of its voice is still a Cancel: what the Install saved is deleted', async () => {
+    const { engine, files, threads, hold } = build();
+    const loads = Promise.withResolvers<void>();
+    hold.gate = loads.promise;
+    await engine.install();
+    const until = async (seen: () => boolean): Promise<void> => {
+      for (let turn = 0; turn < 200 && !seen(); turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    };
+    await until(() => threads.length === 1);
+    const thread = threads[0] as FakeThread;
+    const ends = Promise.withResolvers<void>();
+    const terminate = thread.terminate.bind(thread);
+    let ending = false;
+    thread.terminate = async () => {
+      ending = true;
+      await ends.promise;
+      await terminate();
+    };
+    loads.resolve();
+    await until(() => ending);
+    expect(ending).toBe(true);
+    const cancelled = engine.cancelInstall();
+    ends.resolve();
+    expect(await cancelled).toMatchObject({ state: 'failed', failure: { code: 'cancelled' } });
+    expect(files.held.size).toBe(0);
+  });
+
   test('an overtaken load that never lands holds the next one only until its limit', async () => {
     const { engine, threads, hold, timers } = await held();
     void engine.speak('One.').catch(() => undefined);
@@ -627,10 +683,15 @@ describe('the reply voice: a load that is overtaken', () => {
     await flush();
     await engine.unload();
     const waiting = engine.warm();
-    await engine.unload();
+    let gone = false;
+    const again = engine.unload().then(() => {
+      gone = true;
+    });
     await flush();
     expect(threads).toHaveLength(2);
+    expect(gone).toBe(false); // its caller may delete files the ending voice still has open
     hold.release?.();
+    await again;
     await waiting;
     expect(threads.map(thread => thread.terminated)).toEqual([true, true, false]);
   });

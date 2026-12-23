@@ -109,6 +109,8 @@ export interface ReplySpeakerApi {
   view(): Promise<{ readonly state: ReplyVoiceView['state'] | 'absent' }>;
   /** `early`: a call is only opening, so nothing is loaded while an Install runs. */
   warm(when?: { readonly early: true }): Promise<void>;
+  /** Resolves once a voice that is still freeing its model is gone, so the next load begins at once. Absent: nothing is ever freed. */
+  freed?(): Promise<void>;
   /**
    * Keeps the voice in memory until the returned function is called (a voice stream that asked for it is open). Absent: the voice
    * is a service with nothing to keep. Calling the release twice is the same as once.

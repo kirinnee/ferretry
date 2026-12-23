@@ -1019,7 +1019,10 @@ export class SpeechEngine implements VoiceEngineApi {
         this.removals -= 1;
       }
     })();
-    this.removing = Promise.allSettled([this.removing, gone]);
+    const over: Promise<unknown> = Promise.allSettled([this.removing, gone]).then(() => {
+      if (this.removing === over) this.removing = undefined;
+    });
+    this.removing = over;
     await gone;
     this.selfTest = undefined;
     this.failure = undefined;
