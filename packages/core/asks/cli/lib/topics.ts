@@ -276,10 +276,17 @@ export class TopicsController {
       { etag, item, ...(stillTrue.length === 0 ? {} : { stillTrue }) },
       file,
     );
-    const result = await this.#sendItem('PUT /v1/agendas/:id', written, { id });
+    const result = await this.#sendItem('PUT /v1/agendas/:id', written, { id }).catch((error: unknown) => {
+      // An ask of an older kind (a choice, a yes-or-no …) is not an agenda: it is never written as an item.
+      if (error instanceof Error && /not found/iu.test(error.message) && !/older than this fy/u.test(error.message))
+        throw new Error(`${id} is not an agenda, so it cannot be written as an item: make a new item with \`fy agenda add --file f\` and close this one`);
+      throw error;
+    });
     this.#put(id, result);
     if (result.hadTicked !== undefined && result.hadTicked.length > 0)
-      this.io.success(`he had ticked: ${result.hadTicked.map(words => `«${words}»`).join(', ')} (now taken out)`);
+      this.io.success(`he had ticked: ${result.hadTicked.map(words => `«${words}»`).join(', ')} (no longer ticked: taken out or reworded)`);
+    if (result.detailChanged !== undefined && result.detailChanged.length > 0)
+      this.io.success(`his tick stays on a step whose detail changed: ${result.detailChanged.map(words => `«${words}»`).join(', ')}`);
   }
 
   /**
@@ -318,6 +325,7 @@ export class TopicsController {
     readonly topic?: string;
     readonly changed?: boolean;
     readonly hadTicked?: readonly string[];
+    readonly detailChanged?: readonly string[];
   }> {
     try {
       return (await this.#send(route, body, params)) as never;
@@ -403,8 +411,8 @@ const ITEM_HELP =
 export function ticksComment(page: ItemPage): readonly string[] {
   const steps = page.steps ?? [];
   if (steps.length === 0) return [];
-  const done = steps.filter(step => page.ticks.done[step.id] !== undefined).map(step => step.id);
-  const open = steps.filter(step => page.ticks.done[step.id] === undefined).map(step => step.id);
+  const done = steps.filter(step => Object.hasOwn(page.ticks.done, step.id)).map(step => step.id);
+  const open = steps.filter(step => !Object.hasOwn(page.ticks.done, step.id)).map(step => step.id);
   return [
     `His ticks, round ${page.ticks.round}: done ${done.length === 0 ? 'none' : done.join(', ')}; open ${open.length === 0 ? 'none' : open.join(', ')}.`,
   ];
