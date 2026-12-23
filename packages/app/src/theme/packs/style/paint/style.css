@@ -407,10 +407,10 @@
 [data-style='paint'] .code-block:where(:not([data-swatch]:not([data-style='paint']) *)) {
   --pp-fill: linear-gradient(var(--code-bg), var(--code-bg));
 }
-/* The code box shows the whole brush edge too: its border takes the edge's width and the code's padding (and the language label's place) gives the same width back, so the box is as big as before and the code does not move. The hypermedia theme sets the box's border width on `.fy-hm .dh-doc .code-block`, hence the longer selector (it also sets the box's own border colour, which would otherwise show as a plain line over the brush). Its background is the four strips over a plain colour: the full-size 30% ink layer and the one-colour gradient of the shared edge cost about 2 ms a frame at 6x slower on 30 big boxes (+2.0 to +2.45 against the 1px box, control -0.10; the light form is 2.3 under the 1px box). */
+/* The code box shows the whole brush edge too: its border takes the edge's width and the code's padding (and the language label's place) gives the same width back, so the box is as big as before and the code does not move. The hypermedia theme sets the box's border width on `.fy-hm .dh-doc .code-block`, hence the longer selector (it also sets the box's own border colour: the theme's would show as a plain line over the brush, so it is the brush's ink at 30%, which closes the ring all round and the corners like the sheet's, without any layer as large as the box). Its background is the four strips over a plain colour: the full-size 30% ink layer and the one-colour gradient of the shared edge cost about 2 ms a frame at 6x slower on 30 big boxes (+2.0 to +2.45 against the 1px box, control -0.10; the light form is 2.3 under the 1px box). */
 [data-style='paint'] .fy-hm .dh-doc .code-block:where(:not([data-swatch]:not([data-style='paint']) *)) {
   border-width: var(--pp-ew);
-  border-color: transparent;
+  border-color: color-mix(in srgb, var(--pp-ink) 30%, transparent);
   background:
     var(--pp-bt) 0 0 / 100% var(--pp-ew) no-repeat border-box,
     var(--pp-bb) 0 100% / 100% var(--pp-ew) no-repeat border-box,
