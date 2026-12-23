@@ -154,8 +154,7 @@ out(`  passkey list (what the machine says to P2's device is not read by the hos
 
 if (process.env.UT_ONLY === 'pair') {
   const w1 = Math.max(0, p1At + WAIT_MIN * 60_000 - Date.now());
-  out(`
-######## UT_ONLY=pair: waiting ${Math.round(w1 / 1000)} s so P1 (old address) is back after its window is over …`);
+  out(`\n######## UT_ONLY=pair: waiting ${Math.round(w1 / 1000)} s so P1 (old address) is back after its window is over`);
   await sleep(w1);
   await p1.reload().catch(() => undefined);
   await sleep(8000);
@@ -163,7 +162,7 @@ if (process.env.UT_ONLY === 'pair') {
   await press(p1, /unlock/i, '7b OLD address late: pressed Unlock', 'G2-old-address-late-unlock');
   await press(p1, /add a passkey/i, '7c OLD address late: pressed Add a passkey', 'G3-old-address-late-add');
   const w7 = fy(TREE, ['passkey', 'window', p1Dev?.id ?? '']);
-  out(`  [7d] `fy passkey window <P1>` -> ${w7.code}: ${(w7.out + w7.err).replace(/s+/g, ' ').slice(0, 300)}`);
+  out(`  [7d] fy passkey window P1 -> ${w7.code}: ${(w7.out + w7.err).replace(/\s+/g, " ").slice(0, 300)}`);
   await p1.reload().catch(() => undefined);
   await sleep(8000);
   await press(p1, /unlock/i, '7e OLD address after the window was reopened: pressed Unlock', 'G4-old-address-reopened-unlock');
