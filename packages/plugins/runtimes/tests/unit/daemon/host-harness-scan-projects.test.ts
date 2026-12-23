@@ -75,6 +75,82 @@ describe('project instructions hints', () => {
   });
 });
 
+describe('files an import leaves in the home', () => {
+  const scan = async (folders: Readonly<Record<string, readonly string[]>>, linked: readonly string[] = []) => {
+    const opened: string[] = [];
+    const files: HostFiles = {
+      readText: async path => {
+        opened.push(path);
+        return undefined;
+      },
+      readBytes: async () => undefined,
+      stat: async () => undefined,
+      lstat: async path => {
+        if (linked.includes(path)) return { kind: 'link', size: 0 };
+        if (Object.hasOwn(folders, path) || path === '/home/.claude') return { kind: 'directory', size: 0 };
+        return path.endsWith('.md') && !path.includes('CLAUDE') ? { kind: 'file', size: 9 } : undefined;
+      },
+      list: async path => folders[path],
+    };
+    const scanner = new HostHarnessScanner({
+      kits: () => IMPORT_KITS,
+      userHome: '/home',
+      files,
+      commands: { resolve: () => undefined },
+      logins: fakeLogins([]),
+      maxDocumentBytes: 4096,
+    });
+    return { left: (await scanner.scan())[0]?.leftBehind?.map(({ what }) => what), opened };
+  };
+
+  it('counts files at any depth, and neither a folder that looks like one nor a link that cannot be one', async () => {
+    const { left } = await scan(
+      {
+        '/home/.claude/commands': ['a', 'folder.md', 'logo.png', 'ship.md'],
+        '/home/.claude/commands/a': ['b'],
+        '/home/.claude/commands/a/b': ['deep.md'],
+        '/home/.claude/commands/folder.md': [],
+        '/home/.claude/agents': [],
+      },
+      ['/home/.claude/commands/logo.png'],
+    );
+    expect(left).toEqual(['Your own commands (2)']);
+  });
+
+  it.each([
+    ['a file', 'ship.md'],
+    ['a folder', 'git'],
+  ])('a folder that holds only a link to %s is named without a number, never as empty', async (_what, name) => {
+    const { left } = await scan({ '/home/.claude/commands': [name], '/home/.claude/agents': [] }, [
+      `/home/.claude/commands/${name}`,
+    ]);
+    expect(left).toEqual(['Your own commands']);
+  });
+
+  it('gives a huge folder no number instead of holding up the scan', async () => {
+    const { left } = await scan({
+      '/home/.claude/commands': Array.from({ length: 2_001 }, (_, index) => `c${String(index)}.md`),
+      '/home/.claude/agents': [],
+    });
+    expect(left).toEqual(['Your own commands']);
+  });
+
+  it('counts the .md files of the folder and its subfolders by name, and opens none', async () => {
+    const { left, opened } = await scan({
+      '/home/.claude/commands': ['ship.md', 'notes.txt', 'git'],
+      '/home/.claude/commands/git': ['sync.md', 'tidy.md'],
+      '/home/.claude/agents': [],
+    });
+    expect(left).toEqual(['Your own commands (3)']);
+    expect(opened.some(path => path.includes('/commands'))).toBe(false);
+  });
+
+  it('names a folder that is a link without a count, and never follows it', async () => {
+    const { left } = await scan({}, ['/home/.claude/agents']);
+    expect(left).toEqual(['Helper agents']);
+  });
+});
+
 describe('MCP commands the scan may not look at', () => {
   const claudeJson = JSON.stringify({
     mcpServers: {
