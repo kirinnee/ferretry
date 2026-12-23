@@ -121,8 +121,11 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
   private set nativeFailure(reason: string | undefined) {
     this.nativeReason = reason;
     this.nativeCause = 'start';
+    this.nativeError = undefined;
   }
   private nativeReason: string | undefined;
+  /** What the load behind {@link nativeFailure} threw, for a proof that met the slower engine in its place: whose fault it was is read from it. */
+  private nativeError: unknown;
   private nativeCause: 'start' | 'stopped' = 'start';
   /** Why the fast engine would not start during the Install that is running now: only the failure detail of THAT Install reads it. */
   private nativeUnavailable: string | undefined;
@@ -423,8 +426,13 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
       dropWasm: async () => {
         for (const file of this.wasmOnly) await files.remove(file);
       },
+    }).catch((error: unknown) => {
+      // An engine that worked stays given up only when it was at fault itself; a Cancel, or anything else, leaves it to be tried at its next use.
+      if (worked === 'native') this.nativeFailure = signal.aborted ? undefined : this.nativeUnavailable;
+      throw error;
     });
     if (result.kept !== undefined) {
+      this.nativeFailure = undefined; // what the failed proof noted against it is taken back: it is judged again at its next use
       throwIfCancelled(signal);
       this.parts.log.warn('voice.reply.install_failed', { code: 'load_failed', reason: result.kept });
       this.cancelNote = 'The last Install did not finish: the voice you already had was kept.';
@@ -470,7 +478,9 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
       if (kind === 'native') await this.unload();
       const loaded = await this.ensureLoaded();
       if (kind === 'native' && loaded.kind !== 'native')
-        throw new NativeUnavailable(this.nativeFailure ?? 'the native engine did not start');
+        throw new NativeUnavailable(this.nativeFailure ?? 'the native engine did not start', {
+          cause: this.nativeError,
+        });
       const spoken = await this.speakOn(loaded, TEST_LINE);
       const audioMs = (spoken.samples.length / 16_000) * 1000;
       this.selfTest = {
@@ -632,6 +642,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
         // A host that STOPPED (a crash, a deadline) is given another start at the next use, until it has stopped too often in a row.
         if (wasStopped(error) && this.nativeFailure === undefined) throw error;
         this.nativeFailure ??= reasonFor(error);
+        this.nativeError = error;
         this.parts.log.warn('voice.reply.native_failed', { reason: this.nativeFailure });
         if (!(await this.has(this.catalog))) throw error;
       }

@@ -225,8 +225,11 @@ export class SpeechEngine implements VoiceEngineApi {
   private set nativeFailure(reason: string | undefined) {
     this.nativeReason = reason;
     this.nativeCause = 'start';
+    this.nativeError = undefined;
   }
   private nativeReason: string | undefined;
+  /** What the load behind {@link nativeFailure} threw, for a proof that met the slower engine in its place: whose fault it was is read from it. */
+  private nativeError: unknown;
   private nativeCause: 'start' | 'stopped' = 'start';
   /** Why Google's engine is not what runs, once this process saw it fail (said once here and once in the log); forgotten at a restart or a new Install. */
   private get googleFailure(): string | undefined {
@@ -836,8 +839,13 @@ export class SpeechEngine implements VoiceEngineApi {
       dropWasm: async () => {
         for (const file of this.wasmOnly) await files.remove(file);
       },
+    }).catch((error: unknown) => {
+      // An engine that worked stays given up only when it was at fault itself; a Cancel, or anything else, leaves it to be tried at its next use.
+      if (worked === 'native') this.nativeFailure = signal.aborted ? undefined : this.nativeUnavailable;
+      throw error;
     });
     if (result.kept !== undefined) {
+      this.nativeFailure = undefined; // what the failed proof noted against it is taken back: it is judged again at its next use
       throwIfCancelled(signal);
       // The Install's own handler says it beside the engine, which stays ready.
       throw new VoiceEngineError('load_failed', SENTENCES.load_failed, { cause: new Error(result.kept) });
@@ -987,6 +995,7 @@ export class SpeechEngine implements VoiceEngineApi {
       if (kind !== 'wasm' && loadedAt.kind !== kind)
         throw new NativeUnavailable(
           (kind === 'google' ? this.googleFailure : this.nativeFailure) ?? `the ${kind} engine did not start`,
+          kind === 'native' ? { cause: this.nativeError } : undefined,
         );
       const decodeMs = (await this.transcribeOn(loadedAt, new Float32Array(SPEECH_SAMPLE_RATE))).decodeMs;
       this.selfTest = { loadMs: loadedAt.loadMs, decodeMs, memoryMb: loadedAt.memoryMb };
@@ -1333,6 +1342,7 @@ export class SpeechEngine implements VoiceEngineApi {
         // A host that STOPPED (a crash, a deadline) is given another start at the next use, until it has stopped too often in a row.
         if (wasStopped(error) && this.nativeFailure === undefined) throw error;
         this.nativeFailure ??= reasonFor(error);
+        this.nativeError = error;
         this.parts.log.warn('voice.engine.native_failed', { reason: this.nativeFailure });
         if (!(await this.has(this.catalog))) throw error;
       }
