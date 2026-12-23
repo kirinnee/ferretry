@@ -1,4 +1,4 @@
-import type { RaiseInput } from '@ferretry/core-asks/contract/v2';
+import { clipAtWord, type RaiseInput } from '@ferretry/core-asks/contract/v2';
 import { PLUGIN_TRUST_SENTENCE } from '../../contract/index.ts';
 import type { FileStat } from './diff.ts';
 import { revealInvisible } from './source-checks.ts';
@@ -75,13 +75,18 @@ const statLines = (stat: readonly FileStat[]): string =>
 
 /** Where a ferret's name is shown, or the plain truth that the writer is not known. */
 const writer = (facts: ReviewFacts): string =>
-  facts.changedBy === undefined ? 'someone with access to the folder (not known)' : `the ferret ${facts.changedBy}`;
+  facts.changedBy === undefined ? 'someone with access to the folder (not known)' : `the ferret \`${facts.changedBy}\``;
 
+/** The author's version text, for one line of the notice: no line break and no backtick of theirs can shape it. */
+const versionText = (version: string): string => clipAtWord(oneLine(version.replaceAll('`', '')), 40);
+
+/** Which plugin this is, in one line: its id, its version and what it replaces. */
+const pluginLine = (facts: ReviewFacts): string =>
+  `Plugin \`${facts.id}\`${facts.version === undefined ? '' : ` ${versionText(facts.version)}`}${facts.replaces === undefined ? ', new' : `, replaces ${versionText(facts.replaces)}`}`;
+
+/** "Approve the plugin <id>?": the id is cut at a word so the title is at most 50 characters; the version and what it replaces are in the details. */
 export function reviewTitle(facts: ReviewFacts): string {
-  const name = facts.version === undefined ? facts.id : `${facts.id} ${facts.version}`;
-  return facts.replaces === undefined
-    ? `Approve the new plugin ${name}?`
-    : `Approve plugin ${name} (replaces ${facts.replaces})?`;
+  return `Approve the plugin ${clipAtWord(facts.id, 28)}?`;
 }
 
 /** The one agenda ask for a waiting plugin version: what changed first, then the hook points, then every changed line. */
@@ -90,6 +95,7 @@ export function reviewAsk(facts: ReviewFacts): RaiseInput {
   const head = [
     ...(facts.loadsCodeAtRunTime ? [RED_FLAG] : []),
     ...(facts.programs.length > 0 ? [RED_PROGRAMS] : []),
+    `${pluginLine(facts)}.`,
     facts.refusal === undefined
       ? `## What changed\nThe author's own words, shown as plain text (nothing in it is a heading or a list of this review):\n${facts.whatChanged === undefined ? '_the author did not say_' : revealInvisible(fenced(facts.whatChanged, 'text'))}`
       : `## Why it cannot be reviewed yet\n${oneLine(facts.refusal)}`,
@@ -116,10 +122,7 @@ export function reviewAsk(facts: ReviewFacts): RaiseInput {
   return {
     kind: 'task',
     title: reviewTitle(facts),
-    why: `${writer(facts)} saved a ${facts.replaces === undefined ? 'new plugin' : 'new version'}. Until you say yes, ${facts.replaces === undefined ? 'it does not run' : `${facts.replaces} keeps running`}.${facts.whatChanged === undefined ? '' : ` ${oneLine(facts.whatChanged)}`}`.slice(
-      0,
-      2000,
-    ),
+    why: `${facts.changedBy === undefined ? 'Someone' : 'A ferret'} saved ${facts.replaces === undefined ? 'a new plugin' : 'a new version'}. ${facts.replaces === undefined ? 'It does not run' : 'The old version keeps running'} until you approve.\n- ${pluginLine(facts)}`,
     howToResolve:
       'Open Settings › Plugins, read the diff and press Approve (it asks for your passkey). A ferret cannot approve.',
     context: `${prefix}${fenced(diff, 'diff')}`,

@@ -478,7 +478,7 @@ export interface WardenRuntimeState {
  * The Warden's own memory of the sessions it revived (`revive.ts`). Each part is optional and defaulted on
  * read, so a document written before auto-revive existed reads as "never revived anything".
  */
-const ReviveStateSchema = z.object({
+export const ReviveStateSchema = z.object({
   sessions: z
     .record(
       z.string(),

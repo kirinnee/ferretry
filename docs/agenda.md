@@ -69,6 +69,35 @@ Nothing is stored twice: every place reads what the daemon already holds.
   A machine without the search (a 404, or an older search refusing `v`) says "Update its daemon"; any other refusal shows the
   daemon's own sentence.
 
+## An open ask
+
+An agenda is a smaller view of a conversation (the owner, 2026-12-23), so an open ask (`agenda/:ferret/:ask`) is its words over **that
+ferret's real message box**, never over a text box of its own. One column, always in this order:
+
+1. **Its short topic and an X.** Two lines at most; a tap on a longer title shows the whole of it. The X goes back to where the ask was opened: the
+   ferret's chat, else the Agenda. Under the title only a state that matters (snoozed until, answered): never who asks, since when or its number (the owner, 2026-12-23).
+2. **What this is about**, **Background** (closed when it is long) and **Where we are**.
+3. **What I need from you**: the ask, then **its options below it**, each with what it means and the recommended one marked with its
+   reason. Under them, quiet: **Skip** (go on, it stays open), one **Later** menu (1 hour, 4 hours, tomorrow) and
+   **Not needed** (close it without an answer).
+4. The ferret's further tabs, closed until opened.
+
+- **Every part has a quiet Ask**: it puts a one-line quote of that part into the message box.
+- **A message sent from there is an ordinary message** in the conversation that names the ask (`[re ^A3 …]`); the ask stays open. The box says so: a
+  small chip with the topic, which can be taken off for one plain message. Words
+  typed before an option or Not needed is pressed go with that answer. A question is answered by Send itself.
+- **Skip sends nothing** and leaves the words in the box. **Not needed asks once more** ("Close it without an answer?") and sends nothing
+  before that second press; a rewrite of the item takes the question away.
+- **The title is the item's `--title`**, and its one-line ask opens "What I need from you". An item with no title of its own shows the
+  ask as its title.
+- A part another plugin owns (an approval, a sign-in, a secret) stands in the place of the options, drawn by that plugin.
+- **Words that quote a part are a question** (that is what Ask writes): Send sends them as a message and the item stays open, also where Send is
+  otherwise the answer. "It is my answer" beside the box says otherwise.
+- An answer is words only: with a file or a place in the box the page says so and sends nothing. An agenda round's pick carries no
+  words either: with words in the box the page says so and offers "pick without them".
+- With no message box to draw (the machine's own ask, a stopped ferret), an answer that needs words has a small box of its own. **A
+  secret has no message box beside it**: a password typed there would go to the ferret as a message.
+
 ## Requests
 
 **A Request is an agenda that blocks work: only the owner can unblock it, so it carries a clock and a default.** It is not a third object, and it is
@@ -747,9 +776,14 @@ hit on one, open the **Inbox** item, never a `/session/<id>` page.
   already have; it is not an extra privilege, and the owner-only `GET` stays the only route that lists the board.
 - **Ping decides the buzz.** A Warden notice buzzes the phone exactly when its request says `ping` (urgency `NOTICE_BUZZ_URGENCY`, which Access buzzes from, once per ask, so an in-place re-word never buzzes again); without `ping` it is quiet. The orphans list, the stuck-queue list and the unsent-message list never ping: a ferret’s lead is told instead (`warden/daemon/lib/lead.ts`: its parent, else that parent’s parent while the parent has finished, one message per episode, one Activity entry), and the list holds only what has no lead above it, so the owner reads it silently. A ferret’s first Warden notification of an episode pings; a second one for the same ferret is listed quietly. The orphans list is raised again only when a task joins it.
 - **One item per cause.** The same `sourceRef` refreshes in place:
-  - `warden:auto-move-failed` — "N ferrets could not be moved", listing each (up to 12, then "…and N more."). A
-    ferret that stops, is gone, or moved to another login drops off; the item resolves when the list is empty. A
-    stopped ferret is never added.
+  - `warden:auto-move-failed` — the ONE notice of every ferret that waits for a login or could not be moved: "Willow is
+    waiting for its login" (one), "3 ferrets are waiting for a login" (several; "could not switch logins" only when ALL
+    failed for another reason). The second line says what is true: "Nothing to do. It goes on Thu, Dec 24, 10:00 AM PST."
+    when the Warden resumes it itself, "Start it again after …" when it does not. One point per ferret (name, its login,
+    why, when it goes on, the command when another login can take it now), whole ferrets up to the cap, then "…and N more.".
+    A ferret that stops, is gone, runs again after its limit reset, or moved to another login drops off; the item resolves
+    when the list is empty. A stopped ferret is never added. A ferret has no notice of its own beside it. Old per-ferret
+    notices (`f.<ferret>.warden-auto-move*`) are closed by the Warden at start and with every pass (`old-notices.ts`).
   - `warden:orphans` — one item naming the tasks that have nobody working on them, titled "A task has nobody working on it"
     (or "N tasks have nobody working on them"), one plain line per task: "&B1 Fix simcha Loge 502 is waiting in
     Review/CI, but no ferret is assigned, so nothing will happen to it." A task leaves it when someone takes it. The
@@ -795,8 +829,8 @@ hit on one, open the **Inbox** item, never a `/session/<id>` page.
   and `list()`. Only notice-type items belong here; gate items and Not-good follow-ups never do. A Warden notice
   about a sub-ferret with no owner home reaches it through `AgendaService` (home rule, step 4).
 - **The open view of "could not be moved".** One place lists the ferrets: each with its reason and its action. A
-  ferret mid-turn says "Wait for it to finish its turn"; one no login can take says "Wait for a login to reset"
-  (the reason names when, if known); one a login can take shows a command that runs, `fy migrate <id> -a <login>`,
+  ferret mid-turn says "It can switch when its turn ends"; one no login can take says when it goes on, or when to
+  start it again; one a login can take shows a command that runs, `fy move <id> -a <login>`,
   with the login the Warden's own auto-migrate would pick (the most headroom first). The command stays on one line,
   copy button at the right edge. The Why, Context and What-I-need blocks do not repeat the list.
 - **Migration.** On first start after this shipped, the daemon folds the old per-ferret notices (`warden-auto-move`,
@@ -875,7 +909,7 @@ fy agenda add "Please review the held change to warden.yaml" --kind todo --title
 A held edit no longer waits for a ferret to tell the owner. The daemon raises ONE Request per held edit
 (`packages/core/kernel/host/config/held-requests.ts`) at boot and each time a file's state moves to held:
 
-- **What the Request says.** "Held change to <file>", the daemon's own sentences for what it loosens ("raises the limit
+- **What the Request says.** "Allow a change to <file>?" (the file's last part), the daemon's own sentences for what it loosens ("raises the limit
   from 5 to 50"), and who made it. Never file text. A sentence is bounded to one safe line and a sentence that looks like it
   carries a credential is replaced by a line that names none; some sentences do carry a name a ferret chose (a proxy
   address, a login or shell name), which is why the filter exists, not a promise that every word is fixed. Many sentences carry
@@ -914,7 +948,8 @@ A held edit no longer waits for a ferret to tell the owner. The daemon raises ON
   sweep matches the key by its prefix and keeps the latest. The ferret is told "The owner has been asked" only when that is true.
 - **THE ASK APPROVES NOTHING.** Answering the agenda item never confirms or discards. The Requests screen shows an entry for
   the held change: **Allow** calls `POST /v1/config/confirm` and **Refuse** calls `POST /v1/config/discard`, so Allow gets
-  exactly the Gate check and `loosen-config` passkey Settings › Files gets. A stale etag says the change moved and reads again.
+  exactly the Gate check and `loosen-config` passkey Settings › Files gets. The entry asks for that passkey
+  itself, right after the press and before anything is sent: a background view's client never raises the prompt. A stale etag says the change moved and reads again.
   An agent credential confirms and discards nothing, and no route takes an Asks answer to either.
 - **When Asks is off,** nothing is raised, and a ferret's `config_write` answer keeps telling it to ask the owner itself.
 

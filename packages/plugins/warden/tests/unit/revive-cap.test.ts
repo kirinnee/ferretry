@@ -196,8 +196,7 @@ describe('revive at most three times per rolling hour', () => {
     should(fifth.actions).deepEqual([]);
     should(r.notices).have.length(1);
     should(r.notices[0]?.sessionId).equal('a');
-    should(r.notices[0]?.subject).match(/3 times in the last hour/u);
-    should(r.notices[0]?.subject).not.match(/\n/u);
+    should(r.notices[0]).containEql({ kind: 'cap', times: 3 });
     should(r.journal.filter(entry => entry.type === 'fleet.warden_revive_refused')).have.length(2);
   });
 

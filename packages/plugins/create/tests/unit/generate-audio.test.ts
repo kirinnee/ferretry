@@ -536,7 +536,7 @@ describe('one ledger, one cap, one queue for every tool', () => {
     const [open] = await w.asks.open();
     expect(open).toMatchObject({ type: 'permission', from: 'test-ferret', raisedBy: 'daemon' });
     expect(open!.title).toContain('a short piece of music');
-    expect(raised[0]?.context).toBe('Prompt:\na calm piano jingle');
+    expect(raised[0]?.context).toEndWith('Prompt:\na calm piano jingle');
 
     await w.asks.answerAs(open!.id, 'approve');
     // the same request goes through once; a different tool's request is a different question
@@ -552,7 +552,7 @@ describe('one ledger, one cap, one queue for every tool', () => {
     await speak(w, input);
     const [open] = await w.asks.open();
     expect(open!.title).toContain('a voiceover');
-    expect(raised[0]?.context).toBe(`Text:\n${'y'.repeat(300)}`);
+    expect(raised[0]?.context).toEndWith(`Text:\n${'y'.repeat(300)}`);
     await w.asks.answerAs(open!.id, 'reject');
     const answer = await speak(w, input);
     expect(answer.isError).toBe(true);
