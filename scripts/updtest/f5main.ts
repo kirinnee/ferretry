@@ -94,6 +94,38 @@ const press = async (page: Page, re: RegExp, label: string, shotName: string): P
 const devList = async (): Promise<{ name?: string; id?: string }[]> => (((await call('GET', '/v1/pair/devices')).json as { devices?: { name?: string; id?: string }[] })?.devices ?? []);
 const devicesNow = async (label: string): Promise<void> => { out(`  [${label}] the machine lists devices: ${JSON.stringify((await devList()).map(x => `${x.name}`))}`); };
 
+// ===== UT_ONLY=fypair: the link `fy pair --phone` prints, opened at the NEW address, with the CLI kept running as a person would
+if (process.env.UT_ONLY === 'fypair') {
+  delete process.env.UT_PREVIEW;
+  useBuild(cbVar);
+  const upF = await startDaemon('f5m-fypair', TREE);
+  out(`\n######## fypair: NORMAL build alone on :7457, ready=${upF.ready}`);
+  const pF = await newDevice(NEW, 'phone', 'PF');
+  const child = Bun.spawn([join(cbVar, 'fy'), 'pair', '--phone'], { env: { ...process.env, PATH: `${BIN}:/usr/bin:/bin`, HOME: join(U, 'userhome'), FY_HOME: process.env.UT_HOME ?? join(U, 'home'), FY_URL: 'http://127.0.0.1:7457', FY_RELAY_DIRECTORY_ORIGIN: 'off', LANG: 'C.UTF-8' } as Record<string, string>, stdout: 'pipe', stderr: 'pipe' });
+  let seen = '';
+  const reader = child.stdout.getReader();
+  const until = Date.now() + 20_000;
+  while (Date.now() < until && !/#v1[^\s]*/.test(seen)) { const { value, done } = await Promise.race([reader.read(), sleep(3000).then(() => ({ value: undefined, done: false }))]); if (done) break; if (value !== undefined) seen += new TextDecoder().decode(value); }
+  const m = seen.match(/https?:\/\/\S+#(v1[^\s]*)/);
+  out(`  the CLI printed (link hidden): ${seen.replace(/\s+/g, ' ').replace(/#v1\S*/g, '#<link>').slice(0, 500)}`);
+  if (m !== null) {
+    await pF.goto(`${NEW}/pair`);
+    await pF.evaluate(h => { window.location.hash = h; }, m[1] as string);
+    await sleep(1500);
+    await look(pF, 'F1 the `fy pair --phone` link opened at the NEW address', 'H1-fypair-link');
+    const cb = pF.getByRole('button', { name: 'Connect', exact: true });
+    if ((await cb.count()) > 0) { await cb.click().catch(() => undefined); await sleep(7000); await look(pF, 'F2 after Connect', 'H2-fypair-connected'); }
+    let off = false; try { await pF.locator('[data-first-passkey-offer]').waitFor({ timeout: 8000 }); off = true; } catch { /* no */ }
+    out(`  F3 offered a passkey at once: ${off}`);
+    if (off) await press(pF, /add a passkey now/i, 'F4 pressed Add a passkey now', 'H3-fypair-passkey');
+  } else out('  no link in the CLI output');
+  child.kill();
+  out(`\npage console problems (${logs.length}): ${logs.slice(0, 12).join(' | ')}`);
+  await browser.close();
+  await stopDaemon('SIGTERM').catch(() => undefined);
+  site.stop();
+  throw new Error('FYPAIR DONE');
+}
 // ===== A: the TEST build, phone P1 paired at the OLD address
 out(`\n######## A: TEST build on :7457; phone P1 at the OLD address ${OLD}`);
 process.env.UT_PREVIEW = '1';
