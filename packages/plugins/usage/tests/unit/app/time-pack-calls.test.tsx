@@ -18,13 +18,15 @@ const pause = (ms: number) => interact(() => new Promise(resolve => setTimeout(r
 const sectionOf = (container: HTMLElement) => container.querySelector('[data-fold="pack-command-tree"]') as HTMLElement;
 
 /** The pack page of a ferret with helpers, its command tree section still closed. */
-async function packPage(answer: () => unknown) {
+async function packPage(answer: () => unknown, pollMs?: number) {
   const client = fakeClient({
     'GET /v1/ferrets/:ferretId/time': () => ({ ...timeAnalysis(), helpers: 5 }),
     'GET /v1/ferrets/:ferretId/time/pack': () => timePack(),
     'GET /v1/ferrets/:ferretId/time/pack/calls': answer,
   });
-  const view = await mount(<TimePanel client={client} subject={FERRET} />);
+  const view = await mount(
+    <TimePanel client={client} subject={FERRET} {...(pollMs === undefined ? {} : { pollMs })} />,
+  );
   await pause(20);
   const pack = [...view.container.querySelectorAll('[role="radio"], button')].find(each => each.textContent === 'Pack');
   await interact(() => (pack as HTMLElement).click());
@@ -34,6 +36,23 @@ async function packPage(answer: () => unknown) {
 }
 
 describe('usage#0 Time: the command tree over the pack', () => {
+  it('keeps the last good tree when a later read fails, and says since when', async () => {
+    let asks = 0;
+    const { view } = await packPage(() => {
+      asks += 1;
+      if (asks > 1) throw new DaemonCallError(500, 'broken', 'the daemon could not add the commands up');
+      return timePackCalls();
+    }, 30);
+    await openSection(view.container, 'pack-command-tree');
+    await pause(200);
+    expect(asks).toBeGreaterThan(1);
+    const section = sectionOf(view.container);
+    expect(section.textContent).toContain('Type checks');
+    expect(section.querySelector('[data-time-stale]')?.textContent).toMatch(/^Not updated since \d{1,2}:\d{2} [AP]M$/);
+    expect(section.querySelector('[role="alert"]')).toBeNull();
+    await view.unmount();
+  });
+
   it('starts closed and reads nothing; open, it reads once and draws the same tree as one ferret’s', async () => {
     const { view, reads } = await packPage(() => timePackCalls());
     const section = sectionOf(view.container);
