@@ -48,6 +48,8 @@ const PUBLISHED = {
   ANTHROPIC_DEFAULT_OPUS_MODEL: 'glm-5.3',
   ANTHROPIC_DEFAULT_SONNET_MODEL: 'glm-5.3',
   ANTHROPIC_DEFAULT_HAIKU_MODEL: 'glm-5.3-flash',
+  // The catalogs built into the release pin no such slot.
+  CLAUDE_CODE_SUBAGENT_MODEL: 'glm-5.3-flash',
 };
 
 /** The models another company's login has, whatever the release or the published catalog says of the first one. */
@@ -64,6 +66,8 @@ const modelsOf = (env: Record<string, string> | undefined) =>
 const COMPANIES = {
   glm: { preset: 'zai-glm', address: ADDRESS },
   other: { preset: 'other-key', address: 'https://other.example.test/anthropic' },
+  /** A model server on this computer: what it has is known at once, from itself. */
+  local: { preset: 'local-key', address: 'http://localhost:11434' },
 };
 type Company = keyof typeof COMPANIES | 'none';
 
@@ -81,9 +85,21 @@ const sourcesWith = (zai: ModelCatalog) => {
       models: [{ ...best, id: 'other-1', label: 'Other 1', default: true }],
     },
   };
+  const local = {
+    ...zai,
+    id: 'local',
+    label: 'Local',
+    detect: 'ollama',
+    claude: {
+      ...zai.claude,
+      tiers: undefined,
+      models: ['here-1', 'here-2'].map(id => ({ ...best, id, label: id, default: id === 'here-1' })),
+    },
+  };
   return ModelCatalogSourcesSchema.parse({
-    catalogs: { zai, other },
+    catalogs: { zai, other, local },
     presets: [
+      { id: 'local-key', catalog: 'local', variables },
       { id: 'zai-glm', catalog: 'zai', variables },
       { id: 'other-key', catalog: 'other', variables },
     ],
@@ -107,7 +123,11 @@ function catalogs() {
       },
     });
   return {
-    published: sourcesWith({ ...zai, origin: 'published' }),
+    published: sourcesWith({
+      ...zai,
+      origin: 'published',
+      claude: { ...claude, tiers: { ...claude.tiers, subagent: 'glm-5.3-flash' } },
+    }),
     builtIn: release(claude.models),
     /** A release that does not know the model the logins run on. */
     unaware: release(claude.models.filter(model => model !== best)),
@@ -169,6 +189,19 @@ async function computer() {
     );
   };
   setLogins({ glm: 'glm', own: 'glm' });
+  /** The catalogs Logins answers now, with what the model server on this computer said it has. */
+  const answers = (catalogs: keyof typeof known, installed: readonly string[] = ['here-1', 'here-2']): void => {
+    const ollama = {
+      provider: 'ollama',
+      baseUrl: COMPANIES.local.address,
+      state: 'found',
+      models: installed.map(id => ({ id, label: id })),
+      checkedAt: clock.now(),
+      message: 'Found them.',
+      pullCommand: 'ollama pull here-1',
+    };
+    logins.setModelSources(ModelCatalogSourcesSchema.parse({ ...known[catalogs], local: { ollama } }));
+  };
   const silent = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
   /** Every job run and publish that began, so a test goes on only once all of them have ended. */
   const begun = new Set<Promise<unknown>>();
@@ -298,7 +331,13 @@ async function computer() {
     rows,
     /** Logins has read the published catalog and says so, and all that sets off ends. */
     publishedRead: async (): Promise<void> => {
-      logins.setModelSources(known.published);
+      answers('published');
+      host.emit(ModelsChanged, {});
+      await quiet();
+    },
+    /** The model server on this computer has these models now, and all that sets off ends. */
+    installedNow: async (...installed: string[]): Promise<void> => {
+      answers('builtIn', installed);
       host.emit(ModelsChanged, {});
       await quiet();
     },
@@ -326,7 +365,7 @@ async function computer() {
     },
     /** The daemon starts again on the same home, where Logins answers the release's own catalogs until it has read the published one. */
     restart: async (release: 'builtIn' | 'unaware' | 'none' = 'builtIn'): Promise<void> => {
-      logins.setModelSources(known[release]);
+      answers(release);
       hosts.splice(hosts.indexOf(host), 1);
       host = await host.restart();
       hosts.push(host);
@@ -485,6 +524,12 @@ const CHANGED: Record<
       it.settings.env.ANTHROPIC_DEFAULT_OPUS_MODEL = 'glm-5.3-flash';
     },
     models: { ...PUBLISHED, ANTHROPIC_DEFAULT_OPUS_MODEL: 'glm-5.3-flash' },
+  },
+  'its settings name another model for a slot only the published catalog has': {
+    change: it => {
+      it.settings.env.CLAUDE_CODE_SUBAGENT_MODEL = 'glm-5.3';
+    },
+    models: { ...PUBLISHED, CLAUDE_CODE_SUBAGENT_MODEL: 'glm-5.3' },
   },
   'it is new': {
     change: it => {
@@ -702,6 +747,22 @@ test('a release that does not know the model a login runs on does not take its r
   await it.pass(3_000);
   expect(await offered()).toEqual({ rows: [true, true], wrapperRefuses: false });
   expect((await it.start('glm')).env).toMatchObject(PUBLISHED);
+});
+
+test('a model that left the model server on this computer is gone at once, also in the first moment', async () => {
+  const it = await usedComputer(used => used.setLogins({ glm: 'glm', own: 'glm', here: 'local' }));
+  const refusal = async () => ({
+    row: (await it.rows()).find(row => row.displayName === 'here')?.available,
+    wrapperRefuses: (await it.wrapper('here')).includes('here-1 is no longer offered'),
+  });
+  expect((await it.start('here')).env).toMatchObject({ ANTHROPIC_MODEL: 'here-1' });
+  await it.restart();
+  await it.begin();
+  expect(await refusal()).toEqual({ row: true, wrapperRefuses: false });
+
+  await it.installedNow('here-2');
+
+  expect(await refusal()).toEqual({ row: false, wrapperRefuses: true });
 });
 
 test('a start beside a publish has one row whole, the old one or the new one', async () => {
