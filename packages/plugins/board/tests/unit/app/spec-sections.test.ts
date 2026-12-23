@@ -82,16 +82,29 @@ const keeper = (): ReadKeeper & { readonly map: Map<string, string> } => {
 };
 
 describe('the title', () => {
-  it('is left out of every place when there is exactly one, so a new title does not make every section new', () => {
-    const diff = diffSections('# Kettle\n\nBoils.\n\n## Lid\n\nRound.\n', '# Pot\n\nBoils.\n\n## Lid\n\nRound.\n');
-    expect(diff.sections.every(section => section.change === 'same')).toBe(true);
+  it('is left out of every place when there is exactly one, so a new title does not make every section new, but it is still a change', () => {
+    const diff = diffSections('# Keep the old button\n\nBoils.\n\n## Lid\n\nRound.\n', '# Remove the old button\n\nBoils.\n\n## Lid\n\nRound.\n');
+    expect(diff.sections.map(section => section.change)).toEqual(['changed', 'same', 'same']);
+    expect(diff.removed).toEqual([]);
+  });
+  it('decides "exactly one title" for both texts together: a second title on one side only changes nothing else', () => {
+    const was = '# Kettle\n\nBoils.\n\n## Lid\n\nRound.\n';
+    const diff = diffSections(was, `${was}\n# Notes\n\nWords.\n`);
+    expect(diff.sections.map(section => [section.heading, section.change])).toEqual([
+      ['Kettle', 'same'],
+      ['Lid', 'same'],
+      ['Notes', 'new'],
+    ]);
     expect(diff.removed).toEqual([]);
   });
   it('keeps two titles in the path, so the sections under them stay apart', () => {
     const was = '# A\n\n## Files\n\nx\n\n# B\n\n## Files\n\ny\n';
-    expect(
-      diffSections(was, '# A\n\n## Files\n\ny\n\n# B\n\n## Files\n\ny\n').sections.map(section => section.change),
-    ).toEqual(['same', 'changed', 'same', 'same']);
+    expect(diffSections(was, '# A\n\n## Files\n\ny\n\n# B\n\n## Files\n\ny\n').sections.map(section => section.change)).toEqual([
+      'same',
+      'changed',
+      'same',
+      'same',
+    ]);
   });
 });
 
