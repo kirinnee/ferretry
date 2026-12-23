@@ -736,6 +736,8 @@ export class FerretsService
   private remote: BoundRemote | undefined;
   /** The line a start waits in while the machine holds starts (bound once by the start-queue feature; absent: starts are refused as before). */
   private line: StartLine | undefined;
+  /** Decisions this process made for waiting starts. A rebuilt line has none: its launch facts must be checked now. */
+  private readonly queuedDecisions = new Set<FerretId>();
 
   constructor(
     private readonly registry: FerretRegistry,
@@ -830,6 +832,7 @@ export class FerretsService
     } catch {
       result = failed('failed', DETACHED_LAUNCH_FAILED);
     }
+    this.queuedDecisions.delete(id);
     // A start that did not go on leaves a `starting` record with no pane: settle it as a detached start's failure is.
     if (!result.ok) await this.finishDetached(id, Promise.resolve(result));
     await line.finish(id);
@@ -1232,9 +1235,10 @@ export class FerretsService
       async () => {
         // A parent always makes this a helper, including when the request says lead.
         const role = request.parent !== undefined ? 'helper' : (request.role ?? 'lead');
-        // A released start was decided when it queued (its lead's limit counted it then); asking again would count it twice.
+        // Only a start decided by THIS process may reuse that decision (and the takers' in-memory launch facts).
+        // A restored start goes through the same decision path, including its refusal sentence, before it launches.
         const decided =
-          admission.released !== undefined
+          admission.released !== undefined && this.queuedDecisions.has(id)
             ? { decision: { allow: true } as HookDecision, request, notice: admission.released.notice }
             : await decideStart(
                 this.ports.decide.bind(this.ports),
@@ -1407,6 +1411,7 @@ export class FerretsService
         queuedOf(record.name, request, origin, admission, waitingFor, this.ports.now(), notice),
       );
       await this.ports.history?.(record.id, 'start.queued', { waitingFor });
+      this.queuedDecisions.add(record.id);
       return ok(record.id);
     } catch {
       await line.finish(record.id);
@@ -1484,6 +1489,7 @@ export class FerretsService
     const record = this.registry.get(ferret);
     if (record === undefined) return;
     // A ferret still waiting in the start line leaves it first: nothing was launched, and its request is not kept.
+    this.queuedDecisions.delete(ferret);
     if (this.line?.cancel(ferret) !== undefined) await this.line.finish(ferret);
     // The cause is on disk BEFORE anything is stopped; a stop always happens (no cause kept: the journal says so).
     const said = reason?.trim() || DEFAULT_STOP_REASON;
