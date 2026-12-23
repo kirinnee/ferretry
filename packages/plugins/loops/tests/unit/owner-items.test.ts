@@ -47,13 +47,19 @@ describe('the owner items: a watch waiting for approval', () => {
     expect(r.itemsList()[0]?.closed).toEqual({ reason: 'approved' });
   });
 
-  test('a stop closes it as withdrawn and tells nobody: the stop itself already told the lead, once', async () => {
+  test('a stop closes it as withdrawn: the stop already told the lead, so only a creator who is not the lead is told, once', async () => {
     const r = withWatch();
     await r.items.reconcile();
     r.world.watches.set('F12', watchFacts({ state: 'stopped' }));
     await r.items.reconcile();
+    await r.items.reconcile();
     expect(r.itemsList()[0]?.closed).toEqual({ reason: 'withdrawn' });
-    expect(r.told).toHaveLength(0);
+    expect(r.told.map(t => t.ferret)).toEqual(['fy-maker']);
+    const own = withWatch({ creator: 'fy-lead' });
+    await own.items.reconcile();
+    own.world.watches.set('F12', watchFacts({ state: 'stopped', creator: 'fy-lead' }));
+    await own.items.reconcile();
+    expect(own.told).toHaveLength(0);
   });
 
   test('a new digest is a new item: the old one is closed as superseded, the new one raised', async () => {
@@ -256,6 +262,12 @@ describe('the owner items: the lead’s folder has three states', () => {
       [watchAskKey('F12', DIGEST, 2), 'open'],
     ]);
     expect(loopsAskCardOf(watchAskKey('F12', DIGEST, 2))).toMatchObject({ kind: 'watch', digest: DIGEST, time: 2 });
+    // what the lead was told follows the state NOW: approved, it runs; never "asked again" for a watch that already stands approved
+    expect(r.told.length).toBeGreaterThan(0);
+    for (const each of r.told) {
+      expect(each.message).toContain('approved');
+      expect(each.message).not.toContain('asked');
+    }
   });
 
   test('a digest the owner dismissed does not come back as a new item either', async () => {
@@ -313,13 +325,13 @@ describe('the owner items: a stopped loop that ends in other ways', () => {
     ] as const) {
       const r = withHeld();
       await r.items.reconcile();
-      r.world.holds.set('F12', { stage, hold: undefined, lastReason: reason });
+      r.world.holds.set('F12', { stage, hold: undefined, lastReason: reason, lastBy: { kind: 'owner' } });
       await r.items.reconcile();
       expect(r.told[0]?.message).toContain(`His words: “${expected}”`);
     }
     const none = withHeld();
     await none.items.reconcile();
-    none.world.holds.set('F12', { stage: 'work', hold: undefined, lastReason: 'more rounds' });
+    none.world.holds.set('F12', { stage: 'work', hold: undefined, lastReason: 'more rounds', lastBy: { kind: 'owner' } });
     await none.items.reconcile();
     expect(none.told[0]?.message).toContain('He wrote no words.');
   });
@@ -339,5 +351,75 @@ describe('the owner items: a stopped loop that ends in other ways', () => {
     const why = String(r.raised[0]?.input.why);
     expect(why).toContain('fy task drop F12 --reason "<why>"');
     expect(why).toContain('fy task stage F12 work');
+  });
+});
+
+describe('the owner items: a roster that is not loaded yet knows nothing', () => {
+  test('a lead not found while the records load is told nothing and nothing closes; once loaded, it is told once and the item closes', async () => {
+    const r = withWatch();
+    await r.items.reconcile();
+    r.world.watches.set('F12', watchFacts({ approval: 'approved' }));
+    r.world.alive.clear();
+    r.world.rosterComplete = false;
+    await r.items.reconcile();
+    expect(r.told).toHaveLength(0);
+    expect(r.itemsList()[0]?.state).toBe('open');
+    r.world.alive.add('fy-lead');
+    r.world.alive.add('fy-maker');
+    r.world.rosterComplete = true;
+    await r.items.reconcile();
+    expect(r.told.map(t => t.ferret).sort()).toEqual(['fy-lead', 'fy-maker']);
+    expect(r.itemsList()[0]?.closed).toEqual({ reason: 'approved' });
+  });
+
+  test('a stopped-loop item whose lead is not known yet stays open and the lead is told after, not never', async () => {
+    const r = withHeld();
+    await r.items.reconcile();
+    r.world.holds.set('F12', { stage: 'work', hold: undefined, lastReason: 'more rounds: only the login', lastBy: { kind: 'owner' } });
+    r.world.alive.clear();
+    r.world.rosterComplete = false;
+    await r.items.reconcile();
+    expect(r.told).toHaveLength(0);
+    expect(r.itemsList()[0]?.state).toBe('open');
+    r.world.alive.add('fy-lead');
+    r.world.rosterComplete = true;
+    await r.items.reconcile();
+    expect(r.told).toHaveLength(1);
+    expect(r.told[0]?.message).toContain('only the login');
+    expect(r.itemsList()[0]?.state).not.toBe('open');
+  });
+
+  test('a pending watch whose lead is GONE has its item closed, silently; one not known yet is left exactly as it is', async () => {
+    const r = withWatch();
+    await r.items.reconcile();
+    r.world.alive.clear();
+    r.world.rosterComplete = false;
+    await r.items.reconcile();
+    expect(r.itemsList()[0]?.state).toBe('open');
+    r.world.rosterComplete = true;
+    await r.items.reconcile();
+    expect(r.itemsList()[0]?.closed).toEqual({ reason: 'withdrawn' });
+    expect(r.told).toHaveLength(0);
+  });
+});
+
+describe('the owner items: who moved the task decides whose words they are', () => {
+  test('a ferret that dropped it is named and its reason is its own, never the owner’s; a typed reason of his is quoted as his', async () => {
+    const byFerret = withHeld();
+    await byFerret.items.reconcile();
+    byFerret.world.holds.set('F12', { stage: 'dropped', hold: undefined, lastReason: 'duplicate', lastBy: { kind: 'ferret', name: 'lanie' } });
+    await byFerret.items.reconcile();
+    const said = byFerret.told[0]?.message ?? '';
+    expect(said).toContain('lanie dropped the task');
+    expect(said).toContain("lanie's reason: “duplicate”");
+    expect(said).not.toContain('the owner');
+    expect(said).not.toContain('His words');
+
+    const typed = withHeld();
+    await typed.items.reconcile();
+    typed.world.holds.set('F12', { stage: 'work', hold: undefined, lastReason: 'only the login part', lastBy: { kind: 'owner' } });
+    await typed.items.reconcile();
+    expect(typed.told[0]?.message).toContain('His words: “only the login part”');
+    expect(typed.told[0]?.message).toContain('fy round start F12 --folder <path> --builder <runtime> --reviewer <runtime>');
   });
 });

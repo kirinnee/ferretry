@@ -121,6 +121,78 @@ describe('the stopped-loop card of ask:loops', () => {
     );
   });
 
+  test('a write that went through followed by a read that fails says Sent, and keeps his words as sent', async () => {
+    const { client } = fakeClient({
+      [TASK]: (_init, n) => {
+        if (n === 1) return { task: heldTask() };
+        throw refused(500, 'the board is busy');
+      },
+      [HOLD_ROUTE]: () => ({}),
+    });
+    const root = await draw(client);
+    await typeInto(root, '[data-held-words]', 'go again with the maple notes');
+    await press(root, '[data-held-choice="more-rounds"]');
+    const card = root.querySelector('[data-held-state="unreadable"]');
+    expect(card).not.toBeNull();
+    expect(card?.textContent).toContain('Sent. We could not read the task again to show the result.');
+    expect(card?.querySelector('[data-kept-words]')?.textContent).toContain(
+      'Your words (sent): go again with the maple notes',
+    );
+    expect(card?.textContent).not.toContain('not sent');
+    expect(card?.textContent).not.toContain('We do not know');
+  });
+
+  test('a refused write followed by a read that fails says Not sent and keeps his words', async () => {
+    const { client } = fakeClient({
+      [TASK]: (_init, n) => {
+        if (n === 1) return { task: heldTask() };
+        throw refused(500, 'the board is busy');
+      },
+      [HOLD_ROUTE]: () => {
+        throw refused(409, 'two open waits must be settled first');
+      },
+    });
+    const root = await draw(client);
+    await typeInto(root, '[data-held-words]', 'try the cedar plan');
+    await press(root, '[data-held-choice="new-spec"]');
+    const card = root.querySelector('[data-held-state="unreadable"]');
+    expect(card?.textContent).toContain('Not sent.');
+    expect(card?.textContent).toContain('two open waits must be settled first');
+    expect(card?.textContent).not.toContain('Sent. We could not');
+    expect(card?.querySelector('[data-kept-words]')?.textContent).toContain('Your words, not sent: try the cedar plan');
+  });
+
+  test('a write with no answer then a failed read says we do not know, keeps his words, and Read again shows the card', async () => {
+    let reads = 0;
+    const { client, sent } = fakeClient({
+      [TASK]: () => {
+        reads += 1;
+        if (reads === 2 || reads === 3) throw refused(500, 'the board is busy');
+        return { task: heldTask() };
+      },
+      [HOLD_ROUTE]: () => {
+        throw new Error('network down');
+      },
+    });
+    const root = await draw(client);
+    await typeInto(root, '[data-held-words]', 'plant the fern idea');
+    await press(root, '[data-held-choice="more-rounds"]');
+    const card = root.querySelector('[data-held-state="unreadable"]');
+    expect(card?.textContent).toContain('We do not know if this arrived.');
+    expect(card?.textContent).not.toContain('Sent. We could not');
+    expect(card?.querySelector('[data-kept-words]')?.textContent).toContain('plant the fern idea');
+    expect(card?.querySelector('[data-kept-words]')?.textContent).not.toContain('not sent');
+    // Read 2 failed (after the press); the first Read again is read 3 and fails too, the next one answers.
+    await press(root, '[data-held-read-again]');
+    expect(sent(TASK).length).toBe(3);
+    expect(root.querySelector('[data-held-state="unreadable"]')).not.toBeNull();
+    await press(root, '[data-held-read-again]');
+    expect(sent(TASK).length).toBe(4);
+    expect(root.querySelector('[data-held-state="waiting"]')).not.toBeNull();
+    expect(root.textContent).toContain('We do not know if this arrived.');
+    expect((root.querySelector('[data-held-words]') as HTMLTextAreaElement).value).toBe('plant the fern idea');
+  });
+
   test('the task title is marked as written by its author', async () => {
     const { client } = fakeClient({ [TASK]: () => ({ task: heldTask() }) });
     const root = await draw(client);
