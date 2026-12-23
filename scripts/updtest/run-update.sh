@@ -64,6 +64,7 @@ VY
   cp "$UT_ROOT/home/config/voice.yaml" "$UT_ROOT/voice.before.yaml"
   ut up "$OLD" 06-voice | head -1
   echo "OLD daemon on that voice.yaml: config check ->"; cfy $OLDFY config check | tail -4
+  if [ "${UT_VOICE_CONFIRM:-}" = 1 ]; then echo "owner confirms it on the OLD daemon:"; cfy $OLDFY config confirm voice.yaml | tail -3; cfy $OLDFY config check | tail -2; cp "$UT_ROOT/home/config/voice.yaml" "$UT_ROOT/voice.before.yaml"; fi
 fi
 if [ -n "${UT_PRESTEP:-}" ]; then
   echo "## PRE-STEP (OLD daemon running, only FY_HOME, no FY_URL): fy $UT_PRESTEP"
