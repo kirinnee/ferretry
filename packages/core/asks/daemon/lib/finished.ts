@@ -33,25 +33,41 @@ export function finishedOf(contentJson: string | null | undefined): FinishedMark
   }
 }
 
-/** What the owner decided, in one plain line, or `undefined` when he decided nothing. */
+/** What the owner decided, in plain words (his typed words and a form's values included), or `undefined` when he decided nothing. */
 export function decidedLine(
-  answer: { readonly effect: string; readonly choice?: string; readonly text?: string } | undefined,
+  answer:
+    | {
+        readonly effect: string;
+        readonly choice?: string | undefined;
+        readonly text?: string | undefined;
+        readonly values?: Readonly<Record<string, string | readonly string[]>> | undefined;
+      }
+    | undefined,
   labelOf: (choice: string) => string | undefined,
+  fieldLabel: (id: string) => string = id => id,
 ): string | undefined {
   if (answer === undefined) return undefined;
+  const typed = answer.text === undefined ? '' : ` You added: ${answer.text}`;
   switch (answer.effect) {
     case 'choose': {
       const label = answer.choice === undefined ? undefined : (labelOf(answer.choice) ?? answer.choice);
-      return label === undefined ? undefined : `You chose ${label}.`;
+      return label === undefined ? undefined : `You chose ${label}.${typed}`;
     }
     case 'approve':
-      return 'You approved it.';
+      return `You approved it.${typed}`;
     case 'reject':
-      return 'You refused it.';
+      return `You refused it.${typed}`;
     case 'good':
       return 'You said it was good.';
     case 'clarify':
       return answer.text === undefined ? 'You replied.' : `You replied: ${answer.text}`;
+    case 'done': {
+      const values = Object.entries(answer.values ?? {}).map(
+        ([id, value]) => `- ${fieldLabel(id)}: ${typeof value === 'string' ? value : value.join(', ')}`,
+      );
+      if (values.length > 0) return `You filled it in:\n${values.join('\n')}${typed}`;
+      return answer.text === undefined ? 'You marked it done.' : `You marked it done: ${answer.text}`;
+    }
     default:
       return undefined;
   }

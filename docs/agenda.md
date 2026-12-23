@@ -75,16 +75,19 @@ An agenda is a smaller view of a conversation (the owner, 2026-12-23), so an ope
 ferret's real message box**, never over a text box of its own. One column, always in this order:
 
 1. **Its short topic and an X.** Two lines at most; a tap on a longer title shows the whole of it. The X goes back to where the ask was opened: the
-   ferret's chat, else the Agenda. Under the title, small: who asks, since when, its number.
+   ferret's chat, else the Agenda. Under the title only a state that matters (snoozed until, answered): never who asks, since when or its number (the owner, 2026-12-23).
 2. **What this is about**, **Background** (closed when it is long) and **Where we are**.
 3. **What I need from you**: the ask, then **its options below it**, each with what it means and the recommended one marked with its
-   reason. Under them, quiet, **Skip** and one **Later** menu (1 hour, 4 hours, tomorrow).
+   reason. Under them, quiet: **Skip** (go on, it stays open), one **Later** menu (1 hour, 4 hours, tomorrow) and
+   **Not needed** (close it without an answer).
 4. The ferret's further tabs, closed until opened.
 
 - **Every part has a quiet Ask**: it puts a one-line quote of that part into the message box.
 - **A message sent from there is an ordinary message** in the conversation that names the ask (`[re ^A3 …]`); the ask stays open. The box says so: a
   small chip with the topic, which can be taken off for one plain message. Words
-  typed before an option or Skip is pressed go with that answer. A question is answered by Send itself.
+  typed before an option or Not needed is pressed go with that answer. A question is answered by Send itself.
+- **Skip sends nothing** and leaves the words in the box. **Not needed asks once more** ("Close it without an answer?") and sends nothing
+  before that second press; a rewrite of the item takes the question away.
 - **The title is the item's `--title`**, and its one-line ask opens "What I need from you". An item with no title of its own shows the
   ask as its title.
 - A part another plugin owns (an approval, a sign-in, a secret) stands in the place of the options, drawn by that plugin.
@@ -971,6 +974,38 @@ and the entry in the app is the only sign.
 | `dismiss <id>`                             | Close without answering; agents only their own. Quiet on a resting item.                                                                                    |
 | `ls` / `show <id>` / `history`             | Open items with their stage, turn, how long each has rested, and blocking fields / one item in full (`show --tab <name>` prints one tab) / the closed ones. |
 | `open`, `mode`, `clear`                    | What waits on the owner; the agenda-mode switch of a ferret; the agent ferrets' backlog ([Clearing](#clearing-the-agent-ferrets-backlog)).                  |
+
+## The item page: one door
+
+A ferret writes an agenda item as one file and the daemon keeps it twice: the **plain version** the build before the item page reads
+(title, premise, context, where we are, rounds, links: exactly today's agenda) and a **page** (one extra key, `page`, inside the same
+document) that remembers what the plain version cannot: the type, the parts left out, the step ids, the tabs that are references, and his
+ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one pure function that projects an item to the plain version.
+
+- **The file.** `type:` (`todo`, `choice`, `form`, `long-form`, `got-it`), `topic: A12` or `newTopic: "<title>"`, `title`, the four parts
+  `about`, `where`, `need`, `tabs` (each 1 to 3 sentences of at most 320 characters, or the word `not-needed`; a longer one goes in a tab), the
+  parts its type owns (`options`, `steps` of 1 to 12, `fields`, `sections`) and `after`. The first sentence of `need` is always in view: keep it
+  under 45 characters. Every part is said every time. `not-needed` exists only in the file: the plain version never holds an empty part.
+- **Tabs** are one of three: your own `{id, title, body}`, a page of the topic `{id, from-topic}`, or the spec or the work list of a task
+  `{id, from-work: spec or the work list, task: F12}`. The last two are references: the words stay on the topic or the board and go stale nowhere; the
+  plain version carries one line (`See the topic ^A12, page <title>`, `See the spec of &F12`). The slot `agenda.item-work` is reserved for
+  drawing a `from-work` tab (props `{item, task, kind, stamp}`); nobody fills it yet.
+- **Routes.** `POST /v1/agendas {item, newItem?}` and `PUT /v1/agendas/:id {item, etag, stillTrue?}` beside today's body: both together are
+  refused, and an item that carries request fields stays on today's body. `newTopic` makes the topic and the item in one request; a repeat
+  after a crash finds its own topic, and a NEW request (the CLI makes one each run) is refused with the half-made topic named (`topic: A..`).
+- **Verbs.** `fy agenda add --file f` and `fy agenda put <id> --file f` take a file with `type:`; a file without it is today's document (`put`
+  keeps working for every item without a page; `add` without `type` is told what a file needs). `fy agenda show <id> --yaml` prints today's
+  document and, for an item with a page, the item file with his ticks as a comment. A `fy` talking to a daemon from before the page says
+  "update the daemon" instead of a schema error. Flag-only `add` still works; refusing it for the question kinds waits for the one change that
+  also rewrites every text that teaches it.
+- **His ticks** are `PUT /v1/agendas/:id/ticks {round, step, done}`: the owner or a paired device only (never a ferret, its lead included), only
+  while the item is open, only for the current round and a step the item has. A tick moves no version, writes no version row, leaves
+  `updated_at` alone, is announced, and is NEVER an answer (no `ask_acts`, no answering mark). A rewrite keeps ticks for the same round and a
+  step that is still there; a new round or a type with no steps starts with none; a file that carries `ticks:` is refused.
+- **Going back.** The page lives only inside the document. The build before it reads every item and answers it; a put of its own unchanged
+  file is "no change" because the stored hash leaves the page out (the page is compared on its own, without ticks); a real rewrite by it
+  writes the document without `page`, so the words stay and the ticks and parts-left-out marks go. `scripts/test/going-back/` proves this
+  with real daemons on one home.
 
 ### Patch: the item as one document
 

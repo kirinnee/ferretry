@@ -378,23 +378,59 @@ describe('the two bodies of one route', () => {
   });
 });
 
-describe('ticks across a rewrite', () => {
-  const steps = [
-    { id: 'a', text: 'A' },
-    { id: 'b', text: 'B' },
+describe('ticks across a rewrite: a tick never moves and is never lost without a word', () => {
+  const AT = '2026-12-23T00:00:00.000Z';
+  const was = [
+    { id: 'a', text: 'Restart the laptop' },
+    { id: 'b', text: 'Update the app' },
   ];
-  const stored = {
-    round: 2,
-    at: '2026-12-23T00:00:00.000Z',
-    done: { a: '2026-12-23T00:00:00.000Z', gone: '2026-12-23T00:00:00.000Z' },
-  } as never;
-  test('kept for the same round and a step that is still there', () => {
-    expect(mergeTicks(stored, 2, steps).done).toEqual({ a: '2026-12-23T00:00:00.000Z' } as never);
+  const stored = { round: 2, at: AT, done: { a: AT } } as never;
+  const merge = (steps: readonly { id: string; text: string }[] | undefined, round = 2, sameJob: string[] = []) =>
+    mergeTicks(stored, was, round, steps, new Set(sameJob));
+
+  test('kept for the same round, the same id and the same words', () => {
+    const merged = merge(was);
+    expect(merged.ticks.done).toEqual({ a: AT } as never);
+    expect(merged.problems).toEqual([]);
+    expect(merged.hadTicked).toEqual([]);
   });
-  test('none for a new round, or when there are no steps any more', () => {
-    expect(mergeTicks(stored, 3, steps)).toEqual({ round: 3, done: {} });
-    expect(mergeTicks(stored, 2, undefined)).toEqual({ round: 2, done: {} });
-    expect(mergeTicks(undefined, 1, steps)).toEqual({ round: 1, done: {} });
+  test('none for a new round, or for a first write', () => {
+    expect(merge(was, 3).ticks).toEqual({ round: 3, done: {} });
+    expect(mergeTicks(undefined, undefined, 1, was).ticks).toEqual({ round: 1, done: {} });
+  });
+  test('the words of a step under another id are refused, both ids named (renumbering)', () => {
+    const merged = merge([
+      { id: 'a', text: 'Back up the photos' },
+      { id: 'b', text: 'Restart the laptop' },
+    ]);
+    expect(merged.problems.join(' ')).toContain('keep the id a');
+    expect(merged.problems.join(' ')).toContain('under b');
+  });
+  test('the words of a TICKED step changed: refused with both ways out; the same job is said with its id', () => {
+    const reworded = [{ id: 'a', text: 'Reboot the laptop' }, was[1] as never];
+    const refused = merge(reworded);
+    expect(refused.problems.join(' ')).toContain('--still-true step:a');
+    expect(refused.problems.join(' ')).toContain('new id');
+    const said = merge(reworded, 2, ['a']);
+    expect(said.problems).toEqual([]);
+    expect(said.ticks.done).toEqual({ a: AT } as never);
+  });
+  test('an UNTICKED step may change freely', () => {
+    expect(merge([was[0] as never, { id: 'b', text: 'Update the app now' }]).problems).toEqual([]);
+  });
+  test('a ticked step taken out is allowed and its words are returned for the answer', () => {
+    const merged = merge([was[1] as never]);
+    expect(merged.problems).toEqual([]);
+    expect(merged.hadTicked).toEqual(['Restart the laptop']);
+    expect(merged.ticks.done).toEqual({});
+    expect(merge(undefined).hadTicked).toEqual(['Restart the laptop']);
+  });
+  test('a step id that is a name every object has is not a tick', () => {
+    expect(
+      mergeTicks({ round: 1, done: {} } as never, [{ id: 'constructor', text: 'X' }], 1, [
+        { id: 'constructor', text: 'X' },
+      ]).hadTicked,
+    ).toEqual([]);
   });
 });
 

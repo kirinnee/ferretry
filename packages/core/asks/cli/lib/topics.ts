@@ -276,7 +276,10 @@ export class TopicsController {
       { etag, item, ...(stillTrue.length === 0 ? {} : { stillTrue }) },
       file,
     );
-    this.#put(id, await this.#sendItem('PUT /v1/agendas/:id', written, { id }));
+    const result = await this.#sendItem('PUT /v1/agendas/:id', written, { id });
+    this.#put(id, result);
+    if (result.hadTicked !== undefined && result.hadTicked.length > 0)
+      this.io.success(`he had ticked: ${result.hadTicked.map(words => `«${words}»`).join(', ')} (now taken out)`);
   }
 
   /**
@@ -309,7 +312,13 @@ export class TopicsController {
     route: string,
     body: unknown,
     params?: Record<string, string>,
-  ): Promise<{ readonly id?: string; readonly etag?: string; readonly topic?: string; readonly changed?: boolean }> {
+  ): Promise<{
+    readonly id?: string;
+    readonly etag?: string;
+    readonly topic?: string;
+    readonly changed?: boolean;
+    readonly hadTicked?: readonly string[];
+  }> {
     try {
       return (await this.#send(route, body, params)) as never;
     } catch (error) {

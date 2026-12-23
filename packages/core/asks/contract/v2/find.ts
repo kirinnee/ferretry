@@ -84,8 +84,6 @@ export const AskRowSchema = z.strictObject({
   raiser: z.string().min(1).max(128).optional(),
   at: z.string(),
   summary: z.string().max(200).optional(),
-  /** Only on an open notice: the ferret finished it and it waits for the owner's Got it (read from its last version row). `answered`: he had answered the question. */
-  finished: z.strictObject({ answered: z.boolean() }).optional(),
   /** Present (`true`) only on a ferret's wait on a permission prompt or harness dialog: its chat draws that card itself (`isHarnessPromptKey`). */
   harnessPrompt: z.literal(true).optional(),
   /** With `harnessPrompt`: which card its chat draws (`harnessPromptKindOfKey`). */
@@ -146,6 +144,8 @@ export const AskFullSchema = AskRowSchema.extend({
   answeredBy: z.string().min(1).max(256).optional(),
   version: z.number().int().positive(),
   raiseKey: z.string().optional(),
+  /** Only on an open notice read by itself (never on a list row): the ferret finished it and it waits for the owner's Got it. */
+  finished: z.strictObject({ answered: z.boolean() }).optional(),
 });
 export type AskFull = z.infer<typeof AskFullSchema>;
 
