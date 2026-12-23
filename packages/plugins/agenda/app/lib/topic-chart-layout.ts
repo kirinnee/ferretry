@@ -250,9 +250,9 @@ export const barsLayout = (model: ChartModel): BarsLayout => {
   };
   // The first step whose labels leave the bars their least length.
   const levels = ([0, 1, 2] as const).map(level => textsAt(level));
-  const chosen =
-    levels.find(each => W - pad - widest(each.flatMap(row => row.texts)) - 10 >= LEAST_PLOT / 2) ??
-    (levels.at(-1) as ReturnType<typeof textsAt>);
+  const roomAfter = (each: ReturnType<typeof textsAt>): number => W - pad - widest(each.flatMap(row => row.texts)) - 10;
+  const fitting = levels.findIndex(each => roomAfter(each) >= LEAST_PLOT / 2);
+  const chosen = levels[fitting === -1 ? 2 : fitting] as ReturnType<typeof textsAt>;
   const texts = chosen.map(row => row.texts);
   const valueRoom = widest(texts.flat());
   const barMax = Math.max(LEAST_BARS, W - pad - valueRoom - 10);

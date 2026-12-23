@@ -609,3 +609,46 @@ describe('read 2: exact values, long units, quoted commas, 0 rows with many colu
     expect(ok(chartPage(header, '- id: c\n  as: chart\n  columns: [A, B]')).views[0]).toMatchObject({ unlisted: 0 });
   });
 });
+
+describe('the sentences and edges the lib ledger judges (every line of the lib files is run by a test)', () => {
+  const T = '| Name | A | B |\n| --- | --: | --: |\n| x | 1 |  |\n| y | 2 |  |\n';
+  const withViews = (block: string, table = T): string => `${table}\n\`\`\`views\n${block}\n\`\`\`\n`;
+  const refused = (body: string): string => {
+    const read = parseDataPage(body);
+    if (read.ok) throw new Error('expected a refusal');
+    return read.sentence;
+  };
+
+  it('cuts a word longer than the line after a short one', () => {
+    expect(wrapWords('ab abcdefghijklmnop', 5)).toEqual(['ab', 'abcde', 'fghij', 'klmno', 'p']);
+  });
+
+  it('a series with no value has no end label and no mark text of its own', () => {
+    const read = ok(withViews('- id: c\n  as: chart\n  columns: [A, B]'));
+    const model = chartOf(read.table, read.views[0] as Extract<(typeof read.views)[number], { as: 'chart' }>);
+    const layout = lineLayout(model);
+    expect(layout.ends[0]).toBeDefined();
+    expect(layout.ends[1]).toBeUndefined();
+  });
+
+  it('bars hold even 12 digits with two series (a bar chart of numbers fits: the longest number a computer writes is about 24 characters)', () => {
+    const read = ok(
+      withViews(
+        '- id: c\n  as: chart\n  columns: [A, B]',
+        '| Name | A | B |\n| --- | --: | --: |\n| x | 244444444444 | 1 |\n',
+      ),
+    );
+    const model = chartOf(read.table, read.views[0] as Extract<(typeof read.views)[number], { as: 'chart' }>);
+    expect(model.shape).toBe('bars');
+    expect(barsLayout(model).fits).toBe(true);
+  });
+
+  it('says what is wrong with a setting without the space after its colon, a stray dash, an unknown column, a chart with no numbers', () => {
+    expect(refused(withViews('- id:x\n  as: table'))).toContain('a space after the colon');
+    expect(refused(withViews('- id: a\n  as: chart\n  title: T\n  - x'))).toContain('belongs to a list');
+    expect(refused(withViews('- id: a\n  as: table\n  columns: [Nope]'))).toContain('"Nope"');
+    expect(refused(withViews('- id: a\n  as: chart', '| Name | Note |\n| --- | --- |\n| x | hello |\n'))).toContain(
+      'no column of numbers',
+    );
+  });
+});
