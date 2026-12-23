@@ -481,7 +481,7 @@ describe('a run that ends while the meter is asked', () => {
     const listed = [summaryOf({ id: 'a', born: 0, done: 800 })];
     const packCalls = new TimePackCallsAnalyzer({
       analyzer: {
-        gated: async work => await work(),
+        gated: async (work: () => Promise<unknown>) => await work(),
         advance: async () => ({ fold, status: 'read', note: undefined }),
         fileState: async () => undefined,
       } as never,
