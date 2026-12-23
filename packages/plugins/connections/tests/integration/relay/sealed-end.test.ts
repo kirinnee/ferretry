@@ -23,16 +23,10 @@ import { CarrierRouter } from '../../../app/carriers/router.ts';
 import { connector, fakeDeviceClaims } from '@ferretry/app/testing';
 import { waitFor } from '../support/wait-for.ts';
 import type { BrowserSocket } from '../../../app/adapters/browser-relay-dial.ts';
+import { startOnFreePort } from '../../../../../core/kernel/testing/free-port.ts';
 import { testDaemon } from '../../../../../core/kernel/testing/test-daemon.ts';
 
 const ROOT = join(import.meta.dir, '../../../../../..');
-/** Two loopback ports the system picks (port 0); both are held while they are read so they differ, then released for the daemon and the relay. */
-const [DAEMON_PORT, RELAY_PORT] = await (async (): Promise<[number, number]> => {
-  const held = [0, 1].map(() => Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('') }));
-  const ports = held.map(server => server.port) as [number, number];
-  await Promise.all(held.map(async server => await server.stop(true)));
-  return ports;
-})();
 const control = (message: unknown, sessionId = RENDEZVOUS_SESSION_ID) =>
   encodeFrame({ kind: FRAME_KINDS.control, sessionId, sequence: 0, payload: utf8Bytes(JSON.stringify(message)) });
 
@@ -81,22 +75,6 @@ test('C-80c real daemon: forged relay stops back off; revoked devices and shutdo
       })),
     }),
   );
-  // Synthetic owner-accepted fixture records: a bare configured relay is correctly held at first boot.
-  await mkdir(join(home, 'state/kernel/accepted-config'), { recursive: true });
-  for (const [file, plugin, text] of [
-    [
-      'connections.yaml',
-      'connections',
-      `relay:\n  - url: ws://127.0.0.1:${RELAY_PORT}\nwebrtc:\n  enabled: false\ntunnel:\n  enabled: false\n`,
-    ],
-    ['limits.yaml', 'ferrets', 'enabled: false\n'],
-  ] as const) {
-    await writeFile(join(home, 'config', file), text);
-    await writeFile(
-      join(home, 'state/kernel/accepted-config', `${file}.json`),
-      JSON.stringify({ format: 1, etag: createHash('sha256').update(text).digest('hex'), text, plugin }),
-    );
-  }
   const preload = join(root, 'loopback-only.ts');
   await writeFile(
     preload,
@@ -121,7 +99,7 @@ test('C-80c real daemon: forged relay stops back off; revoked devices and shutdo
   let serial = 0;
   const relay = Bun.serve<{ role: string }>({
     hostname: '127.0.0.1',
-    port: RELAY_PORT,
+    port: 0,
     fetch: (request, server) => {
       const role = new URL(request.url).pathname.endsWith('/daemon') ? 'daemon' : 'client';
       return server.upgrade(request, { data: { role } }) ? undefined : new Response(null, { status: 404 });
@@ -135,7 +113,7 @@ test('C-80c real daemon: forged relay stops back off; revoked devices and shutdo
               t: 'challenge',
               protocol: RELAY_PROTOCOL_ID,
               nonce: toBase64Url(new Uint8Array(32).fill(7)),
-              host: `127.0.0.1:${RELAY_PORT}`,
+              host: `127.0.0.1:${relay.port}`,
               deadlineSeconds: 10,
             }),
           );
@@ -169,50 +147,81 @@ test('C-80c real daemon: forged relay stops back off; revoked devices and shutdo
       },
     },
   });
+  // Synthetic owner-accepted fixture records: a bare configured relay is correctly held at first boot.
+  await mkdir(join(home, 'state/kernel/accepted-config'), { recursive: true });
+  for (const [file, plugin, text] of [
+    [
+      'connections.yaml',
+      'connections',
+      `relay:\n  - url: ws://127.0.0.1:${relay.port}\nwebrtc:\n  enabled: false\ntunnel:\n  enabled: false\n`,
+    ],
+    ['limits.yaml', 'ferrets', 'enabled: false\n'],
+  ] as const) {
+    await writeFile(join(home, 'config', file), text);
+    await writeFile(
+      join(home, 'state/kernel/accepted-config', `${file}.json`),
+      JSON.stringify({ format: 1, etag: createHash('sha256').update(text).digest('hex'), text, plugin }),
+    );
+  }
   const launch = testDaemon(join(ROOT, 'packages/core/kernel/host/fyd.ts'), [preload]);
-  const child = Bun.spawn({
-    cmd: [...launch.cmd],
-    cwd: ROOT,
-    env: {
-      PATH: process.env.PATH,
-      HOME: userHome,
-      FY_HOME: home,
-      FY_PORT: String(DAEMON_PORT),
-      FY_MODEL_CATALOG: 'off',
-      FY_LOCAL_MODELS: 'off',
-      FY_RELAY_DIRECTORY_ORIGIN: 'off',
-      FY_UPDATE_CHECK: 'off',
-      FYD_BACKGROUND_DELAY_SECONDS: '3600',
-      ...launch.env,
-    },
-    stdin: 'ignore',
-    stdout: 'ignore',
-    stderr: 'pipe',
-  });
-  let log = '';
-  const drain = (async () => {
-    for await (const chunk of child.stderr) log += new TextDecoder().decode(chunk);
-  })();
+  /** One daemon start on `port`; a start that fails is reaped here, so a retry on a fresh port never leaves a second daemon behind. */
+  const startDaemon = async (port: number) => {
+    claimed = false;
+    daemon = undefined;
+    const child = Bun.spawn({
+      cmd: [...launch.cmd],
+      cwd: ROOT,
+      env: {
+        PATH: process.env.PATH,
+        HOME: userHome,
+        FY_HOME: home,
+        FY_PORT: String(port),
+        FY_MODEL_CATALOG: 'off',
+        FY_LOCAL_MODELS: 'off',
+        FY_RELAY_DIRECTORY_ORIGIN: 'off',
+        FY_UPDATE_CHECK: 'off',
+        FYD_BACKGROUND_DELAY_SECONDS: '3600',
+        ...launch.env,
+      },
+      stdin: 'ignore',
+      stdout: 'ignore',
+      stderr: 'pipe',
+    });
+    let log = '';
+    const drain = (async () => {
+      for await (const chunk of child.stderr) log += new TextDecoder().decode(chunk);
+    })();
+    try {
+      await waitFor(
+        () => {
+          if (child.exitCode !== null) throw new Error(`isolated fyd exited ${child.exitCode}: ${log.slice(-1500)}`);
+          return claimed && log.includes(' ready (');
+        },
+        'isolated daemon and local relay',
+        { within: 15_000 },
+      ).catch(async (error: unknown) => {
+        throw new Error(
+          `daemon ready=${log.includes(' ready (')} relay claimed=${claimed}: ${String(error)}\n${log.slice(-4000)}\n${await readFile(
+            join(home, 'logs/fyd.log'),
+            'utf8',
+          )
+            .then(text => text.slice(-7000))
+            .catch(() => 'no daemon log')}`,
+        );
+      });
+    } catch (error) {
+      if (child.exitCode === null) child.kill('SIGKILL');
+      await child.exited;
+      await drain;
+      throw error;
+    }
+    return { child, drain, port };
+  };
+  // The daemon is told its port by FY_PORT before it listens, so the port cannot be read back: a taken one is retried.
+  const { child, drain, port: DAEMON_PORT } = await startOnFreePort(startDaemon);
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const transports: { close?(): void }[] = [];
   try {
-    await waitFor(
-      () => {
-        if (child.exitCode !== null) throw new Error(`isolated fyd exited ${child.exitCode}: ${log.slice(-1500)}`);
-        return claimed && log.includes(' ready (');
-      },
-      'isolated daemon and local relay',
-      { within: 15_000 },
-    ).catch(async (error: unknown) => {
-      throw new Error(
-        `daemon ready=${log.includes(' ready (')} relay claimed=${claimed}: ${String(error)}\n${log.slice(-4000)}\n${await readFile(
-          join(home, 'logs/fyd.log'),
-          'utf8',
-        )
-          .then(text => text.slice(-7000))
-          .catch(() => 'no daemon log')}`,
-      );
-    });
     const claims = fakeDeviceClaims({
       claims: {
         [daemonId]: {
@@ -265,7 +274,7 @@ test('C-80c real daemon: forged relay stops back off; revoked devices and shutdo
           machine: 'Synthetic daemon',
           deviceId,
           address: `http://127.0.0.1:${DAEMON_PORT}`,
-          carriers: [{ kind: 'relay', url: `ws://127.0.0.1:${RELAY_PORT}` }],
+          carriers: [{ kind: 'relay', url: `ws://127.0.0.1:${relay.port}` }],
           pairedAt: 1,
           lastSelectedAt: 1,
         });
@@ -293,7 +302,7 @@ test('C-80c real daemon: forged relay stops back off; revoked devices and shutdo
       }
     }
     const openRaw = async (id: string) => {
-      const raw = new WebSocket(`ws://127.0.0.1:${RELAY_PORT}/v1/rendezvous/${daemonId}/client`);
+      const raw = new WebSocket(`ws://127.0.0.1:${relay.port}/v1/rendezvous/${daemonId}/client`);
       const session = new RelayClientSession({
         crypto,
         daemonId,
