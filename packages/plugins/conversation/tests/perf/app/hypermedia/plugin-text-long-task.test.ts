@@ -98,11 +98,19 @@ const walk = async (plugin: 'on' | 'off', width: number): Promise<Walk> => {
     .catch(error => {
       throw new Error(`the scene never drew: ${String(error)}\n${seen.slice(0, 8).join('\n')}`);
     });
-  // Quiet first: the page's own first draw of 2,000 rows is not the walk. Every message is read in the Durian worker before the
-  // walk starts (two paragraphs each), so a row reached by the walk is a drawn document and never a still-pending plain text.
-  await page.waitForFunction(() => document.querySelectorAll('.dh-doc p').length >= 2_000, undefined, {
-    timeout: 120_000,
-  });
+  // Quiet first: the page's own first draw is not the walk. The transcript WINDOWS its rows (about 24 are mounted at a time, measured: rows=24
+  // runs=48 on a 2,000-message chat), so the settled state is "every row that is mounted is a drawn document" and never "2,000 paragraphs in the page":
+  // that count can never be reached, and this wait used to run its whole 120 s in each of the two tests, then again in the blocking re-run
+  // (CI: 240 s a try, the file that ended every nightly perf job unfinished). A row the walk mounts later is a drawn document or a pending
+  // plain text exactly as in the product, and the walk measures that.
+  await page.waitForFunction(
+    () => {
+      const rows = document.querySelectorAll('[data-fy-hypermedia]').length;
+      return rows > 0 && document.querySelectorAll('.dh-doc').length >= rows;
+    },
+    undefined,
+    { timeout: 120_000 },
+  );
   await page.waitForTimeout(2_500);
   const before = await page.evaluate(
     () => (window as unknown as { fyScene: { longTasks: number[] } }).fyScene.longTasks.length,

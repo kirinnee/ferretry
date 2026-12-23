@@ -132,7 +132,6 @@ packages/plugins/terminals/tests/perf/daemon/masking/masked-callers.test.ts	1.6
 packages/plugins/terminals/tests/perf/daemon/masking/tail-capture.test.ts	0.1
 packages/plugins/terminals/tests/perf/daemon/terminal/redacted-capture.test.ts	2.6
 packages/plugins/usage/tests/perf/app/usage-file-bounds.test.ts	1.5
-packages/plugins/usage/tests/perf/cli/budget-bounds.test.ts	0.9
 packages/plugins/usage/tests/perf/context/cold-read.test.ts	2.3
 packages/plugins/usage/tests/perf/context/session-spend.test.ts	0.4
 packages/plugins/usage/tests/perf/insights/insights-running-cost.test.ts	0.4
