@@ -73,6 +73,15 @@ const go = async (p: Phone, m: Machine, path: string, settle = 3000): Promise<vo
 
 const chatPath = (id: string): string => `ferrets/${id}/chat`;
 
+/** `fy new` as the owner at the machine; this build wants a runtime named (the rig's own helper does not name one). */
+const newFerret = async (rig: Rig, m: Machine, name: string, brief: string): Promise<string> => {
+  const r = await rig.fy(m, ['new', '--runtime', 'claude-default', '--name', name, brief]);
+  rig.log(`fy new "${name}": exit ${r.code} ${flat(r.out).slice(0, 160)} ${flat(r.err).slice(0, 160)}`);
+  const id = /\b([a-z0-9]{8}-[0-9a-f]{8})\b/u.exec(r.out + r.err)?.[1];
+  if (r.code !== 0 || id === undefined) throw new Error(`fy new ${name} failed: ${flat(r.out + r.err).slice(0, 300)}`);
+  return id;
+};
+
 /** Both viewports: a picture of each phone (390 and 1280) with the name, remembered on the step. */
 const both = async (rig: Rig, api: StepApi, phones: readonly Phone[], name: string): Promise<void> => {
   for (const p of phones) api.picture(await rig.shot(p, name));
@@ -131,7 +140,7 @@ const chatHas = async (rig: Rig, m: Machine, id: string, needle: string, ms = 90
 async function pack(rig: Rig, w: World): Promise<boolean> {
   if (w.helperB !== undefined) return true;
   const { m } = w;
-  w.lead = await rig.startFerret(m, { name: 'Lead', brief: 'Hello. You lead the walk. Say hello.' });
+  w.lead = await newFerret(rig, m, 'Lead', 'Hello. You lead the walk. Say hello.');
   rig.log(`lead ${w.lead}`);
   await rig.waitFor('the lead to be listed', async () => (await rig.ferrets(m)).some(f => f.id === w.lead), 60_000);
   await sleep(6000);
@@ -139,7 +148,7 @@ async function pack(rig: Rig, w: World): Promise<boolean> {
   const make = async (name: string): Promise<void> => {
     // the helper's brief is its first message: it tells the lead hello by `fy send` from ITS pane (so the sender is real)
     const brief = `RUN: fy send ${lead} 'hello lead, this is ${name}' ## `;
-    const sent = await rig.sayAs(m, lead, `RUN: fy new --name ${name} "${brief}" || `);
+    const sent = await rig.sayAs(m, lead, `RUN: fy new --runtime claude-default --name ${name} "${brief}" || `);
     rig.log(`ask lead to start ${name}: ${sent.code} ${flat(sent.out + sent.err).slice(0, 200)}`);
     await rig.waitFor(`${name} listed`, async () => (await rig.ferrets(m)).some(f => f.name === name), 90_000, 2000);
   };
@@ -277,7 +286,7 @@ async function s6(rig: Rig, w: World): Promise<void> {
     async api => {
       api.seen(STAND_IN);
       const { m } = w;
-      w.worker ??= await rig.startFerret(m, { name: 'Worker', brief: 'Hello. You do the heavy work.' });
+      w.worker ??= await newFerret(rig, m, 'Worker', 'Hello. You do the heavy work.');
       const worker = w.worker;
       await rig.waitFor(
         'the worker to be listed',
@@ -394,7 +403,7 @@ async function s7(rig: Rig, w: World): Promise<void> {
   await rig.step('S7', 'FILES: Markdown drawn as Markdown with a diagram; a private folder; back works', async api => {
     api.seen(STAND_IN);
     const { m } = w;
-    w.worker ??= await rig.startFerret(m, { name: 'Worker', brief: 'Hello. You do the heavy work.' });
+    w.worker ??= await newFerret(rig, m, 'Worker', 'Hello. You do the heavy work.');
     const worker = w.worker;
     await sleep(6000);
     const plan = join(DATA, 'docs', 'plan.md');
@@ -524,7 +533,7 @@ async function s8(rig: Rig, w: World): Promise<void> {
         },
       });
       try {
-        const driver = await rig.startFerret(m, { name: 'Browser-ferret', brief: 'Hello. You open a page.' });
+        const driver = await newFerret(rig, m, 'Browser-ferret', 'Hello. You open a page.');
         await sleep(6000);
         const sent = await rig.sayAs(
           m,
@@ -592,7 +601,7 @@ async function s9(rig: Rig, w: World): Promise<void> {
       );
     }
     const { m } = w;
-    const v = await rig.startFerret(m, { name: 'Voice-ferret', brief: 'Hello. Say hello.' });
+    const v = await newFerret(rig, m, 'Voice-ferret', 'Hello. Say hello.');
     await sleep(6000);
     for (const p of [w.phone, w.desk]) {
       await go(p, m, chatPath(v));
@@ -674,7 +683,7 @@ async function s14(rig: Rig, w: World): Promise<void> {
     async api => {
       api.seen(STAND_IN);
       const { m } = w;
-      const talker = await rig.startFerret(m, { name: 'Marker', brief: 'Hello. Mark things.' });
+      const talker = await newFerret(rig, m, 'Marker', 'Hello. Mark things.');
       await sleep(6000);
       // real things for the marks to name
       const project = await rig.fy(m, ['project', 'add', m.parent, '--name', 'walkproj', '--json']);

@@ -22,3 +22,10 @@ Made-up data only. Claude is a STAND-IN (`standin.ts`, walker A's). Addresses ar
 
 - `docs/plan.md` Markdown with table, code and a mermaid fence. `private/diary.md` the private one.
 - `page/index.html` the S8 page: one big button, counter in the page and title.
+
+## Orders added by dominik (5:2x PM PST)
+
+- Rehearse on origin/train/2026-12-23-23m or its newest follower; put the tested sha in every row. Sankey exists (PR 4376, in 23m). Pack one page = PR 4321 (draft, ~6:45 PM): the script says which of the two it found.
+- S5 extra, once 4321 is in: a person who SAVED a layout (or has the side panel open) from before still has `helpers` stored. Make that state on the old build (or via the layout route), open the new build: no empty tab, no error, Pack reachable.
+- S9 pictures (PR 4369, new voice bar, joins train part n): Dark and Paint, at 390 and 1280: listening, speaking, a refused turn, reconnecting (only if reachable the real way).
+- Run command: FY_REMOTE_NOCACHE=1 /tmp/claude-1000/heavy/remote.sh <lane> <sha> bash -c 'MW_OUT=/home/kirin/mw-out/<name> bun scripts/morning-walk/screens.ts'. Pictures stay on the server: /home/kirin/mw-out/<name>/pictures; pull only needed ones (SLOW) with GLOB='007-\*.jpg' bun /tmp/claude-1000/wip/mw-pull.ts <instance-id> <server dir> <local dir>.
