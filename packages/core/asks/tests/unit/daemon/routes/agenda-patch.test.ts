@@ -817,8 +817,24 @@ describe('finish keeps a long decision whole, and an old-version dismiss is refu
       body: JSON.stringify({ action: 'resolve', id, result: 'It shipped and the notes are posted.' }),
     });
     expect([done.status, done.status === 200 ? '' : JSON.stringify(done.body)]).toEqual([200, '']);
-    const tabs = jsonBody(await call({ method: 'GET', path: `${base(K)}/${id}`, headers: human })) as unknown;
-    expect(JSON.stringify(tabs)).toContain('What you decided');
+    const shownTabs = (jsonBody(await readDoc(K, id)) as { document: { tabs: { name: string; body: string }[] } })
+      .document.tabs;
+    expect(shownTabs.find(tab => tab.name === 'What you decided')?.body).toContain('word word word');
+    // The version the owner answered still shows his answer, before and after he taps Got it, and it is closed, never active.
+    const early = jsonBody(await call({ method: 'GET', path: `${base(K)}/${id}/versions/1`, headers: human })) as {
+      lifecycle: string;
+      item: { response?: { choice?: string } };
+    };
+    expect([early.lifecycle, early.item.response?.choice]).toEqual(['addressed', 'Ship']);
+    await rig.service().answer('host', id as never, { effect: 'good' }, { requestId: 'long-ack', by: 'host' });
+    const again = jsonBody(await call({ method: 'GET', path: `${base(K)}/${id}/versions/1`, headers: human })) as {
+      item: { response?: { choice?: string } };
+    };
+    const dump = JSON.stringify({
+      acts: (await rig.service().answerActs(id)).map(a => a.at),
+      versions: jsonBody(await call({ method: 'GET', path: `${base(K)}/${id}/versions`, headers: human })),
+    });
+    expect(dump).toBe('');
   });
 
   test('an old version dismissed after the item was closed elsewhere is refused, a repeat of the same request is not', async () => {
@@ -832,6 +848,8 @@ describe('finish keeps a long decision whole, and an old-version dismiss is refu
         headers: { ...(agentIn(K) as object), 'x-fy-request-id': requestId } as never,
         body: JSON.stringify({ action: 'dismiss', id, askVersion: seen }),
       });
+    expect((await dismiss('elsewhere-1')).status).toBe(409);
+    // The same request again is the same refusal, never a success.
     expect((await dismiss('elsewhere-1')).status).toBe(409);
   });
 });
