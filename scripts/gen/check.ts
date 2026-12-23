@@ -43,6 +43,7 @@ import { check as readScoped } from '../validate/read-scoped.ts';
 import { check as registriesFresh } from '../validate/registries-fresh.ts';
 import { check as securityIndex } from '../validate/security-index.ts';
 import { check as screenPaths } from '../validate/screen-paths.ts';
+import { check as storeSchemas } from '../validate/store-schemas.ts';
 import { check as shellPluginRatchet } from '../validate/shell-plugin-ratchet.ts';
 import { check as shellProvides } from '../validate/shell-provides.ts';
 import { check as unwiredSeams } from '../validate/unwired-seams.ts';
@@ -78,6 +79,7 @@ export const CHECKS: readonly Check[] = [
   guaranteeOwner,
   oneFormat,
   upgradeFixture,
+  storeSchemas,
   noCompat,
   noMacros,
   composition,
