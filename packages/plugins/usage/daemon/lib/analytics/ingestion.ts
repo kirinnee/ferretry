@@ -9,16 +9,19 @@ import {
   type AnalyticsStoredSession,
   analyticsIngestSignature,
   analyticsPricingCatalogFingerprint,
+  asideSignature,
   floorSignature,
+  isAsideSignature,
   isCurrentRulesSignature,
   isFloorSignature,
   sameSignature,
+  unAsideSignature,
 } from './store.ts';
 import { type AnalyticsTranscriptFold, foldAnalyticsTurns } from './turn-fold.ts';
 
 /** Whether a stored row holds figures counted by the OLD rules: a proven total whose signature is not of the current rules. */
 const countedTheOldWay = (marker: AnalyticsIngestedMarker | undefined): boolean =>
-  marker !== undefined && marker.hasUsage && !isCurrentRulesSignature(marker.signature);
+  marker !== undefined && marker.hasUsage && !isCurrentRulesSignature(unAsideSignature(marker.signature));
 
 /** Wakes the ingestion loop: a pass follows in `delayMs`. The kernel's job runner is the only timer. */
 interface IngestTrigger {
@@ -420,7 +423,10 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
    * gets the price once the pass has ingested the transcript.
    */
   costUsdMicrosOf(sessionId: string): number | undefined {
-    return this.parts.store.row(sessionId)?.raw.equivalentApiCostUsdMicros ?? undefined;
+    const row = this.parts.store.row(sessionId);
+    return row === undefined || isAsideSignature(row.signature)
+      ? undefined
+      : (row.raw.equivalentApiCostUsdMicros ?? undefined);
   }
 
   /**
@@ -428,7 +434,10 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
    * {@link read} does for every row). For a caller that sums what the rows already say.
    */
   rawRows(): readonly AnalyticsRawSession[] {
-    return this.parts.store.rows().map(row => row.raw);
+    return this.parts.store
+      .rows()
+      .filter(row => !isAsideSignature(row.signature))
+      .map(row => row.raw);
   }
 
   /** The stored rows and an honest account of what they are. */
@@ -440,6 +449,8 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
       now,
       rows: this.parts.store
         .rows()
+        // A ferret that was started again has its old row set aside while it runs: the running row is its spend now.
+        .filter(row => !isAsideSignature(row.signature))
         .map(row => withCostEvidence(row, this.catalog, now))
         // A row that keeps its old figures because its conversation cannot be read now says so, never as a current figure.
         .map(row => (this.keptOld.has(row.id) ? { ...row, keepsOldPrice: true } : row))
@@ -577,8 +588,23 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     const forgotten = going.filter(id => !kept.has(id));
     for (const id of kept) live.add(id);
     this.admitted = live;
-    if (forgotten.length > 0) this.parts.store.forget(forgotten);
+    // A ferret STARTED AGAIN is listed and not an ended session. Its proven row is not dropped: it stays stored under the third stamp
+    // (set aside), left out of every answer while the ferret runs, and compared when it ends. It survives a restart of the daemon. A row
+    // with no proven figures goes as it always did.
+    const setAside: AnalyticsStoredSession[] = [];
+    const dropped: string[] = [];
     for (const id of forgotten) {
+      const marker = stored.get(id);
+      if (marker === undefined || !listedIds.has(id) || !marker.hasUsage) dropped.push(id);
+      else if (!isAsideSignature(marker.signature)) {
+        const old = this.parts.store.row(id);
+        if (old === undefined) dropped.push(id);
+        else setAside.push({ ...old, signature: asideSignature(old.signature) });
+      }
+    }
+    if (setAside.length > 0) this.parts.store.upsert(setAside);
+    if (dropped.length > 0) this.parts.store.forget(dropped);
+    for (const id of dropped) {
       this.keptOld.delete(id);
       this.keptMoved.delete(id);
     }
@@ -643,7 +669,13 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         // (whatever its end time) does not replace a proven row of the CURRENT rules either (the transcript was cut or replaced: what was
         // counted stays whole, never silently shrunk; old-way rows may rightly shrink). Only a read that succeeds with at least as much
         // replaces it. ONE rule: the row keeps its figures and its price, and says so (`keepsOldPrice`).
-        const marker = entry === undefined ? undefined : stored.get(entry.session.id);
+        // A row set aside (its ferret was started again and has ended) is compared as the row it was.
+        const storedMarker = entry === undefined ? undefined : stored.get(entry.session.id);
+        const wasAside = storedMarker !== undefined && isAsideSignature(storedMarker.signature);
+        const marker =
+          storedMarker !== undefined && wasAside
+            ? { ...storedMarker, signature: unAsideSignature(storedMarker.signature) }
+            : storedMarker;
         const shrank =
           marker !== undefined &&
           marker.hasUsage &&
@@ -681,6 +713,11 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         // A read that succeeds replaces the row WHOLE: tokens and dollars are one reading (a carried row's old dollars beside
         // freshly counted tokens was a mixed row, right tokens with the old price and the mark lost).
         if (!kept) rows.push(result.row);
+        // A row set aside that the read could not beat is given back whole: the stamp comes off, everything else stays.
+        else if (wasAside && entry !== undefined) {
+          const old = this.parts.store.row(entry.session.id);
+          if (old !== undefined) rows.push({ ...old, signature: unAsideSignature(old.signature) });
+        }
         if (entry === undefined) continue;
         // The wait before such a floor is read again: it counts reads, and ends on a read that is not paused.
         const earlier = entry === undefined ? undefined : this.pausedFloors.get(entry.session.id);

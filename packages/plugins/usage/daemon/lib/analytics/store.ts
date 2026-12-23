@@ -75,6 +75,25 @@ export function isCurrentRulesSignature(signature: string): boolean {
   return signature.startsWith(CURRENT_RULES_PREFIX) || signature.startsWith(FLOOR_RULES_PREFIX);
 }
 
+/**
+ * The third stamp: the proven row of a ferret that was STARTED AGAIN, set aside while it runs. The row stays stored (a stored amount is
+ * never dropped because the ferret runs again, and a daemon restart in between loses nothing), but no answer counts it while the
+ * ferret runs: a running ferret's spend is the running row's. It is the same free-text signature, so no shape moves. An older build
+ * does not know the stamp: it sees a signature of no known pass, finds the session running, and forgets the row as it always did.
+ */
+const ASIDE_PREFIX = 'aside:';
+
+/** Whether a stored row is set aside (its ferret was started again). */
+export const isAsideSignature = (signature: string): boolean => signature.startsWith(ASIDE_PREFIX);
+
+/** The signature of a row set aside: the signature it had, under the third stamp. */
+export const asideSignature = (signature: string): string =>
+  isAsideSignature(signature) ? signature : `${ASIDE_PREFIX}${signature}`;
+
+/** The signature a row set aside had before. */
+export const unAsideSignature = (signature: string): string =>
+  isAsideSignature(signature) ? signature.slice(ASIDE_PREFIX.length) : signature;
+
 /** Whether a stored row's figures are a floor ("at least"). */
 export function isFloorSignature(signature: string): boolean {
   return signature.startsWith(FLOOR_RULES_PREFIX);

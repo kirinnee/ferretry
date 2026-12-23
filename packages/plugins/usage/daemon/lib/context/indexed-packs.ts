@@ -1,4 +1,4 @@
-import type { AnalyticsIndexStore } from '../analytics/store.ts';
+import { type AnalyticsIndexStore, isAsideSignature } from '../analytics/store.ts';
 import { endedPacks, type IndexedSession, type PackFigures } from './median-pack.ts';
 
 /**
@@ -14,16 +14,19 @@ export function indexedPacks(
     const status = store.status();
     const now = `${String(status.sessions)}:${status.lastIngestedAt ?? ''}`;
     if (now !== key) {
-      sessions = store.rows().map(({ raw, finishedAt }) => ({
-        id: raw.id,
-        parent: raw.parent,
-        finishedAt,
-        inputTokens: raw.inputTokens,
-        cachedInputTokens: raw.cachedInputTokens,
-        cacheWriteInputTokens: raw.cacheWriteInputTokens,
-        turns: raw.turns,
-        costUsdMicros: raw.equivalentApiCostUsdMicros,
-      }));
+      sessions = store
+        .rows()
+        .filter(row => !isAsideSignature(row.signature))
+        .map(({ raw, finishedAt }) => ({
+          id: raw.id,
+          parent: raw.parent,
+          finishedAt,
+          inputTokens: raw.inputTokens,
+          cachedInputTokens: raw.cachedInputTokens,
+          cacheWriteInputTokens: raw.cacheWriteInputTokens,
+          turns: raw.turns,
+          costUsdMicros: raw.equivalentApiCostUsdMicros,
+        }));
       key = now;
     }
     return endedPacks(sessions, exclude);
