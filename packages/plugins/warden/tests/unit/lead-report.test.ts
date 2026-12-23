@@ -606,15 +606,15 @@ describe('the owner’s first line of a death and of a silent ferret', () => {
     should(notice.why).containEql('nobody asked for this');
   });
 
-  it('should open with "It is stopped. Start it again yourself." when it was not started again, with the command below', () => {
-    const notice = words(WREN, died({ code: 'hourly_cap', times: 3, cap: 3 }));
-    should(notice.why.split('\n')[0]).equal('It is stopped. Start it again yourself.');
+  it('should open with "It is stopped if you still need it" when it was not started again, with the command below', () => {
+    const notice = words(WREN, died({ code: 'cooldown' }));
+    should(notice.why.split('\n')[0]).equal('It is stopped. Start it again if you still need it.');
     should(notice.why).containEql('`fy resume wren-1`');
   });
 
   it('should keep the full text for the lead of an ended ferret', () => {
     const message = leadMessage(buildLeadReport(WREN, died({ code: 'hourly_cap', times: 3, cap: 3 })));
-    should(message).not.containEql('It is stopped. Start it again yourself.');
+    should(message).not.containEql('It is stopped. Start it again if you still need it.');
     should(message).containEql('The Warden did not start it again.');
   });
 
@@ -634,5 +634,75 @@ describe('the owner’s first line of a death and of a silent ferret', () => {
     });
     should(notice.why.split('\n')[0]).equal('The Warden did not restart wren: it was not safe to do so.');
     should(notice.why).containEql('the budget is spent');
+  });
+});
+
+describe('the first line of a death by what is known', () => {
+  const base = { kind: 'died' as const, dying: 'died because the agent crashed (exit 2)', diedAt: '2026-12-18T10:00:00.000Z' };
+  const line = (cause: LeadCause): string => {
+    const notice = leadOwnerNotice(buildLeadReport(WREN, cause));
+    checkNoticeWords({ title: notice.subject, why: notice.why });
+    return notice.why.split('\n')[0] ?? '';
+  };
+
+  it('should not say it runs when it is not known whether the start happened, to the owner or the lead', () => {
+    const cause: LeadCause = { ...base, outcome: { status: 'revived' }, doubt: 'start_unknown' };
+    const report = buildLeadReport(WREN, cause);
+    should(line(cause)).equal('It may still be stopped. Have a look at it.');
+    should(report.happened).containEql('The Warden tried to start it again; whether it runs is not known.');
+    should(report.happened).not.containEql('has started it again');
+    should(report.options.flatMap(option => option.commands)).containEql('fy resume wren-1');
+  });
+
+  it('should say it runs but was not told, to the owner and the lead', () => {
+    const cause: LeadCause = { ...base, outcome: { status: 'revived' }, doubt: 'not_told' };
+    should(line(cause)).equal('It runs again, but the Warden could not tell it why. Send it a message if needed.');
+    should(buildLeadReport(WREN, cause).happened).containEql('could not confirm that it told it why');
+  });
+
+  it('should keep the saved outcome of a doubtful revive exactly as it was', () => {
+    should(causeDetail({ ...base, outcome: { status: 'revived' }, doubt: 'not_told' })).eql({ status: 'revived' });
+  });
+
+  const left = (why: LeftWhy, doubt?: 'start_unknown'): LeadCause => ({ ...base, outcome: { status: 'left', why }, ...(doubt === undefined ? {} : { doubt }) });
+  it('should say per reason why a ferret was left stopped, and only what is known', () => {
+    should(line(left({ code: 'stopped' }))).equal('It was stopped on purpose. Nothing to do.');
+    should(line(left({ code: 'lease_held' }))).equal('It is stopped. Start it again when the other writer is done.');
+    should(line(left({ code: 'breaker_open', until: '2026-12-18T21:00:00.000Z' }))).equal('It is stopped. Start it again after Dec 18, 1:00 PM PST if it is still stopped.');
+    should(line(left({ code: 'breaker_open' }))).equal('It is stopped. Restarts are paused because ferrets kept dying.');
+    should(line(left({ code: 'refused', reason: 'its folder is gone' }, 'start_unknown'))).equal('It may still be stopped. Have a look at it.');
+    const unknown = buildLeadReport(WREN, left({ code: 'refused', reason: 'Warden could not tell' }, 'start_unknown'));
+    should(unknown.happened).containEql('does not know whether it started it again');
+    should(unknown.happened).not.containEql('did not start it again');
+    should(unknown.options.map(option => option.label)).eql([
+      'Look at it, and leave it if it runs',
+      'Start it again yourself if it does not run',
+    ]);
+    should(unknown.options.flatMap(option => option.commands)).eql(['fy resume wren-1']);
+    for (const why of [
+      { code: 'cooldown' },
+      { code: 'too_old' },
+      { code: 'parent_stopped' },
+      { code: 'crash_repeat' },
+      { code: 'switched_off' },
+      { code: 'revive_off' },
+      { code: 'resume_not_allowed' },
+      { code: 'refused', reason: 'its folder is gone' },
+    ] as const)
+      should(line(left(why))).equal('It is stopped. Start it again if you still need it.');
+  });
+});
+
+describe('the first line of a death that hit the hourly cap', () => {
+  it('should say it is stopped for now, because the Warden may start it later', () => {
+    const notice = leadOwnerNotice(
+      buildLeadReport(WREN, {
+        kind: 'died',
+        dying: 'died because the agent crashed (exit 2)',
+        outcome: { status: 'left', why: { code: 'hourly_cap', times: 3, cap: 3 } },
+      }),
+    );
+    checkNoticeWords({ title: notice.subject, why: notice.why });
+    should(notice.why.split('\n')[0]).equal('It is stopped for now. Start it again if it is still stopped in an hour.');
   });
 });
