@@ -3545,6 +3545,10 @@ async function s31(rig: Rig, w: World): Promise<void> {
               continue;
             }
             if (group === 'A') {
+              if (p === w.phone) await shotAt(p, 'first-page-home', mode);
+              await p.page.goto(`${APP}/d/${m.daemonId}/ferrets`, { waitUntil: 'domcontentloaded' });
+              await sleep(4500);
+              await dismissNotNow(p);
               await showAll(p);
               if (p === w.phone) await shotAt(p, 'first-page-list', mode);
               await go(p, m, chatPath(lead), 5000);
@@ -3642,6 +3646,8 @@ async function s32(rig: Rig, w: World): Promise<void> {
       const { lead, helperA } = { lead: w.lead, helperA: w.helperA };
       const stamp = String(Date.now() % 100000);
       const words = `S32 held ${stamp}`;
+      await rig.sayAs(m, lead, 'SLEEP: 110');
+      await sleep(5000);
       await rig.sayAs(m, helperA, `RUN: fy send ${lead} --kind action '${words}'`);
       for (const p of [w.phone, w.desk]) {
         await go(p, m, chatPath(helperA), 5000);
@@ -3650,7 +3656,9 @@ async function s32(rig: Rig, w: World): Promise<void> {
         const rows = await p.page
           .locator('[data-transcript-kind]')
           .evaluateAll(els => els.map(e => ((e as HTMLElement).innerText ?? '').replace(/\s+/gu, ' ').trim()));
-        return rows.filter(t => t.includes('S32 held')).at(-1) ?? 'no card with the words';
+        return (
+          rows.filter(t => t.includes('S32 held') && /sent to/iu.test(t)).at(-1) ?? 'no send card with the words yet'
+        );
       };
       for (const p of [w.phone, w.desk]) {
         const t0 = await read(p);
@@ -3663,7 +3671,8 @@ async function s32(rig: Rig, w: World): Promise<void> {
         for (const p of [w.phone, w.desk]) {
           if (doneAt[p.tag] !== null) continue;
           const t = await read(p);
-          if (/\bsent\b/iu.test(t) && !/\bheld\b/iu.test(t)) doneAt[p.tag] = Date.now() - start;
+          if (/\bsent\b/iu.test(t.replace(/sent to/iu, '')) && !/\bheld\b/iu.test(t))
+            doneAt[p.tag] = Date.now() - start;
         }
         if (Object.values(doneAt).every(v => v !== null)) break;
         await sleep(2000);
@@ -3698,9 +3707,15 @@ async function s33(rig: Rig, w: World): Promise<void> {
       }
       await sleep(20_000);
       const p = w.phone;
-      await p.page.goto(`${APP}/d/${m.daemonId}/`, { waitUntil: 'domcontentloaded' });
+      await p.page.goto(`${APP}/d/${m.daemonId}/ferrets`, { waitUntil: 'domcontentloaded' });
       await sleep(5000);
       await dismissNotNow(p);
+      await p.page
+        .getByText(/^All\s*\d*$/u)
+        .first()
+        .click({ timeout: 3000 })
+        .catch(() => undefined);
+      await sleep(1000);
       const scroller = async (): Promise<number> =>
         await p.page
           .evaluate(() => {
@@ -3795,7 +3810,7 @@ async function s34(rig: Rig, w: World): Promise<void> {
         let seen = '';
         for (let k = 0; k < 30; k += 1) {
           seen = await lastReply();
-          if (seen.length > 60) break;
+          if (/canary|owner reads|build is green/u.test(seen) && !/^you said/iu.test(seen)) break;
           await sleep(1000);
         }
         const probe = seen.slice(0, 50);
