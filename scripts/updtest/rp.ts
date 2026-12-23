@@ -305,6 +305,15 @@ if (ROWS.includes('r9')) {
 }
 
 // ================= p: permission questions — a mode that asks, and the usual mode of a new ferret
+const stateDoc = (id: string): Record<string, unknown> | undefined => {
+  const dir = join(HOME, 'state/ferrets', id);
+  try {
+    for (const f of readdirSync(dir).filter(n => n.endsWith('.json'))) {
+      try { const d = JSON.parse(readFileSync(join(dir, f), 'utf8')) as Record<string, unknown>; if ('turnState' in d || 'turnStateAt' in d) return d; } catch { /* next */ }
+    }
+  } catch { /* no dir */ }
+  return undefined;
+};
 const argvInfo = (id: string): string => {
   for (const pid of readdirSync('/proc').filter(n => /^\d+$/.test(n))) {
     try {
@@ -360,7 +369,7 @@ if (ROWS.includes('p')) {
       const sn = s.split('\n').slice(-22).join(' / ').replace(/\s+/g, ' ').trim();
       if (sn !== lastSnap && snaps.length < 6) { lastSnap = sn; snaps.push(`@${t}s: ${sn.slice(0, 900)}`); }
       const st = await call('GET', `/v1/ferrets/${id}`);
-      const keys = (() => { try { const d = JSON.parse(readFileSync(join(HOME, 'state/ferrets/sessions', id, 'state.json'), 'utf8')) as Record<string, unknown>; return Object.entries(d).filter(([k, v]) => /turn|permission|prompt|dialog|needs/i.test(k) && v !== undefined).map(([k, v]) => `${k}=${JSON.stringify(v).slice(0, 60)}`).join(','); } catch { return 'no state.json'; } })();
+      const keys = (() => { const d = stateDoc(id); if (d === undefined) return 'no state doc'; return Object.entries(d).filter(([k, v]) => /turn|permission|prompt|dialog|needs/i.test(k) && v !== undefined && !/At$/.test(k)).map(([k, v]) => `${k}=${JSON.stringify(v).slice(0, 80)}`).join(','); })();
       if (t % 10 === 0 || t < 12 || t === holdS || (q && questionAt === t)) line.push(`${t}s state=${String(st.json?.state)} [${keys}] question=${q} marker=${existsSync(marker)} reports=[${minePerm(id)}]`);
     }
     for (const sn of snaps) out(`  [${label}] pane ${sn}`);
@@ -632,7 +641,7 @@ if (ROWS.includes('r5')) {
   const u5 = await startDaemon('rp5', TREE);
   proxyOn();
   await sleep(14_000);
-  const turnOf = (id: string): string => { try { const d = JSON.parse(readFileSync(join(HOME, 'state/ferrets/sessions', id, 'state.json'), 'utf8')) as Record<string, unknown>; return String(d.turnState ?? '-'); } catch { return 'nofile'; } };
+  const turnOf = (id: string): string => String(stateDoc(id)?.turnState ?? '-');
   const replies = (id: string): number => (transcript(id).match(/SYNTHETIC-REPLY/g) ?? []).length;
   const watch = async (label: string, id: string, secs: number, baseReplies: number): Promise<void> => {
     const tl: string[] = [];
