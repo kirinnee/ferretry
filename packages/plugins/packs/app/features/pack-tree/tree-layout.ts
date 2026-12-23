@@ -136,7 +136,10 @@ const MIN_CARD_W = 160;
 /** In the grid a card steps in at most this many levels (a level 3 card is already at the minimum width and ends at the column's edge). */
 const GRID_INDENT_LEVELS = 3;
 /** A stepped-in card keeps the right edge of its column: it starts `INDENT` further in per level and so is that much narrower. */
-const cardWidth = (level: number): number => Math.max(MIN_CARD_W, CARD_W - Math.min(level, MAX_INDENT_LEVELS) * INDENT);
+const cardWidth = (level: number, base = CARD_W): number =>
+  Math.max(MIN_CARD_W, base - Math.min(level, MAX_INDENT_LEVELS) * INDENT);
+/** One column is as wide as the canvas allows, up to this, so a phone's cards have room for the whole of line four. */
+const ONE_COLUMN_MAX_W = 320;
 /** Where the rail leaves a card, from its left edge: the +N/− hangs under the card at this x. */
 const RAIL_X = 24;
 
@@ -201,7 +204,7 @@ const GRID_GAP = 24;
 /** Between a card and the row of cards under it: room for the rail and an arrowhead. A card with ferrets under it has the +N/− hanging under it. */
 const RAIL_ROOM = 28;
 /** Between two rows of the grid: the +N/− hanging under the row above, then the next rail. */
-const ROW_ROOM = 48;
+const ROW_ROOM = 52;
 const gapUnder = (hasKids: boolean): number => (hasKids ? RAIL_ROOM : ROW_GAP);
 
 /**
@@ -226,7 +229,10 @@ function arranged(
   // The column is always as wide as a card: how many columns there are depends on the canvas width only, never on what is open.
   const pitch = CARD_W + GRID_GAP;
   const fit = Math.floor((width - 2 * PAD + GRID_GAP) / pitch);
-  if (fit <= 1) return downward(order, depthOf, chips, isMore, kids, cut, hereDepth, foldable);
+  if (fit <= 1) {
+    const column = Math.min(ONE_COLUMN_MAX_W, Math.max(CARD_W, width - 2 * PAD));
+    return downward(order, depthOf, chips, isMore, kids, cut, hereDepth, foldable, column);
+  }
   const cols = Math.max(1, Math.min(fit, blocks.length));
   const cx = PAD + ((cols - 1) * pitch + CARD_W) / 2;
   const laid: LaidNode[] = [];
@@ -365,6 +371,7 @@ function downward(
   cut: number,
   hereDepth: number,
   foldable: (id: string) => boolean,
+  column: number,
 ): TreeLayout {
   let cursor = PAD;
   const laid = order.map((id): LaidNode => {
@@ -376,7 +383,7 @@ function downward(
       depth,
       chip,
       more,
-      w: chip || more ? CHIP_W : cardWidth(Math.max(0, depth - hereDepth)),
+      w: chip || more ? CHIP_W : cardWidth(Math.max(0, depth - hereDepth), column),
       h: chip || more ? CHIP_H : CARD_H,
       x: PAD + Math.min(Math.max(0, depth - hereDepth), MAX_INDENT_LEVELS) * INDENT,
       y: cursor,
