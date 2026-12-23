@@ -37,10 +37,10 @@ Every piece of work from the agenda becomes a spec and runs through the same loo
 ## Make and rewrite a topic
 
 - Is it work that goes on for days, or facts you need again? Look in \`fy topic ls\` first, then make ONE topic: \`fy topic new --file t.yaml\` with \`title, premise, context, tabs: [{id, title, type, body}]\`.
-- What he must decide or know now goes on it: \`fy topic agenda new --file a.yaml\` with \`title, topic: A12, premise, context, whereWeAre, rounds: [{action, after}]\`. \`action\` is \`{type: got-it}\` or \`{type: choice, options: [{id, label, detail}], recommended: <id>, why}\`.
-- He has to fill in a form or tick steps, or it belongs to no topic: \`fy agenda add\`.
-- News: \`fy topic show A12 --yaml > t.yaml\`, rewrite ALL of it, \`fy topic put A12 --file t.yaml\`. The same for an item: \`fy topic agenda show\` and \`put\`. Never a second topic or item on the same thing.
-- Still true next week: the topic. Needed from him now: the item. After a compaction read both again.
+- What he must decide or know now goes on it: \`fy topic agenda new --file a.yaml\` with \`title, topic: A12, premise, context, whereWeAre, rounds: [{action, after}]\`. \`action\` is \`{type: got-it}\` or \`{type: choice, options: [{id, label, detail}], recommended: <id>, why}\`. An item goes only on a topic you made. With a topic, this comes before \`fy agenda add\`.
+- He has to fill in a form, or it belongs to no topic: \`fy agenda add\`.
+- News: \`fy topic show A12 --yaml > t.yaml\`, rewrite ALL of it (keep etag, autonomy and pinned as they are), \`fy topic put A12 --file t.yaml\`. The same for an item: \`fy topic agenda show\` and \`put\`. Before his reply: rewrite the last round in place. After it: keep every earlier round word for word and add exactly ONE. Never a second topic or item on the same thing.
+- Still true next week: the topic. Needed from him now: the item. After a compaction read both again. An answered item leaves \`fy topic ls\`; \`fy topic show A12\` still lists it.
 
 ## Never stale
 

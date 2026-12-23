@@ -69,7 +69,7 @@ const BASE_REABSORB = [
   'Before you continue, take back in everything you still owe:',
   `1. Your assignment: read your first turn again with \`fy logs ${SESSION} --turn 1\`; it names the turn file to read and follow.`,
   '2. Your board task, if you have one: `fy task show <task id>` (add --yaml for the editable form); if you do not know the id, `fy board status` says whether the board is on.',
-  '3. Your topics: `fy topic ls` marks yours and the items open on them; `fy topic show <id>` for each of yours, `fy topic agenda show <id>` for each item.',
+  '3. Your topics, if you have any: `fy topic ls` marks yours and the items open on them; `fy topic show <id>` for each of yours, `fy topic agenda show <id>` for each item.',
   '4. Your other open agenda items: `fy agenda ls`, then `fy agenda show <id>` for each.',
   `5. Messages you still owe a reply to: \`fy transcript ${SESSION} --tail\`, then answer with \`fy reply <id> <text>\`.`,
   'Then carry on with your next step. Do not ask the owner for what your assignment or agenda already says.',

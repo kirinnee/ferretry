@@ -120,6 +120,15 @@ describe('the topic words, with the real CLI and a real daemon', () => {
     const gotIt = await fy('fx-lead', ['topic', 'agenda', 'new', '--file', await file('b.yaml', GOT_IT_ITEM(topic))]);
     expect(gotIt.code).toBe(0);
     const [first, second] = [idOf(choice.out), idOf(gotIt.out)];
+    // "An item goes only on a topic you made": another ferret is refused.
+    const foreign = await fy('fx-other', [
+      'topic',
+      'agenda',
+      'new',
+      '--file',
+      await file('f.yaml', GOT_IT_ITEM(topic)),
+    ]);
+    expect(foreign.code).not.toBe(0);
 
     // Inside the ferret: its own topic first, the open items under it, only a count for the other one.
     const listed = await fy('fx-lead', ['topic', 'ls']);
@@ -133,7 +142,8 @@ describe('the topic words, with the real CLI and a real daemon', () => {
       expect.stringMatching(
         new RegExp(`^  (${first}  \\[choice\\]  Pick the launch day|${second}  \\[got-it\\]  Plan is written)$`, 'u'),
       ),
-      '1 more topic by another ferret',
+      'Not yours (newest first):',
+      expect.stringMatching(/^A[0-9]+ {2}Their plan$/u),
     ]);
     // The owner's terminal keeps today's output: every open topic, one line each.
     const owners = await fy('owner', ['topic', 'ls']);
@@ -167,8 +177,47 @@ describe('the topic words, with the real CLI and a real daemon', () => {
     expect(putItem.out).toContain(`${first} written`);
     expect((await fy('fx-lead', ['topic', 'agenda', 'show', first])).out).toContain('the venue is booked');
 
+    // After his reply: the answered item leaves `topic ls`, `topic show` still lists it, and the rewrite keeps every earlier
+    // round word for word and adds exactly ONE (the text's rule); rewriting the answered round is refused.
+    const answeredFrom = await fy('fx-lead', ['topic', 'agenda', 'show', second, '--yaml']);
+    const etag = /^etag: (\S+)/mu.exec(answeredFrom.out)?.[1] ?? '';
+    expect(etag).not.toBe('');
+    const replied = await fy('owner', ['topic', 'agenda', 'answer', second, '--etag', etag, '--reply', 'got-it']);
+    expect(replied.code).toBe(0);
+    const afterReply = (await fy('fx-lead', ['topic', 'ls'])).out;
+    expect(afterReply).not.toContain(second);
+    expect(afterReply).toContain(first);
+    expect((await fy('fx-lead', ['topic', 'show', topic])).out).toContain(second);
+    const answered = await fy('fx-lead', ['topic', 'agenda', 'show', second, '--yaml']);
+    const document = Bun.YAML.parse(answered.out) as { agenda: { rounds: { action: unknown; after: string }[] } };
+    const changed = structuredClone(document);
+    (changed.agenda.rounds[0] as { after: string }).after = 'Something else.';
+    const refused = await fy('fx-lead', [
+      'topic',
+      'agenda',
+      'put',
+      second,
+      '--file',
+      await file('c1.yaml', Bun.YAML.stringify(changed)),
+    ]);
+    expect(refused.code).not.toBe(0);
+    const added = structuredClone(document);
+    added.agenda.rounds.push({ action: { type: 'got-it' }, after: 'Nothing more.' });
+    const next = await fy('fx-lead', [
+      'topic',
+      'agenda',
+      'put',
+      second,
+      '--file',
+      await file('c2.yaml', Bun.YAML.stringify(added)),
+    ]);
+    expect(next.code).toBe(0);
+    expect(next.out).toContain(`${second} written`);
+
     // Never a second topic on the same thing: the list still holds one of its own.
-    expect((await fy('fx-lead', ['topic', 'ls'])).out.match(/^A[0-9]+ {2}/gmu)).toHaveLength(1);
+    expect(
+      ((await fy('fx-lead', ['topic', 'ls'])).out.split('Not yours')[0] ?? '').match(/^A[0-9]+ {2}/gmu),
+    ).toHaveLength(1);
 
     console.log(transcript.join('\n\n'));
   });
@@ -178,7 +227,9 @@ describe('the topic words, with the real CLI and a real daemon', () => {
     try {
       const ran = await quiet.fy('fx-new', ['topic', 'ls']);
       expect(ran.code).toBe(0);
-      expect(ran.out.trim()).toBe('Yours: none yet. Make one with `fy topic new --file t.yaml`.');
+      expect(ran.out.trim()).toBe(
+        'Yours: none. (A lead makes one with `fy topic new --file t.yaml`; a helper tells its lead.)',
+      );
     } finally {
       await quiet.dispose();
     }

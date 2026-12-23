@@ -205,7 +205,9 @@ describe('fy topic ls inside a ferret', () => {
         '  A3  [got-it]  FYI: shipped',
         'A5  Raised as',
         '  no open items',
-        '2 more topics by other ferrets',
+        'Not yours (newest first):',
+        'A7  Theirs',
+        'A8  The owner’s',
       ].join('\n'),
     ]);
     // The items are read with the route a ferret already has: the open ones of each own topic.
@@ -228,19 +230,36 @@ describe('fy topic ls inside a ferret', () => {
     expect(lists[0]?.init?.query?.cursor).toBeUndefined();
     expect(lists[1]?.init?.query?.cursor).toBe('c1');
     expect(r.out[0]).toContain('Yours:\nA1  Release 5');
-    expect(r.out[0]).toEndWith('1 more topic by another ferret');
+    expect(r.out[0]).toEndWith('Not yours (newest first):\nA7  Theirs');
   });
 
   test('with none of its own it says so and how to make one; with no topic at all, only that', async () => {
     const some = run({}, { 'GET /v1/topics': { rows: [row('A7', 'Theirs', { from: 'f9' })], next: null } });
     await some.verb('topic ls', [], {});
     expect(some.out[0]).toBe(
-      ['Yours: none yet. Make one with `fy topic new --file t.yaml`.', '1 more topic by another ferret'].join('\n'),
+      [
+        'Yours: none. (A lead makes one with `fy topic new --file t.yaml`; a helper tells its lead.)',
+        'Not yours (newest first):',
+        'A7  Theirs',
+      ].join('\n'),
     );
     expect(some.calls.some(call => call.route === 'GET /v1/agendas')).toBe(false);
     const none = run({}, { 'GET /v1/topics': { rows: [], next: null } });
     await none.verb('topic ls', [], {});
-    expect(none.out[0]).toBe('Yours: none yet. Make one with `fy topic new --file t.yaml`.');
+    expect(none.out[0]).toBe(
+      'Yours: none. (A lead makes one with `fy topic new --file t.yaml`; a helper tells its lead.)',
+    );
+  });
+
+  test('names the newest 20 that are not yours and only counts the rest', async () => {
+    const rows = Array.from({ length: 23 }, (_, at) => row(`A${at + 100}`, `Theirs ${at + 100}`, { from: 'f9' }));
+    const r = run({}, { 'GET /v1/topics': { rows, next: null } });
+    await r.verb('topic ls', [], {});
+    const lines = (r.out[0] ?? '').split('\n');
+    expect(lines.filter(line => /^A1[0-9]{2} {2}Theirs/u.test(line))).toHaveLength(20);
+    expect(lines).toContain('A100  Theirs 100');
+    expect(lines).not.toContain('A120  Theirs 120');
+    expect(lines.at(-1)).toBe('3 more that are not yours');
   });
 
   test('stops at a page limit instead of walking a list that never ends, and says it did', async () => {

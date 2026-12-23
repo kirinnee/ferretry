@@ -46,7 +46,7 @@ export const compactionReabsorbTemplate = (extras?: CompactionExtras): readonly 
   ...[
     'Your assignment: read your first turn again with `fy logs %s --turn 1`; it names the turn file to read and follow.',
     ...(extras === undefined ? [] : [extras.reabsorb]),
-    'Your topics: `fy topic ls` marks yours and the items open on them; `fy topic show <id>` for each of yours, `fy topic agenda show <id>` for each item.',
+    'Your topics, if you have any: `fy topic ls` marks yours and the items open on them; `fy topic show <id>` for each of yours, `fy topic agenda show <id>` for each item.',
     'Your other open agenda items: `fy agenda ls`, then `fy agenda show <id>` for each.',
     'Messages you still owe a reply to: `fy transcript %s --tail`, then answer with `fy reply <id> <text>`.',
   ].map((item, at) => `${at + 1}. ${item}`),

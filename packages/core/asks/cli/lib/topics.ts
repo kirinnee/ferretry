@@ -39,6 +39,9 @@ interface TopicRow {
   readonly raiser?: string;
 }
 
+/** How many topics that are not the ferret's own `topic ls` names (an item goes only on a topic it made, but "look first" needs the titles). */
+const SHOWN_OTHERS = 20;
+
 /** The page `topic ls` asks for (the route's most), and the most pages it reads before it says the list goes on. */
 const LIST_PAGE = 200;
 const MAX_LIST_PAGES = 50;
@@ -152,11 +155,12 @@ export class TopicsController {
   }
 
   /**
-   * `topic ls` inside a ferret: its own open topics first, each with the items open on it, then only how many are someone else's.
+   * `topic ls` inside a ferret: its own open topics first, each with the items open on it, then the newest few that are someone else's and how many more.
    * The list route has no "mine" filter and is left as it is, so every page is read here and the rows are told apart by who raised them.
    */
   async #listOwnTopics(ferret: string): Promise<void> {
     const mine: TopicRow[] = [];
+    const theirs: TopicRow[] = [];
     let others = 0;
     let more = false;
     let cursor: string | undefined;
@@ -170,13 +174,18 @@ export class TopicsController {
       })) as { rows: readonly TopicRow[]; next?: string | null };
       for (const row of page.rows) {
         if (row.from === ferret || row.raiser === ferret) mine.push(row);
-        else others += 1;
+        else {
+          // The route lists newest first, so the first ones met are the newest.
+          if (theirs.length < SHOWN_OTHERS) theirs.push(row);
+          others += 1;
+        }
       }
       if (page.next === undefined || page.next === null) break;
       cursor = page.next;
     }
     const lines: string[] = [];
-    if (mine.length === 0) lines.push('Yours: none yet. Make one with `fy topic new --file t.yaml`.');
+    if (mine.length === 0)
+      lines.push('Yours: none. (A lead makes one with `fy topic new --file t.yaml`; a helper tells its lead.)');
     else {
       lines.push('Yours:');
       for (const topic of mine) {
@@ -191,8 +200,11 @@ export class TopicsController {
           lines.push(`  more: fy topic agenda ls --topic ${topic.id} --state open --before ${read.next}`);
       }
     }
-    if (others > 0)
-      lines.push(`${others} more ${others === 1 ? 'topic by another ferret' : 'topics by other ferrets'}`);
+    if (theirs.length > 0) {
+      lines.push('Not yours (newest first):');
+      for (const topic of theirs) lines.push(`${topic.id}  ${topic.title}`);
+    }
+    if (others > theirs.length) lines.push(`${others - theirs.length} more that are not yours`);
     if (more) lines.push('the list goes on: more topics exist than were read');
     this.io.success(lines.join('\n'));
   }

@@ -55,7 +55,14 @@ const subject: NudgeSubject = { parent: false, mode: 'interactive', agenda: true
 
 describe('what counts as a raised item', () => {
   test('a shell command running agenda add, edit or answer, or notify', () => {
-    for (const command of ['fy agenda add --title x', 'fy agenda edit A1', 'fy agenda answer A1 hi', 'fy notify "x"'])
+    for (const command of [
+      'fy agenda add --title x',
+      'fy agenda edit A1',
+      'fy agenda answer A1 hi',
+      'fy notify "x"',
+      'fy topic agenda new --file a.yaml',
+      'fy topic agenda put A13 --file a.yaml',
+    ])
       expect(raisesAgendaItem(call('Bash', { command }))).toBe(true);
     expect(raisesAgendaItem(call('Bash', { command: 'ls' }))).toBe(false);
   });
