@@ -1,0 +1,87 @@
+/**
+ * PAINT ON THE PARTS keeps its promises (owner, 2026-12-22): the painted parts are only the message box, cards, dialogs, the code box's
+ * edge, the chosen and Needs-you rows, Mine/All/Agents, the filled button and the send button; menus, popovers, toasts, fields, switches
+ * and terminals stay plain; the message box has a focus step of its own; the filled button has no grain under its words; and under
+ * reduced transparency / more contrast / forced colours the parts are plain. Static: what the browser draws is the browser file's.
+ */
+import { describe, expect, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const dir = join(import.meta.dir, '../../src/theme/packs/style/paint');
+const css = readFileSync(join(dir, 'style.css'), 'utf8');
+
+/** A selector list split at its top-level commas (a comma inside :is( ) or :where( ) belongs to that selector). */
+const splitList = (head: string): string[] => {
+  const out: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (const ch of head) {
+    if (ch === '(' || ch === '[') depth += 1;
+    if (ch === ')' || ch === ']') depth -= 1;
+    if (ch === ',' && depth === 0) {
+      out.push(cur.trim());
+      cur = '';
+    } else cur += ch;
+  }
+  out.push(cur.trim());
+  return out.filter(s => s !== '');
+};
+/** The selectors of every style rule, also inside @media / @supports / @container (comments dropped). */
+const allSelectors = (text: string): string[] => {
+  const plain = text.replace(/\/\*[\s\S]*?\*\//gu, '');
+  const out: string[] = [];
+  for (const m of plain.matchAll(/(?:^|[};{])\s*([^@\s{};][^{};]*)\{/gu)) out.push(...splitList(m[1] ?? ''));
+  return out.filter(s => !/^\d+%|^from$|^to$/u.test(s));
+};
+
+describe('Paint on the parts', () => {
+  it('paints no menu, popover, toast, switch, field or terminal', () => {
+    const painted = allSelectors(css).filter(s => /popover|menu|toast|switch|input|textarea|select|terminal/u.test(s));
+    expect(painted).toEqual([]);
+  });
+
+  it('the painted boxes share the one edge, and none sets a border width of its own', () => {
+    const head = /\[data-style='paint'\] :is\(\.pp-edge, ([^)]*)\):where/u.exec(css)?.[1] ?? '';
+    for (const part of ['.kt-groupcard', '.fy-dialog__panel', '.fy-composer-row', '.code-block', '.kt-bubble'])
+      expect(head).toContain(part);
+    expect(css).not.toMatch(/border(-width)?:\s*var\(--pp-ew\)/u);
+  });
+
+  it('gives the message box a focus step of its own, and keeps the filled button clear of grain', () => {
+    expect(css).toMatch(/\.fy-composer-row, \.kt-composer\):focus-within/u);
+    const primary = /\.kt-btn\[data-variant='primary'\]:not\(:disabled\)[^{]*\{([^}]*)\}/u.exec(css)?.[1] ?? '';
+    expect(primary).not.toContain('--pp-grain');
+    expect(primary).not.toContain('--pp-mottle');
+  });
+
+  it('holds no colour literal and no pseudo-element of its own', () => {
+    expect(css).not.toMatch(/#[0-9a-f]{3,8}\b|\brgba?\(\s*[\d.]/iu);
+    expect(css.replace(/\/\*[\s\S]*?\*\//gu, '')).not.toMatch(/\.(?:kt-|fy-)[a-z_-]+::(?:before|after)/u);
+  });
+
+  it('gives nothing that takes focus a box-shadow of its own, except where a focus ring or a press is excluded', () => {
+    // the ring of a control is a box-shadow: a painted shadow replaces it. Every box-shadow in the parts stands behind :not(:focus-visible) (and :not(:active)), or on the fieldset around the Mine/All/Agents buttons.
+    const shadows = [...css.slice(css.indexOf('THE PARTS')).matchAll(/([^{}]+){[^{}]*box-shadow:[^{}]*}/gu)].map(m =>
+      (m[1] ?? '').replace(/s+/gu, ' '),
+    );
+    for (const selector of shadows)
+      expect(/:not(s*:focus-visibles*)|.fy-sbar__segment/u.test(selector), selector).toBe(true);
+    expect(shadows.length).toBeGreaterThan(0);
+  });
+
+  it('under reduced transparency, more contrast and forced colours the parts have no marks, tiles or fills of their own', () => {
+    const block =
+      /@media \(prefers-reduced-transparency: reduce\), \(prefers-contrast: more\), \(forced-colors: active\) \{([\s\S]*?)\n\}\n/u.exec(
+        css.slice(css.indexOf('THE PARTS')),
+      )?.[1];
+    expect(block).toBeDefined();
+    for (const part of [
+      '.fy-sbar__session[aria-current]',
+      ".kt-btn[data-variant='primary']",
+      ".fy-sbar__seg[aria-pressed='true']",
+    ])
+      expect(block).toContain(part);
+    expect(block).toMatch(/background-image: none/u);
+  });
+});
