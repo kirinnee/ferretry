@@ -11,7 +11,7 @@ import type { FerretState } from '@ferretry/core-ferrets/contract';
 import type { z } from 'zod';
 import {
   DEFAULT_WARDEN_CONFIG,
-  WARDEN_AUTO_MOVE_TRIGGERS,
+  type WARDEN_AUTO_MOVE_TRIGGERS,
   WARDEN_GUARD_THRESHOLD_RANGE,
   WARDEN_LEAVE_DURATIONS,
   WARDEN_SWEEP_INTERVALS,

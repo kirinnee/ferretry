@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { type AgendaCreate } from '@ferretry/core-asks/contract/v2';
+import type { AgendaCreate } from '@ferretry/core-asks/contract/v2';
 import { splitAgendaTitle, type TopicTreeResponse } from '../../../contract/index.ts';
 import { CliInputError } from '../../../cli/lib/errors.ts';
 import { type TopicsGateway, TopicsController } from '../../../cli/lib/topics-controller.ts';

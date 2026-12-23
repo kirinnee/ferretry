@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { type AskId as AgendaId, type AskRow } from '@ferretry/core-asks/contract/v2';
+import type { AskId as AgendaId, AskRow } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { instantFromEpochMs } from '@ferretry/std';
 import { askBuzzPath, type BuzzRecord } from '../../../contract/index.ts';

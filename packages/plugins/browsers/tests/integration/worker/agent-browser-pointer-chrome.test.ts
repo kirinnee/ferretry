@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { BrowserTools as AgentToolService } from '../../../daemon/tools/service.ts';
+import type { BrowserTools as AgentToolService } from '../../../daemon/tools/service.ts';
 import { waitFor } from '../../support/wait-for.ts';
 import { agent, lane, agentBrowserWorlds, type World } from '../../support/agent-browser-world.ts';
 
