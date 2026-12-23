@@ -27,7 +27,7 @@ import {
 import { StepUpGate } from '../../../../app/lib/step-up-gate.ts';
 import { PairingScreen } from '../../../../app/features/pairing/pairing-screen.tsx';
 import type { StepUpClient } from '../../../../app/lib/step-up-client.ts';
-import { daemonConnection } from '../../../../app/shell-pairing.ts';
+import { daemonConnection, RelayPairingRefusedError } from '../../../../app/shell-pairing.ts';
 
 const params = new URLSearchParams(window.location.search);
 if (params.has('style')) {
@@ -132,6 +132,7 @@ createRoot(root).render(
         pairScene.sent.push({ deviceName });
         await new Promise(resolve => setTimeout(resolve, 300));
         if (arrival === 'broken') throw new Error('Nothing reached that daemon.');
+        if (arrival === 'refused') throw new RelayPairingRefusedError();
         pairedAs = deviceName;
         if (unlockScene)
           setTimeout(
