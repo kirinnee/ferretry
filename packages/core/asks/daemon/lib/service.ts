@@ -596,11 +596,24 @@ export class AsksService {
     input: CloseInput,
     meta: RequestMeta,
   ): Promise<{ readonly consumed: boolean }> {
+    const { consumed } = await this.closeIfRevisionOutcome(caller, ref, revision, input, meta);
+    return { consumed };
+  }
+
+  /** As {@link closeIfRevision}, and whether the request took effect (this call, or the first time it came: a retry's receipt). Only the route reads `landed`. */
+  async closeIfRevisionOutcome(
+    caller: string,
+    ref: AskRef,
+    revision: number,
+    input: CloseInput,
+    meta: RequestMeta,
+  ): Promise<{ readonly consumed: boolean; readonly landed: boolean }> {
     const state = { consumed: false };
     const answer = (await this.#close(caller, ref, input, meta, { revision, state })) as
       | { consumed?: boolean }
       | undefined;
-    return { consumed: answer?.consumed === true };
+    // `consumed`: THIS call took the revision. `landed`: the request took effect, this time or when it first came (a retry's receipt).
+    return { consumed: state.consumed, landed: answer?.consumed === true };
   }
 
   async #close(
@@ -926,6 +939,13 @@ export class AsksService {
           },
         );
         finished = true;
+        const lastRow =
+          (
+            await this.#deps.store.rows<{ v: number }>({
+              sql: 'SELECT v FROM ask_versions WHERE ask_id = ? ORDER BY v DESC LIMIT 1',
+              params: [row.id],
+            })
+          )[0]?.v ?? null;
         const at = this.#deps.clock.now();
         return {
           statements: [
@@ -933,7 +953,10 @@ export class AsksService {
             finishAsk(row.id, row.version, words),
             deleteTabs(row.id),
             ...insertTabs(row.id, words),
-            ...insertVersion(row.id, row.version + 1, at, words, { finished: { answered } }),
+            // The answer the owner gave goes into the finishing row with the number of the row it answered: history reads it back exactly.
+            ...insertVersion(row.id, row.version + 1, at, words, {
+              finished: { answered, answer: row.answer_json, on: lastRow },
+            }),
           ],
           changes: [mark(row.id)],
         };
@@ -1718,11 +1741,19 @@ export class AsksService {
    * or a lead did. An ask with no entry was closed by its raiser, with no act. At most one chunk of 200 per call.
    */
   /** Every answer the owner gave this ask, as recorded when he gave it, oldest first (the item's own copy is cleared when it is finished or re-asked). */
+  /** The answer a finishing row recorded for the row it finished, or undefined. */
+  async stampedAnswer(id: string, row: number, next: number | undefined): Promise<string | undefined> {
+    if (next === undefined) return undefined;
+    const found = await this.versionContent(id, next);
+    const mark = (found?.content as { finished?: { answer?: unknown; on?: unknown } } | undefined)?.finished;
+    return mark?.on === row && typeof mark.answer === 'string' ? mark.answer : undefined;
+  }
+
   async answerActs(id: string): Promise<readonly { readonly at: string; readonly json: string }[]> {
     const parsed = AskIdSchema.safeParse(id);
     if (!parsed.success) return [];
     const found = await this.#deps.store.rows<{ at: string; answer_json: string }>({
-      sql: "SELECT at, answer_json FROM ask_acts WHERE ask_id = ? AND effect <> 'dismiss' ORDER BY seq LIMIT 200",
+      sql: "SELECT at, answer_json FROM ask_acts WHERE ask_id = ? AND effect NOT IN ('dismiss', 'needs-info') ORDER BY seq LIMIT 200",
       params: [idNumber(parsed.data)],
     });
     return found.map(row => ({ at: row.at, json: row.answer_json }));
