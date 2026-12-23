@@ -49,7 +49,6 @@ import {
 import { loginModelCatalog, type ModelCatalogSources } from '../models/catalog.ts';
 import { lastCatalog } from '../models/last-row.ts';
 import { type RuntimeModels, runtimeModels } from '../models/runtime.ts';
-import { catalogModelValue } from '../models/schema.ts';
 import { expandAssetPath, expandHomePath, joinPath } from '../paths.ts';
 import type { FleetLayout, FleetModelApplyPlan, FleetWriteOperation, MaterialisedRecord } from '../provisioning.ts';
 import { type SettingsObject, serializeSettings } from '../settings.ts';
@@ -451,14 +450,8 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
       input.modelCatalogs === undefined ? undefined : loginModelCatalog(credential, harness, input.modelCatalogs);
     const lastId = input.last?.runtimes.find(row => row.name === name)?.id;
     const lastRow = input.last?.accounts.find(row => row.id === lastId);
-    const catalog = lastCatalog(known?.catalog, harness, lastRow, resolved.modelSet);
-    // A pinned model is not gone while the last models stand and name it.
-    const standing =
-      catalog === known?.catalog
-        ? []
-        : (catalog?.[harness]?.models ?? []).map(entry =>
-            pinGoneSentence(catalogModelValue(entry), runtime.credential),
-          );
+    const loginEnv = store.store === 'environment' ? store.env : {};
+    const catalog = lastCatalog(known?.catalog, harness, lastRow, resolved.modelSet, loginEnv);
     // The launch environment: the credential's, the profile's, the MCP servers' forwarded secrets,
     // then Ferretry's own. A refused variable is a configuration to fix, never silently dropped.
     const derived = runtimeModels({
@@ -468,6 +461,11 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
       ...known,
       ...(catalog === undefined ? {} : { catalog }),
     });
+    // A pinned model is not gone while the last models stand and it can be used: a local server says at once when one left.
+    const standing =
+      catalog === known?.catalog
+        ? []
+        : derived.models.filter(entry => entry.available).map(entry => pinGoneSentence(entry.id, runtime.credential));
     const profileEnv = Object.fromEntries(
       Object.entries(resolved.env).map(([variable, { value }]) => [variable, value]),
     );

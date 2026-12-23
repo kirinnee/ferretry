@@ -8,8 +8,9 @@
  * another company's, a runtime with no row and a catalog file of the owner's are derived as at any other time.
  *
  * WHAT THE FILES NAME IS ALWAYS FRESH: the model a profile's model set names wins over the row's default, and one that only the
- * built-in catalog lists leaves the row out altogether; a slot a profile sets is laid over the one kept here. Not known from a
- * row: whether the default or slot it holds was named by a file that names none any more. It then stands until the end.
+ * built-in catalog lists leaves the row out altogether; a slot a profile sets is laid over the one kept here, and one the
+ * login sets stands where the built-in catalog has no such slot. Not known from a row: whether the default or slot it holds
+ * was named by a file that names none any more. It then stands until the end.
  *
  * Pure.
  */
@@ -38,6 +39,8 @@ export function lastCatalog(
   harness: HarnessKind,
   row: LastRow | undefined,
   modelSet: ResolvedModelSet | undefined,
+  /** The variables the login sets itself. */
+  loginEnv: Readonly<Record<string, string>> = {},
 ): ModelCatalog | undefined {
   const half = catalog === undefined ? undefined : catalogHalf(catalog, harness);
   if (catalog?.origin !== 'built-in' || half === undefined || row === undefined) return catalog;
@@ -46,11 +49,16 @@ export function lastCatalog(
   // A row that says nothing of the slots (an older version wrote it) cannot give them back.
   if (half.tiers !== undefined && launchEnv === undefined) return catalog;
   const listed = new Set(row.models.map(model => model.id.replace(SUFFIX, '')));
+  // Every slot there is: the published catalog may pin one that the built-in one does not.
+  const slots = harness === 'claude' ? Object.entries(CLAUDE_TIER_VARIABLES) : [];
   const tiers = Object.fromEntries(
-    Object.keys(half.tiers ?? {}).flatMap(slot => {
-      const value = launchEnv?.[CLAUDE_TIER_VARIABLES[slot as keyof typeof CLAUDE_TIER_VARIABLES]];
+    slots.flatMap(([slot, variable]) => {
+      const value = launchEnv?.[variable];
+      if (value === undefined) return [];
       // A slot names a model of the catalog's; another value is a profile's, and is laid over this one again if it still stands.
-      return value === undefined ? [] : [[slot, listed.has(value.replace(SUFFIX, '')) ? value : defaultModel]];
+      if (half.tiers !== undefined && slot in half.tiers)
+        return [[slot, listed.has(value.replace(SUFFIX, '')) ? value : defaultModel]];
+      return variable in loginEnv || !listed.has(value.replace(SUFFIX, '')) ? [] : [[slot, value]];
     }),
   );
   const models = row.models.map(model => {
@@ -70,7 +78,8 @@ export function lastCatalog(
       ...(note === undefined ? {} : { note }),
     };
   });
-  const last: CatalogHalf = { ...half, ...(half.tiers === undefined ? {} : { tiers }), models };
+  const pinned = half.tiers !== undefined || Object.keys(tiers).length > 0;
+  const last: CatalogHalf = { ...half, ...(pinned ? { tiers } : {}), models };
   const wanted = modelSet?.source === 'model-set' ? modelSet.declaredDefault : undefined;
   if (
     wanted !== undefined &&

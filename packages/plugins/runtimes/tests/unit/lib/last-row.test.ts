@@ -90,6 +90,21 @@ describe('lastCatalog', () => {
     should(half).not.have.property('tiers');
   });
 
+  it('should give a slot back that only the published catalog pinned, unless the login sets it now', () => {
+    const slot = (value: string, catalog: ModelCatalog = zai, loginEnv?: Record<string, string>) => {
+      const row = { ...ROW, launchEnv: { ...ROW.launchEnv, CLAUDE_CODE_SUBAGENT_MODEL: value } };
+      return lastCatalog(catalog, 'claude', row, undefined, loginEnv)?.claude?.tiers;
+    };
+    const plain = { ...zai, claude: { ...zai.claude, tiers: undefined } } as ModelCatalog;
+
+    should(slot(best.id)).have.property('subagent', best.id);
+    // A profile's: it is laid over the catalog's again if it still stands.
+    should(slot('of-a-profile')).not.have.property('subagent');
+    should(slot(best.id, zai, { CLAUDE_CODE_SUBAGENT_MODEL: 'glm-9' })).not.have.property('subagent');
+    should(slot(best.id, plain)).eql({ opus: 'glm-9[1m]', subagent: best.id });
+    should(lastCatalog(plain, 'claude', { ...ROW, launchEnv: {} }, undefined)?.claude?.tiers).be.undefined();
+  });
+
   it('should leave a model the files name as fresh as they are: one only the built-in list has leaves the row out', () => {
     const release = { ...zai, claude: { ...zai.claude, models: [{ ...best, id: 'glm-10' }] } } as ModelCatalog;
     const named = (model: string) => lastCatalog(release, 'claude', ROW, naming(model));
