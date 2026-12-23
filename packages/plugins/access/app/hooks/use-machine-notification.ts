@@ -36,6 +36,8 @@ export interface MachineNotification {
   /** The reason the last enrolment did not land, by machine id. */
   readonly failures: Readonly<Record<string, string>>;
   readonly canEnrol: boolean;
+  /** The machine answered and does not let this device read its push devices: nothing for the page to say. */
+  readonly readRefused: boolean;
   readonly enable: () => void;
   readonly disable: () => void;
   readonly revokeDevice: (deviceId: string) => void;
@@ -157,6 +159,7 @@ export const useMachineNotification = ({
     busy: busy ? new Set([daemon]) : new Set(),
     failures: failure === undefined ? {} : { [daemon]: failure },
     canEnrol: permission === 'granted' || permission === 'default',
+    readRefused: reading?.kind === 'offline' && reading.refused === true,
     enable,
     disable,
     revokeDevice,

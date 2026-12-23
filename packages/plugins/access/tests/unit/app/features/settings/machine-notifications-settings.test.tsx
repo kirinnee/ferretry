@@ -483,9 +483,16 @@ describe('Access draws several machines in ONE list (R1 M2)', () => {
 describe('the "Notifications are off" line on a computer’s first page', () => {
   const NEED = 'You only hear from your ferrets while Ferretry is open.';
   function Count() {
-    const { count, reading } = useNeedsTotal();
-    return <p data-count>{reading ? 'reading' : String(count)}</p>;
+    const { count, reading, failed } = useNeedsTotal();
+    return (
+      <>
+        <p data-count>{reading ? 'reading' : String(count)}</p>
+        <p data-failed>{failed.join(',')}</p>
+      </>
+    );
   }
+  const failedOf = (surface: ReactTestRenderer): string | undefined =>
+    surface.root.findAll(node => node.type === 'p' && node.props['data-failed'] !== undefined)[0]?.children.join('');
   const counted = (surface: ReactTestRenderer): string | undefined =>
     surface.root.findAll(node => node.type === 'p' && node.props['data-count'] !== undefined)[0]?.children.join('');
   const line = (queue: BannerQueue, client: PluginClient, host: PushHost) =>
@@ -570,7 +577,7 @@ describe('the "Notifications are off" line on a computer’s first page', () => 
     run(() => again.unmount());
   });
 
-  it('is silent when a device is enrolled, and when the machine cannot be asked', async () => {
+  it('is silent when a device is enrolled', async () => {
     const { client: enrolled } = machine([deviceOf('push-22222222-2222-4222-8222-222222222222', 'Pixel 8')]);
     const { host } = browser('granted');
     const some = line(new BannerQueue(() => undefined), enrolled, host);
@@ -580,8 +587,12 @@ describe('the "Notifications are off" line on a computer’s first page', () => 
       'the count',
     );
     expect(text(some)).not.toContain(NEED);
+    expect(failedOf(some)).toBe('');
     run(() => some.unmount());
+  });
 
+  it('says it could not check notifications when the machine could not be asked', async () => {
+    const { host } = browser('granted');
     const { client: broken } = machine();
     (broken as unknown as { call: () => Promise<never> }).call = async () => {
       throw new Error('offline');
@@ -589,11 +600,30 @@ describe('the "Notifications are off" line on a computer’s first page', () => 
     const offline = line(new BannerQueue(() => undefined), broken, host);
     await runUntil(
       () => undefined,
-      () => counted(offline) === '0',
-      'the count',
+      () => failedOf(offline) === 'notifications',
+      'the failure',
     );
     expect(text(offline)).not.toContain(NEED);
     run(() => offline.unmount());
+  });
+
+  it('answers none, with no failure, when the machine REFUSES this device, or predates push', async () => {
+    const { host } = browser('granted');
+    for (const status of [403, 404]) {
+      const { client } = machine();
+      (client as unknown as { call: () => Promise<never> }).call = async () => {
+        throw Object.assign(new Error('no'), { status });
+      };
+      const surface = line(new BannerQueue(() => undefined), client, host);
+      await runUntil(
+        () => undefined,
+        () => counted(surface) === '0',
+        'the count',
+      );
+      expect(failedOf(surface)).toBe('');
+      expect(text(surface)).not.toContain(NEED);
+      run(() => surface.unmount());
+    }
   });
 
   it('"Turn on" enrols this browser and the line goes', async () => {

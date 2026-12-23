@@ -273,9 +273,16 @@ describe('PasskeyNudge', () => {
 
 describe('PasskeyNudge on the first page', () => {
   function Count() {
-    const { count, reading } = useNeedsTotal();
-    return <p data-count>{reading ? 'reading' : String(count)}</p>;
+    const { count, reading, failed } = useNeedsTotal();
+    return (
+      <>
+        <p data-count>{reading ? 'reading' : String(count)}</p>
+        <p data-failed>{failed.join(',')}</p>
+      </>
+    );
   }
+  const failedOf = (mounted: Awaited<ReturnType<typeof mount>>): string | null | undefined =>
+    mounted.container.querySelector('[data-failed]')?.textContent;
   const counted = async (create: () => Promise<StepUpClient>, storage: NudgeStorage, passkeysSkipped = false) => {
     const mounted = await mount(
       <NeedsBoard>
@@ -314,7 +321,7 @@ describe('PasskeyNudge on the first page', () => {
     await mounted.unmount();
   });
 
-  it('counts one when a passkey can be added, none when dismissed, closed, failed or skipped', async () => {
+  it('counts one when a passkey can be added, none when dismissed, closed or skipped', async () => {
     const some = await counted(answering(view()), memory());
     expect(said(some)).toBe('1');
     expect(some.container.querySelector('.fy-need')?.textContent).toContain('Add a passkey for this device');
@@ -325,12 +332,26 @@ describe('PasskeyNudge on the first page', () => {
     const closed = await counted(answering(view({ registration: 'closed' })), memory());
     expect(said(closed)).toBe('0');
     await closed.unmount();
-    const failed = await counted(answering(new Error('offline')), memory());
-    expect(said(failed)).toBe('0');
-    await failed.unmount();
     const skipped = await counted(answering(view()), memory(), true);
     expect(said(skipped)).toBe('0');
     await skipped.unmount();
+  });
+
+  it('says it could not check passkeys when the machine could not be asked', async () => {
+    const failed = await counted(answering(new Error('offline')), memory());
+    expect(failedOf(failed)).toBe('passkeys');
+    expect(failed.container.querySelector('.fy-need')).toBeNull();
+    await failed.unmount();
+  });
+
+  it('answers none, with no failure, when the machine REFUSES this device the read', async () => {
+    const refused = await counted(answering(Object.assign(new Error('not granted'), { status: 403 })), memory());
+    expect(said(refused)).toBe('0');
+    expect(failedOf(refused)).toBe('');
+    await refused.unmount();
+    const unlock = await counted(answering(Object.assign(new Error('unlock'), { code: 'unlock_required' })), memory());
+    expect(failedOf(unlock)).toBe('');
+    await unlock.unmount();
   });
 
   it('draws "Not now" as the quiet button, with no X', async () => {

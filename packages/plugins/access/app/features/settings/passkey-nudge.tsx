@@ -23,6 +23,7 @@ import {
   registrationMinutesLeft,
 } from '../../lib/passkey-panel.ts';
 import { usePasskeysSkipped } from '../../lib/passkey-skipped.ts';
+import { isRefusedRead } from '../../lib/read-refusal.ts';
 import { fetchPasskeys } from '../../lib/step-up-client.ts';
 import { type DaemonConnection, useDaemonClient } from '../../shell-grants.ts';
 import type { PasskeyClientFactory } from './security-settings.tsx';
@@ -62,15 +63,15 @@ function PasskeyNudgeLine({
   const createClient = injectedClient ?? routedClient;
   const [dismissed, setDismissed] = useState(() => passkeyNudgeDismissed(storage(), connection.daemonId));
   const [wanted, setWanted] = useState(false);
-  /** The one read has answered (or failed, which stays quiet). */
-  const [checked, setChecked] = useState(false);
+  /** The one read: pending, answered, refused (this device may not read it: none) or failed (could not check). */
+  const [checked, setChecked] = useState<'pending' | 'answered' | 'refused' | 'failed'>('pending');
   // When the open window closes, as the machine said it; the minutes left are counted when the line is drawn.
   const [closesAt, setClosesAt] = useState<string | undefined>(undefined);
 
   useEffect(() => {
     let current = true;
     setWanted(false);
-    setChecked(false);
+    setChecked('pending');
     setClosesAt(undefined);
     const already = passkeyNudgeDismissed(storage(), connection.daemonId);
     setDismissed(already);
@@ -81,19 +82,22 @@ function PasskeyNudgeLine({
         if (!current) return;
         setWanted(view.passkeys.length === 0 && view.registration !== 'closed');
         setClosesAt(view.registration === 'closed' ? undefined : view.registrationClosesAt);
-        setChecked(true);
+        setChecked('answered');
       })
-      // A machine that cannot answer, or answers something else, is a nudge that stays quiet.
-      .catch(() => {
-        if (current) setChecked(true);
+      // A machine that refuses this device is a nudge that stays quiet; one that cannot answer is "could not check".
+      .catch(cause => {
+        if (current) setChecked(isRefusedRead(cause) ? 'refused' : 'failed');
       });
     return () => {
       current = false;
     };
   }, [connection, createClient, storage]);
 
-  // Never a number before the one read has answered; a read that failed, or a dismissal, is none.
-  useNeeds('access.unlock', dismissed ? 0 : !checked ? undefined : wanted ? 1 : 0);
+  // Never a number before the one read has answered; a dismissal or a refused read is none; a failed read is "could not check".
+  useNeeds(
+    'access.unlock',
+    dismissed ? 0 : checked === 'pending' ? undefined : checked === 'failed' ? { failed: 'passkeys' } : wanted ? 1 : 0,
+  );
   if (!wanted || dismissed) return null;
   const left = registrationMinutesLeft(closesAt, now());
   return (

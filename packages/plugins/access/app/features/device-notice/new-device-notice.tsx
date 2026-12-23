@@ -15,11 +15,11 @@
  * would teach people to dismiss the notice unread, but a pairing from this morning is still news. The
  * browser's own device is never news.
  *
- * ## A READ THAT FAILS SAYS NOTHING
+ * ## A READ THAT IS REFUSED SAYS NOTHING; A READ THAT FAILS SAYS SO
  *
- * This is a notice, not a panel: a machine that is unreachable, or that does not let this device read
- * its device list, simply has nothing to announce here (it answers the page with none). Settings › Devices is where
- * those reasons are explained.
+ * A machine that does not let this device read its device list has nothing to announce here (it answers the page with
+ * none). A machine that could not be asked is NOT "nothing": the page is told it could not check devices, so it never
+ * says "Nothing needs you" over a pairing nobody looked at. Settings › Devices explains the reasons.
  *
  * ## IT IS A LINE, NOT A BANNER
  *
@@ -34,6 +34,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { type PairedDevice, type PairedDevicesView, PairedDevicesViewSchema } from '../../../contract/index.ts';
 import { type DaemonConnectionRecord, type DaemonConnection, whileVisible } from '../../shell-pairing.ts';
 import { allSeen, devicesNotSeen, firstLookSeen, newDeviceTitle, newDeviceWhy } from '../../lib/security-log.ts';
+import { isRefusedRead } from '../../lib/read-refusal.ts';
 import {
   type PairingClient,
   pairingFailure,
@@ -90,8 +91,8 @@ function MachineNewDevices({
   const daemonId = connection.daemonId;
   const [view, setView] = useState<PairedDevicesView | null>(null);
   const [client, setClient] = useState<PairingClient | null>(null);
-  /** The first read did not work: this machine has nothing to announce (see the module comment). */
-  const [unread, setUnread] = useState(false);
+  /** The first read did not work: `refused` (this device may not read it) says nothing; `failed` says it could not check. */
+  const [unread, setUnread] = useState<'refused' | 'failed' | null>(null);
   /** This page's own copy of the set, so the notice works with no storage at all. */
   const [seen, setSeen] = useState<ReadonlySet<string> | null>(() => readDevicesSeen(storage, daemonId));
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -123,6 +124,7 @@ function MachineNewDevices({
           latest.current = answer;
           setClient(next);
           setView(answer);
+          setUnread(null);
           // First look on this browser: everything but the recently paired is already seen. Held here
           // as well as stored, so this machine's own notice never depends on storage working.
           setSeen(previous => {
@@ -132,9 +134,8 @@ function MachineNewDevices({
             return seeded;
           });
         })
-        .catch(() => {
-          // Nothing to announce; see the module comment.
-          if (current) setUnread(true);
+        .catch(cause => {
+          if (current) setUnread(isRefusedRead(cause) ? 'refused' : 'failed');
         });
     };
     read();
@@ -161,8 +162,11 @@ function MachineNewDevices({
   }, [daemonId, remember]);
 
   const fresh = view === null || seen === null ? [] : devicesNotSeen(view, seen);
-  // Still reading until the list answers (or the read fails, which says nothing); never a number before.
-  useNeeds('access.new-devices', view === null && !unread ? undefined : fresh.length);
+  // Still reading until the list answers; never a number before. A refused read is none, a failed one is "could not check".
+  useNeeds(
+    'access.new-devices',
+    view !== null ? fresh.length : unread === null ? undefined : unread === 'refused' ? 0 : { failed: 'devices' },
+  );
 
   const thatWasMe = (device: PairedDevice): void => {
     setFailure(null);
