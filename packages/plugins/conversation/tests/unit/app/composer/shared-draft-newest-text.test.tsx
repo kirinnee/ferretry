@@ -45,10 +45,19 @@ const emptyDraft = (ferret: string) => ({
     updatedAt: '2026-11-01T00:00:00.000Z',
   },
 });
+const shot = { kind: 'attachment' as const, id: 'att_1', name: 'shot.png', mime: 'image/png', bytes: 4 };
 const settle = async (): Promise<void> =>
   await runAsync(async () => {
     for (let index = 0; index < 20; index += 1) await Promise.resolve();
   });
+
+/** What can happen in the gap between a drawing and the hook's look at it. */
+interface Gap {
+  readonly down: (frame: object) => void;
+  /** The send stops waiting for the last key's answer. */
+  readonly endWait: () => void;
+  readonly attach: () => void;
+}
 
 const opened: (() => void)[] = [];
 afterEach(() => {
@@ -57,7 +66,7 @@ afterEach(() => {
 
 /** One page's box on an empty draft. `onDrawn` is called with each text the box has just drawn, before the hook looks at it. */
 const openPage = async (
-  onDrawn: (text: string, down: (frame: object) => void) => void = () => undefined,
+  onDrawn: (text: string, gap: Gap) => void = () => undefined,
   onSwitched: (down: (frame: object) => void) => void = () => undefined,
 ) => {
   const streams: ((frame: string) => void)[] = [];
@@ -73,7 +82,21 @@ const openPage = async (
       };
     },
   };
-  const timers = { now: () => 0, after: () => () => undefined };
+  const waits: (() => void)[] = [];
+  const timers = {
+    now: () => 0,
+    after: (milliseconds: number, action: () => void) => {
+      if (milliseconds === 1_000) waits.push(action);
+      return () => undefined;
+    },
+  };
+  const gap: Gap = {
+    down,
+    endWait: () => {
+      for (const end of waits.splice(0)) end();
+    },
+    attach: () => shared?.changeItems({ add: [shot] }),
+  };
   const restoreStore = new DaemonDraftStore({ getItem: () => null, setItem: () => undefined }, 'restore');
   let id = 0;
   const ids = () => `me-${++id}`;
@@ -89,7 +112,7 @@ const openPage = async (
     show = setFerret;
     useLayoutEffect(() => {
       drawn.push(text);
-      onDrawn(text, down);
+      onDrawn(text, gap);
     }, [text]);
     useLayoutEffect(() => {
       if (ferret !== 'sess-one') onSwitched(down);
@@ -136,7 +159,7 @@ const openPage = async (
 test('another page: the emptying that lands right after its words were drawn is not undone', async () => {
   // Arrange — this page draws the other page's words, and their send's clear lands before it has looked at them.
   let cleared = false;
-  const page = await openPage((text, down) => {
+  const page = await openPage((text, { down }) => {
     if (text !== 'status please' || cleared) return;
     cleared = true;
     down(theirs([-13], 3));
@@ -176,7 +199,7 @@ test('one page alone: the answers to the last keys never draw the sent words aga
 
 test('a key typed as another page’s send empties the draft stays, and the sent words go', async () => {
   let cleared = false;
-  const page = await openPage((text, down) => {
+  const page = await openPage((text, { down }) => {
     if (text !== 'status pleasex' || cleared) return;
     cleared = true;
     down(theirs([-13], 3));
@@ -224,7 +247,7 @@ test('a key, a paste and a dictated sentence each go out as one edit', async () 
 
 test('words entered here in that same moment are merged with the other page’s, neither lost', async () => {
   let landed = false;
-  const page = await openPage((text, down) => {
+  const page = await openPage((text, { down }) => {
     if (text !== 'mine' || landed) return;
     landed = true;
     down(theirs(['theirs '], 2));
@@ -254,15 +277,52 @@ test('words typed after Enter, before the last key is answered, stay', async () 
   expect(page.edits().at(-1)).toEqual({ id: 'me-2', text: ['next', -1] });
 });
 
-test('words another page adds after Enter show here once the sent ones have gone', async () => {
+test('words another page adds during the wait show here at once, without the sent ones, and a key typed then keeps them', async () => {
   const page = await openPage();
   page.enter('a');
   page.enter('ab');
   page.send('send-1');
 
-  await page.frames(ack('me-1', ['a'], 2), theirs([1, ' more'], 3));
-  await page.frames(ack('me-2', [1, 'b', 5], 4));
-
+  await page.frames(theirs([' more'], 2));
   expect(page.box()).toBe(' more');
-  expect(page.edits().at(-1)?.id).toBe('send-1');
+
+  page.enter('x more');
+  await page.frames(ack('me-1', ['a', 5], 3), ack('me-2', [1, 'b', 5], 4));
+  await page.frames(ack('me-3', ['x', -2, 5], 5));
+  expect(page.box()).toBe('x more');
+});
+
+test('dictated words drawn just as the wait ends stay', async () => {
+  let ended = false;
+  const page = await openPage((text, { endWait }) => {
+    if (text !== 'spoken' || ended) return;
+    ended = true;
+    endWait();
+  });
+  page.enter('a');
+  page.enter('ab');
+  page.send('send-1');
+
+  page.enter('spoken');
+  await settle();
+
+  expect({ ended, box: page.box() }).toEqual({ ended: true, box: 'spoken' });
+});
+
+test('dictated words drawn just as a file is attached stay', async () => {
+  let attached = false;
+  const page = await openPage((text, { attach }) => {
+    if (text !== 'spoken' || attached) return;
+    attached = true;
+    attach();
+  });
+
+  page.enter('spoken');
+  await settle();
+
+  expect({ attached, box: page.box(), edit: page.edits()[0]?.text }).toEqual({
+    attached: true,
+    box: 'spoken',
+    edit: ['spoken'],
+  });
 });

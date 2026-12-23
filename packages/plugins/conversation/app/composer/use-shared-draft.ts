@@ -313,10 +313,19 @@ export function useSharedDraft({
   /** The box the tap emptied while its clear was still being worked out: not an edit of the person's, so never published as one. */
   const emptiedByTap = useRef<string | null>(null);
 
-  /** Puts the draft's text into the box, unless the box shows what a tap emptied: the sent words stay out of it until their clear goes. */
+  /**
+   * Puts the draft's text into the box. While a tap's clear is still being worked out, that is the draft WITHOUT the sent
+   * words: what another device adds shows at once (a key typed over a box that hid it would take it out), the sent words never.
+   */
   const show = useCallback((remote?: TextOp): void => {
-    const next = state.current.text;
-    if (next === textNow.current || textNow.current === emptiedByTap.current) return;
+    let next = state.current.text;
+    if (textNow.current === emptiedByTap.current) {
+      const op = marked.current?.op;
+      if (op === undefined || textOpBaseLength(op) !== next.length) return;
+      next = applyTextOp(next, op);
+      emptiedByTap.current = next;
+    }
+    if (next === textNow.current) return;
     textNow.current = next;
     if (remote !== undefined) callbacks.current.onRemote?.(remote, next);
     callbacks.current.setText(next);
@@ -611,6 +620,8 @@ export function useSharedDraft({
         // The box shows `left` from now, but the draft's own edit is the clear's, later: the box's change is not its own edit.
         emptiedByTap.current = left;
         waiting.push(() => {
+          // Words entered since the tap and not yet an edit go first: the clear is drawn over the box.
+          publish();
           emptiedByTap.current = null;
           // A send that failed meanwhile gave its words back (`abandonSend`): nothing is taken out of the draft.
           if (marked.current?.mark === mark) {
@@ -624,14 +635,16 @@ export function useSharedDraft({
       }
       return left;
     },
-    [enabled, ids, run, show, tell],
+    [enabled, ids, publish, run, show, tell],
   );
 
   const changeItems = useCallback(
     (change: { readonly add?: readonly DraftItem[]; readonly remove?: readonly string[] }): void => {
-      if (enabled) run(applyLocalItems(state.current, change, ids));
+      if (!enabled) return;
+      publish();
+      run(applyLocalItems(state.current, change, ids));
     },
-    [enabled, ids, run],
+    [enabled, ids, publish, run],
   );
   const reportUploading = useCallback(
     (names: readonly string[]): void => {
