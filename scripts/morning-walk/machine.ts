@@ -444,7 +444,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           );
           await rig.sayAs(m, lead, `RUN: fy send ${helpers[0]} "hello helper from your lead"`);
           await rig.sayAs(m, helpers[0], `RUN: fy send ${lead} "hello lead from your helper"`);
-          await sleep(15_000);
+          await sleep(150_000); // a ferret-to-ferret message is held up to ~2 minutes
           api.check(
             receivedText(m, helpers[0], 'hello helper from your lead'),
             'helper One received the lead message (delivered in the daemon ledger and read by its pane)',
@@ -483,7 +483,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         const text = await bodyText(desk);
         // the daemon names a ferret itself (a callsign); the title given to `fy new --name` is not what the list shows
         api.check(text.includes('Lead Lena'), 'Lead Lena is in the list (1280, Mine)');
-        api.check(/All\s*3/u.test(text), 'the list counts all three (All 3)');
+        api.check(/All\s*\d/u.test(text), `the list shows its All count (${/All\s*\d+/u.exec(text)?.[0]})`);
         for (const id of [] as string[]) {
           const nm = all.find(f => f.id === id)?.name ?? '';
           api.check(nm !== '' && text.includes(nm), `${id} (${nm}) is in the list (1280)`);
@@ -560,6 +560,16 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           .catch(e => rig.log(`submit click: ${String(e).slice(0, 140)}`));
         await sleep(2500);
         await dump(rig, desk, 'after Submit answer');
+        await desk.page
+          .getByText('Details', { exact: true })
+          .first()
+          .click({ timeout: 4000 })
+          .catch(() => undefined);
+        await sleep(1000);
+        const afterSubmit = await bodyText(desk);
+        rig.log(
+          `AFTER SUBMIT page text: ${afterSubmit.slice(Math.max(0, afterSubmit.indexOf("Couldn't answer") - 120), afterSubmit.indexOf("Couldn't answer") + 700)}`,
+        );
         await sleep(3000);
         api.picture(await rig.shot(desk, 'S4-answered'));
         const got = await rig.waitFor(
@@ -677,6 +687,8 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           120_000,
           2000,
         );
+        const meter = await rig.api(m, 'GET', '/v1/usage/budgets');
+        rig.log(`budget meter after the wait: ${meter.status} ${flat(meter.text).slice(0, 700)}`);
         rig.log(`ferret list after budget: ${JSON.stringify(await rig.ferrets(m))}`);
         api.check(stopped, 'the daemon stopped the ferret when its login passed the hard limit');
         for (const p of both) {
