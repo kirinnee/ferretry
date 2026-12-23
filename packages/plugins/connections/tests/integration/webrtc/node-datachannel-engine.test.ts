@@ -435,7 +435,8 @@ async function loopbackOffer(): Promise<{
   // Offer WITHOUT candidates: with them the daemon-side answerer starts its connectivity checks the moment it answers, and
   // on a loaded runner they reach this stand-in before it has applied the answer, so it goes connecting -> failed -> closed
   // by itself (int-after run 51204770498, rare). The answer carries the daemon's own candidates; the
-  // stand-in's address is learned from the checks, as a browser's would be.
+  // stand-in's address is learned from the checks, as a browser's would be. (The answer then needs a non-loopback address
+  // of the host: on a machine with only `lo` these two tests are expected to fail.)
   const sdp = offer.sdp
     .split('\r\n')
     .filter(line => !line.startsWith('a=candidate') && !line.startsWith('a=end-of-candidates'))
