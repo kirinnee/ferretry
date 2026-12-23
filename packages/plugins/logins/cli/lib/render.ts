@@ -19,7 +19,8 @@ import {
   supportedHarnessKeys,
 } from '../../contract/harness-words.ts';
 import { renewalWords } from '../../contract/renewal-words.ts';
-import { budgetAmountWords, budgetCannotBeJudged, budgetIsFloor, budgetResetWords } from '../../contract/wire.ts';
+import { budgetResetWords } from '../../contract/budget-words.ts';
+import { budgetAmountWords, budgetCannotBeJudged, budgetIsFloor } from '../../contract/wire.ts';
 
 /** Two spaces per level, so nested facts read as belonging to the line above. */
 const indent = (lines: readonly string[], depth = 1): string[] => lines.map(line => `${'  '.repeat(depth)}${line}`);
