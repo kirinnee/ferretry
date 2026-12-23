@@ -87,6 +87,17 @@ tightens: `allow` is untouched (a one-slash allow stays without effect in a ferr
 a folder name with a backslash or a control sign, where such a rule is really there, refuses the start with a sentence naming the rule. Only `Read` and
 `Edit` rules take a path (measured: `Write`, `NotebookEdit`, `MultiEdit`, `Glob` and `Grep` rules block nothing); `sandbox.filesystem` was not measured.
 
+**Joining the files.** Live, Claude reads each settings file on its own; the pin joins them into one file, and (measured, real Claude 2.1.327) that
+changes three things, so the pin settles them first: (1) an exception rule (`Read(!private/open.txt)`, `Edit(!...)`, in any spelling of the path)
+opens only what its OWN file denies live, but joined it opens what another file denies, so when two or more documents hold deny or ask rules (of
+any tool), the exception rules of every document are left out — with one such document the pin is exactly what live is. The one case that
+becomes stricter than live is a file with its own deny plus exception beside a second file that also denies or asks something; never looser.
+(2) The join keeps the first of equal rules but live the last counts, so each list keeps its last copy. (3) An odd value in one file (a `permissions`
+that is no object, a `deny`, `ask` or `allow` that is no list, a `hooks` that is no object or an event that is no list, a `model` that is no
+text) replaces the other file's value or stops Claude making any call, so it is left out of the pin (and an `allow` beside an odd value is not
+carried). What a person is shown and approves is of the files as they are. When exceptions were left out, the start says so to the ferret and in
+the log, by file names and a number, never a rule.
+
 A repository with nothing to approve is pinned too (to its documents as read). A launch whose files cannot be read, or are not
 approved, is **refused**: it is never started on the live files. The documents live in the launch's memory and in the ferret's home
 overlay; the approval keeps none of them.

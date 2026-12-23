@@ -12,7 +12,7 @@ import { repoFilesFamilyOfKey } from '../../lib/repo-files/surface.ts';
 import type { RepoFilesSubsystem } from '../../routes.ts';
 
 export interface RepoFilesFeatureDeps {
-  readonly kernel: Pick<KernelPorts, 'roots' | 'spawn' | 'redaction' | 'clock'>;
+  readonly kernel: Pick<KernelPorts, 'roots' | 'spawn' | 'redaction' | 'clock' | 'log'>;
   readonly ferrets: Pick<ApiOf<typeof FerretsPort>, 'get' | 'resume'>;
   readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'find'> | undefined;
   /** `state/mcp/catalog.json`, changed through the catalog's one write queue. */
@@ -64,6 +64,7 @@ export function repoFilesFeature(deps: RepoFilesFeatureDeps): {
     asks: new AsksRepoFiles(() => deps.asks),
     redact: maskedText(kernel.redaction),
     now: () => new Date(kernel.clock.nowMs()).toISOString(),
+    log: line => kernel.log.warn(line),
   });
   /** The ferret a repository-files read or approval is about, as the files family and folder it is judged by. */
   const subject = async (id: string) => {
