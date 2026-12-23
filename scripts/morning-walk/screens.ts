@@ -5172,6 +5172,18 @@ async function s41(rig: Rig, w: World): Promise<void> {
             await p.page.screenshot({ path: f, type: 'jpeg', quality: 90 }).catch(() => undefined);
             rig.log(`picture ${f}`);
             api.picture(f);
+            if (width === 390 && !dark) {
+              // the END of the page: 'What is left', 'Today' and the quiet line
+              await p.page.mouse.move(195, 500);
+              for (let k = 0; k < 4; k += 1) {
+                await p.page.mouse.wheel(0, 1400);
+                await sleep(500);
+              }
+              const fe = join(dir, `${sha}-V7-first-page-${scene}-390-end.jpg`);
+              await p.page.screenshot({ path: fe, type: 'jpeg', quality: 90 }).catch(() => undefined);
+              rig.log(`picture ${fe}`);
+              api.picture(fe);
+            }
           }
         }
         await w.desk.page.setViewportSize({ width: 1280, height: 800 }).catch(() => undefined);
