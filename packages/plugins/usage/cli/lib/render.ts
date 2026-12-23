@@ -91,7 +91,8 @@ function countRow(result: AnalyticsAggregateResult): string[] {
 }
 
 function rates(result: AnalyticsAggregateResult): string[] {
-  return [percent(result.rates.stall), percent(result.rates.failure), percent(result.rates.completion)];
+  const rate = (value: number | null): string => optionalNumber(value, percent);
+  return [rate(result.rates.stall), rate(result.rates.failure), rate(result.rates.completion)];
 }
 
 function aggregateRow(result: AnalyticsAggregateResult): string[] {

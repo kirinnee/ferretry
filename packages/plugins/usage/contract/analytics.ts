@@ -151,16 +151,22 @@ export const AnalyticsMeasureSchema = z
   });
 export type AnalyticsMeasure = z.infer<typeof AnalyticsMeasureSchema>;
 
+/**
+ * Percentages OF ENDED SESSIONS: a ferret still running has not completed, failed or stalled yet, so it is in no rate's divisor.
+ * `null` when the group holds no ended session (only running ferrets), because no rate is known, and 0 would say the opposite.
+ */
 export const AnalyticsRatesSchema = z.object({
-  stall: NonNegativeFiniteSchema.max(100),
-  failure: NonNegativeFiniteSchema.max(100),
-  completion: NonNegativeFiniteSchema.max(100),
+  stall: NonNegativeFiniteSchema.max(100).nullable(),
+  failure: NonNegativeFiniteSchema.max(100).nullable(),
+  completion: NonNegativeFiniteSchema.max(100).nullable(),
 });
 export type AnalyticsRates = z.infer<typeof AnalyticsRatesSchema>;
 
 export const AnalyticsAggregateResultSchema = z.object({
   labels: z.record(z.string(), z.string().nullable()),
   sessions: NonNegativeIntegerSchema,
+  /** Of `sessions`, how many are ferrets still running. Present only when there are some (the question asked for them). */
+  runningSessions: NonNegativeIntegerSchema.optional(),
   rates: AnalyticsRatesSchema,
   tokens: AnalyticsMeasureSchema,
   inputTokens: AnalyticsMeasureSchema,

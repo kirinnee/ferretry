@@ -29,11 +29,39 @@ rhythm, what the page does with an answer, and the measurement that chose the rh
 
 ## Running now
 
-The line on top of the overview ("Running now: 5 ferrets, ~$12.40 so far. They join the numbers below when they end.") reads
+Every read of the overview asks for the running ferrets too (`running=true`, see [insights-query.md](insights-query.md#running-ferrets)),
+so they are IN the numbers: the running part of each bar of "Over time" is drawn striped, "Still running" stands in the legend and
+in the readout of the bar (under Cost it tells apart a running ferret whose model has no price, "1 no price": its tokens are counted and it has no price now, from one not read yet, "1 not counted yet"), and nothing is told by colour alone (the lower-bound cap is dots, never stripes). The line on top is then
+ONE sentence with one total: "6 ferrets running: 3 are in the numbers below (striped), 3 not counted yet. At least ~$6.80 so far.",
+where "running", "not counted yet" (the ferrets read in part and the ones not read yet) and "just ended" are the daemon's `running`
+counts of its first answer (they ignore the question, so one machine's counts are taken once, never added across the page's many
+reads) and **"in the numbers" is counted from the rows on the page**: the running ferrets of the period shown that have a figure.
+A running ferret that started before the period (14 days, 7 days) is in no bar, so the sentence says "1 started before this period,
+so it is not in these numbers" instead of counting it. A busy day lists only its newest 100 rows, so a ferret that started early on a busy
+day and still runs would be missing for another reason: the page therefore reads `{state="running"}` once more per machine and joins it
+to the rows by id (one request beside the 30 to 60 of a poll). The reason "started before this period" is counted only from those joined
+rows whose day really lies outside the period; whatever is left over (a ferret that ended between two requests, a list that was cut
+off or failed) is said without a reason: "1 more is not in these numbers". A second line says how many just ended and are not in the index yet. A
+machine whose Insights answered but whose cost route did not is not called silent: "its cost so far is not known". A machine that does not know the question (400 `unknown_parameter`, taken
+once and remembered by `withRunningFallback`; **it is asked the old way until the page is reloaded or the time zone changes**) is asked the old way, and the sentence names it: its ferrets join when they end. With no
+machine counting them, the old line stands: "Running now: 5 ferrets, ~$12.40 so far. They join the numbers below when they end."
+The cost reads
 `GET /v1/usage/cost` of each machine on the same rhythm (`app/features/analytics/running-now.ts`, `running-now-api.ts`). A ferret
 counts as running while its state is not `stopped`. A figure that is not known is said, never shown as 0: a cut list says "at least",
 a ferret with no cost yet says "cost not known yet", a machine that did not answer is named, and when none answered the line
-says "not known". Running ferrets are not in the charts; they join when they end.
+says "not known". The Query page has "Include running ferrets", off at the start ("Ended ferrets only."); on, the question carries
+`running=true`, and the line under it says the running ferrets are in the answer only when the answer has them: from a daemon that
+cannot count them it says "This machine cannot count running ferrets yet: ended ferrets only." (several machines: each is named), and under an answer with a filter the not-counted line says its counts are over all running ferrets, not only those
+the filter names. A running ferret's rows are made when the question is asked, so each read is a little larger. **Measured** (2026-12-23,
+`tests/realworld/insights-running-poll-cost.test.ts`: one whole 30-day poll through the page's own `readMachineWindow` over the real
+route, 61 requests with the running list (60 without), 60 running ferrets read into the cache and 3,000 ended rows all in the index, seven polls of each kind alternating,
+test-3, Intel, with other work running beside it): **with `running=true` on every request the median poll took 652 ms, without 539 ms,
+so running ferrets add about 113 ms per poll** (the worst poll with: 724 ms, without: 611 ms), the extra `{state="running"}` request
+included — **about 113 ms of daemon and page work per minute** at the page's present 60 s rhythm. That is inside the 200 ms limit set for this change, so every request still makes its own
+running rows; one read shared by all the requests of a poll is not needed. **What the test cannot say:** the longest single stall of the
+daemon alone. The daemon and the page's reading run in one process there and never give the loop a turn, so the "longest hold" it prints is
+the whole poll (652 ms), which is an upper bound for a poll that on a real machine crosses a network between its requests; and a machine
+other than a loaded Intel test server, or a fleet other than 60 + 3,000 invented rows, may measure otherwise.
 
 ## The measurement
 

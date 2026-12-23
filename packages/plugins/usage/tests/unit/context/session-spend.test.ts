@@ -631,6 +631,31 @@ describe('session spend, read to its end for the Insights index', () => {
     expect(floor.again).toBeUndefined();
   });
 
+  test('peekWhole hands over from memory what readWhole stated (model, read to its end, paused), and nothing for a ferret not read', async () => {
+    const oneModel: FerretFold = {
+      ...foldAt(10, 10),
+      windows: { 'work|2026-12-20T00:00|claude-sonnet-5-5': { calls: 2, micros: 5, unpricedCalls: 0 } },
+      totals: { ...emptyFold().totals, calls: 2 },
+    };
+    const floor = readerOver(() => ({ status: 'partial', fold: oneModel, limited: false, stalled: false }));
+    await floor.readWhole('s', CATALOG);
+    const peeked = floor.peekWhole(['s', 'cold']);
+    expect(peeked.get('s')).toMatchObject({ model: 'claude-sonnet-5-5', toEnd: true });
+    expect(peeked.get('s')?.again).toBeUndefined();
+    expect(peeked.get('cold')).toMatchObject({ spend: { status: 'pending' }, model: undefined });
+    expect(peeked.get('cold')?.toEnd).toBeUndefined();
+    expect(floor.busy).toBe(false);
+
+    const paused = readerOver(() => ({
+      status: 'partial',
+      fold: { ...oneModel, offset: 5 },
+      limited: false,
+      stalled: true,
+    }));
+    await paused.readWhole('s', CATALOG);
+    expect(paused.peekWhole(['s']).get('s')).toMatchObject({ toEnd: true, again: true });
+  });
+
   test('a pause at a record that is not whole is a floor to be read again', async () => {
     const reader = readerOver(() => ({ status: 'partial', fold: foldAt(5, 10), limited: false, stalled: true }));
     const paused = await reader.readWhole('s', CATALOG);

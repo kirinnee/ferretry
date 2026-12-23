@@ -98,8 +98,11 @@ export function buildContext(deps: {
   readonly spendCells: (sessions: readonly string[]) => Promise<ReadonlyMap<string, MeterRead>>;
   /** What a finished ferret spent, read to its end by the same fold as every other number (the Insights index asks this). */
   readonly readWhole: (session: string, catalog: readonly AnalyticsPricingRate[]) => Promise<WholeSpend>;
-  /** The same figures as last read, asking for NO read: what a poll that must never cause a transcript read uses. */
-  readonly peekSpend: (sessions: readonly string[]) => Promise<ReadonlyMap<string, SessionSpend>>;
+  /**
+   * The same figures as last read, asking for NO read, with what a finished read also states (the model, read to its end, a tool's
+   * report): what a poll that must never cause a transcript read uses, and what makes a running row by the rule of an ended one.
+   */
+  readonly peekWhole: (sessions: readonly string[]) => Promise<ReadonlyMap<string, WholeSpend>>;
 } {
   const { kernel, ferrets, conversation } = deps;
   const nowMs = (): number => kernel.clock.nowMs();
@@ -207,12 +210,15 @@ export function buildContext(deps: {
   // What a cached figure must have been read under: the generation of the ferret's launch evidence now.
   const generationOf = async (ferret: string): Promise<string | undefined> =>
     generationKey(await logins(ferret as FerretId));
+  // Both readers are told which ferrets are a tool's report: a running row (read from `spend`) and an ended one (from `indexSpend`)
+  // then state the same turns, and a report's one made-up turn is never shown for a ferret that is still running.
   const spend = new SessionSpendReader({
     reads,
     list: async () => await ferrets.list(),
     rates: deps.rates,
     nowMs,
     yieldToLoop,
+    toolReport: ferret => toolReports.has(ferret),
   });
   const indexSpend = new SessionSpendReader({
     reads: readerOver(new MemoryFoldCache(INDEX_FOLD_LIMITS)),
@@ -251,6 +257,6 @@ export function buildContext(deps: {
         }),
       );
     },
-    peekSpend: async sessions => spend.peek(sessions, await generationsOf(sessions, generationOf)),
+    peekWhole: async sessions => spend.peekWhole(sessions, await generationsOf(sessions, generationOf)),
   };
 }
