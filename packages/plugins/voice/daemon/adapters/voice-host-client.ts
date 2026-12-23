@@ -91,6 +91,9 @@ export const MAX_REAL_TIME_MISSES = 3;
 /** How long a host that was asked to end has before it is killed. */
 const END_GRACE_MS = 2_000;
 
+/** How long a new host waits for the one before it to be really gone (it is killed after {@link END_GRACE_MS}); then what waits is told. */
+const GONE_WAIT_MS = 10_000;
+
 /** A host with no engine open and no bulk work this long ends (its memory is the system's again). */
 const HOST_IDLE_MS = 30_000;
 
@@ -150,7 +153,13 @@ class HostProcess {
   over = false;
   private wanted = false;
   private cancelKill: (() => void) | undefined;
-  private readonly child: ChildHandle;
+  /** Undefined while the host before this one is still ending: this one is not started yet, and what it is asked waits in {@link unsent}. */
+  private child: ChildHandle | undefined;
+  private readonly unsent: Uint8Array[] = [];
+  /** Whether the process (and every one before it) has exited, and the moment it has: only then may the next one start. */
+  isGone = false;
+  readonly gone: Promise<void>;
+  private setGone: () => void = () => undefined;
 
   constructor(
     private readonly parts: VoiceHostParts,
@@ -162,13 +171,44 @@ class HostProcess {
       /** The process is over: why, or `undefined` when it was ended on purpose. */
       readonly ended: (reason: string | undefined) => void;
     },
+    /** The host before this one, still ending: two never run at once, because the old one may still hold its models' memory. */
+    before?: Promise<void>,
   ) {
-    this.child = parts.spawn.start(parts.command.program, [...parts.command.args], {
-      sealed: true,
-      env: {},
-      extraPipes: 1,
+    this.gone = new Promise(resolve => {
+      this.setGone = () => {
+        this.isGone = true;
+        resolve();
+      };
     });
-    this.read();
+    if (before === undefined) this.start();
+    else {
+      const giveUp = parts.clock.after(milliseconds(GONE_WAIT_MS), () => this.finish('the one before it did not end'));
+      void before.then(() => {
+        giveUp();
+        // Given up on, or ended, while it waited: it never was a process.
+        if (this.over) this.setGone();
+        else this.startLate();
+      });
+    }
+  }
+
+  private start(): void {
+    const { command, spawn } = this.parts;
+    const child = spawn.start(command.program, [...command.args], { sealed: true, env: {}, extraPipes: 1 });
+    this.child = child;
+    void child.exited.then(this.setGone, this.setGone);
+    this.read(child);
+  }
+
+  /** {@link start} once the host before is gone, with what was asked meanwhile. */
+  private startLate(): void {
+    try {
+      this.start();
+      for (const piece of this.unsent.splice(0)) this.child?.write(piece);
+    } catch {
+      this.fail('it could not be started');
+      if (this.child === undefined) this.setGone();
+    }
   }
 
   private finish(reason: string | undefined): void {
@@ -190,11 +230,10 @@ class HostProcess {
   /** The host did something it must not, or is stuck: it is ended, and what waited on it is told why. */
   fail(why: string): void {
     this.finish(why);
-    this.child.kill('SIGKILL');
+    this.child?.kill('SIGKILL');
   }
 
-  private read(): void {
-    const { child } = this;
+  private read(child: ChildHandle): void {
     const frameFd = child.pipes[0];
     if (frameFd === undefined) throw new Error('The voice host could not be given a pipe for its answers.');
     const diagnostics = hostDiagnostics(this.parts.log, child);
@@ -303,7 +342,8 @@ class HostProcess {
       });
       this.waiting.set(id, { channel, resolve: resolve as (reply: never) => void, reject, cancel });
       try {
-        for (const piece of frame) this.child.write(piece);
+        if (this.child === undefined) this.unsent.push(...frame);
+        else for (const piece of frame) this.child.write(piece);
       } catch {
         this.fail('it could not be written to');
       }
@@ -323,9 +363,12 @@ class HostProcess {
   async terminate(): Promise<void> {
     if (this.over) return;
     this.wanted = true;
-    this.child.kill('SIGTERM');
-    this.cancelKill = this.parts.clock.after(milliseconds(END_GRACE_MS), () => this.child.kill('SIGKILL'));
-    await this.child.exited.catch(() => undefined);
+    const { child } = this;
+    if (child !== undefined) {
+      child.kill('SIGTERM');
+      this.cancelKill = this.parts.clock.after(milliseconds(END_GRACE_MS), () => child.kill('SIGKILL'));
+      await child.exited.catch(() => undefined);
+    }
     this.finish(undefined);
   }
 }
@@ -358,12 +401,14 @@ interface ChannelState {
  * - A host that dies (a fault, the system's out-of-memory kill) ends every channel at once, each with the same sentence, and
  *   the next use starts a new host. The daemon is not touched.
  * - A host with nothing open for {@link HOST_IDLE_MS} is ended, so an idle machine holds none; a use while it is still ending
- *   starts a new one, whose calls wait until the old one is gone (at most the grace), so the two never hold models at once.
+ *   waits for a new one.
+ * - NEVER TWO AT ONCE. However a host ends, the next one is started only when it has really exited (the old one may still hold hundreds
+ *   of MB): what is asked meanwhile waits, and is told after {@link GONE_WAIT_MS} if the old one will not go.
  */
 export class VoiceHost {
   private process: HostProcess | undefined;
-  /** An idle host on its way out: it takes nothing more, so it is no longer {@link process}, and {@link terminate} still waits for it. */
-  private leaving: Promise<void> | undefined;
+  /** The newest host made, also once it is on its way out: the next one starts only when it is gone. */
+  private last: HostProcess | undefined;
   private readonly channels = new Map<number, ChannelState>();
   private nextChannel = 1;
   private misses = 0;
@@ -381,8 +426,6 @@ export class VoiceHost {
   ): RequestThread<Call, Reply> {
     this.cancelIdle?.();
     this.cancelIdle = undefined;
-    // A host still on its way out may hold hundreds of MB: the new one takes this engine now, and its work once the old one is gone.
-    const cleared = this.leaving;
     const proc = this.ensure();
     const number = this.nextChannel++;
     const open = proc.call(number, { kind: 'host.open', program } as HostCall);
@@ -406,7 +449,6 @@ export class VoiceHost {
         if (state.over || state.wanted) throw new ChildStopped(`The ${words} stopped.`);
         try {
           await state.ready;
-          await cleared;
         } catch (error) {
           if (state.over) throw new ChildStopped(`The ${words} stopped.`);
           throw error;
@@ -486,11 +528,12 @@ export class VoiceHost {
     }
   }
 
-  /** Ends the host (the daemon is stopping). */
+  /** Ends the host (the daemon is stopping), and waits for one that was already ending. */
   async terminate(): Promise<void> {
     this.cancelIdle?.();
     this.cancelIdle = undefined;
-    await Promise.all([this.process?.terminate(), this.leaving]);
+    await this.process?.terminate();
+    await this.last?.gone;
   }
 
   private async bulkCall<Answer extends object = object>(
@@ -509,24 +552,30 @@ export class VoiceHost {
 
   private ensure(): HostProcess {
     if (this.process !== undefined && !this.process.over) return this.process;
-    const proc: HostProcess = new HostProcess(this.parts, {
-      missed: (channel, deadlineMs) => this.missed(proc, channel, deadlineMs),
-      channelEnded: (channel, sentence) => {
-        const state = this.channels.get(channel);
-        if (state !== undefined && state.process === proc) this.endChannel(state, sentence);
+    const proc: HostProcess = new HostProcess(
+      this.parts,
+      {
+        missed: (channel, deadlineMs) => this.missed(proc, channel, deadlineMs),
+        channelEnded: (channel, sentence) => {
+          const state = this.channels.get(channel);
+          if (state !== undefined && state.process === proc) this.endChannel(state, sentence);
+        },
+        ended: reason => {
+          if (this.process === proc) this.process = undefined;
+          for (const state of [...this.channels.values()]) if (state.process === proc) this.endChannel(state, reason);
+        },
       },
-      ended: reason => {
-        if (this.process === proc) this.process = undefined;
-        for (const state of [...this.channels.values()]) if (state.process === proc) this.endChannel(state, reason);
-      },
-    });
+      this.last === undefined || this.last.isGone ? undefined : this.last.gone,
+    );
     this.process = proc;
+    this.last = proc;
     return proc;
   }
 
   /** A call missed its deadline. Bulk: that call only. Real-time: the channel ends, and the third in a row restarts the host. */
   private missed(proc: HostProcess, channel: number, deadlineMs: number): void {
-    if (channel === BULK) return;
+    // A host already let go of says nothing about the one that works now.
+    if (channel === BULK || proc !== this.process) return;
     this.misses += 1;
     const state = this.channels.get(channel);
     const sentence = `it did not answer in ${Math.round(deadlineMs / 1000)} seconds`;
@@ -565,12 +614,9 @@ export class VoiceHost {
     this.cancelIdle = this.parts.clock.after(milliseconds(this.parts.idleMs ?? HOST_IDLE_MS), () => {
       this.cancelIdle = undefined;
       if (this.channels.size > 0 || this.bulkBusy > 0 || this.process !== proc) return;
-      // Let go of FIRST: it needs a moment to end, and a use in that moment starts a new host instead of being told "it stopped".
+      // Let go of FIRST: it needs a moment to end, and a use in that moment waits for a new host instead of being told "it stopped".
       this.process = undefined;
-      const leaving = proc.terminate().finally(() => {
-        if (this.leaving === leaving) this.leaving = undefined;
-      });
-      this.leaving = leaving;
+      void proc.terminate();
     });
   }
 }
