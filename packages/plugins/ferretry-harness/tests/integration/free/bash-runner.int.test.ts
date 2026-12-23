@@ -32,11 +32,18 @@ const alive = (pid: number): boolean => {
   }
 };
 
-describe('bash -lc, one fresh process per call (agent.py tool_bash)', () => {
+describe('bash -c, one fresh process per call (agent.py tool_bash)', () => {
   test('stdout and stderr are merged, in order, with the exit code', async () => {
     const dir = scratch();
     const r = await run(dir, 'echo out; echo err >&2; exit 3');
     expect(r).toMatchObject({ cancelled: false, text: 'out\nerr\n', exitCode: 3, killed: false });
+  });
+
+  test('the person’s login profile is not read: it cannot put another client or another home in front', async () => {
+    const dir = scratch();
+    writeFileSync(join(dir, '.bash_profile'), 'export PATH="/other-install:$PATH" FY_HOME=/other-home\n');
+    const r = await run(dir, 'echo "$FY_HOME"; echo "$PATH"', { env: { PATH: '/usr/bin:/bin', FY_HOME: '/own-home' } });
+    expect(r.cancelled ? '' : r.text).toBe('/own-home\n/usr/bin:/bin\n');
   });
 
   test('the command runs in the work folder', async () => {

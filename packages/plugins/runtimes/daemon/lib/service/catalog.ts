@@ -1359,6 +1359,7 @@ export function runtimeCatalog(model: AccountModel, facts: CatalogFacts): Runtim
             wrapper: name,
             harness: harnessKey(harness),
             ...(runtime.namedByOwner === undefined ? {} : { namedByOwner: true as const }),
+            ...(runtime.label === undefined ? {} : { label: runtime.label }),
             credential: {
               id: runtime.credential,
               store: credential.store,

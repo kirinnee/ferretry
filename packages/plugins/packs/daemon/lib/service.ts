@@ -68,7 +68,13 @@ export class PackService {
   /** The settings, the routing prompt in effect, the vocabulary and the models usable now. */
   async view(): Promise<Omit<PackView, 'undo' | 'cleanUp'>> {
     const { settings, models, routing, available } = await this.snapshot();
-    return { config: settings.config, routing, models, available };
+    // An open page reads this answer strictly: the owner's name for a runtime (`runtimeLabel`) goes to `recommend` alone.
+    return {
+      config: settings.config,
+      routing,
+      models,
+      available: available.map(({ runtimeLabel: _name, ...option }) => option),
+    };
   }
 
   /** The default routing prompt, rendered from the catalogs in effect, whatever the file says. */

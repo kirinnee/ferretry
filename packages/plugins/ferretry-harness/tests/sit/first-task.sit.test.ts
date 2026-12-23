@@ -32,6 +32,8 @@ const MODELS = { strict: 'claude-haiku-4-5', free: 'claude-opus-4-5' } as const;
 const asked: Asked[] = [];
 /** Paths the model asks for next, one `read` each, in place of an answer. */
 let probe: readonly string[] = [];
+/** The shell command the model runs next, in place of an answer. */
+let shell: string | undefined;
 let daemon: FreshDaemon;
 let provider: ReturnType<typeof Bun.serve>;
 
@@ -76,12 +78,28 @@ const reads = (tools: readonly { readonly name: string }[], paths: readonly stri
     'tool_use',
   );
 
+const runs = (command: string): Response => {
+  calls += 1;
+  return stream(
+    [
+      {
+        block: { type: 'tool_use', id: `t${calls}`, name: 'bash', input: {} },
+        delta: { type: 'input_json_delta', partial_json: JSON.stringify({ command, description: 'Say it' }) },
+      },
+    ],
+    'tool_use',
+  );
+};
+
 function answer(request: Asked & { readonly tools?: readonly { readonly name: string }[] }): Response {
   const last = request.messages.at(-1);
   const pointer = /Read the (?:queued message )?file (?:at )?(\/\S+\.md) (?:completely )?now/u.exec(wordsOf(last))?.[1];
   const paths = probe;
   probe = [];
   if (paths.length > 0) return reads(request.tools ?? [], paths);
+  const command = shell;
+  shell = undefined;
+  if (command !== undefined) return runs(command);
   if (pointer !== undefined && blocksOf(last).every(block => block.type !== 'tool_result'))
     return reads(request.tools ?? [], [pointer]);
   return stream([{ block: { type: 'text', text: '' }, delta: { type: 'text_delta', text: 'Done.' } }], 'end_turn');
@@ -179,6 +197,14 @@ beforeAll(async () => {
     },
   });
   daemon = await startFreshDaemon({ withoutClaude: true, clientBesideDaemon: FY });
+  // This person's login profile puts ANOTHER client first and names another home, as an older install beside this one does.
+  const other = path.join(daemon.root, 'other-install');
+  await mkdir(other);
+  await writeFile(path.join(other, 'fy'), '#!/bin/sh\necho "the other fy" >&2\nexit 9\n', { mode: 0o755 });
+  await writeFile(
+    path.join(daemon.root, 'user-home/.bash_profile'),
+    `export PATH="${other}:$PATH" FY_HOME="${other}"\n`,
+  );
   await mkdir(path.join(daemon.home, 'config'), { recursive: true });
   await writeFile(path.join(daemon.home, 'config/limits.yaml'), 'enabled: false\n');
   const until = Date.now() + 30_000;
@@ -230,6 +256,59 @@ describe.each(['strict', 'free'] as const)('a %s ferret on a fresh machine (SIT)
     expect(calls.length).toBe(1);
     // The first task is still what the model was given then, not the pointer to it.
     expect(calls[0]?.messages.map(wordsOf).join('\n')).toContain('Plant three rows of beans.');
+  });
+
+  it('has each of three messages sent one after the other within seconds, and each is proved to have arrived', async () => {
+    // Each message used to wait for the one before it to run out its 60 s of proof: nothing read this tool's own conversation.
+    const ids: string[] = [];
+    const start = asked.length;
+    for (const word of ['First', 'Second', 'Third']) {
+      const from = asked.length;
+      const sentAt = Date.now();
+      ids.push((await post(`/v1/ferrets/${ferret}/send`, { message: `${word} question.` })).sendId as string);
+      const calls = await settled(ferret, from);
+      expect(wordsOf(calls[0]?.messages.at(-1))).toContain(`${word} question.`);
+      expect(Date.now() - sentAt, word).toBeLessThan(20_000);
+    }
+    const fates = async (): Promise<readonly string[]> =>
+      ((await daemon.call('GET', `/v1/ferrets/${ferret}/sends`)).json.sends as { sendId: string; fate: string }[])
+        .filter(row => ids.includes(row.sendId))
+        .map(row => row.fate);
+    const until = Date.now() + 20_000;
+    while (Date.now() < until && (await fates()).some(fate => fate !== 'delivered')) await Bun.sleep(200);
+    expect(await fates()).toEqual(['delivered', 'delivered', 'delivered']);
+    // One model call each: none was sent twice.
+    expect(asked.length - start).toBe(3);
+  });
+
+  it('speaks to its own daemon as itself from its shell: it says it is done and its result is handed back', async () => {
+    // Its shell held neither its own credential nor its home, so the client in it was nobody's: it could not end its own work.
+    shell = 'fy signal done "CHECK OK"';
+    const from = asked.length;
+    const started = await post(
+      '/v1/ferrets',
+      { folder: daemon.project, mode: 'auto', prompt: 'Say you are done.', runtime: await runtimeOf(mode) },
+      201,
+    );
+    const at = `/v1/ferrets/${started.id as string}`;
+    const until = Date.now() + 45_000;
+    let ended = (await daemon.call('GET', at)).json;
+    while (Date.now() < until && ended?.finishedAt === undefined) {
+      // Strict asks a person before a shell command: this is that person's "Allow once".
+      const held = mode === 'strict' ? (await daemon.call('GET', `${at}/prompt`)).json?.permissionRequest : undefined;
+      if (held != null)
+        await daemon.call('POST', `${at}/permission`, { kind: 'choice', requestId: held.id, number: 1 });
+      await Bun.sleep(200);
+      ended = (await daemon.call('GET', at)).json;
+    }
+    const said = wordsOf(
+      asked
+        .slice(from + 1)
+        .at(-1)
+        ?.messages.at(-1),
+    );
+    expect(ended?.finishedAt, `${JSON.stringify(ended)}\n${said}`).toBeDefined();
+    expect((await daemon.call('GET', `${at}/result`)).text).toContain('CHECK OK');
   });
 });
 
