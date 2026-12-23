@@ -46,7 +46,8 @@ Nothing is stored twice: every place reads what the daemon already holds.
   yet, so a non-input Request opens its page, not the modal. A journey step "approve in the modal" therefore cannot be met for
   an agenda Request until the modal lists them. When E24's `place` field lands, `isRequest` becomes `place === 'request'`.
 - **Inbox.** A row acts in place: the answer it can give with one tap and no words (Approve for a permission, Got it for a notice,
-  Done for a task) is on its face, never behind a swipe, and goes through the one answer path once. An agenda row offers Got it
+  Done for a task) is on its face, never behind a swipe, and goes through the one answer path once. The approval of a
+  repository's commands says **Review** and opens the page that shows them: it is never approved unseen. An agenda row offers Got it
   (a got-it round) or Use default (a choice whose writer named a default). A form, or a choice with no default, opens its own page.
   **A tap answers the round the button showed.** The row is drawn from one read of the agenda (its etag, its action type and, for
   a choice, the option "Use default" stands for). The tap reads the agenda again and, when it no longer says what was shown (the
