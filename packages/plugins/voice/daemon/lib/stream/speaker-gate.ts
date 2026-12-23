@@ -510,8 +510,13 @@ export class SpeakerGate {
     const onlyOther =
       this.mode === 'active' && this.windows.length > 0 && this.windows.every(window => window.label === 'other');
     if (onlyOther) return false;
-    this.dropped.keep(turn, words, []);
+    this.keepUnsent(turn, words);
     return true;
+  }
+
+  /** A turn the lock let through and that is not sent all the same (a lone letter): always claimable, whatever a tap has made of its sound since. It teaches nothing. */
+  keepUnsent(turn: number, words: string): void {
+    this.dropped.keep(turn, words, []);
   }
 
   /** "That was me" for `turn` (`DroppedTurns`): nothing found and a repeat of a sent claim are answered here; only a first claim is for the caller to send. */
