@@ -108,7 +108,7 @@ describe('usage#0 the paced loop', () => {
     await m.settle();
     await m.advance(10_000);
     l.event();
-    await m.settle();
+    await m.advance(0);
     expect(r.starts).toEqual([0, 10_000]);
     for (let n = 0; n < 20; n += 1) l.event();
     await m.advance(EVENT_GAP_MS - 1);
@@ -139,23 +139,24 @@ describe('usage#0 the paced loop', () => {
       l.event();
       await m.advance(0);
     };
+    // Two event reads in a row that find nothing new (read 2 at 2.5 s, read 3 at 5 s).
     await m.advance(EVENT_GAP_MS);
     await fire();
     await m.advance(EVENT_GAP_MS);
     await fire();
+    expect(r.starts).toEqual([0, EVENT_GAP_MS, 2 * EVENT_GAP_MS]);
+    // The next event waits 5 s after the last read started.
     await m.advance(EVENT_GAP_MS);
     await fire();
-    // two unchanged event reads: the next event waits 5 s
-    const before = r.starts.length;
-    await m.advance(EVENT_GAP_MS);
-    await fire();
-    expect(r.starts.length).toBe(before);
-    await m.advance(QUIET_GAP_MS - EVENT_GAP_MS);
-    expect(r.starts.length).toBe(before + 1);
-    // that read changed: the gap is 2.5 s again
+    await m.advance(QUIET_GAP_MS - EVENT_GAP_MS - 1);
+    expect(r.starts).toHaveLength(3);
+    await m.advance(1);
+    expect(r.starts).toEqual([0, EVENT_GAP_MS, 2 * EVENT_GAP_MS, 2 * EVENT_GAP_MS + QUIET_GAP_MS]);
+    // That read found something: the gap is 2.5 s again.
     l.event();
     await m.advance(EVENT_GAP_MS);
-    expect(r.starts.length).toBe(before + 2);
+    expect(r.starts).toHaveLength(5);
+    expect(r.starts[4]).toBe(2 * EVENT_GAP_MS + QUIET_GAP_MS + EVENT_GAP_MS);
   });
 
   it('a page whose reads are not cheap keeps 50 times the last read between reads', async () => {

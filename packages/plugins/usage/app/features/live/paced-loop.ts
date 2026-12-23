@@ -19,6 +19,9 @@ export const CONNECTED_FALLBACK_MS = 60_000;
 /** A read may take at most this part of the time: 1 / 50 = 2 %. */
 export const COST_FACTOR = 50;
 
+import { FiguresChanged } from '../../../contract/index.ts';
+import type { UsageClient } from '../../shell.ts';
+
 export interface LoopClock {
   readonly now: () => number;
   readonly setTimer: (run: () => void, delayMs: number) => unknown;
@@ -53,6 +56,7 @@ export class PacedLoop {
   #lastMs = 0;
   #quiet = 0;
   #byEvent = false;
+  #timerByEvent = false;
 
   constructor(options: PacedLoopOptions) {
     this.#options = options;
@@ -81,9 +85,18 @@ export class PacedLoop {
       this.#pending = true;
       return;
     }
-    const due = Math.max(this.#clock.now(), this.#startedAt + this.#gap());
+    const delay = Math.max(0, this.#startedAt + this.#gap() - this.#clock.now());
     // A read already due sooner stays; otherwise the wait is cut to the event's own.
-    if (due < this.#timerDue) this.#arm(due, true);
+    if (this.#clock.now() + delay < this.#timerDue) this.#arm(delay, true);
+  }
+
+  /**
+   * The feed went live or dropped: an idle loop that is only waiting on its fallback waits as long as the new rhythm says, counted
+   * from its last read (so a dropped feed brings today's rhythm back within it, and a connected one lets a page rest).
+   */
+  refresh(): void {
+    if (this.#controller === undefined || this.#inFlight || this.#timerByEvent || this.#timer === undefined) return;
+    this.#arm(Math.max(0, this.#startedAt + this.#options.fallbackMs() - this.#clock.now()), false);
   }
 
   /** The least wait between two reads that an event asked for. */
@@ -98,17 +111,15 @@ export class PacedLoop {
     this.#timerDue = Number.POSITIVE_INFINITY;
   }
 
-  #arm(due: number, byEvent: boolean): void {
+  #arm(delayMs: number, byEvent: boolean): void {
     this.#clear();
-    this.#timerDue = due;
-    this.#timer = this.#clock.setTimer(
-      () => {
-        this.#timer = undefined;
-        this.#timerDue = Number.POSITIVE_INFINITY;
-        this.#run(byEvent);
-      },
-      Math.max(0, due - this.#clock.now()),
-    );
+    this.#timerDue = this.#clock.now() + delayMs;
+    this.#timerByEvent = byEvent;
+    this.#timer = this.#clock.setTimer(() => {
+      this.#timer = undefined;
+      this.#timerDue = Number.POSITIVE_INFINITY;
+      this.#run(byEvent);
+    }, delayMs);
   }
 
   #run(byEvent: boolean): void {
@@ -134,8 +145,25 @@ export class PacedLoop {
         if (controller.signal.aborted || this.#controller !== controller) return;
         if (this.#pending) {
           this.#pending = false;
-          this.#arm(Math.max(this.#clock.now(), this.#startedAt + this.#gap()), true);
-        } else this.#arm(this.#clock.now() + this.#options.fallbackMs(), false);
+          this.#arm(Math.max(0, this.#startedAt + this.#gap() - this.#clock.now()), true);
+        } else this.#arm(this.#options.fallbackMs(), false);
       });
   }
+}
+
+/** Whether this client hears the daemon's events right now: the feed is live and the client can listen. */
+export const feedConnected = (client: Pick<UsageClient, 'subscribe' | 'feed'>): boolean =>
+  client.subscribe !== undefined && client.feed?.isLive() === true;
+
+/**
+ * Lets `loop` hear the daemon's "something moved" event and the feed going live or dropping. A client without a feed (a test, the
+ * CLI) hears nothing and the loop keeps today's rhythm. Returns what undoes it.
+ */
+export function listenFor(client: Pick<UsageClient, 'subscribe' | 'feed'>, loop: PacedLoop): () => void {
+  const stops: (() => void)[] = [];
+  if (client.subscribe !== undefined) stops.push(client.subscribe(FiguresChanged, () => loop.event()));
+  if (client.feed !== undefined) stops.push(client.feed.subscribeLive(() => loop.refresh()));
+  return () => {
+    for (const stop of stops) stop();
+  };
 }

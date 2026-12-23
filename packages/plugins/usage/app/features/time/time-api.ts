@@ -44,6 +44,10 @@ export const fetchTime = async (
   );
 
 /** One read of `GET /v1/ferrets/:ferretId/time/pack`, parsed against the contract like Time's. */
+/** Packs a held read answered "unchanged" for (the same parsed answer; a live one has its last bars grown, so it is told by this). */
+const unchangedPacks = new WeakSet<TimePack>();
+export const packWasUnchanged = (pack: TimePack): boolean => unchangedPacks.has(pack);
+
 export const fetchPack = async (
   client: UsageClient,
   ferret: string,
@@ -62,7 +66,9 @@ export const fetchPack = async (
     TimePackSchema,
     press,
   );
-  return read.unchanged ? growLive(read.value, Date.now() - read.wholeAt) : read.value;
+  const answer = read.unchanged ? growLive(read.value, Date.now() - read.wholeAt) : read.value;
+  if (read.unchanged) unchangedPacks.add(answer);
+  return answer;
 };
 
 /** One read of `GET /v1/ferrets/:ferretId/time/pack/calls`: the command tree over the pack, parsed against the contract like the rest. */
