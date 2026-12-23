@@ -97,6 +97,7 @@ export class Fakes {
       this.standings.set(ferret, 'ended');
     },
     leadExists: async lead => this.leads.has(lead),
+    leadStanding: async lead => (this.leads.has(lead) ? 'live' : 'gone'),
   };
   git: RoundGit = { head: async () => this.head };
   ci: RoundCi = {

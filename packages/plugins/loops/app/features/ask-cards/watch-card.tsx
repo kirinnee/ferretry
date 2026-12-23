@@ -8,6 +8,7 @@ import { Button } from '@ferretry/app/ui';
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useState } from 'react';
 import { type LoopsAskCard, LoopsEndpoints, type WatchRow } from '../../../contract/index.ts';
+import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import { useLiveRead } from '../../hooks/use-live-read.ts';
 import { pacific } from '../../views/pacific.ts';
 import {
@@ -28,6 +29,7 @@ type WatchAsk = Extract<LoopsAskCard, { readonly kind: 'watch' }>;
 /** What the card says once the watch is past waiting: the state, and no button. */
 const SETTLED = {
   approved: 'Approved. The watch is running.',
+  approvedUnreadable: 'Approved, but the folder cannot be read now: nothing runs until it can.',
   stopped: 'This watch was stopped. Nothing runs.',
   ended: 'This watch has ended. Nothing runs.',
 } as const;
@@ -38,7 +40,9 @@ const settledOf = (row: WatchRow): keyof typeof SETTLED | undefined =>
     : row.state === 'ended'
       ? 'ended'
       : row.approval === 'approved'
-        ? 'approved'
+        ? folderOf(row) === undefined
+          ? 'approvedUnreadable'
+          : 'approved'
         : undefined;
 
 function Fact({ label, children }: { readonly label: string; readonly children: ReactNode }): ReactNode {
@@ -65,18 +69,16 @@ function WatchUnreadable({ task, why }: { readonly task: string; readonly why: s
       </p>
       <p className="fy-ask-card__line">To see it and approve it from a terminal, type:</p>
       <p className="fy-ask-card__line">
-        <code>fy watch show {task}</code>
+        <code>{SHOWN_COMMANDS.watchShow(task)}</code>
       </p>
       <p className="fy-ask-card__line">
         It prints a digest. Then type, with that digest in place of <code>{'<digest>'}</code>:
       </p>
       <p className="fy-ask-card__line">
-        <code>
-          fy watch approve {task} --digest {'<digest>'}
-        </code>
+        <code>{SHOWN_COMMANDS.watchApprove(task)}</code>
       </p>
       <p className="fy-ask-card__line">
-        To refuse it, type: <code>fy watch stop {task}</code>
+        To refuse it, type: <code>{SHOWN_COMMANDS.watchStop(task)}</code>
       </p>
     </section>
   );
@@ -219,9 +221,26 @@ function WatchBody({
           ) : null}
         </div>
       ) : (
-        <p className="fy-ask-card__line" data-settled={settled} role="status">
-          {SETTLED[settled]}
-        </p>
+        <>
+          <p className="fy-ask-card__line" data-settled={settled} role="status">
+            {SETTLED[settled]}
+          </p>
+          {settled === 'approvedUnreadable' ? (
+            <div className="fy-ask-card__actions">
+              <Button
+                busy={sending === 'reject'}
+                busyLabel="Rejecting…"
+                className="fy-ask-card__button"
+                data-ask-reject=""
+                disabled={sending !== null}
+                onClick={() => void act('reject')}
+                type="button"
+              >
+                Reject
+              </Button>
+            </div>
+          ) : null}
+        </>
       )}
       {refusal === null ? null : (
         <p className="fy-ask-card__refused" data-refused="" role="alert">
