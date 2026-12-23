@@ -713,6 +713,7 @@ export class SpeechEngine implements VoiceEngineApi {
   private async settleCancelled(before: ReadonlySet<string> | undefined): Promise<void> {
     this.parts.log.info('voice.engine.install_cancelled', {});
     await this.unloadIfFree();
+    await this.landed();
     // What was there before is not known when that look itself was cut short: then nothing was fetched yet, and nothing is deleted.
     if (before !== undefined) await removeAdded(this.parts.files, this.everyFile, before);
     if (await this.carries()) this.installFailure = 'You cancelled it. The speech engine you already had was kept.';
@@ -832,6 +833,7 @@ export class SpeechEngine implements VoiceEngineApi {
       },
       dropNative: async () => {
         await this.unloadIfFree();
+        await this.landed();
         // The files may be a working engine's from before: a cancelled Install never deletes them.
         throwIfCancelled(signal);
         for (const file of this.nativeAddonFiles) await files.remove(file);
@@ -915,6 +917,7 @@ export class SpeechEngine implements VoiceEngineApi {
       this.failure = undefined;
       this.parts.log.warn('voice.engine.google_unavailable', { reason: error.reason });
       await this.unloadIfFree();
+      await this.landed();
       if (signal.aborted) this.googleFailure = undefined; // its files stay, so it goes on being the engine
       throwIfCancelled(signal);
       // A model that would not load is deleted; the library that PROVED it loads is shared with the other model, which still works with it.
@@ -1011,15 +1014,17 @@ export class SpeechEngine implements VoiceEngineApi {
     const gone = (async (): Promise<void> => {
       try {
         await this.unload();
-        // An engine that was still loading ends itself once it lands: its files are not pulled away from under it.
-        await this.retiring;
+        await this.landed();
         for (const file of this.everyFile) await this.parts.files.remove(file);
         await this.parts.companion?.()?.remove();
       } finally {
         this.removals -= 1;
       }
     })();
-    this.removing = Promise.allSettled([this.removing, gone]);
+    const over: Promise<unknown> = Promise.allSettled([this.removing, gone]).then(() => {
+      if (this.removing === over) this.removing = undefined;
+    });
+    this.removing = over;
     await gone;
     this.selfTest = undefined;
     this.failure = undefined;
@@ -1220,6 +1225,11 @@ export class SpeechEngine implements VoiceEngineApi {
       if (this.retiring === all) this.retiring = undefined;
     });
     this.retiring = all;
+  }
+
+  /** A load that was cut off ends itself once it lands ({@link RELEASE_WAIT} at most): its files are not deleted from under it. */
+  private async landed(): Promise<void> {
+    await this.retiring;
   }
 
   /** Ends Google's child, asked first to free its transcriber: a thread that is only ended leaves the model (about 1.3 GB) in the host. */

@@ -355,7 +355,10 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
   private async settleCancelled(before: ReadonlySet<string> | undefined): Promise<void> {
     this.parts.log.info('voice.reply.install_cancelled', {});
     await this.unload();
-    await removeAdded(this.parts.files, [...new Set([...this.catalog, ...this.nativeOnly])], before ?? new Set());
+    await this.landed();
+    // Cancelled before it was known what was there already: then nothing was fetched yet, and nothing is deleted.
+    if (before !== undefined)
+      await removeAdded(this.parts.files, [...new Set([...this.catalog, ...this.nativeOnly])], before);
     if ((await this.installedKind()) === undefined) this.failure = { code: 'cancelled', sentence: CANCELLED_SENTENCE };
     else this.cancelNote = 'You cancelled it. The voice you already had was kept.';
   }
@@ -375,6 +378,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
       await fetchSet(this.catalog);
       throwIfCancelled(signal);
       await this.proveItSpeaks('wasm');
+      throwIfCancelled(signal); // the proof ends by unloading, which can take seconds: a Cancel in them is still a Cancel
       return;
     }
     // A voice that is loaded (the normal case: the WebAssembly one) is ended first, so the proof below loads the NATIVE engine
@@ -406,6 +410,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
       prove: async kind => {
         throwIfCancelled(signal);
         await this.proveItSpeaks(kind);
+        throwIfCancelled(signal);
       },
       retrying: reason => this.parts.log.warn('voice.reply.native_retry', { reason }),
       unavailable: reason => {
@@ -416,6 +421,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
       },
       dropNative: async () => {
         await this.unload();
+        await this.landed();
         // The files may be a working engine's from before: a cancelled Install never deletes them.
         throwIfCancelled(signal);
         for (const file of this.nativeOnly) await files.remove(file);
@@ -490,14 +496,16 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     const gone = (async (): Promise<void> => {
       try {
         await this.unload();
-        // A voice that was still loading ends itself once it lands: its files are not pulled away from under it.
-        await this.retiring;
+        await this.landed();
         for (const file of new Set([...this.catalog, ...this.nativeOnly])) await this.parts.files.remove(file);
       } finally {
         this.removals -= 1;
       }
     })();
-    this.removing = Promise.allSettled([this.removing, gone]);
+    const over: Promise<unknown> = Promise.allSettled([this.removing, gone]).then(() => {
+      if (this.removing === over) this.removing = undefined;
+    });
+    this.removing = over;
     await gone;
     this.selfTest = undefined;
     this.failure = undefined;
@@ -544,6 +552,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     this.generation += 1;
     this.cancelIdle?.();
     this.cancelIdle = undefined;
+    const before = this.retiring;
     const loaded = this.loaded;
     const landing = this.loading;
     this.loaded = undefined;
@@ -556,7 +565,8 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     if (loaded?.kind === 'native') this.retire(ending);
     // A load that is still under way cannot be ended here: the next one waits until it has landed and ended itself.
     if (landing !== undefined) this.retire(this.atMost(landing));
-    await ending;
+    // One that was already ending is waited for too: whoever unloads may delete the files it still has open.
+    await Promise.all([ending, before]);
   }
 
   /** Holds the next load (and a Remove) back until `ending` is through: two models are never held at once. */
@@ -565,6 +575,11 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
       if (this.retiring === all) this.retiring = undefined;
     });
     this.retiring = all;
+  }
+
+  /** A load that was cut off ends itself once it lands ({@link RELEASE_WAIT} at most): its files are not deleted from under it. */
+  private async landed(): Promise<void> {
+    await this.retiring;
   }
 
   /** Asks the thread to let go of the native handles, and waits for that (or the clock) before the thread is ended. */
@@ -624,6 +639,11 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
       this.parts.log.info('voice.reply.idle_unload');
       void this.unload();
     });
+  }
+
+  /** Resolves once no voice is still freeing its model: a load asked for now begins at once. */
+  async freed(): Promise<void> {
+    while (this.retiring !== undefined) await this.retiring;
   }
 
   private async ensureLoaded(early = false): Promise<Loaded> {

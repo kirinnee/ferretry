@@ -474,6 +474,39 @@ describe('the speech engine: a load that is overtaken', () => {
     expect((await engine.view()).loaded).toBe(true);
   });
 
+  test('a Cancel deletes nothing under a load that is still landing: the files go once it has ended', async () => {
+    const { engine, files, threads, hold } = build();
+    hold.gate = new Promise<void>(resolve => {
+      hold.release = resolve;
+    });
+    const until = async (seen: () => boolean): Promise<void> => {
+      for (let turn = 0; turn < 200 && !seen(); turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    };
+    const saved = Promise.withResolvers<void>();
+    const put = files.put.bind(files);
+    // The last file is down, and a call begins to load the engine before the Install goes on.
+    files.put = async (file, chunks) => {
+      await put(file, chunks);
+      if (files.held.size < CATALOG.length) return;
+      void engine.transcribe(new Float32Array(16_000)).catch(() => undefined);
+      await until(() => threads.length === 1);
+      saved.resolve();
+      await until(() => cancelling);
+    };
+    let cancelling = false;
+    await engine.install();
+    await saved.promise;
+    expect(threads).toHaveLength(1);
+    const cancelled = engine.cancelInstall();
+    cancelling = true;
+    for (let turn = 0; turn < 20; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    expect(files.held.size).toBe(CATALOG.length);
+    hold.release?.();
+    expect(await cancelled).toMatchObject({ state: 'failed', failure: { code: 'cancelled' } });
+    expect(threads[0]?.terminated).toBe(true);
+    expect(files.held.size).toBe(0);
+  });
+
   test('an overtaken load that never lands holds the next one only until its limit', async () => {
     const { engine, threads, hold, timers } = await held();
     void engine.transcribe(new Float32Array(16_000)).catch(() => undefined);
