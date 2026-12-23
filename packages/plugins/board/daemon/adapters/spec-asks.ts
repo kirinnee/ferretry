@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { type AgendaCreate, type AsksApiV2, AskIdSchema } from '@ferretry/core-asks/contract/v2';
+import { type AgendaCreate, type AsksApiV2, AskIdSchema, clipAtWord } from '@ferretry/core-asks/contract/v2';
 import { formatTaskRef, SPEC_APPROVE } from '../../contract/index.ts';
 import {
   autonomyEntry,
@@ -23,8 +23,8 @@ export const AUTONOMY_ASK = 'ask';
 const requestIdOf = (verb: string, ...parts: readonly string[]): string =>
   `board.${verb}.${createHash('sha256').update(parts.join('\u0000')).digest('hex').slice(0, 40)}`;
 
-/** A title or a line in one piece: a task's own words may hold a line break, an agenda's one-line fields may not. */
-const oneLine = (text: string, max: number): string => text.replace(/\s+/gu, ' ').trim().slice(0, max);
+/** What the title takes of the task's own: "Approve the spec of " is 21 of the 50. */
+const APPROVAL_TITLE_TASK = 29;
 
 /**
  * The asks a spec raises, as AGENDAS on the task's topic (E7a's objects, written by Asks' `TopicsService`): the owner's yes to one
@@ -42,11 +42,14 @@ export class AsksSpecAsks implements SpecAsks {
     const because = draft.reasons.join('; ');
     await this.raise(specEntry(draft.task.id, draft.version), {
       agenda: {
-        title: oneLine(`Approve the spec of ${draft.task.title}`, 200),
+        title: `Approve the spec of ${clipAtWord(draft.task.title, APPROVAL_TITLE_TASK)}`,
         topic: AskIdSchema.parse(draft.topic.id),
-        premise: oneLine(`${ref} has a spec (version ${String(draft.version)}) that needs your yes: ${because}.`, 2000),
-        context: draft.intent === '' ? `The spec of ${ref}.` : `Intent: ${draft.intent}`,
-        whereWeAre: `${ref} waits at spec version ${String(draft.version)}: nothing starts until you say yes.`,
+        premise: `${ref} has a spec that needs your yes before it moves on.`,
+        context: [
+          draft.intent === '' ? `The spec of ${ref}, version ${String(draft.version)}.` : `Intent: ${draft.intent}`,
+          ...(because === '' ? [] : [`Why it needs you: ${because}.`]),
+        ].join('\n'),
+        whereWeAre: `${ref} waits at spec version ${String(draft.version)}: it does not move on until you say yes.`,
         rounds: [
           {
             action: {

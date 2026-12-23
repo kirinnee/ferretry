@@ -183,7 +183,7 @@ describe('the Request for one held edit', () => {
     expect(input.round.action.options.map(option => option.id)).toEqual(['allow', 'refuse']);
     expect(input.round.action.why).toContain('raises the limit from 5 to 50');
     expect(input.round.action.why).toContain('Allow it only if you meant it');
-    expect(input.title).toBe('Held change to voice.yaml');
+    expect(input.title).toBe('Allow a change to voice.yaml?');
     expect(input.request.problemKey).toBe(input.raiseKey);
     expect(input.request.problemKey).toMatch(/^config-held:[0-9a-f]{24}$/u);
   });
@@ -259,8 +259,8 @@ describe('raising', () => {
     h.raiser.start();
     await settle();
     expect(h.asks.raised.map(input => input.title)).toEqual([
-      'Held change to voice.yaml',
-      'Held change to limits.yaml',
+      'Allow a change to voice.yaml?',
+      'Allow a change to limits.yaml?',
     ]);
     h.move('voice.yaml', 'held');
     await settle();

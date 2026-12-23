@@ -156,7 +156,7 @@ describe('a ferret asks for a tool on a real host', () => {
       from: 'f1',
       raisedBy: 'daemon',
     });
-    expect(shown?.title).toContain('f1 wants the tool aws in ferretry');
+    expect(shown?.title).toContain('A ferret wants the tool aws');
     expect(shown?.why).toContain('list the buckets');
     // Asking installs nothing.
     expect((await call(host, 'GET', '/v1/tools', 'owner')).json.installs.map((row: any) => row.project.name)).toEqual([
