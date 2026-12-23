@@ -95,7 +95,7 @@ describe('fileLinkCandidates, the forms a link is written in', () => {
 
   it('reads a link inside a short target, and an opener the words left alone, and passes a long target once', () => {
     expect(fileLinkCandidates('a.md', 'See ]([docs](docs.md))')).toContain('docs.md');
-    expect(fileLinkCandidates('a.md', 'the code `](` then [docs](docs.md)')).toContain('docs.md');
+    expect(fileLinkCandidates('a.md', 'the code `](`[docs](docs.md)')).toContain('docs.md');
     expect(fileLinkCandidates('a.md', `[a](b](${'c'.repeat(300)}.md)`).length).toBeLessThan(3);
     expect(fileLinkCandidates('a.md', '[a](one.md) then [b](<two.md>) and [c](three.md)')).toEqual([
       'one.md',

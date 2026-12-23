@@ -92,7 +92,7 @@ const unwritten = (target: string): string =>
 /** A target this short is read again from inside, for a link it may hold; a longer one is passed over, so the scan stays linear. */
 const INSIDE_MAX = 256;
 
-/** The targets of `](...)`: `<...>` to its `>`, else up to a space or the `)` that closes it (nested pairs and escapes allowed). One pass, no backtracking. */
+/** The targets of `](...)`: `<...>` to its `>`, else up to a space or the `)` that closes it (nested pairs and escapes allowed). A short target (256 characters or fewer) is read once more from inside, for a link it may hold; every other span is passed once, so the work stays linear. */
 function inlineTargets(text: string): string[] {
   const found: string[] = [];
   let from = 0;
@@ -120,7 +120,7 @@ function inlineTargets(text: string): string[] {
         }
       }
       // The next opener is looked for AFTER what was just read, so a text of nothing but openers is scanned once, not 2,050 times each;
-      // inside a SHORT closed target too (`]([a](b.md))`: the first `](` was only words), a bounded rescan of at most INSIDE_MAX characters.
+      // inside a SHORT target too (`]([a](b.md))`: the first `](` was only words), a bounded rescan of at most INSIDE_MAX characters.
       from = close - start <= INSIDE_MAX ? start + 1 : close;
       continue;
     }

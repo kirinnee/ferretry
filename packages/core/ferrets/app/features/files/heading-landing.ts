@@ -60,6 +60,9 @@ export function useHeadingLanding({
   const settled = useRef<object | null>(null);
   const settle = useRef(onSettled);
   settle.current = onSettled;
+  // The request of the newest render: an observation armed for an older one never scrolls, even if its callback runs before its cleanup.
+  const newest = useRef(request);
+  newest.current = request;
   useEffect(() => {
     if (request === undefined || !ready || settled.current === request) return undefined;
     const pane = paneRef.current;
@@ -77,6 +80,7 @@ export function useHeadingLanding({
       settle.current?.(request);
     };
     const land = (): boolean => {
+      if (newest.current !== request) return false;
       const target = findHeading(pane, request.id);
       if (target === null) return false;
       scroll(pane, target);
