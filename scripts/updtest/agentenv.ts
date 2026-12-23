@@ -69,6 +69,14 @@ if (process.env.UT_DECOY === '1') {
   for (const p of ['.profile', '.bash_profile', '.bashrc']) writeFileSync(join(USER_HOME, p), `export PATH="${join(USER_HOME, 'decoybin')}:$PATH"\n`);
   say('a DECOY fy (says unauthorized, exit 1) sits first on PATH from the bash login profile');
 }
+if (process.env.UT_DEVSHELL === '1') {
+  const f = join(USER_HOME, 'devshell-env.sh');
+  writeFileSync(f, `export FY_URL=http://127.0.0.1:9\nexport FY_HOME=${join(USER_HOME, 'not-the-home')}\nexport PATH="${join(USER_HOME, 'decoybin')}:$PATH"\n`);
+  process.env.UT_BASHENV = f;
+  mkdirSync(join(USER_HOME, 'decoybin'), { recursive: true });
+  writeFileSync(join(USER_HOME, 'decoybin/fy'), '#!/bin/sh\necho "DECOY fy: unauthorized" >&2\nexit 1\n', { mode: 0o755 });
+  say('a DEV SHELL profile: BASH_ENV file sets FY_URL to a dead address, FY_HOME to another folder and a decoy fy first on PATH');
+}
 let up = await startDaemon('ae', tree);
 if (!up.ready) { say('DAEMON DID NOT START'); process.exit(2); }
 say(`FY_HOME of this rig: ${HOME} (not ~/.ferretry = ${USER_HOME}/.ferretry); a decoy admin token sits in ${USER_HOME}/.ferretry/state/gate/admin-token`);

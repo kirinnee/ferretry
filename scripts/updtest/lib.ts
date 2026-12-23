@@ -81,6 +81,7 @@ export function envFor(): Record<string, string> {
     HOME: USER_HOME,
     FY_HOME: HOME,
     FY_PORT: String(PORT),
+    ...(process.env.UT_BASHENV === undefined ? {} : { BASH_ENV: process.env.UT_BASHENV }),
     FY_URL: URL,
     LANG: 'C.UTF-8',
     ...(process.env.UT_TERM === undefined ? {} : { TERM: process.env.UT_TERM }),
