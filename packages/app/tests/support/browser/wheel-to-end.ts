@@ -95,9 +95,11 @@ export const wheelToEnd = async (tab: Page, options: { readonly patienceMs?: num
     let still = 0;
     const from = at;
     for (let turn = 0; turn < 80 && still < 2; turn += 1) {
+      const sent = performance.now();
       await tab.mouse.wheel(0, step);
       // The first turn of a run waits for the page to answer at all (a slow page is not a page that does not scroll); the next ones follow it.
       const now = await waitForMove(pageIo, at, turn === 0 ? FIRST_TURN_MS : 90);
+      if (turn === 0 && now !== at) slowest = Math.max(slowest, Math.round(performance.now() - sent));
       still = now === at ? still + 1 : 0;
       at = now;
     }
@@ -149,7 +151,8 @@ export const wheelToEnd = async (tab: Page, options: { readonly patienceMs?: num
   for (const spot of places) travelled += await run(spot, 600);
   if (travelled === 0) for (const spot of places) travelled += await run(spot, -600);
   // A page that answers late is still moving when the wheel stops: let what it was sent land before the end of the page is judged.
-  for (let settle = 0; settle < 10; settle += 1) {
+  // Only a page that was seen answering late pays for it: a page that answered at once has nothing left to land.
+  for (let settle = 0; settle < 10 && slowest > SLOW_MS; settle += 1) {
     const landed = await waitForMove(pageIo, at, SETTLE_MS);
     if (landed === at) break;
     travelled += Math.abs(landed - at);
