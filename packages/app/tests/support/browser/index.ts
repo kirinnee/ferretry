@@ -10,7 +10,7 @@ export { type WaitForOptions, waitFor } from './wait-for.ts';
 /** The scene builder a visual test spawns as a child (`build-scene.ts` says why it is a child, never in-process). */
 export const sceneBuilder: string = new URL('./build-scene.ts', import.meta.url).pathname;
 
-export { measureOuterRoom, type OuterRoomMiss, type OuterRoomRead } from './outer-room.ts';
+export { measureOuterRooms, type OuterRoomMiss, type OuterRoomRead } from './outer-room.ts';
 export { hiddenFocusStops, pageSettled } from './stepper-layout.ts';
 export { type CellLike, cells, fullGrid } from './visual-cells.ts';
 export {

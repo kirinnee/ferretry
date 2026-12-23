@@ -18,7 +18,7 @@ import { readdirSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { measureOuterRoom, settled, visualScene } from '@ferretry/app/testing/browser';
+import { measureOuterRooms, settled, visualScene } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(180_000);
 
@@ -33,17 +33,25 @@ const STYLE_IDS = readdirSync(join(import.meta.dir, '../../../../../app/src/them
   .filter(entry => entry.isDirectory())
   .map(entry => entry.name)
   .sort();
-/** Two painted frames and every CSS transition run out (a style switch fades its shadows). */
-const quiet = (page: Parameters<typeof settled>[0]): Promise<unknown> =>
-  page.evaluate(async () => {
-    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
-    await Promise.all(
-      document
-        .getAnimations()
-        .filter(animation => animation instanceof CSSTransition)
-        .map(animation => animation.finished.catch(() => undefined)),
-    );
-  });
+/**
+ * ONE call into the page per read (`measureOuterRooms`): it lets go of the focus, sets the style and the mode, waits the painted frames
+ * asked for, and measures. A style switch fades its shadows, but the fades are off here (`transition: none`, below), so the end state is
+ * whole at the next style calculation and the reads force it; the frames are the safety, not the wait. The pointer and the keys stay real:
+ * they are the point of the test.
+ */
+const readRooms = async (
+  page: Parameters<typeof settled>[0],
+  input: Parameters<typeof measureOuterRooms>[0],
+): Promise<Awaited<ReturnType<typeof measureOuterRooms>>> => await page.evaluate(measureOuterRooms, input);
+const readOne = async (
+  page: Parameters<typeof settled>[0],
+  input: Omit<Parameters<typeof measureOuterRooms>[0], 'rooms'>,
+  room: Parameters<typeof measureOuterRooms>[0]['rooms'][number],
+): Promise<Awaited<ReturnType<typeof measureOuterRooms>>[number]> => {
+  const [read] = await readRooms(page, { ...input, rooms: [room] });
+  if (read === undefined) throw new Error('the page answered no read');
+  return read;
+};
 /**
  * CUTS WE KEEP, decided by the owner's lead (22 Dec 2026): Neumorphism's button draws its big soft `--shadow-md` under the pointer, a faint edge
  * wider than any room worth giving every list; named in the PR. Each entry is `<style> <mode> <state>`.
@@ -100,35 +108,32 @@ describe('a style keeps the room for its shadows and focus ring inside the boxes
           expect(STYLE_IDS.length, 'the style folders were read').toBeGreaterThanOrEqual(18);
           for (const mode of ['light', 'dark'] as const)
             for (const style of STYLE_IDS) {
-              await page.evaluate(
-                ([s, m]) => {
-                  const root = document.documentElement.dataset;
-                  root.style = s;
-                  root.mode = m;
-                  root.theme = `${root.palette}-${m}`;
-                },
-                [style, mode] as const,
-              );
-              await quiet(page);
-              for (const region of target.regions) {
+              // The style and the mode are set and EVERY region of the page is read at rest in this one call.
+              const rests = await readRooms(page, {
+                blur: true,
+                set: { style, mode },
+                frames: 1,
+                rooms: target.regions.map(region => ({
+                  root: region.root,
+                  probes: region.list ? PROBES : {},
+                  ...(region.list ? { padding: '.fy-sbar__list' } : {}),
+                })),
+              });
+              for (const [index, region] of target.regions.entries()) {
                 const at = `${region.name}${style} ${mode}`;
-                const read = (state: string) => async (): Promise<void> => {
-                  const got = await page.evaluate(measureOuterRoom, {
-                    root: region.root,
-                    probes: state === 'rest' && region.list ? PROBES : {},
-                  });
-                  if (state === 'rest') judged += got.judged;
+                const rest = rests[index];
+                if (rest === undefined) throw new Error('the page answered no read');
+                const keep = (state: string, got: typeof rest): void => {
                   for (const miss of got.misses)
                     cut(`${at} ${state}`, `${miss.what} cut ${miss.by}px ${miss.side} by ${miss.cutter}`);
                   if (state === 'rest' && got.sidewaysScroll) problems.push(`${at}: the page scrolls sideways`);
                 };
-                await read('rest')();
+                judged += rest.judged;
+                keep('rest', rest);
                 if (region.list) {
-                  const padding = await page.evaluate(() => {
-                    const list = getComputedStyle(document.querySelector('.fy-sbar__list') as Element);
-                    return [list.paddingTop, list.paddingBottom];
-                  });
-                  if (padding[0] !== '0px' || padding[1] !== '0px')
+                  const padding = rest.padding;
+                  if (padding === null) problems.push(`${at}: the list scroller was not found`);
+                  else if (padding[0] !== '0px' || padding[1] !== '0px')
                     problems.push(`${at}: the list scroller has padding ${padding.join(' / ')}`);
                 }
                 if (shotsDir !== '' && PICTURE_STYLES.includes(style)) {
@@ -153,16 +158,16 @@ describe('a style keeps the room for its shadows and focus ring inside the boxes
                   }
                 }
                 if (target.restOnly) continue;
+                const room = { root: region.root, probes: {} };
+                // Under the pointer: the real mouse goes over the control, then two frames and the read (the previous region's ring is let go).
                 await page.hover(region.probe);
-                await quiet(page);
-                await read('hover')();
+                keep('hover', await readOne(page, { blur: true, frames: 2 }, room));
+                // With the keyboard ring: the pointer leaves, and the real keys put the focus on the control the way a person does.
                 await page.mouse.move(0, 0);
-                await quiet(page);
                 await page.focus(region.probe);
                 await page.keyboard.press('Shift+Tab');
                 await page.keyboard.press('Tab');
-                await read('keyboard')();
-                await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+                keep('keyboard', await readOne(page, { frames: 2 }, room));
               }
             }
         }
@@ -182,7 +187,7 @@ describe('a style keeps the room for its shadows and focus ring inside the boxes
         await run.goto(scenePath(width));
         await page.waitForSelector('[data-ferret-new]');
         await settled(page);
-        const read = await page.evaluate(measureOuterRoom, { root: '[data-drawer-box]', probes: PROBES });
+        const read = await readOne(page, {}, { root: '[data-drawer-box]', probes: PROBES });
         expect(read.sidewaysScroll).toBe(false);
         const now: Record<string, readonly number[]> = {};
         for (const [name, box] of Object.entries(read.probes))
