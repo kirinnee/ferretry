@@ -78,12 +78,19 @@ describe('FerretBudgetSessions', () => {
   });
 
   it('should hand on the archived ferrets, and say when that list is not known', () => {
-    const known = Object.assign(new FakeFerrets(fleet), { archivedFerrets: () => ['z', 'y'] });
-    should(new FerretBudgetSessions(known as never).archived()).eql(['z', 'y']);
+    const asked: (number | undefined)[] = [];
+    const known = Object.assign(new FakeFerrets(fleet), {
+      archivedFerrets: (sinceMs?: number) => {
+        asked.push(sinceMs);
+        return ['z', 'y'];
+      },
+    });
+    should(new FerretBudgetSessions(known as never).archived(1_234)).eql(['z', 'y']);
+    should(asked).eql([1_234]);
     const unknown = Object.assign(new FakeFerrets(fleet), { archivedFerrets: () => undefined });
-    should(new FerretBudgetSessions(unknown as never).archived()).be.undefined();
+    should(new FerretBudgetSessions(unknown as never).archived(1_234)).be.undefined();
     // A Ferrets that keeps no archive has none.
-    should(new FerretBudgetSessions(new FakeFerrets(fleet)).archived()).eql([]);
+    should(new FerretBudgetSessions(new FakeFerrets(fleet)).archived(1_234)).eql([]);
   });
 
   it('should list as live only the running ferrets whose login was asked about', async () => {

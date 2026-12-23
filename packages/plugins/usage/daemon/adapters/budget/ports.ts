@@ -41,10 +41,10 @@ export class FerretBudgetSessions {
     return logins.some(login => login === undefined) ? undefined : (logins as string[]);
   }
 
-  /** The ferrets the archive took out of the live list, the one archived last first; `undefined` while that is not known. */
-  archived(): readonly string[] | undefined {
+  /** The ferrets the archive took out of the live list since `sinceMs`, the one archived last first; `undefined` while that is not known. */
+  archived(sinceMs: number): readonly string[] | undefined {
     // A Ferrets that keeps no archive has none (never "not known"); one that has not loaded its index yet answers `undefined`.
-    return this.ferrets.archivedFerrets === undefined ? [] : this.ferrets.archivedFerrets();
+    return this.ferrets.archivedFerrets === undefined ? [] : this.ferrets.archivedFerrets(sinceMs);
   }
 
   /** The running ferrets whose login is one of `logins`. */

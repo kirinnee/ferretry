@@ -166,9 +166,15 @@ function pruneWindows(fold: FerretFold, latestAt: number, nowMs?: number): void 
   const floor = windowFloor(newest, WINDOW_SPAN_MS);
   const keys = Object.keys(fold.windows).sort((a, b) => bucketOf(a) - bucketOf(b));
   for (const key of keys) if (bucketOf(key) < floor) delete fold.windows[key];
-  const kept = Object.keys(fold.windows).sort((a, b) => bucketOf(a) - bucketOf(b));
+  // Cells dated after now go first at the cap: a ferret that writes many of them must not push the real ones out.
+  const ahead = (key: string): boolean => bucketOf(key) > newest;
+  const kept = Object.keys(fold.windows).sort(
+    (a, b) => Number(ahead(b)) - Number(ahead(a)) || bucketOf(a) - bucketOf(b),
+  );
   for (const key of kept.slice(0, Math.max(0, kept.length - KEPT_WINDOW_KEYS))) {
     delete fold.windows[key];
+    // A cell from the future was never real money of the week: dropping it loses nothing.
+    if (ahead(key)) continue;
     fold.windowsEvictedThrough = Math.max(fold.windowsEvictedThrough ?? bucketOf(key), bucketOf(key));
   }
 }

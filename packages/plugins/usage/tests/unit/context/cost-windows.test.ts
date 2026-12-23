@@ -238,6 +238,30 @@ describe('a line dated after now', () => {
     expect(fold.windowsEvictedThrough).toBeUndefined();
   });
 
+  test('drops its own cells first at the cap, so many of them never push the real cells out', () => {
+    // Arrange: two real calls, then more future-dated lines than the cap keeps, each in its own quarter hour.
+    const fold = emptyFold();
+    const now = nowAt(2 * HOUR);
+    const future = Array.from({ length: KEPT_WINDOW_KEYS + 76 }, (_unused, index) =>
+      usage(365 * 24 * HOUR + index * 15 * MINUTE, { messageId: `f${String(index)}` }),
+    );
+
+    // Act
+    foldEvents(
+      fold,
+      [usage(0, { messageId: 'a' }), usage(HOUR, { messageId: 'b' }), ...future],
+      CATALOG,
+      undefined,
+      now,
+    );
+
+    // Assert: both real cells stay, the cap holds, and nothing says real money was lost.
+    const buckets = Object.keys(fold.windows).map(key => Number(key.slice(0, key.indexOf('|'))));
+    expect(buckets.filter(bucket => bucket <= now)).toHaveLength(2);
+    expect(Object.keys(fold.windows).length).toBeLessThanOrEqual(KEPT_WINDOW_KEYS);
+    expect(fold.windowsEvictedThrough).toBeUndefined();
+  });
+
   test('moved the edge before the clock was given: the old cells were forgotten (why the clock is passed)', () => {
     const fold = run([usage(0, { messageId: 'a' }), usage(365 * 24 * HOUR, { messageId: 'future' })]);
 

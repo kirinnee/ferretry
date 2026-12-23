@@ -66,10 +66,11 @@ export interface SpendMeterPorts {
    */
   history?(ferret: string): Promise<readonly string[] | undefined>;
   /**
-   * The ferrets the archive took out of the live list, the one archived last first; `undefined` while that list is not known
-   * (never an empty archive). Absent port: no archive.
+   * The ferrets the archive took out of the live list at or after `sinceMs` (a ferret archived before the week began ended before
+   * it, so it holds no money of it), the one archived last first; `undefined` while that list is not known (never an empty
+   * archive). Absent port: no archive.
    */
-  archived?(): readonly string[] | undefined;
+  archived?(sinceMs: number): readonly string[] | undefined;
 }
 
 /** What the ferrets on some logins cost in a span. */
@@ -89,18 +90,30 @@ interface Cell {
   readonly unpricedCalls: number;
 }
 
-/** How many archived ferrets in a row, all older than the week, end the look through the archive (newest archived first). */
-const ARCHIVE_OLD_RUN = 20;
-/** How many archived ferrets one refresh asks the reader about (its queue is bounded; the rest follow on the next ticks). */
+/** How many archived ferrets one refresh asks the reader to READ (its queue is bounded; the rest follow on the next ticks). */
 const ARCHIVE_PER_REFRESH = 64;
+/** How many archived ferrets one refresh looks up the logins of (a lookup reads one small record; those it need not read are free). */
+const ARCHIVE_LOOKUPS_PER_REFRESH = 512;
 /** A cell dated later than this past now was written by a clock that is wrong: the amount cannot be sure of the week then. */
 const FUTURE_SLACK_MS = 2 * WINDOW_BUCKET_MS;
+/**
+ * How long after a stop a ferret that was whole while it ran stays whole although the read the reader holds began before the stop.
+ * A running ferret is always one check behind (the reader looks every 10 seconds and the meter every minute: two checks), so a
+ * stopped one is no less sure for that long; without it every stop would turn its login to "at least" for a check.
+ */
+const STOP_GRACE_MS = 150_000;
 
 /** One ferret being tracked: what the meter keeps of it, and what it is sure of. */
 interface FerretTrack {
   login: string | null;
   running: boolean;
   changedAtMs: number | undefined;
+  /** When this meter first saw that change, by its own clock: a state time from a clock that was wrong never keeps a ferret in doubt. */
+  changeSeenAtMs: number;
+  /** Whether a read of it while it ran was whole. */
+  wholeWhileRunning: boolean;
+  /** Its login history changed after cells were held: the next whole read says which login each request ran on. */
+  correcting: boolean;
   /** Every login it ever ran on; `undefined`: not known. */
   history: readonly string[] | undefined;
   /** What the history was read at (the ferret's change time), so a ferret that has not changed is not looked up again. */
@@ -126,7 +139,6 @@ export class SpendMeter {
   readonly #archiveDone = new Set<string>();
   /** Ferrets the look through the archive has asked about: their tracks stay (even empty) so the look does not ask again. */
   readonly #archiveSeen = new Set<string>();
-  #archiveOldRun = 0;
 
   constructor(private readonly ports: SpendMeterPorts) {}
 
@@ -159,8 +171,9 @@ export class SpendMeter {
   }
 
   /**
-   * Ferrets the archive holds are read after a restart, the one archived last first, until a run of them all ended before the
-   * week. While that is going, and while the list itself is not known, every budgeted login is partial.
+   * Ferrets the archive took out of the list since the week began are read after a restart, the one archived last first. While
+   * that is going, and while the list itself is not known, every budgeted login is partial. One that never ran on a budgeted
+   * login is only looked up, never read, so it does not use up the reads of one refresh.
    */
   async #lookThroughArchive(
     liveIds: ReadonlySet<string>,
@@ -169,31 +182,31 @@ export class SpendMeter {
     wanted: string[],
   ): Promise<void> {
     if (this.ports.archived === undefined) return;
-    const archived = this.ports.archived();
+    const floor = windowFloor(nowMs, WINDOW_SPAN_MS);
+    const archived = this.ports.archived(floor);
     if (archived === undefined) {
       this.#archiveOpen = true;
       return;
     }
-    const floor = windowFloor(nowMs, WINDOW_SPAN_MS);
     this.#archiveOpen = false;
     let asked = 0;
+    let looked = 0;
     for (const id of archived) {
-      if (this.#archiveOldRun >= ARCHIVE_OLD_RUN) break;
       if (liveIds.has(id) || this.#archiveDone.has(id)) continue;
       const track = this.#tracks.get(id);
       if (track !== undefined && track.status === 'whole') {
         this.#archiveDone.add(id);
-        this.#archiveOldRun = newestBucket(track) < floor ? this.#archiveOldRun + 1 : 0;
         continue;
       }
-      if (asked >= ARCHIVE_PER_REFRESH) {
+      if (asked >= ARCHIVE_PER_REFRESH || looked >= ARCHIVE_LOOKUPS_PER_REFRESH) {
         this.#archiveOpen = true;
         break;
       }
-      asked += 1;
+      looked += 1;
       this.#archiveSeen.add(id);
       const read = await this.#consider({ id, login: null, running: false, changedAtMs: undefined }, budgeted);
       if (read) {
+        asked += 1;
         wanted.push(id);
         this.#archiveOpen = true;
       } else {
@@ -201,7 +214,6 @@ export class SpendMeter {
         this.#archiveDone.add(id);
       }
     }
-    if (this.#archiveOldRun >= ARCHIVE_OLD_RUN) this.#archiveOpen = false;
   }
 
   async #readAll(ids: readonly string[]): Promise<ReadonlyMap<string, MeterRead>> {
@@ -216,6 +228,9 @@ export class SpendMeter {
         login: ferret.login,
         running: ferret.running ?? true,
         changedAtMs: ferret.changedAtMs,
+        changeSeenAtMs: this.#nowMs,
+        wholeWhileRunning: false,
+        correcting: false,
         history: undefined,
         historyKey: undefined,
         cells: new Map(),
@@ -228,12 +243,15 @@ export class SpendMeter {
     }
     track.login = ferret.login ?? track.login;
     track.running = ferret.running ?? true;
+    if (track.changedAtMs !== ferret.changedAtMs) track.changeSeenAtMs = this.#nowMs;
     track.changedAtMs = ferret.changedAtMs;
     // Its logins: looked up again only when the ferret changed since (a move is a change), and always while it runs.
     const key = ferret.changedAtMs ?? -1;
     if (track.historyKey === undefined || track.historyKey !== key || track.running) {
+      const before = track.history;
       track.history = (await this.ports.history?.(ferret.id).catch(() => undefined)) ?? undefined;
       track.historyKey = key;
+      if (track.cells.size > 0 && before?.join('|') !== track.history?.join('|')) track.correcting = true;
     }
     if (!matters(track, budgeted)) return false;
     // A stopped ferret read whole once and not changed since is not asked for again.
@@ -271,7 +289,13 @@ export class SpendMeter {
       return sums;
     };
     const nowCalls = callsByGroup(Object.entries(windows));
-    const keptCalls = callsByGroup(track.cells);
+    // After a corrected history, read whole: a file read in bites holds BOTH logins for a quarter hour, so the new read could never
+    // have as many requests as both together. Only what the whole read no longer has is weighed against it.
+    const afterCorrection = track.correcting && read.status === 'read';
+    const keptCalls = callsByGroup(
+      afterCorrection ? [...track.cells].filter(([key]) => windows[key] === undefined) : track.cells,
+    );
+    if (afterCorrection) track.correcting = false;
     for (const key of [...track.cells.keys()]) {
       const group = groupOf(key);
       const now = nowCalls.get(group);
@@ -291,10 +315,16 @@ export class SpendMeter {
       for (const key of track.cells.keys()) if (cellOf(key).login === '') track.cells.delete(key);
     // A stopped ferret is whole only on a read that BEGAN after its last change: one begun before it may have missed the last
     // minute (the ferret may have spent most of its money then), so it is partial, and asked again until a read follows.
-    const afterChange = read.readAtMs !== undefined && read.readAtMs >= (track.changedAtMs ?? 0);
-    const whole = read.status === 'read' && (track.running || afterChange);
+    // The change counts from the earlier of its state time and the moment this meter first saw it (a wrong clock). One that was
+    // whole while it ran stays whole for STOP_GRACE_MS after the stop, but is settled only on a read that follows the stop.
+    const afterChange =
+      read.readAtMs !== undefined && read.readAtMs >= Math.min(track.changedAtMs ?? 0, track.changeSeenAtMs);
+    const inGrace =
+      read.readAtMs !== undefined && track.wholeWhileRunning && this.#nowMs - track.changeSeenAtMs < STOP_GRACE_MS;
+    const whole = read.status === 'read' && (track.running || afterChange || inGrace);
+    if (track.running) track.wholeWhileRunning = read.status === 'read';
     track.status = whole ? 'whole' : 'partial';
-    track.settledAt = !track.running && whole ? track.changedAtMs : undefined;
+    track.settledAt = !track.running && read.status === 'read' && afterChange ? track.changedAtMs : undefined;
   }
 
   /** What the ferrets on `logins` cost in `[startMs, endMs)`. */
