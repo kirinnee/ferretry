@@ -44,7 +44,7 @@ import {
 
 describe('the words and figures', () => {
   it('names each state the way Info › Sub-ferrets does', () => {
-    expect([TOBI, WREN, INES, ODO].map(stateWord)).toEqual(['Working', 'Needs you', 'At its prompt', 'Done']);
+    expect([TOBI, WREN, INES, ODO].map(stateWord)).toEqual(['Working', 'Needs you', 'Waiting', 'Ended']);
     expect(toneOf({ ...TOBI, ferretState: 'starting' })).toBe('starting');
     expect(stateWord({ ...TOBI, ferretState: 'starting' })).toBe('Starting');
   });
@@ -199,6 +199,9 @@ describe('what is shown', () => {
     expect(shown.map(member => member.id)).toEqual(['f-mara', 'a', 'b']);
     expect(hidden).toBe(1);
     expect(visibleMembers([MARA, gone], false)).toEqual({ shown: [MARA, gone], hidden: 0 });
+    // The ferret the page is for is never hidden, even when it has ended itself.
+    const ended = { ...MARA, state: 'ended' as const };
+    expect(visibleMembers([ended, gone], true).shown.map(member => member.id)).toEqual(['f-mara']);
   });
   it('hangs a helper whose lead is not shown from the root, and cuts a repeat', () => {
     const orphan = { ...INES, parent: 'nobody' };

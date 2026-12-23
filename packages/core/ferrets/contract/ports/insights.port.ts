@@ -131,10 +131,10 @@ export interface InsightsApi {
   /**
    * Additive (Usage reads it): the ids of the ferrets the archive took out of the live list and a purge has not removed
    * (docs/session-archive.md), the one archived last first, from the lineage index IN MEMORY: no disk walk, one sort of the ids.
-   * `undefined` when the index is not known yet (still loading, or it could not be read): that is never an empty archive, so a
+   * `sinceMs` keeps only those archived at or after that instant (a ferret archived earlier ended earlier still). `undefined` when the index is not known yet (still loading, or it could not be read): that is never an empty archive, so a
    * reader must decide nothing about a session it cannot find in the live list. A Ferrets that keeps none reads as no archive.
    */
-  archivedFerrets?(): readonly FerretId[] | undefined;
+  archivedFerrets?(sinceMs?: number): readonly FerretId[] | undefined;
   /**
    * Additive (Usage reads it): the restarts that wait for their ferret's next idle moment, from the queue held in memory (the
    * first call loads `restarts.json` once). Unlike `GET /v1/restarts` it asks no ferret whether it is outdated, so it is cheap to

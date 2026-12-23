@@ -12,7 +12,7 @@ import {
   PARSER_LIMITS,
 } from './limits.ts';
 import { hasCapErrorBlock } from './over-caps.ts';
-import { hypermediaUrlPolicy } from './url-policy.ts';
+import { fileUrlPolicy, hypermediaUrlPolicy } from './url-policy.ts';
 import { withReferences } from './with-references.ts';
 
 /** One message, read: the document Durian made of it, and the `fy-render` bodies CommonMark found closed in it. */
@@ -74,7 +74,7 @@ export function readMessage(
     // A MESSAGE IS TEXT NOBODY REVIEWED: Durian's `UNTRUSTED_LIMITS` (smaller YAML and animation caps), never its default `LIMITS`,
     // which is sized for authored pages. Our fixed input budget is laid over them (`PARSER_LIMITS`).
     limits: { ...UNTRUSTED_LIMITS, ...PARSER_LIMITS },
-    urlPolicy: hypermediaUrlPolicy,
+    urlPolicy: file ? fileUrlPolicy : hypermediaUrlPolicy,
     // Offered only to a message that can hold such a span: every other message is read by Durian's own lexer.
     inlines: mayHoldLiteralCode(text) ? LITERAL_CODE_PARSE_INLINES : undefined,
   });

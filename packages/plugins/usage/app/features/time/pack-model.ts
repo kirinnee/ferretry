@@ -285,3 +285,31 @@ export function handoffSummary(pack: TimePack): string {
   const arrows = diagram.arrows.length + diagram.hiddenArrows;
   return `${String(arrows)} ${arrows === 1 ? 'handoff' : 'handoffs'} between ${String(diagram.ferrets.length + diagram.hiddenFerrets)} ferrets`;
 }
+
+/**
+ * THE PACK AS IT IS NOW, from a pack the daemon said has not changed. The daemon's answer stands for the moment it was computed;
+ * a lane that is still alive has been alive since, and its last bar reaches to "now". `elapsed` is the time on the PAGE's own clock
+ * since the whole answer arrived (never the daemon's clock: another machine's can be minutes off). A lane that is not live, or that
+ * carries a breakdown (it must add up to the length), is left as it was. A pack with nothing live is given back as it is: the same
+ * object, so nothing is drawn again.
+ */
+export function growLive(pack: TimePack, elapsed: number): TimePack {
+  const grows = (lane: TimePack['lanes'][number]): boolean =>
+    lane.live && lane.to !== null && lane.spans.length > 0 && lane.breakdown === undefined;
+  if (!(elapsed > 0) || !pack.lanes.some(grows)) return pack;
+  const lanes = pack.lanes.map(lane => {
+    if (!grows(lane)) return lane;
+    const last = lane.spans[lane.spans.length - 1];
+    if (last === undefined || lane.to === null) return lane;
+    return {
+      ...lane,
+      to: lane.to + elapsed,
+      spans: [...lane.spans.slice(0, -1), { ...last, to: last.to + elapsed }],
+      totals: lane.totals.map(total =>
+        total.kind === last.kind && total.waiting === last.waiting ? { ...total, ms: total.ms + elapsed } : total,
+      ),
+    };
+  });
+  const reach = lanes.reduce((most, lane) => Math.max(most, lane.to ?? 0), 0);
+  return { ...pack, wallMs: Math.max(pack.wallMs, reach), lanes };
+}

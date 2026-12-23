@@ -314,6 +314,37 @@ describe('G95 who started the request', () => {
     expect(nobody.asked[0]?.origin).toBe('unasked');
   });
 
+  test('a conditional read the page makes on its own (quiet) never opens the step-up prompt; the same read without quiet may', async () => {
+    const quiet = handler([true]);
+    const quietly = daemon([STEP_UP, OK], quiet.fake);
+    await quietly.client.start();
+    const held = await quietly.client
+      .forPackage('board')
+      .conditional?.('GET /v1/board', {}, { quiet: true })
+      .catch((error: unknown) => error);
+    expect((held as DaemonCallError).code).toBe('grant_step_up_required');
+    expect(quiet.asked).toEqual([]);
+    const loud = handler([true]);
+    const loudly = daemon([STEP_UP, OK], loud.fake);
+    await loudly.client.start();
+    await loudly.client.forPackage('board').conditional?.('GET /v1/board', {});
+    expect(loud.asked[0]?.origin).toBe('background');
+  });
+
+  test('a conditional read ends when its signal aborts: the signal reaches the transport', async () => {
+    const { client, transport } = daemon([OK], undefined, { signalAware: true });
+    await client.start();
+    const caller = new AbortController();
+    await client.forPackage('board').conditional?.('GET /v1/board', {}, { signal: caller.signal });
+    expect(transport.requests.at(-1)?.signal).toBe(caller.signal);
+    caller.abort(new Error('the screen closed'));
+    const failure = await client
+      .forPackage('board')
+      .conditional?.('GET /v1/board', {}, { signal: caller.signal })
+      .catch((error: unknown) => error);
+    expect((failure as Error).message).toBe('the screen closed');
+  });
+
   test('G95 anything a person pressed is explicit and asks at once', async () => {
     const { fake, asked } = handler([true]);
     const { client } = daemon([STEP_UP, OK], fake);

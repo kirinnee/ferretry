@@ -8,9 +8,10 @@ import { commandTree } from './calls-tree.ts';
 import { callsTotal, copyRuns, heaviestRows, type Readings, slowestRows, toolRows } from './calls.ts';
 import { finishedTime } from './fold.ts';
 
-const NO_METER = 'This daemon has no call meter (it measures on Linux only), so CPU and memory are not measured here.';
+export const NO_METER =
+  'This daemon has no call meter (it measures on Linux only), so CPU and memory are not measured here.';
 const METER_FAILED = 'The call meter did not answer, so CPU and memory are not shown for now.';
-const NO_READINGS = 'No readings right now: the call meter has no numbers for this ferret yet.';
+export const NO_READINGS = 'No readings right now: the call meter has no numbers for this ferret yet.';
 
 export interface TimeCallsDeps {
   readonly analyzer: Pick<TimeAnalyzer, 'gated' | 'advance'>;
@@ -83,20 +84,29 @@ export class TimeCallsAnalyzer {
     identity: string | undefined,
     shellRuns: boolean,
   ): Promise<{ readonly readings: Readings; readonly meter: TimeCalls['meter'] }> {
-    const off = (why: string) => ({ readings: undefined, meter: { state: 'off' as const, why } });
-    const meter = this.deps.meter();
-    if (meter === undefined) return off(NO_METER);
-    // The meter keeps the tail's source identity (16 characters); the reader's file token (22) is the same digest, cut longer.
-    if (identity === undefined) return off(METER_FAILED);
-    try {
-      const rows = await meter.rows(ferret, identity);
-      // A meter that is down or timed out answers [] like one with nothing yet: with shell runs in the list that is "no readings".
-      return rows.length === 0 && shellRuns
-        ? off(NO_READINGS)
-        : { readings: new Map(rows.map(row => [row.offset, row])), meter: { state: 'on' } };
-    } catch (error) {
-      if (error instanceof ApiError && error.code === 'plugin_unavailable') throw error;
-      return off(METER_FAILED);
-    }
+    return await readMeter(this.deps.meter(), ferret, identity, shellRuns);
+  }
+}
+
+/** What the call meter says of ONE ferret's shell runs, and whether it answered. The Calls view and the pack's tree read it the same way. */
+export async function readMeter(
+  meter: CallMeterApi | undefined,
+  ferret: string,
+  identity: string | undefined,
+  shellRuns: boolean,
+): Promise<{ readonly readings: Readings; readonly meter: TimeCalls['meter'] }> {
+  const off = (why: string) => ({ readings: undefined, meter: { state: 'off' as const, why } });
+  if (meter === undefined) return off(NO_METER);
+  // The meter keeps the tail's source identity (16 characters); the reader's file token (22) is the same digest, cut longer.
+  if (identity === undefined) return off(METER_FAILED);
+  try {
+    const rows = await meter.rows(ferret, identity);
+    // A meter that is down or timed out answers [] like one with nothing yet: with shell runs in the list that is "no readings".
+    return rows.length === 0 && shellRuns
+      ? off(NO_READINGS)
+      : { readings: new Map(rows.map(row => [row.offset, row])), meter: { state: 'on' } };
+  } catch (error) {
+    if (error instanceof ApiError && error.code === 'plugin_unavailable') throw error;
+    return off(METER_FAILED);
   }
 }

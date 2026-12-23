@@ -31,6 +31,7 @@ export {
   RouteLink,
   SelectBox,
   type SelectOption,
+  useBackDismiss,
 } from '@ferretry/app/ui';
 export { MessageFooter, PeerName, ToolGroup } from './components/card-parts.tsx';
 

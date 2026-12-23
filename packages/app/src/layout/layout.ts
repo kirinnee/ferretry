@@ -70,6 +70,28 @@ export interface LayoutIssue {
 }
 
 /**
+ * Panels that were renamed or folded into another, by their old id. A saved layout, a device override or a link that names the
+ * old id means the new one: ONE alias, applied where a layout is read, so no migration file is needed and a layout that still
+ * says `helpers` is not refused whole. (The Helpers tab became the Pack page; its List is the old list of helpers.)
+ */
+const RENAMED_PANELS: Readonly<Record<string, string>> = { helpers: 'pack' };
+
+/** The id a panel is called now: the same id for every panel that was never renamed. */
+export const currentPanelId = (id: string): string => RENAMED_PANELS[id] ?? id;
+
+/** `layout` with every renamed panel id replaced by its new one, listed once, in the place of the first of them. */
+function withCurrentPanelIds(layout: Layout): Layout {
+  const renamed = (ids: readonly string[]): string[] => [...new Set(ids.map(currentPanelId))];
+  const panels = Object.fromEntries(Object.entries(layout.panels).map(([slot, ids]) => [slot, renamed(ids)]));
+  const tools = layout['composer.tools'];
+  return {
+    ...layout,
+    panels,
+    ...(tools === undefined ? {} : { 'composer.tools': renamed(tools) }),
+  };
+}
+
+/**
  * `fy plugin check`'s layout rule, and the shell's own guard: every name must be a known slot, a shell item or an
  * installed view. A layout with any issue is refused WHOLE (no half-applied layout).
  */
@@ -149,13 +171,12 @@ export function chooseLayout(candidates: readonly unknown[], installed: Installe
       };
       continue;
     }
-    const issues = checkLayout(parsed.data, installed);
+    const layout = withCurrentPanelIds(parsed.data);
+    const issues = checkLayout(layout, installed);
     if (issues.length === 0) {
-      return firstRefusal === undefined
-        ? { kind: 'applied', layout: parsed.data }
-        : { kind: 'refused', layout: parsed.data, ...firstRefusal };
+      return firstRefusal === undefined ? { kind: 'applied', layout } : { kind: 'refused', layout, ...firstRefusal };
     }
-    firstRefusal ??= { refused: parsed.data.id, issues };
+    firstRefusal ??= { refused: layout.id, issues };
   }
   return firstRefusal === undefined
     ? { kind: 'applied', layout: DEFAULT_LAYOUT }
