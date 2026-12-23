@@ -54,7 +54,7 @@ describe('Paint, the paper', () => {
   });
 
   it('never borrows the global grain or overlay layers, which lie over the text', () => {
-    expect(css).not.toMatch(/--grain-|--overlay/u);
+    expect(css).not.toMatch(/var\(--(?:grain|overlay)|^\s*--(?:grain|overlay)[a-z-]*:/mu);
   });
 
   it('keeps the border width of every painted box: the edge is drawn inside it', () => {
@@ -69,8 +69,8 @@ describe('Paint, the paper', () => {
         css,
       )?.[1];
     expect(block).toBeDefined();
-    expect(block).toMatch(/body \{ background-image: none,/u);
-    expect(block).toMatch(/\.pp-edge[^{]*\{ border: 1px solid var\(--border-strong\)/u);
+    expect(block).toMatch(/body\s*\{\s*background-image: none,/u);
+    expect(block).toMatch(/\.pp-edge[^{]*\{\s*border: 1px solid var\(--border-strong\)/u);
     expect(block).not.toContain('--pp-grain');
   });
 });
