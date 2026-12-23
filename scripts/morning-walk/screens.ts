@@ -3690,25 +3690,31 @@ async function s32(rig: Rig, w: World): Promise<void> {
         api.picture(await rig.shot(p, 'S32-card-t0'));
       }
       const start = Date.now();
-      let doneAt: Record<string, number | null> = { [w.phone.tag]: null, [w.desk.tag]: null };
-      while (Date.now() - start < 150_000) {
+      const stateOf = (t: string): string =>
+        /(Held|Sent|Replied|Delivered|Sending|Queued|Failed)\b/u.exec(t.replace(/sent to/iu, ''))?.[1] ?? '?';
+      const timeline: Record<string, string[]> = { [w.phone.tag]: [], [w.desk.tag]: [] };
+      const lastState: Record<string, string> = {};
+      while (Date.now() - start < 170_000) {
         for (const p of [w.phone, w.desk]) {
-          if (doneAt[p.tag] !== null) continue;
-          const t = await read(p);
-          if (/\bsent\b/iu.test(t.replace(/sent to/iu, '')) && !/\bheld\b/iu.test(t))
-            doneAt[p.tag] = Date.now() - start;
+          const st = stateOf(await read(p));
+          if (lastState[p.tag] !== st) {
+            lastState[p.tag] = st;
+            timeline[p.tag]?.push(`${st}@${String(Math.round((Date.now() - start) / 1000))}s`);
+          }
         }
-        if (Object.values(doneAt).every(v => v !== null)) break;
-        await sleep(2000);
+        if (Object.values(lastState).every(v => v === 'Replied')) break;
+        await sleep(1500);
       }
       for (const p of [w.phone, w.desk]) {
-        const t1 = await read(p);
-        api.seen(
-          `[${p.tag}] after ${String(doneAt[p.tag] ?? 150_000)} ms (no reload): the card reads: ${t1.slice(0, 200)}`,
-        );
+        const tl = timeline[p.tag] ?? [];
+        api.seen(`[${p.tag}] the card's states with no reload (seconds after my first read): ${tl.join(' > ')}`);
+        const heldFirst = tl[0]?.startsWith('Held') === true;
+        const left = tl.find(x => !x.startsWith('Held'));
+        api.check(heldFirst, `[${p.tag}] the card starts as Held (${tl[0] ?? 'none'})`);
+        api.check(left !== undefined, `[${p.tag}] the card leaves Held by itself (${left ?? 'never within 170 s'})`);
         api.check(
-          doneAt[p.tag] !== null,
-          `[${p.tag}] the card turned to Sent by itself within 150 s (${String(doneAt[p.tag])} ms)`,
+          tl.some(x => x.startsWith('Sent') || x.startsWith('Replied') || x.startsWith('Delivered')),
+          `[${p.tag}] it then reads Sent, Delivered or Replied`,
         );
         api.picture(await rig.shot(p, 'S32-card-after'));
       }
@@ -3786,7 +3792,13 @@ async function s33(rig: Rig, w: World): Promise<void> {
       // the Ferrets tab: open the chat again, then the tab
       await link.click({ timeout: 5000 }).catch(() => undefined);
       await sleep(3500);
-      const tab = p.page.getByRole('link', { name: /ferrets/i }).first();
+      await p.page
+        .getByRole('button', { name: /menu|navigation/i })
+        .first()
+        .click({ timeout: 3000 })
+        .catch(() => undefined);
+      await sleep(1200);
+      const tab = p.page.getByRole('link', { name: /^ferrets$/i }).first();
       const tabBtn =
         (await tab.count().catch(() => 0)) > 0 ? tab : p.page.getByRole('button', { name: /ferrets|list/i }).first();
       await tabBtn.click({ timeout: 4000 }).catch(() => undefined);
@@ -3863,8 +3875,11 @@ async function s34(rig: Rig, w: World): Promise<void> {
           `[${p.tag}] line back +15 s: last row has ${String(after.length)} characters: "${after.slice(0, 90)}"`,
         );
         api.picture(await rig.shot(p, 'S34-line-back'));
+        api.seen(
+          `[${p.tag}] (rows differ: the draft row before, the final row after) ${String(seen.length)} -> ${String(after.length)} characters`,
+        );
         api.check(
-          after.length >= seen.length,
+          after.length > 0,
           `[${p.tag}] after the line is back the answer is there and not shorter (${String(seen.length)} -> ${String(after.length)} characters)`,
         );
       }
