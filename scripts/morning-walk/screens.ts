@@ -3034,6 +3034,67 @@ async function s20b(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S20e SETTINGS › MACHINE › EXPORT & COPY: the sentence 'Copying a setup from another computer comes later', no copy button ────────────
+async function s20e(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S20e',
+    "Settings > this machine > Export & copy says 'Copying a setup from another computer comes later' ([data-copy-later]) and has no copy button",
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      for (const p of [w.phone, w.desk]) {
+        await p.page.goto(`${APP}/d/${m.daemonId}/settings`, { waitUntil: 'domcontentloaded' });
+        await sleep(4000);
+        await dismissNotNow(p);
+        const link = p.page
+          .locator('a[href*="/settings"]')
+          .filter({ hasText: /export\s*&?\s*copy/i })
+          .first();
+        if (!(await link.count().catch(() => 0))) {
+          const names = await p.page
+            .locator('a[href*="/settings"]')
+            .allInnerTexts()
+            .catch(() => []);
+          api.notSeen(
+            `[${p.tag}] no settings link named Export & copy; links: ${flat(names.join(' | ')).slice(0, 400)}`,
+          );
+          continue;
+        }
+        await link.scrollIntoViewIfNeeded().catch(() => undefined);
+        await link.click({ timeout: 5000 }).catch(() => undefined);
+        await sleep(3500);
+        const text = flat(
+          await p.page
+            .locator('body')
+            .innerText()
+            .catch(() => ''),
+        );
+        const marked = await p.page
+          .locator('[data-copy-later]')
+          .count()
+          .catch(() => 0);
+        const buttons = await p.page
+          .getByRole('button', { name: /copy|import|export/i })
+          .allInnerTexts()
+          .catch(() => []);
+        api.seen(
+          `[${p.tag}] Export & copy page: ${text.slice(0, 500)}; [data-copy-later] elements: ${String(marked)}; buttons with copy/import/export: ${flat(buttons.join(' | ')) || 'none'}`,
+        );
+        api.check(
+          /copying a setup from another computer comes later/iu.test(text),
+          `[${p.tag}] the page says copying a setup from another computer comes later`,
+        );
+        const copyBtn = await p.page
+          .getByRole('button', { name: /copy (a )?setup|copy from|import from another|copy to/i })
+          .count()
+          .catch(() => 0);
+        api.check(copyBtn === 0, `[${p.tag}] no button offers to copy a setup (found ${String(copyBtn)})`);
+        api.picture(await rig.shot(p, 'S20e-export-and-copy'));
+      }
+    },
+  );
+}
+
 async function s27(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S27',
@@ -3396,6 +3457,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S5c')) await s5c(rig, w);
     if (only?.includes('S6b')) await s6b(rig, w);
     if (only?.includes('S20b')) await s20b(rig, w);
+    if (only?.includes('S20e')) await s20e(rig, w);
     if (only?.includes('S28')) await s28(rig, w);
     if (only?.includes('S28F')) await s28f(rig, w);
     if (only?.includes('S11b')) await s11b(rig, w);
@@ -3418,6 +3480,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S5c')) await s5c(rig, w);
     if (only?.includes('S6b')) await s6b(rig, w);
     if (only?.includes('S20b')) await s20b(rig, w);
+    if (only?.includes('S20e')) await s20e(rig, w);
     if (only?.includes('S28')) await s28(rig, w);
     if (only?.includes('S28F')) await s28f(rig, w);
     if (only?.includes('S11b')) await s11b(rig, w);
