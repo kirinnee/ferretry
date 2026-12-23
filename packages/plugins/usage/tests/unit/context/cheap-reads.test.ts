@@ -66,6 +66,7 @@ function rig(stoppedHelper = false) {
     handed: new Map<string, number>(),
     launch: undefined as unknown,
     packs: [] as readonly never[],
+    probeFails: false,
   };
   const ferrets: FerretSummary[] = NAMES.map(
     name =>
@@ -84,6 +85,7 @@ function rig(stoppedHelper = false) {
     ferret: FerretId,
     options: ContextEventsOptions,
   ): Promise<Result<ContextEventPage, { code: string; message: string }>> => {
+    if (inputs.probeFails && options.validateOnly === true) throw new Error('the disk would not answer');
     const held = files.get(ferret);
     if (held === undefined) return err({ code: 'not_found', message: 'none' });
     if (options.file !== undefined && options.file !== held.file)
@@ -498,4 +500,15 @@ test('a lane kept after a restart never carries the serial of one kept before it
   after.set('a', 'key', lane);
   expect(before.serial('a')).not.toBe(after.serial('a'));
   expect(new LaneCache().serial('a')).toBe('');
+});
+
+test('a Pack answer is whole only when every lane was read; a probe that cannot be answered leaves no tag', async () => {
+  const r = rig();
+  const answer = await r.pack.analyze('lead' as FerretId, () => true);
+  expect(r.pack.whole(answer)).toBe(true);
+  expect(r.pack.whole({ ...answer })).toBe(false);
+  expect(await r.pack.tag('lead' as FerretId, () => true)).toBeDefined();
+  r.inputs.probeFails = true;
+  expect(await r.time.stamp('lead' as FerretId)).toBeUndefined();
+  expect(await r.pack.tag('lead' as FerretId, () => true)).toBeUndefined();
 });

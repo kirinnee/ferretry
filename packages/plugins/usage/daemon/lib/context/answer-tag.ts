@@ -9,7 +9,7 @@ import type { AnalyticsPricingRate } from '../../../contract/index.ts';
  * It is made only from a state that is already at rest (every fold read to the end of an unmoved file), so the answer built
  * from it is the answer the tag names. Bump {@link ANSWER_TAG_VERSION} whenever what an answer says changes.
  */
-export const ANSWER_TAG_VERSION = 1;
+const ANSWER_TAG_VERSION = 1;
 
 export const tagOf = (parts: readonly unknown[]): string =>
   `"${createHash('sha256')
