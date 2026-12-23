@@ -79,7 +79,8 @@ describe('protocolPaneCommand (the golden script)', () => {
     expect(script).toContain('app-server proxy --sock');
     expect(script).toContain('socket is still live');
     expect(script).toContain('wait "$fy_tui"');
-    expect(script).not.toContain('exec ');
+    // The shell never becomes another program: its one exec only keeps the pane's terminal.
+    expect(script.split('\n').filter(line => line.includes('exec '))).toEqual(['exec 3<&0']);
     expect(script).toContain('thread-1');
     expect(script).toContain('--remote');
   });

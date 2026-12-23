@@ -793,6 +793,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     },
     // A harness's `login-ended` dialog, passed to the kind that holds the login (`LoginKind.hintEnded`): Logins reads its file
     // soon and only that read decides. Nothing awaited, nothing quoted; a kind with no entry ignores it.
+    untyped: fields => log.warn('a first turn did not get into its pane', fields),
     loginHint: login => {
       const kind = loginKindOf(login);
       if (!kind.ok) return;
