@@ -194,15 +194,21 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
 
   /** The ferret's live stream: `live` frames feed the page, `transcript` frames nudge the refresh like any wake-up. */
   const [draft, setDraft] = useState<HeldDraft | null>(null);
-  const liveActivity = useLiveFerretStream(client, ferretId, () => refreshControl.current?.nudge(), setDraft);
-  // An ended draft that nothing covered (an interrupted turn) leaves after its linger: a clock tick draws the page again then.
-  const [draftClock, setDraftClock] = useState(() => Date.now());
+  // An ended draft that nothing covered (an interrupted turn) leaves after its linger, counted in time the machine was heard:
+  // the frame that passes it draws the page again.
+  const heard = useRef(0);
   const endedAt = draft?.endedAt;
-  useEffect(() => {
-    if (endedAt === undefined) return;
-    const timer = setTimeout(() => setDraftClock(Date.now()), Math.max(0, endedAt + DRAFT_LINGER_MS - Date.now()) + 1);
-    return () => clearTimeout(timer);
-  }, [endedAt]);
+  const [lingered, setLingered] = useState<number | null>(null);
+  const liveActivity = useLiveFerretStream(
+    client,
+    ferretId,
+    () => refreshControl.current?.nudge(),
+    setDraft,
+    ms => {
+      heard.current = ms;
+      if (endedAt !== undefined && ms - endedAt >= DRAFT_LINGER_MS) setLingered(endedAt);
+    },
+  );
 
   /**
    * THE WAKE-UPS. A send landing, the queue moving, a question asked or answered, the ferret changing state: each
@@ -305,10 +311,10 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     const scope = `${daemonId}:${ferretId}`;
     const known =
       drawMemory.current?.scope === scope ? drawMemory.current.memory : emptyDrawMemory(readSendAnchors(scope));
-    const drawn = drawConversation(entries, joinedSends, draft, known, Date.now(), sendViewState);
+    const drawn = drawConversation(entries, joinedSends, draft, known, Date.now(), sendViewState, heard.current);
     drawMemory.current = { scope, memory: drawn.memory };
     return drawn;
-  }, [entries, joinedSends, sendViewState, settledTick, draft, draftClock, daemonId, ferretId]);
+  }, [entries, joinedSends, sendViewState, settledTick, draft, lingered, daemonId, ferretId]);
   useEffect(() => {
     writeSendAnchors(`${daemonId}:${ferretId}`, conversationRows.memory.anchors);
   }, [daemonId, ferretId, conversationRows.memory.anchors]);

@@ -432,23 +432,20 @@ describe('readAnalyticsWindow', () => {
       expect(read.rows.map(row => row.id)).toContain('early-lead');
       // joined by id: a ferret both pages list is in the window once
       expect(read.rows.filter(row => row.id === 'late-0')).toHaveLength(1);
-      expect(read.runningListed).toBe(true);
     });
 
-    it('says the list of running ferrets is not whole when that answer was cut off, or could not be read', async () => {
+    it('still reads the window when the running answer was cut off, or could not be read', async () => {
       const cut = await readAnalyticsWindow(
         busy(query => rawResponse([early], query, true, RUNNING)),
         days,
       );
       expect(cut.rows.map(row => row.id)).toContain('early-lead');
-      expect(cut.runningListed).toBe(false);
       const failed = await readAnalyticsWindow(
         busy(() => {
           throw new Error('no answer');
         }),
         days,
       );
-      expect(failed.runningListed).toBe(false);
       expect(failed.rows).toHaveLength(100);
     });
 
@@ -459,7 +456,6 @@ describe('readAnalyticsWindow', () => {
         return rawResponse([rawRow({ id: 'a', day: '2026-10-15' })], query);
       }, days);
       expect(queries).toEqual(['{day="2026-10-*"}']);
-      expect(plain.runningListed).toBeUndefined();
       const none: string[] = [];
       await readAnalyticsWindow(async query => {
         none.push(query);
@@ -468,13 +464,12 @@ describe('readAnalyticsWindow', () => {
       expect(none).toEqual(['{day="2026-10-*"}']);
     });
 
-    it("carries the flag on one machine's window", async () => {
+    it("joins the running ferrets onto one machine's window", async () => {
       const window = await readMachineWindow(
         busy(query => rawResponse([early], query, false, RUNNING)),
         days,
         HERE,
       );
-      expect(window.runningListed).toBe(true);
       expect(window.rows.some(row => row.id === 'early-lead')).toBe(true);
     });
   });

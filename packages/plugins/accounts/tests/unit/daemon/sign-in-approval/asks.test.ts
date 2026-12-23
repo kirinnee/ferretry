@@ -4,6 +4,7 @@ import { StubAsksV2Store, withOneOff } from '@ferretry/core-asks/contract/v2/tes
 import should from 'should';
 import { signInApprovalKey, signInApprovalRefOfKey } from '../../../../contract/index.ts';
 import {
+  DeviceCodeAsksAdapter,
   PhoneApprovalAsksAdapter,
   RecipeAsksAdapter,
   SignInApprovalAsks,
@@ -422,5 +423,54 @@ describe('the accounts asks', () => {
     };
     const raised = await new RecipeAsksAdapter(new SignInApprovalAsks(refusing)).raise('s1', recipe);
     should(raised).eql({ ok: false, message: 'Asks is paused' });
+  });
+});
+
+describe('a device code’s ask', () => {
+  const CODE = (last: string) => `dc_${last.repeat(24)}`;
+  const KEY = (id: string) => `accounts.device-code:${id}`;
+  const codeCard = (id: string) => ({
+    id,
+    subject: 'Approve a GitHub sign-in?',
+    context: 'marlow ran gh in terminal dev.',
+    howToResolve: 'Compare the code',
+    agendaContext: 'The code is in the window.',
+  });
+
+  it('should be a notice AND an agenda that needs an answer, and ending it ends both', async () => {
+    const { asks } = world();
+    const adapter = new DeviceCodeAsksAdapter(asks);
+    const open = async (key: string) => (await asks.find({ key, state: ['open'], limit: 1 })).rows[0];
+
+    const raised = await adapter.raise('s1', codeCard(CODE('a')));
+    if (!raised.ok) throw new Error('not raised');
+
+    should((await open(KEY(CODE('a'))))?.type).equal('notice');
+    const agenda = await open(oneOffKey(KEY(CODE('a'))));
+    should(agenda).match({ title: 'Approve a GitHub sign-in?', state: 'open' });
+    should(agenda?.type).not.equal('notice');
+
+    await adapter.close(raised.id, 'expired', 'The code ran out of time.');
+
+    should(await open(KEY(CODE('a')))).be.undefined();
+    should(await open(oneOffKey(KEY(CODE('a'))))).be.undefined();
+  });
+
+  it('should close after a restart what nothing holds, also when only its agenda is left', async () => {
+    const { asks } = world();
+    const before = new DeviceCodeAsksAdapter(asks);
+    const ids = [CODE('a'), CODE('b'), CODE('c')] as const;
+    for (const id of ids) await before.raise('s1', codeCard(id));
+    const at = async (key: string) => (await asks.find({ key, state: ['open'], limit: 1 })).rows[0]?.id as never;
+    await asks.close(await at(KEY(ids[1])), { reason: 'dismissed' }, { requestId: 'd1' });
+
+    await new DeviceCodeAsksAdapter(asks).sweep(id => id === ids[2]);
+
+    for (const id of ids.slice(0, 2)) {
+      should(await at(KEY(id))).be.undefined();
+      should(await at(oneOffKey(KEY(id)))).be.undefined();
+    }
+    should(await at(KEY(ids[2]))).not.be.undefined();
+    should(await at(oneOffKey(KEY(ids[2])))).not.be.undefined();
   });
 });

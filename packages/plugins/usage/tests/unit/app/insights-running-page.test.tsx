@@ -665,7 +665,7 @@ describe('a running ferret whose model has no price is said so, not promised a d
     return overviewChartPoints(buckets, metric, 'day')[1]?.readout ?? '';
   };
 
-  it('says "no price" under Cost where the tokens are counted and no dollar will come', () => {
+  it('says "no price" under Cost where the tokens are counted and the model has no price now', () => {
     expect(readout([noPrice('p')])).toContain('still running: 1 ferret, no price');
     expect(readout([noPrice('p')])).not.toContain('not counted yet');
     // the tokens of the same ferret ARE counted: no "no price" under Tokens

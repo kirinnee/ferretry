@@ -4,9 +4,11 @@ import { FakeVault } from '../../../../core/vault/contract/testing/index.ts';
 import { fixedClock, owner, testHost } from '@ferretry/kernel/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeLogins, sampleLogin } from '../../../logins/contract/testing/index.ts';
+import { RuntimeIdSchema } from '@ferretry/plugin-runtimes/contract';
 import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
 import { ok } from '@ferretry/std';
 import usage from '../../../usage/daemon/index.ts';
+import { WARDEN_STATE } from '../../contract/index.ts';
 import warden from '../../daemon/index.ts';
 import { daemonNotices, wardenAsks } from '../support/asks.ts';
 import { waitFor } from '../support/wait-for.ts';
@@ -174,5 +176,76 @@ describe('the hard spend cap, end to end', () => {
     expect(await hardNotices(asks)).toHaveLength(1);
     expect(toLeads).toHaveLength(leadMessages);
     await restarted.stop();
+  });
+});
+
+describe('the Warden says a time in the zone a device really reported, over the REAL Usage', () => {
+  /** The refusal of an investigation asked in an hour whose share of the cap is spent, after `report` (a device POSTing its zone, or none). */
+  async function pacedRefusal(report: string | undefined): Promise<string> {
+    const ferrets = new FakeFerrets();
+    ferrets.add({ id: ferretId('s1'), name: 's1', mode: 'auto', state: 'working', login: 'work' });
+    const runtimes = fakeRuntimes();
+    const id = RuntimeIdSchema.parse('claude-default');
+    runtimes.setRuntimes(
+      [{ id, harness: 'claude-code', login: 'work', profile: 'default', launch: { available: true } }],
+      id,
+    );
+    runtimes.setCatalog([
+      {
+        id: 'rt-1',
+        name: 'claude-default',
+        wrapper: 'claude-default',
+        harness: 'claude',
+        credential: { id: 'work' },
+      } as never,
+    ]);
+    const { asks } = wardenAsks();
+    const host = await testHost({
+      plugins: [usage, warden],
+      clock: fixedClock(NOW),
+      fakes: {
+        ferrets,
+        conversation: fakeConversation(),
+        logins: fakeLogins([sampleLogin('work')]),
+        vault: new FakeVault(),
+        asks,
+      },
+      uses: { runtimes, accounts: { ownerHold: () => false }, asks },
+      config: { 'usage.yaml': { timeZone: 'UTC' }, 'warden.yaml': { enabled: true } },
+    });
+    try {
+      if (report !== undefined)
+        await host.request('POST', '/v1/usage/time-zone', {
+          body: { timeZone: report },
+          as: { kind: 'device', holder: 'dev_owner', capabilities: ['fleet.use'] },
+        });
+      // $0.60 spent this hour on investigations: past the $0.50 hourly share of the $2 day.
+      host.state('warden').plant(
+        WARDEN_STATE,
+        JSON.stringify({
+          format: 1,
+          investigations: [
+            {
+              id: 'r',
+              state: 'done',
+              scope: 'fleet',
+              origin: 'sweep',
+              startedAt: NOW,
+              reportPath: '/r.md',
+              costUsd: 0.6,
+            },
+          ],
+        }),
+      );
+      const answer = await host.request('POST', '/v1/warden/investigate', { body: { ferret: 's1' }, as: owner() });
+      return JSON.stringify(answer.json());
+    } finally {
+      await host.stop();
+    }
+  }
+
+  test('a zone a device posted words it; with none posted it is UTC, named — never the computer’s own zone', async () => {
+    expect(await pacedRefusal('America/Los_Angeles')).toContain('Try again at Sat 6:00 AM PST.');
+    expect(await pacedRefusal(undefined)).toContain('Try again at Sat 2:00 PM UTC.');
   });
 });

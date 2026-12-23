@@ -117,7 +117,7 @@ const unknownCount = (bucket: OverviewBucket, metric: OverviewMetric): number =>
 interface LiveFerrets {
   readonly known: number;
   readonly unknown: number;
-  /** Of the unknown ones under Cost: counted (their tokens are) but their model has no price, so no dollar will ever come. */
+  /** Of the unknown ones under Cost: counted (their tokens are) but their model has no price now. */
   readonly noPrice?: number;
 }
 

@@ -12,6 +12,36 @@ A login can carry a **daily and/or weekly budget in US dollars**, each with two 
 
 A day resets at local midnight and a week at Monday 00:00, in the budget's owner-approved time zone.
 
+### How an end is worded (display only)
+
+Every sentence a person reads names an end **in a zone, with the zone's short name**, never as an ISO time: `Wed 4:00 PM PST`
+(Intl's short name AS OF that instant, so a daylight-saving change reads `PDT` before it and `PST` after; a zone with no
+abbreviation reads `GMT+8`). **A weekly end also names its date**, `Mon, Dec 28, 12:00 AM PST`: a week that ends on a Monday is read on
+the Monday it began, and a bare "Mon" would look like today (a daily end is always the next midnight, so `Wed 4:00 PM PST` is
+enough). One function words it (`budgetResetWords(ms, zone, period)`, Logins' contract, re-exported by Usage), over `zonedWords` in
+`@ferretry/std`, which the Warden's two sentences call directly (it has no dependency on Logins). Which zone:
+
+- **In the app**: the zone of the device that shows the page.
+- **In a sentence the daemon writes** (a refused start, the owner's notice, the line a lead is told, a held login's phrase, `fy
+login budget`'s "Paused: …"): the zone the owner's device last reported (`state/usage/reminder-zone.json`, below), else the
+  budget's own zone. The host's zone is never used for this: a report that never came must not turn into "UTC" on a server. A
+  terminal command (`fy login ls`, `fy login check`) has no device behind it, so it words the end in the budget's zone, named.
+- **In the Warden's and Packs' sentences** (the Warden's refusal "back at …" and the revive hold "which resets at …", Packs' "back at …",
+  and the Warden's paced-cap words "paused until …" / "Try again at …"): the zone a device really REPORTED, then the budget's own zone,
+  then UTC, named. The reported zone is one more member of Usage's port, `reportedTimeZone()`: **synchronous and memory-only** (Usage
+  reads the stored file as it starts, not waited for, so it cannot hang, throw or delay a start, a sweep or a recommend), and it answers
+  only a zone a device really reported — never the computer's own zone, which `reminderTimeZone()` falls back to. It is not a read
+  model (nobody outside the daemon needs it). Each plugin reads it once when it builds its facts and passes it in as a value, so the
+  wording functions stay pure; Usage off or a Usage without the member is "no zone". Until the first device reports, a UTC computer with
+  a Los Angeles budget says Los Angeles, as before. The Warden's app words its paced-cap times in the zone of the device showing the page.
+- **Seen and left**: "until midnight UTC" in the daily-cap sentences (true, and it names its zone) and the short quota times such as
+  "18:00Z" (Packs' `quota.ts`, the Warden's `foreign-pack.ts`: UTC on purpose, ferrets read them).
+
+Other times that are not budget sentences were seen and not changed: "switched off … until", "Auto-revive is paused until", "waiting until".
+
+This changes only the words. WHEN a day or a week begins and ends is decided from the budget's `timeZone` alone and no device report
+ever moves it (the next section's last paragraph).
+
 ## The file
 
 ```yaml
@@ -201,9 +231,26 @@ lead ONE line per lead per login per period, naming that lead's stopped ferrets,
 lead-telling, deduplicated and kept across a restart). A ferret with no live lead (a top-level ferret, an interactive lead, a
 lead that has finished) is skipped: the owner already has the notice above, and no second owner notice is raised for it.
 
-**What the stop says.** Each ferret is stopped with the reason `login spend limit: "<login>" spent $A this day|week on this
-machine, past its $B hard limit`, so its cause record (`fy status <ferret>`) names the cap and not "stopped by client"
-([ferret-causes.md](ferret-causes.md)).
+**What the stop says.** Each ferret is stopped with the reason `login spend limit: "<login>" is past its hard limit of $B this
+day|week on this machine`, so its cause record (`fy status <ferret>`) names the cap and not "stopped by client"
+([ferret-causes.md](ferret-causes.md)). It carries **no amount spent**: every ferret can read the cause record. One pair of functions
+builds and reads it back (`budgetStopReason`, `parseBudgetStopReason`), so the page and the daemon cannot disagree about it.
+
+**What the stopped ferret's page says.** The ferret's chat page says why, in two places that each read only what their plugin owns:
+
+- the **Warden's chip** says who stopped it: "Stopped by a spend limit" when Usage did, and for any other plugin its name and the
+  reason it gave ("Stopped by projects: its folder was removed"), never a bare name;
+- **Usage's own panel** (`ferret.toolbar:budget-stop`) reads the cause record and `GET /v1/usage/budgets` and says the login, the
+  limit (daily or weekly, in dollars), what was spent (a floor is "at least") and when the hold ends, in the device's zone:
+  "bud hit its daily spend limit of $0.10. Spent $0.12 today. Held until Wed 4:00 PM PST."
+  **Whether the login is held is the daemon's own `pause` on the login's row**, not the level of the period that stopped the ferret:
+  a day that reset can leave the weekly limit holding it ("bud hit its daily spend limit of $0.10. Now its weekly limit of $5.00 holds it
+  until Mon, Dec 28, 12:00 AM PST."), and a hold restored after a restart stands while the amount is still unmeasured (the amount is then not
+  said: "… Held until Thu 8:00 AM UTC."). A row with no `pause`, or a login with no limits left, reads "bud hit its daily spend limit of
+  $0.10. It no longer holds the login." and Resume simply works. In the first minute after a restart the meter has no row for a login
+  that still has limits: only the first sentence is said, no claim either way. Resume stays while the login is held, and is refused
+  with the same reason. Usage off, a refused read or a ferret no budget stopped: nothing is drawn, never an error. It reads both
+  answers loosely (only the members it uses), so a page opened before an update still reads a newer daemon.
 
 **Ferretry never moves a ferret at a hard limit.** The hard limit only stops. The Warden's setting "move when its login
 passes its hard budget" (`budget_exceeded` in `autoMove.when`) is **not active yet**: Usage never asks the Warden to move a
@@ -225,7 +272,7 @@ back at boot, so a fleet published before the first count of the week finishes c
 
 ## Where to see it
 
-- `fy login check <id>` and `fy credentials` print each budget: spent today and this week on this machine
+- `fy login ls`, `fy login check <id>` and `fy credentials` print each budget: spent today and this week on this machine
   against the limits, the zone, any unpriced requests, and what holds the login and until when.
 - The app's Settings › Machines › Sign-ins shows the same, with an editor — on a machine that keeps budgets
   (its `/v1/health` lists `login.budget.1`). A machine older than budgets refuses `budget` and `timeZone` as

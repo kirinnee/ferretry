@@ -10,11 +10,41 @@ import type { TerminalIo } from '@ferretry/kernel/manifest';
  */
 function writeOut(text: string): void {
   if (process.stdout.listenerCount('error') === 0) process.stdout.on('error', ignoreBrokenPipe);
+  const done = settled();
   try {
-    process.stdout.write(text);
+    process.stdout.write(text, done);
   } catch (error: unknown) {
+    done();
     ignoreBrokenPipe(error);
   }
+}
+
+/**
+ * Writes through this port that the stream has not finished yet. Bun answers an empty write at once, before a big write ahead
+ * of it, and `writableLength` reads 0 as well, so the only proof that a write is done is the callback of that write.
+ */
+let open = 0;
+let listeners: Array<() => void> = [];
+
+/** The callback for one write: counts it as open until the stream says it is done or failed (once, whichever comes first). */
+function settled(): () => void {
+  open += 1;
+  let counted = false;
+  return () => {
+    if (counted) return;
+    counted = true;
+    open -= 1;
+    if (open > 0) return;
+    const waiting = listeners;
+    listeners = [];
+    for (const wake of waiting) wake();
+  };
+}
+
+/** Resolves once every write made through {@link ConsoleIo} is done, or after `limitMs` (a reader that never reads). */
+export async function whenWritten(limitMs: number): Promise<void> {
+  if (open === 0) return;
+  await Promise.race([new Promise<void>(resolve => listeners.push(resolve)), Bun.sleep(limitMs)]);
 }
 
 function ignoreBrokenPipe(error: unknown): void {
@@ -28,7 +58,13 @@ export class ConsoleIo implements TerminalIo {
   }
 
   err(text: string): void {
-    process.stderr.write(text);
+    const done = settled();
+    try {
+      process.stderr.write(text, done);
+    } catch (error: unknown) {
+      done();
+      throw error;
+    }
   }
 
   get stdinIsTty(): boolean {

@@ -6,7 +6,7 @@
  *
  * ONE JOURNEY, in one browser context (so the second part sees what the first left on the device):
  *
- *   First time: install skipped -> pair (fake code) -> Which AI tools -> Sign in (one page, one row per tool) -> Bring your setup
+ *   First time: install skipped -> pair (fake code) -> Express or Advanced? (Advanced) -> Which AI tools -> Sign in (one page, one row per tool) -> Bring your setup
  *   over? (Bring everything is the default; Choose opens the checklist inline; Next imports both tools) -> the closing page,
  *   where the steps nobody was asked (name, Warden, Lessons, Shells, Appearance, Layout, Voice) answer themselves.
  *   Then a SECOND machine: the "Only on <machine>" chip shows, and the Pair journey skips what this device already set.
@@ -297,6 +297,14 @@ describe('the first run, end to end', () => {
         const firstLine = await tab.locator('[data-step-page] .fy-spf__line').first().innerText();
         expect(firstLine, 'the first setup page says which machine this is').toMatch(/^Connected to .+\.$/u);
         expect(firstLine, 'the line says what the toast said').toBe(`${toastDrawn?.said ?? ''}.`);
+        // The first question: Express (one thing, and it works) or Advanced, which is every page this journey walks.
+        expect(
+          await tab
+            .locator('[data-express-go]')
+            .evaluateAll(cards => cards.map(card => card.getAttribute('data-express-go'))),
+          'the first question offers Express first, then Advanced',
+        ).toEqual(['express', 'advanced']);
+        await tab.locator('[data-express-go="advanced"]').click();
         await reach(tab, 'onboarding.agents');
         walked.push('onboarding.agents');
         const agentRow = (row: string) => tab.locator(`[data-choice="${row}"]`);

@@ -143,6 +143,23 @@ describe('Runtimes list: why a runtime cannot start', () => {
     await view.unmount();
   });
 
+  it('says “Needs a key” on the row of a login that is a key, with the one Add key that goes to the login', async () => {
+    const view = await open(
+      scripted(
+        reads([
+          broken('a', 'Add its key to launch', {
+            credential: { id: 'claude-glm', store: 'environment', status: 'needs_sign_in' },
+          }),
+        ]),
+      ),
+    );
+    const help = card(view.container, 'a').querySelector('[data-runtime-help]');
+    expect(reasonOf(view.container, 'a')).toBe('Needs a key');
+    expect(help?.textContent).toBe('Add key');
+    expect(help?.getAttribute('href')).toContain('claude-glm');
+    await view.unmount();
+  });
+
   it('says “Signed out” on the row of a signed-out login, with the one Sign in that goes to the login, and not the tool’s own longer reason', async () => {
     const view = await open(
       scripted(
