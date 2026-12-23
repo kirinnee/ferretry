@@ -25,12 +25,29 @@ import { currentRound, type ItemPageView } from '../../../lib/item-page.ts';
 import { Button, WorkProse } from '../../../shell.ts';
 import { Options } from '../ask-form.tsx';
 
+/** The text answer that went when its question changed: shown once, not counted, and copyable. */
+function Wrote({ words }: { readonly words: string | undefined }) {
+  if (words === undefined) return null;
+  return (
+    <div className="fy-item__wrote" data-item-wrote="">
+      <p className="fy-item__line">You wrote:</p>
+      <p className="fy-item__wroteText">{words}</p>
+      <Button onClick={() => void globalThis.navigator?.clipboard?.writeText(words)} size="sm" type="button" variant="quiet">
+        Copy
+      </Button>
+    </div>
+  );
+}
+
 interface SectionsProps {
   readonly read: AgendaRound;
   readonly page: ItemPageView;
   readonly owner: object;
   readonly daemon: string;
+  /** The fields are off (the round is not open, or an answer is on its way). */
   readonly disabled: boolean;
+  /** Send is off: also while the topic is read again, which must never close his keyboard by locking the fields. */
+  readonly sendDisabled?: boolean;
   readonly pressed: string | null;
   readonly onAnswer: (round: AgendaRound, reply: AgendaRoundReply) => void;
   /** Words wait in the message box: they are not sent with this. */
@@ -74,46 +91,43 @@ export function ItemSections(props: SectionsProps) {
   return <SectionsBody key={slot} {...props} slot={slot} />;
 }
 
-function SectionsBody({
-  read,
-  page,
-  owner,
-  slot,
-  disabled,
-  pressed,
-  onAnswer,
-  wordsStay,
-}: SectionsProps & { readonly slot: string }) {
+function SectionsBody({ read, page, owner, slot, disabled, sendDisabled, pressed, onAnswer, wordsStay }: SectionsProps & { readonly slot: string }) {
   const open = read.state === 'open' && read.answering !== true;
   const fields: readonly FormField[] = read.action.type === 'form' ? read.action.fields : [];
-  const [raw, write] = useKept<string>(owner, slot);
-  const [sigRaw, writeSig] = useKept<string>(owner, `${slot}/words`);
-  const restored = restoreDraft(fields, readKept(raw));
-  const { draft } = restored;
+  const [raw, write] = useKept<string>(owner, slot, { persist: true });
+  const [sigRaw, writeSig] = useKept<string>(owner, `${slot}/words`, { persist: true });
   const sig = Object.fromEntries(page.sections.map(section => [section.id, wordsOf(section)]));
   const sigNow = JSON.stringify(sig);
+  // The draft is worked out ONCE, purely: fields that stayed AND words that stayed. A pick made for other words of a question is not in it,
+  // so it is never on the screen, counted or sent, not even for the moment before the effect writes.
+  const before = readSig(sigRaw);
+  const restored = restoreDraft(fields, readKept(raw));
+  const changed = page.sections.filter(section => before?.[section.id] !== undefined && before[section.id] !== sig[section.id]);
+  const lost = changed.filter(section => restored.draft[section.id] !== undefined);
+  const draft = lost.reduce<FormDraft>((held, section) => withAnswer(held, section.id, undefined), restored.draft);
+  // What the page said about it, and the words of a text answer that went (shown once, so a typo fix never costs him his writing).
   const [told, setTold] = useState(restored.changed);
-  const [questions, setQuestions] = useState(false);
-  // A pick made for other words of the same question is let go, and said once.
+  const [gone, setGone] = useState<readonly { readonly id: string; readonly title: string; readonly wrote?: string }[]>([]);
+  // ONE effect, ONE write: the draft and its fingerprint are kept together, from the same pure result.
   useEffect(() => {
-    const before = readSig(sigRaw);
-    if (sigRaw === sigNow) return;
-    writeSig(() => sigNow);
-    if (before === undefined) return;
-    const changed = page.sections.filter(
-      section => before[section.id] !== undefined && before[section.id] !== sig[section.id],
-    );
-    const cleaned = changed.reduce<FormDraft>((held, section) => withAnswer(held, section.id, undefined), draft);
-    if (changed.length > 0 && changed.some(section => draft[section.id] !== undefined)) {
-      write(() => keepForm(fields, cleaned));
-      setQuestions(true);
-    }
-  }, [sigRaw, sigNow, sig, page.sections, draft, fields, write, writeSig]);
-  useEffect(() => {
-    if (!restored.changed) return;
-    setTold(true);
-    write(() => keepForm(fields, draft));
-  }, [restored.changed, fields, draft, write]);
+    if (!restored.changed && lost.length === 0 && sigRaw === sigNow) return;
+    if (restored.changed) setTold(true);
+    if (lost.length > 0)
+      setGone(held => [
+        ...held.filter(each => !lost.some(section => section.id === each.id)),
+        ...lost.map(section => {
+          const answer = restored.draft[section.id];
+          const field = fields.find(each => each.id === section.id);
+          return {
+            id: section.id,
+            title: section.title,
+            ...(field?.type === 'text' && typeof answer === 'string' && answer !== '' ? { wrote: answer } : {}),
+          };
+        }),
+      ]);
+    if (restored.changed || lost.length > 0) write(() => keepForm(fields, draft));
+    if (sigRaw !== sigNow) writeSig(() => sigNow);
+  }, [restored.changed, restored, lost, sigRaw, sigNow, fields, draft, write, writeSig]);
   // The answer was taken: what was kept for it is let go, so it can never come back under a reused place.
   useEffect(() => {
     if (read.state === 'open') return;
@@ -131,9 +145,10 @@ function SectionsBody({
           The form changed. Answers to fields that stayed the same are kept.
         </p>
       ) : null}
-      {questions && open ? (
+      {gone.length > 0 && open ? (
         <p className="fy-item__line" data-item-questions-changed="" role="status">
-          A question changed, so the answer you gave to it is gone.
+          {gone.length === 1 ? 'A question changed: ' : 'Questions changed: '}
+          {gone.map(each => each.title).join(', ')}. The answer you gave {gone.length === 1 ? 'to it is' : 'to them is'} gone.
         </p>
       ) : null}
       {page.sections.map(section => {
@@ -153,6 +168,7 @@ function SectionsBody({
             {section.body === '' ? null : (
               <WorkProse docKey={`agenda:${read.id}:section:${section.id}`} text={section.body} />
             )}
+            {open ? <Wrote words={gone.find(each => each.id === section.id)?.wrote} /> : null}
             {field === undefined ? null : open ? (
               <div className="fy-item__answer">
                 {field.label === section.title ? null : (
@@ -184,9 +200,9 @@ function SectionsBody({
             busy={pressed === 'form'}
             className="fy-item__main"
             data-item-send=""
-            disabled={disabled || count.answered === 0}
+            disabled={(sendDisabled ?? disabled) || count.answered === 0}
             onClick={() => {
-              if (!disabled && count.answered > 0) onAnswer(read, formReply(fields, draft));
+              if (!(sendDisabled ?? disabled) && count.answered > 0) onAnswer(read, formReply(fields, draft));
             }}
             type="button"
             variant="primary"

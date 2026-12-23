@@ -172,8 +172,11 @@ afterAll(async () => {
   await server?.stop(true);
 });
 
+// Every case opens its OWN page (newPage: its own context, its own `window.__mount`) and the server holds no state, so the cases run at the same time
+// (`test.concurrent`): each keeps its every wait, including the ones that wait for something NOT to happen, and none is dropped. The one case that
+// asks where the keyboard focus is stays serial: focus is the one thing a page shares with its neighbours in a real window.
 describe('MCP App mounted in the chat', () => {
-  test('a never-reviewed screen has one quiet, server-specific Review link without a fetch or frame', async () => {
+  test.concurrent('a never-reviewed screen has one quiet, server-specific Review link without a fetch or frame', async () => {
     const page = await newPage();
     try {
       await show(page, { unreviewed: true });
@@ -191,7 +194,7 @@ describe('MCP App mounted in the chat', () => {
       await page.close();
     }
   });
-  test('should run the app under its tool row when the switch is on, with the call’s input and result', async () => {
+  test.concurrent('should run the app under its tool row when the switch is on, with the call’s input and result', async () => {
     const page = await newPage();
     try {
       await show(page, { screensOn: true });
@@ -211,7 +214,7 @@ describe('MCP App mounted in the chat', () => {
     }
   });
 
-  test('should draw one quiet line and ask the daemon for no app while the switch is off (the default)', async () => {
+  test.concurrent('should draw one quiet line and ask the daemon for no app while the switch is off (the default)', async () => {
     const page = await newPage();
     try {
       await show(page, { screensOn: false });
@@ -224,12 +227,13 @@ describe('MCP App mounted in the chat', () => {
     }
   });
 
-  test('should stay off and ask the daemon for no app when approval state cannot be read', async () => {
+  test.concurrent('should stay off and ask the daemon for no app when approval state cannot be read', async () => {
     const page = await newPage();
     try {
       // A failed read cannot be interpreted as a server switch that is on.
       await show(page, { screensOn: true, unavailable: true });
-      await page.waitForTimeout(100);
+      // 600 ms, not 100: with the check removed, 100 ms was too short to see the wrong frame appear (it stayed green 6 of 6 in the old file).
+      await page.waitForTimeout(600);
       expect(await page.locator('[data-mcp-app-off]').count()).toBe(0);
       expect(await page.locator('iframe').count()).toBe(0);
       expect(await routes(page)).not.toContain('GET /v1/ferrets/:ferretId/apps/:sha256');
@@ -238,7 +242,7 @@ describe('MCP App mounted in the chat', () => {
     }
   });
 
-  test('should give an app whose id names no call here no input and no result: it is never lent another call’s', async () => {
+  test.concurrent('should give an app whose id names no call here no input and no result: it is never lent another call’s', async () => {
     const page = await newPage();
     try {
       await show(page, {
@@ -261,7 +265,7 @@ describe('MCP App mounted in the chat', () => {
     }
   });
 
-  test('should never mount from a marker a tool printed', async () => {
+  test.concurrent('should never mount from a marker a tool printed', async () => {
     const page = await newPage();
     try {
       // A tool’s output with a well-formed marker in the middle of its text, and one more on a message.
@@ -282,7 +286,7 @@ describe('MCP App mounted in the chat', () => {
     }
   });
 
-  test('should land ui/message as a draft under what the person typed, and send nothing', async () => {
+  test.concurrent('should land ui/message as a draft under what the person typed, and send nothing', async () => {
     const page = await newPage();
     try {
       await show(page, { screensOn: true });
@@ -316,7 +320,7 @@ describe('MCP App mounted in the chat', () => {
     }
   });
 
-  test('should end "allow this tool" when the FERRET’S OWN status says it stopped, and ask again in the next run', async () => {
+  test.concurrent('should end "allow this tool" when the FERRET’S OWN status says it stopped, and ask again in the next run', async () => {
     const page = await newPage();
     try {
       await show(page, { screensOn: true });
@@ -345,7 +349,7 @@ describe('MCP App mounted in the chat', () => {
 });
 
 for (const change of ['off', 'removed pin'] as const)
-  test(`an open frame is retired when its server has ${change}`, async () => {
+  test.concurrent(`an open frame is retired when its server has ${change}`, async () => {
     const page = await newPage();
     try {
       await show(page, { screensOn: true });
@@ -365,7 +369,7 @@ for (const change of ['off', 'removed pin'] as const)
   });
 
 for (const change of ['another ferret', 'another server', 'same approval', 'unreadable status'] as const)
-  test(`a mounted screen keeps its typed text after ${change}`, async () => {
+  test.concurrent(`a mounted screen keeps its typed text after ${change}`, async () => {
     const page = await newPage();
     try {
       await show(page, { screensOn: true });
@@ -388,7 +392,7 @@ for (const change of ['another ferret', 'another server', 'same approval', 'unre
     }
   });
 
-test('a new approval reloads only this screen under its new revision', async () => {
+test.concurrent('a new approval reloads only this screen under its new revision', async () => {
   const page = await newPage();
   try {
     await show(page, { screensOn: true });

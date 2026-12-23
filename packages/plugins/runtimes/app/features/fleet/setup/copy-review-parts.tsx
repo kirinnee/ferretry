@@ -103,7 +103,8 @@ export function ReviewItem({
   readonly updating: boolean;
   readonly decided: boolean;
 }): ReactNode {
-  const both = updating && item.outcome === 'both';
+  const stays = updating && item.stays === true;
+  const both = updating && !stays && item.outcome === 'both';
   const tickLabel = updating ? 'Apply this change' : 'Copy this';
   return (
     <li className="kt-panel flex min-w-0 flex-col gap-2 p-3" data-copy-item={item.ref}>
@@ -127,10 +128,14 @@ export function ReviewItem({
       {item.needs === undefined || item.needs.length === 0 ? null : (
         <p className="m-0 text-meta text-muted [overflow-wrap:anywhere]">Needs: {item.needs.join('; ')}</p>
       )}
-      {item.note === undefined ? null : (
+      {item.note === undefined || (item.stays === true && !stays) ? null : (
         <p className="m-0 text-meta text-muted [overflow-wrap:anywhere]">{item.note}</p>
       )}
-      {both ? (
+      {stays ? (
+        <p className="m-0 text-cell font-semibold text-fg" data-copy-item-stays={item.ref}>
+          Stays as it is here
+        </p>
+      ) : both ? (
         <span className="flex flex-wrap items-center gap-3 text-meta text-muted" data-copy-item-choice={item.ref}>
           {([true, false] as const).map(take => (
             <label key={String(take)} className="flex min-h-11 items-center gap-1">
@@ -159,7 +164,7 @@ export function ReviewItem({
       ) : null}
       {item.runnable === undefined ? null : (
         <div className="flex min-w-0 flex-col gap-2" data-copy-runnable={item.ref}>
-          {both ? null : (
+          {both || stays ? null : (
             <label className="flex min-h-11 min-w-0 items-center gap-2 text-cell font-semibold text-fg">
               <input type="checkbox" checked={ticked} onChange={event => onTick(event.target.checked)} />
               <span>{tickLabel}: it starts or runs what is shown</span>
@@ -282,9 +287,11 @@ export function LoginRows({
             <span className="text-meta text-muted">
               {login.outcome === 'matched'
                 ? `uses ${login.target ?? 'a login here'}`
-                : login.outcome === 'slot'
-                  ? 'an empty slot to sign in to'
-                  : 'arrives as an empty slot to sign in to'}
+                : login.runnable !== undefined
+                  ? 'arrives with its settings; its key is added here'
+                  : login.outcome === 'slot'
+                    ? 'an empty slot to sign in to'
+                    : 'arrives as an empty slot to sign in to'}
             </span>
             {login.runnable === undefined ? null : <RunnableEntries entries={login.runnable.entries} />}
             {onPick === undefined || login.candidates === undefined || login.candidates.length === 0 ? null : (
@@ -328,8 +335,7 @@ export function DoneReport({
         <SetupNote tone="warn" name="copy-not-written" title="Not copied by this step">
           <span className="[overflow-wrap:anywhere]">
             {report.notWritten.join(', ')}: a first copy brings the logins, components, profiles and runtimes, and these
-            were not written. Once this machine has its setup, copy again from Settings › Export &amp; copy: a repeat
-            copy merges these settings.
+            were not written. Set them here yourself.
           </span>
         </SetupNote>
       )}

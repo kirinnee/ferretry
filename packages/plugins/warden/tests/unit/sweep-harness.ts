@@ -280,6 +280,8 @@ export function harness(
     readonly verdicts?: () => Promise<readonly WardenEscalationVerdict[] | undefined>;
     /** Nodes whose agenda board cannot be read this sweep. */
     readonly unreadableBoards?: readonly string[];
+    /** Awaited by every board read, so a test can hold reads open and count how many are in flight. */
+    readonly boardRead?: (sessionId: string) => Promise<void>;
     /** Where a ferret's notification sits (its agenda home); absent, the port has no `homeOf`. */
     readonly homeOf?: (sessionId: string) => Promise<string>;
     /**
@@ -548,6 +550,7 @@ export function harness(
     attention: {
       ...(options.homeOf === undefined ? {} : { homeOf: options.homeOf }),
       board: async sessionId => {
+        await options.boardRead?.(sessionId);
         if (options.unreadableBoards?.includes(sessionId) === true) return undefined;
         return { sessionId, items: boards.get(sessionId) ?? [] };
       },

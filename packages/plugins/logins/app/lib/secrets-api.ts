@@ -10,17 +10,66 @@
  */
 
 import { SecretListSchema } from '@ferretry/core-vault/contract';
-import type { LoginsClient } from './client.ts';
+import { type LoginsClient, refusalCode, refusalSentence } from './client.ts';
 
 const PUT_ROUTE = 'POST /v1/secrets' as const;
 const LIST_ROUTE = 'GET /v1/secrets' as const;
 
-/** The names of the secrets the Vault holds. Never a value. */
-export async function heldSecretNames(client: LoginsClient): Promise<ReadonlySet<string>> {
-  return new Set(SecretListSchema.parse(await client.call(LIST_ROUTE)).secrets.map(secret => secret.name));
+class SecretStoreUnreadable extends Error {
+  override readonly name = 'SecretStoreUnreadable';
+  constructor(diagnosis: string | undefined) {
+    super(
+      `The secret store on this machine cannot be read, so nothing was saved.${diagnosis === undefined ? '' : ` ${diagnosis}`}`,
+    );
+  }
 }
 
-/** Files `value` under `name` in the Vault, replacing one already filed there: callers ask the person first. */
-export async function saveSecret(client: LoginsClient, name: string, value: string): Promise<void> {
-  await client.call(PUT_ROUTE, { body: { name, value } });
+/**
+ * A daemon older than this app refuses a save that says "only if there is none": it does not know the words. Settings › Secrets
+ * saves without them, so it works there. Any other refused body keeps the daemon's own reason.
+ */
+export class SecretStoreOutdated extends Error {
+  override readonly name = 'SecretStoreOutdated';
+  constructor(name: string) {
+    super(
+      `Ferretry on this machine is older than this app, so the key was not saved. Update it there, or add the key as ${name} in Settings › Secrets.`,
+    );
+  }
+}
+
+/**
+ * The names of the MACHINE's secrets the Vault holds: the ones a login reads and {@link saveSecret} writes. One project's or
+ * one ferret's secret of the same name is another secret, and never counts. Never a value. A store that cannot be read
+ * lists nothing, which is not "holds nothing": that is refused, so no caller writes over a name it could not see.
+ */
+export async function heldSecretNames(client: LoginsClient): Promise<ReadonlySet<string>> {
+  const { health, diagnosis, secrets } = SecretListSchema.parse(await client.call(LIST_ROUTE));
+  if (health !== 'ready') throw new SecretStoreUnreadable(diagnosis);
+  return new Set(secrets.filter(secret => secret.scope === undefined).map(secret => secret.name));
+}
+
+/**
+ * Files `value` under `name` in the Vault. A name the Vault holds by then is left as it is and answered `exists`: the
+ * daemon looks and writes in one step, so a key saved from another device in between is safe. `replace` writes over it,
+ * and a caller passes that only when the person said so.
+ */
+export async function saveSecret(
+  client: LoginsClient,
+  name: string,
+  value: string,
+  replace = false,
+): Promise<'saved' | 'exists'> {
+  try {
+    await client.call(PUT_ROUTE, { body: { name, value, ...(replace ? {} : { onlyNew: true }) } });
+    return 'saved';
+  } catch (error) {
+    if (!replace && refusalCode(error) === 'secret_exists') return 'exists';
+    if (
+      !replace &&
+      refusalCode(error) === 'invalid_request' &&
+      refusalSentence(error).includes('Unrecognized key: "onlyNew"')
+    )
+      throw new SecretStoreOutdated(name);
+    throw error;
+  }
 }

@@ -110,6 +110,7 @@ import { readVoiceEngine } from '../features/settings/voice-engine-api.ts';
 import { afterStopped, createWorkStop, useInterruptTurn } from '../lib/voice-mode/interrupt-turn.ts';
 import { displayLevel, unitRms } from '../lib/voice-mode/mic-level.ts';
 import { useVoiceMode, type VoiceModeStore } from '../lib/voice-mode/voice-mode-store.ts';
+import { useWarmVoice } from '../lib/voice-mode/warm-voice.ts';
 import { apiClientOver, Button, type VoicePluginClient } from '../shell-voice.ts';
 
 type Turn = ConversationComposerProps['turn'];
@@ -292,6 +293,7 @@ export function VoiceModeSession({
   const [outcome, setOutcome] = useState<string | null>(null);
   /** The turn the outcome sentence is about: the call bar hides it when a chip for that turn says more. */
   const [outcomeTurn, setOutcomeTurn] = useState(0);
+  useWarmVoice(client, session);
   // The page's echo canceller is this session's: its counts logged per reply, and all it learned forgotten when the session ends.
   useEffect(() => echoSession(counts => console.info('[voice-mode] echo', counts)), []);
   // The person's Mute is the shared session's, so a stream reopened under the same session keeps it.

@@ -187,7 +187,7 @@ export function Options({
 }
 
 export function AskForm({ fields, owner, keptKey, disabled, sending, wordsStay, taken = false, onSend }: AskFormProps) {
-  const [raw, write] = useKept<string>(owner, keptKey);
+  const [raw, write] = useKept<string>(owner, keptKey, { persist: true });
   useEffect(() => {
     if (taken) write(() => '');
   }, [taken, write]);

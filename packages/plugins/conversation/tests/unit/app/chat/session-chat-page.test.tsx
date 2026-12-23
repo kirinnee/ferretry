@@ -1007,6 +1007,30 @@ describe('the issue line', () => {
     expect(textOf(page.root.findByProps({ 'data-composer-unread': '' }))).toContain('could not be read');
   });
 
+  test('tells an agenda item nothing about the box while the ferret is being opened, then the truth of the first read', () => {
+    const told: boolean[] = [];
+    const ask = { id: 'A6', onUsable: (usable: boolean) => void told.push(usable) };
+    const base = { client: fakeClient({}), daemonId: 'alpha', entries: [], ask };
+    const unread = unreadChatSession('shared');
+    const page = render(<SessionChatPage {...base} opening session={unread} />);
+    mounted.push(page);
+    expect(page.root.findByType(Composer).props.disabled).toBe(true);
+    expect(page.root.findByType(Composer).props.placeholder).toBe('Opening this ferret…');
+    expect(page.root.findAllByProps({ 'data-composer-unread': '' })).toHaveLength(0);
+    expect(told).toEqual([]);
+
+    run(() => page.update(<SessionChatPage {...base} session={ferretView('shared')} />));
+    expect(told).toEqual([true]);
+
+    // A first read that really failed says so, to the reader and to the item.
+    const failed = render(
+      <SessionChatPage {...base} refreshError="Conversation issue: Session: no" session={unread} />,
+    );
+    mounted.push(failed);
+    expect(told).toEqual([true, false]);
+    expect(failed.root.findAllByProps({ 'data-composer-unread': '' })).toHaveLength(1);
+  });
+
   test('leaves the composer on, with no such note, for a ferret that was read', () => {
     const page = draw();
     expect(page.root.findByType(Composer).props.disabled).toBe(false);

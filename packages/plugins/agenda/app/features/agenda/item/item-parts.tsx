@@ -29,7 +29,10 @@ export interface ItemPartsProps {
   /** Where this device keeps a long form's picks (the page's own owner object, as `AskForm`'s). */
   readonly owner: object;
   /** The round cannot be acted on now (read afresh, answered, or an answer is on its way). It also stops ticks. */
+  /** The ticks and the fields are off (an answer is on its way, or the round is not open). */
   readonly disabled: boolean;
+  /** The buttons that answer are off: also while the topic is read again, which must not close his keyboard by locking the fields. Default: `disabled`. */
+  readonly sendDisabled?: boolean | undefined;
   /** The key whose answer is in flight (`form`, `got-it`), or null. */
   readonly pressed: string | null;
   readonly onAnswer: (round: AgendaRound, reply: AgendaRoundReply) => void;
@@ -59,7 +62,7 @@ const titleOf = (tab: ItemTab, topicTabTitle: ItemPartsProps['topicTabTitle']): 
     : tab.kind === 'work'
       ? workTitle(tab)
       : tab.kind === 'unknown'
-        ? 'More'
+        ? (tab.title ?? 'More')
         : (topicTabTitle?.(tab.topicTab) ?? tab.topicTab);
 
 function WorkTab({
@@ -98,6 +101,7 @@ export function ItemParts(props: ItemPartsProps) {
     daemon,
     owner,
     disabled,
+    sendDisabled,
     pressed,
     onAnswer,
     onTick,
@@ -198,7 +202,8 @@ export function ItemParts(props: ItemPartsProps) {
             {page.type === 'todo' ? (
               <ItemTodo
                 canTick={canTick}
-                disabled={disabled}
+                disabled={sendDisabled ?? disabled}
+                open={open}
                 onAnswer={onAnswer}
                 page={page}
                 pressed={pressed}
@@ -211,6 +216,7 @@ export function ItemParts(props: ItemPartsProps) {
               <ItemSections
                 daemon={daemon}
                 disabled={disabled}
+                sendDisabled={sendDisabled}
                 onAnswer={onAnswer}
                 owner={owner}
                 page={page}

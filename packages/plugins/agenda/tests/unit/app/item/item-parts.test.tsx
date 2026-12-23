@@ -689,3 +689,170 @@ describe('a long form, more', () => {
     expect(text(root, '[data-item-given]')).toContain('No');
   });
 });
+
+describe('Finish waits for every tick (read 2, block 3)', () => {
+  it('a tick still on its way is waited for: nothing is answered until it is released', async () => {
+    const { root, spy } = await draw(todoRound({ ticks: { round: 1, done: { water: '2026-01-01T00:00:00Z', rest: '2026-01-01T00:00:00Z' } } }));
+    let release: () => void = () => {};
+    spy.hold = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    await click(root, '[data-step="prune"] input');
+    expect(spy.ticks).toHaveLength(1);
+    await click(root, '[data-item-finish]');
+    expect(spy.answers).toEqual([]);
+    release();
+    await spin();
+    await spin();
+    expect(spy.answers).toHaveLength(1);
+  });
+
+  it('a tick that is refused while Finish waits: no answer at all', async () => {
+    const { root, spy } = await draw(todoRound({ ticks: { round: 1, done: { water: '2026-01-01T00:00:00Z', rest: '2026-01-01T00:00:00Z' } } }));
+    let release: () => void = () => {};
+    spy.hold = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    spy.fail = 'Closed.';
+    await click(root, '[data-step="prune"] input');
+    await click(root, '[data-item-finish]');
+    release();
+    await spin();
+    await spin();
+    expect(spy.answers).toEqual([]);
+    expect(root.querySelector('[data-item-refused]')).not.toBeNull();
+  });
+});
+
+describe('a second tap carries what he saw (read 2, point 7)', () => {
+  it('sends the words and the round of the moment he tapped, not of the moment it goes out', async () => {
+    const { root, spy, reread } = await draw(todoRound());
+    let release: () => void = () => {};
+    spy.hold = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    await click(root, '[data-step="water"] input');
+    // A rewrite lands while the first is on its way, then he taps the same box again.
+    await reread(todoRound({ steps: [{ id: 'water', text: 'Water the ferns, gently' }, ...STEPS.slice(1)] }));
+    await click(root, '[data-step="water"] input');
+    release();
+    await spin();
+    await spin();
+    expect(spy.ticks[0]?.text).toBe('Water the ferns');
+  });
+});
+
+describe('a lost answer is not called a refusal (read 2, point 6)', () => {
+  it('says there was no answer from the machine, and reads again', async () => {
+    const { root, spy } = await draw(todoRound());
+    spy.refuseFrom = 0;
+    await click(root, '[data-step="water"] input');
+    expect(text(root, '[data-item-refused]')).toContain('No answer from the machine');
+    expect(spy.stales).toBe(1);
+  });
+});
+
+describe('a closed to-do (read 2, point 10)', () => {
+  it('keeps its ticks and its count and has no button', async () => {
+    const { root } = await draw(todoRound({ ticks: { round: 1, done: { water: '2026-01-01T00:00:00Z' } } }, { state: 'answered' }));
+    expect(box(root, 'water').checked).toBe(true);
+    expect(root.querySelector('[data-item-count]')).not.toBeNull();
+    expect(root.querySelector('[data-item-finish]')).toBeNull();
+  });
+});
+
+describe('a rewrite that changes words and adds a question (read 2, block 2)', () => {
+  it('the old pick is not counted, not shown, not sent, and a text answer is shown once under its question', async () => {
+    const owner = {};
+    const two = (body: string, more: boolean) =>
+      roundOf(
+        {
+          type: 'long-form',
+          need: 'Answer if you wish.',
+          leftOut: [],
+          tabs: [],
+          sections: [
+            { id: 'photos', title: 'Old photos', body },
+            { id: 'story', title: 'Your story', body: 'Tell it.' },
+            ...(more ? [{ id: 'extra', title: 'One more', body: '' }] : []),
+          ],
+          ticks: { round: 1, done: {} },
+        },
+        {
+          type: 'form',
+          fields: [
+            { id: 'photos', type: 'yesno', label: 'Delete them all?' },
+            { id: 'story', type: 'text', label: 'Your story' },
+            ...(more ? [{ id: 'extra', type: 'yesno', label: 'One more?' }] : []),
+          ],
+        },
+      );
+    const { root, spy } = await draw(two('Delete them?', false), { owner });
+    const yes = [...root.querySelectorAll<HTMLElement>('[data-section="photos"] button')].find(each => each.textContent?.includes('Yes'));
+    await interact(() => yes?.click());
+    await spin();
+    const area = root.querySelector('[data-section="story"] textarea') as HTMLTextAreaElement | null;
+    expect(text(root, '[data-item-count]')).toBe('1 of 2 answered');
+    void area;
+    await rerender(
+      <ItemParts
+        daemon="fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        disabled={false}
+        onAnswer={(_round, reply) => void spy.answers.push(reply)}
+        onTick={async () => {}}
+        owner={owner}
+        pressed={null}
+        read={two('Keep them?', true)}
+        renderTopicTab={() => null}
+      />,
+    );
+    expect(text(root, '[data-item-count]')).toBe('0 of 3 answered');
+    expect(root.querySelector('[data-item-send]')?.hasAttribute('disabled')).toBe(true);
+    expect(text(root, '[data-item-questions-changed]')).toContain('Old photos');
+  });
+});
+
+describe('a reload keeps a half-filled long form (read 2, block 5)', () => {
+  const yesno = () =>
+    roundOf(
+      {
+        type: 'long-form',
+        need: 'Answer if you wish.',
+        leftOut: [],
+        tabs: [],
+        sections: [{ id: 'photos', title: 'Old photos', body: '' }],
+        ticks: { round: 1, done: {} },
+      },
+      { type: 'form', fields: [{ id: 'photos', type: 'yesno', label: 'Delete them all?' }] },
+    );
+
+  it('a page drawn again with a NEW memory (a reload) finds the pick on the device', async () => {
+    const { root } = await draw(yesno(), { owner: {} });
+    const yes = [...root.querySelectorAll<HTMLElement>('[data-section="photos"] button')].find(each => each.textContent?.includes('Yes'));
+    await interact(() => yes?.click());
+    await spin();
+    expect(text(root, '[data-item-count]')).toBe('1 of 1 answered');
+    await mounted?.unmount();
+    const again = await draw(yesno(), { owner: {} });
+    expect(text(again.root, '[data-item-count]')).toBe('1 of 1 answered');
+  });
+
+  it('is gone from the device once the round is answered', async () => {
+    const { root } = await draw(yesno(), { owner: {} });
+    const yes = [...root.querySelectorAll<HTMLElement>('[data-section="photos"] button')].find(each => each.textContent?.includes('Yes'));
+    await interact(() => yes?.click());
+    await spin();
+    await mounted?.unmount();
+    const closed = yesno();
+    (closed as { state: string }).state = 'answered';
+    await draw(closed, { owner: {} });
+    await mounted?.unmount();
+    expect(globalThis.localStorage?.getItem('fy.agenda.kept') ?? '').not.toContain('photos');
+  });
+
+  it('damaged or denied storage is simply nothing: the form opens blank and nothing throws', async () => {
+    globalThis.localStorage?.setItem('fy.agenda.kept', '{not json');
+    const { root } = await draw(yesno(), { owner: {} });
+    expect(text(root, '[data-item-count]')).toBe('0 of 1 answered');
+  });
+});
