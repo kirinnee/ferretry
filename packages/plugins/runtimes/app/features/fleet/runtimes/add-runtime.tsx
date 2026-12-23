@@ -16,6 +16,7 @@ import { madeByFerretry, notChosen } from '../../../lib/chosen-runtimes.ts';
 import { loginWords } from '../../../lib/login-words.ts';
 import {
   type LayeredProfileView,
+  RUNTIMES_PAGE,
   type AccountChangeView,
   type MachineView,
   modelDisplayName,
@@ -210,7 +211,7 @@ export function AddRuntime({ data, reload, changes, machine, machineName, online
         onClick={() => onFinish(null)}
       >
         <ChevronLeft size={16} aria-hidden="true" />
-        Runtimes
+        {RUNTIMES_PAGE}
       </Button>
       <h3 className="m-0 mt-2 text-title font-semibold text-fg">Set up a tool on a login</h3>
       <p className="m-0 mt-1 text-cell leading-base text-muted" data-add-runtime-intro="">
@@ -255,10 +256,10 @@ export function AddRuntime({ data, reload, changes, machine, machineName, online
         </div>
         <div className="flex flex-wrap gap-2">
           <Button type="button" data-add-runtime-finish="list" onClick={() => onFinish(null)}>
-            Back to Runtimes
+            Back to the list
           </Button>
           <Button type="button" variant="primary" data-add-runtime-finish="open" onClick={() => onFinish(made)}>
-            Open this runtime
+            Open it
           </Button>
         </div>
       </section>
@@ -560,9 +561,9 @@ export function AddRuntime({ data, reload, changes, machine, machineName, online
         machineName={machineName}
         authority={changes.authority}
         busy={changes.busy}
-        busyLabel="Creating…"
+        busyLabel="Setting it up…"
         refusal={changes.refusal}
-        submitLabel="Create runtime"
+        submitLabel="Set it up"
         disabled={!ready || !online}
         onSubmit={() => void create()}
       />

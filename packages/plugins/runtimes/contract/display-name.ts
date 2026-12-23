@@ -257,3 +257,6 @@ export const modelWords = (
           .map(capital),
       ].join(' ');
 };
+
+/** The name of Settings' page of runtimes: what a person looks for, in their words. The files and commands keep saying runtime. */
+export const RUNTIMES_PAGE = 'What ferrets run on';

@@ -175,7 +175,7 @@ function BlockedNote({ blocked }: { readonly blocked: readonly AccountPickerOpti
       {more > 0 ? ` (and ${more} more)` : ''}.{' '}
       {daemon === null ? null : (
         <a className="underline" href={daemonSettingsHref(daemon, 'runtimes', 'runtimes')} onClick={followInApp}>
-          Fix in Runtimes
+          Fix it in Settings
         </a>
       )}
     </p>

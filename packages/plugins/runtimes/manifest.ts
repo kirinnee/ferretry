@@ -33,6 +33,7 @@ import {
   RUNTIMES_AUDIT,
   RUNTIMES_CONFIG,
   RUNTIMES_PINS,
+  RUNTIMES_PAGE,
   RUNTIMES_READ_MODELS,
   RUNTIMES_WORDS,
   RuntimesChanged,
@@ -466,7 +467,7 @@ export default definePlugin({
     // Today these sit under Settings › <machine>: the Runtimes, Profiles and Components tabs. Components other than
     // model sets live with their own plugins now, so the third tab is the model sets.
     settings: [
-      settingsTab('runtimes', { icon: 'cpu', group: 'agents', label: 'Runtimes', order: 10 }),
+      settingsTab('runtimes', { icon: 'cpu', group: 'agents', label: RUNTIMES_PAGE, order: 10 }),
       settingsTab('profiles', {
         icon: 'id-card',
         group: 'agents',

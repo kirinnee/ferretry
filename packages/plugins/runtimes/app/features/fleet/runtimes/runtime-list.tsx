@@ -128,7 +128,7 @@ function ToolRow({ card, tool, list }: { card: LoginCard; tool: LoginTool; list:
             </a>
             <div className="fy-tool-row__what">
               <span className="fy-tool-row__name">
-                {title}
+                {`Runs in ${title}`}
                 {isDefault ? (
                   <Badge tone="ok" className="shrink-0" data-runtime-default-badge="">
                     Default

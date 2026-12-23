@@ -249,7 +249,7 @@ ferret. Ferrets owns the rest: the `?draft=1` flag, the sampler, the per-socket 
 - **Off is today's behaviour exactly.** Ferrets offers the hook `ferrets.reply-drafts` and the plugin fills it; with no
   provider a `?draft=1` stream starts no sampler and sends no `draft` frame, and no harness's `replyDraft` is ever
   called, so no pane is captured for a draft. A reply appears when the transcript has it.
-- **A runtime's own switch** (Settings › Runtimes › the runtime › Replies, or `channel:` in its file) decides Live or Normal for new Codex conversations. Resumes and revives always use Normal until the permission gap above is closed. The global switch only moves what `default` means.
+- **A runtime's own switch** (Settings › What ferrets run on › the runtime › Replies, or `channel:` in its file) decides Live or Normal for new Codex conversations. Resumes and revives always use Normal until the permission gap above is closed. The global switch only moves what `default` means.
 - **Voice follows the switch.** Voice speaks a draft's closed lines early only because the draft row exists; with no
   draft row the voice reader sees only the transcript's message, as before.
 

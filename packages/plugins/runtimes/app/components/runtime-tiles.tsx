@@ -37,7 +37,7 @@ function TileDetail({ option, now }: { readonly option: AccountPickerOption; rea
   return (
     <>
       {option.loginWho === undefined ? null : <span className="block">{option.loginWho}</span>}
-      {option.toolName} · {model}
+      in {option.toolName} · {model}
       {health === null || health.tone === 'ok' ? null : (
         <span className={health.tone === 'bad' ? 'text-err' : 'text-warn'} title={health.detail}>
           {` · ${health.label.toLowerCase()}`}
@@ -60,7 +60,7 @@ function FoldedTiles({
         {tiles.map(({ option, blocked }) => (
           <li className="min-w-0 text-ui leading-base text-muted [overflow-wrap:anywhere]" key={option.wrapper}>
             <span className="block font-medium text-fg">
-              {option.loginName} · {option.toolName}
+              {option.loginName} in {option.toolName}
             </span>{' '}
             <span data-runtime-blocked={option.wrapper}>{blocked}</span>
           </li>
@@ -72,7 +72,7 @@ function FoldedTiles({
               href={href}
               onClick={onFollow}
             >
-              Set them up in Runtimes
+              Set them up in Settings
             </a>
           </li>
         )}
@@ -197,7 +197,7 @@ export function RuntimeTiles({
               ) : (
                 <span className="block min-w-0 flex-1 text-muted [overflow-wrap:anywhere]">
                   <span className="block text-ui">
-                    {option.loginName} · {option.toolName}
+                    {option.loginName} in {option.toolName}
                   </span>
                   <span className="block text-meta leading-base" data-runtime-blocked={option.wrapper}>
                     {blocked}

@@ -17,6 +17,7 @@ import {
   type MachineView,
   type RuntimeView,
   profileDisplayName,
+  RUNTIMES_PAGE,
   runtimeAccounts,
   runtimeToolName,
   terminalSignInWords,
@@ -35,6 +36,7 @@ import { DisableSwitch } from '../shell/disable-switch.tsx';
 import { currentDaemon, followInApp, tabHref } from '../shell/machine-route.ts';
 import type { MachineTabProps } from '../shell/machine-tab.ts';
 import { skippedItems } from '../shell/skipped-model.ts';
+import { AddLogin } from './add-login.tsx';
 import { AddRuntime } from './add-runtime.tsx';
 import { DefaultRuntimeControl } from './default-runtime.tsx';
 import { HowItWorks } from './how-it-works.tsx';
@@ -160,7 +162,7 @@ function RuntimePage({
           onClick={onBack}
         >
           <ChevronLeft size={16} aria-hidden="true" />
-          Runtimes
+          {RUNTIMES_PAGE}
         </Button>
         <h3 className="m-0 mt-2 break-words text-title font-semibold text-fg" data-runtime-title="">
           {login?.name}
@@ -419,10 +421,9 @@ export function RuntimesTab({
     },
   };
   const [detail, openDetail] = useMachineDetail(machineName, 'runtimes');
-  const [addingByHand, setAdding] = useState(false);
-  // A link to `add:<tool>` opens the add form with that tool picked (Add a login leads here for a tool with no login).
+  const [adding, setAdding] = useState(false);
+  // A link to `add:<login or tool>` opens the form that sets a tool up on it (a card's Add another way, and Add a login for a tool with no login).
   const addFor = addRuntimeOf(detail);
-  const adding = addingByHand || addFor !== undefined;
   const [act, setAct] = useState<RuntimeAct | null>(null);
   const [pickedDefault, setPickedDefault] = useState<string | null>(null);
   const defaultRef = useRef<HTMLDivElement | null>(null);
@@ -435,7 +436,7 @@ export function RuntimesTab({
 
   // M3: a machine that is not set up has no runtimes. Bringing in the host's setup is one way to get the first; adding
   // one by hand is the other, and it stays reachable because a machine with no host login to import has no other way.
-  if (machine !== null && !machine.setUp && !adding)
+  if (machine !== null && !machine.setUp && !adding && addFor === undefined)
     return (
       <div className="kt-panel flex flex-col items-start gap-2 p-panel" data-runtimes-not-set-up="">
         <h3 className="m-0 text-row font-semibold text-fg">No runtimes on {machineName} yet</h3>
@@ -444,7 +445,7 @@ export function RuntimesTab({
           itself.
         </p>
         <Button type="button" variant="primary" data-add-runtime="" onClick={start}>
-          Set up a tool on a login
+          Add a login
         </Button>
       </div>
     );
@@ -460,6 +461,22 @@ export function RuntimesTab({
 
   if (adding)
     return (
+      <AddLogin
+        machineName={machineName}
+        onBack={() => setAdding(false)}
+        onAdded={login => {
+          void reload().then(next => {
+            setAdding(false);
+            // Most logins run at once in a tool Ferretry picks; one that does not is asked for its tool here.
+            const runs = next?.runtimes.runtimes.some(runtime => runtime.credential.id === login) ?? true;
+            openDetail(runs ? null : addRuntimeDetail(login));
+          });
+        }}
+      />
+    );
+
+  if (addFor !== undefined)
+    return (
       <AddRuntime
         data={data}
         reload={reload}
@@ -467,12 +484,9 @@ export function RuntimesTab({
         machine={machine}
         machineName={machineName}
         online={online}
-        {...(addFor === undefined ? {} : { tool: addFor })}
+        tool={addFor}
         {...(pollMs === undefined ? {} : { pollMs })}
-        onFinish={open => {
-          setAdding(false);
-          openDetail(open);
-        }}
+        onFinish={openDetail}
       />
     );
 
@@ -564,7 +578,7 @@ export function RuntimesTab({
           <h3 className="m-0 text-row font-semibold text-fg">No runtimes on {machineName} yet</h3>
           <p className="m-0 text-cell leading-base text-muted">Add a login and its runtime appears here by itself.</p>
           <Button type="button" variant="primary" data-add-runtime="" onClick={start}>
-            Set up a tool on a login
+            Add a login
           </Button>
         </div>
       ) : (
@@ -587,15 +601,11 @@ export function RuntimesTab({
             </div>
           )}
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-            <p className="m-0 text-cell text-muted" data-runtimes-count="">
-              What your ferrets run on
-            </p>
-            <span className="flex flex-wrap gap-2">
-              <Button type="button" variant="ghost" className="min-h-[44px]" data-add-runtime="" onClick={start}>
-                <Plus size={16} aria-hidden="true" />
-                Add runtime
-              </Button>
-            </span>
+            <p className="m-0 text-cell text-muted">Your logins, and the tools ferrets use on each.</p>
+            <Button type="button" variant="ghost" className="min-h-[44px]" data-add-runtime="" onClick={start}>
+              <Plus size={16} aria-hidden="true" />
+              Add a login
+            </Button>
           </div>
           <RuntimeList
             data={data}
