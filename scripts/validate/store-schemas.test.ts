@@ -155,7 +155,7 @@ describe('what the code declares but the check cannot hash is a recorded gap, ne
   });
   test('renaming a def at the same path keeps its id (and so its history)', () => {
     expect(docStore(STATES_V1).id).toBe(
-      compute([declare({ name: 'renamed', schema: doc(STATES_V1) })], new Map(), kernel).stores[0]?.id,
+      compute([declare({ name: 'renamed', schema: doc(STATES_V1) })], new Map(), kernel).stores[0]?.id as string,
     );
   });
 });
