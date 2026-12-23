@@ -48,6 +48,8 @@ type Member = PackRow | PackSelfRow;
 
 /** How long after a gesture a click is still taken to be its tail, in ms (a touch drag sends none, so the flag must not stay). */
 const SWALLOW_MS = 60;
+/** On a mouse screen the canvas is as tall as its tree (up to this), so the page's own wheel shows all of it; drag and zoom stay. */
+const TALL_MAX = 2_400;
 /** Whether the browser shows a focus ring on this element, which is when the focus came from the keyboard. */
 const focusVisible = (element: HTMLElement): boolean => {
   try {
@@ -121,7 +123,6 @@ export function TreeCanvas({
   const treeHeight = layout.height + 24;
   useLayoutEffect(() => {
     const measure = (): void => {
-      const top = (frame.current?.getBoundingClientRect().top ?? 0) + window.scrollY;
       const window_ = window.innerHeight;
       // Any coarse pointer counts: a touch screen the page's own 44 px floor is drawn for, even when the primary pointer is reported as a mouse.
       const touch = window.matchMedia?.('(pointer: coarse), (any-pointer: coarse)').matches === true;
@@ -129,11 +130,7 @@ export function TreeCanvas({
       const width = frame.current?.getBoundingClientRect().width ?? 0;
       setTouch(touch);
       setWidth(Math.round(width));
-      setHeight(
-        Math.round(
-          phone ? Math.min(treeHeight, window_ * 0.6) : Math.min(treeHeight, Math.max(420, window_ - top - 56)),
-        ),
-      );
+      setHeight(Math.round(phone ? Math.min(treeHeight, window_ * 0.6) : Math.min(treeHeight, TALL_MAX)));
     };
     measure();
     window.addEventListener('resize', measure);

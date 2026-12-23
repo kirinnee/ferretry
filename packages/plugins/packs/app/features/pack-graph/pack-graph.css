@@ -511,7 +511,7 @@
   color: var(--bg);
   font-size: 12px;
   font-weight: 700;
-  left: 10px;
+  right: 12px;
   line-height: 16px;
   padding: 0 6px;
   position: absolute;
