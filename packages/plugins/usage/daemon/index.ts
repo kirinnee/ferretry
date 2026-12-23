@@ -10,7 +10,7 @@ import {
 } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import type { LoginId } from '@ferretry/plugin-logins/contract';
-import { type Instant, instantFromEpochMs, milliseconds } from '@ferretry/std';
+import { instantFromEpochMs, milliseconds } from '@ferretry/std';
 import { platform } from 'node:os';
 import manifest from '../manifest.ts';
 import {
@@ -51,12 +51,12 @@ import { effectiveAnalyticsPricing, modelCatalogPricingRates } from './lib/analy
 import { AnalyticsIngestionService, type AnalyticsIngestCandidate } from './lib/analytics/ingestion.ts';
 import type { AnalyticsPricingRate } from './lib/analytics/pricing.ts';
 import { AnalyticsPricingService } from './lib/analytics/pricing-service.ts';
-import { foldAnalyticsTurns } from './lib/analytics/turn-fold.ts';
+import { foldFromSpend, type WholeSpend } from './lib/analytics/spend-fold.ts';
 import { BudgetService, type BudgetNotice } from './lib/budget/service.ts';
 import { SpendMeter, type SpendMeterPorts } from './lib/budget/meter.ts';
 import { budgetAlternative, budgetedLogins } from './lib/budget/state.ts';
 import { budgetNoticeText } from './lib/budget/notice.ts';
-import { serialExecutor, type TurnUsageSource } from './lib/ports.ts';
+import { serialExecutor } from './lib/ports.ts';
 import { PerformanceProfiler } from './lib/performance/profiler.ts';
 import { PerformanceRecorder } from './lib/performance/recorder.ts';
 import { feedLoopToProbe, feedWorkToProbe } from './lib/performance/loop-feed.ts';
@@ -122,14 +122,6 @@ export default implementDaemon(manifest, {
   build({ kernel, needs, uses }) {
     const nowMs = (): number => kernel.clock.nowMs();
 
-    // ── what a ferret's harness says it spent ────────────────────────────────────────────────────────────────────────
-    // Ferrets owns which harness a ferret runs and reads that harness's usage (token counts only, never transcript text).
-    // `undefined` is PARTIAL (an unknown ferret, a harness that is off, a reader that threw): an unreadable ferret is
-    // never counted as a free one.
-    const turnUsage: TurnUsageSource = {
-      turns: async (ferret, since) => await needs.ferrets.turnUsage(ferret as FerretId, since as Instant | undefined),
-    };
-
     // ── pricing: the owner's rate catalog, plus list prices once Logins publishes them whole ──────────────────────────────
     const pricingConfiguration = new StatePricingConfiguration(kernel.state);
     const catalogRates = async (): Promise<readonly AnalyticsPricingRate[]> =>
@@ -175,6 +167,8 @@ export default implementDaemon(manifest, {
       status: ferret.state === 'stopped' ? endedStatus(ferret.cause, outcomes.get(ferret.id)) : 'running',
     });
     let ingestSoon: (() => void) | undefined;
+    // Built below, with Context's reader: a read that happens before it is built is a reader that cannot answer.
+    let readWholeSpend: (ferret: string) => Promise<WholeSpend | undefined> = async () => undefined;
     const ingestion = new AnalyticsIngestionService({
       candidates: {
         listCandidates: async () => (await needs.ferrets.list()).map(candidateFrom),
@@ -196,8 +190,8 @@ export default implementDaemon(manifest, {
         },
       },
       folds: {
-        foldFor: async (ferret, aliasGroups) =>
-          foldAnalyticsTurns(await turnUsage.turns(ferret).catch(() => undefined), aliasGroups),
+        // The row is built from Context's fold, the one reader every other number comes from (see foldFromSpend).
+        foldFor: async (ferret, aliasGroups) => foldFromSpend(await readWholeSpend(ferret), aliasGroups),
       },
       store: opened.store,
       pricing: effectiveRates,
@@ -535,6 +529,7 @@ export default implementDaemon(manifest, {
       packs: indexedPacks(opened.store),
     });
     readSpendCells = context.spendCells;
+    readWholeSpend = async ferret => await context.readWhole(ferret).catch(() => undefined);
 
     // A Context or Time page being read: the commands' filler gives way while one is, and for a moment after.
     let pagesReading = 0;

@@ -253,6 +253,12 @@ export const AnalyticsRawSessionSchema = z.object({
    * daemon older than this field, which reads as "no reason given", never as "priced".
    */
   costGap: z.string().nullable().optional(),
+  /**
+   * `true` when this row's figures were counted by the OLD rules (before 2026-12-23: for a Claude session about 1.8 times too
+   * many tokens and dollars, no cache-write split, no price) and the session is not counted again yet. Absent when the row is
+   * counted by the rules of this build, and from a daemon older than the field. Such a figure is never to be added up as right.
+   */
+  countedOldWay: z.boolean().optional(),
   turns: z.number().finite().nonnegative().nullable(),
   durationMs: z.number().finite().nonnegative().nullable(),
   /** See the aggregate measure. Defaulted on read for the same older-daemon reason. */
@@ -283,6 +289,12 @@ export const AnalyticsIndexStatusSchema = z.object({
    * one lineage (a ferret's), where they could only say something about sessions outside it.
    */
   pendingTranscriptSources: NonNegativeIntegerSchema.optional(),
+  /**
+   * Sessions whose stored row was counted by the OLD rules (before 2026-12-23) and is not counted again yet: the figure shown
+   * for each is its old one, marked as such, until the next read replaces it (or, when its transcript is gone, for good). Whole
+   * fleet, so absent in a lineage-narrowed answer. Zero when every row is counted by the rules of this build.
+   */
+  notCountedAgain: NonNegativeIntegerSchema.optional(),
   sourceErrors: NonNegativeIntegerSchema.optional(),
   refreshing: z.boolean().optional(),
   lastTokenRefreshAt: InstantSchema.optional(),
@@ -326,6 +338,12 @@ const AnalyticsResponseBaseShape = {
     allSessions: z.literal(true),
     indexed: NonNegativeIntegerSchema,
     matched: NonNegativeIntegerSchema,
+    /**
+     * How many of the `matched` sessions (the asked period and filters, not the whole index) hold figures counted by the OLD
+     * rules and not counted again yet. Every total in the answer includes them at their old value; a reader says so next to the
+     * total. Zero when none; absent from a daemon older than the field ("not reported", never zero).
+     */
+    countedOldWay: NonNegativeIntegerSchema.optional(),
     /**
      * The instants a range resolved to when the daemon answered, half-open. Present exactly when the
      * query carried a range, so a relative `[7d]` can be drawn on an axis without guessing the clock.

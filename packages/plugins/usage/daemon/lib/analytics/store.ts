@@ -47,6 +47,23 @@ export const ANALYTICS_UPGRADABLE_FROM_VERSION = 4;
  */
 export const CARRIED_SIGNATURE_PREFIX = 'carried-from-4:';
 
+/**
+ * THE COUNTING RULES a row was built under. A row's signature starts with {@link CURRENT_RULES_PREFIX}; a row without it was
+ * counted the OLD way (the per-request turn reader of builds before 2026-12-23: every line of a Claude request added, no
+ * cache-write split, a transcript cut at 8 MiB). It is read again, newest first, and until it is it is shown as "not counted
+ * again yet", never as a right number. Nothing is stored beside the signature: a stamp in a value that already exists is not a
+ * shape change, so no table, column or schema version moves and no row is dropped.
+ */
+export const INDEX_ROWS_RULES_VERSION = 2;
+
+/** What a signature built under the current rules starts with. */
+export const CURRENT_RULES_PREFIX = `r${String(INDEX_ROWS_RULES_VERSION)}:`;
+
+/** Whether a stored signature was built under the current counting rules (a bare hash and a carried one were not). */
+export function isCurrentRulesSignature(signature: string): boolean {
+  return signature.startsWith(CURRENT_RULES_PREFIX);
+}
+
 /** Whether a stored signature marks a row carried over from schema 4 and not yet folded again. */
 export function isCarriedSignature(signature: string): boolean {
   return signature.startsWith(CARRIED_SIGNATURE_PREFIX);
@@ -253,7 +270,7 @@ export interface AnalyticsSignedEvidence {
  * statement about what this daemon could read, not proof about what the session spent.
  */
 export function analyticsIngestSignature(evidence: AnalyticsSignedEvidence, pricingFingerprint: string): string {
-  return fingerprint([
+  return `${CURRENT_RULES_PREFIX}${fingerprint([
     ANALYTICS_INDEX_SCHEMA_VERSION,
     pricingFingerprint,
     evidence.id,
@@ -273,5 +290,5 @@ export function analyticsIngestSignature(evidence: AnalyticsSignedEvidence, pric
     evidence.contextEndPercent,
     // Only a NAMED purpose is signed, so a row stored before the field existed keeps its signature.
     ...(evidence.purpose == null ? [] : [evidence.purpose]),
-  ]);
+  ])}`;
 }

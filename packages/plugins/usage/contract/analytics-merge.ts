@@ -184,6 +184,9 @@ function mergeIndex(left: AnalyticsIndexStatus, right: AnalyticsIndexStatus): An
     ...(left.pendingTranscriptSources === undefined || right.pendingTranscriptSources === undefined
       ? {}
       : { pendingTranscriptSources: left.pendingTranscriptSources + right.pendingTranscriptSources }),
+    ...(left.notCountedAgain === undefined || right.notCountedAgain === undefined
+      ? {}
+      : { notCountedAgain: left.notCountedAgain + right.notCountedAgain }),
     ...(left.sourceErrors === undefined || right.sourceErrors === undefined
       ? {}
       : { sourceErrors: left.sourceErrors + right.sourceErrors }),
@@ -208,6 +211,9 @@ function mergeScope(left: AnalyticsResponse['scope'], right: AnalyticsResponse['
     allSessions: true,
     indexed: left.indexed + right.indexed,
     matched: left.matched + right.matched,
+    ...(left.countedOldWay === undefined || right.countedOldWay === undefined
+      ? {}
+      : { countedOldWay: left.countedOldWay + right.countedOldWay }),
     ...(window === undefined ? {} : { window }),
   };
 }

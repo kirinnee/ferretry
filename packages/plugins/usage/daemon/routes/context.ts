@@ -16,6 +16,7 @@ import { CONTEXT_LIMITS, ContextAnalyzer } from '../lib/context/analyzer.ts';
 import { type FoldStore, FoldReads, type FoldReadsDeps, generationKey } from '../lib/context/fold-reads.ts';
 import { UNKNOWN_LOGIN } from '../lib/context/fold-state.ts';
 import type { MeterRead } from '../lib/budget/meter.ts';
+import type { WholeSpend } from '../lib/analytics/spend-fold.ts';
 import { SessionSpendReader } from '../lib/context/session-spend.ts';
 import { MemoryFoldCache } from '../lib/context/fold-cache.ts';
 import type { PackFigures } from '../lib/context/median-pack.ts';
@@ -80,6 +81,8 @@ export function buildContext(deps: {
   readonly sessionSpend: (sessions: readonly string[]) => Promise<ReadonlyMap<string, SessionSpend>>;
   /** What the background reader holds for each of these ferrets, for the budget meter (memory only; it queues what is missing). */
   readonly spendCells: (sessions: readonly string[]) => Promise<ReadonlyMap<string, MeterRead>>;
+  /** What a finished ferret spent, read to its end by the same fold as every other number (the Insights index asks this). */
+  readonly readWhole: (session: string) => Promise<WholeSpend>;
   /** The same figures as last read, asking for NO read: what a poll that must never cause a transcript read uses. */
   readonly peekSpend: (sessions: readonly string[]) => Promise<ReadonlyMap<string, SessionSpend>>;
 } {
@@ -148,6 +151,7 @@ export function buildContext(deps: {
     reads,
     readsOver: readerOver,
     sessionSpend: async sessions => spend.spend(sessions, await generationsOf(sessions, generationOf)),
+    readWhole: async session => await spend.readWhole(session),
     spendCells: async sessions => {
       const read = spend.spend(sessions, await generationsOf(sessions, generationOf));
       return new Map(

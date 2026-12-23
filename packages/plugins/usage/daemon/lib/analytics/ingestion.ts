@@ -10,8 +10,13 @@ import {
   analyticsIngestSignature,
   analyticsPricingCatalogFingerprint,
   isCarriedSignature,
+  isCurrentRulesSignature,
 } from './store.ts';
 import { type AnalyticsTranscriptFold, foldAnalyticsTurns } from './turn-fold.ts';
+
+/** Whether a stored row holds figures counted by the OLD rules: a proven total whose signature is not of the current rules. */
+const countedTheOldWay = (marker: AnalyticsIngestedMarker | undefined): boolean =>
+  marker !== undefined && marker.hasUsage && !isCurrentRulesSignature(marker.signature);
 
 /** Wakes the ingestion loop: a pass follows in `delayMs`. The kernel's job runner is the only timer. */
 interface IngestTrigger {
@@ -210,6 +215,9 @@ export interface AnalyticsIndexRead {
   readonly now: string;
 }
 
+const countOld = (markers: ReadonlyMap<string, AnalyticsIngestedMarker>): number =>
+  [...markers.values()].filter(countedTheOldWay).length;
+
 interface AdmittedCandidate {
   readonly candidate: AnalyticsIngestCandidate;
   readonly session: Omit<FinishedAnalyticsSession, 'usage'>;
@@ -267,6 +275,8 @@ const READ_REFUSALS: ReadonlySet<string> = new Set([
 
 export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
   private pass: AnalyticsIngestSummary | undefined;
+  /** How many stored rows are counted the old way; `undefined` until the first pass or read counts them. */
+  private notCounted: number | undefined;
   /**
    * An ingest pass asked for and not yet started. A second ask while one is waiting joins it instead
    * of queueing another: the waiting pass will read everything the second would have, and a timer that
@@ -413,6 +423,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         indexedTranscriptSources: status.tokenSessions,
         // A row whose fold was refused is PENDING, not indexed — the next pass re-attempts it.
         pendingTranscriptSources: status.refusedUsageSessions,
+        notCountedAgain: (this.notCounted ??= countOld(this.parts.store.ingested())),
         sourceErrors: this.pass?.sourceErrors ?? 0,
         refreshing: this.pending > 0,
         ...(status.lastIngestedAt === null ? {} : { lastTokenRefreshAt: status.lastIngestedAt }),
@@ -439,21 +450,25 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     if (read === undefined) return { found: [], left: 0 };
     const still = new Set(archived);
     for (const id of this.archivedMisses.keys())
-      if (!still.has(id) || stored.get(id)?.hasUsage === true) this.archivedMisses.delete(id);
+      if (!still.has(id) || (stored.get(id)?.hasUsage === true && !countedTheOldWay(stored.get(id))))
+        this.archivedMisses.delete(id);
     const fresh: string[] = [];
+    const old: string[] = [];
     const retries: string[] = [];
     for (const id of archived) {
-      if (stored.get(id)?.hasUsage === true || listed.has(id)) continue;
+      const row = stored.get(id);
+      if ((row?.hasUsage === true && !countedTheOldWay(row)) || listed.has(id)) continue;
       const missed = this.archivedMisses.get(id);
-      if (missed === undefined) (stored.has(id) ? retries : fresh).push(id);
+      if (missed === undefined) (countedTheOldWay(row) ? old : stored.has(id) ? retries : fresh).push(id);
       else if (
         nowMs - missed.atMs >=
         (missed.count >= ARCHIVED_MISSES_BEFORE_QUIET ? ARCHIVED_QUIET_MS : REFUSAL_RETRY_MS)
       )
         retries.push(id);
     }
-    // The never-read go first; the retries have only what is left of the pass's reads.
-    const take = [...fresh.slice(0, ARCHIVED_READS_PER_PASS), ...retries].slice(0, ARCHIVED_READS_PER_PASS);
+    // The never-read go first, then the rows counted the old way (newest first, as `archived` is), and the retries have only what is
+    // left of the pass's reads. An old row is read again through the read-only door, so its ferret stays archived.
+    const take = [...fresh, ...old, ...retries].slice(0, ARCHIVED_READS_PER_PASS);
     const found: AnalyticsIngestCandidate[] = [];
     for (const id of take) {
       // Every read is a miss until a pass stores a proven row for it (and the entry goes then).
@@ -461,7 +476,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
       const candidate = await read.call(this.parts.candidates, id);
       if (candidate !== undefined) found.push(candidate);
     }
-    return { found, left: Math.max(0, fresh.length - ARCHIVED_READS_PER_PASS) };
+    return { found, left: Math.max(0, fresh.length + old.length - ARCHIVED_READS_PER_PASS) };
   }
 
   private async sweep(): Promise<AnalyticsIngestSummary> {
@@ -543,9 +558,10 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     const pending = stale.filter(entry => {
       const marker = stored.get(entry.session.id);
       const refused = this.refusals.get(entry.session.id);
-      // A row carried from schema 4 never matches the new signature, yet a refused re-fold of it stands for the same wait.
+      // A row counted the old way (or carried from schema 4) never matches the new signature, yet a refused re-fold of it stands
+      // for the same wait.
       return !(
-        (marker?.signature === entry.signature || (marker !== undefined && isCarriedSignature(marker.signature))) &&
+        (marker?.signature === entry.signature || countedTheOldWay(marker)) &&
         refused?.signature === entry.signature &&
         nowMs - refused.atMs < REFUSAL_RETRY_MS
       );
@@ -565,12 +581,11 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
       for (const [index, result] of batch.entries()) {
         if (result.sourceError) sourceErrors += 1;
         const entry = due[start + index];
-        // A row carried over from schema 4 is the only evidence left of what that session spent: a re-fold that
-        // is refused leaves it exactly as it is, and only a fold that succeeds replaces it.
+        // A row counted the old way (or carried over from schema 4) is the only evidence left of what that session spent: a
+        // re-fold that is refused leaves it exactly as it is (marked as counted the old way, never deleted, never 0), and only a
+        // fold that succeeds replaces it.
         const kept =
-          entry !== undefined &&
-          result.row.usageRefusal !== null &&
-          isCarriedSignature(stored.get(entry.session.id)?.signature ?? '');
+          entry !== undefined && result.row.usageRefusal !== null && countedTheOldWay(stored.get(entry.session.id));
         if (result.row.usageRefusal !== null && !kept) usageRefused += 1;
         if (!kept) {
           const historical =
@@ -593,12 +608,13 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
           rows.push(row);
         }
         if (entry === undefined) continue;
-        if (result.row.usageRefusal !== null && READ_REFUSALS.has(result.row.usageRefusal))
+        if (result.row.usageRefusal !== null && (kept || READ_REFUSALS.has(result.row.usageRefusal)))
           this.refusals.set(entry.session.id, { signature: entry.signature, atMs: nowMs });
         else this.refusals.delete(entry.session.id);
       }
     }
     if (rows.length > 0) this.parts.store.upsert(rows);
+    this.notCounted = countOld(this.parts.store.ingested());
     // A pass that stopped at its read cap is followed soon by the next, until the backlog is read.
     if (pending.length > due.length || brought.left > 0) this.parts.trigger?.nudge(ANALYTICS_CATCH_UP_MS);
 

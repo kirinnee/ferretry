@@ -1,0 +1,197 @@
+import { Database } from 'bun:sqlite';
+import { afterEach, describe, expect, it } from 'bun:test';
+import type { SqliteHandle } from '@ferretry/kernel/contract';
+import { openAnalyticsIndexStore } from '../../../daemon/adapters/analytics/sqlite-analytics-store.ts';
+import { AnalyticsIngestionService, type AnalyticsIngestCandidate } from '../../../daemon/lib/analytics/ingestion.ts';
+import type { AnalyticsPricingRate } from '../../../daemon/lib/analytics/pricing.ts';
+import { queryAnalyticsRecords } from '../../../daemon/lib/analytics/results.ts';
+import { foldFromSpend, type WholeSpend } from '../../../daemon/lib/analytics/spend-fold.ts';
+
+/**
+ * Rows counted by the OLD rules (no `r2:` stamp on the signature: every row a build before 2026-12-23 wrote) are never
+ * dropped or emptied. They are read again through Context's fold, newest first; until they are, the status says how many
+ * are not counted again; a transcript that is gone leaves the old row as it was, marked, never deleted, never 0.
+ */
+
+const RATES: readonly AnalyticsPricingRate[] = [];
+const candidate = (id: string, finished: string): AnalyticsIngestCandidate => ({
+  id,
+  agent: 'claude',
+  selectedModel: 'claude-opus-5',
+  contextWindow: null,
+  harness: 'claude',
+  mode: 'auto',
+  label: null,
+  cwd: '/work',
+  parent: null,
+  createdAt: '2026-12-20T00:00:00.000Z',
+  startedAt: '2026-12-20T00:00:00.000Z',
+  finishedAt: finished,
+  status: 'completed',
+  firstOutputAt: null,
+  turns: 1,
+  contextEndPercent: 40,
+});
+
+// The right figures of the made-up session: 2 requests of 2 lines each, one prompt.
+const RIGHT: WholeSpend = {
+  model: 'claude-opus-5',
+  spend: {
+    status: 'read',
+    turns: 1,
+    calls: 2,
+    inputTokens: 4_300,
+    cachedInputTokens: 1_000,
+    cacheWriteInputTokens: 3_000,
+    outputTokens: 500,
+    cost: { usdMicros: 41_250, unpricedCalls: 0 },
+  },
+};
+
+const databases = new Set<Database>();
+const handleOver = (database: Database): SqliteHandle => ({
+  query: <Row>(sql: string, params: readonly unknown[] = []) =>
+    database.query(sql).all(...(params as never[])) as Row[],
+  run: (sql, params = []) => ({ changes: database.query(sql).run(...(params as never[])).changes }),
+  transaction: fn => database.transaction(fn)(),
+  close: () => database.close(),
+});
+afterEach(() => {
+  for (const database of databases) database.close();
+  databases.clear();
+});
+
+const world = (
+  database: Database,
+  parts: {
+    listed: readonly AnalyticsIngestCandidate[];
+    archived?: readonly string[];
+    spend: () => WholeSpend | undefined;
+  },
+) => {
+  const opened = openAnalyticsIndexStore(handleOver(database));
+  const read: string[] = [];
+  const service = new AnalyticsIngestionService({
+    candidates: {
+      listCandidates: async () => parts.listed,
+      archived: () => parts.archived ?? [],
+      candidate: async id => {
+        read.push(id);
+        return candidate(id, '2026-12-20T01:00:00.000Z');
+      },
+    },
+    folds: { foldFor: async (_id, aliasGroups) => foldFromSpend(parts.spend(), aliasGroups) },
+    store: opened.store,
+    pricing: async () => RATES,
+    clock: { now: () => '2026-12-23T00:00:00.000Z' },
+    concurrency: 1,
+    rebuildRequired: opened.rebuildRequired,
+  });
+  return { ...opened, service, read };
+};
+
+/** What a build before the stamp wrote: the same rows with the bare-hash signature (the `r2:` stamp taken off). */
+const asOldBuildWrote = (database: Database): void => {
+  database.exec("UPDATE analytics_sessions SET signature = substr(signature, 4) WHERE signature LIKE 'r2:%'");
+};
+
+const seeded = async (): Promise<Database> => {
+  const database = new Database(':memory:', { create: true, strict: true });
+  databases.add(database);
+  const first = world(database, {
+    listed: [candidate('old-1', '2026-12-20T01:00:00.000Z'), candidate('old-2', '2026-12-20T02:00:00.000Z')],
+    spend: () => ({ ...RIGHT, spend: { ...RIGHT.spend, outputTokens: 1 } as WholeSpend['spend'] }),
+  });
+  await first.service.ingest();
+  asOldBuildWrote(database);
+  return database;
+};
+
+describe('rows counted by the old rules', () => {
+  it('keep every row when the index is opened, and the status says how many are not counted again', async () => {
+    const database = await seeded();
+    const reopened = world(database, { listed: [], archived: ['old-1', 'old-2'], spend: () => undefined });
+    expect(reopened.rebuildRequired).toBe(false);
+    expect(
+      reopened.store
+        .rows()
+        .map(row => row.raw.id)
+        .toSorted(),
+    ).toEqual(['old-1', 'old-2']);
+    expect(reopened.service.read().status.notCountedAgain).toBe(2);
+  });
+
+  it('are counted again from the fold, replacing the old figures, until none is left', async () => {
+    const database = await seeded();
+    const again = world(database, {
+      listed: [candidate('old-1', '2026-12-20T01:00:00.000Z'), candidate('old-2', '2026-12-20T02:00:00.000Z')],
+      spend: () => RIGHT,
+    });
+    await again.service.ingest();
+    const rows = again.store.rows();
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.raw).toMatchObject({
+        inputTokens: 300,
+        cachedInputTokens: 1_000,
+        cacheWriteInputTokens: 3_000,
+        outputTokens: 500,
+        tokens: 4_800,
+        turns: 1,
+        equivalentApiCostUsdMicros: 41_250,
+      });
+      expect(row.signature.startsWith('r2:')).toBe(true);
+    }
+    expect(again.service.read().status.notCountedAgain).toBe(0);
+  });
+
+  it('stay as they were, marked and never 0, when the transcript is gone', async () => {
+    const database = await seeded();
+    const before = world(database, { listed: [], archived: ['old-1', 'old-2'], spend: () => undefined }).store.rows();
+    const gone = world(database, {
+      listed: [candidate('old-1', '2026-12-20T01:00:00.000Z'), candidate('old-2', '2026-12-20T02:00:00.000Z')],
+      spend: () => ({ spend: { status: 'unreadable', note: 'the transcript is gone' }, model: undefined }),
+    });
+    await gone.service.ingest();
+    const after = gone.store.rows();
+    expect(after.map(row => row.raw)).toEqual(before.map(row => row.raw));
+    expect(after.every(row => row.usageRefusal === null && row.raw.tokens !== null && row.raw.tokens > 0)).toBe(true);
+    expect(gone.service.read().status.notCountedAgain).toBe(2);
+  });
+
+  it('of an archived ferret are counted again through the archive read, and the ferret is not listed', async () => {
+    const database = await seeded();
+    const archived = world(database, { listed: [], archived: ['old-1', 'old-2'], spend: () => RIGHT });
+    await archived.service.ingest();
+    expect(archived.read.toSorted()).toEqual(['old-1', 'old-2']);
+    expect(archived.store.rows().every(row => row.signature.startsWith('r2:') && row.raw.outputTokens === 500)).toBe(
+      true,
+    );
+    expect(archived.service.read().status.notCountedAgain).toBe(0);
+  });
+});
+
+describe('an answer over rows counted the old way', () => {
+  it('says how many of the asked period’s sessions are in it, not how many the whole index holds', async () => {
+    const database = await seeded();
+    // A third session, counted by this build, in an earlier period.
+    const early = { ...candidate('new-1', '2026-12-10T01:00:00.000Z'), createdAt: '2026-12-10T00:00:00.000Z' };
+    const mixed = world(database, { listed: [early], archived: ['old-1', 'old-2'], spend: () => RIGHT });
+    // Only the early session is read again here: the old two wait (their ferrets are archived and `archived` names none).
+    const idle = world(database, { listed: [early], archived: [], spend: () => RIGHT });
+    await idle.service.ingest();
+    expect(mixed.service.read().status.notCountedAgain).toBe(2);
+    const { rows, now } = mixed.service.read();
+    expect(
+      rows
+        .filter(row => row.countedOldWay === true)
+        .map(row => row.id)
+        .toSorted(),
+    ).toEqual(['old-1', 'old-2']);
+    const index = mixed.service.read().status;
+    const period = queryAnalyticsRecords(rows, '{} [2026-12-20..2026-12-20]', { index, now, timeZone: 'UTC' });
+    const earlier = queryAnalyticsRecords(rows, '{} [2026-12-10..2026-12-10]', { index, now, timeZone: 'UTC' });
+    expect(period.scope).toMatchObject({ matched: 2, countedOldWay: 2 });
+    expect(earlier.scope).toMatchObject({ matched: 1, countedOldWay: 0 });
+  });
+});
