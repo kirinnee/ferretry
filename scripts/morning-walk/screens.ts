@@ -6,7 +6,8 @@
  * `fy send`, `fy browser page open`, nested nix > bun > tsc that really use CPU and memory for the real call meter); nothing is
  * answered by a faked route. What cannot be reached is said NOT SEEN with the reason.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   APP as PRODUCTION_APP,
@@ -21,6 +22,8 @@ import {
 
 /** The origin the app is served under in THIS run (the rig says: the preview build uses another one). */
 let APP = PRODUCTION_APP;
+/** The folder every walk ferret works in: a real git folder outside /tmp, registered as a project (a temporary folder is refused). */
+let PROJECT = '';
 const argv = process.argv.slice(2);
 const arg = (name: string): string | undefined => {
   const i = argv.indexOf(name);
@@ -100,7 +103,7 @@ const chatPath = (id: string): string => `ferrets/${id}/chat`;
 
 /** `fy new` as the owner at the machine; this build wants a runtime named (the rig's own helper does not name one). */
 const newFerret = async (rig: Rig, m: Machine, name: string, brief: string): Promise<string> => {
-  const r = await rig.fy(m, ['new', '--runtime', 'claude-default', '--name', name, brief]);
+  const r = await rig.fy(m, ['new', '--runtime', 'claude-default', '--cwd', PROJECT, '--name', name, brief]);
   rig.log(`fy new "${name}": exit ${r.code} ${flat(r.out).slice(0, 160)} ${flat(r.err).slice(0, 160)}`);
   const id = /\b([a-z0-9]{8}-[0-9a-f]{8})\b/u.exec(r.out + r.err)?.[1];
   if (r.code !== 0 || id === undefined) throw new Error(`fy new ${name} failed: ${flat(r.out + r.err).slice(0, 300)}`);
@@ -173,7 +176,11 @@ async function pack(rig: Rig, w: World): Promise<boolean> {
   const make = async (name: string): Promise<void> => {
     // the helper's brief is its first message: it tells the lead hello by `fy send` from ITS pane (so the sender is real)
     const brief = `RUN: fy send ${lead} 'hello lead, this is ${name}' ## `;
-    const sent = await rig.sayAs(m, lead, `RUN: fy new --runtime claude-default --name ${name} "${brief}" || `);
+    const sent = await rig.sayAs(
+      m,
+      lead,
+      `RUN: fy new --runtime claude-default --cwd ${PROJECT} --name ${name} "${brief}" || `,
+    );
     rig.log(`ask lead to start ${name}: ${sent.code} ${flat(sent.out + sent.err).slice(0, 200)}`);
     await rig.waitFor(`${name} listed`, async () => (await rig.ferrets(m)).some(f => f.name === name), 90_000, 2000);
   };
@@ -777,6 +784,26 @@ async function s14(rig: Rig, w: World): Promise<void> {
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
+  PROJECT = join(rig.out, 'projects', 'walkproj');
+  mkdirSync(PROJECT, { recursive: true });
+  spawnSync('git', ['init', '-q'], { cwd: PROJECT });
+  spawnSync(
+    'git',
+    [
+      '-c',
+      'user.name=walk',
+      '-c',
+      'user.email=walk@example.invalid',
+      'commit',
+      '-q',
+      '--allow-empty',
+      '-m',
+      'walk project',
+    ],
+    { cwd: PROJECT },
+  );
+  const registered = await rig.fy(m, ['project', 'add', PROJECT, '--name', 'walkproj']);
+  rig.log(`project add: exit ${registered.code} ${flat(registered.out + registered.err).slice(0, 200)}`);
   rig.log(`screens walk: build ${rig.build}; sha ${rig.sha}; ${STAND_IN}`);
   const phone = await rig.openApp(m, 'phone');
   const desk = await rig.openApp(m, 'desktop');
