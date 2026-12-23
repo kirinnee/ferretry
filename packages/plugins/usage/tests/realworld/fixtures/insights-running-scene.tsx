@@ -7,6 +7,7 @@
  */
 import { createRoot } from 'react-dom/client';
 import type { AnalyticsRawSession, AnalyticsResponse, LiveCost } from '../../../contract/index.ts';
+import { withRunningFallback } from '../../../app/features/analytics/analytics-running-ask.ts';
 import { AnalyticsOverviewPage } from '../../../app/features/analytics/analytics-overview-page.tsx';
 import { DaemonCallError } from '../../../app/shell.ts';
 import { daemonConnection } from '../../unit/app/support/shell.ts';
@@ -71,7 +72,7 @@ const running = (
     ...extra,
   });
 
-const live: AnalyticsRawSession[] = [
+const stillRunning: AnalyticsRawSession[] = [
   running('r1', 13, 3_400_000),
   running('r2', 13, 2_100_000),
   running('r3', 12, 1_300_000),
@@ -100,13 +101,15 @@ const live: AnalyticsRawSession[] = [
   }),
 ];
 
+const NONE_RUNNING = { running: 0, counted: 0, partlyRead: 0, notCounted: 0, ending: 0 } as const;
 const READ = { running: 6, counted: 3, partlyRead: 1, notCounted: 2, ending: 1 } as const;
 
 const monthOf = (query: string | undefined): string => /day="([^"*]*)/u.exec(query ?? '')?.[1] ?? '';
 
 const answer = (query: string | undefined, running: boolean): AnalyticsResponse => {
-  const rows = [...ended, ...(running ? live : [])].filter(row => row.day?.startsWith(monthOf(query)) ?? false);
-  return rawResponse(rows, query, false, running && scene !== 'none' ? READ : undefined);
+  const live = running && scene === 'live';
+  const rows = [...ended, ...(live ? stillRunning : [])].filter(row => row.day?.startsWith(monthOf(query)) ?? false);
+  return rawResponse(rows, query, false, live ? READ : running ? NONE_RUNNING : undefined);
 };
 
 const cost = (): LiveCost =>
@@ -132,11 +135,11 @@ const element = (
   <AnalyticsOverviewPage
     machines={[machine]}
     now={() => new Date('2026-12-22T12:00:00Z')}
-    requestAnalytics={async (_daemon, query, ask) => {
+    requestAnalytics={withRunningFallback(async (_daemon, query, ask) => {
       if (ask?.running === true && scene === 'old')
         throw new DaemonCallError(400, 'unknown_parameter', 'unknown insights parameter running');
       return answer(query, ask?.running === true && scene !== 'old');
-    }}
+    })}
     requestCost={async () => cost()}
   />
 );

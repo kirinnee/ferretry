@@ -24,7 +24,7 @@ import {
   withDeadline,
 } from '../../lib/machine-deadline.ts';
 import type { DaemonConnection, DaemonId } from '../../shell.ts';
-import type { AnalyticsRequest } from './analytics-custom-query.tsx';
+import type { AnalyticsAsk, AnalyticsRequest } from './analytics-custom-query.tsx';
 import { analyticsErrorMessage } from './analytics-response-view.tsx';
 
 /** A paired machine, with the name the app shows for it. */
@@ -149,10 +149,11 @@ export const askEveryMachine = async (
   request: AnalyticsRequest,
   query: string | undefined,
   deadline: MachineDeadline = {},
+  ask?: AnalyticsAsk,
 ): Promise<FleetAnswer> => {
   const outcomes = await readEveryMachine(
     machines,
-    async connection => await request(connection, query),
+    async connection => await request(connection, query, ask),
     () => {},
     deadline,
   );

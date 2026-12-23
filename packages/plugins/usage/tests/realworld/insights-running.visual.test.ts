@@ -55,11 +55,12 @@ describe('Insights with ferrets running', () => {
           expect(await fits()).toBe(0);
           // the words
           const line = (await page.locator('[data-analytics-running]').textContent()) ?? '';
-          expect(line).toContain('are in the numbers below, striped');
+          // ONE sentence with ONE total: 6 running, 3 in the numbers, 3 not counted yet
+          expect(line).toContain('6 ferrets running: 3 are in the numbers below (striped), 3 not counted yet.');
           expect(line).not.toContain('join the numbers below');
           const gaps = (await page.locator('[data-analytics-running-gaps]').textContent()) ?? '';
-          expect(gaps).toContain('3 running ferrets not counted yet');
           expect(gaps).toContain('1 ferret just ended');
+          expect(gaps).not.toContain('not counted yet');
           // the stripes: the legend swatch and at least one bar carry them, and the legend says so in words
           expect(await page.locator('[data-chart-legend="running"]').textContent()).toContain('Still running');
           expect(await page.locator('[data-chart-point] [data-chart-striped]').count()).toBeGreaterThan(0);

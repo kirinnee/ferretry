@@ -16,7 +16,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useOptionalRouter } from '@ferretry/app';
 import { Fold, FoldControls, FoldPage, RouteLink, useDataView, useDocumentVisible } from '@ferretry/app/ui';
 import type { LiveCost } from '../../../contract/index.ts';
-import { callRefusal, type DaemonConnection, daemonFerretPath } from '../../shell.ts';
+import { type DaemonConnection, daemonFerretPath } from '../../shell.ts';
 import { Segmented } from '../../shell/segmented.tsx';
 import { MetricSplit } from './analytics-cost-rows.tsx';
 import { SplitDonut } from './analytics-cool.tsx';
@@ -84,7 +84,7 @@ import {
   topSessionsSummary,
   UNKNOWN_WORDS,
 } from './overview-words.ts';
-import { type CostRead, runningCounts, runningGapsLine, runningNow, runningNowLine } from './running-now.ts';
+import { type CostRead, runningCounts, runningEndingLine, runningNow, runningNowLine } from './running-now.ts';
 
 /** How many sessions the overview lists before "See all". */
 export const TOP_SESSIONS_SHOWN = 5;
@@ -217,23 +217,6 @@ export function AnalyticsOverviewPage({
   loadedAt.current = loaded.at;
   const { reads, days } = loaded;
 
-  // Every read asks for the running ferrets too. A daemon that does not know the question refuses it once (400, unknown_parameter):
-  // it is then asked the old way, and remembered, so the page works as it always did.
-  const refused = useRef<Set<string>>(new Set());
-  const ask = useCallback(
-    async (connection: DaemonConnection, query: string) => {
-      if (!refused.current.has(connection.daemonId)) {
-        try {
-          return await requestAnalytics(connection, query, { running: true });
-        } catch (error) {
-          if (callRefusal(error)?.code !== 'unknown_parameter') throw error;
-          refused.current.add(connection.daemonId);
-        }
-      }
-      return await requestAnalytics(connection, query);
-    },
-    [requestAnalytics],
-  );
   const readWindow = useCallback(
     (window: readonly string[], onOutcome?: (outcome: MachineReads[number]) => void, beforeRequest?: () => void) =>
       readEveryMachine(
@@ -243,7 +226,8 @@ export function AnalyticsOverviewPage({
           return readMachineWindow(
             query => {
               beforeRequest?.();
-              return ask(connection, query);
+              // Every read asks for the running ferrets too; a daemon that does not know the question is asked the old way (the host's request does that).
+              return requestAnalytics(connection, query, { running: true });
             },
             window,
             {
@@ -254,7 +238,7 @@ export function AnalyticsOverviewPage({
         },
         onOutcome,
       ),
-    [ask, machines],
+    [machines, requestAnalytics],
   );
   const readCosts = useCallback(async (): Promise<readonly CostRead[] | undefined> => {
     if (requestCost === undefined) return undefined;
@@ -370,8 +354,12 @@ export function AnalyticsOverviewPage({
       ),
     [reads],
   );
-  const running = costs === undefined ? undefined : runningNowLine(runningNow(costs), costs.length, counts);
-  const gaps = runningGapsLine(counts);
+  const counting = counts.counting > 0 && counts.running > 0;
+  const running =
+    costs === undefined && !counting
+      ? undefined
+      : runningNowLine(costs === undefined ? undefined : runningNow(costs), costs?.length ?? 0, counts);
+  const gaps = runningEndingLine(counts);
 
   return (
     <div className="grid min-w-0 gap-5" data-analytics-overview="">
@@ -548,12 +536,6 @@ function Figures({ overview }: { readonly overview: AnalyticsOverview }) {
           <dt>Sessions</dt>
           <dd className="m-0 tabular-nums text-fg">{formatCount(totals.sessions)}</dd>
         </div>
-        {overview.live.sessions > 0 && (
-          <div className="flex gap-xs" data-analytics-live="">
-            <dt>Still running</dt>
-            <dd className="m-0 tabular-nums text-fg">{formatCount(overview.live.sessions)}, in these figures so far</dd>
-          </div>
-        )}
         <div className="flex gap-xs">
           <dt>Wall time</dt>
           <dd className="m-0 tabular-nums text-fg">

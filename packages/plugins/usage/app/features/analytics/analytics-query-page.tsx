@@ -20,11 +20,17 @@ import { browserClock, type DaemonConnection, daemonFerretPath, type UsageClient
 import { INSIGHTS_COLUMN_CLASS } from '../../shell/insights-frame.tsx';
 import { Segmented } from '../../shell/segmented.tsx';
 import { fetchAnalytics } from './analytics-api.ts';
-import { ANALYTICS_QUERY_DEFAULT, AnalyticsQueryEditor, type AnalyticsRequest } from './analytics-custom-query.tsx';
+import {
+  ANALYTICS_QUERY_DEFAULT,
+  type AnalyticsAsk,
+  AnalyticsQueryEditor,
+  type AnalyticsRequest,
+} from './analytics-custom-query.tsx';
 import { AnalyticsFleetError, asSentence, type FleetAnswer, type MachineFailure } from './analytics-fanout.ts';
 import { ANALYTICS_QUERY_EXAMPLES } from './analytics-query-examples.ts';
 import { readAnalyticsQuery } from './analytics-query-text.ts';
 import { OVERVIEW_REFRESH_MS } from './overview-refresh.ts';
+import { runningQueryNote } from './running-now.ts';
 import { type QueryView, type TrendBucket, trendPlan } from './analytics-query-trend.ts';
 import { queryViewPreference } from './analytics-query-view-preference.ts';
 import { AnalyticsResponseView, analyticsErrorMessage } from './analytics-response-view.tsx';
@@ -50,7 +56,7 @@ export interface AnalyticsQueryPageProps {
    * Runs the query the reader asked: one answer, the machines missing from it and where each session
    * lives. Defaults to asking `requestAnalytics` on this machine alone.
    */
-  readonly requestRun?: (query: string | undefined) => Promise<FleetAnswer>;
+  readonly requestRun?: (query: string | undefined, ask?: AnalyticsAsk) => Promise<FleetAnswer>;
   /**
    * The zone the requests were made in. A change re-runs the answer on screen, so the days it shows are
    * never the old zone's.
@@ -87,8 +93,8 @@ export function AnalyticsQueryPage({
   const requestRun = useMemo(
     () =>
       injectedRun ??
-      (async (query: string | undefined): Promise<FleetAnswer> => ({
-        response: await requestAnalytics(connection, query),
+      (async (query: string | undefined, ask?: AnalyticsAsk): Promise<FleetAnswer> => ({
+        response: await requestAnalytics(connection, query, ask),
         failed: [],
         daemonOf: () => connection.daemonId,
       })),
@@ -130,7 +136,7 @@ function QueryBody({
   readonly connection: DaemonConnection;
   readonly machines: number;
   readonly requestAnalytics: AnalyticsRequest;
-  readonly requestRun: (query: string | undefined) => Promise<FleetAnswer>;
+  readonly requestRun: (query: string | undefined, ask?: AnalyticsAsk) => Promise<FleetAnswer>;
   readonly timeZone: string | undefined;
   readonly now: () => Date;
   readonly initialQuery: string | null;
@@ -149,6 +155,8 @@ function QueryBody({
   // stays until the new one is there, and a read that fails keeps it and says since when.
   const [fresh, setFresh] = useState(false);
   const [stale, setStale] = useState(false);
+  // "Include running ferrets": off at the start. A question is about ENDED ferrets (the index) unless the reader asks for the ones running now.
+  const [withRunning, setWithRunning] = useState(false);
   const visible = useDocumentVisible();
   const queryingNow = useRef(false);
   // One result, or the same question day by day. Kept on this device; the bucket is per visit.
@@ -193,7 +201,10 @@ function QueryBody({
       );
       if (!quiet) setQuerying(true);
       try {
-        const fleet = await requestRun((plan?.query ?? source).trim() || undefined);
+        const fleet = await requestRun(
+          (plan?.query ?? source).trim() || undefined,
+          withRunning ? { running: true } : undefined,
+        );
         if (mine !== serial.current) return;
         const response = fleet.response;
         lastResult.current = response;
@@ -222,7 +233,7 @@ function QueryBody({
         if (mine === serial.current) setQuerying(false);
       }
     },
-    [bucket, now, onQueryChange, requestRun, view],
+    [bucket, now, onQueryChange, requestRun, view, withRunning],
   );
 
   // A link's query runs once, when it arrives — not again each time `run` is rebuilt.
@@ -238,7 +249,7 @@ function QueryBody({
   // A new zone changes what every day in the answer means, and a new view or bucket changes the question
   // itself, so the answer on screen is asked again. The first render is not a change, and a page that has
   // run nothing has nothing to refresh.
-  const shown = `${timeZone ?? ''}|${view}|${bucket}`;
+  const shown = `${timeZone ?? ''}|${view}|${bucket}|${String(withRunning)}`;
   const shownRef = useRef(shown);
   useEffect(() => {
     if (shownRef.current === shown) return;
@@ -261,6 +272,7 @@ function QueryBody({
 
   // The controls describe the submitted query (what reruns ask), not the draft being typed.
   const trend = view === 'trend' ? trendPlan(submittedText ?? text, bucket) : null;
+  const runningNote = runningQueryNote(answer?.response.running, (answer?.response.parsed.matchers.length ?? 0) > 0);
 
   const runText = useCallback(
     (source: string) => {
@@ -323,6 +335,29 @@ function QueryBody({
           asks again every {String(OVERVIEW_REFRESH_MS / 1000)} seconds while this page is open
         </span>
       </label>
+
+      <div className="grid min-w-0 gap-xs" data-analytics-running-ask="">
+        <label className="flex min-h-[44px] min-w-0 cursor-pointer items-center gap-sm text-cell text-fg">
+          <input
+            checked={withRunning}
+            className="size-4"
+            data-analytics-with-running=""
+            onChange={event => setWithRunning(event.target.checked)}
+            type="checkbox"
+          />
+          <span>Include running ferrets</span>
+        </label>
+        <p className="m-0 text-meta text-muted" data-analytics-running-scope="">
+          {withRunning
+            ? 'Ended ferrets and the ferrets running now. A running ferret’s figures are as of this read, not final.'
+            : 'Ended ferrets only.'}
+        </p>
+        {runningNote === null ? null : (
+          <p className="m-0 text-meta text-warn" data-analytics-running-gaps="">
+            {runningNote}
+          </p>
+        )}
+      </div>
 
       {/* Not a live region: "Ran at" changes on every quiet read. The state sentences below carry role=status or alert themselves. */}
       <div aria-busy={querying} className="grid min-w-0 gap-4" data-analytics-query-result="">

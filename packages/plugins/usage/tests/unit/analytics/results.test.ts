@@ -81,6 +81,34 @@ describe('queryAnalyticsRecords', () => {
     should(actual.results[1]!.tokens).deepEqual({ value: 100, known: 1, total: 1 });
   });
 
+  it('leaves running ferrets out of every rate, and gives a group of only running ferrets no rate, never 0', () => {
+    // Arrange: one day with two ended (one failed) and one running; another day with only a running ferret
+    const records = [
+      record('a'),
+      record('b', { status: 'failed', failed: true, completed: false }),
+      record('c', { status: 'running', completed: false, state: 'running' }),
+      record('d', { day: '2026-07-31', status: 'running', completed: false, state: 'running' }),
+    ];
+
+    // Act
+    const actual = queryAnalyticsRecords(records, 'sum by (day)', { index });
+
+    // Assert
+    if (actual.kind !== 'aggregate') throw new Error('expected aggregate result');
+    // 1 of the 2 ENDED completed: 50%, not 1 of 3
+    should(actual.results[0]!.rates).deepEqual({ stall: 0, failure: 50, completion: 50 });
+    should(actual.results[0]).match({ sessions: 3, runningSessions: 1 });
+    should(actual.results[1]!.rates).deepEqual({ stall: null, failure: null, completion: null });
+    should(actual.results[1]).match({ sessions: 1, runningSessions: 1 });
+  });
+
+  it('names no running count when none of the group is running', () => {
+    const actual = queryAnalyticsRecords([record('a')], 'count by (day)', { index });
+    if (actual.kind !== 'aggregate') throw new Error('expected aggregate result');
+    should(actual.results[0]).not.have.property('runningSessions');
+    should(actual.results[0]!.rates).deepEqual({ stall: 0, failure: 0, completion: 100 });
+  });
+
   it('should support all aggregate operations and reject excessive groups', () => {
     // Arrange
     const records = [record('a', { tokens: 10 }), record('b', { tokens: 30 }), record('c', { tokens: 20 })];

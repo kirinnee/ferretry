@@ -102,8 +102,9 @@ export interface MetricChartProps {
   readonly rotateLabels?: boolean;
 }
 
-const HATCH = 'repeating-linear-gradient(135deg, var(--warn) 0 2px, transparent 2px 4px)';
-/** The stripes of a part still running: the page's own colour over the series colour, so the series colour shows between them. */
+/** The mark of a lower bound: dots, so it is never taken for the diagonal stripes of a part still running. */
+const FLAG_DOTS = 'radial-gradient(circle, var(--warn) 1.1px, transparent 1.5px) 0 0 / 4px 4px';
+/** The diagonal stripes of a part still running: the page's own colour over the series colour, so the series colour shows between them. */
 const STRIPES = 'repeating-linear-gradient(135deg, var(--bg) 0 2px, transparent 2px 5px)';
 
 /**
@@ -194,7 +195,7 @@ export function AnalyticsMetricChart({
             ))}
           {flagged && flagNote !== undefined && (
             <span className="inline-flex items-center gap-xs" data-chart-flag-note="">
-              <span aria-hidden="true" className="inline-block h-2 w-3" style={{ background: HATCH }} />
+              <span aria-hidden="true" className="inline-block h-2 w-3" style={{ background: FLAG_DOTS }} />
               {flagNote}
             </span>
           )}
@@ -248,7 +249,9 @@ export function AnalyticsMetricChart({
                   onPointerEnter={() => setHovered(point.key)}
                   onPointerLeave={() => setHovered(null)}
                 >
-                  {point.flagged === true && <span className="mb-px block h-1 w-full" style={{ background: HATCH }} />}
+                  {point.flagged === true && (
+                    <span className="mb-px block h-1 w-full" style={{ background: FLAG_DOTS }} />
+                  )}
                   {pointSum > 0 ? (
                     <span
                       className={`flex w-full flex-col-reverse overflow-hidden rounded-t-xs ${!dimOthers || focus?.key === point.key ? '' : 'opacity-75'}`}

@@ -31,7 +31,8 @@ import {
 import { INSIGHTS_COLUMN_CLASS } from '../../shell/insights-frame.tsx';
 import { Segmented } from '../../shell/segmented.tsx';
 import { fetchAnalytics } from './analytics-api.ts';
-import type { AnalyticsRequest } from './analytics-custom-query.tsx';
+import { withRunningFallback } from './analytics-running-ask.ts';
+import type { AnalyticsAsk, AnalyticsRequest } from './analytics-custom-query.tsx';
 import { type AnalyticsMachine, askEveryMachine } from './analytics-fanout.ts';
 import { fetchCommandInsights } from '../commands/command-insights-api.ts';
 import type { CommandRequest } from '../commands/command-insights-section.tsx';
@@ -96,7 +97,7 @@ export function GlobalAnalyticsPage({
   // daemon groups and filters `day`/`week` on the same calendar the page draws.
   const { choice: zoneChoice, zone, setChoice: chooseZone } = useInsightsTimeZone();
   const requestAnalytics = useMemo<AnalyticsRequest>(
-    () => injected ?? ((_daemon, query, ask) => fetchAnalytics(client, query, zone, ask)),
+    () => withRunningFallback(injected ?? ((_daemon, query, ask) => fetchAnalytics(client, query, zone, ask))),
     [client, injected, zone],
   );
   const requestCommands = useMemo<CommandRequest>(
@@ -120,7 +121,8 @@ export function GlobalAnalyticsPage({
   // The reader's run asks every machine and merges, keeping who did not answer WITH its result; value
   // suggestions ask the same way and report nothing, so they never move the run's banner.
   const requestRun = useMemo(
-    () => (query: string | undefined) => askEveryMachine(machines, requestAnalytics, query),
+    () => (query: string | undefined, ask?: AnalyticsAsk) =>
+      askEveryMachine(machines, requestAnalytics, query, {}, ask),
     [machines, requestAnalytics],
   );
   const requestValues = useMemo<AnalyticsRequest>(

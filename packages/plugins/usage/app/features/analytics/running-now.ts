@@ -104,7 +104,13 @@ export function runningCounts(reports: readonly RunningReport[]): RunningCounts 
 
 const ferrets = (count: number): string => `${String(count)} ${count === 1 ? 'ferret' : 'ferrets'}`;
 
-/** "2 running ferrets not counted yet" and "1 just ended, its figures come with the index": the gaps, or `null` when there is none. */
+/** "1 ferret just ended, its figures come with the next read." or `null`: the one gap the overview's top sentence does not say. */
+export function runningEndingLine(counts: RunningCounts): string | null {
+  if (counts.ending === 0) return null;
+  return `${ferrets(counts.ending)} just ended, ${counts.ending === 1 ? 'its figures come' : 'their figures come'} with the next read.`;
+}
+
+/** "2 running ferrets not counted yet" and "1 just ended, its figures come with the next read": the gaps, or `null` when there is none. */
 export function runningGapsLine(counts: RunningCounts): string | null {
   const parts = [
     ...(counts.notCounted > 0
@@ -119,11 +125,54 @@ export function runningGapsLine(counts: RunningCounts): string | null {
   return parts.length === 0 ? null : `${parts.join(' · ')}.`;
 }
 
-/** "Running now: 5 ferrets, ~$12.40 so far. They are in the numbers below, striped." */
-export function runningNowLine(now: RunningNow, asked: number, counts?: RunningCounts): string {
-  if (now.silent.length === asked) return 'Running now: not known, no machine answered.';
-  const quiet =
-    now.silent.length === 0 ? '' : ` ${now.silent.join(', ')} did not answer, so its ferrets are not counted.`;
+/**
+ * What the query page says under an answer that asked for the running ferrets: how many are not counted yet. The counts are those of
+ * ALL ferrets this machine can read, whatever the question filtered, so under a filter the line says so instead of printing them as if
+ * they matched it. `null` when there is nothing to say.
+ */
+export function runningQueryNote(running: AnalyticsRunning | undefined, filtered: boolean): string | null {
+  if (running === undefined) return null;
+  const gaps = runningGapsLine(runningCounts([{ name: '', running }]));
+  if (gaps === null) return null;
+  return filtered ? `${gaps} Counted over all running ferrets, not only those your filter names.` : gaps;
+}
+
+/** What the running ferrets cost so far, as a sentence: "At least ~$6.80 so far.", or `null` when there is nothing to say of it. */
+const costSentence = (now: RunningNow | undefined): string | null => {
+  if (now === undefined || now.ferrets === 0) return null;
+  if (now.usdMicros === null) return 'Cost not known yet.';
+  return `${now.atLeastCost ? 'At least ' : ''}~${usdText(now.usdMicros)} so far.`;
+};
+
+/**
+ * ONE sentence with ONE total when the answers counted the running ferrets: "7 ferrets running: 4 are in the numbers below (striped),
+ * 3 not counted yet. At least ~$6.80 so far." The ferrets of a machine that does not know the question are not in it: they are named
+ * and join when they end. Without any counting machine (or none running), the old words: they join the numbers when they end.
+ */
+export function runningNowLine(now: RunningNow | undefined, asked: number, counts?: RunningCounts): string {
+  const silent = now?.silent ?? [];
+  const quiet = silent.length === 0 ? '' : ` ${silent.join(', ')} did not answer, so its ferrets are not counted.`;
+  if (counts !== undefined && counts.counting > 0 && counts.running > 0) {
+    const all = ferrets(counts.running);
+    const inNumbers =
+      counts.notCounted === 0
+        ? counts.running === 1
+          ? 'in the numbers below (striped)'
+          : 'all in the numbers below (striped)'
+        : counts.counted === 0
+          ? `none in the numbers below yet, ${String(counts.notCounted)} not counted yet`
+          : `${String(counts.counted)} ${counts.counted === 1 ? 'is' : 'are'} in the numbers below (striped), ${String(counts.notCounted)} not counted yet`;
+    const joined =
+      counts.notCounted === 0 || counts.counted === 0
+        ? `${all} running, ${inNumbers}.`
+        : `${all} running: ${inNumbers}.`;
+    const cost = costSentence(now);
+    const apart =
+      counts.plain.length === 0 ? '' : ` Not on ${counts.plain.join(', ')}: those join the numbers when they end.`;
+    return `${joined}${cost === null ? '' : ` ${cost}`}${apart}${quiet}`;
+  }
+  if (now === undefined) return 'Running now: not known.';
+  if (silent.length === asked) return 'Running now: not known, no machine answered.';
   if (now.ferrets === 0) return `Running now: ${now.atLeastFerrets ? 'none listed' : 'no ferrets'}.${quiet}`;
   const count = `${now.atLeastFerrets ? 'at least ' : ''}${String(now.ferrets)} ${now.ferrets === 1 ? 'ferret' : 'ferrets'}`;
   const cost =
@@ -131,12 +180,5 @@ export function runningNowLine(now: RunningNow, asked: number, counts?: RunningC
       ? 'cost not known yet'
       : `${now.atLeastCost ? 'at least ' : ''}~${usdText(now.usdMicros)} so far`;
   const one = now.ferrets === 1;
-  const when = `${one ? 'It joins' : 'They join'} the numbers below when ${one ? 'it ends' : 'they end'}.`;
-  const fate =
-    counts === undefined || counts.counting === 0
-      ? when
-      : counts.plain.length === 0
-        ? `${one ? 'It is' : 'They are'} in the numbers below, striped.`
-        : `${one ? 'It is' : 'They are'} in the numbers below, striped, except those on ${counts.plain.join(', ')}: they join when they end.`;
-  return `Running now: ${count}, ${cost}. ${fate}${quiet}`;
+  return `Running now: ${count}, ${cost}. ${one ? 'It joins' : 'They join'} the numbers below when ${one ? 'it ends' : 'they end'}.${quiet}`;
 }
