@@ -70,7 +70,7 @@ const cfg = async (path: string, text: string): Promise<string> => {
   const c = await call('POST', '/v1/config/confirm', etag === undefined ? {} : { path, etag }).catch(() => undefined);
   return `${path}: PUT ${put.status}${etag === undefined ? '' : ' held->confirm ' + (c?.status ?? 'none')}`;
 };
-out('  ' + await cfg('runtimes/cx-compact.yaml', `login: ${loginOf}\nprofile: ${baseProfile}\ncompactAt: 250k\n`));
+out('  ' + await cfg('runtimes/cx-compact.yaml', `login: ${loginOf}\nprofile: ${baseProfile}\ncompactAt: 250000\n`));
 await sleep(3000);
 out(`runtimes: ${fy(TREE, ['runtime', 'ls']).out.replace(/\s+/g, ' ').slice(0, 300)}`);
 /** The Codex processes of ONE ferret: every /proc entry whose environment names that ferret's agent home; returns each command line. */
@@ -90,8 +90,8 @@ const show = (label: string, id: string): void => {
   const lines = argvOf(id);
   const withLimit = lines.filter(l => /model_auto_compact_token_limit/.test(l));
   const val = withLimit.map(l => /model_auto_compact_token_limit=(\d+)/.exec(l)?.[1]).join(',');
-  const cmd = fy(TREE, ['session', 'compact-at', id]);
-  out(`  [${label}] Codex process(es) found: ${lines.length}; with model_auto_compact_token_limit: ${withLimit.length}${val === '' ? '' : ' (=' + val + ')'}; fy session compact-at -> ${cmd.code} ${(cmd.out + cmd.err).replace(/\s+/g, ' ').slice(0, 140)}`);
+  const cmd = fy(TREE, ['compact-at', id]);
+  out(`  [${label}] Codex process(es) found: ${lines.length}; with model_auto_compact_token_limit: ${withLimit.length}${val === '' ? '' : ' (=' + val + ')'}; fy compact-at -> ${cmd.code} ${(cmd.out + cmd.err).replace(/\s+/g, ' ').slice(0, 140)}`);
   if (lines.length === 0) out('    NOT LOOKED AT: no Codex process of this ferret was found in /proc');
 };
 const waitReply = async (id: string, mk: string): Promise<boolean> => { for (let i = 0; i < 90; i++) { if (fy(TREE, ['transcript', id, '--json', '--limit', '80']).out.includes(`REPLY(${mk})`)) return true; await sleep(1000); } return false; };
@@ -107,9 +107,9 @@ for (const [label, runtime] of [['WITH 250k (runtime cx-compact)', 'cx-compact']
   fy(TREE, ['send', id, `MK-D4${tag}c after restart`]); out(`  reply after restart: ${await waitReply(id, `MK-D4${tag}c`)}`); show('after Restart CLI', id);
 }
 // a per-ferret size at start (fy start --compact-at path = compactAt on POST /v1/ferrets) on the plain runtime
-out('\n=== D4 own size on the ferret (compactAt 300k on POST /v1/ferrets, runtime cx-host)');
+out('\n=== D4 own size on the ferret (compactAt 300000 on POST /v1/ferrets, runtime cx-host)');
 {
-  const r = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'codex', mode: 'auto', runtime: 'cx-host', name: 'D4own', prompt: 'MK-D4Oa hi', compactAt: '300k' });
+  const r = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'codex', mode: 'auto', runtime: 'cx-host', name: 'D4own', prompt: 'MK-D4Oa hi', compactAt: 300000 });
   out(`  start -> HTTP ${r.status} ${r.status >= 300 ? r.text.slice(0, 200) : ''}`);
   if (r.status < 300) { const id = String(r.json?.id); out(`  reply: ${await waitReply(id, 'MK-D4Oa')}`); show('own size, start', id); }
 }

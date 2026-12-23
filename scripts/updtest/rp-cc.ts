@@ -623,7 +623,8 @@ if (ROWS.includes('d3')) {
   const NP = 'https://api.flakehub.com/f/pinned/DeterminateSystems/nixpkgs-weekly/0.1.1139489%2Brev-a349d4b3ce421fa2a68b233bf13609665ebf0884/01a29c3d-cad1-7c41-99a9-b5800f7170fd/source.tar.gz';
   writeFileSync(join(flakeDir, 'flake.nix'), 'import-free: ');
   writeFileSync(join(flakeDir, 'flake.nix'), '{\n  inputs.nixpkgs.url = "' + NP + '";\n  outputs = { self, nixpkgs }: let pkgs = nixpkgs.legacyPackages.x86_64-linux; in { devShells.x86_64-linux.default = pkgs.mkShell { packages = [ pkgs.hello ]; }; };\n}\n');
-  const add = fy(TREE, ['shell', 'add', 'proj', '--flake', 'path:' + flakeDir, '--floating', '--yes']);
+  for (const g of [['init', '-q', '.'], ['add', '.'], ['-c', 'user.email=ut@example.test', '-c', 'user.name=ut', 'commit', '-q', '-m', 'init']]) Bun.spawnSync(['git', ...g], { cwd: flakeDir, stdout: 'ignore', stderr: 'ignore' });
+  const add = fy(TREE, ['shell', 'add', 'proj', '--flake', 'git+file://' + flakeDir, '--floating', '--yes']);
   out('  fy shell add proj --flake path:<made-up flake with hello> --floating -> ' + add.code + ' ' + (add.out + add.err).replace(/\s+/g, ' ').slice(0, 200));
   const bld = fy(TREE, ['shell', 'build', 'proj']);
   out('  fy shell build proj -> ' + bld.code + ' ' + (bld.out + bld.err).replace(/\s+/g, ' ').slice(0, 200));
