@@ -105,7 +105,10 @@ describe('everything found', () => {
       'kept in the Vault: agents use them, and nothing can fetch a value back out of the Vault',
     );
     expect(text(root, '[data-found-group="env"]')).toContain('ANTHROPIC_API_KEY');
-    expect(text(root, '[data-found-fixed="hooks"]')).toContain('Not imported: Ferretry doesn’t use hooks');
+    // A machine that does not send the list yet still says how many hooks it found, and never that Ferretry has no hooks.
+    expect(text(root, '[data-found-fixed="left-behind"]')).toContain('Not brought over: Hooks (');
+    expect(text(root, '[data-found-fixed="left-behind"]')).toContain('To use them, add a Hooks item');
+    expect(root.textContent).not.toContain('doesn’t use hooks');
     expect(text(root, '[data-found-fixed="project-instructions"]')).toContain('2 folders');
     expect(text(root, '[data-found-fixed="project-instructions"]')).toContain(
       'Stay in each project; agents read them there',
@@ -113,7 +116,7 @@ describe('everything found', () => {
     expect(text(root, '[data-found-fixed="conversations"]')).toContain(
       'already read automatically, one way. Nothing to import.',
     );
-    expect(root.querySelector('[data-found-fixed="hooks"] input')).toBeNull();
+    expect(root.querySelector('[data-found-fixed="left-behind"] input')).toBeNull();
     expect(text(root, '[data-import-count]')).toBe('Bringing 7 items.');
   });
 

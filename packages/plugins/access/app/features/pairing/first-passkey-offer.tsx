@@ -158,9 +158,9 @@ export function FirstPasskeyOffer({
       </p>
       <p className="m-0 text-balance text-meta leading-base text-muted" data-first-passkey-when="">
         {minutes === null
-          ? ''
-          : `This quick option stays open for about ${minutes <= 1 ? 'a minute' : `${minutes} minutes`}. `}
-        Skip it and you can add a passkey later in Settings.
+          ? 'You can also add one in Settings. '
+          : `You have about ${minutes <= 1 ? 'a minute' : `${minutes} minutes`} to add it, here or in Settings. `}
+        Later it needs one command at the machine first.
       </p>
       {/* The hint is a hint, not a label of the buttons: a clear gap (one row of its own) separates it from the answers. */}
       <ActionRow

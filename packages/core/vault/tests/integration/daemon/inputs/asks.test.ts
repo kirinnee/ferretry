@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
-import { StubAsksV2Store, withOneOff } from '@ferretry/core-asks/contract/v2/testing';
+import { checkNoticeWords, StubAsksV2Store, withOneOff } from '@ferretry/core-asks/contract/v2/testing';
 import {
   InputAgentNotifierAdapter,
   InputAsksAdapter,
@@ -46,9 +46,28 @@ describe('InputAsksAdapter', () => {
       about: { kind: 'ferret', ref: 'f1' },
       raisedBy: 'daemon',
       urgency: 2,
-      title: 'Type the value',
+      title: 'Input',
     });
     expect(full?.context).toContain('Value:');
+  });
+
+  it('words a long ask so the title and first line are short and the whole ask is in the details', async () => {
+    const { asks } = vaultAsks();
+    const adapter = new InputAsksAdapter(asks, { promptOf: async () => undefined });
+    const long = `Allow pasting sealed:vercel (40 characters from /home/owner/projects/${'a-very-long-folder-name/'.repeat(4)}.env) into a field on the-longest-site-name-in-the-world.example.com. You type nothing.`;
+    await adapter.raise('f1', card('request9', { title: 'Wants to paste a secure copy', ask: long }));
+    const [row] = (await asks.find({ type: ['input'], state: ['open'] })).rows;
+    const full = await asks.show(row?.id as never);
+    if (full === undefined) throw new Error('no ask');
+    checkNoticeWords({
+      title: full.title,
+      why: full.why,
+      ...(full.context === undefined ? {} : { context: full.context }),
+    });
+    expect(full.title).toBe('A ferret wants to paste a secure copy');
+    expect(full.why.length).toBeLessThanOrEqual(160);
+    // The target site and the source are never cut: the whole ask is the first line of the details.
+    expect(full.context?.split('\n')[0]).toBe(long);
   });
 
   it('a retry of the same raise is a replay, not a second ask', async () => {
@@ -192,7 +211,7 @@ describe('InputAsksAdapter: the request’s own small topic and agenda (D19)', (
     const adapter = new InputAsksAdapter(view, { promptOf: async () => undefined });
     expect(await adapter.raise('f1', card('request1', { blocking: false }))).toEqual({ ok: true, id: 'A1' });
     expect(made).toMatchObject([
-      { key: 'vault.input:request1', title: 'Type the value', premise: 'Type the value', urgency: 1 },
+      { key: 'vault.input:request1', title: 'Input', premise: 'Type the value', urgency: 1 },
     ]);
     expect((made[0] as { context: string }).context).toContain('Value:');
     expect((made[0] as { after: string }).after).toContain('type the value in the input');

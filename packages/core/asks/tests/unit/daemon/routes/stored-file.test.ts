@@ -107,12 +107,11 @@ describe('a file written by the program of today', () => {
     expect(done.status).toBe(200);
     const item = (await rig.service().show('A1' as never)) as unknown as {
       why: string;
-      finished?: { answered: boolean };
       state: string;
     };
     expect(item.state).toBe('open');
     expect(item.why).toContain('You chose Home server');
-    expect(item.finished).toEqual({ answered: true });
+    expect(await rig.service().finishedAmong(['A1', 'A2'] as never)).toEqual(['A1'] as never);
     expect(await type('A1')).toBe('notice');
   });
 
@@ -177,5 +176,22 @@ describe('a file written by the program of today', () => {
     });
     expect(stale.status).toBe(400);
     expect(JSON.stringify(stale.body)).toContain('--still-true');
+    // Naming what it kept lets the rewrite through, and the stored object really changes.
+    const written = await topics({
+      method: 'PUT',
+      path: '/v1/agendas/A10',
+      query: [],
+      headers: agentIn(F) as never,
+      body: JSON.stringify({
+        etag: agenda.etag,
+        agenda: body,
+        stillTrue: ['whereWeAre'],
+      }),
+    });
+    expect([written.status, written.status === 200 ? '' : JSON.stringify(written.body)].join(' ')).toMatch(/^200 /u);
+    const after = jsonBody(await topics({ method: 'GET', path: '/v1/agendas/A10', query: [], headers: human })) as {
+      agenda: { premise: string };
+    };
+    expect(after.agenda.premise).toBe('The seeds are still here.');
   });
 });

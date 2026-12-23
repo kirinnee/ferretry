@@ -8,12 +8,15 @@ export function AskHead({
   title,
   closeLabel,
   onClose,
+  tools,
   children,
 }: {
   readonly title: string;
   /** What the X is called to a screen reader: where it goes. */
   readonly closeLabel: string;
   readonly onClose: () => void;
+  /** The clock and "…", before the X. */
+  readonly tools?: ReactNode;
   readonly children?: ReactNode;
 }) {
   // Cut only past two lines: a tap shows the rest (a phone has no hover), and the whole title is always what is read aloud.
@@ -32,6 +35,7 @@ export function AskHead({
             {title}
           </button>
         </h1>
+        {tools}
         <Button
           aria-label={closeLabel}
           className="fy-ask-head__close"

@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
+import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import type { TaskId } from '@ferretry/plugin-board/contract';
 import { MAX_AGENDA_DETAIL_LENGTH } from '../../daemon/lib/protocol.ts';
 import { MAX_LISTED_ORPHANS, orphanItem } from '../../daemon/lib/orphan-item.ts';
@@ -24,9 +25,18 @@ describe('the orphaned cards item', () => {
 
     // Assert
     should(one?.subject).equal('A task has nobody working on it');
-    should(one?.why).containEql('This one was handed');
+    should(one?.why).equal('Nothing happens to it until you act: its ferret has finished.');
     should(three?.subject).equal('3 tasks have nobody working on them');
-    should(three?.why).containEql('These were handed');
+    should(three?.why).equal('Nothing happens to them until you act: their ferrets have finished.');
+    should(three?.howToResolve).containEql('A task only moves when a ferret works on it.');
+    for (const item of [one, three])
+      if (item !== undefined)
+        checkNoticeWords({
+          title: item.subject,
+          why: item.why,
+          context: item.context,
+          howToResolve: item.howToResolve,
+        });
     should(three?.why).not.containEql('nothing under it is alive');
     should(three?.howToResolve).containEql('start a ferret on it');
     should(three?.context).equal([1, 2, 3].map(n => `- ${task(n).line}`).join('\n'));
