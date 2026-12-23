@@ -32,11 +32,18 @@ import { AGENDA_CONVERSATION_SLOT, type AgendaConversationSlotProps } from '../.
 import { useAgendaReferenceFacts } from '../../hooks/use-agenda-reference-facts.ts';
 import { useAsk } from '../../hooks/use-ask.ts';
 import { useAskTabs } from '../../hooks/use-ask-tabs.ts';
-import { keepText, useKept } from '../../hooks/use-kept.ts';
+import { useKept } from '../../hooks/use-kept.ts';
 import { agendaReferenceSurface } from '../../lib/agenda-references.ts';
 import { type AgendaRound, type AgendaRoundReply, answerAgendaRound } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
-import { type AskAnswer, askAnswers, descriptionTextTarget, skipBody, snoozeBody } from '../../lib/ask-answer.ts';
+import {
+  type AnswerBody,
+  type AskAnswer,
+  askAnswers,
+  descriptionTextTarget,
+  skipBody,
+  snoozeBody,
+} from '../../lib/ask-answer.ts';
 import { askAge, pacificMoment } from '../../lib/ask-time.ts';
 import {
   aboutOf,
@@ -84,6 +91,9 @@ type Phase =
 
 const wordsOf = (failure: unknown): string =>
   failure instanceof Error && failure.message !== '' ? failure.message : 'The machine did not take that answer.';
+
+/** Whether an answer body carries the version it answers: the machine refuses a held answer when the item has changed. */
+const isVersioned = (body: AnswerBody): boolean => 'askVersion' in body && typeof body.askVersion === 'number';
 
 export interface AskPageProps {
   readonly runtime: AgendaRuntime;
@@ -222,8 +232,11 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
   const asking = draftIs === 'question';
   /** The pick that waits because words are typed: a round's reply is a pick and nothing else, and nothing typed is left behind unsaid. */
   const [heldPick, setHeldPick] = useState<{ readonly etag: string; readonly reply: AgendaRoundReply } | null>(null);
+  /** What the composer holds right now, as it last said: the deck swipes a card only with nothing in it. */
+  const [typedWords, setTypedWords] = useState('');
   const onDraft = useCallback(
     (typed: string): void => {
+      setTypedWords(typed);
       // Once asked, still a question with the quote taken out of it: until it is sent (the box empties) or the owner says otherwise.
       setDraftIs(held => (typed.trim() === '' ? '' : held === '' && quotesPart(typed) ? 'question' : held));
       // Other words, other question: a pick held back for the last ones is pressed again.
@@ -245,35 +258,32 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
   /** Sort quickly: whether an answer on this card goes into the deck's undo window, and whether the last press was held. */
   const mayHold = useRef(false);
   const heldNow = useRef(false);
+  /** Set at the FIRST accepted hold, before the card moves: a second press in the same frame is nothing (state would still say idle). */
+  const lockedHold = useRef(false);
   /**
-   * HOLD AN ANSWER in the deck's undo window instead of sending it. The words typed with it leave the message box NOW (the composer is
-   * gone when the card is), and come back through `restore` on Undo, on a refusal and when nobody knows whether it arrived.
+   * HOLD AN ANSWER in the deck's undo window instead of sending it. Only a card whose message box is EMPTY is ever held, so a held
+   * answer carries no words and there is nothing to give back.
    */
-  const holdIt = (seam: AskDeckSeam, send: () => Promise<SendOutcome>, said: string): void => {
-    const box = composer();
-    if (said !== '' && box?.draft().trim() === said) box.replaceDraft('', { focus: false });
-    setText(typed => (typed.trim() === said ? '' : typed));
-    setDraftIs(() => '');
+  const holdIt = (seam: AskDeckSeam, send: (stored: () => void) => Promise<SendOutcome>): void => {
+    if (lockedHold.current) return;
+    lockedHold.current = true;
     setHint(null);
     heldNow.current = true;
-    seam.hold(id, {
-      sentence: `Sent: ${seam.where}`,
-      send,
-      restore: () => {
-        if (said !== '') keepText(runtime.store, `${daemon}/${id}/words`, said);
-        keepText(runtime.store, `${daemon}/${id}/draft`, '');
-      },
-    });
+    seam.hold(id, { sentence: `Sent: ${seam.where}`, send, restore: () => undefined });
   };
 
   /** Set the moment a press starts, so a second press in the same frame (before the page redraws) sends nothing. */
   const giving = useRef(false);
   const give = async (key: string, body: ReturnType<AskAnswer['body']>, said = ''): Promise<void> => {
     if (subject === undefined || giving.current) return;
-    if (deck !== undefined && mayHold.current) {
-      holdIt(deck, () => runtime.answers.give(daemon, subject, body), said);
+    // Held only with nothing typed, and only an answer the machine can refuse if the item changed meanwhile (it carries the version).
+    if (deck !== undefined && mayHold.current && said === '' && isVersioned(body)) {
+      holdIt(deck, stored => runtime.answers.give(daemon, subject, body, stored));
       return;
     }
+    if (lockedHold.current) return;
+    deck?.flush();
+    deck?.onSending(id);
     giving.current = true;
     setHint(null);
     setPressed(key);
@@ -288,6 +298,7 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
       reload();
       deck?.onSent(id);
     } catch (failure) {
+      deck?.onRefused(id);
       setPhase({ kind: 'refused', message: wordsOf(failure) });
       // A changed ask is a usual reason for a refusal: what is on screen is read afresh.
       reload();
@@ -322,10 +333,13 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
       return;
     }
     setHeldPick(null);
-    if (deck !== undefined && mayHold.current) {
-      holdIt(deck, () => answerAgendaRound(runtime.client, held, reply).then((): SendOutcome => 'sent'), '');
+    if (deck !== undefined && mayHold.current && words() === '') {
+      holdIt(deck, () => answerAgendaRound(runtime.client, held, reply).then((): SendOutcome => 'sent'));
       return;
     }
+    if (lockedHold.current) return;
+    deck?.flush();
+    deck?.onSending(id);
     giving.current = true;
     setHint(null);
     setPressed(reply.type === 'choice' ? reply.choice : reply.type);
@@ -337,6 +351,7 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
       deck?.onSent(id);
       setRoundTurn(turn => turn + 1);
     } catch (failure) {
+      deck?.onRefused(id);
       // Nothing is in flight any more: the same button can be pressed again, and the round is read afresh (a stale etag is why a reply is refused).
       setPressed(null);
       setPhase({ kind: 'refused', message: wordsOf(failure) });
@@ -426,20 +441,33 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
     deck === undefined
       ? undefined
       : {
-          ask: shown === undefined ? undefined : { type: shown.type, state: shown.state },
+          ask: shown === undefined ? undefined : { type: shown.type, state: shown.state, raisedBy: shown.raisedBy },
+          fromFerret: subject.from !== undefined,
           notesReady: tabs.state === 'ready' || tabs.state === 'none',
-          // Nothing is swiped while an answer is on its way, a pick waits for the words in the box, or a round is not open.
+          // Nothing in the box: no words (typed here or kept), no file, no place, no quote.
+          boxEmpty:
+            typedWords.trim() === '' &&
+            text.trim() === '' &&
+            (composer()?.draft().trim() ?? '') === '' &&
+            composer()?.holdsMore?.() !== true,
+          // Nothing is swiped while an answer is on its way or a pick waits.
           answers:
             !sendable || heldPick !== null
               ? []
-              : choices.map(choice => ({
-                  key: choice.key,
-                  label: choice.label,
-                  needsText: answers.find(answer => answer.key === choice.key)?.needsText ?? false,
-                })),
+              : choices.map(choice => {
+                  const plain = answers.find(answer => answer.key === choice.key);
+                  return {
+                    key: choice.key,
+                    label: choice.label,
+                    needsText: plain?.needsText ?? false,
+                    // A round answers under its etag; a plain answer only if its body carries the ask's version.
+                    guarded: plain === undefined ? readyRound !== undefined : isVersioned(plain.body('')),
+                  };
+                }),
           ownedByPlugin: owned,
           round: readyRound,
           asking,
+          version: `${shown?.version ?? ''}:${readyRound?.etag ?? ''}`,
         };
   const deckKind = deckFacts === undefined ? 'none' : swipeKind(deckFacts);
   mayHold.current = deckKind !== 'none';
@@ -614,7 +642,7 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
                 label="Background"
                 onAsk={onAsk}
                 part="background"
-                shut={isLong(background)}
+                shut={deck !== undefined || isLong(background)}
                 text={background}
               />
             )}
@@ -733,10 +761,15 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
           choices={choices}
           deck={deck}
           facts={deckFacts}
-          giving={giving}
           heldNow={heldNow}
           id={id}
-          mayHold={mayHold}
+          ready={() =>
+            mayHold.current &&
+            !giving.current &&
+            !lockedHold.current &&
+            words() === '' &&
+            composer()?.holdsMore?.() !== true
+          }
         />
       ) : null}
       {drawsComposer && slot !== undefined ? (
