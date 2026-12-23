@@ -303,7 +303,7 @@
 }
 
 /* THE EDGE, for any box: `class="pp-edge"` (`--pp-fill`, the paper colour, is a token with its own default in base-style.css: set it from any rule of your own). The edge lies INSIDE the box (a transparent
-   border of the box's own width, strips drawn from the border-box edge), so nothing moves and no outer room is needed. The paper covers the padding box and lies over the strokes, so of the 3px stroke only the width of the box's own border shows (1px today). The edge sets no box-shadow: a control's focus ring is one. */
+   border of the box's own width, strips drawn from the border-box edge), so nothing moves and no outer room is needed. The paper covers the padding box and lies over the strokes, so of the 3px stroke only the width of the box's own border shows: a box that takes the whole brush (the message box, the code box) sets its border to `--pp-ew` and gives the same width back from its padding; any other box shows 1px until it does (a box with no padding of its own cannot give the width back without moving what is inside). The edge sets no box-shadow: a control's focus ring is one. */
 [data-style='paint']
 :is(.pp-edge, .kt-groupcard, .fy-dialog__panel, .fy-composer-row, .code-block, .kt-bubble):where(
   :not([data-swatch]:not([data-style='paint']) *)
@@ -371,6 +371,18 @@
 }
 [data-style='paint'] .code-block:where(:not([data-swatch]:not([data-style='paint']) *)) {
   --pp-fill: linear-gradient(var(--code-bg), var(--code-bg));
+}
+/* The code box shows the whole brush edge too: its border takes the edge's width and the code's padding (and the language label's place) gives the same width back, so the box is as big as before and the code does not move. The hypermedia theme sets the box's border width on `.fy-hm .dh-doc .code-block`, hence the longer selector. */
+[data-style='paint'] .fy-hm .dh-doc .code-block:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  --pp-d: calc(var(--pp-ew) - var(--hm-stroke, 1px));
+  border-width: var(--pp-ew);
+}
+[data-style='paint'] .fy-hm .dh-doc .code-block .ch-pre:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  padding: calc(14px - (var(--pp-ew) - var(--hm-stroke, 1px))) calc(16px - (var(--pp-ew) - var(--hm-stroke, 1px)));
+}
+[data-style='paint'] .fy-hm .dh-doc .code-block .code-lang:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  right: calc(10px - (var(--pp-ew) - var(--hm-stroke, 1px)));
+  top: calc(6px - (var(--pp-ew) - var(--hm-stroke, 1px)));
 }
 [data-style='paint'] .kt-bubble:where(:not([data-swatch]:not([data-style='paint']) *)) {
   --pp-fill: linear-gradient(var(--user-bg), var(--user-bg));
@@ -616,6 +628,17 @@
   [data-style='paint'] .fy-composer-row:focus-within:where(:not([data-swatch]:not([data-style='paint']) *)) {
     border-color: var(--focus-color, var(--accent, var(--fy-accent)));
     background: var(--pp-fill);
+  }
+  /* the code box: its own border width and padding back (the longer selector above would win otherwise) */
+  [data-style='paint'] .fy-hm .dh-doc .code-block:where(:not([data-swatch]:not([data-style='paint']) *)) {
+    border-width: var(--hm-stroke, 1px);
+  }
+  [data-style='paint'] .fy-hm .dh-doc .code-block .ch-pre:where(:not([data-swatch]:not([data-style='paint']) *)) {
+    padding: 14px 16px;
+  }
+  [data-style='paint'] .fy-hm .dh-doc .code-block .code-lang:where(:not([data-swatch]:not([data-style='paint']) *)) {
+    right: 10px;
+    top: 6px;
   }
 }
 
