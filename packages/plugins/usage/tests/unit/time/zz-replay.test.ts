@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { TimeKind } from '../../../contract/index.ts';
-import { foldLane, refoldLane, type Span } from '../../../daemon/lib/time/spans.ts';
+import { foldLane, newestOf, refoldLane, type Span } from '../../../daemon/lib/time/spans.ts';
 import { seeded } from './old/random.ts';
 
 const KINDS = ['model', 'command', 'build', 'ci', 'sleep', 'ferret', 'you', 'idle', 'none'] as TimeKind[];
@@ -45,7 +45,7 @@ test('the newest span grows: the replay is the full fold, or says it cannot be',
     for (const grow of [0, 1, 1_000, 600_000, 86_400_000, 40 * 86_400_000, -1]) {
       const next: Span = { ...end, to: Math.max(end.from + 1, end.to + grow) };
       const input = [...spans.slice(0, -1), next];
-      const again = refoldLane(memo, input);
+      const again = refoldLane(memo, newestOf(input));
       if (again === undefined) refolded += 1;
       else {
         replayed += 1;
@@ -53,7 +53,7 @@ test('the newest span grows: the replay is the full fold, or says it cannot be',
         expect(JSON.stringify(again.spans)).toBe(JSON.stringify(foldLane(input, cap)?.spans));
         // a lane that was replayed is replayed again from the same rounds
         const later = [...spans.slice(0, -1), { ...next, to: next.to + 1_000 }];
-        const twice = refoldLane(again, later);
+        const twice = refoldLane(again, newestOf(later));
         if (twice !== undefined) expect(JSON.stringify(twice.spans)).toBe(JSON.stringify(foldLane(later, cap)?.spans));
       }
     }

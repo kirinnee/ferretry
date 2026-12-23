@@ -7,7 +7,7 @@ import { isQuestionTool } from '../context/tool-kind.ts';
 import { ownRun } from '../run-rule.ts';
 import { type Breakdown, addStretch } from './breakdown.ts';
 import { copyRuns, emptyRuns, recordRun, type RunsFold } from './calls.ts';
-import { boundSpans, isWaitingKind, type Span } from './spans.ts';
+import { boundSpans, isWaitingKind, MAX_SPANS, type Span } from './spans.ts';
 
 /**
  * ONE FERRET'S TIME, FOLDED FROM CONVERSATION'S EVENTS, a page at a time, resumable from a byte offset like Context's fold.
@@ -664,10 +664,13 @@ export function foldTime(fold: TimeFold, events: readonly ContextEvent[]): void 
  * COPY ON WRITE: only what carrying it to the end writes to is copied (the span list and its last span, the totals, the cells,
  * the longest and the closed rows, and the runs only when a call or a command is still open); the rest is shared with the
  * original, so a reader of the copy never changes it. The answer reads the copy and builds its own objects.
+ *
+ * `newestOnly`: the copy's `spans` holds only the newest span (and what is written after it) instead of all of them, for a reader
+ * that keeps the rest as it was (Pack's running lanes). A fold at the span limit is copied whole, as it is cut when a span is added.
  */
-export function finishedTime(fold: TimeFold, now: number | undefined, working: boolean): TimeFold {
+export function finishedTime(fold: TimeFold, now: number | undefined, working: boolean, newestOnly = false): TimeFold {
   if (fold.clock === undefined || fold.cursor === undefined) return { ...fold };
-  const spans = [...fold.spans];
+  const spans = newestOnly && fold.spans.length < MAX_SPANS ? fold.spans.slice(-1) : [...fold.spans];
   const newest = spans.at(-1);
   if (newest !== undefined) spans[spans.length - 1] = { ...newest };
   const copy: TimeFold = {

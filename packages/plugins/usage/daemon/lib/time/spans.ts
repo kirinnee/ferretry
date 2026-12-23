@@ -229,16 +229,23 @@ export function foldLane(spans: readonly Span[], cap: number): LaneFold | undefi
   };
 }
 
+/** How many spans there are, the one before the newest and the newest: all {@link refoldLane} looks at. */
+export const newestOf = (spans: readonly Span[]) => ({ length: spans.length, before: spans.at(-2), end: spans.at(-1) });
+
 /**
- * The same lane folded again from `spans`, when they are those it was folded from except that the newest one grew: its rounds are
+ * The same lane folded again, when its spans are those it was folded from except that the newest one grew (`now`: how many there
+ * are, the one before the newest, and the newest): its rounds are
  * replayed ({@link replayEnd}) instead of folding every span. `undefined` when that is not provably the same fold (fold again).
  */
-export function refoldLane(from: LaneFold, spans: readonly Span[]): LaneFold | undefined {
-  const end = spans.at(-1);
+export function refoldLane(
+  from: LaneFold,
+  now: { readonly length: number; readonly before: Span | undefined; readonly end: Span | undefined },
+): LaneFold | undefined {
+  const { end } = now;
   if (
     end === undefined ||
-    from.length !== spans.length ||
-    !sameSpan(from.before, spans.at(-2)) ||
+    from.length !== now.length ||
+    !sameSpan(from.before, now.before) ||
     end.kind !== from.end.kind ||
     end.waiting !== from.end.waiting ||
     end.from !== from.end.from ||

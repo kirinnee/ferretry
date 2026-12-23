@@ -16,7 +16,7 @@ import { breakdownRows } from './breakdown.ts';
 import type { CostRead } from './assemble.ts';
 import type { TimeAnalyzer } from './analyzer.ts';
 import { finishedTime, foldState, splitTotalKey, type TimeFold } from './fold.ts';
-import { failuresOf, foldLane, type LaneFold, refoldLane, type Span } from './spans.ts';
+import { failuresOf, foldLane, type LaneFold, MAX_SPANS, newestOf, refoldLane, type Span } from './spans.ts';
 
 /**
  * THE PACK TIMELINE: a lead and everything under it, one lane per ferret. Each lane is the ferret's own Time fold (the very read
@@ -400,28 +400,40 @@ export class TimePackAnalyzer {
     ferret: string,
     key: string,
     fold: TimeFold,
-    spans: readonly Span[],
+    tail: readonly Span[],
     pieces: number,
   ): { spans: readonly Span[]; shown: readonly Span[] | undefined } {
     const cap = TIME_PACK_LIMITS.lanePieces;
     const state = foldState(fold);
     const memo = this.#cache.memo(ferret, key, state);
-    let lane = memo === undefined ? undefined : refoldLane(memo.lane, spans);
+    // `tail` is the newest span and what was written after it, or all the spans (see finishedTime's `newestOnly`).
+    const partial = tail !== fold.spans && fold.spans.length < MAX_SPANS;
+    const head = partial ? Math.max(0, fold.spans.length - 1) : 0;
+    const count = head + tail.length;
+    let lane =
+      memo === undefined
+        ? undefined
+        : refoldLane(memo.lane, {
+            length: count,
+            before: tail.length >= 2 ? tail.at(-2) : partial ? fold.spans.at(-2) : undefined,
+            end: tail.at(-1),
+          });
     const replayed = lane !== undefined;
     if (lane === undefined) {
       this.#folded += 1;
-      lane = foldLane(spans, cap);
+      lane = foldLane(partial ? [...fold.spans.slice(0, head), ...tail] : tail, cap);
     }
     if (lane === undefined) return { spans: [], shown: undefined };
     let shown: LaneFold | undefined;
     let reused = memo?.shown === undefined;
     if (lane.spans.length > pieces) {
-      const again = replayed && memo?.shown?.pieces === pieces ? refoldLane(memo.shown.fold, lane.spans) : undefined;
+      const again =
+        replayed && memo?.shown?.pieces === pieces ? refoldLane(memo.shown.fold, newestOf(lane.spans)) : undefined;
       reused = again !== undefined;
       shown = again ?? foldLane(lane.spans, pieces);
     }
     // A look that only replayed keeps what it replayed from: those rounds stay valid for any later end of the newest span.
-    if (spans.length > cap && !(replayed && reused))
+    if (count > cap && !(replayed && reused))
       this.#cache.remember(ferret, {
         key,
         state,
@@ -477,6 +489,7 @@ export class TimePackAnalyzer {
         advanced.fold,
         live ? now : undefined,
         member.state === 'working' || member.state === 'starting',
+        true,
       );
       if (fold.startedAt === undefined || fold.clock === undefined)
         return { status: advanced.status === 'read' ? 'read' : 'unread', live, lane: undefined };
