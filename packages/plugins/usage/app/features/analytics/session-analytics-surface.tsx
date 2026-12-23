@@ -173,8 +173,12 @@ const ferretStateOf = async (client: UsageClient, ferretId: string): Promise<'ru
 /** The daemon's word for a cost it could not state because the transcript was not read to its end. */
 const NOT_READ_GAP = 'transcript_incomplete';
 
-/** A finished helper leaves the registry's list this long after it ended, and only then can the cost route miss it. */
-const ARCHIVE_AFTER_MS = 72 * 60 * 60 * 1000;
+/**
+ * A finished helper leaves the registry's list some time after it ended (72 hours unless the owner set `archiveAfter` in retention.yaml;
+ * 1 hour is the least a setting may be), and only then can the cost route miss it. A ferret not known to be younger than that
+ * may have archived helpers.
+ */
+const ARCHIVE_LEAST_MS = 60 * 60 * 1000;
 
 /** Machines whose daemon refused the `running` question (an old one): not asked again for the life of this page. */
 const refusesRunning = new Set<string>();
@@ -189,8 +193,11 @@ const readMoney = async (client: UsageClient, ferretId: string) => {
   }
 };
 
-const startedLongAgo = (row: AnalyticsRawSession): boolean =>
-  browserClock.now().getTime() - Date.parse(row.createdAt) > ARCHIVE_AFTER_MS;
+const startedLongAgo = (row: AnalyticsRawSession | undefined): boolean => {
+  if (row === undefined || row.createdAt === null) return true;
+  const started = Date.parse(row.createdAt);
+  return Number.isNaN(started) || browserClock.now().getTime() - started > ARCHIVE_LEAST_MS;
+};
 
 const rawRows = (response: AnalyticsResponse): readonly AnalyticsRawSession[] =>
   response.kind === 'raw' ? response.results : [];
@@ -395,7 +402,7 @@ function SessionCostBody({
         cost: shown === undefined ? undefined : sessionCost(shown, [], false),
         money,
         live: money.running || shown?.state === 'running',
-        mayHaveArchived: shown !== undefined && startedLongAgo(shown),
+        mayHaveArchived: startedLongAgo(shown),
       } as const;
       lastReady.current = ready;
       return ready;

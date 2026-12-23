@@ -612,7 +612,7 @@ describe('SessionAnalyticsSurface', () => {
       expect(page.calls.filter(call => call.route === COST).map(call => call.query)).toEqual([{ under: 'root' }]);
     });
 
-    it('says helpers archived earlier are not counted only for a ferret that started more than 72 hours ago', async () => {
+    it('says helpers archived earlier are not counted only for a ferret that may be older than the shortest archive setting (1 hour), and whenever its start is not known', async () => {
       const old = live({ row: RUNNING_ROW, members: [ROOT_WORKING] });
       await settle();
       expect(text(old.renderer)).toContain('Helpers archived earlier are not counted here.');
@@ -621,11 +621,18 @@ describe('SessionAnalyticsSurface', () => {
         tree: null,
         state: 'running',
         equivalentApiCostUsdMicros: null,
-        createdAt: new Date(Date.now() - 3_600_000).toISOString(),
+        createdAt: new Date(Date.now() - 600_000).toISOString(),
       });
       const fresh = live({ row: young, members: [ROOT_WORKING] });
       await settle();
       expect(text(fresh.renderer)).not.toContain('archived earlier');
+      // Its start is not known (no start on the row): the sentence is said.
+      const unknown = live({
+        row: rawRow({ id: 'root', tree: null, state: 'running', createdAt: null }),
+        members: [ROOT_WORKING],
+      });
+      await settle();
+      expect(text(unknown.renderer)).toContain('archived earlier');
     });
 
     it('says AT LEAST when a child has no figure yet, and when a call had no price, running or not', async () => {
