@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -275,5 +275,11 @@ describe('the order', () => {
     expect(a.dir).not.toBe(b.dir);
     expect(readdirSync(root).length).toBe(2);
     expect(a.verdict.ok && b.verdict.ok).toBe(true);
+  });
+});
+
+describe('ready.sh is a file a server can run', () => {
+  test('it carries the executable bit, so a run that names scripts/ci/ready.sh starts', () => {
+    expect(statSync(join(import.meta.dir, 'ready.sh')).mode & 0o111).not.toBe(0);
   });
 });
