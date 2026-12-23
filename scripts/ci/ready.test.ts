@@ -338,7 +338,7 @@ describe('tsc leads, and says what it waited for', () => {
       ],
       { serial: true, load: () => 7.5 },
     );
-    expect(said.filter(line => line.startsWith('▶️')).map(line => line.split(' ')[1])).toEqual([
+    expect(said.filter(line => line.startsWith('▶️')).map(line => /▶️\s+(\w+)/u.exec(line)?.[1])).toEqual([
       'preflight',
       'tsc',
       'knip',
