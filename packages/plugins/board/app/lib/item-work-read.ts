@@ -63,18 +63,36 @@ export const browserKeeper = (): ReadKeeper | null => {
   }
 };
 
-/** Puts `key` last in the list of kept tasks and lets go of the oldest copies beyond {@link KEPT}. */
-const keep = (keeper: ReadKeeper, key: string): void => {
-  let list: string[] = [];
+interface Index {
+  readonly list: readonly string[];
+  /** A copy was ever let go (or the list cannot be read): "never read here" can no longer be told from "read, then dropped". */
+  readonly dropped: boolean;
+}
+
+const indexOf = (keeper: ReadKeeper): Index => {
+  let raw: string | null = null;
   try {
-    const parsed: unknown = JSON.parse(keeper.getItem(INDEX) ?? '[]');
-    list = Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : [];
+    raw = keeper.getItem(INDEX);
   } catch {
-    list = [];
+    return { list: [], dropped: true };
   }
-  list = [...list.filter(item => item !== key), key];
-  for (const old of list.slice(0, Math.max(0, list.length - KEPT))) keeper.removeItem(old);
-  keeper.setItem(INDEX, JSON.stringify(list.slice(-KEPT)));
+  if (raw === null) return { list: [], dropped: false };
+  try {
+    const parsed = JSON.parse(raw) as { list?: unknown; dropped?: unknown } | null;
+    const list = Array.isArray(parsed?.list) ? parsed.list.filter((item): item is string => typeof item === 'string') : null;
+    return list === null ? { list: [], dropped: true } : { list, dropped: parsed?.dropped === true };
+  } catch {
+    return { list: [], dropped: true };
+  }
+};
+
+/** Puts `key` last in the list of kept tasks and lets go of the oldest copies beyond {@link KEPT}, remembering that some were let go. */
+const keep = (keeper: ReadKeeper, key: string): void => {
+  const known = indexOf(keeper);
+  const list = [...known.list.filter(item => item !== key), key];
+  const over = list.slice(0, Math.max(0, list.length - KEPT));
+  for (const old of over) keeper.removeItem(old);
+  keeper.setItem(INDEX, JSON.stringify({ list: list.slice(-KEPT), dropped: known.dropped || over.length > 0 }));
 };
 
 /**
@@ -117,12 +135,16 @@ export const noteRead = (
   }
   // An older version than the one already read (a spec that went back) says nothing and overwrites nothing.
   if (entry !== null && entry.read.version > read.version) return NONE;
+  // "First time" is said only when it is KNOWN: once a copy was let go (or the list cannot be read), a task with no copy may have been read.
+  const mayHaveBeenRead = entry === null && indexOf(keeper).dropped;
   const next: Entry = { read, before: entry === null ? null : entry.read };
   try {
     keeper.setItem(key, JSON.stringify(next));
     keep(keeper, key);
   } catch {
-    // A full or refused store only costs the comparison next time.
+    // A full or refused store keeps nothing, so nothing is said about earlier reads ("first time" would not be known to be true).
+    return NONE;
   }
-  return entry === null ? { kind: 'first' } : { kind: 'newer', before: entry.read };
+  if (entry === null) return mayHaveBeenRead ? NONE : { kind: 'first' };
+  return { kind: 'newer', before: entry.read };
 };

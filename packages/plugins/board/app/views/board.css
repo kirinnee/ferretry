@@ -1600,6 +1600,14 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* The tag is as wide as its word, not as the section, and "Read version" is a button a thumb can see. */
+.fy-item-work__section > .kt-badge {
+  align-self: flex-start;
+}
+.fy-item-work__newer .kt-btn {
+  border: 1px solid currentColor;
+  background: var(--accent-soft);
+}
 .fy-item-work__section[data-change='new'],
 .fy-item-work__section[data-change='changed'] {
   padding: var(--gap-xs) var(--gap-sm);

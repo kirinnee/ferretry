@@ -82,16 +82,30 @@ const keeper = (): ReadKeeper & { readonly map: Map<string, string> } => {
 };
 
 describe('the title', () => {
-  it('is left out of every place when there is exactly one, so a new title does not make every section new', () => {
-    const diff = diffSections('# Kettle\n\nBoils.\n\n## Lid\n\nRound.\n', '# Pot\n\nBoils.\n\n## Lid\n\nRound.\n');
-    expect(diff.sections.every(section => section.change === 'same')).toBe(true);
+  it('is left out of every place when there is exactly one, so a new title does not make every section new, but it is still a change', () => {
+    const diff = diffSections('# Keep the old button\n\nBoils.\n\n## Lid\n\nRound.\n', '# Remove the old button\n\nBoils.\n\n## Lid\n\nRound.\n');
+    // The title's section holds the words under it, so there are two sections: the title (changed) and Lid.
+    expect(diff.sections.map(section => section.change)).toEqual(['changed', 'same']);
+    expect(diff.removed).toEqual([]);
+  });
+  it('decides "exactly one title" for both texts together: a second title on one side only changes nothing else', () => {
+    const was = '# Kettle\n\nBoils.\n\n## Lid\n\nRound.\n';
+    const diff = diffSections(was, `${was}\n# Notes\n\nWords.\n`);
+    expect(diff.sections.map(section => [section.heading, section.change])).toEqual([
+      ['Kettle', 'same'],
+      ['Lid', 'same'],
+      ['Notes', 'new'],
+    ]);
     expect(diff.removed).toEqual([]);
   });
   it('keeps two titles in the path, so the sections under them stay apart', () => {
     const was = '# A\n\n## Files\n\nx\n\n# B\n\n## Files\n\ny\n';
-    expect(
-      diffSections(was, '# A\n\n## Files\n\ny\n\n# B\n\n## Files\n\ny\n').sections.map(section => section.change),
-    ).toEqual(['same', 'changed', 'same', 'same']);
+    expect(diffSections(was, '# A\n\n## Files\n\ny\n\n# B\n\n## Files\n\ny\n').sections.map(section => section.change)).toEqual([
+      'same',
+      'changed',
+      'same',
+      'same',
+    ]);
   });
 });
 
@@ -150,6 +164,17 @@ describe('noteRead', () => {
     expect(store.map.has('fy:board:item-work-spec:d1:F0')).toBe(true);
     expect(store.map.has('fy:board:item-work-spec:d1:F1')).toBe(false);
   });
+  it('says "first" only when it is known: after a copy was let go, a task with no copy says nothing', () => {
+    const store = keeper();
+    for (let task = 0; task < KEPT + 1; task += 1) noteRead(store, 'd1', `F${task}`, { version: 1, markdown: 'a' });
+    expect(noteRead(store, 'd1', 'F0', { version: 1, markdown: 'a' })).toEqual({ kind: 'none' });
+    expect(noteRead(store, 'd1', 'FNEWER', { version: 1, markdown: 'a' })).toEqual({ kind: 'none' });
+  });
+  it('says nothing about a list it cannot read', () => {
+    const store = keeper();
+    store.map.set('fy:board:item-work-index', '{not json');
+    expect(noteRead(store, 'd1', 'F1', { version: 1, markdown: 'a' })).toEqual({ kind: 'none' });
+  });
   it('costs only the comparison when the store refuses a write', () => {
     const refusing: ReadKeeper = {
       getItem: () => null,
@@ -158,6 +183,6 @@ describe('noteRead', () => {
       },
       removeItem: () => undefined,
     };
-    expect(noteRead(refusing, 'd1', 'F1', { version: 1, markdown: 'a' })).toEqual({ kind: 'first' });
+    expect(noteRead(refusing, 'd1', 'F1', { version: 1, markdown: 'a' })).toEqual({ kind: 'none' });
   });
 });
