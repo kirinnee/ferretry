@@ -375,6 +375,77 @@ describe('a call that opens the way to the machine', () => {
     client.stop();
   });
 
+  /** A machine whose plugin list needs the introduction first; when that fails the list goes the other way, or fails too. */
+  const introduced = (
+    offer: () => TransportAnswer,
+    other: boolean,
+    options: Partial<ConstructorParameters<typeof DaemonClient>[0]> = {},
+  ) => {
+    const offers: number[] = [];
+    let client: DaemonClient;
+    const transport = new FakeTransport(async (request: TransportRequest) => {
+      if (request.path === '/v1/board') {
+        offers.push(offers.length + 1);
+        return offer();
+      }
+      if (request.path !== '/v1/plugins') return json({ protocol: 1, version: '5.0.0' });
+      try {
+        await client.forPackage('board', { origin: 'background' }).call('GET /v1/board', { introduces: true });
+      } catch (error) {
+        if (!other) throw new RelaySessionError(String(error), 1006);
+      }
+      return json(inventoryOf(compiled));
+    });
+    client = new DaemonClient({ transport, surfaces: compiled, rereadAfterMs: [], ...options });
+    return { client, offers };
+  };
+
+  test('on a locked machine is refused at once, so the list takes the next way; the unlock is still offered', async () => {
+    const asked: string[] = [];
+    const { client } = introduced(() => json({ error: 'Locked.', code: 'unlock_required' }, 401), true, {
+      passkey: {
+        daemon: { daemon: 'd', machine: 'm', deviceId: 'x', address: 'http://127.0.0.1:1' } as never,
+        handler: {
+          need: (answer: TransportAnswer) =>
+            (answer.body as { code?: string })?.code === 'unlock_required' ? { kind: 'unlock' } : undefined,
+          // Nobody unlocks.
+          confirm: (_daemon: unknown, _need: unknown, origin: string) => {
+            asked.push(origin);
+            return new Promise<boolean>(() => {});
+          },
+          ask: async () => true,
+          focus() {},
+          locked: () => [],
+          subscribe: () => () => {},
+        } as never,
+      },
+    });
+    void client.start();
+    await until(() => client.inventory?.kind === 'read', 'the plugin list');
+    expect(asked).toEqual([]);
+    expect(client.unaskedNeed()?.kind).toBe('unlock');
+    client.stop();
+  });
+
+  test('is sent again after a list that could not be read: that list says nothing about any plugin', async () => {
+    let up = false;
+    const { client, offers } = introduced(
+      () => {
+        if (!up) throw new RelaySessionError('gone', 1006);
+        return json({ cards: [] });
+      },
+      false,
+      { rereadAfterMs: [5] },
+    );
+    await client.start();
+    expect(client.inventory?.kind).toBe('unreadable');
+    up = true;
+    // The list is asked again by itself, over the same way.
+    await until(() => client.inventory?.kind === 'read', 'the plugin list');
+    expect(offers.length).toBeGreaterThan(1);
+    client.stop();
+  });
+
   test('is only for the plugin’s own route: another plugin’s waits like any call', async () => {
     const { gate, transport, client } = gated();
     const slow = deferred();

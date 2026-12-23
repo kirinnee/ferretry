@@ -26,6 +26,7 @@ import {
   inventoryFromAnswer,
   type Standing,
   standings,
+  saidNothing,
   unreadableBecause,
 } from './inventory.ts';
 import { isFerretryFour } from './sentences.ts';
@@ -942,7 +943,8 @@ export class DaemonClient {
    */
   async #admit(caller: string, owner: string, introduces = false): Promise<void> {
     const listed = (): boolean => this.#inventory !== undefined && !this.#provisional;
-    const early = introduces && caller === owner && !listed();
+    // A list that could not be read says nothing either: its next read may need the same carrier.
+    const early = introduces && caller === owner && (!listed() || saidNothing(this.#inventory));
     while (!early && !listed() && !this.#stopped) await this.#ready;
     // A stopped client admits nothing, whatever it remembers: a kept reference never reads from the cache alone.
     if (this.#stopped) throw stopped();
@@ -1061,6 +1063,7 @@ export class DaemonClient {
       // Only a read can be quiet: a press asks for its step-up at once, whatever the caller said.
       init.quiet === true && requestOrigin(method) === 'background',
       unasked,
+      init.introduces,
     );
     if (key !== undefined) {
       if (answer.status >= 400 && this.#need(answer) !== undefined) this.#backoff.refused(key, answer);
@@ -1082,6 +1085,7 @@ export class DaemonClient {
     signal?: AbortSignal,
     quiet = false,
     unasked = false,
+    introduces = false,
   ): Promise<TransportAnswer> {
     const passkey = this.#passkey;
     // G95: a read is the page's own work, so its unlock waits for its machine to be on screen; a press asks at once.
@@ -1092,6 +1096,8 @@ export class DaemonClient {
       // Nobody caused this read: it waits for the unlock as every background read does, but its prompt never pops over
       // the page (the pair-success screen's unasked modal); the shell offers the press, and the read goes once confirmed.
       if (unasked) this.#setUnasked(need);
+      // The way to the machine never waits for the person: refused at once, the walk goes on to the next carrier.
+      if (unasked && introduces) return answer;
       if (!(await this.#confirm(need, unasked ? 'unasked' : origin, signal))) return answer;
       answer = await resend();
       if (answer.status < 400) return answer;
