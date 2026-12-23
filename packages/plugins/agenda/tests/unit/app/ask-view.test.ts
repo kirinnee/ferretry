@@ -7,10 +7,15 @@ import {
   isWhereTab,
   joinTabs,
   needOf,
+  plainTitle,
   quotesPart,
   recommendedOf,
   sectionQuote,
 } from '../../../app/lib/ask-view.ts';
+
+it('draws a title as plain words', () => {
+  expect(plainTitle('Name for `recipe-book`')).toBe('Name for recipe-book');
+});
 
 describe('quotesPart', () => {
   it('knows a question about a part by the quote Ask writes', () => {

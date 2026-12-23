@@ -44,6 +44,7 @@ import {
   isLong,
   isWhereTab,
   needOf,
+  plainTitle,
   quotesPart,
   recommendedOf,
   sectionQuote,
@@ -339,13 +340,25 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
   // Facts still on their way hold the answers back: a rewritten ask is never approved beside what the last version said.
   const sendable = phase.kind !== 'sending' && phase.kind !== 'sent' && tabs.state !== 'reading';
   const who = ferretLabel(names, ferret);
-  const forms =
+  const drawn =
     shown === undefined || (from === undefined && shown.raiser !== 'mcp')
       ? {}
       : askFormFor(daemon, shown, from ?? { ferret: '', ferretName: '' });
+  // A closed approval of repository files is a record: the list that was asked about, never the live card, which could approve what is there now.
+  const forms: ReturnType<typeof askFormFor> =
+    !open && shown?.raiser === 'mcp' && drawn.planForm !== undefined ? {} : drawn;
   /** Another plugin draws this ask's own part: it says the background itself. */
   const owned = forms.planForm !== undefined || forms.inputForm !== undefined || forms.details !== undefined;
-  const answers = shown === undefined || !open ? [] : askAnswers(shown);
+  /** The plugin that owns the answer draws its own controls: a generic button or box beside them would answer past it. */
+  const answersItself = forms.planForm !== undefined || forms.inputForm !== undefined;
+  const card = owned ? (
+    <>
+      {forms.details}
+      {forms.planForm}
+      {forms.inputForm}
+    </>
+  ) : undefined;
+  const answers = shown === undefined || !open || answersItself ? [] : askAnswers(shown);
   /** An ask that is answered in words has one answer, and the composer's own Send is it. */
   const inWords = answers.length === 1 && answers[0]?.needsText === true ? answers[0] : undefined;
   const recommended = recommendedOf(
@@ -355,22 +368,19 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
   const details = new Map((shown?.options ?? []).map(option => [option.label, option.description]));
   const readyRound = agenda && round.kind === 'ready' ? round.round : undefined;
   const choices: readonly AskChoice[] =
-    // The plugin that owns the answer draws its own controls: a generic button beside them would answer past it.
-    forms.planForm !== undefined || forms.inputForm !== undefined
-      ? []
-      : readyRound !== undefined && open
-        ? roundChoices(readyRound, reply => void choose(readyRound, reply))
-        : inWords !== undefined && !ownBox
-          ? []
-          : answers.map(answer => ({
-              key: answer.key,
-              label: answer.label,
-              detail: details.get(answer.label),
-              recommended: answer.label === recommended.label,
-              // Nothing is recommended: a list of options favours none; Done, Yes or Approve stay the main button.
-              primary: recommended.label === undefined && shown?.type !== 'choice' && answer.primary,
-              onPress: () => press(answer),
-            }));
+    readyRound !== undefined && open
+      ? roundChoices(readyRound, reply => void choose(readyRound, reply))
+      : inWords !== undefined && !ownBox
+        ? []
+        : answers.map(answer => ({
+            key: answer.key,
+            label: answer.label,
+            detail: details.get(answer.label),
+            recommended: answer.label === recommended.label,
+            // Nothing is recommended: a list of options favours none; Done, Yes or Approve stay the main button.
+            primary: recommended.label === undefined && shown?.type !== 'choice' && answer.primary,
+            onPress: () => press(answer),
+          }));
   const need = shown === undefined ? undefined : needOf(shown);
   const about = shown === undefined || readyRound !== undefined ? undefined : aboutOf(shown);
   const background = shown === undefined || owned || agenda ? undefined : backgroundOf(shown.context);
@@ -454,7 +464,7 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
           onUsable: setUsable,
           onDraft,
           asked,
-          topic: subject.title,
+          topic: plainTitle(subject.title),
           onReplied: () => {
             setHint(
               `Sent${who === undefined ? '' : ` to ${who}`}. ${open ? 'This stays open until you answer it.' : ''}`.trim(),
@@ -493,7 +503,7 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
       onKeyDown={onKeyDown}
     >
       <article className="kt-panel fy-ask-sheet">
-        <AskHead closeLabel={closeLabel} onClose={onBack} title={subject.title}>
+        <AskHead closeLabel={closeLabel} onClose={onBack} title={plainTitle(subject.title)}>
           <p className="fy-ask-page__meta">
             {who === undefined ? null : <span>from {who}</span>}
             <span>{askAge(subject.at)}</span>
@@ -570,6 +580,8 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
             ) : null}
             {!open || shown === undefined ? (
               <>
+                {/* What another plugin drew for it stays readable: what was approved, or how it ended. */}
+                {card}
                 {need === undefined || owned ? null : (
                   <AskSection docKey={`agenda:${id}:need`} label="What I needed from you" part="needed" text={need} />
                 )}
@@ -603,15 +615,7 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
                       }
                     : undefined
                 }
-                owned={
-                  owned ? (
-                    <>
-                      {forms.details}
-                      {forms.planForm}
-                      {forms.inputForm}
-                    </>
-                  ) : undefined
-                }
+                owned={card}
                 pressed={phase.kind === 'sending' ? pressed : null}
                 whyLabel={readyRound === undefined && recommended.label === undefined ? 'My pick:' : 'Why:'}
                 why={readyRound?.action.type === 'choice' ? readyRound.action.why : recommended.why}
