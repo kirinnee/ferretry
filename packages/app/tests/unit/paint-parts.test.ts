@@ -37,9 +37,7 @@ const allSelectors = (text: string): string[] => {
 
 describe('Paint on the parts', () => {
   it('paints no menu, popover, toast, switch, field or terminal', () => {
-    const painted = allSelectors(css).filter(s =>
-      /popover|menu|toast|switch|input|textarea|\bselect\b|terminal/u.test(s),
-    );
+    const painted = allSelectors(css).filter(s => /popover|menu|toast|switch|input|textarea|select|terminal/u.test(s));
     expect(painted).toEqual([]);
   });
 

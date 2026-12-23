@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
 import type { ContextEvent, ContextEventPage } from '@ferretry/plugin-conversation/contract';
-import { err, ok } from '@ferretry/std';
+import { ok } from '@ferretry/std';
 import { TimePackSchema } from '../../../contract/index.ts';
 import { MemoryFoldCache } from '../../../daemon/lib/context/fold-cache.ts';
 import { FoldReads } from '../../../daemon/lib/context/fold-reads.ts';
@@ -29,8 +29,6 @@ interface Member {
   grown?: number;
   /** Reading it fails (a file that cannot be read). */
   broken?: boolean;
-  /** Its transcript does not exist yet (a new helper): the reader answers "not found". */
-  absent?: boolean;
   /** Its transcript, when it is not the short default. */
   script?: ContextEvent[];
 }
@@ -54,7 +52,6 @@ function rig(members: Member[], now = T0 + 10_000_000) {
   const read = async (ferret: string, options: { from?: number; validateOnly?: boolean } = {}) => {
     const member = members.find(each => each.id === ferret) as Member;
     if (member.broken === true) throw new Error('unreadable transcript');
-    if (member.absent === true) return err({ code: 'not_found', message: 'no transcript' } as never);
     const events: ContextEvent[] =
       member.script ??
       new Scenario()
@@ -199,87 +196,6 @@ describe('the pack timeline', () => {
     const names = answer.lanes.map(lane => lane.ferret);
     expect(names.slice(0, 3)).toEqual(['lead', 'p', 'q'] as never);
     expect(answer.lanes[2]?.depth).toBe(2);
-  });
-
-  describe('a cost that could not be read', () => {
-    /** A pack whose cost read answers as told: 'unreadable' (Context could not read it) or 'missing' (the prices could not be read). */
-    function costRig(helpers: number) {
-      const members: Member[] = [
-        lead,
-        { id: 'run', parent: 'lead', born: 10, length: 300, state: 'working' },
-        ...Array.from({ length: helpers }, (_, i) => ({
-          id: `h${String(i)}`,
-          parent: 'lead',
-          born: 20 + i,
-          length: 300,
-          done: 400,
-        })),
-      ];
-      const { analyzer, listed } = rig(members);
-      const clock = { at: T0 + 10_000_000 };
-      const mode = { is: 'ok' as 'ok' | 'unreadable' | 'missing' };
-      const tries = new Map<string, number>();
-      const pack = new TimePackAnalyzer({
-        analyzer: {
-          gated: async work => await analyzer.gated(work),
-          advance: async (ferret, budget) => await analyzer.advance(ferret, budget),
-          fileState: async (ferret, from) => await analyzer.fileState(ferret, from),
-          cost: async (ferret, budget) => {
-            tries.set(ferret, (tries.get(ferret) ?? 0) + 1);
-            if (mode.is === 'missing') return undefined;
-            return mode.is === 'unreadable'
-              ? { status: 'unreadable', note: undefined, fold: undefined as never }
-              : await analyzer.cost(ferret, budget);
-          },
-        },
-        get: async id => listed.find(each => each.id === id),
-        list: async () => listed,
-        rates: async () => CATALOG,
-        nowMs: () => clock.at,
-      });
-      /** Looks again after `seconds`; the cells of the lanes that show a price. */
-      const look = async (seconds: number) => {
-        clock.at += seconds * 1_000;
-        const answer = await pack.analyze('lead' as FerretId, all);
-        return answer.lanes.filter(lane => typeof lane.usdMicros === 'number').map(lane => String(lane.ferret));
-      };
-      return { mode, tries, look, members };
-    }
-
-    test('once is not kept: a running and a stopped ferret show the number at the next look', async () => {
-      const { mode, look } = costRig(1);
-      mode.is = 'unreadable';
-      expect(await look(0)).toEqual([]);
-      mode.is = 'ok';
-      expect((await look(5)).sort()).toEqual(['h0', 'lead', 'run']);
-    });
-
-    test('a new helper with no transcript yet is not paused: its cost shows at the next look once the file is there', async () => {
-      const { look, members } = costRig(1);
-      const helper = members.find(each => each.id === 'h0') as Member;
-      helper.absent = true;
-      for (const seconds of [0, 5, 5]) expect(await look(seconds)).not.toContain('h0');
-      helper.absent = false;
-      expect(await look(2)).toContain('h0');
-    });
-
-    test('never readable: tried at once, at the next look, then once a minute', async () => {
-      const { mode, tries, look } = costRig(1);
-      mode.is = 'unreadable';
-      for (const seconds of [0, 5, 20, 30]) await look(seconds);
-      expect(tries.get('h0')).toBe(2);
-      await look(10);
-      expect(tries.get('h0')).toBe(3);
-    });
-
-    test('prices that could not be read are never paused: a full pack of 40 is back at the next look', async () => {
-      const { mode, tries, look } = costRig(38);
-      mode.is = 'missing';
-      for (const seconds of [0, 5, 5]) await look(seconds);
-      expect(tries.get('h37')).toBe(3);
-      mode.is = 'ok';
-      expect(await look(5)).toHaveLength(40);
-    });
   });
 
   test('THE TRAP: a second request reads nothing of 40 ended helpers, and one that was resumed is read again', async () => {

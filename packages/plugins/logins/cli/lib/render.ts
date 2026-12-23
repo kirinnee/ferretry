@@ -19,7 +19,6 @@ import {
   supportedHarnessKeys,
 } from '../../contract/harness-words.ts';
 import { renewalWords } from '../../contract/renewal-words.ts';
-import { budgetAmountWords, budgetCannotBeJudged, budgetIsFloor } from '../../contract/wire.ts';
 
 /** Two spaces per level, so nested facts read as belonging to the line above. */
 const indent = (lines: readonly string[], depth = 1): string[] => lines.map(line => `${'  '.repeat(depth)}${line}`);
@@ -48,12 +47,12 @@ const window = (name: string, usage: LoginUsageWindow): string =>
   usage.usedPercent === undefined ? `${name} not measured yet` : `${name} ${Math.round(usage.usedPercent)}% used`;
 
 /** "today $12.40 of $40.00 trigger, $60.00 hard" — one period of a budget. */
-function periodWords(name: string, period: LoginBudgetPeriodView, floor: boolean): string {
+function periodWords(name: string, period: LoginBudgetPeriodView): string {
   const limits = [
     ...(period.trigger === undefined ? [] : [`${usdWords(period.trigger)} trigger`]),
     ...(period.hard === undefined ? [] : [`${usdWords(period.hard)} hard`]),
   ].join(', ');
-  return `${name} ${budgetAmountWords(usdWords(period.spentUsd), floor)} of ${limits}`;
+  return `${name} ${usdWords(period.spentUsd)} of ${limits}`;
 }
 
 /** A reset instant in the budget's own zone: `Sat 00:00`. */
@@ -70,22 +69,16 @@ const resetWords = (instant: string, timeZone: string): string =>
 function budgetLines(budget: LoginBudget | undefined, binaryName: string): string[] {
   if (budget === undefined) return [];
   const periods = [
-    ...(budget.daily === undefined ? [] : [periodWords('today', budget.daily, budgetIsFloor(budget))]),
-    ...(budget.weekly === undefined ? [] : [periodWords('this week', budget.weekly, budgetIsFloor(budget))]),
+    ...(budget.daily === undefined ? [] : [periodWords('today', budget.daily)]),
+    ...(budget.weekly === undefined ? [] : [periodWords('this week', budget.weekly)]),
   ];
   const zone = `${budget.timeZone}${budget.timeZoneSet ? '' : ', the host’s zone'}`;
   const lines = [`Budget, spent on this machine only (${zone}): ${periods.join(' · ')}`];
   if (!budget.measured) lines.push('Not measured yet: the first count since the daemon started is still running.');
   if (budget.partial === true)
-    lines.push(
-      'Partial: some older use is not counted, so the amount is at least what it says and the hard limit can act late.',
-    );
+    lines.push('Partial: a transcript is too large to read back to the start of the period, so the amount may be low.');
   if (budget.unpriced > 0)
-    lines.push(
-      `${String(budget.unpriced)} request(s) have no price and are not in these amounts: they are at least that, and the hard limit can act late.`,
-    );
-  const cannotBeJudged = budgetCannotBeJudged(budget.unpriced, budget.requests ?? 0);
-  if (cannotBeJudged !== undefined) lines.push(`${cannotBeJudged[0]?.toUpperCase() ?? ''}${cannotBeJudged.slice(1)}.`);
+    lines.push(`${String(budget.unpriced)} request(s) used a model with no price and are not in these amounts.`);
   const held = (['weekly', 'daily'] as const)
     .map(name => budget[name])
     .find(period => period !== undefined && period.level === budget.level);

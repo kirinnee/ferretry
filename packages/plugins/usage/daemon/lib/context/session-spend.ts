@@ -140,11 +140,6 @@ export class SessionSpendReader {
     return this.#entries.get(session)?.windows;
   }
 
-  /** When the read the cells of a session come from BEGAN (epoch ms); `undefined` when it has not been read. */
-  readAtOf(session: string): number | undefined {
-    return this.#entries.get(session)?.checkedAt;
-  }
-
   /** Whether a session is waiting for, or being read by, the background reader. */
   get busy(): boolean {
     return this.#draining || this.#queue.size > 0;

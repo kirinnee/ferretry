@@ -418,8 +418,6 @@ export const LoginBudgetSchema = z.strictObject({
   level: LoginBudgetLevelSchema,
   /** Usage records in the periods whose model has no price: counted here, never as $0. */
   unpriced: NonNegativeIntegerSchema,
-  /** Every usage record in the periods, priced or not: what `unpriced` is a part of. Absent: this daemon did not count them. */
-  requests: NonNegativeIntegerSchema.optional(),
   /** `false` until the meter has read this login's sessions once since the daemon started. */
   measured: z.boolean(),
   /**
@@ -429,28 +427,6 @@ export const LoginBudgetSchema = z.strictObject({
   partial: z.literal(true).optional(),
 });
 export type LoginBudget = z.infer<typeof LoginBudgetSchema>;
-
-/**
- * Whether what a budget shows is a FLOOR: some use is not counted (`partial`) or some requests have no price. A floor is below the
- * truth, so it is said as one ("at least $12.40") everywhere it is shown, and the hard limit can act late.
- */
-export const budgetIsFloor = (budget: {
-  readonly partial?: true | undefined;
-  readonly unpriced?: number | undefined;
-}): boolean => budget.partial === true || (budget.unpriced ?? 0) > 0;
-
-/** An amount in words, as "at least" when it is a floor. */
-export const budgetAmountWords = (amount: string, floor: boolean): string => (floor ? `at least ${amount}` : amount);
-
-/**
- * Whether a budget can be judged at all, and the words when it cannot. A request with no price counts as no dollars, so the
- * spend is a floor; when MOST requests have none, the floor says nothing and a calm bar would be a lie. `undefined`: the
- * priced requests are most of them (or none were counted), so the amount stands as a measure.
- */
-export const budgetCannotBeJudged = (unpriced: number, requests: number): string | undefined =>
-  requests > 0 && unpriced * 2 > requests
-    ? `cannot be judged: ${String(unpriced)} of ${String(requests)} requests have no price`
-    : undefined;
 
 /** A login that ended: the sign-in counter it ended at, why, and since when. */
 export const LoginEndedSchema = z.strictObject({

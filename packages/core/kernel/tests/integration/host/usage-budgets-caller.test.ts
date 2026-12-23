@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from 'bun:test';
+import { fakeConversation } from '../../../../../plugins/conversation/contract/testing/index.ts';
 import { fakeLogins, sampleLogin } from '../../../../../plugins/logins/contract/testing/index.ts';
 import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
 import { RUNTIME_START_KEY, RuntimeStart, Logins, Runners, type FerretId } from '../../../../ferrets/contract/index.ts';
@@ -60,9 +61,6 @@ const world = async () => {
     everyDirectory: true,
     plugins: [
       real('ferrets'),
-      // The budget counts what Context reads from the transcript, through the real Conversation (built before Usage, which needs it).
-      real('mailbox'),
-      real('conversation'),
       real('usage'),
       real('claude-code'),
       implementDaemon(
@@ -121,6 +119,7 @@ const world = async () => {
       gate: new FakeGate(),
       vault,
       asks: new StubAsksV2(),
+      conversation: fakeConversation(),
       logins: fakeLogins([sampleLogin('work')]),
     },
   });
@@ -146,17 +145,9 @@ const spend = (host: Awaited<ReturnType<typeof world>>, ferret: string): void =>
       uuid: randomUUID(),
       timestamp: at,
       message: {
-        id: `request-${randomUUID()}`,
         model: MODEL,
         content: [{ type: 'text', text: 'ok' }],
-        // A real Claude request states its cache fields; without them the reader calls the usage incomplete.
-        usage: {
-          input_tokens: inputTokens,
-          output_tokens: outputTokens,
-          cache_read_input_tokens: 0,
-          cache_creation_input_tokens: 0,
-          cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 },
-        },
+        usage: { input_tokens: inputTokens, output_tokens: outputTokens },
       },
     });
   host
@@ -177,13 +168,7 @@ test('audit A fix 2 a ferret reads whether its login is paused and nothing of an
     await host.runJob('usage-restore');
     await host.runJob('usage-budget');
     spend(host, victim);
-    // The budget counts what the background reader has read: the first check only asks it to, a later one finds the spend.
-    for (let round = 0; round < 80; round += 1) {
-      await host.runJob('usage-budget');
-      const view = (await budgetsAs(host)).json<{ budgets: { budget: { daily?: { spentUsd: number } } }[] }>();
-      if ((view.budgets[0]?.budget.daily?.spentUsd ?? 0) > 0.001) break;
-      await new Promise<void>(resolve => setTimeout(resolve, 25));
-    }
+    await host.runJob('usage-budget');
 
     const owner = await budgetsAs(host);
     const measured = owner.json<{ budgets: { budget: { daily?: { spentUsd: number }; measured: boolean } }[] }>();

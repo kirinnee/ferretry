@@ -269,34 +269,6 @@ describe('folding', () => {
   });
 });
 
-describe('who wrote to whom', () => {
-  it('sits under the graph, folded, and reads nothing until it is opened', async () => {
-    const calls: string[] = [];
-    const Panel = draw(
-      createPanel({
-        daemon: 'laptop',
-        call: async (route: string) => {
-          calls.push(route);
-          return route.endsWith('/pack/events') ? mockupEvents() : state.table;
-        },
-      } as never),
-    );
-    view = await mount(
-      <ChatShell>
-        <Panel subject="f-mara" />
-      </ChatShell>,
-    );
-    await settle();
-    const section = view.container.querySelector('[data-pack-messages]');
-    expect(section).not.toBeNull();
-    expect(section?.hasAttribute('data-open')).toBe(false);
-    expect(calls.some(route => route.endsWith('/pack/messages'))).toBe(false);
-    // It comes after the graph's own notes and before the ledger.
-    const ledger = view.container.querySelector('.fy-pk-sec-ledger');
-    expect(section?.compareDocumentPosition(ledger as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-  });
-});
-
 describe('when every ferret it started has ended', () => {
   const endedRows = (n: number): PackRow[] =>
     Array.from({ length: n }, (_, i) => ({

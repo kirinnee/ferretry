@@ -11,11 +11,7 @@ import type { ImportEdge } from '../gen/lib/imports.ts';
  * (Context, the chat, the commands filler) brings it back to nobody's live list, which only the real Ferrets and the real Conversation
  * can show. Nothing else of Ferrets' daemon and no other file of Usage.
  */
-const ARCHIVED_TESTS = [
-  'tests/integration/insights-archived.test.ts',
-  'tests/integration/archived-reads.test.ts',
-  'tests/integration/budget/archive-look.test.ts',
-];
+const ARCHIVED_TESTS = ['tests/integration/insights-archived.test.ts', 'tests/integration/archived-reads.test.ts'];
 
 export function usageArchivedExemption(edge: ImportEdge): boolean {
   return (

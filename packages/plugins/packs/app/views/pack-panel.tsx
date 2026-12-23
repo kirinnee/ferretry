@@ -9,7 +9,6 @@ import { LastReported } from '../features/pack-tree/last-reported.tsx';
 import { CostNote, costLegend, PackLedger } from '../features/pack-tree/pack-ledger.tsx';
 import { HideEndedButton, OpenAllButton, ViewSwitch } from '../features/pack-tree/pack-toolbar.tsx';
 import { DetailsBody, DetailsSheet } from '../features/pack-graph/pack-details.tsx';
-import { MessagesSection } from '../features/pack-messages/messages-section.tsx';
 import { type EventsRead, StateLog } from '../features/pack-tree/state-log.tsx';
 import { useShown } from '../features/pack-tree/use-shown.ts';
 import { useWidth } from '../features/pack-tree/use-width.ts';
@@ -357,7 +356,6 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
                       a branch to see the rest, or find it in the ledger below.
                     </p>
                   )}
-                  <MessagesSection api={api} live={live} phone={!canDrawTree} subject={subject} />
                 </div>
                 <section className="fy-pk-sec fy-pk-sec-ledger">
                   <h2 className="fy-pk-h">

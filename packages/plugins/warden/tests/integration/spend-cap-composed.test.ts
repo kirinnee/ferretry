@@ -5,7 +5,6 @@ import { fixedClock, owner, testHost } from '@ferretry/kernel/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeLogins, sampleLogin } from '../../../logins/contract/testing/index.ts';
 import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
-import { ok } from '@ferretry/std';
 import usage from '../../../usage/daemon/index.ts';
 import warden from '../../daemon/index.ts';
 import { daemonNotices, wardenAsks } from '../support/asks.ts';
@@ -56,41 +55,11 @@ async function world() {
     });
   ferrets.add({ id: ferretId('solo'), name: 'solo', mode: 'auto', state: 'working', login: 'work' });
   ferrets.add({ id: ferretId('calm'), name: 'calm', mode: 'auto', state: 'working', login: 'home' });
+  // 400k output tokens at $15 per million: $6, past the $5 daily hard limit.
+  ferrets.setTurnUsage(ferretId('h1'), [
+    { turn: 1, at: '2026-11-07T10:00:00.000Z' as never, model: 'sonnet-x', inputTokens: 0, outputTokens: 400_000 },
+  ]);
   const conversation = fakeConversation();
-  // 400k output tokens at $15 per million: $6, past the $5 daily hard limit. The budget counts what Context's fold counts, read
-  // from the ferret's transcript through Conversation's context events: one request, in h1's transcript only.
-  const request = {
-    kind: 'usage' as const,
-    offset: 0,
-    length: 100,
-    at: '2026-11-07T10:00:00.000Z',
-    messageId: 'request-1',
-    cachePolicy: 'write-ttl' as const,
-    model: 'sonnet-x',
-    input: 0,
-    output: 400_000,
-    cacheRead: 0,
-    cacheWrite: 0,
-    cacheWrite5m: 0,
-    cacheWrite1h: 0,
-    reasoning: 0,
-    contextTokens: 0,
-    contextWindow: 200_000,
-  };
-  (conversation as { events: unknown }).events = async (ferret: string, options?: { readonly from?: number }) => {
-    const has = ferret === 'h1';
-    const from = options?.from ?? 0;
-    return ok({
-      v: 1,
-      file: `transcript-${ferret}`,
-      from,
-      end: has ? 100 : 0,
-      size: has ? 100 : 0,
-      checkpoint: 'c',
-      spendFromOffset: 0,
-      events: has && from === 0 ? [request] : [],
-    });
-  };
   const toLeads: { readonly to: string; readonly message: string }[] = [];
   const send = conversation.send.bind(conversation);
   (conversation as { send: unknown }).send = (...args: Parameters<typeof send>) => {
@@ -121,11 +90,7 @@ async function world() {
     // The drain runs after the run answers: let it finish (a delivery is a few turns of the event loop).
     for (let turn = 0; turn < 50; turn += 1) await new Promise(resolve => setTimeout(resolve, 2));
   };
-  /** Ticks until `done`: the first tick only ASKS the background reader for the transcripts, a later one finds the spend. */
-  const tickUntil = async (done: () => boolean | Promise<boolean>, on = host): Promise<void> => {
-    for (let round = 0; round < 30 && !(await done()); round += 1) await tick(on);
-  };
-  return { host, ferrets, asks, toLeads, tick, tickUntil };
+  return { host, ferrets, asks, toLeads, tick };
 }
 
 const hardNotices = async (asks: Awaited<ReturnType<typeof world>>['asks']) =>
@@ -133,9 +98,9 @@ const hardNotices = async (asks: Awaited<ReturnType<typeof world>>['asks']) =>
 
 describe('the hard spend cap, end to end', () => {
   test('stops every ferret on the login with the cap as its reason, tells the owner once and each lead once', async () => {
-    const { host, ferrets, asks, toLeads, tickUntil } = await world();
+    const { host, ferrets, asks, toLeads, tick } = await world();
 
-    await tickUntil(() => toLeads.some(sent => sent.to === 'boss'));
+    await tick();
     await waitFor(() => toLeads.some(sent => sent.to === 'boss'), 'the lead was told');
 
     // Every ferret on `work` was stopped, politely, with the cap as the reason; the ferret on another login runs on.
@@ -145,7 +110,9 @@ describe('the hard spend cap, end to end', () => {
       'solo:polite',
     ]);
     for (const stop of ferrets.stops)
-      expect(stop.reason).toBe('login spend limit: "work" is past its hard limit of $5.00 this day on this machine');
+      expect(stop.reason).toBe(
+        'login spend limit: "work" spent $6.00 this day on this machine, past its $5.00 hard limit',
+      );
     // ONE owner notice, not one per ferret, saying the login, the limit and the way on.
     const notices = await hardNotices(asks);
     expect(notices).toHaveLength(1);
@@ -160,17 +127,16 @@ describe('the hard spend cap, end to end', () => {
   });
 
   test('a second tick and a daemon restart say nothing twice', async () => {
-    const { host, asks, toLeads, tick, tickUntil } = await world();
-    await tickUntil(() => toLeads.some(sent => sent.to === 'boss'));
+    const { host, asks, toLeads, tick } = await world();
+    await tick();
     const leadMessages = toLeads.length;
 
     await tick();
     expect(await hardNotices(asks)).toHaveLength(1);
     expect(toLeads).toHaveLength(leadMessages);
 
-    // After the restart the meter holds nothing: it reads the past again (a few ticks) and finds the same limit, and says nothing.
     const restarted = await host.restart();
-    for (let round = 0; round < 8; round += 1) await tick(restarted);
+    await tick(restarted);
     expect(await hardNotices(asks)).toHaveLength(1);
     expect(toLeads).toHaveLength(leadMessages);
     await restarted.stop();

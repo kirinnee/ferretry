@@ -47,8 +47,6 @@ export function FolderStep({ client, draft, progress, onDraftChange, onNext }: F
   return (
     <StepPageFrame
       title="Where is the project?"
-      // On a phone the step is a whole page and the ferret waves beside the title, as on the first-run pages; in the desktop sheet (a dialog) it stays plain.
-      {...(phone ? { pose: 'wave' as const } : {})}
       line={nextLine('where', draft.source)}
       progress={progress}
       next={{

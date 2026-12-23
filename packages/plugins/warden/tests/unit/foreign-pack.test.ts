@@ -310,25 +310,6 @@ describe('why a runtime cannot start a ferret', () => {
     should(refusal(runtime(), undefined, over({ level: 'over_trigger' }))).be.undefined();
   });
 
-  it('should say a floor as one when some use is not counted or some requests have no price', () => {
-    const over = (patch: object) =>
-      facts({
-        credentials: [
-          credential({
-            budget: {
-              level: 'over_trigger',
-              daily: { level: 'over_trigger', trigger: 40, spentUsd: 41.2, resetsAt: '2026-10-31T07:00:00.000Z' },
-              ...patch,
-            } as FleetCredentialView['budget'],
-          }),
-        ],
-      });
-    should(refusal(runtime(), undefined, over({ partial: true }))).match({
-      message: /spent at least \$41\.20 of its \$40\.00 daily trigger/u,
-    });
-    should(refusal(runtime(), undefined, over({ unpriced: 3 }))).match({ message: /spent at least \$41\.20/u });
-  });
-
   it('should refuse a runtime its launcher cannot start, and one that is disabled', () => {
     should(refusal(runtime(), undefined, facts({ unlaunchable: { 'claude-auto-a': 'no launcher' } }))).match({
       code: 'cli_missing',

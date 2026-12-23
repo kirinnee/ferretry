@@ -6,7 +6,7 @@
  * client secret are `${secret:NAME}` references exactly as the file holds them (the item schema refuses a raw secret), so
  * no secret value is ever here to leak. Nothing is kept between reads.
  */
-import { type ProfileComponentSource, projectComponent } from '@ferretry/plugin-runtimes/contract';
+import type { ProfileComponentSource } from '@ferretry/plugin-runtimes/contract';
 import type { McpItem } from '../../contract/index.ts';
 
 export function mcpComponentSource(
@@ -18,7 +18,7 @@ export function mcpComponentSource(
     list: async () => [...items().keys()].toSorted((left, right) => left.localeCompare(right)),
     read: async name => {
       const item = items().get(name);
-      return item === undefined ? undefined : projectComponent('mcp', item);
+      return item === undefined ? undefined : structuredClone({ ...item });
     },
   };
 }

@@ -134,13 +134,9 @@ export class LineageIndex {
   }
 
   /** The archived, not purged ferret ids, the one archived LAST first: a read of the in-memory set and one sort, never a row copy or a file. */
-  archivedIdsNewestFirst(sinceMs?: number): readonly FerretId[] {
+  archivedIdsNewestFirst(): readonly FerretId[] {
     const archivedAt = (id: FerretId): number => this.rows.get(id)?.archive?.archivedAtMs ?? 0;
-    // `sinceMs`: only those archived at or after it (an archive time not recorded counts as old: a ferret archived before the
-    // archive kept its time ended before every period a reader can still ask about).
-    const wanted =
-      sinceMs === undefined ? [...this.archivedIds] : [...this.archivedIds].filter(id => archivedAt(id) >= sinceMs);
-    return wanted.sort((a, b) => archivedAt(b) - archivedAt(a) || a.localeCompare(b));
+    return [...this.archivedIds].sort((a, b) => archivedAt(b) - archivedAt(a) || a.localeCompare(b));
   }
 
   /** The archived, not purged ferrets with what they kept, oldest archived first (ties by id). In memory. */

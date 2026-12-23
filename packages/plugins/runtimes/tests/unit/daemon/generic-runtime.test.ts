@@ -1097,8 +1097,7 @@ test('the generic port resolves the configured default and its catalog without l
   expect(await api.listFor(logins)).toEqual(
     expect.arrayContaining([expect.objectContaining({ id: RuntimeIdSchema.parse('custom'), harness: 'fourth' })]),
   );
-  // No login, no tool runtime: what is left is what the account side (stood in for by the whole list here) gives.
-  expect((await api.listFor([])).map(row => row.id as string)).toEqual(['key']);
+  expect(await api.listFor([])).toEqual([]);
   const source = f.generic.start({
     resolve: async () => ({ ok: true, harness: 'fourth', login: 'key' }),
     login: async () => ({ ok: true }),
@@ -1597,10 +1596,3 @@ describe.each(['copilot', 'opencode'])(
     });
   },
 );
-
-test('a tool’s plugin being off does not take the Claude runtime of the same login away', async () => {
-  const f = await fixture();
-  expect(await f.api.resolve(RuntimeIdSchema.parse('key'))).toMatchObject({ ok: true });
-  f.enabled(false);
-  expect(await f.api.resolve(RuntimeIdSchema.parse('key'))).toMatchObject({ ok: true });
-});

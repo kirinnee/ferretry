@@ -3,8 +3,7 @@
  * plugin's own items, live, with every secret still a reference.
  */
 import { describe, expect, it } from 'bun:test';
-import { PROFILE_COMPONENT_FIELDS } from '@ferretry/plugin-runtimes/contract';
-import { type McpItem, McpItemSchema } from '../../contract/index.ts';
+import type { McpItem } from '../../contract/index.ts';
 import { mcpComponentSource } from '../../daemon/lib/profile-component-source.ts';
 
 const items = (): Map<string, McpItem> =>
@@ -45,22 +44,6 @@ describe('the mcp profile component source', () => {
     expect(woke).toBe(1);
     expect(stopped).toBe(true);
     expect(mcpComponentSource(items).watch).toBeUndefined();
-  });
-
-  it('keeps what is MCP’s alone (who gets the server, whether it stays loaded) out of what Runtimes is given', async () => {
-    const item = { url: 'https://api.example.test/mcp', auth: 'oauth', everywhere: true, pinned: true } as McpItem;
-    const source = mcpComponentSource(() => new Map([['remote', item]]));
-
-    expect(await source.read('remote')).toEqual({ url: 'https://api.example.test/mcp', auth: 'oauth' });
-  });
-
-  it('gives Runtimes every other field a server file can hold', () => {
-    const own = ['everywhere', 'pinned'];
-    expect(
-      Object.keys(McpItemSchema.shape)
-        .filter(key => !own.includes(key))
-        .toSorted(),
-    ).toEqual([...PROFILE_COMPONENT_FIELDS.mcp].toSorted());
   });
 
   it('answers undefined for a name that is not there', async () => {

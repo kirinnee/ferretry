@@ -38,21 +38,6 @@ const SOURCES = ModelCatalogSourcesSchema.parse({
   presets: [],
 });
 
-const WITH_CODEX = ModelCatalogSourcesSchema.parse({
-  ...SOURCES,
-  catalogs: {
-    ...SOURCES.catalogs,
-    openai: {
-      id: 'openai',
-      origin: 'built-in',
-      label: 'OpenAI',
-      docs: 'https://example.invalid/openai',
-      verified: '2027-01-01',
-      codex: { models: [{ id: 'gpt-6-sol', label: 'GPT-6 Sol', tier: 'best', default: true, efforts: ['high'] }] },
-    },
-  },
-});
-
 const ENV = (id: string, harness: string) => ({
   id,
   kind: 'templates' as const,
@@ -60,39 +45,8 @@ const ENV = (id: string, harness: string) => ({
   env: { [`${id.toUpperCase().replaceAll('-', '_')}_KEY`]: `\${secret:${id.toUpperCase().replaceAll('-', '_')}_KEY}` },
 });
 
-/** Every tool besides Claude Code and Codex: each runs through its own plugin, and may spend a key Claude Code spends too. */
-const TOOLS = ['acp', 'antigravity', 'copilot', 'dsh', 'ferretry-free', 'ferretry-strict', 'kiro', 'opencode'];
-const keyOf = (tool: string) => `key-${tool}`;
-
-class ToolFerrets extends FakeFerrets {
-  override harnesses() {
-    return ['claude-code', 'codex', ...TOOLS];
-  }
-  override harnessFacts(key: string) {
-    if (!TOOLS.includes(key)) return super.harnessFacts(key);
-    return {
-      displayName: key,
-      instructionFile: 'RULES.md',
-      skillsDir: 'skills',
-      mcp: { format: 'json' as const, file: 'mcp.json' },
-      transcriptFormat: key,
-      catalogHalf: key,
-    };
-  }
-  harnessRuntime(key: string) {
-    if (!TOOLS.includes(key)) return undefined;
-    return {
-      binary: key,
-      homeEnv: {},
-      detect: async () => ({ found: true as const, binary: `/fixture/bin/${key}`, version: '1.0.0' }),
-      models: async () => ({ choices: [{ id: 'provider/model', label: 'Model' }], default: 'provider/model' }),
-    };
-  }
-}
-
-async function world(tools: readonly string[] = []) {
+async function world() {
   const logins = fakeLogins([
-    ...tools.map(tool => sampleLogin(keyOf(tool), { store: 'environment', harnesses: ['claude-code', tool] })),
     sampleLogin('claude-you', { store: 'ferretry' }),
     sampleLogin('claude-two', { store: 'ferretry' }),
     sampleLogin('claude-three', { store: 'ferretry' }),
@@ -100,12 +54,8 @@ async function world(tools: readonly string[] = []) {
     sampleLogin('zai-glm', { store: 'environment', harnesses: ['claude-code'] }),
     sampleLogin('both-key', { store: 'environment', harnesses: ['claude-code', 'codex'] }),
   ]);
-  logins.setTemplates([
-    ...tools.map(tool => ENV(keyOf(tool), 'claude-code')),
-    ENV('zai-glm', 'claude-code'),
-    ENV('both-key', 'claude-code'),
-  ]);
-  logins.setModelSources(tools.length === 0 ? SOURCES : WITH_CODEX);
+  logins.setTemplates([ENV('zai-glm', 'claude-code'), ENV('both-key', 'claude-code')]);
+  logins.setModelSources(SOURCES);
   const w = await fleetWorld();
   let source: RuntimeStartSource | undefined;
   const daemon = runtimesDaemon(ctx => hostAssembly({ ...ctx, kernel: { ...ctx.kernel, roots: w.roots } } as never));
@@ -122,7 +72,7 @@ async function world(tools: readonly string[] = []) {
       },
     ],
     fakes: {
-      ferrets: tools.length === 0 ? new FakeFerrets() : new ToolFerrets(),
+      ferrets: new FakeFerrets(),
       logins,
       loginChanges: fakeLoginChanges(),
       loginEnvImport: fakeLoginEnvImport(),
@@ -131,29 +81,19 @@ async function world(tools: readonly string[] = []) {
     gate: Object.assign(new StandInAdmission(() => ownerStanding())),
     config: {
       runtimes: {
-        ...Object.fromEntries(
-          tools.map(tool => [`on-${tool}`, { harness: tool, login: keyOf(tool), profile: 'plain' }]),
-        ),
         'claude-default': { login: 'claude-you', profile: 'default' },
         // A runtime whose tool is not installed on this machine (only claude is).
-        'codex-work': { login: 'codex-main', profile: tools.length === 0 ? 'default' : 'codex' },
+        'codex-work': { login: 'codex-main', profile: 'default' },
         // A runtime whose name is not its login's.
         'claude-zai-glm': { login: 'zai-glm', profile: 'default' },
         // A runtime file that names its harness: a start asks its login whether that harness may spend it.
         'claude-pinned': { login: 'claude-three', harness: 'claude-code', profile: 'default' },
       },
-      profiles: {
-        plain: { contents: [] },
-        codex: { contents: ['modelSets/codex'] },
-        default: { contents: ['modelSets/heavy'] },
-      },
-      'model-sets': {
-        codex: { models: ['gpt-6-sol'], default: 'gpt-6-sol' },
-        heavy: { models: ['claude-opus-5-5'], default: 'claude-opus-5-5' },
-      },
+      profiles: { default: { contents: ['modelSets/heavy'] } },
+      'model-sets': { heavy: { models: ['claude-opus-5-5'], default: 'claude-opus-5-5' } },
     },
     ownerHome: w.person,
-    executables: ['/fixture/bin/claude', ...(tools.length === 0 ? [] : ['/fixture/bin/codex'])],
+    executables: ['/fixture/bin/claude'],
     searchPath: '/fixture/bin',
     spawn: () => ({ exitCode: 0, signal: null, stdout: '', stderr: '' }) as never,
   });
@@ -183,18 +123,6 @@ test('every runtime the list calls ready starts by the name the list shows', asy
 
   // Files with a name of their own, a login derived runtime and a login whose CLI is not installed (codex-main: none).
   expect(ready).toEqual(expect.arrayContaining(['claude-default', 'claude-zai-glm', 'claude-two']));
-  expect(await refusedReady(host, source)).toEqual([]);
-});
-
-test('over every harness: a key another tool also spends keeps its Claude runtime, listed ready and started', async () => {
-  // The owner's DeepSeek (also under dsh) and GLM (also under OpenCode): the list showed them, a start said "no runtime
-  // claude-deepseek exists on this machine", because each derived the runtimes from its own reading of the files.
-  const { host, source } = await world(TOOLS);
-  const ready = (await listed(host)).filter(entry => entry.launch.available).map(entry => entry.name);
-
-  expect(ready).toEqual(
-    expect.arrayContaining(['claude-default', 'codex-work', ...TOOLS.flatMap(tool => [keyOf(tool), `on-${tool}`])]),
-  );
   expect(await refusedReady(host, source)).toEqual([]);
 });
 

@@ -49,11 +49,11 @@ import { polledDirectoryLimitations } from './lib/performance/fallbacks.ts';
 import { ProfileStackSampling } from './lib/performance/stack-sampling.ts';
 import { effectiveAnalyticsPricing, modelCatalogPricingRates } from './lib/analytics/model-catalog-rates.ts';
 import { AnalyticsIngestionService, type AnalyticsIngestCandidate } from './lib/analytics/ingestion.ts';
-import type { AnalyticsPricingRate } from './lib/analytics/pricing.ts';
+import { type AnalyticsPricingRate, snapshotAnalyticsUsagePricing } from './lib/analytics/pricing.ts';
 import { AnalyticsPricingService } from './lib/analytics/pricing-service.ts';
 import { foldAnalyticsTurns } from './lib/analytics/turn-fold.ts';
 import { BudgetService, type BudgetNotice } from './lib/budget/service.ts';
-import { SpendMeter, type SpendMeterPorts } from './lib/budget/meter.ts';
+import { SpendMeter } from './lib/budget/meter.ts';
 import { budgetAlternative, budgetedLogins } from './lib/budget/state.ts';
 import { budgetNoticeText } from './lib/budget/notice.ts';
 import { serialExecutor, type TurnUsageSource } from './lib/ports.ts';
@@ -218,13 +218,16 @@ export default implementDaemon(manifest, {
     const pauses = new PausesStore(kernel.state);
     const reminderZone = new StateReminderZone(kernel.state, hostTimeZone);
     const told = new ToldStore(kernel.state);
-    // The budget counts what Context's fold counts, read by the same background reader (built just below): one number everywhere.
-    let readSpendCells: SpendMeterPorts['read'] = async () => new Map();
     const meter = new SpendMeter({
       ferrets: async sinceMs => await sessions.metered(sinceMs),
-      read: async ferrets => await readSpendCells(ferrets),
-      history: async ferret => await sessions.history(ferret),
-      archived: sinceMs => sessions.archived(sinceMs),
+      turns: async (ferret, sinceIso) => await turnUsage.turns(ferret, sinceIso),
+      pricing: async () => {
+        const rates = await effectiveRates();
+        return usage => {
+          const snapshot = snapshotAnalyticsUsagePricing(usage, rates);
+          return snapshot.kind === 'priced' ? snapshot.equivalentApiCostUsdMicros : undefined;
+        };
+      },
     });
     let published: Readonly<Record<string, Pause>> = {};
     let pauseRecordDamaged = false;
@@ -534,7 +537,6 @@ export default implementDaemon(manifest, {
       rates: effectiveRates,
       packs: indexedPacks(opened.store),
     });
-    readSpendCells = context.spendCells;
 
     // A Context or Time page being read: the commands' filler gives way while one is, and for a moment after.
     let pagesReading = 0;
@@ -583,7 +585,6 @@ export default implementDaemon(manifest, {
         'GET /v1/ferrets/:ferretId/time': watchingPages(time.time),
         'GET /v1/ferrets/:ferretId/time/pack': watchingPages(time.pack),
         'GET /v1/ferrets/:ferretId/time/calls': watchingPages(time.calls),
-        'GET /v1/ferrets/:ferretId/time/pack/calls': watchingPages(time.packCalls),
         'GET /v1/usage/cost': context.cost,
         'GET /v1/usage/system': systemHandler({
           nowMs,

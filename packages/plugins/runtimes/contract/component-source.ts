@@ -35,40 +35,6 @@ import type { RuntimesHarnessKit } from './harness-kit.ts';
 export type ProfileComponentDocument = Readonly<Record<string, unknown>>;
 
 /**
- * The keys Runtimes' model holds of a component whose owner's file may say more. The owner projects with
- * {@link projectComponent}, so a key that is the owner's alone (MCP's `everywhere` and `pinned`: who gets a server and how
- * it is loaded) stays with the owner and never makes Runtimes call a good file invalid.
- */
-export const PROFILE_COMPONENT_FIELDS = {
-  mcp: [
-    'command',
-    'args',
-    'env',
-    'url',
-    'auth',
-    'oauth',
-    'harness',
-    'clonedFrom',
-    'clonedFromDaemon',
-    'clonedFromKey',
-    'installedFrom',
-  ],
-  skills: ['items', 'harness', 'clonedFrom', 'clonedFromDaemon', 'clonedFromKey', 'installedFrom'],
-} as const;
-
-/** An owner's item as Runtimes' model holds it: the model's own keys, copied, so a reader never reaches the owner's item. */
-export function projectComponent(
-  kind: keyof typeof PROFILE_COMPONENT_FIELDS,
-  item: ProfileComponentDocument,
-): ProfileComponentDocument {
-  return structuredClone(
-    Object.fromEntries(
-      PROFILE_COMPONENT_FIELDS[kind].flatMap(key => (item[key] === undefined ? [] : [[key, item[key]] as const])),
-    ),
-  );
-}
-
-/**
  * What an owner answers to one `put`: it wrote the file, or it refused in a sentence (names and rules, never a value).
  * `held` is a write the owner saved but holds until the owner of the machine confirms it (it loosens something).
  * `warnings` are things the owner wrote anyway but a person should hear (an MCP server whose command is not on this

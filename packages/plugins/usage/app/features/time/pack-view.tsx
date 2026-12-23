@@ -34,7 +34,6 @@ import {
   zoomView,
 } from './flame-model.ts';
 import { clockStyle, clockText, formatDuration } from './format.ts';
-import { PackCommandTree } from './pack-command-tree.tsx';
 import { packInputs, scopeWords } from './sankey-model.ts';
 import { SankeySection } from './sankey-section.tsx';
 import { packHow } from './time-preferences.ts';
@@ -407,25 +406,15 @@ export function PackView({
           )}
         </Fold>
         {unit === 'time' ? (
-          <>
-            <SankeySection
-              id="pack-sankey"
-              inputs={pack.lanes.every(lane => lane.breakdown !== undefined) ? packInputs(pack.lanes) : undefined}
-              left={left}
-              onLeft={onLeft}
-              scope={scopeWords(pack.cut.includes('time'), pack.lanes.length, pack.lanesTotal)}
-              summary={`${String(pack.lanes.length)} ferrets, side by side`}
-              title="Where the pack's time flows"
-            />
-            <PackCommandTree
-              client={client}
-              ferrets={pack.lanes.length}
-              id="pack-command-tree"
-              pollMs={pollMs}
-              shown={shown}
-              subject={subject}
-            />
-          </>
+          <SankeySection
+            id="pack-sankey"
+            inputs={pack.lanes.every(lane => lane.breakdown !== undefined) ? packInputs(pack.lanes) : undefined}
+            left={left}
+            onLeft={onLeft}
+            scope={scopeWords(pack.cut.includes('time'), pack.lanes.length, pack.lanesTotal)}
+            summary={`${String(pack.lanes.length)} ferrets, side by side`}
+            title="Where the pack's time flows"
+          />
         ) : null}
         {cool && unit === 'time' ? (
           <Fold

@@ -6,7 +6,7 @@
  * A projection of the item as it is in effect: plain parsed data, names only. No skill folder or file text is read here and
  * nothing is kept between reads.
  */
-import { type ProfileComponentSource, projectComponent } from '@ferretry/plugin-runtimes/contract';
+import type { ProfileComponentSource } from '@ferretry/plugin-runtimes/contract';
 import type { SkillsItem } from '../../contract/index.ts';
 
 export function skillsComponentSource(
@@ -18,7 +18,7 @@ export function skillsComponentSource(
     list: async () => [...items().keys()].toSorted((left, right) => left.localeCompare(right)),
     read: async name => {
       const item = items().get(name);
-      return item === undefined ? undefined : projectComponent('skills', item);
+      return item === undefined ? undefined : structuredClone({ ...item });
     },
   };
 }

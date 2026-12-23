@@ -4,8 +4,6 @@ import {
   type TimeCalls,
   TimeCallsSchema,
   type TimePack,
-  type TimePackCalls,
-  TimePackCallsSchema,
   TimePackSchema,
 } from '../../../contract/index.ts';
 import type { UsageClient } from '../../shell.ts';
@@ -64,20 +62,6 @@ export const fetchPack = async (
   );
   return read.unchanged ? growLive(read.value, Date.now() - read.wholeAt) : read.value;
 };
-
-/** One read of `GET /v1/ferrets/:ferretId/time/pack/calls`: the command tree over the pack, parsed against the contract like the rest. */
-export const fetchPackCalls = async (
-  client: UsageClient,
-  ferret: string,
-  signal?: AbortSignal,
-): Promise<TimePackCalls> =>
-  TimePackCallsSchema.parse(
-    await client.call('GET /v1/ferrets/:ferretId/time/pack/calls', {
-      params: { ferretId: ferret },
-      quiet: true,
-      ...(signal === undefined ? {} : { signal }),
-    }),
-  );
 
 /** One read of `GET /v1/ferrets/:ferretId/time/calls`, parsed against the contract like Time's. */
 export const fetchCalls = async (client: UsageClient, ferret: string, signal?: AbortSignal): Promise<TimeCalls> =>

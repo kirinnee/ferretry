@@ -44,9 +44,6 @@ interface Lane {
 }
 
 const LANE_CACHE_LIMITS = { lanes: 400, bytes: 8 * 1024 * 1024 } as const;
-/** A cost Context answered 'unreadable' twice in a row is tried again at most this often per ferret: a failed try forgets its fold and reads the whole transcript. */
-const COST_RETRY_MS = 60_000;
-const COST_FAILURES_KEPT = 400;
 const SPAN_BYTES = 120;
 const CELL_BYTES = 600;
 
@@ -142,7 +139,7 @@ function costOf(cost: CostRead | undefined): { usdMicros: number | null; why: st
 }
 
 /** The ferrets in tree order: a helper right under the ferret that started it, oldest first. Depth is from the root. */
-export function treeOrder(
+function treeOrder(
   root: FerretSummary,
   members: readonly FerretSummary[],
 ): { order: FerretSummary[]; depth: Map<string, number> } {
@@ -191,30 +188,10 @@ export function chooseLanes(order: readonly FerretSummary[], now: number, limit:
   return kept;
 }
 
-/**
- * The order every pack read keeps: the lead first, alone; the helpers after it, {@link CONTEXT_LIMITS}.ferrets at a time, so a limit that
- * cuts the answer short cuts the helpers, not the lead.
- */
-export async function readLeadFirst(
-  lead: FerretSummary,
-  members: readonly FerretSummary[],
-  readOne: (member: FerretSummary) => Promise<void>,
-): Promise<void> {
-  await readOne(lead);
-  const rest = members.filter(member => member.id !== lead.id);
-  let next = 0;
-  const worker = async (): Promise<void> => {
-    for (let at = next++; at < rest.length; at = next++) await readOne(rest[at] as FerretSummary);
-  };
-  await Promise.all(Array.from({ length: Math.min(CONTEXT_LIMITS.ferrets, rest.length) }, worker));
-}
-
 export class TimePackAnalyzer {
   readonly #cache: LaneCache;
   /** The answers whose every lane was read to its end and priced from a cost read to its end. */
   readonly #whole = new WeakSet<TimePack>();
-  /** Each ferret's cost that answered 'unreadable': when, and how many times in a row (cleared by a read that worked; the newest few hundred are kept). */
-  readonly #costFailed = new Map<string, { at: number; streak: number }>();
   constructor(private readonly deps: TimePackDeps) {
     this.#cache = deps.cache ?? new LaneCache();
     deps.onInvalidated?.(ferret => this.#cache.delete(ferret));
@@ -304,9 +281,17 @@ export class TimePackAnalyzer {
     const stamp = ratesStamp(rates);
     const budget: Budget = { bytes: CONTEXT_LIMITS.readBytes, deadline: now + CONTEXT_LIMITS.elapsedMs };
     const reads = new Map<string, LaneRead>();
-    await readLeadFirst(summary, members, async member => {
+    // The root is read first, alone; the rest three at a time, so a limit that cuts the answer short cuts the helpers, not the lead.
+    const readOne = async (member: FerretSummary): Promise<void> => {
       reads.set(member.id, await this.#read(member, stamp, budget, now, breakdown));
-    });
+    };
+    await readOne(summary);
+    const rest = members.filter(member => member.id !== summary.id);
+    let next = 0;
+    const worker = async (): Promise<void> => {
+      for (let at = next++; at < rest.length; at = next++) await readOne(rest[at] as FerretSummary);
+    };
+    await Promise.all(Array.from({ length: Math.min(CONTEXT_LIMITS.ferrets, rest.length) }, worker));
 
     const starts = members.flatMap(member => {
       const lane = reads.get(member.id)?.lane;
@@ -376,19 +361,7 @@ export class TimePackAnalyzer {
       return { status: 'unread', live: false, lane: undefined };
     try {
       const advanced = await analyzer.advance(member.id, budget);
-      const failed = this.#costFailed.get(member.id);
-      const paused = failed !== undefined && failed.streak >= 2 && this.deps.nowMs() - failed.at < COST_RETRY_MS;
-      const cost = paused ? undefined : await analyzer.cost(member.id, budget);
-      const priced = cost !== undefined && cost.status !== 'unreadable';
-      // A ferret whose timeline cannot be read yet (a new helper, no transcript) says nothing of its cost: nothing is counted.
-      if (!paused && advanced.status !== 'unreadable') {
-        this.#costFailed.delete(member.id);
-        if (cost?.status === 'unreadable') {
-          this.#costFailed.set(member.id, { at: this.deps.nowMs(), streak: (failed?.streak ?? 0) + 1 });
-          const oldest = this.#costFailed.keys().next().value;
-          if (this.#costFailed.size > COST_FAILURES_KEPT && oldest !== undefined) this.#costFailed.delete(oldest);
-        }
-      }
+      const cost = await analyzer.cost(member.id, budget);
       if (advanced.status === 'unreadable') return { status: 'unreadable', live: false, lane: undefined };
       const live = !stopped && advanced.status === 'read';
       const fold = finishedTime(
@@ -417,14 +390,13 @@ export class TimePackAnalyzer {
         checkpoint: fold.checkpoint,
       };
       const whole = advanced.status === 'read';
-      // A finished lane is kept unless its price was cut by a limit a later request lifts, or was not read at all: a permanent doubt is part of the lane.
-      const settled = priced && cost.transient !== true;
-      if (stopped && whole && settled) this.#cache.set(member.id, key, lane);
+      // A finished lane is kept unless its price was cut by a limit a later request lifts: a permanent doubt is part of the lane.
+      if (stopped && whole && cost !== undefined && cost.transient !== true) this.#cache.set(member.id, key, lane);
       return {
         status: whole ? 'read' : 'partial',
         live,
         lane,
-        ...(whole && settled ? { whole: true as const } : {}),
+        ...(whole && cost !== undefined && cost.transient !== true ? { whole: true as const } : {}),
       };
     } catch (error) {
       if (error instanceof ApiError && error.code === 'plugin_unavailable') throw error;

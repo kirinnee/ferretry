@@ -92,7 +92,7 @@ export interface DiagramScale {
   readonly row: number;
 }
 export const ZOOM_STEPS: readonly DiagramScale[] = [
-  { column: 120, row: 40 },
+  { column: 100, row: 40 },
   { column: 140, row: 44 },
   { column: 190, row: 56 },
 ];

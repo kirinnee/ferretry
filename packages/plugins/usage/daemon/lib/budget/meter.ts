@@ -1,144 +1,71 @@
 /**
  * What this machine's ferrets on a login cost in a period (docs/budgets.md) — the number a budget is judged against.
  *
- * ONE COUNT. The meter adds up the cost cells Context's fold already keeps (`FerretFold.windows`: one cell per 15 minutes, login
- * and model, with the calls that had no price), through the same background reader the Context view and the live cost use. So a
- * budget, Context and the live cost show ONE number, and a request is counted by the one rule that counts it everywhere: once
- * per request (Claude repeats a request's usage on every line it writes; Codex states many requests in a turn), each priced at
- * the rate in force when it ran. It books a request to the day it was MADE, so a lead that runs for three days counts against
- * each day.
+ * WHY NOT THE INSIGHTS INDEX. The index holds a ferret only once it has STOPPED, and books its whole cost at the instant
+ * it was created. A budget has to stop ferrets that are still running, and a lead that runs for three days has to count
+ * against the day each turn was made, not the day it started. So the meter asks each ferret's harness for its turns
+ * since the start of the period and books each turn at its OWN instant. Nothing is persisted: the harness owns the fact,
+ * and a restart reads the period again.
  *
- * MONEY ONCE COUNTED NEVER FALLS INSIDE THE PERIOD. The meter keeps its OWN cells for each ferret (bucket, login, model) and takes
- * a new cell over only when it holds at least as many requests as the one kept, so a read again from the start, a full fold
- * cache, a new conversation in the same ferret, an archived or vanished ferret, or a transcript someone cut or shortened lower
- * nothing, while a corrected request (the same count at another price) is taken over. A ferret that leaves the list keeps its
- * cells until they are older than the week. Nothing is persisted: after a restart the past is read again, and a transcript that
- * was cut meanwhile is then gone.
+ * WHAT IT COUNTS. Every turn a ferret made, booked to the login the ferret runs on. A turn is booked once: the reader may
+ * report an unfinished turn again with a larger figure, and the later report REPLACES the earlier one (keyed by ferret and
+ * turn), never adds to it. A ferret whose reader cannot be asked this time keeps what it booked, and its login's amount
+ * reads PARTIAL (the view says it may be low, never passes it off as complete).
  *
- * WHEN IT IS NOT SURE. A login's amount reads PARTIAL ("at least", never quietly whole) when a ferret that ever ran on it has not
- * been read yet or could not be, was read only in part, lost cells to the fold's cell cap before the meter held them, holds
- * calls whose login could not be read, has a login history the meter cannot read (then EVERY budgeted login is partial), when
- * the archived ferrets of this week have not all been read yet, or when the period reaches back past what a fold remembers (a
- * daylight-saving week is 169 hours, the fold keeps 7 days). A request with no price counts as unpriced, never as $0. A partial
- * amount already past a limit still acts, but a floor is below the truth, so the stop can come late.
+ * WHAT IT DOES NOT. Requests on the same login from another machine, or from outside Ferretry. A turn whose model has no
+ * price is counted as UNPRICED, never as $0.
  *
- * WHICH FERRETS ARE READ. Only those whose login history holds a budgeted login (a history the meter cannot read: read it, and
- * be partial). A stopped ferret read whole once and not changed since is not asked for again.
- *
- * WHAT IT DOES NOT. Requests on the same login from another machine, or from outside Ferretry; a sub-agent's own transcript.
+ * Amounts are kept in 15-minute slots: every zone's offset is a whole number of quarter hours, so any day or week in any
+ * zone is an exact run of slots, and a week is at most 672 numbers per login.
  */
-import { WINDOW_BUCKET_MS, WINDOW_SPAN_MS, windowFloor } from '../context/fold-state.ts';
-import { cellOf } from '../context/rolling.ts';
-import type { SessionWindows } from '../context/session-spend.ts';
+import type { TurnUsage } from '@ferretry/core-ferrets/contract';
+import { epochMs } from '@ferretry/std';
+import type { AnalyticsTokenUsage } from '../analytics/pricing.ts';
+import { turnTokenUsage } from '../analytics/turn-fold.ts';
 
-/** One ferret the meter may read: the login it runs on, or `null` when it names none; whether it runs; when it last changed. */
+const SLOT_MS = 15 * 60_000;
+
+/** One ferret the meter may read: the login it runs on, or `null` when it names none. */
 export interface MeteredFerret {
   readonly id: string;
   readonly login: string | null;
-  /** Whether it is running now. Absent: treated as running (the cautious answer: it is asked for again). */
-  readonly running?: boolean;
-  /** When its state last changed (epoch ms): a stopped ferret that has not changed since is not asked for again. */
-  readonly changedAtMs?: number;
 }
-
-/** What the background reader holds for one ferret now: nothing yet, a floor, or the whole of it. */
-export type MeterRead =
-  | { readonly status: 'unread' }
-  | {
-      readonly status: 'partial' | 'read';
-      readonly cells: SessionWindows;
-      /** When the read these cells come from BEGAN (epoch ms). Absent: not known, so a stopped ferret is never settled on it. */
-      readonly readAtMs?: number | undefined;
-    };
 
 export interface SpendMeterPorts {
   /** Every ferret that may have run since `sinceMs`: running, or changed since then. */
   ferrets(sinceMs: number): Promise<readonly MeteredFerret[]>;
   /**
-   * What the reader holds for these ferrets, and asks it to read the ones it lacks or that may have grown. Memory only: it
-   * returns at once (the background reader reads the transcripts, bounded). A ferret it could not read, or has not yet, is
-   * `unread`.
+   * A ferret's turns from `sinceIso` on, or `undefined` when its harness cannot be asked (none provides a reader, or the
+   * read failed). An unreadable ferret is never an empty one.
    */
-  read(ferrets: readonly string[]): Promise<ReadonlyMap<string, MeterRead>>;
-  /**
-   * Every login the ferret ever ran on, from its launches and moves; `undefined` when that cannot be established (never read as
-   * "only its current login"). Absent port: unknown.
-   */
-  history?(ferret: string): Promise<readonly string[] | undefined>;
-  /**
-   * The ferrets the archive took out of the live list at or after `sinceMs` (a ferret archived before the week began ended before
-   * it, so it holds no money of it), the one archived last first; `undefined` while that list is not known (never an empty
-   * archive). Absent port: no archive.
-   */
-  archived?(sinceMs: number): readonly string[] | undefined;
+  turns(ferret: string, sinceIso: string): Promise<readonly TurnUsage[] | undefined>;
+  /** Prices for this refresh: one turn's equivalent cost in micro-dollars, or `undefined` when unpriced. */
+  pricing(): Promise<(usage: AnalyticsTokenUsage) => number | undefined>;
 }
 
 /** What the ferrets on some logins cost in a span. */
 export interface MeteredSpend {
   readonly usdMicros: number;
-  /** Requests in the span with no price: the amount is then at least what it says. */
+  /** Turns in the span whose model has no price. */
   readonly unpriced: number;
-  /** Every request the span holds, priced or not: what `unpriced` is a part of. */
-  readonly requests: number;
-  /** A ferret on these logins is not fully counted (not read yet, read in part, or cells lost), so the amount may be low. */
+  /** A ferret on these logins could not be read this time, so the amount may be low. */
   readonly partial: boolean;
 }
 
-interface Cell {
-  readonly micros: number;
-  readonly calls: number;
-  readonly unpricedCalls: number;
-}
-
-/** How many archived ferrets one refresh asks the reader to READ (its queue is bounded; the rest follow on the next ticks). */
-const ARCHIVE_PER_REFRESH = 64;
-/** How many archived ferrets one refresh looks up the logins of (a lookup reads one small record; those it need not read are free). */
-const ARCHIVE_LOOKUPS_PER_REFRESH = 512;
-/** A cell dated later than this past now was written by a clock that is wrong: the amount cannot be sure of the week then. */
-const FUTURE_SLACK_MS = 2 * WINDOW_BUCKET_MS;
-/**
- * How long after a stop a ferret that was whole while it ran stays whole although the read the reader holds began before the stop.
- * A running ferret is always one check behind (the reader looks every 10 seconds and the meter every minute: two checks), so a
- * stopped one is no less sure for that long; without it every stop would turn its login to "at least" for a check.
- */
-const STOP_GRACE_MS = 150_000;
-
-/** One ferret being tracked: what the meter keeps of it, and what it is sure of. */
+/** One ferret being tracked: what it booked so far, by login and slot, and whether its last read failed. */
 interface FerretTrack {
   login: string | null;
-  running: boolean;
-  changedAtMs: number | undefined;
-  /** When this meter first saw that change, by its own clock: a state time from a clock that was wrong never keeps a ferret in doubt. */
-  changeSeenAtMs: number;
-  /** Whether a read of it while it ran was whole. */
-  wholeWhileRunning: boolean;
-  /** Its login history changed after cells were held: the next whole read says which login each request ran on. */
-  correcting: boolean;
-  /** Every login it ever ran on; `undefined`: not known. */
-  history: readonly string[] | undefined;
-  /** What the history was read at (the ferret's change time), so a ferret that has not changed is not looked up again. */
-  historyKey: number | undefined;
-  /** The meter's own cells, key `<bucket>|<login>|<model>`. */
-  cells: Map<string, Cell>;
-  /** The newest bucket this meter has held a cell for. */
-  heldThrough: number;
-  /** The newest bucket whose cells the fold dropped before this meter held them. */
-  lostThrough: number;
-  status: 'whole' | 'partial' | 'unread';
-  /** A stopped ferret read whole that has not changed since: not asked for again. */
-  settledAt: number | undefined;
+  /** The instant to read from next: the start of the last turn seen (it may still grow). */
+  watermarkMs: number;
+  unreadable: boolean;
+  /** turn → what it was booked as, so a later report of the same turn replaces it. */
+  readonly booked: Map<number, { readonly login: string; readonly slot: number; readonly micros: number | undefined }>;
 }
 
 export class SpendMeter {
-  #tracks = new Map<string, FerretTrack>();
-  #nowMs = 0;
+  readonly #tracks = new Map<string, FerretTrack>();
+  #sinceMs: number | undefined;
   #measured = false;
-  /** Whether the look through the archive is still going (every budgeted login is partial until it ends). */
-  #archiveOpen = false;
-  /** Archived ferrets the look has already finished with. */
-  readonly #archiveDone = new Set<string>();
-  /** Ferrets the look through the archive has asked about: their tracks stay (even empty) so the look does not ask again. */
-  readonly #archiveSeen = new Set<string>();
 
   constructor(private readonly ports: SpendMeterPorts) {}
 
@@ -148,235 +75,66 @@ export class SpendMeter {
   }
 
   /**
-   * Take what the reader holds for the ferrets that matter to `budgeted` logins and ask it for what is missing. A ferret the
-   * reader could not be asked about counts as unread, so its logins read partial and never quietly whole.
+   * Read what the ferrets on `logins` did since the last refresh, from `sinceMs` on. A `sinceMs` later than the last one
+   * drops what came before it; an earlier one starts the read over.
    */
-  async refresh(sinceMs: number, nowMs: number, budgeted: ReadonlySet<string> = new Set()): Promise<void> {
-    this.#nowMs = nowMs;
-    const live = await this.ports.ferrets(sinceMs);
-    const liveIds = new Set(live.map(ferret => ferret.id));
-    const wanted: string[] = [];
-    for (const ferret of live) if (await this.#consider(ferret, budgeted)) wanted.push(ferret.id);
-    await this.#lookThroughArchive(liveIds, budgeted, nowMs, wanted);
-    const reads = wanted.length === 0 ? new Map<string, MeterRead>() : await this.#readAll(wanted);
-    for (const id of wanted) this.#take(id, reads.get(id) ?? { status: 'unread' });
-    // What is older than the week is let go, and a ferret that left the list with nothing left and nothing in doubt.
-    const floor = windowFloor(nowMs, WINDOW_SPAN_MS);
-    for (const [id, track] of this.#tracks) {
-      for (const key of track.cells.keys()) if (cellOf(key).bucket < floor) track.cells.delete(key);
-      const inDoubt = track.status !== 'whole' && matters(track, budgeted);
-      if (track.cells.size === 0 && !inDoubt && !liveIds.has(id) && !this.#archiveSeen.has(id)) this.#tracks.delete(id);
+  async refresh(sinceMs: number, logins: ReadonlySet<string>): Promise<void> {
+    if (this.#sinceMs === undefined || sinceMs < this.#sinceMs) this.#tracks.clear();
+    else if (sinceMs > this.#sinceMs) this.#prune(sinceMs);
+    this.#sinceMs = sinceMs;
+
+    const wanted = (await this.ports.ferrets(sinceMs)).filter(
+      ferret => ferret.login !== null && logins.has(ferret.login),
+    );
+    const price = await this.ports.pricing();
+    for (const ferret of wanted) {
+      const login = ferret.login as string;
+      let track = this.#tracks.get(ferret.id);
+      if (track === undefined) {
+        track = { login, watermarkMs: sinceMs, unreadable: false, booked: new Map() };
+        this.#tracks.set(ferret.id, track);
+      }
+      track.login = login;
+      const turns = await this.ports.turns(ferret.id, new Date(track.watermarkMs).toISOString()).catch(() => undefined);
+      if (turns === undefined) {
+        track.unreadable = true;
+        continue;
+      }
+      track.unreadable = false;
+      for (const turn of turns) {
+        const atMs = epochMs(turn.at);
+        if (!Number.isFinite(atMs) || atMs < sinceMs) continue;
+        track.booked.set(turn.turn, { login, slot: Math.floor(atMs / SLOT_MS), micros: price(turnTokenUsage(turn)) });
+      }
+      // The next read starts at the latest turn seen: it may still be growing, and is re-reported and replaced.
+      const latest = Math.max(sinceMs, ...turns.map(turn => epochMs(turn.at)).filter(Number.isFinite));
+      track.watermarkMs = latest;
     }
     this.#measured = true;
   }
 
-  /**
-   * Ferrets the archive took out of the list since the week began are read after a restart, the one archived last first. While
-   * that is going, and while the list itself is not known, every budgeted login is partial. One that never ran on a budgeted
-   * login is only looked up, never read, so it does not use up the reads of one refresh.
-   */
-  async #lookThroughArchive(
-    liveIds: ReadonlySet<string>,
-    budgeted: ReadonlySet<string>,
-    nowMs: number,
-    wanted: string[],
-  ): Promise<void> {
-    if (this.ports.archived === undefined) return;
-    const floor = windowFloor(nowMs, WINDOW_SPAN_MS);
-    const archived = this.ports.archived(floor);
-    if (archived === undefined) {
-      this.#archiveOpen = true;
-      return;
-    }
-    this.#archiveOpen = false;
-    let asked = 0;
-    let looked = 0;
-    for (const id of archived) {
-      if (liveIds.has(id) || this.#archiveDone.has(id)) continue;
-      const track = this.#tracks.get(id);
-      if (track !== undefined && track.status === 'whole') {
-        this.#archiveDone.add(id);
-        continue;
-      }
-      if (asked >= ARCHIVE_PER_REFRESH || looked >= ARCHIVE_LOOKUPS_PER_REFRESH) {
-        this.#archiveOpen = true;
-        break;
-      }
-      looked += 1;
-      this.#archiveSeen.add(id);
-      const read = await this.#consider({ id, login: null, running: false, changedAtMs: undefined }, budgeted);
-      if (read) {
-        asked += 1;
-        wanted.push(id);
-        this.#archiveOpen = true;
-      } else {
-        // A ferret that never ran on a budgeted login says nothing of the week: it is finished with, and does not end the run.
-        this.#archiveDone.add(id);
-      }
-    }
-  }
-
-  async #readAll(ids: readonly string[]): Promise<ReadonlyMap<string, MeterRead>> {
-    return await this.ports.read(ids).catch(() => new Map<string, MeterRead>());
-  }
-
-  /** Keep what is known of a ferret, and say whether the reader is asked for it this time. */
-  async #consider(ferret: MeteredFerret, budgeted: ReadonlySet<string>): Promise<boolean> {
-    let track = this.#tracks.get(ferret.id);
-    if (track === undefined) {
-      track = {
-        login: ferret.login,
-        running: ferret.running ?? true,
-        changedAtMs: ferret.changedAtMs,
-        changeSeenAtMs: this.#nowMs,
-        wholeWhileRunning: false,
-        correcting: false,
-        history: undefined,
-        historyKey: undefined,
-        cells: new Map(),
-        heldThrough: Number.NEGATIVE_INFINITY,
-        lostThrough: Number.NEGATIVE_INFINITY,
-        status: 'unread',
-        settledAt: undefined,
-      };
-      this.#tracks.set(ferret.id, track);
-    }
-    track.login = ferret.login ?? track.login;
-    track.running = ferret.running ?? true;
-    if (track.changedAtMs !== ferret.changedAtMs) track.changeSeenAtMs = this.#nowMs;
-    track.changedAtMs = ferret.changedAtMs;
-    // Its logins: looked up again only when the ferret changed since (a move is a change), and always while it runs.
-    const key = ferret.changedAtMs ?? -1;
-    if (track.historyKey === undefined || track.historyKey !== key || track.running) {
-      const before = track.history;
-      track.history = (await this.ports.history?.(ferret.id).catch(() => undefined)) ?? undefined;
-      track.historyKey = key;
-      if (track.cells.size > 0 && before?.join('|') !== track.history?.join('|')) track.correcting = true;
-    }
-    if (!matters(track, budgeted)) return false;
-    // A stopped ferret read whole once and not changed since is not asked for again.
-    return !(
-      !track.running &&
-      track.status === 'whole' &&
-      track.settledAt !== undefined &&
-      track.settledAt === ferret.changedAtMs
-    );
-  }
-
-  /** Fold what the reader holds now into the cells this meter keeps. */
-  #take(id: string, read: MeterRead): void {
-    const track = this.#tracks.get(id);
-    if (track === undefined) return;
-    if (read.status === 'unread') {
-      // What was held stays; but a ferret asked for again and not answered may have spent since.
-      if (track.status === 'whole') track.status = 'partial';
-      return;
-    }
-    const { windows, evictedThrough } = read.cells;
-    // Cells the fold dropped at its cap reached back to `evictedThrough`: lost for good only when this meter never held them.
-    if (evictedThrough !== undefined && evictedThrough > track.heldThrough)
-      track.lostThrough = Math.max(track.lostThrough, evictedThrough);
-    // One request is on ONE login. When the read now holds at least as many requests of a quarter hour and model as were kept,
-    // the cells kept for it under another login (a login history that was corrected after the first read) are dropped, so
-    // the same requests are never counted on two logins. A read that holds fewer (a read again from the start) drops nothing.
-    const groupOf = (key: string): string => {
-      const at = cellOf(key);
-      return `${String(at.bucket)}|${at.model}`;
-    };
-    const callsByGroup = (cells: Iterable<readonly [string, { readonly calls: number }]>): Map<string, number> => {
-      const sums = new Map<string, number>();
-      for (const [key, cell] of cells) sums.set(groupOf(key), (sums.get(groupOf(key)) ?? 0) + cell.calls);
-      return sums;
-    };
-    const nowCalls = callsByGroup(Object.entries(windows));
-    // After a corrected history, read whole: a file read in bites holds BOTH logins for a quarter hour, so the new read could never
-    // have as many requests as both together. Only what the whole read no longer has is weighed against it.
-    const afterCorrection = track.correcting && read.status === 'read';
-    const keptCalls = callsByGroup(
-      afterCorrection ? [...track.cells].filter(([key]) => windows[key] === undefined) : track.cells,
-    );
-    if (afterCorrection) track.correcting = false;
-    for (const key of [...track.cells.keys()]) {
-      const group = groupOf(key);
-      const now = nowCalls.get(group);
-      if (windows[key] === undefined && now !== undefined && now >= (keptCalls.get(group) ?? 0))
-        track.cells.delete(key);
-    }
-    let sawUnknownLogin = false;
-    for (const [key, cell] of Object.entries(windows)) {
-      const { bucket, login } = cellOf(key);
-      if (login === '') sawUnknownLogin = true;
-      const kept = track.cells.get(key);
-      if (kept === undefined || cell.calls >= kept.calls) track.cells.set(key, cell);
-      if (bucket > track.heldThrough) track.heldThrough = bucket;
-    }
-    // A whole read that states a login for every call drops the cells that had none.
-    if (read.status === 'read' && !sawUnknownLogin)
-      for (const key of track.cells.keys()) if (cellOf(key).login === '') track.cells.delete(key);
-    // A stopped ferret is whole only on a read that BEGAN after its last change: one begun before it may have missed the last
-    // minute (the ferret may have spent most of its money then), so it is partial, and asked again until a read follows.
-    // The change counts from the earlier of its state time and the moment this meter first saw it (a wrong clock). One that was
-    // whole while it ran stays whole for STOP_GRACE_MS after the stop, but is settled only on a read that follows the stop.
-    const afterChange =
-      read.readAtMs !== undefined && read.readAtMs >= Math.min(track.changedAtMs ?? 0, track.changeSeenAtMs);
-    const inGrace =
-      read.readAtMs !== undefined && track.wholeWhileRunning && this.#nowMs - track.changeSeenAtMs < STOP_GRACE_MS;
-    const whole = read.status === 'read' && (track.running || afterChange || inGrace);
-    if (track.running) track.wholeWhileRunning = read.status === 'read';
-    track.status = whole ? 'whole' : 'partial';
-    track.settledAt = !track.running && read.status === 'read' && afterChange ? track.changedAtMs : undefined;
-  }
-
   /** What the ferrets on `logins` cost in `[startMs, endMs)`. */
   spent(logins: ReadonlySet<string>, startMs: number, endMs: number): MeteredSpend {
+    const first = Math.floor(startMs / SLOT_MS);
+    const last = Math.ceil(endMs / SLOT_MS);
     let usdMicros = 0;
     let unpriced = 0;
-    let requests = 0;
-    let partial = startMs < windowFloor(this.#nowMs, WINDOW_SPAN_MS) || this.#archiveOpen;
+    let partial = false;
     for (const track of this.#tracks.values()) {
-      // The logins this ferret may have spent on: its history, its cells, its login now; every budgeted one when not known.
-      const touched = new Set<string>(track.history ?? []);
-      if (track.login !== null) touched.add(track.login);
-      let unknownLoginCell = false;
-      for (const [key, cell] of track.cells) {
-        const { bucket, login } = cellOf(key);
-        if (login === '') unknownLoginCell = true;
-        else touched.add(login);
-        if (bucket < startMs || bucket >= endMs || !logins.has(login)) continue;
-        usdMicros += cell.micros;
-        requests += cell.calls;
-        unpriced += cell.unpricedCalls;
+      if (track.unreadable && track.login !== null && logins.has(track.login)) partial = true;
+      for (const entry of track.booked.values()) {
+        if (!logins.has(entry.login) || entry.slot < first || entry.slot >= last) continue;
+        if (entry.micros === undefined) unpriced += 1;
+        else usdMicros += entry.micros;
       }
-      const concerns = track.history === undefined || unknownLoginCell || [...touched].some(login => logins.has(login));
-      if (!concerns) continue;
-      // A history the meter cannot read puts every budgeted login in doubt, whatever was read.
-      // A cell dated in the future (a ferret can write such a line itself) moved the fold's week edge past the real week, so the
-      // cells before it may be gone: the amount is a floor.
-      const doubt =
-        track.status !== 'whole' ||
-        track.lostThrough >= startMs ||
-        unknownLoginCell ||
-        track.history === undefined ||
-        newestBucket(track) > this.#nowMs + FUTURE_SLACK_MS;
-      if (doubt) partial = true;
     }
-    return { usdMicros, unpriced, requests, partial };
+    return { usdMicros, unpriced, partial };
+  }
+
+  /** Drop every slot before `sinceMs`: the period moved on. */
+  #prune(sinceMs: number): void {
+    const first = Math.floor(sinceMs / SLOT_MS);
+    for (const track of this.#tracks.values())
+      for (const [turn, entry] of track.booked) if (entry.slot < first) track.booked.delete(turn);
   }
 }
-
-/**
- * Whether a ferret can matter to the budgeted logins: its history holds one, its login now is one, a cell of it is on one, or its
- * history is not known (then it may be anywhere).
- */
-const matters = (track: FerretTrack, budgeted: ReadonlySet<string>): boolean =>
-  track.history === undefined ||
-  track.history.some(login => budgeted.has(login)) ||
-  (track.login !== null && budgeted.has(track.login)) ||
-  [...track.cells.keys()].some(key => budgeted.has(cellOf(key).login));
-
-/** The newest bucket a track holds a cell for (negative infinity when none). */
-const newestBucket = (track: FerretTrack): number => {
-  let newest = Number.NEGATIVE_INFINITY;
-  for (const key of track.cells.keys()) newest = Math.max(newest, cellOf(key).bucket);
-  return newest;
-};

@@ -17,7 +17,6 @@ export {
 } from './client.ts';
 export { requestDigest } from './digest.ts';
 export { callerFull, dbFailureResponse } from './once.ts';
-export { type EarlierSchema, installSchema, openSchema, schemaHash } from './ops.ts';
 export { pinPluginSchema, type SchemaPin } from './schema-pin.ts';
 export {
   type ChangeMark,

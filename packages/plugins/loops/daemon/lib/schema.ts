@@ -1,6 +1,6 @@
 /**
  * `loops.sqlite` (PLAN §2.3), built once in an empty file by the kernel's worker-db beside its three standard tables
- * (`requests`, `outbox`, `changes`). `schema: 1`: no format step; the one edited statement (`round_runs`) has an earlier list (`LOOPS_EARLIER`). NO COUNTERS: what a budget has used is a query over
+ * (`requests`, `outbox`, `changes`). `schema: 1`: there is no migration. NO COUNTERS: what a budget has used is a query over
  * `runs` (`runs.project` is stored so a project's day is one indexed range, not a join).
  *
  * The vocabularies are the contract's (`LOOP_STATES`, `RUN_STATES`) so a CHECK and a chip read the same words.
@@ -13,23 +13,8 @@ import {
   RUN_STATES,
   STEP_BACK_DECISIONS,
 } from '../../contract/index.ts';
-import { LOOPS_SCHEMA_784048C8F9 } from './schema-earlier.ts';
 
 const words = (list: readonly string[]): string => list.map(word => `'${word}'`).join(',');
-
-/** `round_runs`' CREATE: the table's own name is a parameter only so the rebuild can build it beside the old one (`LOOPS_EARLIER`). */
-const roundRunsCreate = (table: string): string => `CREATE TABLE ${table} (
-     task TEXT PRIMARY KEY,
-     project TEXT NOT NULL,
-     lead TEXT NOT NULL,
-     state TEXT NOT NULL CHECK (state IN (${words(ROUND_RUN_STATES)})),
-     reason TEXT,
-     config TEXT NOT NULL,
-     started_at INTEGER NOT NULL,
-     ended_at INTEGER,
-     generation INTEGER NOT NULL DEFAULT 1) WITHOUT ROWID`;
-
-const ROUND_RUNS_CREATE = roundRunsCreate('round_runs');
 
 export const LOOPS_SCHEMA: readonly string[] = [
   // `id` is generated from `seq`, so an id is allocated by the insert itself (`L12`, one machine counter) and never by a
@@ -150,7 +135,16 @@ export const LOOPS_SCHEMA: readonly string[] = [
   // (folder, runtimes, repo), so a restart resumes from rows alone. Append more BELOW this line.
   // `generation` counts the STARTS of the task's run (1, 2, ...): every request id the runner mints carries it, so a restarted
   // run is a new actor and never replays the old run's ending, and a write of an old run is dropped (see `RoundGuard`).
-  ROUND_RUNS_CREATE,
+  `CREATE TABLE round_runs (
+     task TEXT PRIMARY KEY,
+     project TEXT NOT NULL,
+     lead TEXT NOT NULL,
+     state TEXT NOT NULL CHECK (state IN (${words(ROUND_RUN_STATES)})),
+     reason TEXT,
+     config TEXT NOT NULL,
+     started_at INTEGER NOT NULL,
+     ended_at INTEGER,
+     generation INTEGER NOT NULL DEFAULT 1) WITHOUT ROWID`,
   'CREATE INDEX round_runs_state ON round_runs (state, started_at)',
   // `rev` counts the accepted writes of a round row: a runner write names the rev it read and lands only if it is still that
   // one, and its request id carries it, so the same head visited twice (A, B, A) is two different writes.
@@ -318,25 +312,4 @@ export const LOOPS_SCHEMA: readonly string[] = [
      reasons TEXT NOT NULL,
      judged_at INTEGER NOT NULL,
      PRIMARY KEY (task, generation, round)) WITHOUT ROWID`,
-];
-
-/**
- * Files of the 5.0 build at 784048c8f9 carry the hash of `LOOPS_SCHEMA_784048C8F9` and a `round_runs` CHECK without `'completed'` (the
- * state came with 8fa129e0df, train 18, Dec 21). SQLite cannot widen a CHECK, so the kernel's open rebuilds that one table (create new,
- * copy, drop old, rename, recreate its index) in ONE transaction, stamps the hash of the first 56 statements of TODAY'S list (what
- * the file now is) and builds every statement appended since in the normal tail. A file built after that commit already has a current
- * prefix hash and never meets this. A file of an even older build (a list that differs elsewhere) is not covered: it stays `damaged`.
- */
-export const LOOPS_EARLIER: readonly { readonly list: readonly string[]; readonly rebuild: readonly string[] }[] = [
-  {
-    list: LOOPS_SCHEMA_784048C8F9,
-    rebuild: [
-      roundRunsCreate('round_runs_new'),
-      `INSERT INTO round_runs_new (task, project, lead, state, reason, config, started_at, ended_at, generation)
-         SELECT task, project, lead, state, reason, config, started_at, ended_at, generation FROM round_runs`,
-      'DROP TABLE round_runs',
-      'ALTER TABLE round_runs_new RENAME TO round_runs',
-      'CREATE INDEX round_runs_state ON round_runs (state, started_at)',
-    ],
-  },
 ];

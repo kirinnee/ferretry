@@ -48,49 +48,12 @@ describe('FerretBudgetSessions', () => {
 
     const actual = await sessions.metered(NOW - 86_400_000);
 
-    const t = (iso: string) => Date.parse(iso);
     should(actual).eql([
-      { id: 'a', login: 'liftoff', running: true, changedAtMs: t('2026-10-30T08:00:00Z') },
-      { id: 'b', login: 'liftoff', running: false, changedAtMs: t('2026-10-30T10:00:00Z') },
-      { id: 'd', login: 'home', running: true, changedAtMs: t('2026-10-30T08:00:00Z') },
-      { id: 'e', login: null, running: true, changedAtMs: t('2026-10-30T08:00:00Z') },
+      { id: 'a', login: 'liftoff' },
+      { id: 'b', login: 'liftoff' },
+      { id: 'd', login: 'home' },
+      { id: 'e', login: null },
     ]);
-  });
-
-  it('should name every login a ferret ever ran on, and say when that cannot be established', async () => {
-    const timelines: Record<string, unknown> = {
-      moved: {
-        first: 'liftoff',
-        changes: [{ at: at('2026-10-30T09:00:00Z'), login: 'home' }],
-        transcripts: 1,
-        launches: 2,
-      },
-      old: { first: undefined, changes: [], transcripts: 1, launches: 1 },
-    };
-    const ferrets = Object.assign(new FakeFerrets(fleet), {
-      loginTimeline: async (id: string) => timelines[id],
-    });
-    const sessions = new FerretBudgetSessions(ferrets as never);
-
-    should(await sessions.history('moved')).eql(['liftoff', 'home']);
-    should(await sessions.history('old')).be.undefined();
-    should(await sessions.history('nobody')).be.undefined();
-  });
-
-  it('should hand on the archived ferrets, and say when that list is not known', () => {
-    const asked: (number | undefined)[] = [];
-    const known = Object.assign(new FakeFerrets(fleet), {
-      archivedFerrets: (sinceMs?: number) => {
-        asked.push(sinceMs);
-        return ['z', 'y'];
-      },
-    });
-    should(new FerretBudgetSessions(known as never).archived(1_234)).eql(['z', 'y']);
-    should(asked).eql([1_234]);
-    const unknown = Object.assign(new FakeFerrets(fleet), { archivedFerrets: () => undefined });
-    should(new FerretBudgetSessions(unknown as never).archived(1_234)).be.undefined();
-    // A Ferrets that keeps no archive has none.
-    should(new FerretBudgetSessions(new FakeFerrets(fleet)).archived(1_234)).eql([]);
   });
 
   it('should list as live only the running ferrets whose login was asked about', async () => {

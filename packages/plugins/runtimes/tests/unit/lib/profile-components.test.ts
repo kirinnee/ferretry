@@ -5,13 +5,7 @@
  */
 import { describe, expect, it } from 'bun:test';
 import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
-import {
-  type InstructionsFile,
-  PROFILE_COMPONENT_FIELDS,
-  type ProfileFile,
-  projectComponent,
-  type RuntimeFile,
-} from '../../../contract/index.ts';
+import type { InstructionsFile, ProfileFile, RuntimeFile } from '../../../contract/index.ts';
 import { ownInstructionsSource } from '../../../daemon/adapters/own-instructions-source.ts';
 import { readProfileComponents, type Within, withinMs } from '../../../daemon/adapters/profile-components.ts';
 import {
@@ -23,7 +17,6 @@ import {
 } from '../../../daemon/lib/account/runtimes-model.ts';
 import { adaptProfile } from '../../../daemon/lib/account/adapt.ts';
 import { resolveProfile } from '../../../daemon/lib/account/layering.ts';
-import { parseForeignComponent } from '../../../daemon/lib/account/schema.ts';
 import { claudeStatuslineFor } from '../../../daemon/lib/account/statusline.ts';
 import { REAL_KITS } from '../../support/real-kits.ts';
 
@@ -357,28 +350,5 @@ describe('an instructions component given as text', () => {
   it('refuses a component with both a file and text, or neither', () => {
     expect(() => assemble({ ...NO_COMPONENTS, instructions: read({ house: { text: 'x', file: 'a.md' } }) })).toThrow();
     expect(() => assemble({ ...NO_COMPONENTS, instructions: read({ house: {} }) })).toThrow();
-  });
-});
-
-describe('the fields an owner projects are the ones the model holds', () => {
-  // A field missing from the model's check made a good file "not a valid mcp component" (owner's Mobbin server).
-  for (const kind of ['mcp', 'skills'] as const) {
-    it(`knows every projected ${kind} field`, () => {
-      const document = Object.fromEntries(PROFILE_COMPONENT_FIELDS[kind].map(field => [field, null]));
-      const checked = parseForeignComponent(kind, document);
-      expect(checked.ok ? [] : checked.issues.filter(issue => issue.includes('Unrecognized'))).toEqual([]);
-      expect(parseForeignComponent(kind, { ...document, unheard: null })).toMatchObject({
-        ok: false,
-        issues: expect.arrayContaining(['Unrecognized key: "unheard"']),
-      });
-    });
-  }
-
-  it('copies the item: a reader never reaches the owner’s own', () => {
-    const item = { items: ['review'], extra: true };
-    const given = projectComponent('skills', item) as { items: string[] };
-    given.items.push('more');
-    expect(given).toEqual({ items: ['review', 'more'] });
-    expect(item.items).toEqual(['review']);
   });
 });

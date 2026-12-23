@@ -98,60 +98,37 @@ owner's changes outright.
 
 ## What is counted
 
-**One count, everywhere.** The spend meter adds up the cost cells Context's fold already keeps for every ferret (one cell per
-15 minutes, login and model, with the requests that had no price), read by the same background reader as the Context view
-and the live cost. So a budget, Context and the live cost show **one number**, and a request is counted by the one rule that
-counts it everywhere: once per request (Claude repeats a request's usage on every line it writes for it; Codex states many
-requests inside one turn), priced at the rate in force when it ran, cache writes in both lifetimes included. A request is
-booked to the day it was **made**: a ferret that runs past midnight counts against each day. A ferret that moved to another
-login counts on each, by the login each request ran on. Running ferrets and finished ones count alike.
+The **spend meter** reads this machine's transcripts and prices every request at its own timestamp, with the
+same pricing catalog analytics uses (Settings › Analytics › Pricing):
 
-**Money once counted never falls inside the period.** The meter keeps its own cells for each ferret and takes a new cell over
-only when it holds at least as many requests as the one kept. So a re-read from the start, a full fold cache, a new
-conversation in the same ferret, an archived ferret or a transcript someone cut or shortened lowers nothing, and a corrected
-request (the same count at another price) is taken over. A ferret that leaves the list (archived, gone) keeps its cells until
-they are older than the week. **After a restart the meter holds nothing and the past is read again** (the archived ferrets of
-this week too, newest archived first), so a transcript that was cut meanwhile is then gone; keeping the cells on disk is a
-later change.
+- a session's own transcript **and its Claude sub-agents'** (`<conversation>/subagents/*.jsonl`);
+- running sessions as well as finished ones. A session that runs past midnight counts against each day
+  for the requests made in it;
+- a session migrated during the period, by its **whole history of moves** (`migrations` on the session):
+  moved A→B→C, what it did before the first move counts against A, between them against B, after them
+  against C;
+- a transcript the session no longer names keeps what it booked to the end of the period. A migration that
+  **converts** the conversation to the other harness rewrites it without the old usage records, so the file it
+  left (named by the session's `conversion`) is read for them;
+- a Claude message that appears in two transcripts (a fork or a resume copies the conversation) counts once.
 
-**Which ferrets are read.** Once a minute the meter asks the reader about each ferret whose login history holds a budgeted
-login, and asks it to read the ones it lacks. A ferret whose history cannot be read is read too, and every budgeted login is
-then partial. A stopped ferret is counted **whole only on a read that began after it stopped** (a read made while it ran may
-miss its last minutes); until then it is partial and asked for again, and once it has been read whole and has not changed since
-it is not asked for again. If a login's history is corrected after a first read (the same requests ran on another login), the
-requests are counted on the corrected login only.
-
-**When it is not sure, it says so, and says the hard limit can act late.** A login's amount is **partial** (a floor, "at
-least", never quietly whole) when a ferret that ever ran on it has not been read yet or could not be, was read only in part,
-lost cells to the fold's cell cap before the meter held them (after a restart), holds requests whose login could not be
-read, has a login history that cannot be read, when the archived ferrets of this week are still being read, or when the
-period reaches back past the seven days a fold remembers (a daylight-saving week is 169 hours), or when a ferret holds a cell
-dated in the future (a clock that is wrong can make the fold forget the week before it). A request with **no price**
-counts as unpriced, never as $0, and the amount is then a floor too. A floor is below the truth, so **the hard limit can act
-late**: a partial amount that is already past a limit still acts, but one that is not may be past it. Everywhere a floor is
-shown it is said as one: the budget page ("At least $X", and "Some older use is not counted, so the hard limit can act
-late"), `fy login check`, the owner's notice, and the line that says why a pack start was refused. The budget view carries
-the count of unpriced requests and of all requests; when **most** have no price it says "cannot be judged: N of M requests
-have no price". The reason a stop gives the ferret (and so its lead, and the cause record every ferret can read) names the
-login and its limit, never the amount; the owner's notice keeps the amount.
-
-**How late.** Healthy, a hard limit acts within two checks (about two minutes) of the request that crossed it, plus the
-request in flight: each check judges what the check before it asked to be read. A busy reader can take longer (up to about
-100 minutes when 2,000 ferrets are queued); the amount is then partial and says so.
+The meter reads only what was appended since its last read, once a minute, and keeps nothing on disk. After a
+restart it reads the week again before it judges anything.
 
 **What it does not count, declared:**
 
-- **Sub-agents are not counted yet.** A sub-agent's own transcript is not read; it was 3 to 7 percent of the cost in a sample
-  of real conversations. The budget page says so.
-- **Other machines.** Each daemon meters and enforces only its own ferrets. The same login used on three machines can
-  spend up to three times its budget. The app says so on every budget ("Spent on <machine>").
+- **Other machines.** Each daemon meters and enforces only its own sessions. The same login used on three
+  machines can spend up to three times its budget. The app says so on every budget ("Spent on <machine>").
 - Usage of the same credential outside Ferretry.
-- A request whose model has no price (see above). Add the price to the catalog to have it counted. **A new price counts from
-  then on; requests already read keep the price they were read with until the daemon restarts.**
-- Overshoot: a check runs once a minute, and a turn in flight finishes its current request before the interrupt lands.
-  The hard limit can be passed by that much.
-- A very busy ferret keeps 1,024 cost cells (15 minutes x login x model) in the fold; past that the OLDEST go. While the
-  daemon runs the meter already holds them, so nothing is lost; after a restart the period reads partial.
+- A request whose model has no price. It is counted and shown as _unpriced_, never as $0. Add the price to
+  the catalog to have it counted.
+- Overshoot: a check runs once a minute, and a turn in flight finishes its current request before the
+  interrupt lands. The hard limit can be passed by that much.
+- A transcript with more written this period than one read reaches back over (256 MiB): it is read from where
+  the read can start, and the budget is marked **partial** — "the amount may be low" — in the app and in
+  `fy login check`.
+- After a restart, a session converted twice in one week: only its last conversion's source file is named, so
+  what the first one left behind is not read again.
 
 ## Enforcement
 
@@ -220,6 +197,7 @@ back at boot, so a fleet published before the first count of the week finishes c
   (applied by `evaluate.ts`, a deletion included, and by the daemon's checked write).
 - `packages/daemon/src/lib/budget/`: the meter (`meter.ts`, `spend-fold.ts`), the standing (`state.ts`), the
   service with its tick (`service.ts`) and the notice (`notice.ts`).
-- `packages/daemon/src/adapters/budget/ports.ts`: sessions from storage, the told record.
+- `packages/daemon/src/adapters/budget/ports.ts`: sessions from storage, sub-agent transcripts, the told
+  record.
 
 When a raise waits for a login and nothing is typed there is nothing to save, so the form offers `Keep $300` (the limits in effect, sent as the person's own word, which takes the waiting change out of the file); with something typed, `Saving replaces it` stays. A read that a newer read overtook answers what the newest one says, so "Now in effect" is never an old value after a failed newer read; `fy login budget --json` names no `budget` (null) after a 409 whose read again failed.

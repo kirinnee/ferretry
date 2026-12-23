@@ -67,18 +67,9 @@ describe('renderLoginRow — the budget lines', () => {
   it('says when a transcript was too large to read whole and how many requests had no price', () => {
     const lines = rowOf({ budget: budget({ partial: true, unpriced: 3, weekly: period({ trigger: 9 }) }) });
     should(lines).containEql(
-      '  Partial: some older use is not counted, so the amount is at least what it says and the hard limit can act late.',
+      '  Partial: a transcript is too large to read back to the start of the period, so the amount may be low.',
     );
-    should(lines).containEql(
-      '  3 request(s) have no price and are not in these amounts: they are at least that, and the hard limit can act late.',
-    );
-  });
-
-  it('says the budget cannot be judged when most requests have no price, and nothing of the kind when they do', () => {
-    const most = rowOf({ budget: budget({ unpriced: 30, requests: 40, daily: period({ hard: 9 }) }) });
-    should(most).containEql('  Cannot be judged: 30 of 40 requests have no price.');
-    const few = rowOf({ budget: budget({ unpriced: 2, requests: 40, daily: period({ hard: 9 }) }) });
-    should(few.some(line => line.includes('Cannot be judged'))).be.false();
+    should(lines).containEql('  3 request(s) used a model with no price and are not in these amounts.');
   });
 
   it('says what an over-trigger and an over-hard budget hold, and when it lets go', () => {

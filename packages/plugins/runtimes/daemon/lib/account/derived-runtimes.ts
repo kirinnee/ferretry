@@ -1,8 +1,8 @@
 /**
  * The runtimes a machine has WITHOUT anybody making one: every login that is ready and has no runtime of its own yields
  * one, on Ferretry's default profile. It is derived at read time from the logins and the explicit files, never written:
- * nothing is migrated, and the moment the owner makes a Claude or Codex runtime on that login (or edits the derived one, which
- * writes it) the explicit file is the only one there is.
+ * nothing is migrated, and the moment the owner makes a runtime on that login (or edits the derived one, which writes it)
+ * the explicit file is the only one there is.
  *
  * What "Ferretry's default profile" holds (`builtin-autonomous.ts`) is a starter model set, the "work alone well"
  * instructions and Claude's comfort settings, and NO permissions. The autonomous settings (permission mode, the Ferretry
@@ -177,13 +177,7 @@ export function deriveRuntimes(from: DerivedFrom): Derived {
   }
   const firstSeen = new Map<string, string>();
   const refused = new Map<string, string>();
-  // Only a runtime of a harness the account model runs is "one of its own": the same key spent by another tool (DeepSeek
-  // under dsh or OpenCode, its plugin on or off) never takes the login's Claude or Codex runtime away.
-  const taken = new Set(
-    [...from.runtimes.values()]
-      .filter(runtime => runtime.harness === undefined || supportedKindOfKey(runtime.harness) !== undefined)
-      .map(runtime => runtime.login as string),
-  );
+  const taken = new Set([...from.runtimes.values()].map(runtime => runtime.login as string));
   // Every login's id is a name that login owns (derived, or held by the owner's runtime on it), so a suffixed name never takes one.
   const loginIds = new Set(from.logins.map(login => login.id as string));
   const wanting = from.logins.filter(

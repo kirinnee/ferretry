@@ -182,16 +182,7 @@ function Filter({
 }
 
 /** The tree itself, drawn only while its section is open. */
-export function CommandTreeBody({
-  tree,
-  state,
-  nothing,
-}: {
-  readonly tree: CommandTree;
-  readonly state: MeterState;
-  /** What to say when there is nothing to show, when it is not about one ferret (a pack says it in its own words). */
-  readonly nothing?: string | undefined;
-}) {
+export function CommandTreeBody({ tree, state }: { readonly tree: CommandTree; readonly state: MeterState }) {
   const [order, setOrder] = useState<TreeOrder>('time');
   const [view, setView] = useState<TreeView>('kind');
   const [filter, setFilter] = useState<TreeFilter>(NO_FILTER);
@@ -217,7 +208,7 @@ export function CommandTreeBody({
     return (
       <div data-command-tree="">
         <p className="tm-say" data-tree-say="">
-          {nothing ?? nothingText(state)}
+          {nothingText(state)}
         </p>
         {note === undefined ? null : <p className="tm-cap">{note}</p>}
       </div>
@@ -258,7 +249,7 @@ export function CommandTreeBody({
           </span>
         ))}
       </p>
-      {shown.groups.length === 0 || !hasMatch(shown, filter, view) ? (
+      {shown.groups.length === 0 || !hasMatch(shown, filter) ? (
         <p className="tm-cap" data-tree-none="">
           Nothing matches this filter.{' '}
           <button className="tm-clear" onClick={() => setFilter(NO_FILTER)} type="button">

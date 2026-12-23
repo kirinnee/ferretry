@@ -47,6 +47,22 @@ function isCountable(value: number | undefined): value is number {
   return value !== undefined && Number.isSafeInteger(value) && value >= 0;
 }
 
+/** One turn's usage as pricing wants it: `inputTokens` is the UNCACHED input and the cache counts stand beside it (`TurnUsage`). */
+export function turnTokenUsage(turn: TurnUsage): AnalyticsTokenUsage {
+  const cacheWrite = turn.cacheWriteTokens ?? 0;
+  return {
+    pricingModel: turn.model,
+    createdAt: turn.at,
+    inputTokens: turn.inputTokens,
+    cachedInputTokens: turn.cacheReadTokens ?? 0,
+    cacheWriteInputTokens: cacheWrite,
+    cacheWrite5mInputTokens: null,
+    cacheWrite1hInputTokens: null,
+    outputTokens: turn.outputTokens,
+    reasoningTokens: null,
+  };
+}
+
 /**
  * Sum every turn a ferret made into a single billable total. Each turn bills its own full input, so a conversation's
  * cost is the sum of its turns and not the size of its last. The MODEL is the turns' own evidence only: where more than
