@@ -82,7 +82,14 @@ import {
   reinsertTranscriptionText,
 } from './seam.ts';
 import type { WorkSearchPort } from '../search/work-search.ts';
-import { giveWordsBack, holdWords, recoverHeldWords, type SendEnd, startSend } from './instant-send.ts';
+import {
+  giveWordsBack,
+  holdWords,
+  recoverHeldWords,
+  type SendEnd,
+  startSend,
+  waitingMessages,
+} from './instant-send.ts';
 import { useSendOutbox } from './send-outbox-wiring.ts';
 import { useSavedDraft } from './use-saved-draft.ts';
 import { useShownBox } from './use-shown-box.ts';
@@ -785,9 +792,15 @@ export function Composer({
 
   // Words a closed tab held while their copy on this device was not yet safe come back into the box, once.
   useEffect(() => {
-    const recovered = recoverHeldWords(draftStore, scope);
-    if (recovered !== null) setDraft(recovered);
-  }, [draftStore, scope, setDraft]);
+    let here = true;
+    void waitingMessages(outbox, scope).then(waiting => {
+      const recovered = here ? recoverHeldWords(draftStore, scope, waiting) : null;
+      if (recovered !== null) setDraft(recovered);
+    });
+    return () => {
+      here = false;
+    };
+  }, [draftStore, outbox, scope, setDraft]);
 
   // Turning the preference off must not leave a reader stranded in a mode whose
   // exit key is the one they no longer have.

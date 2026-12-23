@@ -64,7 +64,7 @@ class CompactingFerrets extends FakeFerrets {
   /** The time the harness writes its user record at: the mailbox holds a peer's message a minute, so it is not the start. */
   now: () => Instant = () => START as Instant;
 
-  async harness(ferret: FerretId): Promise<FerretHarness | undefined> {
+  override async harness(ferret: FerretId): Promise<FerretHarness | undefined> {
     if ((await this.get(ferret)) === undefined) return undefined;
     const pane = this.pane;
     return {
