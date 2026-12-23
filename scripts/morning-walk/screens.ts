@@ -2319,7 +2319,6 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
   if (FINAL) {
     // the lead's order for the final walk; stop when time is up
     if (wanted('S20')) await s20(rig, w);
-    if (only?.includes('S21')) await s21(rig, w);
     if (wanted('S5')) {
       await s5(rig, w);
       await s5saved(rig, w);
@@ -2331,6 +2330,9 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (wanted('S11')) await s11(rig, w);
     if (wanted('S18')) await s18(rig, w);
     if (wanted('S14')) await s14(rig, w);
+    // the NO GO points of the night, named in --only (they are not part of an unqualified --final)
+    if (only?.includes('S27')) await s27(rig, w);
+    if (only?.includes('S21')) await s21(rig, w);
   } else {
     if (wanted('S5')) {
       await s5(rig, w);
