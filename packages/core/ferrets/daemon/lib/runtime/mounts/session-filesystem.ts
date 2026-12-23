@@ -33,6 +33,7 @@ import { SESSION_FILE_INDEX_VERSION, type SessionFileIndexResponse } from '../..
 import {
   type ByteWindow,
   FsError,
+  IGNORED_MARKDOWN_QUERY,
   MAX_FILE_BYTES,
   type FsDiffView,
   type FsFileView,
@@ -132,6 +133,16 @@ function fileQuery(context: RouteContext): void {
   const known = queryValue(context.request, 'known');
   if (known !== undefined && !FS_VERSION_PATTERN.test(known))
     throw new ApiError(400, 'query parameter "known" must be a version: 64 lowercase hex characters', 'invalid_known');
+  // `ignored=markdown`: this reader understands a Markdown file Git ignores shown read only. Never with another kind of read.
+  const ignored = queryValue(context.request, 'ignored');
+  if (ignored !== undefined && ignored !== IGNORED_MARKDOWN_QUERY)
+    throw new ApiError(400, `query parameter "ignored" must be "${IGNORED_MARKDOWN_QUERY}"`, 'invalid_ignored');
+  if (ignored !== undefined && (scope !== undefined || rev !== undefined || format !== undefined))
+    throw new ApiError(
+      400,
+      'query parameter "ignored" applies only to a plain read of the working tree',
+      'invalid_ignored',
+    );
 }
 
 async function list(filesystem: SessionFilesystem, deps: FileBrowserDeps, context: RouteContext): Promise<ApiResponse> {
@@ -271,13 +282,18 @@ async function file(
   const rev = queryValue(context.request, 'rev');
   const format = queryValue(context.request, 'format');
   // A PERSON's read of the working tree, as text, may be edited: the view also says its version, or why it has none.
-  const edit = fence === undefined && rev === undefined && format === undefined && filesystem === workingTree;
+  const plain = fence === undefined && rev === undefined && format === undefined && filesystem === workingTree;
+  // A Markdown file Git ignores is shown to a PERSON who asked (`ignored=markdown`), and then it is read only: the service gives such a
+  // file no edit offer, and any other file the edit offer it always had.
+  const edit = plain;
+  const ignoredMarkdown = plain && queryValue(context.request, 'ignored') === IGNORED_MARKDOWN_QUERY;
   let view: Awaited<ReturnType<SessionFilesystem['readFile']>>;
   try {
     view = await filesystem.readFile(cwd, target, {
       ...(rev === 'head' ? { rev: 'head' as const } : {}),
       ...(format === 'base64' ? { base64: true } : {}),
       ...(edit ? { edit: true as const } : {}),
+      ...(ignoredMarkdown ? { ignoredMarkdown: true as const } : {}),
       ...(fence === undefined ? {} : { fence }),
     });
   } catch (error) {

@@ -11,6 +11,7 @@ import {
   type RemoteKeyEvent,
   remoteBrowserSocketFactory,
   remoteCanvasPoint,
+  remoteContainedRect,
   remoteInputModifiers,
   remoteKeyInput,
   remoteKeyRelease,
@@ -556,14 +557,37 @@ describe('remote browser frame and geometry helpers', () => {
   });
 
   it('maps responsive and desktop viewports plus edge canvas points', () => {
-    expect(remoteViewportForContainer(12.4, 900.7, 'responsive')).toEqual({ width: 320, height: 901 });
-    expect(remoteViewportForContainer(3000, 3000, 'responsive')).toEqual({ width: 1920, height: 1200 });
+    // Under the 320x240 floor both sides grow together: the shape is the panel's, so there is no grey to fill.
+    expect(remoteViewportForContainer(283, 700, 'responsive')).toEqual({ width: 320, height: 792 });
+    expect(remoteViewportForContainer(100, 100, 'responsive')).toEqual({ width: 320, height: 320 });
+    expect(remoteViewportForContainer(600, 200, 'responsive')).toEqual({ width: 720, height: 240 });
+    expect(remoteViewportForContainer(320, 240, 'responsive')).toEqual({ width: 320, height: 240 });
+    // Over the cap a panel is laid out at the cap in ITS OWN shape, so a picture of it has no grey bars to fill.
+    expect(remoteViewportForContainer(3000, 3000, 'responsive')).toEqual({ width: 1200, height: 1200 });
+    expect(remoteViewportForContainer(3840, 1200, 'responsive')).toEqual({ width: 1920, height: 600 });
+    expect(remoteViewportForContainer(1280, 1500, 'responsive')).toEqual({ width: 1024, height: 1200 });
+    expect(remoteViewportForContainer(1920, 1200, 'responsive')).toEqual({ width: 1920, height: 1200 });
     expect(remoteViewportForContainer(10, 10, 'desktop')).toEqual({ width: 1280, height: 800 });
     // A screen asks for its device pixel ratio in quarters, from 1 to 2 (a 3x phone asks for 2); a ratio it cannot read asks for 1.
     expect([1, 1.5, 2, 2.625, 3.4, 0.5, Number.NaN, Number.POSITIVE_INFINITY].map(remoteScaleForDevice)).toEqual([
       1, 1.5, 2, 2, 2, 1, 1, 1,
     ]);
     expect(remoteViewportForContainer(Number.NaN, 1, 'responsive')).toBeNull();
+    // The picture of the page's old size (351x423) fills a 628x826 panel as far as its shape allows, centred; the click maps through it.
+    const box = { left: 10, top: 20, width: 628, height: 826 };
+    const fitted = remoteContainedRect(box, { width: 351, height: 423 });
+    expect(fitted.width).toBeCloseTo(628, 6);
+    expect(fitted.height).toBeCloseTo((423 * 628) / 351, 6);
+    expect(fitted.left).toBe(10);
+    expect(fitted.top).toBeCloseTo(20 + (826 - fitted.height) / 2, 6);
+    expect(remoteContainedRect(box, { width: 1000, height: 100 })).toEqual({
+      left: 10,
+      top: 20 + (826 - 62.8) / 2,
+      width: 628,
+      height: 62.8,
+    });
+    // Nothing is known of an unloaded picture: it is its box.
+    expect(remoteContainedRect(box, { width: 0, height: 0 })).toBe(box);
     expect(remoteCanvasPoint({ left: 10, top: 10, width: 100, height: 50 }, 200, 100, 200, -2)).toEqual({
       x: 199,
       y: 0,

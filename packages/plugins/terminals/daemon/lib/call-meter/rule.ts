@@ -130,8 +130,7 @@ export function track(leaders: Map<string, Leader>, look: Look, root: number): v
   }
   for (const rec of leaders.values())
     if (!seen.has(rec.key) && rec.goneAt === undefined) {
-      rec.goneAt = look.at;
-      rec.book = undefined; // nothing more is counted for a command that is gone
+      rec.goneAt = look.at; // the book stays until the leader is pruned: a leader one look loses and the next finds is not new again
     }
 }
 

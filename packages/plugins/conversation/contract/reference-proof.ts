@@ -2,14 +2,14 @@
  * THE REFERENCE PROOF HOOKS CONVERSATION OFFERS (§5.2; docs/reference-standard.md §6): how a reader learns that a token such
  * as `+ferretry` names something real, from the plugin that owns the thing.
  *
- * The SHAPE (`ReferenceProof`: scope, subscribe, watch, prove, href, open) and the reader that uses it live in `@ferretry/app`
+ * The SHAPE (`ReferenceProof`: scope, subscribe, watch, want, prove, href, open) and the reader that uses it live in `@ferretry/app`
  * (`references/reference-proof.ts`), where the chat, the agenda and the board all reach without depending on one another. A
  * contract may not import the app, so this file only DECLARES the names and narrows a provided value; a unit test pins that
  * this narrowing and the app's `isReferenceProof` agree.
  *
  * ONE NAME PER KIND, because a hook name has exactly one provider. A kind is declared here when its owner provides it (the
- * app-hooks check refuses an offered name nobody gives, so a kind is added to this record AND gets its provider in one commit): `project` now; `task` (Board), `attention` (Agenda), `skill` (Skills),
- * `terminal` (Terminals) and `browser` (Browsers) are one line each beside their provider.
+ * app-hooks check refuses an offered name nobody gives, so a kind is added to this record AND gets its provider in one commit):
+ * `project` (Projects), `task` (Board), `attention` (Agenda), `skill` (Skills), `terminal` (Terminals) and `browser` (Browsers).
  */
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
@@ -23,7 +23,23 @@ export const isConversationReferenceProof = (value: unknown): boolean =>
   typeof value.prove === 'function' &&
   (value.href === undefined || typeof value.href === 'function') &&
   (value.open === undefined || typeof value.open === 'function') &&
+  (value.want === undefined || typeof value.want === 'function') &&
   (typeof value.href === 'function' || typeof value.open === 'function');
+
+/** `conversation.reference-proof.task`: `&F12`, provided by Board. */
+export const CONVERSATION_REFERENCE_PROOF_TASK_HOOK = 'conversation.reference-proof.task' as const;
+
+/** `conversation.reference-proof.attention`: `^A3`, provided by Agenda. */
+export const CONVERSATION_REFERENCE_PROOF_ATTENTION_HOOK = 'conversation.reference-proof.attention' as const;
+
+/** `conversation.reference-proof.skill`: `/name` and `$name`, provided by Skills. */
+export const CONVERSATION_REFERENCE_PROOF_SKILL_HOOK = 'conversation.reference-proof.skill' as const;
+
+/** `conversation.reference-proof.terminal`: `%terminal:<key>`, provided by Terminals. */
+export const CONVERSATION_REFERENCE_PROOF_TERMINAL_HOOK = 'conversation.reference-proof.terminal' as const;
+
+/** `conversation.reference-proof.browser`: `%browser:<key>`, provided by Browsers. */
+export const CONVERSATION_REFERENCE_PROOF_BROWSER_HOOK = 'conversation.reference-proof.browser' as const;
 
 /** `conversation.reference-proof.project`: `+handle`, provided by Projects. */
 export const CONVERSATION_REFERENCE_PROOF_PROJECT_HOOK = 'conversation.reference-proof.project' as const;
@@ -31,4 +47,9 @@ export const CONVERSATION_REFERENCE_PROOF_PROJECT_HOOK = 'conversation.reference
 /** The reference-proof hooks offered, each with the narrowing of its value. */
 export const CONVERSATION_REFERENCE_PROOF_HOOKS = {
   [CONVERSATION_REFERENCE_PROOF_PROJECT_HOOK]: isConversationReferenceProof,
+  [CONVERSATION_REFERENCE_PROOF_TASK_HOOK]: isConversationReferenceProof,
+  [CONVERSATION_REFERENCE_PROOF_ATTENTION_HOOK]: isConversationReferenceProof,
+  [CONVERSATION_REFERENCE_PROOF_SKILL_HOOK]: isConversationReferenceProof,
+  [CONVERSATION_REFERENCE_PROOF_TERMINAL_HOOK]: isConversationReferenceProof,
+  [CONVERSATION_REFERENCE_PROOF_BROWSER_HOOK]: isConversationReferenceProof,
 } as const;
