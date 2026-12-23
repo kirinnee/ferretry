@@ -10,12 +10,12 @@ import type { PluginClient } from '@ferretry/kernel/manifest';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import { LoginChanged } from '@ferretry/plugin-logins/contract';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { z } from 'zod';
 import {
   backFrom,
   cleanKey,
   type ExpressTool,
   haveOf,
+  type KeyAnswer,
   type KeyPrefixes,
   type Place,
   placeFor,
@@ -28,22 +28,20 @@ import {
 import {
   type FirstAnswer,
   FirstFerretFailed,
-  endFerret,
   finishSignIn,
   getTool,
   isInstalled,
-  leaveSignIn,
   readPrefixes,
   sayHello,
   type SignIn,
   signedIn,
   signInLogin,
   startSignIn,
-  type MadeByKey,
-  takeBack,
   takeKey,
+  within,
   wordsOf,
 } from './express-ops.ts';
+import { keepTry, leaveTry, noteTry, startTry, tidyUp } from './express-tidy.ts';
 import {
   HavePage,
   KeyPage,
@@ -62,6 +60,10 @@ import './express.css';
 const WORKS_MS = 1_800;
 /** How long the last page waits for the permission files before it says it could not read them. */
 const STANDING_WAIT_MS = 10_000;
+/** The longest each step may hold the page when the machine goes silent: then it says so, and Back and Try again are there. */
+const KEY_MS = 90_000;
+const TOOL_MS = 600_000;
+const HELLO_MS = 240_000;
 
 const placeKey = (daemon: string): string => `fy:onboarding:express:${daemon}`;
 const tab = (): Storage | undefined => {
@@ -83,25 +85,6 @@ const keep = (daemon: string, place: Place): void => {
     tab()?.setItem(placeKey(daemon), JSON.stringify(place));
   } catch {
     // A tab that keeps nothing starts at the first question after a reload.
-  }
-};
-
-/** The names of the login and key being made right now, kept for this tab only until the company answered. */
-const tryingKey = (daemon: string): string => `${placeKey(daemon)}:trying`;
-const MadeSchema = z.object({ login: z.string().optional(), secret: z.string().optional() });
-const readTrying = (daemon: string): MadeByKey | undefined => {
-  try {
-    return MadeSchema.safeParse(JSON.parse(tab()?.getItem(tryingKey(daemon)) ?? 'null')).data;
-  } catch {
-    return undefined;
-  }
-};
-const keepTrying = (daemon: string, names: MadeByKey | undefined): void => {
-  try {
-    if (names === undefined) tab()?.removeItem(tryingKey(daemon));
-    else tab()?.setItem(tryingKey(daemon), JSON.stringify(names));
-  } catch {
-    // A tab that keeps nothing cannot tidy after a reload; the login is listed in Settings.
   }
 };
 
@@ -128,6 +111,13 @@ export function ExpressFlow({ client, machine, onAdvanced, onDone }: ExpressFlow
     const to = backFrom(place);
     if (to !== undefined) go(to);
   }, [go, place]);
+  // One clean-up at a time; the first one is for what a reload left behind.
+  const tidying = useRef<Promise<void>>(Promise.resolve());
+  const tidy = useCallback((): Promise<void> => {
+    tidying.current = tidying.current.then(() => tidyUp(client, daemon));
+    return tidying.current;
+  }, [client, daemon]);
+  useEffect(() => void tidy(), [tidy]);
   // Read quietly and early; a paste waits for it. Without it a key is simply taken for the company that was picked.
   const prefixes = useMemo(() => readPrefixes(client).catch((): readonly KeyPrefixes[] => []), [client]);
 
@@ -136,10 +126,20 @@ export function ExpressFlow({ client, machine, onAdvanced, onDone }: ExpressFlow
     return <StartPage machine={machine} onExpress={() => go({ at: 'have' })} onAdvanced={onAdvanced} />;
   if (place.at === 'have' || have === undefined)
     return <HavePage onBack={() => go(START)} onPick={picked => go(placeFor(picked))} onElse={onAdvanced} />;
-  if (place.at === 'plan') return <Plan key={have.id} client={client} place={place} go={go} back={back} />;
+  if (place.at === 'plan')
+    return <Plan key={have.id} client={client} daemon={daemon} place={place} go={go} back={back} tidy={tidy} />;
   if (place.at === 'key')
     return (
-      <Key client={client} daemon={daemon} place={place} machine={machine} prefixes={prefixes} go={go} back={back} />
+      <Key
+        client={client}
+        daemon={daemon}
+        place={place}
+        machine={machine}
+        prefixes={prefixes}
+        go={go}
+        back={back}
+        tidy={tidy}
+      />
     );
   return (
     <Ready
@@ -149,6 +149,7 @@ export function ExpressFlow({ client, machine, onAdvanced, onDone }: ExpressFlow
       place={place}
       go={go}
       back={back}
+      tidy={tidy}
       onDone={(href, ferret) => {
         // It is over: opened again in this tab, the setup asks its first question again.
         keep(daemon, START);
@@ -160,9 +161,12 @@ export function ExpressFlow({ client, machine, onAdvanced, onDone }: ExpressFlow
 
 interface At<Name extends Place['at']> {
   readonly client: PluginClient;
+  readonly daemon: string;
   readonly place: Extract<Place, { at: Name }>;
   readonly go: (next: Place) => void;
   readonly back: () => void;
+  /** Takes away what every left try made (`express-tidy.ts`). Never fails; what could not go now goes the next time. */
+  readonly tidy: () => Promise<void>;
 }
 
 /** Whether the tool is here, read once and quietly; `undefined` while nobody knows. */
@@ -181,15 +185,17 @@ function useInstalled(client: PluginClient, tool: ExpressTool): boolean | undefi
   return known?.tool === tool ? known.here : undefined;
 }
 
-function Plan({ client, place, go, back }: At<'plan'>): ReactNode {
+function Plan({ client, daemon, place, go, back, tidy }: At<'plan'>): ReactNode {
   const have = haveOf(place.have);
   const tool = have?.plan?.tool ?? 'claude-code';
   const installed = useInstalled(client, tool);
   const [state, setState] = useState<PlanState>({ kind: 'asked' });
   const [problem, setProblem] = useState<string | undefined>();
   const flow = useRef('');
-  /** The login this page signs in to, and whether it was made only for that. */
-  const own = useRef<Awaited<ReturnType<typeof signInLogin>>>(undefined);
+  /** The login this page signs in to, once it is known. */
+  const login = useRef('');
+  /** This try in the list of what was made. */
+  const attempt = useRef('');
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
@@ -197,22 +203,25 @@ function Plan({ client, place, go, back }: At<'plan'>): ReactNode {
       live.current = false;
     };
   }, []);
-  /** The person goes another way: the sign-in ends, and nothing made for it stays. */
+  /** The try is over without a sign-in: it ends on the machine, and a login made only for it goes away. */
   const leave = useCallback((): void => {
-    const left = own.current;
-    own.current = undefined;
-    if (left !== undefined) void leaveSignIn(client, { ...left, flow: flow.current === '' ? undefined : flow.current });
-  }, [client]);
+    login.current = '';
+    flow.current = '';
+    leaveTry(attempt.current);
+    void tidy();
+  }, [tidy]);
   /** What the sign-in says now, on the page. */
   const show = useCallback(
     (now: SignIn): void => {
       if (!live.current) {
-        if (now.kind === 'open') flow.current = now.flow;
-        if (now.kind !== 'signed-in') leave();
+        leave();
         return;
       }
-      if (now.kind === 'signed-in') go({ at: 'ready', have: place.have, tool, login: now.login });
-      else if (now.kind === 'failed') {
+      if (now.kind === 'signed-in') {
+        keepTry(daemon, attempt.current);
+        go({ at: 'ready', have: place.have, tool, login: now.login });
+      } else if (now.kind === 'failed') {
+        leave();
         setProblem(now.words);
         setState({ kind: 'asked' });
       } else {
@@ -220,31 +229,39 @@ function Plan({ client, place, go, back }: At<'plan'>): ReactNode {
         setState({ kind: 'open', url: now.url, opened: now.rejected, rejected: now.rejected });
       }
     },
-    [go, leave, place.have, tool],
+    [daemon, go, leave, place.have, tool],
   );
   const failed = (cause: unknown): void => show({ kind: 'failed', words: wordsOf(cause) });
   // The same login may be signed in by another door (a terminal, another device): then this page is over too.
   useEffect(
     () =>
       client.subscribe(LoginChanged, () => {
-        if (flow.current === '') return;
-        signedIn(client, tool).then(
-          login => login !== undefined && show({ kind: 'signed-in', login }),
+        const mine = login.current;
+        if (mine === '') return;
+        signedIn(client, mine).then(
+          here => here && live.current && login.current === mine && show({ kind: 'signed-in', login: mine }),
           () => undefined,
         );
       }),
-    [client, show, tool],
+    [client, show],
   );
   if (have === undefined) return null;
   const start = (): void => {
     setProblem(undefined);
     setState({ kind: 'getting-ready', words: installed === true ? 'Starting…' : `Installing ${TOOL_NAME[tool]}…` });
+    const id = crypto.randomUUID();
+    attempt.current = id;
     getTool(client, tool)
       .then(async () => {
+        await tidy();
         // Left while the tool was installing: no login is made and no sign-in started.
         if (!live.current) return;
-        own.current ??= await signInLogin(client, tool);
-        show(await startSignIn(client, tool, own.current.login));
+        startTry(daemon, { id });
+        const name = await signInLogin(client, tool, names => noteTry(daemon, { id, ...names }));
+        // Left meanwhile: nothing is started on it.
+        if (!live.current) return leave();
+        login.current = name;
+        show(await startSignIn(client, tool, name, started => noteTry(daemon, { id, flow: started })));
       })
       .catch(failed);
   };
@@ -287,8 +304,8 @@ function Key({
   prefixes,
   go,
   back,
+  tidy,
 }: At<'key'> & {
-  readonly daemon: string;
   readonly machine: string | undefined;
   readonly prefixes: Promise<readonly KeyPrefixes[]>;
 }): ReactNode {
@@ -298,14 +315,15 @@ function Key({
   const [switchedFrom, setSwitchedFrom] = useState<string | undefined>();
   const live = useRef(true);
   const asking = useRef(false);
-  /** What the accepted key made, and the wait before the page goes on by itself. */
-  const made = useRef<MadeByKey & { readonly go: () => void }>(undefined);
+  /** The try whose key was accepted, and how the page goes on. */
+  const made = useRef<{ readonly login: string; readonly secret: string; readonly go: () => void }>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  // A reload while the last key was being asked about left a login half made: it goes away before the next one.
-  const [cleaned] = useState(() => {
-    const left = readTrying(daemon);
-    return left === undefined ? Promise.resolve() : takeBack(client, left).then(() => keepTrying(daemon, undefined));
-  });
+  /** The key that worked is not wanted any more: what it made goes away. */
+  const leave = useCallback((): void => {
+    const left = made.current;
+    made.current = undefined;
+    if (left !== undefined) noteTry(daemon, { id: left.login, login: left.login, secret: left.secret });
+  }, [daemon]);
   useEffect(() => {
     live.current = true;
     return () => {
@@ -319,21 +337,27 @@ function Key({
       if (have === undefined || key === '' || asking.current) return;
       asking.current = true;
       setState({ kind: 'checking' });
-      const before = made.current;
-      made.current = undefined;
+      const again = made.current !== undefined;
+      // The same key for another tool: what it made for the first one goes away first.
+      leave();
       const ask = async (): Promise<void> => {
         // The key says it is another company's: that company is asked, and only that one.
         const owner = whoseKey(key, await prefixes) ?? have;
         const wanted = forTool ?? place.tool;
         const tool = owner.tools.includes(wanted) ? wanted : owner.tools[0];
         if (owner.id !== have.id) setSwitchedFrom(have.name);
-        if (before !== undefined || owner.id !== have.id || tool !== place.tool)
-          go({ at: 'key', have: owner.id, tool });
-        await cleaned;
-        // The same key for another tool: what it made for the first one goes away first.
-        if (before !== undefined) await takeBack(client, before);
-        const answer = await takeKey(client, owner, tool, key, names => keepTrying(daemon, names));
-        keepTrying(daemon, undefined);
+        if (again || owner.id !== have.id || tool !== place.tool) go({ at: 'key', have: owner.id, tool });
+        await tidy();
+        const id = crypto.randomUUID();
+        const answer = await within(
+          takeKey(client, owner, tool, key, names => startTry(daemon, { id, ...names })),
+          KEY_MS,
+        ).catch((cause: unknown): KeyAnswer => ({ kind: 'failed', words: wordsOf(cause) }));
+        if (live.current && (answer.kind === 'works' || answer.kind === 'unchecked')) keepTry(daemon, id);
+        else {
+          leaveTry(id);
+          await tidy();
+        }
         asking.current = false;
         if (!live.current) return;
         if (answer.kind !== 'works' && answer.kind !== 'unchecked') {
@@ -356,7 +380,7 @@ function Key({
       };
       void ask();
     },
-    [cleaned, client, daemon, go, have, place.tool, prefixes],
+    [client, daemon, go, have, leave, place.tool, prefixes, tidy],
   );
   if (have === undefined) return null;
   return (
@@ -369,8 +393,9 @@ function Key({
       switchedFrom={switchedFrom}
       onBack={() => {
         // Back from a key that works: nothing of it stays behind, so pasting it again makes no second login.
-        if (made.current !== undefined) void takeBack(client, made.current);
+        leave();
         back();
+        void tidy();
       }}
       onTool={(tool, read) => {
         if (made.current === undefined) go({ ...place, tool });
@@ -412,8 +437,9 @@ function Ready({
   place,
   go,
   back,
+  tidy,
   onDone,
-}: At<'ready'> & { readonly daemon: string; readonly onDone: ExpressFlowProps['onDone'] }): ReactNode {
+}: At<'ready'> & { readonly onDone: ExpressFlowProps['onDone'] }): ReactNode {
   const have = haveOf(place.have);
   const [step, setStep] = useState<'tool' | 'answer' | 'done'>('tool');
   const [problem, setProblem] = useState<string | undefined>();
@@ -421,11 +447,13 @@ function Ready({
   const [attempt, setAttempt] = useState(0);
   /** The ferret of this try, as soon as it is there: a try that is given up ends it. */
   const trying = useRef<string>(undefined);
-  const giveUp = async (): Promise<void> => {
-    const left = trying.current;
+  /** Its ferret ends, and the next try asks for a new one. A start nobody answered keeps its request, so that same ferret is found again. */
+  const giveUp = (): void => {
+    const ferret = trying.current;
     trying.current = undefined;
+    if (ferret === undefined) return;
     forgetRequest(daemon, place.login);
-    if (left !== undefined) await endFerret(client, left);
+    noteTry(daemon, { id: ferret, ferret });
   };
   const failedFerret = useRef(false);
   const screenHref = useScreenHref();
@@ -436,12 +464,15 @@ function Ready({
     const run = async (): Promise<void> => {
       setProblem(undefined);
       setStep('tool');
-      await getTool(client, place.tool);
+      await within(getTool(client, place.tool), TOOL_MS);
       if (!live) return;
       setStep('answer');
-      const said = await sayHello(client, have, place.tool, place.login, requestIdOf(daemon, place.login), id => {
-        trying.current = id;
-      });
+      const said = await within(
+        sayHello(client, have, place.tool, place.login, requestIdOf(daemon, place.login), id => {
+          trying.current = id;
+        }),
+        HELLO_MS,
+      );
       if (!live) return;
       setAnswer(said);
       setStep('done');
@@ -504,13 +535,21 @@ function Ready({
       offers={offers}
       onBack={() => {
         // It did not work, and another choice starts clean: a second try with the same company makes no second login.
-        void giveUp().then(() => (place.secret === undefined ? undefined : takeBack(client, place)));
+        giveUp();
+        if (place.secret !== undefined) {
+          // The login goes, and with it whatever ferret was started on it, answered or not.
+          forgetRequest(daemon, place.login);
+          noteTry(daemon, { id: place.login, login: place.login, secret: place.secret });
+        }
         back();
+        void tidy();
       }}
       onRetry={() => {
         // A ferret that failed is ended and a new one is asked for; after a lost connection the same one is found again.
-        if (failedFerret.current) void giveUp();
-        setAttempt(count => count + 1);
+        setProblem(undefined);
+        if (failedFerret.current) giveUp();
+        failedFerret.current = false;
+        void tidy().then(() => setAttempt(count => count + 1));
       }}
       onStart={() => {
         if (answer === undefined) return;

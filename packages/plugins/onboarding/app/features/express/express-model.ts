@@ -265,7 +265,7 @@ export function tasksOf(
   return [
     {
       id: 'login',
-      words: have.plan === undefined ? `${have.name} key works` : `${have.name} is connected`,
+      words: have.plan === undefined ? `${have.name} key saved` : `${have.name} is connected`,
       state: 'done',
     },
     {

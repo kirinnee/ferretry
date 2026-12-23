@@ -43,6 +43,27 @@ const turns = (count = 12) =>
   });
 const text = (): string => view?.container.textContent ?? '';
 
+const TRIES = `${PLACE}:tries`;
+type Call = ReturnType<typeof expressMachine>['client'];
+/** The same machine with some routes answered another way. */
+const routed = (
+  client: Call,
+  answer: (route: string, next: () => Promise<unknown>, init: { params?: object }) => Promise<unknown>,
+): Call => ({
+  ...client,
+  call: ((route: string, init: { params?: object } = {}) =>
+    answer(route, () => client.call(route as never, init as never), init)) as unknown as Call['call'],
+});
+/** The same machine on a line that can go down. */
+const cut = (client: Call) => {
+  const line = { down: false, client };
+  line.client = routed(client, async (_route, next) => {
+    if (line.down) throw new Error('The connection was lost.');
+    return next();
+  });
+  return line;
+};
+
 async function draw(
   fake: { readonly client: ReturnType<typeof expressMachine>['client'] },
   onAdvanced = () => {},
@@ -51,7 +72,7 @@ async function draw(
   view = await mount(
     <RouterProvider>
       <ExpressFlow
-        client={{ ...fake.client, subscribe: () => () => undefined }}
+        client={{ ...fake.client, subscribe: fake.client.subscribe ?? (() => () => undefined) }}
         machine="Studio"
         onAdvanced={onAdvanced}
         onDone={onDone}
@@ -141,11 +162,14 @@ describe('Express, as the person meets it', () => {
   it('a reload while the company was still asked takes away what that try made', async () => {
     const fake = expressMachine('ok', ['DEEPSEEK_API_KEY']);
     fake.logins.add('deepseek');
-    sessionStorage.setItem(`${PLACE}:trying`, JSON.stringify({ login: 'deepseek', secret: 'DEEPSEEK_API_KEY' }));
+    sessionStorage.setItem(
+      `${PLACE}:tries`,
+      JSON.stringify([{ id: 't1', login: 'deepseek', secret: 'DEEPSEEK_API_KEY' }]),
+    );
     sessionStorage.setItem(PLACE, JSON.stringify({ at: 'key', have: 'deepseek', tool: 'claude-code' }));
     await draw(fake);
     expect([[...fake.logins], [...fake.secrets]]).toEqual([[], []]);
-    expect(sessionStorage.getItem(`${PLACE}:trying`)).toBeNull();
+    expect(sessionStorage.getItem(`${PLACE}:tries`)).toBeNull();
   });
 
   it('a reload after "It works" goes on with that key', async () => {
@@ -154,7 +178,7 @@ describe('Express, as the person meets it', () => {
     await toKeyPage();
     await paste(KEY);
     expect(JSON.parse(sessionStorage.getItem(PLACE) ?? '')).toEqual(READY);
-    expect(sessionStorage.getItem(`${PLACE}:trying`)).toBeNull();
+    expect(sessionStorage.getItem(`${PLACE}:tries`)).toBeNull();
   });
 
   it('a company with no free check is never said to work: the first answer is the check', async () => {
@@ -181,7 +205,7 @@ describe('Express, as the person meets it', () => {
     await press('[data-step-back]');
     await turns();
     expect(text()).toContain('What do you have?');
-    expect(fake.stops).toEqual(['f1', 'f1']);
+    expect(fake.stops).toEqual(['f1', 'f2']);
     expect([[...fake.logins], [...fake.secrets]]).toEqual([[], []]);
     expect(sessionStorage.getItem(`${PLACE}:hello:deepseek`)).toBeNull();
   });
@@ -264,6 +288,97 @@ describe('Express, as the person meets it', () => {
     await turns();
     expect(ended).toEqual([{ flowId: 'f1' }]);
     expect([...machine.logins]).toEqual([]);
+  });
+
+  it('what could not be taken away now is taken away the next time, never forgotten', async () => {
+    const fake = expressMachine('ok');
+    const line = cut(fake.client);
+    await draw({ client: line.client });
+    await toKeyPage();
+    await paste(KEY);
+    line.down = true;
+    await press('[data-step-back]');
+    await turns();
+    expect([[...fake.logins], [...fake.secrets]]).toEqual([['deepseek'], ['DEEPSEEK_API_KEY']]);
+    expect(sessionStorage.getItem(TRIES)).toContain('DEEPSEEK_API_KEY');
+    line.down = false;
+    await press('[data-express-go="deepseek"]');
+    await paste(KEY);
+    // The old one is gone, so the new one has its plain name.
+    expect([[...fake.logins], [...fake.secrets]]).toEqual([['deepseek'], ['DEEPSEEK_API_KEY']]);
+    expect(sessionStorage.getItem(TRIES)).toBeNull();
+  });
+
+  it('a first ferret whose start was never answered is ended with its login, and nobody else’s ferret is', async () => {
+    const fake = helloMachine();
+    fake.logins.add('deepseek');
+    fake.secrets.add('DEEPSEEK_API_KEY');
+    sessionStorage.setItem(PLACE, JSON.stringify(READY));
+    await draw({
+      client: routed(fake.client, async (route, next) => {
+        const answer = await next();
+        if (route === 'POST /v1/ferrets') throw new Error('The connection was lost.');
+        return answer;
+      }),
+    });
+    await turns(40);
+    expect(text()).toContain('The connection was lost.');
+    await press('[data-step-back]');
+    await turns(40);
+    expect(fake.stops).toEqual(['f1']);
+    expect([[...fake.logins], [...fake.secrets]]).toEqual([[], []]);
+  });
+
+  it('Back while a sign-in is still starting ends it when it comes', async () => {
+    const machine = helloMachine();
+    const ended: unknown[] = [];
+    let answer = (): void => {};
+    const slow = new Promise<void>(resolve => {
+      answer = resolve;
+    });
+    await draw({
+      client: routed(machine.client, async (route, next, init) => {
+        if (route === 'POST /v1/logins/sign-in') return slow.then(() => signInFlow('awaiting-code'));
+        if (route === 'DELETE /v1/logins/sign-in/:flowId') return ended.push(init.params);
+        return next();
+      }),
+    });
+    await press('[data-express-go="express"]');
+    await press('[data-express-go="claude"]');
+    await press('[data-step-next]');
+    await turns();
+    await press('[data-step-back]');
+    await turns();
+    expect([[...machine.logins], ended]).toEqual([[], []]);
+    answer();
+    await turns();
+    expect(ended).toEqual([{ flowId: 'f1' }]);
+    expect(sessionStorage.getItem(TRIES)).toBeNull();
+  });
+
+  it('another account of the same tool that already works does not end this sign-in', async () => {
+    const machine = helloMachine();
+    machine.logins.add('work');
+    let changed = (): void => {};
+    await draw({
+      client: {
+        ...routed(machine.client, async (route, next) =>
+          route === 'POST /v1/logins/sign-in' ? signInFlow('awaiting-code') : next(),
+        ),
+        subscribe: ((_event: unknown, hear: () => void) => {
+          changed = hear;
+          return () => undefined;
+        }) as never,
+      },
+    });
+    await press('[data-express-go="express"]');
+    await press('[data-express-go="claude"]');
+    await press('[data-step-next]');
+    await turns();
+    machine.logins.delete('claude');
+    await interact(() => changed());
+    await turns();
+    expect(JSON.parse(sessionStorage.getItem(PLACE) ?? '')).toEqual({ at: 'plan', have: 'claude' });
   });
 
   it('a key that plainly belongs to another company is asked there, and the page says so', async () => {
