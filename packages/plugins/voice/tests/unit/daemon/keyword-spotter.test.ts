@@ -156,9 +156,9 @@ describe('what a hit becomes', () => {
 
   test('inside a turn that is finishing too', async () => {
     const { port, hear, heard } = await rig({ phase: 'working' });
-    port.next = { keyword: 'WAIT', agoS: 0.1 };
+    port.next = { keyword: 'PAUSE', agoS: 0.1 };
     await hear(LOUD);
-    expect(heard.map(item => item.words)).toEqual(['Wait.']);
+    expect(heard.map(item => item.words)).toEqual(['Pause.']);
   });
 
   test('with no turn open: a turn of its own, placed where the keyword began', async () => {
@@ -625,10 +625,13 @@ describe('opening', () => {
     expect(port.closed).toBe(true);
   });
 
+  test('"wait" is not a keyword: its hit came too unevenly to place (the engine hears it as before)', () => {
+    expect(KEYWORD_LINES).not.toMatch(/WAIT/u);
+  });
+
   test('the lines are one per keyword, each with its label', () => {
     expect(KEYWORD_LINES.trim().split('\n')).toEqual([
       '▁ST O P @STOP',
-      '▁WA IT @WAIT',
       '▁HO L D ▁ON @HOLD_ON',
       '▁PA U SE @PAUSE',
       '▁CAN C EL @CANCEL',
