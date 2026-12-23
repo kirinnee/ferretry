@@ -196,6 +196,13 @@ describe('what the file bar offers', () => {
     }
     expect(editOffer({ ...file, redacted: true, version: V1 }).kind).toBe('read-only');
   });
+  it('offers no Edit for an ignored file that is shown, even with the version it is followed by; a refused one says nothing', () => {
+    const offer = editOffer({ ...file, ignored: true, readOnly: 'ignored', version: V1 });
+    expect(offer.kind).toBe('read-only');
+    if (offer.kind === 'read-only') expect(offer.why).toContain('ignored by git');
+    expect(editOffer({ ...file, ignored: true, version: V1 }).kind).toBe('read-only');
+    expect(editOffer({ path: 'a.md', size: 0, ignored: true })).toEqual({ kind: 'none' });
+  });
 });
 
 describe('the words', () => {

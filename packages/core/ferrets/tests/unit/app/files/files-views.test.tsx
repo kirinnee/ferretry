@@ -329,6 +329,28 @@ describe('the file body', () => {
     await view.unmount();
   });
 
+  it('draws an ignored Markdown file with the note above the text, beside the masked note when both apply', async () => {
+    const text = '# Plan\n\nkey: ********\n';
+    const ignored = await mount(<FileBody file={file({ content: '# Plan\n', ignored: true })} path="docs/PLAN.md" />);
+    expect(ignored.container.textContent).toContain('Ignored by git');
+    expect(ignored.container.textContent).not.toContain('private values masked');
+    expect(must(ignored.container.querySelector('.kt-fs-md h1'), 'the heading').textContent).toBe('Plan');
+    expect(ignored.container.querySelector('[role="status"]')?.nextElementSibling?.className).toContain('kt-fs-md');
+    await ignored.unmount();
+    const both = await mount(<FileBody file={file({ content: text, ignored: true, redacted: true })} path="PLAN.md" />);
+    const notes = [...both.container.querySelectorAll('[role="status"]')].map(note => note.textContent);
+    expect(notes).toEqual(['Ignored by git', 'private values masked — this is not the file']);
+    await both.unmount();
+    // The source view carries the note too; a file the daemon refused says why and has no note.
+    const source = await mount(<FileBody file={file({ content: 'x\n', ignored: true })} path="PLAN.md" raw />);
+    expect(source.container.textContent).toContain('Ignored by git');
+    await source.unmount();
+    const refused = await mount(<FileBody file={file({ ignored: true, content: undefined })} path="PLAN.md" />);
+    expect(refused.container.textContent).toContain('This file is gitignored');
+    expect(refused.container.textContent).not.toContain('Ignored by git');
+    await refused.unmount();
+  });
+
   it('keeps an fy-render fence in a Markdown file as code: no door is lent to a file', async () => {
     const text = '# T\n\n```fy-render\n{"kind":"svg","src":"<svg/>"}\n```\n';
     const view = await mount(<FileBody file={file({ content: text })} path="NOTES.md" />);

@@ -29,7 +29,9 @@ export const entryRefusal = (entry: FsEntry): string | null => {
   if (!isOpenableName(entry.name)) return UNOPENABLE_NAME_REASON;
   if (entry.escapes) return 'symlink leaves this ferret’s folder — not served';
   if (entry.type === 'symlink') return 'symlink — listed only, not served';
-  if (entry.ignored) return 'gitignored — content is not served';
+  // A Markdown FILE that Git ignores opens (read only, with the note); an ignored folder or any other ignored file does not.
+  if (entry.ignored && !(entry.type === 'file' && isMarkdownPath(entry.name)))
+    return 'gitignored — content is not served';
   return null;
 };
 export const sortFsEntries = (entries: readonly FsEntry[] | undefined | null): FsEntry[] =>
