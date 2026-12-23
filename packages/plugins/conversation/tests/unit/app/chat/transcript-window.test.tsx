@@ -162,3 +162,36 @@ test('a draft that is the first row of its piece keeps the piece when its messag
   await view.render(draw({ id: 'a2', kind: 'assistant', text: 'The folder holds', speechId: 'draft:t:0' }));
   expect(piece.isConnected).toBe(true);
 });
+
+/** Rows that land above a row whose piece they fill: the piece is opened once, so an older page never leaves copies behind. */
+for (const { name, waiting, landed } of [
+  {
+    name: 'a live draft and the message that takes its row',
+    waiting: { id: 'draft:t:1', kind: 'assistant', text: 'The folder' },
+    landed: { id: 'a200', kind: 'assistant', text: 'The folder holds nine repos.', speechId: 'draft:t:1' },
+  },
+  {
+    name: 'a send that waits while the turn goes on above it',
+    waiting: { id: 'send:s1', kind: 'user', text: 'And the logs?' },
+    landed: { id: 'send:s1', kind: 'user', text: 'And the logs?' },
+  },
+] satisfies readonly { name: string; waiting: TranscriptEntry; landed: TranscriptEntry }[])
+  test(`rows that land above it, then older pages, are each drawn once: ${name}`, async () => {
+    const some = (from: number, count: number): TranscriptEntry[] =>
+      Array.from({ length: count }, (_, index) => ({
+        id: `r${from + index}`,
+        kind: 'user',
+        text: `Row ${from + index}`,
+      }));
+    const drawn = async (entries: readonly TranscriptEntry[]) => {
+      const element = <Transcript daemonId="d" sessionId="s" entries={entries} live />;
+      if (view === undefined) view = await mount(element);
+      else await view.render(element);
+      expect(view.container.querySelectorAll('[data-transcript-kind]').length).toBe(entries.length);
+    };
+    await drawn([...some(100, 31), waiting]);
+    await drawn([...some(100, 34), waiting]);
+    await drawn([...some(100, 34), landed]);
+    await drawn([...some(60, 74), landed]);
+    await drawn([...some(20, 114), landed]);
+  });
