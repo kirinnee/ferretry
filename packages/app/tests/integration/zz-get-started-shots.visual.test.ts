@@ -13,7 +13,14 @@ describe.skipIf(dir === '')('get started page pictures', () => {
     const server = Bun.serve({
       hostname: '127.0.0.1',
       port: 0,
-      fetch: () => new Response(html, { headers: { 'content-type': 'text/html' } }),
+      fetch: async request => {
+        const path = new URL(request.url).pathname;
+        if (path.startsWith('/landing/') || path.startsWith('/icons/')) {
+          const file = Bun.file(new URL(`../../public${path}`, import.meta.url).pathname);
+          return (await file.exists()) ? new Response(file) : new Response('', { status: 404 });
+        }
+        return new Response(html, { headers: { 'content-type': 'text/html' } });
+      },
     });
     try {
       await mkdir(dir, { recursive: true });
@@ -36,9 +43,14 @@ describe.skipIf(dir === '')('get started page pictures', () => {
         await context.route('**/*', async route =>
           new URL(route.request().url()).origin === server.url.origin ? await route.continue() : await route.abort(),
         );
+        void 0;
         const tab = await context.newPage();
         await tab.goto(server.url.href);
         await tab.waitForTimeout(800);
+        const broken = await tab.evaluate(() =>
+          [...document.images].filter(i => !i.complete || i.naturalWidth === 0).map(i => i.src),
+        );
+        console.log(`BROKEN ${width} ${mode}: ${JSON.stringify(broken)}`);
         n += 1;
         const png = (await tab.screenshot({ type: 'png', fullPage: true })).toString('base64');
         const probe = await context.newPage();
