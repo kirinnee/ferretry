@@ -125,7 +125,7 @@ export function buildWatchVerbs(client: PluginClient, io: TerminalIo): Record<Wa
     'watch stop': async invocation => {
       const id = task(invocation);
       if (id === undefined) return usage('name the task (for example F12)');
-      return print(invocation, await api.stopWatch({ params: { task: id }, headers: headers() }));
+      return print(invocation, await api.stopWatch({ params: { task: id }, body: {}, headers: headers() }));
     },
     'watch show': async invocation => {
       const id = task(invocation);

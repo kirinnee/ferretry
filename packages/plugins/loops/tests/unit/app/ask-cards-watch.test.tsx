@@ -35,6 +35,9 @@ describe('the watch card of ask:loops', () => {
       'every 5 minutes',
       'up to 20 seconds',
       'Dec 24, 10:00 AM Pacific',
+      'Dec 23, 10:00 AM Pacific',
+      'Started',
+      'written by the ferret',
       'the command exits with an error',
       ':maple',
       'mvudnuly-ec442385',
@@ -120,9 +123,35 @@ describe('the watch card of ask:loops', () => {
     });
     const root = await draw(client);
     await press(root, '[data-ask-reject]');
-    expect(sent(STOP).map(call => call.init)).toEqual([{ params: { task: 'F12' } }]);
+    expect(sent(STOP).map(call => call.init)).toEqual([{ params: { task: 'F12' }, body: { digest: DIGEST } }]);
     expect(sent(APPROVE).length).toBe(0);
     expect(root.querySelector('[data-settled="stopped"]')).not.toBeNull();
+  });
+
+  test('Reject names the instance shown: after a refusal the new digest is shown and not sent', async () => {
+    const { client, sent } = fakeClient({
+      [WATCH]: (_init, n) => watchRow(n === 1 ? {} : { digest: OTHER_DIGEST }),
+      [STOP]: () => {
+        throw refused(409, 'the watch changed since you read it');
+      },
+    });
+    const root = await draw(client);
+    await press(root, '[data-ask-reject]');
+    expect(root.querySelector('[data-refused]')?.textContent).toContain('the watch changed since you read it');
+    expect(sent(STOP).map(call => call.init?.body)).toEqual([{ digest: DIGEST }]);
+    expect(sent(WATCH).length).toBe(2);
+    expect(root.querySelector('[data-ask-card="watch"]')?.getAttribute('data-digest')).toBe(OTHER_DIGEST);
+  });
+
+  test('a folder that cannot be read is said so, with no Approve and a reason, and Reject stays', async () => {
+    const { client } = fakeClient({ [WATCH]: () => watchRow({ folder: undefined }) });
+    const root = await draw(client);
+    const text = root.textContent ?? '';
+    expect(text).toContain('Not readable: the lead’s folder cannot be read now');
+    expect(text).not.toContain('own folder');
+    expect(root.querySelector('[data-ask-approve]')).toBeNull();
+    expect(root.querySelector('[data-no-approve]')?.textContent).toContain('no Approve here');
+    expect(root.querySelector('[data-ask-reject]')).not.toBeNull();
   });
 
   test('a watch already approved, stopped or ended shows that state and no buttons', async () => {
@@ -151,7 +180,9 @@ describe('the watch card of ask:loops', () => {
     expect(card?.textContent).toContain('could not be read');
     expect(card?.textContent).toContain('the daemon is busy');
     expect(card?.textContent).toContain('fy watch show F12');
-    expect(card?.textContent).toContain('fy watch approve');
+    expect(card?.textContent).toContain('fy watch show F12');
+    expect(card?.textContent).toContain('fy watch approve F12 --digest <digest>');
+    expect(card?.textContent).toContain('fy watch stop F12');
     expect(root.querySelector('button')).toBeNull();
   });
 });

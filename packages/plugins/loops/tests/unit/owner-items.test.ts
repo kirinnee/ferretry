@@ -47,13 +47,13 @@ describe('the owner items: a watch waiting for approval', () => {
     expect(r.itemsList()[0]?.closed).toEqual({ reason: 'approved' });
   });
 
-  test('a stop closes it as withdrawn and tells the lead', async () => {
+  test('a stop closes it as withdrawn and tells nobody: the stop itself already told the lead, once', async () => {
     const r = withWatch();
     await r.items.reconcile();
     r.world.watches.set('F12', watchFacts({ state: 'stopped' }));
     await r.items.reconcile();
     expect(r.itemsList()[0]?.closed).toEqual({ reason: 'withdrawn' });
-    expect(r.told.some(t => t.message.includes('stopped'))).toBe(true);
+    expect(r.told).toHaveLength(0);
   });
 
   test('a new digest is a new item: the old one is closed as superseded, the new one raised', async () => {
@@ -84,7 +84,10 @@ describe('the owner items: a watch waiting for approval', () => {
     const r = withWatch();
     await r.items.reconcile();
     const item = r.itemsList()[0];
-    if (item !== undefined) item.state = 'dismissed';
+    if (item !== undefined) {
+      item.state = 'dismissed';
+      item.closed = { reason: 'dismissed' };
+    }
     await r.items.reconcile();
     await r.items.reconcile();
     expect(r.raised).toHaveLength(1);
@@ -213,5 +216,128 @@ describe('the owner items: a generic answer is refused and loses nothing', () =>
     });
     expect(refused.refused).toContain('own buttons');
     expect(r.told).toHaveLength(0);
+  });
+});
+
+describe('the owner items: the lead’s folder has three states', () => {
+  test('an unreadable folder asks nothing, and an item that stands is left exactly as it is, with nobody told', async () => {
+    const r = withWatch();
+    await r.items.reconcile();
+    r.world.watches.set('F12', watchFacts({ folder: undefined, approval: 'pending' }));
+    await r.items.reconcile();
+    expect(r.itemsList()[0]?.state).toBe('open');
+    expect(r.told).toHaveLength(0);
+    const fresh = withWatch({ folder: undefined });
+    await fresh.items.reconcile();
+    expect(fresh.raised).toHaveLength(0);
+  });
+
+  test('a restart: the records are not loaded at the first pass, nothing false is said, and the item is the same one after', async () => {
+    const r = withWatch();
+    await r.items.reconcile();
+    r.world.watches.set('F12', watchFacts({ folder: undefined }));
+    await r.items.reconcile();
+    r.world.watches.set('F12', watchFacts());
+    await r.items.reconcile();
+    expect(r.raised).toHaveLength(1);
+    expect(r.itemsList()[0]?.state).toBe('open');
+    expect(r.told).toHaveLength(0);
+  });
+
+  test('a digest that comes back (folder A, then B approved, then A again) is asked again under a new key', async () => {
+    const r = withWatch();
+    await r.items.reconcile();
+    r.world.watches.set('F12', watchFacts({ digest: OTHER, approval: 'approved' }));
+    await r.items.reconcile();
+    r.world.watches.set('F12', watchFacts());
+    await r.items.reconcile();
+    expect(r.itemsList().map(i => [i.key, i.state])).toEqual([
+      [watchAskKey('F12', DIGEST), 'answered'],
+      [watchAskKey('F12', DIGEST, 2), 'open'],
+    ]);
+    expect(loopsAskCardOf(watchAskKey('F12', DIGEST, 2))).toMatchObject({ kind: 'watch', digest: DIGEST, time: 2 });
+  });
+
+  test('a digest the owner dismissed does not come back as a new item either', async () => {
+    const r = withWatch();
+    await r.items.reconcile();
+    const item = r.itemsList()[0];
+    if (item !== undefined) {
+      item.state = 'dismissed';
+      item.closed = { reason: 'dismissed' };
+    }
+    await r.items.reconcile();
+    expect(r.raised).toHaveLength(1);
+  });
+});
+
+describe('the owner items: one failing item never stops the rest', () => {
+  test('a raise that failed is tried again by the next pass, and the other items were not skipped', async () => {
+    const r = itemsRig();
+    r.world.watches.set('F12', watchFacts());
+    r.world.watches.set('F13', watchFacts({ task: 'F13', digest: OTHER }));
+    r.state.raiseFails = 1;
+    await r.items.reconcile();
+    expect(r.raised).toHaveLength(1);
+    expect(r.warnings.length).toBeGreaterThan(0);
+    await r.items.reconcile();
+    expect(r.raised.map(i => i.key).sort()).toEqual([watchAskKey('F12', DIGEST), watchAskKey('F13', OTHER)].sort());
+  });
+});
+
+describe('the owner items: a stopped loop that ends in other ways', () => {
+  test('parked by the lead with the hold still on it: the item stays', async () => {
+    const r = withHeld();
+    await r.items.reconcile();
+    r.world.holds.set('F12', { stage: 'parked', hold: HOLD });
+    await r.items.reconcile();
+    expect(r.itemsList()[0]?.state).toBe('open');
+    expect(r.told).toHaveLength(0);
+  });
+
+  test('dropped by a typed command (the hold is left on the task): the lead is told, and the item closes', async () => {
+    const r = withHeld();
+    await r.items.reconcile();
+    r.world.holds.set('F12', { stage: 'dropped', hold: HOLD, lastReason: 'out of scope' });
+    await r.items.reconcile();
+    expect(r.told[0]?.message).toContain('dropped');
+    expect(r.told[0]?.message).toContain('out of scope');
+    expect(r.itemsList()[0]?.state).not.toBe('open');
+  });
+
+  test('his words are quoted to the lead for each of the three choices, and a missing one says so', async () => {
+    for (const [stage, reason, expected] of [
+      ['work', 'more rounds: only fix the login part', 'only fix the login part'],
+      ['parked', 'new spec: split the work in two', 'split the work in two'],
+      ['dropped', 'drop: not worth it', 'not worth it'],
+    ] as const) {
+      const r = withHeld();
+      await r.items.reconcile();
+      r.world.holds.set('F12', { stage, hold: undefined, lastReason: reason });
+      await r.items.reconcile();
+      expect(r.told[0]?.message).toContain(`His words: “${expected}”`);
+    }
+    const none = withHeld();
+    await none.items.reconcile();
+    none.world.holds.set('F12', { stage: 'work', hold: undefined, lastReason: 'more rounds' });
+    await none.items.reconcile();
+    expect(none.told[0]?.message).toContain('He wrote no words.');
+  });
+
+  test('an open item is judged by its own key: a run list too short to hold its task does not close it', async () => {
+    const r = withHeld();
+    await r.items.reconcile();
+    r.world.tripped = [];
+    await r.items.reconcile();
+    expect(r.itemsList()[0]?.state).toBe('open');
+    expect(r.told).toHaveLength(0);
+  });
+
+  test('the commands the item names are the real ones, in full', async () => {
+    const r = withHeld();
+    await r.items.reconcile();
+    const why = String(r.raised[0]?.input.why);
+    expect(why).toContain('fy task drop F12 --reason "<why>"');
+    expect(why).toContain('fy task stage F12 work');
   });
 });

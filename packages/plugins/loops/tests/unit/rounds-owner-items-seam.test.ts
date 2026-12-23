@@ -27,13 +27,33 @@ describe('a runner trip reaches no Asks port', () => {
     expect(r.fakes.staged[0]?.ask).toMatch(/^loops\.trip:F12:g1:\d+$/u);
     expect(r.fakes.notes).toHaveLength(1);
     expect(r.fakes.sent.filter(each => each.sendId.endsWith(':trip'))).toHaveLength(1);
-    expect(r.fakes.sent.at(-1)?.message).toContain(
-      'one item on his agenda with three choices (More rounds | New spec | Drop it)',
-    );
+    // a deadline trip raises no item: the lead is told so, and is never told to wait for an answer
+    const told = r.fakes.sent.at(-1)?.message ?? '';
+    expect(told).toContain('F12 is now failed: the task failed on its deadline');
+    expect(told).toContain('Nobody was asked and no item was raised');
+    expect(told).toContain('you decide what comes next');
+    expect(told).not.toContain('one item on his agenda');
+    expect(told).not.toContain('do not start the rounds again until he answers');
 
     await r.ticks(3);
     expect(r.fakes.staged).toHaveLength(1);
     expect(r.fakes.notes).toHaveLength(1);
+  });
+
+  test('a trip the Board refused tells the lead to move the task, says nobody was asked, and promises no item', async () => {
+    const r = await rig(undefined, fakes => {
+      fakes.task = facts({ deadlineMs: 1_000_000 + 60_000 });
+      fakes.stageResult = { moved: false, reason: 'the Board refused: the card is locked' };
+    });
+    await r.ticks(2);
+    r.fakes.advance(2 * 60_000);
+    await r.ticks(2);
+    expect((await r.run())?.state).toBe('tripped');
+    const told = r.fakes.sent.find(each => each.sendId.endsWith(':trip'))?.message ?? '';
+    expect(told).toContain('F12 was NOT moved to failed (the Board refused: the card is locked): move it yourself');
+    expect(told).toContain('Nobody was asked');
+    expect(told).not.toContain('one item on his agenda');
+    expect(told).not.toContain('three choices');
   });
 
   test('the Board’s key of the trip and the owner’s item key are two different keys', async () => {

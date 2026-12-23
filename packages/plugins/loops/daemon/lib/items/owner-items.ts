@@ -45,6 +45,8 @@ export interface WatchFacts {
   readonly state: 'active' | 'stopped' | 'ended';
   readonly approval: 'approved' | 'pending';
   readonly digest: string;
+  /** The lead's folder; `undefined` when it cannot be read now. */
+  readonly folder: string | undefined;
   readonly lead: string;
   readonly creator: string;
 }
@@ -57,6 +59,8 @@ export interface TrippedRun {
 
 export interface HoldFacts {
   readonly stage: string | undefined;
+  /** The reason of the task's newest stage move or drop: what the owner's answer wrote (`more rounds: <his words>`). */
+  readonly lastReason?: string | undefined;
   readonly hold: { readonly ask: string; readonly words: string } | undefined;
 }
 
@@ -84,6 +88,8 @@ const OPEN = ['open'] as const;
 const ANY_STATE = ['open', 'answered', 'dismissed', 'archived'] as const;
 /** The most items one find pass reads of one kind; a longer list is read on the next passes as these close. */
 const PAGE = 100;
+/** How many times one digest is asked about at most (it returns only when its folder does). */
+const MAX_ASKED = 20;
 const MAX_PAGES = 20;
 const HOLD_KEY = /^loops\.trip:(F[1-9][0-9]*):g([1-9][0-9]*):(0|[1-9][0-9]*)$/u;
 
@@ -123,9 +129,10 @@ export class OwnerItems {
     const asks = this.deps.asks();
     if (asks === undefined) return;
     this.refuseGenericAnswers(asks);
-    await this.closeOld(asks);
-    await this.watchItems(asks);
-    await this.heldItems(asks);
+    // Each part on its own: one that fails (a store that is down) never keeps the others from being looked at.
+    await this.each('old items could not be closed', 'old', () => this.closeOld(asks));
+    await this.each('the watch items could not be looked at', 'watches', () => this.watchItems(asks));
+    await this.each('the stopped-loop items could not be looked at', 'held', () => this.heldItems(asks));
   }
 
   // ── a generic answer is refused ─────────────────────────────────────────────────────────────────────────────────────────
@@ -166,107 +173,142 @@ export class OwnerItems {
 
   private async closeOld(asks: ItemsAsks): Promise<void> {
     for (const row of await this.openRows(asks, OLD_TRIP_ASK_PREFIX))
-      await this.close(asks, row, { reason: 'superseded' }, 'closed-old');
+      await this.each('an old item could not be closed', row.id, () =>
+        this.close(asks, row, { reason: 'superseded' }, 'closed-old'),
+      );
   }
 
   // ── watches ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   private async watchItems(asks: ItemsAsks): Promise<void> {
     const waiting = await this.deps.watches.waiting();
-    const wanted = new Set(waiting.map(watch => watchAskKey(watch.task, watch.digest)));
+    const wanted = new Set(waiting.map(watch => `${watch.task}:${watch.digest}`));
     for (const watch of waiting) {
-      const key = watchAskKey(watch.task, watch.digest);
-      if (await this.exists(asks, key)) continue;
-      await asks.raise(
-        {
-          kind: 'reply',
-          title: watchItemTitle(watch.task),
-          why: watchItemWhy(watch),
-          urgency: 2,
-          about: { kind: 'task', ref: watch.task },
-          raisedBy: 'daemon',
-        } satisfies RaiseInput,
-        { requestId: requestIdOf('raise', key), raiseKey: key },
-      );
+      await this.each('a watch item could not be raised', watch.task, async () => {
+        // A digest that comes BACK (the folder went elsewhere and returned) is asked again under a new key: an item Loops itself closed is
+        // never reopened. One the owner dismissed is never asked again.
+        for (let time = 1; time <= MAX_ASKED; time += 1) {
+          const key = watchAskKey(watch.task, watch.digest, time);
+          const known = await this.known(asks, key);
+          if (known === 'open' || known === 'dismissed') return;
+          if (known === 'none') {
+            await asks.raise(
+              {
+                kind: 'reply',
+                title: watchItemTitle(watch.task),
+                why: watchItemWhy(watch),
+                urgency: 2,
+                about: { kind: 'task', ref: watch.task },
+                raisedBy: 'daemon',
+              } satisfies RaiseInput,
+              { requestId: requestIdOf('raise', key), raiseKey: key },
+            );
+            return;
+          }
+        }
+      });
     }
     for (const row of await this.openRows(asks, WATCH_ASK_PREFIX)) {
-      const full = await asks.show(row.id);
-      const card = loopsAskCardOf(full?.raiseKey);
-      if (full === undefined || card?.kind !== 'watch') continue;
-      if (wanted.has(watchAskKey(card.task, card.digest))) continue;
-      const now = await this.deps.watches.read(card.task);
-      const how =
-        now === undefined || now.state !== 'active'
-          ? 'withdrawn'
-          : now.digest === card.digest && now.approval === 'approved'
-            ? 'approved'
-            : 'superseded';
-      const told =
-        now === undefined
-          ? true
-          : await this.tellAll(
-              [now.lead, now.creator === 'owner' ? undefined : now.creator],
-              `loops.watch-closed:${card.task}:${card.digest}`,
-              watchClosedWords(card.task, how),
-            );
-      if (!told) continue;
-      await this.close(asks, row, { reason: how }, 'closed-watch');
+      await this.each('a watch item could not be settled', row.id, async () => {
+        const full = await asks.show(row.id);
+        const card = loopsAskCardOf(full?.raiseKey);
+        if (full === undefined || card?.kind !== 'watch') return;
+        if (wanted.has(`${card.task}:${card.digest}`)) return;
+        const now = await this.deps.watches.read(card.task);
+        // The folder cannot be read now (records still loading, a lead archived): neither the approved one nor another one. The item
+        // is left exactly as it is; nobody is told anything false.
+        if (now?.state === 'active' && now.folder === undefined) return;
+        const how =
+          now === undefined || now.state !== 'active'
+            ? 'withdrawn'
+            : now.digest === card.digest && now.approval === 'approved'
+              ? 'approved'
+              : 'superseded';
+        // One message per event: a stop already told the lead (and not the lead who stopped it), so only the other two are told here.
+        if (now !== undefined && how !== 'withdrawn') {
+          const told = await this.tellAll(
+            [now.lead, now.creator === 'owner' ? undefined : now.creator],
+            `loops.watch-closed:${card.task}:${card.digest}:${String(card.time)}`,
+            watchClosedWords(card.task, how),
+          );
+          if (!told) return;
+        }
+        await this.close(asks, row, { reason: how }, 'closed-watch');
+      });
     }
   }
 
   // ── stopped loops ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
   private async heldItems(asks: ItemsAsks): Promise<void> {
-    const wanted = new Map<string, { readonly task: string; readonly hold: string }>();
     for (const run of await this.deps.runs.tripped()) {
-      const board = await this.deps.board.hold(run.task);
-      const hold = board?.stage === 'stalled' ? board.hold : undefined;
-      const parts = hold === undefined ? null : HOLD_KEY.exec(hold.ask);
-      if (hold === undefined || parts === null || Number(parts[2]) !== run.generation) continue;
-      const round = Number(parts[3]);
-      const key = heldAskKey(run.task, run.generation, round);
-      wanted.set(key, { task: run.task, hold: hold.ask });
-      if (await this.exists(asks, key)) continue;
-      const facts = { task: run.task, round, words: hold.words };
-      await asks.raise(
-        {
-          kind: 'reply',
-          title: heldItemTitle(facts),
-          why: heldItemWhy(facts),
-          urgency: 2,
-          about: { kind: 'task', ref: run.task },
-          raisedBy: 'daemon',
-        } satisfies RaiseInput,
-        { requestId: requestIdOf('raise', key), raiseKey: key },
-      );
+      await this.each('a stopped-loop item could not be raised', run.task, async () => {
+        const board = await this.deps.board.hold(run.task);
+        const hold = board?.stage === 'stalled' || board?.stage === 'parked' ? board.hold : undefined;
+        const parts = hold === undefined ? null : HOLD_KEY.exec(hold.ask);
+        if (hold === undefined || parts === null || Number(parts[2]) !== run.generation) return;
+        const round = Number(parts[3]);
+        const key = heldAskKey(run.task, run.generation, round);
+        if ((await this.known(asks, key)) !== 'none') return;
+        const facts = { task: run.task, round, words: hold.words };
+        await asks.raise(
+          {
+            kind: 'reply',
+            title: heldItemTitle(facts),
+            why: heldItemWhy(facts),
+            urgency: 2,
+            about: { kind: 'task', ref: run.task },
+            raisedBy: 'daemon',
+          } satisfies RaiseInput,
+          { requestId: requestIdOf('raise', key), raiseKey: key },
+        );
+      });
     }
+    // An open item is judged by ITS OWN key against what the Board holds now, never by whether a list of runs was long enough.
     for (const row of await this.openRows(asks, HELD_ASK_PREFIX)) {
-      const full = await asks.show(row.id);
-      const card = loopsAskCardOf(full?.raiseKey);
-      if (full === undefined || card?.kind !== 'held') continue;
-      if (wanted.has(heldAskKey(card.task, card.generation, card.round))) continue;
-      const board = await this.deps.board.hold(card.task);
-      // Another trip holds the task now: this item is superseded by that one's, with nothing to tell.
-      const words = board?.hold === undefined ? heldClosedWords(card.task, board?.stage) : undefined;
-      const lead = words === undefined ? undefined : await this.deps.runs.leadOf(card.task);
-      const told =
-        words === undefined || lead === undefined
-          ? true
-          : await this.tellAll(
-              [lead],
-              `loops.held-closed:${card.task}:g${String(card.generation)}:${String(card.round)}`,
-              words,
-            );
-      if (!told) continue;
-      await this.close(asks, row, { reason: board?.hold === undefined ? 'withdrawn' : 'superseded' }, 'closed-held');
+      await this.each('a stopped-loop item could not be settled', row.id, async () => {
+        const full = await asks.show(row.id);
+        const card = loopsAskCardOf(full?.raiseKey);
+        if (full === undefined || card?.kind !== 'held') return;
+        const board = await this.deps.board.hold(card.task);
+        const standing = board?.hold?.ask === card.hold;
+        if (standing && (board?.stage === 'stalled' || board?.stage === 'parked')) return;
+        // Another trip holds the task now (a different key): this item is superseded by that one's, with nothing to tell.
+        if (board?.hold !== undefined && !standing)
+          return await this.close(asks, row, { reason: 'superseded' }, 'closed-held');
+        // Otherwise it ended: freed, parked for a new spec, dropped (by the route or by a typed command, whatever is left of the hold).
+        const words = heldClosedWords(card.task, board?.stage, board?.lastReason);
+        const lead = words === undefined ? undefined : await this.deps.runs.leadOf(card.task);
+        if (words !== undefined && lead !== undefined) {
+          const told = await this.tellAll(
+            [lead],
+            `loops.held-closed:${card.task}:g${String(card.generation)}:${String(card.round)}`,
+            words,
+          );
+          if (!told) return;
+        }
+        await this.close(asks, row, { reason: 'withdrawn' }, 'closed-held');
+      });
     }
   }
 
   // ── shared ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  /** Whether an item under `key` exists in ANY state: a closed or dismissed one is never asked again. */
-  private async exists(asks: ItemsAsks, key: string): Promise<boolean> {
-    return (await asks.find({ key, state: [...ANY_STATE], limit: 1 })).rows.length > 0;
+  /** What stands under `key`: nothing, an open item, one the owner dismissed, or one Loops closed because it stopped being true. */
+  private async known(asks: ItemsAsks, key: string): Promise<'none' | 'open' | 'dismissed' | 'closed'> {
+    const row = (await asks.find({ key, state: [...ANY_STATE], limit: 1 })).rows[0];
+    if (row === undefined) return 'none';
+    if (row.state === 'open') return 'open';
+    return (await asks.show(row.id))?.closeReason === 'dismissed' ? 'dismissed' : 'closed';
+  }
+
+  /** One failing item never stops the rest of a pass: it is said, and tried again by the next one. */
+  private async each(what: string, id: string, work: () => Promise<unknown>): Promise<void> {
+    try {
+      await work();
+    } catch (error) {
+      this.deps.warn(what, { item: id, error: String(error) });
+    }
   }
 
   /** Every OPEN item this plugin raised under a key that starts with `prefix`, paged. */

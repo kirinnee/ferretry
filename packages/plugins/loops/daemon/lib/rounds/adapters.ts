@@ -111,9 +111,12 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
       const view = await present('the Board', board()).card(task as never);
       if (view === undefined) return undefined;
       const held = view.work?.ownerHold;
+      // What the owner's answer wrote lives in the reason of the newest move or drop (`more rounds: <his words>`).
+      const moved = [...view.history].reverse().find(event => event.type === 'staged' || event.type === 'dropped');
       return {
         stage: view.work?.stage,
         hold: held === undefined ? undefined : { ask: held.ask, words: held.words },
+        lastReason: moved !== undefined && 'reason' in moved ? (moved.reason ?? undefined) : undefined,
       };
     },
     note: async (task, by, text) => {

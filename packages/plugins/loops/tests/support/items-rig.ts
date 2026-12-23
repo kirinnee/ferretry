@@ -15,9 +15,13 @@ type Source = { apply?: (answer: never) => Promise<'applied' | { refused: string
 const fakeAsks = () => {
   const items: FakeItem[] = [];
   const raised: { key: string; input: Record<string, unknown> }[] = [];
-  const state = { source: undefined as Source | undefined, closeFails: 0 };
+  const state = { source: undefined as Source | undefined, closeFails: 0, raiseFails: 0 };
   const port = {
     raise: async (input: Record<string, unknown>, meta: { raiseKey?: string }) => {
+      if (state.raiseFails > 0) {
+        state.raiseFails -= 1;
+        throw new Error('the store was down');
+      }
       const key = meta.raiseKey ?? '';
       const found = items.find(item => item.key === key);
       if (found !== undefined) return found.id;
@@ -40,7 +44,13 @@ const fakeAsks = () => {
     },
     show: async (id: string) => {
       const item = items.find(each => each.id === id);
-      return item === undefined ? undefined : { id: item.id, raiseKey: item.key };
+      return item === undefined
+        ? undefined
+        : {
+            id: item.id,
+            raiseKey: item.key,
+            ...(item.closed === undefined ? {} : { closeReason: item.closed.reason }),
+          };
     },
     close: async (id: string, input: { reason: string }) => {
       if (state.closeFails > 0) {
@@ -76,7 +86,10 @@ export const itemsRig = () => {
   const items = new OwnerItems({
     asks: () => (world.asksOff ? undefined : asks.port),
     watches: {
-      waiting: async () => [...world.watches.values()].filter(w => w.state === 'active' && w.approval === 'pending'),
+      waiting: async () =>
+        [...world.watches.values()].filter(
+          w => w.state === 'active' && w.approval === 'pending' && w.folder !== undefined,
+        ),
       read: async task => world.watches.get(task),
     },
     runs: { tripped: async () => world.tripped, leadOf: async task => world.leads.get(task) },
@@ -97,6 +110,7 @@ export const watchFacts = (over: Partial<WatchFacts> = {}): WatchFacts => ({
   state: 'active',
   approval: 'pending',
   digest: 'a'.repeat(64),
+  folder: '/lead-folder',
   lead: 'fy-lead',
   creator: 'fy-maker',
   ...over,

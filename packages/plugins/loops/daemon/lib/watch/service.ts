@@ -71,17 +71,19 @@ export class WatchService {
     if (lead.kind === 'ambiguous') throw new ApiError(409, lead.message, 'ambiguous');
     if (lead.kind === 'unknown') throw new ApiError(404, `no ferret answers to "${spec.wake}"`, 'not-found');
     const now = this.deps.clock.now();
-    const approving = mayApprove(asker, spec).allowed;
     const startedAt = this.deps.clock.nowMs();
+    // This start's generation is the one the store will give it (the row is never deleted, so the counter only goes up). If another
+    // start slips in between, the stored approval simply does not match the stored generation and the watch waits for the owner.
+    const generation = ((await this.deps.store.get(task))?.generation ?? 0) + 1;
+    const folder = this.deps.folderOf(lead.id);
+    const approving = folder !== undefined && mayApprove(asker, spec).allowed;
     const placed = await this.deps.store.start(callerKey(caller), requestId, {
       task,
       spec,
       stats: emptyStats(now),
       lead: lead.id,
       creator: callerKey(caller),
-      approvedDigest: approving
-        ? bindingDigest({ spec, lead: lead.id, folder: this.deps.folderOf(lead.id), startedAt })
-        : null,
+      approvedDigest: approving ? bindingDigest({ spec, lead: lead.id, folder, startedAt, generation }) : null,
       approvedBy: approving ? 'owner' : null,
       startedAt,
     });
@@ -97,6 +99,12 @@ export class WatchService {
     if (!approval.allowed) throw new ApiError(403, approval.why, 'forbidden');
     if (row.state !== 'active') throw new ApiError(409, `${task}'s watch is not running`, 'stale');
     // The digest binds the command, the lead, the lead's folder and this start: anything that moved since the owner read it is a new thing to approve.
+    if (this.deps.folderOf(row.lead as FerretId) === undefined)
+      throw new ApiError(
+        409,
+        "the lead's folder cannot be read now, so there is nothing to approve: nothing runs until it can be read",
+        'unavailable',
+      );
     if (this.digestOf(row) !== request.digest)
       throw new ApiError(409, 'the watch changed since you read it: read it again and approve that', 'stale');
     if ((await this.deps.store.approve('owner', requestId, task, request.digest, row.generation)) === 'stale')
@@ -105,9 +113,15 @@ export class WatchService {
     return await this.read(task);
   }
 
-  async stop(caller: LoopCaller, task: string): Promise<WatchRow> {
+  /**
+   * Stops the watch. A caller that names the `digest` it was shown (the owner's card) stops only THAT start of the watch: a card that
+   * is out of date is refused (409) and reads again, so it can never dispose of another instance.
+   */
+  async stop(caller: LoopCaller, task: string, digest?: string): Promise<WatchRow> {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const row = await this.must(task);
+      if (digest !== undefined && row.state === 'active' && this.digestOf(row) !== digest)
+        throw new ApiError(409, 'the watch changed since you read it: read it again', 'stale');
       const who = callerKey(caller);
       if (caller.kind !== 'owner' && who !== row.creator && who !== row.lead)
         throw new ApiError(
@@ -149,16 +163,21 @@ export class WatchService {
         ? ('approved' as const)
         : ('pending' as const),
       digest: bindingDigest(binding),
+      /** `undefined`: the lead's folder cannot be read now (a third state beside "the one approved" and "another one"). */
+      folder: binding.folder,
       lead: row.lead,
       creator: row.creator,
     };
   }
 
-  /** Every ACTIVE watch whose approval does not stand now: what the owner is asked about. */
+  /**
+   * Every ACTIVE watch whose approval does not stand now and whose lead's folder CAN be read: what the owner is asked about. A folder
+   * that cannot be read is neither the approved one nor another one: nothing runs, nobody is asked, and an approval he gave stays.
+   */
   async waiting() {
     return (await this.deps.store.active(RECENT_WATCHES))
       .map(row => this.factsOf(row))
-      .filter(facts => facts.approval === 'pending');
+      .filter(facts => facts.approval === 'pending' && facts.folder !== undefined);
   }
 
   /** One watch for the owner's items, or `undefined` when the task has none. */
@@ -178,6 +197,7 @@ export class WatchService {
       lead: row.lead,
       folder: this.deps.folderOf(row.lead as FerretId),
       startedAt: row.startedAt,
+      generation: row.generation,
     };
   }
 

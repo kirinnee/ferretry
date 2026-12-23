@@ -63,6 +63,14 @@ export type WatchStartRequest = z.infer<typeof WatchStartRequestSchema>;
 export const WatchApproveRequestSchema = z.strictObject({ digest: z.string().regex(/^[0-9a-f]{64}$/u) });
 export type WatchApproveRequest = z.infer<typeof WatchApproveRequestSchema>;
 
+/** What a stop may name: the digest of the start the owner was shown, so a card that is out of date stops nothing. */
+export const WatchStopRequestSchema = z.strictObject({
+  digest: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/u)
+    .optional(),
+});
+
 export const WATCH_STATES = ['active', 'stopped', 'ended'] as const;
 export type WatchState = (typeof WATCH_STATES)[number];
 

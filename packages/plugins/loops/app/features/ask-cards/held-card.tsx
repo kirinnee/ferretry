@@ -6,12 +6,12 @@
  */
 import { Button } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { readTask } from '@ferretry/plugin-board/contract';
+import { readTask, type WorkHoldChoice } from '@ferretry/plugin-board/contract';
 import { type ReactNode, useState } from 'react';
 import type { LoopsAskCard } from '../../../contract/index.ts';
 import { useLiveRead } from '../../hooks/use-live-read.ts';
 import { refusalWords } from '../../lib/ask-words.ts';
-import { HOLD_CHOICES, type HoldChoice, holdRequest, MAX_HOLD_WORDS } from '../../lib/hold-request.ts';
+import { HOLD_CHOICES, holdRequest, MAX_HOLD_WORDS } from '../../lib/hold-request.ts';
 import { pacific } from '../../views/pacific.ts';
 import './ask-cards.css';
 
@@ -35,14 +35,31 @@ const readHeld = async (client: Client, task: string): Promise<HeldTask> => {
   };
 };
 
-const DONE: Readonly<Record<HoldChoice, string>> = {
+const DONE: Readonly<Record<WorkHoldChoice, string>> = {
   'more-rounds': 'Sent: more rounds. The lead runs `fy round start` to begin them.',
   'new-spec': 'Sent: new spec. The task is parked; the lead writes the new spec with `fy task supersede`.',
   drop: 'Sent: dropped. The task is closed.',
 };
 
+/** What he typed is still his when the card cannot be read or the hold moved: shown, so he can copy it to the lead. */
+function KeptWords({ words }: { readonly words: string }): ReactNode {
+  return words.trim() === '' ? null : (
+    <p className="fy-ask-card__line" data-kept-words="">
+      Your words, not sent: {words}
+    </p>
+  );
+}
+
 /** The words the owner reads on a plain failure to read: and the commands that do the same from a terminal. */
-function HeldUnreadable({ task, why }: { readonly task: string; readonly why: string }): ReactNode {
+function HeldUnreadable({
+  task,
+  why,
+  words,
+}: {
+  readonly task: string;
+  readonly why: string;
+  readonly words: string;
+}): ReactNode {
   return (
     <section
       aria-label="Stopped loop"
@@ -57,8 +74,9 @@ function HeldUnreadable({ task, why }: { readonly task: string; readonly why: st
       <p className="fy-ask-card__line">To read it and answer from a terminal, type:</p>
       <p className="fy-ask-card__line">
         <code>fy round show {task}</code>, then <code>fy task stage {task} work</code> (more rounds) or{' '}
-        <code>fy task drop {task}</code> (drop it)
+        <code>fy task drop {task} --reason "&lt;why&gt;"</code> (drop it)
       </p>
+      <KeptWords words={words} />
     </section>
   );
 }
@@ -68,20 +86,24 @@ function HeldBody({
   card,
   read,
   reload,
+  words,
+  setWords,
 }: {
   readonly client: Client;
   readonly card: HeldAsk;
   readonly read: HeldTask;
   readonly reload: () => void;
+  /** His words live in HeldCard, above the read, so a failed reload never takes them away. */
+  readonly words: string;
+  readonly setWords: (words: string) => void;
 }): ReactNode {
-  const [words, setWords] = useState('');
-  const [sending, setSending] = useState<HoldChoice | null>(null);
+  const [sending, setSending] = useState<WorkHoldChoice | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
-  const [answered, setAnswered] = useState<HoldChoice | null>(null);
+  const [answered, setAnswered] = useState<WorkHoldChoice | null>(null);
   const current = read.hold?.ask === card.hold;
 
-  const choose = async (choice: HoldChoice): Promise<void> => {
+  const choose = async (choice: WorkHoldChoice): Promise<void> => {
     if (sending !== null) return;
     // Drop it is the one that cannot be taken back: the first tap only asks, the second sends.
     if (choice === 'drop' && !confirming) {
@@ -111,7 +133,11 @@ function HeldBody({
       <h3 className="fy-ask-card__title">
         {card.task} stopped after round {card.round}
       </h3>
-      {read.title === '' ? null : <p className="fy-ask-card__line">{read.title}</p>}
+      {read.title === '' ? null : (
+        <p className="fy-ask-card__line" data-task-title="">
+          Task title (written by its author): {read.title}
+        </p>
+      )}
     </>
   );
 
@@ -147,12 +173,7 @@ function HeldBody({
             {refusal}
           </p>
         )}
-        {words.trim() === '' ? null : (
-          // What he typed is still his when the hold moved under him: shown, so he can copy it to the lead.
-          <p className="fy-ask-card__line" data-kept-words="">
-            Your words, not sent: {words}
-          </p>
-        )}
+        <KeptWords words={words} />
       </section>
     );
 
@@ -242,12 +263,13 @@ function HeldBody({
 
 export function HeldCard({ client, card }: { readonly client: Client; readonly card: HeldAsk }): ReactNode {
   const { state, reload } = useLiveRead(() => readHeld(client, card.task), [client, card.task]);
+  const [words, setWords] = useState('');
   if (state.kind === 'reading')
     return (
       <p className="fy-ask-card__line" data-ask-card="held" data-held-state="reading" role="status">
         Reading the stopped loop…
       </p>
     );
-  if (state.kind === 'failed') return <HeldUnreadable task={card.task} why={state.why} />;
-  return <HeldBody card={card} client={client} read={state.value} reload={reload} />;
+  if (state.kind === 'failed') return <HeldUnreadable task={card.task} why={state.why} words={words} />;
+  return <HeldBody card={card} client={client} read={state.value} reload={reload} setWords={setWords} words={words} />;
 }

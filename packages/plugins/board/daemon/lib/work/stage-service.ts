@@ -346,11 +346,13 @@ export class WorkService {
   /**
    * `POST /v1/board/tasks/:taskId/hold`: the owner's disposition of a stop the rounds made (`work.ownerHold`).
    *
-   * ONE guarded write: it acts only while the task is `stalled` and its hold is the one the owner SAW (`request.ask`); any other
+   * ONE guarded write: it acts only while the task is `stalled` OR `parked` (a lead may park a held task: the hold is kept by design) and its
+   * hold is the one the owner SAW (`request.ask`): ONE rule for a park by the lead and by the owner. Any other
    * state (a second device pressed first, a newer stop replaced it, the task has no hold or failed on its deadline) is refused
    * as already answered and writes nothing. The hold is cleared in the same write as the move:
    * - `more-rounds`: back to `work` through the SAME admission a person's `/stage` to work has; a refusal (open waits…) keeps the hold.
-   * - `new-spec`: parked with no hold, his words in the history; the lead's `supersede` then works.
+   * - `new-spec`: parked with no hold, his words in the history; the lead's `supersede` then works. A task already parked STAYS
+   *   parked (no stage move exists from parked to parked): the event is written by hand in the same write.
    * - `drop`: dropped with no hold.
    * It is the owner's alone: a ferret never reaches it (the manifest says `person`, and this refuses again).
    */
@@ -381,7 +383,11 @@ export class WorkService {
           await this.requireMayMove(caller, held);
           const hold = held.work.ownerHold;
           // The check and the write are one step: the stop he saw must still be the task's current one.
-          if (held.work.stage !== 'stalled' || hold === undefined || hold.ask !== request.ask)
+          if (
+            (held.work.stage !== 'stalled' && held.work.stage !== 'parked') ||
+            hold === undefined ||
+            hold.ask !== request.ask
+          )
             throw new BoardError(
               'version-conflict',
               `&${held.id} was already answered: that stop is no longer the current one (nothing was written)`,
@@ -402,6 +408,15 @@ export class WorkService {
                 dropped: { reason, at: now },
               },
               { type: 'dropped', reason },
+              { now, actor },
+            );
+          } else if (request.choice === 'new-spec' && held.work.stage === 'parked') {
+            // Already parked: a parked-to-parked stage is refused 'already at', so the disposition is written by hand, hold cleared.
+            const { ownerHold: _cleared, ...work } = held.work;
+            const lane = workLaneOfTask({ work, assignee: held.assignee });
+            written = withEvent(
+              { ...held, work, laneId: lane },
+              { type: 'staged', from: 'parked', to: 'parked', reason, lane },
               { now, actor },
             );
           } else {

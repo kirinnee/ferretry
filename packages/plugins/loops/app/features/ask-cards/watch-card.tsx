@@ -65,7 +65,18 @@ function WatchUnreadable({ task, why }: { readonly task: string; readonly why: s
       </p>
       <p className="fy-ask-card__line">To see it and approve it from a terminal, type:</p>
       <p className="fy-ask-card__line">
-        <code>fy watch show {task}</code>, then <code>fy watch approve</code>
+        <code>fy watch show {task}</code>
+      </p>
+      <p className="fy-ask-card__line">
+        It prints a digest. Then type, with that digest in place of <code>{'<digest>'}</code>:
+      </p>
+      <p className="fy-ask-card__line">
+        <code>
+          fy watch approve {task} --digest {'<digest>'}
+        </code>
+      </p>
+      <p className="fy-ask-card__line">
+        To refuse it, type: <code>fy watch stop {task}</code>
       </p>
     </section>
   );
@@ -78,7 +89,10 @@ function WatchFacts({ row }: { readonly row: WatchRow }): ReactNode {
   const wakes = wakeLines(spec);
   return (
     <dl className="fy-ask-card__facts">
-      <Fact label="Folder">{folder === undefined ? 'The lead’s own folder.' : <VisibleText text={folder} />}</Fact>
+      <Fact label="Started">{pacific(row.stats.startedAt)} Pacific</Fact>
+      <Fact label="Folder">
+        {folder === undefined ? 'Not readable: the lead’s folder cannot be read now.' : <VisibleText text={folder} />}
+      </Fact>
       <Fact label="How often">{everyWords(spec.everySec)}</Fact>
       <Fact label="Time limit">Each check runs {limitWords(spec.probe.timeoutSec)}.</Fact>
       <Fact label="Until">{until === undefined ? 'No end: it runs until stopped.' : `${pacific(until)} Pacific`}</Fact>
@@ -89,7 +103,7 @@ function WatchFacts({ row }: { readonly row: WatchRow }): ReactNode {
           ))}
         </ul>
       </Fact>
-      <Fact label="Woken">
+      <Fact label="Woken (name written by the ferret)">
         <VisibleText text={spec.wake} />
       </Fact>
       <Fact label="Lead">
@@ -114,6 +128,8 @@ function WatchBody({
   const [refusal, setRefusal] = useState<string | null>(null);
   const settled = settledOf(row);
   const { target, kind } = row.spec.probe;
+  // No known folder means no known place for the command to run: the daemon refuses an approval then, so none is offered.
+  const unreadableFolder = folderOf(row) === undefined;
 
   /** The act, then a fresh read: a refusal is shown in words and the row is read again, whatever happened. */
   const act = async (which: 'approve' | 'reject'): Promise<void> => {
@@ -128,7 +144,12 @@ function WatchBody({
           params: { task: card.task },
           body: { digest: row.digest },
         });
-      else await client.call('POST /v1/watches/:task/stop', { params: { task: card.task } });
+      else
+        await client.call('POST /v1/watches/:task/stop', {
+          params: { task: card.task },
+          // Reject names the start he SAW: a card out of date is refused, read again, and its new digest shown, not sent.
+          body: { digest: row.digest },
+        });
     } catch (failure) {
       setRefusal(refusalWords(failure));
     } finally {
@@ -149,7 +170,7 @@ function WatchBody({
       <p className="fy-ask-card__line">
         Once approved, it runs this on this machine every time it is due, with no further ask.
       </p>
-      <p className="fy-ask-card__label">{TARGET_LABEL[kind]}</p>
+      <p className="fy-ask-card__label">{TARGET_LABEL[kind]} (written by the ferret):</p>
       <pre className="fy-ask-card__command" data-watch-target="">
         <VisibleText text={target} />
       </pre>
@@ -166,18 +187,20 @@ function WatchBody({
       )}
       {settled === undefined ? (
         <div className="fy-ask-card__actions">
-          <Button
-            busy={sending === 'approve'}
-            busyLabel="Approving…"
-            className="fy-ask-card__button"
-            data-ask-approve=""
-            disabled={sending !== null}
-            onClick={() => void act('approve')}
-            type="button"
-            variant="primary"
-          >
-            Approve
-          </Button>
+          {unreadableFolder ? null : (
+            <Button
+              busy={sending === 'approve'}
+              busyLabel="Approving…"
+              className="fy-ask-card__button"
+              data-ask-approve=""
+              disabled={sending !== null}
+              onClick={() => void act('approve')}
+              type="button"
+              variant="primary"
+            >
+              Approve
+            </Button>
+          )}
           <Button
             busy={sending === 'reject'}
             busyLabel="Rejecting…"
@@ -189,6 +212,11 @@ function WatchBody({
           >
             Reject
           </Button>
+          {unreadableFolder ? (
+            <p className="fy-ask-card__line" data-no-approve="">
+              There is no Approve here: the folder it would run in cannot be read, so nothing could be approved safely.
+            </p>
+          ) : null}
         </div>
       ) : (
         <p className="fy-ask-card__line" data-settled={settled} role="status">

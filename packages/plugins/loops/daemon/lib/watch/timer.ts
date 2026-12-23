@@ -15,7 +15,7 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { Clock } from '@ferretry/kernel/contract';
 import { epochMs, type Instant } from '@ferretry/std';
 import { stopWatch } from '../../../contract/index.ts';
-import { approvedWatch } from './approval.ts';
+import { type ApprovedWatch, approvedWatch } from './approval.ts';
 import type { ProbeRunner } from './probes.ts';
 import type { WatchFilters } from './filters.ts';
 import { endFacts } from './window-end.ts';
@@ -74,9 +74,9 @@ export class WatchTimer {
         continue;
       }
       if (step.kind !== 'run') continue;
-      // Rule 1, read again from the row: no approval for THIS spec, no probe.
-      const approved = this.approvedNow(row);
-      if (approved === undefined) continue;
+      // Rule 1: a watch nobody approved never runs. Whether the approval still stands for THIS spec, lead, folder and start is asked in
+      // `check`, after the lead is looked at: a deleted lead stops its watch even when its folder can no longer be read.
+      if (row.approvedDigest === null) continue;
       if (this.#flying.size >= this.deps.settings().maxProbes) break;
       const control = new AbortController();
       this.#flying.set(row.task, control);
@@ -99,6 +99,7 @@ export class WatchTimer {
       lead: row.lead,
       folder: this.deps.folderOf(row.lead as FerretId),
       startedAt: row.startedAt,
+      generation: row.generation,
       approvedDigest: row.approvedDigest,
     });
   }
@@ -136,19 +137,40 @@ export class WatchTimer {
     }
   }
 
+  /**
+   * Is `approved` still the watch the owner approved, as the row stands NOW: active, the same start, the same lead and the lead's
+   * folder is the one approved and can be read. Asked by the probe runner directly before it launches or reads.
+   */
+  async stillApproved(approved: ApprovedWatch, folder: string): Promise<boolean> {
+    const row = await this.deps.store.get(approved.task);
+    if (row === undefined) return false;
+    const now = this.approvedNow(row);
+    return (
+      now !== undefined &&
+      now.generation === approved.generation &&
+      now.lead === approved.lead &&
+      approved.folder !== undefined &&
+      now.folder === approved.folder &&
+      folder === approved.folder
+    );
+  }
+
   private async check(row: WatchRecord, tick: Instant, control: AbortController): Promise<void> {
-    const approved = this.approvedNow(row);
-    if (approved === undefined) return;
-    if (!(await this.deps.leadExists(approved.lead))) {
+    // First the lead, then the folder: a lead that is gone stops its watch (nobody to wake), whatever can be read of its folder.
+    if (!(await this.deps.leadExists(row.lead as FerretId))) {
       // Nobody to wake: the watch cannot do its one job. It stops, with the stop recorded (Part D's `stopWatch`).
       // Nobody to wake: the board is still told (it finishes the watch task), and nobody is messaged.
       const now = this.deps.clock.now();
       const stopped = stopWatch(row.stats, now);
       const facts = endFacts(row.spec, now, stopped);
-      const end = facts === undefined ? undefined : { facts, lead: approved.lead, notify: false, at: now };
+      const end = facts === undefined ? undefined : { facts, lead: row.lead, notify: false, at: now };
       await this.deps.store.finish(row.task, row, 'stopped', stopped, end);
       return;
     }
+    // Rule 1, read again from the row: no approval for THIS spec, lead, folder and start, no probe. An unreadable folder is neither the
+    // approved one nor another one: nothing runs and nothing is asked, and the approval stays.
+    const approved = this.approvedNow(row);
+    if (approved === undefined || approved.folder === undefined) return;
     const run = await this.deps.runner.run(approved, control.signal);
     if (control.signal.aborted) return;
     const finishedMs = epochMs(run.observation.at);

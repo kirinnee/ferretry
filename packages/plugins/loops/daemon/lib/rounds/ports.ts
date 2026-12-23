@@ -73,6 +73,8 @@ export interface RoundBoard {
   hold(task: string): Promise<
     | {
         readonly stage: string | undefined;
+        /** The reason of its newest stage move or drop: what the owner's answer wrote. */
+        readonly lastReason?: string | undefined;
         readonly hold: { readonly ask: string; readonly words: string } | undefined;
       }
     | undefined

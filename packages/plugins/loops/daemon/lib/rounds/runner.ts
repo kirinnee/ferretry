@@ -34,8 +34,8 @@
  * VERIFY AND QUICK FIX (E11), both between the reviewers' verdicts and the judge (`verifyStage`, `quickFixStage`): every code-reading
  * finding gets a verifier (a fresh ferret, `verify.ts`) and an unfinished one is a pending review, so nothing is judged while it
  * runs; a quick fixer (`quick-fix.ts`) runs the spec's own tools at most once per round, and the push it leaves moves the head, which
- * voids the verdicts the usual way. A TRIP (`breaker.ts`) moves the task to `stalled` (or `failed` for the deadline), raises ONE
- * Inbox item with the owner's four choices and tells the lead; all three are outbox parts, retried until each lands.
+ * voids the verdicts the usual way. A TRIP (`breaker.ts`) moves the task to `stalled` (or `failed` for the deadline) and tells the lead;
+ * for a stalled task the owner-items reconcile raises ONE agenda item with the choices offered (three: More rounds, New spec, Drop it; Split is stored, never offered). Both parts are outbox parts, retried until each lands.
  *
  * WHAT IT NEVER DOES: arm auto-merge (a pass tells the LEAD, who may merge only with the owner's topic grant, Part M), merge,
  * rule on a finding, or move a task but through the Board's port. A fact it cannot read means DO NOT JUDGE this round: an
@@ -153,7 +153,7 @@ const epochOf = (step: Step): Epoch => ({
   spec: step.digest,
 });
 
-/** The outbox row that tells a trip: the Board's stage move, the Inbox item, then the lead (delivered in that order). */
+/** The outbox row that tells a trip: the Board's stage move, then the lead (the owner's item is raised by the owner-items reconcile, not here). */
 const tripLine = (at: Pick<OutboxEntry, 'round' | 'visit' | 'recipient'>, trip: BreakerTrip): OutboxEntry => {
   const outcome = tripOutcome(trip);
   return {
@@ -517,10 +517,12 @@ export class RoundRunner {
     moved: { readonly moved: boolean; readonly reason?: string },
     message: Extract<PendingEntry['message'], { type: 'trip' }>,
   ): string {
-    const board = moved.moved
-      ? `${entry.task} is now ${message.stage}${message.stage === 'stalled' ? ', held for the owner: only the owner sends it back to work' : ''}.`
-      : `${entry.task} was NOT moved to ${message.stage} (${moved.reason ?? 'the Board said no'}): move it yourself.`;
-    return `Rounds stopped ${stoppedWhen(entry.round)}: ${message.text} ${board} The owner has one item on his agenda with three choices (More rounds | New spec | Drop it); do not start the rounds again until he answers, and you are told what he chose.`;
+    const head = `Rounds stopped ${stoppedWhen(entry.round)}: ${message.text}`;
+    if (!moved.moved)
+      return `${head} ${entry.task} was NOT moved to ${message.stage} (${moved.reason ?? 'the Board said no'}): move it yourself. Nobody was asked: the owner has no item for this, so tell him yourself what you need.`;
+    if (message.stage === 'stalled')
+      return `${head} ${entry.task} is now stalled, held for the owner: only the owner sends it back to work. The owner has one item on his agenda with three choices (More rounds | New spec | Drop it); do not start the rounds again until he answers, and you are told what he chose.`;
+    return `${head} ${entry.task} is now ${message.stage}: the task failed on its deadline. Nobody was asked and no item was raised: you decide what comes next (tell the owner, or write a new spec).`;
   }
 
   private passText(
@@ -1207,7 +1209,7 @@ export class RoundRunner {
     );
   }
 
-  /** The breaker tripped: ONE decision that ends the run and owes the Board, the owner's Inbox and the lead (see `tripLine`). */
+  /** The breaker tripped: ONE decision that ends the run and owes the Board and the lead (the owner-items reconcile raises the owner's item for a stalled task) (see `tripLine`). */
   private async tripped(step: Step, visit: number, trip: BreakerTrip): Promise<void> {
     const epoch = epochOf(step);
     if (step.round.state !== 'closed' && !(await this.holds(epoch))) return;

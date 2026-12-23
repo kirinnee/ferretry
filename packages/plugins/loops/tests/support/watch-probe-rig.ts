@@ -36,7 +36,8 @@ export const approve = (watch: WatchSpec): ApprovedWatch => {
     lead: LEAD,
     folder: '/w',
     startedAt: 1,
-    approvedDigest: bindingDigest({ spec: watch, lead: LEAD, folder: '/w', startedAt: 1 }),
+    generation: 1,
+    approvedDigest: bindingDigest({ spec: watch, lead: LEAD, folder: '/w', startedAt: 1, generation: 1 }),
   });
   if (approved === undefined) throw new Error('the test spec must be approvable');
   return approved;
@@ -53,12 +54,15 @@ export const probeRunner = (input: {
   github?: GithubReader;
   /** The clock the runner's deadline reads (default: one whose timers never fire). */
   clock?: Pick<Clock, 'after'>;
+  /** The last question before a launch (default: yes). */
+  confirm?: (approved: ApprovedWatch, folder: string) => Promise<boolean>;
 }) =>
   new ProbeRunner({
     spawn: input.spawn,
     clock: { ...virtualClock().clock, ...input.clock } as Clock,
     place: input.place ?? (async (_ferret, command) => ok(command)),
     work: () => input.root ?? folderRoot(input.folder),
+    confirm: input.confirm ?? (async () => true),
     github: input.github,
   });
 

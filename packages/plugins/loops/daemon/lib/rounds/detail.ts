@@ -75,7 +75,11 @@ export const projectRoundDetail = (input: DetailFacts): RoundDetail => {
   const board =
     decision?.built == null ? { moved: false } : (JSON.parse(decision.built) as { moved: boolean; reason?: string });
   const ask =
-    run?.state === 'tripped' && message?.type === 'trip' && decision !== undefined
+    run?.state === 'tripped' &&
+    message?.type === 'trip' &&
+    decision !== undefined &&
+    board.moved &&
+    message.stage === 'stalled'
       ? tripAsk({
           task: decision.task,
           generation: decision.generation,

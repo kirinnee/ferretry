@@ -101,6 +101,34 @@ describe('the stopped-loop card of ask:loops', () => {
     expect(root.querySelectorAll('[data-held-choice]').length).toBe(3);
   });
 
+  test('his words survive a refusal followed by a read that fails, and show on the unreadable card', async () => {
+    const { client } = fakeClient({
+      [TASK]: (_init, n) => {
+        if (n === 1) return { task: heldTask() };
+        throw refused(500, 'the board is busy');
+      },
+      [HOLD_ROUTE]: () => {
+        throw refused(409, 'two open waits must be settled first');
+      },
+    });
+    const root = await draw(client);
+    await typeInto(root, '[data-held-words]', 'please try once more');
+    await press(root, '[data-held-choice="more-rounds"]');
+    const card = root.querySelector('[data-held-state="unreadable"]');
+    expect(card).not.toBeNull();
+    expect(card?.querySelector('[data-kept-words]')?.textContent).toContain(
+      'Your words, not sent: please try once more',
+    );
+  });
+
+  test('the task title is marked as written by its author', async () => {
+    const { client } = fakeClient({ [TASK]: () => ({ task: heldTask() }) });
+    const root = await draw(client);
+    expect(root.querySelector('[data-task-title]')?.textContent).toContain(
+      'Task title (written by its author): Sort the pine ledger',
+    );
+  });
+
   test('when the hold moved under him the card says already answered, with no buttons, and keeps what he typed', async () => {
     const { client } = fakeClient({
       [TASK]: (_init, n) => ({ task: heldTask(n === 1 ? { ask: HOLD } : null) }),

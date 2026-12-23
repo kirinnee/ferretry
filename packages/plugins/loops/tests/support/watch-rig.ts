@@ -120,7 +120,13 @@ export async function timerRig(
       lead: LEAD,
       creator: 'owner',
       approvedDigest: approved
-        ? bindingDigest({ spec: watch, lead: LEAD, folder: folder.current, startedAt: time.clock.nowMs() })
+        ? bindingDigest({
+            spec: watch,
+            lead: LEAD,
+            folder: folder.current,
+            startedAt: time.clock.nowMs(),
+            generation: again + 1,
+          })
         : null,
       approvedBy: approved ? 'owner' : null,
       startedAt: time.clock.nowMs(),

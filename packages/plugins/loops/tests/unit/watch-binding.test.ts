@@ -131,3 +131,71 @@ describe('an approval is bound to the command, the lead, the lead’s folder and
     expect((await r.store.get('F1'))?.approvedDigest).toBeNull();
   });
 });
+
+describe('the start has an identity that does not depend on the clock', () => {
+  test('two starts at the very same instant (or a clock that went back) have different digests', async () => {
+    const r = await rig();
+    await r.service.start(LIMITED, 'req-1', 'F1', { spec: spec() });
+    const first = (await r.service.show('F1')).digest;
+    await r.service.stop({ kind: 'owner' }, 'F1');
+    r.time.set(r.time.clock.nowMs() - 5 * MIN);
+    const before = r.time.clock.nowMs();
+    await r.service.start(LIMITED, 'req-2', 'F1', { spec: spec() });
+    expect(r.time.clock.nowMs()).toBe(before);
+    expect((await r.service.show('F1')).digest).not.toBe(first);
+    await r.service.stop({ kind: 'owner' }, 'F1');
+    await r.service.start(LIMITED, 'req-3', 'F1', { spec: spec() });
+    expect((await r.store.get('F1'))?.generation).toBe(3);
+  });
+
+  test('a stop that names the start it was shown stops only that start; an out-of-date card stops nothing', async () => {
+    const r = await rig();
+    await r.service.start(LIMITED, 'req-1', 'F1', { spec: spec() });
+    const stale = (await r.service.show('F1')).digest;
+    await r.service.stop({ kind: 'owner' }, 'F1');
+    await r.service.start(LIMITED, 'req-2', 'F1', { spec: spec() });
+    const refused = await refusal(r.service.stop({ kind: 'owner' }, 'F1', stale));
+    expect(refused.status).toBe(409);
+    expect((await r.store.get('F1'))?.state).toBe('active');
+    const current = (await r.service.show('F1')).digest;
+    expect((await r.service.stop({ kind: 'owner' }, 'F1', current)).state).toBe('stopped');
+  });
+});
+
+describe('a folder that cannot be read is its own state', () => {
+  test('it is never approved at the start, and an approval of it is refused', async () => {
+    const r = await rig();
+    r.folder.current = undefined;
+    await r.service.start(OWNER, 'req-1', 'F1', { spec: spec() });
+    const shown = await r.service.show('F1');
+    expect(shown.approval).toBe('pending');
+    expect(shown.folder).toBeUndefined();
+    const refused = await refusal(r.service.approve(OWNER, 'req-2', 'F1', { digest: shown.digest }));
+    expect(refused.status).toBe(409);
+    expect(refused.message).toContain('cannot be read');
+  });
+
+  test('a lead that is gone stops its approved watch even while its folder cannot be read', async () => {
+    const r = await timerRig({ leadExists: false });
+    await r.start('F1', spec(), true);
+    r.folder.current = undefined;
+    await r.fire();
+    expect(r.ran).toEqual([]);
+    expect((await r.store.get('F1'))?.state).toBe('stopped');
+  });
+
+  test('a lead that exists but whose folder cannot be read runs nothing, stays active, and keeps its approval', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec(), true);
+    r.folder.current = undefined;
+    await r.fire();
+    expect(r.ran).toEqual([]);
+    const row = await r.store.get('F1');
+    expect(row?.state).toBe('active');
+    expect(row?.approvedDigest).not.toBeNull();
+    r.folder.current = '/lead-folder';
+    r.time.advance(MIN);
+    await r.fire();
+    expect(r.ran).toEqual(['F1']);
+  });
+});

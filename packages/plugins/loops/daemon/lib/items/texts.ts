@@ -26,7 +26,7 @@ export interface HeldItemFacts {
 export const heldItemTitle = (facts: HeldItemFacts): string => `${facts.task} stopped ${stoppedWhen(facts.round)}`;
 
 export const heldItemWhy = (facts: HeldItemFacts): string =>
-  `${facts.words} The loop does not go on by itself: it needs your choice. Use the buttons on the item: More rounds, New spec or Drop it. Without them, type \`fy task stage ${facts.task} work\` for more rounds, or \`fy task drop ${facts.task}\`. Read the rounds with \`fy round show ${facts.task}\`.`;
+  `${facts.words} The loop does not go on by itself: it needs your choice. Use the buttons on the item: More rounds, New spec or Drop it. Without them, type \`fy task stage ${facts.task} work\` for more rounds, or \`fy task drop ${facts.task} --reason "<why>"\` to drop it. Read the rounds with \`fy round show ${facts.task}\`.`;
 
 /** What a lead is told when its watch's item closes, by how it ended. */
 export const watchClosedWords = (task: string, how: 'approved' | 'withdrawn' | 'superseded'): string =>
@@ -36,13 +36,25 @@ export const watchClosedWords = (task: string, how: 'approved' | 'withdrawn' | '
       ? `${task}: your watch is stopped (the owner rejected it, or it ended); nothing runs.`
       : `${task}: your watch changed (another command, lead or folder, or a new start) and needs a new approval; the owner is asked again.`;
 
+/** His words in the reason a hold answer wrote (`more rounds: <words>`, `new spec`, `drop: <words>`); a typed drop keeps its whole reason. */
+const wordsOf = (reason: string | undefined, stage: string | undefined): string | undefined => {
+  if (reason === undefined) return undefined;
+  const labelled = /^(?:more rounds|new spec|drop)(?:: ([\s\S]*))?$/u.exec(reason);
+  if (labelled !== null) return labelled[1];
+  return stage === 'dropped' ? reason : undefined;
+};
+
+const hisWords = (words: string | undefined): string =>
+  words === undefined ? 'He wrote no words.' : `His words: “${words}”.`;
+
 /** What a lead is told when the item of its stopped loop closes, by where the task stands now; `undefined` says nothing. */
-export const heldClosedWords = (task: string, stage: string | undefined): string | undefined => {
+export const heldClosedWords = (task: string, stage: string | undefined, reason?: string): string | undefined => {
+  const his = hisWords(wordsOf(reason, stage));
   if (stage === 'work')
-    return `${task}: the owner chose More rounds; the task is back at work. Run \`fy round start ${task}\` when you are ready.`;
+    return `${task}: the owner chose More rounds; the task is back at work. ${his} Run \`fy round start ${task}\` when you are ready.`;
   if (stage === 'parked')
-    return `${task}: the owner chose New spec; the task is parked. Write the new spec with \`fy task supersede ${task}\`; his words are in the task history.`;
-  if (stage === 'dropped') return `${task}: the owner dropped the task.`;
+    return `${task}: the owner chose New spec; the task is parked. ${his} Write the new spec with \`fy task supersede ${task}\`.`;
+  if (stage === 'dropped') return `${task}: the owner dropped the task. ${his}`;
   return undefined;
 };
 

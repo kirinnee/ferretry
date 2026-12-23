@@ -150,7 +150,7 @@ describe('a press on a stop that is no longer the current one is already answere
     should(stored(world).work.stage).equal('work');
   });
 
-  it('should refuse a task that is not stalled, a stalled task with no hold, and a task that failed on its deadline', async () => {
+  it('should refuse a task at work, a stalled task with no hold, and a task that failed on its deadline', async () => {
     const world = workWorld([
       make(),
       make({ stage: 'stalled', resumeTo: 'work' }, { id: 'F13' }),
@@ -164,6 +164,88 @@ describe('a press on a stop that is no longer the current one is already answere
       should(error.message).containEql('already answered');
       should(stored(world, id)).deepEqual(before);
     }
+  });
+});
+
+/** F12 stalled under the hold for `ASK`, then parked by its lead (a park keeps the hold). */
+const parkedHeld = async (tasks: readonly Task[] = [make()]) => {
+  const world = await held(tasks);
+  await world.work.move(F12, { stage: 'parked', reason: 'later' }, LEAD);
+  return world;
+};
+
+describe('a task its lead parked still holds the stop: the route accepts it like a stalled one', () => {
+  it('should send more rounds from parked to work, with the hold gone', async () => {
+    const world = await parkedHeld();
+    should(stored(world).work.ownerHold?.ask).equal(ASK);
+
+    await world.work.hold(F12, { ask: ASK, choice: 'more-rounds' }, OWNER);
+
+    should(stored(world).work.stage).equal('work');
+    should(stored(world).work.ownerHold).be.undefined();
+    should(stored(world).history.at(-1)).containEql({
+      type: 'staged',
+      from: 'parked',
+      to: 'work',
+      reason: 'more rounds',
+    });
+  });
+
+  it('should keep an open wait refusing more rounds from parked, and keep the hold', async () => {
+    const blocker = boardTask({ id: 'F1', work: { kind: 'make', stage: 'work' } });
+    const waiting = make({}, { dependsOn: [{ task: { id: 'F1' }, until: 'build-after' }] });
+    const world = await parkedHeld([blocker, waiting]);
+    const before = stored(world);
+
+    const error = await refusal(world.work.hold(F12, { ask: ASK, choice: 'more-rounds' }, OWNER));
+
+    should(error.code).equal('blocked-by');
+    should(stored(world)).deepEqual(before);
+  });
+
+  it('should keep a parked task parked on a new spec, clear the hold and write one history event with his words', async () => {
+    const world = await parkedHeld();
+    const events = stored(world).history.length;
+
+    await world.work.hold(F12, { ask: ASK, choice: 'new-spec', words: 'the goal was wrong' }, OWNER);
+
+    should(stored(world).work.stage).equal('parked');
+    should(stored(world).work.ownerHold).be.undefined();
+    should(stored(world).history.length).equal(events + 1);
+    const last = stored(world).history.at(-1);
+    should(last).containEql({ type: 'staged', from: 'parked', to: 'parked' });
+    should(JSON.stringify(last)).containEql('new spec: the goal was wrong');
+  });
+
+  it('should drop a parked task and clear the hold', async () => {
+    const world = await parkedHeld();
+
+    await world.work.hold(F12, { ask: ASK, choice: 'drop' }, OWNER);
+
+    should(stored(world).work.stage).equal('dropped');
+    should(stored(world).work.ownerHold).be.undefined();
+  });
+
+  it('should refuse a parked task whose hold is another ask, and write nothing', async () => {
+    const world = await parkedHeld();
+    const before = stored(world);
+
+    for (const choice of ['more-rounds', 'new-spec', 'drop'] as const) {
+      const error = await refusal(world.work.hold(F12, { ask: NEWER, choice }, OWNER));
+      should(error.code).equal('version-conflict');
+      should(error.message).containEql('already answered');
+    }
+    should(stored(world)).deepEqual(before);
+  });
+
+  it('should refuse a parked task that holds nothing', async () => {
+    const world = workWorld([make({ stage: 'parked' })]);
+    const before = stored(world);
+
+    const error = await refusal(world.work.hold(F12, { ask: ASK, choice: 'drop' }, OWNER));
+
+    should(error.message).containEql('already answered');
+    should(stored(world)).deepEqual(before);
   });
 });
 
@@ -281,6 +363,20 @@ describe('after a new spec the lead can supersede', () => {
     const world = workWorld([task()]);
     await world.rounds.tripped(F12, trip);
     await world.work.hold(F12, { ask: ASK, choice: 'new-spec', words: 'a new plan' }, OWNER);
+
+    await world.spec.supersede(F12, { words: 'a new plan' }, OWNER);
+
+    should(stored(world).work.stage).equal('spec');
+    should(stored(world).work.ownerHold).be.undefined();
+    should(stored(world).work.spec?.version).equal(2);
+  });
+
+  it('should work on a task its lead parked once the owner answered new spec on it', async () => {
+    const world = workWorld([task()]);
+    await world.rounds.tripped(F12, trip);
+    await world.work.move(F12, { stage: 'parked', reason: 'later' }, LEAD);
+    await world.work.hold(F12, { ask: ASK, choice: 'new-spec', words: 'a new plan' }, OWNER);
+    should(stored(world).work.stage).equal('parked');
 
     await world.spec.supersede(F12, { words: 'a new plan' }, OWNER);
 
