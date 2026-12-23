@@ -36,10 +36,27 @@ const PROVIDER_TEST_MESSAGES: Readonly<Record<LoginTestCode, string>> = {
   refused: 'The Test was not sent.',
 };
 
+/** MiniMax's "login fail" and "invalid key" codes. */
+const MINIMAX_KEY_REFUSED: ReadonlySet<unknown> = new Set([1004, 2049]);
+/** Z.ai's: `{ code: 401, msg: 'token expired or incorrect', success: false }`. */
+const ZAI_KEY_REFUSED: ReadonlySet<unknown> = new Set([401, 403]);
+
+/**
+ * Whether a 200 answer is a refusal of the KEY: Z.ai and MiniMax answer a wrong key that way. Any other code in it (a plan the key
+ * does not have) says nothing against the key.
+ */
+function refusedInBody(payload: unknown): boolean {
+  const body = payload as { success?: unknown; code?: unknown; base_resp?: { status_code?: unknown } | null } | null;
+  return (
+    MINIMAX_KEY_REFUSED.has(body?.base_resp?.status_code) || (body?.success === false && ZAI_KEY_REFUSED.has(body.code))
+  );
+}
+
 /** What an outcome proved about the login. */
 export function probeCode(outcome: AuthorizedOutcome): LoginTestCode {
   switch (outcome.kind) {
     case 'completion':
+      return refusedInBody(outcome.payload) ? 'rejected' : 'ok';
     case 'oversized':
       return 'ok';
     case 'unreadable':

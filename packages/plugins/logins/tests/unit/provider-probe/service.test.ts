@@ -142,3 +142,36 @@ describe('probeCode', () => {
     should(probeCode(outcome as AuthorizedOutcome)).equal(code);
   });
 });
+
+describe('a refusal a company hides in a 200 answer', () => {
+  const answered = (payload: unknown) => probeCode({ kind: 'completion', payload });
+
+  it('should say the key was refused, in the very words GLM and MiniMax use (recorded 2026-12-22 with an invented key)', async () => {
+    const glm = { code: 401, msg: 'token expired or incorrect', success: false };
+    const minimax = { base_resp: { status_code: 1004, status_msg: 'login fail: Please carry the API secret key' } };
+    should(answered(glm)).equal('rejected');
+    should(answered(minimax)).equal('rejected');
+    should(answered({ base_resp: { status_code: 2049, status_msg: 'invalid api key' } })).equal('rejected');
+
+    const credential = login({
+      harness: 'claude',
+      preset: 'zai-glm',
+      env: { ANTHROPIC_AUTH_TOKEN: '${secret:ZAI_API_KEY}' },
+    });
+    const actual = await serviceWith(new ScriptedProbe({ kind: 'completion', payload: glm })).test(
+      { id: 'glm', credential, preset: preset('zai-glm') },
+      { allowInference: false },
+    );
+    should(actual.ok).be.false();
+    should(actual.message).containEql('refused this key');
+  });
+
+  it('should still accept a key that works, and one with no plan to report', () => {
+    should(answered({ code: 200, success: true, data: { limits: [] } })).equal('ok');
+    should(answered({ base_resp: { status_code: 0 }, model_remains: [] })).equal('ok');
+    // Not about the key: a valid pay-as-you-go key may have no plan to read.
+    should(answered({ code: 500, msg: 'no plan', success: false })).equal('ok');
+    should(answered({ base_resp: { status_code: 1008 } })).equal('ok');
+    for (const payload of [null, 'text', [], { data: [] }, { code: 401 }]) should(answered(payload)).equal('ok');
+  });
+});
