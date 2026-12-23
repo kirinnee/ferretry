@@ -35,6 +35,7 @@ const server = Bun.serve({
     const hasConv: Record<string, boolean> = {};
     for (const m of MARKS) hasConv[m] = messages.includes(m);
     const toolResult = lastUser.includes('tool_result');
+    if (process.env.UT_DEBUG !== '0') console.log(`[req] stream=${body.stream === true} model=${body.model} tools=${(body as { tools?: unknown[] }).tools?.length ?? 0} lastUser=${lastUser.replace(/\\n/g, ' ').replace(/"cache_control":\{[^}]*\}/g, '').slice(0, 220)}`);
     seen.push({ at: Date.now(), stream: body.stream === true, model: String(body.model ?? '(none)'), lastUser, hasConv, toolResult });
     if (toolResult) {
       const tr = lastUser.replace(/\\n/g, ' ').replace(/"cache_control":\{[^}]*\}/g, '').slice(0, 900);
@@ -94,8 +95,7 @@ const bootV4 = async (tag: string): Promise<boolean> => {
   writeFileSync(join(U, 'daemon.pid'), `${child.pid}\n`);
   say(`started the v4 fyd as pid ${child.pid}; log ${log}`);
   for (let i = 0; i < 40; i++) {
-    const st = F(['daemon', 'status']);
-    if (st.code === 0 && /serving|running|ready/i.test(st.out + st.err)) return true;
+    if (/ready — serving/.test(existsSync(log) ? readFileSync(log, 'utf8') : '')) { await sleep(1500); return true; }
     if (!existsSync(`/proc/${child.pid}`)) { console.log(`daemon exited: ${readFileSync(log, 'utf8').slice(-600)}`); return false; }
     await sleep(1000);
   }
