@@ -588,6 +588,11 @@ export function TreeCanvas({
         <p className="fy-pk-legend" data-pack-legend="">
           {touch ? 'Drag to move. Pinch to zoom.' : 'Drag to move. Ctrl + scroll or pinch to zoom.'}
         </p>
+        {!phoneRef.current && height < treeHeight ? (
+          <p className="fy-pk-legend" data-pack-tall="">
+            The tree is taller than the canvas: drag to see the rest.
+          </p>
+        ) : null}
         <div className="fy-pk-controls" data-pack-control="">
           <Button
             aria-label="Zoom out"

@@ -103,6 +103,15 @@ describe('layoutTree', () => {
     expect(fromHere).toHaveLength(3);
     expect(fromHere.some(d => /^M8 [\d.]+V[\d.]+$/u.test(d))).toBe(true);
     expect(laid.links.filter(link => link.from === 'f-mara')).toHaveLength(6);
+    // The second row's rail stands clear of the +N hanging under the first row's cards (24 px button, 2 px under the card).
+    const lead0 = laid.nodes.find(node => node.id === 'f-lead0') as { y: number; h: number };
+    const lead3 = laid.nodes.find(node => node.id === 'f-lead3') as { y: number };
+    const second = /^M[\d.]+ ([\d.]+)H/u.exec(
+      fromHere.find(d => d.startsWith('M16') || (/^M\d+ [\d.]+H/u.test(d) && !d.includes('V'))) ?? '',
+    );
+    const railY = Number(second?.[1]);
+    expect(railY).toBeGreaterThan(lead0.y + lead0.h + 26);
+    expect(railY).toBeLessThan(lead3.y);
     expect(laid.links[0]?.d).toMatch(/^M[\d.]+ [\d.]+V[\d.]+$/u);
   });
   it('is the phone’s folder form for one column: a rail 24 px in from each parent, and a tick into each child', () => {

@@ -1010,3 +1010,16 @@ describe('what britni found in the tall canvas', () => {
     expect(left(view, 'f-tobi')).toBe(kept);
   });
 });
+
+describe('a tree higher than the canvas', () => {
+  it('says so in one quiet line, and not when the canvas is as tall as the tree', async () => {
+    view = await mount(canvas());
+    expect(view.container.querySelector('[data-pack-tall]')).toBeNull();
+    await view.unmount();
+    const big = treeOf(membersOf(bigPack(60, 300)));
+    view = await mount(
+      canvas({ nodes: big.nodes, root: big.root, here: big.root, open: new Set(big.nodes.keys()), limit: 400 }),
+    );
+    expect(view.container.querySelector('[data-pack-tall]')?.textContent).toContain('drag to see the rest');
+  });
+});

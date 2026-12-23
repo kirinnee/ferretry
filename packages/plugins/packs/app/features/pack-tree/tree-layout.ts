@@ -200,6 +200,8 @@ export function layoutTree(
 const GRID_GAP = 24;
 /** Between a card and the row of cards under it: room for the rail and an arrowhead. A card with ferrets under it has the +N/− hanging under it. */
 const RAIL_ROOM = 28;
+/** Between two rows of the grid: the +N/− hanging under the row above, then the next rail. */
+const ROW_ROOM = 48;
 const gapUnder = (hasKids: boolean): number => (hasKids ? RAIL_ROOM : ROW_GAP);
 
 /**
@@ -278,7 +280,9 @@ function arranged(
   const heads: LaidNode[][] = [];
   const inside: LaidNode[] = [];
   for (let row = 0; row < rowCount; row += 1) {
-    railYs.push(top - RAIL_ROOM / 2);
+    // The first rail is half way between "you are here" and the row; later ones stand just over their row, clear of the +N/− that hangs
+    // under the cards of the row above.
+    railYs.push(row === 0 ? top - RAIL_ROOM / 2 : top - 14);
     const heads_: LaidNode[] = [];
     let tallest = 0;
     blocks.slice(row * cols, (row + 1) * cols).forEach((blockId, col) => {
@@ -306,7 +310,7 @@ function arranged(
       tallest = Math.max(tallest, at - gap - top);
     });
     heads.push(heads_);
-    top += tallest + RAIL_ROOM;
+    top += tallest + ROW_ROOM;
   }
   // The rails: one stub under "you are here", one rail per row, a trunk down the left margin when there is more than one row.
   const hx = cx;
@@ -341,7 +345,7 @@ function arranged(
     rails,
     columns: cols,
     width: Math.max(...laid.map(node => node.x + node.w)) + PAD,
-    height: (blocks.length === 0 ? hereBottom : top - RAIL_ROOM) + PAD,
+    height: (blocks.length === 0 ? hereBottom : top - ROW_ROOM) + PAD,
     cut,
   };
 }
