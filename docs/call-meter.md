@@ -100,8 +100,9 @@ an edge can be about a second late. The pane's root process is the agent (`proce
   (a deeper process is counted at its ancestor of depth 8). A process younger than 100 ms still shows its parent's name, so it takes
   its parent's word and no memory.
 - **CPU by increase, no tick twice.** A process's own CPU goes to its stack by its INCREASE since the last look, to the word it has at THIS look.
-  **When its word changed since the last look** (`nix` that became `bun`), the increase could be either's, so it goes to NONE: it stays in
-  "not told apart" and no number leans to nix or to what follows it. When a child ends, its ticks MOVE into its parent's `cutime`: what was
+  **When its word changed since the last look** (`nix` that became `bun`), what it used since then could be either's, so it goes to
+  NONE: it stays in "not told apart", and so do the short children it ended since and the time it was alive between those two looks, so no
+  number leans to nix or to what follows it. When a child ends, its ticks MOVE into its parent's `cutime`: what was
   already counted for the children that went away (with everything that was living or waiting under them, even a grandchild that ended
   between its parent's read and its own) is subtracted from that rise first. What is left is the stack `<parent's stack> > short`: children too
   short to be seen, AND the last stretch of children that were seen (what they used after the look that last saw them: a build on 8 cores
@@ -129,7 +130,7 @@ an edge can be about a second late. The pane's root process is the agent (`proce
   elsewhere, not measured" beside it and never show its small CPU as the whole truth. `away: false` means "none was seen", not "none ran":
   a program too short to be seen does not count. Matching such a build to its caller by time alone is NOT done.
 - **Size.** The tree is one text column per row (`direnv>bash>bun,<cpu ms>,<seen ms>,<self ms>,<bytes or ->`, stacks joined by `;`):
-  about 45 bytes a stack. Measured on a real sqlite file (20,000 rows each): **320 bytes a row with 4 stacks, 517 with 8, 2,113 at the worst of 20 stacks**. The store therefore also has a limit in BYTES: about 500 MB of pages in use, oldest rows first in steps of 5,000, beside the 30 days and 2,000,000 rows (no existing limit was raised). Per day at 62 ferrets, by an ESTIMATE: at most about 34,000 commands a day (an upper bound from the 10-minute table) is about 11 MB a day at 320 bytes, 18 MB at 517 and 72 MB at 2,113; over 30 days that is 0.33 GB, 0.53 GB and 2.2 GB, so the byte limit is what binds for busy trees, and the rows of the last 7 to 28 days stay.
+  about 45 bytes a stack. Measured on a real sqlite file (20,000 rows each): **320 bytes a row with 4 stacks, 517 with 8, 2,113 with 20 short ones, and about 4.2 KB (4,192 bytes) at the worst: 20 stacks 8 deep of long words, one row to a 4 KB page**. The store therefore also has a limit in BYTES: about 500 MB of pages in use, oldest rows first in steps of 5,000, beside the 30 days and 2,000,000 rows (no existing limit was raised). Per day at 62 ferrets, by an ESTIMATE: at most about 34,000 commands a day (an upper bound from the 10-minute table) is about 11 MB a day at 320 bytes, 18 MB at 517, 72 MB at 2,113 and 143 MB at 4,192; over 30 days that is 0.33 GB, 0.53 GB, 2.2 GB and 4.3 GB, so the byte limit is what binds for busy trees, and the rows of the last 7 to 28 days stay.
 - **Cost.** Measured on a test server with 62 panes of 20 processes and a command open in every one (`tests/realworld/daemon/call-meter-cost.test.ts`): about 670 µs of CPU a look before and after the tree (2.03% and 2.07% of one core, three alternating runs each, spread about ±10%); a real day looks at a fraction of those ferrets.
 
 ## Never read

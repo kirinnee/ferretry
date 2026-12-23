@@ -8,8 +8,11 @@ import { afterEach, describe, test } from 'bun:test';
 import {
   DaemonCallError,
   Markdown,
-  projectReferenceProps,
+  createReferenceAnswers,
+  type ReferenceProof,
   type ReferenceProofView,
+  type ReferenceProofs,
+  referenceProofProps,
   ScreenHrefProvider,
 } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, render as renderTree } from '@ferretry/app/testing';
@@ -75,6 +78,28 @@ const projectView = (state: { gone: boolean }): ReferenceProofView => ({
     state.gone ? undefined : `/d/d1/projects/${key.toLowerCase() === 'shelved' ? 'id-shelved' : 'id-ferretry'}`,
   open: () => undefined,
 });
+/** The same project list as the chat gets it now: one machine-wide proof through the shared layer (the `+project` hook), not a separate option. */
+const projectProofs = (state: { gone: boolean }, navigated: string[]): ReferenceProofs => {
+  const view = projectView(state);
+  const proof: ReferenceProof = {
+    scope: 'machine',
+    subscribe: () => () => undefined,
+    watch: () => () => undefined,
+    prove: key => view.prove(key),
+    href: key => view.href(key),
+    open: () => undefined,
+  };
+  const set = { project: proof };
+  return {
+    props: referenceProofProps({
+      daemonId: 'd1',
+      ferret: 'f1',
+      proofs: set,
+      onNavigate: to => void navigated.push(to),
+    }),
+    answers: createReferenceAnswers(set, 'f1'),
+  };
+};
 const PROJECT_TEXT = 'see +ferretry, +old-name, +shelved, +ghost, `+ferretry`, `+shelved` and C++ a++b +++ +1';
 
 describe('chatReferenceSurface +project (the Markdown reader)', () => {
@@ -84,7 +109,7 @@ describe('chatReferenceSurface +project (the Markdown reader)', () => {
       ferretId: 'f1',
       fleet: FLEET,
       onNavigate: to => void navigated.push(to),
-      projects: projectReferenceProps(projectView(state), to => void navigated.push(to)),
+      proofs: projectProofs(state, navigated),
     });
 
   test('should link a live project, its old handle, an archived one (saying so) and one in code, and nothing else', async () => {
