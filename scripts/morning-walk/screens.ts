@@ -638,7 +638,7 @@ async function s5(rig: Rig, w: World): Promise<void> {
         }
         const board = flat(
           await p.page
-            .locator('[data-pack-messages-board]')
+            .locator('[data-pack-messages]')
             .first()
             .innerText()
             .catch(() => ''),
@@ -2539,7 +2539,7 @@ async function s5c(rig: Rig, w: World): Promise<void> {
         const now = await toggle.getAttribute('aria-expanded').catch(() => null);
         const board = flat(
           await p.page
-            .locator('[data-pack-messages-board]')
+            .locator('[data-pack-messages]')
             .first()
             .innerText()
             .catch(() => ''),
