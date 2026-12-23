@@ -930,3 +930,15 @@ describe('the columns follow the canvas width the browser measures, also later',
     }
   });
 });
+
+describe('opening a branch on a mouse screen', () => {
+  it('leaves the view where it is when the canvas is as tall as the tree', async () => {
+    const calls: Calls = { selected: [], toggled: [] };
+    view = await mount(canvas({ open: new Set(['f-mara']) }, calls));
+    const before = parts(view).transform();
+    await click(parts(view).card('f-tobi').querySelector('[data-pack-fold]'));
+    await view.render(canvas({ open: new Set(['f-mara', 'f-tobi']) }, calls));
+    expect(calls.toggled).toEqual(['f-tobi']);
+    expect(parts(view).transform()).toBe(before);
+  });
+});

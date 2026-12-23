@@ -102,6 +102,7 @@ export function TreeCanvas({
   readonly limit: number;
 }) {
   const [touch, setTouch] = useState(false);
+  const phoneRef = useRef(false);
   // The order of the cards stays while a branch or the details are open; "Back to You are here" sorts again.
   const kept = useRef(new Map<string, readonly string[]>());
   const [sorted, setSorted] = useState(0);
@@ -139,6 +140,7 @@ export function TreeCanvas({
       // Any coarse pointer counts: a touch screen the page's own 44 px floor is drawn for, even when the primary pointer is reported as a mouse.
       const touch = window.matchMedia?.('(pointer: coarse), (any-pointer: coarse)').matches === true;
       const phone = window.innerWidth < 600 || touch;
+      phoneRef.current = phone;
       const width = frame.current?.getBoundingClientRect().width ?? 0;
       setTouch(touch);
       setWidth(Math.round(width));
@@ -242,9 +244,12 @@ export function TreeCanvas({
       frame.current
         ?.querySelector<HTMLElement>(`[data-pack-node="${CSS.escape(child)}"]`)
         ?.focus({ preventScroll: true });
+    // On a mouse screen the canvas is as tall as the tree (unless it is higher than the limit), so there is nothing to move: opening and
+    // folding leave the view where it is.
+    const everythingShows = !phoneRef.current && layout.height + 24 <= TALL_MAX;
     setView(current => {
       const holding = holdCard(current, held, node);
-      return child === undefined ? holding : viewRevealing(layout, holding, size(), child, held.id);
+      return child === undefined || everythingShows ? holding : viewRevealing(layout, holding, size(), child, held.id);
     });
   }, [layout, size]);
 
