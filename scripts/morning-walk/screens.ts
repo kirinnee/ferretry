@@ -1220,6 +1220,17 @@ async function s11(rig: Rig, w: World): Promise<void> {
           await p.page.goto(`${APP}/${path}`, { waitUntil: 'domcontentloaded' });
           await sleep(3500);
           await dismissNotNow(p);
+          // the nav fills in after the page: wait (up to 20 s) until it lists more than a few pages
+          for (let k = 0; k < 40; k += 1) {
+            if (
+              (await p.page
+                .locator('a[href*="/settings"]')
+                .count()
+                .catch(() => 0)) > 3
+            )
+              break;
+            await sleep(500);
+          }
           // the list of pages is the settings nav in the DOM: every link under /settings, read, never hard-coded
           const links = await p.page
             .locator('a[href*="/settings"]')
