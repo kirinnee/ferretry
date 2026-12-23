@@ -281,6 +281,34 @@ snapshot reads the words through `instructionText`, and `fyd` answers it from `p
 words. A declaration without that map reaches no ferret, and a file the map cannot read is left out rather than guessed.
 `scripts/gen/tests/instruction-texts.test.ts` pins it over the real workspace.
 
+### Ferretry's own rules
+
+The words Ferretry itself tells every ferret stand as `instruction` launch parts, written into every harness home like a plugin's
+rule (Claude's `CLAUDE.md`, Codex's `AGENTS.md`). They once stood only in a runtime's wrapper file, which a 5.0 launch never runs
+(the harness program is started directly), so no ferret held them. The words stay where they were, in
+`packages/plugins/runtimes/daemon/lib/account/fixed-layer.ts`: the wrapper and the launch read the same constants, so a rule is
+changed in one place. Runtimes' source (`lib/own-rules.ts`) answers in an `after` step, once every other source has said its
+switches (`LaunchPartSource.after`, Ferrets), and reads them as the wrapper did: the last `env` part wins, a switch nobody set is off.
+
+| Section (part id)                                                        | Said to                                                        | Switch                                        |
+| ------------------------------------------------------------------------ | -------------------------------------------------------------- | --------------------------------------------- |
+| Ferretry tools (`ferretry-tools`)                                        | every ferret                                                   | always                                        |
+| Ferretry settings files (`ferretry-settings`)                            | every ferret                                                   | always                                        |
+| Sub-ferret: report to your lead, never the owner (`ferretry-sub-ferret`) | a helper (role `helper`, or any ferret with a parent)          | the record                                    |
+| Browser (`ferretry-browser`)                                             | every ferret; the words follow the stealth switch              | `FY_BROWSER_STEALTH` (`1`: the stealth words) |
+| Hypermedia (`ferretry-hypermedia`)                                       | a ferret whose switch is `1`; an interactive ferret by default | `FY_HYPERMEDIA`                               |
+| Pack mode (`ferretry-pack`), with the routing line                       | a ferret whose switch is `1`                                   | `FY_PACK`, `FY_PACK_ROUTING`                  |
+
+- **Agenda mode has no text at launch.** Its old words taught verbs and an item shape 5.0 does not have. `FY_AGENDA` still means: this
+  ferret may raise agenda items, and the rules for that are the Asks instructions (`asks.md`, `notify.md`) that every ferret which may
+  ask is given. `fy instructions` says so on the Agenda line. A new section added to the wrapper's lists must be said here or named in
+  `NOT_SAID_AT_LAUNCH`: the launch test walks both lists.
+- **Order**: Ferretry's own rules first (contribution order 20), every plugin's parts (the default, 50), the person's profile rules LAST
+  (90). Nothing is said twice: the wrapper's copy of these words is not on any launch.
+- **When a running ferret gets them**: at its next launch (a Restart CLI, a resume after a stop, a move, a revive). A ferret that is
+  running now holds what it started with.
+- The launch record names each part by id and size, never the words.
+
 ### Profile instructions: the person's own rules
 
 A profile's `contents:` may name `instructions/<name>` items (`config/instructions/<name>.yaml`). Runtimes hands every

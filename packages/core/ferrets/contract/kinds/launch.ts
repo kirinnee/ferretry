@@ -166,6 +166,15 @@ export interface LaunchPartSource {
    */
   readonly required?: boolean;
   parts(spec: Omit<LaunchSpec, 'parts' | 'credential' | 'credentialFiles'>): Promise<readonly LaunchPart[]>;
+  /**
+   * OPTIONAL, for a rule whose words depend on a switch ANOTHER source set (an `env` part such as `FY_PACK`): called once
+   * every source has answered, with all of what they said (this source's own first answer included). Its parts stand in
+   * this source's place, after its own. It is only an addition: when it throws it is skipped, even for a `required` source.
+   */
+  after?(
+    spec: Omit<LaunchSpec, 'parts' | 'credential' | 'credentialFiles'>,
+    answered: readonly LaunchPart[],
+  ): Promise<readonly LaunchPart[]>;
 }
 
 /**

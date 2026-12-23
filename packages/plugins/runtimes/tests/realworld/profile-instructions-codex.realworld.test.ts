@@ -15,6 +15,13 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test } from 'bun:test';
+import {
+  AGENDA_INSTRUCTION,
+  ALWAYS_ON_SECTIONS,
+  BROWSER_INSTRUCTION,
+  FERRET_SECTIONS,
+} from '../../daemon/lib/account/fixed-layer.ts';
+import { NOT_SAID_AT_LAUNCH } from '../../daemon/lib/own-rules.ts';
 import { testDaemon } from '../../../../core/kernel/testing/test-daemon.ts';
 
 const binary = process.env.CODEX_SIT_BINARY;
@@ -225,6 +232,21 @@ test.skipIf(binary === undefined || !existsSync(binary ?? ''))(
       ferret = String(started.json?.id ?? '');
       await waitFor('the first request', () => requests.length >= 1, 90_000);
       check(requests[0] ?? '', 'start');
+      // Ferretry's own rules are in what Codex was given, once each: the always-on sections and the browser rule for everybody, each
+      // per-ferret section whose switch is on (Pack mode here; this ferret is an auto one, so no hypermedia), and no Agenda text.
+      const first = requests[0] ?? '';
+      const own = [
+        ...ALWAYS_ON_SECTIONS('fy', false).map(section => section.text),
+        BROWSER_INSTRUCTION.off,
+        ...FERRET_SECTIONS('fy')
+          .filter(section => section.id === 'pack')
+          .map(section => section.text),
+      ];
+      for (const words of own) expect(count(first, words), words.slice(0, 40)).toBe(1);
+      for (const section of FERRET_SECTIONS('fy'))
+        if (NOT_SAID_AT_LAUNCH.includes(section.id)) expect(count(first, section.text), section.id).toBe(0);
+      expect(count(first, AGENDA_INSTRUCTION('fy'))).toBe(0);
+      console.log(`own rules: ${String(own.length)} sections in the first request, once each`);
       // The ferret's own `fy` runs, though the person's interactive file puts another one first (the PATH pin): the answer to the
       // command the model asked for comes back in the second request.
       await waitFor('the answer to the model command', () => requests.length >= 2, 90_000);

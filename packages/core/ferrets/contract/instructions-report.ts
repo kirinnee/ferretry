@@ -83,6 +83,12 @@ export function instructionsReport(environment: Readonly<Record<string, string |
   };
 }
 
+/**
+ * Agenda mode has no text of its own at launch (its old words taught verbs 5.0 does not have): what it lets this ferret do is
+ * said by the Asks instructions (asks.md, notify.md). The line says so, instead of promising a section nobody was handed.
+ */
+const AGENDA_ON_NOTE = ' (it may raise agenda items; its rules are the Asks instructions, not a text of its own)';
+
 /** The report as a ferret or a person reads it. */
 export function renderInstructionsReport(report: InstructionsReport, binary: string): string {
   if (!report.inFerret)
@@ -91,7 +97,9 @@ export function renderInstructionsReport(report: InstructionsReport, binary: str
     return `This process was not handed ferret ${report.sessionId ?? ''}'s section switches (a Codex tools server is not). Run \`${binary} instructions\` in your own shell instead.`;
   const heading = `Sections ferret ${report.sessionId ?? ''} launched with${report.mode === undefined ? '' : ` (${report.mode})`}:`;
   const lines = report.sections.map(section =>
-    section.on ? `  ✓ ${section.label}: on` : `  ✗ ${section.label}: off. ${section.turnOn ?? ''}`,
+    section.on
+      ? `  ✓ ${section.label}: on${section.id === 'agenda' ? AGENDA_ON_NOTE : ''}`
+      : `  ✗ ${section.label}: off. ${section.turnOn ?? ''}`,
   );
   return [
     heading,
