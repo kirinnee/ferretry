@@ -722,17 +722,19 @@ export class AcpRunner implements Runner, AcpApi {
     if (child === undefined || live.sessionId === undefined) return;
     // A new prompt ends whatever a restart cut off: the cached reading of it goes with it.
     this.#interrupts.delete(live.ferret);
-    this.#record(live, { t: 'prompt-sent', text, at: this.deps.clock.now() });
+    this.#record(live, { t: 'prompt-begun', at: this.deps.clock.now() });
     // Written BEFORE the prompt is sent: a restart that cuts this turn off finds it, however long the transcript has grown.
     if (live.transcript !== undefined) {
       live.sending = this.deps.pending.mark(live.ferret, live.transcript, this.deps.clock.now());
       await live.sending;
       live.sending = undefined;
     }
-    const answered = await child.call('session/prompt', {
-      sessionId: live.sessionId,
-      prompt: [{ type: 'text', text }],
-    });
+    const answered = await child.call(
+      'session/prompt',
+      { sessionId: live.sessionId, prompt: [{ type: 'text', text }] },
+      undefined,
+      () => this.#record(live, { t: 'prompt-sent', text, at: this.deps.clock.now() }),
+    );
     // The daemon is going down: the agent was ended by that, not by itself. The turn stays pending, to be said after the restart.
     if (this.#closing) return;
     const at = this.deps.clock.now();

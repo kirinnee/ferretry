@@ -193,7 +193,7 @@ idle and 2 minutes at most, and share a request and byte budget per source and p
 the owner's writes; opening again checks that the registry is still public. Guest limits are applied to the guest only, after
 its first record says it is one: they never refuse a connection, and a guest holds no more than 2 sockets and is admitted at
 most 10 times a minute per address. **Declared gaps:** (1) a guest's connection still spends its address's ordinary
-30-a-minute connection allowance like any caller's, so someone with the link who makes 30 connections a minute from the
+30-a-minute connection allowance like any unproven caller's (a proved device's connection hands its place back), so someone with the link who makes 30 connections a minute from the
 address a paired device or member also uses can keep that address waiting until the minute ends; it was true of any caller
 before guests and is unchanged ([registry](registry.md)). (2) The hosted relay cannot tell a guest from anyone else, so a
 stranger with the link can use up the relay's arrival window and daily byte allowance and keep the owner's devices off the

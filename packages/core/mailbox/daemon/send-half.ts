@@ -211,6 +211,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
    * after this send" guard reads it, so a send the transcript matcher missed but the agent took is held, not typed twice.
    */
   const turnStates = new Map<SessionId, { readonly state: 'working' | 'idle'; readonly at: string }>();
+  /** When this half was built, at boot: a ferret record that changed at or after it was changed by THIS process. */
+  const bootedAtMs = kernel.clock.nowMs();
   /** One ferret as the send path reads it; a ferret Ferrets does not know is 404. */
   const readTarget = async (id: SessionId): Promise<SendTarget> => {
     const ferret = await ferrets.get(id);
@@ -220,6 +222,10 @@ export function buildSendHalf(deps: SendHalfDeps) {
     return {
       id,
       status: statusOf(ferret),
+      // A start this process makes is waited for; a `starting` record a restart left behind is not (nothing will finish it).
+      ...(ferret.state === 'starting' && Date.parse(ferret.stateAt) >= bootedAtMs
+        ? { startingHere: true as const }
+        : {}),
       mode: ferret.mode ?? 'auto',
       // The send policy names today's two families (`claude`, `codex`); Ferrets' key for the first is `claude-code`.
       harness: harnessFamily(ferret.harness),

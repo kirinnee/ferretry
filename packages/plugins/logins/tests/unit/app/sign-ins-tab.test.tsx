@@ -184,6 +184,112 @@ describe('the Sign-ins tab', () => {
   });
 });
 
+describe('finding a login and signing it in from its card', () => {
+  it('names each card as Runtimes does, with the email and the file name under it', async () => {
+    const client = scripted({
+      [LIST]: loginList(login(), login({ id: 'claude-login', email: 'second@example.com' })),
+    });
+    const view = await mount(<SignInsTab client={client} />);
+    await until(() => view.container.querySelector('[data-login-card-wrap="claude-login"]') !== null, 'the card');
+    const card = must(view.container.querySelector('[data-login-card-wrap="claude-login"]'), 'the card');
+    expect(card.querySelector('[data-login-name]')?.textContent).toBe('Claude 2');
+    expect(card.querySelector('[data-login-email]')?.textContent).toBe('second@example.com');
+    expect(card.querySelector('[data-login-file]')?.textContent).toBe('claude-login');
+    await click(card.querySelector('[data-login-row]'), 'the card');
+    expect(view.container.querySelector('[data-login-page] h3')?.textContent).toBe('Claude 2');
+    expect(view.container.querySelector('[data-login-page] [data-login-email]')?.textContent).toBe(
+      'second@example.com',
+    );
+    await view.unmount();
+  });
+
+  it('starts the sign-in on the card in one press, and never opens the login’s page', async () => {
+    const calls: Call[] = [];
+    const client = scripted(
+      {
+        [LIST]: loginList(login(), needsSignIn('claude-login')),
+        [GRANTS]: OPEN,
+        [START]: claudeFlow('awaiting-code'),
+        'DELETE /v1/logins/sign-in/:flowId': {},
+      },
+      calls,
+    );
+    const view = await mount(<SignInsTab client={client} pollMs={60_000} />);
+    await until(() => view.container.querySelector('[data-login-card-sign-in]') !== null, 'the button');
+    const cards = [...view.container.querySelectorAll('[data-login-card-wrap]')];
+    expect(cards.map(card => card.getAttribute('data-login-card-wrap'))).toEqual(['claude-login', 'claude-you']);
+    expect(cards[1]?.querySelector('[data-login-card-sign-in]')).toBeNull();
+    await click(cards[0]?.querySelector('[data-login-card-sign-in]') ?? null, 'Sign in');
+    await until(() => view.container.querySelector('[data-claude-login="awaiting-code"]') !== null, 'the code step');
+    expect(calls.filter(call => call.route === START).map(call => call.body)).toEqual([{ loginId: 'claude-login' }]);
+    expect(view.container.querySelector('[data-login-page]')).toBeNull();
+    // Cancelling folds the card back to its button.
+    await click(
+      Array.from(view.container.querySelectorAll('button')).find(button => button.textContent === 'Cancel') ?? null,
+      'Cancel',
+    );
+    await until(() => view.container.querySelector('[data-login-card-sign-in]') !== null, 'the button again');
+    expect(view.container.querySelector('[data-login-sign-in]')).toBeNull();
+    await view.unmount();
+  });
+
+  it('lets go of a sign-in that failed, so the other cards work again', async () => {
+    const client = scripted({
+      [LIST]: loginList(needsSignIn('one'), needsSignIn('two')),
+      [GRANTS]: OPEN,
+      [START]: claudeFlow('failed'),
+    });
+    const view = await mount(<SignInsTab client={client} pollMs={60_000} />);
+    const button = (id: string) => view.container.querySelector<HTMLButtonElement>(`[data-login-card-sign-in="${id}"]`);
+    await until(() => button('one') !== null, 'the button');
+    await click(button('one'), 'Sign in');
+    await until(() => view.container.querySelector('[data-login-sign-in="failed"]') !== null, 'the failure');
+    expect(button('two')?.disabled).toBe(true);
+    await click(view.container.querySelector('[data-login-sign-in-close]'), 'Not now');
+    expect(view.container.querySelector('[data-login-sign-in]')).toBeNull();
+    expect(button('two')?.disabled).toBe(false);
+    await view.unmount();
+  });
+
+  it('says on the list that the sign-in worked, and why a login without the button waits', async () => {
+    let done = false;
+    const noSecret = { ...needsSignIn('no-key'), signIn: { available: false as const, reason: 'Store its secret.' } };
+    const client = scripted({
+      [LIST]: () => loginList(done ? login({ id: 'one' }) : needsSignIn('one'), noSecret),
+      [GRANTS]: OPEN,
+      [START]: () => {
+        done = true;
+        return claudeFlow('complete');
+      },
+    });
+    const view = await mount(<SignInsTab client={client} pollMs={60_000} />);
+    await until(() => view.container.querySelector('[data-login-card-sign-in="one"]') !== null, 'the button');
+    expect(view.container.querySelector('[data-login-card-sign-in="no-key"]')).toBeNull();
+    expect(view.container.querySelector('[data-login-card-wrap="no-key"] [data-login-card-why]')?.textContent).toBe(
+      'Sign in to use it.',
+    );
+    await click(view.container.querySelector('[data-login-card-sign-in="one"]'), 'Sign in');
+    await until(() => view.container.querySelector('[data-login-signed-in]') !== null, 'the sentence');
+    expect(view.container.querySelector('[data-login-signed-in]')?.textContent).toMatch(/^Claude: Signed in\./u);
+    await until(
+      () => view.container.querySelector('[data-logins-group="claude-code"] [data-login-card-wrap="one"]') !== null,
+      'the card in its own group',
+    );
+    await view.unmount();
+  });
+
+  it('says a refused sign-in on the card, with a way back', async () => {
+    const client = scripted({ [LIST]: loginList(needsSignIn()), [GRANTS]: OPEN });
+    const view = await mount(<SignInsTab client={client} pollMs={60_000} />);
+    await until(() => view.container.querySelector('[data-login-card-sign-in]') !== null, 'the button');
+    await click(view.container.querySelector('[data-login-card-sign-in]'), 'Sign in');
+    await until(() => view.container.querySelector('[data-change-refusal]') !== null, 'the refusal');
+    await click(view.container.querySelector('[data-login-sign-in-close]'), 'Not now');
+    expect(view.container.querySelector('[data-login-sign-in]')).toBeNull();
+    await view.unmount();
+  });
+});
+
 describe('the refresher’s renewal on the card and on the login’s page', () => {
   const NOW = Date.parse('2026-12-19T20:00:00.000Z');
 

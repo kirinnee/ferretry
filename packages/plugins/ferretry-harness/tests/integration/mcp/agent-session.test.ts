@@ -41,7 +41,12 @@ async function newSession(mode: 'strict' | 'free', mcpServers: unknown[]): Promi
       },
       log: () => undefined,
     },
-    { mode, home, vars: { FY_AGENT_MODE: mode, FY_AGENT_HOME: home, ANTHROPIC_API_KEY: 'sk-test-0123456789' } },
+    {
+      mode,
+      home,
+      readable: [],
+      vars: { FY_AGENT_MODE: mode, FY_AGENT_HOME: home, ANTHROPIC_API_KEY: 'sk-test-0123456789' },
+    },
   );
   should(await running).equal(0);
   return frames.find(frame => frame.id === 2) ?? {};

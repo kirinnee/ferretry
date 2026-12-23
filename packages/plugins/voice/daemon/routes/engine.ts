@@ -1,7 +1,8 @@
 import { ApiError, jsonResponse, type RouteHandler } from '@ferretry/kernel/contract';
 import { type VoiceEngineApi, VoiceEngineError } from '../../contract/index.ts';
+import { engineAnswer } from '../lib/engine/old-page.ts';
 
-/** The speech engine's install state, its install and its removal. */
+/** The speech engine's install state, its install and its removal. Every answer is the view, in the shape the caller asked for (`engineAnswer`). */
 export function engineRoutes(engine: Pick<VoiceEngineApi, 'view' | 'install' | 'cancelInstall' | 'remove'>): {
   readonly 'GET /v1/voice/engine': RouteHandler;
   readonly 'POST /v1/voice/engine/install': RouteHandler;
@@ -9,14 +10,14 @@ export function engineRoutes(engine: Pick<VoiceEngineApi, 'view' | 'install' | '
   readonly 'DELETE /v1/voice/engine': RouteHandler;
 } {
   return {
-    'GET /v1/voice/engine': async () => jsonResponse(await engine.view()),
+    'GET /v1/voice/engine': async call => jsonResponse(engineAnswer(await engine.view(), call)),
     // Starts the download and answers at once (202): the screen polls the GET for progress.
-    'POST /v1/voice/engine/install': async () => jsonResponse(await engine.install(), 202),
+    'POST /v1/voice/engine/install': async call => jsonResponse(engineAnswer(await engine.install(), call), 202),
     // The person's Cancel: answers once the install has really stopped and what it saved is gone (a working engine is kept).
-    'POST /v1/voice/engine/cancel': async () => jsonResponse(await engine.cancelInstall()),
-    'DELETE /v1/voice/engine': async () => {
+    'POST /v1/voice/engine/cancel': async call => jsonResponse(engineAnswer(await engine.cancelInstall(), call)),
+    'DELETE /v1/voice/engine': async call => {
       try {
-        return jsonResponse(await engine.remove());
+        return jsonResponse(engineAnswer(await engine.remove(), call));
       } catch (error) {
         if (error instanceof VoiceEngineError) throw new ApiError(409, error.message, error.code);
         throw error;

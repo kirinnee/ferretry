@@ -53,14 +53,8 @@ export function MachineEngineChoice({
         options={choice.options.map(option => ({ id: option.id, label: option.label }))}
         onChange={onChoose}
       />
-      {selected === undefined ? null : (
-        <>
-          <p className="fy-vs-note">{selected.description}</p>
-          <p className="fy-vs-note" data-voice-engine-credit="">
-            {selected.credit}
-          </p>
-        </>
-      )}
+      {/* The credit and the measured numbers are behind the row's (i) (`EngineSmallPrint`): only what is needed to choose stands here. */}
+      {selected === undefined ? null : <p className="fy-vs-note">{selected.description}</p>}
     </div>
   );
 }

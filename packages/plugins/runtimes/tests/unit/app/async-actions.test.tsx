@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { DaemonReach } from '@ferretry/app';
+import type { ComponentType } from 'react';
 import { RuntimeEffortControls, RuntimeModelControls } from '../../../app/components/runtime-controls.tsx';
 import { InstallHarness } from '../../../app/features/fleet/runtimes/install-harness.tsx';
 import { CopySettings } from '../../../app/features/fleet/setup/copy-settings.tsx';
@@ -7,6 +8,8 @@ import { useAccountChanges } from '../../../app/features/fleet/shell/apply-chang
 import { DisableSwitch } from '../../../app/features/fleet/shell/disable-switch.tsx';
 import { YourSetup } from '../../../app/features/import-kit/your-setup-page.tsx';
 import { ImportStep } from '../../../app/features/import-wizard/import-step.tsx';
+import type { LiveRuntimesClient } from '../../../app/lib/client.ts';
+import { createMissingToolPanel } from '../../../app/views/missing-tool.tsx';
 import { CLONE_REVIEW_STALE } from '../../../contract/index.ts';
 import { installManualClock, type ManualClock } from '@ferretry/app/testing';
 import { interact, type Mounted, mount, must } from '../support/dom.ts';
@@ -129,6 +132,44 @@ describe('runtime actions wait on the pressed control (B5-24)', () => {
       );
       expect(view.container.querySelector('[data-spinner]') === null).toBe(true);
       expect(view.container.textContent).toContain(fails ? REFUSED : 'Installed with:');
+    });
+
+    it(`missing-tool: the sign-in is told only when the tool is here, on ${outcome}`, async () => {
+      let told = 0;
+      const scan = Promise.withResolvers<unknown>();
+      const install = Promise.withResolvers<unknown>();
+      const client = scripted(
+        {
+          'GET /v1/runtimes/setup/scan': () => scan.promise,
+          'POST /v1/runtimes/machine/tools/install': () => install.promise,
+        },
+        [],
+      );
+      const answer = {
+        outcomes: [
+          fails
+            ? {
+                harness: 'codex',
+                outcome: 'failed',
+                cause: 'failed',
+                reason: REFUSED,
+                manualCommand: 'npm i',
+                output: [],
+              }
+            : { harness: 'codex', outcome: 'installed', command: 'npm i -g @openai/codex', output: [] },
+        ],
+      };
+      const Panel = createMissingToolPanel(client as unknown as LiveRuntimesClient) as ComponentType<object>;
+      const slot = { harness: 'codex', label: 'Codex', onInstalled: () => (told += 1) };
+      const view = await open(<Panel {...slot} />);
+      await press(button(view.container, '[data-install-harness]'));
+      await interact(() => scan.resolve(absent));
+      await press(button(view.container, '[data-install-run]'));
+      expect(told).toBe(0);
+      await interact(() => install.resolve(answer));
+      expect(told).toBe(fails ? 0 : 1);
+      if (fails) expect(view.container.textContent).toContain(REFUSED);
+      expect((await open(<Panel />)).container.textContent).toBe('');
     });
 
     it(`import-step: a confirmed read stays visible and settles on ${outcome}`, async () => {

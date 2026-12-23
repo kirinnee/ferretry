@@ -55,6 +55,11 @@ export type FleetTokenRefreshAttempt =
 
 /** Driving one harness down its non-inference authenticated path. The only impure side of this. */
 export interface FleetTokenRefreshPort {
+  /**
+   * Looks up the program {@link refresh} will start. Awaited BEFORE the last check that the refresh may start, so the
+   * lookup never sits between that check and the start. Absent: there is nothing to look up.
+   */
+  prepare?(): Promise<void>;
   refresh(
     target: FleetTokenRefreshTarget,
     settled: FleetTokenRefreshSettled,

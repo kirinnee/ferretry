@@ -44,6 +44,7 @@ function fixture(keys: readonly string[] = ['claude-code', 'codex']) {
     readings,
     calls,
     flush,
+    settler: (key: string) => settle.get(key),
     settle: async (key: string, found: Discovery) => {
       settle.get(key)?.(found);
       await flush();
@@ -155,6 +156,31 @@ describe('the install readings', () => {
     expect(f.calls).toEqual(['claude-code', 'claude-code']);
     await f.settle('claude-code', { ...FOUND, version: '2.2.0' });
     expect(f.readings.read('claude-code')).toEqual({ found: true, version: '2.2.0' });
+  });
+
+  test('a reread after an install is seen by the very next read, and an older look that ends later does not undo it', async () => {
+    const f = fixture();
+    f.readings.read('codex');
+    await f.flush();
+    await f.settle('codex', { found: false, reason: 'no' });
+    await f.advance(INSTALL_MISSING_TTL_MS);
+    // A stale look starts before the install ends, and says "missing" only after it.
+    f.readings.read('codex');
+    await f.flush();
+    const older = f.settler('codex');
+    const reread = f.readings.reread('codex');
+    await f.flush();
+    await f.settle('codex', FOUND);
+    await reread;
+    older?.({ found: false, reason: 'no' });
+    await f.flush();
+    expect(f.readings.read('codex')).toEqual({ found: true, version: FOUND.version });
+  });
+
+  test('a reread of a tool nobody installed a harness for does nothing', async () => {
+    const f = fixture();
+    await f.readings.reread('unknown');
+    expect(f.calls).toEqual([]);
   });
 
   test('a missing tool is looked for again sooner than an installed one, so an install shows up', async () => {

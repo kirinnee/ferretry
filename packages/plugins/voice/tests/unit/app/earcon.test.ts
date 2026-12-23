@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { createEarcons, type EarconContext } from '../../../app/lib/voice-mode/earcon.ts';
+import { createEarcons, createReadyLimit, type EarconContext } from '../../../app/lib/voice-mode/earcon.ts';
+import { MIN_SPEECH_MS } from '../../../daemon/lib/engine/spans.ts';
 
 /** V-4: two short, quiet sounds. Fired once per turn, never while muted, never when switched off. */
 
@@ -54,6 +55,7 @@ const rig = (over: { enabled?: boolean; muted?: boolean } = {}) => {
     context: () => fake.context,
     enabled: () => flags.enabled,
     muted: () => flags.muted,
+    mayTickReady: () => true,
   });
   return { ...fake, flags, earcons };
 };
@@ -107,6 +109,50 @@ describe('earcons', () => {
     expect(r.ticks).toHaveLength(1);
   });
 
+  test('the person can be heard: one tick, only once real sound leaves the page AND the machine listens, once per stream', () => {
+    const r = rig();
+    r.earcons.micHearing('starting');
+    r.earcons.turnState(0, 'loading');
+    r.earcons.turnState(0, 'listening');
+    expect(r.ticks).toHaveLength(0); // the machine is ready, the microphone is not
+    r.earcons.micHearing('open');
+    expect(r.ticks).toHaveLength(1);
+    r.earcons.micHearing('muted');
+    r.earcons.micHearing('open');
+    r.earcons.turnState(1, 'hearing');
+    expect(r.ticks).toHaveLength(1);
+
+    const loading = rig();
+    loading.earcons.turnState(0, 'loading');
+    loading.earcons.micHearing('open');
+    expect(loading.ticks).toHaveLength(0); // the microphone is open, the machine still loads
+    loading.earcons.turnState(0, 'listening');
+    expect(loading.ticks).toHaveLength(1);
+
+    const off = rig({ enabled: false });
+    off.earcons.turnState(0, 'listening');
+    off.earcons.micHearing('open');
+    expect(off.ticks).toHaveLength(0);
+  });
+
+  test('a tick left out by the limit is spent; the limit is per call, 10 s from the last one that sounded', () => {
+    let at = 0;
+    const may = createReadyLimit(() => at);
+    expect(may('call-1')).toBe(true);
+    at = 9_999;
+    expect(may('call-1')).toBe(false);
+    at = 10_000; // the one left out did not start the 10 s again
+    expect(may('call-1')).toBe(true);
+    expect(may('call-2')).toBe(true);
+  });
+
+  test('a tick is shorter than the least speech the detector reports, so it is never a turn', () => {
+    const r = rig();
+    r.earcons.turnState(0, 'listening');
+    r.earcons.micHearing('open');
+    expect((r.ticks[0]?.seconds ?? 1) * 1000).toBeLessThan(MIN_SPEECH_MS);
+  });
+
   test('the switch: off is silent, and it is read each time', () => {
     const r = rig({ enabled: false });
     r.earcons.turnState(1, 'working');
@@ -118,7 +164,12 @@ describe('earcons', () => {
   });
 
   test('no audio context (denied, or never unlocked) is a quiet no-op, and a throwing one never escapes', () => {
-    const none = createEarcons({ context: () => null, enabled: () => true, muted: () => false });
+    const none = createEarcons({
+      context: () => null,
+      enabled: () => true,
+      muted: () => false,
+      mayTickReady: () => true,
+    });
     expect(() => none.turnState(1, 'working')).not.toThrow();
     const broken = createEarcons({
       context: () => {
@@ -126,6 +177,7 @@ describe('earcons', () => {
       },
       enabled: () => true,
       muted: () => false,
+      mayTickReady: () => true,
     });
     expect(() => broken.firstLine()).not.toThrow();
   });

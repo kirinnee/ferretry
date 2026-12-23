@@ -331,6 +331,8 @@ export const PackModelOptionSchema = z.strictObject({
   efforts: z.array(NonEmpty).readonly(),
   /** The runtime to pass as `--runtime`: the ready one with the most headroom, else the first. */
   runtime: NonEmpty,
+  /** The name its owner gave it, when they gave one; a start takes either. */
+  runtimeLabel: NonEmpty.optional(),
   /** How many runtimes here offer it. */
   runtimes: PositiveIntegerSchema,
   ready: z.boolean(),

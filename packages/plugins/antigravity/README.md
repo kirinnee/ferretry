@@ -164,7 +164,7 @@ daemon, the output is read only as a bounded tail that is dropped when the flow 
 `1. Continue with Google` / `2. Use enterprise SSO`; Enter prints the link as an OSC-8 hyperlink and `paste the authorization
 code below:`; `redirect_uri` is the hosted `antigravity.google/oauth-callback` page, which shows a code. The screen reader is keyed
 to 1.5.32 ONLY: any other version, or a menu that is not the one read, fails closed with "This Antigravity version changed its
-sign-in screen; sign in at a terminal: agy". The success and refused-code screens are NOT captured (no real account was used): success
+sign-in screen; sign in at a terminal". The success and refused-code screens are NOT captured (no real account was used): success
 is agy's idle prompt (1.5.32 draws an empty `>` box over `? for shortcuts`; the older `Describe your next engineering task here…` is still accepted, and so are the colour-scheme page and the folder-trust question that a fresh sign-in may stop at), a code agy never confirms ends after 90 s, and a refused code
 shows as "did not confirm" (the `rejected` state exists on the wire but nothing sets it yet).
 

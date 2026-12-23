@@ -1,5 +1,6 @@
 import type { ConfigCollectionDef, ConfigFileDef } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
+import { harnessProgramOf } from '@ferretry/plugin-logins/contract';
 import { selectedComponents } from '@ferretry/plugin-runtimes/contract';
 import { milliseconds } from '@ferretry/std';
 import {
@@ -172,6 +173,9 @@ export default implementDaemon(manifest, {
       },
       hooks: {
         'harnesses:claude-code': harness,
+        'logins.harness-programs:claude-code': {
+          locate: async () => harnessProgramOf(await location.locate()),
+        },
         // Runtimes' read of the `settings` and `hooks` components a profile names for Claude: this plugin's own items,
         // live, no cache.
         'runtimes.components.settings.claude:components': {
