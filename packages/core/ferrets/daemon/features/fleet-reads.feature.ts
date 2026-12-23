@@ -1,6 +1,11 @@
 import { ferretOf } from '@ferretry/core-gate/contract';
-import { ApiError, headerValue, jsonResponse } from '@ferretry/kernel/contract';
-import { FerretLiveReadSchema, SubtreeViewSchema } from '../../contract/index.ts';
+import { ApiError, decodeParameter, headerValue, jsonResponse } from '@ferretry/kernel/contract';
+import {
+  type FerretId,
+  FerretLiveReadSchema,
+  FerretResultReadSchema,
+  SubtreeViewSchema,
+} from '../../contract/index.ts';
 import { CausesAnswerSchema } from '../../contract/causes.ts';
 import { ConditionalFleetList } from '../lib/fleet-list/conditional.ts';
 import { milliseconds } from '@ferretry/std';
@@ -10,6 +15,8 @@ import type { SessionId } from '../lib/session-id.ts';
 import { SubtreeService } from '../lib/session/pack/subtree.ts';
 import { hiddenFromLiveList } from '../modules/archive.ts';
 import { chainMarks } from '../lib/remote/index.ts';
+import { callerFerret, NOT_OWN_FERRET_CODE } from './caller.ts';
+import { readResult } from '../lib/ferrets/read-result.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
 /** The longest the live list waits for the records and the archive to load: well inside Bun's socket idle timeout. */
@@ -104,6 +111,39 @@ function register(f: FerretsContext): FeatureContribution | undefined {
             causes: (await service.core.ports.causes?.recent(await pathFerret(call))) ?? [],
           }),
         ),
+      // What a finished ferret reported with `signal done`: its words, masked whole and bounded (`readResult`). A person reads
+      // any ferret's; a ferret only its own and its helpers' — and an id that is not its to read answers exactly as one that
+      // is not there, so the refusal tells it nothing about the fleet. A read: nothing is written, nothing is brought back.
+      'GET /v1/ferrets/:ferretId/result': async call => {
+        const own = callerFerret(call);
+        let id: FerretId;
+        if (own === undefined) id = await pathFerret(call);
+        else {
+          const named = decodeParameter(call.params.get('ferretId') ?? '') ?? '';
+          const refused = (): ApiError =>
+            new ApiError(
+              403,
+              `a ferret reads only its own result and its helpers’, and ${named} is neither`,
+              NOT_OWN_FERRET_CODE,
+            );
+          const found = await pathFerret(call).catch((error: unknown) => {
+            if (error instanceof ApiError && [400, 404, 409].includes(error.status)) throw refused();
+            throw error;
+          });
+          if (!registry.mayTouch(own, found)) throw refused();
+          id = found;
+        }
+        const read = await readResult(
+          {
+            ferret: async ferret => await service.get(ferret),
+            summary: async ferret => await service.finishedSummary(ferret),
+            redaction: kernel.redaction,
+          },
+          id,
+        );
+        if (read === undefined) throw new ApiError(404, `no ferret ${id}`, 'not-found');
+        return jsonResponse(FerretResultReadSchema.parse(read));
+      },
       'GET /v1/ferrets/:ferretId/live': async call =>
         jsonResponse(FerretLiveReadSchema.parse(liveRead(await ingestEvidenceOf(await pathFerret(call))))),
     },

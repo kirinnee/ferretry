@@ -132,7 +132,7 @@ Pack mode: hand self-contained parts of your task to sub-ferrets (each on the mo
 1. `fy recommend` lists usable models, most quota first, with start commands.
 2. `fy new --runtime <runtime> --model <model> [--effort <level>] --name "<short task title>" "<complete brief>"` starts one (`fy new --auto "<brief>"`: Ferretry chooses). Always pass `--name` (2–5 Title Case words). The brief is all it knows: what to do, where, what to report.
 3. If refused (out_of_quota, not_logged_in, cli_missing, probe_failed, …), read why, try the next. limit_reached/depth_exceeded: do it yourself. Queued: carry on.
-4. `fy wait <id>` prints its result; check it, then combine. Label sends: `--kind blocker|action|fyi` (fyi rarely).
+4. `fy wait <id>` prints its result; check it, then combine. Done ends a helper; to go on: `fy resume <id> "<message>"`. Label sends: `--kind blocker|action|fyi` (fyi rarely).
 Check your children with `fy status --subtree` instead of asking them. Delegate screenshot review to a sub-agent and keep only its verdict.
 Stop unneeded sub-ferrets: `fy stop children <your id> --yes`.
 ```
@@ -380,7 +380,7 @@ fy new --auto --name "Fix Login Redirect" "<complete brief>"   # the decision mo
    and anything else is `probe_failed`; the words themselves are never repeated. The start line shows the
    check: `started claude-work (probe OK 640 ms)`, `(probe OK, cached)`, `refused … (probe failed 3436 ms)`.
 4. **Start**: the same session start every surface uses (callsign, launch, audit), with `parent` recorded and
-   the brief followed by a footer telling the sub-ferret to finish with `fy signal done "<result>"`. The
+   the brief as written; its standing instructions tell the sub-ferret to end with `fy signal done "<result>"`. The
    sub-ferret gets a **board task** with the session when the lead's board is on, or when the lead holds a task
    to put it under (the brief names it, or the lead's focus) or hands one over (`--task`): owned by the lead,
    assigned to the child, and the footer names it (`Your task is &F413 on the Ferretry board`). On a board that
@@ -455,14 +455,26 @@ failed, stalled or stopped. A plain `fy start` refused here answers `409 limit_r
 ## Parent and child
 
 - A sub-ferret records `parent` (the session document's existing field) and inherits its parent's folder.
-- `fy wait <id>` blocks until it settles and reports its lifecycle state (`--json` prints the ferret summary).
-  Pack mode reads `signal done` summaries internally through `PacksApi.result`.
+- `fy wait <id>` blocks until it settles and **prints its result**. A ferret that finished with `signal done` answers
+  `<id> is stopped`, an empty line, then the words it signalled, on stdout. `--json` prints the ferret summary with the words added
+  as `result`. A ferret that ended without done, a wait that timed out, a ferret that needs a person and a lost daemon print the
+  state as before and no result. A done with no message prints the state and says so in one line on stderr
+  (`the ferret said done without a message, so it reported no result`).
+- The words come from `GET /v1/ferrets/:ferretId/result`, read **once, at the end** of the wait, never on a poll. A daemon
+  without the route, or a read that fails, costs one line on stderr (`the ferret’s result could not be read; ask it, or read its chat`); the state and
+  the exit code are what they would have been, and nothing of a half-read result is printed. The route belongs to Ferrets:
+  a person needs `fleet.use`, a ferret may read only its own result and its helpers’ (the `mayTouch` rule), and one that is
+  not its to read answers exactly as one that is not there. The text is masked **whole** inside one redaction read before it
+  is cut (a masking that fails is a 503 and no text), cut to **65,536 characters** with a last line that says how many more there were and to ask the ferret,
+  never cached, and a read changes nothing: it brings no archived ferret back. A ferret revived after it said done, or
+  stopped by its owner, has no result, whatever `summary.md` still holds. Pack mode's own `PacksApi.result` stays for Clean up.
 - A wait keeps going through a ferret that is merely idle between turns. It ends early, **exit 3**, when the ferret
   asks for a person (`fy signal help`: the question is printed on stderr and journaled as `interaction.help`);
   a question journaled before the wait began is not re-raised. The other exits: 0 finished, 1 ended without done,
   69 daemon lost, 124 `--timeout`.
-- A sub-ferret that signals done is stopped by that signal. One a wait settles on that is still running
-  (a `--until-marker` wait) is stopped once its result is collected, unless the caller passes `--keep`.
+- A sub-ferret that signals done is stopped by that signal. A wait settled by `--until-marker` on a ferret that is
+  still running stops nothing in 5.0, and `--keep` is accepted but nothing reads it: a lead stops such a helper
+  itself (`fy stop <id>`).
 
 ## Checking on your sub-ferrets
 

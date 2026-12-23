@@ -791,6 +791,7 @@ describe('Pack mode teaching', () => {
       '`zz new --auto',
       '--name "<short task title>"',
       '`zz wait <id>`',
+      'Done ends a helper; to go on: `zz resume <id> "<message>"`.',
       'Label sends: `--kind blocker|action|fyi` (fyi rarely)',
       '`zz status --subtree` instead of asking them',
       'Delegate screenshot review to a sub-agent and keep only its verdict.',
@@ -1181,6 +1182,10 @@ describe('SUB_FERRET_INSTRUCTION', () => {
     should(text).containEql('Only a password, code or approval the daemon asks for reaches the owner from you.');
     should(text).containEql(
       'message your lead (`zz send <lead-callsign> "<message>"`) only for a result, a blocker or a decision it must make.',
+    );
+    // A lead waits for a helper that says it is done; one that only stops typing keeps `fy wait` waiting.
+    should(text).containEql(
+      'End with `zz signal done "<result>"` when everything you were asked is done and your own helpers have ended: `zz wait` prints it to your lead.',
     );
     should(text).containEql(
       'You may also `zz send <name>` a sibling (another sub-ferret of your lead) to coordinate; never stop or read one.',

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import type { ConversationRowEntry } from '@ferretry/plugin-conversation/contract';
 import { createPanel } from '../../../app/views/pack-call-panel.tsx';
 import { type Mounted, mount } from '../support/dom.ts';
-import { ferretSummary, printedNew } from '../support/printed-new.ts';
+import { ferretSummary, printedNew, printedWait } from '../support/printed-new.ts';
 
 let view: Mounted | null = null;
 afterEach(async () => {
@@ -62,11 +62,15 @@ describe('the Pack card as a conversation.row panel', () => {
 
 test('a mounted Pack wait requests its clipped 3.2 KiB result and then shows the whole outcome', async () => {
   const Panel = createPanel(scripted().client);
-  const whole = JSON.stringify({
-    id: 'helper',
-    status: 'completed',
-    result: 'Invented outcome '.repeat(200) + 'END OF RESULT',
-  });
+  // What the real `fy wait --json` printed for a long result, never a line typed from memory.
+  const finished = ferretSummary({ id: 'helper', state: 'stopped', finishedAt: '2026-10-20T00:00:03.000Z' });
+  const words = 'Invented outcome '.repeat(200) + 'END OF RESULT';
+  const whole = (
+    await printedWait(
+      { ferret: finished, result: { id: finished.id, state: 'stopped', finished: true, summary: words } },
+      true,
+    )
+  ).stdout;
   let reads = 0;
   const offered = {
     ...entry('fy wait --json helper'),
