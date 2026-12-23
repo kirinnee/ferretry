@@ -9,6 +9,8 @@ export interface WheelIo {
   readonly position: () => Promise<number>;
   readonly pause: (ms: number) => Promise<void>;
   readonly now: () => number;
+  /** Puts the page back where it stood before the wheel and says where that is (a late answer is then watched without a wheel). */
+  readonly putBack?: () => Promise<number>;
 }
 
 /** How long each way of the wheel gets before the other way is tried. */
@@ -38,17 +40,29 @@ export const probeWheel = async (
   from: number,
   patience: number,
 ): Promise<{ readonly at: number; readonly tookMs: number | null }> => {
-  const sent = io.now();
+  const sentAt: number[] = [];
   let at = from;
   // Both ways are tried after a short look each (a page at its end has nothing to give downwards and must not make the up wheel wait for the
   // patience); only when neither has moved it does the probe go on looking for a late answer to either, up to the patience.
   for (const step of [120, -120]) {
     if (at !== from) break;
+    sentAt.push(io.now());
     await io.wheel(step);
     at = await waitForMove(io, from, FIRST_LOOK_MS);
   }
   if (at === from) at = await waitForMove(io, from, patience);
-  const tookMs = at === from ? null : Math.round(io.now() - sent);
+  // How long it took is counted from the wheel the page answered: a move down answers the wheel down, a move up the wheel up (a page at its
+  // end has nothing to give downwards, and the time spent finding that out is not its slowness).
+  const answered = at > from ? sentAt[0] : (sentAt[sentAt.length - 1] ?? sentAt[0]);
+  const tookMs = at === from || answered === undefined ? null : Math.round(io.now() - answered);
+  // A page that answered LATE may not have answered at all: one that moves by itself (a row added each second) swallows the wheel and still moves.
+  // Let every wheel sent land, put the page back, and watch it as long again WITHOUT a wheel: if it moves then too, the wheel did nothing.
+  if (tookMs !== null && tookMs > FIRST_LOOK_MS && io.putBack !== undefined) {
+    const landed = (sentAt[sentAt.length - 1] ?? 0) + tookMs + 40;
+    while (io.now() < landed) await io.pause(40);
+    const back = await io.putBack();
+    if ((await waitForMove(io, back, tookMs)) !== back) return { at: from, tookMs: null };
+  }
   return { at, tookMs };
 };
 

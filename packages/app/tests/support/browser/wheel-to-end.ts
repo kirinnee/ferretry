@@ -100,8 +100,9 @@ export const wheelToEnd = async (tab: Page, options: { readonly patienceMs?: num
     for (let turn = 0; turn < 80 && still < 2; turn += 1) {
       const sent = performance.now();
       await tab.mouse.wheel(0, step);
-      // The first turn of a run waits for the page to answer at all (a slow page is not a page that does not scroll); the next ones follow it.
-      const now = await waitForMove(pageIo, at, turn === 0 ? firstTurnMs() : 90);
+      // The first turn of a run waits for the page to answer at all (a slow page is not a page that does not scroll). Once a wheel has been timed every
+      // turn waits as long as that page needs (twice its slowest answer): a late page must be wheeled to its END before the end is judged.
+      const now = await waitForMove(pageIo, at, turn === 0 || slowest > 0 ? firstTurnMs() : 90);
       if (turn === 0 && now !== at) slowest = Math.max(slowest, Math.round(performance.now() - sent));
       still = now === at ? still + 1 : 0;
       at = now;
@@ -138,6 +139,13 @@ export const wheelToEnd = async (tab: Page, options: { readonly patienceMs?: num
         position: async () => await position(tab),
         pause: async ms => await tab.waitForTimeout(ms),
         now: () => performance.now(),
+        putBack: async () => {
+          await tab.evaluate(() => {
+            for (const [node, top] of (window as unknown as { __tops: [Element, number][] }).__tops)
+              node.scrollTop = top;
+          });
+          return await position(tab);
+        },
       },
       from,
       patience,
