@@ -1,0 +1,171 @@
+import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { type FreshDaemon, startFreshDaemon } from '../../support/fresh-daemon.ts';
+
+setDefaultTimeout(240_000);
+
+/**
+ * The owner's 5.0: `config/instructions/claude-instructions.yaml` held his rules, the profile named it, the runtime ran on
+ * that profile, and no ferret's `CLAUDE.md` ever held his words (165 of 165 homes). A profile's instruction items are the
+ * person's guidance; every launch must hand them to the harness after Ferretry's own, once each, in the profile's order.
+ *
+ * A REAL `fyd` (fresh machine, the repository's fake `claude`): a start through `POST /v1/ferrets` (what the app and `fy new`
+ * send), then the ferret's own home's memory file, which is what the harness reads.
+ */
+const BUILTIN = 'Commit, push or open a pull request only when asked to.';
+const NEVER_MERGE = 'PERSON-RULE Never merge a PR yourself.';
+const PACIFIC = 'PERSON-RULE Show every time in Pacific time.';
+const STYLE = 'PERSON-RULE Short plain sentences for ADHD and dyslexia.';
+
+let daemon: FreshDaemon;
+
+async function writeConfig(file: string, text: string): Promise<void> {
+  const put = await daemon.call('PUT', '/v1/config/file', { path: file, text });
+  expect(put.status, put.text).toBe(200);
+  const etag = put.json?.pending?.etag ?? (put.json?.outcome === 'held' ? put.json.etag : undefined);
+  if (etag !== undefined) {
+    const confirmed = await daemon.call('POST', '/v1/config/confirm', { path: file, etag });
+    expect(confirmed.status, confirmed.text).toBe(200);
+  }
+}
+
+async function eventually<T>(read: () => Promise<T>, done: (value: T) => boolean): Promise<T> {
+  const deadline = Date.now() + 90_000;
+  let value = await read();
+  while (!done(value) && Date.now() < deadline) {
+    await Bun.sleep(300);
+    value = await read();
+  }
+  return value;
+}
+
+const yamlText = (text: string, extra = ''): string => `${extra}text: ${JSON.stringify(text)}\n`;
+
+/** Starts a ferret on `runtime`, waits until it is idle and returns its id. */
+async function start(runtime: string): Promise<string> {
+  const started = await daemon.call('POST', '/v1/ferrets', { folder: daemon.project, runtime, mode: 'interactive' });
+  expect(started.status, started.text).toBe(201);
+  const id = started.json.id as string;
+  const launched = await eventually(
+    async () => (await daemon.call('GET', `/v1/ferrets/${id}`)).json,
+    ferret => ['idle', 'stopped'].includes(ferret?.state),
+  );
+  expect(launched.state).toBe('idle');
+  return id;
+}
+
+const memoryOf = async (id: string): Promise<string> =>
+  await readFile(path.join(daemon.home, 'state/claude-code/agent-homes', id, 'CLAUDE.md'), 'utf8');
+
+const occurrences = (text: string, word: string): number => text.split(word).length - 1;
+
+beforeAll(async () => {
+  daemon = await startFreshDaemon({ signedInToClaude: true });
+  const linked = Bun.spawn(
+    [
+      process.execPath,
+      path.resolve(import.meta.dir, '../../../../../cli/bin/fy.ts'),
+      'runtime',
+      'link',
+      'claude',
+      '--yes',
+      '--name',
+      'claude-default',
+    ],
+    {
+      env: {
+        HOME: daemon.userHome,
+        FY_HOME: daemon.home,
+        FY_URL: daemon.url,
+        PATH: `${path.join(daemon.root, 'bin')}:/usr/bin:/bin`,
+        LANG: 'C.UTF-8',
+        XDG_CONFIG_HOME: path.join(daemon.userHome, '.config'),
+        XDG_CACHE_HOME: path.join(daemon.userHome, '.cache'),
+        FY_MODEL_CATALOG: 'off',
+        FY_LOCAL_MODELS: 'off',
+        FY_RELAY_DIRECTORY_ORIGIN: 'off',
+        FY_UPDATE_CHECK: 'off',
+      },
+      stdin: 'ignore',
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+  );
+  expect(await linked.exited).toBe(0);
+  await writeConfig(
+    'logins/claude-login.yaml',
+    `${JSON.stringify({ store: 'environment', env: { REVIEW_FIXTURE: 'synthetic' }, harness: 'claude-code' })}\n`,
+  );
+  // His items, as he wrote them, and a profile naming them with the built-in text first (a profile inside a profile
+  // would name it through `profile/<base>`; the second runtime below does).
+  await writeConfig('instructions/person-style.yaml', yamlText(STYLE));
+  await writeConfig('instructions/person-times.yaml', yamlText(PACIFIC));
+  await writeConfig('instructions/person-merge.yaml', yamlText(NEVER_MERGE));
+  await writeConfig(
+    'profiles/person.yaml',
+    'contents:\n  - instructions/ferretry-work-alone\n  - instructions/person-style\n  - instructions/person-times\n  - instructions/person-merge\n',
+  );
+  await writeConfig('runtimes/claude-default.yaml', 'login: claude-login\nprofile: person\n');
+});
+
+afterAll(async () => {
+  await daemon?.stop();
+});
+
+describe('a ferret on a runtime whose profile names instruction items', () => {
+  it("holds the person's words in its home, after Ferretry's own, in the profile's order, once each", async () => {
+    const memory = await memoryOf(await start('claude-default'));
+
+    for (const words of [BUILTIN, STYLE, PACIFIC, NEVER_MERGE]) expect(occurrences(memory, words), words).toBe(1);
+    // Profile order: the built-in text, then his three items, and all of it after what Ferretry itself says.
+    const at = [BUILTIN, STYLE, PACIFIC, NEVER_MERGE].map(words => memory.indexOf(words));
+    expect(at).toEqual([...at].sort((left, right) => left - right));
+    expect(at[0]).toBeGreaterThan(0);
+  });
+
+  it('gives a Restart CLI the edited words, and says nothing twice', async () => {
+    const id = await start('claude-default');
+    await writeConfig('instructions/person-times.yaml', yamlText('PERSON-RULE Pacific time only, edited.'));
+
+    const restarted = await daemon.call('POST', '/v1/restarts', { scope: 'ids', ids: [id], when: 'now' });
+    expect(restarted.status, restarted.text).toBe(200);
+    const memory = await eventually(
+      async () => await memoryOf(id),
+      text => text.includes('Pacific time only, edited.'),
+    );
+
+    expect(occurrences(memory, 'Pacific time only, edited.')).toBe(1);
+    expect(memory).not.toContain(PACIFIC);
+    expect(occurrences(memory, NEVER_MERGE)).toBe(1);
+    await writeConfig('instructions/person-times.yaml', yamlText(PACIFIC));
+  });
+
+  it('puts one copy of a text that two items hold, and leaves out an item written for another harness', async () => {
+    await writeConfig('instructions/person-merge-again.yaml', yamlText(NEVER_MERGE));
+    await writeConfig('instructions/codex-only.yaml', yamlText('PERSON-RULE codex only words.', 'harness: codex\n'));
+    await writeConfig(
+      'profiles/person.yaml',
+      'contents:\n  - instructions/person-style\n  - instructions/codex-only\n  - instructions/person-merge\n  - instructions/person-merge-again\n',
+    );
+
+    const memory = await memoryOf(await start('claude-default'));
+
+    expect(occurrences(memory, NEVER_MERGE)).toBe(1);
+    expect(occurrences(memory, STYLE)).toBe(1);
+    expect(memory).not.toContain('codex only words');
+  });
+
+  it('starts, and says in its home that rules are missing, when an item cannot be read', async () => {
+    await writeConfig(
+      'profiles/person.yaml',
+      'contents:\n  - instructions/person-style\n  - instructions/does-not-exist\n',
+    );
+
+    const memory = await memoryOf(await start('claude-default'));
+
+    expect(memory).toContain(STYLE);
+    expect(memory).toContain('does-not-exist');
+    expect(memory.toLowerCase()).toContain('could not be read');
+  });
+});
