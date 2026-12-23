@@ -211,27 +211,34 @@ if (sample !== undefined) {
   const list = await call('GET', '/v1/ferrets');
   const full = ((list.json ?? []) as { id: string }[]).map(x => x.id).find(i => i.endsWith(sample.id)) ?? '';
   const step = async (what: string, act: () => Promise<string>): Promise<void> => {
+    const note = await act();
+    // A revive never types a turn of its own: the proof is that the ferret is alive again and a message sent to it now is typed, run and answered.
+    for (let i = 0; i < 30; i++) {
+      const st = String((await call('GET', `/v1/ferrets/${full}`)).json?.state ?? '-');
+      if (st === 'idle') break;
+      await sleep(1000);
+    }
     const asked = prompts.length;
     const replies = countReplies(full);
-    const note = await act();
+    const sent = fy(tree, ['send', full, 'hi again']);
     let ok = false;
     for (let i = 0; i < 60 && !ok; i++) {
       await sleep(1000);
       ok = prompts.length > asked && countReplies(full) > replies;
     }
     const f2 = await call('GET', `/v1/ferrets/${full}`);
-    rows.push({ how: what, perm: 'auto', id: full.slice(-6), started: note.slice(0, 40), typed: prompts.length > asked ? 'yes' : 'no', reply: ok ? 'yes' : 'no', state: String(f2.json?.state ?? '-'), verdict: ok ? 'SEEN' : 'NOT SEEN', note: ok ? '' : note.slice(0, 200) });
+    rows.push({ how: what, perm: 'auto', id: full.slice(-6), started: note.slice(0, 40), typed: prompts.length > asked ? 'yes' : 'no', reply: ok ? 'yes' : 'no', state: String(f2.json?.state ?? '-'), verdict: ok ? 'SEEN' : 'NOT SEEN', note: ok ? '' : `${note} ${(sent.out + sent.err).replace(/\s+/gu, ' ')}`.slice(0, 220) });
     if (!ok) code = 1;
     say(`${ok ? 'SEEN' : 'NOT SEEN'}  ${what}: ${note.slice(0, 160)}`);
   };
   if (full !== '') {
-    await step('stop then resume', async () => {
+    await step('stop, resume, then a new message', async () => {
       const a = await call('POST', `/v1/ferrets/${full}/stop`, {});
       await sleep(1500);
       const b = await call('POST', `/v1/ferrets/${full}/resume`, {});
-      return `stop HTTP ${a.status}, resume HTTP ${b.status} ${b.status >= 300 ? b.text : ''}`;
+      return `stop HTTP ${a.status}, resume HTTP ${b.status} ${b.status >= 300 ? b.text : ''}; then fy send 'hi again'`;
     });
-    await step('Restart (POST /v1/restarts scope ids, when now)', async () => {
+    await step('Restart, then a new message', async () => {
       const r = await call('POST', '/v1/restarts', { scope: 'ids', ids: [full], when: 'now' });
       return `HTTP ${r.status} ${r.text.slice(0, 160)}`;
     });
