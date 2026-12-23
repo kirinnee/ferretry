@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { launchModelEnvironment, resumedModel } from '../../../daemon/lib/launch-model.ts';
+import {
+  launchModelEnvironment,
+  presetElsewhere,
+  readsAnotherCatalog,
+  resumedModel,
+} from '../../../daemon/lib/launch-model.ts';
+import { builtInModelCatalogs, builtInPresets } from './fixtures/built-ins.ts';
 
 const DEEPSEEK = {
   kind: 'claude' as const,
@@ -76,5 +82,33 @@ describe('resumedModel', () => {
   test('never brings back a name the company does not list', () => {
     expect(resumedModel('claude-opus-5-5', ['deepseek-flash[1m]'])).toBeUndefined();
     expect(resumedModel('claude-opus-5-5', OPENROUTER)).toBeUndefined();
+  });
+});
+
+describe('which logins must not start Claude Code without a model', () => {
+  const login = (store: string, names: string[], preset?: string) =>
+    ({
+      store,
+      environment: {
+        variables: names.map(name => ({ name })),
+        ...(preset === undefined ? {} : { preset: { id: preset } }),
+      },
+    }) as never;
+
+  test('presetElsewhere: only a key made from a preset that has an address', () => {
+    expect(presetElsewhere(login('environment', ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN'], 'deepseek'))).toBe(
+      'deepseek',
+    );
+    expect(presetElsewhere(login('environment', ['ANTHROPIC_API_KEY'], 'anthropic-api-key'))).toBeUndefined();
+    expect(presetElsewhere(login('environment', ['CLAUDE_CODE_OAUTH_TOKEN']))).toBeUndefined();
+    expect(presetElsewhere(login('environment', ['CLAUDE_CODE_USE_BEDROCK'], 'amazon-bedrock'))).toBeUndefined();
+    expect(presetElsewhere(login('environment', ['ANTHROPIC_BASE_URL']))).toBeUndefined();
+    expect(presetElsewhere({ store: 'host' })).toBeUndefined();
+  });
+  test('readsAnotherCatalog: another company’s, never Claude’s own, never none', () => {
+    const sources = { catalogs: builtInModelCatalogs(), presets: builtInPresets() };
+    const reads = (preset: string) => readsAnotherCatalog(preset, 'claude', sources);
+    expect(['deepseek', 'openrouter', 'zai-glm', 'minimax'].map(reads)).toEqual([true, true, true, true]);
+    expect(['anthropic-api-key', 'gone'].map(reads)).toEqual([false, false]);
   });
 });

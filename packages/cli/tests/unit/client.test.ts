@@ -1,9 +1,10 @@
 import { describe, it } from 'bun:test';
-import { defineEvent } from '@ferretry/kernel/contract';
+import { defineEvent, PROTOCOL } from '@ferretry/kernel/contract';
 import { definePlugin, tool } from '@ferretry/kernel/manifest';
 import should from 'should';
 import { z } from 'zod';
-import { pluginClient, type SendOptions } from '../../src/lib/client.ts';
+import { inventoryCache } from '../../src/adapters/daemon/ferret-connection.ts';
+import { pluginClient, type SendOptions, surfacesOf } from '../../src/lib/client.ts';
 import { DaemonRefusal } from '../../src/lib/errors.ts';
 import { PluginPausedError } from '../../src/lib/guard.ts';
 import { PERSON_ONLY_REFUSAL } from '../../src/lib/credential.ts';
@@ -418,9 +419,9 @@ describe('the guard keeps up with the daemon (§9.6)', () => {
     deps.inventory.heard('kernel.plugins-changed');
     const error = await client.call('GET /v1/cards/:id', { params: { id: 'b' } }).catch((failure: unknown) => failure);
 
-    // Assert
+    // Assert: the process had seen Board match, so another build now is the machine updated under the command.
     should(before).equal(1);
-    should(error).be.instanceOf(PluginPausedError);
+    should((error as { code?: string }).code).equal('machine_updated');
     should(transport.sent.length).equal(1);
   });
 
@@ -452,6 +453,163 @@ describe('the guard keeps up with the daemon (§9.6)', () => {
     should(rechecked).deepEqual(['PluginPausedError']);
     should(reads.count).equal(3);
     should(transport.sent).deepEqual([]);
+  });
+
+  describe('a build that changed under a command that had already seen it match', () => {
+    const updated = (error: unknown) => {
+      should((error as { code?: string }).code).equal('machine_updated');
+      should((error as { exitCode?: number }).exitCode).equal(69);
+      should((error as Error).message).not.containEql('daemon restart');
+    };
+
+    it('should say the machine was updated, not to restart the daemon, when the resend’s recheck finds a core piece changed', async () => {
+      // Arrange: the first call matched; the daemon then goes away and comes back with another Gate.
+      let inventory = healthy;
+      let away = false;
+      const transport = new (class extends RecordingTransport {
+        override async send(request: DaemonRequest, options?: SendOptions) {
+          if (away) await options?.recheck?.();
+          return await super.send(request);
+        }
+      })();
+      const { deps } = depsOf(registry, () => inventory, { transport });
+      const client = pluginClient(deps, 'board');
+      await client.call('GET /v1/cards/:id', { params: { id: 'a' } });
+      away = true;
+      inventory = inventoryOf({ id: 'gate', contract: 'other-gate' }, { id: 'board', contract: 'h-board' });
+
+      // Act
+      const error = await client
+        .call('GET /v1/cards/:id', { params: { id: 'b' } })
+        .catch((failure: unknown) => failure);
+
+      // Assert
+      updated(error);
+      should(transport.sent.length).equal(1);
+    });
+
+    it('should say the same when the next request’s own check finds it, the daemon having come back as another process', async () => {
+      let pid = '100';
+      const { deps, transport } = depsOf(
+        registry,
+        () =>
+          pid === '100'
+            ? healthy
+            : inventoryOf({ id: 'gate', contract: 'other-gate' }, { id: 'board', contract: 'h-board' }),
+        { instance: async () => pid },
+      );
+      const client = pluginClient(deps, 'board');
+      await client.call('GET /v1/cards/:id', { params: { id: 'a' } });
+
+      pid = '200';
+      const error = await client
+        .call('GET /v1/cards/:id', { params: { id: 'b' } })
+        .catch((failure: unknown) => failure);
+
+      updated(error);
+      should(transport.sent.length).equal(1);
+    });
+
+    it('should not tell a ferret to restart the daemon even on the first check of a command, while a person keeps the words', async () => {
+      const gate = inventoryOf({ id: 'gate', contract: 'other-gate' }, { id: 'board', contract: 'h-board' });
+      const failure = async (inPane: boolean) =>
+        (await pluginClient(depsOf(registry, gate, { inPane }).deps, 'board')
+          .call('GET /v1/cards/:id', { params: { id: 'a' } })
+          .catch((error: unknown) => error)) as Error;
+      const ferret = await failure(true);
+      should(ferret).be.instanceOf(PluginPausedError);
+      should(ferret.message).containEql('Tell your lead or the owner').and.not.containEql('daemon restart');
+      should((await failure(false)).message).containEql('fy daemon restart');
+    });
+
+    it('should say the machine was updated when the daemon’s list is in a shape this fy cannot read, once it had read one', async () => {
+      // The real inventory reader: a newer protocol, or any field this fy does not know, fails its parse.
+      const unreadable = { ...healthy, protocol: healthy.protocol + 1 };
+      let pid = '100';
+      const transport = new RecordingTransport();
+      const deps = {
+        transport,
+        inventory: inventoryCache(transport, async () => pid),
+        surfaces: surfacesOf(registry),
+        inPane: false,
+        binary: 'fy',
+      };
+      transport.replies.push({ status: 200, body: healthy }, { status: 200, body: {} });
+      const client = pluginClient(deps, 'board');
+      await client.call('GET /v1/cards/:id', { params: { id: 'a' } });
+
+      pid = '200';
+      transport.replies.push({ status: 200, body: unreadable }, { status: 200, body: unreadable });
+      const error = await client
+        .call('GET /v1/cards/:id', { params: { id: 'b' } })
+        .catch((failure: unknown) => failure);
+
+      updated(error);
+
+      // The first check of a command keeps its own words and exit code.
+      const first = new RecordingTransport();
+      first.replies.push({ status: 200, body: unreadable }, { status: 200, body: unreadable });
+      const fresh = await pluginClient(
+        { ...deps, transport: first, inventory: inventoryCache(first, async () => '1') },
+        'board',
+      )
+        .call('GET /v1/cards/:id', { params: { id: 'a' } })
+        .catch((failure: unknown) => failure);
+      should((fresh as Error).message).containEql('update fy or the daemon');
+      should((fresh as { exitCode?: number }).exitCode).equal(1);
+    });
+
+    it('should say the machine was updated when the daemon moved to another protocol, either way, after a match', async () => {
+      for (const protocol of [PROTOCOL + 1, PROTOCOL - 1]) {
+        let inventory = healthy;
+        const { deps } = depsOf(registry, () => inventory);
+        const client = pluginClient(deps, 'board');
+        await client.call('GET /v1/cards/:id', { params: { id: 'a' } });
+        inventory = { ...healthy, protocol } as never;
+        deps.inventory.invalidate();
+        const error = await client
+          .call('GET /v1/cards/:id', { params: { id: 'b' } })
+          .catch((failure: unknown) => failure);
+        updated(error);
+      }
+    });
+
+    it('should not call a core piece that is turned off an update: that is not a build', async () => {
+      let inventory = healthy;
+      const { deps } = depsOf(registry, () => inventory);
+      const client = pluginClient(deps, 'board');
+      await client.call('GET /v1/cards/:id', { params: { id: 'a' } });
+      inventory = inventoryOf({ id: 'gate', on: false, contract: 'h-gate' }, { id: 'board', contract: 'h-board' });
+      deps.inventory.invalidate();
+      const error = await client
+        .call('GET /v1/cards/:id', { params: { id: 'b' } })
+        .catch((failure: unknown) => failure);
+      should(error).be.instanceOf(PluginPausedError);
+      should((error as { code?: string }).code).equal('plugin_paused');
+    });
+
+    it('should keep a plugin that was turned off, and the first check of a command, as they were', async () => {
+      // Off after a match: the owner's choice, not a build.
+      let board = healthy;
+      const { deps } = depsOf(registry, () => board);
+      const client = pluginClient(deps, 'board');
+      await client.call('GET /v1/cards/:id', { params: { id: 'a' } }).catch(() => undefined);
+      board = inventoryOf({ id: 'board', on: false, contract: 'h-board' });
+      deps.inventory.invalidate();
+      const off = await client.call('GET /v1/cards/:id', { params: { id: 'b' } }).catch((failure: unknown) => failure);
+      should(off).be.instanceOf(PluginPausedError);
+
+      // Nothing matched yet in this process: today's sentence, restart advice and all.
+      const fresh = depsOf(
+        registry,
+        inventoryOf({ id: 'gate', contract: 'other-gate' }, { id: 'board', contract: 'h-board' }),
+      );
+      const first = await pluginClient(fresh.deps, 'board')
+        .call('GET /v1/cards/:id', { params: { id: 'a' } })
+        .catch((failure: unknown) => failure);
+      should(first).be.instanceOf(PluginPausedError);
+      should((first as Error).message).containEql('fy daemon restart');
+    });
   });
 
   it('should block every plugin, unsent, when a core package differs, whatever the plugin’s own hash', async () => {
