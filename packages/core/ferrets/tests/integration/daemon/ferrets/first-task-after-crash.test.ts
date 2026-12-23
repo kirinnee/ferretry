@@ -72,8 +72,8 @@ describe('a daemon killed between the `working` write and the first task', () =>
     let working = false;
     for (let turn = 0; turn < 200 && !working; turn += 1) {
       await first.clock.advance(50);
-      const listed = (await first.request('GET', '/v1/ferrets')).json<{ ferrets?: { state: string }[] }>();
-      working = (listed.ferrets ?? []).some(ferret => ferret.state === 'working');
+      const listed = (await first.request('GET', '/v1/ferrets')).json<{ state: string }[]>();
+      working = listed.some(ferret => ferret.state === 'working');
     }
     expect(working).toBe(true);
     expect(runner.deliveries).toHaveLength(0);
