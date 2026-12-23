@@ -12,6 +12,7 @@ import {
   rootIsDenied,
 } from './path-policy.ts';
 import { SAVE_MAX_BYTES } from '../../../../contract/file-save.ts';
+import { isMarkdownName, ownNameIsTheIgnoredOne, withoutMarkdownEnding } from './ignored-markdown.ts';
 import { bytesToSave, type SaveLocks, SaveRefusal, versionOf } from './save.ts';
 import type {
   AfterValidationHook,
@@ -148,6 +149,8 @@ interface Delivery {
   readonly afterRead?: (file: ReadTarget) => void;
   /** A person's read for EDITING: the view also carries the file's version, or the reason it has none. */
   readonly edit?: true;
+  /** A person's read that may show a Markdown file Git ignores, read only, with the note that it is ignored. */
+  readonly ignoredMarkdown?: true;
 }
 
 /** What a person's save needs from its caller: the one lock of a real file, and the vault's verdict on the file as it is now. */
@@ -376,6 +379,11 @@ export class SessionFilesystem {
       readonly afterRead?: (file: ReadTarget) => void;
       /** A PERSON's working-tree read for editing: the view also says its `version`, or why it has none. */
       readonly edit?: true;
+      /**
+       * A PERSON's read of a Markdown file that Git ignores, for showing it (never editing): see {@link ownNameIsTheIgnoredOne}.
+       * Honoured only for a plain working-tree text read with no fence; for anything else the gate is today's.
+       */
+      readonly ignoredMarkdown?: true;
       /** @internal Test-only barrier; see {@link AfterValidationHook}. */
       readonly afterValidation?: AfterValidationHook;
       readonly fence?: SessionReadFence;
@@ -396,6 +404,7 @@ export class SessionFilesystem {
             ...(options.span === undefined ? {} : { span: options.span }),
             ...(options.afterRead === undefined ? {} : { afterRead: options.afterRead }),
             ...(options.edit === true ? { edit: true as const } : {}),
+            ...(options.ignoredMarkdown === true ? { ignoredMarkdown: true as const } : {}),
           });
     } finally {
       await pinned.close();
@@ -718,7 +727,14 @@ export class SessionFilesystem {
     // Evaluate policy before the walk and again after it. Retaining both verdicts is what prevents a
     // rename or replacement from evaluating the gate on one tree while the pinned descriptor supplies
     // another tree's bytes.
-    const refusalBeforeOpen = await this.refusalFor(pinned, rel);
+    // The ONE opening of the gitignore gate (a Markdown file's own ignored name, shown to a person): only a plain text read.
+    const ignoredMarkdown =
+      delivery.ignoredMarkdown === true &&
+      fence === undefined &&
+      !base64 &&
+      delivery.raw !== true &&
+      delivery.span === undefined;
+    const gateBeforeOpen = await this.gateFor(pinned, rel, undefined, ignoredMarkdown);
 
     // The walk IS the containment proof AND the open: every component is opened no-follow from its
     // already-open parent, and the handle it returns is the object the bytes come from. No pathname is
@@ -733,17 +749,39 @@ export class SessionFilesystem {
       // Validated, not yet read — the window. See AfterValidationHook.
       await afterValidation?.();
 
-      const refusal = refusalBeforeOpen ?? (await this.refusalFor(pinned, rel, opened.canonical));
+      const gateAfterOpen =
+        gateBeforeOpen?.refusal !== undefined
+          ? gateBeforeOpen
+          : await this.gateFor(pinned, rel, opened.canonical, ignoredMarkdown);
+      const refusal = refusalOf(gateBeforeOpen) ?? refusalOf(gateAfterOpen);
       if (refusal) return { ...refusal, size: metadata.size, mtime: metadata.mtime };
+      // Shown as an ignored Markdown file only when BOTH sides of the check said so; one side saying so and the other not is a
+      // file whose ignore status moved under the read, and that is closed.
+      const shownRule = gateBeforeOpen?.ignoredRule;
+      if ((shownRule === undefined) !== (gateAfterOpen?.ignoredRule === undefined))
+        return { ...ignoreChanged(rel), size: metadata.size, mtime: metadata.mtime };
       if (!(await this.policyPathUnchanged(pinned, rel, opened.identities))) throw changedDuringPolicy(rel);
 
       const view: FsFileView = { path: rel, size: metadata.size, mtime: metadata.mtime };
+      // A shown ignored file is text we can show whole or it is refused like any ignored file: never a "too large" or "binary"
+      // answer about a file the gate otherwise keeps closed.
+      const stillClosed: FsFileView | undefined =
+        shownRule === undefined
+          ? undefined
+          : {
+              path: rel,
+              size: metadata.size,
+              mtime: metadata.mtime,
+              ignored: true,
+              reason: 'ignored',
+              rule: shownRule,
+            };
       const tooLarge = {
         ...view,
         tooLarge: true,
         ...(delivery.edit === true ? { readOnly: 'too-large' as const } : {}),
       };
-      if (metadata.size > maxBytes) return tooLarge;
+      if (metadata.size > maxBytes) return stillClosed ?? tooLarge;
 
       // Every refusal has run. What is left is how much to read: the caller may take one span of a large file.
       const identity = opened.identities.at(-1);
@@ -753,12 +791,29 @@ export class SessionFilesystem {
           : await delivery.span({ identity, size: metadata.size, mtime: metadata.mtime });
       const bytes = await opened.read(maxBytes, span);
       if (delivery.afterRead !== undefined) delivery.afterRead(await opened.restat());
-      if (bytes === undefined) return tooLarge;
+      if (bytes === undefined) return stillClosed ?? tooLarge;
       if (delivery.raw === true) return { ...view, bytes };
       if (base64) return { ...view, base64: Buffer.from(bytes).toString('base64') };
       if (looksBinary(bytes) || !isUtf8(bytes))
-        return { ...view, binary: true, ...(delivery.edit === true ? { readOnly: 'not-text' as const } : {}) };
+        return (
+          stillClosed ?? { ...view, binary: true, ...(delivery.edit === true ? { readOnly: 'not-text' as const } : {}) }
+        );
       const content = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes);
+      if (shownRule !== undefined) {
+        // The last look, with the bytes in hand: it must still be this file's own name that is ignored, or nothing is shown.
+        if (!(await ownNameIsTheIgnoredOne(this.git, pinned.policyCwd, rel)))
+          return { ...ignoreChanged(rel), size: metadata.size, mtime: metadata.mtime };
+        // Read only: the version is for FOLLOWING a ferret's change (the route drops it for a masked file); there is no save.
+        return {
+          ...view,
+          content,
+          ignored: true,
+          reason: 'ignored',
+          rule: shownRule,
+          readOnly: 'ignored',
+          version: versionOf(bytes),
+        };
+      }
       if (delivery.edit !== true) return { ...view, content };
       // One name only: a file with another name is another name's file too, and a save replaces this name alone.
       return (metadata.links ?? 1) > 1
@@ -888,21 +943,49 @@ export class SessionFilesystem {
    * not claim it is safe to serve.
    */
   private async refusalFor(pinned: PinnedRoot, rel: string, canonical?: string): Promise<FsFileView | undefined> {
+    return refusalOf(await this.gateFor(pinned, rel, canonical, false));
+  }
+
+  /**
+   * The two content gates for one name, with the ONE opening: when `ignoredMarkdown` is asked, a Markdown file whose own name Git
+   * ignores (and no folder above it) answers `{ ignoredRule }` instead of a refusal. Never for the denylist, never when Git could
+   * not answer, never when the name has a second spelling (a link on the way), never for another kind of file.
+   */
+  private async gateFor(
+    pinned: PinnedRoot,
+    rel: string,
+    canonical: string | undefined,
+    ignoredMarkdown: boolean,
+  ): Promise<Gate | undefined> {
     const candidates = gateCandidates(rel, canonical);
     const denied = candidates
       .map(candidate => deniedSegment(candidate, this.baseOf(pinned)))
       .find(segment => segment !== undefined);
     if (denied !== undefined) {
       return {
-        path: rel,
-        size: 0,
-        denied: true,
-        reason: 'denylist',
-        rule: `the protected-secrets list refuses the name "${denied}"`,
+        refusal: {
+          path: rel,
+          size: 0,
+          denied: true,
+          reason: 'denylist',
+          rule: `the protected-secrets list refuses the name "${denied}"`,
+        },
       };
     }
     const verdict = await this.ignoreVerdict(pinned, candidates);
-    return verdict.ignored ? { path: rel, size: 0, ignored: true, reason: 'ignored', rule: verdict.rule } : undefined;
+    if (!verdict.ignored) return undefined;
+    const refusal: FsFileView = { path: rel, size: 0, ignored: true, reason: 'ignored', rule: verdict.rule };
+    if (
+      !ignoredMarkdown ||
+      verdict.failed === true ||
+      candidates.length !== 1 ||
+      !isMarkdownName(rel) ||
+      // A key file in Markdown's coat (`server.key.md`) stays closed: the denylist is asked about the name without the ending.
+      deniedSegment(withoutMarkdownEnding(rel), this.baseOf(pinned)) !== undefined ||
+      !(await ownNameIsTheIgnoredOne(this.git, pinned.policyCwd, rel))
+    )
+      return { refusal };
+    return { ignoredRule: verdict.rule };
   }
 
   /**
@@ -916,7 +999,7 @@ export class SessionFilesystem {
   private async ignoreVerdict(
     pinned: PinnedRoot,
     candidates: readonly string[],
-  ): Promise<{ readonly ignored: false } | { readonly ignored: true; readonly rule: string }> {
+  ): Promise<{ readonly ignored: false } | { readonly ignored: true; readonly rule: string; readonly failed?: true }> {
     if (candidates.length === 0) return { ignored: false };
     let hits: ReadonlySet<string>;
     try {
@@ -926,6 +1009,7 @@ export class SessionFilesystem {
       return {
         ignored: true,
         rule: `Git could not confirm it is not ignored, so it is refused (${why || 'git failed'})`,
+        failed: true,
       };
     }
     const matched = candidates.filter(candidate => hits.has(candidate));
@@ -1023,6 +1107,21 @@ function sameComponentWalk(left: readonly ComponentIdentity[], right: readonly C
     );
   });
 }
+
+/** What the two content gates said about one name: a refusal, or (only when asked) that it is an ignored Markdown file to show. */
+type Gate =
+  | { readonly refusal: FsFileView; readonly ignoredRule?: undefined }
+  | { readonly ignoredRule: string; readonly refusal?: undefined };
+const refusalOf = (gate: Gate | undefined): FsFileView | undefined => gate?.refusal;
+
+/** The refusal of a file whose ignore status moved while it was being read: closed, and the next read gives the settled answer. */
+const ignoreChanged = (rel: string): FsFileView => ({
+  path: rel,
+  size: 0,
+  ignored: true,
+  reason: 'ignored',
+  rule: 'Git changed its mind about this file while it was being read, so it is refused',
+});
 
 /** Whether any segment of a root-relative path is a `.git` (a repository's own folder, or a worktree's pointer file). */
 const insideGit = (rel: string): boolean => rel.split('/').includes('.git');
