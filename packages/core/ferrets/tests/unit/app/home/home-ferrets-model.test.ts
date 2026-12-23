@@ -1,0 +1,156 @@
+/**
+ * "FERRETS NOW" AS DECISIONS: the four counts (never twice), the ferrets that moved last (those that need the person first),
+ * and the one line that says what each does.
+ */
+import { describe, expect, it } from 'bun:test';
+import type { FerretNeedsYou, ListedFerret } from '../../../../contract/index.ts';
+import {
+  HOME_ROWS,
+  homeFerrets,
+  lineOf,
+  parkedOnPerson,
+  sinceWords,
+  STOPPED_WINDOW_MS,
+  wantsDoingLine,
+} from '../../../../app/features/home/home-ferrets-model.ts';
+
+const NOW = Date.parse('2026-12-23T12:00:00.000Z');
+const ago = (ms: number): string => new Date(NOW - ms).toISOString();
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+
+const ferret = (id: string, over: Partial<ListedFerret> = {}): ListedFerret =>
+  ({ id, name: id, state: 'working', stateAt: ago(5 * MIN), folder: '/work/ledger', ...over }) as ListedFerret;
+const asks = (ask = 'Which branch?'): FerretNeedsYou => ({ count: 1, latestAt: ago(MIN), ask });
+const nobody = new Map<string, FerretNeedsYou>();
+
+describe('the counts', () => {
+  it('counts working and starting as working, idle as idle, and only the last 24 hours of stopped', () => {
+    const { counts } = homeFerrets(
+      [
+        ferret('a'),
+        ferret('b', { state: 'starting' }),
+        ferret('c', { state: 'idle' }),
+        ferret('d', { state: 'stopped', stateAt: ago(STOPPED_WINDOW_MS - HOUR) }),
+        ferret('e', { state: 'stopped', stateAt: ago(STOPPED_WINDOW_MS + HOUR) }),
+      ],
+      nobody,
+      new Map(),
+      NOW,
+    );
+    expect(counts).toEqual({ working: 2, needYou: 0, idle: 1, stopped: 1 });
+  });
+
+  it('counts a ferret that needs the person once, as Need you, whatever its state', () => {
+    const { counts } = homeFerrets(
+      [
+        ferret('asking'),
+        ferret('parked', { state: 'idle', waiting: { condition: 'you' } }),
+        ferret('stopped-asking', { state: 'stopped', stateAt: ago(HOUR) }),
+      ],
+      new Map([
+        ['asking', asks()],
+        ['stopped-asking', asks()],
+      ]),
+      new Map(),
+      NOW,
+    );
+    expect(counts).toEqual({ working: 0, needYou: 3, idle: 0, stopped: 0 });
+  });
+
+  it('counts agent-born ferrets like any other', () => {
+    const { counts } = homeFerrets(
+      [ferret('helper', { mode: 'auto', birth: 'agent', parent: 'lead' })],
+      nobody,
+      new Map(),
+      NOW,
+    );
+    expect(counts.working).toBe(1);
+  });
+
+  it('is all zero for no ferrets', () => {
+    expect(homeFerrets([], nobody, new Map(), NOW)).toEqual({
+      counts: { working: 0, needYou: 0, idle: 0, stopped: 0 },
+      rows: [],
+    });
+  });
+});
+
+describe('the rows', () => {
+  it('lists at most six: those that need the person first, then the newest first', () => {
+    const many = Array.from({ length: 30 }, (_, at) =>
+      ferret(`f${String(at).padStart(2, '0')}`, { stateAt: ago((at + 1) * MIN) }),
+    );
+    const { rows } = homeFerrets(many, new Map([['f20', asks()]]), new Map(), NOW);
+    expect(rows).toHaveLength(HOME_ROWS);
+    expect(rows.map(row => row.ferret.id)).toEqual(['f20', 'f00', 'f01', 'f02', 'f03', 'f04']);
+    expect(rows[0]?.needs).toBe(true);
+  });
+
+  it('leaves out a ferret that stopped more than a day ago', () => {
+    const { rows } = homeFerrets(
+      [ferret('old', { state: 'stopped', stateAt: ago(3 * 24 * HOUR) })],
+      nobody,
+      new Map(),
+      NOW,
+    );
+    expect(rows).toEqual([]);
+  });
+});
+
+describe('the line under the title', () => {
+  const line = (f: ListedFerret, needing = nobody, doing?: string): string => {
+    const title = 'T';
+    return lineOf(f, title, needing, doing);
+  };
+
+  it('says the question of a ferret that asks', () => {
+    expect(line(ferret('a'), new Map([['a', asks('Which branch?')]]))).toBe('Asks you: Which branch?');
+    expect(line(ferret('a'), new Map([['a', asks('')]]))).toBe('Asks you a question');
+  });
+
+  it('says what a parked ferret waits for', () => {
+    expect(line(ferret('a', { state: 'idle', waiting: { condition: 'CI', peerName: 'Freddie' } }))).toBe(
+      'Waiting for Freddie: CI',
+    );
+    expect(line(ferret('a', { state: 'idle', waiting: { condition: 'you' } }))).toBe('Waits for you: you');
+  });
+
+  it('says what a working ferret does when that was read, else its state and folder', () => {
+    expect(line(ferret('a'), nobody, 'Edited the ledger export')).toBe('Edited the ledger export');
+    expect(line(ferret('a'))).toBe('Working · ledger');
+    expect(line(ferret('a', { state: 'idle' }), nobody, 'ignored')).toBe('Idle · ledger');
+  });
+
+  it('says why a stopped ferret stopped when that is known, else that it stopped', () => {
+    expect(line(ferret('a', { state: 'stopped', finishedAt: ago(HOUR) }))).toBe('Finished · ledger');
+    expect(line(ferret('a', { state: 'stopped' }))).toBe('Stopped · ledger');
+  });
+
+  it('names no folder twice when the title already is the folder', () => {
+    expect(lineOf(ferret('a'), 'ledger', nobody, undefined)).toBe('Working');
+  });
+
+  it('knows a person-wait from a peer-wait', () => {
+    expect(parkedOnPerson(ferret('a', { waiting: { condition: 'the owner to approve' } }))).toBe(true);
+    expect(parkedOnPerson(ferret('a', { waiting: { condition: 'you', peerName: 'Zoe' } }))).toBe(false);
+    expect(parkedOnPerson(ferret('a', { waiting: { condition: 'CI' } }))).toBe(false);
+  });
+
+  it('wants a doing line only for a working helper that does not need the person', () => {
+    expect(wantsDoingLine(ferret('a', { parent: 'lead' }), nobody)).toBe(true);
+    expect(wantsDoingLine(ferret('a'), nobody)).toBe(false);
+    expect(wantsDoingLine(ferret('a', { parent: 'lead' }), new Map([['a', asks()]]))).toBe(false);
+    expect(wantsDoingLine(ferret('a', { parent: 'lead', state: 'idle' }), nobody)).toBe(false);
+  });
+});
+
+describe('the time since', () => {
+  it('says now, minutes, hours and days; unreadable is nothing', () => {
+    expect(sinceWords(ago(10_000), NOW)).toBe('now');
+    expect(sinceWords(ago(4 * MIN), NOW)).toBe('4 min');
+    expect(sinceWords(ago(3 * HOUR), NOW)).toBe('3 h');
+    expect(sinceWords(ago(50 * HOUR), NOW)).toBe('2 d');
+    expect(sinceWords('not a time', NOW)).toBe('');
+  });
+});

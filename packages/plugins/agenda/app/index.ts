@@ -68,6 +68,9 @@ const half = implementApp(manifest, {
         'ferret-agenda-mode': lazyComponent<PanelProps>(
           async () => (await surfacesOf()).panels['ferret-agenda-mode'] as AppComponent<PanelProps>,
         ),
+        'home-needs': lazyComponent<PanelProps>(
+          async () => (await surfacesOf()).panels['home-needs'] as AppComponent<PanelProps>,
+        ),
         // Drawn from `shell.navPanels` below (no machine), never from a machine's half.
         'needs-you': () => null,
       },

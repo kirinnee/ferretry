@@ -90,6 +90,8 @@ export default definePlugin({
       // Settings › This device (S4): "Group Needs you at the top", before the conversation width.
       panel('device.settings', { id: 'needs-you', order: 15 }),
       panel('ferret.side', { id: 'instructions', order: 41 }),
+      // A computer's first page (`docs/home-page.md`): who works, who needs the person, who rests and who stopped.
+      panel('home.ferrets', { id: 'home-ferrets', order: 10 }),
     ],
   },
 
