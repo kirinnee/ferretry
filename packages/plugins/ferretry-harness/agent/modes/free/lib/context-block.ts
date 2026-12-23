@@ -27,7 +27,7 @@ export interface ContextFacts {
 }
 
 export function environmentLines(f: ContextFacts): string {
-  const lines = [`cwd: ${f.cwd}`, `os: ${f.os}`, `shell: ${f.shell} (commands run in bash -lc)`, `date: ${f.date}`];
+  const lines = [`cwd: ${f.cwd}`, `os: ${f.os}`, `shell: ${f.shell} (commands run in bash -c)`, `date: ${f.date}`];
   if (f.gitRoot) lines.push(`git repository: ${f.gitRoot}`);
   return lines.join('\n');
 }
