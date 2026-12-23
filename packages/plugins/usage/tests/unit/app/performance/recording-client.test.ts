@@ -40,10 +40,30 @@ describe('recordingClient', () => {
     should(second?.status).equal(304);
     clock.advance(60_000);
     const [route] = recorder.report(60_000).routes;
-    should(route?.route).equal('GET /v1/ferrets/:ferretId/context');
+    should(route?.route).equal('GET /v1/ferrets/:id/context');
     should(route?.count).equal(2);
     should(route?.failed).equal(0);
     should(route?.bytesIn).equal(jsonBytes({ rows: [1, 2, 3] }));
+  });
+
+  it('should record a tagged read that failed as its status, and pass the failure on', async () => {
+    // Arrange
+    const clock = handClock();
+    const recorder = new PerformanceRecorder(clock);
+    const daemon = heldDaemon(() => ({}));
+    daemon.state.refuse = new DaemonCallError(403, 'grant_not_granted', 'Not granted.');
+    const subject = recordingClient(daemon, recorder);
+
+    // Act
+    const failure = await subject
+      .conditional?.('GET /v1/ferrets/:ferretId/time/pack', { ferretId: 'f1' })
+      .catch((error: unknown) => error);
+    clock.advance(60_000);
+
+    // Assert
+    should(failure).be.instanceOf(DaemonCallError);
+    should(recorder.report(60_000).routes[0]?.failed).equal(0);
+    should(recorder.report(60_000).routes[0]?.count).equal(1);
   });
 
   it('should record a call by route, with its duration, status and both sizes', async () => {
