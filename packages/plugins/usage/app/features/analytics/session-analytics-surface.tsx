@@ -23,7 +23,7 @@ import { FerretsChanged, FerretStateSchema } from '@ferretry/core-ferrets/contra
 import type { LiveUsageClient } from '../../hooks/use-config-file-changes.ts';
 import { fetchLiveCost } from '../../lib/live-cost.ts';
 import { useContextPanelVisible } from '../context/use-context.ts';
-import { type SessionMoney, sessionMoney } from './session-live-money.ts';
+import { childrenWords, readAgainMs, routeWithOwn, type SessionMoney, sessionMoney } from './session-live-money.ts';
 
 import {
   browserClock,
@@ -153,6 +153,8 @@ type CostState =
       readonly cost: SessionCost | undefined;
       readonly money: SessionMoney | undefined;
       readonly live: boolean;
+      /** The page took its figures from the rows alone because a read FAILED (the cost route, or any read after it): the sum is a floor and is read again. */
+      readonly routeFailed?: true;
     };
 
 /**
@@ -284,20 +286,25 @@ function SessionCostBody({
     };
   }, [client, sessionId, wake]);
 
-  const settlingMs = liveMs * 3;
   const pollMs =
-    state.status === 'ready' && state.live
-      ? liveMs
-      : state.status === 'not-counted' && state.ferret === 'running'
-        ? liveMs
-        : state.status === 'not-counted' && state.ferret === 'ended'
-          ? settlingMs
-          : (state.status === 'ready' && state.money?.settling === true) ||
-              (state.status === 'ready' && state.money === undefined)
-            ? settlingMs
-            : state.status === 'error'
-              ? settlingMs
-              : undefined;
+    state.status === 'ready'
+      ? readAgainMs(
+          {
+            running: state.live,
+            notCounted: state.money?.settling === true,
+            failed: state.routeFailed === true,
+          },
+          liveMs,
+        )
+      : state.status === 'not-counted'
+        ? state.ferret === 'running'
+          ? liveMs
+          : state.ferret === 'ended'
+            ? liveMs * 3
+            : undefined
+        : state.status === 'error'
+          ? liveMs * 3
+          : undefined;
   // biome-ignore lint/correctness/useExhaustiveDependencies: `settled` is the trigger: the timer starts again from the END of every read.
   useEffect(() => {
     if (pollMs === undefined || !onScreen) return;
@@ -386,38 +393,48 @@ function SessionCostBody({
       const resumed =
         cost?.sessions.some(member => String(member.id) === sessionId && member.state !== 'stopped') === true;
       const final = usable !== undefined && usable.state !== 'running' && !resumed;
-      const money =
-        cost === undefined
+      // The route answered without this ferret (archived): it gets its own row in its place, as an ended ferret. ONE way to add up.
+      const priced =
+        cost === undefined || shown === undefined
+          ? cost
+          : routeWithOwn(cost, sessionId, shown.equivalentApiCostUsdMicros);
+      const routeMoney =
+        priced === undefined
           ? undefined
-          : sessionMoney(cost, sessionId, {
-              ...(final ? { own: { micros: usable.equivalentApiCostUsdMicros, floor: false } } : {}),
+          : sessionMoney(priced, sessionId, {
+              ...(final || (cost !== undefined && cost !== priced && usable !== undefined)
+                ? { own: { micros: usable?.equivalentApiCostUsdMicros ?? null, floor: false } }
+                : {}),
               previous: lastMicros.current,
               finalRows: below,
               unpricedRows,
               treeIncomplete: tree === undefined || (tree.kind === 'raw' && tree.truncated),
             });
+      // A tree read that FAILED (not one that was cut) is read again soon: the sum is a floor until it answers.
+      const money = routeMoney === undefined || tree !== undefined ? routeMoney : { ...routeMoney, settling: true };
       if (money !== undefined)
         // A 0 is never remembered: it would come back as a floor of "at least $0.00".
         for (const [id, micros] of money.micros) if (micros !== null && micros > 0) lastMicros.current.set(id, micros);
       if (money === undefined) {
-        // The cost route could not answer: the row and its tree, as the page always read them.
+        // The cost route FAILED: the row and its tree, as the page always read them.
         // The route failed for a round: money shown before stays, said as "at least", and the page goes on reading as it did. The
         // rows and their tree are the fallback only when the route never answered.
         const before = lastReady.current;
         if (before?.money !== undefined)
           return {
             ...before,
-            money: { ...before.money, ownFloor: before.money.ownMicros !== null, totalFloor: true },
+            money: { ...before.money, ownFloor: before.money.ownMicros !== null, totalFloor: true, settling: true },
           };
         if (shown === undefined)
           return { status: 'not-counted', ferret: await ferretStateOf(client, sessionId), routeAnswered: false };
         return {
           status: 'ready',
-          // The cost route never answered: whatever the rows sum to is a floor (a helper the tree does not name, a tree that failed), so the children
-          // are said as "N+" and the sum as "at least", and the page reads again (it is settling) until the route answers.
+          // The cost route FAILED: whatever the rows sum to is a floor (a helper the tree does not name, a tree that failed), so the children
+          // are said as "N+" and the sum as "at least", and the page reads again until the route answers.
           cost: sessionCost(shown, tree === undefined ? [] : rawRows(tree), true),
           money: undefined,
           live: shown.state === 'running',
+          routeFailed: true,
         };
       }
       if (shown === undefined && money.ownMicros === null)
@@ -452,10 +469,23 @@ function SessionCostBody({
             setState({ status: 'error', error: analyticsErrorMessage(reason) });
             return;
           }
+          // A read that fails leaves what is on screen, but as a floor ("at least") and read again soon.
           setState(shown =>
-            shown.status === 'ready' || shown.status === 'not-counted'
-              ? shown
-              : { status: 'error', error: analyticsErrorMessage(reason) },
+            shown.status === 'ready'
+              ? shown.money !== undefined
+                ? {
+                    ...shown,
+                    money: {
+                      ...shown.money,
+                      ownFloor: shown.money.ownMicros !== null,
+                      totalFloor: true,
+                      settling: true,
+                    },
+                  }
+                : { ...shown, routeFailed: true }
+              : shown.status === 'not-counted'
+                ? shown
+                : { status: 'error', error: analyticsErrorMessage(reason) },
           );
         },
       )
@@ -516,7 +546,14 @@ function SessionCostBody({
             )}
           </>
         )}
-        {state.status === 'ready' && <SessionCostFigures cost={state.cost} money={state.money} live={state.live} />}
+        {state.status === 'ready' && (
+          <SessionCostFigures
+            cost={state.cost}
+            money={state.money}
+            live={state.live}
+            routeFailed={state.routeFailed === true}
+          />
+        )}
       </div>
       <RouteLink
         to={link}
@@ -565,7 +602,10 @@ function SessionCostFigures({
   cost,
   money,
   live,
+  routeFailed,
 }: {
+  /** The page took the rows alone because a read failed: the sum is a floor. */
+  readonly routeFailed: boolean;
   /** The ferret's own row, with the model split and context. Absent while the index has no row for it. */
   readonly cost: SessionCost | undefined;
   /** The money of the ferret and everything under it, one source per id. Absent when the cost route could not answer. */
@@ -615,11 +655,11 @@ function SessionCostFigures({
           label={`With children${treeSo ? ' so far' : ''}`}
           value={
             money === undefined
-              ? `At least ${formatUsd(cost?.withChildrenMicros ?? 0)}`
+              ? moneyWords(cost?.withChildrenMicros ?? 0, routeFailed || cost?.childrenPartial === true, false)
               : moneyWords(money.totalMicros, money.totalFloor, money.totalNoPrice)
           }
-          note={`${childrenCount}${childrenPartial ? '+' : ''} child${childrenCount === 1 ? '' : 'ren'}${
-            unseen > 0 ? `, ${unseen} not counted yet` : ''
+          note={`${childrenWords(childrenCount, childrenPartial)}${
+            unseen > 0 ? `${childrenCount === 0 ? '' : ', '}${unseen} not counted yet` : ''
           }`}
           unpriced={money === undefined ? (cost?.unpriced ?? 0) : 0}
         />

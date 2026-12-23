@@ -172,3 +172,43 @@ export const sessionMoney = (cost: LiveCost, id: string, hints: MoneyHints = {})
     micros: new Map([[id, mine.micros], ...everyone.map(each => [each.id, each.figure.micros] as const)]),
   };
 };
+
+/**
+ * The cost route answered but does not name this ferret (it left the live list: archived, ended long ago). It is then given its OWN row of the
+ * index in its place, as an ended ferret: `sessionMoney` stays the ONE way to add up, and the route's own total for a ferret it names is never
+ * mixed with a second rule. `ownMicros` is the final row's money (null: no price).
+ */
+export const routeWithOwn = (cost: LiveCost, id: string, ownMicros: number | null): LiveCost => {
+  if (cost.sessions.some(member => String(member.id) === id)) return cost;
+  const none = { usdMicros: 0, calls: 0, unpricedCalls: 0 };
+  const windows = { '1h': none, '24h': none, '7d': none };
+  const own: CostSession = {
+    id: id as CostSession['id'],
+    name: id,
+    lead: id as CostSession['lead'],
+    login: null,
+    state: 'stopped',
+    status: 'read',
+    windows,
+    total: ownMicros === null ? null : { usdMicros: ownMicros, calls: 1, unpricedCalls: 0 },
+  };
+  return { ...cost, sessions: [own, ...cost.sessions] };
+};
+
+/** "N children", "N+ children" when more exist than could be counted, and NO word when none is known: "0+ children" is never written. */
+export const childrenWords = (count: number, partial: boolean): string =>
+  count === 0 ? '' : `${count}${partial ? '+' : ''} child${count === 1 ? '' : 'ren'}`;
+
+/** What the page knows when it decides how soon to read again. */
+export interface ReadAgainInput {
+  /** Something of the tree still runs (the page says "so far"). */
+  readonly running: boolean;
+  /** A member is not counted yet, or no row yet. */
+  readonly notCounted: boolean;
+  /** A read failed (the cost route, the tree, or the ferret's own row) and the figures stand as a floor. */
+  readonly failed: boolean;
+}
+
+/** The SHORTEST that applies: running 10 s, not counted yet or a failed read 30 s (3 x), nothing else: a cut tree stays cut and a whole, still tree is not read again. */
+export const readAgainMs = (input: ReadAgainInput, liveMs: number): number | undefined =>
+  input.running ? liveMs : input.notCounted || input.failed ? liveMs * 3 : undefined;

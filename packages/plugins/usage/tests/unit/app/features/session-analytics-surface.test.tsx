@@ -158,7 +158,7 @@ describe('SessionAnalyticsSurface', () => {
     const output = text(renderer);
     expect(output).toContain('This sessionUnpriced');
     expect(output).toContain('Tokens not counted');
-    expect(output).toContain('0+ children');
+    expect(output).not.toContain('0+ children');
     expect(output).not.toContain('Context at');
     expect(sessionAnalyticsLinkQuery(lone)).toBe('sum by (model) {tree=="root"}');
   });
@@ -182,7 +182,7 @@ describe('SessionAnalyticsSurface', () => {
       />,
     );
     await settle();
-    expect(text(renderer)).toContain('0+ children');
+    expect(text(renderer)).not.toContain('0+ children');
     const one = mount(
       <SessionAnalyticsSurface
         connection={daemonA}
@@ -783,6 +783,77 @@ describe('SessionAnalyticsSurface', () => {
         world.failCost = false;
         await until(() => text(page.renderer).includes('$3.70'));
         expect(text(page.renderer)).toContain('$3.70');
+      });
+
+      it('G1 an archived ferret with a final row and no child is said exactly and is not read for ever', async () => {
+        const page = live({ row: ENDED_ROW, members: [] }, { liveMs: 15 });
+        await settle();
+        const then = page.calls.filter(call => call.route === COST).length;
+        await pause(300);
+        expect(text(page.renderer)).toContain('With children$2.70');
+        expect(text(page.renderer)).not.toMatch(/\d\+? child/);
+        expect(page.calls.filter(call => call.route === COST).length).toBe(then);
+      });
+
+      it('G2 an archived ferret with an archived child, both with final rows, is exact', async () => {
+        const page = live(
+          { row: ENDED_ROW, members: [] },
+          { liveMs: 15, requestFleetAnalytics: fleet([ENDED_ROW, kidRow]) },
+        );
+        await settle();
+        expect(text(page.renderer)).toContain('With children$4.50');
+        expect(text(page.renderer)).toContain('1 child');
+      });
+
+      it('H the own-row read fails once after an event while all have ended: the last sum stays as at least, then it is read again', async () => {
+        let fail = false;
+        const rows: ReturnType<typeof rawRow>[] = [];
+        const page = live(
+          { row: ENDED_ROW, members: [ROOT_ENDED, KID_ENDED] },
+          {
+            liveMs: 15,
+            requestAnalytics: async () => {
+              if (fail) {
+                fail = false;
+                throw new DaemonResponseError(503, 'busy');
+              }
+              return rawResponse([ENDED_ROW], undefined);
+            },
+            requestFleetAnalytics: async () => rawResponse(rows, undefined),
+          },
+        );
+        await settle();
+        rows.push(kidRow);
+        fail = true;
+        page.heard.emit(InsightsChanged, {});
+        await until(() => text(page.renderer).includes('$4.50'));
+        expect(text(page.renderer)).toContain('$4.50');
+      });
+
+      it('I the tree read fails once for an ended pack: it is read again and then says the exact sum', async () => {
+        let fail = true;
+        const page = live(
+          { row: ENDED_ROW, members: [ROOT_ENDED, KID_ENDED] },
+          {
+            liveMs: 15,
+            requestFleetAnalytics: async () => {
+              if (fail) {
+                fail = false;
+                throw new DaemonResponseError(503, 'busy');
+              }
+              return rawResponse([kidRow], undefined);
+            },
+          },
+        );
+        await settle();
+        await until(() => text(page.renderer).includes('With children$4.50'));
+        expect(text(page.renderer)).toContain('With children$4.50');
+      });
+
+      it('J the route failed and no price is known: never At least $0.00', async () => {
+        const page = live({ row: { ...ENDED_ROW, equivalentApiCostUsdMicros: null }, members: [], failCost: true });
+        await settle();
+        expect(text(page.renderer)).not.toContain('At least $0.00');
       });
 
       it('a cut tree says more children than it names', async () => {
