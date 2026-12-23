@@ -21,6 +21,8 @@ const REPLY = 'SYNTHETIC-REPLY-SWAP';
 let helperAt = 0;
 let currentRuntime = '';
 let helperFy = '';
+let helperLeadId = '';
+const leadsBefore: Record<string, string> = {};
 interface Seen { at: number; model: string; marks: string[]; big: boolean }
 const seen: Seen[] = [];
 let helperCommand = '';
@@ -46,7 +48,7 @@ const server = Bun.serve({
     if (body.stream !== true) return Response.json({ ...message, content: [{ type: 'text', text: REPLY }], stop_reason: 'end_turn' });
     const ev: [string, unknown][] = [['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }]];
     if (wantsHelper) {
-      const command = `echo "WHEN $(date +%T)"; echo "FY_HOME=$FY_HOME"; if [ -n "\${FY_URL:-}" ]; then echo "FY_URL=$FY_URL"; else echo FY_URL=not-set; fi; if [ -n "\${FY_SESSION_TOKEN:-}" ]; then echo FY_SESSION_TOKEN=set; else echo FY_SESSION_TOKEN=not-set; fi; echo "FY_PORT=\${FY_PORT:-not-set}"; echo "COMMAND_V_FY=$(command -v fy || echo none)"; echo "DAEMON_PORT_OF_THIS_RIG=${process.env.UT_PORT ?? '?'}"; echo '-- 1. FY_URL FIRST:'; FY_URL=http://127.0.0.1:${process.env.UT_PORT ?? '?'} ${helperFy} new --mode auto --runtime ${currentRuntime} --name helperU-${currentRuntime} 'helper-hi'; echo "FY_NEW_URL_EXIT=$?"; echo "WHEN $(date +%T)"; PF=/tmp/ut-plain-$(date +%s%N).txt; ( timeout 85 ${helperFy} new --mode auto --runtime ${currentRuntime} --name helperP-${currentRuntime} 'helper-hi-plain' > $PF 2>&1; echo "PLAIN_EXIT=$?" >> $PF ) & sleep 60; echo '-- 2. PLAIN fy new (default address, token set), words after 60 s:'; cat $PF; echo "WHEN $(date +%T)"`;
+      const command = `echo "WHEN $(date +%T)"; echo "FY_HOME=$FY_HOME"; if [ -n "\${FY_URL:-}" ]; then echo "FY_URL=$FY_URL"; else echo FY_URL=not-set; fi; if [ -n "\${FY_SESSION_TOKEN:-}" ]; then echo FY_SESSION_TOKEN=set; else echo FY_SESSION_TOKEN=not-set; fi; echo "FY_PORT=\${FY_PORT:-not-set}"; echo "COMMAND_V_FY=$(command -v fy || echo none)"; echo "DAEMON_PORT_OF_THIS_RIG=${process.env.UT_PORT ?? '?'}"; echo '-- 1. FY_URL FIRST:'; FY_URL=http://127.0.0.1:${process.env.UT_PORT ?? '?'} ${helperFy} new --mode auto --runtime ${currentRuntime} --name helperU-${currentRuntime} 'helper-hi'; echo "FY_NEW_URL_EXIT=$?"; echo "WHEN $(date +%T)"; echo '-- terminal slots (this ferret):'; FY_URL=http://127.0.0.1:${process.env.UT_PORT ?? '?'} ${helperFy} terminal slots; echo "TERMINAL_EXIT=$?"; echo '-- agenda items (this lead):'; FY_URL=http://127.0.0.1:${process.env.UT_PORT ?? '?'} ${helperFy} agenda ls --session ${helperLeadId}; echo "AGENDA_EXIT=$?"; ${process.env.UT_NOPLAIN === '1' ? '' : `PF=/tmp/ut-plain-$(date +%s%N).txt; ( timeout 85 ${helperFy} new --mode auto --runtime ${currentRuntime} --name helperP-${currentRuntime} 'helper-hi-plain' > $PF 2>&1; echo "PLAIN_EXIT=$?" >> $PF ) & sleep 60; echo '-- 2. PLAIN fy new (default address, token set), words after 60 s:'; cat $PF;`} echo "WHEN $(date +%T)"`;
       helperCommand = command;
       helperAt = Date.now();
       ev.push(
@@ -107,6 +109,13 @@ const waitFor = async (pred: () => boolean, ms = 60_000): Promise<boolean> => { 
 process.env.UT_CBIN = cbOld;
 const upOld = await startDaemon('swap-old', OLD);
 if (!upOld.ready) { say(`OLD DAEMON DID NOT START: ${upOld.log}`); process.exit(2); }
+if (process.env.UT_WORKON === '1') {
+  const w = fy(OLD, ['plugin', 'on', 'board', '--no-restart']);
+  console.log(`[Work ON before] plugin on board -> ${w.code}: ${(w.out + w.err).replace(/\s+/g, ' ').slice(0, 160)}`);
+  await stopDaemon('SIGTERM');
+  const up2 = await startDaemon('swap-old2', OLD);
+  console.log(`[Work ON before] daemon restarted ready=${up2.ready}; board status: ${(fy(OLD, ['board', 'status']).out).replace(/\s+/g, ' ').slice(0, 160)}`);
+}
 const ferretsA: Record<string, string> = {};
 const rows: Record<string, Record<string, string>> = {};
 const t0 = Date.now();
@@ -127,6 +136,13 @@ for (const [preset, secret] of Object.entries(PRESETS)) {
   ferretsA[preset] = String(s.json?.id ?? '');
   await waitFor(() => seen.some(x => x.at >= at), 40_000);
   await sleep(5000);
+  if (process.env.UT_LEADBEFORE === '1') {
+    const lb = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: rt?.name ?? id, mode: 'auto', prompt: 'hi-L' });
+    leadsBefore[preset] = String(lb.json?.id ?? '');
+    await sleep(9000);
+    const ag = fy(OLD, ['agenda', 'add', '--session', leadsBefore[preset] as string, '-k', 'yesno', '--title', 'Round item from before the swap', '--premise', 'Kept over the update?', '--context', 'Raised by the rig before the daemon swap']);
+    console.log(`[lead from before] ${preset}: lead ${lb.status} id ${leadsBefore[preset]}; agenda add -> ${ag.code}: ${(ag.out + ag.err).replace(/\s+/g, ' ').slice(0, 140)}`);
+  }
   if (process.env.UT_HELPERBA === '1') {
     helperFy = join(cbOld, 'fy'); currentRuntime = rt?.name ?? id; helperAt = 0;
     const hb = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: currentRuntime, mode: 'auto', prompt: 'hi-L' });
@@ -183,9 +199,11 @@ for (const preset of Object.keys(PRESETS)) {
   helperFy = join(cbNew, 'fy');
   const first = process.env.UT_HELPERMODE === 'first';
   console.log(`[helper ${preset}] mode=${first ? 'FIRST TURN (the start prompt asks for it)' : 'LATER MESSAGE (after the first turn ended)'}; daemon address ${process.env.FY_URL ?? '(rig has no FY_URL)'} port ${process.env.UT_PORT ?? '?'}; now ${new Date().toISOString().slice(11, 19)}Z`);
-  const h = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: name, mode: 'auto', prompt: first ? 'RUN-HELPER please' : 'hi-L' });
-  await sleep(first ? 3000 : 9000);
+  const reuse = leadsBefore[preset];
+  const h = reuse !== undefined && reuse !== '' ? { status: 'reused (lead from before the swap)', json: { id: reuse } } : await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: name, mode: 'auto', prompt: first ? 'RUN-HELPER please' : 'hi-L' });
+  if (reuse === undefined || reuse === '') await sleep(first ? 3000 : 9000);
   const leadId = String(h.json?.id ?? '');
+  helperLeadId = leadId;
   const leadFrom = Date.now();
   const hs = first ? { code: -1 } : fy(NEW, ['send', leadId, 'RUN-HELPER please']);
   await waitFor(() => helperAt > 0, 40_000);
