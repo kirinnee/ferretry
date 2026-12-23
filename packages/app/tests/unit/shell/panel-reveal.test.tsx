@@ -387,3 +387,33 @@ describe('a page a ferret opens (quiet): it stays behind', () => {
     expect(intents.at(-1)).toMatchObject({ action: 'show-page', target: 'p7' });
   });
 });
+
+describe('a quiet mark that has nothing left to point at', () => {
+  test('is taken back by a clear, and a clear shows, switches and marks nothing', async () => {
+    quiet = true;
+    const app = await boot();
+    const page = app.view.container;
+    await hear(app, 'kai', 'p1');
+    expect(page.querySelector('[data-testid="mark-kai"]')).not.toBeNull();
+    await interact(() =>
+      announcePanelReveal({ daemon: 'd1', ferret: 'kai', panel: 'ferretpage.browser', clear: true }),
+    );
+    await settle();
+    expect(page.querySelector('[data-testid="mark-kai"]')).toBeNull();
+    expect(intents).toEqual([]);
+  });
+
+  test('the closed column’s pill goes with it', async () => {
+    quiet = true;
+    const app = await boot();
+    const page = app.view.container;
+    await hear(app, 'zoe', 'p7');
+    expect(page.querySelector('[data-side-toggle-new]')).not.toBeNull();
+    await interact(() =>
+      announcePanelReveal({ daemon: 'd1', ferret: 'zoe', panel: 'ferretpage.browser', clear: true }),
+    );
+    await settle();
+    expect(page.querySelector('[data-side-toggle-new]')).toBeNull();
+    expect(page.querySelector('[data-testid="mark-zoe"]')).toBeNull();
+  });
+});

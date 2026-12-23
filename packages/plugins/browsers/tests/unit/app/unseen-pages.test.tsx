@@ -58,3 +58,17 @@ describe('pages a ferret opened that nobody has looked at', () => {
     expect(shown(renderer)).toBe('');
   });
 });
+
+describe('a page that closed before anybody looked', () => {
+  test('is no longer new; the last one to go says the ferret has nothing left to look at', () => {
+    const ferret = 'gone';
+    run(() => {
+      noteOpened('d1', ferret, 'p1');
+      noteOpened('d1', ferret, 'p2');
+    });
+    expect(noteGone('d1', ferret, 'p1'), 'one still waits').toBe(false);
+    expect(noteGone('d1', ferret, 'p2'), 'the last new page went').toBe(true);
+    expect(noteGone('d1', ferret, 'p2'), 'a page that was not new says nothing').toBe(false);
+    expect(noteGone('d1', 'nobody', 'p9')).toBe(false);
+  });
+});

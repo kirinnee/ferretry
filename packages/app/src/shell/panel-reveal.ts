@@ -92,6 +92,8 @@ export interface PanelRevealEvent {
   readonly page?: string;
   /** Show, switch and focus nothing: only mark, and only while the panel is not on screen. For a page a ferret opened, never a person. */
   readonly quiet?: boolean;
+  /** Take the mark back: the last page that wanted a look closed. Nothing is shown, switched or focused. */
+  readonly clear?: boolean;
 }
 
 /** The workspaces on screen. A sink answers whether it took the announcement. */
@@ -102,6 +104,11 @@ const sinks = new Set<(event: PanelRevealEvent) => boolean>();
  * the ferret); with none, the ferret is marked, so the dot is there on pages that have no chat.
  */
 export function announcePanelReveal(event: PanelRevealEvent): void {
+  // The last page that wanted a look is gone (closed): its mark has nothing left to point at.
+  if (event.clear === true) {
+    clearUnseen(event.daemon, event.ferret, event.panel);
+    return;
+  }
   let taken = false;
   for (const sink of [...sinks]) if (sink(event)) taken = true;
   if (!taken) markUnseen(event.daemon, event.ferret, event.panel);
@@ -152,6 +159,7 @@ export function usePanelReveal({ daemon, subject, panels, phone, enabled, shown,
     };
   }, [enabled, daemon, subject, phone, panels, onShow]);
   useEffect(() => {
-    if (shown !== undefined) clearUnseen(daemon, subject, shown);
+    // `shown` is the panel's key; an instance tab's own key (`<panel>:<page>`) means the same panel.
+    if (shown !== undefined) clearUnseen(daemon, subject, shown.split(':')[0] ?? shown);
   }, [daemon, subject, shown]);
 }

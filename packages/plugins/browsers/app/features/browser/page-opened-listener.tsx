@@ -17,7 +17,7 @@ import { announcePanelReveal, type BackgroundViewProps } from '@ferretry/app';
 import { useEffect } from 'react';
 import { PageChanged } from '../../../contract/index.ts';
 import { askOnOpen } from '../../lib/ask-on-open.ts';
-import { noteOpened } from '../../lib/unseen-pages.ts';
+import { noteGone, noteOpened } from '../../lib/unseen-pages.ts';
 
 /** The Browser panel's key (`plugin.id`), as the ferret page's workspace names it. */
 const BROWSER_PANEL = 'browsers.browser';
@@ -30,6 +30,11 @@ export function PageOpenedListener({ daemon, client }: BackgroundViewProps) {
         asks.opened(event.ferret, event.page);
         noteOpened(daemon, event.ferret, event.page);
         announcePanelReveal({ daemon, ferret: event.ferret, panel: BROWSER_PANEL, page: event.page, quiet: true });
+        return;
+      }
+      if (event.change === 'closed') {
+        if (noteGone(daemon, event.ferret, event.page))
+          announcePanelReveal({ daemon, ferret: event.ferret, panel: BROWSER_PANEL, clear: true });
         return;
       }
       if (event.change === 'asked' && asks.askedOnOpen(event.ferret, event.page))

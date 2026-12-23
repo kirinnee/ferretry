@@ -53,6 +53,16 @@ export function noteOpened(daemon: string, ferret: string, page: string): void {
   changed();
 }
 
+/** A page closed: it is no longer new. True when it WAS new and it was the last one, so the row and toggle marks have nothing left to point at. */
+export function noteGone(daemon: string, ferret: string, page: string): boolean {
+  const held = ledgers.get(keyOf(daemon, ferret));
+  if (held === undefined) return false;
+  held.known.delete(page);
+  if (!held.unseen.delete(page)) return false;
+  changed();
+  return held.unseen.size === 0;
+}
+
 /** The person looked at this page (its tab was selected, or it was closed): the mark goes. */
 export function noteSeen(daemon: string, ferret: string, page: string): void {
   const held = ledgers.get(keyOf(daemon, ferret));
