@@ -22,9 +22,9 @@ const ccBin = process.env.UT_CC_BIN ?? '/home/kirin/updtest/cc/node_modules/.bin
 const REPLY = 'SYNTHETIC-REPLY-FIVE';
 /** UT_PRESET: make the login from a provider preset (deepseek, zai-glm, minimax, openrouter) with NO model chosen, as a person does. */
 const PRESET = process.env.UT_PRESET ?? '';
-const PRESET_SECRET: Record<string, string> = { deepseek: 'DEEPSEEK_API_KEY', 'zai-glm': 'ZAI_API_KEY', minimax: 'MINIMAX_API_KEY', openrouter: 'OPENROUTER_API_KEY' };
+const PRESET_SECRET: Record<string, string> = { kimi: 'KIMI_API_KEY', deepseek: 'DEEPSEEK_API_KEY', 'zai-glm': 'ZAI_API_KEY', minimax: 'MINIMAX_API_KEY', openrouter: 'OPENROUTER_API_KEY' };
 /** What each provider lists as its models (made up in the provider's own naming): the daemon picks from this list. */
-const PROVIDER_MODELS: Record<string, string[]> = { deepseek: ['deepseek-v4-flash', 'deepseek-v4-pro'], 'zai-glm': ['glm-5.4', 'glm-5.3-flash'], minimax: ['MiniMax-M3.1', 'MiniMax-M3.1-Flash-Preview'], openrouter: ['anthropic/claude-sonnet-5-5', 'deepseek/deepseek-v4-flash'] };
+const PROVIDER_MODELS: Record<string, string[]> = { kimi: ['kimi-k3', 'kimi-k3-turbo'], deepseek: ['deepseek-v4-flash', 'deepseek-v4-pro'], 'zai-glm': ['glm-5.4', 'glm-5.3-flash'], minimax: ['MiniMax-M3.1', 'MiniMax-M3.1-Flash-Preview'], openrouter: ['anthropic/claude-sonnet-5-5', 'deepseek/deepseek-v4-flash'] };
 const modelsAsked: string[] = [];
 const TOKENS = [1, 2, 3, 4, 5].map(k => `FIVE-${k}-ZQ`);
 
