@@ -29,7 +29,6 @@ import {
   plural,
   signedInSentence,
   slotBadge,
-  terminalBadge,
   type UsageBar,
   usageBars,
   usageBarText,
@@ -182,13 +181,12 @@ function RenewalLine({ login, now }: { readonly login: LoginView; readonly now: 
   );
 }
 
-/** The badges a login carries: an environment login's preset, its label, a copied slot, the terminal. */
+/** The badges a login carries: an environment login's preset, its label, a copied slot. */
 /** `card`: a list card sits under its tool's heading and its name already says what kind of login it is, so that chip is left out. */
 function LoginBadges({ login, card = false }: { readonly login: LoginView; readonly card?: boolean }) {
-  const terminal = terminalBadge(login);
   const slot = slotBadge(login);
   return (
-    <span className="flex min-w-0 flex-wrap gap-1" data-login-badges="">
+    <span className="flex min-w-0 flex-wrap gap-1 empty:hidden" data-login-badges="">
       {login.environment === undefined || card ? null : (
         <Badge tone="accent" className="max-w-full !whitespace-normal" data-login-environment-chip="">
           {environmentChip(login.environment)}
@@ -200,7 +198,6 @@ function LoginBadges({ login, card = false }: { readonly login: LoginView; reado
         </Badge>
       )}
       {slot === null ? null : <Badge className="max-w-full !whitespace-normal">{slot}</Badge>}
-      {terminal === null ? null : <Badge className="max-w-full !whitespace-normal">{terminal}</Badge>}
     </span>
   );
 }
