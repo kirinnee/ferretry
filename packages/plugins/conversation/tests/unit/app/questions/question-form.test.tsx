@@ -584,3 +584,37 @@ for (const fail of [false, true]) {
     run(() => form.unmount());
   });
 }
+
+describe('QuestionForm, a choice pressed in the chat’s card', () => {
+  const question = {
+    toolUseId: 'ask-1',
+    questions: [
+      { question: 'Pick some', options: [{ label: 'A' }, { label: 'B' }], multiSelect: true },
+      { question: 'Pick one', options: [{ label: 'Yes' }, { label: 'No' }] },
+    ],
+  };
+  test('is picked with the form’s own pick, kept apart from other questions and never sent; another question’s press is dropped', () => {
+    const sent: unknown[][] = [];
+    const taken: number[] = [];
+    const api = { answer: async (...args: unknown[]) => sent.push(args) as never };
+    const props = { api, daemon: daemonA, drafts: new QuestionDraftStore(), ferretId: 'f', question };
+    const view = (pick: { seq: number; toolUseId: string; index: number; label: string }) => (
+      <QuestionForm {...props} onPickTaken={seq => taken.push(seq)} pick={pick} />
+    );
+    const checked = (form: ReactTestRenderer) => form.root.findAllByType('input').map(input => input.props.checked);
+    const form = render(view({ seq: 1, toolUseId: 'ask-1', index: 0, label: 'A' }));
+    expect(checked(form)).toEqual([true, false, false]);
+    run(() => form.update(view({ seq: 2, toolUseId: 'ask-1', index: 0, label: 'B' })));
+    expect(checked(form)).toEqual([true, true, false]);
+    // A press for another question (or a choice this question does not hold) changes nothing, and is still taken.
+    run(() => form.update(view({ seq: 3, toolUseId: 'ask-0', index: 0, label: 'A' })));
+    run(() => form.update(view({ seq: 4, toolUseId: 'ask-1', index: 0, label: 'Z' })));
+    expect(checked(form)).toEqual([true, true, false]);
+    // A press on the second question steps to it.
+    run(() => form.update(view({ seq: 5, toolUseId: 'ask-1', index: 1, label: 'No' })));
+    expect(form.root.findByProps({ className: 'fy-eyebrow' }).children.join('')).toBe('Question 2 of 2');
+    expect(checked(form)).toEqual([false, true, false]);
+    expect(taken).toEqual([1, 2, 3, 4, 5]);
+    expect(sent).toEqual([]);
+  });
+});

@@ -760,6 +760,78 @@ describe('the question the ferret is asking', () => {
   });
 });
 
+describe('a choice pressed in the chat’s question card', () => {
+  const asked = (callId: string | undefined, question = 'Ship it?'): TranscriptEntry => ({
+    id: `asked-${callId ?? 'none'}`,
+    kind: 'tool',
+    text: 'asked',
+    tools: [
+      {
+        key: `call-${callId ?? 'none'}`,
+        ...(callId === undefined ? {} : { callId }),
+        use: {
+          name: 'AskUserQuestion',
+          input: { questions: [{ question, options: [{ label: 'Yes' }, { label: 'No' }], multiSelect: false }] },
+        },
+      },
+    ],
+  });
+  const waiting: Partial<PageProps> = {
+    question: QUESTION,
+    session: ferretView('shared', { state: { status: 'awaiting_question' } }),
+  };
+  const choices = (page: ReturnType<typeof draw>) =>
+    page.root.findAll(node => node.type === 'button' && node.props.className === 'fy-question-card-choice');
+  const answers = (calls: unknown[]) =>
+    fakeClient({
+      [ANSWER]: call => {
+        calls.push(call.body);
+        return { ok: true };
+      },
+    });
+
+  test('opens Answer with the choice PICKED and sends nothing: Submit stays the form’s own', () => {
+    const sent: unknown[] = [];
+    const page = draw({ ...waiting, entries: [asked('ask-1')] }, answers(sent));
+    expect(page.root.findAllByType(QuestionForm)).toHaveLength(0);
+    expect(choices(page).map(choice => textOf(choice))).toEqual(['Yes', 'No']);
+    expect(choices(page)[1]?.props['aria-label']).toContain('Pick No');
+
+    run(() => choices(page)[1]?.props.onClick());
+    expect(drawerLine(page).props['aria-expanded']).toBe(true);
+    expect(page.root.findAllByType('input').map(input => input.props.checked)).toEqual([false, true, false]);
+    // Pressed again with the form already open: the same pick, still nothing sent.
+    run(() => choices(page)[0]?.props.onClick());
+    expect(page.root.findAllByType('input').map(input => input.props.checked)).toEqual([true, false, false]);
+    expect(sent).toEqual([]);
+  });
+
+  test('is a plain list when this card is not the pending question, the device cannot control it, or the words differ', () => {
+    const older = draw({ ...waiting, entries: [asked('ask-0')] });
+    expect(choices(older)).toHaveLength(0);
+    expect(JSON.stringify(older.toJSON())).not.toContain('Use Answer below');
+
+    const noControl = draw({ ...waiting, canControl: false, entries: [asked('ask-1')] });
+    expect(choices(noControl)).toHaveLength(0);
+    expect(JSON.stringify(noControl.toJSON())).not.toContain('Use Answer below');
+
+    const unknown = draw({ ...waiting, entries: [asked(undefined)] });
+    expect(choices(unknown)).toHaveLength(0);
+
+    // The pending question's id, but not its words: never picked for a question it cannot name; the card says where to answer.
+    const reworded = draw({ ...waiting, entries: [asked('ask-1', 'Ship it today?')] });
+    expect(choices(reworded)).toHaveLength(0);
+    expect(textOf(reworded.root.findByProps({ className: 'fy-question-card-hint' }))).toBe(
+      'Waiting for your answer. Use Answer below.',
+    );
+  });
+
+  test('an answered card, or one with no question pending, is a plain list', () => {
+    const none = draw({ entries: [asked('ask-1')] });
+    expect(choices(none)).toHaveLength(0);
+  });
+});
+
 describe('the issue line', () => {
   test('renders the refresh error verbatim and never as a second live region', () => {
     const page = draw({ refreshError: 'Conversation issue: the daemon did not answer.' });

@@ -8,6 +8,7 @@ import {
   type CloseInput,
   agendaFormProblems,
 } from '@ferretry/core-asks/contract/v2';
+import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import { ZodError } from 'zod';
 import type { Question } from '../../../contract/index.ts';
 
@@ -36,6 +37,13 @@ const closeInputOf = (reason: QuestionCloseReason): CloseInput =>
 /** A request id is the act it is: the same act twice is one request, another payload is another id (never a conflict). */
 const requestIdOf = (verb: string, ...parts: readonly unknown[]): string =>
   `q-${verb}-${createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 40)}`;
+
+/** The longest the ferret's name is waited for: a raise is never held up, or failed, by a name that is slow to read. */
+const NAME_WAIT_MS = 1_500;
+
+/** Who the card says is waiting: the ferret's name as a person reads it, else no name (never the ferret's id). */
+const waitingWords = (name: string | undefined): string =>
+  `${displayCallsign(name?.trim()) || 'This ferret'} is waiting on your answer.`;
 
 const MAX_SUBJECT = 240;
 const MAX_CONTEXT = 8_000;
@@ -126,7 +134,24 @@ export class QuestionAsks {
     private readonly asks: QuestionAsksPort,
     private readonly refused: (ferret: string, error: unknown, outcome: 'permanent' | 'for-now') => void = () =>
       undefined,
+    /** The ferret's name as Ferrets lists it, or `undefined` when it has none: only the card's words use it. */
+    private readonly nameOf: (ferret: string) => Promise<string | undefined> = async () => undefined,
   ) {}
+
+  /** The ferret's name, or `undefined`: a name that cannot be read (an error, or slower than {@link NAME_WAIT_MS}) is no name. */
+  async #name(ferret: string): Promise<string | undefined> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const late = new Promise<undefined>(resolve => {
+        timer = setTimeout(() => resolve(undefined), NAME_WAIT_MS);
+      });
+      return await Promise.race([this.nameOf(ferret).catch((): undefined => undefined), late]);
+    } catch {
+      return undefined;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  }
 
   /**
    * The question is open: its card is on the Agenda (once). Throws when Asks could not be reached; the raise is then
@@ -143,7 +168,7 @@ export class QuestionAsks {
         kind: fields === undefined ? ('reply' as const) : ('form' as const),
         ...(fields === undefined ? {} : { fields: [...fields] }),
         title: subjectOf(shown.text),
-        why: `${ferret} is waiting on your answer.`,
+        why: waitingWords(await this.#name(ferret)),
         howToResolve: 'Answer the question here or in the ferret’s chat; the answer is typed into its own form.',
         ...(shown.text.trim() === '' ? {} : { context: shown.text.slice(0, MAX_CONTEXT) }),
         urgency: 2,

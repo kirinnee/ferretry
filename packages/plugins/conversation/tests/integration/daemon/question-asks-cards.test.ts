@@ -25,13 +25,19 @@ const cardOf = (id: string, about: 'ferret' | 'task' = 'ferret') =>
   ({ id, about: { kind: about, ref: 'lead' }, state: 'open' }) as unknown as AskRow;
 
 /** An Asks holding open cards by raise key: what a reconcile reads, closes and raises against. */
-function board(cards: Record<string, string | undefined>, over: Partial<QuestionAsksPort> = {}) {
+function board(
+  cards: Record<string, string | undefined>,
+  over: Partial<QuestionAsksPort> = {},
+  nameOf?: (ferret: string) => Promise<string | undefined>,
+) {
   const raised: RaiseInput[] = [];
+  const keys: (string | undefined)[] = [];
   const closed: { id: string; input: CloseInput }[] = [];
   const reads: (string | undefined)[] = [];
   const port: QuestionAsksPort = {
-    raise: async input => {
+    raise: async (input, meta) => {
       raised.push(input);
+      keys.push(meta?.raiseKey);
       return 'A9' as AskId;
     },
     find: async query => {
@@ -50,7 +56,7 @@ function board(cards: Record<string, string | undefined>, over: Partial<Question
     },
     ...over,
   };
-  return { raised, closed, reads, asks: new QuestionAsks(port) };
+  return { raised, keys, closed, reads, asks: new QuestionAsks(port, undefined, nameOf) };
 }
 
 describe('the keys a question card carries', () => {
@@ -99,6 +105,39 @@ describe('the card a question is', () => {
     await asks.raise('lead', question('call_2', { text: '   ', options: [] }));
     expect(raised[1]?.title).toBe('A question for you');
     expect(raised[1]?.context).toBeUndefined();
+  });
+});
+
+describe('who the card says is waiting', () => {
+  const why = (card: RaiseInput | undefined) => (card as { why?: string } | undefined)?.why;
+
+  test('is the ferret’s name as a person reads it, never its id', async () => {
+    const { asks, raised } = board({}, {}, async ferret => (ferret === 'mxzj6ovx-050525da' ? 'derron' : undefined));
+    await asks.raise('mxzj6ovx-050525da', question('call_1'));
+    expect(why(raised[0])).toBe('Derron is waiting on your answer.');
+  });
+
+  test('is "This ferret" when the name is unknown or cannot be read, and the raise still goes through', async () => {
+    for (const nameOf of [
+      async () => undefined,
+      async () => '  ',
+      async (): Promise<string> => Promise.reject(new Error('no roster')),
+    ]) {
+      const { asks, raised } = board({}, {}, nameOf);
+      await asks.raise('mxzj6ovx-050525da', question('call_1'));
+      expect(why(raised[0])).toBe('This ferret is waiting on your answer.');
+    }
+  });
+
+  test('a rename or a retry raises under the same key, so the board keeps its one card', async () => {
+    const names = ['derron', 'tanna'];
+    const { asks, keys } = board({}, {}, async () => names.shift());
+    await asks.raise('mxzj6ovx-050525da', question('call_1'));
+    await asks.raise('mxzj6ovx-050525da', question('call_1'));
+    expect(keys).toEqual([
+      'conversation.question:mxzj6ovx-050525da:call_1',
+      'conversation.question:mxzj6ovx-050525da:call_1',
+    ]);
   });
 });
 

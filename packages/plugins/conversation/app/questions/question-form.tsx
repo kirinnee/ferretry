@@ -17,6 +17,7 @@ import {
   toggleOption,
   updateOther,
 } from './question-form-model.ts';
+import type { QuestionPickRequest } from './question-pick.tsx';
 import './questions.css';
 
 /**
@@ -77,6 +78,10 @@ export interface QuestionFormProps {
   readonly onOpenConsole?: () => void;
   /** Where unsent answers are kept while the form is remounted; defaults to the page-wide store. */
   readonly drafts?: QuestionDraftStore;
+  /** A choice pressed in the chat's card: picked here by the form's own pick, never sent. */
+  readonly pick?: QuestionPickRequest | null;
+  /** Called once a pick request was taken (or refused), so the same press is never applied twice. */
+  readonly onPickTaken?: (seq: number) => void;
 }
 
 const QUESTION_ALREADY_ANSWERED = 'question_already_answered';
@@ -208,6 +213,8 @@ export function QuestionForm({
   onAnswered,
   onOpenConsole,
   drafts = questionDrafts,
+  pick,
+  onPickTaken,
 }: QuestionFormProps) {
   const formId = useId();
   const count = question.questions.length;
@@ -232,6 +239,8 @@ export function QuestionForm({
   const otherRef = useRef<HTMLTextAreaElement>(null);
   const focusOther = useRef(false);
   const shownStep = useRef(step);
+  const optionInputs = useRef(new Map<string, HTMLInputElement>());
+  const focusOption = useRef<string | null>(null);
 
   useEffect(() => {
     drafts.save(scopeKey, { answers, step });
@@ -252,6 +261,36 @@ export function QuestionForm({
   }, [answers.otherSelected, step]);
 
   const goTo = (target: number) => patch({ step: Math.min(Math.max(target, 0), stepped ? review : 0) });
+
+  // A choice pressed in the chat's card: picked with the form's own pick (a single choice replaces, a multiple one
+  // toggles, a typed "other" text is kept), shown on its question, and focused. It is for THIS question only and never
+  // sends: submitting stays the form's own button.
+  const takenSeq = useRef<number | null>(null);
+  useEffect(() => {
+    if (pick === undefined || pick === null || takenSeq.current === pick.seq) return;
+    takenSeq.current = pick.seq;
+    const item = question.questions[pick.index];
+    const holds = item !== undefined && (item.options ?? []).some(option => option.label === pick.label);
+    if (pick.toolUseId === question.toolUseId && holds && !submitting && alreadyAnswered === null) {
+      focusOption.current = `${pick.index}\u0000${pick.label}`;
+      setView(current => ({
+        ...current,
+        answers: toggleOption(current.answers, pick.index, pick.label, item.multiSelect === true),
+        step: stepped ? pick.index : 0,
+      }));
+    }
+    onPickTaken?.(pick.seq);
+  }, [pick, question, submitting, alreadyAnswered, stepped, onPickTaken]);
+
+  // The pressed choice takes focus once it is on screen (a radio or a checkbox: no phone keyboard opens).
+  useEffect(() => {
+    const wanted = focusOption.current;
+    if (wanted === null) return;
+    const input = optionInputs.current.get(wanted);
+    if (input === undefined) return;
+    focusOption.current = null;
+    input.focus();
+  });
 
   const submit = async () => {
     if (!allAnswered(answers, count) || submitLock.current === scopeKey) return;
@@ -308,13 +347,13 @@ export function QuestionForm({
     event: KeyboardEvent<HTMLInputElement>,
     index: number,
     checked: boolean,
-    pick: () => void,
+    choose: () => void,
   ): void => {
     if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
     event.preventDefault();
     if (locked) return;
     if (!checked) {
-      pick();
+      choose();
       return;
     }
     if (!answered(answers, index)) {
@@ -345,15 +384,20 @@ export function QuestionForm({
         <div className="fy-question-options">
           {(item.options ?? []).map(option => {
             const checked = !other && (answers.picks[index] ?? []).includes(option.label);
-            const pick = () => setAnswers(current => toggleOption(current, index, option.label, multiple));
+            const pickOption = () => setAnswers(current => toggleOption(current, index, option.label, multiple));
             return (
               <label className="fy-question-option" key={option.label}>
                 <input
                   checked={checked}
                   disabled={locked}
                   name={`${formId}-${index}`}
-                  onChange={pick}
-                  onKeyDown={event => optionEnter(event, index, checked, pick)}
+                  onChange={pickOption}
+                  onKeyDown={event => optionEnter(event, index, checked, pickOption)}
+                  ref={node => {
+                    const key = `${index}\u0000${option.label}`;
+                    if (node === null) optionInputs.current.delete(key);
+                    else optionInputs.current.set(key, node);
+                  }}
                   type={multiple ? 'checkbox' : 'radio'}
                 />
                 <span>

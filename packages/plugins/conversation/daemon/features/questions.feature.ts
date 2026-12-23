@@ -24,6 +24,7 @@ import {
 import { agendaAnswers, carriesFormWords } from '../questions/lib/agenda-answer.ts';
 import { ANSWER_FAILURES, SessionAnswerError, sessionAnswerRoutes } from '../questions/lib/mounts/session-answer.ts';
 import { QUESTION_WATCH_MS, QuestionWatch } from '../questions/lib/watch.ts';
+import { nameOfFerret } from '../prompts/lib/prompt-wait.ts';
 import { routeTable } from '../seams/api.ts';
 import { parseSessionId, tryParseSessionId } from '../seams/ferret-id.ts';
 import { KeyedSerialExecutor } from '../seams/keyed-serial-executor.ts';
@@ -43,12 +44,20 @@ export default {
     /** The one lane of each ferret's `question.json`: its writer, the exact-id clear and the withdrawal (r4 #2). */
     const questionSerial = new KeyedSerialExecutor();
     /** The Agenda's card for each stored question (Asks' source `question`), for either harness: one path. */
-    const questionAsks = new QuestionAsks(asks, (ferret, error, outcome) =>
-      kernel.log.warn(
-        outcome === 'permanent'
-          ? `conversation could not raise the agenda item of the question of ${ferret} and will not try again: ${String(error)}`
-          : `conversation could not raise the agenda item of the question of ${ferret} yet, and will try again when the agenda has room: ${String(error)}`,
-      ),
+    const questionAsks = new QuestionAsks(
+      asks,
+      (ferret, error, outcome) =>
+        kernel.log.warn(
+          outcome === 'permanent'
+            ? `conversation could not raise the agenda item of the question of ${ferret} and will not try again: ${String(error)}`
+            : `conversation could not raise the agenda item of the question of ${ferret} yet, and will try again when the agenda has room: ${String(error)}`,
+        ),
+      // The card says WHO waits by name, as the prompts' cards do; a ferret with no name of its own reads as no name.
+      async ferret => {
+        const id = tryParseSessionId(ferret);
+        const summary = id === undefined ? undefined : await ferrets.get(id);
+        return summary === undefined ? undefined : nameOfFerret(summary);
+      },
     );
     /** Asks failing is never the question's failure: it is logged, owed and tried again on the watch's next look. */
     const askFailure =
