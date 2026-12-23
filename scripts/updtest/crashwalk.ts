@@ -291,10 +291,12 @@ if (baseBin !== undefined && wantE > 0) {
     portCounter += 1;
     const r: Round = { mode: 'E', n: tries, home: join(ROOT, 'homes', `E${tries}`), port: portCounter };
     const pb = bootWith(baseBin, r, 'base');
-    const at = 300 + Math.floor(Math.random() * 1200);
-    await sleep(at);
-    const term = tries % 2 === 0;
-    kill(pb, term ? 'SIGTERM' : 'SIGKILL');
+    // AIMED: watch for the marker every ~1 ms, SIGSTOP on sight, then SIGKILL (the base build leaves it only for a moment)
+    const eMarker = join(r.home, 'state/kernel/fence-departed.dirty');
+    const eT0 = Date.now();
+    while (Date.now() - eT0 < 20_000 && !existsSync(eMarker)) await Bun.sleep(0);
+    if (existsSync(eMarker) && isMine(pb)) { try { process.kill(pb.pid, 'SIGSTOP'); } catch { /* gone */ } }
+    kill(pb, 'SIGKILL');
     await Promise.race([pb.exited, sleep(1500)]);
     if (alive(pb.pid)) kill(pb, 'SIGKILL');
     await gone(pb);
