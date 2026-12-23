@@ -93,7 +93,9 @@ export function envFor(): Record<string, string> {
 
 /** One `fy` call of a tree's own client, as the owner at the machine. */
 export function fy(tree: TreeKey, args: readonly string[], input?: string, cwd: string = PROJ): Ran {
-  return run([bunFor(tree), join(TREES[tree], 'packages/cli/bin/fy.ts'), ...args], {
+  // UT_CBIN names a folder holding the COMPILED `fy` and `fyd` (run-codex-proof.sh with UT_COMPILED=1): they replace the source programs
+  const argv = process.env.UT_CBIN === undefined ? [bunFor(tree), join(TREES[tree], 'packages/cli/bin/fy.ts')] : [join(process.env.UT_CBIN, 'fy')];
+  return run([...argv, ...args], {
     cwd,
     env: envFor(),
     ...(input === undefined ? {} : { input }),
@@ -143,7 +145,7 @@ export async function startDaemon(tag: string, tree: TreeKey): Promise<Started> 
   const log = join(LOGS, `${tag}-${Date.now()}.daemon.log`);
   const fd = openSync(log, 'w');
   const started = Date.now();
-  const child = Bun.spawn(['setsid', bunFor(tree), join(TREES[tree], 'packages/core/kernel/host/fyd.ts')], {
+  const child = Bun.spawn(['setsid', ...(process.env.UT_CBIN === undefined ? [bunFor(tree), join(TREES[tree], 'packages/core/kernel/host/fyd.ts')] : [join(process.env.UT_CBIN, 'fyd')])], {
     cwd: TREES[tree],
     env: envFor(),
     stdin: 'ignore',
