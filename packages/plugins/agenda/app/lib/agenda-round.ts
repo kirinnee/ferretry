@@ -11,7 +11,7 @@ import { agendaCall, type AgendaCall, requestIdHeaders } from './agenda-call.ts'
 import { AGENDA_ANSWER, AGENDA_ONE } from './agenda-wire.ts';
 
 /** What the page draws of one agenda: the words and the current round's action. */
-export type AgendaRound = Pick<AgendaRead, 'id' | 'etag' | 'state' | 'action'> & {
+export type AgendaRound = Pick<AgendaRead, 'id' | 'etag' | 'state' | 'action' | 'request'> & {
   readonly answering?: true | undefined;
   readonly agenda: Pick<AgendaRead['agenda'], 'premise' | 'context' | 'whereWeAre' | 'links' | 'rounds'>;
 };

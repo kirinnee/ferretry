@@ -21,6 +21,7 @@ import {
   TOPICS_QUERY,
 } from '../../lib/places.ts';
 import { openRequest } from '../../shell.ts';
+import { Deck } from '../deck/deck.tsx';
 import { ClearAgentsControl } from '../agenda/clear-agents.tsx';
 import { InboxPlace } from './inbox-place.tsx';
 import { LogPlace } from './log-place.tsx';
@@ -50,6 +51,10 @@ export function PlacesPage({ runtime, place, onPlace, banner, onOpen, onOpenCard
   const { snapshot: facts, drop } = useTopicFacts(runtime.client, topics.list.rows, open.list.rows);
   const seen = useTopicSeen(daemon);
   const [filter, setFilter] = useState<InboxFilter>('needs');
+  /** The card deck, when one is open: the rows it sorts, taken once, and the place it covers. */
+  const [deck, setDeck] = useState<{ readonly rows: readonly AskRow[]; readonly place: 'Inbox' | 'Requests' } | null>(
+    null,
+  );
   const topicRows = new Map<string, AskRow>(topics.list.rows.map(row => [row.id, row]));
   const target = { daemonId: daemon, name: runtime.name, connection: runtime.connection };
   // The counts are the page's one read of the open asks: past its walk (more pages behind it) they are floors, and say so.
@@ -82,9 +87,28 @@ export function PlacesPage({ runtime, place, onPlace, banner, onOpen, onOpenCard
         <ClearAgentsControl port={runtime.clearPort} targets={[target]} />
       </header>
       {banner}
-      <PlacesNav counts={counts} cut={cut} onPlace={onPlace} place={place} />
-      {place === 'requests' ? <RequestsPlace onRequest={openRequestRow} open={open} /> : null}
-      {place === 'inbox'
+      <PlacesNav
+        counts={counts}
+        cut={cut}
+        onPlace={next => {
+          setDeck(null);
+          onPlace(next);
+        }}
+        place={place}
+      />
+      {deck !== null ? (
+        <Deck
+          onClose={() => setDeck(null)}
+          place={deck.place}
+          rows={open.list.rows}
+          runtime={runtime}
+          start={deck.rows}
+        />
+      ) : null}
+      {deck !== null ? null : place === 'requests' ? (
+        <RequestsPlace onRequest={openRequestRow} onSort={rows => setDeck({ rows, place: 'Requests' })} open={open} />
+      ) : null}
+      {deck === null && place === 'inbox'
         ? searchable(
             <InboxPlace
               filter={filter}
@@ -92,6 +116,7 @@ export function PlacesPage({ runtime, place, onPlace, banner, onOpen, onOpenCard
               cut={cut}
               onOpen={openAsk}
               onOpenTopic={openTopic}
+              onSort={rows => setDeck({ rows, place: 'Inbox' })}
               onStale={drop}
               open={open}
               runtime={runtime}
@@ -100,10 +125,10 @@ export function PlacesPage({ runtime, place, onPlace, banner, onOpen, onOpenCard
             />,
           )
         : null}
-      {place === 'topics'
+      {deck === null && place === 'topics'
         ? searchable(<TopicsPlace facts={facts} onOpen={openAsk} seen={seen} topics={topics} />)
         : null}
-      {place === 'log'
+      {deck === null && place === 'log'
         ? searchable(
             <LogPlace
               onOpen={(ask, ferret) => onOpen({ id: ask }, ferret)}

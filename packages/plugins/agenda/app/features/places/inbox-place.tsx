@@ -25,6 +25,7 @@ import {
 import type { TopicsSnapshot } from '../../lib/topic-index.ts';
 import { InboxRow } from './inbox-row.tsx';
 import { PlaceStatus } from './place-status.tsx';
+import { SortButton } from './sort-button.tsx';
 
 const EMPTY: Readonly<Record<InboxFilter, string>> = {
   needs: 'All done. Nothing needs an answer.',
@@ -44,6 +45,7 @@ export function InboxPlace({
   onOpen,
   onOpenTopic,
   onStale,
+  onSort,
 }: {
   readonly runtime: AgendaRuntime;
   readonly open: ShownAskList;
@@ -58,6 +60,8 @@ export function InboxPlace({
   readonly onOpenTopic: (topic: AskRow) => void;
   /** An answer was refused because the round changed: the row's button no longer stands for anything. */
   readonly onStale: (id: string) => void;
+  /** Opens the card deck over these rows (Needs an answer and Updates only; Later and Done are not waiting). */
+  readonly onSort: (rows: readonly AskRow[]) => void;
 }) {
   // Done is the only filter that reads the closed list: the others draw from the page's one open read.
   const closed = useAskList(runtime, CLOSED_QUERY, { names: false, enabled: filter === 'done' });
@@ -130,6 +134,9 @@ export function InboxPlace({
           </button>
         ))}
       </fieldset>
+      {filter === 'needs' || filter === 'updates' ? (
+        <SortButton onSort={() => onSort(rows)} rows={rows.length} />
+      ) : null}
       <PlaceStatus
         empty={EMPTY[filter]}
         list={showing.list}
