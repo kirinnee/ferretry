@@ -20,7 +20,18 @@
  */
 import { randomBytes } from 'node:crypto';
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { type Browser, type BrowserContext, type CDPSession, type Page, chromium } from 'playwright-core';
@@ -93,6 +104,17 @@ export interface StepApi {
   check(ok: boolean, note: string): boolean;
 }
 
+export interface RestartOptions {
+  /** 'term' (default: what a service manager's stop sends) or 'kill'. */
+  readonly mode?: 'term' | 'kill';
+  /**
+   * Replace the daemon binary the way the standalone updater does (docs/updating.md, "The standalone binary", step 5): the new
+   * file is written beside the live one as `.new`, the live one is hard-linked as `.previous`, then `.new` is renamed over it.
+   * Here the "new" release is the SAME build (copy of itself), which is what S12 asks for.
+   */
+  readonly swapBinary?: boolean;
+}
+
 export interface Rig {
   readonly build: BuildKind;
   /** The origin the app is served under for this build. */
@@ -104,7 +126,7 @@ export interface Rig {
   readonly log: (line: string) => void;
   startMachine(name: string, options?: { readonly extraFiles?: Record<string, string> }): Promise<Machine>;
   /** Ends the daemon by its own PID and starts the same binary over the same home again; the alias stays. */
-  restartMachine(machine: Machine): Promise<void>;
+  restartMachine(machine: Machine, options?: RestartOptions): Promise<void>;
   api(
     machine: Machine,
     method: string,
@@ -438,35 +460,54 @@ export async function startRig(options: RigOptions): Promise<Rig> {
   };
 
   /** The configuration that lets the daemon start a ferret: a login naming a made-up secret, a plain profile, a default runtime. */
-  const configureHarness = async (machine: Machine, extra: Record<string, string>): Promise<void> => {
-    const secret = `walk-${randomBytes(6).toString('hex')}`;
-    SENSITIVE.push(secret);
-    const put = async (path: string, text: string): Promise<void> => {
-      const r = await api(machine, 'PUT', '/v1/config/file', { path, text });
-      if (r.status >= 300)
-        throw new Error(`writing config ${path} answered ${r.status}: ${scrub(r.text.slice(0, 200))}`);
+  /**
+   * The harness files are written into the home BEFORE the first boot, as the talking ferret of the bad-network rig does: plugins are
+   * read at boot, and a restart right after an API write can interrupt the fleet apply that write started (it leaves a stale
+   * `fleet/.fy-fleet-apply.lock` and every launch is then refused: "its auto launch could not be checked").
+   */
+  const seedConfig = (home: string, extra: Record<string, string>): void => {
+    const put = (path: string, text: string): void => {
+      mkdirSync(dirname(join(home, 'config', path)), { recursive: true, mode: 0o700 });
+      writeFileSync(join(home, 'config', path), text, { mode: 0o600 });
     };
-    const stored = await api(machine, 'POST', '/v1/secrets', { name: 'WALK_STANDIN_TOKEN', value: secret });
-    if (stored.status >= 300) throw new Error(`storing the stand-in secret answered ${stored.status}`);
-    await put(
+    put(
       'plugins.yaml',
       'work: on\nplugins:\n  git-accounts: off\n  pulls: off\n  shells: off\n  ferretry-harness: off\n',
     );
-    await put('harness-claude-code.yaml', 'permissionMode: auto\nchannels: false\n');
-    await put(
+    put('harness-claude-code.yaml', 'permissionMode: auto\nchannels: false\n');
+    put(
       'logins/walk.yaml',
       'harness: claude-code\nstore: environment\nenv:\n  ANTHROPIC_AUTH_TOKEN: ${secret:WALK_STANDIN_TOKEN}\n',
     );
-    await put('profiles/plain.yaml', 'contents: []\n');
-    await put('runtimes/claude-default.yaml', 'login: walk\nprofile: plain\n');
-    await put('runtimes.yaml', 'defaultRuntime: claude-default\nautoResume: false\n');
-    for (const [path, text] of Object.entries(extra)) await put(path, text);
+    put('profiles/plain.yaml', 'contents: []\n');
+    put('runtimes/claude-default.yaml', 'login: walk\nprofile: plain\n');
+    put('runtimes.yaml', 'defaultRuntime: claude-default\nautoResume: false\n');
+    for (const [path, text] of Object.entries(extra)) put(path, text);
+  };
+
+  /** After the boot: the made-up secret the login names, the owner's confirm of the held login, and a wait until the runtime is startable. */
+  const configureHarness = async (machine: Machine): Promise<void> => {
+    const secret = `walk-${randomBytes(6).toString('hex')}`;
+    SENSITIVE.push(secret);
+    const stored = await api(machine, 'POST', '/v1/secrets', { name: 'WALK_STANDIN_TOKEN', value: secret });
+    if (stored.status >= 300) throw new Error(`storing the stand-in secret answered ${stored.status}`);
     const status = await api(machine, 'GET', '/v1/config/status');
     const pending = (JSON.parse(status.text) as { pending?: { path: string; etag: string }[] }).pending ?? [];
     for (const held of pending) {
       const confirmed = await api(machine, 'POST', '/v1/config/confirm', { path: held.path, etag: held.etag });
       log(`confirm held ${held.path}: ${confirmed.status}`);
     }
+    // the confirm starts a fleet apply: wait until the runtime is listed (never restart before then)
+    const listed = await rig.waitFor(
+      'the runtime claude-default to be listed',
+      async () => {
+        const r2 = await fy(machine, ['runtimes']);
+        return r2.code === 0 && r2.out.includes('claude-default');
+      },
+      60_000,
+      1000,
+    );
+    log(`runtime claude-default listed: ${listed}`);
   };
 
   const rig: Rig = {
@@ -513,14 +554,13 @@ export async function startRig(options: RigOptions): Promise<Rig> {
         env,
       };
       writeFileSync(machine.logFile, '');
+      seedConfig(home, opts?.extraFiles ?? {});
       await bootDaemon(machine);
       const identity = JSON.parse((await api(machine, 'GET', '/v1/pair/identity')).text) as { daemonId: string };
       machine.daemonId = identity.daemonId;
       const named = await api(machine, 'PUT', '/v1/config/file', { path: 'host.yaml', text: `name: ${name}\n` });
       log(`naming ${name}: ${named.status}`);
-      await configureHarness(machine, opts?.extraFiles ?? {});
-      // plugins are read at boot: the plugin list written above counts only after one restart (a daemon with git-accounts on and no GitHub client refuses every ferret launch)
-      await rig.restartMachine(machine);
+      await configureHarness(machine);
       front(machine);
       machines.push(machine);
       log(
@@ -529,15 +569,31 @@ export async function startRig(options: RigOptions): Promise<Rig> {
       return machine;
     },
 
-    async restartMachine(machine) {
+    async restartMachine(machine, opts) {
       const old = machine.child;
+      const t0 = Date.now();
+      if (opts?.swapBinary === true) {
+        copyFileSync(fydBin, `${fydBin}.new`);
+        chmodSync(`${fydBin}.new`, 0o755);
+        try {
+          unlinkSync(`${fydBin}.previous`);
+        } catch {
+          /* none yet */
+        }
+        linkSync(fydBin, `${fydBin}.previous`);
+        renameSync(`${fydBin}.new`, fydBin);
+        log(`binary swapped (new -> live, live kept as .previous)`);
+      }
       if (old.pid !== undefined && old.exitCode === null) {
-        process.kill(old.pid, 'SIGTERM');
+        process.kill(old.pid, opts?.mode === 'kill' ? 'SIGKILL' : 'SIGTERM');
         for (let i = 0; i < 100 && old.exitCode === null; i += 1) await sleep(200);
         if (old.exitCode === null) process.kill(old.pid, 'SIGKILL');
       }
+      const down = Date.now();
       await bootDaemon(machine);
-      log(`machine ${machine.name} restarted on ${machine.url} (pid ${machine.child.pid})`);
+      log(
+        `machine ${machine.name} restarted (${opts?.mode ?? 'term'}${opts?.swapBinary ? ', binary swapped' : ''}) on ${machine.url} (pid ${machine.child.pid}); stop took ${down - t0} ms, boot to ready ${Date.now() - down} ms`,
+      );
     },
 
     async openApp(machine, view) {
@@ -837,7 +893,6 @@ export async function startRig(options: RigOptions): Promise<Rig> {
     if (await notNow.isVisible().catch(() => false)) await notNow.click({ timeout: 3000 }).catch(() => undefined);
   };
 
-  void copyFileSync;
   return rig;
 }
 
