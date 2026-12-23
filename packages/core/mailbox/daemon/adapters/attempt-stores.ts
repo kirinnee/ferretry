@@ -14,12 +14,23 @@ interface Handle {
 /** The failure in its own words: the text a log line or a refusal keeps, so a reader can tell which step failed. */
 const causeText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+/** An open that failed at one named step. The step, not the text, is what a repeat is recognised by: a text can name a temp file. */
+class OpenFailure extends Error {
+  constructor(
+    readonly step: string,
+    message: string,
+    options?: { readonly cause: unknown },
+  ) {
+    super(message, options);
+  }
+}
+
 /** Runs one step of opening a ledger; a failure keeps its own text and says which step it was. */
 const step = async <T>(what: string, work: () => Promise<T>): Promise<T> => {
   try {
     return await work();
   } catch (error) {
-    throw new Error(`${what}: ${causeText(error)}`, { cause: error });
+    throw new OpenFailure(what, `${what}: ${causeText(error)}`, { cause: error });
   }
 };
 
@@ -30,7 +41,7 @@ const live = (handle: Handle): void => {
 /** One store per ferret: a second reader must never compact a stale snapshot over a live writer. */
 export class AttemptStores {
   private readonly handles = new Map<string, Handle>();
-  /** One line per ferret AND cause: a second, different failure is still said, a repeat of the same one is not. */
+  /** One line per ferret AND step: a failure at another step is still said, a repeat at the same step is not. */
   private readonly warned = new Set<string>();
   private cleanup: Promise<void> | undefined;
 
@@ -62,7 +73,7 @@ export class AttemptStores {
     void handle.store.catch((error: unknown) => {
       if (this.handles.get(ferret) === handle) this.handles.delete(ferret);
       const cause = causeText(error);
-      const said = `${ferret}\n${cause}`;
+      const said = `${ferret}\n${error instanceof OpenFailure ? error.step : 'other'}`;
       if (!this.warned.has(said)) {
         this.warned.add(said);
         try {
@@ -142,8 +153,8 @@ export class AttemptStores {
 
   private async load(ferret: string, handle: Handle): Promise<AttemptStateStore> {
     const purged = await this.deps.purgeDone(ferret);
-    if (purged === undefined) throw new Error('its purge status is not known yet');
-    if (purged) throw new Error('the ferret is purged');
+    if (purged === undefined) throw new OpenFailure('purge status', 'its purge status is not known yet');
+    if (purged) throw new OpenFailure('purged', 'the ferret is purged');
     live(handle);
     // A failed creation flush may have left a readable name. Establish its durability once per checked open before
     // any prepared/handed attempt can reach the executor. A failure evicts this promise and the next send retries.
@@ -166,9 +177,10 @@ export class AttemptStores {
         ...(whole.tornTail === true ? { tornTail: true as const } : {}),
       });
     }
-    if (!read.ok) throw new Error(`the attempt ledger could not be read: ${read.error.sentence}`);
+    if (!read.ok) throw new OpenFailure('read', `the attempt ledger could not be read: ${read.error.sentence}`);
     if (read.value !== undefined && read.value.unreadable - Number(read.value.tornTail === true) !== 0)
-      throw new Error(
+      throw new OpenFailure(
+        'unreadable records',
         `the attempt ledger has ${read.value.unreadable - Number(read.value.tornTail === true)} unreadable records`,
       );
     live(handle);
@@ -194,16 +206,20 @@ export class AttemptStores {
       append: (file, entry, name) => writeChecked(async () => await this.deps.state.append(file, entry, name)),
       write: (file, value, name) => writeChecked(async () => await this.deps.state.write(file, value, name)),
     };
-    const store = await AttemptStateStore.open(
-      state,
-      ferret,
-      this.deps.projectionChanged === undefined
-        ? {}
-        : {
-            trackProjection: true,
-            changed: () => this.deps.projectionChanged?.(ferret),
-          },
-      read.value?.records ?? [],
+    const store = await step(
+      'its file could not be tidied at open',
+      async () =>
+        await AttemptStateStore.open(
+          state,
+          ferret,
+          this.deps.projectionChanged === undefined
+            ? {}
+            : {
+                trackProjection: true,
+                changed: () => this.deps.projectionChanged?.(ferret),
+              },
+          read.value?.records ?? [],
+        ),
     );
     live(handle);
     return store;

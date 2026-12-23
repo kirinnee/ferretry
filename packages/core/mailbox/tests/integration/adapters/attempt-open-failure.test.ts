@@ -30,7 +30,7 @@ const handed: SendEntry = {
 /** One ledger over one disk that stays; `faults` says which step fails right now. */
 function world() {
   const disk = createMemoryHostFs();
-  const faults = { purge: 'known' as 'known' | 'unknown' | 'done', read: false, durable: false };
+  const faults = { purge: 'known' as 'known' | 'unknown' | 'done', read: false, durable: false, salt: '' };
   const warnings: string[] = [];
   const state = createStatePort({
     home,
@@ -39,7 +39,7 @@ function world() {
     fs: {
       ...disk,
       readTail: async (...args) => {
-        if (faults.read) throw new Error('invented read failure');
+        if (faults.read) throw new Error(`invented read failure${faults.salt}`);
         return await disk.readTail(...args);
       },
       makeDurable: async (...args) => {
@@ -60,7 +60,7 @@ function world() {
   return { faults, warnings, restart };
 }
 
-test('a ledger that could not be opened says which step failed, once for each cause', async () => {
+test('a ledger that could not be opened says which step failed, once for each step', async () => {
   const w = world();
   const stores = w.restart();
   w.faults.purge = 'unknown';
@@ -74,6 +74,9 @@ test('a ledger that could not be opened says which step failed, once for each ca
   w.faults.durable = false;
   w.faults.read = true;
   await expect(stores.open('a')).rejects.toThrow('invented read failure');
+  // The same step failing again with other words (a temp file name, say) is a repeat, not a new line.
+  w.faults.salt = ' of temp file 2';
+  await expect(stores.open('a')).rejects.toThrow('invented read failure of temp file 2');
   expect(w.warnings).toEqual([
     'the attempt ledger for a could not be read (its purge status is not known yet); its Tail sends and purge stay closed',
     'the attempt ledger for a could not be read (the ferret is purged); its Tail sends and purge stay closed',
