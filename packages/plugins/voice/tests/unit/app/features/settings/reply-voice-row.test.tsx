@@ -81,7 +81,7 @@ describe('Voice mode settings with a stored ElevenLabs key', () => {
         asked.push(path);
         if (path.startsWith('/v1/config/file?'))
           return schema.parse({ text: 'replyVoice:\n  provider: elevenlabs\n', etag: 'one' });
-        if (path.split('?')[0] in answers) return schema.parse(answers[path.split('?')[0] as string]);
+        if (path.split('?')[0] in answers) return schema.parse(answers[path.split('?')[0] ?? '']);
         throw new Error('not in this fake');
       },
     };
@@ -131,7 +131,7 @@ describe('Voice mode settings: what the reply voice row says is in use', () => {
     const client = {
       request: async (path: string, schema: { parse: (value: unknown) => unknown }) => {
         if (path.startsWith('/v1/config/file?')) return schema.parse({ text: fileText, etag: 'one' });
-        if (path.split('?')[0] in answers) return schema.parse(answers[path.split('?')[0] as string]);
+        if (path.split('?')[0] in answers) return schema.parse(answers[path.split('?')[0] ?? '']);
         throw new Error('not in this fake');
       },
     };

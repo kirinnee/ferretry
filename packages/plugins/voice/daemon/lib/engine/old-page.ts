@@ -10,7 +10,7 @@ import type { ReplyVoiceView, VoiceEngineView, VoiceFailure, VoiceRuntime } from
 import { VOICE_DETAIL_QUERY } from '../../../contract/index.ts';
 
 /** Whether the caller asked for the fields an older page does not know. */
-export const wantsDetail = (call: CallContext): boolean => call.request.query.get(VOICE_DETAIL_QUERY)?.[0] === '1';
+const wantsDetail = (call: CallContext): boolean => call.request.query.get(VOICE_DETAIL_QUERY)?.[0] === '1';
 
 const plainRuntime = ({ detail: _detail, ...rest }: VoiceRuntime): Omit<VoiceRuntime, 'detail'> => rest;
 const plainFailure = ({ detail: _detail, ...rest }: VoiceFailure): Omit<VoiceFailure, 'detail'> => rest;
