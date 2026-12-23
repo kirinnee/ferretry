@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { statfsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -438,6 +438,14 @@ describe(`the conversation index on a ${String(FILES)}-file synthetic store`, ()
 
   test('2. idle: five untitled running ferrets, and only the 5 s title sweep', async () => {
     const w = world as World;
+    // Claude Code writes its own `ai-title` into each running ferret's transcript BEFORE the window: only the title sweep, reading
+    // through the `reading` door, can carry it to the ferret. A sweep that reads nothing leaves all five on their first title.
+    const swept = (i: number): string => `swept title ${String(i)}`;
+    for (let i = 0; i < w.ferretIds.length; i += 1)
+      await appendFile(
+        join(w.store.claudeHome, `projects/-work-a/${idOf(8_000_000 + i)}.jsonl`),
+        `${JSON.stringify({ type: 'ai-title', aiTitle: swept(i), sessionId: idOf(8_000_000 + i) })}\n`,
+      );
     const { measured } = await measure(async () => await hold(SECONDS * 1000), {
       probes: [w.ferretsProbe],
       counters: [w.kernelCalls, w.adapterCalls],
@@ -448,9 +456,14 @@ describe(`the conversation index on a ${String(FILES)}-file synthetic store`, ()
       measured,
     );
     expectGates({ idle: measured });
-    // the sweep must have READ: a title adopted on the running ferrets proves the gates above measured a working sweep
-    const titled = await Promise.all(w.ferretIds.map(async id => (await w.ferrets.get(id as FerretId))?.title));
-    expect(titled.filter(title => title !== undefined && title !== '').length).toBeGreaterThan(0);
+    // the sweep must have READ: exactly the title written above stands on all five, so an idle sweep can never be green
+    const shown = await Promise.all(
+      w.ferretIds.map(async id => {
+        const held = await w.ferrets.get(id as FerretId);
+        return { title: held?.title, titleSource: held?.titleSource };
+      }),
+    );
+    expect(shown).toEqual(w.ferretIds.map((_, i) => ({ title: swept(i), titleSource: 'auto' })));
   });
 
   test('3. a listing every 5 s', async () => {

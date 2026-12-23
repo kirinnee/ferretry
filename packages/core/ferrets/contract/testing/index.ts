@@ -1076,15 +1076,20 @@ export class FakeFerrets implements FerretsApi {
       ? undefined
       : { model: found.model, ...(found.effort === undefined ? {} : { effort: found.effort }) };
   }
-  /** An exact id, else the one ferret holding the name (case-insensitive, a leading `:` dropped); two holders are ambiguous. */
+  /**
+   * An exact id (live or archived), else the one ferret holding the name (case-insensitive, a leading `:` dropped); two holders
+   * are ambiguous. A live holder wins over an archived one; archived holders count only when no live ferret has the name.
+   */
   async resolve(reference: string): Promise<FerretAddress> {
     const exact = reference.trim();
     if (this.#ferrets.has(exact as FerretId) || this.#archived.has(exact as FerretId))
       return { kind: 'ferret', id: exact as FerretId };
     const name = exact.replace(/^:/u, '').toLowerCase();
-    const holders = [...this.#ferrets.values(), ...this.#archived.values()].filter(
-      f => name !== '' && f.name.toLowerCase() === name,
-    );
+    const named = (all: Iterable<FerretSummary>): FerretSummary[] =>
+      [...all].filter(f => name !== '' && f.name.toLowerCase() === name);
+    // a live ferret wins over an archived one of the same name: the archived ones answer only when no live one holds it
+    const live = named(this.#ferrets.values());
+    const holders = live.length > 0 ? live : named(this.#archived.values());
     const [only] = holders;
     if (only === undefined) return { kind: 'unknown' };
     if (holders.length === 1) return { kind: 'ferret', id: only.id };

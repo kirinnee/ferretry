@@ -74,6 +74,18 @@ describe('FakeFerrets is as strict about an archived ferret as Ferrets is', () =
     expect(await fake.resolve(`:${A}`)).toEqual({ kind: 'ferret', id: A });
   });
 
+  test('resolve by name: a live ferret wins over an archived one of the same name; two live ones stay ambiguous', async () => {
+    const fake = world();
+    fake.add({ id: ferretId('old-1'), name: 'twin' });
+    fake.archive(ferretId('old-1'));
+    expect(await fake.resolve('twin')).toEqual({ kind: 'ferret', id: ferretId('old-1') });
+    fake.add({ id: ferretId('new-1'), name: 'twin' });
+    expect(await fake.resolve('twin')).toEqual({ kind: 'ferret', id: ferretId('new-1') });
+    expect(await fake.resolve('old-1')).toEqual({ kind: 'ferret', id: ferretId('old-1') });
+    fake.add({ id: ferretId('new-2'), name: 'twin' });
+    expect((await fake.resolve('twin')).kind).toBe('ambiguous');
+  });
+
   test('harness on an unknown ferret answers undefined for a ferret caller too, as the real one does', async () => {
     const fake = world();
     expect(await fake.harness(ferretId('nobody'), A)).toBeUndefined();
