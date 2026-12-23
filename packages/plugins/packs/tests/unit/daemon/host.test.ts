@@ -128,6 +128,21 @@ describe('the start.decide and launch.parts decisions', () => {
     );
     expect(off).toEqual({ FY_PACK: '0' });
   });
+  test('a routing line that cannot be worked out drops only the line: Pack mode stays on, and the log says so', async () => {
+    const said: string[] = [];
+
+    const env = await launchEnvironment(
+      { ...DEFAULT_PACK_CONFIG, enabled: true },
+      { eligible: true, ownSwitch: undefined, depth: 0 },
+      async () => {
+        throw new Error('no catalog');
+      },
+      message => said.push(message),
+    );
+
+    expect(env).toEqual({ FY_PACK: '1', FY_PACK_ROUTING_FAILED: '1' });
+    expect(said).toHaveLength(1);
+  });
 });
 
 describe('packs on the test host', () => {
