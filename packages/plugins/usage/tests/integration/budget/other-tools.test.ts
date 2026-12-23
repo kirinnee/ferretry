@@ -314,3 +314,38 @@ test('a ferret’s usage report is read once a minute however many readers ask, 
     await w.h.stop();
   }
 }, 120_000);
+
+// READ TO ITS END and EXACT are two different things: a cache write with no split is priced as the cheaper one, so the amount is a
+// floor ("at least") for good, but the ferret is FINISHED: after its stop it is read once to its end, and never asked for again.
+test('a STOPPED ferret with a cache write is read to its end once, then never again, and its amount stays "at least"', async () => {
+  const w = await boot([
+    {
+      id: 'done',
+      state: 'stopped',
+      turns: [
+        { ...turn(1), cacheWriteTokens: 1_000_000 },
+        { ...turn(2), cacheWriteTokens: 1_000_000 },
+      ],
+    },
+  ]);
+  try {
+    let reads = 0;
+    const real = w.fake.turnUsage.bind(w.fake);
+    Object.assign(w.fake, {
+      turnUsage: async (ferret: FerretId, since?: TurnUsage['at']) => {
+        reads += 1;
+        return await real(ferret, since);
+      },
+    });
+    // The first ticks read it to its end after the stop.
+    await tick(w, 6, 600_000);
+    reads = 0;
+    // Five hours more: nothing asked for again, and the amount is still a floor.
+    const spent = await tick(w, 30, 600_000);
+    expect(reads).toBe(0);
+    expect(spent).toBeCloseTo(2 * 18.75, 2);
+    expect((await w.standing())?.budget.partial).toBe(true);
+  } finally {
+    await w.h.stop();
+  }
+}, 120_000);
