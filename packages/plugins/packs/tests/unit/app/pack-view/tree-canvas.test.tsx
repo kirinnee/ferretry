@@ -214,8 +214,10 @@ describe('the canvas', () => {
   });
   it('wraps the page’s own card in the 256 × 100 box', async () => {
     view = await mount(canvas());
-    const style = parts(view).card('f-tobi').style;
-    expect([style.width, style.height]).toEqual(['256px', '100px']);
+    const here = parts(view).card('f-mara').style;
+    expect([here.width, here.height]).toEqual(['256px', '100px']);
+    // A card stepped in one level ends at the same right edge, so it is one indent narrower.
+    expect(parts(view).card('f-tobi').style.width).toBe('224px');
   });
 });
 
@@ -513,18 +515,20 @@ describe('a narrow canvas and a touch screen', () => {
         : original.call(this);
     };
   };
-  it('draws the tree downwards under 640 px, and across from there', async () => {
+  it('draws one column under 560 px, and a grid of columns from there', async () => {
     widthOf(390);
     view = await mount(canvas());
     const top = (id: string) => Number.parseFloat(parts(view as Mounted).card(id).style.top);
     const left = (id: string) => Number.parseFloat(parts(view as Mounted).card(id).style.left);
     expect(top('f-tobi')).toBeGreaterThan(top('f-mara'));
-    expect(left('f-tobi')).toBe(left('f-mara') + 24);
+    expect(left('f-tobi')).toBe(left('f-mara') + 32);
     await view.unmount();
     widthOf(900);
     view = await mount(canvas());
-    expect(top('f-tobi')).toBe(top('f-mara'));
-    expect(left('f-tobi')).toBeGreaterThan(left('f-mara') + 240);
+    expect(top('f-tobi')).toBeGreaterThan(top('f-mara'));
+    expect(top('f-tobi')).toBe(top('f-odo'));
+    expect(left('f-odo')).toBeGreaterThan(left('f-tobi') + 240);
+    expect(parts(view).surface.getAttribute('data-columns')).toBe('2');
   });
   it('says "Pinch to zoom" for a finger even when the media query reports a mouse', async () => {
     (window as unknown as { matchMedia: unknown }).matchMedia = () => ({ matches: false });
