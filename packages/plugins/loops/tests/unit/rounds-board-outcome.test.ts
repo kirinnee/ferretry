@@ -156,7 +156,9 @@ describe('a breaker trip is applied to the Board once, whatever is delivered aga
     expect(lost).toBe(false);
     expect(await stage()).toBe('work');
     expect(world.store.cards.get('F12' as never)?.work.ownerHold).toBeUndefined();
-    expect(world.store.cards.get('F12' as never)?.history.filter(event => event.type === 'staged')).toHaveLength(1);
+    // Two moves, never three: the trip stalled it once, the owner freed it, and the late delivery did not stall it again.
+    const moves = world.store.cards.get('F12' as never)?.history.filter(event => event.type === 'staged') ?? [];
+    expect(moves.map(event => ('to' in event ? event.to : undefined))).toEqual(['stalled', 'work']);
     expect(run.fakes.sent.filter(each => each.sendId.endsWith(':trip'))).toHaveLength(1);
   });
 
