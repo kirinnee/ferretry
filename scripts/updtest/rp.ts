@@ -318,16 +318,21 @@ if (ROWS.includes('p')) {
     const p0 = Date.now();
     let pane: { sock: string; target: string } | undefined;
     const line: string[] = [];
+    const snaps: string[] = [];
+    let lastSnap = '';
     let questionAt = -1;
-    for (let t = 0; t <= holdS; t += 2) {
+    for (let t = 0; t <= holdS; t += t < 12 ? 1 : 2) {
       while (Date.now() - p0 < t * 1000) await sleep(100);
       pane ??= paneOf(id);
       const s = pane === undefined ? '' : shot(pane);
       const q = /Would you like to run|Yes, proceed|\(y\)|approve|Allow/i.test(s) && !/Ask Codex to do anything/.test(s.split('\n').slice(-6).join('\n'));
       if (q && questionAt < 0) questionAt = t;
+      const sn = s.split('\n').slice(-22).join(' / ').replace(/\s+/g, ' ').trim();
+      if (sn !== lastSnap && snaps.length < 6) { lastSnap = sn; snaps.push(`@${t}s: ${sn.slice(0, 900)}`); }
       const st = await call('GET', `/v1/ferrets/${id}`);
-      if (t % 10 === 0 || t === holdS || (q && questionAt === t)) line.push(`${t}s state=${String(st.json?.state)} question=${q} marker=${existsSync(marker)} reports=[${minePerm(id)}]`);
+      if (t % 10 === 0 || t < 12 || t === holdS || (q && questionAt === t)) line.push(`${t}s state=${String(st.json?.state)} question=${q} marker=${existsSync(marker)} reports=[${minePerm(id)}]`);
     }
+    for (const sn of snaps) out(`  [${label}] pane ${sn}`);
     out(`  [${label}] mode ${mode}: timeline ${line.join(' | ')}`);
     if (pane !== undefined) out(`  [${label}] pane tail at ${holdS}s: ${shot(pane).split('\n').slice(-12).join(' / ').replace(/\s+/g, ' ').slice(0, 520)}`);
     if (answer !== 'none' && pane !== undefined) {
