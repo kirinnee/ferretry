@@ -1939,7 +1939,11 @@ async function s21(rig: Rig, w: World): Promise<void> {
                 .catch(() => ''),
             );
             const bad = /can.t read what .* offers|session on it failed|plugin list could not be read/iu.test(text);
-            const good = /this machine is set up|connection|ferret checks|spend today|new ferret/iu.test(text) && !bad;
+            // drawn = the first page's own words (set up or not: "Get this machine ready", "This machine is set up", the sidebar's "New ferret"), and no error sentence
+            const good =
+              /get this machine ready|this machine is set up|connection|ferret checks|spend today|new ferret|skip for now/iu.test(
+                text,
+              ) && !bad;
             const now = Date.now();
             if (bad && errSince === 0) errSince = now;
             if (!bad && errSince !== 0) {
