@@ -1,7 +1,9 @@
 import type { AppComponent, PanelProps, PluginClient, RendererProps, SettingsProps } from '@ferretry/kernel/manifest';
 import { implementApp } from '@ferretry/kernel/manifest';
+import { provideToShell } from '@ferretry/app';
 import manifest from '../manifest.ts';
 import { lazyComponent } from './lazy.ts';
+import { referenceProofHooks } from './reference-proof-hooks.ts';
 
 type Surfaces = {
   readonly panels: Record<string, AppComponent<PanelProps>>;
@@ -19,7 +21,7 @@ const loadSurfaces = (): Promise<Record<string, unknown>> => import(`./views/${'
  * Skills' app half: the Skills tab of a ferret's context, the Settings inventory, and the `/name` / `$name` reference
  * renderers. Every surface reads and writes through the one generated client by route key.
  */
-export default implementApp(manifest, {
+const half = implementApp(manifest, {
   build: ({ client }) => {
     let surfaces: Promise<Surfaces> | undefined;
     const surfacesOf = (): Promise<Surfaces> => {
@@ -41,3 +43,5 @@ export default implementApp(manifest, {
     };
   },
 });
+
+export default provideToShell(half, { hooks: referenceProofHooks });

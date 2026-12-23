@@ -47,6 +47,14 @@ const endedOn =
       if (event.change === 'closed' && event.ferret === scope.sessionId) listener(event.terminal);
     });
 
+/** A shell of THIS ferret opened (a person, a ferret or the CLI made it): the daemon's `terminals.changed` event, change `opened`. */
+const openedOn =
+  (client: PluginClient): NonNullable<TerminalDeckDependencies['onTerminalOpened']> =>
+  (_daemon, scope, listener) =>
+    client.subscribe(TerminalChanged, event => {
+      if (event.change === 'opened' && event.ferret === scope.sessionId) listener(event.terminal);
+    });
+
 /** Today's deck dependencies, over the shell client. */
 export const pluginTerminalDeckDependencies = (
   client: PluginClient,
@@ -59,6 +67,7 @@ export const pluginTerminalDeckDependencies = (
   attach: async (_daemon, scope, terminalId, handlers) =>
     openPluginStream(client, scope.sessionId, TerminalIdSchema.parse(terminalId), handlers),
   onTerminalEnded: endedOn(client),
+  onTerminalOpened: openedOn(client),
   ...(client.feed === undefined ? {} : { onRecovered: recoveredOn(client.feed) }),
   ...host,
 });
