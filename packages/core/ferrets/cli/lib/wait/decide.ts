@@ -24,6 +24,21 @@ export function helpRequest(events: readonly FyEvent[]): string | undefined {
   return words ?? 'the ferret asked for help';
 }
 
+/**
+ * THE GAP BETWEEN STOPPED AND FINISHED. A `signal done` stops the ferret first (its cause is written `completed`) and saves
+ * `finishedAt` a moment later, so a poll that lands between the two sees a stop with no finishedAt, which reads as a ferret that
+ * ended without saying it was done. A stop whose own cause says `completed` is the done still being written: the wait looks
+ * again soon, silently, for at most `GAP_BOUND_MS` from the first such look, and never past the caller's own deadline. A stop
+ * with any other cause, or none, is not that, and answers at once.
+ */
+export const GAP_BOUND_MS = 15_000;
+/** How soon the wait looks again while it is in the gap. */
+export const GAP_LOOK_MS = 300;
+
+/** Whether the ferret is in the gap: stopped by its own done, whose finishedAt is not saved yet. */
+export const doneBeingWritten = (ferret: FerretSummary): boolean =>
+  ferret.state === 'stopped' && ferret.finishedAt === undefined && ferret.cause?.kind === 'completed';
+
 /** Everything a poll knows. */
 export interface WaitObservation {
   readonly ferret: FerretSummary;
@@ -31,6 +46,8 @@ export interface WaitObservation {
   readonly marker?: { readonly path: string; readonly present: boolean };
   /** Whether the caller's own deadline has passed. */
   readonly expired: boolean;
+  /** Whether the wait has already looked at the gap for `GAP_BOUND_MS`: after that a gap is a stop that never said done. */
+  readonly gapOver?: boolean;
   /** What the ferret asked of a person since this wait began (`signal help`), when it did. */
   readonly request?: string;
 }
@@ -99,6 +116,7 @@ export function decideWait(
   notices: WaitNotices,
 ): { readonly outcome: WaitOutcome; readonly notices: WaitNotices } {
   const { ferret, marker, expired, request } = observation;
+  const closing = doneBeingWritten(ferret) && observation.gapOver !== true;
   const { state } = ferret;
   const finished = state === 'stopped' && ferret.finishedAt !== undefined;
   const died = state === 'stopped' && !finished;
@@ -117,6 +135,7 @@ export function decideWait(
 
   if (marker !== undefined) {
     if (marker.present) return { outcome: { kind: 'settled', reason: 'marker' }, notices };
+    if (closing) return expired ? { outcome: { kind: 'timed-out', state }, notices } : keep();
     if (died) return { outcome: { kind: 'ended', state, marker: marker.path }, notices };
     if (request !== undefined) return { outcome: { kind: 'needs-human', state, request }, notices };
     if (expired) return { outcome: { kind: 'timed-out', state }, notices };
@@ -128,6 +147,7 @@ export function decideWait(
   }
 
   if (finished) return { outcome: { kind: 'settled', reason: 'completed' }, notices };
+  if (closing) return expired ? { outcome: { kind: 'timed-out', state }, notices } : keep();
   if (died) return { outcome: { kind: 'ended', state }, notices };
   if (request !== undefined) return { outcome: { kind: 'needs-human', state, request }, notices };
   if (expired) return { outcome: { kind: 'timed-out', state }, notices };

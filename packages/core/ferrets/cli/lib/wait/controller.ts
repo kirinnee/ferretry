@@ -2,6 +2,9 @@ import type { FerretResultRead, FerretSummary, FyEvent } from '../../../contract
 import { SessionCommandError } from '../session/errors.ts';
 import {
   decideWait,
+  doneBeingWritten,
+  GAP_BOUND_MS,
+  GAP_LOOK_MS,
   type EndedWait,
   helpRequest,
   renderWaitOutcome,
@@ -150,6 +153,8 @@ export class WaitController {
     let rung = 0;
     let notices: WaitNotices = { missingMarker: false, declaredWait: false, idle: false };
     let last: FerretSummary | undefined;
+    // When the wait first saw the gap between a done's stop and its finishedAt (`doneBeingWritten`); `undefined` outside it.
+    let gapSince: number | undefined;
     // The journal sequence this wait has read to, taken at invocation BEFORE the first summary read: a request raised
     // before the wait began was seen by whoever started it, and one raised after is never skipped. `undefined` only
     // when the journal could not be read then; the first read that succeeds takes the baseline instead.
@@ -186,6 +191,9 @@ export class WaitController {
         return;
       }
       if (last !== undefined && moved(last, ferret)) rung = 0;
+      const inGap = doneBeingWritten(ferret);
+      gapSince = inGap ? (gapSince ?? this.ports.nowMs()) : undefined;
+      const gapOver = gapSince !== undefined && this.ports.nowMs() - gapSince >= GAP_BOUND_MS;
       last = ferret;
       let request: string | undefined;
       if (ferret.state !== 'stopped') {
@@ -205,6 +213,7 @@ export class WaitController {
             ? {}
             : { marker: { path: options.untilMarker, present: await this.ports.markerExists(options.untilMarker) } }),
           expired: passed(),
+          ...(gapOver ? { gapOver: true } : {}),
         },
         notices,
       );
@@ -214,8 +223,9 @@ export class WaitController {
         return;
       }
       if (decision.outcome.note !== undefined) this.out.error(`${this.binaryName} wait: ${decision.outcome.note}`);
-      const intervalMs = fixedMs ?? pollDelayMs(rung);
-      rung += 1;
+      // In the gap the next look is soon, whatever the ladder or `--interval` say: the done is being written right now.
+      const intervalMs = inGap ? GAP_LOOK_MS : (fixedMs ?? pollDelayMs(rung));
+      if (!inGap) rung += 1;
       await this.ports.sleep(
         Math.min(intervalMs, deadlineMs === undefined ? intervalMs : Math.max(0, deadlineMs - this.ports.nowMs())),
       );
