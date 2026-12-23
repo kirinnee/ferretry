@@ -231,6 +231,20 @@ describe('the browser end of the voice stream', () => {
     expect(told(6)).toEqual(['unmuted', 'none']);
   });
 
+  test('a Mute pressed by what hears a unit rides the next unit: it is not taken for the one just sent', async () => {
+    const r = rig();
+    r.listeners().onOpen?.();
+    await Promise.resolve();
+    let pressed = false;
+    r.handle.onHearing(hearing => {
+      if (hearing !== 'open' || pressed) return;
+      pressed = true;
+      r.handle.setMuted(true);
+    });
+    for (let unit = 0; unit < 3; unit += 1) r.pcm(500);
+    expect(r.sent.slice(1).map(frame => sentUnit(frame as Uint8Array).control)).toEqual(['none', 'muted', 'none']);
+  });
+
   test('the microphone is told each mute edge, because it is the one that makes silence where it captures', async () => {
     const r = rig();
     r.listeners().onOpen?.();

@@ -122,6 +122,7 @@ export function browserMic(
     const answer = granted ?? (await environment.getUserMedia(CAPTURE));
     if (wanted === generation) {
       granted = answer;
+      switchTracks();
       return true;
     }
     // Stopped while the browser was still asking: the capture it now hands over is released before anything is built on it.
@@ -206,7 +207,8 @@ export function browserMic(
    * busy computer can hold sound there for long) is silence already. It says nothing to {@link watchTracks}: that is the system's own mute.
    */
   const switchTracks = (): void => {
-    for (const track of stream?.getTracks() ?? []) track.enabled = !muted;
+    // The one granted for a call that is still starting too.
+    for (const capture of [stream, granted]) for (const track of capture?.getTracks() ?? []) track.enabled = !muted;
   };
   const pause = (): void => {
     if (paused) return;
@@ -413,16 +415,22 @@ export function browserMic(
         // Zeros stand in for a muted block, so the unit cadence goes on and no muted sample is ever buffered or interpolated.
         lastBlockAt = environment.now();
         const raw = event.inputBuffer.getChannelData(0);
-        // How much of the block is zeros: all of it while muted, its first samples where the Unmute was a moment ago.
-        const cut = muted ? raw.length : Math.min(raw.length, Math.ceil(blank * rate - 1e-6));
+        // How much of the block is zeros: all of it while muted or paused (a block may come between the system's pause and the panel's
+        // Mute), its first samples where the Unmute was a moment ago.
+        const cut = muted || paused ? raw.length : Math.min(raw.length, Math.ceil(blank * rate - 1e-6));
         blank = Math.max(0, blank - raw.length / rate);
         const mutedAtCapture = cut === raw.length;
         const heardAtCapture = heardNow();
         const placeAtCapture = placeNow();
         const resampled = resample(cut === 0 ? raw : Float32Array.from(raw).fill(0, 0, cut));
-        // A muted or blanked block is zeros and stays so: it is never cancelled, never encoded as sound.
+        // A muted block is zeros and stays so: it is never cancelled, never encoded as sound.
         const cancelled = mutedAtCapture ? undefined : echo?.cancel(resampled, captureContext, event.playbackTime);
-        const fresh = cancelled?.out ?? resampled;
+        let fresh = cancelled?.out ?? resampled;
+        if (cut > 0 && cancelled !== undefined) {
+          // A block blanked in part is cancelled for the sound it holds; its zeros stay zeros, whatever the canceller made of them.
+          const sound = resampled.findIndex(sample => sample !== 0);
+          fresh = Float32Array.from(fresh).fill(0, 0, sound === -1 ? undefined : sound);
+        }
         const blockEcho = cancelled?.echo ?? 0;
         const joined = new Float32Array(queue.length + fresh.length);
         joined.set(queue, 0);

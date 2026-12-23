@@ -435,6 +435,8 @@ export function openVoiceStream(
               transmit(
                 encodeUplinkUnit(linkClass, { packet: unit.packet, control: edges[0] ?? 'none', echo, ...marks }),
               );
+              // An edge rides ONE unit; the next is plain audio again. Taken here, before a listener below can add the next edge.
+              edges.shift();
             } catch {
               // A packet that does not fit its unit is never sent bigger: the stream ends, and the machine is told.
               micFailed(new Error('the sound encoder made a packet that does not fit'));
@@ -443,8 +445,6 @@ export function openVoiceStream(
             unitsSent += 1;
             hears(unit.silent === true ? 'muted' : 'open');
             options.onMicUnit?.(unit.samples, unit.local, unit.heard, unit.echo, unit.raw, unit.place);
-            // A control rides ONE unit; the next is plain audio again.
-            edges.shift();
           },
           linkClass,
           micFailed,
