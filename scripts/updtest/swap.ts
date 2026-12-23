@@ -18,6 +18,7 @@ const PRESETS: Record<string, string> = { deepseek: 'DEEPSEEK_API_KEY', 'zai-glm
 const HAND: Record<string, string> = { deepseek: 'deepseek-v4-pro', 'zai-glm': 'glm-5.4', minimax: 'MiniMax-M3.1', openrouter: '~anthropic/claude-haiku-latest' };
 const REPLY = 'SYNTHETIC-REPLY-SWAP';
 
+let helperAt = 0;
 interface Seen { at: number; model: string; marks: string[]; big: boolean }
 const seen: Seen[] = [];
 let helperCommand = '';
@@ -34,6 +35,7 @@ const server = Bun.serve({
     // the LAST user text decides which step a request belongs to (a request carries the whole conversation)
     const lastUser = JSON.stringify([...(body.messages ?? [])].reverse().find(m => (m as { role?: string }).role === 'user') ?? '');
     const marks = MARKS.filter(m => lastUser.includes(m));
+    if (lastUser.includes('tool_result')) marks.push('tool-result');
     seen.push({ at: Date.now(), model: String(body.model ?? '(none)'), marks, big: text.length > 1500 });
     const hasToolResult = lastUser.includes('tool_result');
     const wantsHelper = text.includes('RUN-HELPER') && !hasToolResult && marks.includes('RUN-HELPER');
@@ -43,6 +45,7 @@ const server = Bun.serve({
     if (wantsHelper) {
       const command = `${join(cbNew, 'fy')} new --mode auto 'helper-hi'`;
       helperCommand = command;
+      helperAt = Date.now();
       ev.push(
         ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: `toolu_${seen.length}`, name: 'Bash', input: {} } }],
         ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ command, description: 'start a helper' }) } }],
@@ -91,6 +94,11 @@ const tally = (from: number, marks: string[], onlyBig?: boolean): string => {
   void onlyBig;
   return [...m].map(([k, n]) => `${k} x${n}`).join(', ') || 'NO REQUEST';
 };
+const window = (from: number, to: number, skip: string[] = []): string => {
+  const m = new Map<string, number>();
+  for (const x of seen) if (x.at >= from && x.at <= to && !x.marks.some(k => skip.includes(k))) { const k = x.model + (x.big ? '' : ' (small job)'); m.set(k, (m.get(k) ?? 0) + 1); }
+  return [...m].map(([k, n]) => `${k} x${n}`).join(', ') || 'NO REQUEST';
+};
 const waitFor = async (pred: () => boolean, ms = 60_000): Promise<boolean> => { const t = Date.now() + ms; while (Date.now() < t) { if (pred()) return true; await sleep(300); } return pred(); };
 
 process.env.UT_CBIN = cbOld;
@@ -99,6 +107,8 @@ if (!upOld.ready) { say(`OLD DAEMON DID NOT START: ${upOld.log}`); process.exit(
 const ferretsA: Record<string, string> = {};
 const rows: Record<string, Record<string, string>> = {};
 const t0 = Date.now();
+const ONLY = (process.env.UT_PRESETS ?? '').split(',').filter(x => x !== '');
+for (const k of Object.keys(PRESETS)) if (ONLY.length > 0 && !ONLY.includes(k)) delete PRESETS[k];
 for (const [preset, secret] of Object.entries(PRESETS)) {
   rows[preset] = {};
   fy(OLD, ['secret', 'set', secret], `sk-made-up-${crypto.randomUUID()}`);
@@ -112,9 +122,9 @@ for (const [preset, secret] of Object.entries(PRESETS)) {
   const at = Date.now();
   const s = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: rt?.name ?? id, mode: 'auto', prompt: 'hi-A' });
   ferretsA[preset] = String(s.json?.id ?? '');
-  await waitFor(() => seen.some(x => x.at >= at && x.marks.includes('hi-A')) , 40_000);
-  await sleep(2500);
-  rows[preset].oldStart = `${s.status} ${tally(at, ['hi-A'])}`;
+  await waitFor(() => seen.some(x => x.at >= at), 40_000);
+  await sleep(5000);
+  rows[preset].oldStart = `${s.status} asked: ${window(at, Date.now())} | launch variables: ${launchVars(ferretsA[preset] as string)}`;
 }
 console.log('\n--- stopping the OLD daemon and starting the NEW one on the same folder (nothing edited) ---');
 const stopped = await stopDaemon('SIGTERM');
@@ -130,9 +140,9 @@ for (const preset of Object.keys(PRESETS)) {
   // 1. a NEW START
   let at = Date.now();
   const b = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: name, mode: 'auto', prompt: 'hi-B' });
-  await waitFor(() => seen.some(x => x.at >= at && x.marks.includes('hi-B')), 40_000);
-  await sleep(2500);
-  rows[preset].newStart = `${b.status}${b.status >= 300 ? ' ' + b.text.slice(0, 160) : ''} asked: ${tally(at, ['hi-B'])} | launch variables: ${launchVars(String(b.json?.id ?? ''))}`;
+  await waitFor(() => seen.some(x => x.at >= at), 40_000);
+  await sleep(5000);
+  rows[preset].newStart = `${b.status}${b.status >= 300 ? ' ' + b.text.slice(0, 160) : ''} asked: ${window(at, Date.now())} | launch variables: ${launchVars(String(b.json?.id ?? ''))}`;
   // 2. a RESUME of the ferret the OLD build started: stop it, resume it, send a message
   const a = ferretsA[preset] as string;
   at = Date.now();
@@ -154,17 +164,25 @@ for (const preset of Object.keys(PRESETS)) {
   rows[preset].restart = `restart ${rs.status}${rs.status >= 300 ? ' ' + rs.text.slice(0, 160) : ''}, send ${send2.code}: asked: ${tally(at + 8000, ['again-R'])} | launch variables: ${launchVars(a)}`;
   // 3. a HELPER: the ferret runs `fy new` itself
   at = Date.now();
-  const h = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: name, mode: 'auto', prompt: 'RUN-HELPER please' });
-  await waitFor(() => seen.some(x => x.at >= at && x.marks.includes('helper-hi')), 60_000);
-  await sleep(2500);
-  rows[preset].helper = `lead start ${h.status}; lead's own requests ${tally(at, ['RUN-HELPER'])}; the helper's requests ${tally(at, ['helper-hi'])}`;
+  helperAt = 0;
+  const h = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: name, mode: 'auto', prompt: 'hi-L' });
+  await sleep(9000);
+  const leadId = String(h.json?.id ?? '');
+  const leadFrom = Date.now();
+  const hs = fy(NEW, ['send', leadId, 'RUN-HELPER please']);
+  await waitFor(() => helperAt > 0, 40_000);
+  await sleep(12000);
+  const helperReq = seen.filter(x => helperAt > 0 && x.at > helperAt && !x.marks.includes('tool-result'));
+  const hm = new Map<string, number>();
+  for (const x of helperReq) { const k = x.model + (x.big ? '' : ' (small job)'); hm.set(k, (hm.get(k) ?? 0) + 1); }
+  rows[preset].helper = `lead start ${h.status}, send ${hs.code}; lead's own requests ${window(leadFrom, Date.now(), ['tool-result'])}; tool asked for: ${helperAt > 0 ? 'fy new' : 'NOT ASKED'}; the helper's own requests: ${[...hm].map(([k, n]) => `${k} x${n}`).join(', ') || 'NO REQUEST'}`;
   // 4. a start with a model chosen by hand: that choice must win
   at = Date.now();
   const chosen = HAND[preset] as string;
   const c = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: name, mode: 'auto', prompt: 'hi-C', model: chosen });
-  await waitFor(() => seen.some(x => x.at >= at && x.marks.includes('hi-C')), 40_000);
-  await sleep(2500);
-  rows[preset].hand = `chose ${chosen}: HTTP ${c.status}${c.status >= 300 ? ' ' + c.text.slice(0, 160) : ''} asked: ${tally(at, ['hi-C'])} | launch variables: ${launchVars(String(c.json?.id ?? ''))}`;
+  await waitFor(() => seen.some(x => x.at >= at), 40_000);
+  await sleep(5000);
+  rows[preset].hand = `chose ${chosen}: HTTP ${c.status}${c.status >= 300 ? ' ' + c.text.slice(0, 160) : ''} asked: ${window(at, Date.now())} | launch variables: ${launchVars(String(c.json?.id ?? ''))}`;
   console.log(`[NEW ${NEW}] ${preset} done`);
 }
 console.log(`\nSWAP TABLE (old ${OLD} -> new ${NEW}; real Claude Code 2.1.353, made-up server, no model chosen by the person, every login Tested):`);
