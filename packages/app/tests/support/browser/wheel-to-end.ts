@@ -122,6 +122,7 @@ export const wheelToEnd = async (tab: Page, options: { readonly patienceMs?: num
   let travelled = 0;
   let slowest = 0;
   const size = tab.viewportSize() ?? { width: 390, height: 420 };
+  let movedAgain = false;
   const stuckShare = await firstStuckShare([0.15, 0.3, 0.5, 0.7, 0.85], async share => {
     const point = { x: size.width / 2, y: size.height * share };
     const under = await tab.evaluate(({ x, y }) => {
@@ -151,6 +152,7 @@ export const wheelToEnd = async (tab: Page, options: { readonly patienceMs?: num
       patience,
     );
     if (probe.tookMs !== null) slowest = Math.max(slowest, probe.tookMs);
+    movedAgain = probe.movedAgain === true;
     // Back to where every scroller stood: the next point, and the wheel to the end below, start from the page as it opened.
     await tab.evaluate(() => {
       for (const [node, top] of (window as unknown as { __tops: [Element, number][] }).__tops) node.scrollTop = top;
@@ -158,7 +160,12 @@ export const wheelToEnd = async (tab: Page, options: { readonly patienceMs?: num
     at = await position(tab);
     return probe.tookMs === null;
   });
-  if (stuckShare !== null) stuck = Math.round(stuckShare * 100) + ' % down the window (waited ' + patience + ' ms)';
+  if (stuckShare !== null)
+    stuck =
+      Math.round(stuckShare * 100) +
+      (movedAgain
+        ? ' % down the window moved the page again without a wheel'
+        : ' % down the window (waited ' + patience + ' ms)');
   for (const spot of places) travelled += await run(spot, 600);
   if (travelled === 0) for (const spot of places) travelled += await run(spot, -600);
   // A page that answers late is still moving when the wheel stops: let what it was sent land before the end of the page is judged.
@@ -202,6 +209,8 @@ export const wheelToEnd = async (tab: Page, options: { readonly patienceMs?: num
 
 /** The sentence a failed case prints, or null when the page scrolled and ended on its content. */
 export const wheelProblem = (end: WheelEnd, name: string): string | null => {
+  if (end.stuck?.endsWith('without a wheel'))
+    return `${name}: a wheel ${end.stuck}: either the page swallows the wheel, or it loads something late (older rows, a picture that grows).`;
   if (end.stuck !== null)
     return (
       name +

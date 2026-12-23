@@ -39,7 +39,7 @@ export const probeWheel = async (
   io: WheelIo,
   from: number,
   patience: number,
-): Promise<{ readonly at: number; readonly tookMs: number | null }> => {
+): Promise<{ readonly at: number; readonly tookMs: number | null; readonly movedAgain?: true }> => {
   const sentAt: number[] = [];
   let at = from;
   // Both ways are tried after a short look each (a page at its end has nothing to give downwards and must not make the up wheel wait for the
@@ -61,7 +61,7 @@ export const probeWheel = async (
     const landed = (sentAt[sentAt.length - 1] ?? 0) + tookMs + 40;
     while (io.now() < landed) await io.pause(40);
     const back = await io.putBack();
-    if ((await waitForMove(io, back, tookMs)) !== back) return { at: from, tookMs: null };
+    if ((await waitForMove(io, back, tookMs)) !== back) return { at: from, tookMs: null, movedAgain: true };
   }
   return { at, tookMs };
 };

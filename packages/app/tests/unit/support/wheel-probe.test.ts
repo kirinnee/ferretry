@@ -113,6 +113,7 @@ describe('probeWheel: a page that moves by itself does not hide a swallowed whee
   it('moves again after it is put back, with no wheel: the wheel did nothing (stuck)', async () => {
     const result = await probeWheel(selfMoving(1_000), 0, 3_000);
     expect(result.tookMs).toBeNull();
+    expect(result.movedAgain).toBe(true);
   });
 
   it('a late page that stays quiet once it is put back is NOT stuck', async () => {
