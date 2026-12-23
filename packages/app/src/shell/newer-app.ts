@@ -38,11 +38,16 @@ export const MOST_OWN_RELOADS = 3;
 /** One message to the worker, with the port its answer comes back on. */
 export type AskWorker = (message: ReleaseRequestMessage, port: MessagePort) => void;
 
+/** This site's own file and nothing else: no cache, no credentials, and a redirect (to anywhere) is a failure. */
+export interface ListRequest {
+  readonly cache: 'no-store';
+  readonly credentials: 'omit';
+  readonly redirect: 'error';
+  readonly signal: AbortSignal;
+}
+
 export interface AppSiteBrowser {
-  readonly fetch: (
-    url: string,
-    init: { readonly cache: 'no-store'; readonly signal: AbortSignal },
-  ) => Promise<Response>;
+  readonly fetch: (url: string, init: ListRequest) => Promise<Response>;
   /** The path of the module script this page was started with, `undefined` when there is none. */
   readonly script: () => string | undefined;
   /**
@@ -122,7 +127,12 @@ export const appSite = (browser: AppSiteBrowser): AppSite => ({
   async look(left) {
     const script = browser.script();
     const bytes = await within(LIST_DEADLINE_MS, left, async signal => {
-      const answer = await browser.fetch(`/${RELEASE_MANIFEST_FILE}`, { cache: 'no-store', signal });
+      const answer = await browser.fetch(`/${RELEASE_MANIFEST_FILE}`, {
+        cache: 'no-store',
+        credentials: 'omit',
+        redirect: 'error',
+        signal,
+      });
       return answer.ok ? await readAtMost(answer, LIST_MOST_BYTES) : undefined;
     });
     const list = bytes === undefined ? null : parseReleaseManifest(bytes);

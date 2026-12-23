@@ -44,7 +44,7 @@ function site(
   let reloads = 0;
   const made = appSite({
     fetch: async (url, init) => {
-      asked.push([url, init.cache]);
+      asked.push([url, init.cache, init.credentials, init.redirect]);
       return await answer(init.signal);
     },
     script: () => ('script' in options ? options.script : '/assets/index-old.js'),
@@ -61,10 +61,10 @@ function site(
 }
 
 describe('which app this site has', () => {
-  test('the list names the script this page runs: the same app, asked past every cache', async () => {
+  test('the list names the script this page runs: the same app, asked past every cache, without credentials or redirects', async () => {
     const { made, asked } = site(() => new Response(list(OLD, ['index.html', 'assets/index-old.js'])));
     expect(await made.look(here())).toEqual({ kind: 'same' });
-    expect(asked).toEqual([['/release-manifest.json', 'no-store']]);
+    expect(asked).toEqual([['/release-manifest.json', 'no-store', 'omit', 'error']]);
   });
 
   test('another app, and no worker: a reload reads the site, so it is ready', async () => {
