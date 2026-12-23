@@ -104,10 +104,9 @@ it('R674 the offer crosses the relay sealed, and only a paired device can make t
   const paired = relayed(fx);
   expect(await paired.browser.handshake(freshSessionId(), fx.daemonId)).toBe(true);
   await paired.browser.auth(device);
-  await paired.browser.settled();
+  await paired.browser.until(() => paired.browser.last('authenticated') !== undefined, 'authenticated');
   await paired.browser.send(offerRecord);
-  await paired.browser.settled();
-  await paired.browser.settled();
+  await paired.browser.until(() => paired.browser.last('res') !== undefined, 'the answer to the offer');
 
   // Assert — answered inside the session, and neither direction carried SDP the relay could read.
   expect(offers).toEqual([SDP]);
@@ -121,11 +120,11 @@ it('R674 the offer crosses the relay sealed, and only a paired device can make t
   const stranger = relayed(fx);
   expect(await stranger.browser.handshake(freshSessionId(), fx.daemonId)).toBe(true);
   await stranger.browser.auth({ ...(await fx.paired('B')), deviceId: `fy_device_id_${'Z'.repeat(22)}` });
-  await stranger.browser.settled();
+  await stranger.browser.until(() => stranger.browser.end !== undefined, 'the refusal of the unpaired device');
   const unproved = relayed(fx);
   expect(await unproved.browser.handshake(freshSessionId(), fx.daemonId)).toBe(true);
   await unproved.browser.send(offerRecord);
-  await unproved.browser.settled();
+  await unproved.browser.until(() => unproved.browser.end !== undefined, 'the end of the unproved session');
 
   // Assert — neither reached the engine: no UDP port was opened for them.
   expect(stranger.browser.end?.code).toBe(4403);

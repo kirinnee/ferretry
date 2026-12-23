@@ -1,5 +1,5 @@
 /** C-80c: only an authenticated session record can stop a paired browser. */
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, onTestFinished, test } from 'bun:test';
 import { RelayClientSession, RelaySessionError, WebCryptoRelayCrypto } from '@ferretry/app';
 import { type CarrierKey, isSessionEnd, jsonResponse } from '@ferretry/kernel/contract';
 import { session } from '@ferretry/kernel/host';
@@ -11,6 +11,18 @@ import type { BrowserSocket } from '../../../app/adapters/browser-relay-dial.ts'
 const crypto = new WebCryptoRelayCrypto();
 const settle = async () => {
   for (let i = 0; i < 30; i++) await new Promise(resolve => setTimeout(resolve, 1));
+};
+/**
+ * Waits (1 ms turns) until `done` holds, or the test is over, saying what it was waiting for. A fixed `settle()` is a guess
+ * about how long sealing takes, and a busy server outlasts it.
+ */
+const waitFor = async (done: () => boolean, what: string): Promise<void> => {
+  let over = false;
+  onTestFinished(() => {
+    over = true;
+  });
+  while (!over && !done()) await new Promise(resolve => setTimeout(resolve, 1));
+  if (over && !done()) console.warn(`session-end: the test ended while waiting for ${what}`);
 };
 const id =
   session.sessionIdFromBytes(new Uint8Array(16).fill(73)) ??
@@ -70,7 +82,11 @@ async function keyed(holdAcceptance = false, badProof = false) {
       ),
     }),
   );
-  if (holdAcceptance) await settle();
+  if (holdAcceptance)
+    await waitFor(
+      () => wire.some(bytes => bytes[2] === session.FRAME_KINDS.data),
+      "the daemon's acceptance frame (keyed; the test holds it back)",
+    );
   else if (badProof) await client.ready().catch(() => undefined);
   else await client.ready();
   return {
@@ -170,7 +186,10 @@ describe('C-80c sealed session termination', () => {
         await transport.request({ method: 'GET', path: '/first' });
         r.fx.route = () => new Promise(() => undefined);
         const pending = transport.request({ method: 'POST', path: '/waiting' }).catch((error: unknown) => error);
-        await settle();
+        await waitFor(
+          () => r.fx.requests.some(request => request.path === '/waiting'),
+          'the request to reach the daemon',
+        );
         socket?.close(4404, 'forged replacement');
         expect(await pending).toMatchObject({ code: 1006 });
       } finally {

@@ -10,6 +10,7 @@ import { type AppHookProviders, provideToShell } from '@ferretry/app';
 import { implementApp } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import { agendaHooks } from './agenda-hooks.ts';
+import { referenceProofHooks } from './reference-proof-hooks.ts';
 import { boardForFerretCommands, boardPlaces } from './command-bar.ts';
 import { lazyComponent } from './lazy.ts';
 import { boardRuntimeOf } from './views/runtime.ts';
@@ -95,6 +96,6 @@ export default provideToShell(
   }),
   {
     commands: context => [boardPlaces(context), boardForFerretCommands(context)],
-    hooks: { ...agendaHooks, ...projectsHooks },
+    hooks: { ...agendaHooks, ...referenceProofHooks, ...projectsHooks },
   },
 );

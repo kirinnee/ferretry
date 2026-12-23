@@ -28,7 +28,12 @@ export interface VoiceModeStatus {
   readonly outcome?: { readonly turn: number; readonly sentence: string } | null;
   /** The stream dropped and is being reopened: the call says "Reconnecting", whatever else it says beside it. */
   readonly reconnecting?: boolean;
+  /** The machine said it is late with the open turn (it will be sent once it catches up); the call bar says "Catching up". */
+  readonly behind?: true;
 }
+
+/** The notice when the call ends while the machine was late with the person's last words (they are not sent). */
+export const BEHIND_END_NOTICE = 'Your last words were not sent.';
 
 /** Before the runner has said anything. */
 export const STARTING_STATUS: VoiceModeStatus = { state: 'loading', voice: 'none', sentence: 'Starting voice mode…' };

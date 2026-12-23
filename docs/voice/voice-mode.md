@@ -60,11 +60,11 @@ What is still drawn beside the composer, and only when it is needed: **a notice*
   3 s of trailing silence and End. **From the last word to the send: 3.1–3.2 s** in four runs (the 1.5 s pause, then the
   final decode, then the nonce echo). The ferret was a recorder, not a live one: a real ferret needs a harness login and spends a
   turn, and the send is the same function the daemon hands the stream.
-  **A finding about the stream, not the interface:** on a busy box (load average 7–10) **6 of 12 runs lost the turn** with
-  `engine_behind` and the sentence "This machine is too busy to keep up": an interim decode that takes over 2 s trips the
-  stream's "more than 2 s of unseen audio" rule, so the Stop button says "The machine could not turn that into words. Try again." and
-  sends nothing (it never sends a lost turn). Voice mode is honest about it; whether the rule should wait for the decode is the
-  stream's to decide (unit 4's latency follow-up).
+  **A finding about the stream, not the interface (answered):** on a busy box (load average 7–10) **6 of 12 runs lost the turn** with
+  `engine_behind`: an interim decode that took over 2 s tripped the stream's "more than 2 s of unseen audio" rule. The stream now waits for the decode:
+  a turn is given up only after 20 s of unchecked sound or a final decode over 20 s plus half the turn, a late turn is sent late and whole (the Talk button
+  says "Still working on what you said. It will be sent. No need to repeat it."; the call bar "Catching up"), and a turn that is given up says "That was not sent. Please say it again."
+  (`docs/voice/stream.md`, "A late turn is sent late").
 - **Declared gaps.** A keyboard shortcut and a palette entry for it are not built.
 
 ### Machine only: no phone engine (r11 S3)
@@ -569,3 +569,18 @@ first-run Voice step. What is still open:
   `VoiceEngineChoice` and saves the choice as `voice.yaml`'s `defaultEngine`; a device that has not picked an
   engine dictates with it until it picks its own. Settings › Dictation still shows the device's own choice
   (none) rather than the machine default it is using.
+
+### The call bar says what did not go (refused turns, "Not sent", a dropped connection)
+
+Wherever the person is after a move, the call bar (`features/call/call-notes.tsx`) shows, as well as the call's own chat:
+
+- **a refused turn** (another voice, too short, or the reply's own words with `claimable`): the words, why ("not sent, another
+  voice" / "not sent, too short" / "not sent, sounded like the reply") and **That was me**, which sends them to the **call's**
+  ferret, never the one on screen. Its 6 s start when it can be seen (a visible page, not hovered or focused); the chat's chip
+  counts from the same rule. A turn that was claimed and sent stays sent (the machine shows a claim's result for 2 s only);
+  a late or failed claim says so in the bar. A refusal that has a chip never also says "No words that time."
+- **how the last turn ended** (a failed or cancelled turn) with a dismiss; a dismissal is forgotten when the outcome goes.
+- **the machine's kept words ("Not sent")** with Send and Drop, shared with the chat through the voice-mode store.
+- **a dropped connection**: the bar says "Reconnecting" (status `reconnecting`), not "Listening". A close with a turn open
+  (`4408` the page went silent, `1008` audio faster than real time, and the abrupt ones) says "The connection dropped. Please say
+  that again." (`DROPPED_SENTENCE`; `lostATurn` now counts `4408` and `1008`).

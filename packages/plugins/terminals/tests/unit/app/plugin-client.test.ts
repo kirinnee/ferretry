@@ -179,3 +179,22 @@ describe('pluginTerminalDeckDependencies', () => {
     ).rejects.toThrow('cannot open a terminal stream');
   });
 });
+
+describe('pluginTerminalDeckDependencies: a shell opening', () => {
+  it('tells the deck a shell of its own ferret opened, and nothing else the daemon says about terminals', () => {
+    let deliver: (payload: unknown) => void = () => undefined;
+    const client: PluginClient = {
+      call: async () => undefined as never,
+      subscribe: ((_event: unknown, listener: (payload: unknown) => void) => {
+        deliver = listener;
+        return () => undefined;
+      }) as PluginClient['subscribe'],
+    };
+    const heard: string[] = [];
+    pluginTerminalDeckDependencies(client, HOST).onTerminalOpened?.(DAEMON, scope, id => heard.push(id));
+    deliver({ ferret: 'wren', terminal: TERMINAL, change: 'opened' });
+    deliver({ ferret: 'other', terminal: '0a0b0c0d0e0f', change: 'opened' });
+    deliver({ ferret: 'wren', terminal: '1a1b1c1d1e1f', change: 'closed' });
+    expect(heard).toEqual([TERMINAL]);
+  });
+});

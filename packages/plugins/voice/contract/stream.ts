@@ -150,6 +150,12 @@ const StartBase = {
    * page refuses a snapshot key it does not know; to one that does not, the stream is the one it always had.
    */
   timeline: z.literal(1).optional(),
+  /**
+   * OPTIONAL (additive): this device reads `behind` in a snapshot (a turn that is being decided late). The machine sends the mark only
+   * to a device that says so, since an older page refuses a snapshot key it does not know; to one that does not, the stream is the one
+   * it always had.
+   */
+  behind: z.literal(1).optional(),
 } as const;
 
 export const StreamStartSchema = z.discriminatedUnion('purpose', [
@@ -431,6 +437,12 @@ export const StreamSnapshotSchema = z.strictObject({
    * turn arrived. Absent before the first turn, and where the machine could not place it.
    */
   began: z.number().int().nonnegative().optional(),
+  /**
+   * Only to a page that sent `behind: 1` in its start record: more than 2 s of the open turn's sound has not been looked at yet, or
+   * the turn's final decode has run more than 2 s. The turn is late, not lost: it is still sent once the machine catches up. Absent
+   * when the machine is not behind.
+   */
+  behind: z.literal(true).optional(),
   words: WordsFragmentSchema.optional(),
   /** Words the machine kept because this device went silent at a send (V-5), a fragment at a time, once words are not pending. */
   kept: KeptFragmentSchema.optional(),

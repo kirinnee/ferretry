@@ -15,9 +15,11 @@
  * WHAT A KIND NEEDS (the paper check for the kinds not built yet):
  *   - `project` .... machine-wide: one read of the project list. href = the project's page.
  *   - `task` ....... machine-wide: `GET /v1/board/ids`, kept live by `board.changed`. href = the task's board page.
- *   - `attention` .. per ferret: the ferret's agenda ledger. No route: `open` shows the item over the conversation.
- *   - `skill` ...... per ferret: the ferret's skills catalog. No route: `open` shows the Skills tab.
- *   - `terminal` ... per ferret: the live terminals (Terminals); `closed` is the tombstone. `open` opens the tab.
+ *   - `attention` .. machine-wide (an ask's id is unique on its machine): one read of the ask by id, only for ids a text holds (`want`).
+ *     href = the item's own page.
+ *   - `skill` ...... per ferret: the ferret's skills catalog. No route: `open` shows the Skills tab. Never `closed`.
+ *   - `terminal` ... per ferret: the live terminals (Terminals); `closed` is the tombstone, only from a read that started after the
+ *     key was named (`listed-proof.ts`). `open` opens the tab.
  *   - `browser` .... per ferret: the live pages (Browsers); the same shape. A kind has ONE owner: `%terminal:` and `%browser:`
  *     are two kinds because Terminals and Browsers are two plugins, and a name with two providers is nobody.
  *
@@ -63,6 +65,11 @@ export interface ReferenceProof {
    * machine however many readers watch, so a machine nobody has open is never asked.
    */
   readonly watch: (scope: ReferenceProofScope) => () => void;
+  /**
+   * Names the keys the texts on screen hold, for a proof that reads ONE thing per key (an ask by id) rather than a whole list. Called
+   * with keys as typed, any number of times; a provider reads each once while it is watched. Absent: `watch` reads all there is.
+   */
+  readonly want?: (keys: readonly string[], scope: ReferenceProofScope) => void;
   /** What is known NOW, from what `watch` read, for the key AS TYPED. `undefined` is "cannot prove". */
   readonly prove: (key: string, scope: ReferenceProofScope) => ReferenceProofAnswer | undefined;
   /** The thing's own address (a route path inside this machine), built from the canonical key only. */
@@ -82,6 +89,7 @@ export const isReferenceProof = (value: unknown): value is ReferenceProof =>
   typeof value.prove === 'function' &&
   (value.href === undefined || typeof value.href === 'function') &&
   (value.open === undefined || typeof value.open === 'function') &&
+  (value.want === undefined || typeof value.want === 'function') &&
   (typeof value.href === 'function' || typeof value.open === 'function');
 
 /** One proof as a reader uses it: what it knows now, for this ferret. Replaced (a new object) whenever an answer may have changed. */

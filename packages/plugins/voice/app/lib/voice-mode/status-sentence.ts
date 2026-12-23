@@ -27,10 +27,15 @@ export interface StatusInput {
   readonly interrupted: boolean;
   /** The ferret is working and the machine's own state is listening or hearing. */
   readonly working: boolean;
+  /** The machine said it is late with the open turn (its snapshot's `behind`): the words will be sent, late. */
+  readonly behind?: boolean;
   /** The machine's state, and the one shown (mute wins). */
   readonly state: StreamState;
   readonly shown: StreamState;
 }
+
+/** What the Talk button says while the machine is late with what was said (the turn is sent once it catches up). */
+export const BEHIND_SENTENCE = 'Still working on what you said. It will be sent. No need to repeat it.';
 
 /** The first sentence: what is happening now. */
 export function statusSentence(input: StatusInput): string {
@@ -43,6 +48,7 @@ export function statusSentence(input: StatusInput): string {
         ? 'Mic paused. The reply voice keeps going. Tap Resume to listen again.'
         : 'Mic paused. The reply voice keeps going; the microphone is back when this page is.')
     );
+  if (input.behind === true) return BEHIND_SENTENCE;
   if (input.speaking)
     return input.machineVoice || input.echoPassed
       ? 'Speaking. Talk any time to interrupt.'
