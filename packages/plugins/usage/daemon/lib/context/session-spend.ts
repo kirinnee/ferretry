@@ -273,9 +273,7 @@ export class SessionSpendReader {
       },
       checkedAt,
       recheckMs,
-      toEnd:
-        whole ||
-        (!read.limited && !read.stalled && !lostProgress && fold.offset >= fold.size && !fold.accountingOverflow),
+      toEnd: whole || (!read.limited && !read.stalled && !lostProgress && fold.offset >= fold.size),
     });
     // A bite that stopped short continues behind everything else asked for.
     if (!whole && read.limited && !read.stalled && progressed) this.#enqueue(session);
