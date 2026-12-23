@@ -2028,19 +2028,20 @@ flowchart TD
 
 A **slot** is a named place. The shell offers the frame slots; plugin screens offer their own.
 
-| Slot                            | Where                          | Holds                                                                                                   |
-| ------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------- |
-| `nav`                           | the navigation bar             | nav entries (screen links), in layout order                                                             |
-| `top`                           | the bar above the screen       | daemon picker, search, status chips                                                                     |
-| `main`                          | the screen                     | one screen at a time (router)                                                                           |
-| `side`                          | a second column (wide screens) | one screen or panels, chosen by the layout                                                              |
-| `bottom`                        | the bottom bar (phones)        | nav entries, when the layout puts nav there                                                             |
-| `composer.tools`                | next to the message box        | buttons (mic, attach, …)                                                                                |
-| `ferret.side`, `ferret.toolbar` | the ferret screen              | panels and actions about one ferret                                                                     |
-| `card.detail`                   | a card                         | panels about one card                                                                                   |
-| `daemon.status`                 | the daemon page                | status panels                                                                                           |
-| `settings`                      | a daemon's settings            | **one tab per plugin, per daemon**: that daemon's settings for that plugin, saved on that daemon        |
-| `device.settings`               | this device's settings         | app-side, per device: theme, layout, carrier choice; saved in the app on this device, never on a daemon |
+| Slot                                                                 | Where                          | Holds                                                                                                   |
+| -------------------------------------------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| `nav`                                                                | the navigation bar             | nav entries (screen links), in layout order                                                             |
+| `top`                                                                | the bar above the screen       | daemon picker, search, status chips                                                                     |
+| `main`                                                               | the screen                     | one screen at a time (router)                                                                           |
+| `side`                                                               | a second column (wide screens) | one screen or panels, chosen by the layout                                                              |
+| `bottom`                                                             | the bottom bar (phones)        | nav entries, when the layout puts nav there                                                             |
+| `composer.tools`                                                     | next to the message box        | buttons (mic, attach, …)                                                                                |
+| `ferret.side`, `ferret.toolbar`                                      | the ferret screen              | panels and actions about one ferret                                                                     |
+| `card.detail`                                                        | a card                         | panels about one card                                                                                   |
+| `daemon.status`                                                      | the daemon page                | status panels                                                                                           |
+| `home.needs`, `home.ferrets`, `home.left`, `home.today`, `home.foot` | the daemon page                | the places of a computer's first page ([home-page.md](../home-page.md))                                 |
+| `settings`                                                           | a daemon's settings            | **one tab per plugin, per daemon**: that daemon's settings for that plugin, saved on that daemon        |
+| `device.settings`                                                    | this device's settings         | app-side, per device: theme, layout, carrier choice; saved in the app on this device, never on a daemon |
 
 **Renderers** are `provide` hooks: one per ask source (`ask:card`, `ask:input`, …) and one per reference prefix
 (`:` ferret, `@` file, `&` card, `!` ask, `/` skill, `%terminal:`, `%browser:`, and any a tool plugin adds). **App

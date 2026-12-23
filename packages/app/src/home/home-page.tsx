@@ -34,15 +34,15 @@ function useSilent(daemon: string): boolean {
   return silent && !online;
 }
 
-function NotAnswering({ title }: { readonly title: string }) {
+function NotAnswering() {
   const { runtime } = useShell();
   return (
     <div className="fy-hm" role="status">
       <NeedLine
         icon={<Unplug size={17} />}
-        title={`${title} does not answer`}
+        title="This computer does not answer"
         tone="err"
-        why="It may be asleep or offline. What you see here is from before; this page goes on by itself when it is back."
+        why="It may be asleep or offline."
       >
         <Button onClick={() => runtime.retryReads()}>Try again</Button>
       </NeedLine>
@@ -109,8 +109,8 @@ export function HomePage({
     <NeedsBoard>
       <div className="fy-home" data-held={open ? undefined : ''} data-silent={silent ? '' : undefined}>
         <div className="fy-home__head">
-          <h1>{title}</h1>
-          {open && newFerret !== undefined ? (
+          <h1 title={title}>{title}</h1>
+          {open && !silent && newFerret !== undefined ? (
             <Button variant="primary" onClick={newFerret}>
               <Plus aria-hidden="true" size={16} />
               New ferret
@@ -120,7 +120,7 @@ export function HomePage({
         </div>
         <div className="fy-home__columns">
           <div className="fy-home__group" data-group="now">
-            {silent ? <NotAnswering title={title} /> : null}
+            {silent ? <NotAnswering /> : null}
             {open ? (
               <>
                 <Area area="needs">
