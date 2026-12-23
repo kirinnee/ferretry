@@ -1962,7 +1962,21 @@ async function s21(rig: Rig, w: World): Promise<void> {
     async api => {
       api.seen(STAND_IN);
       const { m } = w;
-      const url = `${APP}/d/${m.daemonId}/`;
+      // MW_S21=chat390: dominik's count: the 390 page ONLY, on a CHAT address: 30 reloads, then 10 times closed and opened again (MW_S21_N = 40 in all)
+      const CHAT = process.env.MW_S21 === 'chat390';
+      let url = `${APP}/d/${m.daemonId}/`;
+      if (CHAT) {
+        const chatty = await newFerret(rig, m, 'Chatty', 'Hello. You only answer.');
+        await rig.waitFor(
+          'the chat ferret to be listed',
+          async () => (await rig.ferrets(m)).some(x => x.id === chatty),
+          60_000,
+        );
+        await sleep(6000);
+        url = `${APP}${chatPath(chatty)}`;
+        await w.phone.page.goto(url, { waitUntil: 'domcontentloaded' }).catch(() => undefined);
+        await sleep(5000);
+      }
       const modes = ['reload', 'goto', 'reopen'] as const;
       const results: {
         n: number;
@@ -1974,16 +1988,21 @@ async function s21(rig: Rig, w: World): Promise<void> {
         ended: string;
       }[] = [];
       // every sentence stays on record with its milliseconds, the console and network lines around it
-      const SENTENCE = /can.t read what .* offers|session on it failed|plugin list could not be read/iu;
+      const SENTENCE =
+        /can.t read what .* offers|session on it failed|plugin list could not be read|choose where this tab works/iu;
       // MW_S21=desk: the NO GO count: 1280 ONLY, reload and a closed tab opened again, alternately (MW_S21_N opens, default 30); red = any error page or a first page later than 5 s
       // MW_S21=human: the HUMAN PACE series: 1280, one open every 20 s (MW_S21_N, default 15), reload and reopen mixed, beside a second tab that stays open
       const HUMAN = process.env.MW_S21 === 'human';
       const DESK = process.env.MW_S21 === 'desk' || HUMAN;
       const openOnce = async (n: number, load: boolean): Promise<void> => {
-        const p = DESK || n % 2 !== 0 ? w.desk : w.phone;
-        const mode = DESK
-          ? (['reload', 'reopen'] as const)[n % 2]
-          : (modes[Math.floor(n / 2) % modes.length] as (typeof modes)[number]);
+        const p = CHAT ? w.phone : DESK || n % 2 !== 0 ? w.desk : w.phone;
+        const mode = CHAT
+          ? n < 30
+            ? 'reload'
+            : 'reopen'
+          : DESK
+            ? (['reload', 'reopen'] as const)[n % 2]
+            : (modes[Math.floor(n / 2) % modes.length] as (typeof modes)[number]);
         let page = p.page;
         let extra: typeof page | undefined;
         try {
@@ -2046,12 +2065,22 @@ async function s21(rig: Rig, w: World): Promise<void> {
                 .innerText({ timeout: 2000 })
                 .catch(() => ''),
             );
-            const bad = /can.t read what .* offers|session on it failed|plugin list could not be read/iu.test(text);
-            // drawn = the first page's own words (set up or not: "Get this machine ready", "This machine is set up", the sidebar's "New ferret"), and no error sentence
-            const good =
-              /get this machine ready|this machine is set up|connection|ferret checks|spend today|new ferret|skip for now/iu.test(
+            const bad =
+              /can.t read what .* offers|session on it failed|plugin list could not be read|choose where this tab works/iu.test(
                 text,
-              ) && !bad;
+              );
+            const chatUp = CHAT
+              ? (await page
+                  .locator('[data-live-editor]')
+                  .count()
+                  .catch(() => 0)) > 0
+              : false;
+            // drawn = the first page's own words (set up or not: "Get this machine ready", "This machine is set up", the sidebar's "New ferret"), and no error sentence
+            const good = CHAT
+              ? chatUp && !bad
+              : /get this machine ready|this machine is set up|connection|ferret checks|spend today|new ferret|skip for now/iu.test(
+                  text,
+                ) && !bad;
             const now = Date.now();
             if (bad && errSince === 0) {
               errSince = now;
@@ -2100,7 +2129,11 @@ async function s21(rig: Rig, w: World): Promise<void> {
           await sleep(2500);
         }
       };
-      const total = DESK ? Number(process.env.MW_S21_N ?? (HUMAN ? 15 : 30)) : 40;
+      const total = CHAT
+        ? Number(process.env.MW_S21_N ?? '40')
+        : DESK
+          ? Number(process.env.MW_S21_N ?? (HUMAN ? 15 : 30))
+          : 40;
       let second: Awaited<ReturnType<typeof w.desk.context.newPage>> | undefined;
       if (HUMAN) {
         // a second tab of the same device stays open on the first page the whole time
@@ -2127,7 +2160,7 @@ async function s21(rig: Rig, w: World): Promise<void> {
       );
       try {
         await sleep(3000);
-        if (!DESK) for (let n = 0; n < 20; n += 1) await openOnce(n, true);
+        if (!DESK && !CHAT) for (let n = 0; n < 20; n += 1) await openOnce(n, true);
       } finally {
         for (const b of busy) b.kill();
       }
