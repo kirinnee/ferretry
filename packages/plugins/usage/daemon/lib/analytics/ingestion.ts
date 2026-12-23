@@ -271,6 +271,8 @@ export const REFUSAL_RETRY_MS = 15 * 60_000;
 /** A floor made at a last line that was not whole is read again after this long, this many times: the line may arrive a moment later. */
 const FLOOR_RETRY_MS = 15 * 60_000;
 const FLOOR_RETRIES = 3;
+/** How many started-again ferrets' proven rows are set aside at most (oldest dropped first). */
+const ASIDE_LIMIT = 2_000;
 
 /**
  * The refusals that waited on a read of the transcript itself — the expensive ones, and the ones a
@@ -296,6 +298,13 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
   private readonly keptOld = new Set<string>();
   /** Kept rows whose session ended LATER than the stored row says: what it spent after is not in it, so it says "at least". */
   private readonly keptMoved = new Set<string>();
+  /**
+   * The proven row of a ferret that was started again, SET ASIDE while it runs (a running ferret's spend must not be reported as a
+   * finished run's, so its stored row is forgotten) and compared when it ends: a read that is refused, finds fewer tokens or loses the
+   * price gives the old row back, never a number that is lower because a conversation was cleaned up in between. In memory only: a
+   * daemon restarted while the ferret runs has set nothing aside, and the row is then counted as it always was.
+   */
+  private readonly aside = new Map<string, AnalyticsStoredSession>();
   /**
    * An ingest pass asked for and not yet started. A second ask while one is waiting joins it instead
    * of queueing another: the waiting pass will read everything the second would have, and a timer that
@@ -577,6 +586,20 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     const forgotten = going.filter(id => !kept.has(id));
     for (const id of kept) live.add(id);
     this.admitted = live;
+    // A ferret started again is LISTED and not an ended session: its proven row is set aside (not an id that is gone for good).
+    for (const id of forgotten) {
+      if (!listedIds.has(id)) continue;
+      const old = this.parts.store.row(id);
+      if (old === undefined || old.usageRefusal !== null) continue;
+      this.aside.delete(id);
+      this.aside.set(id, old);
+      // A bound, oldest first: a pack of many revived ferrets never grows this without end.
+      if (this.aside.size > ASIDE_LIMIT)
+        for (const oldest of this.aside.keys()) {
+          this.aside.delete(oldest);
+          break;
+        }
+    }
     if (forgotten.length > 0) this.parts.store.forget(forgotten);
     for (const id of forgotten) {
       this.keptOld.delete(id);
@@ -643,7 +666,20 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         // (whatever its end time) does not replace a proven row of the CURRENT rules either (the transcript was cut or replaced: what was
         // counted stays whole, never silently shrunk; old-way rows may rightly shrink). Only a read that succeeds with at least as much
         // replaces it. ONE rule: the row keeps its figures and its price, and says so (`keepsOldPrice`).
-        const marker = entry === undefined ? undefined : stored.get(entry.session.id);
+        const asideRow = entry === undefined ? undefined : this.aside.get(entry.session.id);
+        const marker =
+          entry === undefined
+            ? undefined
+            : (stored.get(entry.session.id) ??
+              (asideRow === undefined
+                ? undefined
+                : {
+                    signature: asideRow.signature,
+                    hasUsage: true,
+                    tokens: asideRow.raw.tokens,
+                    finishedAt: asideRow.finishedAt,
+                    dollars: asideRow.raw.equivalentApiCostUsdMicros,
+                  }));
         const shrank =
           marker !== undefined &&
           marker.hasUsage &&
@@ -681,6 +717,9 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         // A read that succeeds replaces the row WHOLE: tokens and dollars are one reading (a carried row's old dollars beside
         // freshly counted tokens was a mixed row, right tokens with the old price and the mark lost).
         if (!kept) rows.push(result.row);
+        // The row set aside comes back whole when the read cannot beat it; either way it has done its work.
+        if (kept && asideRow !== undefined && !stored.has(asideRow.raw.id)) rows.push(asideRow);
+        if (asideRow !== undefined && entry !== undefined) this.aside.delete(entry.session.id);
         if (entry === undefined) continue;
         // The wait before such a floor is read again: it counts reads, and ends on a read that is not paused.
         const earlier = entry === undefined ? undefined : this.pausedFloors.get(entry.session.id);
