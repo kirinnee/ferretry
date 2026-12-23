@@ -791,7 +791,7 @@ describe('Pack mode teaching', () => {
       '`zz new --auto',
       '--name "<short task title>"',
       '`zz wait <id>`',
-      'Done ends a helper: follow up with `zz resume <id> "<message>"`, or start a new one.',
+      'Done ends a helper; to go on: `zz resume <id> "<message>"`.',
       'Label sends: `--kind blocker|action|fyi` (fyi rarely)',
       '`zz status --subtree` instead of asking them',
       'Delegate screenshot review to a sub-agent and keep only its verdict.',
