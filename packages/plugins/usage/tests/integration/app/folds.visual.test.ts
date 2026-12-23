@@ -60,7 +60,6 @@ it('all five folding pages, in one load at 390 light: closed and tall enough, op
     for (const each of ['time', 'context'])
       await page.locator(`[data-scene-page="${each}"] [data-segment="cool"]`).click();
     await page.waitForFunction(() => document.querySelectorAll('[data-donut]').length >= 2);
-    await settled(page);
     expect(await sideways(page)).toBe(0);
     expect(await outsideContext(page)).toEqual([]);
     expect(await page.locator('[data-scene-page="time"] [data-donut-centre]').textContent()).toContain('counted');
