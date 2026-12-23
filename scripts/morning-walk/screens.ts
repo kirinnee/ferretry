@@ -1912,6 +1912,8 @@ async function s21(rig: Rig, w: World): Promise<void> {
         errMs: number;
         ended: string;
       }[] = [];
+      // every sentence stays on record with its milliseconds, the console and network lines around it
+      const SENTENCE = /can.t read what .* offers|session on it failed|plugin list could not be read/iu;
       const openOnce = async (n: number, load: boolean): Promise<void> => {
         const p = n % 2 === 0 ? w.phone : w.desk;
         const mode = modes[Math.floor(n / 2) % modes.length] as (typeof modes)[number];
@@ -1928,10 +1930,48 @@ async function s21(rig: Rig, w: World): Promise<void> {
             await page.goto(url, { waitUntil: 'commit' }).catch(() => undefined);
           }
           const t0 = Date.now();
+          const lines: string[] = [];
+          const at = (): string => `+${String(Date.now() - t0)}ms`;
+          const onConsole = (c: { type(): string; text(): string }): void => {
+            if (c.type() === 'error' || c.type() === 'warning')
+              lines.push(`${at()} console.${c.type()}: ${c.text().slice(0, 200)}`);
+          };
+          const onFailed = (r: { url(): string; failure(): { errorText: string } | null }): void => {
+            lines.push(
+              `${at()} requestfailed ${r
+                .url()
+                .replace(/code=[^&;]*/u, 'code=…')
+                .slice(0, 120)} ${r.failure()?.errorText ?? ''}`,
+            );
+          };
+          const onResponse = (r: { status(): number; url(): string }): void => {
+            if (r.status() >= 400)
+              lines.push(
+                `${at()} http ${String(r.status())} ${r
+                  .url()
+                  .replace(/code=[^&;]*/u, 'code=…')
+                  .slice(0, 120)}`,
+              );
+          };
+          const onSocket = (ws: { url(): string; on(e: string, h: () => void): void }): void => {
+            lines.push(
+              `${at()} websocket opened ${ws
+                .url()
+                .replace(/code=[^&;]*/u, 'code=…')
+                .slice(0, 100)}`,
+            );
+            ws.on('close', () => lines.push(`${at()} websocket closed ${ws.url().slice(0, 80)}`));
+          };
+          page.on('console', onConsole);
+          page.on('requestfailed', onFailed);
+          page.on('response', onResponse);
+          page.on('websocket', onSocket);
           let drawnMs: number | null = null;
           let errMs = 0;
           let errSince = 0;
           let ended = 'drawn';
+          const sentences: string[] = [];
+          let shotName = '';
           while (Date.now() - t0 < 45_000) {
             const text = flat(
               await page
@@ -1946,9 +1986,17 @@ async function s21(rig: Rig, w: World): Promise<void> {
                 text,
               ) && !bad;
             const now = Date.now();
-            if (bad && errSince === 0) errSince = now;
+            if (bad && errSince === 0) {
+              errSince = now;
+              const sentence = SENTENCE.exec(text)?.[0] ?? '?';
+              sentences.push(`"${sentence}" from +${String(now - t0)} ms`);
+              // the picture IN the moment the sentence stands
+              shotName = await rig.shot({ ...p, page }, `S21-open-${String(n)}-${mode}-ERROR`);
+              api.picture(shotName);
+            }
             if (!bad && errSince !== 0) {
               errMs += now - errSince;
+              sentences.push(`gone by itself after ${String(now - errSince)} ms (no click)`);
               errSince = 0;
             }
             if (good && drawnMs === null) drawnMs = now - t0;
@@ -1960,8 +2008,14 @@ async function s21(rig: Rig, w: World): Promise<void> {
             ended = 'STILL AN ERROR AFTER 45 s';
           } else if (drawnMs === null) ended = 'NEVER DREW';
           results.push({ n, view: p.tag, mode, load, drawnMs, errMs, ended });
+          page.off('console', onConsole);
+          page.off('requestfailed', onFailed);
+          page.off('response', onResponse);
+          page.off('websocket', onSocket);
           if (errMs > 0 || ended !== 'drawn')
-            api.picture(await rig.shot({ ...p, page }, `S21-open-${String(n)}-${mode}`));
+            api.broken(
+              `open ${String(n)} ${p.tag} ${mode}${load ? ' (under load)' : ''}: ${sentences.join('; ')}; ${ended}; console/network around it: ${lines.slice(0, 14).join(' | ')}`,
+            );
         } finally {
           if (extra !== undefined) await extra.close().catch(() => undefined);
         }
@@ -1998,9 +2052,7 @@ async function s21(rig: Rig, w: World): Promise<void> {
           `${label}: ${String(bad.length)} of ${String(part.length)} opens showed the error page or never drew; drawn after median ${String(med)} ms, slowest ${String(slow)} ms`,
         );
         for (const r of bad)
-          api.broken(
-            `${label}: open ${String(r.n)} ${r.view} ${r.mode}: error shown ${String(r.errMs)} ms, ${r.ended}`,
-          );
+          api.seen(`${label}: open ${String(r.n)} ${r.view} ${r.mode}: error shown ${String(r.errMs)} ms, ${r.ended}`);
       }
       for (const mode of modes) {
         const part = results.filter(r => r.mode === mode);
@@ -2012,11 +2064,11 @@ async function s21(rig: Rig, w: World): Promise<void> {
   );
 }
 
-// ── S27 ONE DELIVERY WITH THE OWNER'S MESSAGE BETWEEN TWO FERRET MESSAGES: where its bubble stands, before and after a reload ──
+// ── S27 ONE DELIVERY WITH THE OWNER'S MESSAGE: two rounds (two helpers first, then the owner between them), before and after a reload ──
 async function s27(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S27',
-    'the owner writes between two ferret messages that the daemon delivers together: the owner message stands before the tools and the answer, before and after a reload (390 and 1280)',
+    'one delivery with the owner message: (1) two helpers, then the owner; (2) the owner between two helpers: his words are his own bubble, before the answer, before and after a reload (390 and 1280)',
     async api => {
       api.seen(STAND_IN);
       const { m } = w;
@@ -2025,54 +2077,69 @@ async function s27(rig: Rig, w: World): Promise<void> {
         return;
       }
       const lead = w.lead;
-      // the lead is busy, so everything that arrives meanwhile is held and delivered together ("held until ... to combine")
-      await rig.sayAs(m, lead, 'WORK: 12');
-      await sleep(1500);
-      await rig.sayAs(m, w.helperA, `RUN: fy send ${lead} 'S27 first from helper-a'`);
-      await sleep(1500);
-      await rig.sayAs(m, lead, 'RUN: echo S27 owner message stands between');
-      await sleep(1500);
-      await rig.sayAs(m, w.helperB, `RUN: fy send ${lead} 'S27 second from helper-b'`);
-      // held up to a minute, then delivered as one; wait until the answer is in the lead's own transcript
-      const arrived = await chatHas(rig, m, lead, 'S27 second from helper-b', 150_000);
-      api.seen(`the combined delivery reached the lead: ${String(arrived)}`);
-      for (const p of [w.phone, w.desk]) {
-        const order = async (label: string): Promise<void> => {
-          const text = await p.page
-            .locator('body')
-            .innerText()
-            .catch(() => '');
-          const at = (needle: string): number => text.lastIndexOf(needle);
-          const a = at('S27 first from helper-a');
-          const o = at('S27 owner message stands between');
-          const b = at('S27 second from helper-b');
-          const tools = at('S27 owner message stands between');
-          const done = text.lastIndexOf('Done. You said: "[message');
-          api.seen(
-            `[${p.tag}] ${label}: positions in the chat text: helper-a ${String(a)}, owner ${String(o)}, helper-b ${String(b)}, last answer ${String(done)}`,
-          );
-          api.check(
-            a >= 0 && o >= 0 && b >= 0,
-            `[${p.tag}] ${label}: all three messages are on the page (helper-a ${a >= 0}, owner ${o >= 0}, helper-b ${b >= 0})`,
-          );
-          api.check(
-            o >= 0 && o < done && tools >= 0,
-            `[${p.tag}] ${label}: the owner message stands BEFORE the answer to the delivery (owner ${String(o)}, answer ${String(done)})`,
-          );
-          api.check(
-            a < o && o < b,
-            `[${p.tag}] ${label}: the order is helper-a, owner, helper-b as delivered (${String(a)} < ${String(o)} < ${String(b)})`,
-          );
-        };
-        await go(p, m, chatPath(lead), 5000);
-        await p.page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)).catch(() => undefined);
-        await sleep(1200);
-        await order('before reload');
-        api.picture(await rig.shot(p, 'S27-before-reload'));
-        await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
-        await sleep(5000);
-        await order('after reload');
-        api.picture(await rig.shot(p, 'S27-after-reload'));
+      const helperA = w.helperA;
+      const helperB = w.helperB;
+      for (const round of ['1', '2'] as const) {
+        const tag = `S27r${round}`;
+        const ownerText = `RUN: echo ${tag} owner message`;
+        // the lead is busy, so everything that arrives meanwhile is held and delivered together ("held until ... to combine")
+        await rig.sayAs(m, lead, 'WORK: 12');
+        await sleep(1500);
+        await rig.sayAs(m, helperA, `RUN: fy send ${lead} '${tag} first from helper-a'`);
+        await sleep(1500);
+        if (round === '2') {
+          await rig.sayAs(m, lead, ownerText);
+          await sleep(1500);
+        }
+        await rig.sayAs(m, helperB, `RUN: fy send ${lead} '${tag} second from helper-b'`);
+        if (round === '1') {
+          await sleep(1500);
+          await rig.sayAs(m, lead, ownerText);
+        }
+        const arrived = await chatHas(rig, m, lead, `${tag} second from helper-b`, 150_000);
+        const arrivedOwner = await chatHas(rig, m, lead, `${tag} owner message`, 30_000);
+        api.seen(
+          `round ${round}: the delivery reached the lead (helper-b ${String(arrived)}, owner ${String(arrivedOwner)}); order of writing: ${round === '1' ? 'helper-a, helper-b, OWNER' : 'helper-a, OWNER, helper-b'}`,
+        );
+        await sleep(6000);
+        for (const p of [w.phone, w.desk]) {
+          const look = async (label: string): Promise<void> => {
+            const text = await p.page
+              .locator('body')
+              .innerText()
+              .catch(() => '');
+            const o = text.lastIndexOf(ownerText);
+            const done = text.lastIndexOf('Done. You said:');
+            const before = o < 0 ? '' : text.slice(Math.max(0, o - 60), o);
+            const asFerret = /ferret\s+action\s*$/iu.test(before);
+            api.seen(
+              `[${p.tag}] round ${round} ${label}: owner line at ${String(o)}, last answer at ${String(done)}; text before the owner line: "${flat(before)}"`,
+            );
+            api.check(o >= 0, `[${p.tag}] round ${round} ${label}: the owner's line is on the page`);
+            api.check(
+              o >= 0 && !asFerret,
+              `[${p.tag}] round ${round} ${label}: the owner's line is NOT on a ferret's card (the words right before it: "${flat(before).slice(-40)}")`,
+            );
+            api.check(
+              o >= 0 && o < done,
+              `[${p.tag}] round ${round} ${label}: the owner's line stands before the last answer`,
+            );
+            // at 390 the picture is taken AT the place
+            await p.page
+              .getByText(ownerText)
+              .last()
+              .scrollIntoViewIfNeeded({ timeout: 3000 })
+              .catch(() => undefined);
+            await sleep(800);
+          };
+          await go(p, m, chatPath(lead), 5000);
+          await look('before reload');
+          api.picture(await rig.shot(p, `S27-r${round}-before-reload`));
+          await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+          await sleep(5000);
+          await look('after reload');
+          api.picture(await rig.shot(p, `S27-r${round}-after-reload`));
+        }
       }
     },
   );
