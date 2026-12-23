@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { PERSON_ORIGIN, type FerretId, type FerretRecord } from '../../../../contract/index.ts';
+import { T0 } from '../../../../contract/testing/index.ts';
 import type { SessionEffectAdmission } from '../../../../daemon/lib/session/effects/types.ts';
 import { promptOfAssignedTask } from '../../../../daemon/lib/protocol/turn-handoff.ts';
 import { parseSessionId } from '../../../../daemon/lib/session-id.ts';
@@ -92,7 +93,7 @@ describe('recoverFirstTurn: the service decides, the ledger admits', () => {
     const record = w.registry.get(id) as FerretRecord;
     answering(w, { standing: 'unclaimed', prompt: 'Build the thing.', instruction: POINTER }, 'perform');
     const typed = w.runner.deliveries.length;
-    w.registry.put({ ...record, stateAt: '2026-12-22T00:00:00.000Z' as never });
+    w.registry.put({ ...record, stateAt: new Date(Date.parse(T0) - 16 * 60_000).toISOString() as never });
     expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('too-old');
     w.registry.put({ ...record, stateAt: 'not a time' as never });
     expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('too-old');
