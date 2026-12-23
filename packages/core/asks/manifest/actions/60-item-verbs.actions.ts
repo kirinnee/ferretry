@@ -75,7 +75,7 @@ export default manifestFragment({
       options: [...SESSION, ...ADD_OPTIONS],
     }),
     verb('agenda answer <id> <text...>', {
-      summary: 'answer the owner on an item you raised: shown above its ask',
+      summary: 'gone: answer the owner by rewriting the item (answer: in the file, `agenda put`)',
       args: [ITEM_ID, { name: 'text', help: 'your answer to the owner, in words', variadic: true }],
       options: SESSION,
     }),
@@ -87,18 +87,28 @@ export default manifestFragment({
         { flag: '--tab <name>', help: 'print only this tab, exactly as written: main, body, or a tab of your own' },
         {
           flag: '--yaml',
-          help: 'print the whole item as one YAML file to edit, then write it back with `agenda patch`',
+          help: 'print the whole item as one YAML file to edit, then write it back with `agenda put`',
         },
       ],
     }),
     verb('agenda patch <id>', {
-      summary: 'replace an open item with the edited file `agenda show <id> --yaml` printed (words, options, tabs)',
+      summary: 'gone: it is now `agenda put`',
+      args: [ITEM_ID],
+      options: [...SESSION, { flag: '-f, --file <path>', help: 'unused' }],
+    }),
+    verb('agenda put <id>', {
+      summary:
+        'write the whole open item back: the edited file `agenda show <id> --yaml` printed (words, options, tabs)',
       args: [ITEM_ID],
       options: [
         ...SESSION,
         {
           flag: '-f, --file <path>',
           help: 'the edited item file, or - for stdin; refused if the item changed since you read it',
+        },
+        {
+          flag: '--still-true <fields>',
+          help: 'fields left word for word as they were that still hold, like premise,context (never all)',
         },
       ],
     }),

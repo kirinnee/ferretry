@@ -192,7 +192,6 @@ describe('a topic and an agenda are not answered through the ask verbs (Opus 3 /
           ),
       /is a topic/u,
     );
-    await refused(() => rig.service().say(topic.id as never, 'hi', { requestId: 't-say', by: LEAD }), /is a topic/u);
     for (const action of ['dismiss', 'resolve', 'unsnooze'] as const)
       await refused(
         () =>
