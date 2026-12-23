@@ -262,6 +262,7 @@ describe('the usage figures event over the real daemon half', () => {
         },
         clearTimer: timer => void timers.splice(timers.indexOf(timer as (typeof timers)[number]), 1),
       };
+      const reads: number[] = [];
       const shown: { analysis: Awaited<ReturnType<typeof fetchContext>>['value'] }[] = [];
       const page = new PacedLoop({
         fallbackMs: () => (feedLive ? CONNECTED_FALLBACK_MS : 5_000),
@@ -274,6 +275,7 @@ describe('the usage figures event over the real daemon half', () => {
             { fresh: false, press: false },
             signal,
           );
+          reads.push(clock.nowMs());
           shown.push({ analysis: value });
           return { changed: !unchanged };
         },
@@ -310,9 +312,9 @@ describe('the usage figures event over the real daemon half', () => {
         if (JSON.stringify(shown.at(-1)?.analysis.kpis) !== before) seenAt = clock.nowMs() - startedAt;
       }
       expect(seenAt).toBeDefined();
-      trace.push(JSON.stringify({ seenAt, reads: shown.length, told: said(h).length }));
+      trace.push(JSON.stringify({ seenAt, startedAt, reads, told: said(h).map(each => each.event).length }));
       // Through the event: within 3 s. With the feed cut: the timer's 5 s rhythm shows it.
-      if (feedLive) expect({ seenAt, trace }).toMatchObject({ seenAt: expect.any(Number) });
+      if (feedLive && (seenAt ?? 0) > 3_000) throw new Error(trace.join(' '));
       if (feedLive) expect(seenAt ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(3_000);
       else expect(seenAt ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(6_000);
       stopListening();
@@ -339,7 +341,7 @@ describe('the usage figures event over the real daemon half', () => {
 
   test('any read of Insights, and of the cost card with no ferret named, is interest in every running ferret', async () => {
     for (const path of ['/v1/usage/insights', '/v1/usage/cost']) {
-      const { h, clock } = await boot();
+      const { h, clock, append } = await boot();
       expect((await h.request('GET', path)).status).toBe(200);
       await h.runJob('usage-live');
       await clock.advance(2_600);
