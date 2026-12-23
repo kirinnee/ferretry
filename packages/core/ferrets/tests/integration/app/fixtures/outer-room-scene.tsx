@@ -64,30 +64,17 @@ const SidePanelView = () => (
     </section>
   </div>
 );
-const pane = params.get('pane') === '1';
-const phone = params.get('width') === '390px';
+const pane = params.get('pane') === '1' || params.get('pane') === 'both';
+const drawer = params.get('pane') !== '1';
+const phone = params.get('pane') === '1' && params.get('width') === '390px';
 const screens = [{ plugin: 'ferrets', id: 'ferrets', path: 'ferrets', label: 'Ferrets' }];
 window.history.pushState(null, '', '/d/alpha/ferrets');
 
 createRoot(document.getElementById('root') as HTMLElement).render(
   <RouterProvider screens={screens}>
     <WithSlotPanels slots={pane ? { 'ferret.side': [{ plugin: 'demo', id: 'tools', view: SidePanelView }] } : {}}>
-      <div style={{ display: 'flex', height: '100vh' }}>
-        {pane ? (
-          <div
-            // Beside the chat (wide) the column is `fy-ferret-side`; on a phone the slot fills the host with no column around it.
-            className={phone ? undefined : 'fy-ferret-side'}
-            data-pane-box=""
-            style={{ display: 'flex', flexDirection: 'column', width: params.get('width') ?? '400px', minWidth: 0 }}
-          >
-            <PanelSlot
-              daemon="alpha"
-              phone={{ active: 'demo.tools', labelledBy: () => 'chip' }}
-              slot="ferret.side"
-              subject="f-1"
-            />
-          </div>
-        ) : (
+      <div data-room-scene="" style={{ display: 'flex', height: '100vh' }}>
+        {drawer ? (
           <aside className="fy-drawer" data-drawer-box="" style={{ width: params.get('width') ?? '280px' }}>
             <div className="fy-drawer__list fy-outer-room" data-holds="ferret-list" data-slot="side">
               <RowMenuContext value={() => undefined}>
@@ -108,7 +95,22 @@ createRoot(document.getElementById('root') as HTMLElement).render(
               </a>
             </nav>
           </aside>
-        )}
+        ) : null}
+        {pane ? (
+          <div
+            // Beside the chat (wide) the column is `fy-ferret-side`; on a phone the slot fills the host with no column around it.
+            className={phone ? undefined : 'fy-ferret-side'}
+            data-pane-box=""
+            style={{ display: 'flex', flexDirection: 'column', width: phone ? '390px' : '400px', minWidth: 0 }}
+          >
+            <PanelSlot
+              daemon="alpha"
+              phone={{ active: 'demo.tools', labelledBy: () => 'chip' }}
+              slot="ferret.side"
+              subject="f-1"
+            />
+          </div>
+        ) : null}
       </div>
     </WithSlotPanels>
   </RouterProvider>,
