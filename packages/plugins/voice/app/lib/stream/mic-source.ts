@@ -74,6 +74,9 @@ const FIRST_BLOCK_MS = 1_000;
  */
 const AFTER_MS = 20;
 
+/** Two audio times closer than this (seconds) are the same instant: a block that begins where a span ended is not in it. */
+const TIME_EPS = 1e-6;
+
 /** Where the build put the worklet's script; the page's entry (`app/index.ts`) gives a loader for `mic-worklet-assets.ts`. */
 let workletUrlLoader: (() => Promise<string>) | undefined;
 export const provideMicWorklet = (load: (() => Promise<string>) | undefined): void => {
@@ -529,7 +532,7 @@ export function browserMic(
             {
               // Everything before the Unmute (and a moment after) is zeros whenever it comes: the block's own time decides, not the order.
               mutedAtCapture: muted || startAt < silenceUntil,
-              localAtCapture: localSpans.some(span => startAt < span.to && end > span.from),
+              localAtCapture: localSpans.some(span => startAt < span.to - TIME_EPS && end > span.from + TIME_EPS),
               // What was playing, and where the reply's sound was, belong to the moment of capture: a late block cannot say.
               heard: late ? false : heardNow(),
               place: late ? undefined : placeNow(),

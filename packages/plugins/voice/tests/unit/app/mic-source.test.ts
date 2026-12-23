@@ -121,7 +121,8 @@ function fake(sampleRate: number, reader: Reader = READER): Fake {
       playbackTime?: number;
     };
     const block = inputBuffer.getChannelData(0);
-    const end = (playbackTime ?? audio.time + block.length / sampleRate) - block.length / sampleRate;
+    const end =
+      playbackTime === undefined ? audio.time + block.length / sampleRate : playbackTime - block.length / sampleRate;
     audio.time = Math.max(audio.time, end);
     context.currentTime = audio.time;
     port.onmessage?.({ data: { samples: block, end } });
