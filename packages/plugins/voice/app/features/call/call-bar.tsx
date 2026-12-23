@@ -4,7 +4,7 @@
  * chat again; Mute; End.
  */
 import { useOptionalRouter, useScreenHref } from '@ferretry/app';
-import { AudioLines, Mic, MicOff, PhoneOff, X } from 'lucide-react';
+import { AudioLines, Mic, MicOff, Phone, X } from 'lucide-react';
 import { useReadAloudController } from '../../hooks/use-read-aloud.ts';
 import { useVoiceMode, type VoiceModeState } from '../../lib/voice-mode/voice-mode-store.ts';
 import { Button } from '../../shell-voice.ts';
@@ -76,7 +76,8 @@ export function CallBar({ board, call }: { readonly board: CallBoard; readonly c
         type="button"
         variant="destructive"
       >
-        <PhoneOff aria-hidden="true" size={18} />
+        {/* The plain handset put down: its own shape, not the slashed mark Mute wears while the mic is off. */}
+        <Phone aria-hidden="true" size={18} style={{ transform: 'rotate(135deg)' }} />
       </Button>
       <CallNotes board={board} call={call} />
     </section>
