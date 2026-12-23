@@ -87,7 +87,12 @@
 .fy-home__head > .fy-home__say {
   grid-column: 1 / -1;
 }
+/* Two lines of a long name, then it is cut: the whole name is its tooltip and stands in Settings. */
 .fy-home .fy-home__head h1 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
   margin: 0;
   overflow-wrap: anywhere;
   line-height: 1.15;
@@ -231,7 +236,13 @@
 }
 .fy-need__act {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
+}
+/* A line with two buttons puts them under its words, where both fit at any width. */
+.fy-need:has(.fy-need__act > :nth-child(2)) .fy-need__act {
+  grid-column: 2 / -1;
+  margin-top: 6px;
 }
 
 /* ---- ferrets now ---- */
