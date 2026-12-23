@@ -353,7 +353,7 @@
    The step pages' own parts wear the paper: the choice cards and lists, the main button, the progress bar. The rules are the paper's:
    - every edge lies INSIDE its box (a transparent border of the box's own width, the brush drawn from the border-box edge), so nothing
      moves by a pixel and no outer room is asked for;
-   - under words the fill is calm: no tile, only the colour the part has today; the grain is at the rim of the button, and on the bar;
+   - under words the fill is calm: no tile, only the colour the part has today; the main button is the one filled brush-stroke button of the parts slice, and the grain is on the bar;
    - the plain edge is the floor: the brush only ever darkens it, so a card's edge never reads weaker than the control edge it was;
    - CHOSEN stays recognisable with no colour: the fill, the heavier ink and the tick (a filled circle with a check) all stay;
    - a disabled part, a pill, a field and the focus ring are left exactly as they are.
@@ -367,9 +367,8 @@
     var(--pp-bb) 0 100% / 100% var(--pp-ew) no-repeat border-box,
     var(--pp-bl) 0 0 / var(--pp-ew) 100% no-repeat border-box,
     var(--pp-br) 100% 0 / var(--pp-ew) 100% no-repeat border-box,
-    var(--pp-grain) 0 0 / 256px border-box,
     linear-gradient(var(--border-strong), var(--border-strong)) border-box;
-  background-blend-mode: normal, normal, normal, normal, normal, overlay, normal;
+  background-blend-mode: normal;
   border-color: transparent;
   border-radius: var(--pp-cut-lg);
 }
@@ -388,34 +387,43 @@
     var(--pp-bb) 0 100% / 100% var(--pp-ew) no-repeat border-box,
     var(--pp-bl) 0 0 / var(--pp-ew) 100% no-repeat border-box,
     var(--pp-br) 100% 0 / var(--pp-ew) 100% no-repeat border-box,
-    var(--pp-grain) 0 0 / 256px border-box,
     linear-gradient(var(--accent), var(--accent)) border-box;
-  background-blend-mode: normal, normal, normal, normal, normal, overlay, normal;
+  background-blend-mode: normal;
 }
 
-/* THE MAIN BUTTON: its own colour under the words, the paper's grain only in a rim of 5px round it. Hover keeps its colour change
-   (its rim colour follows it); a disabled one, a busy one and a keyboard ring are untouched. */
+/* THE MAIN BUTTON: abhinav's one filled button (feat/paint-parts, "4. THE ONE FILLED BUTTON"), word for word, scoped to the step pages' foot. One look in
+   the app, not two: when the parts slice lands, this copy goes. No grain under the words; a disabled or busy one is untouched. */
 [data-style='paint']
   .fy-spf__footer
-  .kt-btn[data-variant='primary']:not(:disabled, [aria-disabled='true']):where(
+  .kt-btn[data-variant='primary']:not(:disabled):not([aria-disabled='true']):where(
     :not([data-swatch]:not([data-style='paint']) *)
   ) {
-  background-image: linear-gradient(var(--accent), var(--accent)), var(--pp-grain);
-  background-position:
-    50% 50%,
-    0 0;
-  background-repeat: no-repeat, repeat;
+  border-radius: var(--pp-stroke);
+  background-image:
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 20%, transparent), transparent 72%),
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 20%, transparent), transparent 72%),
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 20%, transparent), transparent 72%),
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 20%, transparent), transparent 72%),
+    linear-gradient(
+      172deg,
+      color-mix(in srgb, var(--surface) 9%, transparent),
+      transparent 55%,
+      color-mix(in srgb, var(--fg) 17%, transparent)
+    );
   background-size:
-    calc(100% - 10px) calc(100% - 10px),
-    256px 256px;
-  background-blend-mode: normal, overlay;
-}
-[data-style='paint']
-  .fy-spf__footer
-  .kt-btn[data-variant='primary']:not(:disabled, [aria-disabled='true']):hover:where(
-    :not([data-swatch]:not([data-style='paint']) *)
-  ) {
-  background-image: linear-gradient(var(--accent-strong), var(--accent-strong)), var(--pp-grain);
+    44% 2px,
+    30% 1.5px,
+    52% 2px,
+    20% 1.5px,
+    auto;
+  background-position:
+    9% 13%,
+    40% 87%,
+    3% 91%,
+    62% 9%,
+    0 0;
+  background-repeat: no-repeat;
+  box-shadow: inset 0 0 8px color-mix(in srgb, var(--fg) 24%, transparent);
 }
 
 /* THE PROGRESS BAR: the filled steps carry the grain (they hold no words); the unfilled ones stay the plain hairline colour. */
@@ -424,7 +432,7 @@
   :not([data-swatch]:not([data-style='paint']) *)
 ) {
   background-image: var(--pp-grain);
-  background-size: 256px 256px;
+  background-size: var(--pp-grain-size);
   background-blend-mode: overlay;
 }
 
@@ -446,7 +454,12 @@
   }
   [data-style='paint']
     .fy-spf__footer
-    .kt-btn[data-variant='primary']:where(:not([data-swatch]:not([data-style='paint']) *)),
+    .kt-btn[data-variant='primary']:not(:disabled):not([aria-disabled='true']):where(
+      :not([data-swatch]:not([data-style='paint']) *)
+    ) {
+    background-image: none;
+    box-shadow: none;
+  }
   [data-style='paint'] .fy-sp-progress__segment:where(:not([data-swatch]:not([data-style='paint']) *)) {
     background-image: none;
   }

@@ -82,16 +82,18 @@ describe('Paint, the paper', () => {
     // the card's edge is its own border, made transparent: the width is never written, so nothing moves
     expect(cards).toContain('border-color: transparent');
     expect(cards).not.toMatch(/border(-width)?:\s*\S*px/u);
-    // the plain control edge is the floor under the brush; the grain tile lies only on that edge layer (border-box), never on the fill
+    // the plain control edge is the floor under the brush; no tile is in the edge (at 1px it read as a broken dashed line)
     expect(cards).toContain('linear-gradient(var(--border-strong), var(--border-strong)) border-box');
-    expect(cards).toMatch(/var\(--pp-grain\) 0 0 \/ 256px border-box/u);
+    expect(cards).not.toContain('--pp-grain');
     expect(cards).not.toMatch(/var\(--pp-(?:grain|mottle)\)[^,]*padding-box/u);
     // a disabled card and a disabled or busy button get no paint, and the pills are not in this block at all
     expect(css).toMatch(/\.fy-cc__card, \.fy-cl__list\):not\(\[aria-disabled='true'\]\)/u);
-    expect(css).toMatch(/\.kt-btn\[data-variant='primary'\]:not\(:disabled, \[aria-disabled='true'\]\)/u);
+    expect(css).toMatch(/\.kt-btn\[data-variant='primary'\]:not\(:disabled\):not\(\[aria-disabled='true'\]\)/u);
     expect(css).not.toMatch(/fy-cl__pill[^{]*\{[^}]*pp-/u);
-    // the button's grain is a rim: the flat colour layer is 10px smaller than the button
-    expect(css).toContain('calc(100% - 10px) calc(100% - 10px)');
+    // the button is the parts slice's one filled brush-stroke button: the stroke corners, no tile under the words
+    const button = rules(/fy-spf__footer\s+\.kt-btn\[data-variant='primary'\]/u)[0] ?? '';
+    expect(button).toContain('border-radius: var(--pp-stroke)');
+    expect(button).not.toContain('--pp-grain');
     // plain under reduced transparency / more contrast / forced colours, written last in the file
     const tail = css.slice(css.lastIndexOf('PLAIN WHERE ASKED'));
     expect(tail).toMatch(/fy-cc__card, \.fy-cl__list[\s\S]*border-color: var\(--border-strong\)/u);
