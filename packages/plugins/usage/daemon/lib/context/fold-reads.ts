@@ -109,6 +109,12 @@ const LAUNCHES_UNREADABLE =
 /** Why a session is partial when its launches kept changing while it was read: the transcript and the history may not agree. */
 const LAUNCHES_CHANGED =
   'Figures are a floor: the ferret’s launches changed while it was being read, so the transcript read and its launch history may not agree.';
+/**
+ * The reasons that mean the HISTORY was not known when a ferret was read (not that something is missing for good): such a read is
+ * not the end of the matter, whatever its transcript says, because the money it counted may sit on the wrong login and a read after
+ * the history can be read puts it right. `EARLIER_NOT_COUNTED` is not one of them: that is settled, a floor for good.
+ */
+export const HISTORY_NOT_KNOWN: ReadonlySet<string> = new Set([LAUNCHES_UNREADABLE, LAUNCHES_CHANGED]);
 const capacityNote =
   'Reading paused: this fold reached its bounded memory share. Figures are a floor for the validated prefix.';
 
