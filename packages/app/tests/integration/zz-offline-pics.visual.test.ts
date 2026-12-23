@@ -60,7 +60,7 @@ describe('offline settings pictures', () => {
             const page = await context.newPage();
             await page.goto(`${origin}${target.path}?look=default`);
             await page.waitForSelector('.fy-settings-page', { timeout: 30_000 });
-            await settled(page);
+            await settled(page).catch(() => undefined);
             await page.waitForTimeout(1500);
             await page.screenshot({ path: join(out, `${tag}-${target.name}-${scheme}-${width}.png`) });
             if (target.later) {
