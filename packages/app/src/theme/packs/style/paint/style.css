@@ -341,19 +341,21 @@
     border-box;
 }
 
-/* The dialog's two dividing lines (under the head, over the foot) run edge to edge and would cross the brush: their ends are clear for the edge's width. A border-image changes no layout; the full-screen dialog has no brush and keeps its lines whole. */
-[data-style='paint']
-:is(.fy-dialog__head, .fy-dialog__foot):where(:not(.fy-dialog[data-variant='fullscreen'] *)):where(
-  :not([data-swatch]:not([data-style='paint']) *)
-) {
-  border-image: linear-gradient(
-      90deg,
-      transparent var(--pp-ew),
-      var(--divider-color) var(--pp-ew),
-      var(--divider-color) calc(100% - var(--pp-ew)),
-      transparent calc(100% - var(--pp-ew))
-    )
-    1;
+/* The dialog's two dividing lines (under the head, over the foot) run edge to edge and would cross the brush: their ends are clear for the edge's width. A border-image changes no layout, and it stands inside `@media not (...)` of the three plain settings, so there is nothing to undo there; the full-screen dialog has no brush and keeps its lines whole. */
+@media not ((prefers-reduced-transparency: reduce) or (prefers-contrast: more) or (forced-colors: active)) {
+  [data-style='paint']
+    :is(.fy-dialog__head, .fy-dialog__foot):where(:not(.fy-dialog[data-variant='fullscreen'] *)):where(
+      :not([data-swatch]:not([data-style='paint']) *)
+    ) {
+    border-image: linear-gradient(
+        90deg,
+        transparent var(--pp-ew),
+        var(--divider-color) var(--pp-ew),
+        var(--divider-color) calc(100% - var(--pp-ew)),
+        transparent calc(100% - var(--pp-ew))
+      )
+      1;
+  }
 }
 
 /* PLAIN WHERE ASKED: less transparency, more contrast, forced colours. No tiles, plain edges. */
@@ -655,9 +657,6 @@
   [data-style='paint'] .fy-sbar__seg[aria-pressed='true']:where(:not([data-swatch]:not([data-style='paint']) *)) {
     background-image: none;
     background-color: var(--accent-soft);
-  }
-  [data-style='paint'] :is(.fy-dialog__head, .fy-dialog__foot):where(:not([data-swatch]:not([data-style='paint']) *)) {
-    border-image: none;
   }
   /* the message box goes back to its own 1px border and padding (the edge's 3px is for the brush), and its focus colour stands on the border */
   [data-style='paint'] .fy-composer-row:where(:not([data-swatch]:not([data-style='paint']) *)) {
