@@ -498,10 +498,6 @@
   .fy-sbar__session[data-sbar-needs-you]:not([aria-current]):where(:not([data-swatch]:not([data-style='paint']) *)) {
   background-image:
     linear-gradient(90deg, color-mix(in srgb, var(--warn) 85%, transparent), transparent),
-    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 44%, transparent), transparent 72%),
-    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 44%, transparent), transparent 72%),
-    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 44%, transparent), transparent 72%),
-    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 44%, transparent), transparent 72%),
     linear-gradient(
       94deg,
       color-mix(in srgb, var(--warn-bg) 62%, var(--surface)) 0%,
@@ -510,22 +506,14 @@
     );
   background-size:
     5px 80%,
-    44% 2px,
-    30% 1.5px,
-    52% 2px,
-    20% 1.5px,
     100% 80%;
   background-position:
     0 50%,
-    9% 13%,
-    40% 87%,
-    3% 91%,
-    62% 9%,
     0 50%;
   background-repeat: no-repeat;
   border-radius: 20px 7px 6px 18px / 22px 9px 11px 16px;
 }
-/* in dark the row is the palette's warm dark (its warn background), not yellow mixed into a blue surface (that turns grey); the amber is the left edge and its short glow, which end before the status mark and stand clear of the words: the grey words on it need a ground darker than about 2% luminance for 4.5:1 */
+/* in dark the row is the palette's warm dark (its warn background), not yellow mixed into a blue surface (that turns grey); the amber is the left edge, which stands clear of the words: the grey words on it need a ground darker than about 2% luminance for 4.5:1. The row is two plain layers at most (no small brush marks): ten Needs-you rows in the wide column cost frames with them. */
 [data-style='paint'][data-mode='dark']
 .fy-sbar__session[data-sbar-needs-you]:not([aria-current]):where(:not([data-swatch]:not([data-style='paint']) *)) {
   background-image:
@@ -536,10 +524,6 @@
       color-mix(in srgb, var(--warn) 30%, transparent) 8px,
       transparent 12px
     ),
-    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 30%, transparent), transparent 72%),
-    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 30%, transparent), transparent 72%),
-    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 30%, transparent), transparent 72%),
-    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 30%, transparent), transparent 72%),
     linear-gradient(
       94deg,
       color-mix(in srgb, var(--warn-bg) 82%, var(--bg)) 0%,
@@ -548,10 +532,6 @@
     );
   background-size:
     12px 80%,
-    44% 2px,
-    30% 1.5px,
-    52% 2px,
-    20% 1.5px,
     100% 80%;
 }
 [data-style='paint']
