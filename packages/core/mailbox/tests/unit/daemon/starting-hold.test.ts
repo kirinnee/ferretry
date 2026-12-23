@@ -10,8 +10,8 @@ const ID = parseSessionId('session-1');
 const BOOT = Date.UTC(2026, 10, 16, 18, 0, 0);
 const PERSON = { kind: 'person' } as never;
 
-/** The REAL send half over an in-memory queue log and a Ferrets that holds one `starting` ferret recorded at `stateAt`. */
-function world(stateAt: number) {
+/** The REAL send half over an in-memory queue log and a Ferrets that holds one ferret in `state`, recorded at `stateAt`. */
+function world(stateAt: number, state = 'starting') {
   const log: QueueEvent[] = [];
   const clock = { now: () => new Date(BOOT).toISOString() as Instant };
   const store: SessionQueueStore = {
@@ -26,7 +26,7 @@ function world(stateAt: number) {
   const summary = () => ({
     id: ID,
     name: 'one',
-    state: 'starting',
+    state,
     stateAt: new Date(stateAt).toISOString(),
     mode: 'auto',
     harness: 'claude-code',
@@ -85,4 +85,13 @@ describe('the real send half holds a message only for a start this process makes
       const message = foldQueue(log).find(entry => entry.id === 'q-1');
       should(message?.state === 'queued' && message.waitReason === 'launching').equal(held);
     });
+
+  it('should not hold a message to a ferret that is no longer starting, whatever its record time', async () => {
+    const { send, log } = world(BOOT + 1_000, 'working');
+
+    await send.submit(ID, { sendId: 'q-1', message: 'hello', origin: PERSON }).catch(() => undefined);
+
+    const message = foldQueue(log).find(entry => entry.id === 'q-1');
+    should(message?.waitReason).not.equal('launching');
+  });
 });
