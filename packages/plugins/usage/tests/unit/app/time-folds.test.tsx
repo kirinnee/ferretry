@@ -183,7 +183,9 @@ describe('usage#0 Time: a chosen row, ticks and focus', () => {
 describe('usage#0 Time: kinds of time left out', () => {
   it('leaves idle and nothing recorded out at the start, says so in one line, and shares what is counted', async () => {
     const { view } = await open(sleepy);
-    expect(q(view, '[data-time-not-counted]')?.textContent).toContain('Not counted: idle 36 h, nothing recorded 1 h.');
+    expect((q(view, '[data-time-not-counted]')?.textContent ?? '').replaceAll('\u00a0', ' ')).toContain(
+      'Not counted: idle 36 h, nothing recorded 1 h.',
+    );
     expect(q(view, '[data-time-say]')?.textContent).not.toContain('idle');
     await openAllSections(view.container);
     expect(q(view, '[data-time-row="idle"]')).toBeNull();
@@ -248,7 +250,9 @@ describe('usage#0 Time: kinds of time left out', () => {
     await openAllSections(view.container);
     await click(view, '[data-time-kind="idle"]');
     expect(q(view, '[data-time-row="idle"]')).not.toBeNull();
-    expect(q(view, '[data-time-not-counted]')?.textContent).toContain('nothing recorded 1 h');
+    expect((q(view, '[data-time-not-counted]')?.textContent ?? '').replaceAll('\u00a0', ' ')).toContain(
+      'nothing recorded 1 h',
+    );
     expect(q(view, '[data-time-not-counted]')?.textContent).not.toContain('idle');
     await click(view, '[data-time-not-counted] button');
     expect(q(view, '[data-time-not-counted]')).toBeNull();

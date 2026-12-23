@@ -364,3 +364,70 @@ describe('SessionTerminalDeck close ask', () => {
     });
   });
 });
+
+describe('SessionTerminalDeck: a shell opening (the TerminalChanged event, change opened)', () => {
+  const OPENED = 'f6e5d4c3b2a1';
+  test('lists again at once for a shell it has not seen, and not for one it already has', async () => {
+    let heard: (terminalId: string) => void = () => undefined;
+    let shells = [terminalView(FIRST, { title: 'build' })];
+    let listings = 0;
+    const deck = fakeDeck(
+      async () => {
+        listings += 1;
+        return terminalListing(shells);
+      },
+      {
+        onTerminalOpened: (_daemon, _scope, listener) => {
+          heard = listener;
+          return () => undefined;
+        },
+      },
+    );
+    const page = await mount(<SessionTerminalDeck connection={alpha} dependencies={deck.dependencies} scope={scope} />);
+    await settle();
+    const first = listings;
+    heard(FIRST);
+    await settle();
+    expect(listings).toBe(first);
+    shells = [...shells, terminalView(OPENED, { title: 'app' })];
+    heard(OPENED);
+    await settle();
+    expect(listings).toBe(first + 1);
+    expect(document.body.textContent).toContain('app');
+    await page.unmount();
+  });
+
+  test('the listing answers before the create does: one tab for the shell, and the global count has it once', async () => {
+    let heard: (terminalId: string) => void = () => undefined;
+    let shells: ReturnType<typeof terminalView>[] = [];
+    let answerCreate: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      answerCreate = resolve;
+    });
+    const deck = fakeDeck(async () => terminalListing(shells), {
+      onTerminalOpened: (_daemon, _scope, listener) => {
+        heard = listener;
+        return () => undefined;
+      },
+      create: async () => {
+        await gate;
+        return terminalView(OPENED, { title: 'app' });
+      },
+    });
+    const page = await mount(<SessionTerminalDeck connection={alpha} dependencies={deck.dependencies} scope={scope} />);
+    await settle();
+    const start = [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
+      button => button.textContent?.trim() === 'New terminal',
+    );
+    if (start === undefined) throw new Error('no New terminal button');
+    await interact(() => start.click());
+    await settle();
+    shells = [terminalView(OPENED, { title: 'app' })];
+    heard(OPENED);
+    await settle();
+    answerCreate();
+    await settle();
+    expect(document.body.querySelectorAll('[role="tab"]').length).toBe(1);
+    await page.unmount();
+  });
+});

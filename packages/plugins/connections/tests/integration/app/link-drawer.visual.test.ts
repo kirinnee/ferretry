@@ -5,7 +5,6 @@ import { visualScene } from '@ferretry/app/testing/browser';
 const scene = visualScene({
   entry: '../../../../../app/tests/integration/fixtures/link-drawer-scene.tsx',
   from: import.meta.dir,
-  server: true,
 });
 /** A browser that says saving data is on, so the slow-link mode turns on by itself. */
 const SAVING_DATA = `Object.defineProperty(navigator, 'connection', { configurable: true, value: { saveData: true, effectiveType: '4g', rtt: 50, addEventListener() {}, removeEventListener() {} } });`;

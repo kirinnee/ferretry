@@ -12,7 +12,11 @@ const whole = { scope: 'machine', subscribe: () => noop, watch: () => noop, prov
 describe('the reference-proof hooks Conversation offers and the shape @ferretry/app reads', () => {
   test('the name the readers use is the name Conversation declares', () => {
     expect(String(CONVERSATION_REFERENCE_PROOF_PROJECT_HOOK)).toBe(referenceProofHookName('project'));
-    expect(Object.keys(CONVERSATION_REFERENCE_PROOF_HOOKS)).toEqual([referenceProofHookName('project')]);
+    expect(Object.keys(CONVERSATION_REFERENCE_PROOF_HOOKS).sort()).toEqual(
+      ['project', 'task', 'attention', 'skill', 'terminal', 'browser']
+        .map(kind => referenceProofHookName(kind as 'project'))
+        .sort(),
+    );
   });
 
   test('every declared hook is part of the one declaration the app-hooks check reads', () => {
@@ -33,6 +37,8 @@ describe('the reference-proof hooks Conversation offers and the shape @ferretry/
       { ...whole, watch: 'x' },
       { ...whole, prove: undefined },
       { ...whole, open: 3 },
+      { ...whole, want: 3 },
+      { ...whole, want: noop },
       {},
       null,
       undefined,
@@ -42,5 +48,7 @@ describe('the reference-proof hooks Conversation offers and the shape @ferretry/
     for (const value of corpus) expect(narrows(value)).toBe(isReferenceProof(value));
     expect(narrows(whole)).toBe(true);
     expect(narrows({ ...whole, href: undefined })).toBe(false);
+    expect(narrows({ ...whole, want: 3 })).toBe(false);
+    expect(narrows({ ...whole, want: noop })).toBe(true);
   });
 });

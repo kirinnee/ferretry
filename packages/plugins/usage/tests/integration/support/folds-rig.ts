@@ -1,5 +1,5 @@
 /**
- * THE RIG for the folding pages in a real browser: ONE scene (`folds-scene.tsx`, invented data, the real pages), the grid's
+ * THE RIG for the folding pages in a real browser: ONE scene (`../app/fixtures/folds-scene.tsx`, invented data, the real pages), the grid's
  * constants, and the checks both files make.
  *
  *   tests/integration/app/folds.visual.test.ts   BLOCKS: ONE page load, 390 light, all five pages under each other.
@@ -7,10 +7,12 @@
  *                                                pictures with `FY_FOLDS_SHOTS_DIR`: nightly (docs/standards/testing, "Moving a matrix").
  */
 import { expect } from 'bun:test';
+import { join } from 'node:path';
 import type { Page } from 'playwright-core';
 import { settled, visualScene } from '@ferretry/app/testing/browser';
 
-export const foldsScene = () => visualScene({ entry: 'folds-scene.tsx', from: import.meta.dir, shots: 'FOLDS' });
+export const foldsScene = () =>
+  visualScene({ entry: 'fixtures/folds-scene.tsx', from: join(import.meta.dir, '../app'), shots: 'FOLDS' });
 export type FoldsScene = ReturnType<typeof foldsScene>;
 
 export const LOOKS = [
@@ -21,7 +23,7 @@ export const LOOKS = [
 export const PAGES = ['time', 'calls', 'pack', 'context', 'insights'] as const;
 export const WIDTHS = [390, 1_280] as const;
 // A window as tall as the page, so a picture is the whole page and nothing below the first screen goes unpainted.
-export const TALL = { 390: 3_200, 1_280: 2_600 } as const;
+const TALL = { 390: 3_200, 1_280: 2_600 } as const;
 
 /** How far the page runs sideways (0 = it does not). */
 export const sideways = (page: Page): Promise<number> =>
