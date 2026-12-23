@@ -111,8 +111,11 @@ lines may stay on an old answer, the all-clear may not.
   reading (failed while the link is down). The store's own signal is `connection()`; a copy that stays stale on a live link has no other
   signal than that, so it stays "reading", never 0 (the page's own "does not answer" note covers a link that never confirms).
 - A read that failed, also after a good one, is `{ failed, drawn }` until a good read comes (Agenda's ask list, each Asks request kind).
-- A store outlives the page: an answer read more than 10 s before this visit (`answeredNow`), or before the computer or tab came back
-  (`useReturnedAt`), is an old answer: the lines stand, the head hears "reading", and the place reads again (one conditional read).
+- An answer counts from when its read LEFT, never from when it answered (`isOfNow`, `useAnswersSince`): what was on its way while something
+  changed may say what was so before. A visit or a tab shown again accepts what left at most 10 s earlier, because changes were still
+  heard meanwhile. A link that was down accepts nothing from before it came back, however short the gap: nobody heard what changed in it.
+- An older answer keeps its lines, the head hears "reading", and the place reads again. A read that was already out through the gap is
+  followed by one more, and of two reads that are out only the newer one counts.
 - "N more things wait for you" (Asks, Agenda off) is drawn only once every request kind and every other place has answered (or failed),
   and takes off the asks they stand for (`NeedsSaid.asks`). `ferrets.home-parked` waits for Asks, so Asks never waits for it.
 - A ferret parked on the person that no other line names gets a line from Ferrets (`home-parked`, after the asks): with Agenda on only

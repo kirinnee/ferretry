@@ -212,6 +212,23 @@ describe('logins are never "all signed in" on an old answer', () => {
     expect(await gap('paused')).toBe('0|limits');
   });
 
+  it('an answer that lands after the page was left is old for the next to draw it', async () => {
+    let release: () => void = () => undefined;
+    const client = {
+      call: async () => {
+        await new Promise<void>(resolve => (release = resolve));
+        return loginList(login({ id: 'a' }));
+      },
+    } as never;
+    const store = new HomeLogins(client, env, undefined);
+    const stop = store.watch();
+    await settle();
+    stop();
+    release();
+    await settle();
+    expect(store.snapshot()).toMatchObject({ kind: 'ready', checking: true });
+  });
+
   it('an answer that was still out when the computer came back is not sure, and one more read follows', async () => {
     const answers: (() => void)[] = [];
     const client = {

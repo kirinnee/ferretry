@@ -77,6 +77,79 @@ describe('the first read', () => {
   });
 });
 
+/** The world's client with every list request held until the test lets it go, in the order they left. */
+const gated = (world: ReturnType<typeof askWorld>) => {
+  const gates: (() => void)[] = [];
+  const client = new Proxy(world.client(), {
+    get: (target, name, self) => {
+      const found = Reflect.get(target, name, self) as unknown;
+      if (typeof found !== 'function' || (name !== 'call' && name !== 'conditional')) return found;
+      return async (...given: unknown[]) => {
+        await new Promise<void>(resolve => gates.push(resolve));
+        return (found as (...all: unknown[]) => unknown).apply(target, given);
+      };
+    },
+  });
+  return { client, gates };
+};
+
+describe('when an answer left', () => {
+  it('is the moment its read was sent, not the moment it answered', async () => {
+    const world = askWorld({ '': page([row(1)]) });
+    let clock = 1_000;
+    const store = new AskStore(() => clock);
+    const { client, gates } = gated(world);
+    const reading = store.read(D, client, AGENDA_QUERY);
+    await settle();
+    clock = 9_000;
+    gates[0]?.();
+    await reading;
+    expect(store.list(D, AGENDA_QUERY).readAt).toBe(1_000);
+  });
+
+  it('a change heard while the FIRST read is out is read once more after it; a page that only opened is not', async () => {
+    const world = askWorld({ '': page([row(1)]) });
+    const store = new AskStore();
+    const { client, gates } = gated(world);
+    store.retain(D, AGENDA_QUERY);
+    void store.read(D, client, AGENDA_QUERY);
+    await settle();
+    const opening = store.refresh(D, client, false);
+    const told = store.refresh(D, client);
+    await settle();
+    expect(gates).toHaveLength(1);
+    gates[0]?.();
+    await opening;
+    await settle();
+    expect(gates).toHaveLength(2);
+    gates[1]?.();
+    await told;
+    expect(gates).toHaveLength(2);
+    expect(ids(store)).toEqual(['A1']);
+  });
+
+  it('an older read that lands after a newer one changes nothing, whether it answered or failed', async () => {
+    const world = askWorld({ '': page([row(1)]) });
+    let clock = 1_000;
+    const store = new AskStore(() => clock);
+    await store.read(D, world.client(), AGENDA_QUERY);
+    for (const refuse of [undefined, 500]) {
+      const { client, gates } = gated(world);
+      clock += 1_000;
+      const older = store.refresh(D, client);
+      await settle();
+      clock += 1_000;
+      const newer = clock;
+      await store.read(D, world.client(), AGENDA_QUERY);
+      world.daemon.refuse = refuse;
+      gates[0]?.();
+      await older;
+      world.daemon.refuse = undefined;
+      expect(store.list(D, AGENDA_QUERY)).toMatchObject({ readAt: newer, failed: false, reading: false });
+    }
+  });
+});
+
 describe('the held page', () => {
   it('draws the held page at once, read-only, before the machine answers, then replaces it', async () => {
     const world = askWorld({ '': page([row(1), row(2)]) });

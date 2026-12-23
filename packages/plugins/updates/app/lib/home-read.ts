@@ -39,6 +39,8 @@ export function createUpdatesHomeStore(client: PluginClient): UpdatesHomeStore {
   let live = false;
   let lastOkAt: number | undefined;
   let inFlight = false;
+  /** Only the newest read counts: an older one that lands late says what was so before. */
+  let newest = 0;
   /** The computer came back while a read was out: that read left before the return, so one more is made after it. */
   let again = false;
   /** Both places hear the return in the same moment: what they ask is gathered into one decision. */
@@ -49,19 +51,25 @@ export function createUpdatesHomeStore(client: PluginClient): UpdatesHomeStore {
   };
   const read = async (): Promise<void> => {
     inFlight = true;
+    newest += 1;
+    const turn = newest;
     try {
       const view = DaemonUpdateViewSchema.parse(await client.call('GET /v1/daemon/update'));
+      if (turn !== newest) return;
       lastOkAt = Date.now();
       // One more read follows when the link came back meanwhile: this answer left before that, so it is not sure yet.
       if (live) set({ kind: 'ok', view, ...(again ? { checking: true } : {}) });
     } catch {
+      if (turn !== newest) return;
       if (live && held.kind !== 'ok') set(FAILED);
       else if (live && held.kind === 'ok') set({ kind: 'ok', view: held.view, newestFailed: true });
     } finally {
-      inFlight = false;
-      if (again && live) {
-        again = false;
-        void read();
+      if (turn === newest) {
+        inFlight = false;
+        if (again && live) {
+          again = false;
+          void read();
+        }
       }
     }
   };

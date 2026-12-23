@@ -3,11 +3,11 @@
  * listed once on open and again whenever THAT kind says it changed. At most one read of a kind is out, a change meanwhile
  * marks it dirty and it is read once more, and what a kind last listed stays while the next read is out. No timer: the
  * modal's own 3-second poll is for a card on screen, not for a page. When the computer comes back after a gap, or the tab is shown
- * again (`useReturnedAt`), a kind that failed or was read more than a few seconds before is read again, and `old` says so until it is.
+ * again (`useAnswersSince`), a kind that failed or whose read left before that is read again, and `old` says so until it is.
  */
-import { answeredNow, type RequestCard, type RequestKind, useRequestKinds, useReturnedAt } from '@ferretry/app';
+import { isOfNow, type RequestCard, type RequestKind, useAnswersSince, useRequestKinds } from '@ferretry/app';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { listKind } from '../requests/kind-reads.ts';
+import { kindLeftAt, listKind } from '../requests/kind-reads.ts';
 
 export type RequestCardsRead =
   | { readonly status: 'reading' }
@@ -42,8 +42,10 @@ function readOf(states: readonly KindState[]): RequestCardsRead {
 interface KindState {
   cards: readonly RequestCard[] | undefined;
   failed: boolean;
-  /** When the kind last answered (epoch ms); `undefined` if it never has. */
-  readAt?: number | undefined;
+  /** When the read that gave `cards` was sent (epoch ms); `undefined` if none has answered. */
+  leftAt?: number | undefined;
+  /** When the read that is out, or was last, was sent. */
+  sentAt?: number | undefined;
   inFlight: boolean;
   dirty: boolean;
 }
@@ -54,7 +56,7 @@ export function useRequestCards(
 ): RequestCardsRead & {
   /** Reads the kinds that failed once more. */
   readonly retry: () => void;
-  /** A kind's answer was read before this visit (or this return) by more than a few seconds: lines may stand, the all-clear may not. */
+  /** A kind's answer is not of now (`useAnswersSince`): lines may stand, the all-clear may not. */
   readonly old: boolean;
   /** How many kinds of card this answer is made of: a number worked out from it holds for the same kinds only. */
   readonly kinds: number;
@@ -63,15 +65,17 @@ export function useRequestCards(
   const [read, setRead] = useState<RequestCardsRead>({ status: 'reading' });
   const again = useRef<() => void>(() => undefined);
   const retry = useCallback(() => again.current(), []);
-  // This visit, or a return (the computer came back, the tab was shown again): a kind that never answered well, or answered before it
-  // by more than a few seconds, is read again (no timer, no poll). The first value is the opening, whose reads are already out.
-  const returnedAt = useReturnedAt();
-  const opened = useRef(returnedAt);
+  // This visit, or a return (the computer came back, the tab was shown again): a kind whose last read failed or left before it is read
+  // again (no timer, no poll). The first value is the opening, whose reads are already out.
+  const since = useAnswersSince();
+  const latestSince = useRef(since);
+  latestSince.current = since;
+  const opened = useRef(since);
   const held = useRef<ReadonlyMap<RequestKind, KindState>>(new Map());
-  const back = useRef<(at: number) => void>(() => undefined);
+  const back = useRef<(since: number) => void>(() => undefined);
   useEffect(() => {
-    if (returnedAt !== opened.current) back.current(returnedAt);
-  }, [returnedAt]);
+    if (since !== opened.current) back.current(since);
+  }, [since]);
   useEffect(() => {
     if (!enabled) {
       setRead({ status: 'reading' });
@@ -91,14 +95,18 @@ export function useRequestCards(
       }
       state.inFlight = true;
       state.dirty = false;
-      void listKind(kind, { fresh }).then(
+      const asked = Date.now();
+      const listed = listKind(kind, { fresh });
+      // A read that was joined, or an answer that is reused, left before this place asked.
+      state.sentAt = fresh ? asked : (kindLeftAt(kind) ?? asked);
+      void listed.then(
         cards => {
           state.inFlight = false;
           state.cards = cards;
           state.failed = false;
-          state.readAt = Date.now();
+          state.leftAt = state.sentAt;
           publish();
-          if (state.dirty) readKind(kind, true);
+          if (state.dirty || (!fresh && !isOfNow(state.leftAt, latestSince.current))) readKind(kind, true);
         },
         () => {
           state.inFlight = false;
@@ -116,8 +124,11 @@ export function useRequestCards(
       for (const [kind, state] of states) if (state.failed) readKind(kind, true);
     };
     held.current = states;
-    back.current = at => {
-      for (const [kind, state] of states) if (!answeredNow(state.readAt, at)) readKind(kind, true);
+    back.current = from => {
+      for (const [kind, state] of states) {
+        const sent = state.inFlight || !state.failed ? state.sentAt : undefined;
+        if (!isOfNow(sent, from)) readKind(kind, true);
+      }
     };
     return () => {
       alive = false;
@@ -126,8 +137,6 @@ export function useRequestCards(
       for (const stop of stops) stop?.();
     };
   }, [kinds, enabled]);
-  const old = [...held.current.values()].some(
-    state => state.cards !== undefined && !answeredNow(state.readAt, returnedAt),
-  );
+  const old = [...held.current.values()].some(state => state.cards !== undefined && !isOfNow(state.leftAt, since));
   return { ...read, retry, old, kinds: held.current.size };
 }

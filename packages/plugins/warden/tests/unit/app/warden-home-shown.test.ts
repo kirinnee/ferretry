@@ -79,6 +79,41 @@ describe('the link comes back while a read is still out', () => {
   });
 });
 
+describe('two polls out at once', () => {
+  it('should let only the newer one count, whether the older one answers or fails', async () => {
+    for (const fails of [false, true]) {
+      const answers: ((ok: boolean) => void)[] = [];
+      let tick: () => void = () => undefined;
+      const client = {
+        call: async () => {
+          const at = answers.length;
+          const ok = await new Promise<boolean>(resolve => answers.push(resolve));
+          if (!ok) throw new Error('down');
+          return wardenStatus({ fingerprint: `poll ${String(at)}` });
+        },
+      } as never;
+      const store = createWardenHomeStore(client, {
+        isHidden: () => false,
+        every: run => {
+          tick = run;
+          return () => undefined;
+        },
+      });
+      stop = store.subscribe(() => undefined);
+      tick();
+      await settle();
+      expect(answers).toHaveLength(2);
+      answers[1]?.(true);
+      await settle();
+      answers[0]?.(!fails);
+      await settle();
+      expect(store.snapshot()).toMatchObject({ kind: 'ok', status: { fingerprint: 'poll 1' } });
+      expect(store.snapshot()).not.toHaveProperty('newestFailed');
+      stop();
+    }
+  });
+});
+
 describe('the tab is shown again soon after a good read', () => {
   it('should read again when the link came back while it was hidden, and not stay on "Checking"', async () => {
     const tab = await rig();

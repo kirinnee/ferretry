@@ -7,16 +7,16 @@
  * notice is one of them), at most once a minute. A device that may not read the accounts is told nothing here.
  */
 import {
-  answeredNow,
   DaemonCallError,
   daemonOfClient,
   daemonSettingsHref,
+  isOfNow,
   NavIcon,
   NeedLine,
+  useAnswersSince,
   useAppHook,
   useNeeds,
   useOptionalRouter,
-  useReturnedAt,
 } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
@@ -39,8 +39,8 @@ const refused = (reason: unknown): boolean =>
 
 interface Read {
   readonly accounts: readonly GitAccount[] | undefined;
-  /** When a read last answered (a refusal is an answer). */
-  readonly okAt: number | undefined;
+  /** When the read that answered was sent (a refusal is an answer). */
+  readonly leftAt: number | undefined;
   /** The newest read failed. */
   readonly failed: boolean;
 }
@@ -50,17 +50,28 @@ const signedOut = (account: GitAccount): boolean => account.signedOut !== undefi
 export function SignedOutPanel({ client }: { readonly client: PluginClient }) {
   const daemon = daemonOfClient(client);
   const wanted = useAppHook(daemon, AGENDA.hook, AGENDA.plugin) === undefined;
-  const returnedAt = useReturnedAt();
+  const since = useAnswersSince();
   const router = useOptionalRouter();
-  const [read, setRead] = useState<Read>({ accounts: undefined, okAt: undefined, failed: false });
-  const okAt = useRef<number | undefined>(undefined);
+  const [read, setRead] = useState<Read>({ accounts: undefined, leftAt: undefined, failed: false });
+  /** When the newest read was sent; `undefined` once it failed. */
+  const sentAt = useRef<number | undefined>(undefined);
+  const again = useRef<() => void>(() => undefined);
   useEffect(() => {
     if (!wanted) return undefined;
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let startedAt = 0;
+    /** Only the newest read counts: an older one that lands late says what was so before. */
+    let newest = 0;
     const load = async (): Promise<void> => {
-      startedAt = Date.now();
+      // A change that was heard is in this read too.
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+      newest += 1;
+      const turn = newest;
+      const leftAt = Date.now();
+      startedAt = leftAt;
+      sentAt.current = leftAt;
       try {
         const accounts = await client
           .call('GET /v1/git-accounts', { quiet: true })
@@ -70,29 +81,30 @@ export function SignedOutPanel({ client }: { readonly client: PluginClient }) {
             throw reason;
           });
         // Only an answer that is kept counts as read: this place may have been switched off while the read was out.
-        if (!live) return;
-        okAt.current = Date.now();
-        setRead({ accounts, okAt: okAt.current, failed: false });
+        if (live && turn === newest) setRead({ accounts, leftAt, failed: false });
       } catch {
-        if (live) setRead(before => ({ ...before, failed: true }));
+        if (!live || turn !== newest) return;
+        sentAt.current = undefined;
+        setRead(before => ({ ...before, failed: true }));
       }
     };
-    if (!answeredNow(okAt.current, returnedAt)) void load();
+    again.current = () => void load();
+    void load();
     const stop = client.subscribe?.(AsksChangedV2, () => {
-      timer ??= setTimeout(
-        () => {
-          timer = undefined;
-          void load();
-        },
-        Math.max(1_000, startedAt + SIGNED_OUT_MIN_MS - Date.now()),
-      );
+      timer ??= setTimeout(() => void load(), Math.max(1_000, startedAt + SIGNED_OUT_MIN_MS - Date.now()));
     });
     return () => {
       live = false;
+      again.current = () => undefined;
       if (timer !== undefined) clearTimeout(timer);
       stop?.();
     };
-  }, [client, wanted, returnedAt]);
+  }, [client, wanted]);
+  // The computer or the tab came back: what was asked for before that (or failed) is asked again, and a change already heard is kept.
+  const opened = useRef(since);
+  useEffect(() => {
+    if (since !== opened.current && !isOfNow(sentAt.current, since)) again.current();
+  }, [since]);
   const out = wanted ? (read.accounts ?? []).filter(signedOut) : [];
   useNeeds(
     'git-accounts.signed-out',
@@ -102,7 +114,7 @@ export function SignedOutPanel({ client }: { readonly client: PluginClient }) {
         ? { failed: 'GitHub accounts', drawn: out.length }
         : read.accounts === undefined
           ? undefined
-          : answeredNow(read.okAt, returnedAt)
+          : isOfNow(read.leftAt, since)
             ? out.length
             : { reading: true, drawn: out.length },
   );

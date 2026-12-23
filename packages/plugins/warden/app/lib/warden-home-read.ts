@@ -69,6 +69,8 @@ export function createWardenHomeStore(
   let failures = 0;
   let lastOkAt: number | undefined;
   let inFlight = false;
+  /** Only the newest read counts: an older one that lands late says what was so before. */
+  let newest = 0;
   /** The computer came back while a poll was out: one more is made after it. */
   let again = false;
   let returning = false;
@@ -80,23 +82,29 @@ export function createWardenHomeStore(
   const poll = async (): Promise<void> => {
     if (isHidden()) return;
     inFlight = true;
+    newest += 1;
+    const turn = newest;
     try {
       const status = await wardenClientOf(client).status();
+      if (turn !== newest) return;
       failures = 0;
       lastOkAt = Date.now();
       // One more read follows when the link came back meanwhile: this answer left before that, so it is not sure yet.
       if (live) set({ kind: 'ok', status, ...(again ? { checking: true } : {}) });
     } catch {
+      if (turn !== newest) return;
       failures += 1;
       if (live && held.kind !== 'ok') set(FAILED);
       // An answer already in doubt needs no second failure.
       else if (live && held.kind === 'ok' && (held.checking === true || failures >= WARDEN_HOME_FAILED_AFTER))
         set({ kind: 'ok', status: held.status, newestFailed: true });
     } finally {
-      inFlight = false;
-      if (again && live) {
-        again = false;
-        void poll();
+      if (turn === newest) {
+        inFlight = false;
+        if (again && live) {
+          again = false;
+          void poll();
+        }
       }
     }
   };

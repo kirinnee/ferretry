@@ -8,15 +8,15 @@
  * nothing else waits (`useNeedsAnswers`); with anything else said, or Asks still unsure, the page already says something waits.
  */
 import {
-  answeredNow,
   daemonHomeHref,
+  isOfNow,
   NavIcon,
   NeedLine,
+  useAnswersSince,
   useAppHook,
   useNeeds,
   useNeedsAnswers,
   useOptionalRouter,
-  useReturnedAt,
 } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import { useEffect, useMemo, useState } from 'react';
@@ -55,14 +55,15 @@ export function HomeParked({ client }: { readonly client: LiveFerretsClient }) {
   // The list outlives the page. From the stream with the link live it is of now; read the old way it is of now only if an answer came
   // within a few seconds of this visit (or of the computer or tab coming back, which reads it again). An answer of an earlier
   // visit has its lines stand and the head hears "reading".
-  const returnedAt = useReturnedAt();
+  const since = useAnswersSince();
   const [answeredAt, setAnsweredAt] = useState<number | undefined>(undefined);
   const answer = read.kind === 'ready' ? read.ferrets : read.kind;
   useEffect(() => setAnsweredAt(answer === 'loading' ? undefined : Date.now()), [answer]);
   const ofNow =
-    read.kind === 'ready' && read.via === 'sync' && read.link === 'live' ? true : answeredNow(answeredAt, returnedAt);
+    read.kind === 'ready' && read.via === 'sync' && read.link === 'live' ? true : isOfNow(answeredAt, since);
   const notFinal =
-    read.kind === 'ready' && (read.heldAt !== undefined || read.partial === true || read.link !== 'live' || !ofNow);
+    read.kind === 'ready' &&
+    (read.heldAt !== undefined || read.partial === true || read.behind === true || read.link !== 'live' || !ofNow);
   useNeeds(
     HOME_PARKED_ID,
     read.kind === 'loading'

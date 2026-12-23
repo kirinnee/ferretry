@@ -71,6 +71,37 @@ const page = () => {
 };
 
 describe('updates when the computer comes back', () => {
+  test('of two reads out at once only the newer one counts, whether the older one answers or fails', async () => {
+    for (const fails of [false, true]) {
+      const answers: ((ok: boolean) => void)[] = [];
+      let heard: () => void = () => undefined;
+      const client = {
+        call: async () => {
+          const at = answers.length;
+          const ok = await new Promise<boolean>(resolve => answers.push(resolve));
+          if (!ok) throw new Error('down');
+          return { ...behind(), midTurn: at };
+        },
+        subscribe: (_event: unknown, run: () => void) => {
+          heard = run;
+          return () => undefined;
+        },
+      } as unknown as PluginClient;
+      const store = createUpdatesHomeStore(client);
+      const stop = store.subscribe(() => undefined);
+      heard();
+      await settle();
+      expect(answers).toHaveLength(2);
+      answers[1]?.(true);
+      await settle();
+      answers[0]?.(!fails);
+      await settle();
+      expect(store.snapshot()).toMatchObject({ kind: 'ok', view: { midTurn: 1 } });
+      expect(store.snapshot()).not.toHaveProperty('newestFailed');
+      stop();
+    }
+  });
+
   test('an answer that was still out when it came back is not sure, and one more read follows', async () => {
     const answers: (() => void)[] = [];
     const client = {

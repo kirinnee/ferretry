@@ -18,12 +18,12 @@ import { BADGE_WALK_PAGES } from '../lib/agenda-nav-badge.ts';
 import { knownFerretName } from '../lib/ferret-names.ts';
 import { type HomeNeedLine, homeNeedLines, homeNeedsAnswer } from '../lib/home-needs.ts';
 import {
-  answeredNow,
   Button,
   daemonHomeHref,
+  isOfNow,
   NeedLine,
+  useAnswersSince,
   useNeeds,
-  useReturnedAt,
   useRouter,
   useSlotPanelUsable,
 } from '../shell.ts';
@@ -40,16 +40,16 @@ function HomeNeeds({ runtime }: { readonly runtime: AgendaRuntime }) {
     () => store.list(daemon, ME_QUERY),
   );
   const names = useSyncExternalStore(held.subscribe, held.getSnapshot, held.getSnapshot);
-  // The store outlives the page: what it kept from an earlier visit is not "now". An answer read within a few seconds of this visit
-  // (or of the computer / tab coming back) counts; an older one is read again first (`read` joins a read that is already out) and the
-  // page hears "reading" with the lines until it is in.
-  const returnedAt = useReturnedAt();
-  const fresh = answeredNow(list.readAt, returnedAt);
+  // The store outlives the page: what it kept from an earlier visit is not "now". An answer of now (`useAnswersSince`) counts; an older
+  // one is read again first, and the page hears "reading" with the lines until it is in. `read` joins a read that is already out: when
+  // that one turns out to have left too early, its answer moves `readAt` and one more is made.
+  const since = useAnswersSince();
+  const { readAt } = list;
+  const fresh = isOfNow(readAt, since);
   useEffect(() => store.retain(daemon, ME_QUERY), [store, daemon]);
   useEffect(() => {
-    if (!answeredNow(store.list(daemon, ME_QUERY).readAt, returnedAt))
-      void store.read(daemon, client, ME_QUERY).catch(() => undefined);
-  }, [store, daemon, client, returnedAt]);
+    if (!isOfNow(readAt, since)) void store.read(daemon, client, ME_QUERY).catch(() => undefined);
+  }, [store, daemon, client, readAt, since]);
   const home = daemonHomeHref(runtime.connection.daemonId);
   // Logins draws its own line for a login that needs signing in, when its panel is on this page and can run on this machine.
   const loginsDraws = useSlotPanelUsable(daemon, 'home.needs', 'logins', 'signed-out');

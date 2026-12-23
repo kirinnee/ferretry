@@ -12,6 +12,8 @@ export const REUSE_MS = 1_500;
 
 interface Held {
   readonly promise: Promise<readonly RequestCard[]>;
+  /** When the read was sent (epoch ms). */
+  readonly leftAt: number;
   /** When the read answered (epoch ms); `undefined` while it is out. */
   settledAt: number | undefined;
 }
@@ -45,8 +47,12 @@ export function listKind(
         throw reason;
       },
     ),
+    leftAt: now(),
     settledAt: undefined,
   };
   held.set(kind, entry);
   return entry.promise;
 }
+
+/** When the read of `kind` that {@link listKind} holds (out, or just answered) was sent. */
+export const kindLeftAt = (kind: RequestKind): number | undefined => held.get(kind)?.leftAt;

@@ -129,7 +129,7 @@ export class HomeLogins {
     try {
       const list = await readLogins(this.client);
       this.#lastOkAt = Date.now();
-      this.#set({ kind: 'ready', list, ...(this.#behind ? { checking: true } : {}) });
+      this.#set({ kind: 'ready', list, ...(this.#behind || this.#watching === 0 ? { checking: true } : {}) });
     } catch {
       if (this.#read.kind !== 'ready') this.#set({ kind: 'failed' });
       else this.#set({ kind: 'ready', list: this.#read.list, newestFailed: true });

@@ -38,6 +38,8 @@ type FerretListState =
       readonly ferrets: readonly ListedFerret[];
       readonly stale: boolean;
       readonly heldAt?: number;
+      /** A change was heard while this read was out: it may have left before it, and one more read follows. */
+      readonly behind?: true;
     };
 
 export interface UsePolledList {
@@ -104,7 +106,7 @@ export function usePolledList(client: LiveFerretsClient, enabled: boolean, gener
           const ferrets = await readFerretList(client, spent, { fresh: told });
           if (!alive) break;
           answered = true;
-          setRead({ kind: 'ready', ferrets, stale: false });
+          setRead({ kind: 'ready', ferrets, stale: false, ...(nextTold ? { behind: true } : {}) });
         } catch (reason) {
           if (!alive) break;
           // A refusal of the grant is not a dropped connection: the held rows were dropped from the store, so drop them here.

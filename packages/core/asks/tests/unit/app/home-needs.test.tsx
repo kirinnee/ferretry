@@ -591,6 +591,76 @@ const placeOf = (online: boolean) =>
     press: (act: () => void) => act(),
   }) as never;
 
+describe('a link that was down for a moment', () => {
+  /** The page with its link in the test's hand, and a kind whose every read the test answers itself. */
+  const opened = async () => {
+    const reads: ((cards: readonly RequestCard[]) => void)[] = [];
+    const kind: RequestKind = { list: () => new Promise(resolve => void reads.push(resolve)) };
+    const sync = scriptedSync();
+    sync.put('agenda:summary', { value: summaryOf({}) });
+    let set: (online: boolean) => void = () => undefined;
+    const Page = () => {
+      const [online, setOnline] = useState(true);
+      set = setOnline;
+      return (
+        <WithViewPlace place={placeOf(online)}>
+          <NeedsBoard>
+            <Total />
+            <Register kind={kind} name="k" />
+            <HomeNeeds daemon={DAEMON} />
+          </NeedsBoard>
+        </WithViewPlace>
+      );
+    };
+    mounted = await mount(
+      <WithAppHooks provided={{}} sync={() => sync.sync}>
+        <RouterProvider screens={[]}>
+          <Page />
+        </RouterProvider>
+      </WithAppHooks>,
+    );
+    await settle();
+    return {
+      reads,
+      answer: async (at: number, cards: readonly RequestCard[]) => {
+        await interact(async () => reads[at]?.(cards));
+        await settle();
+      },
+      drop: async () => {
+        await interact(async () => set(false));
+        await interact(async () => new Promise(resolve => setTimeout(resolve, 5)));
+        await interact(async () => set(true));
+        await settle();
+      },
+      total: () => mounted?.container.querySelector('[data-total]')?.getAttribute('data-total'),
+    };
+  };
+
+  it('reads every kind again, though it answered a second ago: what was raised meanwhile was heard by nobody', async () => {
+    const page = await opened();
+    await page.answer(0, []);
+    expect(page.total()).toBe('0|read|');
+    await page.drop();
+    expect(page.reads).toHaveLength(2);
+    expect(page.total()).toBe('0|reading|');
+    await page.answer(1, [card('1', { title: 'A phone wants in' })]);
+    expect(page.total()).toBe('1|read|');
+    expect(page.reads).toHaveLength(2);
+  });
+
+  it('does not take a read that was out through the gap as the last word: one more follows', async () => {
+    const page = await opened();
+    await page.drop();
+    expect(page.reads).toHaveLength(1);
+    await page.answer(0, []);
+    expect(page.total()).toBe('0|reading|');
+    expect(page.reads).toHaveLength(2);
+    await page.answer(1, []);
+    expect(page.total()).toBe('0|read|');
+    expect(page.reads).toHaveLength(2);
+  });
+});
+
 describe('an answer kept from before the tab was hidden is not "now" (round 4)', () => {
   it('a kind read long ago is read again when the tab is shown, and the head hears reading until it is in', async () => {
     const start = Date.now();
