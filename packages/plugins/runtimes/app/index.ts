@@ -13,7 +13,7 @@ type StepView = 'setup-transfer';
  * A view module (React), loaded on first use. The specifier is a Vite dynamic-import variable (`./views/*.tsx`).
  */
 const loadView = (
-  name: SettingsView | StepView | 'runtime-picker' | 'account-picker-panels',
+  name: SettingsView | StepView | 'runtime-picker' | 'account-picker-panels' | 'missing-tool',
 ): Promise<Record<string, unknown>> => import(`./views/${name}.tsx`);
 
 /** A Settings tab: its module exports `create…(client)`, called once the tab is first drawn. */
@@ -47,6 +47,16 @@ const pickerView = (client: LiveRuntimesClient): AppComponent<PanelProps> =>
 const importWizard = (client: LiveRuntimesClient): AppComponent<SettingsProps> =>
   lazyComponent<SettingsProps>(async () =>
     (await import('./features/import-wizard/import-step.tsx')).createImportStep(client),
+  );
+
+/** The install a sign-in offers when its tool is not on the machine (Logins' `logins.missing-tool` slot). */
+const missingToolPanel = (client: LiveRuntimesClient): AppComponent<PanelProps> =>
+  lazyComponent<PanelProps>(async () =>
+    (
+      (await loadView('missing-tool')).createMissingToolPanel as (
+        client: LiveRuntimesClient,
+      ) => AppComponent<PanelProps>
+    )(client),
   );
 
 const accountPanel = (
@@ -84,6 +94,7 @@ export default provideToShell(
         'runtime-picker': pickerView(client),
         'new-ferret-account': accountPanel(client, 'createNewFerretAccountPanel'),
         'move-account': accountPanel(client, 'createMoveAccountPanel'),
+        'missing-tool': missingToolPanel(client),
         // The first-run "Bring your setup over?" page, only for its own step.
         'onboarding-your-setup': forSubject('runtimes.your-setup', yourSetupPanel(client)),
       },
