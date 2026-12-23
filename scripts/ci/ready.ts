@@ -135,7 +135,7 @@ export const planParts = (input: {
           command: chain(list),
           mustNotSay: SKIPPED_LINE,
           env: { SKIP: '', READY_VERBOSE: '1' },
-          dropEnv: ['CI'],
+          dropEnv: ['CI', 'PRE_COMMIT_COLOR'],
           ...own,
         };
   const reason = input.forceSit ? 'FY_READY_SIT=1' : input.changed === undefined ? undefined : sitReason(input.changed);
@@ -260,12 +260,17 @@ export const notJudgedOf = (log: string): readonly string[] => {
   return list;
 };
 
-/** The lines of the slow-file gate that name a test file over 30 s (`<file> takes N s, over the 30 s a test file may take: ...`). */
+/**
+ * The lines of the slow-file gate that name a test file over 30 s: `<file> takes N s, over the 30 s a test file may take: ...` (a file with no row) and
+ * `<file> grew to N s; <table> lets it take M s at most, ...` (a file with a row that grew past its cap). Both are a red of that gate.
+ */
 export const slowFilesOf = (log: string): readonly string[] => [
   ...new Set(
     log
       .split('\n')
-      .filter(line => /takes \d+ s, over the \d+ s a test file may take/u.test(line))
+      .filter(line =>
+        /takes \d+ s, over the \d+ s a test file may take|grew to \d+ s; .* lets it take \d+ s at most/u.test(line),
+      )
       .map(line => line.trim()),
   ),
 ];
@@ -339,7 +344,10 @@ export interface Run {
   readonly dir: string;
   readonly verdict: Verdict;
   readonly loadMax: number;
-  /** The least free memory (GB) seen during the run, when the options could read it. */
+  /**
+   * The least free memory (GB) SEEN during the run, when the options could read it: the whole server's MemAvailable, looked at once at the start,
+   * every `lookMs` (15 s) while parts run and once at the end. A dip between two looks is not seen, and it is not one process's peak.
+   */
   readonly memMinGb?: number;
   /** The test files over 30 s the preflight's slow-file gate named (its `takes N s, over the 30 s` lines). */
   readonly slowFiles: readonly string[];

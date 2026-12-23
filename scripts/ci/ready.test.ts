@@ -111,7 +111,7 @@ describe('what can make a part vanish', () => {
     const parts = planParts({ ...base, changed: ['packages/cli/x.ts'], alone: ['t'], full: ['k'] });
     for (const id of ['tsc', 'knip', 'sit']) {
       const p = parts.find(x => x.id === id);
-      expect(p?.dropEnv).toEqual(['CI']);
+      expect(p?.dropEnv).toEqual(['CI', 'PRE_COMMIT_COLOR']);
       expect(p?.env?.SKIP).toBe('');
     }
     expect(parts.find(x => x.id === 'sit')?.env?.CODEX_SIT_REQUIRED).toBe('1');
@@ -254,7 +254,7 @@ describe('the order', () => {
     const flag = join(mkdtempSync(join(tmpdir(), 'ready-serial-')), 'first-ended');
     // tsc and knip are green only when the preflight has already ended (it makes the flag as its last act).
     const parts: Part[] = [
-      part('preflight', `sleep 0.4; echo "✅ READY"; : > ${flag}`, { mustSay: /✅ READY/u }),
+      part('preflight', `sleep 1.5; echo "✅ READY"; : > ${flag}`, { mustSay: /✅ READY/u }),
       part('tsc', `test -f ${flag}`),
       part('knip', `test -f ${flag}`),
     ];
@@ -409,8 +409,10 @@ describe('what the table keeps beside the seconds', () => {
       'packages/a/tests/unit/x.test.ts takes 41 s, over the 30 s a test file may take: split it',
       'packages/a/tests/unit/x.test.ts takes 41 s, over the 30 s a test file may take: split it',
       'packages/b/tests/unit/y.test.ts takes 33 s, over the 30 s a test file may take: split it',
+      'packages/c/tests/unit/z.test.ts grew to 52 s; config/slow-files.txt lets it take 45 s at most, and that number only goes down',
     ].join('\n');
-    expect(slowFilesOf(log)).toHaveLength(2);
+    expect(slowFilesOf(log)).toHaveLength(3);
+    expect(slowFilesOf(log).some(line => line.includes('grew to 52 s'))).toBe(true);
     expect(slowFilesOf('✅ no test file is over 30 s')).toEqual([]);
     expect(freeGbOf('MemTotal: 1 kB\nMemAvailable: 8388608 kB\n')).toBe(8);
     expect(freeGbOf('nothing')).toBeUndefined();

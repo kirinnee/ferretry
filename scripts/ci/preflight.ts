@@ -19,7 +19,7 @@
  *   - when anything under `packages/app/src/ui/` changed (the kit every scene imports): EVERY `*.visual.test.ts` runs, through the int groups that own them (a lazy
  *     import in the kit's barrel once broke the scenes of four plugins: Bun drops the set-up behind `export *`);
  *   - when a manifest (a `manifest.ts` under packages) changed: the scripts/gen tests and the unit groups of packages/app and the usage plugin.
- * The static branch, the int tier and the unit tier run BESIDE one another (FY_PREFLIGHT_SEQUENTIAL=1 runs them one after the other); gaps are listed static, int, unit either way.
+ * The static branch, the int tier and the unit tier run ONE AFTER THE OTHER, as they always did; FY_PREFLIGHT_SIDE_BY_SIDE=1 runs them BESIDE one another (about 40 % faster on a quiet server, but a test with a tight time limit can turn red on a full one); gaps are listed static, int, unit either way.
  * It copies no rule: the gates, the group runner and the ledger are the CI scripts (the ledger takes FY_LEDGER_ONLY to name the files).
  * NOT judged here: tsc and both knip runs (the READY job runs them beside this), Static's `build` part, the commit-message and push
  * hooks (each has its own moment; the list with the reasons is LEFT_OUT in `gate-hooks.ts`), the Folder Checks (one-folder, composition
@@ -558,8 +558,8 @@ const main = async (): Promise<number> => {
   const gaps = [...p.gaps];
   // Always, whatever the diff: the gates read the whole tree (docs included), and a hook that needs no change to judge is a second or two.
   // THE STATIC BRANCH and the TWO TIERS are independent: each judges its own files and writes its own logs and coverage folders. They run beside
-  // one another (the READY check's longest part was int, THEN unit, THEN the static pool). FY_PREFLIGHT_SEQUENTIAL=1 runs them one after the other,
-  // as before, with the same code: the way to tell a gap from load, and the one-line revert.
+  // one another when FY_PREFLIGHT_SIDE_BY_SIDE=1 (the READY check's longest part was int, THEN unit, THEN the static pool); by default they run one after the
+  // other, as they always did, because a time limit of 5 s in one test turned a green change red once under that load (t23s, 2026-12-23). One variable switches it.
   const staticBranch = async (): Promise<{ gaps: string[]; hooks: number }> => {
     const gaps: string[] = [];
     console.log('▶️  static gates (every hook of gate-hooks.ts quick, as CI runs them)');
@@ -693,7 +693,7 @@ const main = async (): Promise<number> => {
     return gaps;
   };
 
-  const sequential = process.env.FY_PREFLIGHT_SEQUENTIAL === '1';
+  const sequential = process.env.FY_PREFLIGHT_SIDE_BY_SIDE !== '1';
   let staticOut: { gaps: string[]; hooks: number };
   let intGaps: string[];
   let unitGaps: string[];
