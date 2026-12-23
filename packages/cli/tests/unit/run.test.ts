@@ -3,6 +3,7 @@ import { defineEvent } from '@ferretry/kernel/contract';
 import {
   definePlugin,
   implementCli,
+  skeletonCli,
   type PluginClient,
   type PluginSocket,
   type PluginSocketListeners,
@@ -99,6 +100,13 @@ describe('runFy', () => {
     const { world, io } = fakeWorld({ registry: registryOf(skeletonEntry(boardManifest)) });
     should(await runFy(['board'], world)).equal(69);
     should(io.stderr()).equal('Board is not built yet in this version of Ferretry.\n');
+  });
+
+  it('should say where to go instead when a skeleton half names it, and still exit 69', async () => {
+    const half = skeletonCli(boardManifest, 'Cards are on the Work page.');
+    const { world, io } = fakeWorld({ registry: registryOf(entry(boardManifest, 'h-board', half)) });
+    should(await runFy(['board'], world)).equal(69);
+    should(io.stderr()).equal('Cards are on the Work page.\n');
   });
 
   it('should hand a plugin verb events through the guarded connection, opened when it first listens', async () => {

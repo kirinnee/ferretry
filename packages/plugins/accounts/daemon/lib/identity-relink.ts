@@ -1,4 +1,4 @@
-import { type ApplyingAnswer, isOwner } from '@ferretry/core-asks/contract/v2';
+import { type ApplyingAnswer, clipAtWord, isOwner } from '@ferretry/core-asks/contract/v2';
 import { identityRelinkKey, identityRelinkOfKey } from '../../contract/index.ts';
 import { type ForgottenEdge, IDENTITY_KEY_PATTERN, SignInIdSchema } from '../../contract/routes/index.ts';
 import type { SignInApprovalAsks } from './sign-in-approval/asks.ts';
@@ -38,12 +38,18 @@ export class IdentityRelink {
     if (board === undefined) return;
     for (const each of held) {
       const where = hostsOf(each.signIn)[0] ?? 'a site';
-      const subjectHost = where.length > 120 ? `${where.slice(0, 119)}…` : where;
       await this.deps.asks.raise(board, {
         key: identityRelinkKey(each),
         kind: 'permission',
-        subject: `Link ${subjectHost} to browser identity '${each.identity}' again?`,
-        context: `You told Ferretry to forget that a saved sign-in for ${where} lives in browser identity '${each.identity}'. A saved login was just filled there. It stays forgotten until you choose Link again in Accounts.`,
+        subject: 'Link a saved sign-in again?',
+        why: `Link ${clipAtWord(where, 60)} to '${each.identity}' again? Only if you choose Link again in Accounts.`,
+        context: [
+          `Site: ${where}`,
+          `Browser identity: ${each.identity}`,
+          'You told Ferretry to forget that this saved sign-in lives in that identity.',
+          'A saved login was just filled there.',
+          'It stays forgotten until you choose Link again in Accounts.',
+        ].join('\n'),
         howToResolve:
           'Open Settings > Accounts, choose the account, then Link again under Where this account lives. This needs permission to change Accounts. Approve here only acknowledges this ask; it never restores the link. Reject keeps it forgotten.',
       });

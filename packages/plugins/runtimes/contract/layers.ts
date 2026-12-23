@@ -31,6 +31,11 @@ export interface RuntimeLayers {
   readonly profile: string;
   readonly mcp: readonly string[];
   readonly skills: readonly string[];
+  /**
+   * The `instructions/<name>` components the stack names, oldest first: the person's own guidance, which every launch hands
+   * the harness after Ferretry's own. Absent: none.
+   */
+  readonly instructions?: readonly string[];
   /** The `settings/<name>` and `hooks/<name>` components the stack names: a harness applies only these to its home. Absent: none. */
   readonly settings?: readonly string[];
   readonly hooks?: readonly string[];

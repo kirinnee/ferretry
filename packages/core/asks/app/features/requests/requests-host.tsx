@@ -40,6 +40,7 @@ import {
 } from '@ferretry/app';
 import { Dialog } from '@ferretry/app/ui';
 import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { listKind } from './kind-reads.ts';
 import { chooseCard, isStale, orderCards, TAP_WAIT } from './requests-model.ts';
 import { holdModalSignal, modalSeat, takeColdAsk, tappedAsks } from './requests-seat.ts';
 
@@ -128,7 +129,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
    * one. A kind that cannot be read keeps what it last listed.
    */
   const read = useCallback(
-    function readKind(kind: RequestKind): void {
+    function readKind(kind: RequestKind, fresh = true): void {
       const now = live.current;
       let state = now.states.get(kind);
       if (state === undefined) {
@@ -146,7 +147,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
       void (async () => {
         let list: readonly RequestCard[] | undefined;
         try {
-          list = await kind.list();
+          list = await listKind(kind, { fresh });
         } catch {
           list = undefined;
         }
@@ -158,7 +159,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
           if (tap === now.tapGen) now.reported.add(kind);
           publish();
         }
-        if (own.dirty) readKind(kind);
+        if (own.dirty) readKind(kind, true);
       })();
     },
     [publish],
@@ -191,7 +192,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     for (const kind of [...now.states.keys()]) if (!kinds.includes(kind)) now.states.delete(kind);
     publish();
     const cancels = kinds.map(kind => kind.subscribe?.(() => read(kind)));
-    for (const kind of kinds) read(kind);
+    // Opening: another reader (the first page's Needs you) may already have the answer.
+    for (const kind of kinds) read(kind, false);
     return () => {
       for (const cancel of cancels) cancel?.();
     };

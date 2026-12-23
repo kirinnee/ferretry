@@ -19,7 +19,7 @@ import { planTidy, type TidyAskFact, type TidyTaskFact } from './plan.ts';
 /** What the service reads; `board` is `undefined` while the Board plugin is off. */
 export interface TidyPorts {
   readonly ferrets: Pick<FerretsApi, 'get'>;
-  readonly asks: Pick<AsksApiV2, 'find' | 'show' | 'close'>;
+  readonly asks: Pick<AsksApiV2, 'find' | 'show' | 'close' | 'finishedAmong'>;
   readonly board: () => Pick<BoardApi, 'cards' | 'switchOf'> | undefined;
 }
 
@@ -116,6 +116,12 @@ export class TidyService {
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : String(error) };
     }
+    // Only an open notice can be finished, and only the Asks port says so (a list row never carries it).
+    const finished = new Set<string>(
+      (await this.ports.asks.finishedAmong?.(
+        own.filter(ask => ask.type === 'notice' && ask.state === 'open').map(ask => ask.id),
+      )) ?? [],
+    );
     const self = await this.ports.ferrets.get(ferret);
     const facts: TidyTaskFact[] = tasks
       .filter(task => task.owner === ferret || task.assignee === ferret)
@@ -147,16 +153,9 @@ export class TidyService {
         boardsOn: new Set(switches.filter(([, state]) => state?.on === true).map(([project]) => project)),
         liveFerrets: live,
         gateCards: new Set(facts.filter(task => gated.has(task.id)).map(task => task.id)),
-        asks: await Promise.all(
-          own
-            .flatMap(ask => askFactOf(ask) ?? [])
-            .map(async fact => {
-              // Only an open notice can be finished, and only the item itself says so (a list row never carries it).
-              if (fact.kind !== 'notice' || fact.state !== 'open') return fact;
-              const item = await this.ports.asks.show(fact.id as never);
-              return item?.finished === undefined ? fact : { ...fact, finished: true as const };
-            }),
-        ),
+        asks: own
+          .flatMap(ask => askFactOf(ask) ?? [])
+          .map(fact => (finished.has(fact.id) ? { ...fact, finished: true as const } : fact)),
       }),
     };
   }

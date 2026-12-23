@@ -44,7 +44,12 @@ function memoryBook(initial: readonly GitAccount[] = [account()]) {
 }
 
 function world(
-  options: { asks?: 'absent'; broken?: { value: boolean }; failing?: { raise: number; close: number } } = {},
+  options: {
+    asks?: 'absent';
+    broken?: { value: boolean };
+    failing?: { raise: number; close: number };
+    login?: string;
+  } = {},
 ) {
   const store = new StubAsksV2Store();
   const real = store.view('git-accounts');
@@ -64,7 +69,7 @@ function world(
       return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
     },
   });
-  const book = memoryBook();
+  const book = memoryBook(options.login === undefined ? undefined : [account({ login: options.login })]);
   const warnings: string[] = [];
   let minute = 0;
   const lookups = { count: 0 };
@@ -91,7 +96,7 @@ describe('a GitHub account GitHub no longer accepts', () => {
     await notices.changed(ID, true);
     await notices.changed(ID, true);
     await notices.reconcile();
-    expect((await it.all()).map(row => row.title)).toEqual(['GitHub account @octo needs signing in again']);
+    expect((await it.all()).map(row => row.title)).toEqual(['GitHub @octo needs signing in']);
   });
 
   test('closes it once the account works again, and a later sign-out raises a new one', async () => {
@@ -499,5 +504,17 @@ describe('what the REAL adapter reports before it reads a body (adapter + servic
     expect(await it.open()).toHaveLength(1);
     expect((await it.service.list())[0]?.needsReconnect).toBe(true);
     expect(it.book.accounts()[0]?.signedOut).toBeDefined();
+  });
+});
+
+describe('the words of a sign-out notice, for the longest account name', () => {
+  test('keeps the title short and the whole account name in the details', async () => {
+    const login = 'an-extremely-long-github-account-name-of-39';
+    const it = world({ login });
+    await it.notices().changed(ID, true);
+    const [row] = await it.all();
+    const full = await it.view.show(row?.id as never);
+    expect(full?.title.length).toBeLessThanOrEqual(50);
+    expect(full?.context).toContain(`@${login}`);
   });
 });

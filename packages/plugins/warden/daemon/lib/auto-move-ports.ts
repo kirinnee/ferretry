@@ -5,6 +5,7 @@ import type { AutoMoveMemory, AutoMoveSessionMemory } from './auto-move.ts';
 import type { WardenSessionView } from './types.ts';
 import type { MoveProposal } from './move-proposal.ts';
 import type { TellLead } from './lead-teller.ts';
+import type { FailedFacts } from './auto-move-failures.ts';
 
 /** What stopping a ferret's own jobs did: what was stopped, and what is somehow still running. */
 export interface StoppedAgentJobs {
@@ -25,6 +26,8 @@ interface WardenAutoMoveNotice {
    * ferret's one open item.
    */
   readonly key?: string;
+  /** What is known of the ferret's wait, so the one machine notice says what is true of it (`auto-move-failures.ts`). */
+  readonly facts: FailedFacts;
 }
 
 /** What a move must not change: the model (selector included) and the effort the ferret runs on. */
@@ -89,7 +92,10 @@ export interface WardenAutoMovePorts {
    * not be asked (a full board, say).
    */
   propose(proposal: MoveProposal, because: string, reading?: string): Promise<'raised' | { readonly refused: string }>;
-  /** One notice to the owner. Total. */
+  /**
+   * Put the ferret on the ONE machine notice of ferrets that wait for a login or could not move (never a notice of its own).
+   * Throws when it was refused, so the Warden knows the owner was NOT told and tries again.
+   */
   notifyOwner(notice: WardenAutoMoveNotice): Promise<void>;
   /** Append one Warden event to the ferret's own journal. Total. */
   emit(sessionId: string, type: string, data: Readonly<Record<string, unknown>>): Promise<void>;
@@ -98,7 +104,7 @@ export interface WardenAutoMovePorts {
    * The Warden could not move `sessionId`; `detail` says why. Lists the ferret on the one machine item of ferrets the
    * Warden could not move (`auto-move-failures.ts`). Absent: nothing is listed. Total: a throw is swallowed.
    */
-  failed?(sessionId: string, detail: string, quiet: boolean): Promise<void>;
+  failed?(sessionId: string, detail: string, quiet: boolean, facts?: FailedFacts): Promise<void>;
   /** A run is over: drop what no longer needs a move (moved, stopped or gone) from that list. Absent: nothing is dropped. */
   settled?(): Promise<void>;
   /** The owner was asked to approve moving `sessionId`: drop it from that list, since it now waits on them. Total. */

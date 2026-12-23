@@ -60,9 +60,9 @@
  */
 
 import {
-  AGENDA_PUSH_BODY_LENGTH,
   AGENDA_PUSH_TITLE_LENGTH,
   type AgendaBy,
+  clipAtWord,
   type AgendaSource,
   type AgendaTerm,
   MAX_AGENDA_DETAIL_LENGTH,
@@ -70,6 +70,8 @@ import {
   type WardenJevPathStep,
   type WardenLayerStatus,
 } from './protocol.ts';
+import { ferretInTitle, NOTICE_LINE_LENGTH } from '@ferretry/core-asks/contract/v2';
+import { zonedWords } from '@ferretry/std';
 import { type WardenAnomaly, type WardenAnomalyKind, wardenAnomalySubject } from './detect.ts';
 import { jevNodeQuestion, jevPathFacts, jevPathLine } from './jev-tree.ts';
 import type { WardenOwnerRoute } from './owner-routes.ts';
@@ -327,7 +329,12 @@ const flatten = (value: string): string => value.replaceAll(/\s+/gu, ' ').trim()
 
 /** Fit a field to what the board accepts. A refusal at the write is a lost interruption. */
 function clamp(value: string, maximum: number): string {
-  return value.length <= maximum ? value : `${value.slice(0, Math.max(0, maximum - 1)).trimEnd()}…`;
+  if (value.length <= maximum) return value;
+  // Cut where a word or a line ends, never inside one (the lines stay lines: `clipAtWord` would join them).
+  const room = value.slice(0, Math.max(0, maximum - 1));
+  const gap = room.search(/\s\S*$/u);
+  const cut = gap >= Math.floor(maximum / 2) ? room.slice(0, gap) : room;
+  return `${cut.trimEnd()}…`;
 }
 
 const bullets = (lines: readonly (string | undefined)[], maximum: number): string =>
@@ -374,13 +381,32 @@ function nodeReference(node: WardenEscalationNode): string {
   return node.config.teammate === undefined ? node.config.id : wardenTeammateToken(node.config.teammate);
 }
 
-/** The node's name in plain words, for a title: no reference sigil. */
-const nodeName = (node: WardenEscalationNode): string => node.config.teammate ?? node.config.id;
+/** The owner's zone: every time a notification says is Pacific, with the day. */
+const OWNER_ZONE = 'America/Los_Angeles';
+
+/** A stored instant as the owner reads it (`Thu, Dec 24, 10:00 AM PST`); an instant that cannot be read is left out. */
+function whenWords(at: string | undefined): string | undefined {
+  const ms = instantMs(at);
+  return ms === undefined ? undefined : zonedWords(ms, OWNER_ZONE, true);
+}
+
+/** The ferret by name, or "the ferret" when it has none: never its id, which is written in backticks in the details. */
+const nodeNamed = (node: WardenEscalationNode): string =>
+  node.config.teammate === undefined ? 'the ferret' : wardenTeammateToken(node.config.teammate);
+
+/**
+ * A notification's title: the ferret's callsign and what is wrong, at most {@link AGENDA_PUSH_TITLE_LENGTH} characters because it
+ * buzzes. The name is cut at a word first, so it is the name that gives room and the title itself is never cut.
+ */
+function titleOf(node: WardenEscalationNode, predicate: string): string {
+  const room = Math.max(8, AGENDA_PUSH_TITLE_LENGTH - 1 - predicate.length);
+  return `${ferretInTitle(clipAtWord(node.config.teammate ?? '', room))} ${predicate}`;
+}
 
 /** Who ran the check, from the daemon's own sidecar — never from the report's prose. */
 function judgedByLine(spawn: WardenVerdictSpawn | undefined): string | undefined {
   if (spawn === undefined) return undefined;
-  return `Judged by: ${spawn.agent} running ${spawn.model} on the ${spawn.harness} harness (warden session ${spawn.wardenSessionId}).`;
+  return `Judged by ${spawn.agent} (${spawn.model}) in Warden check \`${spawn.wardenSessionId}\`.`;
 }
 
 /** The node's CLI and model from SESSION METADATA, never from a model's guess about itself. */
@@ -388,32 +414,33 @@ function nodeFactsLine(node: WardenEscalationNode, machine: string | undefined):
   const cli = node.config.agent ?? 'not recorded';
   const model = node.config.model ?? node.config.modelHint ?? 'not recorded';
   const where = machine === undefined ? '' : ` on ${machine}`;
-  return `Ferret: ${nodeReference(node)}${where} — session ${node.config.id}, CLI ${cli}, model ${model}, status ${node.state.status}.`;
+  return `Ferret: ${nodeReference(node)}${where} — session \`${node.config.id}\`, CLI ${cli}, model ${model}, status ${node.state.status}.`;
 }
 
 function detectorLine(anomaly: WardenAnomaly): string {
-  const since = anomaly.since === undefined ? '' : ` Anomalous since ${anomaly.since}.`;
+  const sinceWords = whenWords(anomaly.since);
+  const since = sinceWords === undefined ? '' : ` Flagged since ${sinceWords}.`;
   const idle = anomaly.idleMinutes === undefined ? '' : ` Idle ${anomaly.idleMinutes}m.`;
-  return `Seen (${anomaly.kind}): ${flatten(anomaly.detail)}.${since}${idle}`;
+  return `Seen: ${flatten(anomaly.detail)}.${since}${idle}`;
 }
 
-/** The title's predicate per class: "atlas may be stuck thinking". */
+/** The title's predicate per class: "Atlas may be stuck thinking". Short, so a long callsign still fits a title that buzzes. */
 const PREDICATE: Readonly<Record<WardenAnomalyKind, string>> = {
   dead_monitor: 'is not being watched',
   unattended_question: 'has a question waiting',
-  abandoned_wreckage: 'left wreckage behind',
+  abandoned_wreckage: 'left things behind',
   quota_reset_passed: 'can resume now',
-  declared_wait_overdue: 'is past its declared wait',
-  peer_wait_unanswerable: 'waits on a peer that can’t answer',
+  declared_wait_overdue: 'waited past its time',
+  peer_wait_unanswerable: 'waits on a silent ferret',
   sus_thinking: 'may be stuck thinking',
   sus_subprocess: 'is stuck in a command',
   agent_frozen: 'is frozen',
   provider_unavailable: 'can’t reach its provider',
   owner_request: 'was not investigated',
-  orphaned_card: 'left a task with nobody working on it',
+  orphaned_card: 'left a task unattended',
   report_overdue: 'has not answered its parent',
-  input_stuck: 'is stuck on an unsent message',
-  inbox_stuck: 'has messages stuck in Ferretry’s queue',
+  input_stuck: 'could not send its message',
+  inbox_stuck: 'has messages waiting',
 };
 
 /** Why a layer is not running, in words. */
@@ -422,9 +449,9 @@ function layerOff(layer: WardenLayerStatus, name: 'investigations' | 'Jev'): str
     case 'disabled':
       return 'the Warden is off';
     case 'jev_cap':
-      return 'today’s Jev budget is spent (until midnight UTC)';
+      return 'today’s Jev budget is spent (it comes back by itself)';
     case 'investigation_cap':
-      return 'today’s investigation budget is spent (until midnight UTC)';
+      return 'today’s investigation budget is spent (it comes back by itself)';
     case 'no_login':
       return 'no investigation login is set up';
     default:
@@ -488,18 +515,22 @@ type Reason =
   | { readonly kind: 'needs_human'; readonly verdict: WardenEscalationVerdict; readonly evidenceAt: string }
   | (WardenOwnerRoute['reason'] & { readonly evidenceAt?: string });
 
-/** The context, as its lines, and the one-sentence `why`. */
+/**
+ * The one short sentence that says what happens and whether the owner has to act, and the details as lines. The sentence a model or
+ * Jev wrote is the first line of the details, never the sentence itself: it can be as long as it likes.
+ */
 function whyNow(
   reason: Reason,
   remedy: WardenRemedyOutcome,
 ): { readonly why: string; readonly lines: readonly (string | undefined)[] } {
   switch (reason.kind) {
     case 'needs_human': {
-      const why = reason.verdict.reason ?? 'A warden judged this node and asked for a human.';
+      const asked = whenWords(reason.verdict.at);
       return {
-        why,
+        why: 'A Warden check asked for you to look at it.',
         lines: [
-          `A Warden investigation asked for you: explicit NEEDS_HUMAN recorded ${reason.verdict.at}, from report ${reason.verdict.reportPath}.`,
+          reason.verdict.reason ?? 'A warden judged this node and asked for a human.',
+          `The check asked for you${asked === undefined ? '' : ` on ${asked}`}; its report is \`${reason.verdict.reportPath}\`.`,
           judgedByLine(reason.verdict.spawn),
           `Remedy: ${remedy.why}`,
         ],
@@ -507,42 +538,44 @@ function whyNow(
     }
     case 'held':
       return {
-        why: reason.action.detail,
+        why: 'Warden wants to act on it but needs your yes first.',
         lines: [
           reason.action.detail,
           'The Warden may not do this alone; Settings › Warden › “Act alone” decides that.',
-          reason.action.reportPath === undefined ? undefined : `Report: ${reason.action.reportPath}`,
+          reason.action.reportPath === undefined ? undefined : `Report: \`${reason.action.reportPath}\``,
         ],
       };
     case 'investigation_failed': {
       const record = reason.record;
       const ran =
         record.agent === undefined ? '' : `, ${record.agent}${record.model === undefined ? '' : ` / ${record.model}`}`;
-      const why = 'The Warden’s investigation finished without a verdict it could read.';
+      const finished = whenWords(record.finishedAt);
       return {
-        why,
+        why: 'Warden looked into it but reached no verdict it could read. Please have a look.',
         lines: [
-          `${why} Warden session ${record.id}${ran}, finished ${record.finishedAt ?? 'unknown'}.`,
-          `Report: ${record.reportPath}`,
+          `The Warden’s investigation finished without a verdict it could read. Warden check \`${record.id}\`${ran}${finished === undefined ? '' : `, finished ${finished}`}.`,
+          `Report: \`${record.reportPath}\``,
         ],
       };
     }
     case 'jev': {
-      const why = jevLine(reason.handoff);
       return {
-        why,
+        why: 'Warden took a first look and could not settle it. Please have a look.',
         lines: [
-          why,
+          jevLine(reason.handoff),
           ...jevPathLines(reason.handoff.path),
           reason.handoff.reason === undefined ? undefined : `Jev said: “${flatten(reason.handoff.reason)}”`,
           `No investigation follows: ${layerOff(reason.layers.llm, 'investigations')}.`,
         ],
       };
     }
-    case 'untriaged': {
-      const why = `Nothing could look at it: ${layerOff(reason.layers.llm, 'investigations')}, and ${layerOff(reason.layers.jev, 'Jev')}.`;
-      return { why, lines: [why] };
-    }
+    case 'untriaged':
+      return {
+        why: 'Warden could not look into it. Please have a look.',
+        lines: [
+          `Nothing could look at it: ${layerOff(reason.layers.llm, 'investigations')}, and ${layerOff(reason.layers.jev, 'Jev')}.`,
+        ],
+      };
   }
 }
 
@@ -599,15 +632,24 @@ function ferretNotice(input: {
   const id = node.config.id;
   const cli = input.clientName;
   const usesJev = reason.kind === 'jev' || (reason.kind === 'held' && reason.action.by === 'jev');
+  const title = titleOf(node, PREDICATE[kind]);
+  // A fact the detector has beats the fixed sentence: how long it has been still, said first when nobody judged it.
+  const idle = subject.anomaly.idleMinutes;
+  const idleFact =
+    idle !== undefined &&
+    (reason.kind === 'jev' || reason.kind === 'untriaged' || reason.kind === 'investigation_failed')
+      ? `It has not moved for ${idle} min. Open it and have a look.`
+      : undefined;
   return {
-    title: clamp(`${nodeName(node)} ${PREDICATE[kind]}`, AGENDA_PUSH_TITLE_LENGTH),
-    subject: clamp(flatten(`${nodeReference(node)} ${PREDICATE[kind]}. ${remedy}`), AGENDA_PUSH_BODY_LENGTH),
-    why: clamp(flatten(now.why), MAX_AGENDA_DETAIL_LENGTH),
+    title,
+    // The title is the subject: a card is read by its title, and the long sentence this used to be is in the details.
+    subject: title,
+    why: clamp(flatten(idleFact ?? now.why), NOTICE_LINE_LENGTH),
     premise: bullets([nodeFactsLine(node, input.machine), detectorLine(subject.anomaly)], MAX_AGENDA_REASON_LENGTH),
     context: bullets([...now.lines, remedy], MAX_AGENDA_DETAIL_LENGTH),
     howToResolve: clamp(
       [
-        `Open ${nodeReference(node)} (session ${id}) and read its last turn. ${remedy}`,
+        `Open ${nodeNamed(node)} (session \`${id}\`) and read its last turn. ${remedy}`,
         ...(reason.kind === 'needs_human' ? [recommendationLine(reason.verdict.recommendation)] : []),
         `From a terminal: \`${cli} send ${id} <message>\`, \`${cli} resume ${id}\` or \`${cli} stop ${id}\`.`,
         'This notification clears itself once the ferret stops being flagged.',
@@ -652,18 +694,19 @@ function fleetNotice(input: {
       : kind === 'provider_unavailable' && subject.anomaly.provider !== undefined
         ? `${ferrets} can’t reach ${subject.anomaly.provider}`
         : `${ferrets}: ${wardenAnomalySubject(kind)}`;
+  const shortTitle = clipAtWord(title, AGENDA_PUSH_TITLE_LENGTH);
   return {
-    title: clamp(title, AGENDA_PUSH_TITLE_LENGTH),
-    subject: clamp(
-      flatten(`${wardenAnomalySubject(kind)} on ${where}, for ${ferrets}. Check the machine.`),
-      AGENDA_PUSH_BODY_LENGTH,
-    ),
-    why: clamp(flatten(now.why), MAX_AGENDA_DETAIL_LENGTH),
+    title: shortTitle,
+    subject: shortTitle,
+    why: clamp(flatten(now.why), NOTICE_LINE_LENGTH),
     premise: bullets(
       [`Ferrets on ${where}: ${named}${more}.`, detectorLine(subject.anomaly)],
       MAX_AGENDA_REASON_LENGTH,
     ),
-    context: bullets(now.lines, MAX_AGENDA_DETAIL_LENGTH),
+    context: bullets(
+      [`${wardenAnomalySubject(kind)} on ${where}, for ${ferrets}.`, ...now.lines],
+      MAX_AGENDA_DETAIL_LENGTH,
+    ),
     howToResolve: clamp(
       'This is about the machine, not one ferret: look at its daemon, its provider and its logins. It clears itself once the fault does.',
       MAX_AGENDA_DETAIL_LENGTH,

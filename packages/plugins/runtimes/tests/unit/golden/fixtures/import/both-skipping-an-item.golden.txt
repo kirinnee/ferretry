@@ -199,8 +199,20 @@
         "text": "Login · claude@example.test. Ferretry and your own `claude` share this login: signing out in one signs out both."
       }
       {
+        "harness": "claude"
+        "text": "Not brought over: Hooks (1). They run commands, so Ferretry never copies them by itself. To use them, add a Hooks item: Settings, Profiles, Hooks."
+      }
+      {
         "harness": "codex"
         "text": "Login · codex@example.test · Refresh due. Ferretry renews it the first time you launch."
+      }
+      {
+        "harness": "codex"
+        "text": "Not brought over: Hooks (1). They run commands, so Ferretry never copies them by itself. To use them, add a Hooks item: Settings, Profiles, Hooks."
+      }
+      {
+        "harness": "codex"
+        "text": "Not brought over: Your sandbox and approval settings (on-request). Ferretry’s own setting decides for every ferret. Now it is “Let ferrets act without asking”. Change it in Settings, Agents."
       }
       {
         "harness": "codex"
@@ -436,6 +448,7 @@
             Be kind.
 
           >>>
+      "leftBehind": []
       "login":
         "email": "claude@example.test"
         "state": "signed-in"
@@ -543,6 +556,7 @@
             Be brief.
 
           >>>
+      "leftBehind": []
       "login":
         "email": "codex@example.test"
         "state": "refresh-due"

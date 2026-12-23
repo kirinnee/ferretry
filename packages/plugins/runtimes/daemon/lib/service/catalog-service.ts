@@ -84,6 +84,7 @@ import {
   assertRequestLive,
   assertRequestLiveBetweenWrites,
   partlyAppliedOf,
+  writesInstructions,
 } from './apply-bracket.ts';
 import {
   type CatalogFacts,
@@ -758,8 +759,12 @@ export class FleetCatalogService {
       // The act opens HERE, in the serialised section, on the change as it is now: before any work, and before the
       // current-model check, so no path runs an import outside it.
       // Logins holds the exact derived edit; checking the submitted credential shape misses preset metadata.
-      const addsSecretReference = record.payload.kind === 'login' && record.payload.addsSecretReferences;
-      act = bracket?.open?.(kind, addsSecretReference);
+      const { payload } = record;
+      const needsOwnConfirmation =
+        payload.kind === 'login'
+          ? payload.addsSecretReferences
+          : payload.kind === 'apply' && writesInstructions(payload.documents);
+      act = bracket?.open?.(kind, needsOwnConfirmation);
       await this.#assertCurrent(record);
       assertRequestLive(bracket);
     } catch (error) {
