@@ -58,7 +58,7 @@ test('every try taken: the error names the tries and the ports', async () => {
 
 test('the in-use error is recognised in Bun, node and errno spellings', () => {
   expect(isAddressInUse(new Error('Failed to start server. Is port 35059 in use?'))).toBe(true);
-  expect(isAddressInUse(new Error('listen EADDRINUSE: address already in use 127.0.0.1:7480'))).toBe(true);
+  expect(isAddressInUse(new Error('listen EADDRINUSE: address already in use 127.0.0.1:35059'))).toBe(true);
   expect(isAddressInUse(Object.assign(new Error('x'), { code: 'EADDRINUSE' }))).toBe(true);
   expect(isAddressInUse(new Error('config refused'))).toBe(false);
 });
