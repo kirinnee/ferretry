@@ -38,7 +38,8 @@ const call = async (r: Round, method: string, route: string, body?: unknown): Pr
     return { status: response.status, text, json };
   } catch (error) { return { status: 0, text: String(error), json: undefined }; }
 };
-interface Proc { pid: number; log: string; started: number; exited: Promise<number> }
+interface Ev { sig: string; sigAt: number; markerAtSignal: boolean; markerSamples: string; sinceReadyMs: number | null; code?: number; exitAt?: number }
+interface Proc { pid: number; log: string; started: number; exited: Promise<number>; samples: { t: number; m: boolean }[]; readyAt?: number; ev?: Ev; home: string }
 const bootWith = (bin: string, r: Round, tag: string): Proc => {
   mkdirSync(join(r.home, '..'), { recursive: true });
   const log = join(ROOT, 'logs', `${r.mode}${r.n}-${tag}.log`);
@@ -46,17 +47,39 @@ const bootWith = (bin: string, r: Round, tag: string): Proc => {
   writeFileSync(log, '');
   const child = Bun.spawn(['setsid', join(bin, 'fyd')], { cwd: PROJ, env: envOf(r), stdin: 'ignore', stdout: Bun.file(log), stderr: Bun.file(log) });
   child.unref();
-  return { pid: child.pid, log, started: Date.now(), exited: child.exited };
+  const marker = join(r.home, 'state/kernel/fence-departed.dirty');
+  const p: Proc = { pid: child.pid, log, started: Date.now(), exited: child.exited, samples: [], home: r.home };
+  const timer = setInterval(() => p.samples.push({ t: Date.now(), m: existsSync(marker) }), 100);
+  void child.exited.then(code => { clearInterval(timer); if (p.ev) { p.ev.code = code; p.ev.exitAt = Date.now(); } });
+  return p;
 };
 const boot = (r: Round, tag: string): Proc => bootWith(CB, r, tag);
 const cmd = (pid: number): string => { try { return readFileSync(`/proc/${pid}/cmdline`, 'utf8').replaceAll('\0', ' '); } catch { return ''; } };
 const isMine = (p: Proc): boolean => /\/fyd( |$)/u.test(cmd(p.pid));
 const alive = (pid: number): boolean => existsSync(`/proc/${pid}`) && !/^Z/u.test((readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1] ?? ''));
-const kill = (p: Proc, sig: 'SIGKILL' | 'SIGTERM'): boolean => { if (!isMine(p)) return false; process.kill(p.pid, sig); return true; };
+const kill = (p: Proc, sig: 'SIGKILL' | 'SIGTERM'): boolean => {
+  if (!isMine(p)) return false;
+  if (p.ev === undefined) {
+    const now = Date.now();
+    const last2 = p.samples.filter(x => x.t >= now - 2000);
+    p.ev = { sig, sigAt: now, markerAtSignal: last2.length > 0 && (last2[last2.length - 1] as { m: boolean }).m, markerSamples: `${last2.filter(x => x.m).length} of ${last2.length} samples in the last 2 s`, sinceReadyMs: p.readyAt === undefined ? null : now - p.readyAt };
+  }
+  process.kill(p.pid, sig);
+  return true;
+};
+/** After the end: exit code, whether the marker was there before the signal, seconds since 'ready', and whether it is there 2 s after the end. */
+const evText = async (p: Proc): Promise<string> => {
+  await Promise.race([p.exited, sleep(20_000)]);
+  await sleep(2100);
+  const e = p.ev;
+  if (e === undefined) return 'no signal recorded';
+  const after = existsSync(join(p.home, 'state/kernel/fence-departed.dirty'));
+  return `[(a) marker before the signal: ${e.markerAtSignal ? 'YES' : 'no'} (${e.markerSamples}); (b) exit code ${e.code ?? 'still running'}${e.code === 143 ? ' (143 = nobody listened)' : e.code === 0 ? ' (0 = stopped itself)' : ''}${e.exitAt === undefined ? '' : ' after ' + (e.exitAt - e.sigAt) + ' ms'}; (c) ${e.sinceReadyMs === null ? 'signal came BEFORE ready' : (e.sinceReadyMs / 1000).toFixed(1) + ' s after ready'}; (d) marker 2 s after the end: ${after ? 'YES' : 'no'}]`;
+};
 const ready = async (p: Proc, ms = 60_000): Promise<boolean> => {
   const until = Date.now() + ms;
   while (Date.now() < until) {
-    if (/\bfyd \S+ ready \(/u.test(existsSync(p.log) ? readFileSync(p.log, 'utf8') : '')) return true;
+    if (/\bfyd \S+ ready \(/u.test(existsSync(p.log) ? readFileSync(p.log, 'utf8') : '')) { p.readyAt ??= Date.now(); return true; }
     if (!alive(p.pid)) return false;
     await sleep(150);
   }
@@ -169,6 +192,7 @@ for (const mode of ['A', 'B', 'C', 'D']) {
       if (term) { const waited = await Promise.race([p.exited.then(c => `exit ${c} after ${Date.now() - tTerm} ms`), sleep(1000).then(() => '')]); exitInfo = waited; if (waited === '' && alive(p.pid)) { escalated = kill(p, 'SIGKILL'); exitInfo = 'still up after 1 s: SIGKILL'; } }
       how = `${term ? 'SIGTERM' : 'kill -9'} at ${at} ms after the first boot began${term ? ` (${exitInfo})` : ''} (${ok ? 'sent' : 'NOT MY PID'})`;
       await gone(p);
+      how += ' ' + await evText(p);
     } else {
       if (!(await ready(p))) { say(`${mode}${n}: first boot did not get ready`); }
       const ids = await seed(r, mode === 'A' ? 1 : 3);
@@ -180,6 +204,7 @@ for (const mode of ['A', 'B', 'C', 'D']) {
         await sleep(at);
         const ok = kill(p, 'SIGKILL'); how = `clean stop, then kill -9 at ${at} ms after the second boot began (${ok ? 'killed' : 'NOT MY PID'})`;
         await gone(p);
+        how += ' ' + await evText(p);
       } else if (mode === 'C') {
         let stop = false;
         const reader = (async () => { while (!stop) { for (const id of ids) void readOnce(r, id); await sleep(40); } })();
@@ -190,6 +215,7 @@ for (const mode of ['A', 'B', 'C', 'D']) {
         const ok = kill(p, 'SIGKILL'); stop = true; await reader;
         how = `kill -9 ${at} ms into three ferrets working + reads (${ok ? 'killed' : 'NOT MY PID'})`;
         await gone(p);
+        how += ' ' + await evText(p);
       } else {
         for (const id of ids) void call(r, 'POST', `/v1/ferrets/${id}/stop`, {}).then(() => call(r, 'POST', `/v1/ferrets/${id}/resume`, {}));
         await sleep(300);
@@ -199,6 +225,7 @@ for (const mode of ['A', 'B', 'C', 'D']) {
         const k = ex === '' && alive(p.pid) ? kill(p, 'SIGKILL') : false;
         how = `SIGTERM (${t ? 'sent' : 'NOT MY PID'}), SIGKILL 1 s later (${k ? 'daemon was still up: killed' : ex})`;
         await gone(p);
+        how += ' ' + await evText(p);
       }
     }
     endTmux(r);
