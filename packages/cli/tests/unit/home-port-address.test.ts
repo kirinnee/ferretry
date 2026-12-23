@@ -41,7 +41,7 @@ describe('an explicit FY_HOME with nothing to dial is refused, never sent to 745
     expect(new NoDaemonForHome(home.home, 'ferret daemon start').message).toContain('`ferret daemon start`');
   });
   test('a ferret in its pane is told what is wrong and to tell someone, never to start a daemon or set FY_URL; the code is the same', () => {
-    const pane = { ...home, ferret: true };
+    const pane = { ...home, ferret: true as const };
     let said: NoDaemonForHome | undefined;
     try {
       resolveDaemonUrl('', undefined, undefined, pane);
