@@ -43,7 +43,7 @@ export type SessionAnalyticsRequest = (
 ) => Promise<AnalyticsResponse>;
 
 /** Shows this ferret's Time panel beside its chat: `daemon` is the machine, `ferret` the one this pane is about. */
-export type OpenTime = (target: { readonly daemon: string; readonly ferret: string }) => void;
+type OpenTime = (target: { readonly daemon: string; readonly ferret: string }) => void;
 
 const openTimePanel: OpenTime = ({ daemon, ferret }) => requestSidePanel({ daemon, ferret, panelId: 'time' });
 
