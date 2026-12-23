@@ -165,6 +165,8 @@ function failureOf(error: unknown): VoiceFailure {
  */
 export class SpeechEngine implements VoiceEngineApi {
   private installing: Promise<void> | undefined;
+  /** Removes running now: their files are going away, so no load starts. */
+  private removals = 0;
   /** Stops the running Install (the person's Cancel): its downloads end, and what it added is deleted. */
   private installAbort: AbortController | undefined;
   private doneBytes = 0;
@@ -861,9 +863,14 @@ export class SpeechEngine implements VoiceEngineApi {
 
   async remove(): Promise<VoiceEngineView> {
     if (this.installing !== undefined) throw new VoiceEngineError('not_ready', 'Wait for the install to finish first.');
-    await this.unload();
-    for (const file of this.everyFile) await this.parts.files.remove(file);
-    await this.parts.companion?.()?.remove();
+    this.removals += 1;
+    try {
+      await this.unload();
+      for (const file of this.everyFile) await this.parts.files.remove(file);
+      await this.parts.companion?.()?.remove();
+    } finally {
+      this.removals -= 1;
+    }
     this.selfTest = undefined;
     this.failure = undefined;
     this.installFailure = undefined;
@@ -1042,6 +1049,7 @@ export class SpeechEngine implements VoiceEngineApi {
   private async ensureLoaded(pin?: GoogleKit): Promise<Loaded> {
     this.noteChoice();
     if (await this.staleLoad(pin)) await this.unload();
+    if (this.removals > 0) throw new VoiceEngineError('not_ready', 'Speech is being removed from this machine.');
     if (this.thread !== undefined && this.loadedAt?.thread === this.thread) {
       this.touch();
       return this.loadedAt;

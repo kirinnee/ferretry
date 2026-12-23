@@ -2,8 +2,7 @@
  * WHAT PRESSING TALK DOES, on the machine only (r11 S3, owner decisions D1-D3). The Talk button and the Retry button of a notice
  * run this one function, so both ask the machine the same way:
  *
- *   1. The machine's speech is installed: voice mode starts on it, and the machine loads its models at once, not after the browser's
- *      question about the microphone.
+ *   1. The machine's speech is installed: voice mode starts on it.
  *   2. It is not installed: Talk STARTS THE INSTALL (D2) and says how big it is; the notice above the composer shows the progress and
  *      starts voice mode itself the moment speech is ready (`speech-install-offer.tsx`).
  *   3. The machine cannot be reached: a notice that says so, with Retry. Nothing on this phone is started instead: no browser
@@ -17,7 +16,6 @@ import type { ReplyPlayer } from '../lib/stream/voice-stream.ts';
 import { apiClientOver, type VoicePluginClient } from '../shell-voice.ts';
 import { ferretIsStopped, STOPPED_SENTENCE } from '../lib/voice-mode/ferret-stopped.ts';
 import { unreachableSentence } from '../lib/voice-mode/turn-loss.ts';
-import { warmVoice } from '../lib/voice-mode/warm-voice.ts';
 import type { VoiceModeStore } from '../lib/voice-mode/voice-mode-store.ts';
 
 /** A browser without audio has no player: the device's own voice reads and nothing else changes. */
@@ -59,7 +57,6 @@ export async function beginVoiceMode({ store, ferretId, client, createPlayer }: 
     if (view.state !== 'ready' && view.state !== 'installing') view = await installVoiceEngine(api);
     if (!current()) return;
     if (view.state === 'ready') {
-      warmVoice(client);
       store.start(ferretId, view.machine, player);
       taken = true;
     } else {

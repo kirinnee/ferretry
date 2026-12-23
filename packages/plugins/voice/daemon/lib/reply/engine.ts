@@ -94,6 +94,8 @@ interface Loaded {
  */
 export class ReplyVoiceEngine implements ReplyVoiceApi {
   private installing: Promise<void> | undefined;
+  /** Removes running now: their files are going away, so no load starts. */
+  private removals = 0;
   /** Stops the running Install (the person's Cancel): its downloads end, and what it added is deleted. */
   private installAbort: AbortController | undefined;
   /** Said beside a working voice after an Install of it was cancelled (cleared by the next Install). */
@@ -428,8 +430,13 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
 
   async remove(): Promise<ReplyVoiceView> {
     if (this.installing !== undefined) throw new VoiceEngineError('not_ready', 'Wait for the install to finish first.');
-    await this.unload();
-    for (const file of new Set([...this.catalog, ...this.nativeOnly])) await this.parts.files.remove(file);
+    this.removals += 1;
+    try {
+      await this.unload();
+      for (const file of new Set([...this.catalog, ...this.nativeOnly])) await this.parts.files.remove(file);
+    } finally {
+      this.removals -= 1;
+    }
     this.selfTest = undefined;
     this.failure = undefined;
     this.nativeFailure = undefined;
@@ -530,6 +537,8 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
   }
 
   private async ensureLoaded(): Promise<Loaded> {
+    if (this.removals > 0)
+      throw new VoiceEngineError('not_ready', 'The reply voice is being removed from this machine.');
     if (this.loaded !== undefined) {
       this.touch();
       return this.loaded;
