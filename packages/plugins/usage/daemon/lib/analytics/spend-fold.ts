@@ -1,5 +1,6 @@
 import { type AnalyticsModelAliasGroup, normalizeAnalyticsModelIdentity } from '../../../contract/index.ts';
 import type { SessionSpend } from '../../../contract/index.ts';
+import { isMissingPriceReason } from '../context/call-cost.ts';
 import type { AnalyticsTranscriptFold } from './turn-fold.ts';
 
 /**
@@ -77,6 +78,7 @@ export function foldFromSpend(
             : null,
       },
       ...(floor ? { floor: true as const } : {}),
+      ...(spend.cost.unpricedCalls > 0 && isMissingPriceReason(spend.cost.why) ? { unpriced: true as const } : {}),
       ...(floor && whole.again === true ? { again: true as const } : {}),
     },
     // A tool that reports no prompts (OpenCode, Copilot, Kiro, dsh, the Ferretry harness) has no prompt count in the fold: unknown,
