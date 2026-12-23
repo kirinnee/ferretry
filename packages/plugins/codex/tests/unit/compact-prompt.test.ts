@@ -32,18 +32,20 @@ describe('the Codex compaction prompt', () => {
   });
 });
 
-describe('the Codex launch argv carries the compaction prompt', () => {
-  test('as one -c compact_prompt override, a TOML string with the newlines escaped', () => {
-    const argv = buildCodexLaunchArgv({ executable: 'codex', compactPrompt: CODEX_COMPACT_PROMPT });
-    expect(argv).toEqual(['codex', '-c', `compact_prompt=${tomlString(CODEX_COMPACT_PROMPT)}`]);
-    expect(argv[2]).not.toContain('\n');
+describe('the Codex launch argv names the file of the compaction prompt', () => {
+  test('as a TOML string, after an empty text that takes any other layer’s own prompt away', () => {
+    const argv = buildCodexLaunchArgv({ executable: 'codex', compactPromptFile: '/h/a "b"/p.md' });
+    expect(argv).toEqual([
+      ...['codex', '-c', 'compact_prompt=""'],
+      ...['-c', `experimental_compact_prompt_file=${tomlString('/h/a "b"/p.md')}`],
+    ]);
   });
 
   test('before the launch’s own flags, and next to the trigger', () => {
     const argv = buildCodexLaunchArgv({
       executable: 'codex',
       compactAt: 1000,
-      compactPrompt: 'p',
+      compactPromptFile: '/p',
       harnessFlags: ['--sandbox=workspace-write'],
     });
     expect(argv).toEqual([
@@ -51,7 +53,9 @@ describe('the Codex launch argv carries the compaction prompt', () => {
       '-c',
       'model_auto_compact_token_limit=1000',
       '-c',
-      'compact_prompt="p"',
+      'compact_prompt=""',
+      '-c',
+      'experimental_compact_prompt_file="/p"',
       '--sandbox=workspace-write',
     ]);
   });
