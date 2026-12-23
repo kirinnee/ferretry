@@ -5,7 +5,12 @@
  * ever given text somebody typed from memory goes on passing after the printer changes; this runs the printer.
  */
 import cli from '@ferretry/core-ferrets/cli';
-import { FerretIdSchema, type FerretSummary, FerretSummarySchema } from '@ferretry/core-ferrets/contract';
+import {
+  FerretIdSchema,
+  type FerretResultRead,
+  type FerretSummary,
+  FerretSummarySchema,
+} from '@ferretry/core-ferrets/contract';
 import manifest from '@ferretry/core-ferrets/manifest';
 import type { PluginClient, VerbInvocation } from '@ferretry/kernel/manifest';
 import { InstantSchema } from '@ferretry/std';
@@ -72,5 +77,52 @@ export async function printedNew(answer: DaemonAnswer, argv: readonly string[], 
   ];
   if (handler === undefined) throw new Error('the ferrets cli half has no `new` verb');
   const exit = await handler({ args: argv, options: json ? { json: true, auto: true } : { auto: true } });
+  return { stdout: out.join('\n'), stderr: err.join('\n'), exit };
+}
+
+/**
+ * What the REAL `fy wait` prints, the same way: the Pack card reads its words, and the JSON form carries `state` (the ferret
+ * summary), not `status`, which a typed fixture hid.
+ */
+/** What the fake daemon answers a wait with: the ferret, its journal, and its result (or a failure to read it). */
+export interface WaitAnswer {
+  readonly ferret: FerretSummary;
+  readonly result?: FerretResultRead | Error;
+}
+
+/** Runs `fy wait <id> [--json]` against a fake daemon through the CLI half's own build. */
+export async function printedWait(answer: WaitAnswer, json = false): Promise<Printed> {
+  const out: string[] = [];
+  const err: string[] = [];
+  const client: PluginClient = {
+    call: async route => {
+      if (route === 'GET /v1/ferrets/:ferretId/events') return [] as never;
+      if (route === 'GET /v1/ferrets/:ferretId/result') {
+        if (answer.result === undefined || answer.result instanceof Error)
+          throw answer.result ?? new Error('no such route');
+        return answer.result as never;
+      }
+      return answer.ferret as never;
+    },
+    subscribe: () => () => undefined,
+  };
+  const half = cli.build?.({
+    manifest,
+    client,
+    io: {
+      out: text => out.push(text.replace(/\n$/u, '')),
+      err: text => err.push(text.replace(/\n$/u, '')),
+      isTty: false,
+    },
+    clock: { now: () => '2026-10-20T00:00:02.000Z' as never, nowMs: () => 0 },
+    sleep: async () => undefined,
+    env: { PWD: '/work/ferretry', FY_SESSION_ID: 'mvlead-0001' },
+  });
+  if (half === undefined) throw new Error('the ferrets cli half is real');
+  const handler = (half.verbs as Readonly<Record<string, (invocation: VerbInvocation) => Promise<number>>>)[
+    'wait <id>'
+  ];
+  if (handler === undefined) throw new Error('the ferrets cli half has no `wait` verb');
+  const exit = await handler({ args: [answer.ferret.id], options: json ? { json: true } : {} });
   return { stdout: out.join('\n'), stderr: err.join('\n'), exit };
 }

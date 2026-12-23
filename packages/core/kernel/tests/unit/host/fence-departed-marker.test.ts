@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:f
 import { tmpdir } from 'node:os';
 import { nodeFs, type HostFs } from '../../../host/adapters/node-fs.ts';
 import { departedStore } from '../../../host/fence-departed.ts';
+import { forgetPrivateRemoved, openPrivateSaves, settlePrivateSaves } from '../../../host/fence-guard.ts';
 import { identityKey, type IndexedPlace } from '../../../host/fence-index.ts';
 import { bootHost } from '../../../host/host.ts';
 import { realAdapters } from '../../../host/wiring.ts';
@@ -27,7 +28,7 @@ async function world() {
   return { home, fs, file, id, row, marker: `${home}/state/kernel/fence-departed.dirty` };
 }
 for (const existing of [false, true])
-  test(`startup marker lookup error persists sightings and keeps dirty restart, existing=${existing}`, async () => {
+  test(`startup marker lookup error persists sightings and refuses until a restart can read it, existing=${existing}`, async () => {
     const w = await world();
     await mkdir(`${w.home}/state/kernel`, { recursive: true, mode: 0o700 });
     if (existing) await writeFile(w.marker, 'FAKE-unfinished-epoch', { mode: 0o600 });
@@ -49,9 +50,10 @@ for (const existing of [false, true])
     await rename(w.file, `${w.home}/moved`);
     failing = false;
     await expect(store.hold([], declarations)).rejects.toThrow('Unfinished save');
-    await expect(departedStore(w.fs, w.home).hold([], declarations)).rejects.toThrow('Unfinished save');
+    // A marker that reads now but is damaged still refuses; the one this process wrote itself is finished by the restart.
+    if (existing) await expect(departedStore(w.fs, w.home).hold([], declarations)).rejects.toThrow('Unfinished save');
     // Simulate trusted-history inspection: the emergency side holds the exact moved identity independently.
-    await rm(w.marker);
+    if (existing) await rm(w.marker);
     expect((await departedStore(w.fs, w.home).hold([], declarations)).departed.has(w.row.key)).toBe(true);
   });
 for (const removal of ['kernel deletion', 'unlink witness', 'path-only move'])
@@ -185,3 +187,209 @@ test('host stop waits for an in-flight private save before releasing its lock; r
   expect(await w.fs.identity(w.marker)).toBeUndefined();
   await expect(departedStore(w.fs, w.home).hold([], declarations)).resolves.toBeDefined();
 }, 20_000);
+
+/** A disk whose ledger can be neither read nor saved while `failing`; the marker still can. */
+const failingLedger = (fs: HostFs, state: { failing: boolean }): HostFs => ({
+  ...fs,
+  openRead: async path => {
+    if (state.failing && path.includes('/fence-departed/')) throw Object.assign(new Error('FAKE'), { code: 'EACCES' });
+    return await fs.openRead(path);
+  },
+  writeAtomic: async (path, text, mode) => {
+    if (state.failing && !path.endsWith('.dirty')) throw Object.assign(new Error('FAKE'), { code: 'EIO' });
+    await fs.writeAtomic(path, text, mode);
+  },
+});
+
+for (const [restart, birth] of [
+  [true, 'unknown'],
+  [true, 'the same'],
+  [false, 'unknown'],
+  [false, 'the same'],
+] as const)
+  test(`a sighting kept from a refused look never replaces a stricter entry, birth ${birth}, ${restart ? 'after a crash' : 'in the same process'}`, async () => {
+    const w = await world();
+    const birthNs = birth === 'unknown' ? 0n : (w.row.birthNs ?? 0n);
+    const stricter: IndexedPlace = { ...w.row, birthNs, path: `${w.home}/state/holder/first-origin.json` };
+    const seed = departedStore(w.fs, w.home);
+    await seed.hold([{ ...w.row, key: '1:1', device: 1n, inode: 1n }], declarations);
+    await seed.hold([stricter], declarations);
+    const state = { failing: true };
+    const store = departedStore(failingLedger(w.fs, state), w.home);
+    await expect(store.hold([w.row], declarations)).rejects.toThrow();
+    expect(await readFile(w.marker, 'utf8')).toContain(String(w.row.inode));
+    state.failing = false;
+    const after = await (restart ? departedStore(w.fs, w.home) : store).hold([], declarations);
+    expect(after.departed.get(w.row.key)).toMatchObject({ birthNs, path: stricter.path });
+    const again = await departedStore(w.fs, w.home).hold([], declarations);
+    expect(again.departed.get(w.row.key)).toMatchObject({ birthNs, path: stricter.path });
+  });
+
+test('a reused inode number after a crash is the new file: its owner is not refused for the one that is gone', async () => {
+  const w = await world();
+  const gone: IndexedPlace = { ...w.row, birthNs: 5n, path: `${w.home}/state/gone/old.json` };
+  const seed = departedStore(w.fs, w.home);
+  await seed.hold([{ ...w.row, key: '1:1', device: 1n, inode: 1n }], declarations);
+  await seed.hold([gone], declarations);
+  const live: IndexedPlace = { ...w.row, birthNs: 9n };
+  await expect(
+    departedStore(failingLedger(w.fs, { failing: true }), w.home).hold([live], declarations),
+  ).rejects.toThrow();
+  for (let at = 0; at < 2; at += 1)
+    expect((await departedStore(w.fs, w.home).hold([live], declarations)).departed.has(live.key)).toBe(false);
+});
+
+test('a marker grows with every refused look, and an entry that cannot be written never costs the others', async () => {
+  const w = await world();
+  const place = (inode: bigint, path = `state/holder/p${inode}`): IndexedPlace => ({
+    ...w.row,
+    key: `1:${inode}`,
+    device: 1n,
+    inode,
+    path: `${w.home}/${path}`,
+  });
+  const seed = departedStore(w.fs, w.home);
+  await seed.hold([place(1n)], declarations);
+  await seed.hold([place(2n)], declarations);
+  const store = departedStore(failingLedger(w.fs, { failing: true }), w.home);
+  await expect(store.hold([place(1000n)], declarations)).rejects.toThrow();
+  await expect(store.hold([place(2000n)], declarations)).rejects.toThrow();
+  await expect(store.hold([place(3000n, 'x'.repeat(20_000))], declarations)).rejects.toThrow();
+  // A start that meets the marker and then sees such an entry itself keeps every name the marker had.
+  await expect(departedStore(w.fs, w.home).hold([place(4000n, 'y'.repeat(20_000))], declarations)).rejects.toThrow();
+  const told: { sentence: string; limited: boolean }[] = [];
+  const after = await departedStore(w.fs, w.home, (sentence, limited) => void told.push({ sentence, limited })).hold(
+    [],
+    declarations,
+  );
+  expect(['1:1000', '1:2000'].map(key => after.departed.has(key))).toEqual([true, true]);
+  // The one entry no ledger can hold is named as a limit, in the log and on disk, never dropped in silence.
+  expect(told).toEqual([{ sentence: expect.stringContaining('The limit:'), limited: true }]);
+  expect(await readFile(`${w.home}/state/kernel/fence-departed.limit.txt`, 'utf8')).toContain('The limit:');
+});
+
+test('a marker with two names (a crash while it was being named) is read, not called damaged', async () => {
+  const w = await world();
+  await expect(
+    departedStore(failingLedger(w.fs, { failing: true }), w.home).hold([w.row], declarations),
+  ).rejects.toThrow();
+  await w.fs.link(w.marker, `${w.marker}.FAKE.tmp`);
+  await rename(w.file, `${w.home}/moved`);
+  expect((await departedStore(w.fs, w.home).hold([], declarations)).departed.has(w.row.key)).toBe(true);
+});
+
+test('a stop waits for saves queued while it waits, then none begins: a late look is refused and writes nothing', async () => {
+  const w = await world();
+  const gate = Promise.withResolvers<void>();
+  let writes = 0;
+  const disk: HostFs = {
+    ...w.fs,
+    writeAtomic: async (path, text, mode) => {
+      writes += 1;
+      await gate.promise;
+      await w.fs.writeAtomic(path, text, mode);
+    },
+  };
+  const store = departedStore(disk, w.home);
+  const other = { ...w.row, key: '1:7', device: 1n, inode: 7n };
+  const first = store.hold([w.row], declarations);
+  const settled = store.settle();
+  const second = store.hold([w.row, other], declarations);
+  gate.resolve();
+  await Promise.all([first, second, settled]);
+  const before = writes;
+  await expect(store.hold([{ ...other, key: '1:8', inode: 8n }], declarations)).rejects.toThrow('stopping');
+  await expect(store.forget(w.id)).rejects.toThrow('stopping');
+  expect(writes).toBe(before);
+  expect(await w.fs.identity(w.marker)).toBeUndefined();
+  store.reopen();
+  expect((await store.hold([w.row], declarations)).departed.has('1:7')).toBe(true);
+});
+
+for (const existing of [false, true])
+  test(`a start that could not read its marker leaves the limit on disk before it keeps anything, existing=${existing}`, async () => {
+    const w = await world();
+    const older = departedStore(failingLedger(w.fs, { failing: true }), w.home);
+    if (existing) {
+      await departedStore(w.fs, w.home).hold([{ ...w.row, key: '1:1', device: 1n, inode: 1n }], declarations);
+      await departedStore(w.fs, w.home).hold([{ ...w.row, key: '1:2', device: 1n, inode: 2n }], declarations);
+      await expect(older.hold([w.row], declarations)).rejects.toThrow();
+    }
+    const limit = `${w.home}/state/kernel/fence-departed.limit.txt`;
+    const sides: boolean[] = [];
+    const disk: HostFs = {
+      ...w.fs,
+      identity: async path => {
+        if (path === w.marker) throw Object.assign(new Error('FAKE-lookup'), { code: 'EACCES' });
+        return await w.fs.identity(path);
+      },
+      writeAtomic: async (path, text, mode) => {
+        if (path.includes('.seen-')) sides.push((await w.fs.identity(limit)) !== undefined);
+        await w.fs.writeAtomic(path, text, mode);
+      },
+    };
+    await expect(
+      departedStore(disk, w.home).hold([{ ...w.row, key: '1:9', device: 1n, inode: 9n }], declarations),
+    ).rejects.toThrow();
+    expect(sides).toEqual([true]);
+    expect(await readFile(limit, 'utf8')).toContain('The limit:');
+    // The marker it had to create says by itself that entries may be missing; one that was there is not touched.
+    const limits: boolean[] = [];
+    const after = await departedStore(w.fs, w.home, (_sentence, limited) => void limits.push(limited)).hold(
+      [],
+      declarations,
+    );
+    expect(limits).toEqual([!existing]);
+    expect(after.departed.has('1:9')).toBe(true);
+    expect(after.departed.has(w.row.key)).toBe(existing);
+  });
+
+test('a new path that cannot be written never costs the entry the marker already named', async () => {
+  const w = await world();
+  const all = ['state/holder/*'];
+  await departedStore(w.fs, w.home).hold([{ ...w.row, key: '1:1', device: 1n, inode: 1n }], all);
+  await departedStore(w.fs, w.home).hold([{ ...w.row, key: '1:2', device: 1n, inode: 2n }], all);
+  await expect(departedStore(failingLedger(w.fs, { failing: true }), w.home).hold([w.row], all)).rejects.toThrow();
+  const longer = { ...w.row, path: `${w.home}/state/holder/${'z'.repeat(20_000)}` };
+  const failingData: HostFs = {
+    ...w.fs,
+    writeAtomic: async (path, text, mode) => {
+      if (path !== w.marker) throw Object.assign(new Error('FAKE'), { code: 'EIO' });
+      await w.fs.writeAtomic(path, text, mode);
+    },
+  };
+  await expect(departedStore(failingData, w.home).hold([longer], all)).rejects.toThrow();
+  expect(await readFile(w.marker, 'utf8')).toContain('"unnamed":false');
+  expect((await departedStore(w.fs, w.home).hold([], all)).departed.has(w.row.key)).toBe(true);
+});
+
+test('a look that first asks for its store during the shutdown gets one that saves nothing, until the next start', async () => {
+  const w = await world();
+  const real = await w.fs.realpath(w.home);
+  await settlePrivateSaves(w.fs);
+  await expect(forgetPrivateRemoved(w.fs, real, w.id)).rejects.toThrow('stopping');
+  openPrivateSaves(w.fs, () => undefined);
+  await forgetPrivateRemoved(w.fs, real, w.id);
+});
+
+test('a home an older build broke in its first save keeps the newest file under a reused number, also after a plain restart', async () => {
+  const w = await world();
+  const older: IndexedPlace = { ...w.row, birthNs: 10n };
+  const newer: IndexedPlace = { ...w.row, birthNs: 11n };
+  // The older build: killed in its first save (a marker, no ledger yet), then a start that refuses and keeps a side file.
+  const blind: HostFs = {
+    ...w.fs,
+    identity: async path => {
+      if (path === w.marker) throw Object.assign(new Error('FAKE-lookup'), { code: 'EACCES' });
+      return await w.fs.identity(path);
+    },
+  };
+  await expect(departedStore(blind, w.home).hold([older], declarations)).rejects.toThrow();
+  await writeFile(w.marker, '{"format":1}', { mode: 0o600 });
+  expect(await w.fs.identity(`${w.home}/state/kernel/fence-departed.json`)).toBeUndefined();
+  // This build finishes it; the private file was written anew meanwhile and got the same number.
+  await departedStore(w.fs, w.home).hold([newer], declarations);
+  await rename(w.file, `${w.home}/moved`);
+  for (let at = 0; at < 2; at += 1)
+    expect((await departedStore(w.fs, w.home).hold([], declarations)).departed.get(w.row.key)?.birthNs).toBe(11n);
+});

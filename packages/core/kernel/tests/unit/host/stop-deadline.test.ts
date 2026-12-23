@@ -6,7 +6,13 @@ import { AdmissionPort } from '../../../contract/bound.ts';
 import type { Log } from '../../../contract/ports.ts';
 import { bootHost, type HostOptions } from '../../../host/host.ts';
 import { DEFAULT_STOP_DEADLINE_MS, JobRunner } from '../../../host/jobs.ts';
-import { STOP_LIMIT_MS, stopOnSignal, stopOnSignalReporting, type StopProcess } from '../../../host/stop-signals.ts';
+import {
+  STOP_LIMIT_MS,
+  stopOnSignal,
+  stopOnSignalReporting,
+  type StopProcess,
+  stopWhenStarted,
+} from '../../../host/stop-signals.ts';
 import { realAdapters } from '../../../host/wiring.ts';
 import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
 import { fixedClock } from '../../../testing/clock.ts';
@@ -246,6 +252,47 @@ describe('the daemon process ends even when a stop never finishes', () => {
     world.signal('SIGTERM');
     await new Promise(resolve => setImmediate(resolve));
     expect(world.exits).toEqual([1]);
+  });
+});
+
+describe('a stop asked for while the daemon starts', () => {
+  test('is heard at once, waits for the start to end, then stops the host once', async () => {
+    const world = fakeProcess();
+    const started = Promise.withResolvers<{ kind: 'running'; host: { stop(): Promise<void> } }>();
+    let stops = 0;
+    const stopped = stopWhenStarted(started.promise, () => undefined, world.proc);
+    world.signal('SIGTERM');
+    await new Promise(resolve => setImmediate(resolve));
+    expect(stops).toBe(0);
+    expect(world.timers.map(timer => timer.ms)).toEqual([STOP_LIMIT_MS]);
+    started.resolve({
+      kind: 'running',
+      host: {
+        stop: async () => {
+          stops += 1;
+        },
+      },
+    });
+    await stopped;
+    expect(stops).toBe(1);
+    expect(world.exits).toEqual([]);
+  });
+
+  test('of a start that was refused has nothing to stop; one that failed ends the process with 1 and says why', async () => {
+    const refused = fakeProcess();
+    const stopped = stopWhenStarted(Promise.resolve({ kind: 'refused' }), () => undefined, refused.proc);
+    refused.signal('SIGTERM');
+    await stopped;
+    expect(refused.exits).toEqual([]);
+
+    const failed = fakeProcess();
+    const lines: string[] = [];
+    const starting = Promise.reject(new Error('no port'));
+    void stopWhenStarted(starting, line => lines.push(line), failed.proc);
+    failed.signal('SIGTERM');
+    await new Promise(resolve => setImmediate(resolve));
+    expect(lines).toEqual(['fyd: stopping failed: no port\n']);
+    expect(failed.exits).toEqual([1]);
   });
 });
 

@@ -471,7 +471,10 @@ describe('wait and instructions', () => {
       state: 'stopped',
       finishedAt: '2026-11-06T09:00:00.000Z' as never,
     });
-    const finished = run({ [FERRET_ROUTES.get]: done });
+    const finished = run({
+      [FERRET_ROUTES.get]: done,
+      [FERRET_ROUTES.result]: { id: 'lead', state: 'stopped', finished: true, summary: 'Shipped it.' },
+    });
     expect(await finished.verb('wait <id>', ['lead'])).toBe(0);
     // The journal baseline is taken first, at invocation, so a request published after it is never skipped.
     expect(finished.calls).toEqual([
@@ -480,8 +483,10 @@ describe('wait and instructions', () => {
         init: { params: { ferretId: 'lead' }, query: { after: '0', limit: '1000' }, quiet: true },
       },
       { route: 'GET /v1/ferrets/:ferretId', init: { params: { ferretId: 'lead' } } },
+      // Once, at the end, by the id that settled.
+      { route: 'GET /v1/ferrets/:ferretId/result', init: { params: { ferretId: 'lead' }, quiet: true } },
     ]);
-    expect(finished.out).toEqual(['lead is stopped']);
+    expect(finished.out).toEqual(['lead is stopped\n\nShipped it.']);
     const ended = run({ [FERRET_ROUTES.get]: sessionView({ id: 'lead', state: 'stopped' }) });
     expect(await ended.verb('wait <id>', ['lead'])).toBe(1);
     expect(ended.err.join('')).toContain('fy wait: the ferret ended as stopped');

@@ -63,6 +63,28 @@ export async function stopOnSignalReporting(
   );
 }
 
+/**
+ * Arms the stop from the first moment of a start, not after it: a signal nobody listens to ends the process on the spot,
+ * and a start already saves private state (a save cut off there left `fence-departed.dirty` behind on a fresh install). A
+ * stop asked for while the daemon starts waits for that start to end, then stops it; the stop limit bounds both together.
+ */
+export async function stopWhenStarted(
+  starting: Promise<
+    { readonly kind: 'running'; readonly host: { stop(): Promise<void> } } | { readonly kind: 'refused' }
+  >,
+  report: (line: string) => void,
+  proc: StopProcess = realProcess,
+): Promise<void> {
+  await stopOnSignalReporting(
+    async () => {
+      const outcome = await starting;
+      if (outcome.kind === 'running') await outcome.host.stop();
+    },
+    report,
+    proc,
+  );
+}
+
 /** An update's isolated probe is started with its parent's pid here: it ends when that process is no longer its parent. */
 export const EXIT_WITH_PARENT = 'FY_EXIT_WITH_PARENT';
 
@@ -76,7 +98,7 @@ export interface ParentWatch {
 
 const realParentWatch: ParentWatch = {
   parent: () => process.ppid,
-  // The same SIGTERM a person sends: a booted daemon stops gracefully (bounded above), a booting one just ends.
+  // The same SIGTERM a person sends: a daemon stops gracefully (bounded above), a starting one once its start has ended.
   stop: () => void process.kill(process.pid, 'SIGTERM'),
   every: (ms, fn) => void setInterval(fn, ms).unref(),
   onInputEnd: fn => {
