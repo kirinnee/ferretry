@@ -64,11 +64,6 @@ export function isCurrentRulesSignature(signature: string): boolean {
   return signature.startsWith(CURRENT_RULES_PREFIX);
 }
 
-/** Whether a stored signature marks a row carried over from schema 4 and not yet folded again. */
-export function isCarriedSignature(signature: string): boolean {
-  return signature.startsWith(CARRIED_SIGNATURE_PREFIX);
-}
-
 /**
  * One session as the analytics index holds it.
  *

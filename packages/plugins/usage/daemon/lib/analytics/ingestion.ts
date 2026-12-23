@@ -9,7 +9,6 @@ import {
   type AnalyticsStoredSession,
   analyticsIngestSignature,
   analyticsPricingCatalogFingerprint,
-  isCarriedSignature,
   isCurrentRulesSignature,
 } from './store.ts';
 import { type AnalyticsTranscriptFold, foldAnalyticsTurns } from './turn-fold.ts';
@@ -587,26 +586,9 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         const kept =
           entry !== undefined && result.row.usageRefusal !== null && countedTheOldWay(stored.get(entry.session.id));
         if (result.row.usageRefusal !== null && !kept) usageRefused += 1;
-        if (!kept) {
-          const historical =
-            entry !== undefined && isCarriedSignature(stored.get(entry.session.id)?.signature ?? '')
-              ? this.parts.store.row(entry.session.id)
-              : undefined;
-          // A successful re-fold refreshes evidence, never the carried receipt or the snapshot that explains it.
-          const row =
-            historical !== undefined && historical.raw.equivalentApiCostUsdMicros !== null
-              ? {
-                  ...result.row,
-                  raw: {
-                    ...result.row.raw,
-                    equivalentApiCostUsdMicros: historical.raw.equivalentApiCostUsdMicros,
-                    pricingModel: historical.raw.pricingModel,
-                  },
-                  pricing: historical.pricing,
-                }
-              : result.row;
-          rows.push(row);
-        }
+        // A read that succeeds replaces the row WHOLE: tokens and dollars are one reading (a carried row's old dollars beside
+        // freshly counted tokens was a mixed row, right tokens with the old price and the mark lost).
+        if (!kept) rows.push(result.row);
         if (entry === undefined) continue;
         if (result.row.usageRefusal !== null && (kept || READ_REFUSALS.has(result.row.usageRefusal)))
           this.refusals.set(entry.session.id, { signature: entry.signature, atMs: nowMs });

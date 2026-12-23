@@ -6,7 +6,7 @@ import {
   analyticsIngestSignature,
   analyticsPricingCatalogFingerprint,
   CARRIED_SIGNATURE_PREFIX,
-  isCarriedSignature,
+  isCurrentRulesSignature,
   decideAnalyticsIndexSchema,
   type AnalyticsIndexShape,
   type AnalyticsSignedEvidence,
@@ -206,9 +206,12 @@ describe('analyticsIngestSignature', () => {
   });
 });
 
-describe('isCarriedSignature', () => {
-  it('should tell a signature carried from schema 4 from one this build computed', () => {
-    should(isCarriedSignature(`${CARRIED_SIGNATURE_PREFIX}0123abcd`)).be.true();
-    should(isCarriedSignature('0123abcd0123abcd0123abcd0123abcd')).be.false();
+describe('isCurrentRulesSignature', () => {
+  it('should tell a signature this build computed from one a build before the counting rules (or schema 4) wrote', () => {
+    should(
+      isCurrentRulesSignature(analyticsIngestSignature(EVIDENCE, analyticsPricingCatalogFingerprint([RATE]))),
+    ).be.true();
+    should(isCurrentRulesSignature('0123abcd0123abcd0123abcd0123abcd')).be.false();
+    should(isCurrentRulesSignature(`${CARRIED_SIGNATURE_PREFIX}0123abcd`)).be.false();
   });
 });

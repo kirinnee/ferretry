@@ -1420,7 +1420,10 @@ describe('AnalyticsIngestionService documents of a stopped session', () => {
   });
 
   for (const catalog of ['unchanged', 'changed', 'missing'] as const) {
-    it(`should refresh carried token evidence while preserving a known historical price and snapshot with a ${catalog} catalog`, async () => {
+    // A carried row's old dollars were the price of its day (an edit must not rewrite last month). With the dollars and the tokens of ONE
+    // reading (Context's fold prices every request at today's catalog in the same read), a re-fold that succeeds replaces both: keeping the
+    // old receipt beside new tokens was a mixed row ($0.04 right, $1.00 shown, the mark lost). A re-fold that is REFUSED still keeps the old row.
+    it(`should replace a carried row's tokens AND dollars together when the re-fold succeeds, with a ${catalog} catalog`, async () => {
       const test = harness([candidate({ id: 'historical', harness: 'claude-code' })], async () =>
         readEvidence([{ ...usageEvent('claude-opus-5', 1_000, 500), cacheReadTokens: 400 }]),
       );
@@ -1448,9 +1451,11 @@ describe('AnalyticsIngestionService documents of a stopped session', () => {
       should(result.ingested).equal(1);
       should(refreshed.raw.inputTokens).equal(1000);
       should(refreshed.raw.tokens).equal(1900);
-      should(refreshed.raw.equivalentApiCostUsdMicros).equal(original.raw.equivalentApiCostUsdMicros);
-      should(refreshed.raw.pricingModel).equal(original.raw.pricingModel);
-      should(refreshed.pricing).deepEqual(original.pricing);
+      // 1,000 input at 15 (or 30) + 400 cache reads at 1.5 + 500 output at 75 USD per million: the price of THIS reading.
+      should(refreshed.raw.equivalentApiCostUsdMicros).equal(
+        { unchanged: 53_100, changed: 68_100, missing: null }[catalog],
+      );
+      should(refreshed.pricing).not.deepEqual(original.pricing);
       should(refreshed.signature.startsWith(CARRIED_SIGNATURE_PREFIX)).be.false();
       should(test.store.fullReads).equal(0);
     });
