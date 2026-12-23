@@ -25,8 +25,7 @@ import {
 } from '../../contract/v2/index.ts';
 import { readTabs } from './tabs.ts';
 import { AskUnavailableError, type AsksStorePort, unwrap } from '../lib/store/ports.ts';
-import { finishedOf } from '../lib/finished.ts';
-import { isWordSearch, planLastVersion, SEARCH_WINDOW } from '../lib/store/queries.ts';
+import { isWordSearch, SEARCH_WINDOW } from '../lib/store/queries.ts';
 import { type AskListDb, summaryOf, toRow } from '../lib/store/rows.ts';
 import {
   cursorKey,
@@ -94,21 +93,6 @@ export class FindReader {
     });
   }
 
-  /** An open notice that was finished says so (one read of its last version row by primary key; no other row costs a read). */
-  async #withFinished(rows: readonly AskRow[]): Promise<AskRow[]> {
-    const out: AskRow[] = [];
-    for (const row of rows) {
-      if (row.type !== 'notice' || row.state !== 'open') {
-        out.push(row);
-        continue;
-      }
-      const last = await this.deps.store.rows<{ content_json: string }>(planLastVersion(Number(row.id.slice(1))));
-      const mark = finishedOf(last[0]?.content_json);
-      out.push(mark === undefined ? row : { ...row, finished: mark });
-    }
-    return out;
-  }
-
   async #page(
     query: ReturnType<typeof parseFindQuery>,
     caller: string,
@@ -134,7 +118,7 @@ export class FindReader {
     return {
       v: 1,
       entity: 'ask',
-      rows: await this.#withFinished(served.map(row => toRow(row, now))),
+      rows: served.map(row => toRow(row, now)),
       next:
         last !== undefined && found.length > query.limit
           ? encodeCursor({
