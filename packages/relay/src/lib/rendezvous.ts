@@ -40,13 +40,13 @@
 import { toBase64Url } from './binary.ts';
 import type { ClaimVerdict } from './claim.ts';
 import {
+  ADMITTED_SESSIONS_PER_RENDEZVOUS,
   CLAIM_DEADLINE_SECONDS,
   CONNECTION_RATE_LIMIT,
   CONNECTION_RATE_WINDOW_SECONDS,
   HEARTBEAT_GRACE_SECONDS,
   RENDEZVOUS_SWEEP_SECONDS,
   MAX_PENDING_DAEMON_SOCKETS,
-  MAX_SESSIONS_PER_RENDEZVOUS,
   RELAY_CLOSE_CODES,
   RELAY_PROTOCOL_ID,
   type RelayFeature,
@@ -387,7 +387,7 @@ function onClientArrived(
       effects: refuse(event.socketId, RELAY_CLOSE_CODES.daemonAbsent, 'no daemon holds this rendezvous'),
     };
   }
-  if (limited.state.sessions.length >= MAX_SESSIONS_PER_RENDEZVOUS) {
+  if (limited.state.sessions.length >= ADMITTED_SESSIONS_PER_RENDEZVOUS) {
     return {
       state: limited.state,
       effects: refuse(event.socketId, RELAY_CLOSE_CODES.rendezvousBusy, 'session limit reached'),

@@ -357,6 +357,10 @@ client whose device proof it does not accept.
 { "maxFrameBytes": 65536, "creditWindowFrames": 32, "maxSessions": 8, "heartbeatSeconds": 30 }
 ```
 
+`maxSessions` is the number of client sessions a rendezvous always carries, not where it must stop: the
+reference rendezvous admits **16** (§9) and still announces 8, because every installed app and daemon
+accepts exactly 8 here and closes on any other number.
+
 ---
 
 ## 6. The handshake (`kind = 0x02`)
@@ -611,8 +615,9 @@ The cost of a handover is what a dropped daemon already costs, and no more: its 
 reconnect. A socket that did not ask for the feature is still refused `4409` the moment it arrives,
 before it is challenged.
 
-**Many clients, each in its own session.** Up to `maxSessions` (8) clients may be connected at once —
-a phone and a laptop, say. There is no shared "the client" slot to be ambiguous about. Each session
+**Many clients, each in its own session.** At least `maxSessions` (8) client sessions may be connected at
+once, and the reference rendezvous admits 16 before it refuses `4429` — three devices on a chat, say, at
+five sessions each. The hosted relay's own ceiling per daemon (§13) sits above that number on purpose. There is no shared "the client" slot to be ambiguous about. Each session
 is an independent end-to-end conversation with its own keys, and one client can never address
 another's session.
 
@@ -962,7 +967,7 @@ and the `relay-hosted.yaml` header). Publishing restarts the Worker and its Dura
 **Not dropped:** tunnels (traffic goes straight to the host through Cloudflare, and the tunnel control
 object holds provisioning rows only), direct connections, anything the daemon is doing (only its carrier
 restarts), the hosted meter and its leases (durable rows; the dead sockets' reservations are reclaimed on the
-next report or by the 10-minute lease, and a daemon is nowhere near its 16-socket ceiling with one stale
+next report or by the 10-minute lease, and a daemon is nowhere near its 24-socket ceiling with one stale
 slot), and the link store (its own Worker).
 
 **Healthy-path expectation (unmeasured): about 1 to 3 seconds of reconnecting.** The new version is serving
@@ -974,7 +979,7 @@ that is invisible; the screen keeps showing the last good content meanwhile.
 **There is no upper bound on the outage.** The 10 s figure caps _each_ browser retry delay, not the total:
 browser retries continue forever. Slower paths exist: a daemon dial can itself wait up to 15 s
 (`carrier.ts`) before it fails and backs off; detection of a dead socket can take a ping interval plus the 10 s pong bound
-("Endpoint keepalive"); and a deployment sitting at the 16-per-daemon or 512-global socket ceiling can have reservations
+("Endpoint keepalive"); and a deployment sitting at the 24-per-daemon or 512-global socket ceiling can have reservations
 stranded until the 10-minute lease, because an admission without live evidence cannot reclaim them at once
 (`hosted-control.ts`, `hosted.ts`) — a `4432` then makes the daemon wait 60–120 s before its next try
 (`bun-relay-carrier.ts`, `carrier.ts`). **Durable daemon work is preserved**, because the relay holds no
@@ -1075,9 +1080,15 @@ Default limits are deliberately configuration, not protocol constants:
 
 | Ceiling                   | Per daemon |  Global |
 | ------------------------- | ---------: | ------: |
-| Concurrent WebSockets     |         16 |     512 |
+| Concurrent WebSockets     |         24 |     512 |
 | Encoded bytes per minute  |    512 MiB |   4 GiB |
 | Encoded bytes per UTC day |     20 GiB | 200 GiB |
+
+The ordinary peak is 21: the 16 client sessions a rendezvous admits, the daemon's own socket and the 4 unproved
+daemon sockets a rendezvous holds at most (§9). 24 leaves three spare for connections that are counted for a
+moment longer than they live, so that a daemon redialling past its own dead socket finds room: refused `4432`
+it waits minutes, and every device waits with it. It is room, not a promise. The global ceiling, four unproved
+sockets a stranger holds, or many reservations stranded at once can still refuse that redial.
 
 At most 10,000 daemon metric rows are created. The operator can replace all limits through the same
 runtime configuration endpoint.
@@ -2451,8 +2462,8 @@ active terminal, as "What a stream session costs" says).
 Each live stream is one rendezvous session and one client socket, and the ceilings in §5, §9 and §13
 now bound product behaviour, so the arithmetic is stated rather than discovered. A tab showing a
 fleet holds a request session, an event stream, and one attached terminal — the reference client
-attaches only the active terminal in a deck — which is **3 of the 8 sessions** a rendezvous serves;
-a third tab on the same daemon exceeds the ceiling and is refused `4429`. That refusal must be
+attaches only the active terminal in a deck — which is **3 of the 16 sessions** a rendezvous admits;
+a sixth tab on the same daemon exceeds the ceiling and is refused `4429`. That refusal must be
 **rendered with its reason** — "this daemon already has as many relayed sessions as the rendezvous
 carries" — rather than surfacing as a stream that never opens, because a person with three tabs open
 did nothing wrong and can act on the sentence. **No surface renders it yet**, and this sentence is
@@ -2460,8 +2471,8 @@ therefore the obligation rather than a report: the client half that exists is `o
 the close code intact instead of demoting the carrier, and §13 carries the rest as an outstanding
 gap, including the live event feed that swallows the refusal entirely. Every session open is also a
 socket arrival against
-§9's 30-per-minute admission (shared with the daemon's own redial), and a hosted daemon holds at
-most 16 concurrent sockets (§13); a reconnect loop backing off to a 15-second cap costs about four
+§9's 30-per-minute client admission (the daemon's redials have their own 30), and a hosted daemon holds at
+most 24 concurrent sockets (§13); a reconnect loop backing off to a 15-second cap costs about four
 arrivals a minute per stream, so the budgets hold — but they are budgets, not slack.
 
 One conformance rule for clients, because it is a credential-lifetime hazard and not a style point:

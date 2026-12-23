@@ -69,8 +69,22 @@ export const MAX_PLAINTEXT_BYTES = MAX_FRAME_BYTES - FRAME_HEADER_BYTES - AEAD_T
  */
 export const CREDIT_WINDOW_FRAMES = 32 as const;
 
-/** Concurrent client sessions one rendezvous will carry. Beyond this it refuses rather than evicts. */
+/**
+ * The session count a rendezvous ANNOUNCES in `limits.maxSessions`: a floor it always carries, not where it stops.
+ *
+ * Frozen at 8. Every installed app and daemon parses the announcement as exactly this number, so a rendezvous that
+ * announces another one is refused by all of them.
+ */
 export const MAX_SESSIONS_PER_RENDEZVOUS = 8 as const;
+
+/**
+ * Concurrent client sessions one rendezvous really carries. Beyond this it refuses rather than evicts.
+ *
+ * SIXTEEN: a device on a chat holds five (requests, event feed, live chat, shared draft, sync), so eight was full with
+ * the second device: it got three of its five and its refused redials then spent the arrival budget below. The hosted
+ * relay's ceiling per daemon (`DEFAULT_HOSTED_RELAY_LIMITS`) must stay above this plus the daemon's own sockets.
+ */
+export const ADMITTED_SESSIONS_PER_RENDEZVOUS = 16 as const;
 
 /** How often each socket must be heard from, and how long the rendezvous waits before evicting it. */
 export const HEARTBEAT_SECONDS = 30 as const;
