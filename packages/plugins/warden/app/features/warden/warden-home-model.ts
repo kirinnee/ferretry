@@ -169,14 +169,14 @@ export const agoWords = (at: string, now: number): string | undefined => {
 };
 
 export interface WardenFootFact {
-  readonly tone: 'ok' | 'warn';
+  readonly tone: 'ok' | 'warn' | 'off';
   readonly words: string;
 }
 
 /** The one quiet fact: when the ferrets were last checked, or in plain words why they are not. */
 export const wardenFootFact = (status: WardenStatusView, now: number): WardenFootFact => {
   // The owner switched the checks off (`triage` says "Off" only for this switch, never for one layer): their choice, so not amber.
-  if (!status.config.enabled) return { tone: 'ok', words: 'Ferret checks are off' };
+  if (!status.config.enabled) return { tone: 'off', words: 'Ferret checks are off' };
   const watch = wardenSelfWatchLine(status);
   if (watch !== undefined)
     return { tone: 'warn', words: watch.alarming ? 'Ferret checks are not running well' : 'Ferret checks are late' };

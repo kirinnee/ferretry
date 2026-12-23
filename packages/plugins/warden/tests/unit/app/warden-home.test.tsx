@@ -142,7 +142,7 @@ describe('wardenFootFact', () => {
 
   it('is the owner’s choice, not amber, when they switched the checks off', () => {
     expect(wardenFootFact(wardenStatus({ config: wardenConfig({ enabled: false }) }), NOW)).toEqual({
-      tone: 'ok',
+      tone: 'off',
       words: 'Ferret checks are off',
     });
   });

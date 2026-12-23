@@ -74,7 +74,8 @@ export function QuietFact({
   to,
   children,
 }: {
-  readonly tone?: 'ok' | 'warn';
+  /** `off`: neither good nor wrong, the person switched it off. Its dot has no colour. */
+  readonly tone?: 'ok' | 'warn' | 'off';
   readonly to: string;
   readonly children: ReactNode;
 }) {
