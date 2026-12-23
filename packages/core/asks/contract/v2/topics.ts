@@ -491,8 +491,13 @@ export interface AgendaPreviousRead extends PreviousVersion {
 export const currentAction = (rounds: readonly { readonly action: AgendaAction }[]): AgendaAction =>
   (rounds.at(-1) as { readonly action: AgendaAction }).action;
 
-/** Why a reply does not fit the action it answers, or `undefined`. A `later` reply is the snooze and is not checked here. */
+/**
+ * Why a reply does not fit the action it answers, or `undefined`. A `later` reply is the snooze: it fits ANY open round (the owner's
+ * word of 2026-12-23: Later works on everything, and the round is not used up, it is the same question when it comes back), so it is
+ * not compared with the action here; the open, etag and authority checks around it stay.
+ */
 export function replyProblem(action: AgendaAction, reply: AgendaReplyInput['reply']): string | undefined {
+  if (reply.type === 'later') return undefined;
   if (reply.type !== action.type) return `this round asks for ${action.type}; the reply is ${reply.type}`;
   if (action.type === 'choice' && reply.type === 'choice') {
     if (!action.options.some(option => option.id === reply.choice))
