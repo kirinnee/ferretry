@@ -78,3 +78,51 @@ describe('saving a derived runtime whose model is not known', () => {
     expect(refused).toEqual(['claude-default: its model is gone']);
   });
 });
+
+describe('a change that brings a profile with the name of a generated one', () => {
+  const own = 'ferretry-claude-pinned-claude-a';
+  const logins = [
+    sampleLogin('mine', { store: 'ferretry' }),
+    sampleLogin('theirs', { store: 'ferretry', status: { ...sampleLogin('theirs').status, word: 'needs_sign_in' } }),
+  ];
+  // The login `mine` stays on the model it was first seen with, so its runtime stands on a generated profile of that name.
+  const here = files({
+    runtimes: new Map(),
+    profiles: new Map(),
+    logins,
+    starters: { claude: 'claude-b' },
+    pins: new Map([[pinKey('mine', 'claude'), 'claude-a']]),
+  });
+  const before = assembleRuntimesModel(here);
+  const arrives = (profile: object) => ({
+    ...before.model,
+    profiles: { ...before.model.profiles, [own]: { ...before.model.profiles[own], ...profile } as never },
+    runtimes: {
+      ...before.model.runtimes,
+      copied: { credential: 'theirs', profile: own } as never,
+      // A second runtime on the login of the generated one, so that one is saved in the same change.
+      beside: { credential: 'mine', profile: own } as never,
+    },
+  });
+  const saved = (next: ReturnType<typeof arrives>) =>
+    new Map(realisedEdits(before.model, next, before.derived).edits.map(edit => [edit.path, edit.patch]));
+
+  it('writes the profile that was brought, whole, never the generated one over it', () => {
+    const layers = [...(before.model.profiles[own]?.layers ?? []), 'mcp/notes'];
+    const files = saved(arrives({ layers, clonedFromKey: 'abcdefghijklmnopqrstuvwxyz' }));
+
+    expect(before.derived.profiles.has(own)).toBe(true);
+    expect(files.get(`profiles/${own}.yaml`)).toEqual({
+      contents: layers,
+      clonedFromKey: 'abcdefghijklmnopqrstuvwxyz',
+    });
+    expect(files.get(`model-sets/${own}.yaml`)).toMatchObject({ models: ['claude-a'], default: 'claude-a' });
+  });
+
+  it('keeps a runtime on the model its profile names, whatever its login would start with here', () => {
+    const files = saved(arrives({}));
+
+    expect(files.get('runtimes/copied.yaml')).toMatchObject({ login: 'theirs', profile: own });
+    expect(files.get('runtimes/mine.yaml')).toMatchObject({ login: 'mine', profile: own });
+  });
+});

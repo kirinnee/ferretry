@@ -14,7 +14,7 @@
  * Pure.
  */
 import { type HarnessKind, harnessKeyOfKind } from '../manifest.ts';
-import { builtinProfileLayers, pinnedProfileName } from './builtin-autonomous.ts';
+import { builtinProfileLayers, builtinProfileName, pinnedProfileName } from './builtin-autonomous.ts';
 import type { AccountModel } from './schema.ts';
 import { runtimeHarness } from './scope.ts';
 
@@ -252,7 +252,13 @@ export function realisedEdits(
       continue;
     }
     const harness = runtimeHarness(next, runtime);
-    const model = harness === undefined ? undefined : derived.pinnedModelOf(runtime.credential as string, harness);
+    // A generated profile that is named after its model says which one; the built-in one follows what the login is pinned to.
+    const model =
+      harness === undefined
+        ? undefined
+        : profile === builtinProfileName(harness)
+          ? derived.pinnedModelOf(runtime.credential as string, harness)
+          : next.components.modelSets[profile]?.default;
     const why = harness === undefined ? undefined : derived.refusedFor(runtime.credential as string, harness);
     if (why !== undefined) refused.push(`${name}: ${why}`);
     if (harness === undefined || model === undefined) {
@@ -266,11 +272,14 @@ export function realisedEdits(
     if (!held) {
       const profilePath = `profiles/${real}.yaml`;
       const setPath = `model-sets/${real}.yaml`;
+      // What this change itself says of them (a copy brings its own) is written whole, never the generated text over it.
       edits.set(profilePath, {
         path: profilePath,
-        patch: { contents: [...builtinProfileLayers(harness, { [harness]: model }, real)] },
+        patch: bodies.get(profilePath) ?? {
+          contents: [...builtinProfileLayers(harness, { [harness]: model }, real)],
+        },
       });
-      edits.set(setPath, { path: setPath, patch: { models: [model], default: model } });
+      edits.set(setPath, { path: setPath, patch: bodies.get(setPath) ?? { models: [model], default: model } });
     }
   }
   return { edits: [...edits.values()], refused };
