@@ -110,7 +110,7 @@ describe('a login whose key the provider refused', () => {
     );
     const status = () => c.querySelector('[data-login-status]')?.textContent ?? '';
     expect(status()).toContain('Key refused');
-    expect(status()).toContain('The provider refused the key stored here. Paste a new one.');
+    expect(status()).toContain('The provider refused this key when asked for its usage. Paste a new one.');
     expect(status()).toContain('New GLM / Z.ai key');
     await paste(KEY);
     await until(() => !button().disabled, 'Save key, ready');
@@ -121,6 +121,37 @@ describe('a login whose key the provider refused', () => {
     expect(posts(calls).map(call => call.body)).toEqual([{ name: 'GLM_WORK', value: KEY }]);
     expect(status()).toContain('Ready');
     expect(status()).not.toContain('Key refused');
+    await view.unmount();
+  });
+
+  it('never replaces a key that was changed elsewhere since the page was read', async () => {
+    const calls: Call[] = [];
+    let list = loginList(answered(QUOTA_KEY_REFUSED_NOTE));
+    const { view, c, paste, button, save } = await page({ [LIST]: () => list }, calls);
+    await paste(KEY);
+    await until(() => !button().disabled, 'Save key, ready');
+    list = loginList(answered('A local model has no quota and no bill.'));
+    await save();
+    await until(() => c.querySelector('[data-login-key-saved]') !== null, 'the answer');
+    expect(c.querySelector('[data-login-key-saved]')?.textContent).toBe(
+      'GLM_WORK is no longer marked as refused, so the key you typed was not saved.',
+    );
+    expect(posts(calls)).toEqual([]);
+    expect(c.innerHTML).not.toContain(KEY);
+    await view.unmount();
+  });
+
+  it('offers no box when the login has two keys: nobody said which one was refused', async () => {
+    const one = answered(QUOTA_KEY_REFUSED_NOTE);
+    const second = { name: 'SECOND', kind: 'secret' as const, secrets: ['SECOND_KEY'], set: true };
+    const { variables, ...rest } = environment([]);
+    const { view, c } = await page({
+      [LIST]: loginList({ ...one, environment: { ...rest, variables: [...variables, second] } }),
+    });
+    expect(c.querySelector('[data-login-missing-key]')).toBeNull();
+    expect(c.querySelector('[data-login-status]')?.textContent).toContain(
+      'Change the right one in Settings › Secrets.',
+    );
     await view.unmount();
   });
 

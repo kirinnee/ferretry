@@ -81,7 +81,12 @@ interface CacheEntry {
   readonly failed: boolean;
   readonly failures: number;
   readonly retryMs: number;
+  /** It failed for want of a good key, and a key may have changed since: due before its wait ends. */
+  readonly keyChanged?: boolean;
 }
+
+/** A changed key is asked about at once, but at most this often for one login, however many secrets change. */
+export const PROVIDER_QUOTA_KEY_CHANGED_MS = 10_000;
 
 /** The fixed sentence for each way an endpoint read can fail to produce a quota. */
 export const PROVIDER_QUOTA_NOTES = {
@@ -133,8 +138,10 @@ export class ProviderQuotaService {
   readonly #cache = new Map<string, CacheEntry>();
   readonly #restoring = new Map<string, Promise<void>>();
   readonly #pending = new Map<string, Promise<void>>();
-  /** Raised by every secret change: a read that began before one may have carried the old key. */
-  #secretChanges = 0;
+  /** Raised by every change that may bring a new key: a read that began before one may have carried the old one. */
+  #keyChanges = 0;
+  /** When each login was last asked early because a key changed. */
+  readonly #askedForKey = new Map<string, number>();
   /** Each login's feed name, as of the last watch. */
   #byAgent: ReadonlyMap<string, string> = new Map();
 
@@ -183,11 +190,20 @@ export class ProviderQuotaService {
     await this.#watch(undefined, PROVIDER_QUOTA_MIN_INTERVAL_MS);
   }
 
-  /** A secret changed: a reading that failed for want of a good key is due now, not after its wait. */
-  secretsChanged(): void {
-    this.#secretChanges += 1;
+  /** A secret or a login changed: a reading that failed for want of a good key is due at the next look, not after its wait. */
+  keysChanged(): void {
+    this.#keyChanges += 1;
     for (const [id, entry] of this.#cache)
-      if (wantsGoodKey(entry.reading.note)) this.#cache.set(id, { ...entry, attemptedAt: 0, failures: 0, retryMs: 0 });
+      if (wantsGoodKey(entry.reading.note)) this.#cache.set(id, { ...entry, keyChanged: true });
+  }
+
+  /** Whether this login may be asked early for a changed key now; a yes is spent. */
+  #mayAskForKey(id: string): boolean {
+    const now = this.deps.clock.nowMs();
+    const last = this.#askedForKey.get(id);
+    if (last !== undefined && now - last < PROVIDER_QUOTA_KEY_CHANGED_MS) return false;
+    this.#askedForKey.set(id, now);
+    return true;
   }
 
   /** One login due in Usage's steady-read job; the shared cache and in-flight read still apply. */
@@ -226,13 +242,20 @@ export class ProviderQuotaService {
     const last = this.#cache.get(login.id);
     const now = this.deps.clock.nowMs();
     const floor = Math.max(minimumIntervalMs, last?.retryMs ?? 0);
-    if (!usageReadDue(last?.attemptedAt, now, floor, tolerateJitter && !last?.failed)) return;
-    await this.#read(login, last, minimumIntervalMs);
+    if (usageReadDue(last?.attemptedAt, now, floor, tolerateJitter && !last?.failed))
+      return await this.#read(login, last, minimumIntervalMs);
+    if (last?.keyChanged === true && this.#mayAskForKey(login.id))
+      await this.#read(login, { ...last, failures: 0 }, minimumIntervalMs);
   }
 
-  async #read(login: ProviderQuotaLogin, last: CacheEntry | undefined, minimumIntervalMs: number): Promise<void> {
+  async #read(
+    login: ProviderQuotaLogin,
+    last: CacheEntry | undefined,
+    minimumIntervalMs: number,
+    askedAgain = false,
+  ): Promise<void> {
     const attemptedAt = this.deps.clock.nowMs();
-    const secretChanges = this.#secretChanges;
+    const keyChanges = this.#keyChanges;
     const source = login.source;
     const unverifiedPreset = login.unverified;
     const stamp = (
@@ -256,7 +279,8 @@ export class ProviderQuotaService {
       const failures = failed ? (last?.failures ?? 0) + 1 : 0;
       const retryMs = failed ? Math.min(IDLE_USAGE_READ_MS, minimumIntervalMs * 2 ** failures) : 0;
       const readAt = failed ? completedAt : attemptedAt;
-      this.#cache.set(login.id, { reading, attemptedAt: readAt, failed, failures, retryMs });
+      const keyChanged = wantsGoodKey(reading.note) && keyChanges !== this.#keyChanges;
+      this.#cache.set(login.id, { reading, attemptedAt: readAt, failed, failures, retryMs, keyChanged });
       await this.deps.saved?.write(login.id, { readAt: instantFromEpochMs(readAt), reading }).catch(() => undefined);
     };
 
@@ -283,9 +307,14 @@ export class ProviderQuotaService {
     }
 
     const spend = await this.#spend(login, attemptedAt);
-    // A secret changed while this was asked: the answer may be about the old key, so ask once more.
-    if (wantsGoodKey(failure) && secretChanges !== this.#secretChanges)
-      return await this.#read(login, this.#cache.get(login.id), minimumIntervalMs);
+    // A key changed while this was asked: the refusal may be about the old one, so ask once more, and only once.
+    if (!askedAgain && wantsGoodKey(failure) && keyChanges !== this.#keyChanges && this.#mayAskForKey(login.id))
+      return await this.#read(
+        login,
+        last === undefined ? undefined : { ...last, failures: 0 },
+        minimumIntervalMs,
+        true,
+      );
     if (spend !== undefined) {
       return settle(
         stamp('transcript', { spend, ...(failure === undefined ? {} : { note: failure }) }),

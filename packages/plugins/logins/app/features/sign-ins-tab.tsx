@@ -21,13 +21,13 @@ import { OLLAMA_PRESET_ID } from '../lib/local-models.ts';
 import { checkLogin, readLogins } from '../lib/logins-api.ts';
 import {
   hasSharedEmails,
-  keyNames,
   loginExplanation,
   loginGroups,
   loginHarnesses,
   loginTitles,
   loginUse,
   plural,
+  refusedKey,
   shownStatus,
   signedInSentence,
   slotBadge,
@@ -315,7 +315,11 @@ function LoginPage({ login, name, machineName, client, reload, onBack, now, cloc
         {login.environment === undefined ? null : (
           <MissingKeyForms
             environment={login.environment}
-            refused={keyRefused(login) ? keyNames(login.environment) : []}
+            refused={refusedKey(login)}
+            stillRefused={async name => {
+              const now = (await readLogins(client)).logins.find(each => each.id === login.id);
+              return now !== undefined && refusedKey(now) === name;
+            }}
             client={client}
             machineName={machineName}
             authority={changes.authority}
@@ -473,7 +477,7 @@ function LoginRow({
   const [refused, setRefused] = useState<string | null>(null);
   const refusal = authorityRefusal(changes);
   const status = shownStatus(login);
-  const refusedKey = keyRefused(login);
+  const isRefused = keyRefused(login);
   const signedOut = login.status.word === 'needs_sign_in';
   const canSignIn = signedOut && login.signIn.available;
   return (
@@ -608,15 +612,15 @@ function LoginRow({
               Sign in
             </Button>
           ) : null}
-          {refusedKey || (login.environment?.missingSecrets.length ?? 0) > 0 ? (
+          {isRefused || (login.environment?.missingSecrets.length ?? 0) > 0 ? (
             <Button
               type="button"
               variant="primary"
               data-login-card-add-key={login.id}
-              aria-label={`${refusedKey ? 'Change' : 'Add'} the key of ${name}`}
+              aria-label={`${isRefused ? 'Change' : 'Add'} the key of ${name}`}
               onClick={onOpen}
             >
-              {refusedKey ? 'Change key' : 'Add key'}
+              {isRefused ? 'Change key' : 'Add key'}
             </Button>
           ) : null}
         </div>

@@ -17,7 +17,6 @@ import { harnessCommandWord, harnessName, harnessWords, supportedHarnessKeys } f
 import {
   chipNames,
   keyRefused,
-  type LoginEnvironment,
   type LoginList,
   type LoginStatusWord,
   type LoginUsageWindow,
@@ -115,14 +114,24 @@ export const shownStatus = (login: LoginView): { readonly word: LoginStatusWord;
     ? { word: 'needs_sign_in', label: 'Key refused' }
     : { word: login.status.word, label: login.status.label };
 
-/** The secrets a login's key is made of, by name, each once. */
-export const keyNames = (environment: LoginEnvironment): readonly string[] => [
-  ...new Set(environment.variables.flatMap(variable => (variable.kind === 'secret' ? variable.secrets : []))),
-];
+/**
+ * The NAME of the secret the provider refused, when it can only be one: the login names exactly one and holds no other key. A
+ * refusal does not say which key it was about, so with several nothing is offered for replacing: it could be a good one.
+ */
+export const refusedKey = (login: LoginView): string | null => {
+  const { variables = [], missingSecrets = [] } = login.environment ?? {};
+  const names = new Set(variables.flatMap(variable => (variable.kind === 'secret' ? variable.secrets : [])));
+  const [name] = names;
+  const sure = names.size === 1 && missingSecrets.length === 0 && variables.every(({ kind }) => kind !== 'hidden');
+  return keyRefused(login) && sure && name !== undefined ? name : null;
+};
 
 /** The sentence under the status on a login's page. */
 export const loginExplanation = (login: LoginView): string => {
-  if (keyRefused(login)) return 'The provider refused the key stored here. Paste a new one.';
+  if (keyRefused(login))
+    return refusedKey(login) === null
+      ? 'The provider refused a key of this login when asked for its usage. Change the right one in Settings › Secrets.'
+      : 'The provider refused this key when asked for its usage. Paste a new one.';
   const missing = login.environment?.missingSecrets.length ?? 0;
   if (missing > 0)
     return missing === 1 ? 'Its key is not on this machine yet.' : 'Its keys are not on this machine yet.';

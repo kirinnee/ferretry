@@ -16,8 +16,10 @@ import { ChangeApplyPanel, SecretInput, useSecretField } from '../ui.ts';
 
 export interface MissingKeyFormsProps {
   readonly environment: LoginEnvironment;
-  /** The names of the stored keys to ask for anew, because the provider refused them; empty when it did not. */
-  readonly refused: readonly string[];
+  /** The name of the stored key the provider refused: ask for a new one in its place. `null` when none was, or it is not sure which. */
+  readonly refused: string | null;
+  /** Asks the machine whether that key is refused still: another device may have changed it since this page was read. */
+  readonly stillRefused: (name: string) => Promise<boolean>;
   readonly client: LoginsClient;
   readonly machineName: string;
   readonly authority: LoginChanges['authority'];
@@ -44,6 +46,7 @@ function MissingKeyForm({
   machineName,
   authority,
   reload,
+  stillRefused,
   onDone,
 }: MissingKeyFormProps) {
   const field = useSecretField(typed => typed.trim().length);
@@ -61,7 +64,7 @@ function MissingKeyForm({
     onDone(null);
     let sent = false;
     try {
-      let held = !replace && (await heldSecretNames(client)).has(name);
+      let held = replace ? !(await stillRefused(name)) : (await heldSecretNames(client)).has(name);
       const key = field.read().trim();
       if (!held && key === '') {
         // The page was hidden while this looked, and a hidden page keeps no key.
@@ -76,7 +79,9 @@ function MissingKeyForm({
       }
       onDone(
         held
-          ? `${name} was already in the secret store, so the key you typed was not saved.`
+          ? replace
+            ? `${name} is no longer marked as refused, so the key you typed was not saved.`
+            : `${name} was already in the secret store, so the key you typed was not saved.`
           : testable
             ? 'Key saved. Press Test to check it with the provider.'
             : 'Key saved.',
@@ -126,21 +131,19 @@ function MissingKeyForm({
 
 export function MissingKeyForms({ environment, refused, ...form }: MissingKeyFormsProps) {
   const [done, setDone] = useState<string | null>(null);
-  const missing = environment.missingSecrets;
-  const names = [...refused.filter(name => !missing.includes(name)), ...missing];
-  const labelOf = (name: string): string => {
-    const provider = environment.preset === undefined ? '' : `${environment.preset.label} `;
-    const label = missing.includes(name) ? (provider === '' ? 'Key' : `${provider}key`) : `New ${provider}key`;
-    return names.length === 1 ? label : `${label}: ${name}`;
-  };
+  const replace = refused !== null;
+  const names = replace ? [refused] : environment.missingSecrets;
+  const kind = environment.preset === undefined ? 'key' : `${environment.preset.label} key`;
+  const label = replace ? `New ${kind}` : kind === 'key' ? 'Key' : kind;
   return (
     <>
       {names.map(name => (
         <MissingKeyForm
-          key={name}
+          // Another box for another act: a key typed to be added never lives on into a box that replaces.
+          key={`${replace ? 'replace' : 'add'} ${name}`}
           name={name}
-          replace={!missing.includes(name)}
-          label={labelOf(name)}
+          replace={replace}
+          label={names.length === 1 ? label : `${label}: ${name}`}
           testable={names.length === 1 && environment.test.available}
           onDone={setDone}
           {...form}

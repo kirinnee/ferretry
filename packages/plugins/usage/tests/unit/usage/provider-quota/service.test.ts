@@ -6,6 +6,7 @@ import should from 'should';
 import type { ProviderQuotaLogin } from '../../../../daemon/lib/usage/provider-quota/plan.ts';
 import {
   monthStartMs,
+  PROVIDER_QUOTA_KEY_CHANGED_MS,
   PROVIDER_QUOTA_MIN_INTERVAL_MS,
   PROVIDER_QUOTA_NOTES,
   ProviderQuotaService,
@@ -312,7 +313,7 @@ describe('ProviderQuotaService — in which order', () => {
     should(service.peek('glm')?.note).equal(PROVIDER_QUOTA_NOTES.rejected);
 
     // Act
-    service.secretsChanged();
+    service.keysChanged();
     await service.watch();
 
     // Assert
@@ -338,13 +339,37 @@ describe('ProviderQuotaService — in which order', () => {
     should(asked).equal(1);
 
     // Act
-    service.secretsChanged();
+    service.keysChanged();
     refuseOldKey();
     await watching;
 
     // Assert
     should(asked).equal(2);
     should(service.peek('glm')?.via).equal('endpoint');
+  });
+
+  it('should ask at most twice, then once in ten seconds, however often secrets change', async () => {
+    // Arrange — every request meets another change, and the key stays bad.
+    let asked = 0;
+    let changed = (): void => undefined;
+    const { service, clock } = harness(
+      [GLM],
+      new ScriptedAuthorizer(() => {
+        asked += 1;
+        changed();
+        return { kind: 'status', status: 401 };
+      }),
+    );
+    changed = () => service.keysChanged();
+
+    // Act & Assert
+    await service.watch();
+    should(asked).equal(2);
+    await service.watch();
+    should(asked).equal(2);
+    clock.now += PROVIDER_QUOTA_KEY_CHANGED_MS;
+    await service.watch();
+    should(asked).equal(3);
   });
 
   it('should not ask again early for a changed secret when nothing was refused', async () => {
@@ -360,7 +385,7 @@ describe('ProviderQuotaService — in which order', () => {
     await service.watch();
 
     // Act
-    service.secretsChanged();
+    service.keysChanged();
     await service.watch();
 
     // Assert
