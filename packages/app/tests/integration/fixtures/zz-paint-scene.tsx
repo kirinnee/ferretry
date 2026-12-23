@@ -107,8 +107,8 @@ const transport: FakeTransport = new FakeTransport(
             .slice(0, 9)
             .map((x, k) => ({
               ...ASKS[0],
-              id: `AX${k}`,
-              ref: `^AX${k}`,
+              id: `A${100 + k}`,
+              ref: `^A${100 + k}`,
               about: { kind: 'ferret', ref: x.id },
               from: x.id,
             })),
