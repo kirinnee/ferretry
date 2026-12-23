@@ -562,6 +562,7 @@ if (ROWS.includes('r4')) {
   const slow = await startCC('slow', 'SLOW12 MK-SLOW'); out('  slow ferret ' + slow + ' started (12 x sleep 4 mid-turn); load now ' + readFileSync('/proc/loadavg', 'utf8').split(' ').slice(0, 3).join(' '));
   for (let k = 1; k <= n4; k++) await oneStart('busy', k);
   for (const b of burners) b.kill();
+  { const tm = readdirSync('/proc').filter(n => /^\d+$/.test(n)).filter(pid => { try { return readFileSync('/proc/' + pid + '/comm', 'utf8').trim() === 'tmux: server' && readFileSync('/proc/' + pid + '/environ', 'utf8').split('\0').includes('FY_HOME=' + HOME); } catch { return false; } }); out('  tmux servers of this home at the end: ' + tm.length + ' (pids ' + tm.join(',') + '); sessions: ' + sockPanes().length + ' panes over ' + new Set(sockPanes().map(p => p.sock)).size + ' socket(s)'); }
   for (const kind of ['quiet', 'busy'] as const) { const r = res[kind] as (typeof res)['quiet']; const sorted = [...r.secs].sort((a, b) => a - b); out('  SUMMARY ' + kind + ': ' + r.total + ' starts; replied ' + r.replied + '; first message asked exactly once ' + r.once + '; question in the pane ' + r.question + '; reported ' + r.reported + '; seconds to reply min ' + (sorted[0] ?? 0).toFixed(1) + ' median ' + (sorted[Math.floor(sorted.length / 2)] ?? 0).toFixed(1) + ' max ' + (sorted[sorted.length - 1] ?? 0).toFixed(1)); }
 }
 
