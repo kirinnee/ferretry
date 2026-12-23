@@ -116,5 +116,5 @@ const usdWords = (amount: number): string => `$${amount.toFixed(2)}`;
 export function budgetHoldPhrase(hold: BudgetHold): string {
   if (hold.phrase !== undefined && hold.phrase !== '') return hold.phrase;
   const limit = hold.level === 'over_hard' ? 'hard limit' : 'trigger';
-  return `over its ${hold.period} budget on this machine (its ${usdWords(hold.limitUsd)} ${limit}) until ${budgetResetWords(hold.resetsAtMs, hold.timeZone)}`;
+  return `over its ${hold.period} budget on this machine (its ${usdWords(hold.limitUsd)} ${limit}) until ${budgetResetWords(hold.resetsAtMs, hold.timeZone, hold.period)}`;
 }

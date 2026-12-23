@@ -16,13 +16,21 @@ A day resets at local midnight and a week at Monday 00:00, in the budget's owner
 
 Every sentence a person reads names an end **in a zone, with the zone's short name**, never as an ISO time: `Wed 4:00 PM PST`
 (Intl's short name AS OF that instant, so a daylight-saving change reads `PDT` before it and `PST` after; a zone with no
-abbreviation reads `GMT+8`). One function words it (`budgetResetWords`, Logins' contract, re-exported by Usage). Which zone:
+abbreviation reads `GMT+8`). **A weekly end also names its date**, `Mon, Dec 28, 12:00 AM PST`: a week that ends on a Monday is read on
+the Monday it began, and a bare "Mon" would look like today (a daily end is always the next midnight, so `Wed 4:00 PM PST` is
+enough). One function words it (`budgetResetWords(ms, zone, period)`, Logins' contract, re-exported by Usage), over `zonedWords` in
+`@ferretry/std`, which the Warden's two sentences call directly (it has no dependency on Logins). Which zone:
 
 - **In the app**: the zone of the device that shows the page.
 - **In a sentence the daemon writes** (a refused start, the owner's notice, the line a lead is told, a held login's phrase, `fy
 login budget`'s "Paused: …"): the zone the owner's device last reported (`state/usage/reminder-zone.json`, below), else the
   budget's own zone. The host's zone is never used for this: a report that never came must not turn into "UTC" on a server. A
   terminal command (`fy login ls`, `fy login check`) has no device behind it, so it words the end in the budget's zone, named.
+- **In the Warden's and Packs' sentences** (the Warden's refusal "back at …" and the revive hold "which resets at …", Packs' "back at …"): the
+  budget's own zone, named. They read the login's budget from the fleet facts, which carry that zone, and they do not read Usage's
+  held phrase or the device's report: a link between plugins just for a zone was not built.
+
+Other times that are not budget sentences were seen and not changed: "switched off … until", "Auto-revive is paused until", "waiting until".
 
 This changes only the words. WHEN a day or a week begins and ends is decided from the budget's `timeZone` alone and no device report
 ever moves it (the next section's last paragraph).
@@ -208,11 +216,14 @@ builds and reads it back (`budgetStopReason`, `parseBudgetStopReason`), so the p
 - **Usage's own panel** (`ferret.toolbar:budget-stop`) reads the cause record and `GET /v1/usage/budgets` and says the login, the
   limit (daily or weekly, in dollars), what was spent (a floor is "at least") and when the hold ends, in the device's zone:
   "bud hit its daily spend limit of $0.10. Spent $0.12 today. Held until Wed 4:00 PM PST."
-  Once the login is no longer held (the limit raised, the period reset, the budget cleared) the sentence drops the amount and the
-  "until": "bud hit its daily spend limit of $0.10. It no longer holds the login." and Resume simply works. Resume stays while
-  the login is held, and is refused with the same reason. Usage off, a refused read or a ferret no budget stopped: nothing is
-  drawn, never an error. It reads both answers loosely (only the members it uses), so a page opened before an update still reads a
-  newer daemon. If the other period still holds the login, Resume is refused with that period's own sentence.
+  **Whether the login is held is the daemon's own `pause` on the login's row**, not the level of the period that stopped the ferret:
+  a day that reset can leave the weekly limit holding it ("bud hit its daily spend limit of $0.10. Now its weekly limit of $5.00 holds it
+  until Mon, Dec 28, 12:00 AM PST."), and a hold restored after a restart stands while the amount is still unmeasured (the amount is then not
+  said: "… Held until Thu 8:00 AM UTC."). A row with no `pause`, or a login with no limits left, reads "bud hit its daily spend limit of
+  $0.10. It no longer holds the login." and Resume simply works. In the first minute after a restart the meter has no row for a login
+  that still has limits: only the first sentence is said, no claim either way. Resume stays while the login is held, and is refused
+  with the same reason. Usage off, a refused read or a ferret no budget stopped: nothing is drawn, never an error. It reads both
+  answers loosely (only the members it uses), so a page opened before an update still reads a newer daemon.
 
 **Ferretry never moves a ferret at a hard limit.** The hard limit only stops. The Warden's setting "move when its login
 passes its hard budget" (`budget_exceeded` in `autoMove.when`) is **not active yet**: Usage never asks the Warden to move a

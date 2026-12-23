@@ -146,7 +146,7 @@ function overBudget(credential: PackCredentialFacts | undefined): string | undef
   const limit = (hard ? view.hard : view.trigger) ?? 0;
   // A floor is said as one: the same rule as the budget page's (Logins' `budgetIsFloor`).
   const floor = budget.partial === true || (budget.unpriced ?? 0) > 0;
-  return `spent ${floor ? 'at least ' : ''}${usdWords(view.spentUsd)} of its ${usdWords(limit)} ${period} ${hard ? 'hard limit' : 'trigger'} on this machine; back at ${budgetResetWords(Date.parse(view.resetsAt), budget.timeZone ?? 'UTC')}`;
+  return `spent ${floor ? 'at least ' : ''}${usdWords(view.spentUsd)} of its ${usdWords(limit)} ${period} ${hard ? 'hard limit' : 'trigger'} on this machine; back at ${budgetResetWords(Date.parse(view.resetsAt), budget.timeZone ?? 'UTC', period)}`;
 }
 
 /** Whether a runtime offers a model, from its catalog when its login reads one, else its model set. */

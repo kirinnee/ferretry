@@ -185,7 +185,7 @@ export const usdWords = (amount: number): string => `$${amount.toFixed(2)}`;
  */
 export function pausePhrase(hold: Pause, zone?: string): string {
   const limit = hold.level === 'over_hard' ? 'hard limit' : 'trigger';
-  return `over its ${hold.period} budget on this machine (its ${usdWords(hold.limitUsd)} ${limit}) until ${budgetResetWords(hold.resetsAtMs, zone ?? hold.timeZone)}`;
+  return `over its ${hold.period} budget on this machine (its ${usdWords(hold.limitUsd)} ${limit}) until ${budgetResetWords(hold.resetsAtMs, zone ?? hold.timeZone, hold.period)}`;
 }
 
 /**

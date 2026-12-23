@@ -58,7 +58,8 @@ function periodWords(name: string, period: LoginBudgetPeriodView, floor: boolean
 }
 
 /** A reset instant in the budget's own zone, the zone named: `Sat 12:00 AM PST`. */
-const resetWords = (instant: string, timeZone: string): string => budgetResetWords(Date.parse(instant), timeZone);
+const resetWords = (instant: string, timeZone: string, period: 'daily' | 'weekly'): string =>
+  budgetResetWords(Date.parse(instant), timeZone, period);
 
 /** The budget lines under a login (docs/budgets.md): spent on THIS machine against its limits, and what holds it. */
 function budgetLines(budget: LoginBudget | undefined, binaryName: string): string[] {
@@ -81,10 +82,10 @@ function budgetLines(budget: LoginBudget | undefined, binaryName: string): strin
   const cannotBeJudged = budgetCannotBeJudged(budget.unpriced, budget.requests ?? 0);
   if (cannotBeJudged !== undefined) lines.push(`${cannotBeJudged[0]?.toUpperCase() ?? ''}${cannotBeJudged.slice(1)}.`);
   const held = (['weekly', 'daily'] as const)
-    .map(name => budget[name])
-    .find(period => period !== undefined && period.level === budget.level);
-  if (budget.level !== 'ok' && held !== undefined) {
-    const back = resetWords(held.resetsAt, budget.timeZone);
+    .map(name => ({ name, view: budget[name] }))
+    .find(period => period.view !== undefined && period.view.level === budget.level);
+  if (budget.level !== 'ok' && held?.view !== undefined) {
+    const back = resetWords(held.view.resetsAt, budget.timeZone, held.name);
     lines.push(
       budget.level === 'over_hard'
         ? `Over its hard limit: its ferrets were stopped and nothing new starts on it until ${back}. Move one with \`${binaryName} ferret move <id>\`.`

@@ -117,6 +117,20 @@ describe('budgetResetWords: the end, in one zone, with the zone named', () => {
     should(budgetResetWords(end, 'Asia/Singapore')).equal('Thu 8:00 AM GMT+8');
   });
 
+  it('should name the date of a WEEKLY end, so a week that ends on a Monday does not read as today', () => {
+    const end = Date.parse('2026-12-28T08:00:00Z');
+    should(budgetResetWords(end, 'America/Los_Angeles', 'weekly')).equal('Mon, Dec 28, 12:00 AM PST');
+    should(budgetResetWords(end, 'UTC', 'weekly')).equal('Mon, Dec 28, 8:00 AM UTC');
+    should(budgetResetWords(end, 'Asia/Singapore', 'weekly')).equal('Mon, Dec 28, 4:00 PM GMT+8');
+    // The date is in the WORDING zone: this instant is already Tuesday in Singapore's next day.
+    should(budgetResetWords(Date.parse('2026-12-28T20:00:00Z'), 'Asia/Singapore', 'weekly')).equal(
+      'Tue, Dec 29, 4:00 AM GMT+8',
+    );
+    // A daily end stays short, and says so when asked for it by name.
+    should(budgetResetWords(end, 'America/Los_Angeles')).equal('Mon 12:00 AM PST');
+    should(budgetResetWords(end, 'America/Los_Angeles', 'daily')).equal('Mon 12:00 AM PST');
+  });
+
   it('should name the zone as it is AT that instant across a daylight-saving change', () => {
     // Los Angeles falls back on Sun 2026-11-01: a day that ends before it is PDT, the one that ends after is PST.
     should(budgetResetWords(Date.parse('2026-11-01T07:00:00Z'), 'America/Los_Angeles')).equal('Sun 12:00 AM PDT');

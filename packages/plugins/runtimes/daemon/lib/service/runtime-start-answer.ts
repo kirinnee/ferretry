@@ -55,7 +55,9 @@ function whyNot(login: LoginView, heldPhrase: RuntimeStartAnswerDeps['heldPhrase
     return `login ${login.id} is switched off${reason === undefined ? '' : ` (${reason})`}${until === undefined ? '' : ` until ${until}`}`;
   }
   const held = [login.budget?.daily, login.budget?.weekly].flatMap((period, index) =>
-    period === undefined || period.level === 'ok' ? [] : [{ period, name: index === 0 ? 'daily' : 'weekly' }],
+    period === undefined || period.level === 'ok'
+      ? []
+      : [{ period, name: (index === 0 ? 'daily' : 'weekly') as 'daily' | 'weekly' }],
   );
   const worst = held.find(entry => entry.period.level === 'over_hard') ?? held[0];
   if (worst === undefined) return undefined;
@@ -64,7 +66,7 @@ function whyNot(login: LoginView, heldPhrase: RuntimeStartAnswerDeps['heldPhrase
   if (phrase !== undefined && phrase !== '') return `login ${login.id} is ${phrase}`;
   const hard = period.level === 'over_hard';
   const limit = hard ? period.hard : period.trigger;
-  return `login ${login.id} is over its ${name} budget on this machine${limit === undefined ? '' : ` (its $${limit.toFixed(2)} ${hard ? 'hard limit' : 'trigger'})`} until ${budgetResetWords(Date.parse(period.resetsAt), (login.budget as NonNullable<LoginView['budget']>).timeZone)}`;
+  return `login ${login.id} is over its ${name} budget on this machine${limit === undefined ? '' : ` (its $${limit.toFixed(2)} ${hard ? 'hard limit' : 'trigger'})`} until ${budgetResetWords(Date.parse(period.resetsAt), (login.budget as NonNullable<LoginView['budget']>).timeZone, name)}`;
 }
 
 export function runtimeStartAnswer(deps: RuntimeStartAnswerDeps): RuntimeStartSource {

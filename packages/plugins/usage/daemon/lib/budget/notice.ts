@@ -47,7 +47,7 @@ export function budgetNoticeText(notice: BudgetNotice, cli: string, machine: str
       : [
           `Could not stop yet (tried again every minute): ${notice.failed.map(session => `:${session.name}`).join(', ')}.`,
         ];
-  const reset = budgetResetWords(notice.resetsAtMs, zone ?? notice.timeZone);
+  const reset = budgetResetWords(notice.resetsAtMs, zone ?? notice.timeZone, notice.period);
   const next =
     notice.stopped.length + notice.failed.length === 0
       ? `Start new work on another login, such as ${notice.alternative ?? 'one within its budget'}.`

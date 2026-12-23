@@ -200,7 +200,8 @@ describe('runtimeStartAnswer › whether a login may be spent', () => {
     });
     expect(second).toEqual({
       ok: false,
-      sentence: 'login oauth is over its weekly budget on this machine (its $10.00 hard limit) until Thu 4:00 PM PST',
+      sentence:
+        'login oauth is over its weekly budget on this machine (its $10.00 hard limit) until Thu, Nov 12, 4:00 PM PST',
     });
   });
 

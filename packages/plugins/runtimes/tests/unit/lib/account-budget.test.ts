@@ -57,7 +57,7 @@ describe('budgetHoldPhrase', () => {
       resetsAtMs: Date.parse('2026-10-31T07:00:00Z'),
       timeZone: 'America/Los_Angeles',
     };
-    should(budgetHoldPhrase(hold)).match(/until Sat 12:00 AM PDT$/u);
+    should(budgetHoldPhrase(hold)).match(/until Sat, Oct 31, 12:00 AM PDT$/u);
   });
 
   it("should use the words Usage gave when the hold carries them (the owner's zone), and never an ISO time", () => {

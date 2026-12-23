@@ -40,11 +40,32 @@ const period = (over: Record<string, unknown> = {}) => ({
   resetsAt: '2026-12-24T08:00:00.000Z',
   ...over,
 });
-const standing = (budget: Record<string, unknown>) => ({
-  limits: {},
-  etag: 'e',
-  budgets: [{ login: 'bud', budget: { timeZone: 'UTC', level: 'over_hard', unpriced: 0, measured: true, ...budget } }],
+/** The daemon's pause: the period that holds the login, the limit it reached and when it ends. */
+const pause = (over: Record<string, unknown> = {}) => ({
+  period: 'daily',
+  level: 'over_hard',
+  limitUsd: 0.1,
+  resetsAtMs: Date.parse('2026-12-24T08:00:00.000Z'),
+  timeZone: 'UTC',
+  ...over,
 });
+/** The owner's budget view: the row carries a `pause` while anything holds the login (by default when the daily period is over). */
+const standing = (budget: Record<string, unknown>, held?: Record<string, unknown> | null) => {
+  const over = (budget.daily as { level?: string } | undefined)?.level;
+  const pausedBy =
+    held === undefined ? (over !== undefined && over !== 'ok' ? pause() : undefined) : (held ?? undefined);
+  return {
+    limits: { bud: { daily: { hard: 0.1 } } },
+    etag: 'e',
+    budgets: [
+      {
+        login: 'bud',
+        budget: { timeZone: 'UTC', level: 'over_hard', unpriced: 0, measured: true, ...budget },
+        ...(pausedBy === undefined ? {} : { pause: { login: 'bud', phrase: 'held', pause: pausedBy } }),
+      },
+    ],
+  };
+};
 
 let view: Mounted | null = null;
 afterEach(async () => {
@@ -125,14 +146,17 @@ describe('the budget-stop panel', () => {
     };
     const client = fakeClient({
       [CAUSES]: weekly,
-      [BUDGETS]: standing({
-        partial: true,
-        weekly: period({ hard: 200, spentUsd: 210, resetsAt: '2026-12-28T08:00:00.000Z' }),
-      }),
+      [BUDGETS]: standing(
+        {
+          partial: true,
+          weekly: period({ hard: 200, spentUsd: 210, resetsAt: '2026-12-28T08:00:00.000Z' }),
+        },
+        pause({ period: 'weekly', limitUsd: 200, resetsAtMs: Date.parse('2026-12-28T08:00:00.000Z') }),
+      ),
     });
     const root = await draw(client);
     expect(root.textContent).toBe(
-      'bud hit its weekly spend limit of $200.00. Spent at least $210.00 this week. Held until Mon 12:00 AM PST.',
+      'bud hit its weekly spend limit of $200.00. Spent at least $210.00 this week. Held until Mon, Dec 28, 12:00 AM PST.',
     );
   });
 
@@ -146,6 +170,31 @@ describe('the budget-stop panel', () => {
     await poll.fire();
     expect(root.textContent).toBe('bud hit its daily spend limit of $0.10. It no longer holds the login.');
     expect(root.querySelector('[data-budget-stop]')?.getAttribute('data-budget-stop')).toBe('free');
+  });
+
+  it('(a) names both limits when the day reset but the weekly limit still holds the login', async () => {
+    const client = fakeClient({
+      [CAUSES]: stoppedByBudget,
+      [BUDGETS]: standing(
+        { daily: period({ level: 'ok', spentUsd: 0 }), weekly: period({ hard: 5, spentUsd: 5.2 }) },
+        pause({ period: 'weekly', limitUsd: 5, resetsAtMs: Date.parse('2026-12-28T08:00:00.000Z') }),
+      ),
+    });
+    const root = await draw(client);
+    expect(root.textContent).toBe(
+      'bud hit its daily spend limit of $0.10. Now its weekly limit of $5.00 holds it until Mon, Dec 28, 12:00 AM PST.',
+    );
+    expect(root.querySelector('[data-budget-stop]')?.getAttribute('data-budget-stop')).toBe('held');
+  });
+
+  it('(c) makes no claim either way while the meter has no row for a login that still has limits', async () => {
+    const client = fakeClient({
+      [CAUSES]: stoppedByBudget,
+      [BUDGETS]: { limits: { bud: { daily: { hard: 0.1 } } }, etag: 'e', budgets: [] },
+    });
+    const root = await draw(client);
+    expect(root.textContent).toBe('bud hit its daily spend limit of $0.10.');
+    expect(root.querySelector('[data-budget-stop]')?.getAttribute('data-budget-stop')).toBe('unknown');
   });
 
   it('says it holds nothing any more when the budget was cleared', async () => {

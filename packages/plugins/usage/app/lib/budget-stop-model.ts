@@ -48,9 +48,18 @@ export function budgetStopOf(answer: unknown): BudgetStop | undefined {
 const PeriodSchema = z.looseObject({
   spentUsd: z.number(),
   level: z.enum(['ok', 'over_trigger', 'over_hard']),
-  resetsAt: z.string(),
+});
+/** What holds a login: the daemon's own pause (the period, the limit reached, when it ends), as the row's `pause` carries it. */
+const PauseSchema = z.looseObject({
+  pause: z.looseObject({
+    period: z.enum(['daily', 'weekly']),
+    limitUsd: z.number(),
+    resetsAtMs: z.number(),
+  }),
 });
 const BudgetsSchema = z.looseObject({
+  /** What is IN EFFECT: a login named here still has a budget, whether or not the meter has a row for it yet. */
+  limits: z.record(z.string(), z.unknown()),
   budgets: z.array(
     z.looseObject({
       login: z.string(),
@@ -59,7 +68,9 @@ const BudgetsSchema = z.looseObject({
         weekly: PeriodSchema.optional(),
         partial: z.literal(true).optional(),
         unpriced: z.number().optional(),
+        measured: z.boolean().optional(),
       }),
+      pause: PauseSchema.optional(),
     }),
   ),
 });
@@ -71,9 +82,12 @@ export function readBudgets(answer: unknown): BudgetsRead | undefined {
   return parsed.success ? parsed.data : undefined;
 }
 
-/** What the panel says. `held`: the login is still held by that limit (Resume is refused until the end). */
+/**
+ * What the panel says. `held`: the login is held now (Resume is refused until the end); `free`: nothing holds it; `unknown`: the
+ * meter has no row for it yet (the first minute after a restart), so the page makes no claim either way.
+ */
 export interface BudgetStopWords {
-  readonly held: boolean;
+  readonly state: 'held' | 'free' | 'unknown';
   readonly text: string;
 }
 
@@ -81,15 +95,33 @@ const SPAN = { daily: 'today', weekly: 'this week' } as const;
 
 /**
  * The words for `stop` against what the owner's budget view says NOW, the end in `zone` (the viewing device's own, named).
- * Still held by that period: the amount spent (a floor says "at least") and when it ends. Not held any more — the limit raised,
- * the period reset, the budget cleared — the sentence drops the "until" part and the amount, since it holds nothing.
+ * WHAT HOLDS THE LOGIN is the daemon's own `pause` on its row, never the level of the period that stopped the ferret: a day that
+ * reset can leave the weekly limit holding it, and a restored hold stands while the amount is still unmeasured.
+ *
+ * - held by the limit that stopped it: the amount (a floor says "at least"; one not measured yet is not said) and the end;
+ * - held by another limit: both are named, with the end that holds;
+ * - a row with no pause, or no limits left at all: "It no longer holds the login", no amount and no "until";
+ * - no row yet but the login still has limits: only the first sentence.
  */
 export function budgetStopWords(stop: BudgetStop, view: BudgetsRead, zone: string): BudgetStopWords {
   const limit = `${stop.login} hit its ${stop.period} spend limit of ${usdWords(stop.hardUsd)}.`;
   const entry = view.budgets.find(row => row.login === stop.login);
-  const period = entry?.budget[stop.period];
-  if (entry === undefined || period === undefined || period.level === 'ok')
-    return { held: false, text: `${limit} It no longer holds the login.` };
-  const spent = `Spent ${budgetAmountWords(usdWords(period.spentUsd), budgetIsFloor(entry.budget))} ${SPAN[stop.period]}.`;
-  return { held: true, text: `${limit} ${spent} Held until ${budgetResetWords(Date.parse(period.resetsAt), zone)}.` };
+  if (entry === undefined)
+    return Object.hasOwn(view.limits, stop.login)
+      ? { state: 'unknown', text: limit }
+      : { state: 'free', text: `${limit} It no longer holds the login.` };
+  const pause = entry.pause?.pause;
+  if (pause === undefined) return { state: 'free', text: `${limit} It no longer holds the login.` };
+  const until = budgetResetWords(pause.resetsAtMs, zone, pause.period);
+  if (pause.period !== stop.period)
+    return {
+      state: 'held',
+      text: `${limit} Now its ${pause.period} limit of ${usdWords(pause.limitUsd)} holds it until ${until}.`,
+    };
+  const own = entry.budget[stop.period];
+  const spent =
+    entry.budget.measured === true && own !== undefined && own.level !== 'ok'
+      ? ` Spent ${budgetAmountWords(usdWords(own.spentUsd), budgetIsFloor(entry.budget))} ${SPAN[stop.period]}.`
+      : '';
+  return { state: 'held', text: `${limit}${spent} Held until ${until}.` };
 }

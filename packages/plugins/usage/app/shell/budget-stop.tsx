@@ -72,7 +72,7 @@ export function BudgetStopPanel({
   return (
     <span
       className="fy-budget-stop min-w-0 max-w-full break-words text-[length:var(--text-sm)] text-muted"
-      data-budget-stop={words.held ? 'held' : 'free'}
+      data-budget-stop={words.state}
     >
       {words.text}
     </span>
