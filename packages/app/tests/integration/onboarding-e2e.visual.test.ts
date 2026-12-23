@@ -28,7 +28,15 @@ import { watchPageProblems } from '../support/browser/page-problems.ts';
 import { settled, sharedChromium, visualScene, pageSettled } from '../support/browser/index.ts';
 import { footerButtons, gapUnderTitle, hiddenFocusStops, underFooter } from '../support/browser/stepper-layout.ts';
 import { MACHINE_A, MACHINE_B, pairLinkOf } from './fixtures/onboarding-e2e-daemon.ts';
-import { IDLE_FRAME_MS, keyOf, loadAware, reach, VARIANTS, type Variant } from './fixtures/onboarding-e2e-support.ts';
+import {
+  IDLE_FRAME_MS,
+  keyOf,
+  loadAware,
+  reach,
+  shotOf,
+  VARIANTS,
+  type Variant,
+} from './fixtures/onboarding-e2e-support.ts';
 
 setDefaultTimeout(280_000);
 
@@ -237,12 +245,17 @@ describe('the first run, end to end', () => {
           }, to);
         };
         // The scene serves `/pair`; the first run is reached the way the app reaches it, from the empty home.
-        await tab.goto(`${origin}/pair?theme=${theme}&latency=${latency}`);
+        await tab.goto(
+          process.env.FY_FIRSTRUN_SHOTS
+            ? `${origin}/pair?look=default&latency=${latency}`
+            : `${origin}/pair?theme=${theme}&latency=${latency}`,
+        );
         await tab.waitForSelector('[data-slot="nav"], [data-slot="bottom"], .fy-main');
         await navigate('/');
 
         // ── Connect: ONE page. A computer pastes the link and presses Continue (disabled, with its reason, until it is there) ──
         await tab.waitForSelector('[data-pairing-stage="browse"]');
+        await shotOf(tab, 'pair-browse');
         expect(await tab.locator(CHROME).count(), 'the Connect page has no app chrome').toBe(0);
         seen.pairPageChrome = await tab.locator(CHROME).count();
         expect(await tab.locator('[data-step-next]').isDisabled(), 'Connect: Continue waits for a link').toBe(true);
@@ -259,6 +272,7 @@ describe('the first run, end to end', () => {
         await pageSettled(tab);
         await tab.locator('[data-step-next]').click();
         await tab.locator('[data-pairing-stage="confirm"]').waitFor();
+        await shotOf(tab, 'pair-confirm');
         // Confirm asks no machine name.
         expect(await tab.locator('[data-pair-machine-name]').count(), 'Confirm has no machine name field').toBe(0);
         await pageSettled(tab);

@@ -52,6 +52,7 @@ export const reach = async (tab: Page, key: string): Promise<void> => {
   }
   // The slide-in finishes before anything is measured or shot.
   await settled(tab);
+  await shotOf(tab, key);
 };
 
 /**
@@ -89,3 +90,39 @@ const hostSlowdown = (): number => {
 };
 export const loadAware = (idleMs: number, frameMs: number): number =>
   Math.round(idleMs * Math.max(1, frameMs / IDLE_FRAME_MS, LOAD_MARGIN * hostSlowdown()));
+
+// ─── PROBE (not for a PR): a webp of every page the flow reaches, when FY_FIRSTRUN_SHOTS is set ─────────────────────
+let shotCount = 0;
+export const shotOf = async (tab: Page, key: string): Promise<void> => {
+  const dir = process.env.FY_FIRSTRUN_SHOTS ?? '';
+  if (dir === '') return;
+  const { mkdir, writeFile } = await import('node:fs/promises');
+  await mkdir(dir, { recursive: true });
+  const width = tab.viewportSize()?.width ?? 0;
+  const dark = await tab.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches);
+  shotCount += 1;
+  const png = (await tab.screenshot({ type: 'png' })).toString('base64');
+  const probe = await tab.context().newPage();
+  try {
+    const webp = await probe.evaluate(async source => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${source}`;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      canvas.getContext('2d')?.drawImage(image, 0, 0);
+      const blob: Blob = await new Promise(done => canvas.toBlob(b => done(b as Blob), 'image/webp', 0.82));
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      let text = '';
+      for (const byte of bytes) text += String.fromCharCode(byte);
+      return btoa(text);
+    }, png);
+    await writeFile(
+      `${dir}/${width}-${dark ? 'dark' : 'light'}-${String(shotCount).padStart(2, '0')}-${key.replace(/[^a-z0-9.-]+/giu, '_')}.webp`,
+      Buffer.from(webp, 'base64'),
+    );
+  } finally {
+    await probe.close();
+  }
+};
