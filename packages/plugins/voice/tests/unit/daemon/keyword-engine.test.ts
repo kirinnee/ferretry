@@ -142,6 +142,8 @@ function rig(
     model?: boolean;
     script?: Script;
     enabled?: boolean;
+    /** The bytes a download answers for a role (default: the pinned ones). */
+    served?: (role: string) => string;
   } = {},
 ) {
   const engineFiles = new Files('parakeet');
@@ -160,7 +162,7 @@ function rig(
       request: async url => {
         requested.push(url);
         const role = url.split('/').at(-1) ?? '';
-        return new Response(bytesOf(MODEL_TEXTS[role] ?? '') as BodyInit);
+        return new Response(bytesOf(options.served?.(role) ?? MODEL_TEXTS[role] ?? '') as BodyInit);
       },
     },
     clock: { after: timers.after as never },
@@ -206,6 +208,36 @@ describe('when this machine has no spotter', () => {
     expect(test.requested).toHaveLength(0);
     expect(test.logged).not.toContain('voice.keywords.fetch');
     expect(test.files.held.size).toBe(0);
+  });
+
+  test('the setting is off: open answers nothing at once, even with the library and the model on disk, and starts and fetches nothing', async () => {
+    const test = rig({ model: true, enabled: false });
+    expect(await test.engine.open()).toBeUndefined();
+    expect(test.threads).toHaveLength(0);
+    expect(test.requested).toHaveLength(0);
+  });
+
+  test('a download refused for not being the pinned bytes leaves no file, no port and no error, and open does not wait for it', async () => {
+    const test = rig({ served: () => 'not the pinned bytes' });
+    expect(await test.engine.open()).toBeUndefined();
+    await test.engine.settled();
+    expect(test.files.held.size).toBe(0);
+    expect(test.logged).toContain('voice.keywords.fetch_failed');
+    expect(test.threads).toHaveLength(0);
+    // The next stream is not held up either, and nothing is requested again until the hold has passed.
+    const before = test.requested.length;
+    expect(await test.engine.open()).toBeUndefined();
+    await test.engine.settled();
+    expect(test.requested).toHaveLength(before);
+  });
+
+  test('the model is not there and nothing can fetch it: open answers nothing at once and never throws', async () => {
+    const test = rig();
+    (test.engine as unknown as { parts: { http: { request: () => Promise<Response> } } }).parts.http.request = () =>
+      Promise.reject(new Error('offline'));
+    await expect(test.engine.open()).resolves.toBeUndefined();
+    await test.engine.settled();
+    expect(test.threads).toHaveLength(0);
   });
 
   test('the same prefetch with the setting on fetches the model', async () => {

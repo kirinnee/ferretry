@@ -638,7 +638,7 @@ describe('opening', () => {
 });
 
 describe('the model files and their licence note', () => {
-  test('are pinned by size and SHA-256, at one commit, on a host Install declares', () => {
+  test('are pinned by size and SHA-256, at one release, on a host Install declares', () => {
     expect(KWS_FILES.map(file => file.role)).toEqual([
       'kws-encoder',
       'kws-decoder',
@@ -651,14 +651,32 @@ describe('the model files and their licence note', () => {
       expect(file.sha256).toMatch(/^[0-9a-f]{64}$/u);
       const url = new URL(file.url);
       expect(ENGINE_HOSTS as readonly string[]).toContain(url.hostname);
-      expect(url.pathname).toMatch(/\/resolve\/[0-9a-f]{40}\//u);
+      // One published release of the project's own litert-torch repository, each file under its own name (the bytes are the pins above).
+      expect(url.pathname).toMatch(
+        /^\/kirinnee\/litert-torch\/releases\/download\/sherpa-kws-zipformer-gigaspeech-3\.3m-v1\/[\w.-]+$/u,
+      );
     }
+  });
+
+  test('every host the model is fetched from, and the one it is sent on to, is a host Install declares', () => {
+    const declared = (host: string): boolean =>
+      ENGINE_HOSTS.some(entry => entry === host || (entry.startsWith('*.') && host.endsWith(entry.slice(1))));
+    // A GitHub release answers with a redirect to its asset host; ModelScope sent the file from a CDN host the manifest never named, so
+    // every fetch was refused (16 of 16 on the owner's preview, Dec 18 to 22) and the spotter never loaded.
+    for (const file of KWS_FILES) {
+      expect(declared(new URL(file.url).hostname)).toBe(true);
+      expect(new URL(file.url).hostname).not.toContain('modelscope');
+    }
+    expect(declared('release-assets.githubusercontent.com')).toBe(true);
+    expect(declared('cdn-lfs-cn-1.modelscope.cn')).toBe(false);
+    expect(ENGINE_HOSTS.filter(host => host.includes('modelscope'))).toEqual([]);
   });
 
   test('the notice names the model, its source, the weights’ licence and the GigaSpeech data terms', () => {
     for (const part of [
       'sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01',
       'https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models',
+      'https://github.com/kirinnee/litert-torch/releases/tag/sherpa-kws-zipformer-gigaspeech-3.3m-v1',
       'Apache-2.0',
       'GigaSpeech',
       'non-commercial research and educational',
