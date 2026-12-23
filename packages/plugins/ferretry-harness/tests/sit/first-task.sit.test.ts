@@ -231,6 +231,29 @@ describe.each(['strict', 'free'] as const)('a %s ferret on a fresh machine (SIT)
     // The first task is still what the model was given then, not the pointer to it.
     expect(calls[0]?.messages.map(wordsOf).join('\n')).toContain('Plant three rows of beans.');
   });
+
+  it('has each of three messages sent one after the other within seconds, and each is proved to have arrived', async () => {
+    // Each message used to wait for the one before it to run out its 60 s of proof: nothing read this tool's own conversation.
+    const ids: string[] = [];
+    const start = asked.length;
+    for (const word of ['First', 'Second', 'Third']) {
+      const from = asked.length;
+      const sentAt = Date.now();
+      ids.push((await post(`/v1/ferrets/${ferret}/send`, { message: `${word} question.` })).sendId as string);
+      const calls = await settled(ferret, from);
+      expect(wordsOf(calls[0]?.messages.at(-1))).toContain(`${word} question.`);
+      expect(Date.now() - sentAt, word).toBeLessThan(20_000);
+    }
+    const fates = async (): Promise<readonly string[]> =>
+      ((await daemon.call('GET', `/v1/ferrets/${ferret}/sends`)).json.sends as { sendId: string; fate: string }[])
+        .filter(row => ids.includes(row.sendId))
+        .map(row => row.fate);
+    const until = Date.now() + 20_000;
+    while (Date.now() < until && (await fates()).some(fate => fate !== 'delivered')) await Bun.sleep(200);
+    expect(await fates()).toEqual(['delivered', 'delivered', 'delivered']);
+    // One model call each: none was sent twice.
+    expect(asked.length - start).toBe(3);
+  });
 });
 
 describe('what a strict ferret may read with its tools (SIT)', () => {

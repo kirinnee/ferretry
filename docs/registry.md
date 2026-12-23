@@ -1188,7 +1188,8 @@ An IPv4-mapped IPv6 address is read as the IPv4 address it carries wherever a ne
 garbled `CF-Connecting-IP` falls into one shared bucket, so those callers share every limit above. The network is taken by one
 function, `ipNetwork` in `@ferretry/std`, that the tunnel listener, the direct carrier's guest bounds and the guest budget all
 call. **What this does not do:** a guest's upgrade is charged to its address's
-30-a-minute allowance exactly as any other arrival's is, admitted or refused. Someone holding the link who makes 30
+30-a-minute allowance as any unproven arrival's is (only a session whose device, member or linked-machine signature was
+checked hands its place back). Someone holding the link who makes 30
 connections in a minute from one address can therefore use up that address's allowance, and a paired device or a member
 behind the same NAT or proxy is then refused at the upgrade until the minute ends. That was already true of any caller
 at that address before guests existed, and this change leaves it as it was (on the direct carrier the allowance is keyed by

@@ -149,6 +149,7 @@ describe('runtimeStartAnswer', () => {
       expect(sentence).toContain('runtime ghost was not started');
       expect(sentence).toContain(refusal.ok ? '' : refusal.sentence);
       expect(sentence).toContain('fy runtimes');
+      expect(sentence).toEndWith('or fix it in Settings');
     }
   });
 

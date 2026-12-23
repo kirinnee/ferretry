@@ -48,6 +48,7 @@ describe('saving a derived runtime whose model is not known', () => {
     }),
   ).model;
   const derived = (refusedFor: DerivedAtSave['refusedFor']): DerivedAtSave => ({
+    notChosen: new Set(),
     runtimes: new Set(['claude-default']),
     profiles: new Set(['default']),
     pinnedModelOf: () => undefined,

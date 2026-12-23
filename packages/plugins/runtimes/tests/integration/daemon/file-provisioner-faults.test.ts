@@ -5,7 +5,7 @@
  * real call (the disk is the real one, with one call made to fail where a disk cannot be made to).
  */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { chmod, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { FileFleetProvisioner } from '../../../daemon/adapters/file-provisioner.ts';
 import type { ApplyLock, SharedHistoryPooling } from '../../../daemon/adapters/ports.ts';
@@ -526,5 +526,25 @@ describe('copying and publishing', () => {
 
     expect(result.operationCount).toBe(1);
     await expect(readFile(link, 'utf8')).rejects.toThrow();
+  });
+});
+
+describe('an apply after one that was killed', () => {
+  it('goes through, publishes forwards, and keeps the originals the killed apply moved aside', async () => {
+    const world = await fleetWorld();
+    // A killed apply: its claim is still there, made by a process that has ended, and one original sits moved aside.
+    await world.claimFor(join(world.fleet, 'manifest.json'), 50, 'killed-run').acquire();
+    await writeFile(join(world.fleet, '.fy-fleet-backup-only-copy'), 'original');
+    const operation = { kind: 'directory', path: join(world.fleet, 'bin'), mode: 0o700 } as const;
+
+    const result = await world.provisioner().apply(planFor(world, [operation]));
+
+    expect(result.manifestPath).toBe(join(world.fleet, 'manifest.json'));
+    expect(JSON.parse(await readFile(join(world.fleet, 'manifest.json'), 'utf8')).version).toBe(1);
+    expect((await lstat(join(world.fleet, 'bin'))).isDirectory()).toBe(true);
+    expect(result.lockResidue).toBeUndefined();
+    expect((await readdir(world.fleet)).filter(name => name.startsWith('.fy-fleet-apply'))).toEqual([]);
+    expect(await readFile(join(world.fleet, '.fy-fleet-backup-only-copy'), 'utf8')).toBe('original');
+    expect(world.reaped).toHaveLength(1);
   });
 });

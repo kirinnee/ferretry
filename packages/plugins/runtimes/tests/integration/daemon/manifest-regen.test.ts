@@ -12,7 +12,7 @@ import { chmod, link, lstat, mkdir, readdir, readFile, stat, symlink, unlink, wr
 import { join } from 'node:path';
 import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import { ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
-import { type DaemonImplementation } from '@ferretry/kernel/manifest';
+import type { DaemonImplementation } from '@ferretry/kernel/manifest';
 import { fixedClock, type TestHost, testHost } from '@ferretry/kernel/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import {
@@ -1042,6 +1042,38 @@ describe('the repair is retried by the real JobRunner until it works', () => {
     } finally {
       await f.runner.stop();
     }
+  });
+});
+
+describe('the models a runtime was published with reach its launch', () => {
+  const START = { ferret: 'fixture-ferret', harness: 'claude-code', runtime: 'claude-default', by: 'resume' } as never;
+  const SPEC = { ferret: 'fixture-ferret', harness: 'claude-code', runtime: 'claude-default' } as never;
+  const partsWith = async (row: Record<string, unknown>) => {
+    const { host, world } = await compose();
+    await publishOnce(host);
+    const good = JSON.parse(await readFile(manifestPathOf(world), 'utf8')) as FleetManifest;
+    await writeFile(
+      manifestPathOf(world),
+      JSON.stringify({ ...good, accounts: good.accounts.map(account => ({ ...account, ...row })) }),
+    );
+    const gate = new LaunchGate({ source: launchFactsSource({ roots: world.roots }) });
+    expect(await gate.decide(START)).toEqual({ allow: true });
+    return (await gate.parts.parts(SPEC)).filter(part => part.kind === 'env');
+  };
+
+  it('a runtime that was there before, on a DeepSeek key, asks for its own model on a resume, with no file edited', async () => {
+    const env = { ANTHROPIC_DEFAULT_HAIKU_MODEL: 'deepseek-flash', ANTHROPIC_DEFAULT_OPUS_MODEL: 'deepseek-flash[1m]' };
+    const parts = await partsWith({
+      defaultModel: 'deepseek-flash[1m]',
+      models: [{ id: 'deepseek-flash[1m]', available: true }],
+      modelCatalog: { id: 'deepseek', label: 'DeepSeek', customIds: false },
+      launchEnv: { ANTHROPIC_BASE_URL: 'https://api.deepseek.com/anthropic', ...env },
+    });
+    expect(parts).toEqual([{ kind: 'env', env: { ANTHROPIC_MODEL: 'deepseek-flash[1m]', ...env } }]);
+  });
+
+  it('a Claude sign-in is handed no model', async () => {
+    expect(await partsWith({})).toEqual([]);
   });
 });
 

@@ -42,7 +42,12 @@ const READS = {
   'GET /v1/runtimes': runtimeCatalog(runtimeView({ wrapper: 'claude-a' }), runtimeView({ wrapper: 'codex-b' })),
   'GET /v1/logins': loginList(loginView('login-claude-a'), loginView('login-codex-b', 'needs_sign_in')),
 };
-const FEED = { stale: false, accounts: [{ agent: 'login-claude-a', fiveHourPercent: 42, fiveHourResetAt: 1 }] };
+// The window fills again two hours from now: a reset time in the past would read as a window already full again.
+const feedOf = () => ({
+  stale: false,
+  accounts: [{ agent: 'login-claude-a', fiveHourPercent: 42, fiveHourResetAt: Date.now() + 2 * 3_600_000 }],
+});
+const FEED = feedOf();
 
 /** Usage's own refusal, as the shell's client throws it, unsent, for a plugin that is off on this daemon. */
 const usageOff = (): Error =>
@@ -121,17 +126,21 @@ describe('the new-ferret account slot, Usage on', () => {
     expect(tiles).toHaveLength(2);
     expect(view.container.querySelector('[role="combobox"]'), 'no closed box on New ferret').toBeNull();
     const claude = must(
-      tiles.find(tile => tile.textContent?.includes('Claude · signed in on this machine')),
+      tiles.find(tile => tile.dataset.runtimeTile === 'claude-a'),
       'claude',
     );
-    expect(claude.textContent).toContain('5h 42% used');
-    expect(claude.querySelector('[title^="resets in"]'), 'with its reset time').not.toBeNull();
+    expect(claude.textContent).toContain('Claude Code');
+    expect(claude.textContent).toContain('5 h 58% left');
+    // More than a quarter is left, so it does not say when it is full again.
+    expect(claude.textContent).not.toContain('refills in');
     const codex = must(
-      tiles.find(tile => tile.textContent?.includes('Codex · signed in on this machine')),
+      tiles.find(tile => tile.dataset.runtimeTile === 'codex-b'),
       'codex',
     );
+    expect(codex.textContent).toContain('Codex');
     expect(codex.textContent).toContain('needs sign-in');
-    expect(codex.textContent).not.toContain('5h');
+    expect(codex.textContent).not.toContain('5 h');
+    expect(codex.textContent, 'nothing measured says nothing').not.toContain('No usage data');
     expect(calls.map(call => call.route)).toContain('GET /v1/usage');
     expect(page.value).toBe('claude-a');
   });
@@ -311,7 +320,7 @@ describe('the move account slot', () => {
     );
     await openBox(view.container);
     expect(optionsOpen().map(option => option.querySelector('[data-label]')?.textContent)).toEqual([
-      'Claude · signed in on this machine',
+      'Claude (Claude Code)',
     ]);
     expect(optionsOpen()[0]?.textContent).toContain('5h 42%');
   });
@@ -479,21 +488,29 @@ describe('quota reaches a runtime through its login', () => {
   const tile = (container: HTMLElement, wrapper: string): HTMLButtonElement =>
     must(container.querySelector<HTMLButtonElement>(`[data-runtime-tile="${wrapper}"]`), wrapper);
 
-  it('greys both runtimes on a login that is out of quota, and shows another login’s figures on its own runtime', async () => {
+  it('folds both runtimes of a login that is out of quota, and shows another login’s figures on its own runtime', async () => {
     const usage = feed([
       { agent: 'claude-work', atLimit: true, retryAt: Date.now() + 3 * HOUR },
       { agent: 'codex-you', fiveHourPercent: 10, weeklyPercent: 20 },
     ]);
     const page: Page = { value: '', chosen: undefined };
     const view = await draw(panelFor(NEW_FERRET_ACCOUNT_SLOT, { ...machine, 'GET /v1/usage': usage }), page);
+    // Out of quota when the page opened: no tile, the one line that says "2 out of quota", and the reason of each when opened.
+    expect(view.container.querySelector('[data-runtime-tile="claude-default"]')).toBeNull();
+    expect(view.container.querySelector('[data-runtime-tile="claude-review"]')).toBeNull();
+    const fold = must(view.container.querySelector<HTMLElement>('[data-fold="runtimes-blocked"]'), 'the fold');
+    expect(fold.querySelector('[data-fold-toggle]')?.textContent).toContain('2 out of quota');
+    await interact(() => must(fold.querySelector<HTMLElement>('[data-fold-toggle]'), 'its button').click());
     for (const wrapper of ['claude-default', 'claude-review']) {
-      expect(tile(view.container, wrapper).disabled, wrapper).toBe(true);
-      expect(tile(view.container, wrapper).textContent, wrapper).toContain('Out of quota until');
+      expect(fold.querySelector(`[data-runtime-blocked="${wrapper}"]`)?.textContent, wrapper).toContain(
+        'Out of quota until',
+      );
     }
-    // codex-default is on login codex-you: it shows that login's figures, once "used".
+    // codex-default is on login codex-you: it shows that login's figures, as what is LEFT.
     expect(tile(view.container, 'codex-default').disabled).toBe(false);
-    expect(tile(view.container, 'codex-default').textContent).toContain('5h 10%');
-    expect(tile(view.container, 'codex-default').textContent).toContain('wk 20% used');
+    // One number: the week leaves 80 and the five hours 90, so the week is the one said.
+    expect(tile(view.container, 'codex-default').textContent).toContain('Week 80% left');
+    expect(tile(view.container, 'codex-default').textContent).not.toContain('5 h');
     // The runtime that is only NAMED codex-you is on login codex-other, which has no row: no quota words, still pickable.
     expect(tile(view.container, 'codex-you').disabled).toBe(false);
     expect(tile(view.container, 'codex-you').textContent).not.toContain('%');
@@ -519,8 +536,8 @@ describe('quota reaches a runtime through its login', () => {
     ).toBe(true);
     await interact(() =>
       must(
-        rows.find(row => row.textContent?.includes('claude-default')),
-        'claude-default row',
+        rows.find(row => row.textContent?.includes('5h 100%')),
+        'the row at its limit',
       ).click(),
     );
     expect(page.value).toBe('claude-default');

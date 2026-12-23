@@ -57,6 +57,8 @@ export interface LoginSignInProps {
   readonly autoStart?: boolean;
   /** A first-run page's footer takes the idle "Sign in to <tool>" press as its primary (`StepHost.act`); absent, the card draws the button. */
   readonly onAct?: ActSink;
+  /** The person cancelled, or chose not to start: a card that opened this folds it away again. Absent, there is nothing to fold. */
+  readonly onClose?: () => void;
 }
 
 const WAITING: ReadonlySet<HarnessLoginFlow['state']> = new Set([
@@ -99,6 +101,7 @@ export function LoginSignIn({
   pollMs = SIGN_IN_POLL_MS,
   autoStart = false,
   onAct,
+  onClose,
 }: LoginSignInProps) {
   const [flow, setFlow] = useState<LoginSignInFlow | null>(null);
   const [busy, setBusy] = useState(false);
@@ -224,9 +227,17 @@ export function LoginSignIn({
     } finally {
       setBusy(false);
       setFlow(null);
+      onClose?.();
     }
   };
 
+  /** The way out while nothing is under way: before a start, and after an ending that offers only another try. */
+  const notNow =
+    onClose === undefined || busy ? null : (
+      <Button type="button" variant="ghost" className="self-start" data-login-sign-in-close="" onClick={onClose}>
+        Not now
+      </Button>
+    );
   const name = harnessName(login.harness);
   const linkStart = isHarnessKey(login, 'codex') && method === 'link';
   useStepAct(
@@ -280,6 +291,7 @@ export function LoginSignIn({
             </Button>
           </div>
         ) : null}
+        {notNow}
       </section>
     );
 
@@ -303,7 +315,7 @@ export function LoginSignIn({
       : {}),
   };
   return (
-    <div data-login-sign-in={flow.state}>
+    <div className="flex min-w-0 flex-col gap-2" data-login-sign-in={flow.state}>
       {isHarnessKey(flow, 'claude-code') ? (
         <ClaudeLoginPanel key={flow.flowId} {...common} flow={flow} onSubmitCode={code => void submit(code)} />
       ) : (
@@ -324,6 +336,7 @@ export function LoginSignIn({
           onSubmitAddress={address => void submit(address)}
         />
       )}
+      {waiting(flow) || flow.state === 'complete' ? null : notNow}
     </div>
   );
 }

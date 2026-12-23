@@ -8,9 +8,12 @@ import { parseReason, parseUntil } from '../fleet/disable-until.ts';
 import { supportedHarnessKeys } from '../../../contract/harness-words.ts';
 import { renderRuntime, renderRuntimeList } from './render.ts';
 
-/** One runtime by name, or a refusal naming the list command. */
+/** One runtime by its stored name, else by the name the owner gave it (ignoring case), or a refusal naming the list command. */
 async function findRuntime(deps: AccountCommandDeps, name: string): Promise<RuntimeView> {
-  const runtime = (await deps.gateway.runtimes()).runtimes.find(entry => entry.name === name);
+  const { runtimes } = await deps.gateway.runtimes();
+  const runtime =
+    runtimes.find(entry => entry.name === name) ??
+    runtimes.find(entry => entry.label?.toLowerCase() === name.toLowerCase());
   if (runtime === undefined) {
     throw new AccountCommandError(
       `There is no runtime called "${name}". See them all with \`${deps.binaryName} runtime ls\`.`,
@@ -34,13 +37,15 @@ async function knownTool(deps: AccountCommandDeps, word: string) {
   return tools.find(tool => tool.harness === wanted || tool.label.toLowerCase() === wanted);
 }
 
-/** `runtime add <name> (--login <id> | --harness <tool>) [--profile <name>] [--add-another]`. */
+/** `runtime add <name> (--login <id> | --harness <tool>) [--profile <name>] [--label <name>] [--model <id>] [--add-another]`. */
 export async function runtimeAdd(deps: AccountCommandDeps, invocation: VerbInvocation): Promise<void> {
   const { options } = invocation;
   const name = positional(invocation, 0, 'runtime to add');
   const login = flagText(options, 'login');
   const word = flagText(options, 'harness');
   const profile = flagText(options, 'profile');
+  const label = flagText(options, 'label');
+  const model = flagText(options, 'model');
   const tool = word === undefined ? undefined : await knownTool(deps, word);
   if (word !== undefined && tool === undefined) {
     const known = (await deps.gateway.machine()).tools.map(item => item.harness).join(', ');
@@ -73,6 +78,8 @@ export async function runtimeAdd(deps: AccountCommandDeps, invocation: VerbInvoc
       ...(profile === undefined && plain && !reuse ? { createPlainProfile: true as const } : {}),
       create: true,
       namedByOwner: true,
+      ...(label === undefined ? {} : { label }),
+      ...(model === undefined ? {} : { model }),
       ...(flagOn(options, 'add-another') ? { addAnother: true } : {}),
     },
     destructive: false,
@@ -94,21 +101,28 @@ function channelWord(text: string): RuntimeChannel {
   return word;
 }
 
-/** `runtime set <name> [--login <id>] [--profile <name>] [--channel default|typed|protocol]`. */
+/** `runtime set <name> [--login <id>] [--profile <name>] [--label <name>] [--channel default|typed|protocol]`. */
 export async function runtimeSet(deps: AccountCommandDeps, invocation: VerbInvocation): Promise<void> {
   const { options } = invocation;
-  const name = positional(invocation, 0, 'runtime to change');
+  const current = await findRuntime(deps, positional(invocation, 0, 'runtime to change'));
+  const { name } = current;
   const login = flagText(options, 'login');
   const profile = flagText(options, 'profile');
   const channelText = flagText(options, 'channel');
-  if (login === undefined && profile === undefined && channelText === undefined) {
-    throw new AccountCommandError('Say what to change: --login or --profile (or --channel).');
+  const label = flagText(options, 'label');
+  if (login === undefined && profile === undefined && channelText === undefined && label === undefined) {
+    throw new AccountCommandError('Say what to change: --login or --profile (or --label, --channel).');
   }
   const channel = channelText === undefined ? undefined : channelWord(channelText);
-  const current = await findRuntime(deps, name);
   if (channel !== undefined)
     await runChange(deps, {
       change: { kind: 'runtime.channel', name, channel },
+      destructive: false,
+      options: writeFlags(options),
+    });
+  if (label !== undefined)
+    await runChange(deps, {
+      change: { kind: 'runtime.label', name, label },
       destructive: false,
       options: writeFlags(options),
     });
@@ -129,8 +143,7 @@ export async function runtimeSet(deps: AccountCommandDeps, invocation: VerbInvoc
 /** `runtime disable <name> [--until <when>] [--reason <text>]`. */
 export async function runtimeDisable(deps: AccountCommandDeps, invocation: VerbInvocation): Promise<void> {
   const { options } = invocation;
-  const name = positional(invocation, 0, 'runtime to switch off');
-  await findRuntime(deps, name);
+  const { name } = await findRuntime(deps, positional(invocation, 0, 'runtime to switch off'));
   const reason = parseReason(flagText(options, 'reason'));
   const until = flagText(options, 'until');
   await runChange(deps, {
@@ -147,8 +160,7 @@ export async function runtimeDisable(deps: AccountCommandDeps, invocation: VerbI
 
 /** `runtime enable <name>`. */
 export async function runtimeEnable(deps: AccountCommandDeps, invocation: VerbInvocation): Promise<void> {
-  const name = positional(invocation, 0, 'runtime to switch on');
-  await findRuntime(deps, name);
+  const { name } = await findRuntime(deps, positional(invocation, 0, 'runtime to switch on'));
   await runChange(deps, {
     change: { kind: 'runtime.enable', name },
     destructive: false,
