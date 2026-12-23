@@ -319,7 +319,10 @@ export function browserMic(
       if (releasing || !localOnly) return;
       releasing = true;
       afterRelease = false;
+      // The page's own voice is over as of this moment: a block that begins now or later is not local, whenever the queued release runs.
       releaseAt = audioNow();
+      const open = localSpans.at(-1);
+      if (open !== undefined && open.to === Number.POSITIVE_INFINITY) open.to = releaseAt;
       queueRelease();
     },
     setMuted(next) {
@@ -409,7 +412,8 @@ export function browserMic(
         encoding = encoding.then(() => {
           const burst = kept;
           kept = [];
-          setLocal(afterRelease, afterRelease ? audioNow() : releaseAt);
+          localOnly = afterRelease;
+          if (afterRelease) localSpans.push({ from: releaseAt, to: Number.POSITIVE_INFINITY }); // asked for again while the release was queued
           releasing = false;
           if (wanted !== generation || muted) return;
           // The kept sound goes first, in the order it was heard; live audio follows it.
