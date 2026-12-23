@@ -334,7 +334,7 @@ verify it against `checksums.txt`, and extract both binaries onto your `PATH`.
 
 ### Test builds (the rolling 5.0 preview)
 
-Every green build of the 5.0 branch is published as one pre-release, `v5-preview`, that is replaced each time. Install it, or update to the
+The current 5.0 test build is one pre-release, `v5-preview`, replaced each time the app of a newer build goes live. Install it, or update to the
 newest, with the same command:
 
 ```bash

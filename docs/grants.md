@@ -439,7 +439,7 @@ it is about cannot be done reliably, so a ferret receives none of it in any form
   own cannot change them. `nextSweepAt` is the fixed periodic schedule and is shown as is.
 - The agenda's "could not be read" banner is computed from the ferret's own reports only, and its "all accounts
   exhausted" state carries no timestamp (that instant belongs to whichever lineage's investigation failed). On a ferret's
-  view the strip reads "no flags for your work", not "nobody needs you".
+  view the strip reads "no flags for your work", not the owner's "no Warden flags".
 
 The owner and a device keep today's semantics byte for byte, an unreadable report included.
 

@@ -28,9 +28,9 @@ Built (D1 (a) only, plus one signal of D3 that the owner re-opened on 2026-12-22
 - **one kernel job every 5 s** (`ferrets.start-queue`): the first look rebuilds the line from the files and releases
   nothing; later looks stop a waiting ferret whose lead is gone, and, only when the machine's own hold (`machineHold`, the
   reading `machine-start-hold.ts` already uses) is not holding starts, start the oldest, one per look;
-- the asker gets one `ferrets.wake` message when it starts; a start `start.decide` already allowed is not asked again at
-  release (so the lead's limit, which counts a `starting` helper, never counts it twice); a replay of the same request id
-  finds the queued ferret and never launches it past the line;
+- the asker gets one `ferrets.wake` message when it starts; a start decided in this process keeps its decision, while a
+  restored start is asked again before launch to check current facts. During that decision, the lead's width count excludes
+  the queued start's own place; a replay of the same request id finds the queued ferret and never launches it past the line;
 - the code: `daemon/lib/ferrets/start-line.ts` (order, words), `start-queue-tick.ts` (the look),
   `daemon/features/start-queue.feature.ts` (the wiring), `FerretsService.holdInLine / releaseQueued`.
 

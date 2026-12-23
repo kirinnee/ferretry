@@ -15,6 +15,7 @@ import { TimeActionsRow } from './features/time/time-actions-row.tsx';
 import { TimePanel } from './features/time/time-panel.tsx';
 import { DeviceTimeZone } from './features/device-time-zone.tsx';
 import { BudgetMeter } from './features/settings/budget-meter.tsx';
+import { BudgetStopPanel } from './shell/budget-stop.tsx';
 import { forgetUsageOf, holdUsageStore } from './lib/forget-usage.ts';
 import { daemonUsagePort } from './lib/usage-store.ts';
 import { DaemonUsageStore } from './lib/usage-store.ts';
@@ -66,6 +67,8 @@ const half = implementApp(manifest, {
         usage: ({ subject }) =>
           createElement(FerretUsageInfoPanel, { client, store: usage, ...(subject === undefined ? {} : { subject }) }),
         'spend-today': () => createElement(SpendTodayPanel, { client }),
+        // `ferret.toolbar`: why a ferret a budget stopped is stopped, beside Ferrets' status and the Warden's chip.
+        'budget-stop': ({ subject }) => createElement(BudgetStopPanel, { client, subject }),
         // `logins.login-meter`: Logins' card hands the budget the list carries; this draws its meter.
         'login-budget': (props: PanelProps & Partial<LoginMeterSlotProps>) =>
           props.budget === undefined

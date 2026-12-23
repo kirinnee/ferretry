@@ -16,6 +16,11 @@
  * REQUIRED (`LaunchPartSource.required`): if it has no checked snapshot for a launch it throws a
  * {@link LaunchPartsRefusal}, and Ferrets refuses the launch with nothing started instead of skipping the source. A
  * runtime that is not published and a harness or ferret that names no runtime contribute nothing, deliberately.
+ *
+ * ONE exception: a login that sends Claude Code to another company, whose runtime is not published. Told no model, Claude Code
+ * would ask that company for a Claude one, so the start is refused and a publish is asked for, which the next try finds done.
+ * Nothing is awaited: a resume holds its ferret's lane, and a publish may be waiting for that very lane. A published runtime never
+ * gets here, and any other login that is not published starts as it always did.
  */
 import {
   checkCompactAt,
@@ -91,6 +96,13 @@ export class LaunchGate {
       readonly organizationType?: (login: string) => Promise<string | undefined>;
       /** The model a ferret last ran on, as its harness reported it: what a resumed conversation stays on. Absent or failing: not known. */
       readonly lastModel?: (ferret: StartDecideInput['ferret']) => Promise<string | undefined>;
+      /** What a launch does about a runtime nothing is published for. Absent: it starts with no facts. */
+      readonly unpublished?: {
+        /** Whether this login sends Claude Code to another company, so that it must be told which model to ask for. */
+        needsItsModels(login: string, kind: HarnessKind): Promise<boolean>;
+        /** Asks for a publish and does not wait for it. */
+        publishSoon(): void;
+      };
     },
   ) {}
 
@@ -134,9 +146,25 @@ export class LaunchGate {
       if (refusal !== undefined) return { allow: false, reason: refusal };
     }
     if (input.harness !== CLAUDE_CODE) return { allow: true };
+    // A row of ANOTHER tool holds no name for this one (its login ran Codex until Claude Code came): the same as no row.
+    if (facts?.kind !== kindOrUndefined(input.harness) && (await this.#wouldGuess(input.login))) {
+      this.deps.unpublished?.publishSoon();
+      return {
+        allow: false,
+        reason: `runtime ${input.runtime} was not started: its models are not ready yet, and without them it would ask for one your key may not have; try again in a moment`,
+      };
+    }
     this.#checked.set(input.ferret, { runtime: input.runtime, facts });
     return { allow: true };
   };
+
+  /** Whether a launch with nothing published would let Claude Code pick a model at another company. In doubt: yes. */
+  async #wouldGuess(login: string | undefined): Promise<boolean> {
+    const { unpublished } = this.deps;
+    const kind = kindOrUndefined(CLAUDE_CODE);
+    if (login === undefined || unpublished === undefined || kind === undefined) return false;
+    return await unpublished.needsItsModels(login, kind).catch(() => true);
+  }
 
   /** The model variable of a resumed conversation that had moved to another of the runtime's models; nothing otherwise. */
   async #resumed(

@@ -12,7 +12,7 @@ set -eu
 #   curl -fsSL https://github.com/kirinnee/ferretry/releases/latest/download/install.sh | sh
 # The rolling 5.0 test build is picked with CHANNEL=preview (an exact tag, such as a v5.0.0-rc.N, with VERSION=<tag>):
 #   curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh
-# That build is replaced on every green build of rebuild/5.0-after (scripts/release/preview.sh); running this again takes
+# That build is replaced when the app of a newer one goes live (scripts/release/preview.sh); running this again takes
 # the newest. It is UNSIGNED (checksums only) and the installer says so, and which commit it installed.
 #
 # What it does, in order: checks the host tools a fresh machine may lack (tmux, git), downloads and
@@ -587,7 +587,7 @@ main() {
     VERSION="${PREVIEW_TAG}"
   fi
   if [ "${VERSION}" = "${PREVIEW_TAG}" ]; then
-    echo "🧪 test build: the rolling 5.0 preview (${PREVIEW_TAG}), replaced on every green build of rebuild/5.0-after"
+    echo "🧪 test build: the rolling 5.0 preview (${PREVIEW_TAG}), replaced when the app of a newer build goes live"
     echo "⚠️  unsigned: it is checked against its checksums only, carries no release signature and does not update itself."
     echo "    Run this installer again to take the newest build."
   fi

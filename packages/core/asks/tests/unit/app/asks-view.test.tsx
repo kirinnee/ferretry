@@ -11,7 +11,9 @@ import {
   mount,
   must,
   noteClientDaemon,
+  ShellContext,
 } from '@ferretry/app/testing';
+import type { ReactNode } from 'react';
 import { daemonHomeHref } from '@ferretry/app';
 import { FerretAsksPanel } from '../../../app/features/asks/ferret-asks-panel.tsx';
 import { WaitingScreen } from '../../../app/features/asks/waiting-screen.tsx';
@@ -34,6 +36,40 @@ const press = async (root: Element, label: string): Promise<void> => {
   await interact(() => must(button, `a button "${label}"`).click());
   await settle();
 };
+
+type Standing = 'missing' | 'unread' | 'different' | 'offered';
+
+/** A shell that gives app hooks and says what the machine's plugin list says of Agenda: `missing` is its positive word that it is not there. */
+function OfferShell({
+  standing,
+  hooks,
+  children,
+}: {
+  readonly standing: Standing;
+  readonly hooks: Readonly<Record<string, unknown>>;
+  readonly children: ReactNode;
+}) {
+  const entry = { id: 'agenda' };
+  const shell = {
+    runtime: {
+      appHook: (_daemon: string, name: string): unknown => hooks[name],
+      deviceSync: () => undefined,
+      subscribe: () => () => undefined,
+      version: () => 0,
+      surfaces: [entry],
+      listedSurfaces: () => (standing === 'missing' ? [] : [entry]),
+      standing: () => (standing === 'offered' ? { state: 'allowed' } : { state: 'blocked', reason: standing }),
+    },
+    plan: { panels: () => [] },
+    views: { screens: new Map() },
+    routes: {
+      href: () => {
+        throw new Error('no screen');
+      },
+    },
+  };
+  return <ShellContext.Provider value={shell as never}>{children}</ShellContext.Provider>;
+}
 
 const AGENDA_ON = {
   'ferrets.needs-you': { subscribe: () => () => undefined, watch: () => () => undefined, needing: () => new Map() },
@@ -279,6 +315,43 @@ describe('Waiting on you', () => {
     await press(mounted.container, 'Confirm it’s you to see this');
     expect(mounted.container.querySelector('[data-ask="f1/A1"]')).not.toBeNull();
     expect(w.calls.at(-1)?.quiet).toBe(false);
+  });
+
+  it('says in one quiet sentence that notices show only with the Agenda on: only when the plugin list says Agenda is not there, with the list empty or not', async () => {
+    // Arrange
+    const SENTENCE = 'Notices from your ferrets and this machine show only with the Agenda on.';
+    const w = await world();
+    const sentence = (root: Element) => root.querySelector('[data-notices-need-agenda]')?.textContent;
+    const show = async (standing: Standing, hooks: Readonly<Record<string, unknown>> = {}) => {
+      await mounted?.unmount();
+      mounted = await mount(
+        <OfferShell standing={standing} hooks={hooks}>
+          <WaitingScreen client={w.client} daemon="alpha" />
+        </OfferShell>,
+      );
+      await settle();
+      return mounted.container;
+    };
+
+    // Act / Assert: the list positively says Agenda is absent, nothing waiting: said, beside the empty line
+    const empty = await show('missing');
+    expect(sentence(empty)).toBe(SENTENCE);
+    expect(empty.querySelector('[data-asks-empty]')).not.toBeNull();
+
+    // A question waiting: the question shows (it does show here) and so does the sentence
+    await w.raise('f1', CHOICE);
+    const asked = await show('missing');
+    expect(sentence(asked)).toBe(SENTENCE);
+    expect(asked.querySelector('[data-ask="f1/A1"]')).not.toBeNull();
+
+    // The Agenda hook is gone but the plugin is still offered (list unread, other build, or listed and allowed): not said
+    for (const standing of ['unread', 'different', 'offered'] as const)
+      expect(sentence(await show(standing)), standing).toBeUndefined();
+
+    // Agenda on: not said
+    const on = await show('offered', AGENDA_ON);
+    expect(sentence(on)).toBeUndefined();
+    expect(on.textContent).not.toContain('show only with the Agenda on');
   });
 
   it('says nothing is waiting, and says where the asks are when Agenda is on', async () => {

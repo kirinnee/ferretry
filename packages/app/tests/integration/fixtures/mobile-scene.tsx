@@ -171,6 +171,6 @@ if (root !== null)
       themes={themes}
       layouts={new DeviceLayoutStore(storage)}
       browser={window}
-      scroll={new ScrollMemory(null)}
+      scroll={new ScrollMemory(params.get('scroll') === 'real' ? window.sessionStorage : null)}
     />,
   );

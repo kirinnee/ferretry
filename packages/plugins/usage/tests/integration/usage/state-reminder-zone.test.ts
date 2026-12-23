@@ -99,3 +99,24 @@ test('any other write failure is the caller’s to see', async () => {
   });
   await expect(d.on().report('Asia/Tokyo')).rejects.toThrow('disk full');
 });
+
+test('reported() is only what a device reported: never the host zone, never a damaged file', async () => {
+  const fresh = (await disk()).on();
+  expect(await fresh.current()).toBe('Europe/Berlin');
+  expect(await fresh.reported()).toBeUndefined();
+  expect(fresh.reportedNow()).toBeUndefined();
+  await fresh.report('Asia/Singapore');
+  expect(await fresh.reported()).toBe('Asia/Singapore');
+  expect(fresh.reportedNow()).toBe('Asia/Singapore');
+
+  const kept = await disk();
+  await kept.on().report('America/Los_Angeles');
+  const restarted = kept.on();
+  expect(restarted.reportedNow()).toBeUndefined();
+  expect(await restarted.reported()).toBe('America/Los_Angeles');
+  expect(restarted.reportedNow()).toBe('America/Los_Angeles');
+
+  const damaged = (await disk({ file: '{ not json' })).on();
+  expect(await damaged.reported()).toBeUndefined();
+  expect(damaged.reportedNow()).toBeUndefined();
+});

@@ -34,6 +34,7 @@ export const runtimeStateWords = (runtime: RuntimeView, machine: MachineView | n
       : `switched off until ${untilWords(runtime.disabled.until)}`;
   if (!harnessInstalled(machine, runtime.harness)) return `${harnessName(runtime.harness)} not installed`;
   const word = runtime.credential.status ?? 'checking';
+  if (word === 'needs_sign_in' && runtime.credential.store === 'environment') return 'needs a key';
   return terminalSignInWords(runtime.credential.store, word)?.toLowerCase() ?? LOGIN_WORDS[word];
 };
 

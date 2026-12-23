@@ -281,8 +281,12 @@ every reply had gaps. The native engine described above is now built for both en
   model is downloaded, so a machine that cannot run it (no `libstdc++`, a wrong architecture) learns that in seconds and
   fetches the WebAssembly files instead; it then proves the engine by speaking or decoding once, and falls back the same way
   if that fails. A refused hash or a failed download is NOT turned into the slower engine: it is shown. Settings says which
-  engine runs, in words, with the reason when it is the slower one, and offers "Switch to the fast engine" to a machine
-  that was installed on WebAssembly.
+  engine runs, in words (`Fast voice.`, or `Slow voice, because <plain reason>.` — no engine, library or path name), and offers
+  "Switch to the fast voice" to a machine that was installed on WebAssembly. A fast engine that stopped or would not start with
+  nothing else installed is a voice that needs attention (`Speech could not start on <machine>. Try again.`), never "Not installed" (a file that failed its check is deleted, so that case IS "Not installed" again: Install fetches it);
+  the reason it would not start is kept beside the Install that met it, so a failed download of the built-in engine still carries it.
+  The daemon log carries, per hearing and per reply piece, `voice.engine.heard` and `voice.reply.spoke`: `{engine, seconds, audioSeconds}`
+  — the engine's kind and numbers only, never a word.
 - **The reply voice** speaks with the fp32 Kokoro model (326 MB): natively the int8 file is 1.7–3.3× slower on the measured CPU.
   **Parakeet** decodes with the native recognizer; **Silero stays on onnxruntime-web** (20 s of audio: 195 ms there, 107 ms in
   sherpa's detector, which also does not expose the per-chunk probabilities the pause decision reads).
@@ -304,7 +308,7 @@ every reply had gaps. The native engine described above is now built for both en
   kill) ends the host; the call that was waiting fails with a plain sentence (`The reply voice stopped: it crashed (SIGSEGV).`), the
   turn or line fails cleanly, and Settings says one quiet line, `Speech stopped on <machine> for a moment. It starts again the next time it is needed.`, with the raw reason (`it crashed (SIGSEGV)`) only behind the row's (i) and in the log.
   The next use starts a new host. After **three stops in a row** (an answered call clears the count) the engine is given up for
-  WebAssembly until Install is run again, and Settings says `Speech works on <machine>, with the built-in engine.` (never green, no library name or path); why is behind the (i) and in the log.
+  WebAssembly until Install is run again, and Settings says `Slow voice, because the fast voice would not keep running.` (never green, no library name or path); why is behind the (i) and in the log.
 
 Measured on the build box (AWS Xeon Platinum 8488C, 32 vCPU, shared, `nice 10`, load 8–15), same clip and same lines before and after:
 

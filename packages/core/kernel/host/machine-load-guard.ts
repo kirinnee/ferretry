@@ -29,6 +29,7 @@ export function armMachineLoadGuard(
     };
   const sample = (lagMs: number): void => {
     const before = guard.view();
+    const beforeWithheld = guard.cpuOnlyWithheld();
     const now = monotonicMs();
     let reading: MachinePressure | undefined;
     try {
@@ -39,6 +40,8 @@ export function armMachineLoadGuard(
     const after = guard.sample(now, lagMs, reading, disk?.sample());
     if (before.reason !== after.reason || before.shedOptional !== after.shedOptional)
       log.info('kernel.machine_pressure', { ...after });
+    const withheld = guard.cpuOnlyWithheld();
+    if (withheld !== beforeWithheld) log.info('kernel.cpu_only_withheld', { reason: withheld ?? 'none' });
     lastAt = now;
   };
   sample(0);
