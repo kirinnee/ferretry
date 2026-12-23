@@ -8,6 +8,8 @@
 
 /** Close codes that mean the person or the owner said no, not that the machine failed: a reopen would only be refused again. */
 const REFUSED_CODES: ReadonlySet<number> = new Set([4401, 4403]);
+/** The same said before the stream opened, as an HTTP status: locked for this device, or not permitted. */
+const REFUSED_STATUSES: ReadonlySet<number> = new Set([401, 403]);
 
 /**
  * The waits before each reopen: 77.5 s in all, so a call outlives the 60 s a connection limit can last (the machine's and the
@@ -27,11 +29,12 @@ export const RECONNECTING_SENTENCE = 'Reconnecting…';
 
 /**
  * Whether a voice stream that ended should be reopened. A normal end (the person pressed End) is not, and neither is a refusal
- * of permission (4401: voice narrowed for this device, 4403: the fleet permission is missing): the machine would refuse again.
+ * of permission (4401: voice narrowed for this device, 4403: the fleet permission is missing, or a 401 or 403 before it opened): the
+ * machine would refuse again.
  * Everything else is a machine that could not keep serving voice mode, which a fresh stream under the same session may fix.
  */
-export function shouldReconnect(ended: { readonly code: number | undefined }): boolean {
-  if (ended.code === 1000) return false;
+export function shouldReconnect(ended: { readonly code: number | undefined; readonly status?: number }): boolean {
+  if (ended.code === 1000 || (ended.status !== undefined && REFUSED_STATUSES.has(ended.status))) return false;
   return ended.code === undefined || !REFUSED_CODES.has(ended.code);
 }
 

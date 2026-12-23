@@ -107,6 +107,8 @@ export interface VoiceStreamEvents {
   readonly onEnded: (ended: {
     readonly code: number | undefined;
     readonly reason: string;
+    /** The HTTP status of a stream refused before it opened. */
+    readonly status?: number;
     readonly sentence?: string;
   }) => void;
   /** The microphone could not be opened (permission, no device). */
@@ -390,13 +392,18 @@ export function openVoiceStream(
     return whole ? { through: at.id } : { through: at.id - 1, into: at };
   };
 
-  const finish = (code: number | undefined, reason: string): void => {
+  const finish = (code: number | undefined, reason: string, status?: number): void => {
     if (ended) return;
     ended = true;
     if (options.player !== undefined) events.onHeardCut?.(heardCut(options.player));
     options.player?.stop();
     mic.stop();
-    events.onEnded({ code, reason, ...(sentence === undefined ? {} : { sentence }) });
+    events.onEnded({
+      code,
+      reason,
+      ...(status === undefined ? {} : { status }),
+      ...(sentence === undefined ? {} : { sentence }),
+    });
   };
 
   const micFailed = (cause: unknown): void => {
@@ -482,7 +489,7 @@ export function openVoiceStream(
     },
     onClose: (reason, code, refusal) => {
       sentence ??= refusedSentence(refusal?.body);
-      finish(code, reason);
+      finish(code, reason, refusal?.status);
     },
   };
   const connect = client.socket.bind(client);

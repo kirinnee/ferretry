@@ -50,7 +50,7 @@
  * stays off for the stream and "Mute reply voice" stops the reading at once instead (and counts as a cut). The waveform keeps
  * moving; the person's Mute still means zero samples and no barge-in.
  */
-import { closeSentence, gaveUpSentence, tooManyConnections } from '../lib/stream/end-sentence.ts';
+import { closeSentence, gaveUpSentence, refusalSentence, tooManyConnections } from '../lib/stream/end-sentence.ts';
 import { Mic } from 'lucide-react';
 import './voice-mode.css';
 import { RetryNote, type RetryWait } from './retry-note.tsx';
@@ -661,6 +661,10 @@ export function VoiceModeSession({
                 },
               );
             }, delay);
+          } else if (ended.status !== undefined) {
+            // Refused before it opened. A locked machine is asked again by Retry, whose own reads ask for the unlock.
+            const said = ended.sentence ?? refusalSentence(4401, machine);
+            store.end(ferretId, said, undefined, ended.status === 401 ? true : undefined);
           } else if (ended.sentence !== undefined) store.end(ferretId, ended.sentence);
           else if (ended.code !== 1000 && ended.code !== undefined)
             store.end(

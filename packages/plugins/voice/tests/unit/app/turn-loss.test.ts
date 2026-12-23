@@ -20,6 +20,9 @@ describe('turn-loss', () => {
     expect(shouldReconnect({ code: 4403 })).toBe(false);
     expect(shouldReconnect({ code: 1006 })).toBe(true);
     expect(shouldReconnect({ code: undefined })).toBe(true);
+    // Refused before it opened: a permission is an answer; a busy machine, or one that is starting, is not.
+    for (const status of [401, 403]) expect(shouldReconnect({ code: undefined, status })).toBe(false);
+    for (const status of [409, 429, 500, 503]) expect(shouldReconnect({ code: undefined, status })).toBe(true);
   });
 
   test('the reopens outlast a connection limit of 60 s, and never fill one: six at most in any minute', () => {
