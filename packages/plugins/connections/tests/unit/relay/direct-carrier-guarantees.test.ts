@@ -102,7 +102,9 @@ function harness() {
     const socket = new Socket();
     const handler = await attach(socket.downstream);
     await handler.open();
-    return { socket, handler, proof: () => proofs[proofs.length - 1]!() };
+    // This arrival's own proof, not whichever came last when it is called.
+    const proof = proofs[proofs.length - 1] as () => void;
+    return { socket, handler, proof };
   };
   return {
     layer,

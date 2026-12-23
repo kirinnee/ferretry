@@ -95,7 +95,7 @@ async function rig() {
     socket.handler?.close();
     return closed;
   };
-  return { route, visit };
+  return { route, visit, refusal: () => fx.layer.report().lastRefusal };
 }
 
 const HOME = '203.0.113.9';
@@ -111,9 +111,14 @@ describe('a place of the upgrade window goes back only for a checked device sign
 
     for (const how of ['wrong-key', 'revoked', 'silent', 'guest'] as const)
       test(`${carrier}: ${how} arrivals keep their places, also beside a busy owner at the same address`, async () => {
-        const { route, visit } = await rig();
+        const { route, visit, refusal } = await rig();
         for (let index = 0; index < DIRECT_UPGRADES_PER_PEER; index += 1) {
-          await visit(HOME, carrier, how);
+          const closed = await visit(HOME, carrier, how);
+          // The kernel judged the credential and ended the session (its `4403` travels sealed, inside the session).
+          if (how === 'wrong-key' || how === 'revoked') {
+            expect(closed).toBeDefined();
+            expect(refusal()).toBe('a client presented a device this daemon does not accept');
+          }
           if (index % 6 === 0) await visit(HOME, carrier, 'device');
         }
         await expect(visit(HOME, carrier, how)).rejects.toMatchObject({ status: 429 });
