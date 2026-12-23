@@ -431,6 +431,7 @@ function LoginRow({
   open,
   elsewhere,
   onAct,
+  onSignedIn,
   onOpen,
 }: {
   /** What the card calls this login: Runtimes' words for it. */
@@ -442,6 +443,8 @@ function LoginRow({
   /** Another card has an act open: this card's controls wait for it (one at a time, so a refusal is never shared). */
   readonly elsewhere: boolean;
   readonly onAct: (act: CardAct | null) => void;
+  /** Its sign-in on the card worked: the list says so, since the card itself moves to its tool's group. */
+  readonly onSignedIn: () => void;
   readonly login: LoginView;
   readonly now: number;
   readonly clock: () => number;
@@ -454,6 +457,8 @@ function LoginRow({
 }) {
   const [refused, setRefused] = useState<string | null>(null);
   const refusal = authorityRefusal(changes);
+  const signedOut = login.status.word === 'needs_sign_in';
+  const canSignIn = signedOut && login.signIn.available;
   return (
     <div className="kt-panel flex min-w-0 flex-col gap-3 p-panel" data-login-card-wrap={login.id}>
       <div className="relative flex min-w-0 items-start gap-3">
@@ -474,6 +479,11 @@ function LoginRow({
             <span className="text-cell text-muted">
               {login.status.label} · {loginUse(login)}
             </span>
+            {signedOut && !login.signIn.available ? (
+              <span className="text-meta text-warn" data-login-card-why="">
+                {loginExplanation(login)}
+              </span>
+            ) : null}
             <RenewalLine login={login} now={now} />
             <Quota login={login} now={now} daemon={daemon} machineName={machineName} />
           </span>
@@ -525,6 +535,7 @@ function LoginRow({
           onClose={() => onAct(null)}
           onSignedIn={() => {
             onAct(null);
+            onSignedIn();
             void reload();
           }}
         />
@@ -544,7 +555,7 @@ function LoginRow({
         <div className="mt-auto flex flex-wrap items-center justify-end gap-2" data-login-card-footer="">
           {refusal === null ? null : (
             <span className="min-w-0 flex-1 text-meta leading-base text-muted" data-login-card-locked="">
-              Remove is off here: <InlineCode text={refusal} />
+              {canSignIn ? 'Sign in and Remove are off here' : 'Remove is off here'}: <InlineCode text={refusal} />
             </span>
           )}
           <Button
@@ -564,7 +575,7 @@ function LoginRow({
           >
             Remove
           </Button>
-          {login.status.word === 'needs_sign_in' && login.signIn.available ? (
+          {canSignIn ? (
             <Button
               type="button"
               variant="primary"
@@ -619,6 +630,9 @@ function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browse
   const cardChanges = useLoginChanges(client);
   // The ONE card act open on the list, by login: opening another card's act waits for this one to finish or be cancelled.
   const [cardAct, setCardAct] = useState<{ readonly id: string; readonly act: CardAct } | null>(null);
+
+  /** The login last signed in from its card, said above the groups until another card's act starts. */
+  const [signedIn, setSignedIn] = useState<string | null>(null);
 
   const reload = useCallback(async (): Promise<void> => {
     try {
@@ -717,6 +731,11 @@ function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browse
               </Button>
             </div>
           </div>
+          {signedIn === null ? null : (
+            <p role="status" className="m-0 text-row font-semibold text-ok" data-login-signed-in="">
+              {signedIn}
+            </p>
+          )}
           {loginGroups(list).map(group => (
             <div key={group.scope} className="fy-lg-group" data-logins-group={group.scope}>
               <h4 className="m-0 text-meta font-semibold uppercase tracking-wide text-muted">{group.title}</h4>
@@ -738,8 +757,13 @@ function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browse
                       elsewhere={cardAct !== null && cardAct.id !== item.id}
                       onAct={act => {
                         cardChanges.clear();
-                        setCardAct(act === null ? null : { id: item.id, act });
+                        if (act !== null) setSignedIn(null);
+                        // Only its own act: an answer that comes late never closes what another card opened meanwhile.
+                        setCardAct(held => (act !== null ? { id: item.id, act } : held?.id === item.id ? null : held));
                       }}
+                      onSignedIn={() =>
+                        setSignedIn(`${titles.get(item.id) ?? item.id}: ${signedInSentence(item.usedBy.length)}`)
+                      }
                       onOpen={() => {
                         setCardAct(null);
                         openDetail(item.id);

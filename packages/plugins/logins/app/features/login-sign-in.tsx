@@ -231,6 +231,13 @@ export function LoginSignIn({
     }
   };
 
+  /** The way out while nothing is under way: before a start, and after an ending that offers only another try. */
+  const notNow =
+    onClose === undefined || busy ? null : (
+      <Button type="button" variant="ghost" className="self-start" data-login-sign-in-close="" onClick={onClose}>
+        Not now
+      </Button>
+    );
   const name = harnessName(login.harness);
   const linkStart = isHarnessKey(login, 'codex') && method === 'link';
   useStepAct(
@@ -284,11 +291,7 @@ export function LoginSignIn({
             </Button>
           </div>
         ) : null}
-        {onClose === undefined || busy ? null : (
-          <Button type="button" variant="ghost" className="self-start" data-login-sign-in-close="" onClick={onClose}>
-            Not now
-          </Button>
-        )}
+        {notNow}
       </section>
     );
 
@@ -312,7 +315,7 @@ export function LoginSignIn({
       : {}),
   };
   return (
-    <div data-login-sign-in={flow.state}>
+    <div className="flex min-w-0 flex-col gap-2" data-login-sign-in={flow.state}>
       {isHarnessKey(flow, 'claude-code') ? (
         <ClaudeLoginPanel key={flow.flowId} {...common} flow={flow} onSubmitCode={code => void submit(code)} />
       ) : (
@@ -333,6 +336,7 @@ export function LoginSignIn({
           onSubmitAddress={address => void submit(address)}
         />
       )}
+      {waiting(flow) || flow.state === 'complete' ? null : notNow}
     </div>
   );
 }

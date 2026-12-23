@@ -233,6 +233,51 @@ describe('finding a login and signing it in from its card', () => {
     await view.unmount();
   });
 
+  it('lets go of a sign-in that failed, so the other cards work again', async () => {
+    const client = scripted({
+      [LIST]: loginList(needsSignIn('one'), needsSignIn('two')),
+      [GRANTS]: OPEN,
+      [START]: claudeFlow('failed'),
+    });
+    const view = await mount(<SignInsTab client={client} pollMs={60_000} />);
+    const button = (id: string) => view.container.querySelector<HTMLButtonElement>(`[data-login-card-sign-in="${id}"]`);
+    await until(() => button('one') !== null, 'the button');
+    await click(button('one'), 'Sign in');
+    await until(() => view.container.querySelector('[data-login-sign-in="failed"]') !== null, 'the failure');
+    expect(button('two')?.disabled).toBe(true);
+    await click(view.container.querySelector('[data-login-sign-in-close]'), 'Not now');
+    expect(view.container.querySelector('[data-login-sign-in]')).toBeNull();
+    expect(button('two')?.disabled).toBe(false);
+    await view.unmount();
+  });
+
+  it('says on the list that the sign-in worked, and why a login without the button waits', async () => {
+    let done = false;
+    const noSecret = { ...needsSignIn('no-key'), signIn: { available: false as const, reason: 'Store its secret.' } };
+    const client = scripted({
+      [LIST]: () => loginList(done ? login({ id: 'one' }) : needsSignIn('one'), noSecret),
+      [GRANTS]: OPEN,
+      [START]: () => {
+        done = true;
+        return claudeFlow('complete');
+      },
+    });
+    const view = await mount(<SignInsTab client={client} pollMs={60_000} />);
+    await until(() => view.container.querySelector('[data-login-card-sign-in="one"]') !== null, 'the button');
+    expect(view.container.querySelector('[data-login-card-sign-in="no-key"]')).toBeNull();
+    expect(view.container.querySelector('[data-login-card-wrap="no-key"] [data-login-card-why]')?.textContent).toBe(
+      'Sign in to use it.',
+    );
+    await click(view.container.querySelector('[data-login-card-sign-in="one"]'), 'Sign in');
+    await until(() => view.container.querySelector('[data-login-signed-in]') !== null, 'the sentence');
+    expect(view.container.querySelector('[data-login-signed-in]')?.textContent).toMatch(/^Claude: Signed in\./u);
+    await until(
+      () => view.container.querySelector('[data-logins-group="claude-code"] [data-login-card-wrap="one"]') !== null,
+      'the card in its own group',
+    );
+    await view.unmount();
+  });
+
   it('says a refused sign-in on the card, with a way back', async () => {
     const client = scripted({ [LIST]: loginList(needsSignIn()), [GRANTS]: OPEN });
     const view = await mount(<SignInsTab client={client} pollMs={60_000} />);
