@@ -46,6 +46,12 @@ const raise = async (key: string, title: string, ask: Record<string, unknown>, e
   ids[key] = fresh.id;
 };
 
+/** A made-up recommendation with its reason, and the question in words, as a ferret writes them. */
+const asking = (question: string, decision: string, why: string): Record<string, unknown> => ({
+  howToResolve: question,
+  recommendation: { decision, why },
+});
+
 const opts = (...labels: string[]) => ({ kind: 'multiple-choice', options: labels.map(label => ({ label })) });
 
 /**
@@ -67,11 +73,35 @@ beforeAll(async () => {
   if (shots !== undefined) await mkdir(shots, { recursive: true });
   world = await startWorld({ seed: 11, talk: true, board: false });
   // Raised in this order, all the same urgency: the deck takes them oldest first.
-  await raise('a', 'Where the holiday photos live', opts('Home server', 'Cloud folder', 'Both'));
-  await raise('b', 'Which day for the picnic', opts('Saturday', 'Sunday'));
-  await raise('c', 'Who brings the lemonade', opts('Mia', 'Ravi', 'Noor'));
+  await raise(
+    'a',
+    'Where the holiday photos live',
+    opts('Home server', 'Cloud folder', 'Both'),
+    asking(
+      'Which place should the 2,140 holiday photos move to before Friday?',
+      'Home server',
+      'it is free and ready today.',
+    ),
+  );
+  await raise(
+    'b',
+    'Which day for the picnic',
+    opts('Saturday', 'Sunday'),
+    asking('Which day should the picnic be on?', 'Saturday', 'the forecast is dry.'),
+  );
+  await raise(
+    'c',
+    'Who brings the lemonade',
+    opts('Mia', 'Ravi', 'Noor'),
+    asking('Who should bring the lemonade?', 'Ravi', 'he has the big jug.'),
+  );
   await raise('p', 'Let the ferret install the photo tool', { kind: 'permission' });
-  await raise('q', 'Colour for the garden door', opts('Green', 'Blue'));
+  await raise(
+    'q',
+    'Colour for the garden door',
+    opts('Green', 'Blue'),
+    asking('Which colour should the garden door be?', 'Green', 'it matches the hedge.'),
+  );
   await raise('s', 'Name for the big tent', opts('Red', 'Yellow'));
   const target = await world.pairTarget();
   ({ context, page } = await world.phone());
@@ -117,9 +147,26 @@ const count = async (): Promise<string> => (await page.locator('[data-deck-count
 /** The head of the card: the one part that does not scroll, so a pull up or down on it is ours. */
 const HEAD = '[data-deck] .fy-ask-page__meta';
 /** The meta line under the head: a place in the body that is no control. */
-const BODY = '[data-deck] .fy-ask-page__meta';
+/** The real scrolling body: the "what this is about" text. A sideways swipe from here is the common one. */
+const BODY = '[data-deck] [data-ask-why]';
 
 const sleep = (ms: number) => page.waitForTimeout(ms);
+
+/** Closes the first-run banners ("Connected", "Notifications are off") so a picture shows the deck, not them. */
+const closeBanners = async (): Promise<void> => {
+  const naming = page.getByRole('button', { name: 'Not now' });
+  if ((await naming.count()) > 0 && (await naming.first().isVisible()))
+    await naming
+      .first()
+      .click()
+      .catch(() => undefined);
+  for (let round = 0; round < 4; round += 1) {
+    const close = page.locator('button[aria-label^="Dismiss" i], button[aria-label^="Close" i]').first();
+    if ((await close.count()) === 0 || !(await close.isVisible())) return;
+    await close.click().catch(() => undefined);
+    await sleep(300);
+  }
+};
 
 test('a real touch drag sorts the deck', async () => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -127,6 +174,8 @@ test('a real touch drag sorts the deck', async () => {
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await page.goto(agendaUrl());
   await page.locator('[data-sort-quickly]').waitFor({ timeout: 90_000 });
+  await sleep(3_000);
+  await closeBanners();
   await page.locator('[data-sort-quickly]').click();
   await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
   await sleep(2_000);
@@ -134,10 +183,18 @@ test('a real touch drag sorts the deck', async () => {
   expect(await count()).toBe('1 of 6');
   if (shots !== undefined) await page.screenshot({ path: `${shots}/deck-390.jpg`, type: 'jpeg', quality: 80 });
 
-  // The finger says what letting go does.
-  await drag(BODY, 40, 0, false);
+  // The finger says what letting go does: a real swipe to the right, and a real pull down, each shown under the card.
+  await drag(BODY, 90, 0, false);
   await sleep(300);
-  if (shots !== undefined) await page.screenshot({ path: `${shots}/deck-pull-390.jpg`, type: 'jpeg', quality: 80 });
+  if (shots !== undefined)
+    await page.screenshot({ path: `${shots}/deck-swipe-right-390.jpg`, type: 'jpeg', quality: 80 });
+  await touch('touchEnd');
+  await sleep(500);
+  expect(await title()).toBe('Where the holiday photos live');
+  await drag(HEAD, 0, 90, false);
+  await sleep(300);
+  if (shots !== undefined)
+    await page.screenshot({ path: `${shots}/deck-pull-down-390.jpg`, type: 'jpeg', quality: 80 });
   await touch('touchEnd');
   await sleep(500);
   expect(await title()).toBe('Where the holiday photos live');
@@ -169,6 +226,7 @@ test('a real touch drag sorts the deck', async () => {
   await drag(HEAD, 0, 200);
   await sleep(800);
   expect(await title()).toBe('Let the ferret install the photo tool');
+  if (shots !== undefined) await page.screenshot({ path: `${shots}/deck-approval-390.jpg`, type: 'jpeg', quality: 80 });
   // A swipe on an approval sends none, every way.
   for (const [dx, dy] of [
     [200, 0],
@@ -201,6 +259,41 @@ test('a real touch drag sorts the deck', async () => {
   expect(await stateOf('p')).toEqual({ applied: 0, open: true });
 });
 
+test('an item rewritten in the middle of a drag sends nothing', async () => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  cdp ??= await context.newCDPSession(page);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+  await raise('r', 'Which snack for the trip', opts('Apples', 'Pears', 'Plums'));
+  await page.goto(agendaUrl());
+  await page.locator('[data-sort-quickly]').waitFor({ timeout: 90_000 });
+  await page.locator('[data-sort-quickly]').click();
+  await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
+  // Next, Next, Next: the three items left over from the first test, then the new one.
+  for (let step = 0; step < 8 && (await title()) !== 'Which snack for the trip'; step += 1) {
+    await page.locator('[data-deck-next]').click();
+    await sleep(700);
+  }
+  expect(await title()).toBe('Which snack for the trip');
+  // The finger goes down and moves right; meanwhile the ferret rewrites the question under it.
+  await drag(BODY, 200, 0, false);
+  // The ferret rewrites the whole document: the same words, other choices behind the same keys.
+  const read = await asTalk('GET', `/v1/ferrets/${TALK_FERRET}/agenda/${ids.r}/document`);
+  expect(read.status, read.text.slice(0, 300)).toBe(200);
+  const { document } = JSON.parse(read.text) as { document: Record<string, unknown> };
+  const rewritten = JSON.parse(
+    JSON.stringify(document).replaceAll('Apples', 'Figs').replaceAll('Pears', 'Dates').replaceAll('Plums', 'Grapes'),
+  );
+  const edited = await asTalk('PUT', `/v1/ferrets/${TALK_FERRET}/agenda/${ids.r}`, rewritten);
+  expect(edited.status, edited.text.slice(0, 300)).toBe(200);
+  await page.locator('[data-answer="choice-2"]').filter({ hasText: 'Grapes' }).waitFor({ timeout: 30_000 });
+  await touch('touchEnd');
+  await sleep(1_000);
+  expect(await page.locator('[data-deck-undo]').count()).toBe(0);
+  expect(await title()).toBe('Which snack for the trip');
+  await sleep(7_000);
+  expect(await stateOf('r')).toEqual({ applied: 0, open: true });
+});
+
 for (const size of [
   { name: 'fold', width: 720, height: 900, touch: true },
   { name: '1280', width: 1280, height: 800, touch: false },
@@ -211,6 +304,8 @@ for (const size of [
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: size.touch });
     await page.goto(agendaUrl());
     await page.locator('[data-sort-quickly]').waitFor({ timeout: 90_000 });
+    await sleep(3_000);
+    await closeBanners();
     await page.locator('[data-sort-quickly]').click();
     await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
     await sleep(2_000);

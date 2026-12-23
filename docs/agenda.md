@@ -1453,32 +1453,40 @@ its task, `&F12`), and the machine. A row whose item is about a different task t
     it lands on the next item's frame — never on a removed node; reduced motion drops the fly-off as everywhere.
 - **Sort quickly is a deck**, for Inbox and for Requests alike (it replaces version 4's "Answer quickly" and its
   compass; the older rule that every item swipes in place is gone). A **Sort quickly** button sits at the top of each place and
-  is hidden when nothing is open. It opens the deck over the place: ONE item at a time, "3 of 12", an X back to the list. It adds
-  no route, view, event or schema: the deck is only app code over the same asks.
-  - **Each item is shown as its own ask page**: same parts, same buttons, same real message box. The deck draws no second ask.
+  is hidden when nothing is open. It opens the deck over the place: the place's heading and tabs give way to it, ONE item at a
+  time, "3 of 12", an X back to the list. It adds no route, view, event or schema: the deck is only app code over the same asks.
+  - **Each item is shown as its own ask page**: same parts, same buttons, same real message box (Background folded). The deck draws no
+    second ask. The options stand one under the other, each with the arrow that gives it.
   - **Order**: most urgent first, then the one waiting longest, the same for Inbox and Requests. The list is taken once when the
-    deck opens; an item answered or closed elsewhere drops out, one raised since waits for **All sorted**, which offers it.
+    deck opens, from the rows of the SAME place and filter; an item answered or closed elsewhere drops out, one raised since waits
+    for **All sorted**, which offers it (and keeps the ids it already knew, so an Undo still finds its item).
   - **Finger**, touch only (the gesture's `pointerType`, never the width: a mouse uses the buttons). **← ↑ →** give the item's own
-    answers, in the order `yesNoOrder` and the options list state — the first ←, the second ↑, the third →; two options ← and →;
-    **No ←, Yes →** whatever the listed order. While the finger is down the item says what letting go does. A drag never starts on a
-    control and never takes the page's own scrolling. On a wide screen the arrow keys do the same; no key does anything while a
-    text field has the focus. The buttons stay on the item: swiping is an extra, and each swipeable button shows its arrow.
-  - **↓ is Next**: the next item, nothing sent, the item stays open (the pull says "Next: stays open"; the deck bar has a Next
-    button too). The item's own Skip button closes an item; Next and the swipe never do. It works on every item.
-  - **What may be swiped** is decided in one place (`features/deck/swipe-rules.ts`), over the WHOLE ask as the page read it, never
-    the list row. Never by a swipe or a key: any `permission`, a risky yes (a Request's `match`), a secret (`input`), a form, an
-    answer that needs words, more than three options, a plugin's own item (plan or input form), a round that is not open, and
-    anything still being read. A kind it does not know is not swipeable. On those only ↓ works; the item's own buttons do the rest.
-    While a question waits in the message box (after Ask) the arrows do nothing and the item says "Send or clear your question
-    first".
-  - **Undo**: a swiped answer (or a button on a item that may be swiped) waits about five seconds — "Sent: Home server · Undo" —
-    and nothing reaches the machine meanwhile. The words typed in the box leave with it and come back on Undo, on a refusal and
-    when nobody knows whether it arrived. X, leaving the page, hiding the tab or the next answer sends the waiting one at once,
-    exactly once. A refusal (a changed ask by its version, a changed round by its etag) puts the item back with the machine's
-    own sentence; nothing is retried. A plain answer then goes through the outbox; a round's reply has none, so if the browser
-    kills the page inside the window the item is simply still open. On a item that may not be swiped, the buttons send at once and
-    the next item comes when the machine has the answer.
-  - **Reduced motion** (the system's or Settings › Appearance › Motion) drops the flight. Focus lands on the next item.
+    answers, in the options list's order — the first ←, the second ↑, the third →; two options ← and →; **No ←, Yes →** by
+    `yesNoOrder` whatever the listed order. The item moves with the finger and the words of what letting go does show on the ground it
+    uncovers. A drag holds to the axis it locked on, never starts on a control and never takes the page's own scrolling (up and down
+    start from the item's head, which does not scroll). A swipe answers what the item showed when the finger locked: an item
+    rewritten meanwhile answers nothing and says "This changed. Look again.". On a wide screen the arrow keys do the same, read on
+    the deck's own surface: not a repeat, not in a field, not under a menu or dialog. The buttons stay on the item: swiping is an extra.
+  - **↓ is Next**: the next item, nothing sent, the item stays open ("Next: stays open"; the deck bar has a Next button too). The
+    item's own Skip button closes an item; Next and the swipe never do.
+  - **What may be swiped** is one allow list (`features/deck/swipe-rules.ts`), judged over the WHOLE ask as the page read it, never
+    the list row: a ferret's plain `choice`, `yesno` or `notice`, or an open agenda round of type choice or got-it with NO
+    `request` part at all; read whole (the ask, its notes and its round); offering one to three answers that need no words;
+    each answer carrying the version (or the round's etag) it answers, so the machine refuses it if the item changed while it waited.
+    Nothing else: not a permission, a secret, a form, a review, a task, a plugin's own form, a Request (a risky yes, a held
+    configuration change, a sign-in), a machine's own ask, nor a kind the rule does not know. On those only Next works.
+  - **A swipe needs an EMPTY message box** (no words, no file, no place, no quote). With anything in it the arrows leave the buttons,
+    the item says "You have typed something: use the buttons or Send.", and the buttons act as on the page: at once, no Undo, the
+    next item after the machine has the answer (a refusal keeps the item with the page's own words). So a held answer never carries words.
+  - **Undo**: a swiped answer waits about five seconds — "Sent: Home server · Undo" — and nothing reaches the machine meanwhile. A
+    second press in the same frame is nothing. X, leaving the page, hiding the tab or the next answer sends the waiting one once. X
+    waits only until this device has the answer (a plain answer goes through the outbox, so a closed tab keeps it) and never on a
+    machine that does not answer; a round's reply has no outbox, so X waits for it at most five seconds and the list then says the item may
+    still be open (if the browser kills the page inside the window the item is simply still open). A refusal puts the item back with
+    the machine's sentence and the deck does not close over it; an answer nobody knows arrived puts it back with "Not sure this
+    arrived. Look at the item before you answer again." Nothing is ever retried.
+  - **Reduced motion** (the system's or Settings › Appearance › Motion) keeps the item still and shows what letting go does above it.
+    Focus lands on the next item. Escape on All sorted goes back to the list.
 
 - **A machine whose boards could not be read says so on its own line, and why** — "Couldn't read 3 items on Liftoff
   EC2 — the machine hit an error. Trying again." The reason is the last failed read's: `the machine hit an error` (a
