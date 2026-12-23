@@ -14,6 +14,7 @@ import { splitVoice } from '@ferretry/plugin-conversation/contract';
 import { decodeDownlinkUnit, decodeUplinkUnit, uplinkUnitBytesOf } from '../../../contract/index.ts';
 import { createPacketDecoder, type PacketDecoder } from '../../../app/lib/stream/opus-decoder.ts';
 import { VoiceModeButton } from '../../../app/components/voice-mode-button.tsx';
+import { provideMicWorklet } from '../../../app/lib/stream/mic-source.ts';
 import { VoiceModeSlot } from '../../../app/components/voice-mode-panel.tsx';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 
@@ -24,6 +25,8 @@ const POLL_MS = 500;
 interface Cfg {
   readonly ws: string;
   readonly transcript: string;
+  readonly reader?: 'script' | 'worklet';
+  readonly hold?: { readonly ms: number; readonly everyMs: number };
 }
 
 export interface RigLog {
@@ -52,6 +55,24 @@ const RIG_CLASS = 'a' as const;
 /** The page's own Opus decoder, to read how loud each unit it sent was. */
 const listener: Promise<PacketDecoder> = createPacketDecoder();
 const cfg = (globalThis as unknown as { __cfg: Cfg }).__cfg;
+// The shipped reader switch, and where the build would have put the worklet (the rig serves it under the allowed name).
+if (cfg.reader !== undefined) localStorage.setItem('fy-voice-reader', cfg.reader);
+provideMicWorklet(async () => '/assets/mic-worklet-rig.js');
+/** A busy page: from the first unit it sends, the main thread is held `hold.ms` every `hold.everyMs`. */
+let holding = false;
+const holdPage = (): void => {
+  const hold = cfg.hold;
+  if (hold === undefined || holding) return;
+  holding = true;
+  const tick = (): void => {
+    const end = performance.now() + hold.ms;
+    while (performance.now() < end) {
+      // held
+    }
+    setTimeout(tick, Math.max(0, hold.everyMs - hold.ms));
+  };
+  setTimeout(tick, Math.max(0, hold.everyMs - hold.ms));
+};
 const log: RigLog = {
   uplink: [],
   frames: [],
@@ -83,6 +104,7 @@ WebSocket.prototype.send = function patched(this: WebSocket, data: string | Arra
         // The unit leaves now; how loud it was is read back from its Opus packet by the page's own decoder (a moment later).
         const entry = { at: now(), rms: 0 };
         log.uplink.push(entry);
+        holdPage();
         const { packet } = decodeUplinkUnit(RIG_CLASS, bytes);
         if (packet.length > 0)
           void listener

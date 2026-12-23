@@ -212,6 +212,11 @@ export function startBridge(
         return Response.json({ rows: rows.filter(row => row.n > after) }, { headers: cors });
       }
       if (url.pathname === '/app.js') return new Response(scene.js, { headers: { 'content-type': 'text/javascript' } });
+      // The microphone's worklet, built from the shipped source by the rig's runner, under the name the page's Trusted Types allowance accepts.
+      if (url.pathname === '/assets/mic-worklet-rig.js')
+        return new Response((globalThis as unknown as { __rigWorklet?: string }).__rigWorklet ?? '', {
+          headers: { 'content-type': 'text/javascript' },
+        });
       const config = (globalThis as unknown as { __rigConfig?: string }).__rigConfig ?? '{}';
       return new Response(
         `<!doctype html><html><head><meta charset="utf-8"><style>${scene.css}</style></head><body><div id="root"></div><script>window.__cfg=${config}</script><script type="module" src="/app.js"></script></body></html>`,
@@ -352,12 +357,20 @@ export async function runPage(options: {
   readonly seconds: number;
   readonly beforeEnd?: () => Promise<void>;
   readonly onMicOpen: () => void;
+  /** Which microphone reader the page uses (the shipped switch `localStorage['fy-voice-reader']`); unset = the shipped choice. */
+  readonly reader?: 'script' | 'worklet';
+  /** Hold the page's main thread `ms` long, every `everyMs`, from the first unit it sends (a busy page). */
+  readonly hold?: { readonly ms: number; readonly everyMs: number };
+  /** Told every console line the page writes. */
+  readonly onConsole?: (text: string) => void;
 }): Promise<RigLog> {
   const executablePath = Bun.which('google-chrome') ?? Bun.which('chromium');
   if (executablePath === null) throw new Error('no Chrome on PATH');
   (globalThis as unknown as { __rigConfig: string }).__rigConfig = JSON.stringify({
     ws: `ws://127.0.0.1:${String(options.links.stream.port)}/stream`,
     transcript: `http://127.0.0.1:${String(options.links.http.port)}/transcript`,
+    ...(options.reader === undefined ? {} : { reader: options.reader }),
+    ...(options.hold === undefined ? {} : { hold: options.hold }),
   });
   const browser = await chromium.launch({
     executablePath,
@@ -371,6 +384,7 @@ export async function runPage(options: {
   });
   try {
     const tab = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+    tab.on('console', message => options.onConsole?.(message.text()));
     await tab.goto(`http://127.0.0.1:${String(options.bridgePort)}/`);
     await tab.locator('[data-fake-composer]').waitFor({ state: 'visible' });
     await tab.locator('[data-voice-mode-start]').click();
