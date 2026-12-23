@@ -325,7 +325,7 @@ describe('the new network and the Connection panel', () => {
     const Panel = buildConnectionsApp({ manifest, client: fake.client }, measuring, undefined, {
       webrtc: stand,
       tunnelSwitch: connectWith(storedList([DIRECT])).connect.tunnelSwitch,
-    }).panels.carrier;
+    }).settings.connection;
 
     const drawn = render(createElement(Panel));
     await settle();
@@ -343,7 +343,7 @@ describe('the new network and the Connection panel', () => {
         webrtc: stand,
         tunnelSwitch: connectWith(storedList([DIRECT])).connect.tunnelSwitch,
       },
-    ).panels.carrier;
+    ).settings.connection;
     const other = render(createElement(Relay));
     await settle();
     run(() => other.unmount());
@@ -524,7 +524,7 @@ describe('a reconnecting machine and its outage sheet', () => {
       tunnelSwitch: wired.connect.tunnelSwitch,
       health: wired.connect.health,
       now: () => 0,
-    }).panels.carrier;
+    }).settings.connection;
 
     const drawn = render(createElement(Panel));
     await settle();

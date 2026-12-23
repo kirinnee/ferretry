@@ -419,7 +419,7 @@ describe('the dialog notice says how to teach Ferretry the screen', () => {
 
   it('should add the button and the command to a screen that can be taught, with the ferret’s id and nothing from the pane', async () => {
     // Act
-    const how = await raised('Harness dialog (other) seen on ada.');
+    const how = await raised('Screen: `other`');
 
     // Assert
     should(how).containEql('Look at its screen').and.containEql('fy warden dialog learn f1');
@@ -428,9 +428,9 @@ describe('the dialog notice says how to teach Ferretry the screen', () => {
 
   it('should say nothing of teaching for a tool prompt or a spent login', async () => {
     // Assert
-    should(await raised('Harness dialog (permission) seen on ada.')).equal('Open the terminal.');
-    should(await raised('Harness dialog (usage-limit) seen on ada.')).equal('Open the terminal.');
-    should(isTeachable('Harness dialog (mcp-servers) seen on ada.')).equal(true);
+    should(await raised('Screen: `permission`')).equal('Open the terminal.');
+    should(await raised('Screen: `usage-limit`')).equal('Open the terminal.');
+    should(isTeachable('Screen: `mcp-servers`')).equal(true);
   });
 });
 

@@ -837,7 +837,7 @@ describe('an ask does not outlive its reason', () => {
     const ask = w.w.raised[0] as { title: string; why: string };
     expect(ask.title).toBe('Approve 1 command in app');
     expect(ask.why).toBe(
-      '`.claude/settings.json` would run commands or change what this ferret starts with. The ferret waits and starts by itself once you approve.',
+      'The ferret waits, and starts by itself once you approve.\n\n- `.claude/settings.json` would run commands or change what this ferret starts with.',
     );
     expect(ask.title).not.toContain('echo');
   });

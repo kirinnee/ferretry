@@ -102,6 +102,7 @@ const sharedHost = (): VoiceHost => {
   shared = new VoiceHost({
     spawn: processSpawn({ pids: hostPids }, ld === undefined ? {} : { LD_LIBRARY_PATH: ld }),
     clock: {
+      nowMs: () => Date.now(),
       after: (delay, fn) => {
         const timer = setTimeout(fn, delay);
         return () => clearTimeout(timer);

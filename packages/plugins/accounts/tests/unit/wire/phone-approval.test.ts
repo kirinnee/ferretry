@@ -170,22 +170,25 @@ describe('the words of an approve-on-phone card', () => {
       where: 'ClickUp via Okta on company.okta.com',
       numberLine: 'Tap 42 on your phone',
       warning: PHONE_APPROVAL_WARNING,
-      subject: 'Approve on your phone: your account on company.okta.com',
-      agendaWhy: 'Your account on company.okta.com.',
+      ferretDoes: 'needs a phone approval',
+      agendaWhy: 'Approve only if you expected a sign-in on company.okta.com.',
+      place: 'on company.okta.com',
+      placeLine: 'The sign-in is on company.okta.com.',
     });
   });
 
-  it('I198 should keep the number out of the agenda subject, which an older app shows as it is', () => {
-    expect(phoneApprovalWords(APPROVAL).subject).not.toContain('42');
+  it('I198 should keep the number out of the agenda words', () => {
+    const words = phoneApprovalWords(APPROVAL);
+    for (const text of [words.ferretDoes, words.agendaWhy, words.place]) expect(text).not.toContain('42');
   });
 
   it('I198 should name the place alone in the agenda words, never the account label, its provider or the username', () => {
     // Agenda text is readable by every ferret (secrev-1261 L4): the card names the account, the agenda does not.
     const terminal = phoneApprovalWords({ surface: 'terminal', account: { id: 'AWS', label: 'AWS (okta-aws-cli)' } });
     for (const words of [phoneApprovalWords(APPROVAL), terminal])
-      for (const text of [words.subject, words.agendaWhy])
+      for (const text of [words.ferretDoes, words.agendaWhy, words.place])
         for (const name of ['ClickUp', 'a@gmail.com', 'Okta ', 'AWS']) expect(text).not.toContain(name);
-    expect(terminal.subject).toBe('Approve on your phone: your account in a terminal');
+    expect(terminal.agendaWhy).toBe('Approve only if you expected a sign-in in a terminal.');
   });
 
   it('should say "enter" for a Duo code', () => {
@@ -223,7 +226,15 @@ describe('the words of an approve-on-phone card', () => {
   it('should make an unexpected push easy to refuse: a sign-in Ferretry does not know, and where', () => {
     const words = phoneApprovalWords({ surface: 'browser', origin: 'https://login.microsoftonline.com' });
     expect(words.who).toBe("a sign-in Ferretry doesn't know, on login.microsoftonline.com");
-    expect(words.subject).toBe("Approve on your phone: a sign-in Ferretry doesn't know, on login.microsoftonline.com");
+    expect(words.agendaWhy).toBe('Approve only if you expected a sign-in on login.microsoftonline.com.');
+    expect(words.placeLine).toBe('Ferretry does not know this sign-in, on login.microsoftonline.com.');
+  });
+
+  it('should say a known sign-in in one details line that never holds the account label or username', () => {
+    const words = phoneApprovalWords(APPROVAL);
+    expect(words.placeLine).toBe('The sign-in is on company.okta.com.');
+    expect(words.placeLine).not.toContain('ClickUp');
+    expect(words.placeLine).not.toContain('a@gmail.com');
   });
 
   it('should carry no push line at all: the lock screen says one plain sentence of its own (owner ruling 17 Dec 2026)', () => {
@@ -251,9 +262,11 @@ describe('the words of an approve-on-phone card', () => {
     expect(phoneApprovalWords({ surface: 'browser' }).who).toBe("a sign-in Ferretry doesn't know, on a page");
   });
 
-  it('should keep a long subject within what an agenda item holds', () => {
-    const words = phoneApprovalWords({ ...APPROVAL, username: 'u'.repeat(256) });
-    expect(words.subject.length).toBeLessThanOrEqual(240);
+  it('should cut a long host at a word in the sentence and keep it whole in the place', () => {
+    const host = `${'a'.repeat(30)}.${'b'.repeat(30)}.${'c'.repeat(63)}.example.com`;
+    const words = phoneApprovalWords({ ...APPROVAL, origin: `https://${host}` });
+    expect(words.agendaWhy.length).toBeLessThanOrEqual(160);
+    expect(words.place).toBe(`on ${host}`);
   });
 
   it('I195 should never tell the ferret the number: its view holds the id, the state and a push once it moved on', () => {
@@ -282,7 +295,7 @@ describe('the words of an approve-on-phone card', () => {
     expect(listing?.capability).toEqual(USE.secrets);
     // Every agenda word the daemon writes names the place alone: no label, username or provider.
     const words = phoneApprovalWords(APPROVAL);
-    for (const text of [words.subject, words.agendaWhy])
+    for (const text of [words.ferretDoes, words.agendaWhy, words.place])
       for (const name of ['ClickUp', 'a@gmail.com', 'Okta ']) expect(text).not.toContain(name);
     const card = factorAskWords([], { place: 'github.com' });
     expect(card).toBe('One-time code for github.com');

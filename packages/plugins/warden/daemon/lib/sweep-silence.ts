@@ -25,7 +25,7 @@
  */
 import type { MachineAgendaPort, MachineRaise } from './machine-notices.ts';
 import { SWEEP_NOTICE_TIMEOUT_MS, SWEEP_QUIET_MS, type SweepPulse } from './sweep-watch.ts';
-import { instantFromEpochMs, type Instant } from '@ferretry/std';
+import { instantFromEpochMs, type Instant, zonedWords } from '@ferretry/std';
 import { pacificClockOf } from './time.ts';
 
 export const SWEEP_SILENT_REF = 'warden:sweep-silent';
@@ -71,6 +71,9 @@ export interface SweepSilencePorts {
 }
 
 const minutes = (ms: number): number => Math.max(1, Math.round(ms / 60_000));
+
+/** An instant the owner reads: Pacific, with the day (`Wed, Dec 23, 8:30 AM PST`). */
+const sinceWords = (ms: number): string => zonedWords(ms, 'America/Los_Angeles', true);
 
 /** What one ref should say while its cause holds. */
 interface Fault {
@@ -155,7 +158,7 @@ export class SweepSilence {
       notice.episode = undefined;
       if (finished > notice.faultMark && notice.confirmed !== 'resolved')
         await this.change(notice, 'resolved', async () => {
-          await this.ports.notices.resolve(notice.ref, 'A sweep completed.');
+          await this.ports.notices.resolve(notice.ref, 'A check completed.');
         });
       return;
     }
@@ -243,14 +246,14 @@ export class SweepSilence {
   private silentFault(cadence: number): Fault | undefined {
     const silentMs = this.silentFor(cadence);
     if (silentMs === undefined) return undefined;
-    const since = pacificClockOf(this.ports.nowMs() - silentMs);
+    const since = sinceWords(this.ports.nowMs() - silentMs);
     return {
       request: {
-        title: 'Warden has stopped sweeping',
-        subject: `No Warden sweep has finished for ${minutes(silentMs)} min since ${since}; restart the daemon if it stays.`,
-        why: `A Warden sweep is due every ${minutes(cadence)} min and none has finished since ${since}. A silent Warden is reported, not restarted: nothing was cancelled or replaced.`,
-        howToResolve:
-          'Restart the daemon if it stays silent. This closes by itself once a later sweep completes successfully.',
+        title: 'Warden has gone quiet',
+        subject: `No Warden check has finished for ${minutes(silentMs)} min, since ${since}.`,
+        why: `Warden has not finished a check in ${minutes(silentMs)} min. Restart Ferretry if it stays quiet.`,
+        context: `A check is due every ${minutes(cadence)} min.\nNothing was cancelled or replaced: a quiet Warden is reported, not restarted.`,
+        howToResolve: 'Restart Ferretry if it stays quiet. This closes by itself once a later check finishes.',
         notice: true,
       },
       data: { silentMs },
@@ -260,14 +263,14 @@ export class SweepSilence {
   private failingFault(): Fault | undefined {
     const runs = this.ports.pulse.failedInARow();
     if (runs < SWEEP_FAILING_RUNS) return undefined;
-    const since = pacificClockOf(this.ports.nowMs() - this.ports.pulse.failingForMs());
+    const since = sinceWords(this.ports.nowMs() - this.ports.pulse.failingForMs());
     return {
       request: {
-        title: 'Warden sweeps keep failing',
-        subject: `The last ${runs} Warden sweeps all failed, since ${since}; restart the daemon if it stays.`,
-        why: `Every Warden sweep since ${since} ended in an error, so nothing is looking after the fleet. The error is in the daemon log.`,
-        howToResolve:
-          'Restart the daemon if it stays failing. This closes by itself once a later sweep completes successfully.',
+        title: 'Warden keeps hitting an error',
+        subject: `The last ${runs} Warden checks all failed, since ${since}.`,
+        why: `Warden's last ${runs} checks all failed. Restart Ferretry if it goes on.`,
+        context: 'Nothing is looking after the fleet while this lasts.\nThe error is in the Ferretry log.',
+        howToResolve: 'Restart Ferretry if it stays failing. This closes by itself once a later check completes.',
         notice: true,
       },
       data: { runs },

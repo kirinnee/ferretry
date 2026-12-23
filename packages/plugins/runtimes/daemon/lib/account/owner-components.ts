@@ -11,9 +11,11 @@
  * Nothing here holds a value: a document is the component in the model's shape, whose `env` entries are plain values or
  * `${secret:NAME}` references exactly as the import made them.
  */
+import type { ComponentFolder } from '../../../contract/component-source.ts';
 import { harnessKeyOfKind, unsupportedHarnessSentence } from '../harness-kind.ts';
 import type { HarnessKind } from '../manifest.ts';
 import { parseSettings, settingsFormatOf, type SettingsKits } from '../settings.ts';
+import { sameApartFromOrigin } from './clone-parts.ts';
 import { foreignComponentRefs } from './runtimes-edits.ts';
 import type { AccountModel, LayerReferenceText } from './schema.ts';
 
@@ -225,6 +227,35 @@ export function withoutHookChanges(before: AccountModel, next: AccountModel): Ac
   };
 }
 
+/**
+ * `next` with every component and profile that differs from `before` only in where it was copied from as `before` had it: a
+ * link is no reason to write another plugin's file, nor to put what is built in on disk as if a person had made it.
+ */
+export function withoutOriginChanges(before: AccountModel, next: AccountModel): AccountModel {
+  type Items = Readonly<Record<string, Record<string, unknown>>>;
+  const asHad = (had: Items, now: Items): Items =>
+    Object.fromEntries(
+      Object.entries(now).map(([name, value]) => {
+        const was = had[name];
+        return [name, was !== undefined && sameApartFromOrigin(was, value) ? was : value];
+      }),
+    );
+  const components = Object.fromEntries(
+    Object.entries(next.components).map(([kind, entries]) => [
+      kind,
+      asHad(before.components[kind as keyof AccountModel['components']] as Items, entries as Items),
+    ]),
+  );
+  return {
+    ...next,
+    components: components as unknown as AccountModel['components'],
+    profiles: asHad(
+      before.profiles as unknown as Items,
+      next.profiles as unknown as Items,
+    ) as unknown as AccountModel['profiles'],
+  };
+}
+
 /** The references of the components an owner writes (the same set {@link ownerWrites} answers, without their documents). */
 export function ownerReferences(
   before: AccountModel,
@@ -257,6 +288,8 @@ export type OwnerWriteOutcome =
 export interface ComponentWriter {
   /** Never throws: an owner that is off, slow, offers no write or refuses is a `refused` outcome. */
   put(write: OwnerComponentWrite & { readonly text: string }): Promise<OwnerWriteOutcome>;
+  /** The files of one installed skill, from the plugin that keeps them; `undefined` when it holds none by that name. */
+  skillFolder?(item: string): Promise<ComponentFolder | undefined>;
 }
 
 /**

@@ -189,6 +189,17 @@ describe('buzz policy', () => {
     }
   });
 
+  test('the buzz of a stop fits a phone with the worst input: the longest name and a count of many', () => {
+    const waiting = Array.from({ length: 12 }, (_, n) =>
+      row(`A${n + 1}`, { title: 'A long title '.repeat(20) }),
+    ) as unknown as Parameters<typeof stopBuzzWords>[2];
+    const words = stopBuzzWords('f1', 'a-ferret-with-a-very-long-name-that-goes-on', waiting, '1');
+    expect(words.title.length).toBeLessThanOrEqual(40);
+    expect(words.title).toEndWith(' is stopped · 12 need you');
+    expect(words.body.length).toBeLessThanOrEqual(120);
+    expect(words.body.endsWith('…')).toBe(true);
+  });
+
   test('W0-5b a stop whose first ask is NOT a Request keeps its ferret title, even with a Request waiting behind it', () => {
     const first = row('A1', { title: 'Approve the plan', urgency: 3 });
     const request = row('A4', { title: 'Code for ClickUp', type: 'input' });

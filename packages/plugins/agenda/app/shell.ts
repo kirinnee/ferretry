@@ -20,6 +20,7 @@ export {
   databaseName,
   daemonFerretScope,
   daemonOfClient,
+  NeedLine,
   openRequest,
   ListRefresh,
   type ListRefreshEnvironment,
@@ -30,8 +31,12 @@ export {
   RECORD_FORMAT,
   RendererView,
   useAppHook,
+  useNeeds,
   useFerretWorkspace,
   useSlotHasUsablePanels,
+  useSlotPanelUsable,
+  isOfNow,
+  useAnswersSince,
   useReferenceSurface,
   useProjectReferences,
   useHarnessPromptCards,
@@ -129,4 +134,4 @@ export const displayCallsign = (raw: string | null | undefined): string => {
 };
 
 /** A machine's own pages (`/d/<id>`): the notification paths' root. */
-export { daemonHomeHref } from '@ferretry/app';
+export { daemonHomeHref, daemonSettingsHref } from '@ferretry/app';
