@@ -34,9 +34,9 @@ export function createAgendaScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) 
     const open = useCallback(
       (row: { readonly id: string }, ferret: string) => {
         itemOpened.onOpened(daemon, ferret, row.id);
-        navigate(links.ask(daemon, ferret, row.id));
+        navigate(placeHref(links.ask(daemon, ferret, row.id), place));
       },
-      [navigate, links, itemOpened],
+      [navigate, links, itemOpened, place],
     );
     const openCard = useCallback(
       (id: string) => {

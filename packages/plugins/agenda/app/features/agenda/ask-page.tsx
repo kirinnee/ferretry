@@ -28,6 +28,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { AGENDA_CONVERSATION_SLOT, type AgendaConversationSlotProps } from '../../../contract/index.ts';
 import { useAgendaReferenceFacts } from '../../hooks/use-agenda-reference-facts.ts';
 import { useAsk } from '../../hooks/use-ask.ts';
@@ -36,9 +37,11 @@ import { useKept } from '../../hooks/use-kept.ts';
 import { agendaReferenceSurface } from '../../lib/agenda-references.ts';
 import { type AgendaRound, type AgendaRoundReply, answerAgendaRound } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
+import type { AnswerOutcome } from '../../lib/ask-answers.ts';
+import { laterAct } from '../../lib/later-act.ts';
 import { noteAnswered } from '../../lib/answered-notice.ts';
 import { NOT_SURE } from '../../lib/answer-words.ts';
-import { type AskAnswer, askAnswers, descriptionTextTarget, notNeededBody, snoozeBody } from '../../lib/ask-answer.ts';
+import { type AskAnswer, askAnswers, descriptionTextTarget, notNeededBody } from '../../lib/ask-answer.ts';
 import { pacificMoment } from '../../lib/ask-time.ts';
 import { tomorrowNine } from '../../lib/later-times.ts';
 import {
@@ -68,6 +71,8 @@ import {
   WorkProse,
 } from '../../shell.ts';
 import { WhatChanged } from '../changes/what-changed.tsx';
+import { DeckReporter } from '../deck/deck-reporter.tsx';
+import type { AskDeckSeam, LaterAct } from '../deck/deck-seam.ts';
 import { AgendaRoundForm, AgendaRoundWords, roundChoices, roundIsOpen, useAgendaRound } from './agenda-round.tsx';
 import { AskHead } from './ask-head.tsx';
 import { type AskChoice, AskNeed } from './ask-need.tsx';
@@ -90,6 +95,12 @@ export interface AskPageProps {
   readonly ask: string;
   /** Where the X goes. */
   readonly onBack: () => void;
+  /** Sort quickly: the deck this page is a card of (`features/deck`). Without it the page is exactly the page. */
+  readonly deck?: AskDeckSeam | undefined;
+  /** Sort quickly: Skip goes on to the next item and sends nothing. On its own the page's Skip is the way back. */
+  readonly onSkip?: (() => void) | undefined;
+  /** False where the place it came from cannot say what was sent (a chat): the page then stays and says it itself. */
+  readonly leaves?: boolean;
   /** What the X is called: where it goes ("Back to the chat"). */
   readonly closeLabel?: string;
 }
@@ -157,7 +168,15 @@ interface LaterState {
   readonly busy: boolean;
 }
 
-export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the agenda' }: AskPageProps) {
+export function AskPage({
+  runtime,
+  ask: id,
+  onBack,
+  onSkip,
+  closeLabel = 'Back to the agenda',
+  deck,
+  leaves = true,
+}: AskPageProps) {
   const { row, read, reload } = useAsk(runtime, id);
   const names = useSyncExternalStore(runtime.names.subscribe, runtime.names.getSnapshot, runtime.names.getSnapshot);
   useEffect(() => {
@@ -276,6 +295,7 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
   }, []);
   const give = async (key: string, body: ReturnType<AskAnswer['body']>, said = '', label?: string): Promise<void> => {
     if (subject === undefined || giving.current) return;
+    if (deck?.onSending(id) === false) return;
     giving.current = true;
     setHint(null);
     setPressed(key);
@@ -284,16 +304,25 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
       const outcome = await runtime.answers.give(daemon, subject, body);
       // The words went with the answer: they leave the composer, unless something else was typed meanwhile or nobody knows they arrived.
       const box = composer();
-      if (outcome === 'sent' && said !== '' && box?.draft().trim() === said) box.replaceDraft('', { focus: false });
+      if (outcome === 'sent' && said !== '' && box?.draft().trim() === said) {
+        // In a deck the card is gone at once: the cleared box is drawn first, so its saved draft is cleared too and never comes back.
+        if (deck === undefined) box.replaceDraft('', { focus: false });
+        else flushSync(() => box.replaceDraft('', { focus: false }));
+      }
       if (outcome === 'sent') setText(typed => (typed.trim() === said ? '' : typed));
       setPhase({ kind: 'sent', maybe: outcome === 'maybe' });
       reload();
-      // The machine has it: the page leaves by itself, and the place it goes back to says what was sent. A doubt stays, with its sentence.
+      // The machine has it. In a deck the deck moves on (its own bar says what was sent); on its own the page leaves by itself, and the
+      // place it goes back to says what was sent. A doubt stays, with its sentence.
       if (outcome === 'sent') {
-        noteAnswered(label);
-        if (here.current) onBack();
-      }
+        if (deck !== undefined) deck.onSent(id, label);
+        else {
+          if (leaves) noteAnswered(label);
+          if (leaves && here.current) onBack();
+        }
+      } else deck?.onUnknown(id);
     } catch (failure) {
+      deck?.onRefused(id);
       setPhase({ kind: 'refused', message: wordsOf(failure) });
       // A changed ask is a usual reason for a refusal: what is on screen is read afresh.
       reload();
@@ -328,6 +357,7 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
       return;
     }
     setHeldPick(null);
+    if (deck?.onSending(id) === false) return;
     giving.current = true;
     setHint(null);
     setPressed(reply.type === 'choice' ? reply.choice : reply.type);
@@ -337,9 +367,18 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
       setPhase({ kind: 'sent', maybe: false });
       reload();
       setRoundTurn(turn => turn + 1);
-      noteAnswered(roundLabel(held, reply));
-      if (here.current) onBack();
+      // In a deck the deck moves on; on its own the page leaves by itself, only while it is still open on this item.
+      if (deck !== undefined) deck.onSent(id, roundLabel(held, reply));
+      else {
+        if (leaves) noteAnswered(roundLabel(held, reply));
+        if (leaves && here.current) onBack();
+      }
     } catch (failure) {
+      // A refusal says its status; a line that broke without one leaves nobody knowing whether the machine took it.
+      const status =
+        typeof failure === 'object' && failure !== null ? (failure as { status?: unknown }).status : undefined;
+      if (typeof status === 'number' && status > 0) deck?.onRefused(id);
+      else deck?.onUnknown(id);
       // Nothing is in flight any more: the same button can be pressed again, and the round is read afresh (a stale etag is why a reply is refused).
       setPressed(null);
       setPhase({ kind: 'refused', message: wordsOf(failure) });
@@ -412,7 +451,11 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
   const readyRound = agenda && round.kind === 'ready' ? round.round : undefined;
   const choices: readonly AskChoice[] =
     readyRound !== undefined && open
-      ? roundChoices(readyRound, reply => void choose(readyRound, reply))
+      ? roundChoices(readyRound, reply => {
+          // In a deck a round's own Later carries a time too (the deck's default), never the daemon's 14 days.
+          if (reply.type !== 'later') void choose(readyRound, reply);
+          else void choose(readyRound, { type: 'later', until: tomorrowNine(new Date()).toISOString() });
+        })
       : inWords !== undefined && !ownBox
         ? []
         : answers.map(answer => ({
@@ -434,21 +477,21 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
    * LATER from the clock or "…": sent at once through the page's own answers, never held back by the words in the box. The page stays,
    * says when the item is back, and offers Change and Undo; a refusal or a doubt says so in words.
    */
+  /** Puts the item off until `until` (an instant), or brings it back (`null`): an agenda round by its own reply, the rest by the owner's snooze. */
+  const laterWith = async (until: string | null): Promise<AnswerOutcome> => {
+    if (subject === undefined) return 'maybe';
+    const outcome = await laterAct(runtime, daemon, subject, agenda, until);
+    // The round is read again: its etag is what the next Change is sent under.
+    if (agenda) setRoundTurn(turn => turn + 1);
+    return outcome;
+  };
   const snooze = async (until: Date | null, keep: LaterState | null): Promise<void> => {
     if (subject === undefined || snoozing.current) return;
     snoozing.current = true;
     setLaterNote(null);
     setLater(held => (held === null ? { at: until ?? new Date(), busy: true } : { ...held, busy: true }));
     try {
-      // An agenda round is put off by its own reply (the round's etag, the owner's time); everything else by the owner's snooze. Undo is an unsnooze in both.
-      const outcome =
-        agenda && readyRound !== undefined && until !== null
-          ? await answerAgendaRound(runtime.client, readyRound, { type: 'later', until: until.toISOString() }).then(
-              () => 'sent' as const,
-            )
-          : await runtime.answers.give(daemon, subject, snoozeBody(subject, until?.toISOString() ?? null));
-      // The round is read again: its etag is what the next Change is sent under.
-      if (agenda) setRoundTurn(turn => turn + 1);
+      const outcome = await laterWith(until?.toISOString() ?? null);
       if (outcome === 'maybe') {
         // Nobody knows it arrived: only a Later the machine confirmed says "Back at"; this one says it is not sure.
         setLaterNote(NOT_SURE);
@@ -464,6 +507,8 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
   };
   /** Only a notice has no clock; an agenda round is put off by its own reply, which needs the round read and open. */
   const canLater = putOff && sendable && (!agenda || (readyRound !== undefined && roundIsOpen(readyRound)));
+  /** Sort quickly: the one thing a swipe can do for this item, a Later the machine takes; `null` where it cannot. */
+  const deckLater: LaterAct | null = deck === undefined || !open || !canLater ? null : laterWith;
   const sure = shown !== undefined && sureOf === shown.version && sendable;
   const closeAsNotNeeded = (): void => {
     if (shown === undefined) return;
@@ -480,18 +525,19 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
       () => setHint('Could not copy the link.'),
     );
   };
+  // In a deck the page draws "…" once (Skip, Copy link, Not needed) and no clock: the deck's one Later is its swipe, with its own bar, Change and Undo.
   const tools =
     open && shown !== undefined ? (
       <AskTools
         disabled={!sendable || later?.busy === true}
         laterAt={tomorrowNine}
         onCopyLink={copyLink}
-        onLater={canLater ? at => void snooze(at, later) : undefined}
+        onLater={canLater && deck === undefined ? at => void snooze(at, later) : undefined}
         onNotNeeded={
           putOff && (!agenda || readyRound !== undefined) && sendable ? () => setSureOf(shown.version) : undefined
         }
         onOwnTime={() => setOwn(true)}
-        onSkip={onBack}
+        onSkip={onSkip ?? onBack}
       />
     ) : undefined;
   const after = readyRound?.agenda.rounds.at(-1)?.after;
@@ -718,7 +764,8 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
               </>
             ) : (
               <AskNeed
-                choices={choices}
+                // ONE Later per item: where the clock is shown, a round's own Later button is not (the clock does it, with a time, Change and Undo).
+                choices={deck === undefined && canLater ? choices.filter(choice => choice.key !== 'later') : choices}
                 disabled={!sendable || (readyRound !== undefined && !roundIsOpen(readyRound))}
                 closing={
                   sure
@@ -783,6 +830,14 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
           </div>
         </AskReferences>
       </article>
+      {deck === undefined ? null : (
+        <DeckReporter
+          deck={deck}
+          id={id}
+          later={deckLater}
+          version={`${shown?.version ?? 0}:${readyRound?.etag ?? ''}`}
+        />
+      )}
       {drawsComposer && slot !== undefined ? (
         <div className="fy-ask-reply" data-ask-reply="">
           <PanelSlot daemon={daemon} props={{ ...slot }} slot={AGENDA_CONVERSATION_SLOT} subject={ferret} />
