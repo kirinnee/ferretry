@@ -29,6 +29,7 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -335,6 +336,7 @@ export async function startRig(options: RigOptions): Promise<Rig> {
   });
   log(`Chrome ${browser.version()}`);
 
+  const projectsRoot = join(process.env.HOME ?? homedir(), `mw-projects-${randomBytes(3).toString('hex')}`);
   const machines: Machine[] = [];
   const fronts: ReturnType<typeof Bun.serve>[] = [];
   const phones: Phone[] = [];
@@ -605,7 +607,8 @@ export async function startRig(options: RigOptions): Promise<Rig> {
         daemonId: '',
         child: undefined as never,
         logFile: join(parent, 'daemon-stdio.log'),
-        project: join(parent, 'project'),
+        // outside /tmp: the daemon calls a temporary folder "not a project" and refuses to start a helper there
+        project: join(projectsRoot, name, 'project'),
         env,
       };
       writeFileSync(machine.logFile, '');
@@ -882,6 +885,7 @@ export async function startRig(options: RigOptions): Promise<Rig> {
         if (tmux !== null)
           spawnSync(tmux, ['-S', join(m.home, 'state', 'terminals', 'tmux.sock'), 'kill-server'], { stdio: 'ignore' });
       }
+      rmSync(projectsRoot, { recursive: true, force: true }); // the folder this run made, by its own literal path
       await tls.stop(true);
       await plain.stop();
       log('rig stopped');

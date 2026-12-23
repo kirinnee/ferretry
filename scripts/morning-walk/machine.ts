@@ -179,25 +179,24 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           )}`,
         );
         rig.log(`FORM TEXT: ${(await bodyText(desk)).slice(0, 900)}`);
-        // "Works in": the project made for this walk (Use a project)
-        await desk.page
-          .getByText('Use a project', { exact: true })
-          .click({ timeout: 10_000 })
-          .catch(e => rig.log(`use a project click: ${String(e).slice(0, 120)}`));
-        await sleep(1500);
-        await dump(rig, desk, 'after Use a project');
-        api.picture(await rig.shot(desk, 'S2-use-project'));
-        const pick = desk.page.getByRole('combobox').first();
-        if (await pick.isVisible().catch(() => false)) {
-          const options = await pick.evaluate(el =>
-            el instanceof HTMLSelectElement ? [...el.options].map(o => o.text) : ['(not a select)'],
-          );
-          rig.log(`project choices: ${JSON.stringify(options)}`);
-          await pick
-            .selectOption({ label: options.find(o => /Walk Project/u.test(o)) ?? options[1] ?? options[0] })
-            .catch(e => rig.log(`select: ${String(e).slice(0, 120)}`));
-        }
+        // "Works in" and the runtime: both chosen by clicking (the page picks neither for the person)
+        const useProject = desk.page.getByText('Use a project', { exact: true });
+        if (await useProject.isVisible().catch(() => false))
+          await useProject.click({ timeout: 5000 }).catch(() => undefined);
         await sleep(1000);
+        await dump(rig, desk, 'form before choosing');
+        await desk.page
+          .getByRole('button', { name: /^Walk Project/u })
+          .first()
+          .click({ timeout: 10_000 })
+          .catch(e => rig.log(`project click: ${String(e).slice(0, 120)}`));
+        await sleep(800);
+        await desk.page
+          .getByRole('button', { name: /^claude-default/u })
+          .first()
+          .click({ timeout: 10_000 })
+          .catch(e => rig.log(`runtime click: ${String(e).slice(0, 120)}`));
+        await sleep(1200);
         rig.log(
           `BLOCKER3: ${flat(
             await desk.page
@@ -206,21 +205,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
               .catch(() => '(none)'),
           )}`,
         );
-        // the runtime is chosen on the form (the owner's default is not picked for him here)
-        const runtime = desk.page.getByRole('button', { name: /^Claude/u }).first();
-        if (await runtime.isVisible().catch(() => false)) {
-          await runtime.click({ timeout: 5000 }).catch(() => undefined);
-          await sleep(1000);
-          await dump(rig, desk, 'after runtime click');
-          rig.log(
-            `BLOCKER2: ${flat(
-              await desk.page
-                .locator('#fy-new-ferret-create-blocker')
-                .innerText()
-                .catch(() => '(none)'),
-            )}`,
-          );
-        }
+        api.picture(await rig.shot(desk, 'S2-form-filled'));
         const box = desk.page.locator('textarea, [contenteditable=true], input[type=text]').first();
         await box.fill('Say hello and tell me which folder you are in.', { timeout: 15_000 });
         const start = desk.page.getByRole('button', { name: /^Start/u }).first();
