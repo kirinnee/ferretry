@@ -44,7 +44,10 @@ const server = Bun.serve({
     const pathM = messages.match(/\/[A-Za-z0-9_.\/-]*\/turns\/turn-\d+\.md/);
     let fileText = '';
     if (pathM !== null && tools > 0 && !toolResult && !hasAssistant) { try { fileText = readFileSync(pathM[0], 'utf8'); } catch { fileText = ''; } }
-    const firstMarks = MARKS.filter(m => fileText.includes(m));
+    const lastPathM = lastUser.match(/\/[A-Za-z0-9_.\/-]*\/turns\/turn-\d+\.md/);
+    let fileText2 = '';
+    if (lastPathM !== null && tools > 0 && !toolResult) { try { fileText2 = readFileSync(lastPathM[0], 'utf8'); } catch { fileText2 = ''; } }
+    const firstMarks = MARKS.filter(m => fileText.includes(m) || fileText2.includes(m));
     if (pathM !== null && !hasAssistant) for (const m of firstMarks) pathOf[m] ??= pathM[0];
     const hasPath = Object.values(pathOf).some(p => messages.includes(p));
     seen.push({ at: Date.now(), stream: body.stream === true, model: String(body.model ?? '(none)'), lastUser, hasConv, toolResult, tools, firstMarks, hasPath });
@@ -135,6 +138,7 @@ console.log(`fy runtimes -> ${rtsText.code}: ${(rtsText.out + rtsText.err).repla
 const rtName = MODE === 'v4' ? 'v4rt' : ((rtsText.out + ' ' + rtsText.err).match(/\bl-deepseek[A-Za-z0-9._-]*/) ?? ['l-deepseek'])[0];
 console.log(`runtime used: ${rtName}`);
 
+const evTail = (id: string, n = 6): string => { try { const t = readFileSync(join(HOME, 'state', 'sessions', id, 'events.jsonl'), 'utf8').trim().split('\n').slice(-n); return t.map(l => { const j = JSON.parse(l) as { time: string; type: string; data?: { to?: unknown; reason?: unknown } }; return `${j.time.slice(11, 19)} ${j.type}${j.data?.to !== undefined ? '→' + String(j.data.to) : ''}${j.data?.reason !== undefined ? ' (' + String(j.data.reason).slice(0, 50) + ')' : ''}`; }).join(' | '); } catch (e) { return `(no events: ${String(e).slice(0, 60)})`; } };
 const idOf = (r: { out: string; err: string }): string => ((r.out + ' ' + r.err).match(/\b[a-z0-9]{8}-[0-9a-f]{8}\b/) ?? [''])[0];
 const start = async (name: string, prompt: string): Promise<{ id: string; line: string }> => {
   if (MODE === 'v4') { const r = F(['start', '--agent', rtName, '--mode', 'auto', '--name', name, prompt]); return { id: idOf(r), line: `${r.code}: ${show(r)}` }; }
@@ -196,6 +200,7 @@ console.log(`  resume -> ${await resumeF(c.id, 'again-C hello again')}`);
 await waitFor(() => arrivals('again-C', atR) > 0, 60_000);
 await sleep(4000);
 const after = seen.filter(s => s.at >= atR && s.stream && s.tools > 0 && s.lastUser.includes('again-C'));
+console.log(`  row 3 ferret events: ${evTail(c.id, 9)}; fy queue: ${show(F(['queue', c.id]))}`);
 console.log(`ROW 3 RESULT: before the stop the model asked ${modelBefore}; after the resume ${after[0]?.model ?? '(no request)'} (same: ${after[0]?.model === modelBefore}); the request after the resume carries the first message of the ferret (its turn file ${pathOf['hi-C'] === undefined ? '(not seen)' : pathOf['hi-C'].split('/').slice(-3).join('/')}) in its history: ${after[0]?.hasPath ?? false}; again-C arrived ${after.length}x`);
 
 // ---- row 4: fy signal done from the ferret's shell
@@ -205,10 +210,12 @@ const d = await start('row4', 'hi-D hello');
 await waitFor(() => handedTool['hi-D'] !== undefined, 60_000);
 await sleep(25_000);
 const stD25 = F(['status', d.id]);
+console.log(`  row 4 ferret events so far: ${evTail(d.id)}`);
 const gotD = await waitFor(() => toolResultD > 0, 150_000);
 const stD = F(['status', d.id]);
 console.log(`  25 s after the tool call the ferret's status was: ${show(stD25)}; the model got the shell's result: ${gotD}${gotD ? ` after ${Math.round((toolResultD - atD) / 1000)} s` : ' (not within 175 s)'}`);
 console.log(`  the ferret's own shell wrote (row4-shell.txt): ${(existsSync(join(process.env.UT_ROOT ?? '', 'row4-shell.txt')) ? readFileSync(join(process.env.UT_ROOT ?? '', 'row4-shell.txt'), 'utf8') : '(nothing written)').replace(/\n/g, ' | ')}`);
+console.log(`  row 4 ferret events at the end: ${evTail(d.id)}; fy queue: ${show(F(['queue', d.id]))}`);
 console.log(`ROW 4 RESULT: tool call handed out ${handedTool['hi-D'] !== undefined}; the ferret's status afterwards -> ${show(stD)}`);
 console.log(`  (the ferret's own shell printed FY_HOME, FY_URL, token set/not, the exit codes: see the '[tool result seen by the model]' lines above; ${Math.round((Date.now() - atD) / 1000)} s since start)`);
 
