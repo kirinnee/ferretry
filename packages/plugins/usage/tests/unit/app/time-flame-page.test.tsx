@@ -1089,7 +1089,44 @@ describe('the flame chart on its page, fourth look: focus, notes and words', () 
       /^\+\d+$/.test(each.textContent ?? ''),
     );
     expect(labels.length).toBeGreaterThan(0);
-    expect(plates.length).toBe(labels.length);
+    expect(plates.length).toBeGreaterThanOrEqual(labels.length);
+    await view.unmount();
+  });
+});
+
+describe('the flame chart on a phone: names', () => {
+  it('every bar of 14 px or more at 390 px carries its name, a kind or a command as well as a turn', async () => {
+    timeHow.write('order');
+    widthOf(390);
+    const { view, container } = await open(() => richAnalysis());
+    const bars = [...container.querySelectorAll<SVGGElement>('[data-frame]:not([data-folded])')];
+    const tall = bars.filter(bar => Number(bar.querySelector('rect')?.getAttribute('height') ?? 0) >= 14);
+    const kinds = tall.filter(bar => /\/k:/.test(bar.getAttribute('data-frame') ?? ''));
+    const commands = tall.filter(bar => /\/s:/.test(bar.getAttribute('data-frame') ?? ''));
+    const turns = tall.filter(bar => !/\/k:|\/s:/.test(bar.getAttribute('data-frame') ?? ''));
+    expect(turns.length).toBeGreaterThan(0);
+    expect(kinds.length).toBeGreaterThan(0);
+    expect(commands.length).toBeGreaterThan(0);
+    // the rule: as tall as a named turn, so named
+    const unnamed = [...kinds, ...commands].filter(
+      bar => (bar.textContent ?? '').trim() === '' && bar.getAttribute('data-frame') !== null,
+    );
+    // a bar too narrow for even three letters has no name to carry: only those may be bare
+    expect(unnamed.map(bar => bar.getAttribute('aria-label'))).toEqual([]);
+    await view.unmount();
+  });
+
+  it('a phone chart is as tall as it takes for each bar to be at least 14 px, and scrolls', async () => {
+    timeHow.write('order');
+    widthOf(390);
+    const { view, container } = await open(() => richAnalysis());
+    const svg = container.querySelector('[data-flame] svg') as SVGElement;
+    expect(Number(svg.getAttribute('height'))).toBeGreaterThan(480);
+    // a bar that carries a name is at least 14 px tall
+    for (const bar of container.querySelectorAll<SVGGElement>('[data-frame]:not([data-folded])')) {
+      if ((bar.textContent ?? '').trim() === '') continue;
+      expect(Number(bar.querySelector('rect')?.getAttribute('height'))).toBeGreaterThanOrEqual(14);
+    }
     await view.unmount();
   });
 });

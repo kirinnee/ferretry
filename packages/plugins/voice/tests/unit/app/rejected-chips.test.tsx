@@ -83,6 +83,22 @@ describe('the not-sent chip', () => {
     expect(chip()).toBeNull();
   });
 
+  test('a turn rejected while the PAGE is hidden has its whole time once it is seen', async () => {
+    const drafts = [draft(40)];
+    const was = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState');
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    try {
+      noteRejected(drafts);
+      pass(10_000);
+    } finally {
+      Reflect.deleteProperty(document, 'visibilityState');
+      if (was !== undefined) Object.defineProperty(Document.prototype, 'visibilityState', was);
+    }
+    mounted = await mount(<RejectedChips drafts={drafts} ferretId="F1" />);
+    expect(chip()).not.toBeNull();
+    expect(running().map(timer => timer.delay)).toEqual([CHIP_MS]);
+  });
+
   test('a turn rejected while the chat was not on screen counts from the rejection', async () => {
     const drafts = [draft(4)];
     noteRejected(drafts);

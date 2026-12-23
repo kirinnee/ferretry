@@ -13,7 +13,7 @@ import {
   resultSeen,
 } from './command-cost.ts';
 import { priceCall } from './call-cost.ts';
-import { accountCall, previousCall, rememberCall } from './call-accounting.ts';
+import { accountCall, previousCall, rememberCall, sameContextSide } from './call-accounting.ts';
 import { inheritedCall, inheritedEvent } from './call-ownership.ts';
 import {
   type FerretFold,
@@ -148,9 +148,13 @@ function recordMiss(
   turn.miss = turn.miss === null || size > turn.miss.size ? { reason, detail, calls, size } : { ...turn.miss, calls };
 }
 
-/** Named requests retain their original position. Replacements also correct the bounded context curve and turn models. */
+/**
+ * Named requests retain their original position. Replacements also correct the bounded context curve and turn models.
+ * Once records were forgotten the curve is built from what is left and would lose the early part, so it is left as it is:
+ * the money of the replacement is corrected (that is `accountCall`'s), the early curve keeps what it had.
+ */
 function replacementContext(fold: FerretFold): void {
-  if (fold.hasUnnamedUsage) return;
+  if (fold.hasUnnamedUsage || fold.forgottenRequests > 0) return;
   const calls = Object.values(fold.requests)
     .filter(call => !call.uncertain)
     .sort((a, b) => a.offset - b.offset);
@@ -379,7 +383,9 @@ function onUsage(
         reasoning: event.reasoning,
         writeKnown: event.cachePolicy !== 'read-only' && event.cacheWrite !== undefined,
       };
-    replacementContext(fold);
+    // A repeated line that states the same context changes nothing the curve is built from (every real one: only the output
+    // grows), so the walk over every kept record is skipped.
+    if (!sameContextSide(canonical, contribution)) replacementContext(fold);
     return;
   }
   if (history) fold.carriedCalls += 1;

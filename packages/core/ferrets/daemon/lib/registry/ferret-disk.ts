@@ -65,6 +65,23 @@ export function holdDocuments(registry: FerretRegistry, documents: FerretDocumen
 }
 
 /**
+ * An archived ferret's RECORD, read by id from its documents like {@link archivedSummaryReader} and never put into the
+ * registry: what a read of its transcript needs (its harness, creation time and spend boundary). `undefined` for a ferret that is
+ * not archived, was purged (also when the purge began while the documents were read) or cannot be read.
+ */
+export function archivedRecordReader(
+  state: Pick<StatePort, 'read'>,
+  registry: FerretRegistry,
+): (ferret: FerretId) => Promise<FerretRecord | undefined> {
+  return async ferret => {
+    if (!registry.lineage.isArchived(ferret) || registry.lineage.isPurged(ferret)) return undefined;
+    const read = await readFerretDocuments(state, ferret);
+    if (read.kind !== 'read' || registry.lineage.isPurged(ferret)) return undefined;
+    return read.documents.record;
+  };
+}
+
+/**
  * Brings an archived ferret back into memory (a write revives it): reads it by id and holds it. Single flight per id, so
  * two writers racing for one ferret read it once. Answers whether the ferret is held afterwards.
  */
