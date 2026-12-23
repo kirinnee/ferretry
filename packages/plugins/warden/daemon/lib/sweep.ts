@@ -3562,8 +3562,13 @@ export class WardenSweepService {
       return;
     }
 
-    // A few at a time: the fleet includes every ferret that ever ended, and each read is one query on Asks.
-    const read = await mapLimit(fleet, BOARD_READ_LIMIT, async session => ({
+    // A few at a time: the fleet includes every ferret that ever ended, and each read is one query on Asks. The ferrets that
+    // can still be waiting on someone are read FIRST, so however the finished ones fare they are never the ones left over.
+    const liveFirst = [
+      ...fleet.filter(session => !isTerminalStatus(session.state.status)),
+      ...fleet.filter(session => isTerminalStatus(session.state.status)),
+    ];
+    const read = await mapLimit(liveFirst, BOARD_READ_LIMIT, async session => ({
       session,
       board: await this.ports.attention.board(session.config.id),
     }));

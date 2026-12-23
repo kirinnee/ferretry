@@ -1355,6 +1355,24 @@ describe('escalating to a human, and clearing it again', () => {
     should(widest).be.above(1).and.be.belowOrEqual(8);
   });
 
+  it("should read the live ferrets' boards before the finished ones, whatever order the fleet comes in", async () => {
+    // Arrange — the long-ended ferrets come first in the fleet, the two live ones last.
+    const order: string[] = [];
+    const ended = Array.from({ length: 20 }, (_, index) => session({ id: `e${String(index)}`, status: 'stopped' }));
+    const subject = escalating({
+      fleet: [...ended, session({ id: 'live1', status: 'running' }), session({ id: 'live2', status: 'running' })],
+      boardRead: async sessionId => {
+        order.push(sessionId);
+      },
+    });
+
+    // Act
+    await subject.service.run({ force: false });
+
+    // Assert — the first reads of the sweep are the live ones.
+    should(order.slice(0, 2).toSorted()).eql(['live1', 'live2']);
+  });
+
   it('should say nothing about a finished ferret whose board cannot be read, and still say it for a live one', async () => {
     // Arrange — one live and one long-ended ferret, neither board readable.
     const subject = escalating({
