@@ -9,7 +9,7 @@
  * a failure has a cross and the word, and the same facts are in the table under the chart.
  */
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { formatDuration } from './format.ts';
+import { formatDuration, keepTogether } from './format.ts';
 import {
   type Axis,
   type BesideBar,
@@ -196,7 +196,10 @@ export function FlameChart(props: FlameChartProps) {
   const wantFocus = useRef(false);
   const zoomTo = useCallback(
     (next: ZoomTarget | undefined): void => {
-      wantFocus.current = true;
+      // only a zoom that really changes the view can take the bar that holds the focus away: no change, no hand-over
+      const changes =
+        next === undefined ? zoomed : Math.abs(next.view.lo - view.lo) > 1 || Math.abs(next.view.hi - view.hi) > 1;
+      wantFocus.current = changes;
       if (next === undefined) {
         onZoom(undefined);
         return;
@@ -210,7 +213,7 @@ export function FlameChart(props: FlameChartProps) {
       const middle = (next.view.lo + next.view.hi) / 2;
       onZoom({ ...next, view: { lo: middle - minSpan / 2, hi: middle + minSpan / 2 } });
     },
-    [onZoom, minSpan],
+    [onZoom, minSpan, zoomed, view],
   );
   const zoomFrame = (rect: Rect): void => {
     const target = targetOfRect(tree, rect);
@@ -278,7 +281,7 @@ export function FlameChart(props: FlameChartProps) {
     wantFocus.current = false;
     setFocusId(holder);
     setActive(holder);
-    root.querySelector<SVGElement>(`[data-frame="${CSS.escape(holder)}"]`)?.focus();
+    root.querySelector<SVGElement>(`[data-frame="${CSS.escape(holder)}"]`)?.focus({ preventScroll: true });
   }, [rects, focusId, tree]);
 
   const moveFocus = (to: string | undefined): void => {
@@ -517,20 +520,32 @@ export function FlameChart(props: FlameChartProps) {
             if (rect.folded === undefined) return null;
             const place = coordinates(rect);
             const along = down ? place.h : place.w;
-            if (along < 24 || place.h < 14) return null;
+            if (along < 14 || place.h < 14) return null;
+            const word = `+${String(rect.folded.ids.length)}`;
+            const y = place.y + Math.min(place.h / 2, 13);
             return (
-              <text
-                aria-hidden="true"
-                className="fy-fl-label"
-                dominantBaseline="central"
-                key={`n-${rect.id}`}
-                pointerEvents="none"
-                tabIndex={-1}
-                x={place.x + 5}
-                y={place.y + Math.min(place.h / 2, 13)}
-              >
-                {`+${String(rect.folded.ids.length)}`}
-              </text>
+              <g key={`n-${rect.id}`} pointerEvents="none">
+                {/* a plate in the bar's own colour: a cut mark may run behind the bar, but never through its words */}
+                <rect
+                  data-flame-label-plate=""
+                  fill={`color-mix(in srgb, ${kindTone(rect.folded.kind)} ${shades.get(rect.id) === 0 ? 55 : 42}%, var(--bg))`}
+                  height={14}
+                  rx={2}
+                  width={word.length * GLYPH_PX + 6}
+                  x={place.x + 2}
+                  y={y - 7}
+                />
+                <text
+                  aria-hidden="true"
+                  className="fy-fl-label"
+                  dominantBaseline="central"
+                  tabIndex={-1}
+                  x={place.x + 5}
+                  y={y}
+                >
+                  {word}
+                </text>
+              </g>
             );
           })}
         </svg>
@@ -559,11 +574,17 @@ export function FlameChart(props: FlameChartProps) {
         </p>
       ) : null}
       {axis.marks.length === 0 ? null : (
-        <ul className="fy-fl-marks tm-cap" data-flame-marks="">
-          {axis.marks.map(mark => (
-            <li key={`${String(mark.cut.from)}-${String(mark.cut.to)}`}>Marked: {cutWords(mark.cut)}</li>
-          ))}
-        </ul>
+        <details className="fy-fl-marks tm-cap" data-flame-marks="">
+          <summary>{String(axis.marks.length)} marked on the chart: where, and how long</summary>
+          <ul>
+            {axis.marks.map(mark => (
+              <li key={`${String(mark.cut.from)}-${String(mark.cut.to)}`}>
+                {formatAxis === undefined ? '' : `${formatAxis(mark.cut.from)}, `}
+                {keepTogether(cutWords(mark.cut))}
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
       {beside.length === 0 ? null : <Background bars={beside} scope={scope} />}
       <details
@@ -617,7 +638,8 @@ function Background({ bars, scope }: { readonly bars: readonly BesideBar[]; read
           <li data-failed={bar.failed ? '' : undefined} key={bar.id}>
             <span aria-hidden="true" className="fy-fl-sw" style={{ ['--c' as string]: KIND_TONE[bar.kind] }} />
             {bar.failed ? '✕ ' : ''}
-            {bar.name} · {KIND_WORD[bar.kind]} · {formatDuration(bar.to - bar.from)}
+            {bar.name} · {KIND_WORD[bar.kind]} · {bar.endKnown ? '' : 'at least '}
+            {keepTogether(formatDuration(bar.to - bar.from))}
             {bar.endKnown ? '' : ' · end not recorded'}
           </li>
         ))}

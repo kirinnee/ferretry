@@ -2,7 +2,7 @@
  * EVERY PAGE LOOKS RIGHT AT A PHONE'S WIDTH (owner point 8, 2026-11-17: "make sure all the mobile layout looks nice too"), in a
  * real browser over the REAL app: every shipped plugin's own app half and its own stylesheet (`fixtures/mobile-scene.tsx`),
  * on ONE fake machine (`fixtures/mobile-fake-daemon.ts`; no daemon, no network, every name and number made up). The scene is
- * served by `serve-scene.ts` over Vite, because the app loads its views with Vite's dynamic-import variables.
+ * served by the one bundle `build-scene.ts` makes (it expands the app's dynamic-import variables into literal imports).
  *
  * At 390px (and 360px, the narrowest phone worth drawing), light and dark, on each page the app has:
  *
@@ -28,8 +28,8 @@ const scene = new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathname;
 let browser: Browser;
 let origin = '';
 
-/** One scene server for the whole run (the shared helper starts it once and compiles the app before a case asks). */
-const sceneHost = visualScene({ entry: scene, server: true });
+/** The scene: the real app built once (cached by its inputs) and served by the shared helper. */
+const sceneHost = visualScene({ entry: scene });
 
 beforeAll(async () => {
   browser = await sharedChromium();

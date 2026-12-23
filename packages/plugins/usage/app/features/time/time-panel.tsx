@@ -26,7 +26,7 @@ import { useInsightsTimeZone } from '../../lib/insights-time-zone.ts';
 import type { UsageClient } from '../../shell.ts';
 import { useContextPanelVisible } from '../context/use-context.ts';
 import { usdText } from '../context/format.ts';
-import { clockStyle, clockText, formatDuration } from './format.ts';
+import { clockStyle, clockText, formatDuration, keepTogether } from './format.ts';
 import { CallsView } from './calls-view.tsx';
 import { type Filters, type FlameMode, isLeftOut, startFilters, withKind } from './flame-model.ts';
 import { PackView } from './pack-view.tsx';
@@ -378,7 +378,7 @@ export function TimePanel({
           ) : null}
           {notCounted === undefined ? null : (
             <p className="tm-cap" data-time-not-counted="">
-              {notCounted}{' '}
+              {keepTogether(notCounted)}{' '}
               <button
                 className="tm-link"
                 onClick={() => {

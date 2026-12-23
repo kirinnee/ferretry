@@ -4,6 +4,10 @@
  */
 
 /** `40 s`, `8.6 min`, `37 min`, `1 h 37 min`, `5 h`. Never `60 s` or `1 h 60 min`. */
+/** A duration is never broken across two lines: "1 h 10 min" holds a no-break space inside each part and between the parts. */
+export const keepTogether = (text: string): string =>
+  text.replace(/\d+(?:\.\d)? (?:h|min|s)\b(?: \d+ (?:min|s)\b)?/g, part => part.replaceAll(' ', '\u00a0'));
+
 export function formatDuration(ms: number): string {
   const whole = Math.max(0, Math.round(ms));
   const seconds = Math.round(whole / 1_000);

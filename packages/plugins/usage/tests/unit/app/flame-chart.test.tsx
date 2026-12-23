@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
+import { useState } from 'react';
 import { interact, mount, pressKey } from '@ferretry/app/testing';
 import { FlameChart, findRevealed, labelFor, leftOutSentence } from '../../../app/features/time/flame-chart.tsx';
 import {
@@ -311,5 +312,51 @@ describe('the Time page with the flame chart', () => {
     await interact(() => (view.container.querySelector('[data-flame-command="test"]') as HTMLInputElement).click());
     expect(has('Tests (bun)')).toBe(false);
     await view.unmount();
+  });
+});
+
+describe('the flame chart: a zoom that changes nothing', () => {
+  it('leaves the focus where it was, also when the chart is drawn again later', async () => {
+    const tree = buildInOrder(analysis.main, none, { from: 0, to: wall });
+    const ci = tree.frames.find(frame => frame.role === 'kind' && frame.kind === 'ci');
+    expect(ci).toBeDefined();
+    // the view IS this bar: a tap on it asks for the view that is already there
+    const view = { lo: (ci as { from: number }).from, hi: (ci as { to: number }).to };
+    let redraw: (next: FlameTree) => void = () => undefined;
+    const Harness = () => {
+      const [current, setCurrent] = useState(tree);
+      redraw = setCurrent;
+      return (
+        <FlameChart
+          crumbs={crumbsOfWindow(current, view)}
+          dimKind={null}
+          empty="Nothing to show."
+          minSpan={1_000}
+          onZoom={() => undefined}
+          range="Zoomed in"
+          reveal={undefined}
+          scope="the time shown"
+          title="A flame"
+          tree={current}
+          view={view}
+          zoomed
+        />
+      );
+    };
+    const mounted = await mount(<Harness />);
+    const bar = () =>
+      mounted.container.querySelector(`[data-frame="${CSS.escape((ci as { id: string }).id)}"]`) as Element;
+    const tapBar = async () => {
+      await interact(() => bar().dispatchEvent(new MouseEvent('click', { bubbles: true })));
+      await clock.wait(100);
+    };
+    await tapBar();
+    await tapBar();
+    await interact(() => (document.activeElement as HTMLElement | null)?.blur());
+    expect(mounted.container.contains(document.activeElement)).toBe(false);
+    await interact(() => redraw(buildInOrder(analysis.main, none, { from: 0, to: wall })));
+    await clock.wait(100);
+    expect(mounted.container.contains(document.activeElement)).toBe(false);
+    await mounted.unmount();
   });
 });
