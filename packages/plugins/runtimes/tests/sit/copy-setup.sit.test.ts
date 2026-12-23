@@ -100,6 +100,8 @@ describe('copying a setup to an empty computer (SIT)', () => {
         .toSorted();
     // Every part under its own name, the skill's own text with it, and nothing left behind.
     expect(await tree(to)).toEqual(expect.arrayContaining(await tree(from)));
+    // What is built in here already is used as it is, never written out as if a person had made it.
+    expect((await tree(to)).filter(file => /ferretry-(claude|codex)\.yaml$/.test(file))).toEqual([]);
     const skill = async (daemon: FreshDaemon) =>
       await readFile(path.join(daemon.home, 'state/skills/installed/tidy-notes/SKILL.md'), 'utf8');
     expect(await skill(to)).toBe(await skill(from));

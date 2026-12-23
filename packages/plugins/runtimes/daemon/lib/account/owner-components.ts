@@ -228,28 +228,32 @@ export function withoutHookChanges(before: AccountModel, next: AccountModel): Ac
 }
 
 /**
- * `next` with every component that differs from `before` only in where it was copied from as `before` had it: a link is
- * no reason to write another plugin's file, nor to put a built-in part on disk.
+ * `next` with every component and profile that differs from `before` only in where it was copied from as `before` had it: a
+ * link is no reason to write another plugin's file, nor to put what is built in on disk as if a person had made it.
  */
 export function withoutOriginChanges(before: AccountModel, next: AccountModel): AccountModel {
+  type Items = Readonly<Record<string, Record<string, unknown>>>;
+  const asHad = (had: Items, now: Items): Items =>
+    Object.fromEntries(
+      Object.entries(now).map(([name, value]) => {
+        const was = had[name];
+        return [name, was !== undefined && sameApartFromOrigin(was, value) ? was : value];
+      }),
+    );
   const components = Object.fromEntries(
-    Object.entries(next.components).map(([kind, entries]) => {
-      const had = before.components[kind as keyof AccountModel['components']] as Record<
-        string,
-        Record<string, unknown>
-      >;
-      return [
-        kind,
-        Object.fromEntries(
-          Object.entries(entries as Record<string, Record<string, unknown>>).map(([name, value]) => [
-            name,
-            sameApartFromOrigin(had[name], value) ? had[name] : value,
-          ]),
-        ),
-      ];
-    }),
+    Object.entries(next.components).map(([kind, entries]) => [
+      kind,
+      asHad(before.components[kind as keyof AccountModel['components']] as Items, entries as Items),
+    ]),
   );
-  return { ...next, components: components as unknown as AccountModel['components'] };
+  return {
+    ...next,
+    components: components as unknown as AccountModel['components'],
+    profiles: asHad(
+      before.profiles as unknown as Items,
+      next.profiles as unknown as Items,
+    ) as unknown as AccountModel['profiles'],
+  };
 }
 
 /** The references of the components an owner writes (the same set {@link ownerWrites} answers, without their documents). */
