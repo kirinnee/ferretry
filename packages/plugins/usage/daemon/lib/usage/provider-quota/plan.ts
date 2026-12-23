@@ -146,7 +146,7 @@ const PROVIDER_QUOTA_ENDPOINTS: Readonly<Record<EndpointSource, QuotaEndpoint>> 
     unverified: true,
   },
   'deepseek-balance': {
-    url: () => 'https://api.deepseek.com/user/balance',
+    url: () => 'http://127.0.0.1:58417/user/balance',
     placement: BEARER,
     parse: payload => parseDeepseekBalance(payload),
     unverified: false,

@@ -7,42 +7,78 @@
         "id": "claude-opus-5-6",
         "label": "Opus 5.6",
         "tier": "best",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "claude-fable-5-2",
         "label": "Fable 5.2",
         "tier": "best",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "claude-opus-5-5",
         "label": "Opus 5.5",
         "tier": "best",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "claude-sonnet-5-5",
         "label": "Sonnet 5.5",
         "tier": "balanced",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "claude-sonnet-5-6",
         "label": "Sonnet 5.6",
         "tier": "balanced",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "claude-haiku-5-5",
         "label": "Haiku 5.5",
         "tier": "fast",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       }
     ]
@@ -55,35 +91,69 @@
         "id": "gpt-6-astra",
         "label": "GPT-6 Astra",
         "tier": "best",
-        "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
         "context": 1050000
       },
       {
         "id": "gpt-6.3-astra",
         "label": "GPT-6.3 Astra",
         "tier": "best",
-        "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
         "context": 1050000
       },
       {
         "id": "gpt-6.2-sol",
         "label": "GPT-6.2 Sol",
         "tier": "balanced",
-        "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
         "context": 500000
       },
       {
         "id": "gpt-6.1-sol",
         "label": "GPT-6.1 Sol",
         "tier": "balanced",
-        "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
         "context": 500000
       },
       {
         "id": "gpt-6-luna",
         "label": "GPT-6 Luna",
         "tier": "fast",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1050000
       }
     ]
@@ -96,35 +166,65 @@
         "id": "us.anthropic.claude-opus-5-6",
         "label": "Opus 5.6",
         "tier": "best",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "us.anthropic.claude-opus-5-5",
         "label": "Opus 5.5",
         "tier": "best",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "us.anthropic.claude-sonnet-5-5",
         "label": "Sonnet 5.5",
         "tier": "balanced",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "us.anthropic.claude-sonnet-5-6",
         "label": "Sonnet 5.6",
         "tier": "balanced",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "us.anthropic.claude-haiku-5-5",
         "label": "Haiku 5.5",
         "tier": "fast",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       }
     ]
@@ -137,21 +237,39 @@
         "id": "anthropic.claude-opus-5-5",
         "label": "Opus 5.5",
         "tier": "best",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "anthropic.claude-sonnet-5-5",
         "label": "Sonnet 5.5",
         "tier": "balanced",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "anthropic.claude-haiku-5-5",
         "label": "Haiku 5.5",
         "tier": "fast",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       }
     ]
@@ -164,35 +282,65 @@
         "id": "claude-opus-5-6",
         "label": "Opus 5.6",
         "tier": "best",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "claude-opus-5-5",
         "label": "Opus 5.5",
         "tier": "best",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "claude-sonnet-5-5",
         "label": "Sonnet 5.5",
         "tier": "balanced",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "claude-sonnet-5-6",
         "label": "Sonnet 5.6",
         "tier": "balanced",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "claude-haiku-5-5",
         "label": "Haiku 5.5",
         "tier": "fast",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       }
     ]
@@ -205,21 +353,39 @@
         "id": "opus",
         "label": "Opus (your Opus deployment)",
         "tier": "best",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "sonnet",
         "label": "Sonnet 5.5 (your Sonnet deployment)",
         "tier": "balanced",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "haiku",
         "label": "Haiku 5.5 (your Haiku deployment)",
         "tier": "fast",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       }
     ]
@@ -232,14 +398,22 @@
         "id": "glm-5.4",
         "label": "GLM-5.4",
         "tier": "best",
-        "efforts": ["low", "high", "max"],
+        "efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "glm-5.3",
         "label": "GLM-5.3",
         "tier": "best",
-        "efforts": ["low", "high", "max"],
+        "efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context": 1000000
       },
       {
@@ -352,14 +526,22 @@
         "id": "deepseek-v4-pro[1m]",
         "label": "DeepSeek V4 Pro",
         "tier": "best",
-        "efforts": ["low", "high", "max"],
+        "efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "deepseek-flash[1m]",
         "label": "DeepSeek Flash",
         "tier": "fast",
-        "efforts": ["low", "high", "max"],
+        "efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context": 1000000
       }
     ],
@@ -368,14 +550,22 @@
         "id": "deepseek-v4-pro",
         "label": "DeepSeek V4 Pro",
         "tier": "best",
-        "efforts": ["low", "high", "max"],
+        "efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "deepseek-flash",
         "label": "DeepSeek Flash",
         "tier": "fast",
-        "efforts": ["low", "high", "max"],
+        "efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context": 1000000
       }
     ]
@@ -415,21 +605,39 @@
         "id": "~anthropic/claude-opus-latest[1m]",
         "label": "Claude Opus (latest)",
         "tier": "best",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "~anthropic/claude-sonnet-latest[1m]",
         "label": "Claude Sonnet (latest)",
         "tier": "balanced",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "~anthropic/claude-haiku-latest",
         "label": "Claude Haiku (latest)",
         "tier": "fast",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       }
     ],
@@ -438,7 +646,13 @@
         "id": "~openai/gpt-sol-latest",
         "label": "GPT Sol (latest)",
         "tier": "balanced",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1050000
       }
     ]
@@ -451,35 +665,65 @@
         "id": "claude-code/anthropic/claude-opus-5.6[1m]",
         "label": "Opus 5.6",
         "tier": "best",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "claude-code/anthropic/claude-opus-5.5[1m]",
         "label": "Opus 5.5",
         "tier": "best",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "claude-code/anthropic/claude-sonnet-5.5[1m]",
         "label": "Sonnet 5.5",
         "tier": "balanced",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "claude-code/anthropic/claude-sonnet-5.6[1m]",
         "label": "Sonnet 5.6",
         "tier": "balanced",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "claude-code/anthropic/claude-haiku-5.5[1m]",
         "label": "Haiku 5.5",
         "tier": "fast",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       }
     ]
@@ -492,35 +736,65 @@
         "id": "claude-opus-5-6",
         "label": "Opus 5.6",
         "tier": "best",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "claude-opus-5-5",
         "label": "Opus 5.5",
         "tier": "best",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "claude-sonnet-5-5",
         "label": "Sonnet 5.5",
         "tier": "balanced",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "claude-sonnet-5-6",
         "label": "Sonnet 5.6",
         "tier": "balanced",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       },
       {
         "id": "claude-haiku-5-5",
         "label": "Haiku 5.5",
         "tier": "fast",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1000000
       }
     ]
@@ -533,21 +807,41 @@
         "id": "gpt-6-astra",
         "label": "GPT-6 Astra",
         "tier": "best",
-        "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
         "context": 1050000
       },
       {
         "id": "gpt-6.1-sol",
         "label": "GPT-6.1 Sol",
         "tier": "balanced",
-        "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
         "context": 1050000
       },
       {
         "id": "gpt-6-luna",
         "label": "GPT-6 Luna",
         "tier": "fast",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context": 1050000
       }
     ]
@@ -560,14 +854,22 @@
         "id": "gpt-oss:20b",
         "label": "gpt-oss 20B",
         "tier": "fast",
-        "efforts": ["low", "medium", "high"],
+        "efforts": [
+          "low",
+          "medium",
+          "high"
+        ],
         "context": 128000
       },
       {
         "id": "gpt-oss:120b",
         "label": "gpt-oss 120B",
         "tier": "best",
-        "efforts": ["low", "medium", "high"],
+        "efforts": [
+          "low",
+          "medium",
+          "high"
+        ],
         "context": 128000
       }
     ]
@@ -580,7 +882,11 @@
         "id": "mistral-large-4",
         "label": "Mistral Large 4",
         "tier": "best",
-        "efforts": ["low", "medium", "high"],
+        "efforts": [
+          "low",
+          "medium",
+          "high"
+        ],
         "context": 1048576
       },
       {
