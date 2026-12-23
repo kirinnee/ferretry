@@ -72,13 +72,17 @@ export function eventsHeard(daemon: string, ferret: string): number {
   return ledger(daemon, ferret).heard;
 }
 
-/** The daemon said a ferret opened this page (a wake-up): it is new until a later list settles it, or its tab is shown. */
-export function noteOpened(daemon: string, ferret: string, page: string): void {
+/**
+ * The daemon said a ferret opened this page (a wake-up): it is new until a later list settles it, or its tab is shown. True when
+ * the page is now new; false for one this screen has already shown (the row must not be marked for it).
+ */
+export function noteOpened(daemon: string, ferret: string, page: string): boolean {
   const held = ledger(daemon, ferret);
   held.heard += 1;
-  if (held.seen.has(page)) return;
+  if (held.seen.has(page)) return false;
   held.pending.set(page, held.heard);
   settle(held);
+  return true;
 }
 
 /**

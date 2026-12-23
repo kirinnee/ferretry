@@ -30,11 +30,13 @@ export function pageAnnouncements(
     announce({ daemon, ferret: event.ferret, panel: BROWSER_PANEL, page: event.page });
   return event => {
     if (event.change === 'opened') {
-      noteOpened(daemon, event.ferret, event.page);
+      const fresh = noteOpened(daemon, event.ferret, event.page);
       if (asks.opened(event.ferret, event.page)) {
         loud(event);
         return;
       }
+      // A page this screen has already shown is not new: marking the row for it would leave a mark nothing can clear.
+      if (!fresh) return;
       announce({ daemon, ferret: event.ferret, panel: BROWSER_PANEL, page: event.page, quiet: true });
       return;
     }

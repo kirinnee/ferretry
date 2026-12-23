@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { PanelRevealEvent } from '@ferretry/app';
 import { askOnOpen } from '../../../app/lib/ask-on-open.ts';
 import { pageAnnouncements } from '../../../app/lib/page-announcements.ts';
+import { noteSeen } from '../../../app/lib/unseen-pages.ts';
 
 /** What the app says for each thing the daemon says, as the real listener decides it. Each test has a ferret of its own: the ledger lives for the app session. */
 const heard = (ferretOf: string) => {
@@ -62,5 +63,20 @@ describe('what the app says when a ferret’s page changes', () => {
     send('closed', 'p2');
     send('closed', 'never');
     expect(said).toEqual([]);
+  });
+
+  test('a late or repeated opened for a page the person already looked at announces nothing (the row is not marked for it)', () => {
+    const { said, send } = heard('shown-1');
+    noteSeen('d1', 'shown-1', 'p1');
+    send('opened', 'p1');
+    expect(said).toEqual([]);
+  });
+
+  test('a page already shown that is then asked about on open still comes to the front', () => {
+    const { said, send } = heard('shown-2');
+    noteSeen('d1', 'shown-2', 'p1');
+    send('asked', 'p1');
+    send('opened', 'p1');
+    expect(said).toEqual([{ daemon: 'd1', ferret: 'shown-2', panel: 'browsers.browser', page: 'p1' }]);
   });
 });
