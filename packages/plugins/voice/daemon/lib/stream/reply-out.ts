@@ -39,6 +39,12 @@ const LINE_QUEUE_FULL = 'queue_full';
 const LINE_SLOW = 'reply_voice_slow';
 /** How long a stream waits for the reply voice to load before it gives up on it. Cold loads measure 1.7 to 3 s; this is about 7 times that. */
 const WARM_DEADLINE_MS = 20_000;
+/**
+ * How long a voice that is still ending is waited for before that load begins: up to 8 s to free its model and 15 s for its host to close.
+ * A limit of its own, so a slow end never eats the seconds of a healthy load and leaves the whole call to the device's voice. The lines that
+ * wait meanwhile still go to the device after {@link WARM_DEADLINE_MS}: nobody waits longer for a line than before.
+ */
+const FREE_DEADLINE_MS = 25_000;
 /** The lines whose first sound went down that the voice still remembers as heard; the machine holds fewer than this waiting. */
 const BEGAN_MAX = 64;
 
@@ -351,14 +357,26 @@ export class ReplyOut {
       return !this.host.ended();
     };
     // A load that never answers must not leave the stream on "loading" for ever: the lines waiting go to the device.
-    const cancel = this.host.clock.after(milliseconds(WARM_DEADLINE_MS), () => {
+    const giveUp = (): void => {
       if (!settle('timeout', LINE_SLOW)) return;
       this.replyState = 'absent';
       this.failQueued(LINE_SLOW);
-    });
+    };
+    const freeing = [
+      this.host.clock.after(milliseconds(WARM_DEADLINE_MS), () => this.failQueued(LINE_SLOW)),
+      this.host.clock.after(milliseconds(FREE_DEADLINE_MS), giveUp),
+    ];
+    let cancel = (): void => {
+      for (const stop of freeing) stop();
+    };
     void (async () => {
       try {
         if ((await reply.view()).state !== 'ready') throw new Error('not installed');
+        await reply.freed?.();
+        if (settled) return;
+        cancel();
+        if (this.host.ended()) return; // the call is over: no voice is loaded for nobody
+        cancel = this.host.clock.after(milliseconds(WARM_DEADLINE_MS), giveUp);
         await reply.warm();
         if (!settle('ready')) return;
         this.replyState = 'ready';
