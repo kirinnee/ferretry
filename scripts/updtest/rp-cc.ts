@@ -23,7 +23,7 @@ const KEY = `made-up-key-${crypto.randomUUID()}`;
 const NSLEEP = Number(process.env.UT_NSLEEP ?? '8');
 
 // ---------------- the made-up model server
-type Req = { tools?: number; tool?: string; at: number; nested: boolean; k: number; kind: string; n: number; first: string; prompt: string; stream: boolean };
+type Req = { rules?: string; tools?: number; tool?: string; at: number; nested: boolean; k: number; kind: string; n: number; first: string; prompt: string; stream: boolean };
 const reqs: Req[] = [];
 const flatText = (c: unknown): string => (typeof c === 'string' ? c : Array.isArray(c) ? c.map(b => (b?.type === 'text' ? String(b.text) : '')).join('\n') : '');
 const hasToolResult = (c: unknown): boolean => Array.isArray(c) && c.some(b => b?.type === 'tool_result');
@@ -58,7 +58,7 @@ const server = Bun.serve({
     else if (/NEST/.test(prompt)) { kind = 'NEST'; if (k === 0) command = 'echo "NEST-BEFORE $(date +%T) claude=$(command -v claude)"; claude -p "say hi" < /dev/null 2>&1 | head -5; echo "NEST-AFTER $(date +%T)"'; else if (k <= NSLEEP) command = 'sleep 4'; }
     else if (/PERM (\w+)/.test(prompt)) { kind = 'PERM'; if (k === 0) command = `echo ran >> ${process.env.UT_ROOT}/marker-${/PERM (\w+)/.exec(prompt)?.[1]}`; }
     else if (/SLOW(\d+)/.test(prompt)) { kind = 'SLOW'; if (k < Number(/SLOW(\d+)/.exec(prompt)?.[1])) command = 'sleep 4'; }
-    reqs.push({ at: Date.now(), nested, k, kind, n: msgs.length, first: firstText.slice(0, 30), prompt: prompt.slice(-60), stream, tools: body.tools?.length ?? 0, tool: k >= 1 ? JSON.stringify(msgs[msgs.length - 1]?.content ?? '').slice(0, 400) : '' });
+    reqs.push({ at: Date.now(), nested, k, kind, n: msgs.length, first: firstText.slice(0, 30), prompt: prompt.slice(-60), stream, rules: ['first words', 'SECOND words', 'CODEXONLY-RULE'].map(w => w + ' x' + (text.split(w).length - 1)).join(', '), tools: body.tools?.length ?? 0, tool: k >= 1 ? JSON.stringify(msgs[msgs.length - 1]?.content ?? '').slice(0, 400) : '' });
     const ev: [string, unknown][] = [['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }]];
     if (command !== '') ev.push(['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: `toolu_${Date.now()}_${k}`, name: 'Bash', input: {} } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ command, description: 'rig work', timeout: 120000 }) } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 5 } }]);
     else ev.push(['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: reply } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 5 } }]);
@@ -564,6 +564,45 @@ if (ROWS.includes('r4')) {
   for (const b of burners) b.kill();
   { const tm = readdirSync('/proc').filter(n => /^\d+$/.test(n)).filter(pid => { try { return readFileSync('/proc/' + pid + '/comm', 'utf8').trim() === 'tmux: server' && readFileSync('/proc/' + pid + '/environ', 'utf8').split('\0').includes('FY_HOME=' + HOME); } catch { return false; } }); out('  tmux servers of this home at the end: ' + tm.length + ' (pids ' + tm.join(',') + '); sessions: ' + sockPanes().length + ' panes over ' + new Set(sockPanes().map(p => p.sock)).size + ' socket(s)'); }
   for (const kind of ['quiet', 'busy'] as const) { const r = res[kind] as (typeof res)['quiet']; const sorted = [...r.secs].sort((a, b) => a - b); out('  SUMMARY ' + kind + ': ' + r.total + ' starts; replied ' + r.replied + '; first message asked exactly once ' + r.once + '; question in the pane ' + r.question + '; reported ' + r.reported + '; seconds to reply min ' + (sorted[0] ?? 0).toFixed(1) + ' median ' + (sorted[Math.floor(sorted.length / 2)] ?? 0).toFixed(1) + ' max ' + (sorted[sorted.length - 1] ?? 0).toFixed(1)); }
+}
+
+
+// ================= v3: profile rules (4548): a runtime's profile names instruction items; each rule reaches the program ONCE (start, Restart CLI, resume, helper)
+if (ROWS.includes('v3')) {
+  out('\n=== ROW V3: profile rules reach Claude Code once (CLAUDE.md of the ferret home + what the model server received)');
+  if (proxy === undefined) await settle();
+  const cfg = async (path: string, text: string): Promise<string> => {
+    const cur = await call('GET', '/v1/config/file?path=' + path);
+    const put = await call('PUT', '/v1/config/file', { path, text, etag: cur.json?.etag ?? '' });
+    const etag = put.json?.pending?.etag ?? (put.json?.outcome === 'held' ? put.json.etag : undefined);
+    const c = await call('POST', '/v1/config/confirm', etag === undefined ? {} : { path, etag }).catch(() => undefined);
+    return path + ': PUT ' + put.status + (etag === undefined ? '' : ' held->confirm ' + (c?.status ?? 'none'));
+  };
+  const y = (t: string, extra = ''): string => extra + 'text: ' + JSON.stringify(t) + '\n';
+  const V1 = 'PERSON-RULE-A first words END-A'; const V2 = 'PERSON-RULE-A SECOND words END-A';
+  out('  ' + await cfg('instructions/rule-a.yaml', y(V1)));
+  out('  ' + await cfg('instructions/rule-c.yaml', y(V1)) + ' (same text as rule-a: must stand once)');
+  out('  ' + await cfg('instructions/rule-b.yaml', y('PERSON-RULE-B CODEXONLY-RULE answer in rhymes', 'harness: codex\n')) + ' (Codex-only item: must NOT reach Claude)');
+  out('  ' + await cfg('profiles/rp3.yaml', 'contents:\n  - instructions/rule-a\n  - instructions/rule-b\n  - instructions/rule-c\n'));
+  out('  ' + await cfg('runtimes/cc-rules.yaml', 'login: cc-env\nprofile: rp3\n'));
+  await sleep(3000);
+  out('  runtimes: ' + fy(TREE, ['runtime', 'ls']).out.replace(/\s+/g, ' ').slice(0, 260));
+  const memFile = (id: string): string => join(HOME, 'state/claude-code/agent-homes', id, 'CLAUDE.md');
+  const mem = (id: string): string => (existsSync(memFile(id)) ? readFileSync(memFile(id), 'utf8') : '');
+  const show = (label: string, id: string): void => { const m = mem(id); const lastMain = [...reqs].reverse().find(r => (r.tools ?? 0) > 0 && !r.nested); out('  [' + label + '] CLAUDE.md of the ferret home (' + m.length + ' bytes): first-words x' + countIn(m, 'first words') + ', SECOND-words x' + countIn(m, 'SECOND words') + ', Codex-only item x' + countIn(m, 'CODEXONLY-RULE') + '; rule-a title/lines mentioning "rules": ' + m.split('\n').filter(l => /rules-missing|PERSON-RULE/.test(l)).length + '; the model server\'s latest main request: ' + (lastMain?.rules ?? 'none')); };
+  const id = await startCC('V3', 'MK-V3a hi', 'cc-rules'); out('  ferret ' + id + ' on runtime cc-rules; reply: ' + await waitReply(id, 'MK-V3a', 60));
+  show('start', id);
+  out('  ' + await cfg('instructions/rule-a.yaml', y(V2)) + '; ' + await cfg('instructions/rule-c.yaml', y(V2)) + ' (words edited while the ferret runs)');
+  await sleep(2000); out('  ' + send(id, 'MK-V3b second')); await waitReply(id, 'MK-V3b', 60); show('running ferret after the edit, no restart (expect still the FIRST words)', id);
+  const rs = fy(TREE, ['restart', id]); out('  Restart CLI -> ' + rs.code + ' ' + (rs.out + rs.err).replace(/\s+/g, ' ').slice(0, 100)); await sleep(20000);
+  out('  ' + send(id, 'MK-V3c third')); await waitReply(id, 'MK-V3c', 60); show('after Restart CLI (expect SECOND x1, first x0)', id);
+  fy(TREE, ['stop', id]); await sleep(5000); const rsm = fy(TREE, ['resume', id]); out('  stop then resume -> ' + rsm.code); await sleep(15000);
+  out('  ' + send(id, 'MK-V3d fourth')); await waitReply(id, 'MK-V3d', 60); show('after stop + resume', id);
+  const h1 = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', mode: 'auto', runtime: 'cc-rules', name: 'V3-helper', prompt: 'MK-V3h hi', parent: id });
+  out('  helper on the same runtime (POST /v1/ferrets with parent=' + id.slice(-6) + ') -> HTTP ' + h1.status + ' ' + (h1.status >= 300 ? h1.text.slice(0, 160) : ''));
+  if (h1.status < 300) { await waitReply(String(h1.json?.id), 'MK-V3h', 60); show('helper on cc-rules', String(h1.json?.id)); }
+  const plain = await startCC('V3-plain', 'MK-V3p hi', 'cc-env'); await waitReply(plain, 'MK-V3p', 60); show('runtime cc-env (its profile names no rule)', plain);
+  out('  what a ferret on a runtime without these rules says about it: CLAUDE.md lines naming profile/rules: ' + JSON.stringify(mem(plain).split('\n').filter(l => /profile|rules/i.test(l)).slice(0, 4).map(l => l.slice(0, 140))));
 }
 
 out('\nRP-CC DONE');
