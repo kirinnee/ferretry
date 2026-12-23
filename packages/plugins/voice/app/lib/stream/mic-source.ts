@@ -39,12 +39,12 @@ export interface MicEnvironment {
   chromium?(): boolean;
   /** The one-browser switch (`localStorage['fy-voice-reader']`): `script`, `worklet` or nothing. */
   readerSwitch?(): string | undefined;
-  /** One line to the page's console. */
+  /** One line to the page's log (which reader this call uses, and why). */
   log?(line: string): void;
 }
 
 /** One block of the microphone as the worklet posts it: 2048 samples, and the audio time at which the block ENDED. */
-export interface MicWorkletBlock {
+interface MicWorkletBlock {
   readonly samples: Float32Array;
   readonly end: number;
 }
@@ -59,7 +59,7 @@ export interface MicWorkletNode extends AudioNode {
  * (`worker/mic-worklet.ts`), `'script'` is the ScriptProcessor this file always had. Set to `'script'`, the app is as before. One
  * browser can be switched without a new version: `localStorage['fy-voice-reader'] = 'script' | 'worklet'`.
  */
-export const MIC_READER: 'worklet' | 'script' = 'worklet';
+const MIC_READER: 'worklet' | 'script' = 'worklet';
 
 /** The block length both readers use (samples): `echo-reference.ts` counts back two of them from a block's playback time. */
 const BLOCK = 2048;
@@ -81,8 +81,11 @@ const TIME_EPS = 1e-6;
 
 /** Where the build put the worklet's script; the page's entry (`app/index.ts`) gives a loader for `mic-worklet-assets.ts`. */
 let workletUrlLoader: (() => Promise<string>) | undefined;
-export const provideMicWorklet = (load: (() => Promise<string>) | undefined): void => {
+/** Where the page writes the one line that names the reader (the page's entry gives its console: this folder writes to none). */
+let readerLog: ((line: string) => void) | undefined;
+export const provideMicWorklet = (load: (() => Promise<string>) | undefined, log?: (line: string) => void): void => {
   workletUrlLoader = load;
+  readerLog = log;
 };
 
 /** A hidden page whose microphone has delivered no samples for this long is paused (V-11). */
@@ -198,7 +201,7 @@ export function browserMic(
   let stalePaused = false;
   let scriptNode: ScriptProcessorNode | undefined;
   let workletNode: MicWorkletNode | undefined;
-  /** Set by `start`: leaves the worklet for today's reader, with the reason for the console. */
+  /** Set by `start`: leaves the worklet for today's reader, with the reason for the log. */
   let fallbackToScript: (why: string) => void = ignore;
   /**
    * PAUSED, NOT ENDED (V-11). The system took the capture (the track went `mute` or `ended`), or the page is hidden and no sample
@@ -584,23 +587,23 @@ export function browserMic(
         gone.disconnect();
         reset();
         wireScript();
-        (environment.log ?? defaultLog)(`voice microphone reader: script (${why})`);
+        (environment.log ?? ignoreLine)(`voice microphone reader: script (${why})`);
       };
       let gotBlock = false;
       const startedAt = environment.now();
       const wantsWorklet = await chooseWorklet(environment, captureContext);
       if (wanted !== generation) {
         opened.close();
-        for (const track of granted.getTracks()) track.stop();
+        for (const track of stream?.getTracks() ?? []) track.stop();
         void captureContext.close();
         return;
       }
       if (wantsWorklet.kind === 'worklet') {
         wireWorklet(wantsWorklet.node);
-        (environment.log ?? defaultLog)('voice microphone reader: worklet');
+        (environment.log ?? ignoreLine)('voice microphone reader: worklet');
       } else {
         wireScript();
-        (environment.log ?? defaultLog)(`voice microphone reader: script (${wantsWorklet.why})`);
+        (environment.log ?? ignoreLine)(`voice microphone reader: script (${wantsWorklet.why})`);
       }
       report = onState ?? ignore;
       paused = false;
@@ -655,7 +658,7 @@ export function browserMic(
   };
 }
 
-const defaultLog = (line: string): void => console.info(line);
+const ignoreLine = (line: string): void => readerLog?.(line);
 
 /** Which reader this call uses, and (for the worklet) its node, loaded: or why today's. */
 async function chooseWorklet(
@@ -725,7 +728,6 @@ function browserEnvironment(): MicEnvironment {
         return undefined;
       }
     },
-    log: line => console.info(line),
     getUserMedia: async constraints => await navigator.mediaDevices.getUserMedia(constraints),
     createContext: sampleRate => new AudioContext({ sampleRate }),
     permission: async () => {

@@ -37,7 +37,10 @@ for (const [name, original] of [
   };
 
 // The same one line `app/index.ts` gives (the page's real loader of the hashed module).
-provideMicWorklet(async () => (await import('../../../app/mic-worklet-assets.ts')).micWorkletUrl);
+provideMicWorklet(
+  async () => (await import('../../../app/mic-worklet-assets.ts')).micWorkletUrl,
+  line => console.info(line),
+);
 
 // The refused forms, through the page's own policy: anything but the app's own hashed worklet is refused.
 for (const url of [

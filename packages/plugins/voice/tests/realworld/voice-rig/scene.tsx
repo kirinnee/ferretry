@@ -57,7 +57,10 @@ const listener: Promise<PacketDecoder> = createPacketDecoder();
 const cfg = (globalThis as unknown as { __cfg: Cfg }).__cfg;
 // The shipped reader switch, and where the build would have put the worklet (the rig serves it under the allowed name).
 if (cfg.reader !== undefined) localStorage.setItem('fy-voice-reader', cfg.reader);
-provideMicWorklet(async () => '/assets/mic-worklet-rig.js');
+provideMicWorklet(
+  async () => '/assets/mic-worklet-rig.js',
+  line => console.info(line),
+);
 /** A busy page: from the first unit it sends, the main thread is held `hold.ms` every `hold.everyMs`. */
 let holding = false;
 const holdPage = (): void => {

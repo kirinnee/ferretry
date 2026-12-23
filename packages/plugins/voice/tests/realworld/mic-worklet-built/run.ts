@@ -35,7 +35,9 @@ async function realHeaders(): Promise<Record<string, string>> {
 export async function main(): Promise<void> {
   const out = await mkdtemp(join(tmpdir(), 'ferretry-mic-built-'));
   // Vite is the app package's own dependency: resolved from there, as its build does.
-  const { build } = (await import(Bun.resolveSync('vite', app))) as typeof import('vite');
+  const { build } = (await import(Bun.resolveSync('vite', app))) as {
+    build(config: Record<string, unknown>): Promise<unknown>;
+  };
   const config = (await import(join(app, 'vite.config.ts'))).default;
   await build({
     // The app's own build settings for what this page needs (worker format and plugins, aliases, define, target); not its page plugins:

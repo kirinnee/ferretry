@@ -44,7 +44,10 @@ const voiceApp = implementApp(manifest, {
     // The WebAssembly Opus worker's built URL, read only when a browser without WebCodecs Opus needs it.
     provideOpusWorker(async () => (await import('./opus-assets.ts')).opusWorkerUrl);
     // The microphone's AudioWorklet script's built URL, read only when voice mode opens the microphone in Chrome or Edge.
-    provideMicWorklet(async () => (await import('./mic-worklet-assets.ts')).micWorkletUrl);
+    provideMicWorklet(
+      async () => (await import('./mic-worklet-assets.ts')).micWorkletUrl,
+      line => console.info(line),
+    );
     return {
       settings: {
         voice: VoiceTab,
