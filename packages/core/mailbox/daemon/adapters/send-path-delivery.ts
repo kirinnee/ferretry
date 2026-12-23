@@ -222,6 +222,9 @@ export class SendPathDeliveryView {
     const pane = await this.terminal.observe(id);
     // Asked only of a pane that is at work (an idle prompt is a plain submit whatever the harness); a seam that cannot say is no.
     const sendsNow = pane.activeWork ? await this.terminal.sendsNow?.(id).catch(() => false) : false;
-    return { target, pane, launching: this.gate.launching(id), ...(sendsNow === true ? { sendsNow: true } : {}) };
+    // A ferret still STARTING has no pane yet (its start may even be waiting in the start line), so a message sent to it
+    // is held until it can take it: typed now it would be refused as "no live agent to type into" and fail for good.
+    const launching = target.status === 'starting' || this.gate.launching(id);
+    return { target, pane, launching, ...(sendsNow === true ? { sendsNow: true } : {}) };
   }
 }
