@@ -53,6 +53,10 @@ export const CARRIED_SIGNATURE_PREFIX = 'carried-from-4:';
  * cache-write split, a transcript cut at 8 MiB). It is read again, newest first, and until it is it is shown as "not counted
  * again yet", never as a right number. Nothing is stored beside the signature: a stamp in a value that already exists is not a
  * shape change, so no table, column or schema version moves and no row is dropped.
+ *
+ * WHOEVER CORRECTS THE COUNTING RAISES THIS NUMBER. A proven row of the current rules is never replaced by a read that finds fewer
+ * tokens (a ferret's spend never falls); only a new version lets a row counted too high shrink. Without it a row counted wrongly
+ * under this version stands for ever.
  */
 export const INDEX_ROWS_RULES_VERSION = 2;
 

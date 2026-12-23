@@ -308,3 +308,26 @@ test('a tool that reports 3 turns is not stored as one turn: the ferret’s own 
     await w.h.stop();
   }
 }, 120_000);
+
+test('fewer tokens never win, whatever the end time: a cut transcript with the end time moved keeps the larger row and says at least', async () => {
+  const w = await world(B);
+  try {
+    put(w, 'f0', enc([human(0), ...batch(0, 20, T0 - 3_600_000)]));
+    await w.ticks(5);
+    await stop(w, 'f0');
+    await ingest(w);
+    const exact = await rowOf(w, 'f0');
+    expect(exact.atLeast).not.toBe(true);
+    // Cut to 5 requests, the session ended later (its end time moved), and a price edit sends the row to be read again.
+    put(w, 'f0', enc([human(0), ...batch(0, 5, T0 - 3_600_000)]));
+    await w.clock.advance(7_200_000);
+    await setF(w, 'f0', { state: 'stopped', stateAt: instantFromEpochMs(w.clock.nowMs()) });
+    w.logins.setModelPrices(price(2));
+    await ingest(w);
+    const after = await rowOf(w, 'f0');
+    expect(after.tok).toBe(exact.tok);
+    expect(after.atLeast).toBe(true);
+  } finally {
+    await w.h.stop();
+  }
+}, 120_000);

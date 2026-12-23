@@ -293,6 +293,8 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
    * is gone or cannot be read now). Memory only: a daemon that restarts finds them again on its first pass, which is refused again.
    */
   private readonly keptOld = new Set<string>();
+  /** Kept rows whose session ended LATER than the stored row says: what it spent after is not in it, so it says "at least". */
+  private readonly keptMoved = new Set<string>();
   /**
    * An ingest pass asked for and not yet started. A second ask while one is waiting joins it instead
    * of queueing another: the waiting pass will read everything the second would have, and a timer that
@@ -435,7 +437,8 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         .rows()
         .map(row => withCostEvidence(row, this.catalog, now))
         // A row that keeps its old figures because its conversation cannot be read now says so, never as a current figure.
-        .map(row => (this.keptOld.has(row.id) ? { ...row, keepsOldPrice: true } : row)),
+        .map(row => (this.keptOld.has(row.id) ? { ...row, keepsOldPrice: true } : row))
+        .map(row => (this.keptMoved.has(row.id) ? { ...row, atLeast: true } : row)),
       status: {
         schemaVersion: status.schemaVersion,
         sessions: status.sessions,
@@ -570,7 +573,10 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     for (const id of kept) live.add(id);
     this.admitted = live;
     if (forgotten.length > 0) this.parts.store.forget(forgotten);
-    for (const id of forgotten) this.keptOld.delete(id);
+    for (const id of forgotten) {
+      this.keptOld.delete(id);
+      this.keptMoved.delete(id);
+    }
 
     // A floor made at a record that was not whole (a last line still being written) is read again, every FLOOR_RETRY_MS, a few times.
     const retryAt = this.pausedFloors.size > 0 ? passNowMs() : 0;
@@ -582,7 +588,11 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     });
     // A row that is no longer stale (its price went back, its session ran again) keeps nothing.
     const staleIds = new Set(stale.map(entry => entry.session.id));
-    for (const id of this.keptOld) if (!staleIds.has(id)) this.keptOld.delete(id);
+    for (const id of this.keptOld)
+      if (!staleIds.has(id)) {
+        this.keptOld.delete(id);
+        this.keptMoved.delete(id);
+      }
     // Read only when something could be deferred, so a pass with nothing stale reads the clock once.
     const nowMs = stale.length === 0 ? 0 : passNowMs();
     const pending = stale.filter(entry => {
@@ -620,8 +630,8 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         const entry = due[start + index];
         // A stored row WITH figures (a proven total, or one carried over from schema 4) is the only evidence left of what that session
         // spent: a read that is refused (a price edit sent it to be read again and Claude has cleaned its transcript up, a harness that
-        // is not loaded yet) leaves it exactly as it is, whatever its signature; and a read of the same session (same end time) that
-        // finds FEWER tokens does not replace a proven row of the CURRENT rules either (the transcript was cut or replaced: what was
+        // is not loaded yet) leaves it exactly as it is, whatever its signature; and a read of the same session that finds FEWER tokens
+        // (whatever its end time) does not replace a proven row of the CURRENT rules either (the transcript was cut or replaced: what was
         // counted stays whole, never silently shrunk; old-way rows may rightly shrink). Only a read that succeeds with at least as much
         // replaces it. ONE rule: the row keeps its figures and its price, and says so (`keepsOldPrice`).
         const marker = entry === undefined ? undefined : stored.get(entry.session.id);
@@ -630,7 +640,6 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
           marker.hasUsage &&
           isCurrentRulesSignature(marker.signature) &&
           result.row.usageRefusal === null &&
-          marker.finishedAt === result.row.finishedAt &&
           typeof marker.tokens === 'number' &&
           (result.row.raw.tokens ?? 0) < marker.tokens;
         const kept = entry !== undefined && (shrank || (result.row.usageRefusal !== null && marker?.hasUsage === true));
@@ -638,6 +647,10 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         if (entry !== undefined) {
           if (kept) this.keptOld.add(entry.session.id);
           else this.keptOld.delete(entry.session.id);
+          // A ferret's spend never falls, whatever its end time: the larger row stands. When the end time MOVED, the row cannot hold
+          // what was spent since, so it says "at least".
+          if (shrank && marker?.finishedAt !== result.row.finishedAt) this.keptMoved.add(entry.session.id);
+          else this.keptMoved.delete(entry.session.id);
         }
         if (result.row.usageRefusal !== null && !kept) usageRefused += 1;
         // A read that succeeds replaces the row WHOLE: tokens and dollars are one reading (a carried row's old dollars beside
