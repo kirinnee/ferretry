@@ -55,3 +55,110 @@ export function expressMachine(
   };
   return { client: client as unknown as PluginClient, calls, logins, secrets };
 }
+
+type Hello = 'ok' | 'reported' | 'error' | 'stopped';
+const TOOL = { harness: 'claude-code', label: 'Claude Code' };
+const runtime = (name: string, available = true) => ({
+  name,
+  wrapper: `/bin/${name}`,
+  harness: 'claude-code',
+  credential: { id: name },
+  launch: { available },
+});
+
+/** The same made-up machine once a login is there: a tool to install, one runtime, projects and a first ferret that answers. */
+export function helloMachine({
+  hello = 'ok',
+  defaultRuntime = null,
+  others = [],
+  folderTaken = false,
+}: {
+  readonly hello?: Hello;
+  readonly defaultRuntime?: string | null;
+  readonly others?: readonly { readonly name: string; readonly available: boolean }[];
+  readonly folderTaken?: boolean;
+} = {}) {
+  const starts: { body: unknown; requestId: string | undefined }[] = [];
+  const defaults: unknown[] = [];
+  const machine = expressMachine('ok');
+  let installed = false;
+  const words = {
+    ok: [
+      { kind: 'user', text: 'hello' },
+      { kind: 'assistant-text', text: 'I will look first.' },
+      { kind: 'assistant-text', text: 'Hello! What should we build?' },
+    ],
+    reported: [{ kind: 'assistant-text', text: 'API Error: 402 Insufficient Balance' }],
+    error: [{ kind: 'error', text: 'the request was refused' }],
+    stopped: [],
+  }[hello];
+  const client = {
+    subscribe: () => () => undefined,
+    call: async (
+      route: string,
+      init: { params?: Record<string, string>; body?: unknown; headers?: Record<string, string> } = {},
+    ): Promise<unknown> => {
+      switch (route) {
+        case 'GET /v1/runtimes/setup/scan':
+          return {
+            machine: 'studio',
+            format: 'present',
+            tools: [
+              installed
+                ? { ...TOOL, installed }
+                : { ...TOOL, installed, install: { kind: 'runnable', command: 'the official release', pinned: true } },
+            ],
+            harnesses: [],
+            runtimes: [],
+            updates: [],
+            duplicates: [],
+            notes: [],
+            importing: { available: true },
+          };
+        case 'POST /v1/runtimes/machine/tools/install':
+          installed = true;
+          return { outcomes: [{ harness: 'claude-code', outcome: 'installed', command: 'x', output: [] }] };
+        case 'GET /v1/runtimes':
+          return { runtimes: [runtime('deepseek'), ...others.map(other => runtime(other.name, other.available))] };
+        case 'GET /v1/runtimes/machine':
+          return {
+            name: 'studio',
+            format: 'present',
+            setUp: true,
+            defaultRuntime,
+            agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
+            browserPorts: 'random',
+            browserFirewallFailure: 'warn',
+            autoResume: true,
+            lastAutoResume: null,
+            tools: [],
+            runtimeCount: 1,
+            runningSessions: 0,
+            authority: { mayApply: true, applyRefusal: 'granted' },
+          };
+        case 'POST /v1/runtimes/proposals':
+          defaults.push((init.body as { change: { defaultRuntime: string } }).change.defaultRuntime);
+          return { id: 'p1' };
+        case 'POST /v1/runtimes/proposals/:proposalId/apply':
+          return { outcome: 'applied' };
+        case 'GET /v1/projects/folders':
+          return { path: '/home/sam' };
+        case 'POST /v1/projects': {
+          const { kind, path } = init.body as { kind: string; path: string };
+          if (folderTaken && kind === 'new-folder') throw new Error('That folder is already there.');
+          return { path };
+        }
+        case 'POST /v1/ferrets':
+          starts.push({ body: init.body, requestId: init.headers?.['x-fy-request-id'] });
+          return { id: 'f1' };
+        case 'GET /v1/ferrets/:ferretId':
+          return { name: 'juniper', state: hello === 'stopped' ? 'stopped' : 'idle' };
+        case 'GET /v1/ferrets/:ferretId/conversation-rows':
+          return { rows: words };
+        default:
+          return machine.client.call(route as never, init as never);
+      }
+    },
+  };
+  return { client: client as unknown as PluginClient, starts, defaults };
+}
