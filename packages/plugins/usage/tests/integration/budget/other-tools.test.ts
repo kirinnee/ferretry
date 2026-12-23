@@ -372,8 +372,8 @@ test('a stopped ferret read while its login history is unreadable is not settled
     Object.assign(w.fake, { loginTimeline: async () => undefined });
     await tick(w, 2);
     Object.assign(w.fake, { loginTimeline: history });
-    // The history reads again: within 20 minutes the money of all ten requests is on its login.
-    expect(await tick(w, 20)).toBeCloseTo(10 * 0.003_037_5, 4);
+    // The history reads again: within 20 minutes the money of all ten requests ($0.03, shown to the cent) is on its login.
+    expect(await tick(w, 20)).toBeCloseTo(0.03, 2);
   } finally {
     await w.h.stop();
   }
