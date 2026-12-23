@@ -310,6 +310,12 @@ public by accident. It runs in four places, because a commit made by plumbing (`
 - **Said, never silent:** a file the guard cannot compare is named: `not compared: <path> (binary)`, a file with more than 200000 added lines or
   a line over 20000 characters, and a home file that is too large, binary or unreadable. A refusal about a message or a ref name says
   `commit-message:<line>`, `tag-message:<line>` or `ref-name <n>`, never the text or the name.
+- **Names of logins and runtimes (a warning, never red):** the names of the logins and runtimes of both homes (`~/.ferretry/config` and
+  `~/.ferretry5/config`, `logins/` and `runtimes/`: the file name and its `name:` field, nothing else; a file named like a credential is
+  not read) are read at run time. An added line, a file name or a message line that holds one as a whole word (4 letters or more) prints
+  `<path>:<line> holds the name of one of your logins or runtimes: is it a made-up one?` — never the name — and goes on. A name that stands
+  anywhere in the base tree is an ordinary word of the product and does not warn. **A picture cannot be read**: it is said as
+  `not compared`, and for a picture the text that was drawn counts, so the scene's data is what is looked at. Test data uses made-up names.
 - **No files at all** (another person's computer, CI, a server): passes silently. Some files unreadable: `not compared: <file>`
   and it goes on. None of the files that exist readable: it refuses (exit 2), because it compared nothing.
 - **A false alarm:** change the line. If it really is the repo's own text, the lead decides, and

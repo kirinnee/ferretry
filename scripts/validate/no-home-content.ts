@@ -164,6 +164,73 @@ export const loadHome = (home: string): HomeLines => {
   return { lines, notCompared, existing, read };
 };
 
+export const MIN_NAME = 4;
+
+/** The name field of a login or runtime file: the first `name:` line only; the rest of the text is dropped at once. */
+const nameField = (text: string): string | undefined => /^name:[ \t]*["']?([^"'#\s]+)/mu.exec(text)?.[1];
+
+/** Where the logins and runtimes of both homes (version 4 and 5) keep one file each. */
+const NAME_FOLDERS = [
+  '.ferretry/config/logins',
+  '.ferretry/config/runtimes',
+  '.ferretry5/config/logins',
+  '.ferretry5/config/runtimes',
+];
+
+/**
+ * The names of the person's logins and runtimes, read at run time: a file's own name and its `name:` field, nothing else of a file. A
+ * file that looks like a credential (`cred`, `token`, `secret`, `auth` in its name) is not read and not named. Kept in memory only.
+ */
+export const loadNames = (home: string): string[] => {
+  const names = new Set<string>();
+  const add = (raw: string | undefined): void => {
+    if (raw === undefined || raw.length < MIN_NAME) return;
+    if (!/^[\p{L}\p{N}][\p{L}\p{N}_.-]*[\p{L}\p{N}]$/u.test(raw) || /^\d+$/u.test(raw)) return;
+    names.add(raw.toLowerCase());
+  };
+  for (const folder of NAME_FOLDERS) {
+    let entries: string[];
+    try {
+      entries = readdirSync(join(home, folder));
+    } catch {
+      continue; // no such folder: another version, another computer
+    }
+    for (const entry of entries) {
+      if (/cred|token|secret|auth/iu.test(entry)) continue;
+      add(entry.replace(/\.(?:ya?ml|json|toml)$/u, ''));
+      if (!/\.ya?ml$/u.test(entry)) continue;
+      try {
+        const path = join(home, folder, entry);
+        if (statSync(path).size <= 65_536) add(nameField(readFileSync(path, 'utf8')));
+      } catch {
+        /* unreadable: its own name stays */
+      }
+    }
+  }
+  return [...names];
+};
+
+/** One whole-word, case-insensitive match for any of the names (a name inside a longer word does not match). */
+export const nameRegex = (names: readonly string[]): RegExp | undefined =>
+  names.length === 0
+    ? undefined
+    : new RegExp(
+        `(?<![\\p{L}\\p{N}])(?:${[...names]
+          .sort((a, b) => b.length - a.length)
+          .map(name => name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'))
+          .join('|')})(?![\\p{L}\\p{N}])`,
+        'iu',
+      );
+
+export interface Warning {
+  readonly commit: string;
+  readonly path: string;
+  /** 0 = the file's own name */
+  readonly line: number;
+  /** The matched name, lower case. Kept in memory for the base check; never printed. */
+  readonly name: string;
+}
+
 /** What a hit stands in. A file line has the repo path; the rest have a fixed word, so the refusal never repeats the text. */
 export const MESSAGE = 'commit-message';
 export const TAG_MESSAGE = 'tag-message';
@@ -188,6 +255,7 @@ export interface NotCompared {
 export interface ScanResult {
   readonly hits: Hit[];
   readonly notCompared: NotCompared[];
+  readonly warnings: Warning[];
 }
 
 const unquote = (text: string): string =>
@@ -206,8 +274,13 @@ export interface Scanner {
  * What it cannot compare is collected, not passed in silence: a binary file, a file with more added lines than MAX_FILE_ADDED, and
  * any path with a line over MAX_LINE characters.
  */
-export const createScanner = (home: ReadonlyMap<string, string>): Scanner => {
+export const createScanner = (home: ReadonlyMap<string, string>, names?: RegExp): Scanner => {
   const hits: Hit[] = [];
+  const warnings: Warning[] = [];
+  const warn = (path: string, line: number, text: string): void => {
+    const name = names?.exec(text)?.[0];
+    if (name !== undefined) warnings.push({ commit, path, line, name: name.toLowerCase() });
+  };
   const skipped = new Map<string, NotCompared>();
   const skip = (path: string, why: string): void => {
     skipped.set(`${path}\0${why}`, { path, why });
@@ -246,6 +319,7 @@ export const createScanner = (home: ReadonlyMap<string, string>): Scanner => {
       if (!inHunk && line.startsWith('+++ ')) {
         const name = unquote(line.slice(4));
         path = name === '/dev/null' ? '' : name.replace(/^b\//u, '');
+        if (path !== '') warn(path, 0, path);
         return;
       }
       if (!inHunk && (line.startsWith('Binary files ') || line === 'GIT binary patch')) {
@@ -272,6 +346,7 @@ export const createScanner = (home: ReadonlyMap<string, string>): Scanner => {
       skip(path, `a line over ${MAX_LINE} characters`);
       return;
     }
+    warn(path, number, text);
     for (const form of forms(text)) {
       const label = home.get(form);
       if (label !== undefined) {
@@ -280,11 +355,11 @@ export const createScanner = (home: ReadonlyMap<string, string>): Scanner => {
       }
     }
   };
-  return { push, finish: () => ({ hits, notCompared: [...skipped.values()] }) };
+  return { push, finish: () => ({ hits, notCompared: [...skipped.values()], warnings }) };
 };
 
-export const scanDiff = (diff: Iterable<string>, home: ReadonlyMap<string, string>): ScanResult => {
-  const scanner = createScanner(home);
+export const scanDiff = (diff: Iterable<string>, home: ReadonlyMap<string, string>, names?: RegExp): ScanResult => {
+  const scanner = createScanner(home, names);
   for (const line of diff) scanner.push(line);
   return scanner.finish();
 };
@@ -305,6 +380,19 @@ export const scanMessage = (text: string, home: ReadonlyMap<string, string>, com
     }
   }
   return hits;
+};
+
+/** The lines of a message that hold the name of a login or runtime (never the name itself). */
+export const scanMessageNames = (text: string, names: RegExp, commit: string, path: string): Warning[] => {
+  const warnings: Warning[] = [];
+  const rows = text.split('\n');
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index] ?? '';
+    if (row.startsWith('#') || row.length > MAX_LINE) continue;
+    const name = names.exec(row)?.[0];
+    if (name !== undefined) warnings.push({ commit, path, line: index + 1, name: name.toLowerCase() });
+  }
+  return warnings;
 };
 
 /** What a name is compared as: letters and digits only, lower case (`fix/never-leave-a-half-finished-sentence` equals the sentence). */
@@ -411,9 +499,9 @@ const gitText = async (args: string[]): Promise<{ text: string; code: number }> 
 };
 
 /** Streams the diff through the scanner: nothing is held but the hits. */
-const gitScan = async (args: string[], home: ReadonlyMap<string, string>): Promise<ScanResult> => {
+const gitScan = async (args: string[], home: ReadonlyMap<string, string>, names?: RegExp): Promise<ScanResult> => {
   const child = spawnGit(args);
-  const scanner = createScanner(home);
+  const scanner = createScanner(home, names);
   for await (const line of linesOf(child.stdout)) scanner.push(line);
   const code = await child.exited;
   if (code !== 0) throw new Error(`git ${args[0] ?? ''} failed (exit ${code})`);
@@ -429,6 +517,17 @@ const baseLinesOf = async (trees: readonly string[], forms_: readonly string[]):
   );
   if (code > 1) throw new Error(`git grep failed (exit ${code})`);
   return lines;
+};
+
+/** Which of the names stand anywhere in the base trees (an ordinary word of the product): one `git grep -o`, names on stdin. */
+const namesInBase = async (trees: readonly string[], names: readonly string[]): Promise<Set<string>> => {
+  if (trees.length === 0 || names.length === 0) return new Set();
+  const { lines, code } = await gitLines(
+    ['grep', '-o', '-h', '-w', '-i', '-F', '-I', '--no-color', '-f', '-', ...trees, '--'],
+    `${names.join('\n')}\n`,
+  );
+  if (code > 1) throw new Error(`git grep failed (exit ${code})`);
+  return new Set(lines.map(line => line.trim().toLowerCase()));
 };
 
 const isCommit = async (rev: string): Promise<boolean> =>
@@ -457,9 +556,16 @@ export interface Judgement {
   readonly allowed: Hit[];
   readonly unusedAllowed: Allowed[];
   readonly notCompared: NotCompared[];
+  /** A name of one of the person's logins or runtimes stands here: a warning, never red. */
+  readonly warnings: Warning[];
 }
 
-const judge = (found: Hit[], notCompared: NotCompared[], allowEnv: string | undefined): Judgement => {
+const judge = (
+  found: Hit[],
+  notCompared: NotCompared[],
+  warnings: Warning[],
+  allowEnv: string | undefined,
+): Judgement => {
   const allow = parseAllowed(allowEnv);
   const used = new Set<number>();
   const hits: Hit[] = [];
@@ -474,7 +580,7 @@ const judge = (found: Hit[], notCompared: NotCompared[], allowEnv: string | unde
       allowed.push(hit);
     }
   }
-  return { hits, allowed, unusedAllowed: allow.filter((_, index) => !used.has(index)), notCompared };
+  return { hits, allowed, unusedAllowed: allow.filter((_, index) => !used.has(index)), notCompared, warnings };
 };
 
 interface Sources {
@@ -508,7 +614,7 @@ const staged = (): Sources => ({
 });
 
 const messageFileSources = (path: string): Sources => ({
-  base: async () => [],
+  base: staged().base,
   messageFile: path,
   ownId: stagedTree,
 });
@@ -559,8 +665,17 @@ export const pushSources = async (stdin: string, remote: string): Promise<Source
   return range(tips, exclude, { tags, refs });
 };
 
-const messageHits = async (sources: Sources, home: ReadonlyMap<string, string>): Promise<Hit[]> => {
+const messageHits = async (
+  sources: Sources,
+  home: ReadonlyMap<string, string>,
+  names: RegExp | undefined,
+): Promise<{ hits: Hit[]; warnings: Warning[] }> => {
   const hits: Hit[] = [];
+  const warnings: Warning[] = [];
+  const read = (text: string, commit: string, path: string): void => {
+    hits.push(...scanMessage(text, home, commit, path));
+    if (names !== undefined) warnings.push(...scanMessageNames(text, names, commit, path));
+  };
   if (sources.messages !== undefined) {
     const { text, code } = await gitText(sources.messages);
     if (code !== 0) throw new Error(`git log failed (exit ${code})`);
@@ -568,19 +683,19 @@ const messageHits = async (sources: Sources, home: ReadonlyMap<string, string>):
       const at = chunk.indexOf('\n');
       const sha = (at === -1 ? chunk : chunk.slice(0, at)).trim();
       if (sha === '' || at === -1) continue;
-      hits.push(...scanMessage(chunk.slice(at + 1), home, sha, MESSAGE));
+      read(chunk.slice(at + 1), sha, MESSAGE);
     }
   }
   for (const tag of sources.tags ?? []) {
     const { text } = await gitText(['cat-file', 'tag', tag]);
     const body = text.indexOf('\n\n');
-    if (body !== -1) hits.push(...scanMessage(text.slice(body + 2), home, tag, TAG_MESSAGE));
+    if (body !== -1) read(text.slice(body + 2), tag, TAG_MESSAGE);
   }
   if (sources.messageFile !== undefined) {
     const own = (await sources.ownId?.()) ?? '';
-    hits.push(...scanMessage(readFileSync(sources.messageFile, 'utf8'), home, own, MESSAGE));
+    read(readFileSync(sources.messageFile, 'utf8'), own, MESSAGE);
   }
-  return hits;
+  return { hits, warnings };
 };
 
 const refHits = (sources: Sources, home: ReadonlyMap<string, string>): Hit[] => {
@@ -598,11 +713,13 @@ export const judgeSources = async (
   sources: Sources,
   home: ReadonlyMap<string, string>,
   allowEnv: string | undefined,
+  names: readonly string[] = [],
 ): Promise<Judgement> => {
+  const pattern = nameRegex(names);
   const found =
     sources.diff === undefined
-      ? ({ hits: [], notCompared: [] } satisfies ScanResult)
-      : await gitScan(sources.diff, home);
+      ? ({ hits: [], notCompared: [], warnings: [] } satisfies ScanResult)
+      : await gitScan(sources.diff, home, pattern);
   let kept: Hit[] = [];
   if (found.hits.length > 0) {
     const trees = await sources.base();
@@ -610,10 +727,17 @@ export const judgeSources = async (
     kept = withoutBase(found.hits, await baseLinesOf(trees, patterns));
   }
   const own = sources.ownId === undefined ? '' : await sources.ownId();
-  const all = [...kept, ...(await messageHits(sources, home)), ...refHits(sources, home)].map(hit =>
+  const fromMessages = await messageHits(sources, home, pattern);
+  const all = [...kept, ...fromMessages.hits, ...refHits(sources, home)].map(hit =>
     hit.commit === '' ? { ...hit, commit: own } : hit,
   );
-  return judge(all, found.notCompared, allowEnv);
+  // A name that stands anywhere in the base tree is an ordinary word of the product, not a login of this person.
+  let warnings = [...found.warnings, ...fromMessages.warnings];
+  if (warnings.length > 0) {
+    const inBase = await namesInBase(await sources.base(), [...new Set(warnings.map(warning => warning.name))]);
+    warnings = warnings.filter(warning => !inBase.has(warning.name));
+  }
+  return judge(all, found.notCompared, warnings, allowEnv);
 };
 
 // ---- the command ---------------------------------------------------------------------------------------------------
@@ -672,10 +796,12 @@ const run = async (argv: readonly string[]): Promise<number> => {
   }
   if (sources === undefined) return 0; // nothing to push
 
-  const home = loadHome(process.env.HOME ?? homedir());
+  const homePath = process.env.HOME ?? homedir();
+  const home = loadHome(homePath);
+  const names = loadNames(homePath);
   for (const skipped of home.notCompared) out(`not compared: ${skipped.label} (${skipped.why})`);
-  if (home.existing === 0) return 0; // another person's computer, CI, a server: nothing to compare with
-  if (home.read === 0) {
+  if (home.existing === 0 && names.length === 0) return 0; // another person's computer, CI, a server: nothing to compare with
+  if (home.existing > 0 && home.read === 0) {
     out(
       'no-home-content: none of your own files could be read, so nothing was compared. Fix the access, then run it again.',
     );
@@ -683,7 +809,7 @@ const run = async (argv: readonly string[]): Promise<number> => {
   }
   let result: Judgement;
   try {
-    result = await judgeSources(sources, home.lines, process.env.FY_HOME_CONTENT_OK);
+    result = await judgeSources(sources, home.lines, process.env.FY_HOME_CONTENT_OK, names);
   } catch (error) {
     out(`no-home-content: cannot judge: ${error instanceof Error ? error.message : 'git failed'}`);
     return 2;
@@ -691,6 +817,15 @@ const run = async (argv: readonly string[]): Promise<number> => {
   const SHOWN = 30;
   for (const skipped of result.notCompared.slice(0, SHOWN)) out(`not compared: ${skipped.path} (${skipped.why})`);
   if (result.notCompared.length > SHOWN) out(`not compared: ${result.notCompared.length - SHOWN} more file(s)`);
+  if (result.notCompared.some(skipped => skipped.why === 'binary'))
+    out(
+      "not compared: a picture or other binary file is not read. For a picture the text that was drawn counts, so look at the scene's data it was drawn from.",
+    );
+  for (const warning of result.warnings.slice(0, SHOWN))
+    out(
+      `⚠️  ${warning.line > 0 ? `${warning.path}:${warning.line}` : 'a file name'}${warning.commit === '' ? '' : ` (${warning.commit.slice(0, 10)})`} holds the name of one of your logins or runtimes: is it a made-up one?`,
+    );
+  if (result.warnings.length > SHOWN) out(`⚠️  ${result.warnings.length - SHOWN} more place(s) hold such a name`);
   for (const hit of result.allowed) out(`allowed by FY_HOME_CONTENT_OK: ${token(hit)}`);
   for (const entry of result.unusedAllowed)
     out(`FY_HOME_CONTENT_OK entry ${entry.id}:${entry.path}:${entry.line} matched no line`);
