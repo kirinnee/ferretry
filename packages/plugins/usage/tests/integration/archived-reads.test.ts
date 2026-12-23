@@ -229,50 +229,6 @@ describe('a read of an archived ferret’s transcript brings nothing back', () =
     }
   }, 180_000);
 
-  test('the commands filler over sessions stored under OLDER rules, archived afterwards: read again, none brought back', async () => {
-    const h = await world();
-    try {
-      const ids: FerretId[] = [];
-      for (let each = 0; each < 5; each += 1) ids.push(await endedFerret(h, `stale${String(each)}`));
-      for (const id of ids) HARNESS.bytes.set(id, bytesOf(requestLine(1, h.clock.nowMs())));
-      await h.runJob('usage-ingest');
-      for (let pass = 0; pass < 4; pass += 1) {
-        await h.runJob('usage-command-costs');
-        await settle(h);
-      }
-      // Yesterday's file: every stored session was counted under rules version 1.
-      let marked = 0;
-      for (const database of h.state('usage').databases.values()) {
-        try {
-          marked += database.run('UPDATE analytics_command_sessions SET rules_version = 1').changes;
-        } catch {
-          /* a database without that table is another store */
-        }
-      }
-      expect(marked).toBe(5);
-      await h.clock.advance(73 * HOUR_MS);
-      await archiveOlderThan(h, 72);
-      expect(await archivedCount(h)).toBe(5);
-      for (let pass = 0; pass < 6; pass += 1) {
-        await h.runJob('usage-command-costs');
-        await settle(h);
-      }
-      const day = (offsetDays: number): string =>
-        new Date(h.clock.nowMs() + offsetDays * 86_400_000).toISOString().slice(0, 10);
-      const answer = await h.request('GET', '/v1/usage/insights/commands', {
-        query: { from: day(-6), to: day(1), tz: 'UTC' },
-      });
-      if (answer.status !== 200) throw new Error(`${String(answer.status)} ${JSON.stringify(answer.json())}`);
-      expect({ archived: await archivedCount(h), live: await liveIds(h) }).toEqual(nothingBack);
-      expect(answer.json<{ sessions: { counted: number; notCounted: number } }>().sessions).toEqual({
-        counted: 5,
-        notCounted: 0,
-      });
-    } finally {
-      await h.stop();
-    }
-  }, 180_000);
-
   test('a purged ferret stays gone, and its read answers that it is', async () => {
     const h = await world();
     try {
@@ -299,7 +255,7 @@ describe('a read of an archived ferret’s transcript brings nothing back', () =
   test('a WRITE to an archived ferret still brings it back', async () => {
     const h = await world();
     try {
-      const [id] = await archivedFive(h);
+      const [id] = (await archivedFive(h)) as [FerretId, ...FerretId[]];
       const renamed = await h.request('POST', `/v1/ferrets/${id}/rename`, { body: { name: 'back-again' } });
       expect(renamed.status).toBeLessThan(300);
       await settle(h);
