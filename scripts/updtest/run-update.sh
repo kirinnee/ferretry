@@ -27,6 +27,13 @@ echo "## BASELINE (OLD running)"; ut inv 00-old "$OLD" | tail -1; ut check "$OLD
 START=$(date -u +%Y-%m-%dT%H:%M:%S)
 OLDFY=$UT_TREES/cbin/$(git -C $UT_TREES/wt-$OLD rev-parse HEAD)/fy; NEWFY=$UT_TREES/cbin/$(git -C $UT_TREES/wt-$NEW rev-parse HEAD)/fy
 cfy() { FY_HOME=$UT_ROOT/home HOME=$UT_ROOT/userhome FY_PORT=${UT_PORT:-7491} PATH=$UT_ROOT/bin:/usr/bin:/bin "$@" 2>&1 | cut -c1-300; }
+if [ "${UT_PREON:-}" = 1 ]; then
+  echo "## PRE-ON: Work (board+agenda) ON in the file and in the running OLD daemon, as on the owner's machine"
+  cfy $OLDFY plugin on board --no-restart
+  ut down term
+  ut up "$OLD" 05-work-on | head -1
+  cfy $OLDFY board status
+fi
 if [ "${UT_PREOFF:-}" = 1 ]; then
   echo "## PRE-OFF: Work (board+agenda) OFF in the file and in the running OLD daemon, as on the owner's 5.0"
   cfy $OLDFY plugin off board --no-restart

@@ -74,6 +74,13 @@ useBuild(cbOld);
 const up = await startDaemon('qs-old', OLD);
 if (!up.ready) { console.log('OLD DAEMON DID NOT START'); process.exit(2); }
 console.log(`old daemon: ${show(F(['--version']))}`);
+if (process.env.UT_WORKON === '1') {
+  const w = F(['plugin', 'on', 'board', '--no-restart']);
+  console.log(`[Work ON before] plugin on board -> ${w.code}: ${show(w).slice(0, 160)}`);
+  await stopDaemon('SIGTERM');
+  const up2 = await startDaemon('qs-old2', OLD);
+  console.log(`[Work ON before] daemon restarted ready=${up2.ready}; board status: ${show(F(['board', 'status'])).slice(0, 160)}`);
+}
 console.log(`secret set -> ${F(['secret', 'set', 'DEEPSEEK_API_KEY'], `sk-made-up-${crypto.randomUUID()}`).code}`);
 const la = F(['login', 'add', 'deepseek', '--id', 'l-deepseek', '--yes', '--env', `ANTHROPIC_BASE_URL=http://127.0.0.1:${server.port}`]);
 console.log(`login add -> ${la.code}: ${show(la)}`);
