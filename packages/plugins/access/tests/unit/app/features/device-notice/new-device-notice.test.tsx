@@ -2,7 +2,7 @@ import '../../../../support/app/dom.ts';
 import { describe, expect, it } from 'bun:test';
 import { InstantSchema } from '@ferretry/std';
 import { NeedsBoard, useNeedsTotal } from '@ferretry/app';
-import { auditShortId, FULL_DEVICE_GRANTS } from '@ferretry/core-gate/contract';
+import { FULL_DEVICE_GRANTS } from '@ferretry/core-gate/contract';
 import type { PairedDevice, PairedDevicesView } from '../../../../../contract/index.ts';
 import {
   announceDevicesLooked,
@@ -130,7 +130,6 @@ const seenAlpha = (...keys: string[]): Record<string, string> => ({
 });
 const storedAlpha = (storage: { readonly entries: Map<string, string> }): unknown =>
   JSON.parse(storage.entries.get(devicesLookedKey(alpha.daemonId)) ?? 'null');
-const label = (key: string, name = key): string => `“${name}” (${auditShortId(did(key))})`;
 
 describe('the new-device notice', () => {
   it('seeds the first look without announcing devices that were already there', async () => {
