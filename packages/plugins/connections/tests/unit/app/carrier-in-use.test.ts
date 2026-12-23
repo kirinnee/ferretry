@@ -29,6 +29,15 @@ test('E2-56 before anything was carried it says so rather than guessing direct',
   expect(text(html)).toBe('In use now: Not measured yet');
 });
 
+test('while a walk is still looking it says Connecting…, and a walk that found nothing still says Not connected', () => {
+  const looking = renderToStaticMarkup(createElement(CarrierInUse, { choice: undefined, connecting: true }));
+  expect(text(looking)).toBe('In use now: Connecting…');
+  const none = chooseConnection([{ method: direct, reachable: false, detail: 'refused' }]);
+  expect(text(renderToStaticMarkup(createElement(CarrierInUse, { choice: none, connecting: true })))).toBe(
+    'In use now: Not connected',
+  );
+});
+
 test('E2-56 direct standing in for an unreachable relay says why, quietly (no alert, no error colour)', () => {
   const choice = chooseConnection([{ method: direct, reachable: true }]);
   const line = 'Couldn’t reach it through the relay, using the direct connection.';
