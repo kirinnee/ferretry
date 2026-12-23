@@ -210,12 +210,15 @@ export function buildContext(deps: {
   // What a cached figure must have been read under: the generation of the ferret's launch evidence now.
   const generationOf = async (ferret: string): Promise<string | undefined> =>
     generationKey(await logins(ferret as FerretId));
+  // Both readers are told which ferrets are a tool's report: a running row (read from `spend`) and an ended one (from `indexSpend`)
+  // then state the same turns, and a report's one made-up turn is never shown for a ferret that is still running.
   const spend = new SessionSpendReader({
     reads,
     list: async () => await ferrets.list(),
     rates: deps.rates,
     nowMs,
     yieldToLoop,
+    toolReport: ferret => toolReports.has(ferret),
   });
   const indexSpend = new SessionSpendReader({
     reads: readerOver(new MemoryFoldCache(INDEX_FOLD_LIMITS)),

@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
-import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { FakeFerrets, ferretId, T0 } from '@ferretry/core-ferrets/contract/testing';
 import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { testHost } from '@ferretry/kernel/testing';
@@ -246,6 +246,38 @@ describe('the lineage rule on the real route', () => {
     expect(asLead.scope).toMatchObject({ indexed: 2, matched: 2 });
     expect(idsOf(asOwner)).toEqual(['helper', 'lead', 'stranger', 'stranger-ended']);
     expect(asOwner.running).toEqual({ running: 3, counted: 3, partlyRead: 0, notCounted: 0, ending: 0 });
+    await h.stop();
+  });
+});
+
+describe('a running ferret whose tool reports its use', () => {
+  test('has unknown turns through the real route, never the one turn a report is folded into', async () => {
+    // Arrange: the default Conversation fake has no transcript for it ('unsupported'), so its figures come from the tool's report.
+    const ferrets = new FakeFerrets();
+    ferrets.add({ id: ferretId('tool-1'), state: 'working', login: 'work' });
+    ferrets.setTurnUsage(ferretId('tool-1'), [
+      { turn: 1, at: T0, model: 'claude-sonnet-4-5', inputTokens: 1_000, outputTokens: 500 },
+      { turn: 2, at: T0, model: 'claude-sonnet-4-5', inputTokens: 2_000, outputTokens: 700 },
+    ]);
+    const h = await testHost({
+      plugins: [usage],
+      fakes: {
+        ferrets,
+        conversation: fakeConversation(),
+        logins: fakeLogins([sampleLogin('work')]),
+        vault: new FakeVault(),
+      },
+    });
+    const w = { h, ferrets, reads: { transcripts: 0 } } as unknown as World;
+
+    // Act
+    await costRead(w);
+    const row = (await insights(w, 'tokens')) as Extract<AnalyticsResponse, { kind: 'raw' }>;
+
+    // Assert
+    expect(row.results).toHaveLength(1);
+    expect(row.results[0]).toMatchObject({ id: 'tool-1', state: 'running', turns: null });
+    expect(row.results[0]?.tokens).toBeGreaterThan(0);
     await h.stop();
   });
 });

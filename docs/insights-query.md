@@ -248,7 +248,7 @@ index and never cached. The same query language filters and groups them; the `st
   stand as the final total) until the index has it. A stop starts a pass owed within about 30 seconds (`ferrets.changed`), so
   that is how long it stays unknown, not the 15 minute backstop. Not in the registry's list (archived): the index row.
 - **A running row follows the rule of an ended one.** Both are made from the same fold (`foldFromSpend`) and derived the same
-  way, so the same ferret one moment before and after its end shows the same figures. Tokens (total, cache read, cache write,
+  way, so the same ferret shows the same figures once the index has it. **Between its end and the index having it** (about 30 seconds or more; a stop starts a pass owed within about 30 seconds) its row has no figures and the page says "just ended"; the total falls by that ferret's amount and comes back. Tokens (total, cache read, cache write,
   uncached input, output), turns and the cost, priced at the list price in force at each call's time (the way Context prices it);
   `cost_now_usd` is the same tokens at today's list, as for an ended session (unknown when the ferret's one model is not known); reasoning and the 5-minute and
   1-hour cache-write split are null. Wall time is the time so far; active time and time to first output are null. **A floor says

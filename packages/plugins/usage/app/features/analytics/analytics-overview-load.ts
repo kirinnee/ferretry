@@ -45,6 +45,12 @@ export interface AnalyticsWindowRead {
   readonly keepsOldPrice?: number;
   /** The same for sessions whose figures are a floor ("at least": part of them is not known) (`scope.atLeast`). */
   readonly atLeast?: number;
+  /**
+   * Whether the list of running ferrets is whole, when the page asked for them: it reads `{state="running"}` once more because a busy
+   * day lists only its newest 100 rows and so loses a ferret that started early and still runs. `false`: that answer was cut off or
+   * failed, so a running ferret that is in no bar is not known to be one from before the period. Absent: not asked.
+   */
+  readonly runningListed?: boolean;
 }
 
 /** A raw matcher on the `day` label; `value` may be a month glob or one exact day. */
@@ -117,13 +123,27 @@ export const readAnalyticsWindow = async (
     }),
   );
   const reads = parts.flat();
+  const rows = reads.flatMap(part => part.rows);
+  let runningListed: boolean | undefined;
+  if (running !== undefined && running.running > 0) {
+    // One request more, never lost behind a busy day's page: the running ferrets of the machine, joined to the rows by id.
+    try {
+      const live = await readRaw(read, '{state="running"}');
+      const have = new Set(rows.map(row => row.id));
+      for (const row of live.results) if (!have.has(row.id)) rows.push(row);
+      runningListed = !live.truncated;
+    } catch {
+      runningListed = false;
+    }
+  }
   const said = reads.filter(part => part.countedOldWay !== undefined);
   const kept = reads.filter(part => part.keepsOldPrice !== undefined);
   const floors = reads.filter(part => part.atLeast !== undefined);
   return {
-    rows: reads.flatMap(part => part.rows),
+    rows,
     partial: reads.flatMap(part => part.partial),
     ...(running === undefined ? {} : { running }),
+    ...(runningListed === undefined ? {} : { runningListed }),
     ...(said.length === 0 ? {} : { countedOldWay: said.reduce((sum, part) => sum + (part.countedOldWay ?? 0), 0) }),
     ...(kept.length === 0 ? {} : { keepsOldPrice: kept.reduce((sum, part) => sum + (part.keepsOldPrice ?? 0), 0) }),
     ...(floors.length === 0 ? {} : { atLeast: floors.reduce((sum, part) => sum + (part.atLeast ?? 0), 0) }),
@@ -154,6 +174,7 @@ export const readMachineWindow = async (
     rows: window.rows.map(row => overviewRow(row, machine)),
     partial: window.partial.map(day => ({ ...day, daemonId: machine.daemonId })),
     ...(window.running === undefined ? {} : { running: window.running }),
+    ...(window.runningListed === undefined ? {} : { runningListed: window.runningListed }),
     ...(window.countedOldWay === undefined ? {} : { countedOldWay: window.countedOldWay }),
     ...(window.keepsOldPrice === undefined ? {} : { keepsOldPrice: window.keepsOldPrice }),
     ...(window.atLeast === undefined ? {} : { atLeast: window.atLeast }),

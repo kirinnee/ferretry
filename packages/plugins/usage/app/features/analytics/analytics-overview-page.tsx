@@ -381,6 +381,8 @@ export function AnalyticsOverviewPage({
         ),
         // "In the numbers" is what stands in a bar of THIS page: the running rows of the period with a figure, not the daemon's count.
         overview.live.sessions - overview.live.tokensUnknown,
+        // The reason is given only when every machine that counts listed ALL its running ferrets.
+        reads.every(outcome => outcome.status !== 'answered' || outcome.value.runningListed !== false),
       ),
     [reads, overview],
   );

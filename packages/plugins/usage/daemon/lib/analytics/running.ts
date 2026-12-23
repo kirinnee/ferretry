@@ -32,7 +32,9 @@ import { foldFromSpend, type WholeSpend } from './spend-fold.ts';
  * ONE RULE FOR A RUNNING ROW AND AN ENDED ONE: the row is made from what the fold says (`foldFromSpend`, the very function the
  * index uses for a finished ferret) and derived the same way. So a request without a price, or a second conversation, keeps the known
  * dollars and says "at least" while the ferret runs, exactly as it does once it has ended; no usage record is unknown, never 0; a
- * tool's report states no turn count. The same ferret one moment before and after its end shows the same figures.
+ * tool's report states no turn count. Once the index has an ended ferret (about 30 seconds or more after its end; until then its row has NO figures and the page says
+ * "just ended") its row shows the same figures as it did while it ran. A tool's report states no turn count while it runs: the index
+ * takes it from the ferret's own documents, which a poll does not read.
  */
 
 /** One ferret of the registry's list, as this join needs it. `candidate.status` is `running` while it runs. */

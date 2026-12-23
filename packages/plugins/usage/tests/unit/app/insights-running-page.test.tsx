@@ -448,6 +448,14 @@ describe('"in the numbers" is what stands in a bar of the page, not what the dae
     );
   });
 
+  it('does not give a reason it does not know: a list of running ferrets that was cut off says only "not in these numbers"', () => {
+    const counts = runningCounts([{ name: 'studio', running: counted(2) }], 1, false);
+    expect(counts).toMatchObject({ outside: 1, outsideKnown: false });
+    const line = runningNowLine(now(2), 1, counts);
+    expect(line).toContain('1 is in the numbers below (striped), 1 is not in these numbers.');
+    expect(line).not.toContain('started before this period');
+  });
+
   it('says the three gaps together, in order: in the bars, before the period, not counted yet', () => {
     const counts = runningCounts(
       [{ name: 'studio', running: { running: 5, counted: 3, partlyRead: 1, notCounted: 1, ending: 0 } }],

@@ -108,7 +108,7 @@ export interface FleetAnswer {
   readonly daemonOf: (sessionId: string) => DaemonId | undefined;
   /**
    * When the running ferrets were asked for: the machines that answered without them (an older daemon, asked the old way), and how
-   * many machines answered at all. Absent when they were not asked for.
+   * many machines were asked. Absent when they were not asked for.
    */
   readonly running?: { readonly without: readonly string[]; readonly machines: number };
 }
@@ -195,7 +195,7 @@ export const askEveryMachine = async (
             without: answered
               .filter(outcome => outcome.value.running === undefined)
               .map(outcome => outcome.machine.name),
-            machines: answered.length,
+            machines: machines.length,
           },
         }
       : {}),
