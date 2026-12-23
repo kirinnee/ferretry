@@ -11,7 +11,10 @@
  * worst pixel, and that every mean that was fine stays 4.5:1 (3:1 for large text, and the worst pixel never under 3:1).
  */
 import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { createRequire } from 'node:module';
+import { dirname } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
+import { runStyleBuild } from '../../../plugins/conversation/app/vite-durian.ts';
 import { settled, sharedChromium, visualScene } from '../support/browser/index.ts';
 
 setDefaultTimeout(120_000);
@@ -19,9 +22,17 @@ setDefaultTimeout(120_000);
 const sceneHost = visualScene({ entry: new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathname });
 let browser: Browser;
 let origin = '';
+/** The code box's own stylesheet: a scene leaves out `durian-hypermedia/styles.css` (the Vite build makes it), so it is built the way Vite builds it and laid on, or a code box would be measured that nobody sees. */
+let durianStyles = '';
 beforeAll(async () => {
   browser = await sharedChromium();
   origin = sceneHost.origin();
+  const root = dirname(
+    createRequire(new URL('../../../plugins/conversation/package.json', import.meta.url).pathname).resolve(
+      'durian-hypermedia/package.json',
+    ),
+  );
+  durianStyles = runStyleBuild(root);
 }, 400_000);
 
 interface Item {
@@ -157,6 +168,7 @@ describe('the painted paper costs no readability', () => {
           try {
             await tab.goto(`${origin}${page.path}?style=paint&palette=watercolour&mode=${mode}`);
             await tab.waitForSelector(page.ready, { timeout: 30_000 });
+            await tab.addStyleTag({ content: durianStyles });
             await settled(tab, { within: 30_000 });
             expect(await tab.evaluate(() => document.documentElement.dataset.style)).toBe('paint');
             // a chat scrolls to its end after it draws: photograph only once it has stopped
