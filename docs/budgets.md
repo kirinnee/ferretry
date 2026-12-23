@@ -122,7 +122,9 @@ said where it applies: OpenCode names a model `provider/model`, so the provider 
 in the price list and the rest is (a near name is never guessed); the ACP tools (Kiro, dsh, the Ferretry harness) name no model
 at all, so the model the ferret was selected with stands in (Ferrets keeps no history of a model change, so a ferret that
 switched mid-way prices its earlier requests on the later model); and a cache write that comes with no split by lifetime is priced
-as the 5-minute one, the cheaper, so the amount is a floor ("at least"). A tool whose report is missing, empty or unreadable
+as the 5-minute one, the cheaper, so the amount is a floor ("at least"). A model name the price list does not hold stays unpriced and is said (Copilot, for one, may spell a model with a dot,
+`claude-sonnet-5.5`, where the list holds `claude-sonnet-5-5`); to give such a spelling its price, add it to that model's
+`aliases` in the price list (Settings › Pricing), and every request of that spelling is priced from then on. A tool whose report is missing, empty or unreadable
 (Antigravity reports no usage at all) is **unreadable**: its login is "at least", never a clean $0, and nothing it spent is
 counted. A report is always the whole list of requests, so a report that changed anywhere but its end (a request that finished
 late, one that is still growing) is counted again from the start, never twice and never half. A ferret's report is read once a
