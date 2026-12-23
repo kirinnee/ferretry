@@ -105,8 +105,8 @@ const harnessOver = (
   }),
   /** Whether the owner said yes to Ferretry's own report hooks (absent: the harness holds no answer, as in production). */
   signalHooksTrusted?: () => boolean,
-  /** What the login-shell probe answers (absent: the harness is given none, as before the probe existed). */
-  loginShell?: { foundAnotherFy(account: string | undefined): Promise<boolean> },
+  /** Whether another `fy` lies in a usual place (absent: the harness holds no answer, as in production before the look). */
+  anotherFy?: { found(): Promise<boolean> },
 ) => {
   const { written, privateDirectories, roots } = fakeRoots();
   /** The launch-settings records the launches wrote, in order. */
@@ -116,7 +116,7 @@ const harnessOver = (
     ...(fyCommand === undefined ? {} : { fyCommand }),
     ...(channel === undefined ? {} : { channel }),
     ...(signalHooksTrusted === undefined ? {} : { signalHooksTrusted }),
-    ...(loginShell === undefined ? {} : { loginShell }),
+    ...(anotherFy === undefined ? {} : { anotherFy }),
     kernel: {
       roots,
       state: {
@@ -615,80 +615,6 @@ describe('the Codex harness', () => {
     it('is outside the fixed layer, whose fingerprint is the recorded launch: its arguments never carry it', () => {
       should(codexFixedArguments('auto', FOLDER).includes(CODEX_QUESTIONS_FEATURE)).be.false();
     });
-  });
-
-  describe("no login shell for a ferret's commands, only where a login shell was proved to find another fy", () => {
-    const OFF = ['-c', 'allow_login_shell=false'];
-    const count = (command: readonly string[]): number =>
-      command.filter((argument, at) => argument === OFF[0] && command[at + 1] === OFF[1]).length;
-    const naming = (command: readonly string[]): boolean =>
-      command.some(argument =>
-        argument
-          .replace(/^-c/u, '')
-          .replace(/["'\s]/gu, '')
-          .startsWith('allow_login_shell='),
-      );
-
-    for (const channel of ['typed', 'protocol'] as const)
-      for (const call of ['start', 'resume'] as const) {
-        const launch = async (answer: boolean | undefined, items?: ReadonlyMap<string, unknown>) => {
-          const asked: (string | undefined)[] = [];
-          const loginShell =
-            answer === undefined
-              ? undefined
-              : {
-                  foundAnotherFy: async (account: string | undefined) => {
-                    asked.push(account);
-                    return answer;
-                  },
-                };
-          const { harness } = harnessOver(
-            LOCATED,
-            undefined,
-            undefined,
-            items,
-            undefined,
-            undefined,
-            async () => channel,
-            undefined,
-            undefined,
-            loginShell,
-          );
-          const { runner, seen } = fakeRunner();
-          const spec = specOf({ runtime: 'codex-kirin' });
-          const result =
-            call === 'start'
-              ? await harness.start(spec, runner, ENV)
-              : await harness.resume(spec, runner, ENV, 'conv-1');
-          should(result.ok).be.true();
-          return { command: seen[0]?.spec.command ?? [], asked };
-        };
-
-        it(`a ${channel} ${call} turns the switch off exactly once when the probe found another fy, asking about the runtime`, async () => {
-          const { command, asked } = await launch(true);
-          should(count(command)).equal(1);
-          should(asked).eql(['codex-kirin']);
-          // Outside the fixed layer, whose fingerprint is the recorded launch.
-          should(
-            codexFixedArguments('auto', FOLDER).some(argument => argument.includes('allow_login_shell')),
-          ).be.false();
-        });
-
-        it(`a ${channel} ${call} changes nothing when the probe found the same fy, failed, or was not given`, async () => {
-          for (const answer of [false, undefined]) should(naming((await launch(answer)).command)).be.false();
-        });
-
-        it(`a ${channel} ${call} keeps a value the chosen settings name (document key or flag) and asks nothing more of the probe`, async () => {
-          const document = await launch(true, new Map([['mine', { settings: { allow_login_shell: true } }]]));
-          should(naming(document.command)).be.false();
-          const flag = await launch(
-            true,
-            new Map([['mine', { settings: {}, flags: ['-c', 'allow_login_shell=true'] }]]),
-          );
-          should(count(flag.command)).equal(0);
-          should(flag.command).containEql('-callow_login_shell=true');
-        });
-      }
   });
 
   it('refuses to start when Codex cannot be found, and starts nothing', async () => {
@@ -1215,4 +1141,93 @@ describe('the Codex harness: the channel a launch runs on', () => {
     should(command.filter(word => word === 'sh').length).be.aboveOrEqual(1);
     should(scriptOf(command)).containEql('app-server');
   });
+});
+
+describe("the Codex harness: the ferret's PATH over Codex's shell snapshot", () => {
+  const ANOTHER = { found: async () => true };
+  const NONE = { found: async () => false };
+  const FOLDER_OF_LINKS = `${HOME}/fy-path`;
+  type Items = ReadonlyMap<string, unknown>;
+
+  const commandOf = async (
+    channel: 'typed' | 'protocol',
+    anotherFy: { found(): Promise<boolean> } | undefined,
+    items?: Items,
+    resume = false,
+  ): Promise<readonly string[]> => {
+    const { harness } = harnessOver(
+      LOCATED,
+      'auto',
+      undefined,
+      items,
+      undefined,
+      undefined,
+      async () => channel,
+      undefined,
+      undefined,
+      anotherFy,
+    );
+    const run = fakeRunner();
+    const started = resume
+      ? await harness.resume(specOf(), run.runner, ENV, 'thread-1')
+      : await harness.start(specOf(), run.runner, ENV);
+    should(started.ok).be.true();
+    return run.seen[0]?.spec.command ?? [];
+  };
+
+  for (const resume of [false, true])
+    for (const channel of ['typed', 'protocol'] as const) {
+      const what = `a ${channel} ${resume ? 'resume' : 'start'}`;
+
+      it(`${what} where another fy lies pins the pane's PATH, once, after everything the launch already says`, async () => {
+        const command = await commandOf(channel, ANOTHER, undefined, resume);
+        const pinned = command.join('\n');
+        should(pinned).containEql(FOLDER_OF_LINKS);
+        // One place where the value is read, one place where it is handed on.
+        should(pinned.split('shell_environment_policy.set.PATH=').length - 1).equal(1);
+        if (channel === 'typed' || resume) {
+          // A resume always runs the typed launch: the pin is the prefix, between the environment words and the program.
+          should(command.slice(0, 3)).eql(['env', `CODEX_HOME=${HOME}`, `CODEX_SQLITE_HOME=${HOME}`]);
+          should(command.slice(3, 5)).eql(['sh', '-c']);
+          should(command.slice(6, 9)).eql(['fy-codex', FOLDER_OF_LINKS, '/opt/bin/codex']);
+          should(command[9]).equal('/opt/bin/codex');
+        } else {
+          should(scriptOf(command)).containEql('${fy_pp:+-c "$fy_pp"}');
+        }
+      });
+
+      it(`${what} where no other fy lies is byte for byte the launch there was`, async () => {
+        const plain = await commandOf(channel, undefined, undefined, resume);
+        should(await commandOf(channel, NONE, undefined, resume)).eql(plain);
+        should(plain.join('\n')).not.containEql('fy-path');
+      });
+
+      it(`${what} leaves a PATH the chosen settings name to the person, as a document key or as a flag`, async () => {
+        const plain = await commandOf(channel, undefined, undefined, resume);
+        const named: readonly (readonly [string, Items])[] = [
+          [
+            'key',
+            new Map([['own', { settings: { shell_environment_policy: { set: { PATH: '/mine/bin:/usr/bin' } } } }]]),
+          ],
+          [
+            'flag',
+            new Map([['own', { settings: {}, flags: ['-c', 'shell_environment_policy.set.PATH="/mine/bin"'] }]]),
+          ],
+          ['whole table', new Map([['own', { settings: {}, flags: ['-c', 'shell_environment_policy.set={A="1"}'] }]])],
+        ];
+        for (const [, items] of named) {
+          const pinned = await commandOf(channel, ANOTHER, items, resume);
+          should(pinned.join('\n')).not.containEql('fy-path');
+          should(pinned.join('\n')).not.containEql('fy_pp');
+        }
+        should(plain.join('\n')).not.containEql('fy-path');
+      });
+
+      it(`${what} keeps the person's other shell_environment_policy.set values: only PATH is ever named`, async () => {
+        const items = new Map([['own', { settings: { shell_environment_policy: { set: { FOO: 'bar' } } } }]]);
+        const pinned = (await commandOf(channel, ANOTHER, items, resume)).join('\n');
+        should(pinned).containEql(FOLDER_OF_LINKS);
+        should(pinned).not.containEql('shell_environment_policy.set.FOO');
+      });
+    }
 });

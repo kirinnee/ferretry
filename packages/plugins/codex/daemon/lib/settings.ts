@@ -5,7 +5,6 @@
  * here reads, resolves or logs a value.
  */
 import { FERRETRY_MCP_SERVER } from '@ferretry/plugin-runtimes/contract';
-import { CODEX_LOGIN_SHELL_KEY } from './fixed-layer.ts';
 import { CODEX_LAUNCH_SETTINGS, CODEX_ROLLOUTS, launchFlagsKept, type SettingsItem } from '../../contract/index.ts';
 import type { LaunchPart, LaunchSpec } from '@ferretry/core-ferrets/contract';
 import type { FerretId, Log, StatePort } from '@ferretry/kernel/contract';
@@ -194,13 +193,22 @@ function withoutToolsServer(document: Record<string, unknown>): Record<string, u
 }
 
 /**
- * Whether the chosen settings name `allow_login_shell` themselves, in the document or as a kept `-c` override: that value
- * stays, and the launch passes no switch of its own (it would come later on the line and win). Names only, never a value.
+ * Whether the chosen settings name the PATH Codex's commands get (`shell_environment_policy.set.PATH`, as a document key or a
+ * kept `-c` flag, or the whole `set` table by a flag): then it is the person's, and a launch pins nothing over it.
  */
-export function settingsNameLoginShell(items: ReadonlyMap<string, SettingsItem>): boolean {
-  if (CODEX_LOGIN_SHELL_KEY in settingsDocument(items)) return true;
+export function settingsNamePath(items: ReadonlyMap<string, SettingsItem>): boolean {
+  const policy = settingsDocument(items).shell_environment_policy;
+  const set = isPlainObject(policy) ? policy.set : undefined;
+  if (isPlainObject(set) && 'PATH' in set) return true;
+  if (set !== undefined && !isPlainObject(set)) return true;
   return launchFlagsKept(settingsFlags(items)).some(flag => {
     const assignment = flag.startsWith('-c') ? flag.slice(2) : flag.startsWith('--config=') ? flag.slice(9) : '';
-    return assignment.slice(0, Math.max(0, assignment.indexOf('='))).replace(/["'\s]/gu, '') === CODEX_LOGIN_SHELL_KEY;
+    const key = assignment
+      .slice(0, Math.max(0, assignment.indexOf('=')))
+      .trim()
+      .replace(/["'\s]/gu, '');
+    return ['shell_environment_policy', 'shell_environment_policy.set', 'shell_environment_policy.set.PATH'].includes(
+      key,
+    );
   });
 }

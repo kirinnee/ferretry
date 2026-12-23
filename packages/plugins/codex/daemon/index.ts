@@ -33,10 +33,10 @@ import { CodexProtocolConnections } from './adapters/protocol-threads.ts';
 import { appServerSocketPath } from './lib/app-server/launch.ts';
 import { CODEX_DIALOG_RULES } from './dialog-rules.ts';
 import { HostCodexFacts } from './adapters/facts.ts';
+import { AnotherFy } from './adapters/another-fy.ts';
 import { HostPrograms } from './adapters/host-programs.ts';
 import { NpmCodexLatest } from './adapters/npm-latest.ts';
 import { packageRunner } from './adapters/package-run.ts';
-import { LoginShellProbe } from './adapters/login-shell.ts';
 import { HostCodexProbe } from './adapters/probe.ts';
 import { CodexAppServerCatalog } from './adapters/app-server-catalog.ts';
 import { HeldFastCatalog } from './adapters/held-catalog.ts';
@@ -272,11 +272,11 @@ export default implementDaemon(manifest, {
     // Ferrets whose current launch proves nothing (its record could not be committed, or its pane is being stopped): the
     // harness adds them, `recordedLaunch` answers nothing for them.
     const uncommitted = new Set<string>();
-    const loginShell = new LoginShellProbe(kernel.spawn, kernel.lifecycle.signal);
     const harness = codexHarness({
       kernel,
       uncommitted,
-      loginShell,
+      // Where another `fy` lies in a usual place, a launch pins the ferret's PATH over Codex's shell snapshot (`lib/pane-path.ts`).
+      anotherFy: new AnotherFy(host, kernel.log),
       protocol: {
         threads: protocolThreads,
         liveReplies: () => liveRepliesOn(kernel),

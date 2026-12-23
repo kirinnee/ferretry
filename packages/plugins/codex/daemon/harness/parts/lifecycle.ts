@@ -17,7 +17,9 @@ import {
   protocolPaneCommand,
   protocolWorkspaceArguments,
   remoteAddress,
+  shellQuote,
 } from '../../lib/app-server/launch.ts';
+import { panePathLaunchPrefix, panePathLines, panePathFolder } from '../../lib/pane-path.ts';
 import { pinnedLaunchPrefix } from '../../lib/pinned.ts';
 import {
   finishLaunchSettings,
@@ -25,12 +27,11 @@ import {
   omittedMcpNames,
   settingsDocument,
   settingsFlags,
+  settingsNamePath,
   settingsForLaunch,
-  settingsNameLoginShell,
 } from '../../lib/settings.ts';
 import type { CodexLaunchSettingsRecord, HarnessConfig, SettingsItem } from '../../../contract/index.ts';
 import {
-  CODEX_LOGIN_SHELL_OFF,
   CODEX_QUESTIONS_OFF,
   codexFixedArguments,
   codexPermissionArguments,
@@ -105,10 +106,10 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     } catch {
       /* unknown capability: omit the optional hook overlay */
     }
-    // No login shell for the ferret's commands, ONLY where a login shell was proved to find another `fy` (one probe per account and
-    // daemon start, never per command; a failed probe changes nothing). A value the chosen settings name stays.
-    const noLoginShell =
-      !settingsNameLoginShell(items) && (await options.loginShell?.foundAnotherFy(spec.runtime)) === true;
+    // Where ANOTHER `fy` lies in a usual place (file looks only), the ferret's commands get the pane's PATH pinned over Codex's shell
+    // snapshot, which would otherwise put that `fy` first (`lib/pane-path.ts`). Nowhere else, and never over a PATH the chosen settings
+    // name: the launch is then byte for byte what it was.
+    const pinPath = !settingsNamePath(items) && (await options.anotherFy?.found()) === true;
     // The ONE builder, for the TUI and (through its configuration overrides) for the app-server of a protocol launch.
     const argv = buildCodexLaunchArgv({
       executable,
@@ -121,7 +122,6 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
         // A TUI joined to a server refuses `--add-dir`: on a protocol launch the SERVER declares the root instead.
         ...(channel === 'protocol' ? [] : codexCorrelationArguments(spec.home)),
         ...CODEX_QUESTIONS_OFF,
-        ...(noLoginShell ? CODEX_LOGIN_SHELL_OFF : []),
         ...codexToolsServerArguments(options.fyCommand ?? 'fy'),
         ...(signals ? codexSignalArguments(version, settingsFlags(items)) : []),
       ],
@@ -147,6 +147,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
       `CODEX_SQLITE_HOME=${sqliteHome}`,
       // Ferretry's own copy needs its `codex-path` (rg, ...) first on PATH, as Codex's npm launcher puts it; no other copy does.
       ...pinnedLaunchPrefix(executable),
+      ...(pinPath && workspace === undefined ? panePathLaunchPrefix(spec.home, executable) : []),
       ...(workspace === undefined
         ? argv
         : protocolPaneCommand({
@@ -154,6 +155,9 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
             serverArgv: argv,
             home: spec.home,
             serverOverrides: codexCorrelationServerArguments(spec.home, workspace.roots),
+            ...(pinPath
+              ? { panePath: panePathLines(shellQuote(panePathFolder(spec.home)), shellQuote(executable)) }
+              : {}),
           })),
     ];
   };

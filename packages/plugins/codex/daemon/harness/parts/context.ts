@@ -75,13 +75,10 @@ export interface CodexHarnessOptions {
    * with a fast tier. Absent, nothing is verified and a launch never passes priority.
    */
   readonly fastVerified?: (model: string | undefined) => Promise<boolean>;
-  /**
-   * Whether a login shell of this user finds ANOTHER `fy` than the ferret's own (`adapters/login-shell.ts`): asked at most once per
-   * account and daemon start. Absent, or an answer other than `true`, the launch keeps Codex's login shells as they are.
-   */
-  readonly loginShell?: { foundAnotherFy(account: string | undefined): Promise<boolean> };
   /** The `fy` Ferretry's tools server runs as in every launch (default `fy`, found on the ferret's PATH). */
   readonly fyCommand?: string;
+  /** Whether ANOTHER `fy` lies in a usual place besides the pane's own: only then a launch pins the pane's PATH over Codex's shell snapshot (`lib/pane-path.ts`). Absent or unsure: no. */
+  readonly anotherFy?: { found(): Promise<boolean> };
   /**
    * The channel a launch on this runtime runs on, read FRESH at every start, resume and revive (`resolveChannel`, decision D1):
    * `protocol` runs an app-server in the pane with the TUI joined to it. Absent, or an answer that fails or is not one of the

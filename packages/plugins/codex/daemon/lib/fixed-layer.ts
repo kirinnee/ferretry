@@ -106,24 +106,6 @@ export const CODEX_QUESTIONS_FEATURE = 'default_mode_request_user_input';
  */
 export const CODEX_QUESTIONS_OFF: readonly string[] = ['-c', `features.${CODEX_QUESTIONS_FEATURE}=false`];
 
-/** The Codex switch that decides whether a command may run in a LOGIN shell. */
-export const CODEX_LOGIN_SHELL_KEY = 'allow_login_shell';
-
-/**
- * No login shell for the ferret's commands. Codex runs a command in a login shell unless the model passes `login: false`,
- * and a person's profile there can put another folder first in PATH: on a machine that keeps another version's `fy` in
- * such a folder, `fy signal done` reached THAT version's daemon ("unauthorized") and its lead waited for ever. With the
- * switch off Codex rejects `login = true` and an omitted `login` runs a non-login shell, so the command sees the PATH the
- * pane was started with, where the ferret's own `fy` is first. The price: a variable that only a login profile sets is
- * not seen (keep login shells with `allow_login_shell = true` in the Codex settings chosen for the runtime).
- *
- * Passed on a launch (start, resume, revive; the TUI and the app-server of a protocol launch) ONLY where `LoginShellProbe`
- * (`adapters/login-shell.ts`) proved that a login shell of this user finds another `fy` than the ferret's own, and not when the chosen
- * settings name the key themselves ({@link settingsNameLoginShell}). Deliberately NOT part of {@link codexFixedArguments},
- * like {@link CODEX_QUESTIONS_OFF}: its fingerprint must not read a recorded launch as outdated.
- */
-export const CODEX_LOGIN_SHELL_OFF: readonly string[] = ['-c', `${CODEX_LOGIN_SHELL_KEY}=false`];
-
 /**
  * Ferretry's own tools server (`fy mcp serve`) as the reserved `mcp_servers.ferretry` table, on EVERY launch: without it a
  * Codex ferret has no Ferretry tools at all. The FULL table is pinned (command, args, env_vars and `enabled`): a `-c`
