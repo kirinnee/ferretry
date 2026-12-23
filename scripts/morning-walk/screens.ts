@@ -2143,6 +2143,139 @@ async function s21(rig: Rig, w: World): Promise<void> {
 
 // ── S27 ONE DELIVERY WITH THE OWNER'S MESSAGE (everlee's rules): both helpers answered, the lead busy with a long call, three ferret messages and the owner's own,
 // proved to be ONE delivery in sends.jsonl (else NOT TESTED), his own ROW judged, 390 and 1280, bubble in view, before and after a reload with its time ─────
+
+// ── S28 DO SENT WORDS COME BACK INTO THE BOX? (josey's find, dominik's order) ───────────────────────────────────────────
+// FOUR series of 40 sends, each with its own text and number. The stand-in is enough (the fault is in app and daemon).
+//  A one page, human speed · B two pages open on the same chat, typed in one, human speed · C two pages, fast, Enter at once (must be RED)
+//  · D one page, fast. After each send BOTH boxes are watched for 5 s; the words the daemon recorded are compared with the words typed.
+const BOX_ORDER = (process.env.MW_S28 ?? 'C,B,A,D').split(',').filter(x => x !== '');
+const BOX_N = Number(process.env.MW_S28_N ?? '40');
+
+// josey: the box is [data-live-editor] (a contenteditable); read its innerText on EVERY open page
+const boxWords = async (p: Phone): Promise<string> =>
+  p.page
+    .locator('[data-live-editor]')
+    .first()
+    .evaluate(el => (el as HTMLElement).innerText ?? '')
+    .catch(() => '<<no box>>');
+
+const boxClick = async (p: Phone): Promise<void> => {
+  await p.page
+    .locator('[data-live-editor]')
+    .first()
+    .click({ timeout: 5000 })
+    .catch(() => undefined);
+};
+
+async function s28(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S28',
+    'do sent words come back into the box: four series of 40 sends (C fast two pages, B human two pages, A human one page, D fast one page), both boxes watched 5 s after each send, the recorded words compared with the typed words',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      if (!(await pack(rig, w)) || w.lead === undefined) {
+        api.notSeen('NOT TESTED: no lead');
+        return;
+      }
+      const lead = w.lead;
+      const sendsFile = join(m.home, 'state', 'conversation', lead, 'sends.jsonl');
+      const recorded = (): { id: string; message: string }[] => {
+        try {
+          const seen = new Map<string, string>();
+          for (const l of readFileSync(sendsFile, 'utf8').split('\n')) {
+            if (l.trim() === '') continue;
+            const r = JSON.parse(l) as { sendId?: string; message?: string };
+            if (typeof r.sendId === 'string' && typeof r.message === 'string' && !seen.has(r.sendId))
+              seen.set(r.sendId, r.message);
+          }
+          return [...seen.entries()].map(([id, message]) => ({ id, message }));
+        } catch {
+          return [];
+        }
+      };
+      await sleep(30_000); // the pack scene leaves the lead working: let it go idle
+      const rnd = (lo: number, hi: number): number => lo + Math.floor(Math.random() * (hi - lo + 1));
+      for (const series of BOX_ORDER) {
+        const twoPages = series === 'B' || series === 'C';
+        const human = series === 'A' || series === 'B';
+        await go(w.desk, m, chatPath(lead), 3500);
+        if (twoPages) await go(w.phone, m, chatPath(lead), 3500);
+        let hits = 0;
+        let hitsOther = 0;
+        let pictures = 0;
+        const notes: string[] = [];
+        const before = recorded().length;
+        const texts: string[] = [];
+        for (let n = 1; n <= BOX_N; n += 1) {
+          const text = `bx-${series}-${String(n).padStart(2, '0')}-end`;
+          texts.push(text);
+          await boxClick(w.desk);
+          if (human) {
+            for (const ch of text) await w.desk.page.keyboard.type(ch, { delay: rnd(80, 150) });
+            await sleep(rnd(300, 800));
+          } else await w.desk.page.keyboard.type(text);
+          await w.desk.page.keyboard.press('Enter');
+          // watch BOTH boxes for 5 s
+          let backHere = '';
+          let backOther = '';
+          const t0 = Date.now();
+          while (Date.now() - t0 < 5000) {
+            await sleep(250);
+            const late = Date.now() - t0 >= 1000; // the box looks empty in the first ~20 ms even in a hit: judge from 1 s on
+            const mine = await boxWords(w.desk);
+            if (late && mine.trim() !== '') backHere = mine.trim();
+            if (twoPages) {
+              const other = await boxWords(w.phone);
+              if (late && other.trim() !== '') backOther = other.trim();
+            }
+          }
+          if (backHere !== '') hits += 1;
+          if (backOther !== '') hitsOther += 1;
+          if (backHere !== '' || backOther !== '') {
+            notes.push(
+              `#${String(n)} ${backHere !== '' ? `typed page box: "${backHere.slice(0, 40)}"` : ''}${backOther !== '' ? ` other page box: "${backOther.slice(0, 40)}"` : ''}`,
+            );
+            if (pictures < 3) {
+              pictures += 1;
+              api.picture(await rig.shot(w.desk, `S28-${series}-box-${String(n)}-desk`));
+              if (twoPages) api.picture(await rig.shot(w.phone, `S28-${series}-box-${String(n)}-phone`));
+            }
+            // clear it and go on
+            for (const p of twoPages ? [w.desk, w.phone] : [w.desk]) {
+              await boxClick(p);
+              await p.page.keyboard.press('Control+A');
+              await p.page.keyboard.press('Delete');
+            }
+          }
+        }
+        // the words the daemon recorded against the words typed: once, whole, not glued
+        await sleep(3000);
+        const rows = recorded().slice(before);
+        let exactOnce = 0;
+        const odd: string[] = [];
+        for (const text of texts) {
+          const own = rows.filter(r => r.message.includes(text));
+          const exact = own.length === 1 && own[0]?.message.trim() === text;
+          if (exact) exactOnce += 1;
+          else if (odd.length < 6)
+            odd.push(
+              own.length === 0
+                ? `${text}: NOT recorded`
+                : `${text}: ${String(own.length)} record(s), words "${own.map(r => r.message.replace(/\s+/gu, ' ').slice(0, 70)).join('" | "')}"`,
+            );
+        }
+        const glued = rows.filter(r => (r.message.match(/bx-[A-D]-\d\d-end/gu)?.length ?? 0) > 1).length;
+        const line = `S28 series ${series} (${twoPages ? 'two pages' : 'one page'}, ${human ? 'human speed' : 'fast'}): box NOT empty after the send: ${String(hits)} of ${String(BOX_N)} on the typed page${twoPages ? `, ${String(hitsOther)} of ${String(BOX_N)} on the other page` : ''}; recorded once and whole: ${String(exactOnce)} of ${String(BOX_N)}; glued records: ${String(glued)}${odd.length > 0 ? `; odd: ${odd.join(' // ')}` : ''}${notes.length > 0 ? `; first hits: ${notes.slice(0, 6).join(' // ')}` : ''}`;
+        if (hits > 0 || hitsOther > 0 || exactOnce < BOX_N || glued > 0) api.broken(line);
+        else api.seen(line);
+        if (series === 'C' && hits + hitsOther === 0)
+          api.broken("S28 series C did NOT turn red: the count proves nothing (josey's case did not happen here)");
+      }
+    },
+  );
+}
+
 async function s27(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S27',
@@ -2502,6 +2635,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (wanted('S18')) await s18(rig, w);
     if (wanted('S14')) await s14(rig, w);
     // the NO GO points of the night, named in --only (they are not part of an unqualified --final)
+    if (only?.includes('S28')) await s28(rig, w);
     if (only?.includes('S27')) await s27(rig, w);
     if (only?.includes('S21')) await s21(rig, w);
   } else {
@@ -2518,6 +2652,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (wanted('S18c')) await s18c(rig, w);
     if (wanted('S20')) await s20(rig, w);
     if (only?.includes('S21')) await s21(rig, w);
+    if (only?.includes('S28')) await s28(rig, w);
     if (only?.includes('S27')) await s27(rig, w);
     if (only?.includes('S8c')) await s8c(rig, w);
     if (wanted('S11')) await s11(rig, w);
