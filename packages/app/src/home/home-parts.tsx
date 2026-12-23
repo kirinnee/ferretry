@@ -4,6 +4,7 @@
  */
 import type { ReactNode } from 'react';
 import { RouteLink } from '../ui/route-link.tsx';
+import { type NeedTone, useNeedLine } from './needs-board.tsx';
 import './home.css';
 
 /** A card with its title, how many (when that matters) and at most one link to the whole story. */
@@ -36,26 +37,27 @@ export function HomeCard({
   );
 }
 
-/** How loud a line of "Needs you" is: `err` stops work, `warn` will, `accent` is a question, `quiet` can wait. */
-export type NeedTone = 'err' | 'warn' | 'accent' | 'quiet';
-
 /** One thing that needs the person: what, why in plain words, and its own button. */
 export function NeedLine({
   tone,
   icon,
   title,
   why,
+  keep = false,
   children,
 }: {
   readonly tone: NeedTone;
   readonly icon: ReactNode;
   readonly title: ReactNode;
   readonly why: ReactNode;
+  /** Never folded away on a busy day: a device the person may not know. */
+  readonly keep?: boolean;
   /** The button (or two) that settles it. */
   readonly children: ReactNode;
 }) {
+  const { ref, hidden } = useNeedLine(tone, keep);
   return (
-    <div className="fy-need" data-tone={tone}>
+    <div className="fy-need" data-tone={tone} hidden={hidden} ref={ref}>
       <span aria-hidden="true" className="fy-need__icon">
         {icon}
       </span>

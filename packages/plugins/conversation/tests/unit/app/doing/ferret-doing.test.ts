@@ -31,7 +31,7 @@ describe('the line a conversation says', () => {
     expect(sentenceOf('```\nrm -rf x\n```\nAfter that I wrote it')).toBe('After that I wrote it');
   });
 
-  it('is the chat’s own words for a run of tools when it has said nothing, never the command, the file or the output', () => {
+  it('is the kind of work in plain words when it has said nothing, never the command, the file or the output', () => {
     const rows = [
       call(2, 'Bash', { command: 'cat /home/kirin/secret/plan.txt && curl http://x' }),
       done(3, 'c2', 'a very long output'),
@@ -39,7 +39,7 @@ describe('the line a conversation says', () => {
       call(5, 'Edit', { file_path: '/home/kirin/work/b.ts', old_string: 'a', new_string: 'b' }),
     ];
     const line = doingOfRows(rows);
-    expect(line).toBe('Bash, Edit ×2');
+    expect(line).toBe('Editing files');
     expect(line).not.toContain('/home');
     expect(line).not.toContain('curl');
   });
@@ -53,7 +53,7 @@ describe('the line a conversation says', () => {
 
   it('stays in this turn: what it said before the person’s last message is about the last request', () => {
     expect(doingOfRows([say(1, 'Done.'), person(2, 'now the totals'), call(3, 'Bash', { command: 'ls' })])).toBe(
-      'Bash',
+      'Running commands',
     );
     expect(doingOfRows([say(1, 'Done.'), person(2, 'now the totals')])).toBeUndefined();
   });

@@ -114,7 +114,9 @@ export function leftCard(logins: readonly LoginView[], now: number): LeftCard {
       weekUsed === undefined
         ? undefined
         : { left: percentLeft(weekUsed), ...(weekResets === undefined ? {} : { resets: weekResets }) };
-    const state = paused ? 'Paused by your limit' : atLimit ? 'Out of quota' : undefined;
+    // "0% left" already says it: the words are for a limit the number does not show.
+    const empty = [fiveHour, week].some(window => window !== undefined && Math.round(window.left) <= 0);
+    const state = paused ? 'Paused by your limit' : atLimit && !empty ? 'Out of quota' : undefined;
     const row: LeftRow = {
       id: login.id,
       name,

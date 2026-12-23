@@ -196,6 +196,7 @@ function MachineNewDevices({
       {fresh.map(device => (
         <NeedLine
           icon={<ShieldAlert size={17} />}
+          keep
           key={device.id}
           title={<span data-new-device={device.id}>{newDeviceTitle(device)}</span>}
           tone="warn"

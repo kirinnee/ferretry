@@ -183,12 +183,11 @@ export {
 export {
   FactRow,
   HomeCard,
-  type NeedTone,
   NeedLine,
   QuietFact,
   WeekBars,
 } from './home/home-parts.tsx';
-export { NeedsBoard, type NeedsAnswer, useNeeds, useNeedsTotal } from './home/needs-board.tsx';
+export { NeedsBoard, type NeedsAnswer, type NeedTone, useNeeds, useNeedsTotal } from './home/needs-board.tsx';
 export { FRAME_SLOTS, isFrameSlot, isSlotName, PANEL_SLOTS, SHELL_ITEMS } from './layout/slots.ts';
 /** @public Layouts' Settings tab reads and writes this device's own layout choice (§5.3: the app's saved data, no route). */
 export { type DeviceLayout, useDeviceLayout, useDeviceViewport } from './shell/use-device-layout.ts';

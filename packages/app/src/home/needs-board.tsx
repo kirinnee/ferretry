@@ -3,7 +3,55 @@
  * says here how many it drew, or that it does not know yet, or that it could not find out. The page then says one true thing: a
  * number, a calm line when every plugin has answered with none, or what could not be checked. It never says "nothing" too early.
  */
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  createContext,
+  type ReactNode,
+  type RefObject,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+
+/**
+ * A BUSY DAY DOES NOT PUSH THE REST OF THE PAGE AWAY: this many lines stand, and one button opens the others. The lines keep their
+ * places; which ones stand is decided by how loud they are, so work that is blocked is never behind the button.
+ */
+export const NEEDS_VISIBLE = 6;
+
+/** How loud a line is: `err` stops work, `accent` is a question, `warn` will need you, `quiet` can wait. */
+export type NeedTone = 'err' | 'warn' | 'accent' | 'quiet';
+const LOUDNESS: Readonly<Record<NeedTone, number>> = { err: 1, accent: 2, warn: 3, quiet: 4 };
+
+interface DrawnLine {
+  readonly node: Element;
+  readonly tone: NeedTone;
+  /** Never behind the button, however many lines there are. */
+  readonly keep: boolean;
+}
+
+/** The lines that wait behind the button: none until more than one would. */
+export function foldedLines(lines: readonly DrawnLine[], visible = NEEDS_VISIBLE): ReadonlySet<Element> {
+  if (lines.length <= visible + 1) return new Set();
+  const loudest = [...lines]
+    .sort((a, b) => (a.node.compareDocumentPosition(b.node) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))
+    .map((line, at) => ({ line, at }))
+    .sort(
+      (a, b) => (a.line.keep ? 0 : LOUDNESS[a.line.tone]) - (b.line.keep ? 0 : LOUDNESS[b.line.tone]) || a.at - b.at,
+    )
+    .map(({ line }) => line);
+  return new Set(loudest.filter((line, at) => at >= visible && !line.keep).map(line => line.node));
+}
+
+interface Fold {
+  readonly draw: (line: DrawnLine) => () => void;
+  readonly folded: ReadonlySet<Element>;
+  readonly open: boolean;
+  readonly toggle: () => void;
+}
+const FoldContext = createContext<Fold | undefined>(undefined);
 
 /** `undefined`: still reading. A number: that many lines are drawn. `failed`: it could not be read, in the owner's words. */
 export type NeedsAnswer = undefined | number | { readonly failed: string };
@@ -47,9 +95,24 @@ export function NeedsBoard({ children }: { readonly children: ReactNode }) {
     [],
   );
   const total = useMemo(() => totalOf(answers), [answers]);
+  const [lines, setLines] = useState<readonly DrawnLine[]>([]);
+  const [open, setOpen] = useState(false);
+  const draw = useMemo<Fold['draw']>(
+    () => line => {
+      setLines(held => [...held, line]);
+      return () => setLines(held => held.filter(each => each !== line));
+    },
+    [],
+  );
+  const fold = useMemo<Fold>(
+    () => ({ draw, folded: foldedLines(lines), open, toggle: () => setOpen(was => !was) }),
+    [draw, lines, open],
+  );
   return (
     <SayContext.Provider value={say}>
-      <TotalContext.Provider value={total}>{children}</TotalContext.Provider>
+      <TotalContext.Provider value={total}>
+        <FoldContext.Provider value={fold}>{children}</FoldContext.Provider>
+      </TotalContext.Provider>
     </SayContext.Provider>
   );
 }
@@ -67,3 +130,29 @@ export function useNeeds(id: string, answer: NeedsAnswer): void {
 }
 
 export const useNeedsTotal = (): NeedsTotal => useContext(TotalContext);
+
+/** A line's own place in the fold. Outside the page nothing folds. */
+export function useNeedLine(
+  tone: NeedTone,
+  keep: boolean,
+): { readonly ref: RefObject<HTMLDivElement | null>; readonly hidden: boolean } {
+  const ref = useRef<HTMLDivElement>(null);
+  const fold = useContext(FoldContext);
+  const draw = fold?.draw;
+  // Before the paint, so a line is never seen and then taken away.
+  useLayoutEffect(() => {
+    const node = ref.current;
+    return draw === undefined || node === null ? undefined : draw({ node, tone, keep });
+  }, [draw, tone, keep]);
+  const hidden = fold !== undefined && !fold.open && ref.current !== null && fold.folded.has(ref.current);
+  return { ref, hidden };
+}
+
+/** What the button at the end of "Needs you" says and does; `undefined` when every line fits. */
+export function useNeedsFold():
+  | { readonly more: number; readonly open: boolean; readonly toggle: () => void }
+  | undefined {
+  const fold = useContext(FoldContext);
+  if (fold === undefined || fold.folded.size === 0) return undefined;
+  return { more: fold.folded.size, open: fold.open, toggle: fold.toggle };
+}

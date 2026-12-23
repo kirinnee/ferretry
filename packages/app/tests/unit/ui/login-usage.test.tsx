@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { LoginUsage, usageTone, wholeLeft } from '../../../src/ui/login-usage.tsx';
+import { LoginUsage, tighterWindow, usageTone, wholeLeft } from '../../../src/ui/login-usage.tsx';
 import { mount } from '../../support/dom.ts';
 
 describe('one login and what is left on it', () => {
@@ -19,6 +19,36 @@ describe('one login and what is left on it', () => {
     const view = await mount(<LoginUsage name="DeepSeek" money="$102.82 left" note="no usage data" />);
     expect(view.container.querySelector('.fy-usage-bar__track')).toBeNull();
     expect(view.container.textContent).toBe('DeepSeek$102.82 leftno usage data');
+    await view.unmount();
+  });
+
+  test('in a list it is ONE number: the window that runs out first, the week between equals', async () => {
+    const view = await mount(
+      <LoginUsage
+        fiveHour={{ left: 60, resets: 'full in 1 h' }}
+        name="GLM"
+        tightest
+        week={{ left: 22, resets: 'full Fri' }}
+      />,
+    );
+    expect(view.container.textContent).toBe('GLMfull Fri22% left');
+    expect(view.container.querySelectorAll('.fy-usage-bar__track')).toHaveLength(1);
+    await view.unmount();
+    expect(tighterWindow({ left: 5 }, { left: 5, resets: 'full Fri' })?.resets).toBe('full Fri');
+    expect(tighterWindow({ left: 5 }, { left: 80 })?.left).toBe(5);
+    expect(tighterWindow(undefined, undefined)).toBeUndefined();
+  });
+
+  test('a state stands where the reset would, beside the number', async () => {
+    const view = await mount(
+      <LoginUsage
+        fiveHour={{ left: 31, resets: 'full in 1 h' }}
+        name="Claude"
+        state={<i>Paused by your limit</i>}
+        tightest
+      />,
+    );
+    expect(view.container.textContent).toBe('ClaudePaused by your limit31% left');
     await view.unmount();
   });
 

@@ -4,7 +4,8 @@
      under 480        one column                              a phone, a closed fold
      480 to 619       now, then rest as two cards side by side    an open fold with the drawer beside it, a half-open pane
      620 to 1239      now | rest                              an open fold, a laptop
-     from 1240        now | what is left | today              a wide window; it stops growing at 1480 and stands in the middle
+     from 1240        needs you | ferrets | rest              a wide window; it stops growing at 1480 and stands in the middle.
+                      With nothing waiting: ferrets | what is left | today
    Tokens only, so every style draws its own cards. No text under 12 px. */
 .fy-home {
   --hm-gap: 12px;
@@ -68,6 +69,19 @@
   }
 }
 
+/* The three answers side by side. With nothing waiting there are two, and today takes the third place (above). */
+@container fy-home (min-width: 1240px) {
+  .fy-home__columns:has(.fy-needs:not([hidden])) {
+    grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr);
+  }
+  .fy-home__columns:has(.fy-needs:not([hidden])) > [data-group='now'] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .fy-home__columns:has(.fy-needs:not([hidden])) > [data-group='rest'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* First-run setup holds the page: its one panel has the whole width. */
 .fy-home[data-held] .fy-home__columns {
   grid-template-columns: minmax(0, 1fr);
@@ -88,11 +102,11 @@
 .fy-home__head > .fy-home__say {
   grid-column: 1 / -1;
 }
-/* Two lines of a long name, then it is cut: the whole name is its tooltip and stands in Settings. */
+/* Three lines of a long name, then it is cut: the whole name is its tooltip and stands in Settings. */
 .fy-home .fy-home__head h1 {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   overflow: hidden;
   margin: 0;
   overflow-wrap: anywhere;
@@ -172,6 +186,11 @@
   margin: 0;
   padding: 0;
 }
+/* A quiet button at the end of a list: its words stand under the list's own. */
+.fy-hm__more {
+  margin-inline-start: calc(-1 * var(--hm-more-inset, 10px));
+  padding-block: 4px;
+}
 .fy-hm__note {
   margin: 0;
   color: var(--muted);
@@ -185,6 +204,9 @@
   align-items: center;
   gap: 2px 12px;
   padding-block: 10px;
+}
+.fy-need[hidden] {
+  display: none;
 }
 .fy-needs .fy-panel {
   gap: 0;
@@ -236,7 +258,7 @@
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 4;
   color: var(--muted);
   font-size: var(--hm-text);
   line-height: 1.4;
@@ -442,12 +464,5 @@
   }
   .fy-hm-ferret {
     min-height: 52px;
-  }
-}
-
-/* Two bars beside each other in a narrow card: both say their reset on its own line, so no pair stands uneven. */
-@container fy-home (max-width: 1239px) {
-  .fy-hm__logins .fy-usage-bar__words {
-    flex-direction: column;
   }
 }

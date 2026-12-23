@@ -23,6 +23,20 @@
   font-weight: var(--weight-strong);
   white-space: nowrap;
 }
+.fy-login-usage__money[data-tone='warn'] {
+  color: var(--warn);
+}
+.fy-login-usage__money[data-tone='err'] {
+  color: var(--err);
+}
+.fy-login-usage__aside {
+  color: var(--muted);
+  font-size: max(12px, var(--text-xs));
+  white-space: nowrap;
+}
+.fy-login-usage__one {
+  margin-top: 5px;
+}
 .fy-login-usage__detail {
   color: var(--muted);
   font-size: max(12px, var(--text-xs));

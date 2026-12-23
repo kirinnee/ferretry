@@ -12,7 +12,7 @@ import { PanelSlot } from '../shell/views.tsx';
 import { useRuntimeVersion, useShell } from '../shell/context.tsx';
 import { HomeCard, NeedLine } from './home-parts.tsx';
 import { HOME_SLOTS } from './home-slots.ts';
-import { NeedsBoard, useNeedsTotal } from './needs-board.tsx';
+import { NeedsBoard, useNeedsFold, useNeedsTotal } from './needs-board.tsx';
 
 /** How long a computer may stay silent before the page says so: a slow link answers well inside it. */
 export const SILENT_MS = 6_000;
@@ -75,10 +75,18 @@ function Standing() {
 /** The lines are always mounted, because they count themselves; the card shows once one of them has something to say. */
 function NeedsYou({ daemon }: { readonly daemon: string }) {
   const { count, failed } = useNeedsTotal();
+  const fold = useNeedsFold();
   return (
     <div className="fy-needs" data-needs="" hidden={count === 0 && failed.length === 0}>
       <HomeCard title="Needs you" count={count}>
         <PanelSlot daemon={daemon} slot={HOME_SLOTS.needs} />
+        {fold === undefined ? null : (
+          <div className="fy-hm__more">
+            <Button aria-expanded={fold.open} onClick={fold.toggle} variant="quiet">
+              {fold.open ? 'Show fewer' : `Show ${String(fold.more)} more`}
+            </Button>
+          </div>
+        )}
         {failed.length === 0 ? null : (
           <p className="fy-hm__note" role="status">
             Could not check {failed.join(' or ')} just now.

@@ -97,7 +97,7 @@ describe('Ferrets now', () => {
       ]).client,
     );
     // No Agenda here: nobody can say which ferrets wait on a person, so that count is a dash, never 0.
-    expect(counts(root)).toEqual({ Working: '1', 'Need you': '–', Idle: '1', Stopped: '1' });
+    expect(counts(root)).toEqual({ Working: '1', 'Ask you': '–', Idle: '1', Stopped: '1' });
     expect(titles(root)).toEqual(['Rebuild the ledger export', 'Release train', 'Docs sweep']);
     expect(subs(root)).toEqual(['Working · ledger', 'Idle · release', 'Finished · docs']);
     expect(root.querySelector('.fy-hm__counts > div:nth-child(4)')?.getAttribute('title')).toContain('24 hours');
@@ -113,7 +113,7 @@ describe('Ferrets now', () => {
       needing: () => nobody,
     };
     const answered = await draw(listDaemon([summary('w', { state: 'working', stateAt: ago(MIN) })]).client, on);
-    expect(counts(answered)['Need you']).toBe('0');
+    expect(counts(answered)['Ask you']).toBe('0');
   });
 
   it('counts a ferret parked on a person even where Agenda cannot say who waits', async () => {
@@ -123,7 +123,7 @@ describe('Ferrets now', () => {
         summary('w', { state: 'working', stateAt: ago(2 * MIN) }),
       ]).client,
     );
-    expect(counts(parked)['Need you']).toBe('1');
+    expect(counts(parked)['Ask you']).toBe('1');
   });
 
   it('draws six rows for thirty ferrets, with every one counted', async () => {
@@ -152,7 +152,7 @@ describe('Ferrets now', () => {
       ]).client,
       hook,
     );
-    expect(counts(root)).toEqual({ Working: '1', 'Need you': '1', Idle: '0', Stopped: '0' });
+    expect(counts(root)).toEqual({ Working: '1', 'Ask you': '1', Idle: '0', Stopped: '0' });
     // The ferret that asks is counted and its question is in Needs you: it only fills a place left over.
     expect(titles(root)).toEqual(['Newest', 'Fix the redirect']);
     expect(subs(root)[1]).toBe('Asks you: Which fix should I apply?');

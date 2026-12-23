@@ -130,7 +130,9 @@ describe('leftCard: what is left', () => {
     expect(card.kind).toBe('rows');
     if (card.kind !== 'rows') return;
     expect(card.rows.map(row => row.id)).toEqual(['full', 'tight-week', 'mid', 'plenty', 'cash']);
-    expect(card.rows[0]).toMatchObject({ state: 'Out of quota', fiveHour: { left: 0 } });
+    expect(card.rows[0]).toMatchObject({ fiveHour: { left: 0 } });
+    // "0% left" is said once: the words stand only where the number does not show the limit.
+    expect(card.rows[0]?.state).toBeUndefined();
     expect(card.rows[1]?.week).toMatchObject({ left: 10 });
     expect(card.rows[1]?.week?.resets).toMatch(/^full /);
     expect(card.rows[4]).toMatchObject({ money: '$102.82 left' });
@@ -307,7 +309,7 @@ describe('What is left (home.left)', () => {
     await view.unmount();
   });
 
-  it('draws one row per login with its bars, and links to Settings › Logins', async () => {
+  it('draws one row per login with ONE number, and links to Settings › Logins', async () => {
     const { view, text } = await left(
       loginList(
         used('glm', 15, 9),
@@ -321,6 +323,7 @@ describe('What is left (home.left)', () => {
     );
     await settle();
     expect(view.container.querySelectorAll('.fy-hm__logins > li')).toHaveLength(2);
+    expect(text().match(/% left/gu)).toHaveLength(1);
     expect(text()).toContain('85% left');
     expect(text()).toContain('$102.82 left');
     expect(view.container.querySelector('a.fy-hm__link')?.getAttribute('href')).toEndWith('/settings/logins/logins');
@@ -342,12 +345,16 @@ describe('What is left (home.left)', () => {
     await view.unmount();
   });
 
-  it('names the unmeasured at the end, never as a bar', async () => {
+  it('names the unmeasured only when there is nothing else to say', async () => {
     const { view, text } = await left(loginList(used('glm', 15), used('openrouter', undefined)));
     await settle();
     expect(view.container.querySelectorAll('.fy-hm__logins > li')).toHaveLength(1);
-    expect(text()).toContain('No usage data: openrouter');
+    expect(text()).not.toContain('openrouter');
     await view.unmount();
+    const alone = await left(loginList(used('openrouter', undefined)));
+    await settle();
+    expect(alone.text()).toContain('No usage data: openrouter');
+    await alone.view.unmount();
   });
 
   it('says to sign in when every login is signed out, and offers to add one when there is none', async () => {

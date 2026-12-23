@@ -31,7 +31,7 @@ const EMPTY_TEXT = 'No ferret has worked here yet. Start one and it shows here: 
 
 const COUNTS = [
   ['Working', 'working'],
-  ['Need you', 'needYou'],
+  ['Ask you', 'needYou'],
   ['Idle', 'idle'],
   ['Stopped', 'stopped'],
 ] as const satisfies readonly (readonly [string, keyof HomeCounts])[];

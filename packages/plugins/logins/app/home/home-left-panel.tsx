@@ -15,6 +15,7 @@ function Row({ row }: { readonly row: LeftRow }) {
     <li>
       <LoginUsage
         name={row.name}
+        tightest
         {...(row.fiveHour === undefined ? {} : { fiveHour: row.fiveHour })}
         {...(row.week === undefined ? {} : { week: row.week })}
         {...(row.money === undefined ? {} : { money: row.money })}
@@ -85,14 +86,15 @@ export function HomeLeftPanel({
         </ul>
       )}
       {!all && card.rows.length > LEFT_VISIBLE ? (
-        <Button onClick={() => setAll(true)} variant="quiet">
-          {`Show all ${String(card.rows.length)}`}
-        </Button>
+        <div className="fy-hm__more">
+          <Button onClick={() => setAll(true)} variant="quiet">
+            {`Show all ${String(card.rows.length)}`}
+          </Button>
+        </div>
       ) : null}
-      {card.unmeasured.length === 0 ? null : (
-        <p className="fy-hm__note" style={{ marginTop: 8 }}>
-          {unmeasuredWords(card.unmeasured)}
-        </p>
+      {/* A login nobody measures gives the person nothing to decide, so it is named only when there is nothing else to say. */}
+      {card.rows.length > 0 || card.unmeasured.length === 0 ? null : (
+        <p className="fy-hm__note">{unmeasuredWords(card.unmeasured)}</p>
       )}
     </HomeCard>
   );

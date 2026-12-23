@@ -4,21 +4,34 @@
  * ITS OWN WORDS FIRST. A working ferret's newest row is nearly always a tool, and "Bash" tells a person as little as "Working", so:
  *  - the ferret's last message in the page wins, however many tools came after it: its first line, trimmed of markdown marks (the
  *    card cuts it to one line);
- *  - with no message in the page, the newest run of tools, in the words the chat's collapsed line already uses (`summarizeToolRun`:
- *    "Bash, Edit ×2"). The command, the file and the output are never read into the line.
+ *  - with no message in the page, what kind of work its newest tool is, in plain words ("Running commands"); a tool with no such words
+ *    says nothing, and the card keeps its own line. The command, the file and the output are never read into it.
  * THIS TURN ONLY: the walk stops at the person's last message, because what the ferret said before it ("Done.") was about the last
  * request, not this one. Never the person's own message, a slash command, a system or hook note, a notice, or a line that names a path on the machine.
  * Reading goes through the chat's own row proof and row projection, so the words are the chat's words.
  */
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { conversationEntries, readConversationRows } from '../chat/conversation-rows.ts';
-import { summarizeToolRun } from '../chat/tool-group.tsx';
 
 /** How many of the newest rows one read asks for: enough to reach past a few tool calls to the last words (about 11 KB, measured). */
 export const DOING_ROWS = 10;
 
 /** A path on the machine: a line that has one says where, not what, so it is not a step. */
 const MACHINE_PATH = /(?:^|[\s"'`(])(?:\/(?:home|Users|root|tmp|var|etc|nix|opt|usr)\/|~\/|[A-Za-z]:\\)/u;
+
+/** The tools of the harnesses, as the work they are. Lower case; a name that is not here has no words. */
+const WORK: ReadonlyMap<string, string> = new Map(
+  (
+    [
+      ['Running commands', ['bash', 'shell', 'exec_command', 'local_shell', 'bashoutput', 'write_stdin']],
+      ['Editing files', ['edit', 'multiedit', 'write', 'notebookedit', 'apply_patch', 'patch']],
+      ['Reading files', ['read', 'grep', 'glob', 'ls', 'list', 'view_image']],
+      ['Searching the web', ['websearch', 'webfetch', 'web_search']],
+      ['Working with helpers', ['task', 'agent']],
+      ['Planning its steps', ['todowrite', 'update_plan']],
+    ] as const
+  ).flatMap(([words, names]) => names.map(name => [name, words] as const)),
+);
 
 /** The first line of a message that has words in it, without its markdown marks; `undefined` when it has none to say. */
 export function sentenceOf(text: string): string | undefined {
@@ -55,7 +68,8 @@ export function doingOfRows(rows: Rows): string | undefined {
       const said = sentenceOf(entry.text);
       if (said !== undefined) return said;
     } else if (entry.kind === 'tool' && entry.tools !== undefined && entry.tools.length > 0) {
-      tools ??= summarizeToolRun(entry.tools);
+      const last = entry.tools.at(-1);
+      if (last !== undefined && last.orphanResult !== true) tools ??= WORK.get(last.use.name.toLowerCase());
     }
   }
   return tools;
