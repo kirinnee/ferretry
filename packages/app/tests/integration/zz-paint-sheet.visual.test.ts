@@ -17,7 +17,7 @@ const outDir = process.env.FY_PAINTSHEET_SHOTS_DIR ?? '';
 const trials = (await readdir(here)).filter(f => /^zz-paint-trial-.*\.css$/u.test(f)).map(f => f.slice(14, -4));
 const wanted = (process.env.FY_PAINTSHEET_VARIANTS ?? ['today', ...trials].join(',')).split(',');
 const SCREENS = [
-  { name: 'list', widths: [390], path: '/d/ws/ferrets', ready: '[data-sbar-session]' },
+  { name: 'list', widths: [390, 1280], path: '/d/ws/ferrets', ready: '[data-sbar-session]' },
   { name: 'empty', widths: [390], path: '/d/ws/ferrets', ready: '[data-sbar-session]' },
   { name: 'picture', widths: [390], path: '/d/ws/ferrets/piper/chat', ready: '.fy-main' },
   { name: 'idea', widths: [390], path: '/d/ws/ferrets', ready: '[data-sbar-session]' },
@@ -173,13 +173,21 @@ describe('paint sheet', () => {
                 await draw(page, run, variant, scheme, s);
                 if (outDir !== '')
                   await page.screenshot({
-                    path: join(outDir, `${variant}-${width}-${scheme}-${s.name}.jpg`),
-                    type: 'jpeg',
-                    quality: 90,
+                    path: join(
+                      outDir,
+                      `${variant}-${width}-${scheme}-${s.name}.${process.env.FY_PAINTSHEET_PNG === '1' ? 'png' : 'jpg'}`,
+                    ),
+                    type: process.env.FY_PAINTSHEET_PNG === '1' ? 'png' : 'jpeg',
+                    ...(process.env.FY_PAINTSHEET_PNG === '1' ? {} : { quality: 90 }),
                   });
                 if (variant === 'today' && scheme === 'light' && width === 1280 && s.name === 'chat')
                   await outline(page);
-                if (width === 1280 && s.name === 'chat' && process.env.FY_PAINTSHEET_ONLY !== 'outline') {
+                if (
+                  width === 1280 &&
+                  s.name === 'chat' &&
+                  process.env.FY_PAINTSHEET_ONLY !== 'outline' &&
+                  process.env.FY_PAINTSHEET_NOCLOSE !== '1'
+                ) {
                   // the close-ups at 2x: composer, a row, a button, an avatar
                   const dpr2 = await page
                     .context()
