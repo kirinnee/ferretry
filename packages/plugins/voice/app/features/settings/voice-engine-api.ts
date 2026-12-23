@@ -9,7 +9,7 @@ import {
   VOICE_DETAIL_QUERY,
   VoiceEngineViewSchema,
 } from '../../../contract/index.ts';
-import type { IFyApiClient, VoicePluginClient } from '../../shell-voice.ts';
+import type { IFyApiClient } from '../../shell-voice.ts';
 
 export type VoiceEngineClient = Pick<IFyApiClient, 'request' | 'onFileChanged'>;
 
@@ -31,14 +31,6 @@ export const cancelVoiceEngine = async (client: VoiceEngineClient): Promise<Voic
 
 export const removeVoiceEngine = async (client: VoiceEngineClient): Promise<VoiceEngineView> =>
   await client.request(`${ENGINE_PATH}${ASK}`, VoiceEngineViewSchema, { method: 'DELETE' });
-
-/**
- * A call opens: the machine loads its models now, while the browser may still be asking about the microphone. Nobody waits for it and
- * nothing is said if it fails (a machine from before this route refuses it): the stream loads them then, as it always did.
- */
-export const warmVoice = (client: Pick<VoicePluginClient, 'call'>): void => {
-  void (async () => await client.call('POST /v1/voice/warm', { body: {} }))().catch(() => undefined);
-};
 
 const REPLY_PATH = '/v1/voice/reply-voice';
 

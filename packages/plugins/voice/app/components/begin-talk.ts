@@ -11,12 +11,13 @@
  *
  * The sound output is made HERE, before anything is awaited: a browser (iOS above all) lets sound start only inside a tap.
  */
-import { installVoiceEngine, readVoiceEngine, warmVoice } from '../features/settings/voice-engine-api.ts';
+import { installVoiceEngine, readVoiceEngine } from '../features/settings/voice-engine-api.ts';
 import { unlockVoiceOutput } from '../lib/stream/media-output.ts';
 import type { ReplyPlayer } from '../lib/stream/voice-stream.ts';
 import { apiClientOver, type VoicePluginClient } from '../shell-voice.ts';
 import { ferretIsStopped, STOPPED_SENTENCE } from '../lib/voice-mode/ferret-stopped.ts';
 import { unreachableSentence } from '../lib/voice-mode/turn-loss.ts';
+import { warmVoice } from '../lib/voice-mode/warm-voice.ts';
 import type { VoiceModeStore } from '../lib/voice-mode/voice-mode-store.ts';
 
 /** A browser without audio has no player: the device's own voice reads and nothing else changes. */
