@@ -10,7 +10,10 @@ export const QUOTA_NO_NUMBERS_NOTES = {
   nothingPriced: 'This provider has no quota endpoint, and no session on this login has been priced yet.',
 } as const;
 
-/** The `unknown` note of a login whose provider said no to its key: 401, 403, or its own words for that. Never a timeout or no network. */
+/**
+ * The note of a login whose provider said no to its key: 401, or its own words for that. Never a timeout or no network, and never a
+ * 403: that key may be good and only not allowed to read usage, or something in front of the provider answered.
+ */
 export const QUOTA_KEY_REFUSED_NOTE = 'The provider refused this login’s key, so its quota could not be read.';
 
 /**

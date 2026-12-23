@@ -92,6 +92,7 @@ export const PROVIDER_QUOTA_KEY_CHANGED_MS = 10_000;
 export const PROVIDER_QUOTA_NOTES = {
   ...QUOTA_NO_NUMBERS_NOTES,
   rejected: QUOTA_KEY_REFUSED_NOTE,
+  forbidden: 'The provider did not let this login read its usage.',
   changed: 'A key changed since the provider last refused one, so its quota is asked again at the next look.',
   missing: 'A secret this login needs is not in the secret store, so its quota could not be read.',
   unanswered: 'The provider’s quota endpoint did not answer, so its quota could not be read.',
@@ -101,6 +102,7 @@ export const PROVIDER_QUOTA_NOTES = {
 /** Whether a reading failed for want of a good key, which only a changed secret puts right. */
 const wantsGoodKey = (note: string | undefined): boolean =>
   note === PROVIDER_QUOTA_NOTES.rejected ||
+  note === PROVIDER_QUOTA_NOTES.forbidden ||
   note === PROVIDER_QUOTA_NOTES.missing ||
   note === PROVIDER_QUOTA_NOTES.changed;
 
@@ -133,9 +135,10 @@ function outcomeOf(
     case 'secret_missing':
       return { note: PROVIDER_QUOTA_NOTES.missing, transient: false };
     case 'status':
-      return outcome.status === 401 || outcome.status === 403
-        ? { note: PROVIDER_QUOTA_NOTES.rejected, transient: false }
-        : { note: PROVIDER_QUOTA_NOTES.unanswered, transient: true };
+      if (outcome.status === 401) return { note: PROVIDER_QUOTA_NOTES.rejected, transient: false };
+      // Says nothing about the key: it may be good but not allowed to read usage, or a wall in front of the provider answered.
+      if (outcome.status === 403) return { note: PROVIDER_QUOTA_NOTES.forbidden, transient: false };
+      return { note: PROVIDER_QUOTA_NOTES.unanswered, transient: true };
     case 'oversized':
     case 'unreadable':
       return { note: PROVIDER_QUOTA_NOTES.unreadable, transient: true };

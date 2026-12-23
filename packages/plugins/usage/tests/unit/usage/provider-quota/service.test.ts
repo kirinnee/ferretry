@@ -288,19 +288,25 @@ describe('ProviderQuotaService — in which order', () => {
     should(unreadable.service.peek('glm')).containDeep({ via: 'unknown', note: PROVIDER_QUOTA_NOTES.unreadable });
   });
 
-  it('should replace an endpoint reading once the provider refuses the key', async () => {
-    // Arrange
-    let outcome: AuthorizedOutcome = { kind: 'completion', payload: ZAI_QUOTA };
-    const { service, clock } = harness([GLM], new ScriptedAuthorizer(() => outcome));
-    await service.watch();
-    outcome = { kind: 'status', status: 403 };
-    clock.now += PROVIDER_QUOTA_MIN_INTERVAL_MS;
+  it('should replace an endpoint reading once the provider refuses the key (401), or does not let it read usage (403)', async () => {
+    for (const [status, note] of [
+      [401, PROVIDER_QUOTA_NOTES.rejected],
+      [403, PROVIDER_QUOTA_NOTES.forbidden],
+    ] as const) {
+      // Arrange
+      let outcome: AuthorizedOutcome = { kind: 'completion', payload: ZAI_QUOTA };
+      const { service, clock } = harness([GLM], new ScriptedAuthorizer(() => outcome));
+      await service.watch();
+      should(service.peek('glm')?.via).equal('endpoint');
+      outcome = { kind: 'status', status };
+      clock.now += PROVIDER_QUOTA_MIN_INTERVAL_MS;
 
-    // Act
-    await service.watch();
+      // Act
+      await service.watch();
 
-    // Assert
-    should(service.peek('glm')).containDeep({ via: 'unknown', note: PROVIDER_QUOTA_NOTES.rejected });
+      // Assert
+      should(service.peek('glm')).containDeep({ via: 'unknown', note });
+    }
   });
 
   it('should ask again at once when a secret changed after the provider refused the key', async () => {

@@ -66,6 +66,20 @@ describe('loginGlance: one plain thing per login', () => {
       tone: 'err',
       detail: 'The provider refused its key. Change it under Settings › Logins.',
     });
+    // Not allowed to read usage is not a refused key.
+    const forbidden = login({
+      store: 'environment',
+      usage: {
+        fiveHour: {},
+        weekly: {},
+        provider: {
+          ...provider,
+          note: 'The provider did not let this login read its usage.',
+          at: '2026-11-01T09:59:00.000Z',
+        },
+      },
+    });
+    expect(loginGlance(forbidden, NOW)).toMatchObject({ text: 'no usage data', tone: 'quiet' });
   });
 
   it('says "no usage data" for unknown, never 100% left, and never calls an unchecked login ready', () => {
