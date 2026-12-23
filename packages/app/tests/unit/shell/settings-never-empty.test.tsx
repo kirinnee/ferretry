@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { generated } from '../../../src/generated/surfaces.ts';
 import { scopeOf } from '../../../src/shell/settings-tab.ts';
-import { settingsOfflineWords } from '../../../src/shell/settings-offline-line.tsx';
+import { LOOKED_WORDS, MACHINE_AWAY_MS, settingsOfflineWords } from '../../../src/shell/settings-offline-line.tsx';
 import { interact } from '../../support/dom.ts';
-import { bootApp, settle } from './frame-fixtures.tsx';
+import { bootApp, pass, settle } from './frame-fixtures.tsx';
 
 /**
  * NO SETTINGS PAGE IS EVER ITS HEADING ALONE (the owner's picture: Settings › Audio › Voice mode, with the computer away, was a title
@@ -23,10 +23,8 @@ const TABS = generated.surfaces.flatMap(entry =>
 
 const MACHINE = 'ws';
 
-/** Turns of the page clock until the page has had its short wait (a machine is "away" only after it, so a healthy one never flashes the line). */
-const settleFor = async (container: HTMLElement): Promise<void> => {
-  for (let turn = 0; turn < 8 && container.querySelector('[data-settings-offline]') === null; turn += 1) await settle();
-};
+/** The page clock moved past the 3 s a machine must be gone before the page calls it away (a healthy start through the relay never shows the line). */
+const settleFor = (_container?: HTMLElement): Promise<void> => pass(MACHINE_AWAY_MS + 200);
 const pathOf = (tab: { readonly plugin: string; readonly id: string }): string =>
   `/d/${MACHINE}/settings/${tab.plugin}/${tab.id}`;
 
@@ -59,7 +57,10 @@ describe('every settings tab says something while its machine fails to answer', 
       for (const tab of TABS) {
         const app = await bootApp({ surfaces: generated.surfaces, machines: [MACHINE], path: pathOf(tab), reads });
         try {
+          await settleFor();
           // A tab whose view loads on first use (a dynamic import) needs a few more turns before it draws anything of its own.
+          // A page that mounts late (a lazy view) counts its own 3 s from its opening: give it the turns.
+          for (let turn = 0; turn < 3 && !says(app.view.container, tab.scope); turn += 1) await settleFor();
           for (let turn = 0; turn < 8 && !says(app.view.container, tab.scope); turn += 1) await settle();
           if (!says(app.view.container, tab.scope)) empty.push(`${tab.plugin}/${tab.id} (${tab.label})`);
         } finally {
@@ -104,23 +105,99 @@ describe('every settings tab says something while its machine fails to answer', 
 });
 
 describe('the offline line waits out the moment a machine is still being connected to', () => {
-  test('no line in the first moment, the line (and the loader hiding) after it, and it goes when the machine is live', async () => {
+  const boot = async () => {
     const tab = TABS.find(candidate => candidate.scope === 'machine');
     if (tab === undefined) throw new Error('no machine tab in the registry');
-    const app = await bootApp({ surfaces: generated.surfaces, machines: [MACHINE], path: pathOf(tab), reads: 'never' });
+    return bootApp({ surfaces: generated.surfaces, machines: [MACHINE], path: pathOf(tab), reads: 'never' });
+  };
+  const line = (app: Awaited<ReturnType<typeof boot>>): Element | null =>
+    app.view.container.querySelector('[data-settings-offline]');
+
+  test('a machine that is live after 2 s never shows the line', async () => {
+    const app = await boot();
     try {
-      const page = (): Element | null => app.view.container.querySelector('.fy-settings-page');
-      // bootApp has run the page clock about 120 ms: the machine is not live yet, and that is not "away" yet.
-      expect(app.view.container.querySelector('[data-settings-offline]')).toBeNull();
-      expect(page()?.hasAttribute('data-machine-offline')).toBe(false);
-      await settleFor(app.view.container);
-      expect(app.view.container.querySelector('[data-settings-offline]')).not.toBeNull();
-      expect(page()?.hasAttribute('data-machine-offline')).toBe(true);
-      // The machine comes live: the line leaves by itself.
+      await pass(2_000);
+      expect(line(app)).toBeNull();
+      await interact(async () => app.machine(MACHINE).transport.openFeed());
+      await pass(MACHINE_AWAY_MS + 500);
+      expect(line(app)).toBeNull();
+      expect(app.view.container.querySelector('.fy-settings-page')?.hasAttribute('data-machine-offline')).toBe(false);
+    } finally {
+      await app.view.unmount();
+    }
+  }, 60_000);
+
+  test('a machine gone for 3 s shows the line and hides the loaders; it leaves by itself when the machine is live', async () => {
+    const app = await boot();
+    try {
+      await pass(MACHINE_AWAY_MS - 500);
+      expect(line(app)).toBeNull();
+      await pass(1_000);
+      expect(line(app)).not.toBeNull();
+      expect(app.view.container.querySelector('.fy-settings-page')?.hasAttribute('data-machine-offline')).toBe(true);
       await interact(async () => app.machine(MACHINE).transport.openFeed());
       await settle();
-      expect(app.view.container.querySelector('[data-settings-offline]')).toBeNull();
-      expect(page()?.hasAttribute('data-machine-offline')).toBe(false);
+      expect(line(app)).toBeNull();
+    } finally {
+      await app.view.unmount();
+    }
+  }, 60_000);
+
+  test('"Look again now" dials again and answers: when nothing changed it says it looked', async () => {
+    const app = await boot();
+    try {
+      await pass(MACHINE_AWAY_MS + 200);
+      const dialled = app.machine(MACHINE).transport.eventStreams;
+      const button = line(app)?.querySelector<HTMLButtonElement>('[data-settings-look-again]');
+      expect(button).not.toBeNull();
+      expect(app.view.container.querySelector('[data-settings-looked]')).toBeNull();
+      await interact(() => button?.click());
+      await settle();
+      expect(app.view.container.querySelector('[data-settings-looked]')?.textContent).toBe(LOOKED_WORDS);
+      expect(app.machine(MACHINE).transport.eventStreams).toBeGreaterThan(dialled);
+    } finally {
+      await app.view.unmount();
+    }
+  }, 60_000);
+});
+
+describe('what a page has read stays through a short drop of the machine', () => {
+  test('Terminals › Ferret limits: the read card stands through away and back, and is read again behind it', async () => {
+    const app = await bootApp({
+      surfaces: generated.surfaces,
+      machines: [MACHINE],
+      path: `/d/${MACHINE}/settings/terminals/limits`,
+      answers: {
+        'GET /v1/cgroups/config': {
+          switchedOn: true,
+          enforcement: 'cgroups',
+          file: 'limits.yaml',
+          lines: ['ferrets together may use 56 GB of memory'],
+          warnings: [],
+        },
+      },
+    });
+    try {
+      const machine = app.machine(MACHINE);
+      const badge = (): Element | null => app.view.container.querySelector('[data-limits-badge]');
+      const line = (): Element | null => app.view.container.querySelector('[data-settings-offline]');
+      const reads = (): number => machine.transport.requests.filter(r => r.path === '/v1/cgroups/config').length;
+      await interact(async () => machine.transport.openFeed());
+      await pass(500);
+      const card = badge();
+      expect(card).not.toBeNull();
+      const before = reads();
+
+      await interact(async () => machine.transport.dropFeed());
+      await pass(MACHINE_AWAY_MS + 500);
+      expect(line()).not.toBeNull();
+      expect(badge()).toBe(card);
+
+      await interact(async () => machine.transport.openFeed());
+      await pass(500);
+      expect(line()).toBeNull();
+      expect(badge()).toBe(card);
+      expect(reads()).toBeGreaterThan(before);
     } finally {
       await app.view.unmount();
     }

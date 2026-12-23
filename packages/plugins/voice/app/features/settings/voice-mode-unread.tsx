@@ -1,8 +1,7 @@
 /**
  * Settings › Voice › Voice mode BEFORE the machine has said anything: the rows that need no machine stand there at once (the Talk
- * pointer, Pause before sending, the slot rows); what needs the machine waits behind the one loader while the machine counts as
- * online, and a wait that fails or runs out ends in a sentence with "Try again". While the machine is KNOWN to be away there is no
- * loader and no run-out: the line the page draws above says why, and the page reads again by itself when the machine is back.
+ * pointer, Pause before sending, the slot rows); what needs the machine waits behind the one loader while the machine is not away, and a wait that fails or runs out ends in a sentence with "Try again". While the machine is AWAY there is no
+ * loader, no run-out and no Try again: the line the page draws above is the one way out, and the page reads again by itself when the machine is back.
  */
 import { Loading } from '@ferretry/app/ui';
 import { SlotOutlet, voiceModeSettingsRows } from '../../lib/voice-mode/slots.tsx';
@@ -26,11 +25,11 @@ export function TalkPointer() {
 
 export function VoiceModeUnread({
   error,
-  online,
+  away,
   onRetry,
 }: {
   readonly error: string | null;
-  readonly online: boolean;
+  readonly away: boolean;
   readonly onRetry: () => void;
 }) {
   return (
@@ -38,17 +37,19 @@ export function VoiceModeUnread({
       <TalkPointer />
       <li className="fy-vs-body">
         {error === null ? (
-          online ? (
+          away ? null : (
             <Loading kind="panel" label="Reading the speech engine…" />
-          ) : null
+          )
         ) : (
           <>
             <p role="alert" className="fy-vs-note" data-tone="warn">
               {error}
             </p>
-            <button type="button" className="kt-btn" data-voice-engine-retry="" onClick={onRetry}>
-              Try again
-            </button>
+            {away ? null : (
+              <button type="button" className="kt-btn" data-voice-engine-retry="" onClick={onRetry}>
+                Try again
+              </button>
+            )}
           </>
         )}
       </li>

@@ -595,4 +595,4 @@ export { ProcessedText, useHasProcessors, useSeenOnScreen } from './hooks/proces
 export { usePluginMenuItems } from './hooks/use-plugin-menu.ts';
 
 // ─── the one "this machine is offline" line a settings page shows (the shell draws it over machine pages; a device page draws its own) ───
-export { MachineOfflineLine, useMachineOnline } from './shell/settings-offline-line.tsx';
+export { MachineOfflineLine, useMachineAway, useMachineBack } from './shell/settings-offline-line.tsx';

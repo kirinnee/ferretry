@@ -96,6 +96,15 @@ export const settle = async (): Promise<void> => {
   }
 };
 
+/** The page clock moved by `milliseconds` in steps of 50 with the event loop turning between them (a machine is "away" only after its 3 s). */
+export const pass = async (milliseconds: number): Promise<void> => {
+  for (let spent = 0; spent < milliseconds; spent += 50) {
+    await interact(() => new Promise(resolve => setImmediate(resolve)));
+    advancePageClock(50);
+  }
+  await settle();
+};
+
 const wide: ShellWindow = {
   matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
   document: { documentElement: document.documentElement },
@@ -132,6 +141,8 @@ export interface BootOptions {
   readonly pairLater?: boolean;
   /** What every read other than the plugin list, health and grants gets: no answer ever (the machine is away), or an error. */
   readonly reads?: 'never' | 'error';
+  /** What a machine answers to a read from the start, by "METHOD /path" (a page reads once as it opens, before a test could set it). */
+  readonly answers?: Readonly<Record<string, unknown>>;
 }
 
 /**
@@ -161,7 +172,7 @@ export async function bootApp(options: BootOptions) {
       off: new Set(options.off?.[id] ?? []),
       simple: options.simple?.includes(id) ?? false,
       viewOnly: options.viewOnly?.includes(id) ?? false,
-      answers: new Map(),
+      answers: new Map(Object.entries(options.answers ?? {})),
       transport: new FakeTransport((request: TransportRequest): Promise<TransportAnswer> | TransportAnswer => {
         if (request.path === '/v1/plugins') {
           const off = Object.fromEntries([...machine.off].map(plugin => [plugin, { on: false }]));
