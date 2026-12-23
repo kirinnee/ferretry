@@ -67,7 +67,12 @@ class MemoryStore implements AnalyticsIndexStore {
     return new Map(
       [...this.saved.values()].map(row => [
         row.raw.id,
-        { signature: row.signature, hasUsage: row.usageRefusal === null },
+        {
+          signature: row.signature,
+          hasUsage: row.usageRefusal === null,
+          tokens: row.raw.tokens,
+          finishedAt: row.finishedAt,
+        },
       ]),
     );
   }
@@ -1472,5 +1477,24 @@ describe('AnalyticsIngestionService documents of a stopped session', () => {
     test.setPricing(RATES);
     await test.service.ingest();
     should(test.store.saved.get('unpriced')?.raw.equivalentApiCostUsdMicros).equal(52_500);
+  });
+});
+
+describe('a proven row is never replaced by a smaller read of the same session', () => {
+  it('should keep the row whole when its transcript was cut and a price edit sent it to be read again', async () => {
+    let events = [usageEvent('claude-opus-5', 1_000, 500), usageEvent('claude-opus-5', 1_000, 500)];
+    const test = harness([candidate({ id: 'cut', harness: 'claude-code' })], async () => readEvidence(events));
+    await test.service.ingest();
+    const before = test.store.saved.get('cut')!;
+    should(before.raw.tokens).equal(3_000);
+    events = [events[0]!];
+    test.setPricing(RATES.map(rate => ({ ...rate, rates: { ...rate.rates, input: 30_000_000 } })));
+    await test.service.ingest();
+    should(test.store.saved.get('cut')).deepEqual(before);
+    // Not read again on the next pass: the wait of a kept row is the refusals' wait.
+    const reads = test.store.fullReads;
+    await test.service.ingest();
+    should(test.store.saved.get('cut')).deepEqual(before);
+    should(test.store.fullReads).equal(reads);
   });
 });

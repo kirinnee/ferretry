@@ -3,6 +3,7 @@ import type { AnalyticsPricingRate, SessionSpend } from '../../../contract/index
 import type { WholeSpend } from '../analytics/spend-fold.ts';
 import { costOfFolds } from './figures.ts';
 import { type Budget, type FoldReads, HISTORY_NOT_KNOWN } from './fold-reads.ts';
+import { TOOL_REPORT_FILE } from './usage-page.ts';
 import type { FerretFold } from './fold-state.ts';
 
 /**
@@ -56,6 +57,10 @@ interface Entry {
   readonly recheckMs: number;
   /** Read to the END of what there is to read (whatever else makes the figures a floor): a finished ferret is then not read again. */
   readonly toEnd?: boolean;
+  /** The fold is a tool's usage report (its prompts are not counted: the fold opens one turn for the whole report). */
+  readonly toolReport?: boolean;
+  /** The read paused at a record that is not whole (a last line still being written, or too large): what came before is counted. */
+  readonly paused?: boolean;
 }
 
 /**
@@ -193,7 +198,22 @@ export class SessionSpendReader {
         };
       if (entry.spend.status !== 'partial') return { spend: entry.spend, model: entry.model };
       // Read to its end, though a floor: no more bites make it exact.
-      if (entry.toEnd === true) return { spend: entry.spend, model: entry.model, toEnd: true };
+      if (entry.toEnd === true)
+        return {
+          spend: entry.spend,
+          model: entry.model,
+          toEnd: true,
+          ...(entry.toolReport === true ? { toolReport: true } : {}),
+        };
+      // A pause at a record that is not whole (the last line may arrive a moment later): what was read is a floor, and it is read again.
+      if (entry.paused === true)
+        return {
+          spend: entry.spend,
+          model: entry.model,
+          toEnd: true,
+          again: true,
+          ...(entry.toolReport === true ? { toolReport: true } : {}),
+        };
       const at = entry.offset ?? 0;
       if (at <= last) return { spend: entry.spend, model: entry.model };
       last = at;
@@ -339,6 +359,8 @@ export class SessionSpendReader {
       },
       checkedAt,
       recheckMs,
+      ...(fold.file === TOOL_REPORT_FILE ? { toolReport: true } : {}),
+      ...(read.stalled === true && fold.offset > 0 ? { paused: true } : {}),
       // READ TO ITS END, though a floor, but never while the launch history was not known: that read must be made again.
       toEnd:
         whole ||

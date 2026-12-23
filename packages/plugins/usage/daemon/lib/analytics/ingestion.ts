@@ -265,6 +265,9 @@ interface AdmittedCandidate {
  * is still re-read at once, because its signature moves; only an identical one waits.
  */
 export const REFUSAL_RETRY_MS = 15 * 60_000;
+/** A floor made at a last line that was not whole is read again after this long, this many times: the line may arrive a moment later. */
+const FLOOR_RETRY_MS = 15 * 60_000;
+const FLOOR_RETRIES = 3;
 
 /**
  * The refusals that waited on a read of the transcript itself — the expensive ones, and the ones a
@@ -291,6 +294,10 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
   private waiting: Promise<AnalyticsIngestSummary> | undefined;
   /** When each session's read was last refused, and under which signature. See {@link REFUSAL_RETRY_MS}. */
   private readonly refusals = new Map<string, { readonly signature: string; readonly atMs: number }>();
+  /** Rows a read of fewer tokens did not replace (see `shrank`): not read again before the wait is over. */
+  private readonly shrunk = new Set<string>();
+  /** Floors made at a record that was not whole: how often each was read, and when last. */
+  private readonly pausedFloors = new Map<string, { readonly count: number; readonly atMs: number }>();
   /** When an archived session was last read without a proven row to show for it: see {@link archivedCandidates}. */
   private readonly archivedMisses = new Map<string, { readonly atMs: number; readonly count: number }>();
   /**
@@ -555,8 +562,12 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     this.admitted = live;
     if (forgotten.length > 0) this.parts.store.forget(forgotten);
 
+    // A floor made at a record that was not whole (a last line still being written) is read again, every FLOOR_RETRY_MS, a few times.
+    const retryAt = this.pausedFloors.size > 0 ? passNowMs() : 0;
     const stale = admitted.filter(entry => {
       const marker = stored.get(entry.session.id);
+      const paused = this.pausedFloors.get(entry.session.id);
+      if (paused !== undefined && paused.count < FLOOR_RETRIES && retryAt - paused.atMs >= FLOOR_RETRY_MS) return true;
       return !(sameSignature(marker?.signature, entry.signature) && marker?.hasUsage === true);
     });
     // Read only when something could be deferred, so a pass with nothing stale reads the clock once.
@@ -567,7 +578,9 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
       // A row counted the old way (or carried from schema 4) never matches the new signature, yet a refused re-fold of it stands
       // for the same wait.
       return !(
-        (sameSignature(marker?.signature, entry.signature) || countedTheOldWay(marker)) &&
+        (sameSignature(marker?.signature, entry.signature) ||
+          countedTheOldWay(marker) ||
+          this.shrunk.has(entry.session.id)) &&
         refused?.signature === entry.signature &&
         nowMs - refused.atMs < REFUSAL_RETRY_MS
       );
@@ -596,14 +609,33 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         // A row counted the old way (or carried over from schema 4) is the only evidence left of what that session spent: a
         // re-fold that is refused leaves it exactly as it is (marked as counted the old way, never deleted, never 0), and only a
         // fold that succeeds replaces it.
+        const marker = entry === undefined ? undefined : stored.get(entry.session.id);
+        // A proven row of the CURRENT rules is not replaced by a read of the same session (same end time) that finds FEWER tokens: the
+        // transcript was cut or replaced, and what was counted stays whole (never silently shrunk). Old-way rows may rightly shrink.
+        const shrank =
+          marker !== undefined &&
+          marker.hasUsage &&
+          isCurrentRulesSignature(marker.signature) &&
+          result.row.usageRefusal === null &&
+          marker.finishedAt === result.row.finishedAt &&
+          typeof marker.tokens === 'number' &&
+          (result.row.raw.tokens ?? 0) < marker.tokens;
         const kept =
-          entry !== undefined && result.row.usageRefusal !== null && countedTheOldWay(stored.get(entry.session.id));
+          shrank ||
+          (entry !== undefined && result.row.usageRefusal !== null && countedTheOldWay(stored.get(entry.session.id)));
         if (result.row.usageRefusal !== null && !kept) usageRefused += 1;
         // A read that succeeds replaces the row WHOLE: tokens and dollars are one reading (a carried row's old dollars beside
         // freshly counted tokens was a mixed row, right tokens with the old price and the mark lost).
         if (!kept) rows.push(result.row);
         if (entry === undefined) continue;
-        if (result.row.usageRefusal !== null && (kept || READ_REFUSALS.has(result.row.usageRefusal)))
+        if (shrank) this.shrunk.add(entry.session.id);
+        else this.shrunk.delete(entry.session.id);
+        // The wait before such a floor is read again: it counts reads, and ends on a read that is not paused.
+        const earlier = this.pausedFloors.get(entry.session.id);
+        if (result.again && !kept)
+          this.pausedFloors.set(entry.session.id, { count: (earlier?.count ?? 0) + 1, atMs: nowMs });
+        else this.pausedFloors.delete(entry.session.id);
+        if (shrank || (result.row.usageRefusal !== null && (kept || READ_REFUSALS.has(result.row.usageRefusal))))
           this.refusals.set(entry.session.id, { signature: entry.signature, atMs: nowMs });
         else this.refusals.delete(entry.session.id);
       }
@@ -642,7 +674,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
   private async materialize(
     entry: AdmittedCandidate,
     catalog: readonly AnalyticsPricingRate[],
-  ): Promise<{ readonly row: AnalyticsStoredSession; readonly sourceError: boolean }> {
+  ): Promise<{ readonly row: AnalyticsStoredSession; readonly sourceError: boolean; readonly again: boolean }> {
     // The catalog's alias groups have to reach the FOLD, not just the pricing step after it: the fold
     // is where two spellings become one identity or a mixed-model refusal, and a refusal decided
     // without them is one nothing downstream can reverse.
@@ -664,6 +696,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     );
     return {
       sourceError: folded === undefined,
+      again: fold.kind === 'usage' && fold.again === true,
       row: {
         raw: derived.raw,
         finishedAt: entry.session.finishedAt,

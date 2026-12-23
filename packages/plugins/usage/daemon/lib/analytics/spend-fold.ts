@@ -14,6 +14,10 @@ export interface WholeSpend {
    * record that could not be read): READ TO ITS END is not EXACT. The row is made from it with its dollars left UNKNOWN.
    */
   readonly toEnd?: boolean;
+  /** A floor made at a record that was not whole: the row is read again a few times, the last line may arrive a moment later. */
+  readonly again?: boolean;
+  /** The fold is a tool's usage report: it counts no prompts, so the turns are unknown (the ferret's own counter is used). */
+  readonly toolReport?: boolean;
 }
 
 /**
@@ -36,8 +40,11 @@ export function foldFromSpend(
     return { usage: { kind: 'refused', reason: 'transcript_unresolved' }, activity: none };
   // A read to its end whose figures are a floor still makes a row, with the dollars said as unknown (a floor is never a total);
   // a read that stopped short makes none.
-  const floor = spend.status === 'partial' && whole.toEnd === true;
-  if (spend.status !== 'read' && !floor)
+  // A floor: a read to its end whose figures are not exact, or an exact read in which some requests have no price (what IS known is
+  // kept: "at least $1.14", not nothing). A row with no price at all stays unknown.
+  const unpricedSome = spend.cost.unpricedCalls > 0 && spend.cost.unpricedCalls < spend.calls;
+  const floor = (spend.status === 'partial' && whole.toEnd === true) || (spend.status === 'read' && unpricedSome);
+  if (spend.status !== 'read' && !(spend.status === 'partial' && whole.toEnd === true))
     return { usage: { kind: 'refused', reason: 'transcript_unreadable' }, activity: none };
   if (spend.calls === 0) return { usage: { kind: 'refused', reason: 'no_usage_evidence' }, activity: none };
   const write = spend.cacheWriteInputTokens;
@@ -70,9 +77,10 @@ export function foldFromSpend(
             : null,
       },
       ...(floor ? { floor: true as const } : {}),
+      ...(floor && whole.again === true ? { again: true as const } : {}),
     },
     // A tool that reports no prompts (OpenCode, Copilot, Kiro, dsh, the Ferretry harness) has no prompt count in the fold: unknown,
     // so the ferret's own send counter is used, never a 0 passed off as a count.
-    activity: { activeDurationMs: null, turns: spend.turns > 0 ? spend.turns : null },
+    activity: { activeDurationMs: null, turns: spend.turns > 0 && whole.toolReport !== true ? spend.turns : null },
   };
 }

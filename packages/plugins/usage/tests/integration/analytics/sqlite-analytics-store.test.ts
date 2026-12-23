@@ -243,8 +243,8 @@ describe('the analytics store on disk', () => {
 
     // Assert
     should([...store.ingested()]).deepEqual([
-      ['s1', { signature: 'signature-1', hasUsage: true }],
-      ['s2', { signature: 'signature-s2', hasUsage: false }],
+      ['s1', expect.objectContaining({ signature: 'signature-1', hasUsage: true })],
+      ['s2', expect.objectContaining({ signature: 'signature-s2', hasUsage: false })],
     ]);
   });
 

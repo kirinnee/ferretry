@@ -211,10 +211,8 @@ function mergeScope(left: AnalyticsResponse['scope'], right: AnalyticsResponse['
     allSessions: true,
     indexed: left.indexed + right.indexed,
     matched: left.matched + right.matched,
-    ...(left.countedOldWay === undefined || right.countedOldWay === undefined
-      ? {}
-      : { countedOldWay: left.countedOldWay + right.countedOldWay }),
-    ...(left.atLeast === undefined || right.atLeast === undefined ? {} : { atLeast: left.atLeast + right.atLeast }),
+    ...merged('countedOldWay', left.countedOldWay, right.countedOldWay),
+    ...merged('atLeast', left.atLeast, right.atLeast),
     ...(window === undefined ? {} : { window }),
   };
 }
@@ -304,4 +302,19 @@ export function mergeAnalyticsResponses(responses: readonly AnalyticsResponse[])
   const [first, ...rest] = responses.map(response => normalizeAnalyticsResponse(response));
   if (first === undefined) throw new AnalyticsMergeError('there is no answer to merge');
   return rest.reduce(mergePair, first);
+}
+
+/**
+ * A count two machines may or may not report, summed. A machine that does not report it (an older build) is UNKNOWN, but a count above zero
+ * that the other one DOES report stays: only "zero and unknown" is unknown. Otherwise the merged answer would lose its "at least" and the
+ * page would show an exact total.
+ */
+function merged<K extends string>(
+  key: K,
+  left: number | undefined,
+  right: number | undefined,
+): { readonly [P in K]?: number } {
+  if (left !== undefined && right !== undefined) return { [key]: left + right } as { [P in K]: number };
+  const known = left ?? right;
+  return known !== undefined && known > 0 ? ({ [key]: known } as { [P in K]: number }) : {};
 }

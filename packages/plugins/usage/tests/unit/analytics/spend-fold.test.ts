@@ -110,3 +110,24 @@ describe('a read to its end whose figures are a floor', () => {
     });
   });
 });
+
+describe('what a read says beyond its figures', () => {
+  const partial = (over: Partial<Measured> = {}): Measured => ({ ...read(over), status: 'partial', note: 'paused' });
+  it('keeps the known dollars of an EXACT read with some requests unpriced, as a floor', () => {
+    const fold = foldFromSpend({ spend: read({ cost: { usdMicros: 1_140_000, unpricedCalls: 1 } }), model: undefined });
+    expect(fold.usage).toMatchObject({ kind: 'usage', floor: true, usage: { costUsdMicros: 1_140_000 } });
+  });
+  it('leaves the dollars unknown only when no request has a price', () => {
+    const fold = foldFromSpend({ spend: read({ cost: { usdMicros: 0, unpricedCalls: 2 } }), model: undefined });
+    expect(fold.usage).toMatchObject({ kind: 'usage', usage: { costUsdMicros: null } });
+    expect(fold.usage).not.toHaveProperty('floor');
+  });
+  it('makes a floor to be read again from a pause at a record that was not whole', () => {
+    const fold = foldFromSpend({ spend: partial(), model: undefined, toEnd: true, again: true });
+    expect(fold.usage).toMatchObject({ kind: 'usage', floor: true, again: true });
+  });
+  it('leaves the prompts of a tool report unknown: its turns are the ferret’s own counter', () => {
+    expect(foldFromSpend({ spend: read({ turns: 1 }), model: undefined, toolReport: true }).activity.turns).toBeNull();
+    expect(foldFromSpend({ spend: read({ turns: 3 }), model: undefined }).activity.turns).toBe(3);
+  });
+});

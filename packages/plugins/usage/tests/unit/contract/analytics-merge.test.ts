@@ -643,3 +643,26 @@ describe('merging analytics answers across machines', () => {
     });
   });
 });
+
+describe('the counts one machine reports and an older one does not', () => {
+  const next = random(7);
+  const left = sessions(next, 2);
+  const right = sessions(next, 2);
+  const withScope = (rows: readonly Session[], extra: object) => {
+    const base = answer(rows, [], 'sum');
+    return { ...base, scope: { ...base.scope, ...extra } } as AnalyticsResponse;
+  };
+  it('keeps a known count above zero (the "at least" and the old-way marks must not vanish)', () => {
+    const merged = mergeAnalyticsResponses([withScope(left, { atLeast: 1, countedOldWay: 2 }), withScope(right, {})]);
+    should(merged.scope).containEql({ atLeast: 1, countedOldWay: 2 });
+    const reversed = mergeAnalyticsResponses([withScope(right, {}), withScope(left, { atLeast: 1, countedOldWay: 2 })]);
+    should(reversed.scope).containEql({ atLeast: 1, countedOldWay: 2 });
+  });
+  it('says unknown only when the count is zero and the other machine is silent, and sums when both report', () => {
+    const merged = mergeAnalyticsResponses([withScope(left, { atLeast: 0, countedOldWay: 0 }), withScope(right, {})]);
+    should(merged.scope).not.have.property('atLeast');
+    should(merged.scope).not.have.property('countedOldWay');
+    const both = mergeAnalyticsResponses([withScope(left, { atLeast: 1 }), withScope(right, { atLeast: 2 })]);
+    should(both.scope).containEql({ atLeast: 3 });
+  });
+});
