@@ -2016,9 +2016,37 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           }
           return '(no process found)';
         };
-        const modelArg = (cmd: string): string =>
-          /--model[ =](\S+)/u.exec(cmd)?.[1] ?? '(no --model in the start line)';
-        rig.log(`old ferret start line model: ${modelArg(argvOf(oldId))}`);
+        const modelOf = (id: string): string => {
+          const cmd = argvOf(id);
+          const found: string[] = [];
+          const viaArg = /--model[ =](\S+)/u.exec(cmd)?.[1];
+          if (viaArg !== undefined) found.push(`argv --model ${viaArg}`);
+          for (const dir of new Glob('/proc/[0-9]*').scanSync({ onlyFiles: false })) {
+            try {
+              const env = readFileSync(`${dir}/environ`, 'utf8');
+              if (!env.includes(`FY_SESSION_ID=${id}\u0000`)) continue;
+              for (const kv of env.split('\u0000'))
+                if (/MODEL/u.test(kv.split('=')[0] ?? '') && !/KEY|TOKEN/u.test(kv))
+                  found.push(`env ${kv.slice(0, 120)}`);
+              break;
+            } catch {
+              /* skip */
+            }
+          }
+          const settings = /--settings\s+(\S+)/u.exec(cmd)?.[1];
+          if (settings !== undefined) {
+            try {
+              const j = JSON.parse(readFileSync(settings, 'utf8')) as { model?: string; env?: Record<string, string> };
+              if (j.model !== undefined) found.push(`settings model ${j.model}`);
+              for (const [k, v] of Object.entries(j.env ?? {}))
+                if (/MODEL/u.test(k)) found.push(`settings env ${k}=${v}`);
+            } catch {
+              found.push(`settings file ${settings} unreadable`);
+            }
+          }
+          return found.length === 0 ? '(no model in argv, environment or settings)' : found.join('; ');
+        };
+        rig.log(`old ferret start line model: ${modelOf(oldId)}`);
         // a second model in the set (the app's Default list offers only the set's own models)
         const cur = await rig.api(m, 'GET', '/v1/config/file?path=model-sets/walk-models.yaml');
         const etag = (JSON.parse(cur.text) as { etag?: string }).etag ?? '';
@@ -2032,15 +2060,32 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         await desk.page.goto(`${base}/settings/runtimes/runtimes`, { waitUntil: 'domcontentloaded' });
         await sleep(5000);
         let clicks = 0;
+        // is the row itself a way in? (its name is plain text with a pencil; the ⋯ menu offers Rename / Remove / Make default)
         await desk.page
           .getByText('claude-default', { exact: true })
           .first()
-          .click({ timeout: 6000 })
+          .click({ timeout: 4000 })
           .then(
             () => clicks++,
-            e => rig.log(`row click: ${String(e).slice(0, 80)}`),
+            () => rig.log('the row name is not a link'),
           );
-        await sleep(3000);
+        await sleep(2500);
+        await desk.page
+          .getByRole('button', { name: 'Actions for claude-default' })
+          .first()
+          .click({ timeout: 4000 })
+          .catch(() => undefined);
+        await sleep(1000);
+        rig.log(
+          `row menu items: ${flat(
+            await desk.page
+              .locator('[role=menu]')
+              .first()
+              .innerText()
+              .catch(() => ''),
+          ).slice(0, 200)}`,
+        );
+        await desk.page.keyboard.press('Escape').catch(() => undefined);
         await dump(rig, desk, 'runtime detail');
         const detail = await bodyText(desk);
         const note =
@@ -2061,6 +2106,13 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           .catch(e => rig.log(`set click: ${String(e).slice(0, 80)}`));
         await sleep(3000);
         await dump(rig, desk, 'model set open');
+        await desk.page
+          .getByRole('button', { name: 'Edit', exact: true })
+          .first()
+          .click({ timeout: 6000 })
+          .catch(e => rig.log(`Edit click: ${String(e).slice(0, 80)}`));
+        await sleep(2000);
+        await dump(rig, desk, 'model set editing');
         const box = desk.page.locator('[data-component-field="default"]').first();
         const native = box.locator('select').first();
         if (await native.count())
@@ -2115,7 +2167,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         const nu = await rig.startFerret(m, { name: 'Model After', brief: 'Say hello.' });
         api.check(await waitReady(rig, m, nu), `a new ferret ${nu} starts after the change`);
         await sleep(4000);
-        const got = modelArg(argvOf(nu));
+        const got = modelOf(nu);
         api.seen(`the NEW ferret's program got: ${got}`);
         api.check(/haiku/u.test(got), `the new ferret starts on claude-haiku-5-5 (got ${got})`);
         // the old ferret goes on undisturbed
@@ -2124,7 +2176,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           oldAfter.state === oldBefore.state && oldAfter.bytes === oldBefore.bytes,
           `the old ferret is undisturbed (state ${oldBefore.state}→${oldAfter.state}, transcript ${oldBefore.bytes}→${oldAfter.bytes} bytes)`,
         );
-        api.seen(`the old ferret's program kept: ${modelArg(argvOf(oldId))}`);
+        api.seen(`the old ferret's program kept: ${modelOf(oldId)}`);
         await rig.sayAs(m, oldId, 'SAY: still here');
         api.check(
           await rig.waitFor('old ferret answers', () => /still here/u.test(transcriptOf(m, oldId)), 60_000, 1500),
