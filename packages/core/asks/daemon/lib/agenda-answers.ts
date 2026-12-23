@@ -58,6 +58,8 @@ const replyKey = (answer: AnswerInput): string =>
     answer.choice ?? null,
     answer.text ?? null,
     answer.values === undefined ? null : Object.entries(answer.values).sort(([a], [b]) => (a < b ? -1 : 1)),
+    // The same words with other files are ANOTHER answer: the files are part of what was said.
+    answer.attachmentIds === undefined ? null : [...new Set(answer.attachmentIds)].sort(),
   ]);
 
 export const sameReply = (a: AnswerInput, b: AnswerInput): boolean => replyKey(a) === replyKey(b);

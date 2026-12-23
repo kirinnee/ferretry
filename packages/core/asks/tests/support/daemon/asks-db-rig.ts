@@ -47,6 +47,8 @@ export interface RigOptions {
   /** The values the rig's vault masks to begin with (see {@link AsksRig.secrets}). */
   readonly secrets?: readonly string[];
   readonly reach?: AsksServiceDeps['reach'];
+  /** The files a ferret holds (the delivery provider's `files`); none given = files cannot be checked. */
+  readonly files?: AsksServiceDeps['files'];
   /** The service's timers (the apply deadline). Default: {@link inLoopTurns}; a test that needs others passes its own. */
   readonly after?: (ms: number, fn: () => void) => () => void;
 }
@@ -120,6 +122,7 @@ export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
       },
       tellers: options.tellers ?? new Set(['vault', 'accounts']),
       ...(options.reach === undefined ? {} : { reach: options.reach }),
+      ...(options.files === undefined ? {} : { files: options.files }),
       ...(options.applyDeadlineMs === undefined ? {} : { applyDeadlineMs: options.applyDeadlineMs }),
       ...(options.warn === undefined ? {} : { warn: options.warn }),
     });

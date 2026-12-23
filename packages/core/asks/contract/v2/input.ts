@@ -2,6 +2,9 @@ import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import {
   AgendaFormFieldSchema,
+  AnswerFilesSchema,
+  AttachmentIdSchema,
+  MAX_ANSWER_FILES,
   agendaTabNameProblem,
   MAX_AGENDA_TAB_NAME_LENGTH,
   MAX_AGENDA_TABS,
@@ -19,6 +22,7 @@ export const MAX_CONTEXT = 64_000;
 export const MAX_OPTIONS = 12;
 export const MAX_OPTION = 120;
 export const MAX_OPTION_DETAIL = 240;
+export { AnswerFilesSchema, AttachmentIdSchema, MAX_ANSWER_FILES };
 
 const oneLine = (max: number) =>
   z
@@ -208,6 +212,10 @@ export const AnswerInputSchema = z.strictObject({
     .optional(),
   /** The ask's `version` the answerer read: refused `ask_changed` once the ferret replaced the ask. */
   version: z.number().int().positive().optional(),
+  /** Files the owner sends WITH the answer (their ids): the ferret gets them in the same message as the words. */
+  attachmentIds: AnswerFilesSchema.optional(),
+  /** The names of those files, set by the machine when it stores the answer (names only; never read from a client). */
+  fileNames: z.array(z.string().max(255)).max(MAX_ANSWER_FILES).optional(),
 });
 export type AnswerInput = z.infer<typeof AnswerInputSchema>;
 

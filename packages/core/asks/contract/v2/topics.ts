@@ -9,6 +9,7 @@ import { UNSTORABLE_TEXT_MESSAGE, storableText } from './text.ts';
 import {
   type AnswerInput,
   type CloseReason,
+  AnswerFilesSchema,
   AnswerInputSchema,
   MAX_CONTEXT,
   MAX_OPTION,
@@ -242,6 +243,8 @@ export type AgendaReplace = z.infer<typeof AgendaReplaceSchema>;
 /** The owner's reply to the CURRENT round, by the type of its action. `etag` makes a reply to a rewritten round refused. */
 export const AgendaReplyInputSchema = z.strictObject({
   etag: WriteEtagSchema,
+  /** Files that go with the answer (never with a Later): the ferret gets them in the same message as the words. */
+  attachmentIds: AnswerFilesSchema.optional(),
   reply: z.discriminatedUnion('type', [
     z.strictObject({ type: z.literal('got-it') }),
     /** `until` may be left out: the reply then returns after {@link LATER_DEFAULT_DAYS} days. */
@@ -548,16 +551,19 @@ function formProblem(fields: readonly AgendaFormField[], values: FormValues): st
 export function answerOfReply(
   reply: Exclude<AgendaReplyInput['reply'], { type: 'later' }>,
   version: number,
+  attachmentIds?: AnswerInput['attachmentIds'],
 ): AnswerInput {
+  const files = attachmentIds === undefined ? {} : { attachmentIds };
   switch (reply.type) {
     case 'got-it':
-      return { effect: 'done', version };
+      return { effect: 'done', version, ...files };
     case 'choice':
       return {
         effect: 'choose',
         choice: reply.choice,
         ...(reply.text === undefined ? {} : { text: reply.text }),
         version,
+        ...files,
       };
     case 'form':
       return {
@@ -565,6 +571,7 @@ export function answerOfReply(
         // A pick-many stays the LIST of its picks (a label may hold a comma, so a join could not be read back); only a display joins them.
         values: reply.values,
         version,
+        ...files,
       };
   }
 }

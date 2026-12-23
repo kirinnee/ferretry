@@ -243,8 +243,12 @@ function answerOf(
   response: AgendaResponse | undefined,
   note: string | undefined,
   askVersion: number | undefined,
+  attachmentIds?: AnswerInput['attachmentIds'],
 ): AnswerInput {
-  const version = askVersion === undefined ? {} : { version: askVersion };
+  const version = {
+    ...(askVersion === undefined ? {} : { version: askVersion }),
+    ...(attachmentIds === undefined ? {} : { attachmentIds }),
+  };
   const words = note === undefined || note.trim() === '' ? {} : { text: note.trim() };
   if (response === undefined) return { effect: 'done', ...words, ...version };
   switch (response.kind) {
@@ -560,13 +564,20 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
           'an input is answered in its own form: open it and type the value there',
           'use_input_form',
         );
+      if (own && request.attachmentIds !== undefined)
+        throw new NoEffectError(400, 'a ferret cannot send files with its own withdrawal', 'invalid');
       if (own)
         await asks.close(
           ref,
           { reason: 'withdrawn', ...(request.note === undefined ? {} : { note: request.note }) },
           meta,
         );
-      else await asks.answer(ref, answerOf(request.response, request.note, request.askVersion), meta);
+      else
+        await asks.answer(
+          ref,
+          answerOf(request.response, request.note, request.askVersion, request.attachmentIds),
+          meta,
+        );
     } else if (request.action === 'dismiss') {
       await asks.close(
         ref,

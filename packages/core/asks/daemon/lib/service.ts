@@ -15,6 +15,7 @@ import {
   type AnswerId,
   type AnswerInput,
   AnswerInputSchema,
+  type AskFile,
   type AnswersScope,
   AnswersScopeSchema,
   type ApplyingAnswer,
@@ -147,6 +148,11 @@ export interface AsksServiceDeps {
   readonly applyDeadlineMs?: number;
   /** One-line warnings for the daemon's log; default none. */
   readonly warn?: (message: string) => void;
+  /**
+   * The files THIS ferret holds among these ids, by id and name (`ask.delivery:ferret`'s `files`); `undefined` when files cannot be checked
+   * now (nothing provides it), and then an answer with files is refused rather than stored.
+   */
+  readonly files?: (ferret: string, ids: readonly string[]) => Promise<readonly AskFile[] | undefined>;
 }
 
 /** A raiser that has not answered `apply` by then is stuck: the ask is freed, the answer stays owed (M6). */
@@ -928,6 +934,11 @@ export class AsksService {
     fields?: readonly AgendaFormField[],
   ): NonNullable<Decision['outbox']>[number][] {
     if (row.raised_by !== 'agent' || row.from_ferret === null) return [];
+    // The files the answer carries, each with its name (resolved when the answer was decided, so the two lists line up).
+    const files: readonly AskFile[] = (answer.attachmentIds ?? []).map((id, at) => ({
+      id,
+      name: answer.fileNames?.[at] ?? id,
+    }));
     return [
       {
         effectId: `deliver:${answerId}`,
@@ -935,16 +946,46 @@ export class AsksService {
         payload: JSON.stringify({
           ferret: row.from_ferret,
           text: deliveryText(`^${idText(row.id)}`, row.title, answer, by, fields),
+          ...(files.length === 0 ? {} : { files }),
         }),
       },
     ];
+  }
+
+  /**
+   * The files an answer carries, checked and named BEFORE it is decided: this ferret must hold every id (a sentence says so otherwise), and an
+   * ask with no ferret behind it has no one to send files to. The names go with the stored answer as data (never in the owner's words).
+   */
+  async #withFiles(row: AskDb, answer: AnswerInput): Promise<AnswerInput> {
+    const { attachmentIds, fileNames: _fromClient, ...rest } = answer;
+    if (attachmentIds === undefined) return rest;
+    // Files go only where an answer really causes a delivery to the ferret that RAISED the item: not on a dismissal, a late allow, an input, or
+    // an item no ferret raised.
+    if (answer.effect === 'dismiss' || answer.effect === 'ask-again' || row.kind === 'input')
+      throw new AskRefusedError('this answer takes no files', 'invalid');
+    if (row.raised_by !== 'agent' || row.from_ferret === null)
+      throw new AskRefusedError('this ask has no ferret behind it to send files to', 'invalid');
+    const ids = [...new Set(attachmentIds)];
+    const found = await this.#deps.files?.(row.from_ferret, ids);
+    if (found === undefined)
+      throw new AskRefusedError(
+        'files cannot be sent with an answer from here right now: answer without them',
+        'invalid',
+      );
+    const names = new Map(found.map(file => [file.id, file.name] as const));
+    if (ids.some(id => !names.has(id)))
+      throw new AskRefusedError(
+        'this ferret does not hold one of those files: take it out and answer again',
+        'invalid',
+      );
+    return { ...rest, attachmentIds: ids, fileNames: ids.map(id => names.get(id) as string) };
   }
 
   async #decideAnswer(
     by: string,
     requestId: string,
     row: AskDb,
-    answer: AnswerInput,
+    asked: AnswerInput,
     options: {
       readonly ref: AskRef;
       readonly durable: boolean;
@@ -955,6 +996,7 @@ export class AsksService {
     },
   ): Promise<Decision> {
     if (row.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
+    const answer = await this.#withFiles(row, asked);
     if (answer.version !== undefined && answer.version !== row.version)
       throw new AskRefusedError('the ask changed since you read it', 'ask_changed');
     // What is applied and recorded: this request's own attempt (a reply that arrives while another is out never gets here).

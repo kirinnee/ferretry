@@ -194,7 +194,17 @@ export default {
           clearSentDraft: sentDraftClearer(built(f.late.drafts, 'shared draft')),
         };
         return {
-          'ask.delivery:ferret': askDeliveryOf(api),
+          'ask.delivery:ferret': askDeliveryOf(
+            api,
+            (ferret, id) => built(f.late.reading, 'reading half').lookupAttachment(ferret, id),
+            async (ferret, id) =>
+              await built(f.late.reading, 'reading half')
+                .download(ferret, id)
+                .then(
+                  () => true,
+                  () => false,
+                ),
+          ),
           // Where the Mailbox keeps a ferret's queue and send ledger: the files stay in this plugin's folder.
           'mailbox.host:ferret': mailboxHost,
           'sitrep.lines': () => [{ id: 'conversation', item: sitrep }],

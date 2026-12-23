@@ -532,6 +532,9 @@ export class TopicsService {
     meta: RequestMeta,
   ): Promise<{ readonly until?: string }> {
     const parsed = AgendaReplyInputSchema.parse(input);
+    // A Later is no answer: it never takes files (they stay where they are).
+    if (parsed.reply.type === 'later' && parsed.attachmentIds !== undefined)
+      throw new AskRefusedError('a later takes no files: they stay in the box', 'invalid');
     const version = Number(parsed.etag.slice(parsed.etag.indexOf('.v') + 2));
     const by = actorOf(caller, meta.by, 'answer');
     // A Request whose default already ran offers no yes: the owner's late allow is recorded as "ask again" for the raiser (never a second
@@ -570,7 +573,7 @@ export class TopicsService {
     if (parsed.reply.type !== 'later') {
       const answer = late
         ? { effect: 'ask-again' as const, text: late, version }
-        : answerOfReply(parsed.reply, version);
+        : answerOfReply(parsed.reply, version, parsed.attachmentIds);
       await this.deps.asks.answerAgenda(caller, ref, answer, parsed.etag, meta, check);
       return {};
     }

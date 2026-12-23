@@ -59,6 +59,19 @@ describe('draining the asks outbox', () => {
     expect(calls).toEqual([`claim 20 ${LEASE_MS}`, 'complete deliver:an_1 1', 'complete deliver:an_2 3']);
   });
 
+  test('the files an answer carries go in the same send, as its fourth argument', async () => {
+    const files = [{ id: 'att_1', name: 'a.png' }];
+    const { store } = world([[effect(1, 1, JSON.stringify({ ferret: 'f1', text: 'words', files }))]]);
+    const seen: unknown[] = [];
+    await new OutboxDrainer({
+      store,
+      nowMs: () => 0,
+      warn: () => undefined,
+      delivery: () => ({ send: async (...args) => void seen.push(args) }),
+    }).drain();
+    expect(seen).toEqual([['f1', 'words', 'deliver:an_1', files]]);
+  });
+
   test('with no delivery provider nothing is claimed, so nothing is burned', async () => {
     const { calls, store } = world([[effect(1)]]);
     const none = new OutboxDrainer({ store, nowMs: () => 0, warn: () => undefined, delivery: () => undefined });

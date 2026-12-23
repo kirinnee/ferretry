@@ -25,6 +25,8 @@ export const retryAfterMs = (attempts: number): number =>
 interface Delivered {
   readonly ferret: string;
   readonly text: string;
+  /** The files the answer carries (id and name), sent in the SAME message as the words. */
+  readonly files?: readonly { readonly id: string; readonly name: string }[];
 }
 
 /**
@@ -66,7 +68,7 @@ export class OutboxDrainer {
       return false;
     }
     try {
-      await delivery.send(target.ferret, target.text, effect.effectId);
+      await delivery.send(target.ferret, target.text, effect.effectId, target.files);
     } catch (error) {
       if (!(error instanceof AskNotTypedError)) warn(`asks: delivering ${effect.effectId} failed: ${String(error)}`);
       await this.#release(effect, nowMs() + retryAfterMs(effect.attempts));

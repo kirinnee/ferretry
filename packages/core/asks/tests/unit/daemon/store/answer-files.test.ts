@@ -1,0 +1,145 @@
+import { afterAll, describe, expect, test } from 'bun:test';
+import { AnswerInputSchema, type RaiseInput } from '../../../../contract/v2/index.ts';
+import { failure } from '../../../../contract/testing/v2.ts';
+import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
+
+const A = `att_${'a'.repeat(64)}`;
+const B = `att_${'b'.repeat(64)}`;
+const rigs: AsksRig[] = [];
+afterAll(async () => {
+  for (const rig of rigs) await rig.dispose();
+});
+/** A rig whose ferret `s1` holds the files named in `held`. */
+const fresh = async (held: Record<string, string> = { [A]: 'a.png', [B]: 'b.pdf' }) => {
+  const asked: string[][] = [];
+  const rig = await asksRig({
+    files: async (ferret, ids) => {
+      asked.push([ferret, ...ids]);
+      return ids.filter(id => held[id] !== undefined).map(id => ({ id, name: held[id] as string }));
+    },
+  });
+  rigs.push(rig);
+  return { rig, asked };
+};
+const ask = (n: number, extra: Partial<RaiseInput> = {}): RaiseInput => ({
+  kind: 'yesno',
+  title: `Ask ${n}`,
+  why: `why ${n}`,
+  raisedBy: 'agent',
+  from: 's1',
+  ...extra,
+});
+const OWNER = { by: 'host' } as const;
+const queued = async (rig: AsksRig) => {
+  const read = await rig
+    .db()
+    .read<{ effect_id: string; payload: string }>('SELECT effect_id, payload FROM outbox ORDER BY effect_id LIMIT 10');
+  if (!read.ok) throw new Error('outbox unreadable');
+  return read.value.map(row => ({
+    id: row.effect_id,
+    ...(JSON.parse(row.payload) as { ferret: string; text: string; files?: { id: string; name: string }[] }),
+  }));
+};
+
+describe('an answer that carries files', () => {
+  test('the files are named by the ferret that holds them, kept with the answer as data, and ride the SAME effect as the words', async () => {
+    const { rig, asked } = await fresh();
+    const own = rig.service().view('s1');
+    const owner = rig.service().view('agenda');
+    const ref = await own.raise(ask(1), { requestId: 'r1' });
+    await owner.answer(
+      ref,
+      { effect: 'choose', choice: 'Blue', text: 'the photo shows it', attachmentIds: [A, B] },
+      { requestId: 'a1', ...OWNER },
+    );
+    expect(asked).toEqual([['s1', A, B]]);
+    const [one, ...rest] = await queued(rig);
+    expect(rest).toEqual([]);
+    expect(one?.files).toEqual([
+      { id: A, name: 'a.png' },
+      { id: B, name: 'b.pdf' },
+    ]);
+    // The words the ferret reads are the owner's own, never lengthened by the files.
+    expect(one?.text).toContain('the photo shows it');
+    expect(one?.text).not.toContain('a.png');
+    const stored = (await own.answers({})).rows.at(-1)?.answer;
+    expect(stored).toMatchObject({ attachmentIds: [A, B], fileNames: ['a.png', 'b.pdf'] });
+  });
+
+  test('the same request id twice is ONE effect; a client cannot set the names', async () => {
+    const { rig } = await fresh();
+    const own = rig.service().view('s1');
+    const owner = rig.service().view('agenda');
+    const ref = await own.raise(ask(1), { requestId: 'r1' });
+    const body = { effect: 'choose' as const, choice: 'Blue', attachmentIds: [A], fileNames: ['liar.exe'] };
+    await owner.answer(ref, body, { requestId: 'same', ...OWNER });
+    await owner.answer(ref, body, { requestId: 'same', ...OWNER });
+    const rows = await queued(rig);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.files).toEqual([{ id: A, name: 'a.png' }]);
+  });
+
+  test('an id this ferret does not hold is refused with a sentence, and nothing is stored or queued', async () => {
+    const { rig } = await fresh({ [A]: 'a.png' });
+    const own = rig.service().view('s1');
+    const owner = rig.service().view('agenda');
+    const ref = await own.raise(ask(1), { requestId: 'r1' });
+    expect(
+      await failure(
+        owner.answer(ref, { effect: 'choose', choice: 'Blue', attachmentIds: [A, B] }, { requestId: 'a1', ...OWNER }),
+      ),
+    ).toMatchObject({
+      code: 'invalid',
+      message: expect.stringContaining('does not hold one of those files'),
+    });
+    expect(await queued(rig)).toEqual([]);
+    expect((await own.show(ref))?.state).toBe('open');
+  });
+
+  test('an ask with no ferret behind it has no one to send files to; without a way to check them they are refused too', async () => {
+    const { rig } = await fresh();
+    const daemon = rig.service().view('plugin-a');
+    const owner = rig.service().view('agenda');
+    const machine = await daemon.raise(
+      { kind: 'yesno', title: 'M', why: 'w', raisedBy: 'daemon' },
+      { requestId: 'r1' },
+    );
+    expect(
+      await failure(owner.answer(machine, { effect: 'approve', attachmentIds: [A] }, { requestId: 'a1', ...OWNER })),
+    ).toMatchObject({ code: 'invalid' });
+    const bare = await asksRig();
+    rigs.push(bare);
+    const ref = await bare.service().view('s1').raise(ask(2), { requestId: 'r2' });
+    expect(
+      await failure(
+        bare
+          .service()
+          .view('agenda')
+          .answer(ref, { effect: 'choose', choice: 'Blue', attachmentIds: [A] }, { requestId: 'a2', ...OWNER }),
+      ),
+    ).toMatchObject({ code: 'invalid' });
+  });
+
+  test('it is exactly once across a restart between the answer and the delivery', async () => {
+    const { rig } = await fresh();
+    const own = rig.service().view('s1');
+    const owner = rig.service().view('agenda');
+    const ref = await own.raise(ask(1), { requestId: 'r1' });
+    await owner.answer(ref, { effect: 'choose', choice: 'Blue', attachmentIds: [A] }, { requestId: 'a1', ...OWNER });
+    await rig.restart();
+    // The retry of the same request after the restart finds its answer and queues nothing more.
+    await rig
+      .service()
+      .view('agenda')
+      .answer(ref, { effect: 'choose', choice: 'Blue', attachmentIds: [A] }, { requestId: 'a1', ...OWNER });
+    const rows = await queued(rig);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.files).toEqual([{ id: A, name: 'a.png' }]);
+  });
+
+  test('an answer stored by today’s version (no files at all) still opens and carries none', () => {
+    const old = { effect: 'choose' as const, choice: 'Blue', text: 'made-up words', version: 3 };
+    expect(AnswerInputSchema.parse(old)).toEqual(old);
+    expect(AnswerInputSchema.safeParse({ ...old, attachmentIds: ['not-an-id'] }).success).toBe(false);
+  });
+});

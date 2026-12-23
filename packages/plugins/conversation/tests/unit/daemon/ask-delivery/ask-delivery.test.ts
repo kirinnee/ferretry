@@ -25,6 +25,49 @@ describe('B3 R-0334 ask.delivery:ferret over Conversation', () => {
     expect(sent).toEqual([[FERRET, { kind: 'owner' }, { message: 'yes, go', sendId: 'send-1' }]]);
   });
 
+  test('files ride the SAME send: the ids go with the words, and a row without files is exactly as before', async () => {
+    const { api, sent } = apiOf();
+    await askDeliveryOf(api).send(FERRET, 'yes, go', 'send-1', [{ id: 'att_1', name: 'a.png' }]);
+    expect(sent).toEqual([
+      [FERRET, { kind: 'owner' }, { message: 'yes, go', sendId: 'send-1', attachmentIds: ['att_1'] }],
+    ]);
+  });
+
+  test('a file that is really gone never holds the answer: the SAME send id goes again without it, naming it; the good file is kept unchanged', async () => {
+    const gone = 'an attached file could not be handed to the agent: it could not be read';
+    const sent: { message: string; sendId: string; attachmentIds?: string[] }[] = [];
+    const api = {
+      send: async (
+        _f: unknown,
+        _c: unknown,
+        request: { message: string; sendId: string; attachmentIds?: string[] },
+      ) => {
+        sent.push(request);
+        return sent.length === 1
+          ? err({ code: 'invalid', message: gone })
+          : ok({ ferret: FERRET, disposition: 'queued', sendId: request.sendId });
+      },
+      sendRecord: async () => undefined,
+    };
+    const delivery = askDeliveryOf(api as never, undefined, async (_ferret, id) => id === 'att_good');
+    await delivery.send(FERRET, 'words', 'send-1', [
+      { id: 'att_good', name: 'good.png' },
+      { id: 'att_gone', name: 'gone.pdf' },
+    ]);
+    expect(sent.map(each => each.sendId)).toEqual(['send-1', 'send-1']);
+    expect(sent[0]?.attachmentIds).toEqual(['att_good', 'att_gone']);
+    expect(sent[1]?.attachmentIds).toEqual(['att_good']);
+    expect(sent[1]?.message).toBe('words\n\n(a file could not be attached: gone.pdf)');
+  });
+
+  test('the files a ferret holds come back by id and name; an id it does not hold is left out', async () => {
+    const delivery = askDeliveryOf(apiOf().api, async (_ferret, id) => {
+      if (id !== 'att_1') throw new Error('not here');
+      return { id, filename: 'a.png' };
+    });
+    expect(await delivery.files?.(FERRET, ['att_1', 'att_2'])).toEqual([{ id: 'att_1', name: 'a.png' }]);
+  });
+
   test('a draft in the way, or a ferret still starting, is "not typed, retry"', async () => {
     for (const code of ['composer_occupied', 'session_launching']) {
       const { api } = apiOf({ send: async () => err({ code, message: 'busy' }) });

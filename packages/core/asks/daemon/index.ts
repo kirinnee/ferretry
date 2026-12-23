@@ -97,6 +97,11 @@ export default implementDaemon(manifest, {
         changed: announceChanged,
       },
       tellers: TELLING_PLUGINS,
+      // The files a ferret holds, asked of the delivery provider when an answer carries some; none provided = they cannot be checked.
+      files: async (ferret, ids) => {
+        const found = hooks.provider(AskDeliveries, 'ferret');
+        return found === 'unavailable' ? undefined : await found.files?.(ferret, ids);
+      },
       warn,
     });
     // The two objects (topics, agendas): asks written whole; what still runs on a topic is asked of Board and Loops at each pruning.

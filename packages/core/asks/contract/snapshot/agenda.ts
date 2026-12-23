@@ -939,6 +939,13 @@ export type AgendaRevision = z.infer<typeof AgendaRevisionSchema>;
  */
 const AgendaDispositionSchema = z.enum(['done', 'dismissed']);
 
+/** The most files one answer carries (the message box's own limit is smaller). */
+export const MAX_ANSWER_FILES = 20;
+/** A stored attachment's id: `att_` and its SHA-256. */
+export const AttachmentIdSchema = z.string().regex(/^att_[0-9a-f]{64}$/u);
+/** The files an answer carries, by id: optional, so every body and every stored answer from before stays valid. */
+export const AnswerFilesSchema = z.array(AttachmentIdSchema).min(1).max(MAX_ANSWER_FILES);
+
 export const AgendaIdSchema = z.string().regex(/^A[1-9][0-9]*$/u);
 export type AgendaId = z.infer<typeof AgendaIdSchema>;
 
@@ -1837,6 +1844,11 @@ export const AgendaActionRequestSchema = z
        * daemon that reports `agenda.gate.attachments.1`; any other answer is refused.
        */
       attachments: BoardReopenAttachmentsSchema.optional(),
+      /**
+       * Files the owner sends WITH the answer, by id: the ferret that raised the item gets them in the same message as the words. A machine
+       * older than this refuses the field (the app then says so); an answer that causes no delivery refuses it with a sentence.
+       */
+      attachmentIds: AnswerFilesSchema.optional(),
     }),
     /** Tick or untick one step of an open item: never resolves it, never pushes, never messages the ferret. */
     z.strictObject({

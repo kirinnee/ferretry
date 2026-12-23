@@ -17,6 +17,12 @@ export class AskNotTypedError extends Error {
 /** What a ferret's composer holds: nothing (a dim ghost suggestion is nothing), text, or no reading. */
 export type AskComposerState = 'empty' | 'occupied' | 'unreadable';
 
+/** One file an answer carries: its attachment id and its name. */
+export interface AskFile {
+  readonly id: string;
+  readonly name: string;
+}
+
 /** What the send ledger can prove about a batch it accepted. */
 export type AskReceipt =
   | { readonly state: 'delivered' }
@@ -34,7 +40,12 @@ export interface AskDelivery {
    * Resolves once the send path has ACCEPTED the message — not once it arrived. Rejects with {@link AskNotTypedError}
    * when nothing was typed and it may be tried again, and with any other error when the send was refused outright.
    */
-  send(ferret: string, message: string, sendId: string): Promise<void>;
+  send(ferret: string, message: string, sendId: string, files?: readonly AskFile[]): Promise<void>;
+  /**
+   * The files THIS ferret holds among these ids, by id and name (the ids it does not hold are left out). Absent: files cannot be checked, so
+   * an answer with files is refused.
+   */
+  files?(ferret: string, ids: readonly string[]): Promise<readonly AskFile[]>;
   /** Read before anything is typed; absent, the composer is taken as empty. */
   composer?(ferret: string): Promise<AskComposerState>;
   /** Delivered only when the transcript holds it; absent, an accepted send counts as delivered. */
