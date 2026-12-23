@@ -13,6 +13,12 @@ import {
   type RequestMeta,
   AgendaReplaceSchema,
   AgendaReplyInputSchema,
+  type ItemCreate,
+  ItemCreateSchema,
+  ItemReplaceSchema,
+  NOT_NEEDED,
+  TickInputSchema,
+  eitherBody,
   AskIdSchema,
   AskRefusedError,
   ClosedCursorSchema,
@@ -65,6 +71,43 @@ export function topicRoutes(
     };
   const existing = (call: Call): boolean => isOwner(actorId(call));
 
+  /**
+   * An item written through the one door. A ferret's item is compared with its own open ones (an item) or topics (a `newTopic`), as `add` always was;
+   * a repeat of a request that stopped between the topic and the item finds its own topic and finishes it, and when the repeat is a NEW request
+   * (the CLI makes a fresh id each run) the refusal names that topic: `topic: A12` in the file puts the item on it.
+   */
+  const itemCreated = async (body: ItemCreate, by: string, requestId: string): Promise<object> => {
+    const { item } = body;
+    if (checks && !isOwner(by) && body.newItem === undefined) {
+      const ask = item.about !== NOT_NEEDED ? item.about : item.need !== NOT_NEEDED ? item.need : item.title;
+      if (item.newTopic !== undefined) {
+        if (!(await service.madeItsTopic(by, requestId))) {
+          const verdict = nearItem(
+            { title: item.newTopic, ask, from: by, card: undefined },
+            await service.nearTopics(by),
+          );
+          if (verdict !== undefined) {
+            const empty = verdict.own && !(await service.hasAgendas(verdict.item.id));
+            throw new AskRefusedError(
+              empty
+                ? `^${verdict.item.id} «${verdict.item.title}» is a topic you made with no item on it (a write that stopped half way?): put the item on it with \`topic: ${verdict.item.id}\` in your file instead of \`newTopic:\`.`
+                : nearSentence(verdict, `^${verdict.item.id}`, 'fy', 'topic'),
+              'invalid',
+            );
+          }
+        }
+      } else {
+        const verdict = nearItem(
+          { title: item.title, ask, from: by, card: item.topic },
+          await service.nearOpen(by, 'agenda', item.topic),
+        );
+        if (verdict !== undefined)
+          throw new AskRefusedError(nearSentence(verdict, `^${verdict.item.id}`, 'fy', 'agenda'), 'invalid');
+      }
+    }
+    return await service.createItem('asks', body, { requestId, by });
+  };
+
   return {
     'POST /v1/topics': guarded(async call => {
       const body = await parseBody(call.request, TopicCreateSchema);
@@ -114,8 +157,10 @@ export function topicRoutes(
       );
     }),
     'POST /v1/agendas': guarded(async call => {
-      const body = await parseBody(call.request, AgendaCreateSchema);
+      const either = await parseBody(call.request, eitherBody(AgendaCreateSchema, ItemCreateSchema));
       const by = actorId(call);
+      if (either.door === 'item') return jsonResponse(await itemCreated(either.body, by, requestIdOf(call)));
+      const body = either.body;
       if (checks && !isOwner(by) && body.newItem === undefined) {
         const verdict = nearItem(
           { title: body.agenda.title, ask: body.agenda.premise, from: by, card: body.agenda.topic },
@@ -166,7 +211,15 @@ export function topicRoutes(
       return read === undefined ? notThere() : jsonResponse(read);
     }),
     'PUT /v1/agendas/:id': guarded(async call => {
-      const body = await parseBody(call.request, AgendaReplaceSchema);
+      const either = await parseBody(call.request, eitherBody(AgendaReplaceSchema, ItemReplaceSchema));
+      const meta = { requestId: requestIdOf(call), by: actorId(call) };
+      if (either.door === 'item')
+        return jsonResponse(
+          await service.replaceItem('asks', pathId(call) as never, either.body, meta, {
+            ferret: checks && !isOwner(meta.by),
+          }),
+        );
+      const body = either.body;
       return jsonResponse(
         await service.replaceAgenda(
           'asks',
@@ -175,6 +228,16 @@ export function topicRoutes(
           { requestId: requestIdOf(call), by: actorId(call) },
           { ferret: checks && !isOwner(actorId(call)) },
         ),
+      );
+    }),
+    // His tick on a step of the current round: the owner only, moves no version and starts no turn (it is never an answer).
+    'PUT /v1/agendas/:id/ticks': guarded(async call => {
+      const body = await parseBody(call.request, TickInputSchema);
+      return jsonResponse(
+        await service.tickItem('asks', pathId(call) as never, body, {
+          requestId: requestIdOf(call),
+          by: actorId(call),
+        }),
       );
     }),
     'POST /v1/agendas/:id/answer': guarded(async call => {
