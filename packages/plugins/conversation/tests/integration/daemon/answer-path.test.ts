@@ -129,7 +129,7 @@ class FormFerrets extends FakeFerrets {
     return at < 0 ? text : `${text.slice(0, at)}${typed}${text.slice(at + 'Type something.'.length)}`;
   }
 
-  async harness(ferret: FerretId): Promise<FerretHarness | undefined> {
+  override async harness(ferret: FerretId): Promise<FerretHarness | undefined> {
     if ((await this.get(ferret)) === undefined) return undefined;
     return {
       form: {
@@ -336,6 +336,9 @@ describe('answering a question’s form from the app', () => {
 describe('the form seam refuses what it cannot do', () => {
   test('a Ferrets that offers no form acts says so, and types nothing', async () => {
     const ferrets = new FakeFerrets();
+    // An own property shadows the member, so this Ferrets reads as one without the harness seam (the fake now offers one).
+    (ferrets as { harness?: unknown; reading?: unknown }).harness = undefined;
+    (ferrets as { reading?: unknown }).reading = undefined;
     ferrets.add({ id: F1, state: 'idle' });
     const state = memoryStatePort(CONVERSATION_STATE);
     const implementation = {

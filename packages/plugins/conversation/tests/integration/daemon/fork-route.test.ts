@@ -128,7 +128,7 @@ async function world(
   const fake = new FakeFerrets();
   fake.add({ id: SOURCE, name: 'olive' });
   const ferrets = Object.assign(fake, {
-    harness: async (id: FerretId) => ({ transcriptBytes: async () => await disks.get(id)?.open() }) as never,
+    reading: async (id: FerretId) => ({ transcriptBytes: async () => await disks.get(id)?.open() }) as never,
     ...(options.withForks === false
       ? {}
       : {

@@ -170,7 +170,7 @@ class BenchFerrets extends FakeFerrets {
   serve(ferret: FerretId, files: HarnessHistoryFiles, path: string): void {
     this.#own.set(ferret, { files, path });
   }
-  async harness(ferret: FerretId): Promise<FerretHarness | undefined> {
+  override async harness(ferret: FerretId): Promise<FerretHarness | undefined> {
     const own = this.#own.get(ferret);
     if (own === undefined) return undefined;
     const transcriptBytes = async (): Promise<HarnessTranscriptBytes | undefined> => {

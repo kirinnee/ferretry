@@ -628,7 +628,7 @@ describe('the last check before the Mailbox submit', () => {
       let readings = 0;
       let changed = false;
       w.ferrets.harness = async (...args) => {
-        const found = await harness(...args);
+        const found = await harness(...(args as Parameters<FakeFerrets['harness']>));
         if (args[0] === 'f1' && new Error().stack?.includes('190-offline.feature.ts') && ++readings === 3) {
           changed = true;
           if (late === 'hold') w.held.add('f1');

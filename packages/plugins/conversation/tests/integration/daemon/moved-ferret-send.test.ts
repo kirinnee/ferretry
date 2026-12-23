@@ -159,7 +159,7 @@ class MovedFerrets extends FakeFerrets {
   readonly delivered: string[] = [];
   private readonly stored: FerretTurnDocument[] = [];
 
-  async harness(ferret: FerretId): Promise<FerretHarness | undefined> {
+  override async harness(ferret: FerretId): Promise<FerretHarness | undefined> {
     if ((await this.get(ferret)) === undefined) return undefined;
     const { harness } = this.rig;
     const claude = { ferret: MOVER, home: undefined };

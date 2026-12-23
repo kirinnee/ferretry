@@ -33,6 +33,13 @@ const fixture = await fixtureTexts(join(import.meta.dir, '../../fixtures/questio
 class TurnsFerrets extends FakeFerrets {
   unreadableTurns = false;
 
+  constructor() {
+    super();
+    // An own property shadows the member, so this Ferrets reads as one without the harness seam (the fake now offers one).
+    (this as { harness?: unknown; reading?: unknown }).harness = undefined;
+    (this as { reading?: unknown }).reading = undefined;
+  }
+
   async turns(ferret: FerretId): Promise<FerretTurns | undefined> {
     if ((await this.get(ferret)) === undefined) return undefined;
     return {

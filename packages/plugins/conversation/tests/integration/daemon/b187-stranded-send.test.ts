@@ -61,7 +61,7 @@ class StrandedFerrets extends FakeFerrets {
   transcript: TranscriptEntry[] = [];
   stored: FerretTurnDocument[] = [];
 
-  async harness(ferret: FerretId): Promise<FerretHarness | undefined> {
+  override async harness(ferret: FerretId): Promise<FerretHarness | undefined> {
     if ((await this.get(ferret)) === undefined) return undefined;
     const pane = this.pane;
     return {
