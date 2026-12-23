@@ -91,7 +91,8 @@ const press = async (page: Page, re: RegExp, label: string, shotName: string): P
   await look(page, label, shotName);
   return true;
 };
-const devicesNow = async (label: string): Promise<void> => { const d = await call('GET', '/v1/pair/devices'); out(`  [${label}] the machine lists devices: ${JSON.stringify(((d.json as { devices?: { name?: string; id?: string }[] })?.devices ?? []).map(x => `${x.name}:${(x.id ?? '').slice(-6)}`))}`); };
+const devList = async (): Promise<{ name?: string; id?: string }[]> => (((await call('GET', '/v1/pair/devices')).json as { devices?: { name?: string; id?: string }[] })?.devices ?? []);
+const devicesNow = async (label: string): Promise<void> => { out(`  [${label}] the machine lists devices: ${JSON.stringify((await devList()).map(x => `${x.name}`))}`); };
 
 // ===== A: the TEST build, phone P1 paired at the OLD address
 out(`\n######## A: TEST build on :7457; phone P1 at the OLD address ${OLD}`);
@@ -149,10 +150,13 @@ await devicesNow('after P2');
 out(`  passkey list (what the machine says to P2's device is not read by the host); host sees devices only`);
 
 // P3: pairs, says not now, will come back late
+const before3 = new Set((await devList()).map(d => d.id));
 const p3 = await newDevice(NEW, 'phone', 'P3');
 await pair(p3, NEW, '3a P3', 'D1-p3-after-connect');
 try { await p3.locator('[data-first-passkey-offer]').waitFor({ timeout: 8000 }); await look(p3, '3b P3 offer', 'D2-p3-offer'); await press(p3, /not now|later|skip/i, '3c P3 said Not now', 'D3-p3-not-now'); } catch { out('  [3b] P3: no offer seen'); }
 const p3At = Date.now();
+const p3Dev = (await devList()).find(d => !before3.has(d.id));
+out(`  [3] P3's device on the machine is named: ${JSON.stringify(p3Dev?.name)}`);
 await look(p3, '3d P3 home after Not now', 'D4-p3-home');
 await devicesNow('after P3');
 
@@ -175,7 +179,7 @@ await p3.reload().catch(() => undefined);
 await sleep(8000);
 await look(p3, `3e P3 back after ${Math.round((Date.now() - p3At) / 60000)} min`, 'F1-p3-after-11-min');
 await press(p3, /unlock|passkey|confirm|continue|add|retry/i, '3f P3 pressed the main button', 'F2-p3-pressed');
-const w = fy(TREE, ['passkey', 'window', 'rehearsal phone']);
+const w = fy(TREE, ['passkey', 'window', p3Dev?.id ?? '']);
 const dl = await call('GET', '/v1/pair/devices');
 const p3Name = ((dl.json as { devices?: { name?: string; id?: string }[] })?.devices ?? []).map(d => d.name);
 out(`  [3g] device names the machine holds: ${JSON.stringify(p3Name)}; \`fy passkey window "rehearsal phone"\` -> ${w.code}: ${(w.out + w.err).replace(/\s+/g, ' ').slice(0, 300)}`);
