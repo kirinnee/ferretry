@@ -3469,7 +3469,7 @@ async function s31(rig: Rig, w: World): Promise<void> {
         p: Phone,
       ): Promise<{ x: number; y: number; width: number; height: number } | undefined> => {
         const h = await p.page
-          .getByText(leadName, { exact: true })
+          .getByText(/needs you/i)
           .first()
           .elementHandle()
           .catch(() => null);
@@ -3491,7 +3491,14 @@ async function s31(rig: Rig, w: World): Promise<void> {
           .first()
           .click({ timeout: 3000 })
           .catch(() => undefined);
-        await sleep(1000);
+        // the lead's row is folded over its helpers: open it so the helper that NEEDS YOU is in the list
+        for (const g of await pg.page
+          .locator('[aria-expanded="false"]')
+          .all()
+          .catch(() => [])) {
+          await g.click({ timeout: 1500 }).catch(() => undefined);
+        }
+        await sleep(1200);
       };
       for (const look of [null, LOOKS[0]] as const) {
         const mode = look === null ? 'light' : 'dark';
