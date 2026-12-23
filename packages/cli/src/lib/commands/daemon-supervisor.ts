@@ -86,7 +86,9 @@ async function heldByAnotherUnit(ctx: ShellContext, read: DaemonSupervision): Pr
   if (!(manager === 'direct' || (manager === 'systemd' && read.orphan))) return read;
   try {
     const found = await ctx.world.runningUnit?.();
-    if (found === undefined) return read;
+    // The finder reads the pid from the run record, status from the answering daemon: name the unit only when both
+    // are one process, so a stale record whose pid now belongs to another unit's main process names nothing.
+    if (found === undefined || found.pid !== read.pid) return read;
     return {
       ...read,
       orphan: false,

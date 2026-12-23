@@ -30,7 +30,9 @@ interface Scene {
    * systemctl output: its name, the `FY_HOME` it pins (none = unpinned) and its MainPID (default: the serving pid).
    * `throws`: the finder itself fails. Absent: the daemon sits in no unit.
    */
-  readonly held?: { readonly unit: string; readonly pinnedHome?: string; readonly mainPid?: number } | 'throws';
+  readonly held?:
+    | { readonly unit: string; readonly pinnedHome?: string; readonly mainPid?: number; readonly recordPid?: number }
+    | 'throws';
   /** What the FAKE `launchctl print` answers (macOS scenes). */
   readonly launchctl?: { readonly code: number; readonly stdout?: string; readonly stderr?: string };
 }
@@ -111,7 +113,7 @@ async function status(scene: Scene, ...flags: string[]) {
     asked += 1;
     if (held === 'throws') throw new Error('systemctl vanished');
     if (held === undefined) return undefined;
-    const pid = scene.serving ?? 0;
+    const pid = held.recordPid ?? scene.serving ?? 0;
     const environment = held.pinnedHome === undefined ? 'PATH=/bin' : `PATH=/bin FY_HOME=${held.pinnedHome}`;
     return await findRunningUnit(
       {
@@ -212,6 +214,18 @@ describe('fy daemon status: what supervises the daemon (Linux, systemd)', () => 
         '--json',
       );
       expect(json).toMatchObject({ orphan: true });
+    });
+
+    it('a run record naming another pid than the one that answers: no unit is named (a stale record)', async () => {
+      // The record's pid is now the main process of fy5.service, which pins no home; the daemon that answers is another.
+      const result = await status({ ...base, held: { unit: 'fy5.service', recordPid: 5555 } });
+      expect(result.out).toContain('OUTSIDE systemd');
+      expect(result.err).toContain('run fy daemon restart');
+      const { json } = await status(
+        { installed: false, serving: 4321, held: { unit: 'fy5.service', recordPid: 5555 } },
+        '--json',
+      );
+      expect(json).toMatchObject({ orphan: false, supervisor: { manager: 'direct' } });
     });
 
     it('a unit whose main process is another pid: today’s words', async () => {
