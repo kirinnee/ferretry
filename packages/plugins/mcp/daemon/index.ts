@@ -61,6 +61,7 @@ import { catalogItemsFeature } from './features/catalog-items/index.ts';
 import { McpLaunchParts } from './lib/launch-parts.ts';
 import type { McpWrappers } from './lib/wrapper/directory.ts';
 import { MCP_WRAPPER_URL } from './adapters/wrapper-process.ts';
+import { MCP_ASK_SOURCE } from './adapters/repo-files-asks.ts';
 import { signInAsksFeature } from './features/sign-in-asks/index.ts';
 import { signInAskNeeds } from './features/sign-in-asks/desired.ts';
 import { wrappersFeature } from './features/wrappers/index.ts';
@@ -133,6 +134,7 @@ export default implementDaemon(manifest, {
   build(ctx) {
     const { kernel } = ctx;
     const { asks, ferrets, vault, sealed } = ctx.needs;
+    asks.registerSource(MCP_ASK_SOURCE);
     const { claudeCode, projects, runtimes, hostMcp } = ctx.uses;
     const published = (): PublishedHomes | undefined => runtimes.current();
 

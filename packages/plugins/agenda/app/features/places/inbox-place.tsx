@@ -20,6 +20,7 @@ import {
   inboxCounts,
   inboxRows,
   inPlaceAnswer,
+  opensForReview,
   requestsOf,
 } from '../../lib/places.ts';
 import type { TopicsSnapshot } from '../../lib/topic-index.ts';
@@ -71,6 +72,7 @@ export function InboxPlace({
 
   /** What a row offers on its face: an old ask's one-tap answer, or an agenda's got-it or recommended option. */
   const offered = (row: AskRow): { readonly key: string; readonly label: string } | undefined => {
+    if (opensForReview(row)) return { key: 'review', label: 'Review' };
     const ask = inPlaceAnswer(row);
     if (ask !== undefined) return { key: ask.key, label: ask.label };
     const agenda = agendaInPlace(row, topics.shown.get(row.id));
@@ -144,7 +146,7 @@ export function InboxPlace({
             from={ferretLabel(open.names, row.from)}
             held={showing.list.held}
             key={row.id}
-            onAnswer={answer}
+            onAnswer={opensForReview(row) ? onOpen : answer}
             reserve={filter !== 'done' && row.type === 'agenda' && row.state === 'open' && row.waiting === 'owner'}
             onOpen={onOpen}
             onOpenTopic={onOpenTopic}
