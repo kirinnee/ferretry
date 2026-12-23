@@ -95,6 +95,57 @@ const nestedCommand = (seconds: number, mb: number): string => {
   return `nix -e ${JSON.stringify(nixLevel)}`;
 };
 
+// ── THE SCREEN. Claude Code paints: the conversation (a user prompt as a flush `❯ ` row, an assistant block as a flush `● `
+// row and rows indented two columns, a tool call as `● Name(args)` with a `⎿` result row), a status row, the composer between two
+// flush rules (`❯ ` and the cursor right after it), a footer. The daemon reads this pane for the unsent text in the box and, while a
+// turn runs, for the reply being written (a "draft"): so the stand-in paints the same shapes and repaints about every 0.55 s.
+const screenRows: string[] = [];
+let liveRows: string[] = [];
+let status = '';
+const columns = (): number => process.stdout.columns ?? 100;
+const wrapped = (prefix: string, text: string): string[] => {
+  const width = Math.max(24, columns() - 2);
+  const out: string[] = [];
+  for (const paragraph of text.split('\n')) {
+    let row = '';
+    for (const piece of paragraph.split(' ')) {
+      const parts =
+        piece.length > width ? (piece.match(new RegExp(`.{1,${String(width)}}`, 'gu')) ?? [piece]) : [piece];
+      for (const word of parts) {
+        if (row !== '' && `${row} ${word}`.length > width) {
+          out.push(row);
+          row = word;
+        } else row = row === '' ? word : `${row} ${word}`;
+      }
+    }
+    out.push(row);
+  }
+  return out.map((row, index) => (index === 0 ? prefix : '  ') + row);
+};
+let typed = '';
+/** Messages that arrived while a turn runs: Claude draws each as a `❯` row ABOVE the spinner, closed by a send-now hint. */
+const queued: string[] = [];
+const paint = (): void => {
+  if (!process.stdout.isTTY) return;
+  const height = process.stdout.rows ?? 30;
+  const rule = '─'.repeat(columns());
+  const foot = ['  ⏵⏵ auto mode on (shift+tab to cycle)'];
+  const box = wrapped('❯ ', typed.replaceAll('\n', ' '));
+  const queueRows =
+    queued.length === 0 ? [] : [...queued.flatMap(q => wrapped('❯ ', q)), '  ctrl+x ctrl+s to send now', ''];
+  const bottom = [...queueRows, status, rule, ...box, rule, ...foot];
+  const room = Math.max(3, height - bottom.length);
+  const shown = [...screenRows, ...liveRows].slice(-room);
+  const screen = [...shown, ...Array.from({ length: room - shown.length }, () => ''), ...bottom];
+  process.stdout.write(
+    `\x1b[H\x1b[2J${screen.join('\r\n')}\x1b[${room + 2 + box.length};${Math.min(columns(), (box.at(-1) ?? '❯ ').length + 1)}H`,
+  );
+};
+const pushRows = (rows: string[]): void => {
+  screenRows.push(...rows);
+  paint();
+};
+
 let last: string | null = null;
 let serial = 0;
 const uuid = (): string => `${crypto.randomUUID()}`;
@@ -132,6 +183,13 @@ const usage = (output: number): Record<string, number> => {
     cache_read_input_tokens: 9000 + serial * 150,
     cache_creation_input_tokens: 200 + (serial % 5) * 20,
   };
+};
+
+/** An assistant text block: painted, then written to the transcript when it ENDS (Claude's file only gets a block when it is finished). */
+const sayBlock = (messageId: string, text: string, stop: 'tool_use' | 'end_turn'): void => {
+  liveRows = [];
+  pushRows([...wrapped('● ', text), '']);
+  assistant(messageId, { type: 'text', text }, stop, 20 + text.length / 4);
 };
 
 const assistant = (
@@ -203,6 +261,9 @@ const runShell = (command: string, ms: number, tool: string): Promise<{ out: str
 
 const bash = async (messageId: string, command: string, description: string, ms = 120_000): Promise<string> => {
   const tool = `toolu_${crypto.randomUUID().replaceAll('-', '').slice(0, 20)}`;
+  pushRows([`● Bash(${command.replace(/\s+/gu, ' ').slice(0, Math.max(10, columns() - 12))})`]);
+  status = '✻ Running… (3s · esc to interrupt)';
+  paint();
   assistant(
     messageId,
     { type: 'tool_use', id: tool, name: 'Bash', input: { command, description } },
@@ -211,6 +272,7 @@ const bash = async (messageId: string, command: string, description: string, ms 
   );
   const { out, code } = await runShell(command, ms, tool);
   toolResult(tool, out === '' ? '(no output)' : out, code !== 0);
+  pushRows([`  ⎿  ${(out.split('\n')[0] ?? '').slice(0, Math.max(10, columns() - 8)) || '(no output)'}`]);
   return out;
 };
 
@@ -237,6 +299,69 @@ const expand = (message: string): string => {
   }
 };
 
+const WORDS =
+  'the build is green and the canary holds while the owner reads this line of the ferret and the page keeps its place'.split(
+    ' ',
+  );
+const words = (n: number, from: number): string =>
+  Array.from({ length: n }, (_, i) => WORDS[(from + i) % WORDS.length]).join(' ');
+
+/**
+ * A reply that is WRITTEN OVER TIME, the way Claude Code writes one: text growing on the screen (repainted about every 0.55 s), then a
+ * tool call (its heading, then a result), a second tool row that reads like words ("Listing project directory…"), then more text.
+ * The transcript gets each block only when it ENDS (a text record, a tool_use, its tool_result); the growing part is on the pane only.
+ */
+const stream = async (messageId: string, seconds: number): Promise<void> => {
+  const part = (seconds * 1000) / 4;
+  const growth = async (total: number, from: number, ms: number): Promise<string> => {
+    const end = Date.now() + ms;
+    let count = 0;
+    while (Date.now() < end) {
+      count = Math.min(total, count + 5);
+      liveRows = wrapped('● ', words(count, from));
+      status = '✻ Writing… (5s · esc to interrupt)';
+      paint();
+      await sleep(550);
+    }
+    liveRows = [];
+    return words(total, from);
+  };
+  const first = await growth(60, 0, part);
+  sayBlock(messageId, first, 'tool_use');
+  const tool = `toolu_${crypto.randomUUID().replaceAll('-', '').slice(0, 20)}`;
+  assistant(
+    messageId,
+    { type: 'tool_use', id: tool, name: 'Bash', input: { command: 'ls -la', description: 'List the folder' } },
+    'tool_use',
+    50,
+  );
+  liveRows = ['● Bash(ls -la)'];
+  paint();
+  const ran = runShell('sleep 3; ls -la | head -5', 20_000, tool);
+  await sleep(3500);
+  const { out } = await ran;
+  toolResult(tool, out === '' ? '(no output)' : out);
+  liveRows = [];
+  pushRows(['● Bash(ls -la)', `  ⎿  ${(out.split('\n')[0] ?? '').slice(0, 60)}`]);
+  // a running tool Claude names with words, no parentheses
+  liveRows = ['● Listing project directory…'];
+  status = '✻ Running… (3s · esc to interrupt)';
+  paint();
+  await sleep(part / 2);
+  liveRows = [];
+  const tool2 = `toolu_${crypto.randomUUID().replaceAll('-', '').slice(0, 20)}`;
+  assistant(
+    messageId,
+    { type: 'tool_use', id: tool2, name: 'Read', input: { file_path: join(cwd, 'README.md') } },
+    'tool_use',
+    40,
+  );
+  toolResult(tool2, 'Made-up README text');
+  pushRows(['● Read(README.md)', '  ⎿  Read 1 line']);
+  const second = await growth(70, 20, part);
+  sayBlock(messageId, second, 'end_turn');
+};
+
 let askTool = '';
 let askText = '';
 const turn = async (message: string): Promise<void> => {
@@ -250,16 +375,23 @@ const turn = async (message: string): Promise<void> => {
     askText = '';
     const id = `msg_${crypto.randomUUID().replaceAll('-', '').slice(0, 20)}`;
     const said = `I received your answer: "${message.replace(/\s+/gu, ' ').slice(0, 120)}". Thank you.`;
-    assistant(id, { type: 'text', text: said }, 'end_turn', 20 + said.length / 4);
+    sayBlock(id, said, 'end_turn');
+    status = '';
+    paint();
     return;
   }
   write({ type: 'user', message: { role: 'user', content: message }, origin: { kind: 'human' } });
+  const startedAt = Date.now();
+  pushRows(wrapped('❯ ', message.replace(/\s+/gu, ' ').slice(0, 240)));
+  status = '✢ Thinking… (1s · esc to interrupt)';
+  paint();
   const messageId = `msg_${crypto.randomUUID().replaceAll('-', '').slice(0, 20)}`;
   const lines = expand(message)
     .split(/\n| \|\| | ## /u)
     .map(line => line.trim())
     .filter(Boolean);
-  const directives = lines.filter(line => /^(RUN|WRITE|ASK|SLEEP|NEST|WORK|SAY):/u.test(line));
+  const signal = /run: (fy signal done "[^"]*")/iu.exec(expand(message))?.[1];
+  const directives = lines.filter(line => /^(RUN|WRITE|ASK|SLEEP|NEST|WORK|SAY|STREAM):/u.test(line));
   thinking(
     messageId,
     `The person wrote: "${message.slice(0, 160)}". I will answer in plain words and do what they asked.`,
@@ -309,18 +441,22 @@ const turn = async (message: string): Promise<void> => {
         const id = `msg_${crypto.randomUUID().replaceAll('-', '').slice(0, 20)}`;
         thinking(id, `Round ${round}: look at the next thing and report it.`);
         await bash(id, `echo round ${round}; sleep 2`, `Round ${round}`);
-        assistant(
-          id,
-          { type: 'text', text: `Round ${round} done (${inTokens} in / ${outTokens} out so far).` },
-          'end_turn',
-          40 + round,
-        );
+        sayBlock(id, `Round ${round} done (${inTokens} in / ${outTokens} out so far).`, 'end_turn');
       }
+    } else if (kind === 'STREAM') {
+      await stream(messageId, Math.max(20, Number(body) || 24));
     } else if (kind === 'SAY') {
       said = body;
     } else if (kind === 'ASK') {
       question = body;
     }
+  }
+  if (signal !== undefined) {
+    sayBlock(messageId, `I am ${MODEL} (a stand-in for the morning walk, not a real model).`, 'tool_use');
+    await bash(messageId, signal, 'Signal done');
+    status = '';
+    paint();
+    return;
   }
   if (question !== '') {
     // A real question to the person: the tool call stays open until a message arrives.
@@ -355,27 +491,73 @@ const turn = async (message: string): Promise<void> => {
     said !== ''
       ? said
       : `Done. You said: "${message.replace(/\s+/gu, ' ').slice(0, 120)}". (stand-in reply: ${inTokens} in / ${outTokens} out so far)`;
-  assistant(messageId, { type: 'text', text: answer }, 'end_turn', 20 + answer.length / 4);
+  sayBlock(messageId, answer, 'end_turn');
+  status = `✻ Cooked for ${Math.max(1, Math.round((Date.now() - startedAt) / 1000))}s`;
+  paint();
 };
 
-process.stdout.write('Stand-in Claude ready\n> ');
-const reader = createInterface({ input: process.stdin });
+paint();
 let chain: Promise<void> = Promise.resolve();
-reader.on('line', line => {
+const onLine = (line: string): void => {
   const text = line.trim();
   if (text === '') {
-    process.stdout.write('> ');
+    paint();
     return;
   }
+  queued.push(text);
+  paint();
   chain = chain
-    .then(() => turn(text))
+    .then(() => {
+      queued.shift();
+      return turn(text);
+    })
     .catch(error => {
       process.stderr.write(`stand-in turn failed: ${String(error).slice(0, 200)}\n`);
     })
     .then(() => {
-      process.stdout.write('\n> ');
+      paint();
     });
-});
-reader.on('close', () => {
-  void chain.then(() => sleep(600_000)).then(() => process.exit(0));
-});
+};
+if (process.stdin.isTTY) {
+  // Raw keys: the stand-in draws the box itself (a typed or pasted message, bracketed paste honoured), Enter submits.
+  process.stdin.setRawMode(true);
+  let pasting = false;
+  process.stdin.on('data', (chunk: Buffer) => {
+    let text = chunk.toString('utf8');
+    for (;;) {
+      const start = text.indexOf('\x1b[200~');
+      const end = text.indexOf('\x1b[201~');
+      if (start >= 0) {
+        pasting = true;
+        text = text.slice(0, start) + text.slice(start + 6);
+        continue;
+      }
+      if (end >= 0) {
+        pasting = false;
+        text = text.slice(0, end) + text.slice(end + 6);
+        continue;
+      }
+      break;
+    }
+    for (const ch of text) {
+      if (ch === '\r' || ch === '\n') {
+        if (pasting) typed += ' ';
+        else {
+          const line = typed;
+          typed = '';
+          onLine(line);
+        }
+      } else if (ch === '\x7f' || ch === '\b') typed = typed.slice(0, -1);
+      else if (ch === '\x15') typed = '';
+      else if (ch === '\x03') process.exit(0);
+      else if (ch >= ' ') typed += ch;
+    }
+    paint();
+  });
+} else {
+  const reader = createInterface({ input: process.stdin });
+  reader.on('line', onLine);
+  reader.on('close', () => {
+    void chain.then(() => sleep(600_000)).then(() => process.exit(0));
+  });
+}

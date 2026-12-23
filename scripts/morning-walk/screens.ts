@@ -6,8 +6,7 @@
  * `fy send`, `fy browser page open`, nested nix > bun > tsc that really use CPU and memory for the real call meter); nothing is
  * answered by a faked route. What cannot be reached is said NOT SEEN with the reason.
  */
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   APP as PRODUCTION_APP,
@@ -24,6 +23,7 @@ import {
 let APP = PRODUCTION_APP;
 /** The folder every walk ferret works in: a real git folder outside /tmp, registered as a project (a temporary folder is refused). */
 let PROJECT = '';
+let HANDLE = 'walk-project';
 const argv = process.argv.slice(2);
 const arg = (name: string): string | undefined => {
   const i = argv.indexOf(name);
@@ -744,7 +744,7 @@ async function s14(rig: Rig, w: World): Promise<void> {
       await sleep(6000);
       // real things for the marks to name
       // the project is the one the rig registered (the walk's folder); things to name: a card, an agenda item, a ferret's callsign
-      const handle = 'walkproj';
+      const handle = HANDLE;
       const all = await rig.ferrets(m);
       const callName = (id: string | undefined): string => all.find(x => x.id === id)?.name ?? 'marker';
       const talkerName = callName(talker);
@@ -827,29 +827,153 @@ async function s14(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S18 STREAMING ANSWER OVER TIME ────────────────────────────────────────────────────────────────────────────────────────────
+/** What the page records while a ferret answers: a MutationObserver (rows taken out and put back) and every row's box on every animation frame. */
+const RECORDER = `(() => {
+  const root = document.querySelector('[data-chat-messages]');
+  if (!root) return 'no [data-chat-messages]';
+  let scroller = root.parentElement;
+  while (scroller && !(scroller.scrollHeight > scroller.clientHeight + 2 && /(auto|scroll)/.test(getComputedStyle(scroller).overflowY))) scroller = scroller.parentElement;
+  const ids = new WeakMap(); let next = 1;
+  const idOf = el => { if (!ids.has(el)) ids.set(el, next++); return ids.get(el); };
+  const rec = (window.__rec = { frames: [], muts: [], t0: performance.now(), scroller: !!scroller });
+  const textOf = el => (el.innerText || '').replace(/\\s+/g, ' ').trim();
+  new MutationObserver(list => {
+    for (const m of list) {
+      for (const n of m.removedNodes) if (n.nodeType === 1) rec.muts.push({ t: Math.round(performance.now() - rec.t0), kind: 'removed', text: textOf(n).slice(0, 60), len: textOf(n).length });
+      for (const n of m.addedNodes) if (n.nodeType === 1) rec.muts.push({ t: Math.round(performance.now() - rec.t0), kind: 'added', text: textOf(n).slice(0, 60), len: textOf(n).length });
+    }
+  }).observe(root, { childList: true, subtree: true });
+  const tick = () => {
+    const rows = Array.from(root.children).map(el => { const r = el.getBoundingClientRect(); return { id: idOf(el), top: Math.round(r.top), h: Math.round(r.height), len: textOf(el).length, head: textOf(el).slice(0, 24) }; });
+    rec.frames.push({ t: Math.round(performance.now() - rec.t0), n: rows.length, st: scroller ? Math.round(scroller.scrollTop) : -1, sh: scroller ? scroller.scrollHeight : -1, rows });
+    if (rec.frames.length < 6000) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  return 'recording';
+})()`;
+
+interface Frame {
+  t: number;
+  n: number;
+  st: number;
+  sh: number;
+  rows: { id: number; top: number; h: number; len: number; head: string }[];
+}
+interface Recording {
+  frames: Frame[];
+  muts: { t: number; kind: string; text: string; len: number }[];
+  scroller: boolean;
+}
+
+/** The faults a recording shows, each as one sentence with the time it happened (ms). */
+function flickers(rec: Recording): string[] {
+  const found: string[] = [];
+  const f = rec.frames;
+  let blank = 0;
+  for (let i = 1; i < f.length; i += 1) {
+    const a = f[i - 1] as Frame;
+    const b = f[i] as Frame;
+    if (a.n > 0 && b.n === 0) blank += 1;
+    const before = new Map(a.rows.map(r => [r.id, r]));
+    for (const r of b.rows) {
+      const p = before.get(r.id);
+      if (p === undefined) continue;
+      if (r.h < p.h - 4) found.push(`a row got shorter (${p.h} -> ${r.h} px, "${r.head}") at ${b.t} ms`);
+      if (r.len < p.len - 3)
+        found.push(`the words of a row got fewer (${p.len} -> ${r.len}, "${r.head}") at ${b.t} ms`);
+    }
+    for (const p of a.rows)
+      if (!b.rows.some(r => r.id === p.id))
+        found.push(`a row left the page (id ${p.id}, ${p.len} chars, "${p.head}") at ${b.t} ms`);
+    if (Math.abs(b.st - a.st) > 300 && a.st >= 0) found.push(`the scroll jumped ${a.st} -> ${b.st} at ${b.t} ms`);
+    if (b.n < a.n) found.push(`the number of rows went down (${a.n} -> ${b.n}) at ${b.t} ms`);
+  }
+  if (blank > 0) found.push(`${blank} frame(s) with no message at all`);
+  const removed = rec.muts.filter(m => m.kind === 'removed' && m.len > 8);
+  for (const r of removed) {
+    const back = rec.muts.find(m => m.kind === 'added' && m.text === r.text && m.t >= r.t && m.t - r.t < 3000);
+    if (back !== undefined)
+      found.push(`a row was TAKEN OUT AND PUT BACK ("${r.text}", ${back.t - r.t} ms) at ${r.t} ms`);
+  }
+  return Array.from(new Set(found));
+}
+
+async function s18(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S18',
+    'STREAMING ANSWER OVER TIME: no flicker while a ferret answers for 20 s+ (text, tool call, text)',
+    async api => {
+      api.seen(
+        `${STAND_IN}; it paints Claude Code's screen (growing text, tool headings) and writes transcript blocks when they end, as Claude does`,
+      );
+      const { m } = w;
+      const streamer = await newFerret(rig, m, 'Streamer', 'Hello. You write long answers.');
+      await sleep(8000);
+      for (const p of [w.phone, w.desk]) {
+        await go(p, m, chatPath(streamer), 4000);
+        const started = await p.page.evaluate(RECORDER);
+        api.seen(`[${p.tag}] recorder: ${String(started)}`);
+        const shots: string[] = [];
+        let frames = 0;
+        p.cdp.on('Page.screencastFrame', (event: { data: string; sessionId: number }) => {
+          frames += 1;
+          if (frames % 3 === 0 && shots.length < 40) shots.push(event.data);
+          void p.cdp.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => undefined);
+        });
+        await p.cdp
+          .send('Page.startScreencast', { format: 'jpeg', quality: 35, everyNthFrame: 2 })
+          .catch(() => undefined);
+        const sent = await rig.sayAs(m, streamer, 'STREAM: 24 || ');
+        rig.log(`[${p.tag}] told the streamer to write for 24 s: exit ${sent.code}`);
+        await sleep(48_000);
+        await p.cdp.send('Page.stopScreencast').catch(() => undefined);
+        const rec = (await p.page
+          .evaluate(() => (window as unknown as { __rec: unknown }).__rec)
+          .catch(() => null)) as Recording | null;
+        if (rec === null || rec.frames.length < 30) {
+          api.notSeen(`[${p.tag}] the recorder collected ${rec?.frames.length ?? 0} frames: not a recording`);
+          continue;
+        }
+        const maxRows = Math.max(...rec.frames.map(x => x.n));
+        const grew = rec.frames.some(x => x.rows.some(r => r.len > 200));
+        api.seen(
+          `[${p.tag}] ${rec.frames.length} animation frames over ${Math.round((rec.frames.at(-1)?.t ?? 0) / 1000)} s, up to ${maxRows} rows, ${rec.muts.length} DOM changes, ${frames} screencast frames, scroller found: ${rec.scroller}`,
+        );
+        api.check(maxRows >= 3, `[${p.tag}] the chat showed the answer while it was written (rows: ${maxRows})`);
+        api.check(grew, `[${p.tag}] a long reply was on screen (some row over 200 characters)`);
+        const faults = flickers(rec);
+        if (faults.length === 0)
+          api.seen(`[${p.tag}] no blank frame, no row taken out and put back, no shrinking row, no scroll jump`);
+        else for (const x of faults.slice(0, 12)) api.broken(`[${p.tag}] ${x}`);
+        writeFileSync(
+          join(rig.out, `s18-${p.tag}.json`),
+          JSON.stringify({ muts: rec.muts, frames: rec.frames.filter((_, i) => i % 4 === 0) }),
+        );
+        // a few screencast frames as pictures
+        for (const [i, data] of shots
+          .filter((_, k) => k % 8 === 0)
+          .slice(0, 4)
+          .entries()) {
+          const file = join(rig.pictures, `s18-${p.tag}-frame${String(i)}.jpg`);
+          writeFileSync(file, Buffer.from(data, 'base64'));
+          api.picture(file);
+        }
+        const problems = rig.takeProblems(p);
+        if (problems.length > 0)
+          api.broken(`[${p.tag}] problems while the ferret answered: ${problems.slice(0, 3).join(' // ')}`);
+      }
+    },
+  );
+}
+
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
-  PROJECT = join(rig.out, 'projects', 'walkproj');
-  mkdirSync(PROJECT, { recursive: true });
-  spawnSync('git', ['init', '-q'], { cwd: PROJECT });
-  spawnSync(
-    'git',
-    [
-      '-c',
-      'user.name=walk',
-      '-c',
-      'user.email=walk@example.invalid',
-      'commit',
-      '-q',
-      '--allow-empty',
-      '-m',
-      'walk project',
-    ],
-    { cwd: PROJECT },
-  );
-  const registered = await rig.fy(m, ['project', 'add', PROJECT, '--name', 'walkproj']);
-  rig.log(`project add: exit ${registered.code} ${flat(registered.out + registered.err).slice(0, 200)}`);
+  PROJECT = m.project;
+  const listed = await rig.fy(m, ['project', 'list']);
+  HANDLE = /\+([a-z0-9-]+)/u.exec(listed.out)?.[1] ?? 'walk-project';
+  rig.log(`project handle: +${HANDLE} (${flat(listed.out).slice(0, 160)})`);
   rig.log(`screens walk: build ${rig.build}; sha ${rig.sha}; ${STAND_IN}`);
   const phone = await rig.openApp(m, 'phone');
   const desk = await rig.openApp(m, 'desktop');
@@ -859,6 +983,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
   if (wanted('S7')) await s7(rig, w);
   if (wanted('S8')) await s8(rig, w);
   if (wanted('S6')) await s6(rig, w);
+  if (wanted('S18')) await s18(rig, w);
   if (wanted('S11')) await s11(rig, w);
   if (wanted('S9')) await s9(rig, w);
   await rig.step('W', 'WARNINGS: red sentences the app showed on any page walked', async api => {
