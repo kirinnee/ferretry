@@ -80,6 +80,8 @@ interface TunnelSwitchOffer {
   readonly state: TunnelStatusView['state'];
   /** Moves this page to the tunnel, present only while this page is on the relay and its setting dials a tunnel. */
   readonly useNow?: (() => void) | undefined;
+  /** The tunnel came up while this page was open: it carries this page now, or it is only on. */
+  readonly arrived?: 'in-use' | 'on' | undefined;
   /** Turns the tunnel on. Resolves `held` when it waits for the owner's approval; rejects with the daemon's own sentence when it refuses. */
   readonly turnOn: () => Promise<'applied' | 'held'>;
   /** Asks the machine again, once the owner has approved: resolves whether its tunnel is now on. */
@@ -94,14 +96,14 @@ export const tunnelSwitchOffer = (
   state: TunnelSwitchState | undefined,
   turnOn: () => Promise<{ readonly kind: 'applied' | 'held' }>,
   recheck: () => Promise<TunnelSwitchState | undefined>,
-  useNow?: () => void,
+  page: Pick<TunnelSwitchOffer, 'useNow' | 'arrived'> = {},
 ): TunnelSwitchOffer | undefined =>
   state?.kind === 'known'
     ? {
         sentence: state.view.sentence,
         off: !state.view.enabled,
         state: state.view.state,
-        useNow,
+        ...page,
         turnOn: async () => (await turnOn()).kind,
         recheck: async () => {
           const again = await recheck();
@@ -136,6 +138,10 @@ const TUNNEL_PROGRAM_ELSEWHERE =
   'Installed already? Then the daemon does not see it: set FY_CLOUDFLARED to its full path and restart the daemon.';
 const CLOUDFLARED_DOWNLOADS =
   'https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/';
+const TUNNEL_ARRIVED_TITLE = {
+  'in-use': 'The tunnel is on, and this page uses it now',
+  on: 'The tunnel is on',
+} as const;
 const TUNNEL_UNUSED_TITLE = 'The tunnel is on, but this page still uses the relay';
 
 /** The machine's sentence without the words the card's title already says. */
@@ -185,6 +191,8 @@ const noteFor = (preference: CarrierSetting, availability: CarrierPreferenceAvai
 };
 
 const CARD = 'flex min-w-0 flex-col gap-1 rounded-panel border border-border bg-surface-2 px-panel py-2 fy-cp__wide';
+/** The same card after "Turn on": as high as it on a phone, so nothing moves under the finger. */
+const FOLLOWS = `${CARD} fy-cp__follows`;
 
 /**
  * "Turn on a Cloudflare tunnel for this machine?" — asked under the group, never as a modal: the choice
@@ -219,7 +227,18 @@ function TunnelOffer({ offer, unused }: { readonly offer: TunnelSwitchOffer; rea
   recheck.current = offer.recheck;
   useEffect(() => {
     if (phase !== 'held') return;
-    const timer = setInterval(() => void recheck.current().catch(() => undefined), HELD_ASK_MS);
+    // One at a time: on a slow link the last answer may still be on its way.
+    let asking = false;
+    const timer = setInterval(() => {
+      if (asking) return;
+      asking = true;
+      void recheck
+        .current()
+        .catch(() => undefined)
+        .finally(() => {
+          asking = false;
+        });
+    }, HELD_ASK_MS);
     return () => clearInterval(timer);
   }, [phase]);
   if (phase === 'held')
@@ -306,7 +325,7 @@ function TunnelProgress({ offer, unused }: { readonly offer: TunnelSwitchOffer; 
       }
     };
     return (
-      <section className={CARD} data-tunnel-state="unavailable">
+      <section className={FOLLOWS} data-tunnel-state="unavailable">
         <p role="alert" className="m-0 text-ui font-semibold text-err">
           {missing ? TUNNEL_PROGRAM_TITLE : TUNNEL_CANNOT_RUN_TITLE}
         </p>
@@ -322,7 +341,7 @@ function TunnelProgress({ offer, unused }: { readonly offer: TunnelSwitchOffer; 
               target="_blank"
               rel="noreferrer noopener"
             >
-              Install it on another system
+              Other ways to install it
             </a>
           </p>
         ) : null}
@@ -347,9 +366,19 @@ function TunnelProgress({ offer, unused }: { readonly offer: TunnelSwitchOffer; 
       </section>
     );
   }
+  // It stays while the page is moving and where the page will not move: a card that goes takes its height with it.
+  if (offer.state === 'up' && offer.useNow === undefined && offer.arrived !== undefined)
+    return (
+      <section className={FOLLOWS} data-tunnel-state="arrived">
+        <p role="status" className="m-0 text-ui font-semibold text-fg">
+          {TUNNEL_ARRIVED_TITLE[offer.arrived]}
+        </p>
+        {unused === undefined ? null : <p className="m-0 text-meta leading-tight text-muted">{unused}</p>}
+      </section>
+    );
   if (offer.state === 'up')
     return offer.useNow === undefined ? null : (
-      <section className={CARD} data-tunnel-state="unused">
+      <section className={FOLLOWS} data-tunnel-state="unused">
         <p role="status" className="m-0 text-ui font-semibold text-fg">
           {TUNNEL_UNUSED_TITLE}
         </p>
@@ -361,7 +390,7 @@ function TunnelProgress({ offer, unused }: { readonly offer: TunnelSwitchOffer; 
       </section>
     );
   return (
-    <section className={CARD} data-tunnel-state="coming">
+    <section className={FOLLOWS} data-tunnel-state="coming">
       <p role="status" className="m-0 text-ui font-semibold text-fg">
         {TUNNEL_COMING_TITLE}
       </p>

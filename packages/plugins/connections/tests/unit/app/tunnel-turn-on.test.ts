@@ -76,7 +76,7 @@ const selector = (
         { kind: 'known', view: tunnel },
         async () => ({ kind: 'applied' }),
         async () => undefined,
-        extra.useNow,
+        extra,
       ),
     },
   });
@@ -130,9 +130,13 @@ async function page(options: {
   answers: TunnelStatusView[];
   /** The switch waits for the owner until `approve()` is called. */
   held?: boolean;
+  /** What the machine says at first. */
+  start?: TunnelStatusView;
+  /** The machine has not answered which carriers it publishes. */
+  silent?: boolean;
 }) {
   clock = installManualClock();
-  let last = OFF;
+  let last = options.start ?? OFF;
   const asked: string[] = [];
   let held = options.held === true;
   let approved = false;
@@ -144,10 +148,15 @@ async function page(options: {
       return Response.json(last);
     },
   });
-  let choice: ConnectionChoice = { ok: true, method: method(options.carrying ?? 'relay'), reason: 'x', passedOver: [] };
+  let choice: ConnectionChoice | undefined = {
+    ok: true,
+    method: method(options.carrying ?? 'relay'),
+    reason: 'x',
+    passedOver: [],
+  };
   const listeners = new Set<() => void>();
   const walked: string[] = [];
-  const router: ConnectionMeasurements & { carry(kind: 'relay' | 'tunnel'): void } = {
+  const router: ConnectionMeasurements & { carry(kind: 'relay' | 'tunnel' | undefined): void } = {
     choice: () => choice,
     rewalk: daemon => void walked.push(daemon),
     subscribe: listener => {
@@ -155,12 +164,12 @@ async function page(options: {
       return () => listeners.delete(listener);
     },
     carry: kind => {
-      choice = { ok: true, method: method(kind), reason: 'x', passedOver: [] };
+      choice = kind && { ok: true, method: method(kind), reason: 'x', passedOver: [] };
       for (const listener of listeners) listener();
     },
   };
   const client = {
-    call: async () => ({ carriers: [] }),
+    call: async () => (options.silent === true ? await new Promise(() => undefined) : { carriers: [] }),
     subscribe: () => () => undefined,
   } as unknown as PluginClient;
   noteClientDaemon(client, DAEMON);
@@ -205,8 +214,12 @@ test('after "Turn on" the card says it is coming, asks until it is up, and the p
   expect(text(p.mounted)).toContain('The tunnel is on, but this page still uses the relay');
   await press(p.mounted, 'Use the tunnel');
   expect(p.walked).toEqual([DAEMON, DAEMON]);
+  // While it moves nothing carries it: the card stays, or on a phone the option above slides under the finger.
+  await interact(() => p.router.carry(undefined));
+  expect(p.mounted.container.querySelector('[data-tunnel-state="arrived"]')?.textContent).toBe('The tunnel is on');
+  // The end is said where the button was pressed: on a phone "In use now" is above the fold by then.
   await interact(() => p.router.carry('tunnel'));
-  expect(p.mounted.container.querySelector('[data-tunnel-state]')).toBeNull();
+  expect(text(p.mounted)).toContain('The tunnel is on, and this page uses it now');
   await p.mounted.unmount();
 });
 
@@ -218,6 +231,9 @@ test('a page that is not on the relay, or is set never to use a tunnel, is not m
     await p.later(2_000);
     expect(p.walked).toEqual([]);
     expect(buttonIn(p.mounted, 'Use the tunnel')).toBeUndefined();
+    const end = p.mounted.container.querySelector('[data-tunnel-state="arrived"]')?.textContent;
+    expect(end).toStartWith('The tunnel is on');
+    expect(end?.includes('will not use the tunnel')).toBe('chosen' in options);
     await p.mounted.unmount();
     clock?.restore();
   }
@@ -245,6 +261,14 @@ test('a switch the owner approves on another device is noticed while the card wa
   await p.later(5_000);
   expect(p.mounted.container.querySelector('[data-tunnel-held]')).toBeNull();
   expect(p.walked).toEqual([DAEMON]);
+  await p.mounted.unmount();
+});
+
+test('a tunnel that was up before the screen opened gets no card, and nothing is claimed before the machine answers', async () => {
+  const p = await page({ answers: [], start: view('up'), silent: true });
+  await interact(() => p.router.carry('tunnel'));
+  expect(p.mounted.container.querySelector('[data-tunnel-state]')).toBeNull();
+  expect(text(p.mounted)).not.toContain('This machine has no tunnel yet.');
   await p.mounted.unmount();
 });
 
