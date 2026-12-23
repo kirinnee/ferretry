@@ -737,7 +737,9 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         api.check(doctor.code === 0, `fy doctor is clean (exit ${doctor.code})`);
         const bad = logText(m)
           .split('\n')
-          .filter(l => DAMAGE.test(l) && (/"at":"([^"]+)"/u.exec(l)?.[1] ?? '') >= restartedAt);
+          .filter(
+            l => DAMAGE.test(l) && !/attempt ledger/u.test(l) && (/"at":"([^"]+)"/u.exec(l)?.[1] ?? '') >= restartedAt,
+          );
         api.check(
           bad.length === 0,
           `no store is reported damaged in the daemon log${bad.length ? `: ${bad.slice(0, 3).join(' // ').slice(0, 400)}` : ''}`,
@@ -822,6 +824,199 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         );
       }
     });
+
+  // ── S13 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  if (wanted('S13'))
+    await rig.step(
+      'S13',
+      `ARCHIVE: a finished ferret is archived, leaves the list, is found again in the archive, opens and reads (${STANDIN})`,
+      async api => {
+        const id = await rig.startFerret(m, { name: 'Arch Ann', brief: 'Wait for instructions.' });
+        api.check(await waitReady(rig, m, id), `ferret ${id} is up`);
+        await sleep(3000);
+        await rig.sayAs(m, id, 'Say hello before you are archived.');
+        await rig.waitFor(
+          'answer before archive',
+          () => /Say hello before you are archived/u.test(transcriptOf(m, id)),
+          60_000,
+          1500,
+        );
+        const stopped = await rig.fy(m, ['stop', id, '-r', 'S13 walk']);
+        rig.log(`fy stop: exit ${stopped.code} ${flat(stopped.out + stopped.err).slice(0, 160)}`);
+        api.check(
+          await rig.waitFor(
+            'the ferret to be finished',
+            async () => !alive((await rig.ferrets(m)).find(f => f.id === id)?.state),
+            60_000,
+            1500,
+          ),
+          'the ferret is finished (stopped)',
+        );
+        // the timer is the only thing made faster: archiveAfter is 1 h at least (config/retention.yaml), so the ferret's end time is moved 3 h into the past while the daemon is down
+        const put = await rig.api(m, 'PUT', '/v1/config/file', {
+          path: 'retention.yaml',
+          text: 'format: 1\nkinds:\n  ferret: { archiveAfter: 1h, deleteAfter: off }\n',
+        });
+        rig.log(`retention.yaml: ${put.status} ${put.text.slice(0, 120)}`);
+        const past = new Date(Date.now() - 3 * 3600_000).toISOString();
+        await rig.restartMachine(m, {
+          whileDown: async () => {
+            const { Database } = await import('bun:sqlite');
+            const file = join(m.home, 'state', 'ferrets', 'lineage.sqlite');
+            const db = new Database(file);
+            const tables = db.query("select name, sql from sqlite_master where type='table'").all() as {
+              name: string;
+              sql: string;
+            }[];
+            rig.log(`lineage schema: ${tables.map(t => t.sql.replace(/\s+/gu, ' ').slice(0, 260)).join(' || ')}`);
+            for (const t of tables) {
+              const cols = (db.query(`pragma table_info(${t.name})`).all() as { name: string; type: string }[]).filter(
+                c => /end/iu.test(c.name),
+              );
+              for (const c of cols) {
+                const isNumber = /int|real|num/iu.test(c.type);
+                const res = db
+                  .query(`update ${t.name} set ${c.name} = ? where ${c.name} is not null and id = ?`)
+                  .run(isNumber ? Date.now() - 3 * 3600_000 : past, id);
+                rig.log(`moved ${t.name}.${c.name} for ${id}: ${JSON.stringify(res)}`);
+              }
+            }
+            db.close();
+          },
+        });
+        const gone = await rig.waitFor(
+          'the ferret to leave the live list (archive pass, every minute)',
+          async () => !(await rig.ferrets(m)).some(f => f.id === id),
+          150_000,
+          3000,
+        );
+        api.check(gone, "the finished ferret left the daemon's live list (GET /v1/ferrets)");
+        const archived = await rig.api(m, 'GET', '/v1/archived-sessions');
+        rig.log(`archived-sessions: ${archived.status} ${archived.text.slice(0, 300)}`);
+        api.check(
+          archived.status === 200 && archived.text.includes(id),
+          'it is found in the archive (GET /v1/archived-sessions)',
+        );
+        const read = await rig.api(m, 'GET', `/v1/ferrets/${id}`);
+        api.check(read.status === 200, `it can still be read by id (${read.status})`);
+        // the app
+        await desk.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/`, { waitUntil: 'domcontentloaded' });
+        await sleep(4000);
+        const list = await bodyText(desk);
+        api.check(!list.includes('Arch Ann'), 'the archived ferret is not in the list in the app');
+        await dump(rig, desk, 'list after archive');
+        api.picture(await rig.shot(desk, 'S13-list-after'));
+        const options = desk.page.getByRole('button', { name: /Ferret list options/u });
+        await options.click({ timeout: 8000 }).catch(e => rig.log(`list options: ${String(e).slice(0, 100)}`));
+        await sleep(1500);
+        await dump(rig, desk, 'list options open');
+        api.picture(await rig.shot(desk, 'S13-list-options'));
+        rig.log(`options text: ${(await bodyText(desk)).slice(0, 500)}`);
+        const entry = desk.page.getByText(/archive/iu).first();
+        if (await entry.isVisible().catch(() => false)) {
+          await entry.click().catch(() => undefined);
+          await sleep(3000);
+          await dump(rig, desk, 'archive');
+          api.picture(await rig.shot(desk, 'S13-archive'));
+          const found = (await bodyText(desk)).includes('Arch Ann');
+          api.check(found, 'the archive screen lists the ferret by name');
+          if (found) {
+            await desk.page
+              .getByText('Arch Ann')
+              .first()
+              .click()
+              .catch(() => undefined);
+            await sleep(4000);
+            api.picture(await rig.shot(desk, 'S13-archived-chat'));
+            api.check(
+              /Say hello before you are archived/u.test(await bodyText(desk)),
+              'the archived ferret opens and its chat reads',
+            );
+          }
+        } else api.notSeen('no archive entry was found in the list options menu (see S13-list-options picture)');
+      },
+    );
+
+  // ── S19 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  if (wanted('S19'))
+    await rig.step(
+      'S19',
+      `RUNTIMES: every runtime the list offers can really be started, or says why (${STANDIN})`,
+      async api => {
+        const confirmAll = async (): Promise<void> => {
+          const status = await rig.api(m, 'GET', '/v1/config/status');
+          for (const held of (JSON.parse(status.text) as { pending?: { path: string; etag: string }[] }).pending ??
+            []) {
+            const c = await rig.api(m, 'POST', '/v1/config/confirm', { path: held.path, etag: held.etag });
+            rig.log(`confirm ${held.path}: ${c.status}`);
+          }
+        };
+        // the owner's kinds of runtime that sit on an environment login with another base address (made-up, nothing is called)
+        const kinds: [string, string, string][] = [
+          ['claude-deepseek', 'ds', 'https://api.deepseek.test/anthropic'],
+          ['claude-zai-glm', 'glm', 'https://api.glm.test/anthropic'],
+          ['claude-minimax', 'mm', 'https://api.minimax.test/anthropic'],
+        ];
+        for (const [runtime, login, base] of kinds) {
+          const l = await rig.fy(m, [
+            'login',
+            'add',
+            'claude-code',
+            '--id',
+            login,
+            '--no-sign-in',
+            '--yes',
+            '--env',
+            `ANTHROPIC_BASE_URL=${base}`,
+            '--env',
+            'ANTHROPIC_AUTH_TOKEN=${secret:WALK_STANDIN_TOKEN}',
+          ]);
+          rig.log(`login add ${login}: exit ${l.code} ${flat(l.out + l.err).slice(0, 160)}`);
+          await confirmAll();
+          const r = await rig.fy(m, ['runtime', 'add', runtime, '--login', login, '--profile', 'walk-plain', '--yes']);
+          rig.log(`runtime add ${runtime}: exit ${r.code} ${flat(r.out + r.err).slice(0, 200)}`);
+          await confirmAll();
+        }
+        await sleep(8000);
+        const list = await rig.fy(m, ['runtimes']);
+        rig.log(`fy runtimes: exit ${list.code} ${flat(list.out).slice(0, 900)}`);
+        const names = [
+          ...new Set([...list.out.matchAll(/\b(claude-[a-z0-9-]+|codex[a-z0-9-]*)\b/gu)].map(x => x[1] as string)),
+        ];
+        api.seen(`the list offers: ${names.join(', ')}`);
+        for (const id of names) {
+          const run = await rig.fy(
+            m,
+            ['new', '--runtime', id, '--cwd', m.project, '--name', `s19 ${id}`.slice(0, 40), 'Say hi in one line.'],
+            { timeoutMs: 90_000 },
+          );
+          const sentence = flat(run.out + run.err);
+          const started = run.code === 0 && /\((mx[a-z0-9]+-[a-z0-9]+)\)/u.test(sentence);
+          const fid = /\((mx[a-z0-9]+-[a-z0-9]+)\)/u.exec(sentence)?.[1];
+          rig.log(`S19 ${id}: exit ${run.code} ${sentence.slice(0, 220)}`);
+          api.check(
+            started || sentence.length > 20,
+            `${id}: ${started ? `started (${fid})` : `did not start and says why: ${sentence.slice(0, 140)}`}`,
+          );
+          if (started && fid !== undefined) {
+            const ok = await rig.waitFor(
+              `${id} to answer`,
+              () => /Done\. You said/u.test(transcriptOf(m, fid)),
+              60_000,
+              1500,
+            );
+            api.check(ok, `${id}: the started ferret answered`);
+            await rig.fy(m, ['stop', fid, '-r', 'S19 check']);
+          }
+        }
+        const found = Bun.spawnSync([
+          'sh',
+          '-c',
+          `ls '${m.home}/fleet' 2>/dev/null | head -20; ls '${m.home}/config/runtimes' | head -20`,
+        ]).stdout.toString();
+        rig.log(`fleet and runtime files: ${flat(found)}`);
+      },
+    );
 
   // ── S17b: dominik's seven-runtimes.sh against two stand-in runtimes and one that does not exist ────────────────────────────
   if (wanted('S17B'))

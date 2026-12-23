@@ -116,6 +116,8 @@ export interface RestartOptions {
    * Here the "new" release is the SAME build (copy of itself), which is what S12 asks for.
    */
   readonly swapBinary?: boolean;
+  /** Runs while the daemon is DOWN (after it stopped, before it boots again): the one moment a store may be edited. */
+  readonly whileDown?: () => void | Promise<void>;
 }
 
 export interface Rig {
@@ -671,6 +673,7 @@ export async function startRig(options: RigOptions): Promise<Rig> {
         if (old.exitCode === null) process.kill(old.pid, 'SIGKILL');
       }
       const down = Date.now();
+      await opts?.whileDown?.();
       await bootDaemon(machine);
       log(
         `machine ${machine.name} restarted (${opts?.mode ?? 'term'}${opts?.swapBinary ? ', binary swapped' : ''}) on ${machine.url} (pid ${machine.child.pid}); stop took ${down - t0} ms, boot to ready ${Date.now() - down} ms`,
