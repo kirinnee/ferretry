@@ -1523,8 +1523,11 @@ export class FerretsService
     const record = this.registry.get(ferret);
     if (record === undefined) return;
     // A ferret still waiting in the start line leaves it first: nothing was launched, and its request is not kept.
-    this.queuedDecisions.delete(ferret);
-    if (this.line?.cancel(ferret) !== undefined) await this.line.finish(ferret);
+    const line = this.line;
+    const cancelled = line?.cancel(ferret);
+    // A release still owns its checked identity through early lookups; its finally is the one cleanup for that marker.
+    if (line?.has(ferret) !== true) this.queuedDecisions.delete(ferret);
+    if (cancelled !== undefined) await line?.finish(ferret);
     // The cause is on disk BEFORE anything is stopped; a stop always happens (no cause kept: the journal says so).
     const said = reason?.trim() || DEFAULT_STOP_REASON;
     if ((await this.ports.causes?.stopped(ferret, by, said, record.state === 'stopped')) === false)
