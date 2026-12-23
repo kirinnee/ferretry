@@ -14,6 +14,7 @@ import {
   type ParsedAnalyticsQuery,
 } from '../../../contract/index.ts';
 import { parseAnalyticsQuery } from './query.ts';
+import type { TreeReader } from './tree.ts';
 import { utcDateOf, zonedDay, zonedMidnight, zonedWeek } from './time-zone.ts';
 
 export interface AnalyticsQueryRecordsOptions {
@@ -37,6 +38,11 @@ export interface AnalyticsQueryRecordsOptions {
    * rows it ran over are what `scope.indexed` counts, since the index alone no longer is them.
    */
   readonly running?: AnalyticsRunning;
+  /**
+   * Whose pack each row belongs to (daemon/lib/analytics/tree.ts). Given, every row's `tree` is the ROOT of its pack and a
+   * `{tree=<id>}` matcher keeps <id> and everything below it. Absent, rows keep the `tree` they carry (none are stored).
+   */
+  readonly tree?: TreeReader;
 }
 
 const DEFAULT_RAW_LIMIT = 100;
@@ -117,9 +123,16 @@ function inZone(record: AnalyticsRawSession, timeZone: string | undefined): Anal
   return { ...record, day: zonedDay(record.createdAt, timeZone), week: zonedWeek(record.createdAt, timeZone) };
 }
 
-function matches(record: AnalyticsRawSession, parsed: ParsedAnalyticsQuery, timeZone: string | undefined): boolean {
+function matches(
+  record: AnalyticsRawSession,
+  parsed: ParsedAnalyticsQuery,
+  timeZone: string | undefined,
+  tree: TreeReader | undefined,
+): boolean {
   const values = labelValues(record, timeZone);
   return parsed.matchers.every(matcher => {
+    // `{tree=<id>}` is the ferret <id> and everything below it, whoever the pack's root is (the VALUE of `tree` is the root).
+    if (matcher.label === 'tree' && tree !== undefined) return tree.chainOf(record.id).includes(matcher.value);
     const value = values[matcher.label];
     if (value === null) return false;
     return matcher.wildcard ? glob(value, matcher.value) : value === matcher.value;
@@ -290,12 +303,18 @@ export function queryAnalyticsRecords(
   const parsed = parseAnalyticsQuery(source);
   const window = rangeWindow(parsed, options.now, options.timeZone);
   const stamped =
-    options.machine === undefined ? records : records.map(record => ({ ...record, machine: options.machine ?? null }));
+    options.machine === undefined && options.tree === undefined
+      ? records
+      : records.map(record => ({
+          ...record,
+          ...(options.machine === undefined ? {} : { machine: options.machine ?? null }),
+          ...(options.tree === undefined ? {} : { tree: options.tree.rootOf(record.id) }),
+        }));
   const matched = stamped.filter(record => {
     if (window !== undefined) {
       if (!startedWithin(record, window)) return false;
     }
-    return matches(record, parsed, options.timeZone);
+    return matches(record, parsed, options.timeZone, options.tree);
   });
   const responseBase = {
     query: parsed.canonical,

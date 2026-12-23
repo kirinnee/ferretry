@@ -9,6 +9,7 @@ import { AnalyticsQueryError, parseAnalyticsQuery, scopeAnalyticsQuery } from '.
 import { queryAnalyticsRecords } from '../lib/analytics/results.ts';
 import { type JoinRunningInput, joinRunning } from '../lib/analytics/running.ts';
 import { isTimeZone } from '../lib/analytics/time-zone.ts';
+import { type TreeMember, treeReader } from '../lib/analytics/tree.ts';
 
 /**
  * The insights read: one bounded PromQL-like query over every finished ferret the daemon has INGESTED into its index.
@@ -116,6 +117,7 @@ export function insightsForPort(
       index: read.status,
       now: read.now,
       machine,
+      tree: treeReader(read.rows),
       ...(request.timeZone === undefined ? {} : { timeZone: request.timeZone }),
     });
   } catch (error) {
@@ -152,6 +154,9 @@ function narrowedTo(read: AnalyticsIndexRead, lineage: InsightsLineage): Analyti
  *
  * `live` is the running ferrets, already narrowed to what the caller may read, and is given only for a question that asked for
  * them (`wantsRunning`): the rows are then the index's plus theirs, joined so a ferret is running OR ended, never both.
+ *
+ * `registry` is the ferrets the registry lists now (id and parent), ALREADY narrowed to what the caller may read: with the rows, which
+ * keep `parent` for good, it is what `tree` is read from (daemon/lib/analytics/tree.ts). A caller never sees a root above what it may read.
  */
 export function insightsAnswer(
   subsystem: InsightsSubsystem,
@@ -159,6 +164,7 @@ export function insightsAnswer(
   machine: string | null,
   lineage?: InsightsLineage,
   live?: InsightsLive,
+  registry: readonly TreeMember[] = [],
 ): ApiResponse {
   const source = queryText(request);
   const timeZone = timeZoneOf(request);
@@ -171,10 +177,12 @@ export function insightsAnswer(
     parseAnalyticsQuery(source);
     const read = lineage === undefined ? subsystem.index() : narrowedTo(subsystem.index(), lineage);
     const joined = asked && live !== undefined ? joinRunning({ ...live, rows: read.rows, now: read.now }) : undefined;
-    const response: AnalyticsResponse = queryAnalyticsRecords(joined?.rows ?? read.rows, source, {
+    const rows = joined?.rows ?? read.rows;
+    const response: AnalyticsResponse = queryAnalyticsRecords(rows, source, {
       index: read.status,
       now: read.now,
       machine,
+      tree: treeReader([...registry, ...rows]),
       ...(timeZone === undefined ? {} : { timeZone }),
       ...(joined === undefined ? {} : { running: joined.running }),
     });

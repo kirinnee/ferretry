@@ -641,6 +641,14 @@ export default implementDaemon(manifest, {
             (await needs.logins.list().catch(() => undefined))?.machine ?? null,
             lineage,
             live,
+            // The pack of a ferret is read from the registry's live list AND the index's rows (which keep `parent` after a helper is
+            // archived), narrowed to what this caller may read; a ferret caller is in its own pack even when it has no row yet.
+            [
+              ...(await needs.ferrets.list())
+                .filter(ferret => lineage?.mayRead(ferret.id) ?? true)
+                .map(ferret => ({ id: ferret.id as string, parent: (ferret.parent as string | undefined) ?? null })),
+              ...(caller === undefined ? [] : [{ id: caller as string, parent: null }]),
+            ],
           );
         },
         'PATCH /v1/usage/budget': async call => await budgetSaveRoute(call.request),
