@@ -42,6 +42,7 @@ function introducerRequest(client: PluginClient): IntroducerRequest {
     const body = typeof init.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined;
     try {
       const call = {
+        introduces: true as const,
         ...(body === undefined ? {} : { body }),
         ...(init.signal === undefined || init.signal === null ? {} : { signal: init.signal }),
       };
