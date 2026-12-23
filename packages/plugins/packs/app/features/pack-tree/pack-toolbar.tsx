@@ -1,5 +1,5 @@
 /**
- * THE PACK'S TWO SMALL CONTROLS: the one that hides or shows the ended ferrets, and the Tree | List switch. Both are compact (28 px,
+ * THE PACK'S SMALL CONTROLS: the one that hides or shows the ended ferrets, the one that opens or folds every branch, and the Graph | List switch. Both are compact (28 px,
  * never under 24 px in any style, `pack-tree.css`) because the summary is one line of facts and its controls must not make it two.
  * A control says what a tap DOES ("Show 300 ended", "Hide ended"), never the state it is in.
  */
@@ -23,11 +23,20 @@ export function HideEndedButton({
 }
 
 const OPTIONS: readonly { readonly value: ViewMode; readonly label: string }[] = [
-  { value: 'tree', label: 'Tree' },
+  { value: 'graph', label: 'Graph' },
   { value: 'list', label: 'List' },
 ];
 
-/** Tree | List: one pill of two, the chosen one pressed. */
+/** "Open all" while some branch is folded, "Fold all" once every one is open: the look over the whole family. */
+export function OpenAllButton({ allOpen, onToggle }: { readonly allOpen: boolean; readonly onToggle: () => void }) {
+  return (
+    <button className="fy-pk-tool" data-pack-open-all="" onClick={onToggle} type="button">
+      {allOpen ? 'Fold all' : 'Open all'}
+    </button>
+  );
+}
+
+/** Graph | List: one pill of two, the chosen one pressed. */
 export function ViewSwitch({
   value,
   onChange,
