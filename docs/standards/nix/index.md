@@ -338,15 +338,19 @@ path.
 
 ```bash
 devshell_src=""
-if devshell_watch="$(./scripts/local/devshell-source.sh --watch)"; then
+for _ in 1 2 3; do
+  devshell_watch="$(./scripts/local/devshell-source.sh --watch)" || break
   watch_file ${devshell_watch}
-  devshell_src="$(./scripts/local/devshell-source.sh)" || devshell_src=""
-fi
+  devshell_src="$(./scripts/local/devshell-source.sh)" || { devshell_src=""; break; }
+  [ "$(./scripts/local/devshell-source.sh --watch)" = "${devshell_watch}" ] && break
+  devshell_src=""
+done
 if [ -n "${devshell_src}" ]; then
   use flake "path:${devshell_src}"
 else
   log_error "devshell-source.sh failed: using plain 'use flake', which copies this whole checkout into /nix/store"
-  watch_file flake.nix flake.lock scripts/local/devshell-source.sh $(find nix \( -type d -o -type f \) 2>/dev/null)
+  watch_file flake.nix flake.lock scripts/local/devshell-source.sh
+  while IFS= read -r -d '' devshell_name; do watch_file "${devshell_name}"; done < <(find nix \( -type d -o -type f \) -print0 2>/dev/null)
   use flake
 fi
 ```
@@ -363,10 +367,15 @@ fi
    `/nix/store` path, so worktrees need share nothing: the same inputs add **nothing** to the store, and a
    changed input names a **new** folder, hence a new profile and a new shell. An existing folder of that name
    is compared with the fresh copy (names, bytes, exec bits, nothing extra) and used only when identical;
-   otherwise the run uses its own copy. Other folders there go once a day old.
-3. `watch_file` — the input files, every directory that holds one (so a new or restored file is seen)
-   and the script itself, registered **before** the copy is taken, so an edit made while the script runs
-   re-runs this file instead of being missed. **Known limits, as before**: direnv watches modification
+   otherwise the run uses its own copy. The copy is published with `rename(2)` (`mv -T`, or perl where `mv`
+   has no `-T`, as on macOS), which never lands inside an existing folder; with neither, the run uses its own
+   copy. Other folders there go once a week old (residual: a folder untouched for a week that two shells start
+   using in the same second can vanish under the second one; nix then errors loudly and `direnv reload`
+   makes a new one).
+3. `watch_file` — the input files, every directory under `nix/` (empty ones too, so a new or restored file is
+   seen) and the script itself, registered **before** the copy is taken, so an edit made while the script
+   runs re-runs this file instead of being missed. The watch list is read again after the copy, and when
+   it moved (a file appeared meanwhile) the file goes round again, up to three times, then falls back. **Known limits, as before**: direnv watches modification
    times, so a change of only a file's executable bit is not seen until `direnv reload`; and when nix cannot
    evaluate the shell (say a new `flake.nix` input with no lock entry) nix-direnv keeps the previous
    environment and warns.

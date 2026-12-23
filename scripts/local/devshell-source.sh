@@ -25,8 +25,10 @@ fail() {
 }
 cd "$(git rev-parse --show-toplevel)" || fail "not inside a git checkout"
 
+# One name per line: git writes a name with a newline or odd character in quotes, which the check below refuses.
+listing="$(git ls-files --cached --others --exclude-standard -- flake.nix flake.lock nix)" || fail "git ls-files failed"
 names=()
-while IFS= read -r -d '' name; do names+=("${name}"); done < <(git ls-files -z --cached --others --exclude-standard -- flake.nix flake.lock nix | LC_ALL=C sort -zu)
+while IFS= read -r name; do [ -z "${name}" ] || names+=("${name}"); done < <(printf '%s\n' "${listing}" | LC_ALL=C sort -u)
 [ "${#names[@]}" -gt 0 ] || fail "no flake.nix here (or git failed)"
 for name in "${names[@]}"; do [[ ${name} =~ ^[A-Za-z0-9._+/-]+$ && ${name} != -* ]] || fail "unsupported input file name: ${name}"; done
 
@@ -36,13 +38,18 @@ case "${1:-}" in
   exit 0
   ;;
 --watch)
+  # Every directory under nix/ too, empty ones included: a new file there changes the directory's modification time.
   {
-    printf '%s\n' "${names[@]}" scripts/local/devshell-source.sh nix
+    printf '%s\n' "${names[@]}" flake.nix flake.lock scripts/local/devshell-source.sh nix
+    find nix -type d 2>/dev/null || true
     for name in "${names[@]}"; do while
       name="$(dirname "${name}")"
       [ "${name}" != . ] && [ "${name}" != / ]
     do echo "${name}"; done; done
-  } | LC_ALL=C sort -u
+  } | LC_ALL=C sort -u | while IFS= read -r name; do
+    [[ ${name} =~ ^[A-Za-z0-9._+/-]+$ ]] || fail "unsupported directory or file name: ${name}"
+    echo "${name}"
+  done
   exit 0
   ;;
 esac
@@ -77,17 +84,16 @@ dest="${base}/${key}"
 
 same() { [ -d "$1" ] && [ ! -L "$1" ] && plain "$1" && diff -r "$1" "${tmp}" >/dev/null 2>&1 &&
   [ "$(cd "$1" && find . -type f -perm -u+x | LC_ALL=C sort)" = "$(cd "${tmp}" && find . -type f -perm -u+x | LC_ALL=C sort)" ]; }
-# Publish by rename (`mv -T` where it exists: it refuses to land inside an existing folder).
-[ -e "${dest}" ] || mv -T "${tmp}" "${dest}" 2>/dev/null || { [ -e "${dest}" ] || mv "${tmp}" "${dest}" 2>/dev/null; } || true
+# Publish by rename(2), which never lands INSIDE an existing folder (a plain `mv` would): `mv -T`, or perl where mv has no -T (macOS).
+[ -e "${dest}" ] || mv -T "${tmp}" "${dest}" 2>/dev/null || perl -e 'rename($ARGV[0], $ARGV[1]) or exit 1' "${tmp}" "${dest}" 2>/dev/null || true
 if [ ! -d "${tmp}" ]; then
-  # Published, or lost a race without `mv -T` and landed INSIDE the winner's folder: take that copy out again, use the winner's.
-  rm -rf -- "${dest:?}/${tmp##*/}"
   final="${dest}"
 elif same "${dest}"; then
   final="${dest}" # another run's folder of that name, identical to our copy
 fi
 [ -n "${final}" ] || final="${tmp}" # the name is taken by something else: use this run's own copy
-touch "${final}"
-# Other names in this one folder go once a day old (the current one and its parent stay).
-find "${base}" -mindepth 1 -maxdepth 1 -mtime +1 ! -path "${final}" ! -path "${dest}" ! -path "${tmp}" -exec rm -rf -- {} + 2>/dev/null || true
+touch -c "${final}"
+# Other names in this one folder go once a week old. Residual: a folder untouched for a week that two shells start using in the
+# same second can vanish under the second one; its nix error is loud and `direnv reload` makes a new one.
+find "${base}" -mindepth 1 -maxdepth 1 -mtime +7 ! -path "${final}" ! -path "${dest}" ! -path "${tmp}" -exec rm -rf -- {} + 2>/dev/null || true
 echo "${final}"

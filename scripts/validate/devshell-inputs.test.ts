@@ -62,7 +62,16 @@ const folder = (directory: string) => {
   return result.out;
 };
 const lines = (text: string) => text.split('\n').filter(line => line !== '');
-const files = (path: string) => lines(sh(path, 'find . -type f | sort').out);
+// EVERY entry, so an extra directory or symlink is seen as well as an extra file.
+const files = (path: string) => lines(sh(path, 'find . -mindepth 1 | LC_ALL=C sort').out);
+const EXPECTED = [
+  './flake.lock',
+  './flake.nix',
+  './nix',
+  './nix/git-hooks',
+  './nix/git-hooks/install.sh',
+  './nix/shells.nix',
+];
 
 describe('scripts/local/devshell-source.sh', () => {
   test('the inputs are flake.nix, flake.lock and the files under nix/, whatever the index says', () => {
@@ -87,6 +96,10 @@ describe('scripts/local/devshell-source.sh', () => {
       expect(watched).toContain(name);
     }
     expect(watched).not.toContain('README.md');
+    // an EMPTY directory is watched too: a file created in it changes nothing else
+    const directory = checkout();
+    mkdirSync(join(directory, 'nix/empty'));
+    expect(lines(run(directory, '--watch').out)).toContain('nix/empty');
     expect(new Set(watched).size).toBe(watched.length);
   });
 
@@ -94,7 +107,7 @@ describe('scripts/local/devshell-source.sh', () => {
     const directory = checkout();
     const path = folder(directory);
     expect(path.startsWith(join(directory, '.direnv/devshell-src/'))).toBe(true);
-    expect(files(path)).toEqual(['./flake.lock', './flake.nix', './nix/git-hooks/install.sh', './nix/shells.nix']);
+    expect(files(path)).toEqual(EXPECTED);
     expect(readFileSync(join(path, 'nix/shells.nix'), 'utf8')).toBe('{ }\n');
     expect(sh(path, 'test -x nix/git-hooks/install.sh && echo x').out).toBe('x');
   });
@@ -156,7 +169,7 @@ describe('scripts/local/devshell-source.sh', () => {
       cpSync(join(directory, 'nix'), join(path, 'nix'), { recursive: true });
       hurt();
       const used = folder(directory);
-      expect(files(used)).toEqual(['./flake.lock', './flake.nix', './nix/git-hooks/install.sh', './nix/shells.nix']);
+      expect(files(used)).toEqual(EXPECTED);
       expect(readFileSync(join(used, 'flake.nix'), 'utf8')).toBe(FLAKE);
       expect(sh(used, 'test -x nix/git-hooks/install.sh && echo x').out).toBe('x');
     }
@@ -172,7 +185,7 @@ describe('scripts/local/devshell-source.sh', () => {
     );
     expect(results.map(result => result.code)).toEqual(Array(8).fill(0));
     for (const { out } of results) {
-      expect(files(out)).toEqual(['./flake.lock', './flake.nix', './nix/git-hooks/install.sh', './nix/shells.nix']);
+      expect(files(out)).toEqual(EXPECTED);
     }
     const named = readdirSync(join(directory, '.direnv/devshell-src')).filter(name => /^[0-9a-f]{40}$/.test(name));
     expect(named).toHaveLength(1);
@@ -262,15 +275,52 @@ describe('.envrc', () => {
     chmodSync(join(directory, owner), 0o755);
     cpSync(join(repository, '.envrc'), join(directory, '.envrc'));
     sh(directory, `watch_file() { echo watch >> "${directory}/order"; }; use() { :; }; source ./.envrc`);
-    expect(lines(readFileSync(join(directory, 'order'), 'utf8'))).toEqual(['script --watch', 'watch', 'script take']);
+    expect(lines(readFileSync(join(directory, 'order'), 'utf8'))).toEqual([
+      'script --watch',
+      'watch',
+      'script take',
+      'script --watch',
+    ]);
+  });
+
+  test('a file that appears while the folder is taken sends it round again, so its watch is registered before the next copy', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'envrc-race-'));
+    scratch.push(directory);
+    mkdirSync(join(directory, 'scripts/local'), { recursive: true });
+    // The watch list gains nix/new.nix after the first folder is taken, and stays stable from then on.
+    writeFileSync(
+      join(directory, owner),
+      `#!/usr/bin/env bash
+if [ "\${1:-}" = --watch ]; then
+  if [ -e "${directory}/taken" ]; then echo "flake.nix nix/new.nix"; else echo flake.nix; fi
+else touch "${directory}/taken"; echo "/cache/\$(date +%s%N)"; fi
+`,
+    );
+    chmodSync(join(directory, owner), 0o755);
+    cpSync(join(repository, '.envrc'), join(directory, '.envrc'));
+    const calls = lines(
+      sh(
+        directory,
+        `watch_file() { echo "watch_file $*"; }; use() { echo "use $*"; }; log_error() { echo "log_error $*"; }; source ./.envrc`,
+      ).out,
+    );
+    expect(calls.filter(call => call.startsWith('watch_file'))).toEqual([
+      'watch_file flake.nix',
+      'watch_file flake.nix nix/new.nix',
+    ]);
+    expect(calls.filter(call => call.startsWith('use flake path:'))).toHaveLength(1);
+    expect(calls.at(-1)).toMatch(/^use flake path:\/cache\//);
   });
 
   test('falls back to plain use flake, and says so, when the script fails, still watching every nix file and directory', () => {
     const calls = envrc('#!/usr/bin/env bash\nexit 1\n');
     expect(calls[0]).toContain('log_error devshell-source.sh failed');
-    expect(calls[1]).toBe(
-      'watch_file flake.nix flake.lock scripts/local/devshell-source.sh nix nix/sub nix/sub/inner.nix',
-    );
+    expect(calls.slice(1, -1)).toEqual([
+      'watch_file flake.nix flake.lock scripts/local/devshell-source.sh',
+      'watch_file nix',
+      'watch_file nix/sub',
+      'watch_file nix/sub/inner.nix',
+    ]);
     expect(calls.at(-1)).toBe('use flake');
   });
 
