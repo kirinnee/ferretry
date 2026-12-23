@@ -125,7 +125,8 @@ export function TreeCanvas({
     const measure = (): void => {
       const top = (frame.current?.getBoundingClientRect().top ?? 0) + window.scrollY;
       const window_ = window.innerHeight;
-      const touch = window.matchMedia?.('(pointer: coarse)').matches === true;
+      // Any coarse pointer counts: a touch screen the page's own 44 px floor is drawn for, even when the primary pointer is reported as a mouse.
+      const touch = window.matchMedia?.('(pointer: coarse), (any-pointer: coarse)').matches === true;
       const phone = window.innerWidth < 600 || touch;
       const width = frame.current?.getBoundingClientRect().width ?? 0;
       const next: Direction = width > 0 && width < DOWN_BELOW ? 'down' : 'across';
@@ -286,6 +287,8 @@ export function TreeCanvas({
   const onPointerDown = (event: PointerEvent): void => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     lastInput.current = 'pointer';
+    // A finger on the tree is a touch screen whatever the media query said.
+    if (event.pointerType === 'touch') setTouch(true);
     if (pointers.current.size === 0) {
       dragged.current = false;
       pressView.current = viewRef.current;

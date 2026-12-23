@@ -526,6 +526,26 @@ describe('a narrow canvas and a touch screen', () => {
     expect(top('f-tobi')).toBe(top('f-mara'));
     expect(left('f-tobi')).toBeGreaterThan(left('f-mara') + 240);
   });
+  it('says "Pinch to zoom" for a finger even when the media query reports a mouse', async () => {
+    (window as unknown as { matchMedia: unknown }).matchMedia = () => ({ matches: false });
+    view = await mount(canvas());
+    expect(view.container.querySelector('[data-pack-legend]')?.textContent).toBe(
+      'Drag to move. Ctrl + scroll or pinch to zoom.',
+    );
+    await act(async () => {
+      pointer(parts(view as Mounted).surface, 'pointerdown', 40, 100, 100, 'touch');
+    });
+    expect(view.container.querySelector('[data-pack-legend]')?.textContent).toBe('Drag to move. Pinch to zoom.');
+  });
+  it('asks for any coarse pointer, not only the primary one', async () => {
+    const asked: string[] = [];
+    (window as unknown as { matchMedia: unknown }).matchMedia = (query: string) => {
+      asked.push(query);
+      return { matches: query.includes('any-pointer: coarse') };
+    };
+    view = await mount(canvas());
+    expect(view.container.querySelector('[data-pack-legend]')?.textContent).toBe('Drag to move. Pinch to zoom.');
+  });
   it('says "Pinch to zoom" and no Ctrl on a touch screen', async () => {
     (window as unknown as { matchMedia: unknown }).matchMedia = () => ({ matches: true });
     view = await mount(canvas());
