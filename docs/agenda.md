@@ -75,16 +75,19 @@ An agenda is a smaller view of a conversation (the owner, 2026-12-23), so an ope
 ferret's real message box**, never over a text box of its own. One column, always in this order:
 
 1. **Its short topic and an X.** Two lines at most; a tap on a longer title shows the whole of it. The X goes back to where the ask was opened: the
-   ferret's chat, else the Agenda. Under the title, small: who asks, since when, its number.
+   ferret's chat, else the Agenda. Under the title only a state that matters (snoozed until, answered): never who asks, since when or its number (the owner, 2026-12-23).
 2. **What this is about**, **Background** (closed when it is long) and **Where we are**.
 3. **What I need from you**: the ask, then **its options below it**, each with what it means and the recommended one marked with its
-   reason. Under them, quiet, **Skip** and one **Later** menu (1 hour, 4 hours, tomorrow).
+   reason. Under them, quiet: **Skip** (go on, it stays open), one **Later** menu (1 hour, 4 hours, tomorrow) and
+   **Not needed** (close it without an answer).
 4. The ferret's further tabs, closed until opened.
 
 - **Every part has a quiet Ask**: it puts a one-line quote of that part into the message box.
 - **A message sent from there is an ordinary message** in the conversation that names the ask (`[re ^A3 …]`); the ask stays open. The box says so: a
   small chip with the topic, which can be taken off for one plain message. Words
-  typed before an option or Skip is pressed go with that answer. A question is answered by Send itself.
+  typed before an option or Not needed is pressed go with that answer. A question is answered by Send itself.
+- **Skip sends nothing** and leaves the words in the box. **Not needed asks once more** ("Close it without an answer?") and sends nothing
+  before that second press; a rewrite of the item takes the question away.
 - **The title is the item's `--title`**, and its one-line ask opens "What I need from you". An item with no title of its own shows the
   ask as its title.
 - A part another plugin owns (an approval, a sign-in, a secret) stands in the place of the options, drawn by that plugin.
