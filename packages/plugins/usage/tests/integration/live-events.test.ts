@@ -21,9 +21,14 @@ import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
 import { instantFromEpochMs } from '@ferretry/std';
 import { FiguresChanged } from '../../contract/index.ts';
 import usage from '../../daemon/index.ts';
-import { CONNECTED_FALLBACK_MS, type LoopClock, PacedLoop, listenFor } from '../../app/features/live/paced-loop.ts';
+import {
+  CONNECTED_FALLBACK_MS,
+  type LoopClock,
+  listenFor,
+  PacedLoop,
+  readOk,
+} from '../../app/features/live/paced-loop.ts';
 import { fetchContext } from '../../app/features/context/context-api.ts';
-import { fetchPack } from '../../app/features/time/time-api.ts';
 import { DaemonCallError, type UsageClient } from '../../app/shell.ts';
 
 const stamp = (n: number) => instantFromEpochMs(Date.UTC(2026, 11, 20, 9) + n * 1_000);
@@ -286,7 +291,7 @@ describe('the usage figures event over the real daemon half', () => {
           );
           reads.push(clock.nowMs());
           shown.push({ analysis: value });
-          return { changed: !unchanged };
+          return readOk(!unchanged);
         },
       });
       // Real I/O (the route) answers on real turns of the loop while the clocks here are the test's: let a read finish before time moves.
@@ -317,7 +322,6 @@ describe('the usage figures event over the real daemon half', () => {
       // The page settles on its numbers (three whole reads at most), then a line is added.
       await wind(1_000);
       const before = JSON.stringify(shown.at(-1)?.analysis.kpis);
-      const readsBefore = shown.length;
       const startedAt = clock.nowMs();
       const trace: string[] = [];
       append(...MORE);
