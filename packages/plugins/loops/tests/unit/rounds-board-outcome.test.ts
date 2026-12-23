@@ -179,7 +179,7 @@ describe('a breaker trip is applied to the Board once, whatever is delivered aga
     await trip(run);
 
     const ask = [...run.fakes.asked.values()][0];
-    expect(ask?.why).toContain('run `fy task stage F12 work`');
+    expect(ask?.context).toContain('run `fy task stage F12 work`');
   });
 });
 

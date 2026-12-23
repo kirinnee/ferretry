@@ -49,6 +49,7 @@ export function mergeWiring(ports: MergeWiringPorts) {
   const consent = new MergeConsent({
     state: ports.state,
     lineage,
+    nameOf: async ferret => (await ports.ferrets()?.get(ferret as never))?.name,
     reviewProof: async request => await reviewProof(facts, request),
     topicGrant: async request => await topicGrant(facts, request),
     claim: async (identity, ask) => await claims.claim(identity, ask),

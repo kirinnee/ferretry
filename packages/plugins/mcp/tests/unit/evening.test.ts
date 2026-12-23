@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { RaiseInput, RaiseMeta } from '@ferretry/core-asks/contract/v2';
 import { AskIdSchema } from '@ferretry/core-asks/contract/v2';
-import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import { checkNoticeWords, StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { EveningStateSchema, type EveningState, type OvernightCredential } from '../../contract/evening.ts';
 import { EveningSignIns, type EveningPorts } from '../../daemon/lib/evening.ts';
 
@@ -70,7 +70,7 @@ describe('the evening overnight sign-in job', () => {
     await job.tick();
     expect(w.asks).toHaveLength(1);
     const ask = w.asks[0]!;
-    expect(ask.input.title).toBe('Sign in before bed: expired ends 8:00 PM (+2)');
+    expect(ask.input.title).toBe('Sign in tonight: 3 sign-ins end');
     expect(ask.meta).toEqual({ requestId: 'mcp.evening:2026-12-17', raiseKey: 'mcp.evening:2026-12-17' });
     expect(JSON.parse(ask.input.context!)).toMatchObject({
       day: '2026-12-17',
@@ -81,6 +81,37 @@ describe('the evening overnight sign-in job', () => {
     await job.tick();
     expect(w.scans).toBe(1);
     expect(w.asks).toHaveLength(1);
+  });
+
+  it('says one sign-in by its name and the day, and several as a list, in words the owner knows (the snapshot in the details is data)', async () => {
+    const one = world();
+    one.credentials = [credential('a-sign-in-with-a-very-long-name-from-some-vendor', '2026-12-18T10:10:00Z')];
+    await one.build().tick();
+    const single = one.asks[0]!.input;
+    expect(single.title.length).toBeLessThanOrEqual(50);
+    expect(single.title).toStartWith('Sign in tonight: a-sign-in-with-a-very');
+    expect(single.title.endsWith('…')).toBe(true);
+    expect(single.why).toContain('ends Fri, Dec 18, 2:10 AM PST');
+    checkNoticeWords({ title: single.title, why: single.why });
+
+    const many = world();
+    many.credentials = [credential('aws · work', '2026-12-18T10:10:00Z'), credential('github', '2026-12-18T11:00:00Z')];
+    await many.build().tick();
+    const list = many.asks[0]!.input;
+    expect(list.title).toBe('Sign in tonight: 2 sign-ins end');
+    expect(list.why).toBe('They end before 9 AM and cannot renew themselves. Sign in before bed.');
+    checkNoticeWords({ title: list.title, why: list.why });
+  });
+
+  it('still raises for a long list of sign-ins: the rows are in the details, never in the words', async () => {
+    const long = world();
+    long.credentials = Array.from({ length: 40 }, (_, n) =>
+      credential(`a-sign-in-with-a-long-name-from-vendor-${String(n)}`, '2026-12-18T10:10:00Z'),
+    );
+    await long.build().tick();
+    expect(long.asks).toHaveLength(1);
+    expect(long.asks[0]!.input.why.length).toBeLessThan(160);
+    expect(long.state().nights[0]?.sent).toBe(true);
   });
 
   it.each(['2026-12-18T04:59:59Z', '2026-12-18T06:00:00Z', '2026-12-18T17:00:00Z'])(

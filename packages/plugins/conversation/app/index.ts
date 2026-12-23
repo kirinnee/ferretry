@@ -21,6 +21,7 @@ import { clearAttachmentCaches } from './composer/attachment-blob-cache.ts';
 import { deviceOutboxFor } from './composer/device-outbox-hook.ts';
 import { enqueueSendFor } from './composer/enqueue-send-hook.ts';
 import { followFerretFor } from './composer/follow-ferret-hook.ts';
+import { doingFor } from './doing/ferret-doing-hook.ts';
 import { interruptTurnFor } from './composer/interrupt-turn-hook.ts';
 import { documentDraftStore, documentRestoreStore } from './composer/drafts.ts';
 import { forgetOutbox } from './composer/send-outbox-wiring.ts';
@@ -131,6 +132,8 @@ export default provideToShell(
       [CONVERSATION_INTERRUPT_TURN_HOOK]: ({ client }) => interruptTurnFor(client),
       // Follow one ferret's chat with no page open (a voice call that goes on while the owner is elsewhere).
       [CONVERSATION_FOLLOW_FERRET_HOOK]: ({ client, deviceSync }) => followFerretFor(client, deviceSync),
+      // Ferrets' first page asks what a working ferret does (`ferrets.doing`): the last step of its conversation, in the chat's words.
+      'ferrets.doing': ({ client }) => doingFor(client),
     },
     // S12: a later pairing that mints the same daemon id must not read this machine's unsent words back,
     forget: (daemon: string) => {

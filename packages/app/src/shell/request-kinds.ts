@@ -29,6 +29,8 @@ export interface RequestCard {
    * one shown, so it can say what happened, but is never offered next.
    */
   readonly pending: boolean;
+  /** The ask was raised as a notice, so the machine's counts of what waits on the owner leave it out: a page that compares the two must too. */
+  readonly raisedAsNotice?: true;
   /** Lower shows first (a code is 0: it expires in seconds). Cards of one rank are shown newest first. */
   readonly rank: number;
   /** ISO instant the card was raised. */

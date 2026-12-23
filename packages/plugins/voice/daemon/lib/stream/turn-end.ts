@@ -78,7 +78,7 @@ export function joinHeld(held: string, next: string): string {
  * The words that have not gone yet (chat only), from the moment the person stops on an unfinished sentence until a send takes
  * them: ONE transcript, so a close can never lose it and a proof failure can never keep it twice.
  *  - WAITING: unfinished words, waiting for the person to carry on. A `short` wait (V2) is words the speaker lock could not judge
- *    (too short to tell): they are NEVER sent from here, only joined to the next turn that the lock lets through, else dropped
+ *    (too short to tell), or only a noise (`lone-turns.ts`): they are NEVER sent from here, only joined to the next turn that the lock lets through, else dropped
  *    when the wait ends. `speechEndMs` is on the STREAM clock, not the sample clock:
  *    samples are dropped and shifted by every scan, and the hold is a wall-clock wait that must not move with them. `heard` is
  *    the length of the speech in the chain so far (samples), so a chain never outgrows `TURN_MAX_MS`.
@@ -97,7 +97,7 @@ export class HeldWords {
         began?: number;
       }
     | undefined;
-  private proving: { text: string; turn: number } | undefined;
+  private proving: { text: string; turn: number; short?: boolean } | undefined;
 
   /** `vouched`: the open turn's stop word is vouched for by a speaker reading (see `holds`). */
   constructor(private readonly vouched: () => boolean = () => false) {}
@@ -176,6 +176,21 @@ export class HeldWords {
   prove(text: string, turn: number): void {
     this.held = undefined;
     this.proving = { text, turn };
+  }
+
+  /**
+   * Words that are still being judged stand where the proof's do, the held ones they carry included, so a close meanwhile finds them all,
+   * once. The answer puts back what was held before: call it when the judging is over and the stream still open. `short`: the lock never
+   * judged them, so a close does not offer them for Send, as with a held one.
+   */
+  reserve(text: string, turn: number, short: boolean): () => void {
+    const before = this.held;
+    this.held = undefined;
+    this.proving = { text, turn, short };
+    return () => {
+      this.proving = undefined;
+      this.held = before;
+    };
   }
 
   /** When the waiting words have waited their `holdMs` since the speech ended (stream clock); `undefined` when none wait. */

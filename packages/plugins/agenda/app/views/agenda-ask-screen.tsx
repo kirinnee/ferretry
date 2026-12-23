@@ -12,6 +12,7 @@ import type { AgendaFleet } from '../lib/agenda-fleet.ts';
 import { openedFromChat, useAgendaLinks } from '../lib/agenda-links.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { AskIdSchema } from '@ferretry/core-asks/contract/v2';
+import { placeFromSearch, placeHref } from '../lib/places.ts';
 import { useRouter } from '../shell.ts';
 
 export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) {
@@ -24,7 +25,13 @@ export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFlee
     const ferret = params.ferret;
     const inChat = ferret !== undefined && typeof window !== 'undefined' && openedFromChat(window.location.search);
     const back = useCallback(
-      () => navigate(inChat ? links.chat(daemon, ferret) : links.agenda(daemon)),
+      // Back to where it was opened: its ferret's chat, else the place of the Agenda it came from (Inbox, Requests, Topics).
+      () =>
+        navigate(
+          inChat
+            ? links.chat(daemon, ferret)
+            : placeHref(links.agenda(daemon), placeFromSearch(window.location.search)),
+        ),
       [navigate, links, inChat, ferret],
     );
     // Told on the ask's machine (the owner opened it): its buzz comes down on every device.
