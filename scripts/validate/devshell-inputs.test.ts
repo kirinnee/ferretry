@@ -216,6 +216,35 @@ describe('scripts/local/devshell-source.sh', () => {
     expect(result.err).toContain('cannot be written in a flake URL');
   });
 
+  test('a checkout path a flake URL cannot carry (an accent, %, [, ^) fails loudly; the allowed characters (@ = , : ~) work', () => {
+    const through = (folderName: string) => {
+      const parent = mkdtempSync(join(tmpdir(), 'p-'));
+      scratch.push(parent);
+      const there = join(parent, folderName);
+      cpSync(checkout(), there, { recursive: true });
+      return run(there);
+    };
+    for (const odd of ['josé', 'a%b', 'x[1]', 'up^'])
+      expect({ odd, ...through(odd) }).toMatchObject({
+        odd,
+        status: 1,
+        err: expect.stringContaining('cannot be written in a flake URL'),
+      });
+    expect(through('a@b,c=d:e~f').status).toBe(0);
+  });
+
+  test("a caller's GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE do not move the script to another checkout", () => {
+    const here = checkout();
+    const other = checkout({ 'nix/other.nix': '{ }\n' });
+    const moved = sh(
+      here,
+      `GIT_DIR=${other}/.git GIT_WORK_TREE=${other} GIT_INDEX_FILE=${other}/.git/index bash ${owner}`,
+    );
+    expect(moved.status).toBe(0);
+    expect(moved.out.startsWith(join(here, '.direnv/devshell-src/'))).toBe(true);
+    expect(files(moved.out)).toEqual(EXPECTED);
+  });
+
   test('a restrictive umask changes neither the name nor the exec bit', () => {
     const directory = checkout();
     const path = folder(directory);
@@ -251,7 +280,7 @@ describe('.envrc', () => {
     chmodSync(join(directory, owner), 0o755);
     cpSync(join(repository, '.envrc'), join(directory, '.envrc'));
     const shims =
-      'watch_file() { echo "watch_file $*"; }; use() { echo "use $*"; }; log_error() { echo "log_error $*"; }';
+      'watch_file() { echo "watch_file $*"; }; use() { echo "use $*"; IN_NIX_SHELL=impure; }; log_error() { echo "log_error $*"; }';
     return lines(sh(directory, `${shims}\nsource ./.envrc`).out);
   }
   const working =
@@ -271,7 +300,10 @@ describe('.envrc', () => {
     );
     chmodSync(join(directory, owner), 0o755);
     cpSync(join(repository, '.envrc'), join(directory, '.envrc'));
-    sh(directory, `watch_file() { echo watch >> "${directory}/order"; }; use() { :; }; source ./.envrc`);
+    sh(
+      directory,
+      `watch_file() { echo watch >> "${directory}/order"; }; use() { IN_NIX_SHELL=impure; }; source ./.envrc`,
+    );
     expect(lines(readFileSync(join(directory, 'order'), 'utf8'))).toEqual([
       'script --watch',
       'watch',
@@ -298,7 +330,7 @@ else touch "${directory}/taken"; echo "/cache/\$(date +%s%N)"; fi
     const calls = lines(
       sh(
         directory,
-        `watch_file() { echo "watch_file $*"; }; use() { echo "use $*"; }; log_error() { echo "log_error $*"; }; source ./.envrc`,
+        `watch_file() { echo "watch_file $*"; }; use() { echo "use $*"; IN_NIX_SHELL=impure; }; log_error() { echo "log_error $*"; }; source ./.envrc`,
       ).out,
     );
     expect(calls.filter(call => call.startsWith('watch_file'))).toEqual([
@@ -307,6 +339,58 @@ else touch "${directory}/taken"; echo "/cache/\$(date +%s%N)"; fi
     ]);
     expect(calls.filter(call => call.startsWith('use flake path:'))).toHaveLength(1);
     expect(calls.at(-1)).toMatch(/^use flake path:\/cache\//);
+  });
+
+  /** The real .envrc over a fake owner script that makes folders `older` (oldest first) and a new one named `current`; `use` is the given shim. */
+  function loadWith(use: string, older: readonly string[]): string[] {
+    const directory = mkdtempSync(join(tmpdir(), 'envrc-load-'));
+    scratch.push(directory);
+    mkdirSync(join(directory, 'scripts/local'), { recursive: true });
+    const base = join(directory, '.direnv/devshell-src');
+    const current = 'c'.repeat(40);
+    for (const [index, name] of older.entries()) {
+      mkdirSync(join(base, name), { recursive: true });
+      const when = new Date(Date.now() - (older.length + 1 - index) * 86_400_000);
+      utimesSync(join(base, name), when, when);
+    }
+    writeFileSync(
+      join(directory, owner),
+      `#!/usr/bin/env bash\nif [ "\${1:-}" = --watch ]; then echo flake.nix; else mkdir -p "${base}/${current}"; echo "${base}/${current}"; fi\n`,
+    );
+    chmodSync(join(directory, owner), 0o755);
+    cpSync(join(repository, '.envrc'), join(directory, '.envrc'));
+    const shims = `watch_file() { :; }; log_error() { echo "log_error $*"; }; ${use}`;
+    return lines(sh(directory, `${shims}\nsource ./.envrc`).out).map(line => line.replaceAll(directory, 'DIR'));
+  }
+  const bad = 'c'.repeat(40);
+  const alwaysUp = 'use() { echo "use $*"; IN_NIX_SHELL=impure; }';
+
+  test('asks again when a run beside this one took the shell away (three tries on the new folder)', () => {
+    const calls = loadWith(
+      `n=0; use() { n=$((n + 1)); echo "use $*"; [ "$n" -ge 3 ] && IN_NIX_SHELL=impure; return 0; }`,
+      [],
+    );
+    expect(calls).toEqual(Array(3).fill(`use flake path:DIR/.direnv/devshell-src/${bad}`));
+  });
+
+  test('a nix file that does not evaluate: the newest older folder gives the last good shell, loudly', () => {
+    const [oldest, newer] = ['a'.repeat(40), 'b'.repeat(40)];
+    const calls = loadWith(`use() { echo "use $*"; case "$*" in *${bad}*) return 1 ;; esac; IN_NIX_SHELL=impure; }`, [
+      oldest,
+      newer,
+    ]);
+    expect(calls.at(-2)).toBe(`use flake path:DIR/.direnv/devshell-src/${newer}`);
+    expect(calls.at(-1)).toContain('LAST GOOD');
+    expect(calls.join('\n')).not.toContain(oldest);
+  });
+
+  test('says so when no shell can be loaded at all', () => {
+    const calls = loadWith('use() { echo "use $*"; return 1; }', []);
+    expect(calls.at(-1)).toContain('no devshell could be loaded');
+  });
+
+  test('a shell that loads at once is not announced as anything else', () => {
+    expect(loadWith(alwaysUp, [])).toEqual([`use flake path:DIR/.direnv/devshell-src/${bad}`]);
   });
 
   test('falls back to plain use flake, and says so, when the script fails, still watching every nix file and directory', () => {

@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# The byte-wise locale, so no name check below depends on a language's letter ranges; and no git variable of a caller (a hook, a
+# script of another checkout) may move this script to a different checkout than the one it runs in.
+export LC_ALL=C
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 
 # The ONE owner of "which files does the devshell depend on", and the small folder the devshell is built from.
 #   devshell-source.sh --list    the input files, one per line (a tracked file missing from the working tree included)
@@ -60,8 +64,9 @@ for name in "${names[@]}"; do if [ -e "${name}" ] || [ -L "${name}" ]; then pres
 for name in "${present[@]}"; do [ -f "${name}" ] || fail "an input is not a regular file: ${name}"; done
 
 base="${PWD}/.direnv/devshell-src"
-# A flake URL cannot carry a space, '#' or '?' (a checkout cloned into "My Projects"): fail, and .envrc falls back.
-case "${base}" in *[[:space:]\#\?]*) fail "${base} cannot be written in a flake URL" ;; esac
+# A flake URL cannot carry every character (a checkout in "My Projects", /home/josé, a %, [ or ^ in a folder name): only a short list is
+# allowed, anything else fails and .envrc falls back to the plain `use flake`.
+[[ ${base} =~ ^[A-Za-z0-9._+/@=,:~-]+$ ]] || fail "${base} cannot be written in a flake URL"
 mkdir -p "${base}"
 tmp="$(mktemp -d "${base}/.new.XXXXXX")"
 final=""

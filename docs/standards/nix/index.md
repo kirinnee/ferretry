@@ -346,7 +346,16 @@ for _ in 1 2 3; do
   devshell_src=""
 done
 if [ -n "${devshell_src}" ]; then
-  use flake "path:${devshell_src}"
+  unset IN_NIX_SHELL
+  for devshell_try in "${devshell_src}" "${devshell_src}" "${devshell_src}" $(ls -td "${PWD}"/.direnv/devshell-src/[0-9a-f]* 2>/dev/null); do
+    use flake "path:${devshell_try}" || true
+    [ -n "${IN_NIX_SHELL:-}" ] && break
+  done
+  if [ -z "${IN_NIX_SHELL:-}" ]; then
+    log_error "no devshell could be loaded (nix's error is above): fix the nix file, or run direnv reload"
+  elif [ "${devshell_try}" != "${devshell_src}" ]; then
+    log_error "the nix files do not evaluate (nix's error is above): this is the LAST GOOD shell of this worktree"
+  fi
 else
   log_error "devshell-source.sh failed: using plain 'use flake', which copies this whole checkout into /nix/store"
   watch_file flake.nix flake.lock scripts/local/devshell-source.sh
@@ -375,23 +384,31 @@ fi
 3. `watch_file` — the input files, every directory under `nix/` (empty ones too, so a new or restored file is
    seen) and the script itself, registered **before** the copy is taken, so an edit made while the script
    runs re-runs this file instead of being missed. The watch list is read again after the copy, and when
-   it moved (a file appeared meanwhile) the file goes round again, up to three times, then falls back. **Known limit, as before**: direnv watches modification
-   times, so a change of only a file's executable bit is not seen until `direnv reload`.
-   **Known limit, new**: a nix file that does not evaluate (a syntax error, a new `flake.nix` input with no
-   lock entry, or a merge conflict in `flake.nix`, `flake.lock` or `nix/*.nix`) leaves a NEW terminal without
-   the devshell until it is fixed; before, the last good one was loaded, because the profile was keyed by the
-   checkout's path and is now keyed by the content-named folder. A terminal that already holds the shell keeps it,
-   and undoing the edit brings the shell back. What a person or a ferret sees there (measured, a conflict marker in
-   each of the three files): `direnv exec . <command>` exits 1 and prints **nix's own error with a file and line**
-   (`error: syntax error, unexpected '<'` at `flake.nix:126:2`; `while updating the lock file of flake …` for
-   `flake.lock`), never a bare "command not found". The path in that message names the copy under
-   `.direnv/devshell-src/<hash>/`; the line numbers are those of the real file, which is copied byte for byte.
+   it moved (a file appeared meanwhile) the file goes round again, up to three times, then falls back.
+   **Known limit, as before**: direnv watches modification times, so a change of only a file's executable bit is
+   not seen until `direnv reload`.
+   **Several shells at once**: nix-direnv deletes every other `flake-profile*` of the worktree after its own load,
+   and two contents now have two profile names, so a second entry beside one that has just changed an input could
+   take the first's shell away before it was read (measured: 20 of 64 entries without a shell, old `.envrc`: 0 of
+   24). `.envrc` therefore looks whether the shell came (`IN_NIX_SHELL`) and asks again, three times.
+   **A nix file that does not evaluate** (a syntax error, or a merge conflict in `flake.nix`, `flake.lock` or
+   `nix/*.nix`) brings no shell from the new content: `.envrc` then loads the **newest older folder of this
+   worktree** (its profile is the last good shell, in a new AND in an open terminal) and says so with a loud
+   `LAST GOOD` line; nix's own error, with file and line, stands above it (`error: syntax error, unexpected '<'` at
+   `flake.nix:126:2`; the path names the copy under `.direnv/devshell-src/<hash>/`, the line numbers are the real
+   file's). With no older folder (a fresh worktree) there is no shell until the file is fixed:
+   `direnv exec . <command>` exits 1 with nix's error and a `no devshell could be loaded` line. **A new
+   `flake.nix` input with no lock entry** does load, but nix can no longer write `flake.lock` into your checkout:
+   run `nix flake lock`.
 4. **Completeness is a gate, not a promise**: `a-devshell-inputs` (`scripts/validate/devshell-inputs.sh`)
    evaluates the default and ci shells of every supported system from the small folder and from the whole
    repository and fails unless the derivation is the same, so a nix file that starts reading anything outside
    the list is red.
-5. If the script fails (an input file name with a space, a symlink among the inputs), the `else` branch is
-   plain `use flake` (with the reason said) — never no shell.
+5. If the script fails (an input file name with a space or odd character, a symlink among the inputs, or a checkout
+   path with any character outside `A-Za-z0-9._+/@=,:~-`: an accent, a space, `%`, `[`, `^`, `#`, `?`), the `else`
+   branch is plain `use flake` (with the reason said) — it copies the whole checkout as before, never no shell.
+   The script also unsets `GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE`, so a caller's git variables cannot
+   move it to another checkout.
 6. A worktree that took the OLD `.envrc` is asked once for `direnv allow` when it takes this one; until
    then its shell is not loaded (git and the already-installed hooks keep working). Once it loads anew,
    nix-direnv drops that worktree's root on the old 172 MB copy, which a nix GC can then free.
