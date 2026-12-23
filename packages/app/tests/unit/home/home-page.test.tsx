@@ -149,7 +149,8 @@ describe('a computer’s first page', () => {
       const { view, page } = await opened('silent');
       expect(page().textContent, 'a short wait is not said yet').not.toContain('does not answer');
       await interact(() => ring?.());
-      expect(page().textContent).toContain('laptop does not answer');
+      expect(page().textContent).toContain('This computer does not answer');
+      expect(page().textContent, 'nothing can be started there').not.toContain('New ferret');
       expect(page().textContent).toContain('Try again');
       expect(page().textContent).not.toContain('Nothing needs you');
       await view.unmount();

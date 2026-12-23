@@ -87,7 +87,12 @@
 .fy-home__head > .fy-home__say {
   grid-column: 1 / -1;
 }
+/* Two lines of a long name, then it is cut: the whole name is its tooltip and stands in Settings. */
 .fy-home .fy-home__head h1 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
   margin: 0;
   overflow-wrap: anywhere;
   line-height: 1.15;
