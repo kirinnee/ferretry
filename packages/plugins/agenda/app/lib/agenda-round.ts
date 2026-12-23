@@ -48,10 +48,12 @@ export const answerAgendaRound = async (
   client: AgendaCall,
   round: Pick<AgendaRound, 'id' | 'etag'>,
   reply: AgendaRoundReply,
+  /** The files that go with the answer (their ids); never with a Later. */
+  attachmentIds: readonly string[] = [],
 ): Promise<void> => {
   await agendaCall(client, AGENDA_ANSWER, {
     params: { id: round.id },
-    body: { etag: round.etag, reply },
+    body: { etag: round.etag, reply, ...(attachmentIds.length === 0 ? {} : { attachmentIds }) },
     headers: requestIdHeaders(),
   });
 };

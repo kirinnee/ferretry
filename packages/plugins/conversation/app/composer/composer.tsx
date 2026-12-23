@@ -20,6 +20,7 @@ import {
   useSlotHasPanels,
   type ReferenceSurface,
   registerComposerQuoteTarget,
+  type BoxFiles,
   shiftedComposerEnterAction,
   useLocationShareHost,
   useMdComposePref,
@@ -505,6 +506,8 @@ export function Composer({
   const [dropping, setDropping] = useState(false);
   const locationHost = useLocationShareHost();
   const [location, setLocation] = useState<LocationDraft | null>(null);
+  /** Chips a page has marked (by file id) with a quiet line: nothing is removed, the owner decides. */
+  const [marks, setMarks] = useState<ReadonlyMap<string, string>>(new Map());
   const [plusOpen, setPlusOpen] = useState(false);
   const plusButton = useRef<HTMLButtonElement | null>(null);
   const cameraInput = useRef<HTMLInputElement | null>(null);
@@ -727,6 +730,22 @@ export function Composer({
   const holdsMore = useRef(false);
   // Every file the box shows, the ones another of the owner's devices put in it included.
   holdsMore.current = sharedItems.entries.length > 0 || location !== null;
+  /** What the box holds now, for an answer that carries files: read at the press and again after any wait. */
+  const boxNow = useRef<BoxFiles>({ ids: [], pending: false, failed: false, place: false });
+  boxNow.current = {
+    ids: sharedItems.attachmentIds,
+    pending: sharedItems.entries.some(entry => entry.status !== 'ready' && entry.status !== 'failed'),
+    failed: sharedItems.entries.some(entry => entry.status === 'failed'),
+    place: location !== null,
+  };
+  /** Takes exactly these files out once an answer has carried them: a file added meanwhile is not theirs, and stays. */
+  const releaseNow = useRef<(ids: readonly string[]) => void>(() => undefined);
+  releaseNow.current = ids => {
+    const gone = sharedItems.entries.filter(entry => entry.view !== undefined && ids.includes(entry.view.id));
+    for (const entry of gone) sharedItems.remove(entry);
+    const rest = ids.filter(id => !gone.some(entry => entry.view?.id === id));
+    if (rest.length > 0) shared.changeItems({ remove: rest });
+  };
 
   const appNote = useAppDraftNote(draft, setDraft);
 
@@ -741,6 +760,9 @@ export function Composer({
             ...scope,
             draft: () => draftRef.current,
             holdsMore: () => holdsMore.current,
+            files: () => boxNow.current,
+            mark: (ids, line) => setMarks(then => new Map([...then, ...ids.map(id => [id, line] as const)])),
+            release: ids => releaseNow.current(ids),
             replaceDraft: appNote.around(next => {
               // A quote or an "Add to chat" delivery is a reader who is about to
               // TYPE. Landing them in normal mode would answer their next letter
@@ -1484,7 +1506,9 @@ export function Composer({
       )}
       {sharedItems.entries.length === 0 ? null : (
         <PendingAttachmentStrip
-          entries={sharedItems.entries}
+          entries={sharedItems.entries.map(entry =>
+            entry.view !== undefined && marks.has(entry.view.id) ? { ...entry, mark: marks.get(entry.view.id) } : entry,
+          )}
           onOpen={entry => {
             if (entry.objectUrl) setViewing(entry.localId);
             else sharedItems.open(entry, openLocalFile);

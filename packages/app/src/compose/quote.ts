@@ -72,12 +72,26 @@ export interface ReplaceDraftOptions {
   readonly note?: string;
 }
 
+/** The files and places in a message box: the ready files' ids, whether any is still going up or failed, and whether a place stands there. */
+export interface BoxFiles {
+  readonly ids: readonly string[];
+  readonly pending: boolean;
+  readonly failed: boolean;
+  readonly place: boolean;
+}
+
 /** A mounted composer, addressable by the daemon and ferret it belongs to. */
 export interface ComposerQuoteTarget extends DaemonFerretScope {
   /** The draft the composer currently holds. */
   readonly draft: () => string;
   /** Whether it holds more than words (a file, a place): something only a message carries, never the words of an answer. */
   readonly holdsMore?: () => boolean;
+  /** What the box holds of files and places RIGHT NOW (read at the press, and again after any wait). */
+  readonly files?: () => BoxFiles | undefined;
+  /** Puts a quiet line under these files' chips (nothing is removed: the owner decides). */
+  readonly mark?: (ids: readonly string[], line: string) => void;
+  /** Takes exactly these files (by id) out of the box once the machine has accepted them with an answer; any other file stays. */
+  readonly release?: (ids: readonly string[]) => void;
   /**
    * Replace the draft, then focus and put the caret at the end of it. With `{ focus: false }` the draft changes and NOTHING else
    * does: focus and the caret stay where they were, so a keystroke the person meant for something else never lands here.

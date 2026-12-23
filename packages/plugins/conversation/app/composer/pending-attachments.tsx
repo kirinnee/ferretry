@@ -50,6 +50,8 @@ export interface PendingAttachment {
    * which this one only names.
    */
   readonly size?: number;
+  /** A quiet line under the chip (e.g. that it already went with an earlier answer); the chip stays and the owner decides. */
+  readonly mark?: string;
   /** `false` for a placeholder this device cannot remove: another device's upload still on its way. */
   readonly removable?: false;
 }
@@ -135,6 +137,7 @@ export function PendingAttachmentStrip({
                   )}
                 </span>
               )}
+              {entry.mark === undefined ? null : <span className="block text-muted">{entry.mark}</span>}
               {isImageMime(mime) ? null : (
                 <span className="block truncate text-faint">{attachmentTypeLabel(mime)}</span>
               )}

@@ -28,6 +28,13 @@ interface Box {
   usable: boolean | null;
   focused: number;
   props: Record<string, unknown>;
+  /** A composer that can say what its files are (the newer one); false = it only says whether it holds more than words. */
+  rich: boolean;
+  ready: string[];
+  pending: boolean;
+  failed: boolean;
+  place: boolean;
+  released: (readonly string[])[];
 }
 
 let mounted: Mounted | null = null;
@@ -64,13 +71,29 @@ const open = async (
     world.daemon.children['A1/tabs'] = tabsPage(tabs.map(tab => ({ tab: tab.name, body: tab.body })));
   await before?.(table);
   const daemonId = table.runtime.connection.daemonId;
-  const box: Box = { draft: '', more: false, closed: 0, usable, focused: 0, props: {} };
+  const box: Box = {
+    draft: '',
+    more: false,
+    closed: 0,
+    usable,
+    focused: 0,
+    props: {},
+    rich: false,
+    ready: [],
+    pending: false,
+    failed: false,
+    place: false,
+    released: [],
+  };
   release = registerComposerQuoteTarget({
     daemonId,
     ferretId: FERRET,
     item: 'A1',
     draft: () => box.draft,
     holdsMore: () => box.more,
+    files: () =>
+      box.more ? undefined : { ids: box.ready, pending: box.pending, failed: box.failed, place: box.place },
+    release: ids => void box.released.push(ids),
     replaceDraft: (next, options) => {
       box.draft = next;
       if (options?.focus !== false) box.focused += 1;
@@ -522,6 +545,62 @@ describe('the composer under an open ask', () => {
     await click(choice.root, '[data-recommended]');
     expect(choice.root.querySelector('[data-ask-hint]')?.textContent).toContain('words only');
     expect([...question.posts(), ...choice.posts()]).toEqual([]);
+  });
+
+  describe('files that go WITH the answer', () => {
+    const bodyOf = (post: { body?: unknown } | undefined) => JSON.stringify(post?.body);
+
+    it('one request carries the ids of the ready files; exactly those leave the box once the machine has it', async () => {
+      const choice = await open(CHOICE);
+      choice.box.ready = ['att_a', 'att_b'];
+      await click(choice.root, '[data-recommended]');
+      expect(choice.posts()).toHaveLength(1);
+      expect(bodyOf(choice.posts()[0])).toContain('"attachmentIds":["att_a","att_b"]');
+      expect(choice.box.released).toEqual([['att_a', 'att_b']]);
+    });
+
+    it('a place in the box, a file still going up and a file that failed each stop the answer with a sentence; nothing is sent', async () => {
+      for (const [flag, words] of [
+        ['place', 'words only'],
+        ['pending', 'still going up'],
+        ['failed', 'did not go up'],
+      ] as const) {
+        const choice = await open(CHOICE);
+        choice.box[flag] = true;
+        await click(choice.root, '[data-recommended]');
+        expect(choice.root.querySelector('[data-ask-hint]')?.textContent).toContain(words);
+        expect(choice.posts()).toEqual([]);
+        release?.();
+        await mounted?.unmount();
+      }
+    });
+
+    it('a refused answer keeps every file in the box; a machine that does not know the field says to update it', async () => {
+      const choice = await open(CHOICE);
+      choice.box.ready = ['att_a'];
+      choice.table.world.daemon.answer = { status: 400, code: 'invalid', message: 'unrecognized key attachmentIds' };
+      await click(choice.root, '[data-recommended]');
+      expect(choice.box.released).toEqual([]);
+      expect(choice.root.textContent).toContain('older than this app');
+    });
+
+    it('words and files go in the same press: an answer in words carries the ids too', async () => {
+      const question = await open({ type: 'reply' });
+      question.box.draft = 'Sunday Table';
+      question.box.ready = ['att_a'];
+      await interact(() => (question.box.props.answerForm as () => void)());
+      await spin();
+      expect(bodyOf(question.posts()[0])).toContain('"attachmentIds":["att_a"]');
+      expect(bodyOf(question.posts()[0])).toContain('Sunday Table');
+      expect(question.box.released).toEqual([['att_a']]);
+    });
+
+    it('an answer with no files is exactly as before: no field is added', async () => {
+      const choice = await open(CHOICE);
+      await click(choice.root, '[data-recommended]');
+      expect(bodyOf(choice.posts()[0])).not.toContain('attachmentIds');
+      expect(choice.box.released).toEqual([]);
+    });
   });
 
   it('draws a box of its own for an answer in words when the ferret’s takes none', async () => {
