@@ -52,6 +52,37 @@ Every `add`, backfill and appended CREATE is ONE statement with no comment: a `;
 The backfill must be exactly `UPDATE <table> SET … WHERE rowid IN (SELECT rowid FROM <table> WHERE rowid > ? AND <column> IS NULL ORDER BY rowid LIMIT ?) RETURNING rowid` (first parameter the cursor, second the batch size), matched at both ends: the SET list has no `?` and no WHERE of its own, and `<column>` is one `add` creates. Bounded, resumable, and a row is never updated twice. The table needs a rowid. At open the statement is only compiled (`EXPLAIN`), never run.
 A plain `sqlite` file opened outside worker-db gets no step: a def that carries one is refused there.
 
+## An EDITED statement in a worker-db list (`earlier`)
+
+The list is append-only, so editing one statement (a CHECK list that grew, because a contract list feeds it) makes every
+file built before the edit `damaged`: its stored hash is the old list's. SQLite cannot widen a CHECK, and `add` cannot
+DROP or RENAME, so the format step does not cover it. The one other door is `serveWorkerDb({ …, earlier })`:
+`earlier: [{ list, rebuild }]`.
+
+- `list` is the plugin list the earlier release built files with, **written out** (a literal copy, never derived from the live
+  list: that grows). Its `schemaHash` is the hash such a file carries; pin that hash in the plugin's own test.
+- `rebuild` is the SQLite "create new, copy, drop old, rename, recreate indexes" recipe as statements. They run in ONE
+  transaction **together with the write of the hash of the current list's first `list.length` statements** (what the file now is):
+  a crash leaves the old file whole with its old hash; a second open finds a current prefix hash and does nothing. Every
+  statement appended after `list` is built by the normal tail, so an append made after the rebuild was written is not lost.
+  A file built AFTER the edit already has a current prefix hash and never meets it.
+- It runs **inside the open** (10 s, main thread of the worker only): for a table that stays small (a row per task). A big
+  table needs a format step and a backfill, not this.
+- Any other hash is `damaged` as before, never wiped. That includes a file of a build from before the earlier list (one whose
+  list differs in other ways): it is not covered and stays untouched.
+- The proof is the plugin's test: a file built from `list` with rows in every table opens, keeps every row and takes the new
+  value; a failing `rebuild` leaves it whole; a file of the current list opens untouched. Example: Loops (`LOOPS_EARLIER`,
+  `round_runs` gained `'completed'` in 8fa129e0df; the earlier list is the build at 784048c8f9, written out in
+  `schema-earlier.ts`).
+- A `rebuild` is **trusted**: its statements run as written (a DROP TABLE among them), because plugins are compiled in. The
+  plugin's own tests are the guard, so they must include (1) the fixture test (rows in every table, every nullable column set,
+  the rebuilt file equal to a fresh one) and (2) a wiring test that opens the plugin's REAL worker module on such a file: a
+  worker that forgets `earlier` is the damaged file again, and a unit test that calls `openSchema` directly cannot see it
+  (`earlier-wiring.test.ts`).
+- A later append to the plugin list is safe: the stamped hash is the current list's prefix of `list.length` statements, so the
+  tail builds the appended statement. Never cut or edit `list` to make a test pass: that would mark an old file current
+  without the table.
+
 ## What a step failing looks like
 
 `upgrade_failed`: the file is named (and the line, for a journal), and it is exactly as it was.

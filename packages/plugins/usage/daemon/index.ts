@@ -52,11 +52,11 @@ import { polledDirectoryLimitations } from './lib/performance/fallbacks.ts';
 import { ProfileStackSampling } from './lib/performance/stack-sampling.ts';
 import { effectiveAnalyticsPricing, modelCatalogPricingRates } from './lib/analytics/model-catalog-rates.ts';
 import { AnalyticsIngestionService, type AnalyticsIngestCandidate } from './lib/analytics/ingestion.ts';
-import { type AnalyticsPricingRate, snapshotAnalyticsUsagePricing } from './lib/analytics/pricing.ts';
+import type { AnalyticsPricingRate } from './lib/analytics/pricing.ts';
 import { AnalyticsPricingService } from './lib/analytics/pricing-service.ts';
 import { foldAnalyticsTurns } from './lib/analytics/turn-fold.ts';
 import { BudgetService, type BudgetNotice } from './lib/budget/service.ts';
-import { SpendMeter } from './lib/budget/meter.ts';
+import { SpendMeter, type SpendMeterPorts } from './lib/budget/meter.ts';
 import { budgetAlternative, budgetedLogins } from './lib/budget/state.ts';
 import { budgetNoticeText } from './lib/budget/notice.ts';
 import { serialExecutor, type TurnUsageSource } from './lib/ports.ts';
@@ -224,16 +224,13 @@ export default implementDaemon(manifest, {
     const pauses = new PausesStore(kernel.state);
     const reminderZone = new StateReminderZone(kernel.state, hostTimeZone);
     const told = new ToldStore(kernel.state);
+    // The budget counts what Context's fold counts, read by the same background reader (built just below): one number everywhere.
+    let readSpendCells: SpendMeterPorts['read'] = async () => new Map();
     const meter = new SpendMeter({
       ferrets: async sinceMs => await sessions.metered(sinceMs),
-      turns: async (ferret, sinceIso) => await turnUsage.turns(ferret, sinceIso),
-      pricing: async () => {
-        const rates = await effectiveRates();
-        return usage => {
-          const snapshot = snapshotAnalyticsUsagePricing(usage, rates);
-          return snapshot.kind === 'priced' ? snapshot.equivalentApiCostUsdMicros : undefined;
-        };
-      },
+      read: async ferrets => await readSpendCells(ferrets),
+      history: async ferret => await sessions.history(ferret),
+      archived: sinceMs => sessions.archived(sinceMs),
     });
     let published: Readonly<Record<string, Pause>> = {};
     let pauseRecordDamaged = false;
@@ -545,6 +542,7 @@ export default implementDaemon(manifest, {
       rates: effectiveRates,
       packs: indexedPacks(opened.store),
     });
+    readSpendCells = context.spendCells;
 
     // WHO IS LOOKING: a read of a page is the sign. Only while one was read in the last 90 s are the ferrets it named looked at,
     // and then at most one event per 2.5 s says the figures moved (no ferret id in it). No page open: no look, no event.
