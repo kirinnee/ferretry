@@ -23,5 +23,5 @@ if [ "$UT_COMPILED" = 1 ]; then
   export UT_CBIN=$CB
 fi
 echo "##### FIVE MESSAGES $NAME programs=$([ -n "${UT_CBIN:-}" ] && echo COMPILED || echo source) tree=$KEY sha=$(git -C $UT_TREES/wt-$KEY rev-parse HEAD) sh=$UT_SH"
-cd "$UT_TREES/wt-$KEY" && direnv exec . bun "$HERE/five.ts" "$KEY" "$PROG" 2>&1 | grep -av '^direnv' | cut -c1-500
+cd "$UT_TREES/wt-$KEY" && direnv exec . bun "$HERE/${UT_SCRIPT:-five.ts}" "$KEY" "$PROG" 2>&1 | grep -av '^direnv' | cut -c1-500
 echo "exit ${PIPESTATUS[0]}"
