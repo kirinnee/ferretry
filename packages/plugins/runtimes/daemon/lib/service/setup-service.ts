@@ -96,7 +96,12 @@ import {
   type ImportRecord,
 } from '../account/import.ts';
 import { mergeImport, planImportRefusing, scansRefusing } from '../account/import-plan.ts';
-import { type ComponentWriter, handedText, withoutHookChanges } from '../account/owner-components.ts';
+import {
+  type ComponentWriter,
+  handedText,
+  withoutHookChanges,
+  withoutOriginChanges,
+} from '../account/owner-components.ts';
 import { parseImportRecord } from '../account/import-record.ts';
 import { composeOwned, handOver, type OwnedComponents, recordText, withoutHandedBodies } from './owner-hand-over.ts';
 import { displayNameOf, supportedKinds } from '../harness-kind.ts';
@@ -146,7 +151,7 @@ import { assertMayFileSecrets, reusableSecrets, secretSentences, uniqueByName } 
 import { type ToolInstallOutcome, type ToolInstallPreview, ToolInstallRefusal } from './tool-install.ts';
 import type { ToolInstallProgress } from './tool-install.ts';
 import { setupRefusalCodeOf, toolOutcomeOnWire } from './tool-install-wire.ts';
-import { importLoginEnvs, type LoginEnvPlan, loginEnvPlanOf, tickedEnvOf } from './setup-login-env.ts';
+import { copiedLogin, importLoginEnvs, type LoginEnvPlan, loginEnvPlanOf, tickedEnvOf } from './setup-login-env.ts';
 
 // ── Refusals ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -167,7 +172,12 @@ interface UpdateAnalysis {
     /** `limits.yaml` as the comparison read it, when the controls were sent: where the switches taken are written. */
     readonly limits?: LimitsReading;
   };
+  /** The settings documents the source sent that this machine takes from no copy: they stay there, and the review says so. */
+  readonly settingsStay: readonly CloneSettingsDoc[];
 }
+
+/** Why a settings document of the source is not copied, on a machine that merges none. */
+const SETTINGS_STAY = 'Stays there: these settings are not copied yet. Set them here yourself.';
 
 /** The singleton each settings file is, for judging what a write would loosen. */
 const SETTINGS_KIND = { 'warden.yaml': 'warden', 'learning.yaml': 'learning', 'voice.yaml': 'voice' } as const;
@@ -934,15 +944,22 @@ export class FleetSetupService {
     }
     // The record of what was copied rides this batch, so it can never claim a copy that did not land.
     const { record, unreadable } = await this.#cloneBaseDocument(change, plan, source);
-    const documents = await this.#documents(reading, plan.model, plan.files, record === undefined ? [] : [record]);
+    const { documents, ...handed } = await this.#forOwners(
+      reading,
+      plan.model,
+      plan.files,
+      record === undefined ? [] : [record],
+    );
     const busiest = plan.slots.toSorted((left, right) => right.runtimes.length - left.runtimes.length)[0];
     const reused = plan.logins.filter(login => login.outcome === 'matched').map(login => login.name);
     return {
-      model: plan.model,
+      model: handed.model,
       documents,
       secrets: [],
+      ...handed.fields,
       lines: [
         ...describeClone(plan, bundle, machine, change.names?.source),
+        ...handed.lines,
         ...(unreadable === undefined
           ? []
           : [
@@ -958,7 +975,70 @@ export class FleetSetupService {
               `Sign in once for ${plural(busiest.runtimes.length, 'runtime')}: ${busiest.email ?? busiest.label ?? busiest.id}.`,
             ]),
       ].join(' '),
-      fingerprint: this.#fingerprint(documents, [], record === undefined ? [] : [record.path]),
+      fingerprint: this.#fingerprint(documents, [], record === undefined ? [] : [record.path], [], handed.digests),
+    };
+  }
+
+  /**
+   * A copy's model as its owners take it, the way an import does: Runtimes' own files without the MCP servers, skills and
+   * settings (their plugins are handed those at the apply), the logins it brings as logins to create, and no hook. A
+   * machine with no owner to hand to composes everything itself.
+   */
+  async #forOwners(
+    reading: AccountDocumentReading,
+    next: AccountModel,
+    files: readonly CloneFile[],
+    records: readonly { readonly path: string; readonly content: string }[],
+    removals: readonly string[] = [],
+    touched: readonly string[] = [],
+  ): Promise<{
+    readonly model: AccountModel;
+    readonly documents: readonly FleetDocumentWrite[];
+    readonly fields: Pick<Composed, 'owners' | 'newLogins'>;
+    readonly lines: readonly string[];
+    readonly digests: readonly string[];
+  }> {
+    if (this.deps.components === undefined)
+      return {
+        model: next,
+        documents: await this.#documents(reading, next, files, records, removals),
+        fields: {},
+        lines: [],
+        digests: [],
+      };
+    const before = reading.model;
+    const model = withoutHookChanges(before, withoutOriginChanges(before, next));
+    const hooks = Object.entries(next.components.hooks).filter(([name]) => before.components.hooks[name] === undefined);
+    const hookFiles = new Set(hooks.flatMap(([, hook]) => (hook.file === undefined ? [] : [hook.file])));
+    const carried = files.filter(file => !hookFiles.has(file.path));
+    const written = withoutHandedBodies(carried, before, model, touched);
+    const { documents, owners } = await composeOwned({
+      before,
+      model,
+      enabled: true,
+      assetText: file => carried.find(asset => asset.path === file)?.content,
+      assetFiles: prefix => carried.filter(asset => asset.path.startsWith(prefix)),
+      touched,
+      ...(this.deps.catalog.kits === undefined ? {} : { kits: this.deps.catalog.kits() }),
+      documents: async composed => await this.#documents(reading, composed, written, records, removals),
+    });
+    const newLogins = Object.entries(model.credentials).flatMap(([id, login]) =>
+      before.credentials[id] === undefined ? [copiedLogin(id, login)] : [],
+    );
+    return {
+      model,
+      documents,
+      fields: { newLogins, ...(owners === undefined ? {} : { owners }) },
+      lines:
+        hooks.length === 0
+          ? []
+          : [
+              `Not copied: ${hooks.map(([name]) => `hooks/${name}`).join(', ')} (hooks are not copied yet; add them here by hand).`,
+            ],
+      digests: [
+        ...(owners?.writes ?? []).map(write => this.deps.digest(handedText(write))),
+        ...newLogins.map(login => this.deps.digest(JSON.stringify(login))),
+      ],
     };
   }
 
@@ -971,13 +1051,14 @@ export class FleetSetupService {
         ...reviewCloneUpdate(found.analysis),
         keys: [...(await this.#reviewKeys(request, found))],
       };
-      if (found.settings === undefined) return review;
+      const stay = found.settingsStay.map(path => ({ path, refused: SETTINGS_STAY, keys: [] }));
+      if (found.settings === undefined) return { ...review, settings: stay };
       // A settings file this caller may not write is listed as refused, with the sentence the apply would give.
       const settings = reviewCloneSettings(found.settings.analysis).map(entry => {
         const why = this.#settingsRefusal(governance, entry.path, 'describe');
         return why === undefined ? entry : { path: entry.path, refused: why, keys: [] };
       });
-      return { ...review, settings, fingerprint: this.#reviewFingerprint(found) };
+      return { ...review, settings: [...settings, ...stay], fingerprint: this.#reviewFingerprint(found) };
     } catch (error) {
       if (error instanceof CloneRefusal || error instanceof CloneSourceMismatch) {
         throw new FleetSetupRefusal('fleet_setup_refused', error.message);
@@ -1068,10 +1149,10 @@ export class FleetSetupService {
       roots: { userHome: catalog.layout.userHome, assetsDirectory: catalog.layout.assetsDirectory },
       ...(request.source === undefined ? {} : { sourceDaemon: request.source.daemonId }),
     });
+    const sent = request.settings ?? [];
+    const mergeable = this.deps.configFiles !== undefined && this.deps.configText !== undefined;
     const settings =
-      request.settings === undefined || request.settings.length === 0
-        ? undefined
-        : await this.#analyseSettings(request.settings, reading.model, base?.settings);
+      sent.length === 0 || !mergeable ? undefined : await this.#analyseSettings(sent, reading.model, base?.settings);
     return {
       analysis,
       bundle,
@@ -1079,6 +1160,7 @@ export class FleetSetupService {
       source,
       record,
       known: base !== undefined,
+      settingsStay: mergeable ? [] : sent.map(document => document.path),
       ...(settings === undefined ? {} : { settings }),
     };
   }
@@ -1263,24 +1345,32 @@ export class FleetSetupService {
             ),
           };
     const removals = plan.removals.map(file => this.#removableAsset(file));
-    const documents = await this.#documents(
+    const { documents, ...handed } = await this.#forOwners(
       reading,
       nextModel,
       plan.files,
       record === undefined ? [] : [record],
       removals,
+      plan.done.taken,
     );
     const sourceName = change.names?.source ?? found.bundle.machine;
     const settingsWords = this.#settingsLines(settingsPlan, found.machine, caller?.governance?.governed !== false);
     return {
-      model: nextModel,
+      model: handed.model,
       documents,
       secrets: [],
-      lines: [...describeCloneUpdate(plan, found.machine, sourceName), ...settingsWords],
+      ...handed.fields,
+      lines: [...describeCloneUpdate(plan, found.machine, sourceName), ...handed.lines, ...settingsWords],
       summary: `Updated ${found.machine} from ${sourceName}: ${plural(plan.done.taken.length, 'item')} updated, ${plural(plan.done.added.length, 'item')} added, ${plural(plan.done.removed.length, 'item')} removed${
         settingsPlan.done.taken.length === 0 ? '' : `, ${plural(settingsPlan.done.taken.length, 'setting')} taken`
       }.`,
-      fingerprint: this.#fingerprint(documents, [], record === undefined ? [] : [record.path], configWrites),
+      fingerprint: this.#fingerprint(
+        documents,
+        [],
+        record === undefined ? [] : [record.path],
+        configWrites,
+        handed.digests,
+      ),
       configWrites,
     };
   }

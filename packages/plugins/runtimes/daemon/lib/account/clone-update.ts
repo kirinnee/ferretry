@@ -54,6 +54,7 @@ import {
   type CloneReviewItem,
   type CloneReviewKind,
   type CloneReviewLogin,
+  labelTaken,
 } from '../../../contract/index.ts';
 import { cloneItemDigest } from '../clone-digest.ts';
 import { matchCloneSignIn } from '../clone-logins.ts';
@@ -1464,8 +1465,15 @@ export function planCloneUpdate(analysis: CloneAnalysis, choices: CloneUpdateCho
       // Switched off, and who typed the name, are this machine's own say: a take keeps both, an add never copies disabled.
       const disabled = choice === 'take' ? target.runtimes[name]?.disabled : undefined;
       const namedByOwner = choice === 'take' ? target.runtimes[name]?.namedByOwner : theirRuntime.namedByOwner;
-      // The name shown is this machine's own say, and two runtimes never show one name: a take keeps it, an add has none.
-      const label = choice === 'take' ? target.runtimes[name]?.label : undefined;
+      // The name shown is this machine's own say, and two runtimes never show one name: a take keeps it, an add brings a free one.
+      const shownHere = Object.values(runtimes).map(runtime => runtime.label);
+      const theirLabel = theirRuntime.label;
+      const label =
+        choice === 'take'
+          ? target.runtimes[name]?.label
+          : theirLabel !== undefined && !labelTaken(shownHere, theirLabel)
+            ? theirLabel
+            : undefined;
       runtimes[name] = {
         credential,
         profile: profile.slice('profile/'.length),

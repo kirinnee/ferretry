@@ -310,7 +310,7 @@ export function CopySettings({
   }
 
   if (phase.kind === 'review') {
-    const { review, request, source, leftOut } = phase;
+    const { bundle, review, request, source, leftOut } = phase;
     const counts = outcomeCounts(review);
     const running = runnableRefs(review);
     const updating = review.mode === 'update' && mode === 'update';
@@ -401,6 +401,15 @@ export function CopySettings({
             {review.keys.map(key => (
               <span key={key.name} className="block [overflow-wrap:anywhere]" data-copy-key={key.name}>
                 <span className="font-mono">{key.name}</span>: {withCode(keyOutcomeSentence(key.outcome, source.name))}
+              </span>
+            ))}
+          </SetupNote>
+        )}
+        {bundle.notCopied.length === 0 ? null : (
+          <SetupNote tone="warn" name="copy-stays" title={`Stays on ${source.name}`}>
+            {bundle.notCopied.map(entry => (
+              <span key={entry.path} className="block [overflow-wrap:anywhere]" data-copy-stays={entry.path}>
+                {entry.path}: {entry.reason}.
               </span>
             ))}
           </SetupNote>

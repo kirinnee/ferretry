@@ -31,6 +31,7 @@
  * Pure: a model and documents in, a plan out. Reading the source's files and writing the target's
  * are the setup service's.
  */
+import { isDeepStrictEqual } from 'node:util';
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import {
   CLONE_BUNDLE_FORMAT,
@@ -38,6 +39,7 @@ import {
   CloneBundleSchema,
   type CloneCredential,
   type CloneFile,
+  labelTaken,
 } from '../../../contract/index.ts';
 import { type CloneAgentRuntime, suggestCloneDefault } from '../clone-default.ts';
 import { type CloneLoginTarget, planCloneLogins } from '../clone-logins.ts';
@@ -60,6 +62,8 @@ import {
   movedFile,
   movedFolder,
   movedUnderFolder,
+  carriesDocuments,
+  sameApartFromOrigin,
   referencedFiles,
 } from './clone-parts.ts';
 import { displayNameOf } from '../harness-kind.ts';
@@ -491,6 +495,12 @@ export function planClone(target: AccountModel, offered: CloneBundle, options: C
   const contents = new Map(bundle.files.map(file => [file.path, file.content]));
   for (const kind of COMPONENT_KINDS) {
     for (const [name, value] of Object.entries(source.components[kind]) as [string, Record<string, unknown>][]) {
+      // What this machine already has under that name, word for word, is used as it is (Ferretry's own built-in parts are on every
+      // machine): a second copy of it would only be a `-2` nobody asked for.
+      if (!carriesDocuments(value) && sameApartFromOrigin(components[kind][name], value)) {
+        componentNames.set(`${kind}/${name}`, `${kind}/${name}`);
+        continue;
+      }
       const free = freeName(name, candidate => components[kind][candidate] !== undefined);
       if (free !== name) renamed.push({ what: 'component', from: `${kind}/${name}`, to: `${kind}/${free}` });
       componentNames.set(`${kind}/${name}`, `${kind}/${free}`);
@@ -523,13 +533,24 @@ export function planClone(target: AccountModel, offered: CloneBundle, options: C
   const profileNames = new Map<string, string>();
   const profiles: Record<string, LayeredProfile> = { ...base.profiles };
   const chosenProfiles = new Set<string>();
-  for (const name of Object.keys(source.profiles)) {
+  const reused = new Set<string>();
+  for (const [name, profile] of Object.entries(source.profiles)) {
+    // The same profile over the same parts is used as it is, like a part that is here already.
+    const here = profiles[name];
+    const layers = profile.layers.map(layer => componentNames.get(layer));
+    if (here !== undefined && here.compactAt === profile.compactAt && isDeepStrictEqual([...here.layers], layers)) {
+      chosenProfiles.add(name);
+      profileNames.set(name, name);
+      reused.add(name);
+      continue;
+    }
     const free = freeName(name, candidate => profiles[candidate] !== undefined || chosenProfiles.has(candidate));
     chosenProfiles.add(free);
     if (free !== name) renamed.push({ what: 'profile', from: name, to: free });
     profileNames.set(name, free);
   }
   for (const [name, profile] of Object.entries(source.profiles)) {
+    if (reused.has(name)) continue;
     profiles[profileNames.get(name) as string] = {
       layers: profile.layers.map(layer => {
         const reference = parseLayerReference(layer);
@@ -557,6 +578,14 @@ export function planClone(target: AccountModel, offered: CloneBundle, options: C
       ...(runtime.harness === undefined ? {} : { harness: runtime.harness }),
       ...(runtime.compactAt === undefined ? {} : { compactAt: runtime.compactAt }),
       ...(runtime.namedByOwner === undefined ? {} : { namedByOwner: true }),
+      // The given name comes along where it is free: two runtimes never show one name.
+      ...(runtime.label === undefined ||
+      labelTaken(
+        Object.values(runtimes).map(other => other.label),
+        runtime.label,
+      )
+        ? {}
+        : { label: runtime.label }),
       ...keyed(`runtime/${name}`),
     };
     loginRuntimes.set(runtime.credential, [...(loginRuntimes.get(runtime.credential) ?? []), free]);

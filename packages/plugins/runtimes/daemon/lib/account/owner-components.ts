@@ -14,6 +14,7 @@
 import { harnessKeyOfKind, unsupportedHarnessSentence } from '../harness-kind.ts';
 import type { HarnessKind } from '../manifest.ts';
 import { parseSettings, settingsFormatOf, type SettingsKits } from '../settings.ts';
+import { sameApartFromOrigin } from './clone-parts.ts';
 import { foreignComponentRefs } from './runtimes-edits.ts';
 import type { AccountModel, LayerReferenceText } from './schema.ts';
 
@@ -223,6 +224,31 @@ export function withoutHookChanges(before: AccountModel, next: AccountModel): Ac
       ]),
     ),
   };
+}
+
+/**
+ * `next` with every component that differs from `before` only in where it was copied from as `before` had it: a link is
+ * no reason to write another plugin's file, nor to put a built-in part on disk.
+ */
+export function withoutOriginChanges(before: AccountModel, next: AccountModel): AccountModel {
+  const components = Object.fromEntries(
+    Object.entries(next.components).map(([kind, entries]) => {
+      const had = before.components[kind as keyof AccountModel['components']] as Record<
+        string,
+        Record<string, unknown>
+      >;
+      return [
+        kind,
+        Object.fromEntries(
+          Object.entries(entries as Record<string, Record<string, unknown>>).map(([name, value]) => [
+            name,
+            sameApartFromOrigin(had[name], value) ? had[name] : value,
+          ]),
+        ),
+      ];
+    }),
+  );
+  return { ...next, components: components as unknown as AccountModel['components'] };
 }
 
 /** The references of the components an owner writes (the same set {@link ownerWrites} answers, without their documents). */

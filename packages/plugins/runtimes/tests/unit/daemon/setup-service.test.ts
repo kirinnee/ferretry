@@ -2043,7 +2043,9 @@ describe('the clone.import executor in update mode', () => {
     await w.service.executors.clone.execute(change);
 
     // Assert
-    should(configTextOf(w.applied[0]?.documents ?? [])).not.containEql('claude-you');
+    const written = (w.applied[0]?.documents ?? []).filter(document => document.path.endsWith('model.yaml'));
+    for (const document of written)
+      should(modelOfWrites([document]).credentials).deepEqual(w.state.reading.model.credentials);
     should([...w.secrets]).deepEqual([['NOTES_TOKEN', 'ghp_do_not_touch']]);
   });
 
@@ -2850,18 +2852,21 @@ intervalMinutes: 5
     should(own.writes).deepEqual([]);
   });
 
-  it('should refuse the settings files, writing nothing, when this machine has the files but no way to read them', async () => {
+  it('should leave the settings files on the source, writing nothing, when this machine has no way to read them', async () => {
     const own = files({ 'warden.yaml': WARDEN });
     const w = await copied(own, { configText: undefined });
     const bundle = await sourceAt();
     const settings = [{ path: 'warden.yaml' as const, text: withInterval(WARDEN, 10) }];
 
-    const refusal = await thrown(w.service.reviewClone({ bundle, settings }, REMOTE));
+    const review = await w.service.reviewClone({ bundle, settings }, REMOTE);
 
-    should(refusal).be.instanceOf(FleetSetupRefusal);
-    should((refusal as FleetSetupRefusal).message).equal(
-      'This machine cannot merge settings documents yet. Leave them out and copy the rest.',
-    );
+    should(review.settings).deepEqual([
+      {
+        path: 'warden.yaml',
+        refused: 'Stays there: these settings are not copied yet. Set them here yourself.',
+        keys: [],
+      },
+    ]);
     should(own.writes).deepEqual([]);
   });
 
@@ -3182,15 +3187,22 @@ intervalMinutes: 5
     should(written).containEql('permissions');
   });
 
-  it('should refuse a settings file when this machine cannot merge settings, naming the file', async () => {
+  it('should copy the rest and name each settings document as staying, when this machine merges none', async () => {
     const w = world();
     w.state.reading = configReading(SET_UP_MODEL(), 'r');
     const bundle = await sourceAt();
-    const refusal = await setupRefusal(
-      w.service.reviewClone({ bundle: bundle as never, settings: [{ path: 'warden.yaml', text: WARDEN }] }),
-      'fleet_setup_refused',
-    );
-    should(refusal.message).containEql('warden.yaml');
+    const review = await w.service.reviewClone({
+      bundle: bundle as never,
+      settings: [
+        { path: 'warden.yaml', text: WARDEN },
+        { path: 'controls', text: '{}' },
+      ],
+    });
+    should(review.settings.map(entry => [entry.path, entry.refused !== undefined, entry.keys.length])).deepEqual([
+      ['warden.yaml', true, 0],
+      ['controls', true, 0],
+    ]);
+    should(review.items.length).be.above(0);
   });
 
   describe('a write that fails between the review and the write', () => {

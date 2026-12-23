@@ -3,6 +3,7 @@
  * creating the logins an import plans (through Logins' own change port), and adding each imported harness's own `env` to the
  * login the apply selected or created (through Logins' env-import port). Names and words only: never a value.
  */
+import type { AccountModel } from '../account/schema.ts';
 import type { LoginEnvImportApi, LoginEnvImportOutcome } from '@ferretry/plugin-logins/contract';
 import { displayNameOf } from '../harness-kind.ts';
 import type { ImportedLoginEnv } from '../account/import.ts';
@@ -19,6 +20,30 @@ interface PlannedLogin {
   readonly id: string;
   readonly harness: HarnessKind;
   readonly store: string;
+  /** What a copy brings with a login (an import names none of it): its shown name, and what a key login is made from. */
+  readonly label?: string;
+  readonly preset?: string;
+  readonly env?: Readonly<Record<string, string>>;
+  readonly cloudCredential?: string;
+}
+
+/**
+ * A login a copy brings, as Logins is asked to make it: an empty slot to sign in to, or a key login with its variables (a
+ * secret stays the `${secret:NAME}` it is). A preset writes each tool's own half itself; without one the variables of the
+ * login's own tool go along.
+ */
+export function copiedLogin(id: string, login: AccountModel['credentials'][string]): PlannedLogin {
+  const own = login.preset === undefined ? login[login.harness]?.env : undefined;
+  const env = { ...login.env, ...own };
+  return {
+    id,
+    harness: login.harness,
+    store: login.store,
+    ...(login.label === undefined ? {} : { label: login.label }),
+    ...(login.preset === undefined ? {} : { preset: login.preset }),
+    ...(Object.keys(env).length === 0 ? {} : { env }),
+    ...(login.cloudCredential === undefined ? {} : { cloudCredential: login.cloudCredential }),
+  };
 }
 
 /** What the apply holds that these steps read: the plan's logins, its envs, the secrets it filed, the ones it reused and the ticked names. */
@@ -82,6 +107,10 @@ export async function createLogins(
         id: login.id,
         harness: harnessKey(login.harness),
         store: login.store as 'host' | 'ferretry' | 'environment',
+        ...(login.label === undefined ? {} : { label: login.label }),
+        ...(login.preset === undefined ? {} : { preset: login.preset }),
+        ...(login.env === undefined ? {} : { env: login.env }),
+        ...(login.cloudCredential === undefined ? {} : { cloudCredential: login.cloudCredential }),
       });
     } catch (error) {
       throw refused(error);
