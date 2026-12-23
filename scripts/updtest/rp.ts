@@ -159,12 +159,13 @@ if (ROWS.includes('r1')) {
   out(`  S1 one turn: reply in the chat: ${transcript(id).includes('SYNTHETIC-REPLY')}; reports that reached the daemon: ${JSON.stringify(await arrived(id))}`);
   out(`  tools the model was offered: ${[...toolNames].join(', ').slice(0, 200)}`);
   // permission question
+  { const cur = await call('GET', '/v1/config/file?path=harness-codex.yaml'); const put = await call('PUT', '/v1/config/file', { path: 'harness-codex.yaml', text: 'permissionMode: auto\n', etag: cur.json?.etag ?? '' }); out(`  permissionMode auto: HTTP ${put.status}`); await call('POST', '/v1/config/confirm', {}).catch(() => undefined); }
   const id2 = await startCodex('R1-perm', 'PERM please');
   await sleep(26_000);
   const pp = paneText();
   out(`  S2 model calls that asked for a permission: ${modelLog.filter(m => m.kind === 'perm').length}`);
   out(`  S2 permission: pane ${/Would you like to run|Yes, proceed|approve|Allow/i.test(pp) ? 'shows a question' : 'shows NO question'}; ${homeInPane(id2)}; reports that reached the daemon: ${JSON.stringify(await arrived(id2))}`);
-  out(`  pane (last 12 lines): ${pp.split('\n').slice(-12).join(' | ').replace(/\s+/g, ' ').slice(0, 500)}`);
+  out(`  S2 panes: ${pp.split('=====').map(x => x.trim().split('\n').slice(-7).join(' / ').replace(/\s+/g, ' ').slice(0, 260)).join(' ## ')}`);
   // compaction
   const id3 = await startCodex('R1-compact', 'hi');
   for (let i = 0; i < 40 && !transcript(id3).includes('SYNTHETIC-REPLY'); i++) await sleep(1000);
