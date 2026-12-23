@@ -214,6 +214,20 @@ describe('ScratchCollector', () => {
     }
   });
 
+  test('keeps a folder that sits behind a link, or is one: the recorded path is not where its files are', async () => {
+    const behind = world();
+    behind.stopped('s', `${ROOT}/ln/packages/app`);
+    behind.folders.link(`${ROOT}/ln`).dir(`${ROOT}/ln/packages/app`).file(`${ROOT}/ln/packages/app/new.ts`, 4);
+    expect(await behind.collector.sweep(true)).toEqual({ ferrets: 0, bytes: 0, failures: 0 });
+    expect(behind.folders.removed).toEqual([]);
+
+    const itself = world();
+    itself.stopped('s', `${ROOT}/ln`);
+    itself.folders.link(`${ROOT}/ln`).file(`${ROOT}/ln/new.ts`, 4);
+    expect(await itself.collector.sweep(true)).toEqual({ ferrets: 0, bytes: 0, failures: 0 });
+    expect(itself.folders.removed).toEqual([]);
+  });
+
   test('a folder with no repository above or around it is still reclaimed, forced or not', async () => {
     const { folders, collector, stopped } = world();
     stopped('f', `${ROOT}/p/q`);

@@ -1,7 +1,7 @@
 /** The scratch sweep over a real git worktree and a real kernel root: what a person would lose is asserted, not printed. */
 import { describe, expect, test } from 'bun:test';
 import { existsSync, realpathSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { nodeFs } from '../../../../core/kernel/host/adapters/node-fs.ts';
@@ -66,6 +66,24 @@ describe('the scratch sweep over a real worktree', () => {
   test('the same holds when no ferret is live at the worktree root', async () => {
     const w = await world();
     w.stopped('helper', `${w.wt}/packages/app`);
+    await w.make().sweep(true);
+    expect(existsSync(`${w.wt}/packages/app/new.ts`)).toBe(true);
+    expect(existsSync(`${w.wt}/packages/app/index.ts`)).toBe(true);
+  });
+
+  test('a ferret started through a link under the root that points into a worktree keeps the untracked file', async () => {
+    const w = await world();
+    await symlink(w.wt, `${w.top}/home-worktrees/ln`);
+    w.stopped('helper', `${w.top}/home-worktrees/ln/packages/app`);
+    await w.make().sweep(true);
+    expect(existsSync(`${w.wt}/packages/app/new.ts`)).toBe(true);
+    expect(existsSync(`${w.wt}/packages/app/index.ts`)).toBe(true);
+  });
+
+  test('a ferret whose folder is itself a link under the root into a worktree subfolder keeps the files', async () => {
+    const w = await world();
+    await symlink(`${w.wt}/packages/app`, `${w.top}/home-worktrees/ln-app`);
+    w.stopped('helper', `${w.top}/home-worktrees/ln-app`);
     await w.make().sweep(true);
     expect(existsSync(`${w.wt}/packages/app/new.ts`)).toBe(true);
     expect(existsSync(`${w.wt}/packages/app/index.ts`)).toBe(true);

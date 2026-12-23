@@ -122,15 +122,18 @@ export class ScratchCollector {
 
   /**
    * True when any parent folder, up to (not including) the scratch root, holds a `.git` (file or folder) or a bare
-   * repository, or cannot be read: a folder inside a checkout is that checkout's own files, never scratch.
+   * repository, or cannot be read: a folder inside a checkout is that checkout's own files, never scratch. A folder
+   * that is itself a link, or sits behind one, is kept too: the path a ferret was started with is not where its files
+   * are, so the walk above it would be reading the wrong folders.
    */
   private async insideRepository(folder: FencedPath, root: Result<FencedPath, FolderRefusal>): Promise<boolean> {
     const { worktrees } = this.ports;
     if (!root.ok) return true;
+    if (await this.isLinkOrUnreadable(folder)) return true;
     let parent = dirname(folder);
     while (parent !== root.value && parent.length > root.value.length && parent !== dirname(parent)) {
       const resolved = worktrees.resolve(parent);
-      if (!resolved.ok) return true;
+      if (!resolved.ok || (await this.isLinkOrUnreadable(resolved.value))) return true;
       try {
         if (holdsRepository(await worktrees.list(resolved.value))) return true;
       } catch {
@@ -139,6 +142,16 @@ export class ScratchCollector {
       parent = dirname(parent);
     }
     return parent !== root.value;
+  }
+
+  /** What is AT this name is a link, or cannot be looked at (the leaf is never followed; a name that is not there fails the listing instead). */
+  private async isLinkOrUnreadable(path: FencedPath): Promise<boolean> {
+    try {
+      const info = await this.ports.worktrees.lstat(path);
+      return info?.kind === 'symlink';
+    } catch {
+      return true;
+    }
   }
 
   /** The act's last check: no repository above, and no ferret that works in, above or below this folder. */
