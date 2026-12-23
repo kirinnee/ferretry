@@ -110,6 +110,38 @@ describe('the live ferret list', () => {
     expect(line.textContent).toBe('a,c');
   });
 
+  it('an answer that was out while a change was heard says one more read follows it', async () => {
+    const answers: ((rows: unknown) => void)[] = [];
+    let heard: (change: unknown) => void = () => undefined;
+    const client = {
+      call: () => new Promise(resolve => void answers.push(resolve)),
+      subscribe: (_event: unknown, run: (change: unknown) => void) => {
+        heard = run;
+        return () => undefined;
+      },
+    } as never;
+    const seen: unknown[] = [];
+    function Reads() {
+      const { read } = usePolledList(client, true);
+      seen.push(read.kind === 'ready' ? (read.behind ?? 'sure') : read.kind);
+      return null;
+    }
+    const view = await mount(<Reads />);
+    try {
+      await settle();
+      heard({ ferret: 'first' });
+      answers[0]?.([]);
+      await settle();
+      expect(seen.at(-1)).toBe(true);
+      expect(answers).toHaveLength(2);
+      answers[1]?.([]);
+      await settle();
+      expect(seen.at(-1)).toBe('sure');
+    } finally {
+      await view.unmount();
+    }
+  });
+
   it('a failed re-read keeps the rows and says they may be stale; the next good read clears it', async () => {
     const daemon = listDaemon([ferretSummary('a')]);
     const line = await probe(daemon);
