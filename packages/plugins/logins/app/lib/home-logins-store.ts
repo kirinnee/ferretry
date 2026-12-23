@@ -53,7 +53,7 @@ export class HomeLogins {
   constructor(
     private readonly client: HomeLoginsClient,
     environment: ListRefreshEnvironment = browserListRefreshEnvironment,
-    private readonly doc: HomeLoginsDocument | undefined = typeof document === 'undefined' ? undefined : document,
+    private readonly doc: HomeLoginsDocument = document,
   ) {
     this.#refresh = new ListRefresh(() => this.#load(), environment, HOME_LOGINS_MIN_MS);
   }
@@ -99,12 +99,10 @@ export class HomeLogins {
     const stops = [
       this.client.subscribe?.(LoginChanged, again),
       this.client.subscribe?.(LoginSignedIn, again),
-      this.doc === undefined
-        ? undefined
-        : whenBackOnScreen(this.doc)(() => {
-            if (!answeredNow(this.#lastOkAt, Date.now())) this.#doubt();
-            again();
-          }),
+      whenBackOnScreen(this.doc)(() => {
+        if (!answeredNow(this.#lastOkAt, Date.now())) this.#doubt();
+        again();
+      }),
     ];
     this.#stops = stops.filter((stop): stop is () => void => stop !== undefined);
   }

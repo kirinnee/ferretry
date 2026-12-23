@@ -125,6 +125,30 @@ describe('the logins panels when the computer comes back', () => {
     await view.unmount();
   });
 
+  it('share one read on the real page, where nobody hands them a store', async () => {
+    let reads = 0;
+    const client = {
+      call: async () => {
+        reads += 1;
+        return loginList(login({ id: 'a' }));
+      },
+    } as never;
+    const view = await mount(
+      <WithViewPlace place={place(true)}>
+        <NeedsBoard>
+          <HomeLeftPanel client={client} />
+          <HomeSignedOutPanel client={client} />
+          <HomePausedPanel client={client} />
+          <Count />
+        </NeedsBoard>
+      </WithViewPlace>,
+    );
+    await settle();
+    expect(reads).toBe(1);
+    expect(view.container.querySelector('[data-count]')?.textContent).toBe('0|');
+    await view.unmount();
+  });
+
   it('read nothing when the feed stays up', async () => {
     const p = page();
     p.state.broken = false;
