@@ -254,13 +254,16 @@ export function VoiceModeSettings({
   talk,
   hear,
   readWaitMs = VOICE_READ_WAIT_MS,
-  online = true,
+  away = false,
+  backSignal = 0,
 }: {
   readonly connection: DaemonConnection;
   /** How long the first read may take before the page says the machine did not answer (a suite shortens it). */
   readonly readWaitMs?: number | undefined;
-  /** Whether the machine counts as online. While it does not, no loader turns and no wait runs out: the line over the page says why, and the page reads again by itself when this turns true. */
-  readonly online?: boolean | undefined;
+  /** The machine is away (the page's own line says so): no loader turns, no wait runs out, and no Try again stands beside that line's way out. */
+  readonly away?: boolean | undefined;
+  /** Goes up on each step from away to back: what was read stays and is read again behind it; nothing read yet starts over. */
+  readonly backSignal?: number | undefined;
   readonly createClient?: VoiceEngineClientFactory | undefined;
   /** A suite's own socket and microphone for Talk to test; the page uses the shell's client and the real microphone. */
   readonly talk?: Pick<TalkToTestProps, 'client' | 'createMic' | 'limitMs'> | undefined;
@@ -276,6 +279,8 @@ export function VoiceModeSettings({
   const [attempt, setAttempt] = useState(0);
   const reply = useReplyVoice(client);
   const source = useReplyVoiceSource(client);
+  const awayNow = useRef(away);
+  awayNow.current = away;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is only the key of Try again: a new number reads the machine once more.
   useEffect(() => {
@@ -284,11 +289,9 @@ export function VoiceModeSettings({
     setView(null);
     setError(null);
     // A machine that is away never answers: the wait ends in a sentence and a way to ask again, never in a wheel that turns for ever.
-    const giveUp = online
-      ? setTimeout(() => {
-          if (current) setError(NO_ANSWER_WORDS);
-        }, readWaitMs)
-      : undefined;
+    const giveUp = setTimeout(() => {
+      if (current && !awayNow.current) setError(NO_ANSWER_WORDS);
+    }, readWaitMs);
     void createClient(connection)
       .then(async next => {
         const read = await readVoiceEngine(next);
@@ -307,7 +310,17 @@ export function VoiceModeSettings({
       current = false;
       clearTimeout(giveUp);
     };
-  }, [connection, createClient, attempt, readWaitMs, online]);
+  }, [connection, createClient, attempt, readWaitMs]);
+
+  // The machine is back after being away: what was read stays on screen and is read again BEHIND it (a failed re-read leaves it);
+  // nothing read yet starts over under the loader.
+  const seenBack = useRef(backSignal);
+  useEffect(() => {
+    if (backSignal === seenBack.current) return;
+    seenBack.current = backSignal;
+    if (client === null || view === null) setAttempt(n => n + 1);
+    else void readVoiceEngine(client).then(setView, () => undefined);
+  }, [backSignal, client, view]);
 
   // Talk's "Open voice settings" lands here with the row's id in the address: the row is drawn once the machine answered, then focused.
   const drawn = view !== null || error !== null;
@@ -352,7 +365,7 @@ export function VoiceModeSettings({
     [client],
   );
 
-  if (view === null) return <VoiceModeUnread error={error} online={online} onRetry={() => setAttempt(n => n + 1)} />;
+  if (view === null) return <VoiceModeUnread error={error} away={away} onRetry={() => setAttempt(n => n + 1)} />;
   return (
     <VoiceModePanel
       view={view}
