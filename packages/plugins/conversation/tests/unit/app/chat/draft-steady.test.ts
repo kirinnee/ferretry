@@ -261,11 +261,37 @@ describe('a late reading of the screen that brings a shown reply once more, as t
     expect(draw([question, said(2, long), said(3, 'Done.')], over, T0 + 5_000)).toEqual(landed);
   });
 
+  test('is not drawn when it comes in the same look as both replies, longer than the live text was', () => {
+    const draw = reader();
+    draw([question], { ...blockA, text: long.slice(0, 20) });
+    expect(draw([question, said(2, long), said(3, 'Done.')], stale, T0 + 100)).toEqual(landed);
+  });
+
+  test('and the reply that then takes its place in the stream stays while its message is late', () => {
+    const draw = reader();
+    draw([question], blockA);
+    draw([question, said(2, long)], { ...stale, after: v(2) }, T0 + 100);
+    const real: HeldDraft = { id: 't:2', turn: 't', text: 'Now the logs of the daemon.', after: v(3) };
+    draw([question, said(2, long)], real, T0 + 200);
+    const next: HeldDraft = { id: 't:3', turn: 't', text: 'And one more', after: v(3) };
+    expect(draw([question, said(2, long), said(3, 'Done.')], next, T0 + 300)).toEqual([
+      ...landed,
+      'assistant: Now the logs of the daemon.',
+      'assistant: And one more',
+    ]);
+  });
+
   test('is not drawn beside the live text whose message is still on its way', () => {
     const draw = reader();
     draw([question], blockA);
     const once = ['user: Look at the workspace', `assistant: ${early}`];
     expect(draw([question], { ...stale, id: 't:1', after: v(1) }, T0 + 100)).toEqual(once);
+    const longer = reader();
+    longer([question], { ...blockA, text: early.slice(0, 40) });
+    expect(longer([question], { ...stale, id: 't:1', after: v(1), text: early.slice(0, 46) }, T0 + 100)).toEqual([
+      'user: Look at the workspace',
+      `assistant: ${early.slice(0, 40)}`,
+    ]);
     expect(draw([question, said(2, long)], { ...stale, id: 't:1', after: v(1) }, T0 + 200)).toEqual(landed.slice(0, 2));
   });
 

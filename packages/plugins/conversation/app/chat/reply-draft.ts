@@ -46,6 +46,9 @@ export const DRAFT_LINGER_MS = 10_000;
 /** How many characters of the draft's start the covering message must match (after normalising). */
 export const COVER_PREFIX_CHARS = 60;
 
+/** Two drafts of one turn that share this many normalised characters from the start are one reply, read twice. */
+const SAME_REPLY_CHARS = 20;
+
 /** The row id of a draft, and the `speechId` its covering message carries. */
 export const draftRowId = (draftId: string): string => `draft:${draftId}`;
 
@@ -146,8 +149,12 @@ const repeatsShownReply = (
   for (const [earlier, held] of memory) {
     if (earlier === id) return false;
     if (held.turn === undefined || held.turn !== note.turn) continue;
-    const shown = held.text ?? entries.find(entry => entry.id === held.covering)?.text;
-    if (shown !== undefined && says(shown)) return true;
+    // The message, once it is here: the draft it covered can be shorter than the words that come again.
+    const message = entries.find(entry => entry.id === held.covering)?.text;
+    if (says(message ?? held.text ?? '')) return true;
+    // Until then the words that come again can be a little longer than the draft that waits.
+    const waiting = message === undefined ? normalizeForCover(held.text ?? '').slice(0, COVER_PREFIX_CHARS) : '';
+    if (waiting.length >= SAME_REPLY_CHARS && words.startsWith(waiting)) return true;
   }
   return false;
 };
@@ -433,7 +440,8 @@ export const withDraft = (
     note = {
       before: known.before,
       ...(known.seen === undefined || coveringId !== undefined ? {} : { seen: known.seen }),
-      ...(known.after === undefined ? {} : { after: known.after }),
+      // The newest: a late reading of the screen can have used this id before the reply that now has it.
+      ...((draft.after ?? known.after) === undefined ? {} : { after: draft.after ?? known.after }),
       ...(draft.turn === undefined ? {} : { turn: draft.turn }),
       ...(coveringId === undefined ? { text: draft.text } : {}),
       ...(known.sendId === undefined ? {} : { sendId: known.sendId }),
