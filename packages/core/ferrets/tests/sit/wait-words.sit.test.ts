@@ -43,8 +43,9 @@ beforeAll(async () => {
               runner: 'tmux',
               folder,
               state: 'stopped',
-              // The done-stop landed and its finishedAt write did not: a helper's own `signal done` finishes it (a pane cannot be
-              // started here, and a record with no pane is ended at boot). The others were stopped by a person.
+              // LIMIT: nothing here is alive. No pane or harness can start in this rig, and a record that says "working" with no pane
+              // is ended at boot. So each helper is one whose done-stop landed but whose finishedAt did not, which its own
+              // `fy signal done` then finishes; a helper really started by `fy new` is proved by another run.
               cause: { kind: id.startsWith('kid-') && id !== 'kid-2' ? 'completed' : 'stopped' },
               createdAt: AT,
               stateAt: AT,
