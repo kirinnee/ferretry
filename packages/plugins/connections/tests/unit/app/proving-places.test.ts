@@ -6,6 +6,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import type { BrowserSocket, RelayCarrierSocket } from '../../../app/adapters/browser-relay-dial.ts';
 import {
   PLACE_HELD_MS,
+  PLACE_WAIT_MAX_MS,
   PROVING_AT_ONCE,
   ProvingPlaces,
   REFUSED_REDIAL_MS,
@@ -65,7 +66,7 @@ describe('the places of one address', () => {
     expect(dialled.length).toBe(4);
   });
 
-  test('a socket that ends, or is closed here, passes its place on; one given up while it waited is never dialled', () => {
+  test('a socket that ends, or is closed here, passes its place on; one given up while it waited is never dialled', async () => {
     const { dialled, dial } = gate();
     const [first, second, third] = [dial(), dial(), dial()];
     dial();
@@ -75,11 +76,14 @@ describe('the places of one address', () => {
     expect(dialled.length).toBe(3);
     dial();
     second?.socket.close();
+    // Not in the same turn: a page that closes all its sessions must not dial the next one just before it is closed too.
+    expect(dialled.length).toBe(3);
+    await Promise.resolve();
     expect(dialled.length).toBe(4);
     expect(third?.closes).toEqual([]);
   });
 
-  test('a silent socket holds its place for three seconds only, and still counts once when it is accepted late', () => {
+  test('a socket that does not open passes its place on after three seconds, and still counts once when it is accepted late', () => {
     const { timers, dialled, dial } = gate();
     const [first] = [dial(), dial(), dial(), dial(), dial()];
     timers.fireExactly(PLACE_HELD_MS);
@@ -88,6 +92,55 @@ describe('the places of one address', () => {
     expect(dialled.length).toBe(4);
     timers.fireExactly(PLACE_HELD_MS);
     expect(dialled.length).toBe(5);
+  });
+
+  test('a socket that opened keeps its place however slowly it proves itself, for the machine counts it', () => {
+    const { timers, dialled, dial } = gate();
+    const [first] = [dial(), dial(), dial(), dial()];
+    dialled[0]?.onOpen?.();
+    dialled[1]?.onOpen?.();
+    timers.fireExactly(PLACE_HELD_MS);
+    expect(dialled.length).toBe(2);
+    first?.socket.proved?.();
+    expect(dialled.length).toBe(3);
+  });
+
+  test('one that opens after all takes its place back', () => {
+    const { timers, dialled, dial } = gate();
+    const sockets = Array.from({ length: 6 }, () => dial());
+    timers.fireExactly(PLACE_HELD_MS);
+    expect(dialled.length).toBe(4);
+    dialled[0]?.onOpen?.();
+    sockets[2]?.socket.proved?.();
+    // The first and the fourth are proving: no third beside them.
+    expect(dialled.length).toBe(4);
+    sockets[0]?.socket.proved?.();
+    expect(dialled.length).toBe(5);
+  });
+
+  test('a dial that finds no place in fifteen seconds fails, so the walk can try another carrier', () => {
+    const { timers, dialled, dial } = gate();
+    dial();
+    dial();
+    const third = dial();
+    dialled[0]?.onOpen?.();
+    dialled[1]?.onOpen?.();
+    timers.fireExactly(PLACE_WAIT_MAX_MS);
+    expect(third.closes).toEqual([1006]);
+    expect(dialled.length).toBe(2);
+  });
+
+  test('what an ended socket still says after a redial touches nothing', () => {
+    const { timers, dialled, dial } = gate();
+    dial().socket.proved?.();
+    const other = dial();
+    const refused = dialled[1];
+    refused?.onClose?.(1006, '');
+    timers.fireExactly(REFUSED_REDIAL_MS / 2);
+    refused?.onClose?.(1006, '');
+    refused?.onOpen?.();
+    expect(other.closes).toEqual([]);
+    expect(dialled.length).toBe(3);
   });
 
   test('a refusal while a session is live there is "busy": dialled again a few times, then said', () => {
@@ -131,12 +184,21 @@ describe('the places of one address', () => {
 /** Server frames until the daemon has accepted a session: the rendezvous `ready`, its hello, its verdict. */
 const FRAMES_UNTIL_PROVED = 3;
 
+/** What the machine saw, and the frames a slow link keeps back while `held` is set. */
+interface Seen {
+  proving: number;
+  refused: number;
+  dialled: number;
+  held?: (() => void)[] | undefined;
+}
+
 /** The daemon's bound in front of the tunnel: a third socket that has proved nothing is refused before it opens. */
-function boundedTunnel(host: string, most: { proving: number; refused: number }) {
+function boundedTunnel(host: string, most: Seen) {
   let proving = 0;
   return (inner: (url: string) => BrowserSocket) =>
     (url: string): BrowserSocket => {
       if (new URL(url).host !== host) return inner(url);
+      most.dialled += 1;
       if (proving >= MAX_DIRECT_UNPROVEN_PER_PEER) {
         most.refused += 1;
         return inner('wss://refused.example.test/');
@@ -158,9 +220,13 @@ function boundedTunnel(host: string, most: { proving: number; refused: number })
         set: (target, key, value: unknown) => {
           if (key === 'onmessage' && typeof value === 'function')
             return Reflect.set(target, key, (event: unknown) => {
-              frames += 1;
-              if (frames === FRAMES_UNTIL_PROVED) free();
-              value(event);
+              const arrive = (): void => {
+                frames += 1;
+                if (frames === FRAMES_UNTIL_PROVED) free();
+                value(event);
+              };
+              if (most.held === undefined) arrive();
+              else most.held.push(arrive);
             });
           if (key === 'onclose' && typeof value === 'function')
             return Reflect.set(target, key, (event: unknown) => {
@@ -176,31 +242,77 @@ function boundedTunnel(host: string, most: { proving: number; refused: number })
 describe('a page that opens five sessions at once', () => {
   let r: Rig | undefined;
   afterEach(() => r?.fx.layer.close());
+  const request = { method: 'GET', path: '/v1/carriers' };
+  const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 20));
 
-  test('has them all on the tunnel, and the machine refuses none', async () => {
-    const most = { proving: 0, refused: 0 };
-    const tunnel = boundedTunnel('k3x9.tunnels.example.com', most);
-    r = await rig(
-      {
-        'k3x9.tunnels.example.com': { kind: 'carries', carrier: 'tunnel' },
-        'relay.example.test': { kind: 'carries', carrier: 'relay' },
-      },
+  /** A page whose first session found the carrier; the five are what it opens beside it. */
+  const page = async (kind: 'tunnel' | 'direct', most: Seen): Promise<Rig> => {
+    const host = `k3x9.${kind}.example.com`;
+    const bounded = boundedTunnel(host, most);
+    const made = await rig(
+      { [host]: { kind: 'carries', carrier: kind }, 'relay.example.test': { kind: 'carries', carrier: 'relay' } },
       [
-        { kind: 'tunnel', url: 'https://k3x9.tunnels.example.com' },
+        { kind, url: `https://${host}` },
         { kind: 'relay', url: 'wss://relay.example.test' },
       ],
       'auto',
       null,
-      network => tunnel(network.openSocket),
+      network => bounded(network.openSocket),
     );
-    const request = { method: 'GET', path: '/v1/carriers' };
-    // The first one finds the page's carrier; the others are what the page opens beside it.
-    expect((await (await r.connect())?.request(request))?.status).toBe(200);
-    const pages = await Promise.all(Array.from({ length: 5 }, () => r?.connect()));
-    const answers = await Promise.all(pages.map(page => page?.request(request)));
-    expect(answers.map(answer => answer?.status)).toEqual([200, 200, 200, 200, 200]);
-    expect(carriedOver(r.fx)).toEqual(Array.from({ length: 6 }, () => '/v1/carriers tunnel'));
+    r = made;
+    expect((await (await made.connect())?.request(request))?.status).toBe(200);
+    return made;
+  };
+  const five = async (made: Rig): Promise<(number | string | undefined)[]> => {
+    const pages = await Promise.all(Array.from({ length: 5 }, () => made.connect()));
+    return await Promise.all(
+      pages.map(opened =>
+        opened?.request(request).then(
+          answer => answer.status,
+          () => 'ended',
+        ),
+      ),
+    );
+  };
+
+  test('has them all on the tunnel, and the machine refuses none', async () => {
+    const most: Seen = { proving: 0, refused: 0, dialled: 0 };
+    const made = await page('tunnel', most);
+    expect(await five(made)).toEqual([200, 200, 200, 200, 200]);
+    expect(carriedOver(made.fx)).toEqual(Array.from({ length: 6 }, () => '/v1/carriers tunnel'));
+    expect(most).toMatchObject({ refused: 0, proving: 2 });
+  });
+
+  test('on a slow link too: the others wait for the two that are proving, and their own deadline has not begun', async () => {
+    const most: Seen = { proving: 0, refused: 0, dialled: 0 };
+    const made = await page('direct', most);
+    const deadlines = (): number => made.timers.pending.filter(timer => timer.ms === 4_000).length;
+    const before = deadlines();
+    const held: (() => void)[] = [];
+    most.held = held;
+    const answers = five(made);
+    await settle();
+    made.timers.fireExactly(PLACE_HELD_MS);
+    await settle();
+    expect(most).toMatchObject({ dialled: 3, refused: 0 });
+    expect(deadlines() - before).toBe(2);
+    most.held = undefined;
+    for (const arrive of held) arrive();
+    expect(await answers).toEqual([200, 200, 200, 200, 200]);
+    expect(carriedOver(made.fx)).toEqual(Array.from({ length: 6 }, () => '/v1/carriers direct'));
     expect(most.refused).toBe(0);
-    expect(most.proving).toBe(2);
+  });
+
+  test('a pairing that ends while three of them wait dials none of the three', async () => {
+    const most: Seen = { proving: 0, refused: 0, dialled: 0 };
+    const made = await page('tunnel', most);
+    most.held = [];
+    const answers = five(made);
+    await settle();
+    expect(most.dialled).toBe(3);
+    made.router.clearDaemon(made.fx.daemonId);
+    await settle();
+    expect(await answers).toEqual(['ended', 'ended', 'ended', 'ended', 'ended']);
+    expect(most.dialled).toBe(3);
   });
 });

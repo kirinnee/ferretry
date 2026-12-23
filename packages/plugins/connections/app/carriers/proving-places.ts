@@ -1,25 +1,28 @@
 /**
  * AT MOST TWO SESSIONS OF THIS PAGE PROVE THEMSELVES AT ONCE on one direct or tunnel address.
  *
- * The daemon lets one remote address hold two sockets that have not proved a device yet (`docs/relay-protocol.md` §3) and
+ * The daemon lets one remote address hold two sockets that have not proved a device yet (`docs/relay-protocol.md` §4) and
  * refuses the next upgrade with a `429`. A browser is never told that code: the refusal looks like an address that is not
  * there. A page opens four or five sessions together, so the others read a tunnel that works as dead, forgot it as the
  * page's winner and went to the relay. Here a dial waits for a place instead, and the next one goes the moment a session
  * is accepted or its socket ends.
  *
- * ANOTHER DEVICE BEHIND THE SAME ADDRESS shares the daemon's two places and this page cannot see it. So a dial that is
- * refused before it opened, while a session of this page is live on that very address, is dialled again shortly, a few
- * times: the address answers, it is only busy. With nothing live there it fails at once, as an address that is not there.
+ * WHO HOLDS A PLACE. A socket that opened holds it until it proves itself or ends, however slow the link: the daemon counts
+ * it, so passing its place on would only have the next one refused. One that has not even opened after
+ * {@link PLACE_HELD_MS} passes it on (an address that swallows the dial), and takes it back if it opens after all.
  *
- * A socket that is silent, or hangs in its handshake, passes its place on after {@link PLACE_HELD_MS}: the daemon may still
- * count it, and then the next dial is refused as it was before this existed, never worse.
+ * ANOTHER DEVICE BEHIND THE SAME ADDRESS shares the daemon's two places and this page cannot see it. So a dial refused at
+ * once, while another socket of this page is open on that very address, is dialled again shortly, a few times: the address
+ * answers, it is only busy. With nothing open there it fails at once, as an address that is not there.
  */
 import type { RelayCarrierSocket } from '../adapters/browser-relay-dial.ts';
 
 /** The daemon's own bound per remote address (`MAX_DIRECT_UNPROVEN_PER_PEER`). */
 export const PROVING_AT_ONCE = 2;
-/** How long a session may take to prove itself before the next one is dialled beside it. */
+/** How long a socket that does not open keeps the next one waiting. */
 export const PLACE_HELD_MS = 3_000;
+/** The longest a dial waits for a place before it fails, so the walk can try another carrier. */
+export const PLACE_WAIT_MAX_MS = 15_000;
 /** How often a dial refused by an address that is known to answer goes again, and after how long (half of it jitter). */
 export const REFUSED_REDIALS_MAX = 3;
 export const REFUSED_REDIAL_MS = 400;
@@ -33,10 +36,11 @@ export interface ProvingPlacesDependencies {
   readonly random?: () => number;
 }
 
-/** What this page has open on one address. */
+/** What this page has on one address. */
 interface Address {
   proving: number;
-  live: number;
+  /** Sockets that opened and have not ended: the address answers. */
+  open: number;
   readonly waiting: (() => void)[];
 }
 
@@ -47,71 +51,96 @@ export class ProvingPlaces {
 
   /** Dials `address` as soon as it has a place. The socket is handed back at once, as a dial is. */
   dial(address: string, open: () => RelayCarrierSocket): RelayCarrierSocket {
-    const held = this.#addresses.get(address) ?? { proving: 0, live: 0, waiting: [] };
+    const held = this.#addresses.get(address) ?? { proving: 0, open: 0, waiting: [] };
     this.#addresses.set(address, held);
     let inner: RelayCarrierSocket | undefined;
-    /** `late`: still proving, but its place has been passed on. */
+    /** `late`: not open yet, and its place has been passed on. */
     let state: 'waiting' | 'proving' | 'late' | 'live' | 'over' = 'waiting';
+    let opened = false;
     let redials = 0;
-    /** Gives this socket's place back and lets the next one dial. */
+    /** Which wait is running: the limit of an earlier one says nothing about it. */
+    let wait = 0;
+    /** Gives back all this socket counts for; whoever calls it lets the next one dial. */
     const leave = (next: 'waiting' | 'over'): void => {
       if (state === 'proving') held.proving -= 1;
-      if (state === 'live') held.live -= 1;
+      if (opened) held.open -= 1;
+      opened = false;
       state = next;
-      admit(held);
     };
     const begin = (): void => {
       state = 'proving';
       held.proving += 1;
-      let opened = false;
       let dialled: RelayCarrierSocket;
       try {
         dialled = open();
       } catch (error) {
         leave('over');
+        admit(held);
         throw error;
       }
       inner = dialled;
+      const current = (): boolean => inner === dialled;
       socket.onDial?.();
       this.deps.after(PLACE_HELD_MS, () => {
-        if (state !== 'proving' || inner !== dialled) return;
+        if (!current() || state !== 'proving' || opened) return;
         state = 'late';
         held.proving -= 1;
         admit(held);
       });
       dialled.onOpen = () => {
-        opened = true;
+        if (!current() || opened) return;
+        if (state === 'late') {
+          state = 'proving';
+          held.proving += 1;
+        }
+        if (state === 'proving') {
+          opened = true;
+          held.open += 1;
+        }
         socket.onOpen?.();
       };
-      dialled.onText = text => socket.onText?.(text);
-      dialled.onBinary = bytes => socket.onBinary?.(bytes);
+      dialled.onText = text => (current() ? socket.onText?.(text) : undefined);
+      dialled.onBinary = bytes => (current() ? socket.onBinary?.(bytes) : undefined);
       dialled.onClose = (code, reason) => {
-        const connecting = (state === 'proving' || state === 'late') && !opened;
-        if (connecting && code === ABNORMAL_CLOSURE && held.live > 0 && redials < REFUSED_REDIALS_MAX) {
+        if (!current()) return;
+        const busy = state === 'proving' && !opened && code === ABNORMAL_CLOSURE && held.open > 0;
+        if (busy && redials < REFUSED_REDIALS_MAX) {
           redials += 1;
           inner = undefined;
           leave('waiting');
+          admit(held);
           const random = this.deps.random ?? Math.random;
-          this.deps.after(Math.round(REFUSED_REDIAL_MS / 2 + (REFUSED_REDIAL_MS / 2) * random()), queue);
+          this.deps.after(Math.round(REFUSED_REDIAL_MS / 2 + (REFUSED_REDIAL_MS / 2) * random()), () => {
+            if (state !== 'waiting') return;
+            enqueue();
+            admit(held);
+          });
           return;
         }
-        if (state !== 'over') leave('over');
+        if (state !== 'over') {
+          leave('over');
+          admit(held);
+        }
         socket.onClose?.(code, reason);
       };
     };
-    const queued = (): void => {
-      // Given up while it waited: its turn goes to the next one.
-      if (state !== 'waiting') return;
-      try {
-        begin();
-      } catch (error) {
-        socket.onClose?.(ABNORMAL_CLOSURE, error instanceof Error ? error.message : String(error));
-      }
-    };
-    const queue = (): void => {
-      if (state !== 'waiting') return;
-      held.waiting.push(queued);
-      admit(held);
+    const enqueue = (): void => {
+      wait += 1;
+      const mine = wait;
+      held.waiting.push(() => {
+        // Given up while it waited: its turn goes to the next one.
+        if (state !== 'waiting') return;
+        try {
+          begin();
+        } catch (error) {
+          socket.onClose?.(ABNORMAL_CLOSURE, error instanceof Error ? error.message : String(error));
+        }
+      });
+      this.deps.after(PLACE_WAIT_MAX_MS, () => {
+        if (state !== 'waiting' || wait !== mine) return;
+        leave('over');
+        socket.onClose?.(ABNORMAL_CLOSURE, 'too many other sessions were still opening on this address');
+      });
     };
     const socket: RelayCarrierSocket = {
       onOpen: null,
@@ -119,23 +148,29 @@ export class ProvingPlaces {
       onBinary: null,
       onClose: null,
       onDial: null,
+      waiting: () => state === 'waiting',
       send: bytes => inner?.send(bytes),
       sendText: text => inner?.sendText(text),
       close: (code, reason) => {
-        if (state !== 'over') leave('over');
+        const counted = state !== 'over';
+        if (counted) leave('over');
         inner?.close(code, reason);
+        // Not in this turn: an unpair closes every session of the page one by one, and the first must not have the
+        // second dialled just before it is closed too.
+        if (counted) queueMicrotask(() => admit(held));
       },
       proved: () => {
         if (state !== 'proving' && state !== 'late') return;
         if (state === 'proving') held.proving -= 1;
-        held.live += 1;
+        if (!opened) held.open += 1;
+        opened = true;
         state = 'live';
         admit(held);
       },
     };
     // A dial with a place goes now, and one that cannot be made says so to its caller, exactly as before.
     if (held.proving < PROVING_AT_ONCE && held.waiting.length === 0) begin();
-    else held.waiting.push(queued);
+    else enqueue();
     return socket;
   }
 }
