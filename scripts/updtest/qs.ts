@@ -13,7 +13,7 @@ const NEW = process.argv[3] ?? '';
 const cbOld = process.env.UT_CBIN_OLD as string;
 const cbNew = process.env.UT_CBIN_NEW as string;
 const ccBin = process.env.UT_CC_BIN ?? '/home/kirin/updtest/cc/node_modules/.bin/claude';
-const SLOWSEC = Number(process.env.UT_SLOWSEC ?? '150');
+const SLOWSEC = Number(process.env.UT_SLOWSEC ?? '100');
 const REPLY = 'SYNTHETIC-REPLY-QS';
 interface Seen { at: number; stream: boolean; model: string; tools: number; messages: { role?: string; content?: unknown }[] }
 const seen: Seen[] = [];
@@ -43,7 +43,7 @@ const server = Bun.serve({
     if (command !== '') {
       ev.push(
         ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: `toolu_${seen.length}`, name: 'Bash', input: {} } }],
-        ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ command, description: 'long call', timeout: 600000 }) } }],
+        ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ command, description: 'long call', timeout: 120000 }) } }],
         ['content_block_stop', { type: 'content_block_stop', index: 0 }],
         ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 5 } }],
       );
@@ -108,7 +108,7 @@ console.log(`ferret state at the end: ${show(fy(NEW, ['status', id]))}`);
 // ---- analysis: which turn file carries which marker
 const turnsDir = join(HOME, 'state', 'ferrets', 'sessions', id, 'turns');
 const fileOf: Record<string, string> = {};
-if (existsSync(turnsDir)) for (const f of readdirSync(turnsDir)) { const t = readFileSync(join(turnsDir, f), 'utf8'); console.log(`  turn file ${f}: ${t.replace(/\s+/g, ' ').slice(0, 110)}`); for (const k of [1, 2, 3]) if (t.includes(`QMSG-${k}`)) fileOf[`QMSG-${k}`] = f; }
+if (existsSync(turnsDir)) for (const f of readdirSync(turnsDir)) { const t = readFileSync(join(turnsDir, f), 'utf8'); console.log(`  turn file ${f}: ${t.replace(/\s+/g, ' ').slice(0, 400)}`); for (const k of [1, 2, 3]) if (t.includes(`QMSG-${k}`)) fileOf[`QMSG-${k}`] = f; }
 const finals = seen.filter(s => s.stream && s.tools > 0);
 const final = finals[finals.length - 1];
 console.log(`model requests: ${seen.length} (main ${finals.length}); models: ${[...new Set(seen.map(s => s.model))].join(',')}`);
