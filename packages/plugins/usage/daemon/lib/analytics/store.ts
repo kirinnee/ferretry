@@ -58,17 +58,17 @@ export const CARRIED_SIGNATURE_PREFIX = 'carried-from-4:';
  * tokens (a ferret's spend never falls); only a new version lets a row counted too high shrink. Without it a row counted wrongly
  * under this version stands for ever.
  */
-export const INDEX_ROWS_RULES_VERSION = 2;
+const INDEX_ROWS_RULES_VERSION = 2;
 
 /** What a signature built under the current rules starts with. */
-export const CURRENT_RULES_PREFIX = `r${String(INDEX_ROWS_RULES_VERSION)}:`;
+const CURRENT_RULES_PREFIX = `r${String(INDEX_ROWS_RULES_VERSION)}:`;
 
 /**
  * The second stamp: a row built under the current rules whose figures are a FLOOR (a read to its end with a cache write that has no
  * split by lifetime, a record that could not be read, an earlier conversation not counted). Its tokens and its known dollars are
  * stored as they are and the row says "at least". It is the same free-text signature, so no shape moves.
  */
-export const FLOOR_RULES_PREFIX = `r${String(INDEX_ROWS_RULES_VERSION)}f:`;
+const FLOOR_RULES_PREFIX = `r${String(INDEX_ROWS_RULES_VERSION)}f:`;
 
 /** Whether a stored signature was built under the current counting rules (a bare hash and a carried one were not). */
 export function isCurrentRulesSignature(signature: string): boolean {
