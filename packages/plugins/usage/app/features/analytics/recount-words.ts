@@ -43,7 +43,7 @@ export function keepsOldPriceLine(reports: readonly RecountReport[]): string | n
   const one = counted.total === 1;
   return `${atLeast(counted)}${String(counted.total)} ${one ? 'session keeps its' : 'sessions keep their'} old price: ${
     one ? 'its' : 'their'
-  } conversation cannot be read.`;
+  } conversation cannot be read, or the model has no price now.`;
 }
 
 /** "3 sessions are counted at least: part of their figures is not known." (the floor the totals then carry as "at least"). */

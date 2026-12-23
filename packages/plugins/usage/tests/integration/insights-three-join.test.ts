@@ -45,15 +45,41 @@ const line = (n: number, type: string, message: object) => ({
   message,
 });
 const asked = (n: number) => line(n, 'user', { role: 'user', content: 'Invented brief.' });
-const answered = (n: number, id: string, write: number, read: number) =>
+const answered = (n: number, id: string, write: number, read: number, model = 'claude-sonnet-5-5') =>
   line(n, 'assistant', {
     id,
-    model: 'claude-sonnet-5-5',
+    model,
     role: 'assistant',
     type: 'message',
     content: [{ type: 'text', text: 'Invented reply.' }],
     usage: USAGE(write, read),
   });
+
+const priceOf = (input: number, output: number) => ({
+  provider: 'anthropic' as const,
+  input,
+  output,
+  cacheRead: input / 10,
+  cacheWrite5m: input * 1.25,
+  cacheWrite1h: input * 2,
+  source: 'https://prices.example.test/catalog',
+  verified: '2026-01-01',
+});
+/** Two models priced; the lead of the two-model case used both. */
+const TWO_PRICED = (sonnet: number): readonly ModelPriceCatalog[] => [
+  {
+    id: 'anthropic',
+    claude: {
+      models: [
+        { id: 'claude-sonnet-5-5', price: priceOf(sonnet, sonnet * 5) },
+        { id: 'claude-haiku-5-5', price: priceOf(1, 5) },
+      ],
+    },
+  },
+];
+const ONE_PRICED = (sonnet: number): readonly ModelPriceCatalog[] => [
+  { id: 'anthropic', claude: { models: [{ id: 'claude-sonnet-5-5', price: priceOf(sonnet, sonnet * 5) }] } },
+];
 
 const PRICED: readonly ModelPriceCatalog[] = [
   {
@@ -78,7 +104,7 @@ const PRICED: readonly ModelPriceCatalog[] = [
   },
 ];
 
-async function boot(extraRunners = 0) {
+async function boot(extraRunners = 0, twoModels = false) {
   const fake = new FakeFerrets();
   const counters = { reads: 0, bytes: 0 };
   const transcripts = new Map<string, object[]>([
@@ -117,8 +143,17 @@ async function boot(extraRunners = 0) {
         },
       }) as never,
   });
+  if (twoModels)
+    transcripts.set('lead', [
+      asked(0),
+      answered(2, 'req-1', 4_000, 0),
+      asked(10),
+      answered(12, 'req-2', 0, 4_000),
+      asked(20),
+      answered(22, 'req-3', 3_000, 0, 'claude-haiku-5-5'),
+    ]);
   const logins = fakeLogins([sampleLogin('work')]);
-  logins.setModelPrices(PRICED);
+  logins.setModelPrices(twoModels ? TWO_PRICED(3) : PRICED);
   const clock = fixedClock(stamp(1_000));
   const h = await testHost({
     plugins: [real('conversation'), real('usage')],
@@ -318,6 +353,50 @@ describe('the index, the running rows and the figures event, together', () => {
     const was = ownTotal(costBefore)?.usdMicros ?? 0;
     const now = ownTotal(costAfter)?.usdMicros ?? 0;
     if (now < was) expect(costAfter.coverage.pending + (ownTotal(costAfter)?.unpricedCalls ?? 0)).toBeGreaterThan(0);
+    await w.h.stop();
+  });
+
+  test('MUST 1: two models, one leaves the price list: the stored dollars stand, and a plain price CUT still replaces the row', async () => {
+    const w = await boot(0, true);
+    await settleCost(w);
+    await w.h.runJob('usage-ingest');
+    const lead = (await rowsOf(w)).find(row => row.id === 'lead');
+    expect(lead?.equivalentApiCostUsdMicros ?? 0).toBeGreaterThan(0);
+    expect(lead?.keepsOldPrice).toBeUndefined();
+    // Haiku leaves the list; sonnet stays. The new reading prices only part of the calls, so it is a smaller number: it must not win.
+    w.logins.setModelPrices(ONE_PRICED(3));
+    await w.clock.advance(60_000);
+    await w.h.runJob('usage-ingest');
+    const kept = (await rowsOf(w)).find(row => row.id === 'lead');
+    expect(kept?.equivalentApiCostUsdMicros).toBe(lead?.equivalentApiCostUsdMicros ?? null);
+    expect(kept?.keepsOldPrice).toBe(true);
+    expect(kept?.tokens).toBe(lead?.tokens ?? null);
+    // Both models come back at a CHEAPER sonnet price: every call is priced, so the row is read again and takes the new, lower figure.
+    w.logins.setModelPrices(TWO_PRICED(2));
+    await w.clock.advance(20 * 60_000);
+    await w.h.runJob('usage-ingest');
+    const cut = (await rowsOf(w)).find(row => row.id === 'lead');
+    expect(cut?.keepsOldPrice).toBeUndefined();
+    expect(cut?.equivalentApiCostUsdMicros ?? 0).toBeGreaterThan(0);
+    expect(cut?.equivalentApiCostUsdMicros ?? 0).toBeLessThan(lead?.equivalentApiCostUsdMicros ?? 0);
+    await w.h.stop();
+  });
+
+  test('MUST 2: a row kept for its price is not read in full again while nothing moved (reads over four passes, 16 minutes apart)', async () => {
+    const w = await boot(0, true);
+    await settleCost(w);
+    await w.h.runJob('usage-ingest');
+    w.logins.setModelPrices(ONE_PRICED(3));
+    await w.clock.advance(60_000);
+    await w.h.runJob('usage-ingest');
+    const afterKeep = w.counters.reads;
+    for (let pass = 0; pass < 3; pass += 1) {
+      await w.clock.advance(16 * 60_000);
+      await w.h.runJob('usage-ingest');
+    }
+    // The three later passes read nothing of the kept ferret: the price list and its end time are what they were.
+    expect(w.counters.reads - afterKeep).toBeLessThanOrEqual(0);
+    expect((await rowsOf(w)).find(row => row.id === 'lead')?.keepsOldPrice).toBe(true);
     await w.h.stop();
   });
 });
