@@ -298,7 +298,7 @@
   background-color: var(--bg);
 }
 /* THE TEXT VEIL: the palette says how much of the page colour covers its own light behind small text (`--veil`): none for Watercolour, whose sky is calm, a good half
-   for the glowing palettes (Mesh, Aurora, Afterglow), a little for the rest. A flat veil to the foot of the page, the chat included (the chat's soft paper below adds to it). */
+   for the glowing palettes (Mesh, Aurora, Afterglow), 40% for the rest. A flat veil to the foot of the page, the chat included (the chat's soft paper below adds to it). */
 [data-style='paint'] .fy-frame .fy-main:where(:not([data-swatch]:not([data-style='paint']) *)) {
   background-image: linear-gradient(var(--veil), var(--veil));
 }
