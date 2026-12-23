@@ -2,7 +2,7 @@ import { describe, it } from 'bun:test';
 import type { TranscriptEntry } from '@ferretry/core-ferrets/contract';
 import type { Instant } from '@ferretry/std';
 import should from 'should';
-import { EntriesSendEvidence } from '../../../daemon/delivery/adapters/entries-send-evidence.ts';
+import { EntriesSendEvidence, evidenceName } from '../../../daemon/delivery/adapters/entries-send-evidence.ts';
 
 const at = (value: string): Instant => value as Instant;
 const user = (id: string, text: string, when: string): TranscriptEntry => ({ id, role: 'user', text, at: at(when) });
@@ -80,6 +80,16 @@ describe('#45 BG-052 the tracker’s evidence over the harness plugin’s entrie
     ]);
     // Never readable: a message that is not there would be typed a second time.
     should(reading.readable).be.false();
+  });
+
+  it('should name a harness by its family, else by its own key, and never let a key pass for a family it is not', () => {
+    should(['claude-code', 'codex', 'ferretry-strict', 'dsh', 'claude'].map(evidenceName)).eql([
+      'claude',
+      'codex',
+      'ferretry-strict',
+      'dsh',
+      undefined,
+    ]);
   });
 
   it('should say absence cannot be proven when the conversation cannot be read', async () => {

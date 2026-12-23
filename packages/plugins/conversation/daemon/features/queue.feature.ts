@@ -1,5 +1,4 @@
 import {
-  harnessFamily,
   type MailboxHost,
   type MailboxRefusal,
   type QueueRefusal,
@@ -20,12 +19,12 @@ import {
 import type { ConversationApi } from '../../contract/index.ts';
 import { channelSenderName } from '../channel/index.ts';
 import { askDeliveryOf } from '../delivery/adapters/ask-delivery.ts';
-import { EntriesSendEvidence, StateSendChannel, StateSendLedger } from '../delivery/adapters/index.ts';
+import { EntriesSendEvidence, evidenceName, StateSendChannel, StateSendLedger } from '../delivery/adapters/index.ts';
 import { sentDraftClearer } from '../drafts/lib/mounts/shared-drafts.ts';
 import { StateQueueStore } from '../queue/adapters/index.ts';
 import { tryParseSessionId } from '../seams/ferret-id.ts';
 import { OwnerWordsReader } from '../turns/lib/index.ts';
-import { parseSessionId } from '../seams/ferret-id.ts';
+import type { parseSessionId } from '../seams/ferret-id.ts';
 import { built, type ConversationFeature } from './types.ts';
 
 /**
@@ -168,10 +167,10 @@ export default {
             const id = tryParseSessionId(ferret);
             const summary = id === undefined ? undefined : await ferrets.get(id);
             const harness = id === undefined ? undefined : await ferrets.harness?.(id);
-            // A harness outside the two known families goes by its own key: its evidence proves arrival, never absence.
-            return summary === undefined || harness === undefined
+            const name = summary === undefined ? undefined : evidenceName(summary.harness);
+            return name === undefined || harness === undefined
               ? undefined
-              : { harness: harnessFamily(summary.harness) ?? summary.harness, reader: harness.transcript };
+              : { harness: name, reader: harness.transcript };
           }),
           keepFrame: async (ferret, frame) => {
             const [newest, middle, oldest] = STUCK_FRAME_STATES;

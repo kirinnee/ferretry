@@ -7,13 +7,20 @@ import {
 import { instantFromEpochMs } from '@ferretry/std';
 import { inputObserverFor, observedInputsOf, userInputOf } from '../../reader/adapters/input-proof.ts';
 import type { TranscriptHarness } from '../../reader/lib/transcript/types.ts';
-import type { SendEvidenceReading, SendEvidenceSource } from '@ferretry/core-mailbox/contract';
+import { harnessFamily, type SendEvidenceReading, type SendEvidenceSource } from '@ferretry/core-mailbox/contract';
 
 /** A ferret's conversation as its harness plugin reads it: which harness wrote it, and the reader bound to the ferret. */
 interface EvidenceTranscript {
   readonly harness: TranscriptHarness;
   readonly reader: Pick<BoundTranscriptReader, 'read' | 'readCovering'>;
 }
+
+/**
+ * The name a harness's evidence goes by: its family, else its own key, whose evidence proves arrival and never absence. A key that
+ * is spelled as a family word it does not belong to has no evidence at all: read as that family, its absence would be proof.
+ */
+export const evidenceName = (key: string): TranscriptHarness | undefined =>
+  harnessFamily(key) ?? (isRecordedHarness(key) ? undefined : key);
 
 /** The ferret's transcript, or nothing when this daemon does not know the ferret. */
 export type EvidenceTranscripts = (ferret: string) => Promise<EvidenceTranscript | undefined>;
