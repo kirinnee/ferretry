@@ -179,8 +179,8 @@ test('a file that runs its tests concurrently counts its longest case, not the s
   ]);
 });
 
-// A file that mixes serial and concurrent cases must not lose its serial ones (2026-12-23: 28 s of the 446 browser seconds were hidden
-// in 7 files because only the LONGEST case of any file with `.concurrent` was counted).
+// A file that mixes serial and concurrent cases must not lose its serial ones (2026-12-23: 10.2 s of the 446 browser seconds were hidden
+// in 6 of its 94 files because only the LONGEST case of any file with `.concurrent` was counted).
 test('a concurrent file counts the time the FILE took (its own suite), never only its longest case', () => {
   const xml = [
     '<testsuites>',
@@ -219,5 +219,25 @@ test('a concurrent file counts the time the FILE took (its own suite), never onl
 test('a hand-made report without a file-level time still counts the longest case of a concurrent file', () => {
   const xml =
     '<testsuite><testcase name="a" time="2" file="/w/x.test.ts" /><testcase name="b" time="1" file="/w/x.test.ts" /></testsuite>';
-  expect(junitSeconds(xml, '/w', () => true).get('x.test.ts')).toBe(2);
+  const said: string[] = [];
+  expect(
+    junitSeconds(
+      xml,
+      '/w',
+      () => true,
+      line => said.push(line),
+    ).get('x.test.ts'),
+  ).toBe(2);
+  // and says so, once, naming the file (the silent fallback was the low count)
+  expect(said).toHaveLength(1);
+  expect(said[0]).toContain('x.test.ts');
+  // a file that has its file time says nothing
+  const quiet: string[] = [];
+  junitSeconds(
+    '<testsuite name="y.test.ts" file="y.test.ts" time="3"><testcase name="a" time="2" file="y.test.ts" /></testsuite>',
+    '/w',
+    () => true,
+    line => quiet.push(line),
+  );
+  expect(quiet).toEqual([]);
 });

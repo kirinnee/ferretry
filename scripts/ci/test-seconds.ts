@@ -56,14 +56,15 @@ const attributesOf = (raw: string): Record<string, string> =>
  * A file that runs its tests CONCURRENTLY (release-guards*.test.ts: 850 s of cases, ~75 s of wall) cannot be summed: its cases overlap.
  * It counts the time the FILE really took, which bun's own JUnit gives: the `<testsuite name=FILE file=FILE time=...>` of the file
  * (the elapsed time of the whole file, setup and teardown included), never more than the sum of its cases. Counting only its LONGEST
- * case, as this did until 2026-12-23, drops every serial case of a file that mixes the two: 28 s of the 446 browser seconds were
- * hidden that way in 7 files (identities-parallel-chrome 20.1 counted against 36.8 elapsed). A report without a file-level time (a
- * hand-made one) falls back to the longest case. A file that does not run concurrently is the plain sum.
+ * case, as this did until 2026-12-23, drops every serial case of a file that mixes the two: 10.2 s of the 446 browser seconds were
+ * hidden that way in 6 of its 94 files (hypermedia-csp 24.3 counted against 27.5 elapsed; identities-parallel-chrome, 20.1 against 36.8, is not a browser-gate file). A report without a file-level time (a
+ * hand-made one) falls back to the longest case and says so, once per file, through `warn` (stderr by default). A file that does not run concurrently is the plain sum.
  */
 export const junitSeconds = (
   xml: string,
   cwd = process.cwd(),
   concurrent: (file: string) => boolean = runsConcurrently,
+  warn: (line: string) => void = line => console.error(line),
 ): Map<string, number> => {
   const out = new Map<string, number>();
   const longest = new Map<string, number>();
@@ -83,9 +84,14 @@ export const junitSeconds = (
     out.set(file, (out.get(file) ?? 0) + seconds);
     longest.set(file, Math.max(longest.get(file) ?? 0, seconds));
   }
-  for (const file of out.keys())
-    if (concurrent(file))
-      out.set(file, Math.min(out.get(file) ?? 0, Math.max(longest.get(file) ?? 0, elapsed.get(file) ?? 0)));
+  for (const file of out.keys()) {
+    if (!concurrent(file)) continue;
+    if (!elapsed.has(file))
+      warn(
+        `test-seconds: ${file} runs cases concurrently but its report has no file time: counted as its longest case (the low count)`,
+      );
+    out.set(file, Math.min(out.get(file) ?? 0, Math.max(longest.get(file) ?? 0, elapsed.get(file) ?? 0)));
+  }
   return out;
 };
 
