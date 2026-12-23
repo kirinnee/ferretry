@@ -1215,7 +1215,7 @@ interface Frame {
   rows: Row[];
 }
 /** The status row ("Writing · 20 s") comes and goes with the answer: it is not a flicker. */
-const STATUS_ROW = /^(Writing|Running|Working|Thinking)/u;
+const STATUS_ROW = /^(Writing|Running|Working|Thinking|·)/u;
 interface Recording {
   wall0?: number;
   frames: Frame[];
@@ -1239,8 +1239,7 @@ function flickers(rec: Recording): string[] {
   let swaps = 0;
   const sameLook = (a: Row, b: Row): string[] => {
     const diff: string[] = [];
-    if (a.look !== b.look)
-      diff.push(`font ${a.look.split('|').slice(0, 3).join(' ')} -> ${b.look.split('|').slice(0, 3).join(' ')}`);
+    if (a.look !== b.look) diff.push(`look ${a.look} -> ${b.look}`);
     if (Math.abs(a.top - b.top) > 1) diff.push(`jumped ${a.top} -> ${b.top} px`);
     if (b.h < a.h - 1) diff.push(`shorter ${a.h} -> ${b.h} px`);
     if (Math.abs(a.w - b.w) > 1) diff.push(`width ${a.w} -> ${b.w} px`);
@@ -1259,9 +1258,10 @@ function flickers(rec: Recording): string[] {
       if (p === undefined || STATUS_ROW.test(r.head)) continue;
       if (r.look !== p.look && p.look !== '')
         found.push(
-          `a row changed its font (${p.look.split('|').slice(0, 3).join(' ')} -> ${r.look.split('|').slice(0, 3).join(' ')}, "${r.head}") at ${b.t} ms`,
+          `a row changed its look (font, size, weight, colour: ${p.look} -> ${r.look}, "${r.head}") at ${b.t} ms`,
         );
-      if (r.len < p.len - 3)
+      // a tool row loses its "· 3s" when the call ends: not words of a reply
+      if (r.len < p.len - 3 && r.kind !== 'tool' && r.kind !== 'command')
         found.push(`a row has fewer visible words (${p.len} -> ${r.len}, "${r.head}") at ${b.t} ms`);
       if (r.h < p.h - 1) {
         // the time under a reply going away when the next reply starts: a row that lost ~18 px and no words, a new row below it
