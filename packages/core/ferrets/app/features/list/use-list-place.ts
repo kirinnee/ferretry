@@ -22,7 +22,7 @@
  * per-entry memory (`data-scroll-memory="off"`) so two memories never pull one scroller.
  */
 import { useListPlaceSlot } from '@ferretry/app';
-import { useEffect, useLayoutEffect } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 
 /** The longest a put-back may hold the scroller, whatever the list does. */
 const PATIENCE_MS = 4_000;
@@ -52,6 +52,8 @@ export const ferretOfChatKey = (key: string | null, machine: string): string | n
 /** `element` is the list's scroll box once it is drawn (a state set by a callback ref: the list is not drawn while the machine answers). */
 export function useListPlace(element: HTMLElement | null, machine: string | undefined, active: boolean): void {
   const slot = useListPlaceSlot(active ? machine : undefined);
+  /** The offset the put-back itself set last: a scroll to it is its doing, not the reader's, and is never written. */
+  const placedAt = useRef<number | null>(null);
 
   // ---- REMEMBER: the offset, once per frame ------------------------------------------------------------------------
   useEffect(() => {
@@ -61,6 +63,8 @@ export function useListPlace(element: HTMLElement | null, machine: string | unde
       frame = null;
       // A list being taken away (or emptied) is clamped to 0 by the browser and says so with a scroll: that is not where the reader left it.
       if (!element.isConnected || element.clientHeight === 0 || element.scrollHeight <= element.clientHeight) return;
+      if (placedAt.current === element.scrollTop) return;
+      placedAt.current = null;
       slot.write(element.scrollTop);
     };
     const onScroll = (): void => {
@@ -82,7 +86,15 @@ export function useListPlace(element: HTMLElement | null, machine: string | unde
     if (saved === null) return;
     // The reader's tap on Mine / All / Agents sits beside the list box, so the whole ferret page is listened to.
     const page = element.closest('[data-ferret-list]') ?? element;
-    return putBack(element, saved.top, ferretOfChatKey(saved.lastChat, machine), { observe: observeChanges, page });
+    return putBack(element, saved.top, ferretOfChatKey(saved.lastChat, machine), {
+      observe: observeChanges,
+      page,
+      placed: {
+        set: top => {
+          placedAt.current = top;
+        },
+      },
+    });
   }, [element, slot, machine]);
 }
 
@@ -92,6 +104,8 @@ export interface PutBackOptions {
   readonly quietMs?: number;
   /** Where the reader's own wheel, touch, key or click is heard: the whole page of the list, not only its box. */
   readonly page?: HTMLElement;
+  /** Told the offset the put-back itself set, so the memory never writes a number the put-back caused. */
+  readonly placed?: { set(top: number): void };
   /** Calls `changed` whenever the list's rows or its size change; returns how to stop watching. */
   readonly observe: (element: HTMLElement, changed: () => void) => () => void;
 }
@@ -119,7 +133,7 @@ export function putBack(
   element: HTMLElement,
   top: number,
   ferret: string | null,
-  { patienceMs = PATIENCE_MS, quietMs = QUIET_MS, observe, page = element }: PutBackOptions,
+  { patienceMs = PATIENCE_MS, quietMs = QUIET_MS, observe, page = element, placed }: PutBackOptions,
 ): () => void {
   const previousAnchor = element.style.overflowAnchor;
   let quiet: ReturnType<typeof setTimeout> | null = null;
@@ -138,7 +152,9 @@ export function putBack(
       if (rowOutOfSight(at, box)) element.scrollTop += at.top + at.height / 2 - (box.top + box.height / 2);
     }
     if (quiet !== null) clearTimeout(quiet);
-    quiet = setTimeout(stop, quietMs);
+    // A list still too short for the number is still arriving: only the patience and the reader end it, never a quiet moment.
+    quiet = top > max ? null : setTimeout(stop, quietMs);
+    placed?.set(element.scrollTop);
   };
   const deadline = setTimeout(stop, patienceMs);
   function stop(): void {

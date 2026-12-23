@@ -146,4 +146,24 @@ describe('the put-back', () => {
     changed();
     expect(raw.scrollTop).toBe(0);
   });
+
+  it('is not ended by a quiet moment while the list is still too short for the number', async () => {
+    const { element, raw } = fakeList({ scrollHeight: 900, clientHeight: 600 });
+    let changed = (): void => {};
+    const placed: number[] = [];
+    putBack(element, 1320, null, {
+      quietMs: 20,
+      patienceMs: 500,
+      placed: { set: top => void placed.push(top) },
+      observe: watcher(call => {
+        changed = call;
+      }),
+    });
+    expect(raw.scrollTop).toBe(300);
+    await sleep(60); // rows come in two pieces, more than a quiet moment apart
+    raw.scrollHeight = 2006;
+    changed();
+    expect(raw.scrollTop).toBe(1320);
+    expect(placed).toEqual([300, 1320]); // what the put-back set is told, so it is never written as the reader's place
+  });
 });
