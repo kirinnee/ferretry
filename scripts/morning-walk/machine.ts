@@ -1525,7 +1525,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         const ran = Bun.spawnSync(
           [
             'bash',
-            join(import.meta.dir, 'seven-runtimes.sh'),
+            join(import.meta.dir, 'seven-runtimes.sh.txt'),
             rig.fyCommand(m),
             m.project,
             'claude-default',
@@ -1537,7 +1537,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         void script;
         rig.log(
           `seven-runtimes.sh executed: sha256 ${createHash('sha256')
-            .update(readFileSync(join(import.meta.dir, 'seven-runtimes.sh')))
+            .update(readFileSync(join(import.meta.dir, 'seven-runtimes.sh.txt')))
             .digest('hex')}`,
         );
         const text = ran.stdout.toString() + ran.stderr.toString();
