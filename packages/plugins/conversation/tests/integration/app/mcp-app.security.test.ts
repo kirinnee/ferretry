@@ -236,6 +236,10 @@ afterAll(async () => {
   await server?.stop(true);
 });
 
+// Every case opens its OWN page (its own context) and the cases run at the same time (`test.concurrent`): each keeps its every wait, the ones for
+// something NOT to happen and the watchdog lifetimes included, and none is dropped. Four cases stay serial because they read the server's ONE request
+// ledger (they empty it, then count a request in it): 'should be opaque', 'should refuse fetch...', 'should not render an app that declares network
+// domains' and 'should tear the frame down when the app navigates itself'. A serial case runs alone, so no other page's request lands in its count.
 describe('MCP App frame — the boundary', () => {
   test('should be opaque: no storage, no cookie, no parent document, no app token', async () => {
     ledger.length = 0;
@@ -319,7 +323,7 @@ const settle = (key, p) => p.then(v => { report[key] = 'RESOLVED: ' + v; }, e =>
     }
   });
 
-  test('should answer ui/initialize with host context only and carry no id, url or token into the frame', async () => {
+  test.concurrent('should answer ui/initialize with host context only and carry no id, url or token into the frame', async () => {
     const page = await newPage();
     try {
       await mount(page, '');
@@ -351,7 +355,7 @@ const settle = (key, p) => p.then(v => { report[key] = 'RESOLVED: ' + v; }, e =>
 });
 
 describe('MCP App bridge — consent and what the app can make happen', () => {
-  test('should put a sheet in the PARENT before every tools/call, showing every argument, and never reach the daemon on Deny', async () => {
+  test.concurrent('should put a sheet in the PARENT before every tools/call, showing every argument, and never reach the daemon on Deny', async () => {
     const page = await newPage();
     try {
       await mount(page, '');
@@ -410,7 +414,7 @@ describe('MCP App bridge — consent and what the app can make happen', () => {
     }
   });
 
-  test('should end "allow this tool" when the ferret stops', async () => {
+  test.concurrent('should end "allow this tool" when the ferret stops', async () => {
     const page = await newPage();
     try {
       await mount(page, '');
@@ -432,7 +436,7 @@ describe('MCP App bridge — consent and what the app can make happen', () => {
     }
   });
 
-  test('should not let a double-click land on the sheet: Allow is disabled at first, the frame cannot move the sheet, and an early click never answers', async () => {
+  test.concurrent('should not let a double-click land on the sheet: Allow is disabled at first, the frame cannot move the sheet, and an early click never answers', async () => {
     const page = await newPage();
     try {
       await mount(page, '');
@@ -482,7 +486,7 @@ describe('MCP App bridge — consent and what the app can make happen', () => {
     }
   });
 
-  test('should disable the Allow buttons again when the layout changes while the sheet is open', async () => {
+  test.concurrent('should disable the Allow buttons again when the layout changes while the sheet is open', async () => {
     const page = await newPage();
     try {
       await mount(page, '');
@@ -502,7 +506,7 @@ describe('MCP App bridge — consent and what the app can make happen', () => {
     }
   });
 
-  test('should scope "allow this tool" to the run: a new run id asks again, and no server identity offers no "this tool"', async () => {
+  test.concurrent('should scope "allow this tool" to the run: a new run id asks again, and no server identity offers no "this tool"', async () => {
     const page = await newPage();
     try {
       await mount(page, '');
@@ -538,7 +542,7 @@ describe('MCP App bridge — consent and what the app can make happen', () => {
     }
   });
 
-  test('should deny arguments too large to review without a sheet, and answer with a fixed sentence', async () => {
+  test.concurrent('should deny arguments too large to review without a sheet, and answer with a fixed sentence', async () => {
     const page = await newPage();
     try {
       await mount(page, '');
@@ -556,7 +560,7 @@ describe('MCP App bridge — consent and what the app can make happen', () => {
     }
   });
 
-  test('should land ui/message as a draft labelled with the app, and send nothing', async () => {
+  test.concurrent('should land ui/message as a draft labelled with the app, and send nothing', async () => {
     const page = await newPage();
     try {
       await mount(page, '');
@@ -575,7 +579,7 @@ describe('MCP App bridge — consent and what the app can make happen', () => {
     }
   });
 
-  test('should open a link only after a confirmation that shows it in full, and refuse other schemes outright', async () => {
+  test.concurrent('should open a link only after a confirmation that shows it in full, and refuse other schemes outright', async () => {
     const page = await newPage();
     try {
       await mount(page, '');
@@ -602,7 +606,7 @@ describe('MCP App bridge — consent and what the app can make happen', () => {
     }
   });
 
-  test('should answer -32601 to everything outside the list', async () => {
+  test.concurrent('should answer -32601 to everything outside the list', async () => {
     const page = await newPage();
     try {
       await mount(page, '');
@@ -620,7 +624,7 @@ describe('MCP App bridge — consent and what the app can make happen', () => {
     }
   });
 
-  test('should clamp size-changed to the frame bounds', async () => {
+  test.concurrent('should clamp size-changed to the frame bounds', async () => {
     const page = await newPage();
     try {
       await mount(page, '');
@@ -665,7 +669,7 @@ describe('MCP App host — what is not run', () => {
     }
   });
 
-  test('should show text only when the server’s apps are turned off, and when the bytes do not match the hash', async () => {
+  test.concurrent('should show text only when the server’s apps are turned off, and when the bytes do not match the hash', async () => {
     const page = await newPage();
     try {
       await mount(page, '', { enabled: false });
@@ -682,7 +686,7 @@ describe('MCP App host — what is not run', () => {
 });
 
 describe('MCP App frame — the watchdog', () => {
-  test('should stop an app at its lifetime and tell it first', async () => {
+  test.concurrent('should stop an app at its lifetime and tell it first', async () => {
     const page = await newPage();
     try {
       await mount(page, '', { deadlines: { hardMs: 1_200, readyMs: 5_000 } });
@@ -699,7 +703,7 @@ describe('MCP App frame — the watchdog', () => {
     }
   });
 
-  test('should stop an app that holds the thread', async () => {
+  test.concurrent('should stop an app that holds the thread', async () => {
     const page = await newPage();
     try {
       await mount(page, 'window.__ready.then(() => setTimeout(() => { for (;;) {} }, 100));', {
@@ -713,7 +717,7 @@ describe('MCP App frame — the watchdog', () => {
     }
   });
 
-  test('should stop an app that never says it has started', async () => {
+  test.concurrent('should stop an app that never says it has started', async () => {
     const page = await newPage();
     try {
       await mount(page, '', { deadlines: { hardMs: 60_000, initializeMs: 800, readyMs: 5_000 }, initialise: false });
@@ -739,7 +743,7 @@ describe('MCP App frame — the watchdog', () => {
     }
   });
 
-  test('should hold a second app load to one frame: a re-mount replaces, never adds', async () => {
+  test.concurrent('should hold a second app load to one frame: a re-mount replaces, never adds', async () => {
     const page = await newPage();
     try {
       await mount(page, '');
