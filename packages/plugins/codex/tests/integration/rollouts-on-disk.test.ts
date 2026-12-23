@@ -533,6 +533,7 @@ describe('Codex rollouts: where the newest turn stands (reply streaming)', () =>
       turn: at(2),
       landed: 2,
       newest: 'The key is ******, noted',
+      recent: ['old turn reply', 'Let me look.', 'The key is ******, noted'],
     });
   });
 
@@ -546,9 +547,10 @@ describe('Codex rollouts: where the newest turn stands (reply streaming)', () =>
     // The same stamp is the same answer, never read again.
     expect(await w.rollouts.replyTurn(FERRET)).toBe(first);
     writeFileSync(target, `${header('native-a', w.agent('f1'))}${started(at(0))}${saidAt(at(1), 'now landed')}`);
-    expect(await w.rollouts.replyTurn(FERRET)).toEqual({ turn: at(0), landed: 1, newest: 'now landed' });
+    const landed = { turn: at(0), landed: 1, newest: 'now landed', recent: ['now landed'] };
+    expect(await w.rollouts.replyTurn(FERRET)).toEqual(landed);
     w.rollouts.forget(FERRET);
-    expect(await w.rollouts.replyTurn(FERRET)).toEqual({ turn: at(0), landed: 1, newest: 'now landed' });
+    expect(await w.rollouts.replyTurn(FERRET)).toEqual(landed);
   });
 
   test('a rollout with no turn start names no turn, and an event with no instant is the rollout’s own', async () => {

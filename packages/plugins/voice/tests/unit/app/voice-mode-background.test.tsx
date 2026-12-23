@@ -101,6 +101,15 @@ describe('the media session (B-2)', () => {
     expect(session.playbackState).toBe('playing');
   });
 
+  test('a new name changes the words on the lock screen and nothing else', () => {
+    const { session, handlers, held } = make();
+    held.setMuted(true);
+    held.setArtist('Sora');
+    expect((session.metadata as Metadata).init).toEqual({ title: 'Voice mode', artist: 'Sora', album: 'Ferretry' });
+    expect(session.playbackState).toBe('paused');
+    for (const action of ['pause', 'play', 'stop']) expect(handlers.get(action)).not.toBeNull();
+  });
+
   test('everything is cleared on release', () => {
     const { session, handlers, held } = make();
     held.release();

@@ -2078,7 +2078,7 @@ Design: [Signing in, "In a terminal"](https://ferretry-secrets.pages.dev/sign-in
 2. **Then the daemon reads the terminal** (the Vault's `terminalLook`, handed to Accounts alone: the screen and the program the KERNEL
    proved in front of it, never argv text) for up to 15 seconds until the program prints a code and an address. None: `stopped` at `run`.
 3. **One request per code, each time.** The ask on the agenda names who (the ferret, its terminal, the proved program) and for what (the
-   service). The owner opens the request and sees the **code in large type**, the service, the account and the **address as plain text** to
+   service). It is a one-off request like a phone approval, so it stands under **Needs an answer** until it ends, not only under Updates. The owner opens the request and sees the **code in large type**, the service, the account and the **address as plain text** to
    compare and open themselves: **there is no one-tap Open button**. The owner approves on their phone, at the service; **no route
    approves**, and "Not me — stop" only ends the request.
 4. **The ferret is told a request id and nothing else.** `{ status: "waiting", request }`; the code, the address and the account never

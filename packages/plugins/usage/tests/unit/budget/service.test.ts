@@ -534,12 +534,20 @@ describe('budgetNoticeText', () => {
     const text = budgetNoticeText(notice, 'fy', 'Liftoff EC2');
     should(text.ref).equal(budgetNoticeRef(notice));
     should(text.title).equal('liftoff hit its $60.00 daily spend limit');
-    should([text.limit, text.resets]).eql(['$60.00', 'Sat 00:00 (America/Los_Angeles)']);
+    should([text.limit, text.resets]).eql(['$60.00', 'Sat 12:00 AM PDT']);
     should(text.body).match(/raise the limit: `fy login budget liftoff --daily-hard <amount>`/u);
     should(text.summary).match(/\$61\.23 today on Liftoff EC2, past its \$60\.00 hard limit/u);
     should(text.body).match(/Stopped, with their turns saved: :hadi, :marin\./u);
     should(text.body).match(/such as home\. Ferretry does not move them for you/u);
-    should(text.body).match(/resets Sat 00:00 \(America\/Los_Angeles\)/u);
+    should(text.body).match(/resets Sat 12:00 AM PDT/u);
+  });
+
+  it("should word the reset in the zone the owner's device reported, else the budget's, never as an ISO time", () => {
+    const away = budgetNoticeText(notice, 'fy', 'box', 'Asia/Singapore');
+    should(away.resets).equal('Sat 3:00 PM GMT+8');
+    should(away.body).match(/The budget resets Sat 3:00 PM GMT\+8\./u);
+    should(budgetNoticeText(notice, 'fy', 'box', undefined).resets).equal('Sat 12:00 AM PDT');
+    should(away.body).not.match(/\d{4}-\d{2}-\d{2}T/u);
   });
 
   it('should name the ferrets the Warden moved, and not say that nothing ran', () => {

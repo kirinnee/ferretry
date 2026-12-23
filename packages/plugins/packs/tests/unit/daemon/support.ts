@@ -89,7 +89,7 @@ export const tool = (harness: 'claude-code' | 'codex', installed: boolean): Mach
 });
 
 export function facts(parts: Partial<PackFleetFacts> = {}): PackFleetFacts {
-  return { runtimes: [], credentials: [], tools: [], unlaunchable: {}, ...parts };
+  return { runtimes: [], credentials: [], tools: [], unlaunchable: {}, reportedZone: undefined, ...parts };
 }
 
 export function packConfig(

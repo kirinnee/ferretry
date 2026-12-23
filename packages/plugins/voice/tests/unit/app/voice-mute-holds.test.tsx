@@ -175,11 +175,14 @@ const SILENT: Up = [
   { control: 'muted', sound: false },
   { control: 'none', sound: false },
 ];
-/** Unmute, then two blocks: the first may hold sound from before the press, so it goes as silence; the machine is told once. */
+/**
+ * Unmute, then two blocks of 80 ms (four units of 40 ms): the first 150 ms may hold sound from before the press, so three units are
+ * silence and the sound begins inside the fourth; the machine is told once.
+ */
 const UNMUTED: Up = [
   { control: 'unmuted', sound: false },
   { control: 'none', sound: false },
-  { control: 'none', sound: true },
+  { control: 'none', sound: false },
   { control: 'none', sound: true },
 ];
 const LIVE: Up = [
@@ -200,7 +203,7 @@ describe('a muted call stays muted on every connection it opens', () => {
     await r.open();
     await r.speak();
     expect(r.up()).toEqual(SILENT);
-    // Unmute brings the sound back on this connection (the first block after it is silence, as after every Unmute).
+    // Unmute brings the sound back on this connection (its first 150 ms are silence, as after every Unmute).
     await interact(() => store.setMuted('f1', false));
     await r.speak();
     await r.speak();

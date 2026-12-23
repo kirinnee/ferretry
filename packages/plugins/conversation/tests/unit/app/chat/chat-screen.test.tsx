@@ -819,28 +819,44 @@ describe('the live event stream, as the screen wires it', () => {
       expect(occurrences(view.container.textContent, 'The build is green today.')).toBe(1);
     });
 
-    test('an ended draft that nothing covers goes ten seconds after it ended', async () => {
+    test('an ended draft that nothing covers goes once the machine was heard for ten seconds more, never while the line is dead', async () => {
       const realSetTimeout = globalThis.setTimeout;
-      const lingers: (() => void)[] = [];
+      const pauses: (() => void)[] = [];
       const realNow = Date.now;
       let skew = 0;
       Date.now = () => realNow() + skew;
-      // The ten-second linger is held, so the suite does not wait it out; every other timer runs as it would.
+      // Only the stream's own five-second pause is held; every other timer runs as it would.
       globalThis.setTimeout = ((callback: () => void, ms?: number, ...rest: unknown[]) =>
-        typeof ms === 'number' && ms > 9_000 && ms <= 10_001
-          ? (lingers.push(callback), 0)
-          : realSetTimeout(callback, ms, ...rest)) as typeof setTimeout;
+        ms === 5_000 ? (pauses.push(callback), 0) : realSetTimeout(callback, ms, ...rest)) as typeof setTimeout;
       try {
-        const client = daemon(() => asked);
+        let text = asked;
+        const client = daemon(() => text);
         const opened = withSocket(client);
         const view = await open(client, 'shared');
+        const frame = async (stream: number, data: string) =>
+          await runAsync(async () => opened[stream]?.listeners.onFrame(data));
+        const idle = JSON.stringify({ kind: 'idle' });
         await waitFor(() => view.container.textContent?.includes('Check the build') === true, 'the first read');
-        await runAsync(async () => opened[0]?.listeners.onFrame(draftFrame({ from: 0, text: 'Half a thought' })));
-        await runAsync(async () => opened[0]?.listeners.onFrame(draftFrame({ end: true })));
+        await frame(0, draftFrame({ from: 0, text: 'Half a thought' }));
+        await frame(0, draftFrame({ end: true }));
+
+        // The line is dead for a long time before anybody notices; the page draws again (its transcript is read anew).
+        skew += 60_000;
+        text = asked.replace('Check the build', 'Check the build again');
+        await runAsync(async () => synced.get(client)!.publish());
         expect(view.container.textContent).toContain('Half a thought');
-        expect(lingers).toHaveLength(1);
-        skew = 10_000;
-        await runAsync(async () => lingers.shift()?.());
+        await runAsync(async () => opened[0]?.listeners.onClose('gone', 1006));
+        await runAsync(async () => pauses.shift()?.());
+        await frame(1, idle);
+        // A long silence on a stream that then goes on proves no more than a short one.
+        skew += 60_000;
+        await frame(1, idle);
+        skew += 4_000;
+        await frame(1, idle);
+        expect(view.container.textContent).toContain('Half a thought');
+
+        skew += 1_000;
+        await frame(1, idle);
         expect(view.container.textContent).not.toContain('Half a thought');
       } finally {
         globalThis.setTimeout = realSetTimeout;

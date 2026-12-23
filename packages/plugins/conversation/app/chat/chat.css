@@ -2099,8 +2099,8 @@ button.fy-receipt {
 }
 
 /* A RUN OF AGENT OUTPUT names the agent once (`agentRuns`): a continuation sits close under what it
-   continues, and the time of every text but the run's last appears only while the message is hovered or
-   has focus, so the foot stays reachable by pointer, tap and keyboard without repeating down the page. */
+   continues, and the time of every text but the run's last (and of that one while the ferret still works)
+   appears only while the message is hovered or has focus, so the foot stays reachable by pointer, tap and keyboard without repeating down the page. */
 .fy-transcript-content > [data-transcript-run='continue'],
 .fy-transcript-piece > [data-transcript-run='continue'] {
   margin-top: var(--flow-chrome-after);

@@ -84,6 +84,9 @@ export interface SharedDraftSendMark {
 /** How long a send waits for this device's last keystroke to be answered, to carry its clear. Never longer. */
 const SHARED_DRAFT_SEND_CLEAR_WAIT_MS = 1_000;
 
+/** How long the draft of a ferret just left may still tell the machine that a sent message's words are gone. */
+const SHARED_DRAFT_LEAVE_MS = 5_000;
+
 /** Separate copies of words waiting to be restored, per ferret: each one a whole draft at most. */
 const RESTORE_COPIES = 5;
 const restoreScope = (scope: DaemonFerretScope, index: number): DaemonFerretScope => ({
@@ -212,6 +215,8 @@ const randomId: SharedDraftIdSource = () => crypto.randomUUID();
  * does: caught up from that position, then the unanswered edits sent again.
  */
 const leftCopies = new Map<string, SharedDraftSyncState>();
+/** The streams kept open a moment after their composer went ({@link SHARED_DRAFT_LEAVE_MS}), each as how to end it. */
+const leavingStreams = new Map<string, () => void>();
 
 export function useSharedDraft({
   client,
@@ -330,12 +335,12 @@ export function useSharedDraft({
     (remote?: TextOp): void => {
       if (stateScope.current !== scopeNow.current) return;
       let next = state.current.text;
-      if (textNow.current === emptiedByTap.current) {
-        const op = unsent();
-        if (op === undefined) return;
+      const untouched = textNow.current === emptiedByTap.current;
+      const op = unsent();
+      if (op !== undefined) {
         next = applyTextOp(next, op);
-        emptiedByTap.current = next;
-      }
+        if (untouched) emptiedByTap.current = next;
+      } else if (untouched) return;
       if (next === textNow.current) return;
       textNow.current = next;
       if (remote !== undefined) callbacks.current.onRemote?.(remote, next);
@@ -379,10 +384,13 @@ export function useSharedDraft({
    */
   const publish = useCallback((): void => {
     const next = textNow.current;
-    if (!enabled || stateScope.current !== scopeNow.current || next === emptiedByTap.current) return;
+    if (!enabled || stateScope.current !== scopeNow.current) return;
     // Words typed over the emptied box are an edit of WHAT IT SHOWS: compared with the sent words still in the draft, a
     // first letter they share would be taken for theirs, and leave with them.
     const out = unsent();
+    // Without that edit nobody can say what is new in it. With it, the same text is not always untouched: a letter taken
+    // out and typed again is two edits.
+    if (out === undefined && next === emptiedByTap.current) return;
     const shown = out === undefined ? state.current.text : applyTextOp(state.current.text, out);
     if (next === shown) return;
     const typed = diffToTextOp(shown, next);
@@ -405,6 +413,7 @@ export function useSharedDraft({
   useEffect(() => {
     if (!enabled) return;
     const copyKey = daemonFerretKey(scope);
+    leavingStreams.get(copyKey)?.();
     const left = leftCopies.get(copyKey);
     leftCopies.delete(copyKey);
     stateScope.current = copyKey;
@@ -427,9 +436,19 @@ export function useSharedDraft({
      * before its open settles. Unfenced, its snapshot would land in the next ferret's composer and be
      * saved as that ferret's draft: one ferret's words sent to another ferret's agent.
      */
+    /** What the machine said between the render that switched ferrets and the end of this run. */
+    const late: DraftServerFrame[] = [];
+    let leaving: ((frame: DraftServerFrame) => void) | undefined;
     const handle = (frame: DraftServerFrame): void => {
       // The render that switches ferrets comes a moment before this run is stopped: the ferret left is not heard then either.
-      if (stopped || scopeNow.current !== copyKey) return;
+      if (stopped) {
+        leaving?.(frame);
+        return;
+      }
+      if (scopeNow.current !== copyKey) {
+        late.push(frame);
+        return;
+      }
       // Defence in depth: a draft that names another ferret or another slot is never this composer's.
       if (
         frame.kind === 'snapshot' &&
@@ -462,6 +481,36 @@ export function useSharedDraft({
       // Words of this box not yet made an edit go first, so the frame is merged with them, never drawn over them.
       publish();
       run(applyServerFrame(state.current, frame, ids));
+    };
+    /**
+     * The person sent and left before the machine had answered their last key, so the send could not carry its clear: this
+     * ferret's own copy takes the sent words out, and its stream stays until the machine has them. Nothing here touches
+     * the composer, which shows another ferret by now.
+     */
+    const leaveAfterSend = (stream: SharedDraftStreamLink, out: TextOp, itemIds: readonly string[]): void => {
+      let copy = state.current;
+      const end = (): void => {
+        leaving = undefined;
+        cancel();
+        if (leavingStreams.get(copyKey) === end) leavingStreams.delete(copyKey);
+        stream.close();
+      };
+      const take = (step: SharedDraftStep): void => {
+        copy = step.state;
+        leftCopies.set(copyKey, applyDisconnect(copy));
+        for (const frame of step.send) stream.send(frame);
+      };
+      const cancel = timers.after(SHARED_DRAFT_LEAVE_MS, end);
+      leavingStreams.set(copyKey, end);
+      take(applyLocalText(copy, applyTextOp(copy.text, out), ids, true, out));
+      take(applyLocalItems(copy, { remove: itemIds }, ids));
+      leaving = frame => {
+        if (frame.kind === 'presence' || frame.kind === 'left') return;
+        const step = applyServerFrame(copy, frame, ids);
+        take(step);
+        if (step.resync === true || (copy.inflight === undefined && copy.buffer === undefined)) end();
+      };
+      for (const frame of late.splice(0)) leaving?.(frame);
     };
     const retry = (): void => {
       if (stopped) return;
@@ -511,9 +560,15 @@ export function useSharedDraft({
       if (state.current.position !== undefined) leftCopies.set(copyKey, applyDisconnect(state.current));
       // Frames this ferret's composer queued are this ferret's, never the next one's.
       queued.current = [];
-      const leaving = link.current;
+      const stream = link.current;
       link.current = null;
-      leaving?.close();
+      // Only a send that has emptied the box already: one that still holds its words here keeps them until it has landed.
+      const emptied = marked.current === null ? [] : (clearing.current.get(marked.current.mark) ?? []);
+      const send = emptied.length > 0 ? marked.current : null;
+      if (stream !== null && send?.op !== undefined && textOpBaseLength(send.op) === state.current.text.length) {
+        marked.current = null;
+        leaveAfterSend(stream, send.op, send.itemIds);
+      } else stream?.close();
       setLive(false);
       setPeers(new Map());
     };

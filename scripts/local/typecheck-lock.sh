@@ -75,7 +75,7 @@ typecheck_take_slot() {
     done
   fi
 
-  local deadline=$((SECONDS + wait)) announced=0
+  local begun=${SECONDS} deadline=$((SECONDS + wait)) announced=0
   while :; do
     for ((slot = 0; slot < slots; slot++)); do
       lock="$(typecheck_lock_path "${dir}" "${product}" "${slot}")"
@@ -85,6 +85,10 @@ typecheck_take_slot() {
       fi
       if flock -n 9; then
         TYPECHECK_SLOT="${slot}"
+        # READY_VERBOSE=1: the READY check separates waiting for the slot from the typecheck's own work (a normal commit prints nothing new).
+        if [ "${announced}" = 1 ] && [ "${READY_VERBOSE:-}" = 1 ]; then
+          echo "✅ typecheck slot taken after $((SECONDS - begun)) s" >&2
+        fi
         return 0
       fi
       exec 9>&-

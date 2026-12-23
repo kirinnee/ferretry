@@ -154,6 +154,17 @@ describe('the browser end of the voice stream', () => {
     expect(r.micStopped()).toBe(1);
   });
 
+  test('the words of a stream refused before it opened reach the person', () => {
+    const r = rig();
+    r.listeners().onClose('the daemon refused this stream: 429', undefined, {
+      status: 429,
+      body: { error: 'This device already has a voice stream open.', code: 'voice_busy' },
+    });
+    expect(r.events.ended).toMatchObject([
+      { code: undefined, status: 429, sentence: 'This device already has a voice stream open.' },
+    ]);
+  });
+
   test("the machine's own refusal sentence reaches the person", () => {
     const r = rig();
     r.listeners().onFrame(
@@ -196,6 +207,42 @@ describe('the browser end of the voice stream', () => {
     r.pcm(0);
     expect(sentUnit(r.sent[1] as Uint8Array).control).toBe('muted');
     expect(sentUnit(r.sent[2] as Uint8Array).control).toBe('none');
+  });
+
+  test('a Mute and an Unmute with no unit between them are both told, in order; quick presses end in the last one', async () => {
+    const r = rig();
+    r.listeners().onOpen?.();
+    await Promise.resolve();
+    const told = (from: number): string[] => r.sent.slice(from).map(frame => sentUnit(frame as Uint8Array).control);
+    // Sending is held: the person mutes and unmutes before the next unit leaves.
+    r.handle.setMuted(true);
+    r.handle.setMuted(false);
+    for (let unit = 0; unit < 3; unit += 1) r.pcm(0);
+    expect(told(1)).toEqual(['muted', 'unmuted', 'none']);
+    r.handle.setMuted(true);
+    r.handle.setMuted(false);
+    r.handle.setMuted(true);
+    for (let unit = 0; unit < 2; unit += 1) r.pcm(0);
+    expect(told(4)).toEqual(['muted', 'none']);
+    r.handle.setMuted(false);
+    r.handle.setMuted(true);
+    r.handle.setMuted(false);
+    for (let unit = 0; unit < 2; unit += 1) r.pcm(0);
+    expect(told(6)).toEqual(['unmuted', 'none']);
+  });
+
+  test('a Mute pressed by what hears a unit rides the next unit: it is not taken for the one just sent', async () => {
+    const r = rig();
+    r.listeners().onOpen?.();
+    await Promise.resolve();
+    let pressed = false;
+    r.handle.onHearing(hearing => {
+      if (hearing !== 'open' || pressed) return;
+      pressed = true;
+      r.handle.setMuted(true);
+    });
+    for (let unit = 0; unit < 3; unit += 1) r.pcm(500);
+    expect(r.sent.slice(1).map(frame => sentUnit(frame as Uint8Array).control)).toEqual(['none', 'muted', 'none']);
   });
 
   test('the microphone is told each mute edge, because it is the one that makes silence where it captures', async () => {

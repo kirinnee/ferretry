@@ -260,7 +260,7 @@ describe('the reply voice, native first', () => {
     const view = ReplyVoiceViewSchema.parse(await engine.view());
     expect(view.state).toBe('ready');
     expect(view.runtime).toMatchObject({ kind: 'native', threads: 4 });
-    expect(view.runtime?.sentence).toContain('fast engine');
+    expect(view.runtime?.sentence).toBe('Fast voice.');
     // The library comes first and is tried before the 326 MB model is downloaded.
     expect(requested.slice(0, 3)).toEqual(TARGET.files.map(file => file.url));
     // The proof is not a use: the voice is unloaded at once, and a native one is asked to free its models before its thread ends.
@@ -415,7 +415,7 @@ describe('the reply voice, native first', () => {
     expect(before.state).toBe('ready');
     expect(before.runtime?.kind).toBe('wasm');
     expect(before.runtime?.upgradeBytes).toBe(total([REPLY_FP32, ...TARGET.files]));
-    expect(before.runtime?.sentence).toContain('can be installed');
+    expect(before.runtime?.sentence).toContain('the fast voice is not installed yet');
     await engine.install();
     await engine.settled();
     const after = await engine.view();
@@ -658,7 +658,7 @@ describe('the speech engine, native first', () => {
     const before = await engine.view();
     expect(before.runtime?.kind).toBe('wasm');
     expect(before.runtime?.upgradeBytes).toBeGreaterThan(0);
-    expect(before.runtime?.sentence).toContain('can be installed');
+    expect(before.runtime?.sentence).toContain('the fast voice is not installed yet');
 
     const failing = speechEngine({ script: { nativeLoadFails: true } });
     for (const file of SPEECH_CATALOG) failing.files.replaceOnDisk(file.role, body(`speech ${file.role}`));
@@ -740,7 +740,7 @@ describe('every native load is hashed, and Switch works on a loaded WebAssembly 
     const view = await engine.view();
     expect(view.state).toBe('ready');
     expect(view.runtime?.kind).toBe('native');
-    expect(view.runtime?.sentence).toContain('fast engine');
+    expect(view.runtime?.sentence).toBe('Fast voice.');
     expect(loadsOf(requests)).toEqual(['wasm', 'native']);
     for (const file of TARGET.files) expect(files.has(file.role)).toBe(true);
     expect(files.has('model-fp32')).toBe(true);

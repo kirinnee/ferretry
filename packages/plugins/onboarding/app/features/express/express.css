@@ -1,0 +1,296 @@
+/* Express (features/express): spacing only. The cards, lists, the main button and the page's own ground are the shared parts, painted by the
+   theme; nothing here puts a colour or a shadow of its own under text or on something that takes the focus. */
+.fy-ex-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.fy-spf__body .fy-ex-go,
+.fy-spf__body .fy-ex-tile {
+  align-items: center;
+  font: inherit;
+  max-width: none;
+  width: 100%;
+}
+.fy-ex-go {
+  flex-direction: row;
+  gap: 14px;
+  min-height: 84px;
+}
+.fy-ex-go__text {
+  align-items: flex-start;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  text-align: start;
+}
+.fy-ex-go__title {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 1.1875rem;
+  font-weight: 650;
+  gap: 4px 10px;
+  line-height: 1.25;
+}
+.fy-ex-go__arrow {
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+:is(.fy-ex-go, .fy-ex-tile):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.fy-ex-keys {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-block-start: 4px;
+}
+.fy-ex-heading {
+  color: var(--fg);
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  margin: 0;
+}
+.fy-ex-tiles {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+}
+.fy-ex-tile {
+  flex-direction: row;
+  font-weight: 600 !important;
+  min-height: 52px;
+  padding-block: 10px;
+}
+.fy-ex-small {
+  color: var(--muted);
+  font-size: var(--font-size-base);
+  line-height: 1.6;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.fy-ex-small > svg {
+  display: inline;
+  vertical-align: -2px;
+}
+.fy-ex-small .fy-inline-action > svg {
+  display: inline;
+  vertical-align: -1px;
+}
+
+/* THE KEY: one field as wide as the page. */
+.fy-ex-key {
+  position: relative;
+}
+.fy-spf__body .fy-ex-key__input {
+  font-family: var(--font-mono);
+  font-size: max(16px, 1rem); /* under 16px a phone zooms the page when the field is touched */
+  line-height: 1.5;
+  max-width: none;
+  min-height: 60px;
+  padding: 16px 60px 16px 16px;
+  width: 100%;
+}
+.fy-spf__body textarea.fy-ex-key__input {
+  field-sizing: content;
+  max-height: 40vh;
+  word-break: break-all;
+  resize: none;
+  white-space: pre-wrap;
+}
+.fy-ex-key[data-invalid] .fy-ex-key__input {
+  border-color: var(--err);
+}
+.fy-ex-key__eye {
+  align-items: center;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-control);
+  color: var(--muted);
+  cursor: pointer;
+  display: inline-flex;
+  height: 44px;
+  inset-block-start: 8px;
+  inset-inline-end: 8px;
+  justify-content: center;
+  position: absolute;
+  width: 44px;
+}
+.fy-ex-key__eye:hover {
+  color: var(--fg);
+}
+.fy-ex-key__eye:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+/* What the provider said keeps one line's room, so nothing under it moves when the answer comes. */
+.fy-ex-under {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 1.5em;
+}
+.fy-ex-said {
+  align-items: flex-start;
+  color: var(--fg);
+  display: flex;
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  gap: 8px;
+  line-height: 1.45;
+  margin: 0;
+}
+.fy-ex-said > :first-child {
+  flex: 0 0 auto;
+}
+.fy-ex-said[data-tone='ok'] > svg {
+  color: var(--ok);
+}
+.fy-ex-said[data-tone='err'] > svg {
+  color: var(--err);
+}
+.fy-ex-tool {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.fy-ex-tools {
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 20px;
+  margin: 0;
+  padding: 0;
+}
+.fy-ex-radio {
+  align-items: center;
+  cursor: pointer;
+  display: inline-flex;
+  gap: 8px;
+  min-height: 44px;
+}
+.fy-ex-radio input {
+  accent-color: var(--accent);
+  height: 20px;
+  width: 20px;
+}
+
+.fy-ex-tasks {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.fy-ex-tasks li {
+  align-items: center;
+  display: flex;
+  font-size: 1.0625rem;
+  gap: 12px;
+}
+.fy-ex-tasks li[data-state='waiting'] {
+  color: var(--muted);
+}
+.fy-ex-tasks li[data-state='now'] {
+  font-weight: 600;
+}
+.fy-ex-tasks__mark {
+  align-items: center;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 50%;
+  display: inline-flex;
+  flex: 0 0 auto;
+  height: 28px;
+  justify-content: center;
+  width: 28px;
+}
+.fy-ex-tasks li[data-state='done'] .fy-ex-tasks__mark {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+.fy-ex-tasks li[data-state='failed'] .fy-ex-tasks__mark {
+  border-color: var(--err);
+  color: var(--err);
+}
+.fy-ex-tasks li[data-state='now'] .fy-ex-tasks__mark {
+  border-color: transparent;
+}
+
+.fy-ex-answer {
+  font-size: 1.125rem;
+  line-height: 1.5;
+  margin: 0;
+  overflow-wrap: anywhere;
+  padding: 16px;
+  white-space: pre-line;
+}
+.fy-ex-offers {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.fy-ex-offer {
+  border: 0;
+  font: inherit;
+  padding: 10px 16px;
+  width: 100%;
+}
+.fy-ex-offer:not(:hover) {
+  background: none;
+}
+.fy-ex-offer:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* Two things to do, in order: a number, then the words. */
+.fy-ex-steps {
+  counter-reset: fy-ex;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.fy-ex-steps li {
+  align-items: flex-start;
+  counter-increment: fy-ex;
+  display: flex;
+  gap: 12px;
+  line-height: 1.5;
+}
+.fy-ex-steps li::before {
+  border: 1.5px solid var(--border-strong);
+  border-radius: 50%;
+  content: counter(fy-ex);
+  flex: 0 0 auto;
+  font-weight: 650;
+  height: 28px;
+  line-height: 25px;
+  text-align: center;
+  width: 28px;
+}
+.fy-ex-steps li[data-done]::before {
+  border-color: var(--ok);
+  color: var(--ok);
+  content: '✓';
+}
+.fy-ex-steps li > span {
+  min-width: 0;
+  padding-block-start: 2px;
+}
+
+/* A page whose cards ARE the answer has no button to press, so no empty bar stands over its last card. */
+.fy-spf__page:has(.fy-ex-choices) .fy-spf__footer {
+  display: none;
+}
+.fy-ex-choices {
+  padding-block-end: calc(16px + env(safe-area-inset-bottom, 0px));
+}
