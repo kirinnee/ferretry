@@ -97,7 +97,26 @@ const transport: FakeTransport = new FakeTransport(
     }
     if (path === '/v1/voice/engine' && request.method === 'GET') return json(VOICE_ENGINE);
     if (path === '/v1/agenda/asks')
-      return json({ v: 1, entity: 'ask', rows: ASKS, next: null, version: 1, indexedAt: AT });
+      return json({
+        v: 1,
+        entity: 'ask',
+        rows: [
+          ...ASKS,
+          ...manyFerrets()
+            .filter(x => x.id.startsWith('theo-'))
+            .slice(0, 9)
+            .map((x, k) => ({
+              ...ASKS[0],
+              id: `AX${k}`,
+              ref: `^AX${k}`,
+              about: { kind: 'ferret', ref: x.id },
+              from: x.id,
+            })),
+        ],
+        next: null,
+        version: 1,
+        indexedAt: AT,
+      });
     const ferretMatch = /^\/v1\/ferrets\/([^/]+)(\/.*)?$/u.exec(path);
     if (ferretMatch !== null && request.method === 'GET') {
       const [, id = '', rest = ''] = ferretMatch;
