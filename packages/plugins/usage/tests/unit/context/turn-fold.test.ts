@@ -436,14 +436,16 @@ describe('canonical requests across the entire transcript', () => {
   });
 
   test('a request identity outlives an evicted turn; hostile object member names remain ordinary ids', () => {
+    // The turn is evicted by later turns that made no request: a record is kept for the newest ~115 requests only (a request
+    // 300 requests back is a declared gap, see long-ferret.test.ts), so the turns are the ones that go.
     const events: ContextEvent[] = [usage(0, { messageId: '__proto__', output: 100 })];
-    for (let n = 1; n <= KEPT_TURNS; n += 1)
-      events.push(turn(n * 2, 'started'), usage(n * 2 + 1, { messageId: `call-${n}` }));
+    for (let n = 1; n <= KEPT_TURNS; n += 1) events.push(turn(n * 2, 'started'));
     const fold = run(events);
+    expect(fold.turns.some(row => row.calls > 0)).toBe(false);
     const before = fold.totals.costMicros;
     run([usage(1_000, { messageId: '__proto__', output: 10 })], fold);
-    expect(fold.totals.calls).toBe(KEPT_TURNS + 1);
-    expect(fold.totals.out).toBe(KEPT_TURNS * 200 + 10);
+    expect(fold.totals.calls).toBe(1);
+    expect(fold.totals.out).toBe(10);
     expect(fold.totals.costMicros).toBe(before - 1_350);
     expect(Object.getPrototypeOf(fold.requests)).toBe(Object.prototype);
   });

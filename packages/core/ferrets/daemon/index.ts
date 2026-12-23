@@ -15,7 +15,12 @@ import { afterLineageReconcile, retryLineage } from './lib/registry/lineage-retr
 import { BootAnnouncements } from './lib/registry/boot-announcements.ts';
 import { loadRoster } from './lib/registry/roster-load.ts';
 import { wireTails } from './modules/tails.ts';
-import { archivedSummaryReader, ferretReviver, readFerretDocuments } from './lib/registry/ferret-disk.ts';
+import {
+  archivedRecordReader,
+  archivedSummaryReader,
+  ferretReviver,
+  readFerretDocuments,
+} from './lib/registry/ferret-disk.ts';
 import { lineageArchive } from './lib/registry/archive-membership.ts';
 import { durableLineage, gatedLineageReads, lazyLineageStore, revivalAnnouncer } from './lib/registry/lineage-store.ts';
 import { forkPortFor } from './features/forks.feature.ts';
@@ -684,6 +689,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     projectSecureBrowser: async folder => await projectSecureBrowser(folder),
     wholeRoster: () => hydrated && !missingRecord,
     archived: archivedSummaryReader(kernel.state, registry),
+    archivedRecord: archivedRecordReader(kernel.state, registry),
     archivedAddress: reference => {
       const found = addressOf(reference);
       if (found.kind === 'session') return { kind: 'ferret', id: found.id as FerretId };

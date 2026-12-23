@@ -51,7 +51,7 @@ conversation file each time, so it works for old Claude Code and Codex ferrets t
 
 A folded span lost its tool and command, so the spans on the wire cannot be added up by what the ferret did. The fold therefore keeps
 **one exact sum**, written where a stretch is written down (before any folding): the time and the number of stretches per
-(kind, waiting, command word, tool, masked target). It is in the Time answer and in every Pack lane as `breakdown`, largest first, **only when asked**: `?breakdown=1` on `GET /v1/ferrets/:ferretId/time` and on `/time/pack`. It is the biggest part of an answer, so the page asks only while the section that draws it (Added up) is open, and an answer without the query has no `breakdown` at all.
+(kind, waiting, command word, tool, masked target). It is in the Time answer and in every Pack lane as `breakdown`, largest first, **only when asked**: `?breakdown=1` on `GET /v1/ferrets/:ferretId/time` and on `/time/pack`. It is the biggest part of an answer, so the page asks only while a section that draws it (Added up, the Sankey) is open, and an answer without the query has no `breakdown` at all.
 
 - **It adds up.** Its cells add up to the whole timeline (`wallMs`; a lane's length in Pack), exactly, and to `totals` whenever the window
   is the whole timeline. It always covers the whole timeline, whatever the window: a narrower window cannot be summed from folded spans.
@@ -69,7 +69,7 @@ A folded span lost its tool and command, so the spans on the wire cannot be adde
   the wire one ferret's own Time answer is about 31 KB at the very most (long names, 218 cells; typical rows are 100 to 150 bytes).
 - Only fixed words, numbers and the masked names Time already sends. No command line, no path.
 
-## The flame chart
+## The flame chart and the Sankey
 
 Both are drawn by the app from what this document already sends; neither adds a route. Only fixed words, numbers and the masked names Time
 already sends reach the screen: no command line, no path, no message text.
@@ -107,7 +107,16 @@ already sends reach the screen: no command line, no path, no message text.
   filter." and goes nowhere.
 - **Colours and words.** Neighbours along a level alternate shade; a small key names the colours present; a kind of work that does not fit its bar
   says its short word ("CI", "Sleep", "You"); something under half a second is "under 1 s", never "0 s". Failures are counted in In order only.
-- **Asking.** `breakdown` is requested only while Added up is chosen and its section is open (`useFoldDrawn`), never while the page is hidden.
+- **Sankey** (its own section, closed to start): [ferrets,] kind of work, type of command, program or tool. Widths are time, from
+  `breakdown`. Over one ferret there is no ferret column. A flow with no type to say (CI, git, Edit) passes an invisible place in the type column
+  and is one unbroken band. At most 8 nodes a column, the rest one "N more" node: a tap picks it, its sentence names what is in it, and its button "Show them in the list" opens the list with them visible (the list is per ferret). Over a Pack the widths add up to
+  the time of ferrets side by side, longer than the clock, and the line over the picture says so, with what is left out. The biggest band is at
+  least 150 px thick on a desktop (the picture grows up to 640 px before a band shrinks) and labels, not nodes, move apart. Where a kind has an
+  "Other names" cell, the types and programs named beside it are "at least" (the same rule as the flame chart); the kind and the ferret stay exact.
+  Tap or focus a node or a flow and only the picked share stays lit. On a phone the LIST comes first (an indented tree, one bar a row) and the
+  diagram, top to bottom, is one tap away, with the kinds' short words over their bars and one line that says the levels. The layout is our own
+  (four fixed columns need none of a general graph layout), so there is no new dependency.
+- **Asking.** `breakdown` is requested only while Added up is chosen or a Sankey section is open (`useFoldDrawn`), never while the page is hidden.
   The chart keeps its measured box even when it is empty, so a chart drawn later fills it.
 
 ## Gaps, said out loud

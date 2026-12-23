@@ -79,6 +79,12 @@ interface Walk {
   readonly asked: number;
   readonly marked: number;
   readonly processedRowsAtEnd: number;
+  /** How far the REAL scroller moved over the walk (px), the most it could move, and a screen's height. */
+  readonly travelled: number;
+  readonly span: number;
+  readonly screen: number;
+  /** Where the scroller ended (px from the top): 0 = the first message. */
+  readonly endTop: number;
 }
 
 /** Opens the chat, lets it settle, then scrolls through all of it in steps; answers the long tasks of the walk alone. */
@@ -98,22 +104,45 @@ const walk = async (plugin: 'on' | 'off', width: number): Promise<Walk> => {
     .catch(error => {
       throw new Error(`the scene never drew: ${String(error)}\n${seen.slice(0, 8).join('\n')}`);
     });
-  // Quiet first: the page's own first draw of 2,000 rows is not the walk. Every message is read in the Durian worker before the
-  // walk starts (two paragraphs each), so a row reached by the walk is a drawn document and never a still-pending plain text.
-  await page.waitForFunction(() => document.querySelectorAll('.dh-doc p').length >= 2_000, undefined, {
-    timeout: 120_000,
-  });
+  // Quiet first: the page's own first draw is not the walk. The transcript WINDOWS its rows (about 24 are mounted at a time, measured: rows=24
+  // runs=48 on a 2,000-message chat), so the settled state is "every row that is mounted is a drawn document" and never "2,000 paragraphs in the page":
+  // that count can never be reached, and this wait used to run its whole 120 s in each of the two tests, then again in the blocking re-run
+  // (CI: 240 s a try, the file that ended every nightly perf job unfinished). A row the walk mounts later is a drawn document or a pending
+  // plain text exactly as in the product, and the walk measures that.
+  await page.waitForFunction(
+    () => {
+      const rows = document.querySelectorAll('[data-fy-hypermedia]').length;
+      return rows > 0 && document.querySelectorAll('.dh-doc').length >= rows;
+    },
+    undefined,
+    { timeout: 120_000 },
+  );
   await page.waitForTimeout(2_500);
   const before = await page.evaluate(
     () => (window as unknown as { fyScene: { longTasks: number[] } }).fyScene.longTasks.length,
   );
   let marked = 0;
-  for (let step = 20; step >= 0; step -= 1) {
-    await page.evaluate(
-      fraction => (window as unknown as { fyScene: { scrollTo(f: number): void } }).fyScene.scrollTo(fraction),
-      step / 20,
+  // THE WALK IS REAL INPUT ON THE REAL SCROLLER. `.fy-chat-log` does not scroll (a grid with min-height 0); the transcript's own
+  // `.fy-transcript` does, and a scripted scrollTop does not detach follow-the-bottom, so the walk is wheel events over that element.
+  const metrics = () =>
+    page.evaluate(() =>
+      (
+        window as unknown as { fyScene: { scroller(): { top: number; max: number; height: number } } }
+      ).fyScene.scroller(),
     );
+  const start = await metrics();
+  const box = await page.locator('.fy-transcript').boundingBox();
+  if (box === null) throw new Error('the transcript scroller is not on the page');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  let travelled = 0;
+  let previous = start.top;
+  for (let step = 20; step >= 0; step -= 1) {
+    const now = await metrics();
+    await page.mouse.wheel(0, Math.round(now.max * (step / 20) - now.top));
     await page.waitForTimeout(250);
+    const after = await metrics();
+    travelled += Math.abs(after.top - previous);
+    previous = after.top;
     marked = Math.max(
       marked,
       await page.evaluate(() => (window as unknown as { fyScene: { count(): number } }).fyScene.count()),
@@ -124,6 +153,7 @@ const walk = async (plugin: 'on' | 'off', width: number): Promise<Walk> => {
     const scene = (window as unknown as { fyScene: { longTasks: number[]; asked: number; count(): number } }).fyScene;
     return { longTasks: [...scene.longTasks], asked: scene.asked, processedRowsAtEnd: scene.count() };
   });
+  const end = await metrics();
   const diag = await page.evaluate(
     () =>
       `rows=${String(document.querySelectorAll('[data-fy-hypermedia]').length)} runs=${String(document.querySelectorAll('.dh-doc p').length)} waiting=${String(document.querySelectorAll('[data-plugin-text="waiting"]').length)} offered=${String(document.querySelectorAll('[data-plugin-text="offered"]').length)}`,
@@ -135,6 +165,10 @@ const walk = async (plugin: 'on' | 'off', width: number): Promise<Walk> => {
     asked: result.asked,
     marked,
     processedRowsAtEnd: result.processedRowsAtEnd,
+    travelled,
+    span: start.max,
+    screen: start.height,
+    endTop: end.top,
   };
 };
 
@@ -144,8 +178,15 @@ describe('2,000 messages with one processor on', () => {
       const off = await walk('off', width);
       const on = await walk('on', width);
       console.log(
-        `plugin-text ${String(width)}px: long tasks off=${JSON.stringify(off.longTasks)} on=${JSON.stringify(on.longTasks)} asked=${String(on.asked)} marked-at-once(max)=${String(on.marked)}`,
+        `plugin-text ${String(width)}px: long tasks off=${JSON.stringify(off.longTasks)} on=${JSON.stringify(on.longTasks)} asked=${String(on.asked)} marked-at-once(max)=${String(on.marked)} walk: travelled=${String(Math.round(on.travelled))} of span=${String(Math.round(on.span))} px, screen=${String(on.screen)}, ended at top=${String(Math.round(on.endTop))}`,
       );
+      // THE WALK MOVED. A still page would pass "no long task" and measure nothing: the real scroller must have travelled most of its length
+      // (at least 5 screens and half its span) and ended at the first message, with and without the plugin.
+      for (const run of [off, on]) {
+        expect(run.span, 'the chat is much longer than a screen').toBeGreaterThan(run.screen * 5);
+        expect(run.travelled, 'the walk moved the transcript').toBeGreaterThan(run.span / 2);
+        expect(run.endTop, 'the walk reached the first message').toBeLessThan(run.screen);
+      }
       expect(on.longTasks.filter(duration => duration > 50)).toEqual([]);
       // 1,000 assistant rows with three runs each: far fewer asks than that means rows nobody reached were never sent.
       expect(on.asked).toBeGreaterThan(0);

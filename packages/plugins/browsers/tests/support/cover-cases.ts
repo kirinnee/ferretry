@@ -103,6 +103,12 @@ export const DURING: Readonly<Record<string, Case>> = {
     back: "document.body.style.zoom=''",
     sent: true,
   },
+  'a harmless frame of another site comes, and goes away': {
+    body: '<iframe id="n" style="width:300px;height:80px"></iframe><script>n.src="http://localhost:"+location.port+"/cover?"</script>',
+    go: 'window.n?.remove()',
+    back: '1',
+    sent: 'next',
+  },
   'dots become letters, and stay': {
     body: CODE.replace('autocomplete="one-time-code"', 'type="password"'),
     go: "f.type='text'",
