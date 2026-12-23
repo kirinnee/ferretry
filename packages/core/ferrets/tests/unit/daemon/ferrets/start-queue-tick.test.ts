@@ -424,10 +424,11 @@ describe('a start that waited while only the CPU is busy', () => {
       f.state.now += 5_000;
       const running = f.tick.run(signal);
       // stopOrphans and the release are asynchronous; let the release reach its deferred completion.
-      while (finish === undefined) await Promise.resolve();
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+      expect(finish).toBeDefined();
       expect(f.released).toEqual(['a']);
       f.state.now += 120_000;
-      finish();
+      finish?.();
       await running;
       if (outcome === 'throw') f.line.leave(ferretId('a'));
       f.state.release = undefined;
