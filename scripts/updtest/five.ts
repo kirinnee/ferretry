@@ -139,7 +139,8 @@ if (program === 'codex') {
     // Ferretry's own agent: an Anthropic-compatible key login with a weak model, then the same runtime.put the Sign-in page makes
     const r = fy(tree, ['login', 'add', who, '--id', 'five-key', ...(PRESET === '' ? ['--no-sign-in'] : []), '--yes', ...env, ...(PRESET === '' ? ['--env', 'ANTHROPIC_MODEL=claude-haiku-4-5'] : [])]);
     say(`login add five-key (${who}) -> ${r.code} ${r.code === 0 ? '' : r.out.slice(0, 300)}`);
-    await call('POST', '/v1/logins/five-key/model-list/refresh', {});
+    const refreshed = await call('POST', '/v1/logins/five-key/model-list/refresh', {});
+    say(`model-list refresh -> ${refreshed.status} ${refreshed.text.slice(0, 300)}`);
     const staged = await call('POST', '/v1/runtimes/proposals', { change: { kind: 'runtime.put', name: 'ferretry-strict', credential: 'five-key', profile: 'plain', createPlainProfile: true, harness: 'ferretry-strict', create: true } });
     say(`runtime.put staged -> ${staged.status} ${staged.text.slice(0, 160)}`);
     const applied = await call('POST', `/v1/runtimes/proposals/${String(staged.json?.id ?? '')}/apply`, {});
