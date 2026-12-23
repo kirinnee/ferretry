@@ -251,6 +251,21 @@ describe('the composer under an open ask', () => {
     expect(box.draft).toBe('');
   });
 
+  it('a reply that comes after the owner left never takes them away from what they opened since', async () => {
+    const { world, box } = await open({ type: 'reply' });
+    let release: () => void = () => undefined;
+    const held = new Promise<void>(resolve => (release = resolve));
+    world.daemon.routes = { 'POST /v1/ferrets/:ferretId/agenda': () => held.then(() => ({})) };
+    box.draft = 'Sunday Table';
+    await interact(() => (box.props.answerForm as () => void)());
+    // The owner closes the page while the answer is on its way (another item opens in its place).
+    await mounted?.unmount();
+    mounted = null;
+    release();
+    await spin();
+    expect(box.closed).toBe(0);
+  });
+
   it('sends a question about a part as a message, never as the answer, until the owner says it is the answer', async () => {
     const { root, box, type, table } = await open({ type: 'reply', context: 'They go back to 2014.' });
     await click(root, '[data-ask-about="background"]');

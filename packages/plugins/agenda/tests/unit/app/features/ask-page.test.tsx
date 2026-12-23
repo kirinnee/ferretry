@@ -364,6 +364,22 @@ describe('answering an ask', () => {
     expect(posts(table)).toHaveLength(4);
   });
 
+  it('says "Back at" only after a definite yes: a Later nobody knows about keeps the page, with its sentence', async () => {
+    const table = setup({ from: 'ferret-1' });
+    table.world.daemon.answer = { status: 409, code: 'outcome_unknown', message: 'maybe' };
+    let left = 0;
+    const root = await open(table, 'A1', () => {
+      left += 1;
+    });
+    await click(root, '[data-ask-later]');
+    expect(root.querySelector('[data-ask-later-bar]')).toBeNull();
+    expect(root.querySelector('[data-ask-later-note]')?.textContent).toContain('Not sure');
+    // An answer nobody knows about does not take the owner away either.
+    await click(root, { text: 'Done' });
+    expect(left).toBe(0);
+    expect(root.querySelector('[data-ask-sent]')?.textContent).toContain('may already have had it');
+  });
+
   it('reads the ask again after an answer is given', async () => {
     const table = setup({ from: 'ferret-1' });
     const root = await open(table);
@@ -771,7 +787,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Sent');
   });
 
-  it('answers a got-it round, says a form is answered with the CLI, and says when the round cannot be read', async () => {
+  it('answers a got-it round, draws a form in the page, and says when the round cannot be read', async () => {
     const gotIt = {
       ...SPEC_ROUND,
       action: { type: 'got-it' },
@@ -783,7 +799,8 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(answers(table)[0]?.body).toEqual({ etag: 'etag-1', reply: { type: 'got-it' } });
 
     const form = await open(setup({ ...SPEC_ROUND, action: { type: 'form', fields: [] } }), 'A9');
-    expect(form.querySelector('[data-agenda-form]')?.textContent).toContain('fy topic agenda answer A9');
+    expect(form.querySelector('[data-agenda-form]')).not.toBeNull();
+    expect(form.textContent).not.toContain('fy topic agenda answer');
     expect(form.querySelector('[data-ask-more]')).not.toBeNull();
 
     const broken = await open(setup({ not: 'an agenda' }), 'A9');

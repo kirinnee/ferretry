@@ -2,8 +2,7 @@
  * THE ROUND OF AN AGENDA ASK ON ITS PAGE (E3' fix 2): the agenda's own words (premise, context, where we are, the tasks it links)
  * and the choices its current action offers. Generic: it reads any agenda round whoever raised it. The page draws both in the same
  * parts as a plain ask (`ask-section.tsx`, `ask-need.tsx`), so an agenda looks like every other thing the owner is asked. A form
- * round is not drawn here (its fields are answered with `fy topic agenda answer`); the page says so rather than showing buttons that
- * would send nothing.
+ * round is answered in the page by {@link AgendaRoundForm} (`ask-form.tsx`), not by buttons.
  */
 
 import { useEffect, useState } from 'react';
@@ -11,6 +10,8 @@ import { type AgendaRound, type AgendaRoundReply, readAgendaRound } from '../../
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { isLong } from '../../lib/ask-view.ts';
 import { RendererView } from '../../shell.ts';
+import type { FormReply } from '../../lib/form-values.ts';
+import { AskForm } from './ask-form.tsx';
 import type { AskChoice } from './ask-need.tsx';
 import { AskSection } from './ask-section.tsx';
 
@@ -55,6 +56,48 @@ export const roundChoices = (round: AgendaRound, reply: (reply: AgendaRoundReply
   if (action.type === 'later') return [{ key: 'later', label: 'Later', onPress: () => reply({ type: 'later' }) }];
   return [];
 };
+
+/** The fields of a form round, answered where they are asked; nothing for any other round. Its picks are kept per daemon and ask. */
+export function AgendaRoundForm({
+  round,
+  owner,
+  daemon,
+  disabled,
+  sending,
+  wordsStay,
+  taken,
+  onSend,
+}: {
+  readonly round: AgendaRound;
+  /** What the page keeps its words beside (the device's store). */
+  readonly owner: object;
+  readonly daemon: string;
+  readonly disabled: boolean;
+  readonly sending: boolean;
+  readonly wordsStay: boolean;
+  /** The answer was accepted: the kept picks are let go. */
+  readonly taken: boolean;
+  readonly onSend: (reply: FormReply) => void;
+}) {
+  const { action } = round;
+  if (action.type !== 'form') return null;
+  // One slot a ROUND (its place in the thread), never one an ask: a raiser that adds a next round of the same shape must find a blank form,
+  // while a rewrite of the SAME round keeps its slot (and `restoreDraft` keeps the answers of the fields that did not change).
+  const slot = `${daemon}/${round.id}/form/${round.agenda.rounds.length}`;
+  return (
+    <AskForm
+      disabled={disabled}
+      fields={action.fields}
+      key={slot}
+      keptKey={slot}
+      onSend={onSend}
+      owner={owner}
+      sending={sending}
+      taken={taken}
+      wordsStay={wordsStay}
+    />
+  );
+}
 
 /** What an agenda says before it asks: what it is about, the background, where we are and the tasks it is about. */
 export function AgendaRoundWords({

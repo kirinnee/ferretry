@@ -68,7 +68,7 @@ import {
   WorkProse,
 } from '../../shell.ts';
 import { WhatChanged } from '../changes/what-changed.tsx';
-import { AgendaRoundWords, roundChoices, roundIsOpen, useAgendaRound } from './agenda-round.tsx';
+import { AgendaRoundForm, AgendaRoundWords, roundChoices, roundIsOpen, useAgendaRound } from './agenda-round.tsx';
 import { AskHead } from './ask-head.tsx';
 import { type AskChoice, AskNeed } from './ask-need.tsx';
 import { askFormFor, askFromOf } from './ask-renderers.tsx';
@@ -266,6 +266,14 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
   const giving = useRef(false);
   /** A Later (or its Change or Undo) is on its way: a second press in the same frame is nothing. */
   const snoozing = useRef(false);
+  /** False once this page is gone: a late reply never takes the owner away from whatever they opened since. */
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
   const give = async (key: string, body: ReturnType<AskAnswer['body']>, said = '', label?: string): Promise<void> => {
     if (subject === undefined || giving.current) return;
     giving.current = true;
@@ -283,7 +291,7 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
       // The machine has it: the page leaves by itself, and the place it goes back to says what was sent. A doubt stays, with its sentence.
       if (outcome === 'sent') {
         noteAnswered(label);
-        onBack();
+        if (here.current) onBack();
       }
     } catch (failure) {
       setPhase({ kind: 'refused', message: wordsOf(failure) });
@@ -330,7 +338,7 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
       reload();
       setRoundTurn(turn => turn + 1);
       noteAnswered(roundLabel(held, reply));
-      onBack();
+      if (here.current) onBack();
     } catch (failure) {
       // Nothing is in flight any more: the same button can be pressed again, and the round is read afresh (a stale etag is why a reply is refused).
       setPressed(null);
@@ -433,8 +441,11 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
     setLater(held => (held === null ? { at: until ?? new Date(), busy: true } : { ...held, busy: true }));
     try {
       const outcome = await runtime.answers.give(daemon, subject, snoozeBody(subject, until?.toISOString() ?? null));
-      if (outcome === 'maybe') setLaterNote(NOT_SURE);
-      setLater(until === null ? null : { at: until, busy: false });
+      if (outcome === 'maybe') {
+        // Nobody knows it arrived: only a Later the machine confirmed says "Back at"; this one says it is not sure.
+        setLaterNote(NOT_SURE);
+        setLater(keep === null ? null : { ...keep, busy: false });
+      } else setLater(until === null ? null : { at: until, busy: false });
     } catch (failure) {
       setLater(keep === null ? null : { ...keep, busy: false });
       setLaterNote(wordsOf(failure));
@@ -720,9 +731,18 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
               >
                 {need === undefined || owned ? null : <WorkProse docKey={`agenda:${id}:need`} text={need} />}
                 {shown.type === 'input' ? <p data-ask-input-note="">Answer it in its input form.</p> : null}
-                {readyRound?.action.type === 'form' ? (
-                  <p data-agenda-form="">This agenda takes a form: answer it with fy topic agenda answer {id}.</p>
-                ) : null}
+                {readyRound === undefined ? null : (
+                  <AgendaRoundForm
+                    daemon={daemon}
+                    disabled={!sendable || !roundIsOpen(readyRound)}
+                    onSend={reply => void choose(readyRound, reply, true)}
+                    owner={runtime.store}
+                    round={readyRound}
+                    sending={phase.kind === 'sending'}
+                    taken={phase.kind === 'sent'}
+                    wordsStay={words() !== ''}
+                  />
+                )}
               </AskNeed>
             )}
             {after === undefined ? null : (

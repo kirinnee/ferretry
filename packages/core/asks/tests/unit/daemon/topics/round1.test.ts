@@ -550,7 +550,7 @@ describe('pick-many values are the options the field offered (GPT 9)', () => {
     expect((await reply({ regions: ['mars'] })).status).toBe(400);
     expect((await reply({ regions: 'eu' })).status).toBe(400);
     expect((await reply({ regions: ['eu', 'eu'] })).status).toBe(400);
-    expect((await reply({ regions: [] })).status).toBe(400);
+    // nothing is required (&F922): an empty list is a field left empty, and the form can still be answered
     expect((await reply({ regions: ['eu', 'us'] })).status).toBe(200);
     const read = await readAgenda(made.id);
     expect(read.state).toBe('answered');
