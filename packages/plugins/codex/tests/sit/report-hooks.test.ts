@@ -217,6 +217,7 @@ describe('what this Codex trusts', () => {
           await mkdir(path, { recursive: true });
         },
       },
+      runnable: async () => true,
       environment: async name => process.env[name],
       clientVersion: '5.0.0',
       warn: message => warnings.push(message),

@@ -60,9 +60,9 @@ into each launch on Codex 0.170 or newer as one `-c hooks={…}` flag, and the s
   daemon asks a few seconds after it starts, so that already the first Codex ferret has them. A ferret started in those few
   seconds, or first after a Codex update, starts without them.
 
-Declared limit: the hash covers our text, not the `curl` it runs. The text looks in `/usr/bin`, `/bin` and NixOS's system folder
-first, which only an administrator can write, and then on the ferret's `PATH`. On a machine with no `curl` in those folders, a
-ferret that can write to a folder on its `PATH` could put its own there, and a hook runs outside the sandbox of Auto mode.
+The hash covers our text, not the `curl` it runs, so the text takes `curl` only from `/usr/bin`, `/bin` and NixOS's system folder,
+which only an administrator can write, and never from the ferret's `PATH` (a hook runs outside the sandbox of Auto mode). On a
+machine with no `curl` there the hooks do nothing, and the daemon says once in its log that Codex's reports are off.
 
 ## What is recognised
 

@@ -58,6 +58,7 @@ async function world(behaviour: string, ports: Partial<ReportHooksCheckPorts> = 
         await mkdir(path, { recursive: true });
       },
     },
+    runnable: async () => true,
     environment: async name => process.env[name],
     clientVersion: '5.0.0',
     warn: message => warnings.push(message),
@@ -113,6 +114,31 @@ describe('asking a Codex whether it trusts exactly our report hooks', () => {
     expect(child?.env.HTTPS_PROXY).toBe('http://127.0.0.1:9');
     expect(child?.env).not.toHaveProperty('OF_THE_DAEMON');
     await gone(child?.pid);
+  });
+
+  test("says once, in plain words, that Codex's reports are off on a machine with no curl of the system's", async () => {
+    const looked: string[] = [];
+    const w = await world('honest', {
+      runnable: async path => {
+        looked.push(path);
+        return path === '/bin/sh';
+      },
+    });
+    // The hooks stay approved: they do nothing until there is a curl, and then need no restart.
+    expect(await w.check.trusted(w.binary, '0.174.0')).toBe(true);
+    expect(await w.check.trusted(w.binary, '0.170.0')).toBe(true);
+    expect(w.warnings).toEqual([
+      "Codex's reports to Ferretry (turn ended, waiting for you, compaction) are off on this machine: there is no /usr/bin/curl, /bin/curl, /run/current-system/sw/bin/curl. Codex ferrets work as before; install curl there to turn the reports on.",
+    ]);
+    expect(looked).toEqual(['/usr/bin/curl', '/bin/curl', '/run/current-system/sw/bin/curl', '/bin/sh']);
+  });
+
+  test('says nothing when one of the three is there, or when the looks themselves failed', async () => {
+    const third = await world('honest', { runnable: async path => path === '/run/current-system/sw/bin/curl' });
+    expect(await third.check.trusted(third.binary, '0.174.0')).toBe(true);
+    const busy = await world('honest', { runnable: async () => false });
+    expect(await busy.check.trusted(busy.binary, '0.174.0')).toBe(true);
+    expect([...third.warnings, ...busy.warnings]).toEqual([]);
   });
 
   for (const behaviour of ['another-hash', 'trusts-all'])

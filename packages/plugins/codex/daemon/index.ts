@@ -139,6 +139,7 @@ export default implementDaemon(manifest, {
         spawn: kernel.spawn,
         clock: kernel.clock,
         workspace: kernel.roots.root('agent-homes', { subfolder: 'hooks-check' }),
+        runnable: path => host.runnable(path),
         environment: name => host.environment(name),
         clientVersion: manifest.version,
         warn: message => kernel.log.warn(message),
