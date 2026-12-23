@@ -78,9 +78,9 @@ export interface CodexHarnessOptions {
   /** The `fy` Ferretry's tools server runs as in every launch (default `fy`, found on the ferret's PATH). */
   readonly fyCommand?: string;
   /** Whether ANOTHER `fy` lies in a usual place besides the pane's own: only then a launch pins the pane's PATH over Codex's shell snapshot (`lib/pane-path.ts`). Absent or unsure: no. */
+  readonly anotherFy?: { where(): Promise<string | undefined> };
   /** Whether the Codex program has its own bubblewrap beside it (`codex-resources/bwrap`): proved by a file look. Absent: no. */
   readonly bwrapBeside?: (executable: string) => Promise<boolean>;
-  readonly anotherFy?: { where(): Promise<string | undefined> };
   /**
    * The channel a launch on this runtime runs on, read FRESH at every start, resume and revive (`resolveChannel`, decision D1):
    * `protocol` runs an app-server in the pane with the TUI joined to it. Absent, or an answer that fails or is not one of the

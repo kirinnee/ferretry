@@ -89,11 +89,6 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     options,
   } = context;
   /**
-   * `CODEX_HOME` and `CODEX_SQLITE_HOME` are set by an `env` prefix: the Vault's environment is an opaque handle this
-   * code cannot add to. Both are ALWAYS set, so a value the pane's own environment already carries can never decide where
-   * Codex keeps its databases: `codex queue` reaches the running TUI only through one of them.
-   */
-  /**
    * Whether this launch pins the ferret's PATH over Codex's shell snapshot (`lib/pane-path.ts`), and ONE log line that says which and
    * why not. Only where ANOTHER `fy` lies in a usual place (file looks), never over a PATH the chosen settings name, and only when the
    * two small `apply_patch` files could be written into the ferret's home; anything else leaves the launch byte for byte as it was.
@@ -106,15 +101,17 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     permissionMode: HarnessConfig['permissionMode'],
   ): Promise<boolean> => {
     if (options.anotherFy === undefined) return false;
-    // A look that fails must never refuse a start: it means "not pinned", said once.
-    const place = await options.anotherFy.where().catch((error: unknown) => {
+    // A look that fails (it rejects, or throws at once) must never refuse a start: it means "not pinned", said once.
+    let place: string | undefined;
+    try {
+      place = await options.anotherFy.where();
+    } catch (error) {
       kernel.log.info(
         `Codex ferret PATH NOT pinned: the look for another fy failed (${error instanceof Error ? error.message : 'unknown'})`,
         { ferret: spec.ferret },
       );
-      return 'failed' as const;
-    });
-    if (place === 'failed') return false;
+      return false;
+    }
     if (place === undefined) {
       kernel.log.debug('Codex ferret PATH not pinned: no other fy in a usual place', { ferret: spec.ferret });
       return false;
@@ -153,6 +150,11 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     return reason === undefined;
   };
 
+  /**
+   * `CODEX_HOME` and `CODEX_SQLITE_HOME` are set by an `env` prefix: the Vault's environment is an opaque handle this
+   * code cannot add to. Both are ALWAYS set, so a value the pane's own environment already carries can never decide where
+   * Codex keeps its databases: `codex queue` reaches the running TUI only through one of them.
+   */
   const command = async (
     spec: LaunchSpec,
     executable: string,
