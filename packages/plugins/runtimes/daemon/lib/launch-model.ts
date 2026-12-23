@@ -90,7 +90,7 @@ export function launchStartModel(
   if (modelCatalog === undefined || modelCatalog.id !== signInCatalogOf(kind) || CLAUDE_MODEL in secretEnv)
     return undefined;
   if ([...Object.keys(launchEnv), ...Object.keys(secretEnv)].some(name => ON_A_CLOUD.test(name))) return undefined;
-  return launchEnv[CLAUDE_MODEL] || defaultModel || undefined;
+  return defaultModel ?? undefined;
 }
 
 /** OpenRouter's "newest of a family" (`~anthropic/claude-opus-latest`), which reports the model it stands for. */

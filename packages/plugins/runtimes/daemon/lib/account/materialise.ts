@@ -45,9 +45,8 @@ import {
   type FleetManifestModelCatalog,
   type HarnessKind,
 } from '../manifest.ts';
-import { CLAUDE_MODEL } from '../launch-model.ts';
 import { loginModelCatalog, type ModelCatalogSources } from '../models/catalog.ts';
-import { type RuntimeModels, runtimeModels, settingsModelOf } from '../models/runtime.ts';
+import { ownModelsOf, type RuntimeModels, runtimeModels } from '../models/runtime.ts';
 import { expandAssetPath, expandHomePath, joinPath } from '../paths.ts';
 import type { FleetLayout, FleetModelApplyPlan, FleetWriteOperation, MaterialisedRecord } from '../provisioning.ts';
 import { type SettingsObject, serializeSettings } from '../settings.ts';
@@ -446,7 +445,7 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
     const derived = runtimeModels({
       harness,
       modelSet: resolved.modelSet,
-      ...settingsModelOf(resolved),
+      ...ownModelsOf(resolved, credential),
       ...(availableModels === undefined ? {} : { availableModels }),
       ...(input.modelCatalogs === undefined ? {} : loginModelCatalog(credential, harness, input.modelCatalogs)),
     });
@@ -471,8 +470,6 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
           secretReferencesIn(value).length === 0 && !namesCredential(variable) && !looksSecret(variable, value),
       ),
     );
-    // The model the person asked for, where the list cannot hold it as the default (`RuntimeModels.asked`): a start names it.
-    if (derived.asked !== undefined && !(CLAUDE_MODEL in env)) plainLaunchEnv[CLAUDE_MODEL] = derived.asked;
     env[CREDENTIAL_ENV] = runtime.credential;
     env[RUNTIME_NAME_ENV] = name;
     env[STATE_HOME_ENV] = layout.stateHome;
@@ -542,7 +539,7 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
         env,
         // What the person's own run, and an interactive ferret, gets: the profile's flags and nothing of the fixed layer.
         args: [...launchPrefix, ...resolved.flags.map(flag => flag.flag)],
-        defaultModel: derived.asked ?? defaultModel ?? undefined,
+        defaultModel: defaultModel ?? undefined,
         // What a ferret started in auto mode gets instead (the wrapper runs it only for FY_SESSION_MODE=auto).
         autonomous:
           launch === undefined || kitMissing !== undefined

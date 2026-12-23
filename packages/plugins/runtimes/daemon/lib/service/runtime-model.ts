@@ -13,6 +13,7 @@ import { displayNameOf } from '../harness-kind.ts';
 import type { HarnessKind } from '../manifest.ts';
 import { type ModelCatalogSources, loginModelCatalog } from '../models/catalog.ts';
 import { runtimeModels } from '../models/runtime.ts';
+import { slotModelId } from '../models/schema.ts';
 import type { AccountModel, Credential } from '../account/schema.ts';
 
 /** How many of the models a login offers a refusal lists. */
@@ -32,7 +33,8 @@ export function unknownModelSentence(
     return `${model} is a ${displayNameOf(own)} model, and this runtime runs ${tool}.`;
   if (sources === undefined) return undefined;
   const found = runtimeModels({ harness, modelSet: undefined, ...loginModelCatalog(credential, harness, sources) });
-  if (found.catalog === undefined || found.models.some(entry => entry.id === model)) return undefined;
+  if (found.catalog === undefined || found.models.some(entry => slotModelId(entry.id) === slotModelId(model)))
+    return undefined;
   const ids = found.models.map(entry => entry.id);
   return `${model} is not a model ${login} offers for ${tool}. It offers: ${ids.slice(0, LISTED).join(', ')}${ids.length > LISTED ? ', and more' : ''}.`;
 }

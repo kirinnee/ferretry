@@ -3,7 +3,7 @@ import { type LocalModels, ModelCatalogFileSchema } from '@ferretry/plugin-login
 import should from 'should';
 import type { Instant } from '@ferretry/std';
 import { loginModelCatalog } from '../../../daemon/lib/models/catalog.ts';
-import { runtimeModels } from '../../../daemon/lib/models/runtime.ts';
+import { ownModelsOf, runtimeModels } from '../../../daemon/lib/models/runtime.ts';
 import type { ModelCatalog } from '../../../daemon/lib/models/schema.ts';
 import { builtInModelCatalogs, builtInPresets } from './fixtures/built-ins.ts';
 
@@ -114,42 +114,54 @@ describe('runtimeModels', () => {
       const set = modelSet(declaredDefault);
       return { ...set, layer: { ...set.layer, name: 'ferretry-claude' } } as const;
     };
-    const of = (more: Partial<Parameters<typeof runtimeModels>[0]>) => {
-      const { default: starts, asked } = runtimeModels({
-        harness: 'claude',
-        modelSet: undefined,
-        catalog: anthropic,
-        ...more,
-      });
-      return [starts, asked];
-    };
+    const of = (more: Partial<Parameters<typeof runtimeModels>[0]>) =>
+      runtimeModels({ harness: 'claude', modelSet: undefined, catalog: anthropic, ...more });
 
-    it('should take the model set the person chose, then their settings, then the one Ferretry ships', () => {
-      should(of({ modelSet: modelSet('claude-haiku-5-5'), settingsModel: 'opus' })).eql([
-        'claude-haiku-5-5',
-        undefined,
-      ]);
-      should(of({ modelSet: shipped(OPUS), settingsModel: 'claude-sonnet-5-5' })).eql(['claude-sonnet-5-5', undefined]);
-      should(of({ settingsModel: 'haiku' })).eql(['claude-haiku-5-5', undefined]);
-      should(of({ modelSet: shipped(OPUS) })).eql([OPUS, undefined]);
+    it('should take what a variable fixes, then the model set the person chose, then their settings, then the shipped one', () => {
+      const chosen = { modelSet: modelSet('claude-haiku-5-5'), settingsModel: 'opus' };
+      should(of({ ...chosen, environmentModel: 'sonnet' }).default).equal('claude-sonnet-5-5');
+      should(of(chosen).default).equal('claude-haiku-5-5');
+      should(of({ modelSet: shipped(OPUS), settingsModel: 'claude-sonnet-5-5' }).default).equal('claude-sonnet-5-5');
+      should(of({ settingsModel: 'haiku' }).default).equal('claude-haiku-5-5');
+      should(of({ modelSet: shipped(OPUS) }).default).equal(OPUS);
     });
 
-    it('should keep a window the person asked for: the list shows the model, the start names it with its selector', () => {
-      should(of({ modelSet: shipped(OPUS), settingsModel: 'opus[1m]' })).eql([OPUS, `${OPUS}[1m]`]);
-      should(of({ modelSet: modelSet('opus[1m]') })).eql([OPUS, `${OPUS}[1m]`]);
+    it('should name a model that holds a million tokens by itself without the mark the person wrote: same window, no switch', () => {
+      const plain = of({});
+      should(plain.models.find(entry => entry.id === OPUS)?.context).equal(1_000_000);
+      should(of({ modelSet: shipped(OPUS), settingsModel: 'opus[1m]' })).eql(plain);
+      should(of({ modelSet: modelSet('opus[1m]') })).eql(plain);
     });
 
-    it('should hand on what it cannot make the default: a model the list lacks, and one this login cannot use', () => {
-      should(of({ settingsModel: 'claude-next' })).eql([OPUS, 'claude-next']);
-      should(of({ modelSet: modelSet('claude-haiku-5-5'), availableModels: [OPUS] })).eql([OPUS, 'claude-haiku-5-5']);
+    it('should keep the mark on the row of a model whose window is smaller, or not stated', () => {
+      const claude = {
+        models: [
+          model('big', { context: 1_000_000, default: true }),
+          model('small', { context: 200_000 }),
+          model('bare'),
+        ],
+        tiers: { opus: 'big', sonnet: 'small', haiku: 'bare' },
+      };
+      const catalog = catalogOf({ claude }, 'anthropic');
+      const small = of({ catalog, settingsModel: 'sonnet[1m]' });
+      should(small.default).equal('small[1m]');
+      should(small.models.map(entry => entry.id)).eql(['big', 'small[1m]', 'bare']);
+      should(of({ catalog, settingsModel: 'haiku[1m]' }).default).equal('bare[1m]');
+      should(of({ catalog, settingsModel: 'opus[1m]' }).default).equal('big');
+    });
+
+    it('should list a model the catalog does not know and start on it, never on another in its place', () => {
+      const derived = of({ settingsModel: 'claude-next' });
+      should(derived.default).equal('claude-next');
+      should(derived.models.at(-1)).eql({ id: 'claude-next', label: 'claude-next', efforts: [], available: true });
+      should(derived.models).have.length(of({}).models.length + 1);
     });
 
     it('should leave another company’s login alone: a Claude name in the settings means nothing there', () => {
-      should(of({ catalog: zai, modelSet: modelSet('claude-opus-5'), settingsModel: 'opus[1m]' })).eql([
-        'glm-5.3',
-        undefined,
-      ]);
-      should(of({ catalog: zai, settingsModel: 'haiku' })).eql(['glm-5.3', undefined]);
+      const plain = of({ catalog: zai });
+      should(plain.default).equal('glm-5.3');
+      should(of({ catalog: zai, modelSet: modelSet('claude-opus-5'), settingsModel: 'opus[1m]' })).eql(plain);
+      should(of({ catalog: zai, settingsModel: 'haiku', environmentModel: 'claude-next' })).eql(plain);
     });
 
     it('should leave Codex alone, whatever its settings name', () => {
@@ -158,6 +170,34 @@ describe('runtimeModels', () => {
       should(runtimeModels({ harness: 'codex', modelSet: undefined, catalog: openai, settingsModel: 'gpt-9' })).eql(
         plain,
       );
+    });
+  });
+
+  describe('ownModelsOf', () => {
+    const resolved = (settings: Record<string, unknown>, env: Record<string, string> = {}) =>
+      ({
+        settings: { value: settings },
+        env: Object.fromEntries(Object.entries(env).map(([name, value]) => [name, { value }])),
+      }) as unknown as Parameters<typeof ownModelsOf>[0];
+    const login = (env?: Record<string, string>) =>
+      ({
+        harness: 'claude',
+        store: env === undefined ? 'host' : 'environment',
+        ...(env === undefined ? {} : { env }),
+      }) as never;
+
+    it('should read the settings’ model, and the variable of the profile before the login’s', () => {
+      should(ownModelsOf(resolved({ model: 'opus[1m]' }), login())).eql({ settingsModel: 'opus[1m]' });
+      should(ownModelsOf(resolved({}), login({ ANTHROPIC_MODEL: 'haiku' }))).eql({ environmentModel: 'haiku' });
+      should(ownModelsOf(resolved({}, { ANTHROPIC_MODEL: 'sonnet' }), login({ ANTHROPIC_MODEL: 'haiku' }))).eql({
+        environmentModel: 'sonnet',
+      });
+    });
+
+    it('should read no name from a secret, from "default", or from what is no model name', () => {
+      should(ownModelsOf(undefined, login())).eql({});
+      should(ownModelsOf(resolved({ model: 'default' }), login({ ANTHROPIC_MODEL: '${secret:M}' }))).eql({});
+      for (const model of ['', 'two words', 7]) should(ownModelsOf(resolved({ model }), login())).eql({});
     });
   });
 

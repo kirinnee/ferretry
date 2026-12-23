@@ -119,11 +119,9 @@ describe('launchStartModel', () => {
     secretEnv: {},
     modelCatalog: { id: 'anthropic', label: 'Claude', customIds: false },
   };
-  test('names the default the picker shows, or what the person asked for more exactly', () => {
+  test('names the default the picker shows, with the window it was published with', () => {
     expect(launchStartModel(CLAUDE)).toBe('claude-opus-5-6');
-    expect(launchStartModel({ ...CLAUDE, launchEnv: { ANTHROPIC_MODEL: 'claude-opus-5-6[1m]' } })).toBe(
-      'claude-opus-5-6[1m]',
-    );
+    expect(launchStartModel({ ...CLAUDE, defaultModel: 'claude-opus-5-6[1m]' })).toBe('claude-opus-5-6[1m]');
   });
   test('names nothing on another company, on a cloud, with no list, and where the model is a secret', () => {
     expect(launchStartModel(DEEPSEEK)).toBeUndefined();

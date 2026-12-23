@@ -1096,31 +1096,23 @@ describe('the models a runtime was published with reach its launch', () => {
   };
   const CLAUDE = {
     defaultModel: 'claude-opus-5-6',
-    models: [
-      { id: 'claude-opus-5-6', available: true },
-      { id: 'claude-haiku-5-5', available: false, unavailableReason: 'Not available on this login' },
-    ],
+    models: [{ id: 'claude-opus-5-6', available: true }],
     modelCatalog: { id: 'anthropic', label: 'Claude', customIds: false },
   };
 
   it('a new ferret on a Claude sign-in starts on the default the picker shows, with the window the person asked for', async () => {
     expect(await startOn(CLAUDE)).toEqual([{ kind: 'model', model: 'claude-opus-5-6' }]);
-    expect(await startOn({ ...CLAUDE, launchEnv: { ANTHROPIC_MODEL: 'claude-opus-5-6[1m]' } })).toEqual([
-      { kind: 'model', model: 'claude-opus-5-6[1m]' },
-    ]);
+    const marked = {
+      ...CLAUDE,
+      defaultModel: 'claude-opus-5-6[1m]',
+      models: [{ id: 'claude-opus-5-6[1m]', available: true }],
+    };
+    expect(await startOn(marked)).toEqual([{ kind: 'model', model: 'claude-opus-5-6[1m]' }]);
   });
 
   it('a resume, and a start that names its own model, are handed none', async () => {
     expect(await startOn(CLAUDE, { by: 'resume' }, { harnessConversation: 'c1' })).toEqual([]);
     expect(await startOn(CLAUDE, { model: 'claude-sonnet-5-5' }, { model: 'claude-sonnet-5-5' })).toEqual([]);
-  });
-
-  it('a default this login cannot use refuses the start in a sentence, its window selector or not', async () => {
-    for (const model of ['claude-haiku-5-5', 'claude-haiku-5-5[1m]'])
-      expect(await startOn({ ...CLAUDE, launchEnv: { ANTHROPIC_MODEL: model } })).toMatchObject({
-        allow: false,
-        reason: expect.stringContaining('its model claude-haiku-5-5 is not available on this login'),
-      });
   });
 });
 

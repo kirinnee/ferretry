@@ -92,9 +92,11 @@ manifest, the wrapper and the runtime list can never disagree:
 - **The models** are exactly the catalog's for the runtime's CLI. The profile's model set no longer
   chooses the list (a profile is shared by logins on different providers), but **its default wins** when
   it names one of the catalog's models, by id or by a tier alias (`opus`).
-- **Which default wins on Claude's own models** (a sign-in, or a key of Claude's maker): the model set the person chose for
-  the runtime, then the `model` in their own Claude settings, then the model set Ferretry ships. The list shows the winner.
-  A window they asked for (`opus[1m]`) is kept. A model the list does not know is still the one a start names.
+- **Which default wins on Claude's own models** (a sign-in, or a key of Claude's maker): an `ANTHROPIC_MODEL` the login or the
+  profile fixes, then the model set the person chose for the runtime, then the `model` in their own Claude settings, then the
+  model set Ferretry ships. The winner is the published default, by the exact name a start uses. A `[1m]` they wrote is
+  dropped where the list says the model holds a million tokens by itself (the window stays the same, and Claude Code sends no beta
+  switch), and kept where the window is smaller or not stated. A model the list does not know gets a row of its own.
 - **The tier pins** are set in the wrapper's environment (`ANTHROPIC_DEFAULT_OPUS_MODEL`,
   `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL`). A pin
   REPLACES the login file's value for that variable — that is how a login made before a model changed
@@ -111,8 +113,9 @@ manifest, the wrapper and the runtime list can never disagree:
   settings file it makes for that ferret. It is not a variable, because one would beat a project's own `.claude/settings.json` and
   move a resumed conversation. So a model named for the ferret wins, then a project's settings, then this default; a resume or
   a restart is handed none and stays on its model. Left alone, Claude Code reads `opus` as the version IT knows: 2.1.353 ran Opus 5.5
-  where the list said 5.6. A default the login cannot use refuses the start in a sentence. Claude on a cloud (Bedrock, Vertex,
-  Foundry) is left to Claude Code.
+  where the list said 5.6. Ferretry does not know which models a sign-in may use, so a refused model is
+  said by Claude Code itself in the conversation, and nothing is put in its place. Claude on a cloud (Bedrock, Vertex, Foundry)
+  is left to Claude Code.
 - **The efforts** a picker offers follow the model in force: its `efforts`, or none at all for a model
   that has none. A Warden investigation offers the Warden's levels (`low`, `medium`, `high`) that the
   model takes. A login with no catalog keeps Claude Code's own levels.

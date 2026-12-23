@@ -367,17 +367,6 @@ describe('LaunchGate: the model a new Claude ferret starts on when nobody names 
     should(await modelParts(STARTS, { by: 'resume' }, { harnessConversation: 'c1' } as Partial<LaunchSpec>)).be.empty();
     should(await modelParts(FACTS, {}, {})).be.empty();
   });
-
-  it('should refuse a start whose own model this login cannot use, and only that start', async () => {
-    const gone = gate({ ...STARTS, startModelGone: 'Haiku 5.5' } as typeof FACTS);
-    should(await gone.decide(input())).eql({
-      allow: false,
-      reason:
-        'runtime work was not started: its model Haiku 5.5 is not available on this login; pick another model for this ferret, or change the runtime’s default',
-    });
-    should(await gone.decide(input({ model: 'claude-opus-5-6' }))).eql({ allow: true });
-    should(await gone.decide(input({ by: 'resume' }))).eql({ allow: true });
-  });
 });
 
 describe('LaunchGate, a runtime nothing is published for', () => {

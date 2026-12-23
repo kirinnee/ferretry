@@ -47,7 +47,6 @@ import { credentialMounts, FleetDisk, sourceMounts } from './adapters/fleet-disk
 import { FleetManifestUnreadableError, manifestIsUnreadable, readFleetManifest } from './adapters/manifest-file.ts';
 import type { RuntimeLaunchFactsSource } from './lib/launch-gate.ts';
 import { launchModelEnvironment, launchStartModel } from './lib/launch-model.ts';
-import { slotModelId } from './lib/models/schema.ts';
 import type { AdapterHost } from './adapters/ports.ts';
 import { refuseBeforeWriting, runtimesConfigFiles } from './adapters/runtimes-config-files.ts';
 import { fleetMounts, harnessMounts, rootHostFiles } from './adapters/root-host-files.ts';
@@ -222,15 +221,10 @@ export function launchFactsSource(
           if (published === undefined || account === undefined) return undefined;
           const modelEnv = launchModelEnvironment(account);
           const startModel = launchStartModel(account);
-          const gone =
-            startModel === undefined
-              ? undefined
-              : account.models.find(model => !model.available && slotModelId(model.id) === slotModelId(startModel));
           return {
             kind: account.kind,
             ...(modelEnv === undefined ? {} : { modelEnv }),
             ...(startModel === undefined ? {} : { startModel }),
-            ...(gone === undefined ? {} : { startModelGone: gone.displayName ?? gone.id }),
             ...(typeof account.compactAt === 'number' ? { compactAt: account.compactAt } : {}),
             ...(account.autoRefusal === undefined ? {} : { autoRefusal: account.autoRefusal }),
             windows: {
