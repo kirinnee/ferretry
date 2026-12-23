@@ -1,0 +1,890 @@
+/** THROWAWAY RIG: second ferret from the list, a really started new ferret, a real helper row, and 20-vs-20 first words, in a live call. */
+import { afterAll, beforeAll, describe, setDefaultTimeout, test } from 'bun:test';
+import { mkdir, readFile, writeFile, appendFile, readdir, stat } from 'node:fs/promises';
+import { readFileSync as readSync } from 'node:fs';
+import { hostname } from 'node:os';
+import { join } from 'node:path';
+import { type Browser, chromium, type Page } from 'playwright-core';
+import { chatUrl } from './bad-network/chat.ts';
+import { LEAD_FERRET } from './bad-network/seed.ts';
+import { TALK_FERRET } from './bad-network/talk.ts';
+import { startWorld, type World } from './bad-network/world.ts';
+import { pageSettled } from '../support/browser/index.ts';
+
+setDefaultTimeout(6_000_000);
+const MODELS = process.env.FY_VOICE_E2E_MODELS ?? '';
+const DAEMON = process.env.FY_VOICE_E2E_FYD ?? '';
+const CLIP = join(import.meta.dir, '../../../plugins/voice/tests/realworld/dev/speed-bench/clip-5s.wav');
+const WIDTH = Number(process.env.RIG_WIDTH ?? '390');
+const MODE = (process.env.RIG_MODE ?? 'other,new,helper,words').split(',');
+const BLOCKS = (process.env.RIG_BLOCKS ?? 'C10,S20,C10').split(',');
+const HELPER = 'mwbn0004-5e55c4ee';
+const touch = WIDTH < 800;
+const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+const out = (kind: string, line: string): void => console.log(`${kind}|${line}`);
+
+const pcmB64 = async (file = CLIP): Promise<string> => {
+  const wav = new Uint8Array(await readFile(file));
+  return Buffer.from(wav.slice(Buffer.from(wav).indexOf('data') + 8)).toString('base64');
+};
+const micScript = (b64: string, b64b: string): string => `
+(() => {
+  const NativeWS = window.WebSocket;
+  window.__tx = []; window.__rx = [];
+  window.WebSocket = new Proxy(NativeWS, { construct(t, args) { const ws = new t(...args); window.__wsn = (window.__wsn ?? 0) + 1; const me = { n: window.__wsn, url: String(ws.url).replace(/[0-9a-f]{16,}/g, '#').slice(-70), created: Date.now(), opened: 0, closed: 0, code: -1, reason: '', txN: 0, txB: 0, rxN: 0, rxB: 0 }; (window.__socks ??= []).push(me); ws.__me = me; ws.addEventListener('open', () => { me.opened = Date.now(); }); ws.addEventListener('close', e => { me.closed = Date.now(); me.code = e.code; me.reason = e.reason; }); ws.addEventListener('message', e => { me.rxN += 1; me.rxB += typeof e.data === 'string' ? e.data.length : (e.data.byteLength ?? e.data.size ?? 0); }); ws.addEventListener('close', e => { (window.__closes ??= []).push({ at: Date.now(), code: e.code, reason: e.reason, url: String(ws.url).replace(/[0-9a-f]{16,}/g, '#').slice(-60) }); }); ws.addEventListener('message', () => { window.__rx.push(Date.now()); if (window.__rx.length > 40000) window.__rx.splice(0, 20000); }); return ws; } });
+  const send = NativeWS.prototype.send;
+  window.__enc = [];
+  if (window.AudioEncoder) { const oe = AudioEncoder.prototype.encode; AudioEncoder.prototype.encode = function (d) { try { const n = d.numberOfFrames; const f = new Float32Array(n); d.copyTo(f, { planeIndex: 0, format: 'f32-planar' }); let q = 0; for (const v of f) q += v * v; window.__enc.push({ at: Date.now(), rms: Math.sqrt(q / n) }); } catch (e) { window.__encErr = String(e); } return oe.call(this, d); }; window.__encHooked = true; }
+  window.__wire = []; window.__lens = {}; window.__marks = []; window.__wsn = 0;
+  if (crypto.subtle && !crypto.subtle.__hooked) { const enc = crypto.subtle.encrypt.bind(crypto.subtle); crypto.subtle.__hooked = true;
+    crypto.subtle.encrypt = function (alg, key, data) { try { const u = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength); window.__lens[u.length] = (window.__lens[u.length] ?? 0) + 1; if (false) { (window.__dump ??= {})[322] ??= []; const dd = window.__dump[322]; if (dd.length < 4 || (window.__muteSeen && dd.length < 6)) dd.push(Array.from(u, b => b.toString(16).padStart(2, '0')).join('')); }
+      let un = u; if (u.length > 224 && u[0] === 123 && u[2] === 116) { try { const j = JSON.parse(new TextDecoder().decode(u)); if (j.t === 'data' && typeof j.bytes === 'string') { { let b64 = j.bytes.replace(/-/g, '+').replace(/_/g, '/'); while (b64.length % 4) b64 += '='; un = Uint8Array.from(atob(b64), c => c.charCodeAt(0)); } } } catch (e) { un = u; window.__decodeErr = String(e); } }
+      if (un.length === 224) { const u2 = un;  const plen = (u2[169] << 8) | u2[170]; let h = 2166136261; for (let i = 0; i < Math.min(plen, 160); i++) { h ^= u2[i]; h = Math.imul(h, 16777619); } window.__wire.push({ at: Date.now(), ws: window.__wsn, ctl: u2[160], plen, h: h >>> 0 }); if (window.__wire.length > 60000) window.__wire.splice(0, 30000); } } catch (e) { window.__wireErr = String(e); } return enc(alg, key, data); }; }
+  NativeWS.prototype.send = function (d) { if (this.__me) { this.__me.txN += 1; this.__me.txB += typeof d === 'string' ? d.length : (d.byteLength ?? d.size ?? 0); } if (window.__blackhole) return; window.__tx.push(Date.now()); if (window.__tx.length > 40000) window.__tx.splice(0, 20000); return send.call(this, d); };
+  const ctx = new AudioContext({ sampleRate: 16000 });
+  const dest = ctx.createMediaStreamDestination();
+  const bytes = Uint8Array.from(atob(${JSON.stringify(b64)}), c => c.charCodeAt(0));
+  const pcm = new Int16Array(bytes.buffer, bytes.byteOffset, bytes.byteLength >> 1);
+  const bytesB = Uint8Array.from(atob(${JSON.stringify(b64b)}), c => c.charCodeAt(0));
+  const pcmB = new Int16Array(bytesB.buffer, bytesB.byteOffset, bytesB.byteLength >> 1);
+  window.__track = dest.stream.getAudioTracks()[0];
+  window.__clip = pcm;
+  window.__gum = 0;
+  navigator.mediaDevices.getUserMedia = async () => { window.__gum += 1; if (${JSON.stringify(process.env.RIG_OLDGUM ?? '')}) return dest.stream; const t = window.__track.clone(); (window.__handed ??= []).push(t); return new MediaStream([t]); };
+  window.__say = async (which) => {
+    await ctx.resume();
+    const p = which === 'b' ? pcmB : pcm;
+    const buffer = ctx.createBuffer(1, p.length, 16000);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < p.length; i += 1) data[i] = p[i] / 32768;
+    const source = ctx.createBufferSource();
+    source.buffer = buffer; source.connect(dest); source.start();
+  };
+  window.__frames = (t0, t1) => {
+    const gaps = (xs) => { let m = 0; let p = null; for (const x of xs) { if (x < t0 || x > t1) continue; if (p !== null) m = Math.max(m, x - p); p = x; } return m; };
+    const n = (xs) => xs.filter(x => x >= t0 && x <= t1).length;
+    return { tx: n(window.__tx), txGap: gaps(window.__tx), rx: n(window.__rx), rxGap: gaps(window.__rx) };
+  };
+  window.__state = () => ({ ctx: ctx.state, track: window.__track.readyState, muted: window.__track.muted, gum: window.__gum,
+    bar: document.querySelector('[data-call-bar]')?.getAttribute('data-call-bar') ?? '', barWord: document.querySelector('.fy-call-bar__state')?.textContent ?? '',
+    title: document.querySelector('[data-voice-mode-start]')?.getAttribute('title') ?? '' });
+  window.__seen = [];
+  setInterval(() => {
+    const t = (document.querySelector('.fy-call-bar__state')?.textContent ?? '') + '|' + (document.querySelector('[data-voice-mode-start]')?.getAttribute('title') ?? '');
+    const last = window.__seen[window.__seen.length - 1];
+    if (!last || last.text !== t) window.__seen.push({ text: t, at: Date.now() });
+  }, 100);
+})();`;
+
+const frameRms = (x: Float32Array, F: number): number[] => { const r: number[] = []; for (let i = 0; i + F <= x.length; i += F) { let q = 0; for (let k = 0; k < F; k += 1) q += (x[i + k] as number) ** 2; r.push(Math.sqrt(q / F)); } return r; };
+/** The received sound against the clip: whole, cut (ms and where) or silent. */
+const compareSound = (cap: Float32Array, clip: Float32Array): Record<string, unknown> => {
+  const F = 320;
+  const capMax = Math.max(0, ...frameRms(cap, F));
+  if (capMax < 0.003) return { verdict: 'silent', capMs: Math.round((cap.length / 16000) * 1000) };
+  const ce = frameRms(clip, F);
+  const ke = frameRms(cap, F);
+  let bestS = 0; let bestV = -1;
+  for (let sft = 0; sft + ce.length <= ke.length; sft += 1) { let v = 0; for (let i = 0; i < ce.length; i += 1) v += (ce[i] as number) * (ke[sft + i] as number); if (v > bestV) { bestV = v; bestS = sft; } }
+  let bestO = bestS * F; let bestD = -1e9;
+  for (let off = Math.max(0, bestS * F - 800); off <= bestS * F + 800 && off + clip.length <= cap.length; off += 1) { let d = 0; for (let i = 0; i < clip.length; i += 4) d += (clip[i] as number) * (cap[off + i] as number); if (d > bestD) { bestD = d; bestO = off; } }
+  const maxE = Math.max(...ce);
+  let missMs = 0; let loudMs = 0; const runs: number[][] = []; let runStart = -1;
+  for (let i = 0; i < ce.length; i += 1) {
+    if ((ce[i] as number) < maxE * 0.1) { if (runStart >= 0) { runs.push([runStart * 20, (i - runStart) * 20]); runStart = -1; } continue; }
+    loudMs += 20;
+    let dot = 0; let a2 = 0; let b2 = 0;
+    for (let k = 0; k < F; k += 1) { const c = clip[i * F + k] as number; const v = cap[bestO + i * F + k] ?? 0; dot += c * v; a2 += c * c; b2 += v * v; }
+    if (b2 === 0 || dot / Math.sqrt(a2 * b2) < 0.7) { missMs += 20; if (runStart < 0) runStart = i; } else if (runStart >= 0) { runs.push([runStart * 20, (i - runStart) * 20]); runStart = -1; }
+  }
+  if (runStart >= 0) runs.push([runStart * 20, (ce.length - runStart) * 20]);
+  return { verdict: missMs <= 40 ? 'whole' : 'cut', alignedAtMs: Math.round((bestO / 16000) * 1000), capMs: Math.round((cap.length / 16000) * 1000), loudMs, missingMs: missMs, runs: runs.slice(0, 6) };
+};
+const clipFloat = (): Float32Array => { const wav = readSync(CLIP); const at = wav.indexOf('data') + 8; return Float32Array.from(new Int16Array(wav.buffer.slice(wav.byteOffset + at, wav.byteOffset + wav.byteLength - ((wav.byteLength - at) % 2))), v => v / 32768); };
+let world: World;
+let browser: Browser;
+const countRe = async (re: RegExp): Promise<number> => ((await readFile(world.talk?.transcript.file() as string, 'utf8')).toLowerCase().match(re) ?? []).length;
+const transcriptLines = async (): Promise<number> =>
+  ((await readFile(world.talk?.transcript.file() as string, 'utf8')).toLowerCase().match(/login/gu) ?? []).length;
+const voiceLog = async (since = 0): Promise<string> =>
+  (await readFile(join(world.daemon.home, 'logs', 'fyd.log'), 'utf8').catch(() => ''))
+    .split('\n').filter(l => /voice|mailbox|ferret/iu.test(l.slice(0, 160))).map(l => { try { const j = JSON.parse(l) as { at: string; scope: string; message: string; fields?: unknown }; return { at: Date.parse(j.at), text: `${j.at.slice(14, 23)} ${j.message} ${JSON.stringify(j.fields ?? {}).slice(0, 110)}` }; } catch { return { at: 0, text: l.slice(0, 120) }; } })
+    .filter(x => x.at >= since).slice(-22).map(x => x.text).join(' ¦ ');
+const allTranscripts = async (): Promise<Record<string, number>> => {
+  const out: Record<string, number> = {};
+  const root = join(world.daemon.home, 'state', 'claude-code', 'agent-homes');
+  const { readdir } = await import('node:fs/promises');
+  for (const home of await readdir(root).catch(() => [] as string[])) {
+    const projects = join(root, home, 'projects');
+    for (const dir of await readdir(projects).catch(() => [] as string[]))
+      for (const file of await readdir(join(projects, dir)).catch(() => [] as string[]))
+        if (file.endsWith('.jsonl')) out[home.slice(0, 8)] = (out[home.slice(0, 8)] ?? 0) + (((await readFile(join(projects, dir, file), 'utf8')).toLowerCase().match(/login/gu)) ?? []).length;
+  }
+  return out;
+};
+const press = async (page: Page, selector: string, wait = 30_000): Promise<void> => {
+  const t = page.locator(selector).first();
+  await t.waitFor({ state: 'visible', timeout: wait });
+  if (touch) await t.tap(); else await t.click();
+};
+const homeHref = (): string => `/d/${encodeURIComponent(world.daemonId)}`;
+const pathOf = (page: Page): string => new URL(page.url()).pathname.split('/').slice(3).join('/');
+
+const diag = async (page: Page): Promise<string> =>
+  await page.evaluate(() => {
+    const vis = (el: Element): boolean => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    return [...document.querySelectorAll('[role=tab],button,a[href],[data-ferret-new]')].filter(vis)
+      .map(e => `${(e.getAttribute('aria-label') ?? e.textContent ?? '').trim().slice(0, 20)}${e.getAttribute('href') === null ? '' : `>${(e.getAttribute('href') ?? '').split('/').slice(3).join('/')}`}`).slice(0, 80).join(' ¦ ');
+  }).catch(() => '(no page)');
+
+const toList = async (page: Page): Promise<void> => {
+  const link = page.locator(`a[href="${homeHref()}"], a[href="${homeHref()}/"]`).first();
+  if (await link.isVisible().catch(() => false)) {
+    if (touch) await link.tap(); else await link.click();
+  } else {
+    await page.evaluate(h => { history.pushState({}, '', h); window.dispatchEvent(new PopStateEvent('popstate')); }, homeHref());
+  }
+  await sleep(1500);
+  if (touch && !(await page.locator('[data-ferret-new]').first().isVisible().catch(() => false))) {
+    await page.getByRole('button', { name: /^menu/i }).first().tap();
+    await sleep(1200);
+  }
+};
+
+/** One judged moment of the call. */
+const hear = async (page: Page, marker: string, name: string, extra = ''): Promise<void> => {
+  const same = await page.evaluate(m => (window as unknown as { __marker?: string }).__marker === m, marker).catch(() => false);
+  let heard = 'n/a';
+  let spoke = 'n/a';
+  let state = '';
+  if (same) {
+    state = JSON.stringify(await page.evaluate(() => (window as unknown as { __state: () => unknown }).__state()));
+    const before = await transcriptLines();
+    const t0 = Date.now();
+    await page.evaluate(() => (window as unknown as { __say: () => Promise<void> }).__say());
+    while (Date.now() - t0 < 60_000 && (await transcriptLines()) <= before) await sleep(250);
+    heard = (await transcriptLines()) > before ? `yes(${Date.now() - t0}ms)` : 'NO';
+    await page.evaluate(() => { (window as unknown as { __seen: unknown[] }).__seen = []; });
+    world.talk?.transcript.append([`<voice>Reply after ${name}.</voice>`]);
+    spoke = 'NO';
+    const until = Date.now() + 60_000;
+    while (Date.now() < until) {
+      const seen = await page.evaluate(() => (window as unknown as { __seen: { text: string }[] }).__seen.map(s => s.text).join('~'));
+      if (/speak/iu.test(seen)) { spoke = 'yes'; break; }
+      await sleep(250);
+    }
+    await sleep(6000);
+  }
+  out('SCEN', `${name}|${WIDTH}|reloaded=${same ? 'no' : 'YES'}|heard=${heard}|spoke=${spoke}|path=${pathOf(page)}|state=${state}${extra === '' ? '' : `|${extra}`}`);
+};
+
+const startCall = async (page: Page): Promise<string> => {
+  await page.goto(chatUrl(world));
+  await page.locator('[data-live-editor]').first().waitFor({ timeout: 90_000 });
+  await sleep(3000);
+  const pressedAt = Date.now();
+  const tagS = new Date().toISOString().replace(/[:.]/gu, '-');
+  await mkdir('/home/kirin/rig-logs', { recursive: true });
+  await press(page, '[data-voice-mode-start]');
+  const t1s = await sleep(1000).then(() => page.evaluate(() => document.querySelector('[data-voice-mode-start]')?.getAttribute('title') ?? '(no button)')).catch(() => '?');
+  const shot10 = sleep(9000).then(() => page.screenshot({ path: `/home/kirin/rig-logs/nolisten-${tagS}-at10s.png` })).catch(() => undefined);
+  const listening = () => page.waitForFunction(() => (document.querySelector('[data-voice-mode-start]')?.getAttribute('title') ?? '').includes('Listening'), null, { timeout: 30_000, polling: 250 }).then(() => true, () => false);
+  if (!(await listening())) {
+    const tag = new Date().toISOString().replace(/[:.]/gu, '-');
+    const diag = await page.evaluate(() => { const w = window as unknown as { __closes?: unknown[]; __state?: () => unknown; __socks?: { n: number; url: string; created: number; opened: number; closed: number; code: number; reason: string; txN: number; txB: number; rxN: number; rxB: number }[] }; const t0 = Date.now(); return { title: document.querySelector('[data-voice-mode-start]')?.getAttribute('title'), barWord: document.querySelector('.fy-call-bar__state')?.textContent ?? null, notice: Array.from(document.querySelectorAll('[role=status],[role=alert],.fy-voice-mode-notice')).map(e => (e.textContent ?? '').slice(0, 120)).join(' ¦ '), sockets: (w.__socks ?? []).slice(-12).map(k => `#${k.n} ${k.url} opened ${k.opened ? Math.round((k.opened - k.created)) + 'ms after create' : 'NEVER'}, ${k.closed ? 'closed ' + Math.round((t0 - k.closed) / 1000) + ' s ago code ' + k.code + ' \x27' + k.reason + '\x27' : 'still open'}, out ${k.txN} msgs/${k.txB} B, in ${k.rxN} msgs/${k.rxB} B`), state: w.__state?.() }; }).catch(() => ({}));
+    const log = await readFile(join(world.daemon.home, 'logs', 'fyd.log'), 'utf8').catch(() => '');
+    await mkdir('/home/kirin/rig-logs', { recursive: true });
+    await writeFile(`/home/kirin/rig-logs/fyd-${tag}.log`, log).catch(() => undefined);
+    await page.screenshot({ path: `/home/kirin/rig-logs/nolisten-${tag}.png` }).catch(() => undefined);
+    const lines = log.split('\n').flatMap(l => { try { const j = JSON.parse(l) as { at: string; message: string; fields?: unknown }; return /^voice\./u.test(j.message) && Date.parse(j.at) >= pressedAt - 2000 ? [`${j.at.slice(11, 19)} ${j.message} ${JSON.stringify(j.fields ?? {}).replace(/"/gu, '').slice(0, 120)}`] : []; } catch { return []; } });
+    const startsEnds = log.split('\n').flatMap(l => { try { const j = JSON.parse(l) as { message: string; fields?: Record<string, unknown> }; return /^voice\.stream\.(start|end)$/u.test(j.message) ? [{ m: j.message, id: String(j.fields?.stream ?? '?'), f: j.fields }] : []; } catch { return []; } });
+    const ended = new Set(startsEnds.filter(x => x.m.endsWith('end')).map(x => x.id));
+    const held = startsEnds.filter(x => x.m.endsWith('start') && !ended.has(x.id));
+    const refused = log.split('\n').filter(l => /voice_busy|already has a voice stream|already serving|429/u.test(l)).length;
+    out('NOLISTEN', `not Listening 30 s after the press|MACHINE holds ${held.length} stream(s) without an end line: ${held.map(x => x.id + ' ' + JSON.stringify(x.f ?? {}).replace(/'''/g, '').slice(0, 100)).join(' ; ')}; start lines ${startsEnds.filter(x => x.m.endsWith('start')).length}, end lines ${ended.size}; log lines naming voice_busy/429/already: ${refused}|PAGE ${JSON.stringify(diag).slice(0, 2400)}|daemon voice lines since the press: ${lines.join(' ¦ ').slice(0, 1500)}|fyd.log kept: /home/kirin/rig-logs/fyd-${tag}.log (${log.length} bytes)`);
+    out('NOLISTEN', `the press arrived? title 1 s after the press: "${t1s}"; pictures: nolisten-${tagS}-at10s.png (10 s) and nolisten-${tag}.png (30 s) in /home/kirin/rig-logs/ on the server`);
+    await shot10;
+    const retry = page.getByRole('button', { name: /^retry/iu }).first();
+    const hasRetry = (await retry.count()) > 0;
+    if (hasRetry) await retry.click().catch(() => undefined);
+    const tr = Date.now();
+    const again = await listening();
+    out('NOLISTEN', `tapped Retry: ${hasRetry}; Listening after Retry within 30 s: ${again} (${Date.now() - tr} ms)`);
+    if (!again) { const t2 = Date.now(); await press(page, '[data-voice-mode-start]').catch(() => undefined); const second = await listening(); out('NOLISTEN', `a SECOND press on Start: Listening within 30 s: ${second} (${Date.now() - t2} ms)`); if (!second) { const t3 = Date.now(); await page.reload().catch(() => undefined); await page.locator('[data-live-editor]').first().waitFor({ timeout: 60_000 }).catch(() => undefined); await sleep(3000); await press(page, '[data-voice-mode-start]').catch(() => undefined); const third = await listening(); out('NOLISTEN', `after a page RELOAD and a new press: Listening within 30 s: ${third} (${Date.now() - t3} ms)`); } }
+    if (!again) await page.waitForFunction(() => (document.querySelector('[data-voice-mode-start]')?.getAttribute('title') ?? '').includes('Listening'), null, { timeout: 170_000, polling: 250 });
+  }
+  const marker = `m-${Math.random()}`;
+  await page.evaluate(m => { (window as unknown as { __marker: string }).__marker = m; }, marker);
+  return marker;
+};
+
+describe.skipIf(MODELS === '' || DAEMON === '')('the owner’s cases in a live call', () => {
+  let page: Page;
+  beforeAll(async () => {
+    world = await startWorld({ seed: 13, talk: true, board: false, voiceModels: MODELS, daemonBinary: DAEMON });
+    browser = await chromium.launch({
+      executablePath: process.env.RIG_CHROME ?? Bun.which('google-chrome') ?? Bun.which('chromium') ?? undefined,
+      headless: true,
+      args: ['--proxy-server=socks5://127.0.0.1:9', '--proxy-bypass-list=127.0.0.1;localhost', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'],
+    });
+    // A second ferret and a helper of the call's ferret, started by the daemon the way the talking ferret was.
+    for (const id of [LEAD_FERRET, HELPER]) {
+      for (let attempt = 1; attempt <= 8; attempt += 1) {
+        const answer = await world.adminCall('POST', `/v1/ferrets/${id}/resume`, {});
+        out('SETUP', `resume ${id} try ${attempt} -> ${answer.status} ${answer.text.slice(0, 100)}`);
+        if (answer.status === 200) break;
+        await sleep(10_000);
+      }
+    }
+    await sleep(8000);
+    out('SETUP', `engine: ${(await world.adminCall('GET', '/v1/voice/engine')).text.slice(0, 500)}`);
+    out('SETUP', `ferrets: ${(await world.adminCall('GET', '/v1/ferrets')).text.slice(0, 600)}`);
+    out('SETUP', `pack of talk: ${(await world.adminCall('GET', `/v1/ferrets/${TALK_FERRET}/pack`)).text.slice(0, 600)}`);
+    const context = await browser.newContext({ viewport: { width: WIDTH, height: touch ? 844 : 900 }, deviceScaleFactor: 1, isMobile: touch, hasTouch: touch, serviceWorkers: 'allow', permissions: ['microphone'], bypassCSP: process.env.RIG_SHIM === '1' });
+    await context.addInitScript({ content: micScript(await pcmB64(), await pcmB64('clip-b-leave.wav')) });
+    if (process.env.RIG_SHIM === '1') {
+      await context.addInitScript({ content: "window.__micMode = sessionStorage.getItem('__micMode') ?? 'record';" });
+      await context.addInitScript({ content: await readFile('mic-shim.js', 'utf8') });
+    }
+    page = await context.newPage();
+    const target = await world.pairTarget();
+    await page.goto(target.url);
+    await page.evaluate(f => { window.location.hash = f; }, target.fragment);
+    await pageSettled(page);
+    await page.getByRole('button', { name: 'Connect' }).click();
+    const offer = page.locator('[data-first-passkey-offer]');
+    await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 });
+    if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).click({ timeout: 10_000 });
+    await page.locator('[data-paired-toast]').waitFor({ timeout: 60_000 });
+    await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active != null, null, { timeout: 240_000, polling: 500 });
+  });
+  afterAll(async () => {
+    try { await mkdir('/home/kirin/rig-logs', { recursive: true }); await writeFile(`/home/kirin/rig-logs/fyd-${process.env.RIG_TAG ?? 'run'}-${Date.now()}-WHOLE.log`, await readFile(join(world.daemon.home, 'logs', 'fyd.log'), 'utf8')); } catch { /* the log is kept when it can be read */ }
+    await browser?.close();
+    await world?.stop();
+  });
+
+  if (MODE.includes('other'))
+    test('a second ferret from the list, and back', async () => {
+      try {
+        const marker = await startCall(page);
+        await toList(page);
+        out('INFO', `list: ${(await diag(page)).slice(0, 700)}`);
+        await press(page, `a[href*="${LEAD_FERRET}"]`);
+        await sleep(2500);
+        await hear(page, marker, 'second-ferret-row');
+        await press(page, '[data-call-bar-back]');
+        await sleep(2500);
+        await hear(page, marker, 'back-to-first');
+      } catch (e) { out('SCEN', `other|${WIDTH}|ERROR ${String(e).slice(0, 160)}|DOM: ${await diag(page)}`); }
+    });
+
+  if (MODE.includes('new'))
+    test('really start a new ferret during the call', async () => {
+      try {
+        const marker = await startCall(page);
+        await toList(page);
+        const folder = '/tmp/fy-rig-new-work';
+        await (await import('node:fs/promises')).mkdir(folder, { recursive: true });
+        await page.evaluate(([href]) => { const a = document.createElement('a'); a.id = 'rig-new'; a.href = href as string; a.textContent = 'new'; a.style.cssText = 'position:fixed;top:60px;left:10px;z-index:99999;background:#fff;padding:12px'; document.body.appendChild(a); }, [`${homeHref()}/new?folder=${encodeURIComponent(folder)}`]);
+        await press(page, '#rig-new');
+        await sleep(3500);
+        out('INFO', `new page: ${(await diag(page)).slice(0, 900)}`);
+        await press(page, 'button:has-text("Claude")', 10_000).catch(() => undefined);
+        await sleep(800);
+        const opts = await page.evaluate(() => [...document.querySelectorAll('[role=option],[role=menuitemradio],[role=menuitem]')].map(o => `${(o.textContent ?? '').trim().slice(0, 70)}|dis=${o.getAttribute('aria-disabled') ?? o.hasAttribute('disabled')}`));
+        out('INFO', `runtime options: ${opts.join(' ¦ ')} ¦ blocked: ${await page.evaluate(() => document.querySelector('[data-runtime-blocked]')?.textContent ?? '-')} ¦ runtime-html: ${await page.evaluate(() => (document.querySelector('#fy-new-ferret-runtime')?.outerHTML ?? '(none)').slice(0, 400))}`);
+        await press(page, '[role=option]:not([aria-disabled="true"]), [role=menuitemradio]:not([aria-disabled="true"]), [role=menuitem]:not([aria-disabled="true"])', 10_000).catch(() => undefined);
+        await sleep(800);
+        await press(page, '#fy-new-ferret-mode', 10_000).catch(() => undefined);
+        await sleep(600);
+        await press(page, '[role=option]:has-text("Interactive"), [role=menuitem]:has-text("Interactive"), button:has-text("Interactive")', 10_000).catch(() => undefined);
+        await sleep(800);
+        await page.waitForFunction(() => [...document.querySelectorAll('button')].some(b => /start ferret/i.test(b.textContent ?? '') && !(b as HTMLButtonElement).disabled), null, { timeout: 40_000 });
+        await press(page, 'button:has-text("Start ferret")');
+        await page.waitForFunction(() => /\/ferrets\/[^/]+\/chat/u.test(location.pathname), null, { timeout: 120_000 });
+        await sleep(3000);
+        const where = pathOf(page);
+        const barFerret = await page.evaluate(() => document.querySelector('[data-call-bar]')?.getAttribute('data-call-bar') ?? '(no bar)');
+        await hear(page, marker, 'started-new-ferret', `landed=${where}|bar-says=${barFerret}|call-ferret=${TALK_FERRET}`);
+        await press(page, '[data-call-bar-back]');
+        await sleep(2500);
+        await hear(page, marker, 'back-after-new-ferret');
+      } catch (e) { out('SCEN', `new|${WIDTH}|ERROR ${String(e).slice(0, 160)}|BLOCKER: ${await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find(x => /start ferret/i.test(x.textContent ?? '')); const d = b?.getAttribute('aria-describedby'); return `${b === undefined ? 'no button' : `disabled=${(b as HTMLButtonElement).disabled}`} ${d ? document.getElementById(d)?.textContent : ''}`; }).catch(() => '?')}|DOM: ${(await diag(page)).slice(0, 500)}`); }
+    });
+
+  if (MODE.includes('helper'))
+    test('a real helper row', async () => {
+      try {
+        const marker = await startCall(page);
+        const direct = page.getByRole('tab', { name: /^helpers/i }).or(page.getByRole('button', { name: /^helpers/i })).first();
+        if (!(await direct.isVisible().catch(() => false))) { await press(page, 'button[aria-label*="New tab" i], button:has-text("New tab")'); await sleep(800); }
+        await press(page, '[role=tab]:has-text("Helpers"), [role=menuitem]:has-text("Helpers"), button:has-text("Helpers")');
+        await sleep(2500);
+        out('INFO', `helpers panel: ${(await diag(page)).slice(0, 700)}`);
+        await press(page, '[data-helper-open]', 20_000);
+        await sleep(2500);
+        await hear(page, marker, 'helper-row');
+      } catch (e) { out('SCEN', `helper|${WIDTH}|ERROR ${String(e).slice(0, 160)}|DOM: ${await diag(page)}`); }
+    });
+
+  if (MODE.includes('words'))
+    test('20 with a switch, 20 without, the same words, a fresh call each time', async () => {
+      const pairs = Number(process.env.RIG_PAIRS ?? '20');
+      for (let i = 0; i < pairs * 2; i += 1) {
+        const kind = i % 2 === 0 ? 'control' : 'switch';
+        const n = i + 1;
+        try {
+          const marker = await startCall(page);
+          if (kind === 'switch') {
+            await toList(page);
+            await press(page, `a[href*="${LEAD_FERRET}"]`);
+          }
+          await sleep(2000);
+          const same = await page.evaluate(m => (window as unknown as { __marker?: string }).__marker === m, marker);
+          const before = await transcriptLines();
+          const beforeAll = await allTranscripts();
+          const pre = await page.evaluate(() => (window as unknown as { __state: () => unknown }).__state());
+          const t0 = Date.now();
+          await page.evaluate(() => (window as unknown as { __say: () => Promise<void> }).__say());
+          while (Date.now() - t0 < 45_000 && (await transcriptLines()) <= before) await sleep(250);
+          const heard = (await transcriptLines()) > before;
+          const t1 = Date.now();
+          const afterAll = await allTranscripts();
+          const moved = Object.fromEntries(Object.entries(afterAll).map(([k, v]) => [k, v - (beforeAll[k] ?? 0)]).filter(([, v]) => v !== 0));
+          const frames = await page.evaluate(([a, b]) => (window as unknown as { __frames: (x: number, y: number) => unknown }).__frames((a as number) - 3000, b as number), [t0, t1]);
+          out('TRIAL', `n=${n}|${kind}|same-doc=${same}|heard=${heard}|ms=${heard ? t1 - t0 : 'NONE'}|frames(t0-3s..end)=${JSON.stringify(frames)}|LINES-PER-FERRET=${JSON.stringify(moved)}|pre=${JSON.stringify(pre)}${heard ? '' : `|LOG: ${await voiceLog(t0 - 1000)}`}`);
+        } catch (e) { out('TRIAL', `n=${n}|${kind}|ERROR ${String(e).slice(0, 120)}`); }
+      }
+    });
+
+  if (MODE.includes('mic'))
+    test('mic reader: record vs worklet, with a move and with a busy loop', async () => {
+      const tag = `${new Date().toISOString().replace(/[:.]/gu, '-')}-${WIDTH}-${process.env.RIG_PART ?? 'all'}`;
+      const dir = `/home/kirin/rig-wavs/${tag}`;
+      await mkdir(dir, { recursive: true });
+      out('MIC', `host=${hostname()} dir=${dir}`);
+      const streamLines = async (since: number): Promise<string> =>
+        (await readFile(join(world.daemon.home, 'logs', 'fyd.log'), 'utf8').catch(() => ''))
+          .split('\n').flatMap(l => { try { const j = JSON.parse(l) as { at: string; message: string; fields?: unknown }; return typeof j.message === 'string' && /^voice\.stream\.(start|sent|dropped|held|cancelled|turn_failed|end|kept|probe|speaker|echo_dropped|echo_checked|fragment_dropped|hush|bare_stop)$/u.test(j.message) && Date.parse(j.at) >= since ? [`${j.at.slice(17, 23)} ${j.message.slice(13)} ${JSON.stringify(j.fields ?? {}).replace(/"/gu, '').slice(0, 150)}`] : []; } catch { return []; } })
+          .slice(-18).join(' ¦ ');
+      const LONG = Array.from({ length: 14 }, (_, i) => `Here is part ${i + 1} of a long answer that keeps going while you talk, so that it is still sounding for a good while.`).join(' ');
+      const dumpState = async (): Promise<string> => {
+        const engine = (await world.adminCall('GET', '/v1/voice/engine').catch(() => ({ text: '?' }))).text.slice(0, 380);
+        const tail = (await readFile(join(world.daemon.home, 'logs', 'fyd.log'), 'utf8').catch(() => '')).split('\n').filter(l => /voice\./u.test(l.slice(0, 200))).slice(-10).map(l => l.slice(0, 200)).join(' ¦ ');
+        const bar = await page.evaluate(() => document.querySelector('[data-voice-mode-start]')?.getAttribute('title') ?? '(no button)').catch(() => '?');
+        return `engine=${engine} ¦ button-title=${bar} ¦ LOG ${tail}`;
+      };
+      const trial = async (n: number, arm: 'move' | 'busy' | 'still', micMode: 'record' | 'worklet', reply: 'silent' | 'sounding' = 'silent'): Promise<void> => {
+        try {
+          await page.evaluate(m => sessionStorage.setItem('__micMode', m), micMode);
+          const marker = await startCall(page);
+          let replyNote = 'silent';
+          if (reply === 'sounding') {
+            world.talk?.transcript.append([`<voice>${LONG}</voice>`]);
+            replyNote = 'never-speaking';
+            const until = Date.now() + 45_000;
+            while (Date.now() < until) {
+              const word = await page.evaluate(() => document.querySelector('.fy-call-bar__state')?.textContent ?? '');
+              if (/speak/iu.test(word)) { replyNote = 'speaking'; break; }
+              await sleep(250);
+            }
+            await sleep(1500);
+          }
+          if (arm === 'move') {
+            await toList(page);
+            await press(page, `a[href*="${LEAD_FERRET}"]`);
+          }
+          await sleep(2000);
+          const same = await page.evaluate(m => (window as unknown as { __marker?: string }).__marker === m, marker);
+          const before = await transcriptLines();
+          const t0 = Date.now();
+          const s0 = await page.evaluate(busy => {
+            const w = window as unknown as { __say: () => Promise<void>; __busyId?: number };
+            const start = performance.now();
+            if (busy) w.__busyId = window.setInterval(() => { const e = performance.now() + 300; while (performance.now() < e); }, 700);
+            void w.__say();
+            return start;
+          }, arm === 'busy');
+          while (Date.now() - t0 < 45_000 && (await transcriptLines()) <= before) await sleep(250);
+          const heard = (await transcriptLines()) > before;
+          const ms = heard ? Date.now() - t0 : -1;
+          const stats = await page.evaluate(([start, keep]) => {
+            const w = window as unknown as { __busyId?: number; __mic: { mode: string; failed?: string; blocks: { at: number; late: number; rms: number; samples: Float32Array }[]; long: [number, number][] } };
+            if (w.__busyId !== undefined) window.clearInterval(w.__busyId);
+            const from = start as number;
+            const bl = w.__mic.blocks.filter(b => b.at >= from && b.at <= from + 7000);
+            const late = bl.filter(b => b.late > 128);
+            let equal = 0;
+            const all = w.__mic.blocks;
+            for (let i = 0; i < all.length; i += 1) {
+              const b = all[i] as (typeof all)[number];
+              if (b.at < from || b.at > from + 7000 || b.rms < 0.001) continue;
+              for (const back of [1, 2]) { const p = all[i - back]; if (p !== undefined && p.samples.length === b.samples.length && p.samples.every((v, k) => v === b.samples[k])) { equal += 1; break; } }
+            }
+            let pcm = '';
+            if (keep) {
+              const sel = w.__mic.blocks.filter(b => b.at >= from - 500 && b.at <= from + 7000);
+              const total = sel.reduce((a, b) => a + b.samples.length, 0);
+              const i16 = new Int16Array(total);
+              let o = 0;
+              for (const b of sel) for (const v of b.samples) { i16[o] = Math.max(-1, Math.min(1, v)) * 32767; o += 1; }
+              const u8 = new Uint8Array(i16.buffer);
+              let bin = '';
+              for (let i = 0; i < u8.length; i += 8192) bin += String.fromCharCode(...u8.subarray(i, i + 8192));
+              pcm = btoa(bin);
+            }
+            let missing: unknown = null;
+            try {
+              const clipI = (window as unknown as { __clip: Int16Array }).__clip;
+              const clip = Float32Array.from(clipI, v => v / 32768);
+              const sel2 = w.__mic.blocks.filter(b => b.at >= from - 500 && b.at <= from + 9000);
+              const cap = new Float32Array(sel2.reduce((a, b) => a + b.samples.length, 0));
+              let o2 = 0;
+              for (const b of sel2) { cap.set(b.samples, o2); o2 += b.samples.length; }
+              const F = 320;
+              const env = (x: Float32Array): number[] => { const r: number[] = []; for (let i = 0; i + F <= x.length; i += F) { let q = 0; for (let k = 0; k < F; k += 1) q += (x[i + k] as number) ** 2; r.push(Math.sqrt(q / F)); } return r; };
+              const ce = env(clip);
+              const ke = env(cap);
+              let bestS = 0; let bestV = -1;
+              for (let sft = 0; sft + ce.length <= ke.length; sft += 1) { let v = 0; for (let i = 0; i < ce.length; i += 1) v += (ce[i] as number) * (ke[sft + i] as number); if (v > bestV) { bestV = v; bestS = sft; } }
+              let bestO = bestS * F; let bestD = -1e9;
+              for (let off = Math.max(0, bestS * F - 800); off <= bestS * F + 800 && off + clip.length <= cap.length; off += 1) { let d = 0; for (let i = 0; i < clip.length; i += 4) d += (clip[i] as number) * (cap[off + i] as number); if (d > bestD) { bestD = d; bestO = off; } }
+              const maxE = Math.max(...ce);
+              let missMs = 0; let loudMs = 0; const runs: number[][] = []; let runStart = -1;
+              for (let i = 0; i < ce.length; i += 1) {
+                if ((ce[i] as number) < maxE * 0.1) { if (runStart >= 0) { runs.push([runStart * 20, (i - runStart) * 20]); runStart = -1; } continue; }
+                loudMs += 20;
+                let dot = 0; let a2 = 0; let b2 = 0;
+                for (let k = 0; k < F; k += 1) { const c = clip[i * F + k] as number; const v = cap[bestO + i * F + k] ?? 0; dot += c * v; a2 += c * c; b2 += v * v; }
+                const bad = b2 === 0 || dot / Math.sqrt(a2 * b2) < 0.7;
+                if (bad) { missMs += 20; if (runStart < 0) runStart = i; } else if (runStart >= 0) { runs.push([runStart * 20, (i - runStart) * 20]); runStart = -1; }
+              }
+              if (runStart >= 0) runs.push([runStart * 20, (ce.length - runStart) * 20]);
+              missing = { alignedAtMs: Math.round((bestO / 16000) * 1000), loudMs, missingMs: missMs, longestMs: Math.max(0, ...runs.map(r => r[1] as number)), runs: runs.slice(0, 8) };
+            } catch (error) { missing = String(error).slice(0, 80); }
+            const long = w.__mic.long.filter(([t, d]) => t >= from && t <= from + 7000 && d >= 100);
+            return { mode: w.__mic.mode, failed: w.__mic.failed ?? '', blocks: bl.length, late: late.length, maxLate: Math.max(0, ...bl.map(b => b.late)), lateList: late.map(b => b.late).slice(0, 10), equalNonSilent: equal, missing, long: long.map(x => x[1]).slice(0, 10), nLong: long.length, pcm };
+          }, [s0, !heard] as [number, boolean]);
+          await page.goto(chatUrl(world));
+          await sleep(2500);
+          let received: unknown = 'no probe file';
+          try {
+            const names = await readdir('/tmp/fy-probe');
+            let newest = '';
+            let newestAt = 0;
+            for (const name of names) { const st = await stat(`/tmp/fy-probe/${name}`); if (st.mtimeMs >= t0 - 1000 && st.mtimeMs > newestAt) { newestAt = st.mtimeMs; newest = name; } }
+            if (newest !== '') { const b = readSync(`/tmp/fy-probe/${newest}`); received = { file: newest, ...compareSound(Float32Array.from(new Int16Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength - (b.byteLength % 2))), v => v / 32768), clipFloat()) }; }
+          } catch (error) { received = String(error).slice(0, 80); }
+          const engineNow = (await world.adminCall('GET', '/v1/voice/engine')).text.match(/"(kind|engine|runtime)":"[a-z]+"/gu)?.join(',') ?? '?';
+          const load = readSync('/proc/loadavg', 'utf8').split(' ').slice(0, 3).join('/');
+          const allLines = await streamLines(t0 - 1500);
+          const lines = heard ? allLines.split(' ¦ ').filter(l => !/ probe /u.test(l)).slice(-5).join(' ¦ ') : allLines;
+          const { pcm, ...brief } = stats;
+          if (pcm !== '') await writeFile(`${dir}/try-${String(n).padStart(2, '0')}-${arm}-${micMode}-MISS.pcm16k.raw`, Buffer.from(pcm, 'base64'));
+          const line = `n=${n}|${arm}|${reply}|reply=${replyNote}|${micMode}|same-doc=${same}|heard=${heard}|ms=${ms}|load=${load}|engine=${engineNow}|RECEIVED=${JSON.stringify(received)}|PAGE=${JSON.stringify(brief)}|STREAM: ${lines}`;
+          await appendFile(`${dir}/trials.txt`, `${line}\n`);
+          out('MIC', line);
+        } catch (e) { out('MIC', `n=${n}|${arm}|${micMode}|ERROR ${String(e).slice(0, 140)}|DUMP: ${await dumpState()}`); }
+      };
+      out('MIC', `engine-lines: ${(await readFile(join(world.daemon.home, 'logs', 'fyd.log'), 'utf8').catch(() => '')).split('\n').filter(l => /voice\.engine\./u.test(l.slice(0, 200))).map(l => l.slice(0, 260)).slice(-4).join(' ¦ ')}`);
+      const sayAndWait = async (): Promise<{ heard: boolean; ms: number }> => {
+        const before = await transcriptLines();
+        const t = Date.now();
+        await page.evaluate(() => (window as unknown as { __say: () => Promise<void> }).__say());
+        while (Date.now() - t < 45_000 && (await transcriptLines()) <= before) await sleep(250);
+        const heard = (await transcriptLines()) > before;
+        return { heard, ms: heard ? Date.now() - t : -1 };
+      };
+      const ownerTrial = async (n: number, arm: 'move' | 'still'): Promise<void> => {
+        try {
+          await page.evaluate(m => sessionStorage.setItem('__micMode', m), 'record');
+          const marker = await startCall(page);
+          await sleep(1500);
+          // The call learns the person's voice from its first turns, as a real call does.
+          const learn1 = await sayAndWait();
+          await sleep(2500);
+          const learn2 = await sayAndWait();
+          await sleep(2500);
+          world.talk?.transcript.append([`<voice>${LONG}</voice>`]);
+          let replyNote = 'never-speaking';
+          const until = Date.now() + 45_000;
+          while (Date.now() < until) {
+            const word = await page.evaluate(() => document.querySelector('.fy-call-bar__state')?.textContent ?? '');
+            if (/speak/iu.test(word)) { replyNote = 'speaking'; break; }
+            await sleep(250);
+          }
+          await sleep(1500);
+          if (arm === 'move') {
+            await toList(page);
+            await press(page, `a[href*="${LEAD_FERRET}"]`);
+          }
+          await sleep(500);
+          const same = await page.evaluate(m => (window as unknown as { __marker?: string }).__marker === m, marker);
+          const stillSpeaking = await page.evaluate(() => /speak/iu.test(document.querySelector('.fy-call-bar__state')?.textContent ?? ''));
+          const t0 = Date.now();
+          const last = await sayAndWait();
+          const load = readSync('/proc/loadavg', 'utf8').split(' ').slice(0, 3).join('/');
+          await page.goto(chatUrl(world));
+          await sleep(2500);
+          const allLines = await streamLines(t0 - 70_000);
+          const lines = allLines.split(' ¦ ').filter(l => !/ probe /u.test(l)).slice(-16).join(' ¦ ');
+          const line = `n=${n}|${arm}|sounding|reply=${replyNote}|same-doc=${same}|speaking-at-say=${stillSpeaking}|learn1=${learn1.heard}(${learn1.ms})|learn2=${learn2.heard}(${learn2.ms})|LAST heard=${last.heard}|ms=${last.ms}|load=${load}|STREAM: ${lines}`;
+          await appendFile(`${dir}/trials.txt`, `${line}\n`);
+          out('MIC', line);
+        } catch (e) { out('MIC', `n=${n}|${arm}|ERROR ${String(e).slice(0, 140)}|DUMP: ${await dumpState()}`); }
+      };
+      const SHORT = 'Here is what I found about the build. The tests pass on the main branch and the lint is clean. Leave the build as it is.';
+      const speakingNow = (): Promise<boolean> => page.evaluate(() => /speak/iu.test(`${document.querySelector('.fy-call-bar__state')?.textContent ?? ''} ${document.querySelector('[data-voice-mode-start]')?.getAttribute('title') ?? ''}`));
+      const owner2 = async (n: number, arm: 'move' | 'still', clip: 'repeat' | 'other', when: 'during' | 'after'): Promise<void> => {
+        try {
+          await page.evaluate(m => sessionStorage.setItem('__micMode', m), 'record');
+          const marker = await startCall(page);
+          await sleep(1500);
+          // 1. the lock hears the same voice with no reply sounding (two clips, about 10 s)
+          for (let k = 0; k < 2; k += 1) { const b = await transcriptLines(); await page.evaluate(() => (window as unknown as { __say: (w?: string) => Promise<void> }).__say()); const t = Date.now(); while (Date.now() - t < 45_000 && (await transcriptLines()) <= b) await sleep(250); await sleep(2500); }
+          // 2. a reply starts to sound
+          world.talk?.transcript.append([`<voice>${SHORT}</voice>`]);
+          let replyNote = 'never-speaking';
+          const until = Date.now() + 45_000;
+          while (Date.now() < until) { if (await speakingNow()) { replyNote = 'speaking'; break; } await sleep(250); }
+          await sleep(1500);
+          // 3. the move (or not)
+          if (arm === 'move') { await toList(page); await press(page, `a[href*="${LEAD_FERRET}"]`); }
+          // 4. the clip: 0.5 s after the click, or 1 s after the reply ends
+          let replyEnded = 'n/a';
+          if (when === 'after') {
+            const stop = Date.now() + 60_000;
+            replyEnded = 'timeout';
+            while (Date.now() < stop) { if (!(await speakingNow())) { replyEnded = 'ended'; break; } await sleep(200); }
+            await sleep(1000);
+          } else await sleep(500);
+          const same = await page.evaluate(m => (window as unknown as { __marker?: string }).__marker === m, marker);
+          const speaking = await speakingNow();
+          const re = clip === 'repeat' ? /leave the build/gu : /login/gu;
+          const before = await countRe(re);
+          const rawBefore = await readFile(world.talk?.transcript.file() as string, 'utf8');
+          const t0 = Date.now();
+          await page.evaluate(w => (window as unknown as { __say: (w?: string) => Promise<void> }).__say(w), clip === 'repeat' ? 'b' : undefined);
+          while (Date.now() - t0 < 40_000 && (await countRe(re)) <= before) await sleep(250);
+          const heard = (await countRe(re)) > before;
+          const load = readSync('/proc/loadavg', 'utf8').split(' ').slice(0, 3).join('/');
+          const rawAfter = await readFile(world.talk?.transcript.file() as string, 'utf8');
+          const arrived = rawAfter.slice(rawBefore.length).split('\n').flatMap(l => { try { const j = JSON.parse(l) as { type?: string; message?: { content?: unknown } }; if (j.type !== 'user') return []; const c = j.message?.content; return [typeof c === 'string' ? c : JSON.stringify(c)]; } catch { return []; } }).join(' / ').replace(/\s+/gu, ' ').slice(0, 160);
+          await page.goto(chatUrl(world));
+          await sleep(2500);
+          const all = await streamLines(t0 - 75_000);
+          const lines = all.split(' ¦ ').filter(l => !/ probe /u.test(l)).slice(-14).join(' ¦ ');
+          const line = `n=${n}|${arm}|${clip}|${when}|reply=${replyNote}|reply-ended=${replyEnded}|same-doc=${same}|speaking-at-say=${speaking}|HEARD=${heard}|ms=${heard ? Date.now() - t0 : -1}|load=${load}|ARRIVED=${JSON.stringify(arrived)}|STREAM: ${lines}`;
+          await appendFile(`${dir}/trials.txt`, `${line}\n`);
+          out('MIC', line);
+        } catch (e) { out('MIC', `n=${n}|${arm}|${clip}|${when}|ERROR ${String(e).slice(0, 140)}|DUMP: ${await dumpState()}`); }
+      };
+      const part = process.env.RIG_PART ?? 'all';
+      if (part === 'ownerd' || part === 'ownerc') {
+        const arm = part === 'ownerd' ? 'move' : 'still';
+        let k = 0;
+        for (let i = 0; i < Number(process.env.RIG_N ?? '6'); i += 1) for (const clip of ['repeat', 'other'] as const) for (const when of ['during', 'after'] as const) { k += 1; await owner2(k, arm, clip, when); }
+        return;
+      }
+      if (part === 'owner') {
+        for (let i = 0; i < Number(process.env.RIG_PAIRS_CLEAN ?? '10'); i += 1) for (const a of ['move', 'still'] as const) await ownerTrial(i * 2 + (a === 'move' ? 1 : 2), a);
+        return;
+      }
+      let n = 0;
+      if (part === 'movesolo')
+        for (let i = 0; i < Number(process.env.RIG_PAIRS_CLEAN ?? '20'); i += 1) { n += 1; await trial(n, 'move', 'record'); }
+      if (part === 'quad')
+        for (let i = 0; i < Number(process.env.RIG_PAIRS_CLEAN ?? '10'); i += 1) for (const reply of ['silent', 'sounding'] as const) for (const a of ['still', 'move'] as const) { n += 1; await trial(n, a, 'record', reply); }
+      if (part === 'clean')
+        for (let i = 0; i < Number(process.env.RIG_PAIRS_CLEAN ?? '40'); i += 1) for (const a of ['still', 'move'] as const) { n += 1; await trial(n, a, (process.env.RIG_MICMODE ?? 'record') as 'record' | 'worklet'); }
+      if (part === 'all' || part === 'move')
+        for (let i = 0; i < Number(process.env.RIG_PAIRS_MOVE ?? '20'); i += 1) for (const m of ['record', 'worklet'] as const) { n += 1; await trial(n, 'move', m); }
+      if (part === 'all' || part === 'busy')
+        for (let i = 0; i < Number(process.env.RIG_PAIRS_BUSY ?? '10'); i += 1) for (const m of ['record', 'worklet'] as const) { n += 1; await trial(n, 'busy', m); }
+    });
+
+
+  const voiceLinesSince = async (since: number): Promise<string[]> =>
+    (await readFile(join(world.daemon.home, 'logs', 'fyd.log'), 'utf8').catch(() => ''))
+      .split('\n').flatMap(l => { try { const j = JSON.parse(l) as { at: string; message: string; fields?: unknown }; return /^voice\.stream\.(start|sent|dropped|held|cancelled|turn_failed|end|kept|speaker|echo_dropped)$/u.test(j.message) && Date.parse(j.at) >= since ? [`${j.at.slice(11, 19)} ${j.message.slice(13)} ${JSON.stringify(j.fields ?? {}).replace(/"/gu, '').slice(0, 110)}`] : []; } catch { return []; } });
+  const handed = (): Promise<string> => page.evaluate(() => { const h = (window as unknown as { __handed?: MediaStreamTrack[] }).__handed ?? []; return `gum=${(window as unknown as { __gum: number }).__gum} handed=${h.length} last=${h.at(-1)?.readyState ?? 'none'} states=${h.map(t => t.readyState[0]).join('')}`; }).catch(() => '?');
+  const barWord = (): Promise<string> => page.evaluate(() => document.querySelector('.fy-call-bar__state')?.textContent ?? '(no bar)').catch(() => '?');
+  const leak = (a: number, b: number) => page.evaluate(([x, y]) => { const w = window as unknown as { __enc?: { at: number; rms: number }[]; __encHooked?: boolean }; const e = (w.__enc ?? []).filter(v => v.at >= (x as number) && v.at <= (y as number)); return { hooked: w.__encHooked === true, encodeCalls: e.length, loudCalls: e.filter(v => v.rms > 0.003).length, maxRms: Math.round(Math.max(0, ...e.map(v => v.rms)) * 10000) / 10000 }; }, [a, b]);
+  const pressBar = async (name: RegExp): Promise<void> => { const b = page.getByRole('button', { name }).first(); await b.waitFor({ state: 'visible', timeout: 20_000 }); if (touch) await b.tap(); else await b.click(); };
+  const shotTo = async (dir: string, name: string): Promise<void> => { await page.screenshot({ path: `${dir}/${name}.png` }).catch(() => undefined); };
+
+  if (MODE.includes('mute'))
+    for (const variant of ['steady', 'cut-then-back', 'mute-during-reconnect'] as const)
+      test(`MUTE in a real call: ${variant}: the call says Muted and no sound leaves`, async () => {
+        const dir = `/home/kirin/rig-shots/mute-${variant}-${WIDTH}-${Date.now()}`;
+        await mkdir(dir, { recursive: true });
+        const say = (): Promise<void> => page.evaluate(() => (window as unknown as { __say: () => Promise<void> }).__say());
+        try {
+          const marker = await startCall(page);
+          // warm: one sentence is heard, so the call really works
+          const w0 = await transcriptLines(); const tw = Date.now(); await say();
+          while (Date.now() - tw < 60_000 && (await transcriptLines()) <= w0) await sleep(250);
+          await sleep(3000);
+          await toList(page);
+          await press(page, `a[href*="${LEAD_FERRET}"]`); // another ferret's page: the call bar shows, the menu is shut
+          await sleep(2000);
+          if (variant === 'mute-during-reconnect') {
+            const t = Date.now();
+            await page.evaluate(() => { (window as unknown as { __blackhole: boolean }).__blackhole = true; });
+            let word = '';
+            for (let i = 0; i < 60 && !/reconnect/iu.test(word); i += 1) { await sleep(250); word = await barWord(); }
+            out('MUTE', `${variant}|cut at +0 s; bar word after ${Math.round((Date.now() - t) / 1000)} s: "${word}"`);
+            await shotTo(dir, '1-cut-reconnecting');
+            await pressBar(/^mute mic/iu);
+            await sleep(1000);
+            await shotTo(dir, '2-muted-during-reconnect');
+            await page.evaluate(() => { (window as unknown as { __blackhole: boolean }).__blackhole = false; });
+          } else {
+            await pressBar(/^mute mic/iu);
+            await sleep(1500);
+            await shotTo(dir, '1-muted');
+            if (variant === 'cut-then-back') {
+              await page.evaluate(() => { (window as unknown as { __blackhole: boolean }).__blackhole = true; });
+              await sleep(8000);
+              await shotTo(dir, '2-cut');
+              await page.evaluate(() => { (window as unknown as { __blackhole: boolean }).__blackhole = false; });
+            }
+          }
+          // wait for the call to be back
+          let back = '';
+          for (let i = 0; i < 120; i += 1) { back = await barWord(); if (!/reconnect|connecting/iu.test(back) && back !== '(no bar)') break; await sleep(500); }
+          await sleep(2500);
+          const sameDoc = await page.evaluate(m => (window as unknown as { __marker?: string }).__marker === m, marker);
+          const wordAfter = await barWord();
+          await shotTo(dir, '3-back-and-muted');
+          // the sentence is spoken WHILE MUTED
+          const before = await transcriptLines();
+          const a = Date.now();
+          await say();
+          await sleep(22_000);
+          const b = Date.now();
+          const arrived = (await transcriptLines()) - before;
+          const lines = (await voiceLinesSince(a - 1000)).filter(l => !/ end /u.test(l));
+          const lk = await leak(a, b);
+          const noGo = arrived > 0 || lk.loudCalls > 0 || lines.some(l => / (sent|held) /u.test(l));
+          out('MUTE', `${variant}|${noGo ? 'NO-GO: SOUND LEFT WHILE MUTED' : 'OK: nothing left'}|no reload=${sameDoc}|bar word after the cut/back: "${wordAfter}" (muted shown: ${/mute/iu.test(wordAfter)})|words that reached the ferret while muted=${arrived}|encoder: ${JSON.stringify(lk)}|daemon lines in the muted window: ${lines.length === 0 ? 'none' : lines.join(' ¦ ')}`);
+          const detail = await page.evaluate(([x, y]) => { const w = window as unknown as { __enc?: { at: number; rms: number }[]; __seen?: { text: string; at: number }[] }; return { enc: (w.__enc ?? []).filter(v => v.at >= (x as number) && v.at <= (y as number)).map(v => `${v.at - (x as number)}ms:rms${Math.round(v.rms * 1000) / 1000}`), words: (w.__seen ?? []).filter(v => v.at >= (x as number) - 30_000).map(v => `${v.at - (x as number)}ms:${v.text.slice(0, 40)}`).slice(-14) }; }, [a, b]);
+          out('MUTE', `${variant}|mic tracks: ${await handed()}|DETAIL encoder calls (ms after the sentence began): ${detail.enc.join(' ')} ¦ bar/button words: ${detail.words.join(' ¦ ')} ¦ all daemon voice lines in the window with times: ${(await voiceLinesSince(a - 30_000)).join(' ¦ ').slice(0, 1400)} ¦ sentence began at ${new Date(a).toISOString().slice(11, 23)}`);
+          await shotTo(dir, '4-after-muted-sentence');
+          // unmute: the call works again
+          await pressBar(/^mute mic/iu); // the bar keeps one label; its title says on/off
+          await sleep(2500);
+          const w1 = await transcriptLines(); const tu = Date.now(); await say();
+          while (Date.now() - tu < 60_000 && (await transcriptLines()) <= w1) await sleep(250);
+          out('MUTE', `${variant}|AFTER UNMUTE daemon lines: ${(await voiceLinesSince(tu - 1000)).join(' ¦ ').slice(0, 900)} ¦ unmute pressed at ${new Date(tu).toISOString().slice(11, 23)}`);
+          out('MUTE', `${variant}|after Unmute the next sentence is heard: ${(await transcriptLines()) > w1} (${Date.now() - tu} ms); bar word "${await barWord()}"`);
+          await shotTo(dir, '5-unmuted-heard');
+          await pressBar(/^end call/iu).catch(() => undefined);
+        } catch (e) { out('MUTE', `${variant}|ERROR ${String(e).slice(0, 200)}`); await shotTo(dir, 'error'); }
+      });
+
+  if (MODE.includes('twice'))
+    test('TWO SENTENCES 3 s apart while the ferret is busy: each stands once', async () => {
+      const dir = `/home/kirin/rig-shots/twice-${WIDTH}-${Date.now()}`;
+      await mkdir(dir, { recursive: true });
+      const say = (): Promise<void> => page.evaluate(() => (window as unknown as { __say: () => Promise<void> }).__say());
+      try {
+        await startCall(page);
+        await sleep(2000);
+        const states = new Set<string>();
+        const ferretState = async (): Promise<string> => { try { return (JSON.parse((await world.adminCall('GET', '/v1/ferrets')).text) as { id: string; state: string }[]).find(x => x.id === TALK_FERRET)?.state ?? '?'; } catch { return '?'; } };
+        const before = await transcriptLines();
+        states.add(`before:${await ferretState()}`);
+        await say(); // sentence A (5 s)
+        await sleep(5000 + 3000); // it ends; 3 s of quiet
+        states.add(`atB:${await ferretState()}`);
+        const tb = Date.now();
+        await say(); // sentence B
+        for (let i = 0; i < 90; i += 1) { await sleep(500); states.add(await ferretState()); if (Date.now() - tb > 20_000 && (await transcriptLines()) - before >= 2) break; }
+        await sleep(15_000);
+        const count = (await transcriptLines()) - before;
+        await shotTo(dir, '1-after');
+        out('TWICE', `${count === 2 ? 'OK each stands once' : 'BROKEN'}|sentences said=2 words-arrived-count(login)=${count} (2 = each once, 1 = one lost or merged, 3+ = doubled)|ferret states seen: ${[...states].join(',')}|daemon lines: ${(await voiceLinesSince(tb - 20_000)).join(' ¦ ').slice(0, 900)}`);
+        await pressBar(/^end call/iu).catch(() => undefined);
+      } catch (e) { out('TWICE', `ERROR ${String(e).slice(0, 200)}`); }
+    });
+
+  const wireWindow = (a: number, b: number) => page.evaluate(([x, y]) => { const w = window as unknown as { __wire: { at: number; ws: number; ctl: number; plen: number; h: number }[]; __lens: Record<string, number>; __wireErr?: string }; const e = w.__wire.filter(v => v.at >= (x as number) && v.at <= (y as number)); const per: Record<number, { n: number; hs: Record<number, number>; ctl: Record<number, number> }> = {}; for (const v of e) { const p = (per[v.ws] ??= { n: 0, hs: {}, ctl: {} }); p.n += 1; p.hs[v.h] = (p.hs[v.h] ?? 0) + 1; p.ctl[v.ctl] = (p.ctl[v.ctl] ?? 0) + 1; } return { per, lens: Object.entries(w.__lens).sort((p, q) => q[1] - p[1]).slice(0, 6).map(([k, v]) => k + ':' + v).join(',') + ' DUMP ' + JSON.stringify(Object.fromEntries(Object.entries((window as unknown as { __dump?: Record<string, string[]> }).__dump ?? {}).slice(0, 1))), err: (w.__wireErr ?? '') + ((w as unknown as { __decodeErr?: string }).__decodeErr ?? ''), units: e.map(v => ({ t: v.at - (x as number), ws: v.ws, ctl: v.ctl, plen: v.plen, h: v.h })) }; }, [a, b]);
+  const sayAndWait = async (ms: number): Promise<{ heard: boolean; ms: number }> => { const w0 = await transcriptLines(); const t = Date.now(); await page.evaluate(() => (window as unknown as { __say: () => Promise<void> }).__say()); while (Date.now() - t < ms && (await transcriptLines()) <= w0) await sleep(250); return { heard: (await transcriptLines()) > w0, ms: Date.now() - t }; };
+  const mark = (name: string): Promise<number> => page.evaluate(n => { const at = Date.now(); (window as unknown as { __marks: unknown[] }).__marks.push({ at, n }); return at; }, name);
+  const N = Number(process.env.RIG_N ?? '3');
+
+  // DEAF after a cut: A = cut only, B = mute + cut + unmute. Each N times. Also: is the fake microphone alive (encoder sound) and does the daemon see unmuted + voice?
+  if (MODE.includes('deaf'))
+    for (const variant of (process.env.RIG_DEAFV ?? 'cut-only,mute-cut-unmute').split(',') as ('cut-only' | 'mute-cut-unmute' | 'mute-in-reconnect')[])
+      for (let k = 1; k <= N; k += 1)
+        test(`DEAF? ${variant} #${k}`, async () => {
+          const dir = `/home/kirin/rig-shots/deaf-${variant}-${k}-${WIDTH}-${Date.now()}`;
+          await mkdir(dir, { recursive: true });
+          try {
+            await startCall(page);
+            const w = await sayAndWait(60_000);
+            await sleep(3000);
+            await toList(page); await press(page, `a[href*="${LEAD_FERRET}"]`); await sleep(2000);
+            const t0 = Date.now();
+            if (variant === 'mute-cut-unmute') { await pressBar(/^mute mic/iu); await sleep(1500); }
+            await page.evaluate(() => { (window as unknown as { __blackhole: boolean }).__blackhole = true; });
+            if (variant === 'mute-in-reconnect') { for (let i = 0; i < 60 && !/reconnect/iu.test(await barWord()); i += 1) await sleep(250); await pressBar(/^mute mic/iu); await sleep(500); await page.evaluate(() => { (window as unknown as { __blackhole: boolean }).__blackhole = false; }); } else {
+            await sleep(8000);
+            await page.evaluate(() => { (window as unknown as { __blackhole: boolean }).__blackhole = false; }); }
+            let back = '';
+            for (let i = 0; i < 120; i += 1) { back = await barWord(); if (!/reconnect|connecting/iu.test(back) && back !== '(no bar)') break; await sleep(500); }
+            await sleep(2500);
+            const wordBack = await barWord();
+            await shotTo(dir, '1-back');
+            let tu = 0;
+            if (variant !== 'cut-only') { tu = await mark('unmute'); await pressBar(/^mute mic/iu); await sleep(2500); } else tu = Date.now();
+            await shotTo(dir, '2-after-unmute');
+            const word2 = await barWord();
+            const ts = await mark('sentence');
+            const g = await sayAndWait(40_000);
+            const te = Date.now();
+            const lk = await leak(ts, te);
+            const wire = await wireWindow(tu - 500, te + 500);
+            const vs = await voiceLinesSince(t0 - 1000);
+            const per = Object.entries(wire.per).map(([id, p]) => `ws${id}: n=${p.n} ctl=${JSON.stringify(p.ctl)} distinctPackets=${Object.keys(p.hs).length}`).join(' ; ');
+            out('DEAF', `${variant} #${k}|mic tracks: ${await handed()}|${g.heard ? 'HEARD' : 'DEAF'} (${g.ms} ms)|warm-up heard=${w.heard}|bar after back "${wordBack}", after unmute "${word2}"|encoder during the sentence: ${JSON.stringify(lk)}|wire lens ${wire.lens} err=${wire.err}|wire units from the unmute: ${per}|daemon lines: ${vs.join(' ¦ ').slice(0, 700)}`);
+            await pressBar(/^end call/iu).catch(() => undefined);
+          } catch (e) { out('DEAF', `${variant} #${k}|ERROR ${String(e).slice(0, 200)}`); await shotTo(dir, 'error'); }
+        });
+
+  // WIRE leak: speech is running at the press of Mute; then a cut and back; every unit between Mute and Unmute must be the silence packet, byte for byte.
+  if (MODE.includes('wire'))
+    for (let k = 1; k <= N; k += 1)
+      test(`WIRE: speech at the press, mute, cut, back, unmute #${k}`, async () => {
+        const dir = `/home/kirin/rig-shots/wire-${k}-${WIDTH}-${Date.now()}`;
+        await mkdir(dir, { recursive: true });
+        let stage = 0;
+        try {
+          stage = 1;
+          await startCall(page);
+          stage = 2;
+          await sayAndWait(60_000); await sleep(3000);
+          stage = 3;
+          await toList(page); await press(page, `a[href*="${LEAD_FERRET}"]`); await sleep(2000);
+          // speech running at the press: the sentence starts, Mute is pressed 1.8 s in
+          stage = 4;
+          void page.evaluate(() => (window as unknown as { __say: () => Promise<void> }).__say());
+          stage = 5;
+          await sleep(1800);
+          stage = 6;
+          const tm = await mark('mute');
+          stage = 7;
+          await pressBar(/^mute mic/iu);
+          stage = 8;
+          await sleep(1000);
+          stage = 9;
+          await page.evaluate(() => { (window as unknown as { __blackhole: boolean }).__blackhole = true; });
+          stage = 10;
+          await sleep(8000);
+          stage = 11;
+          await page.evaluate(() => { (window as unknown as { __blackhole: boolean }).__blackhole = false; });
+          stage = 12;
+          let back = '';
+          stage = 13;
+          for (let i = 0; i < 120; i += 1) { back = await barWord(); if (!/reconnect|connecting/iu.test(back) && back !== '(no bar)') break; await sleep(500); }
+          stage = 14;
+          await sleep(6000); // a steady muted stretch on the new connection
+          stage = 15;
+          const tu = await mark('unmute');
+          stage = 16;
+          await pressBar(/^mute mic/iu);
+          stage = 17;
+          await sleep(500);
+          const wire = await wireWindow(tm - 200, tu);
+          // the silence packet of each connection = its most common packet while muted; everything else is a leak candidate
+          const rows: string[] = [];
+          let other = 0;
+          const modeOf: Record<number, number> = {};
+          for (const [id, p] of Object.entries(wire.per)) { let best = 0, bh = 0; for (const [h, n] of Object.entries(p.hs)) if (n > best) { best = n; bh = Number(h); } modeOf[Number(id)] = bh; }
+          const odd = wire.units.filter(u => u.h !== modeOf[u.ws] || (u.ctl !== 1 && u.ctl !== 0));
+          for (const [id, p] of Object.entries(wire.per)) rows.push(`ws${id}: units=${p.n} silence=${p.hs[modeOf[Number(id)] ?? 0] ?? 0} others=${p.n - (p.hs[modeOf[Number(id)] ?? 0] ?? 0)} controls=${JSON.stringify(p.ctl)}`);
+          const afterPress = odd.filter(u => u.t >= 200);
+          other = afterPress.length;
+          stage = 18;
+          await shotTo(dir, '1-after');
+          out('WIRE', `#${k}|${other === 0 ? 'OK 0 packets that are not silence, from the press to the unmute' : 'NO-GO ' + other + ' packets after the press that are not the silence packet'}|before the press (speech running, expected): ${odd.filter(u => u.t < 200).length} real units; after the press: units=${wire.units.filter(u => u.t >= 200).length}, not-silence=${other}|${rows.join(' ; ')}|after-press others (ms since press, ws, control, len): ${afterPress.slice(0, 10).map(u => [u.t - 200, u.ws, u.ctl, u.plen].join('/')).join(' ')}|lens ${wire.lens}|err=${wire.err}`);
+          stage = 19;
+          await pressBar(/^end call/iu).catch(() => undefined);
+        } catch (e) { out('WIRE', `#${k}|ERROR at stage ${stage}: ${String(e).slice(0, 200)} bar=${await barWord()} url=${page.url().slice(-40)}`); await shotTo(dir, 'error'); }
+      });
+
+  if (MODE.includes('start'))
+    for (let k = 1; k <= Number(process.env.RIG_N ?? '12'); k += 1)
+      test(`START a call, end it, again #${k}`, async () => {
+        if (k > 1 && Number(process.env.RIG_GAP ?? '0') > 0) await sleep(Number(process.env.RIG_GAP) * 1000);
+        const t0 = Date.now();
+        const socketsNow = (): Promise<string> => page.evaluate(() => { const w = window as unknown as { __socks?: { created: number; opened: number; closed: number; code: number; reason: string }[] }; const all = w.__socks ?? []; const recent = all.filter(x => x.created > Date.now() - 60_000); const codes: Record<string, number> = {}; for (const x of recent) if (x.closed) codes[`${x.code}${x.reason ? ' ' + x.reason.slice(0, 40) : ''}`] = (codes[`${x.code}${x.reason ? ' ' + x.reason.slice(0, 40) : ''}`] ?? 0) + 1; return `sockets this page made in the last 60 s: ${recent.length}; closes by code/reason: ${JSON.stringify(codes)}`; }).catch(() => '?');
+        try { await startCall(page); out('START', `#${k}|Listening after ${Date.now() - t0} ms (page load included)|${await socketsNow()}`); await sleep(2500); await pressBar(/^end call/iu).catch(() => undefined); } catch (e) { out('START', `#${k}|ERROR ${String(e).slice(0, 160)}|${await socketsNow().catch(() => '?')}`); }
+      });
+
+  if (MODE.includes('proof'))
+    test('VOICE CALL PROOF: start, one sentence heard and answered, switch to another ferret, end', async () => {
+      const tag = `${new Date().toISOString().replace(/[:.]/gu, '-')}-${WIDTH}`;
+      const shots = `/home/kirin/rig-shots/${tag}`;
+      await mkdir(shots, { recursive: true });
+      out('PROOF', `host=${hostname()} shots=${shots} engine=${(await world.adminCall('GET', '/v1/voice/engine')).text.match(/"kind":"[a-z]+"/u)?.[0] ?? '?'}`);
+      let n = 0;
+      const step = async (name: string, ok: boolean, detail: string): Promise<void> => {
+        n += 1;
+        await page.screenshot({ path: `${shots}/${String(n).padStart(2, '0')}-${name}-${ok ? 'SEEN' : 'BROKEN'}.png` }).catch(() => undefined);
+        out('PROOF', `${n}|${name}|${ok ? 'SEEN' : 'BROKEN'}|${detail}`);
+      };
+      const state = (): Promise<string> => page.evaluate(() => JSON.stringify((window as unknown as { __state: () => unknown }).__state())).catch(() => '(no page state)');
+      let marker = '';
+      try {
+        marker = await startCall(page);
+        await step('1-start-call', true, `call on, ${await state()}`);
+      } catch (e) { await step('1-start-call', false, `${String(e).slice(0, 160)} ${await state()}`); return; }
+      try {
+        const before = await transcriptLines();
+        const t0 = Date.now();
+        await page.evaluate(() => (window as unknown as { __say: (w?: string) => Promise<void> }).__say());
+        while (Date.now() - t0 < 60_000 && (await transcriptLines()) <= before) await sleep(250);
+        const heard = (await transcriptLines()) > before;
+        await step('2-sentence-heard', heard, `the ferret got the sentence: ${heard} after ${Date.now() - t0} ms`);
+      } catch (e) { await step('2-sentence-heard', false, String(e).slice(0, 160)); }
+      try {
+        await page.evaluate(() => { (window as unknown as { __seen: unknown[] }).__seen = []; });
+        world.talk?.transcript.append(['<voice>Yes, I heard you. The tests are green.</voice>']);
+        let spoke = false;
+        const until = Date.now() + 60_000;
+        while (Date.now() < until) {
+          const seen = await page.evaluate(() => (window as unknown as { __seen: { text: string }[] }).__seen.map(x => x.text).join('~'));
+          if (/speak/iu.test(seen)) { spoke = true; break; }
+          await sleep(250);
+        }
+        await step('3-answer-spoken', spoke, `the reply was spoken in the call: ${spoke}`);
+        await sleep(6000);
+      } catch (e) { await step('3-answer-spoken', false, String(e).slice(0, 160)); }
+      try {
+        await toList(page);
+        await press(page, `a[href*="${LEAD_FERRET}"]`);
+        await sleep(2500);
+        const same = await page.evaluate(m => (window as unknown as { __marker?: string }).__marker === m, marker);
+        const where = pathOf(page);
+        const st = JSON.parse(await state()) as { ctx?: string; track?: string; bar?: string; barWord?: string };
+        const ok = same && where.includes(LEAD_FERRET) && st.ctx === 'running' && st.track === 'live' && st.bar === TALK_FERRET;
+        await step('4-switch-ferret', ok, `no reload=${same} now on ${where} call-ctx=${st.ctx} mic=${st.track} bar-names=${st.bar} word=${st.barWord}`);
+        const before = await transcriptLines();
+        const t1 = Date.now();
+        await page.evaluate(() => (window as unknown as { __say: (w?: string) => Promise<void> }).__say());
+        while (Date.now() - t1 < 60_000 && (await transcriptLines()) <= before) await sleep(250);
+        const heard2 = (await transcriptLines()) > before;
+        await step('4b-heard-after-switch', heard2, `a sentence after the switch reached the call's ferret: ${heard2} after ${Date.now() - t1} ms`);
+      } catch (e) { await step('4-switch-ferret', false, String(e).slice(0, 160)); }
+      try {
+        await pressBar(/^end call/iu);
+        await sleep(3000);
+        const barGone = (await page.locator('[data-call-bar]').count()) === 0;
+        const st = await state();
+        await step('5-end-call', barGone, `call bar gone=${barGone} ${st}`);
+      } catch (e) { await step('5-end-call', false, String(e).slice(0, 160)); }
+    });
+});
