@@ -453,7 +453,13 @@ const turn = async (message: string): Promise<void> => {
   }
   if (signal !== undefined) {
     sayBlock(messageId, `I am ${MODEL} (a stand-in for the morning walk, not a real model).`, 'tool_use');
-    await bash(messageId, signal, 'Signal done');
+    // `fy signal` wants the ferret's own id: the pane's FY_SESSION_ID when it has one, else the id in the brief's path
+    const own = process.env.FY_SESSION_ID ?? /sessions\/([a-z0-9]+-[a-f0-9]+)\/turns\//u.exec(message)?.[1];
+    await bash(
+      messageId,
+      own !== undefined && !signal.includes('--session') ? `${signal} --session ${own}` : signal,
+      'Signal done',
+    );
     status = '';
     paint();
     return;
