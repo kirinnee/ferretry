@@ -260,6 +260,8 @@ const cutTurn = (
   const whole = entry.handoff === undefined ? { from: entry.peer, body: entry.text } : peerFrom(lead.message);
   // A turn of ferrets only numbers its messages, and is a row for each before it comes here.
   if (whole.from?.part !== undefined) return undefined;
+  // No name can be read from its text, but the record says a ferret sent it: never the owner's words.
+  if (whole.from == null && lead.from !== undefined) return undefined;
   let rest = whole.body;
   const parts: TurnPart[] = [];
   for (const rider of riders.toReversed()) {
@@ -269,6 +271,11 @@ const cutTurn = (
     parts.unshift(ending.part);
   }
   if (rest.trim() === '') return undefined;
+  if (entry.handoff !== undefined)
+    // Its own words name its files the way a file does, so they are read that way: by the path the turn took.
+    for (const [at, part] of parts.entries())
+      if (part.peer === undefined && lead.path !== undefined)
+        parts[at] = { ...part, record: { ...part.record, path: lead.path } };
   if (whole.from != null) return [{ record: lead, text: rest, peer: whole.from }, ...parts];
   // The owner's own: its record is the whole turn's, and names the first ferret in it.
   const { from: _from, fromName: _fromName, ...own } = lead;

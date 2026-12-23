@@ -353,6 +353,24 @@ describe('a send that has landed in the transcript before the daemon confirmed i
         ]);
       });
 
+      test('a turn of ferrets only whose numbers cannot be read stays whole, never the words of the owner', () => {
+        const place = (text: string, at: number) => text.replace('[message', () => `[${at}/2 · message`);
+        // The second ferret quotes a numbered header, so the turn no longer reads as two messages.
+        const quoting = { ...helperB, message: `jovana wrote:\n\n${place(fromA, 1)}` };
+        const parts = [
+          '[2 messages from ferrets, oldest first — not from the owner]',
+          place(fromA, 1),
+          `${place(banner('jacobo', 'mxzls32b-65656005'), 2)}${quoting.message}`,
+        ];
+        const extra = { senderKind: 'agent', from: 'mxzls1ic-64a787eb', fromName: 'jovana' } as const;
+        const file = queuedMessageInstruction('/t/channel/queued-lead.md');
+        for (const typed of [parts.join('\n\n'), file]) {
+          const drawn = cards([quoting], parts, extra, typed);
+          expect(drawn.map(row => row.send?.sendId)).toEqual(['lead', undefined]);
+          expect(isOwnSend(drawn[0]?.send as LedgerSendRecord)).toBe(false);
+        }
+      });
+
       test('words are never put under a name the record does not carry', () => {
         const parts = [fromA, 'status please', fromB];
         const whole = [
