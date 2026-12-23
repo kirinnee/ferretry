@@ -41,6 +41,8 @@ export type FerretListRead =
       readonly stale: boolean;
       /** The rows are a copy the machine has not confirmed since: when this device last saw it say they were current. */
       readonly heldAt?: number;
+      /** A change was heard while this read was out (asked for only): it may have left before it, and one more read follows. */
+      readonly behind?: true;
       readonly via: 'sync' | 'polled';
       /** Which generation of the device's memory the rows are (a wipe starts another); 0 for rows that were asked for. */
       readonly generation: number;

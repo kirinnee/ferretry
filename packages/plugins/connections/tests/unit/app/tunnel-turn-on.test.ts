@@ -217,7 +217,7 @@ test('after "Turn on" the card says it is coming, asks until it is up, and the p
   // While it moves nothing carries it: the card stays, or on a phone the option above slides under the finger.
   await interact(() => p.router.carry(undefined));
   expect(p.mounted.container.querySelector('[data-tunnel-state="arrived"]')?.textContent).toBe('The tunnel is on');
-  // The end is said where the button was pressed: on a phone "In use now" is above the fold by then.
+  // The end is said where the button was pressed: on a phone the connection card is above the fold by then.
   await interact(() => p.router.carry('tunnel'));
   expect(text(p.mounted)).toContain('The tunnel is on, and this page uses it now');
   await p.mounted.unmount();
