@@ -279,25 +279,34 @@ describe("one running ferret's own page (GET /v1/usage/insights?session=<id>&run
     await w.h.stop();
   });
 
-  test('measures what one read of the page costs the daemon with 60 running ferrets, with and without running=true', async () => {
+  test("measures the daemon's cost of the page's WHOLE chain with 60 running ferrets at its 5 s rhythm, beside the Time panel's", async () => {
     const w = await boot(RUNNING, 0);
     await costRead(w);
-    const median = async (running: boolean): Promise<number> => {
+    const chain = async (): Promise<number> => {
+      const started = performance.now();
+      // What one poll of the page asks: the own row, the tree, and (only for a ferret nobody has read) the warm read.
+      await own(w, 'run-0', true);
+      await w.h.request('GET', '/v1/usage/insights', { query: { q: '{tree=="run-0"}', running: 'true' } });
+      await w.h.request('GET', '/v1/usage/cost', { query: { under: 'run-0' } });
+      return performance.now() - started;
+    };
+    const timeRead = async (): Promise<number> => {
+      const started = performance.now();
+      await w.h.request('GET', '/v1/ferrets/run-0/time');
+      return performance.now() - started;
+    };
+    const median = async (read: () => Promise<number>): Promise<number> => {
       const times: number[] = [];
-      for (let n = 0; n < 21; n += 1) {
-        const started = performance.now();
-        await own(w, 'run-0', running);
-        times.push(performance.now() - started);
-      }
+      for (let n = 0; n < 21; n += 1) times.push(await read());
       return [...times].sort((a, b) => a - b)[10] ?? -1;
     };
-    const without = await median(false);
-    const withRunning = await median(true);
+    const page = await median(chain);
+    const time = await median(timeRead);
+    // The page asks every 5 s while the ferret runs: 12 polls a minute. Time asks at the same rhythm.
     console.log(
-      `@@ one own-page read, 60 running ferrets: without running ${without.toFixed(1)} ms, with running=true ${withRunning.toFixed(1)} ms (median of 21)`,
+      `@@ 60 running ferrets, 5 s rhythm: the page's chain ${page.toFixed(1)} ms per poll = ${(page * 12).toFixed(0)} ms per minute; Time's read ${time.toFixed(1)} ms per poll = ${(time * 12).toFixed(0)} ms per minute (medians of 21)`,
     );
-    // Generous: this is a measurement. The page asks every 5 s while the ferret runs and nothing while hidden.
-    expect(withRunning).toBeLessThan(500);
+    expect(page).toBeLessThan(500);
     await w.h.stop();
   });
 });
