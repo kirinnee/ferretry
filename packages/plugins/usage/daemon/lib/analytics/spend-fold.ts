@@ -9,6 +9,11 @@ import type { AnalyticsTranscriptFold } from './turn-fold.ts';
 export interface WholeSpend {
   readonly spend: SessionSpend;
   readonly model: string | undefined;
+  /**
+   * The read went to the END of what there is to read, though its figures are a floor (a cache write with no split by lifetime, a
+   * record that could not be read): READ TO ITS END is not EXACT. The row is made from it with its dollars left UNKNOWN.
+   */
+  readonly toEnd?: boolean;
 }
 
 /**
@@ -29,7 +34,11 @@ export function foldFromSpend(
   const { spend } = whole;
   if (spend.status === 'pending')
     return { usage: { kind: 'refused', reason: 'transcript_unresolved' }, activity: none };
-  if (spend.status !== 'read') return { usage: { kind: 'refused', reason: 'transcript_unreadable' }, activity: none };
+  // A read to its end whose figures are a floor still makes a row, with the dollars said as unknown (a floor is never a total);
+  // a read that stopped short makes none.
+  const floor = spend.status === 'partial' && whole.toEnd === true;
+  if (spend.status !== 'read' && !floor)
+    return { usage: { kind: 'refused', reason: 'transcript_unreadable' }, activity: none };
   if (spend.calls === 0) return { usage: { kind: 'refused', reason: 'no_usage_evidence' }, activity: none };
   const write = spend.cacheWriteInputTokens;
   const uncached = write === undefined ? undefined : spend.inputTokens - spend.cachedInputTokens - write;
@@ -54,7 +63,7 @@ export function foldFromSpend(
         cacheWrite1hInputTokens: null,
         reasoningTokens: null,
         // Priced request by request in the fold; a request with no price makes the whole row unpriced, never a floor.
-        costUsdMicros: spend.cost.unpricedCalls === 0 ? spend.cost.usdMicros : null,
+        costUsdMicros: !floor && spend.cost.unpricedCalls === 0 ? spend.cost.usdMicros : null,
       },
     },
     activity: { activeDurationMs: null, turns: spend.turns },

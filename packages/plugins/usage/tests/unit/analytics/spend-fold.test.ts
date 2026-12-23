@@ -67,3 +67,21 @@ describe('the Insights row from Context’s fold', () => {
     expect(refused({ spend: unsplit, model: undefined })).toBe('ambiguous_token_accounting');
   });
 });
+
+describe('a read to its end whose figures are a floor', () => {
+  const floor = (over: Partial<Measured> = {}): Measured => ({ ...read(over), status: 'partial', note: 'a floor' });
+  it('still makes a row, with the dollars left unknown (a floor is never a total)', () => {
+    const fold = foldFromSpend({ spend: floor(), model: 'claude-opus-5', toEnd: true });
+    expect(fold.usage).toMatchObject({
+      kind: 'usage',
+      usage: { inputTokens: 300, cachedInputTokens: 1_000, cacheWriteInputTokens: 3_000, costUsdMicros: null },
+    });
+    expect(fold.activity.turns).toBe(1);
+  });
+  it('is refused when the read stopped short (not read to its end)', () => {
+    expect(foldFromSpend({ spend: floor(), model: 'claude-opus-5' }).usage).toEqual({
+      kind: 'refused',
+      reason: 'transcript_unreadable',
+    });
+  });
+});

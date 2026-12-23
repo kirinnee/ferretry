@@ -192,6 +192,8 @@ export class SessionSpendReader {
           model: undefined,
         };
       if (entry.spend.status !== 'partial') return { spend: entry.spend, model: entry.model };
+      // Read to its end, though a floor: no more bites make it exact.
+      if (entry.toEnd === true) return { spend: entry.spend, model: entry.model, toEnd: true };
       const at = entry.offset ?? 0;
       if (at <= last) return { spend: entry.spend, model: entry.model };
       last = at;
