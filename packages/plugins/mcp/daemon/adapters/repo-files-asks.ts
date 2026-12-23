@@ -64,12 +64,12 @@ export class AsksRepoFiles implements RepoFilesAsks {
     }
   }
 
-  async close(id: string, note: string): Promise<void> {
+  async close(id: string, note: string, reason: 'approved' | 'withdrawn' = 'withdrawn'): Promise<void> {
     const parsed = AskIdSchema.safeParse(id);
     const asks = this.asks();
     if (!parsed.success || asks === undefined) return;
     await asks
-      .close(parsed.data, { reason: 'withdrawn', note }, { requestId: `mcp.repo-files.close:${parsed.data}` })
+      .close(parsed.data, { reason, note }, { requestId: `mcp.repo-files.close:${parsed.data}` })
       .catch(() => undefined);
   }
 }

@@ -165,8 +165,15 @@ describe('reading an ask', () => {
     const world = askWorld();
     world.daemon.asks.A1 = full(1, { state: 'answered' });
     const root = await open(tableOf(world));
-    expect(root.querySelector('[data-ask-closed]')?.textContent).toBe('answered');
+    expect(root.querySelector('[data-ask-closed]')?.textContent).toBe('Answered');
     expect(root.querySelector('[data-ask-answer]')).toBeNull();
+  });
+
+  it('says Approved for an ask its writer closed with the owner’s yes, never Dismissed', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, { state: 'dismissed', closeReason: 'approved' });
+    const root = await open(tableOf(world));
+    expect(root.querySelector('[data-ask-closed]')?.textContent).toBe('Approved');
   });
 });
 

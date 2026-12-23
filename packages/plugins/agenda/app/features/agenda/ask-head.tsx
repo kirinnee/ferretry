@@ -1,8 +1,18 @@
-/** THE HEAD OF AN OPEN ASK: its topic (two lines at most), an X that closes it, and under it, small, a state that matters. */
+/** THE HEAD OF AN OPEN ASK: its topic (three lines at most), an X that closes it, and under it, small, a state that matters. */
 
 import { X } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { Button } from '../../shell.ts';
+
+/** A title longer than this is cut at the last space before it, with an ellipsis. */
+const TITLE_WORD_CUT = 140;
+
+export const titleCutAtWord = (title: string): string => {
+  if (title.length <= TITLE_WORD_CUT) return title;
+  const head = title.slice(0, TITLE_WORD_CUT);
+  const space = head.lastIndexOf(' ');
+  return `${(space > 0 ? head.slice(0, space) : head).trimEnd()}…`;
+};
 
 export function AskHead({
   title,
@@ -19,8 +29,10 @@ export function AskHead({
   readonly tools?: ReactNode;
   readonly children?: ReactNode;
 }) {
-  // Cut only past two lines: a tap shows the rest (a phone has no hover), and the whole title is always what is read aloud.
+  // Shown whole up to three lines; a longer one is cut at a WORD (never inside one), a tap shows the rest (a phone has no hover),
+  // and the whole title is always what is read aloud.
   const [whole, setWhole] = useState(false);
+  const shown = whole ? title : titleCutAtWord(title);
   return (
     <header className="fy-ask-head">
       <div className="fy-ask-head__row">
@@ -32,7 +44,7 @@ export function AskHead({
             title={title}
             type="button"
           >
-            {title}
+            {shown}
           </button>
         </h1>
         {tools}

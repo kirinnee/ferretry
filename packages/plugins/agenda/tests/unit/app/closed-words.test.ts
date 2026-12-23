@@ -1,0 +1,16 @@
+import { describe, expect, it } from 'bun:test';
+import { closedWord } from '../../../app/lib/closed-words.ts';
+
+describe('closedWord', () => {
+  it('says Approved for a writer’s yes, never Dismissed', () => {
+    expect(closedWord({ state: 'dismissed', closeReason: 'approved' })).toBe('Approved');
+    expect(closedWord({ state: 'dismissed', closeReason: 'refused' })).toBe('Refused');
+  });
+  it('says Dismissed only for the owner’s own clear', () => {
+    expect(closedWord({ state: 'dismissed', closeReason: 'dismissed' })).toBe('Dismissed');
+  });
+  it('says Closed for a withdrawn or unknown one, and Answered for an answer', () => {
+    expect(closedWord({ state: 'dismissed', closeReason: 'withdrawn' })).toBe('Closed');
+    expect(closedWord({ state: 'answered' })).toBe('Answered');
+  });
+});

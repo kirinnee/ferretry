@@ -88,7 +88,8 @@ function HomeNeeds({ runtime }: { readonly runtime: AgendaRuntime }) {
     else if (!pending || settled) kept.current = [];
   });
   const walkState = !pending ? 'idle' : keptShown || walking.current.running ? 'running' : settled ? 'done' : 'idle';
-  useNeeds(HOME_NEEDS_ID, homeNeedsAnswer(list, shown.length, walkState, fresh));
+  // A notice asks nothing: it is drawn, but it is not counted in "Needs you" (an ask 'asks for something', every kind but a notice).
+  useNeeds(HOME_NEEDS_ID, homeNeedsAnswer(list, shown.filter(line => line.tone !== 'quiet').length, walkState, fresh));
   return (
     <>
       {shown.map(line => (

@@ -91,6 +91,18 @@ const settle = async (): Promise<void> => {
 const name = (ferret: string): string => ({ 'ferret-1': 'Ms-98', 'ferret-2': 'Zoe' })[ferret] ?? ferret;
 
 describe('the lines Agenda draws', () => {
+  it('puts the machine’s questions before its notices, though a notice is newer', () => {
+    const own = (n: number, over = {}) => row(n, { from: undefined, ...over });
+    const lines = homeNeedLines(
+      [
+        own(1, { type: 'notice', title: 'Nothing to do here', at: '2026-12-09T12:00:00.000Z' }),
+        own(2, { type: 'choice', title: 'Pick a disk', at: '2026-12-09T09:00:00.000Z' }),
+      ],
+      name,
+    );
+    expect(lines.map(line => line.title)).toEqual(['Pick a disk', 'Nothing to do here']);
+  });
+
   it('is one line per ferret, naming its oldest ask and how many more', () => {
     const lines = homeNeedLines(
       [
@@ -112,6 +124,13 @@ describe('the lines Agenda draws', () => {
     const lines = homeNeedLines(rows, ferret => ferret);
     expect(lines).toHaveLength(HOME_NEEDS_CAP + 1);
     expect(lines.at(-1)).toMatchObject({ title: '2 more ferrets ask you', act: 'Open Agenda', to: { kind: 'agenda' } });
+  });
+
+  it('draws a notice but does not count it as needing you', async () => {
+    const page1 = await draw([row(1, { from: undefined, type: 'notice', title: 'Nothing to do here' })]);
+    await settle();
+    expect(page1.titles()).toEqual(['Nothing to do here']);
+    expect(page1.total()?.startsWith('0|')).toBe(true);
   });
 
   it('draws the machine’s own notices, never Warden’s, cut on the same cap', () => {
