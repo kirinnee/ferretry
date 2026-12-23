@@ -123,13 +123,17 @@ const wrapped = (prefix: string, text: string): string[] => {
   return out.map((row, index) => (index === 0 ? prefix : '  ') + row);
 };
 let typed = '';
+/** Messages that arrived while a turn runs: Claude draws each as a `❯` row ABOVE the spinner, closed by a send-now hint. */
+const queued: string[] = [];
 const paint = (): void => {
   if (!process.stdout.isTTY) return;
   const height = process.stdout.rows ?? 30;
   const rule = '─'.repeat(columns());
   const foot = ['  ⏵⏵ auto mode on (shift+tab to cycle)'];
   const box = wrapped('❯ ', typed.replaceAll('\n', ' '));
-  const bottom = [status, rule, ...box, rule, ...foot];
+  const queueRows =
+    queued.length === 0 ? [] : [...queued.flatMap(q => wrapped('❯ ', q)), '  ctrl+x ctrl+s to send now', ''];
+  const bottom = [...queueRows, status, rule, ...box, rule, ...foot];
   const room = Math.max(3, height - bottom.length);
   const shown = [...screenRows, ...liveRows].slice(-room);
   const screen = [...shown, ...Array.from({ length: room - shown.length }, () => ''), ...bottom];
@@ -258,7 +262,7 @@ const runShell = (command: string, ms: number, tool: string): Promise<{ out: str
 const bash = async (messageId: string, command: string, description: string, ms = 120_000): Promise<string> => {
   const tool = `toolu_${crypto.randomUUID().replaceAll('-', '').slice(0, 20)}`;
   pushRows([`● Bash(${command.replace(/\s+/gu, ' ').slice(0, Math.max(10, columns() - 12))})`]);
-  status = '✻ Running…';
+  status = '✻ Running… (3s · esc to interrupt)';
   paint();
   assistant(
     messageId,
@@ -315,7 +319,7 @@ const stream = async (messageId: string, seconds: number): Promise<void> => {
     while (Date.now() < end) {
       count = Math.min(total, count + 5);
       liveRows = wrapped('● ', words(count, from));
-      status = '✻ Writing…';
+      status = '✻ Writing… (5s · esc to interrupt)';
       paint();
       await sleep(550);
     }
@@ -341,7 +345,7 @@ const stream = async (messageId: string, seconds: number): Promise<void> => {
   pushRows(['● Bash(ls -la)', `  ⎿  ${(out.split('\n')[0] ?? '').slice(0, 60)}`]);
   // a running tool Claude names with words, no parentheses
   liveRows = ['● Listing project directory…'];
-  status = '✻ Running…';
+  status = '✻ Running… (3s · esc to interrupt)';
   paint();
   await sleep(part / 2);
   liveRows = [];
@@ -379,7 +383,7 @@ const turn = async (message: string): Promise<void> => {
   write({ type: 'user', message: { role: 'user', content: message }, origin: { kind: 'human' } });
   const startedAt = Date.now();
   pushRows(wrapped('❯ ', message.replace(/\s+/gu, ' ').slice(0, 240)));
-  status = '✢ Thinking…';
+  status = '✢ Thinking… (1s · esc to interrupt)';
   paint();
   const messageId = `msg_${crypto.randomUUID().replaceAll('-', '').slice(0, 20)}`;
   const lines = expand(message)
@@ -500,8 +504,13 @@ const onLine = (line: string): void => {
     paint();
     return;
   }
+  queued.push(text);
+  paint();
   chain = chain
-    .then(() => turn(text))
+    .then(() => {
+      queued.shift();
+      return turn(text);
+    })
     .catch(error => {
       process.stderr.write(`stand-in turn failed: ${String(error).slice(0, 200)}\n`);
     })
