@@ -250,7 +250,8 @@
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  /* Three: the END says what is wrong ("... is signed out"), and a closed fold has room for about 14 letters. */
+  -webkit-line-clamp: 3;
   font-size: var(--hm-row);
   font-weight: var(--weight-strong);
   line-height: 1.35;
