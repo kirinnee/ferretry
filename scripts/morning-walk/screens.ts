@@ -5125,7 +5125,10 @@ async function s40(rig: Rig, w: World): Promise<void> {
                 .click({ timeout: 2500 })
                 .catch(() => undefined);
               await sleep(900);
-              const row = p.page.getByText(title, { exact: true }).first();
+              const sum = (text(r.summary) || title).slice(0, 28).replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+              const row = p.page
+                .getByText(new RegExp(`^(${title.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}|${sum})`, 'u'))
+                .first();
               if ((await row.count().catch(() => 0)) > 0) {
                 await row.click({ timeout: 3000 }).catch(() => undefined);
                 await sleep(2200);
