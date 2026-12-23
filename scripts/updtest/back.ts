@@ -42,7 +42,7 @@ const stage = async (label: string, tree: string, startNew: boolean): Promise<vo
   console.log(`\n== ${label}`);
   console.log(`  version: ${show(fy(tree, ['--version']))}`);
   console.log(`  ferrets: ${await ferretList()}`);
-  console.log(`  agenda ls: ${show(fy(tree, ['agenda', 'ls']))}`);
+  console.log(`  agenda ls (lead ${leadId.slice(-8)}): ${show(fy(tree, ['agenda', 'ls', '--session', leadId]))}`);
   console.log(`  board status: ${show(fy(tree, ['board', 'status'])).slice(0, 220)}`);
   console.log(`  runtimes: ${show(fy(tree, ['runtimes'])).slice(0, 220)}`);
   if (startNew) { const s = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: 'l-deepseek', mode: 'auto', prompt: 'hi-new' }); await sleep(9000); console.log(`  a NEW start: HTTP ${s.status} ${s.text.slice(0, 160)}; after 9 s: ${await ferretList()}`); }
@@ -58,7 +58,8 @@ console.log(`[Work ON before] restarted ready=${up2.ready}`);
 console.log(`secret -> ${fy(OLD, ['secret', 'set', 'DEEPSEEK_API_KEY'], `sk-made-up-${crypto.randomUUID()}`).code}`);
 const la = fy(OLD, ['login', 'add', 'deepseek', '--id', 'l-deepseek', '--yes', '--env', `ANTHROPIC_BASE_URL=http://127.0.0.1:${server.port}`]);
 console.log(`login add -> ${la.code}`);
-const lead = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: 'l-deepseek', mode: 'auto', prompt: 'hi-L' });
+let lead = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: 'l-deepseek', mode: 'auto', prompt: 'hi-L' });
+if (lead.status >= 300) { console.log(`lead start refused first: ${lead.status} ${lead.text.slice(0, 200)}; retrying in 8 s`); await sleep(8000); lead = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: 'l-deepseek', mode: 'auto', prompt: 'hi-L' }); }
 const leadId = String(lead.json?.id ?? '');
 const second = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: 'l-deepseek', mode: 'auto', prompt: 'hi-2' });
 await sleep(10000);
