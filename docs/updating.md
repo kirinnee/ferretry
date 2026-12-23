@@ -94,7 +94,7 @@ as a switch, not as an update.
 
 ## The rolling preview build
 
-A test build of 5.0 is published as the GitHub pre-release `v5-preview` on every green build of `rebuild/5.0-after`
+A test build of 5.0 is the GitHub pre-release `v5-preview`, replaced each time the preview app of a newer green build goes live
 ([CI/CD](standards/ci-cd/index.md#rolling-preview)). Install it, or update to the newest, by running the installer again:
 
 ```bash
