@@ -21,6 +21,7 @@ import {
   EVICTED_REASON,
   MAX_DIRECT_UNPROVEN_PER_PEER,
   MAX_DIRECT_UNPROVEN_SESSIONS,
+  MAX_TUNNEL_UNPROVEN_PER_PEER,
 } from '../../../daemon/lib/relay/direct-carrier.ts';
 import { directCarrierSocketRoute } from '../../../daemon/lib/runtime/mounts/direct-carrier.ts';
 
@@ -156,7 +157,7 @@ describe('direct admission over the real session layer', () => {
     const edge = '203.0.113.9';
 
     // The tunnel's unproven-per-address cap: the next one from the same edge address is refused (429).
-    for (let index = 0; index < MAX_DIRECT_UNPROVEN_PER_PEER; index += 1) await arrive(edge, 'tunnel');
+    for (let index = 0; index < MAX_TUNNEL_UNPROVEN_PER_PEER; index += 1) await arrive(edge, 'tunnel');
     await expect(arrive(edge, 'tunnel')).rejects.toMatchObject({ status: 429 });
     // ... and a session on the network from the very same address string is its own count.
     const lan = await arrive(edge);
@@ -167,6 +168,24 @@ describe('direct admission over the real session layer', () => {
     for (let index = 0; index < DIRECT_UPGRADES_PER_PEER; index += 1) (await arrive(other, 'tunnel')).handler?.close();
     await expect(arrive(other, 'tunnel')).rejects.toMatchObject({ status: 429 });
     expect((await arrive(other)).closed).toBeUndefined();
+    route.stop();
+  });
+
+  test('one app opening over the tunnel is not refused: six sockets from one address may prove themselves together', async () => {
+    const fx = await realSessionLayer();
+    const { route, arrive } = direct(fx);
+    const home = '203.0.113.20';
+    const opening: Socket[] = [];
+    for (let index = 0; index < 6; index += 1) opening.push(await arrive(home, 'tunnel'));
+    expect(opening.every(socket => socket.closed === undefined)).toBe(true);
+    await expect(arrive(home, 'tunnel')).rejects.toMatchObject({ status: 429 });
+    // A proof hands the place back at once ...
+    await fx.proveDevice(opening[0]!.link(), (opening[0]!.handler as DirectSession).sessionId);
+    expect((await arrive(home, 'tunnel')).closed).toBeUndefined();
+    // ... another household still gets in, and the network's own bound of two is what it was.
+    expect((await arrive('203.0.113.21', 'tunnel')).closed).toBeUndefined();
+    for (let index = 0; index < MAX_DIRECT_UNPROVEN_PER_PEER; index += 1) await arrive(home);
+    await expect(arrive(home)).rejects.toMatchObject({ status: 429 });
     route.stop();
   });
 });
