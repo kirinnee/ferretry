@@ -31,7 +31,7 @@ rhythm, what the page does with an answer, and the measurement that chose the rh
 
 Every read of the overview asks for the running ferrets too (`running=true`, see [insights-query.md](insights-query.md#running-ferrets)),
 so they are IN the numbers: the running part of each bar of "Over time" is drawn striped, "Still running" stands in the legend and
-in the readout of the bar, and nothing is told by colour alone (the lower-bound cap is dots, never stripes). The line on top is then
+in the readout of the bar (under Cost it tells apart a running ferret whose model has no price, "1 no price": its tokens are counted and no dollar will come, from one not read yet, "1 not counted yet"), and nothing is told by colour alone (the lower-bound cap is dots, never stripes). The line on top is then
 ONE sentence with one total: "6 ferrets running: 3 are in the numbers below (striped), 3 not counted yet. At least ~$6.80 so far.",
 where "running", "not counted yet" (the ferrets read in part and the ones not read yet) and "just ended" are the daemon's `running`
 counts of its first answer (they ignore the question, so one machine's counts are taken once, never added across the page's many

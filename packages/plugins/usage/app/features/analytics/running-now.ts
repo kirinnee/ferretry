@@ -85,10 +85,10 @@ export interface RunningCounts {
    */
   readonly outside: number;
   /**
-   * Whether the reason for `outside` is known to be "started before this period". False when a machine's list of running ferrets was
-   * cut off or failed: a ferret missing from the bars may then be missing for another reason, and none is given.
+   * How many of `outside` are KNOWN to have started before the period: running rows that were listed with a day outside it. What is
+   * left over (a ferret that ended between two requests, a list that was cut off) is said without a reason.
    */
-  readonly outsideKnown: boolean;
+  readonly before: number;
   /** Ended a moment ago, not in the index yet: a row stands for each, its figures come with the index. */
   readonly ending: number;
 }
@@ -97,11 +97,7 @@ export interface RunningCounts {
  * `inPeriod`: how many running rows of the page have a figure in its bars (the rows of the period shown, not the daemon's count of
  * every running ferret). Omit it where there is no period (the Query page): nothing is then outside.
  */
-export function runningCounts(
-  reports: readonly RunningReport[],
-  inPeriod?: number,
-  outsideKnown = true,
-): RunningCounts {
+export function runningCounts(reports: readonly RunningReport[], inPeriod?: number, before = 0): RunningCounts {
   const plain: string[] = [];
   const names: string[] = [];
   let counting = 0;
@@ -121,6 +117,7 @@ export function runningCounts(
     notCounted += report.running.partlyRead + report.running.notCounted;
     ending += report.running.ending;
   }
+  const outside = inPeriod === undefined ? 0 : Math.max(0, counted - inPeriod);
   return {
     counting,
     plain,
@@ -129,8 +126,8 @@ export function runningCounts(
     counted,
     notCounted,
     ending,
-    outside: inPeriod === undefined ? 0 : Math.max(0, counted - inPeriod),
-    outsideKnown,
+    outside,
+    before: Math.min(outside, before),
   };
 }
 
@@ -217,12 +214,18 @@ export function runningNowLine(now: RunningNow | undefined, asked: number, count
     // What is "in the numbers" is what stands in a bar of this page: a ferret that started before the period is counted by the daemon
     // and in no bar, so it is said apart.
     const inBars = counts.counted - counts.outside;
-    const before =
-      counts.outside === 0
-        ? null
-        : counts.outsideKnown
-          ? `${String(counts.outside)} started before this period, so ${counts.outside === 1 ? 'it is' : 'they are'} not in these numbers`
-          : `${String(counts.outside)} ${counts.outside === 1 ? 'is' : 'are'} not in these numbers`;
+    const rest = counts.outside - counts.before;
+    const apartWords = [
+      ...(counts.before === 0
+        ? []
+        : [
+            `${String(counts.before)} started before this period, so ${counts.before === 1 ? 'it is' : 'they are'} not in these numbers`,
+          ]),
+      ...(rest === 0
+        ? []
+        : [`${String(rest)}${counts.before === 0 ? '' : ' more'} ${rest === 1 ? 'is' : 'are'} not in these numbers`]),
+    ].join(', ');
+    const before = counts.outside === 0 ? null : apartWords;
     const inNumbers =
       counts.notCounted === 0 && counts.outside === 0
         ? counts.running === 1

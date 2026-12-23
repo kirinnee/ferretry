@@ -114,22 +114,51 @@ const plural = (count: number, word: string): string => `${formatCount(count)} $
 const unknownCount = (bucket: OverviewBucket, metric: OverviewMetric): number =>
   metricReading(bucket.totals, metric).unknown;
 
-/** "2 ferrets", "2 ferrets, 1 not counted yet", "1 ferret not counted yet": only the ferrets with a figure are in the stripes. */
-const liveWords = ({ known, unknown }: { known: number; unknown: number }): string =>
-  known === 0
-    ? `${plural(unknown, 'ferret')} not counted yet`
-    : unknown === 0
-      ? plural(known, 'ferret')
-      : `${plural(known, 'ferret')}, ${unknown} not counted yet`;
+interface LiveFerrets {
+  readonly known: number;
+  readonly unknown: number;
+  /** Of the unknown ones under Cost: counted (their tokens are) but their model has no price, so no dollar will ever come. */
+  readonly noPrice?: number;
+}
+
+/** What is said of the ferrets with no figure: "1 no price, 1 not counted yet" (a ferret with no price is not promised a dollar). */
+const missingWords = ({ unknown, noPrice = 0 }: LiveFerrets): string =>
+  [
+    ...(noPrice > 0 ? [`${String(noPrice)} no price`] : []),
+    ...(unknown - noPrice > 0 ? [`${String(unknown - noPrice)} not counted yet`] : []),
+  ].join(', ');
+
+/**
+ * "2 ferrets", "2 ferrets, 1 not counted yet", "1 ferret not counted yet", "1 ferret with no price": only the ferrets with a figure are in
+ * the stripes.
+ */
+const liveWords = (ferrets: LiveFerrets): string => {
+  const { known, unknown, noPrice = 0 } = ferrets;
+  if (known === 0)
+    return noPrice === 0
+      ? `${plural(unknown, 'ferret')} not counted yet`
+      : noPrice === unknown
+        ? `${plural(unknown, 'ferret')} with no price`
+        : `${plural(unknown, 'ferret')}: ${missingWords(ferrets)}`;
+  return unknown === 0 ? plural(known, 'ferret') : `${plural(known, 'ferret')}, ${missingWords(ferrets)}`;
+};
 
 /**
  * What a bar's readout says of its running ferrets. An amount is printed only when some ferret has one: "$0.00 still running" for
  * ferrets whose cost is not known would say 0 where the truth is "not known". Active time is never known for a running ferret (it is
  * measured from the transcript when it ends), so it says "not timed while running", never "yet".
  */
-const stillRunning = (metric: OverviewMetric, live: number, ferrets: { known: number; unknown: number }): string => {
-  if (metric === 'active' || ferrets.known === 0)
-    return `still running: ${plural(ferrets.known + ferrets.unknown, 'ferret')}, ${metric === 'active' ? 'not timed while running' : 'not counted yet'}`;
+const stillRunning = (metric: OverviewMetric, live: number, ferrets: LiveFerrets): string => {
+  if (metric === 'active')
+    return `still running: ${plural(ferrets.known + ferrets.unknown, 'ferret')}, not timed while running`;
+  if (ferrets.known === 0)
+    return `still running: ${plural(ferrets.unknown, 'ferret')}, ${
+      (ferrets.noPrice ?? 0) === 0
+        ? 'not counted yet'
+        : ferrets.noPrice === ferrets.unknown
+          ? 'no price'
+          : missingWords(ferrets)
+    }`;
   return `${formatMetric(metric, live)} still running (${liveWords(ferrets)})`;
 };
 
@@ -143,9 +172,12 @@ export const hasRunning = (buckets: readonly OverviewBucket[]): boolean =>
  * The running ferrets of a bucket for one measure: how many have a figure in the striped part, and how many are running but have none
  * (read in part, or no price), which are drawn as nothing and said as "not counted yet", never as part of the bar.
  */
-export const liveFerrets = (bucket: OverviewBucket, metric: OverviewMetric): { known: number; unknown: number } => {
+export const liveFerrets = (bucket: OverviewBucket, metric: OverviewMetric): LiveFerrets => {
   const unknown = metricReading(bucket.live, metric).unknown;
-  return { known: bucket.live.sessions - unknown, unknown };
+  // Under Cost, a ferret whose tokens ARE known but whose cost is not has a model with no price (one with nothing read has neither).
+  const noPrice =
+    metric === 'cost' ? Math.min(unknown, Math.max(0, bucket.live.unpriced - bucket.live.tokensUnknown)) : 0;
+  return { known: bucket.live.sessions - unknown, unknown, ...(noPrice > 0 ? { noPrice } : {}) };
 };
 
 /** The series of the over-time chart: the measure (or the token kinds), and a striped "Still running" last when some is. */
@@ -381,10 +413,12 @@ export function AnalyticsOverviewPage({
         ),
         // "In the numbers" is what stands in a bar of THIS page: the running rows of the period with a figure, not the daemon's count.
         overview.live.sessions - overview.live.tokensUnknown,
-        // The reason is given only when every machine that counts listed ALL its running ferrets.
-        reads.every(outcome => outcome.status !== 'answered' || outcome.value.runningListed !== false),
+        // The reason "started before this period" is counted from the joined running rows whose day really lies outside the period.
+        answered
+          .flatMap(read => read.rows)
+          .filter(row => row.running && row.tokens !== null && row.day !== null && !days.includes(row.day)).length,
       ),
-    [reads, overview],
+    [reads, overview, answered, days],
   );
   const counting = counts.counting > 0 && counts.running > 0;
   const running =
