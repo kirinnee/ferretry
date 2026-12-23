@@ -1,6 +1,7 @@
 /**
  * WALKER B, THE SCREENS HALF: S5 PACK, S6 INSIGHTS, S7 FILES, S8 SHARED BROWSER, S9 VOICE, S11 SETTINGS, S14 MARKS.
  *   bun scripts/morning-walk/screens.ts [--only S5,S6] [--out <dir>]
+ *   bun scripts/morning-walk/screens.ts --final   (the lead's final-walk order: S20 S5 S1D S6 S7 S8 S11 S18 S14; Paint light, Paint dark only first page, chat, Pack, Insights)
  * ONE command, ONE build (the checked-out sha), one table. Claude is a STAND-IN (scripts/morning-walk/standin.ts): every result says so.
  * Data reaches each page the real way: the stand-in writes a truthful transcript and runs REAL commands in its pane (`fy new`,
  * `fy send`, `fy browser page open`, nested nix > bun > tsc that really use CPU and memory for the real call meter); nothing is
@@ -29,6 +30,8 @@ const arg = (name: string): string | undefined => {
   const i = argv.indexOf(name);
   return i >= 0 ? argv[i + 1] : undefined;
 };
+// `--final`: the owner's final walk in the lead's order, Paint light for everything, Paint dark only for the first page, chat, Pack and Insights
+const FINAL = argv.includes('--final');
 const only = arg('--only')?.split(',');
 const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
 const out =
@@ -135,7 +138,7 @@ const setLook = async (p: Phone, look: (typeof LOOKS)[number] | null): Promise<v
 /** The same page again in each dark look: `reopen` brings the page back after the reload; the light look is restored at the end. */
 const inDark = async (rig: Rig, api: StepApi, p: Phone, name: string, reopen: () => Promise<void>): Promise<void> => {
   try {
-    for (const look of LOOKS) {
+    for (const look of FINAL ? LOOKS.slice(0, 1) : LOOKS) {
       await setLook(p, look);
       await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
       await sleep(3000);
@@ -267,7 +270,7 @@ async function s20(rig: Rig, w: World): Promise<void> {
     const { m } = w;
     const widths = [
       { p: w.phone, width: 390 },
-      { p: w.phone, width: 700 },
+      ...(FINAL ? [] : [{ p: w.phone, width: 700 }]),
       { p: w.desk, width: 1280 },
     ];
     for (const { p, width } of widths) {
@@ -333,7 +336,18 @@ async function s20(rig: Rig, w: World): Promise<void> {
         } else api.notSeen(`[${String(width)}] no "Add runtime" control found`);
       };
       await visit();
-      await inDark(rig, api, p, `S20-w${String(width)}-end`, visit);
+      await inDark(
+        rig,
+        api,
+        p,
+        `S20-w${String(width)}-end`,
+        FINAL
+          ? async () => {
+              await go(p, m, '', 3500);
+              api.picture(await rig.shot(p, `S20-first-page-w${String(width)}-dark`));
+            }
+          : visit,
+      );
     }
     await w.phone.page.setViewportSize({ width: 390, height: 844 }).catch(() => undefined);
   });
@@ -1458,7 +1472,7 @@ async function s18(rig: Rig, w: World): Promise<void> {
       const streamer = await newFerret(rig, m, 'Streamer', 'Hello. You write long answers.');
       await sleep(8000);
       const looks: ((typeof LOOKS)[number] | null)[] =
-        process.env.MW_S18_LOOKS === 'light'
+        FINAL || process.env.MW_S18_LOOKS === 'light'
           ? [null]
           : process.env.MW_S18_LOOKS === 'paint'
             ? [null, LOOKS[0]]
@@ -1466,7 +1480,7 @@ async function s18(rig: Rig, w: World): Promise<void> {
       // the counted runs, then one EXTRA with the old one-line tool heading (never seen from Claude): reported, not counted
       const runs: [(typeof LOOKS)[number] | null, string, boolean][] = [
         ...looks.map(l => [l, 'STREAM: 24', true] as [(typeof LOOKS)[number] | null, string, boolean]),
-        [null, 'STREAM: 24 alone', false],
+        ...(FINAL ? [] : [[null, 'STREAM: 24 alone', false] as [(typeof LOOKS)[number] | null, string, boolean]]),
       ];
       let turnNo = 0;
       for (const [look, streamMessage, counted] of runs) {
@@ -1778,6 +1792,32 @@ async function s18c(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S1D THE CHAT IN PAINT DARK (the lead's chat, after S5 made it; one picture each at 390 and 1280) ──────────────────────────
+async function chatDark(rig: Rig, w: World): Promise<void> {
+  await rig.step('S1D', 'the chat once in Paint dark (390 and 1280)', async api => {
+    api.seen(STAND_IN);
+    const lead = w.lead;
+    if (lead === undefined) {
+      api.notSeen('no lead ferret (S5 did not run): no chat to show');
+      return;
+    }
+    for (const p of [w.phone, w.desk]) {
+      try {
+        await setLook(p, LOOKS[0]);
+        await go(p, w.m, chatPath(lead), 4000);
+        await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+        await sleep(3500);
+        const mode = await p.page.evaluate(() => document.documentElement.getAttribute('data-mode')).catch(() => '?');
+        api.check(mode === 'dark', `[${p.tag}] the page says data-mode=${String(mode)}`);
+        api.picture(await rig.shot(p, 'S1D-chat-paint-dark'));
+      } finally {
+        await setLook(p, null);
+        await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+      }
+    }
+  });
+}
+
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
@@ -1789,20 +1829,36 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
   const phone = await rig.openApp(m, 'phone');
   const desk = await rig.openApp(m, 'desktop');
   const w: World = { m, phone, desk };
-  if (wanted('S5')) {
-    await s5(rig, w);
-    await s5saved(rig, w);
+  if (FINAL) {
+    // the lead's order for the final walk; stop when time is up
+    if (wanted('S20')) await s20(rig, w);
+    if (wanted('S5')) {
+      await s5(rig, w);
+      await s5saved(rig, w);
+    }
+    if (wanted('S1D')) await chatDark(rig, w);
+    if (wanted('S6')) await s6(rig, w);
+    if (wanted('S7')) await s7(rig, w);
+    if (wanted('S8')) await s8(rig, w);
+    if (wanted('S11')) await s11(rig, w);
+    if (wanted('S18')) await s18(rig, w);
+    if (wanted('S14')) await s14(rig, w);
+  } else {
+    if (wanted('S5')) {
+      await s5(rig, w);
+      await s5saved(rig, w);
+    }
+    if (wanted('S14')) await s14(rig, w);
+    if (wanted('S7')) await s7(rig, w);
+    if (wanted('S8')) await s8(rig, w);
+    if (wanted('S6')) await s6(rig, w);
+    if (wanted('S18')) await s18(rig, w);
+    if (wanted('S18b')) await s18b(rig, w);
+    if (wanted('S18c')) await s18c(rig, w);
+    if (wanted('S20')) await s20(rig, w);
+    if (wanted('S11')) await s11(rig, w);
+    if (wanted('S9')) await s9(rig, w);
   }
-  if (wanted('S14')) await s14(rig, w);
-  if (wanted('S7')) await s7(rig, w);
-  if (wanted('S8')) await s8(rig, w);
-  if (wanted('S6')) await s6(rig, w);
-  if (wanted('S18')) await s18(rig, w);
-  if (wanted('S18b')) await s18b(rig, w);
-  if (wanted('S18c')) await s18c(rig, w);
-  if (wanted('S20')) await s20(rig, w);
-  if (wanted('S11')) await s11(rig, w);
-  if (wanted('S9')) await s9(rig, w);
   await rig.step('W', 'WARNINGS: red sentences the app showed on any page walked', async api => {
     api.seen(STAND_IN);
     for (const p of [phone, desk]) await watch(p, 'end');
