@@ -94,7 +94,7 @@ export const CREDENTIAL_STATUS_LABELS: Readonly<Record<CredentialStatusWord, str
  */
 const HOST_SIGNED_OUT_LABEL = 'Signed out — sign in again';
 
-/** What a login that is a key reads when the key is not stored or was refused: there is nothing to sign in to. */
+/** What a login that is a key reads when the key is not stored: there is nothing to sign in to. */
 const KEY_MISSING_LABEL = 'Needs a key';
 
 /** The words a login's status is published with: the product's four, and the host login's and the key's own for a dead one. */

@@ -153,6 +153,18 @@ describe('the status-area strip', () => {
     await view.unmount();
   });
 
+  it('says "needs a key" for a login that is a key, on the chip and in its link', async () => {
+    const glm = { ...word('needs_sign_in'), store: 'environment' as const };
+    expect(loginGlance(glm, NOW)).toMatchObject({ text: 'needs a key', tone: 'err' });
+    expect(loginGlance(glm, NOW).detail).toContain('Add its key');
+    const client = scripted({ 'GET /v1/logins': loginList(glm) });
+    noteClientDaemon(client, 'alpha');
+    const view = await mount(<QuotaReadout client={client} now={NOW} />);
+    await settle();
+    expect(view.container.querySelector('a[data-quota-sign-in]')?.getAttribute('aria-label')).toContain('needs a key');
+    await view.unmount();
+  });
+
   it('makes the needs-sign-in chip a link to Settings › Logins, with a name that says what to do', async () => {
     const client = scripted({
       'GET /v1/logins': loginList(
