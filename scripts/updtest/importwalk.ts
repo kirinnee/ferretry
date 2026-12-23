@@ -209,7 +209,7 @@ if (process.env.UT_STOP_AFTER_IMPORT === '1') { out(show(F(['profile','show','cl
 // ── PART 2: a ferret on each runtime; what the real program received ─────────────────────────────────────────
 out('\n== STEP 3a: the full sentences the import said (again, untrimmed) are above; layers of the profiles:');
 for (const p of ['claude-default', 'codex-default', 'ferretry-claude', 'ferretry-codex']) out(`--- fy profile show ${p}\n${show(F(['profile', 'show', p])).slice(0, 1500)}`);
-const rtAdd = (name: string, cred: string, prof: string): void => { const r = F(['runtime', 'add', name, '--credential', cred, '--profile', prof, '--agent', '--yes']); out(`runtime add ${name} (${prof}) -> ${r.code}: ${show(r).replace(/\s+/g, ' ').slice(0, 200)}`); };
+const rtAdd = (name: string, cred: string, prof: string): void => { const r = F(['runtime', 'add', name, '--login', cred, '--profile', prof, '--yes']); out(`runtime add ${name} (${prof}) -> ${r.code}: ${show(r).replace(/\s+/g, ' ').slice(0, 200)}`); };
 rtAdd('claude-bi', 'claude-you', 'ferretry-claude');
 rtAdd('codex-bi', 'codex-you', 'ferretry-codex');
 
@@ -242,6 +242,24 @@ const dirMarks = (dir: string, marks: string[]): string => {
   walk(dir, 0);
   return hit.join(', ') || '(no marker in any file)';
 };
+const peekFile = join(U, 'peek.log');
+let peeking = true;
+const peekSeen = new Set<string>();
+const peek = (async (): Promise<void> => {
+  while (peeking) {
+    const socks = Bun.spawnSync(['find', HOME, '-maxdepth', '5', '-name', '*.sock', '-not', '-name', 'fyd.sock'], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => l !== '');
+    for (const sock of socks) {
+      const panes = Bun.spawnSync(['tmux', '-S', sock, 'list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index} #{pane_pid} #{pane_current_command}'], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => l !== '');
+      for (const p of panes) {
+        const target = p.split(' ')[0] ?? '';
+        const shot = Bun.spawnSync(['tmux', '-S', sock, 'capture-pane', '-p', '-t', target], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().replace(/\n+$/u, '');
+        const key = target + shot;
+        if (!peekSeen.has(key)) { peekSeen.add(key); appendFileSync(peekFile, `\n--- ${new Date().toISOString()} ${target} ${p}\n${shot}\n`); }
+      }
+    }
+    await sleep(300);
+  }
+})();
 const MARKS = ['WALK-CLAUDEMD-7F3', 'WALK-AGENTSMD-9C1', 'WALK-SKILL1', 'WALK-SKILL2', 'WALK-CXSKILL', 'WALK-CMD', 'WALK-AGENT', 'WALK-STATUSLINE', 'WALK-HOOK', 'walk-mcp', 'acceptEdits'];
 
 interface Row { rt: string; harness: 'claude-code' | 'codex'; id: string; recs: Rec[]; side: Rec[]; proc: string; disk: string; hooks: string; status: string; results: string[] }
@@ -320,5 +338,7 @@ const items: [string, string, (r: Row) => [boolean | undefined, string]][] = [
 for (const [item, harness, f] of items) for (const r of rows.filter(x => x.harness === harness)) out(`${item} | ${r.rt} | ${verdict(r, f)}`);
 out('\nNOT TESTED by this rig: plugin (the made-up host has none), theme/notices (cosmetic, nothing a request shows), Codex trusted project, Codex profile walkprof (never selected by a ferret).');
 writeFileSync(join(U, 'rows.json'), JSON.stringify(rows.map(r => ({ rt: r.rt, id: r.id, n: r.recs.length })), null, 1));
+peeking = false;
+await peek;
 await stopDaemon('SIGTERM').catch(() => undefined);
 server.stop(true);
