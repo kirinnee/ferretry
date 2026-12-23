@@ -16,8 +16,21 @@ interface Probe {
   failed: string;
   refused: Record<string, string>;
   violations: string[];
+  /** What the browser did with the worklet's address as a PLAIN string (not through the policy), and what it reported. */
+  plain: string;
+  plainViolations: string[];
 }
-const probe: Probe = { console: [], units: 0, loud: 0, state: [], failed: '', refused: {}, violations: [] };
+const probe: Probe = {
+  console: [],
+  units: 0,
+  loud: 0,
+  state: [],
+  failed: '',
+  refused: {},
+  violations: [],
+  plain: '',
+  plainViolations: [],
+};
 (globalThis as unknown as { __probe: Probe }).__probe = probe;
 
 document.addEventListener('securitypolicyviolation', event => {
@@ -81,4 +94,18 @@ try {
   );
 } catch (cause) {
   probe.failed = String(cause);
+}
+
+// Does Chrome ask Trusted Types for `addModule()`? The address as a plain string, on a context of its own, after the call above has been judged.
+{
+  const before = probe.violations.length;
+  try {
+    const plain = (await import('../../../app/mic-worklet-assets.ts')).micWorkletUrl;
+    await new AudioContext().audioWorklet.addModule(plain);
+    probe.plain = 'accepted';
+  } catch (cause) {
+    probe.plain = `refused: ${String(cause).slice(0, 140)}`;
+  }
+  await new Promise(resolve => setTimeout(resolve, 200));
+  probe.plainViolations = probe.violations.splice(before);
 }

@@ -92,6 +92,8 @@ export async function main(): Promise<void> {
       failed: string;
       refused: Record<string, string>;
       violations: string[];
+      plain: string;
+      plainViolations: string[];
     };
     console.log(
       `CSP header: ${(headers['Content-Security-Policy'] ?? '').slice(0, 60)}… (require-trusted-types-for: ${String(headers['Content-Security-Policy']?.includes("require-trusted-types-for 'script'"))})`,
@@ -103,6 +105,9 @@ export async function main(): Promise<void> {
       `units sent: ${String(probe.units)} (with sound: ${String(probe.loud)}), failure: ${probe.failed || 'none'}`,
     );
     console.log(`policy violations: ${JSON.stringify(probe.violations)}`);
+    console.log(
+      `the address as a plain string (no policy): ${probe.plain}; violations it raised: ${JSON.stringify(probe.plainViolations)}`,
+    );
     console.log(`refused forms: ${JSON.stringify(probe.refused)}`);
     console.log(`page console (all): ${JSON.stringify(pageConsole.slice(0, 20))}`);
     const worked =
