@@ -338,6 +338,8 @@
   position: relative;
 }
 .fy-pk-surface {
+  /* "Back to You are here" and "Fit all" scroll the canvas's top into view, with a little air over it. */
+  scroll-margin-top: 8px;
   background-image: radial-gradient(var(--border) 1px, transparent 1px);
   background-size: 16px 16px;
   border-bottom: 1px solid var(--border);
@@ -354,6 +356,8 @@
 /* A card is a tab stop; the box is the page's own card, the fold button sits on its right edge. */
 .fy-pk-card {
   position: absolute;
+  /* A card the Tab key brings into view is not left under the sticky button line. */
+  scroll-margin-bottom: 48px;
 }
 .fy-pk-card:focus-visible {
   border-radius: var(--radius-panel);

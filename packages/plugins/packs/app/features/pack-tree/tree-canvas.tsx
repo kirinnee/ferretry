@@ -195,15 +195,14 @@ export function TreeCanvas({
   }, [layout, size, here]);
   // The height is measured after the first drawing, so the opening view is made again, once it has settled, until the reader moves.
   useEffect(() => {
-    if (!opened.current || width === 0) return;
+    if (!opened.current || width === 0 || userMoved.current) return;
     // The new height is the state, not yet the DOM: the view is made for it.
-    const fresh = openView(layoutRef.current, { width, height }, here);
-    if (!userMoved.current) {
-      setView(fresh);
-      return;
-    }
-    // The reader has moved the view: a new WIDTH only places the tree sideways again (in the middle, or against the edge it would be
-    // cut at), and keeps what they were looking at vertically.
+    setView(openView(layoutRef.current, { width, height }, here));
+  }, [height, width, here]);
+  // The reader has moved the view: a new WIDTH (and only that, not the height every opening changes) places the tree sideways again
+  // (in the middle, or against the edge it would be cut at), and keeps what they were looking at vertically.
+  useEffect(() => {
+    if (!opened.current || width === 0 || !userMoved.current) return;
     const wide = layoutRef.current.width;
     setView(current => {
       const fits = wide * current.scale <= width;
@@ -212,11 +211,12 @@ export function TreeCanvas({
         : Math.max(width - wide * current.scale, Math.min(0, current.x));
       return x === current.x ? current : { ...current, x };
     });
-  }, [height, width, here]);
+  }, [width]);
   // The buttons stand under a canvas as tall as its tree: the page goes up to the canvas's top when it is above the window.
   const showTop = useCallback((): void => {
+    // scrollIntoView finds the scroller by itself (in the app it is the panel, not the window).
     const top = frame.current?.getBoundingClientRect().top ?? 0;
-    if (top < 0) window.scrollBy?.({ top: top - 8 });
+    if (top < 0) frame.current?.scrollIntoView?.({ block: 'start' });
   }, []);
   const back = useCallback(() => {
     userMoved.current = true;

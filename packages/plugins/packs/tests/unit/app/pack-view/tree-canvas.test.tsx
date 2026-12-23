@@ -945,10 +945,10 @@ describe('opening a branch on a mouse screen', () => {
 
 describe('what britni found in the tall canvas', () => {
   const originalRect = HTMLElement.prototype.getBoundingClientRect;
-  const originalScroll = window.scrollBy;
+  const originalScroll = HTMLElement.prototype.scrollIntoView;
   afterEach(() => {
     HTMLElement.prototype.getBoundingClientRect = originalRect;
-    window.scrollBy = originalScroll;
+    HTMLElement.prototype.scrollIntoView = originalScroll;
   });
   const sized = (box: () => { width: number; top: number }) => {
     HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
@@ -968,14 +968,16 @@ describe('what britni found in the tall canvas', () => {
 
   it('brings the canvas top into view with "Back to You are here" and "Fit all" when it is above the window', async () => {
     sized(() => ({ width: 900, top: -500 }));
-    const scrolled: number[] = [];
-    window.scrollBy = ((options: ScrollToOptions) => scrolled.push(options.top ?? 0)) as typeof window.scrollBy;
+    const scrolled: string[] = [];
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement, options?: boolean | ScrollIntoViewOptions) {
+      scrolled.push(`${this.className}:${typeof options === 'object' ? options.block : ''}`);
+    };
     view = await mount(canvas({ open: new Set(['f-mara']) }));
     const buttons = [...view.container.querySelectorAll<HTMLButtonElement>('.fy-pk-controls button')];
     const named = (text: string) => buttons.find(button => button.textContent?.includes(text)) as HTMLButtonElement;
     await click(named('Back to'));
     await click(named('Fit all'));
-    expect(scrolled).toEqual([-508, -508]);
+    expect(scrolled).toEqual(['fy-pk-surface:start', 'fy-pk-surface:start']);
   });
   it('places the tree again when the width changes after the reader moved it, so no column is cut', async () => {
     let width = 1_248;
@@ -1021,5 +1023,20 @@ describe('a tree higher than the canvas', () => {
       canvas({ nodes: big.nodes, root: big.root, here: big.root, open: new Set(big.nodes.keys()), limit: 400 }),
     );
     expect(view.container.querySelector('[data-pack-tall]')?.textContent).toContain('drag to see the rest');
+  });
+});
+
+describe('a branch opened after the tree was dragged sideways', () => {
+  it('does not put the tree back: only a new WIDTH places it again', async () => {
+    view = await mount(canvas({ open: new Set(['f-mara']) }));
+    const { surface } = parts(view);
+    await act(async () => {
+      pointer(surface, 'pointerdown', 70, 400, 300);
+      pointer(surface, 'pointermove', 70, 300, 300);
+      pointer(surface, 'pointerup', 70, 300, 300);
+    });
+    const dragged = parts(view).transform();
+    await view.render(canvas({ open: new Set(['f-mara', 'f-tobi']) }));
+    expect(parts(view).transform()).toBe(dragged);
   });
 });
