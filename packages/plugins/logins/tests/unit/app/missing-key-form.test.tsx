@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import type { LoginEnvironment } from '../../../contract/index.ts';
+import { type LoginEnvironment, QUOTA_KEY_REFUSED_NOTE } from '../../../contract/index.ts';
 import { SignInsTab } from '../../../app/features/sign-ins-tab.tsx';
 import { login, loginList } from '../cli/fakes.ts';
 import { interact, mount, must } from '../support/dom.ts';
@@ -48,6 +48,28 @@ const glm = (missing: string[], preset = true) =>
         }),
   });
 
+/** The key is stored, and what its provider answered when its usage was asked. */
+const answered = (note: string) => {
+  const base = glm([]);
+  return {
+    ...base,
+    status: { ...base.status, word: 'ready' as const, label: 'Ready' },
+    usage: {
+      fiveHour: {},
+      weekly: {},
+      provider: {
+        source: 'zai-coding-plan' as const,
+        via: 'unknown' as const,
+        windows: [],
+        exhausted: false,
+        unverified: false,
+        note,
+        at: '2026-10-13T07:59:00.000Z' as never,
+      },
+    },
+  };
+};
+
 const until = async (shown: () => boolean, what: string): Promise<void> => {
   for (let elapsed = 0; elapsed < 2_000 && !shown(); elapsed += 10)
     await interact(() => new Promise(resolve => setTimeout(resolve, 10)));
@@ -71,6 +93,91 @@ const posts = (calls: Call[]) => calls.filter(call => call.route === FILE);
 
 beforeEach(() => window.history.pushState({}, '', '/'));
 afterEach(() => window.history.pushState({}, '', '/'));
+
+describe('a login whose key the provider refused', () => {
+  it('says Key refused, takes a new key in its place at once, and is ready after', async () => {
+    const calls: Call[] = [];
+    let list = loginList(answered(QUOTA_KEY_REFUSED_NOTE));
+    const { view, c, paste, button, save } = await page(
+      {
+        [LIST]: () => list,
+        [FILE]: () => {
+          list = loginList(answered('A local model has no quota and no bill.'));
+          return {};
+        },
+      },
+      calls,
+    );
+    const status = () => c.querySelector('[data-login-status]')?.textContent ?? '';
+    expect(status()).toContain('Key refused');
+    expect(status()).toContain('The provider refused this key when asked for its usage. Paste a new one.');
+    expect(status()).toContain('New GLM / Z.ai key');
+    await paste(KEY);
+    await until(() => !button().disabled, 'Save key, ready');
+    await save();
+    await until(() => c.querySelector('[data-login-key-saved]') !== null, 'the answer');
+    await until(() => c.querySelector('[data-login-missing-key]') === null, 'the box, gone');
+
+    expect(posts(calls).map(call => call.body)).toEqual([{ name: 'GLM_WORK', value: KEY }]);
+    expect(status()).toContain('Ready');
+    expect(status()).not.toContain('Key refused');
+    await view.unmount();
+  });
+
+  it('never replaces a key that was changed elsewhere since the page was read', async () => {
+    const calls: Call[] = [];
+    let list = loginList(answered(QUOTA_KEY_REFUSED_NOTE));
+    const { view, c, paste, button, save } = await page({ [LIST]: () => list }, calls);
+    await paste(KEY);
+    await until(() => !button().disabled, 'Save key, ready');
+    list = loginList(answered('A local model has no quota and no bill.'));
+    await save();
+    await until(() => c.querySelector('[data-login-key-saved]') !== null, 'the answer');
+    expect(c.querySelector('[data-login-key-saved]')?.textContent).toBe(
+      'It is no longer sure that the provider refuses GLM_WORK, so the key you typed was not saved. Open this page again in a moment.',
+    );
+    expect(posts(calls)).toEqual([]);
+    expect(c.innerHTML).not.toContain(KEY);
+    await view.unmount();
+  });
+
+  it('offers no box when the login has two keys: nobody said which one was refused', async () => {
+    const one = answered(QUOTA_KEY_REFUSED_NOTE);
+    const second = { name: 'SECOND', kind: 'secret' as const, secrets: ['SECOND_KEY'], set: true };
+    const { variables, ...rest } = environment([]);
+    const { view, c } = await page({
+      [LIST]: loginList({ ...one, environment: { ...rest, variables: [...variables, second] } }),
+    });
+    expect(c.querySelector('[data-login-missing-key]')).toBeNull();
+    expect(c.querySelector('[data-login-status]')?.textContent).toContain(
+      'Change the right one in Settings › Secrets.',
+    );
+    await view.unmount();
+  });
+
+  it('stands on the list with Change key, which opens the box', async () => {
+    const view = await mount(
+      <SignInsTab client={scripted({ [LIST]: loginList(answered(QUOTA_KEY_REFUSED_NOTE)) })} now={() => NOW} />,
+    );
+    const c = view.container;
+    await until(() => c.querySelector('[data-login-row="glm-env"]') !== null, 'the row');
+    expect(c.querySelector('[data-login-row="glm-env"]')?.textContent).toContain('Key refused');
+    const change = must(c.querySelector<HTMLButtonElement>('[data-login-card-add-key="glm-env"]'), 'Change key');
+    expect(change.textContent).toBe('Change key');
+    await interact(() => change.click());
+    expect(c.querySelector('[data-login-missing-key="GLM_WORK"]')).not.toBeNull();
+    await view.unmount();
+  });
+
+  it('stays Ready when the provider only did not answer', async () => {
+    const { view, c } = await page({
+      [LIST]: loginList(answered('The provider’s quota endpoint did not answer, so its quota could not be read.')),
+    });
+    expect(c.querySelector('[data-login-status]')?.textContent).toContain('Ready');
+    expect(c.querySelector('[data-login-missing-key]')).toBeNull();
+    await view.unmount();
+  });
+});
 
 describe('a login whose key is missing', () => {
   it('asks for the key by the name the login uses, files it in the Vault alone, and is ready after', async () => {
@@ -141,6 +248,25 @@ describe('a login whose key is missing', () => {
     await save();
     await until(() => c.querySelector('[data-login-key-saved]') !== null, 'the answer');
     expect(posts(calls).map(call => call.body)).toEqual([{ name: 'GLM_WORK', value: KEY, onlyNew: true }]);
+    await view.unmount();
+  });
+
+  it('says in plain words that the machine is older than the app, when it does not know the save', async () => {
+    const { view, c, paste, button, save } = await page({
+      [LIST]: loginList(glm(['GLM_WORK'])),
+      [HELD]: held(),
+      [FILE]: () => {
+        const message = 'the request body is invalid — body: Unrecognized key: "onlyNew"';
+        throw Object.assign(new Error('x'), { status: 400, code: 'invalid_request', message });
+      },
+    });
+    await paste(KEY);
+    await until(() => !button().disabled, 'Save key, ready');
+    await save();
+    await until(() => c.querySelector('[data-change-refusal]') !== null, 'the refusal');
+    expect(c.querySelector('[data-change-refusal]')?.textContent).toBe(
+      'Ferretry on this machine is older than this app, so the key was not saved. Update it there, or add the key as GLM_WORK in Settings › Secrets.',
+    );
     await view.unmount();
   });
 
@@ -252,7 +378,11 @@ describe('a login whose key is missing', () => {
       [HELD]: held(),
       [FILE]: (call: Call) => {
         if ((call.body as { name: string }).name === 'GLM_WORK') return {};
-        throw Object.assign(new Error('x'), { status: 400, code: 'bad', message: 'The body is not understood' });
+        throw Object.assign(new Error('x'), {
+          status: 400,
+          code: 'invalid_request',
+          message: 'The body is not understood',
+        });
       },
     });
     const send = async (name: string) => {

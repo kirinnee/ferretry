@@ -730,7 +730,11 @@ export default implementDaemon(manifest, {
         },
       },
       subscribers: {
-        'logins.changed': () => inner.invalidate(),
+        'logins.changed': () => {
+          inner.invalidate();
+          quota.keysChanged();
+        },
+        'vault.secrets-changed': () => quota.keysChanged(),
         // A ferret stopped while idle starts no `turn.ended`, so the index would wait for the 15 minute backstop to take its row: its
         // end is the signal. A revive (state not stopped, row held) is owed a pass too, to drop the old row.
         'ferrets.changed': change => ingestion.ferretChanged(change.ferret, change.state === 'stopped'),

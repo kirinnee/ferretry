@@ -10,7 +10,7 @@
  */
 
 import { SecretListSchema } from '@ferretry/core-vault/contract';
-import { type LoginsClient, refusalCode } from './client.ts';
+import { type LoginsClient, refusalCode, refusalSentence } from './client.ts';
 
 const PUT_ROUTE = 'POST /v1/secrets' as const;
 const LIST_ROUTE = 'GET /v1/secrets' as const;
@@ -20,6 +20,19 @@ class SecretStoreUnreadable extends Error {
   constructor(diagnosis: string | undefined) {
     super(
       `The secret store on this machine cannot be read, so nothing was saved.${diagnosis === undefined ? '' : ` ${diagnosis}`}`,
+    );
+  }
+}
+
+/**
+ * A daemon older than this app refuses a save that says "only if there is none": it does not know the words. Settings › Secrets
+ * saves without them, so it works there. Any other refused body keeps the daemon's own reason.
+ */
+export class SecretStoreOutdated extends Error {
+  override readonly name = 'SecretStoreOutdated';
+  constructor(name: string) {
+    super(
+      `Ferretry on this machine is older than this app, so the key was not saved. Update it there, or add the key as ${name} in Settings › Secrets.`,
     );
   }
 }
@@ -51,6 +64,12 @@ export async function saveSecret(
     return 'saved';
   } catch (error) {
     if (!replace && refusalCode(error) === 'secret_exists') return 'exists';
+    if (
+      !replace &&
+      refusalCode(error) === 'invalid_request' &&
+      refusalSentence(error).includes('Unrecognized key: "onlyNew"')
+    )
+      throw new SecretStoreOutdated(name);
     throw error;
   }
 }

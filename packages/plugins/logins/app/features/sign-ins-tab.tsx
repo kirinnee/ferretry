@@ -12,7 +12,7 @@ import { Loading } from '@ferretry/app/ui';
 import { daemonOfClient, PanelSlot, useSlotHasUsablePanels } from '@ferretry/app';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useState } from 'react';
-import { LOGIN_METER_SLOT, type LoginView, WORKS_WITH_SLOT } from '../../contract/index.ts';
+import { keyRefused, LOGIN_METER_SLOT, type LoginView, WORKS_WITH_SLOT } from '../../contract/index.ts';
 import { renewalWords } from '../../contract/renewal-words.ts';
 import { AccountStatus, ProviderQuota } from '../components/account-status.tsx';
 import { harnessName } from '../../contract/harness-words.ts';
@@ -27,6 +27,8 @@ import {
   loginTitles,
   loginUse,
   plural,
+  refusedKey,
+  shownStatus,
   signedInSentence,
   slotBadge,
   type UsageBar,
@@ -153,12 +155,13 @@ function Quota({
   readonly daemon: string | undefined;
   readonly machineName: string;
 }) {
-  const quota =
-    login.usage.provider !== undefined ? (
-      <ProviderQuota reading={login.usage.provider} now={now} />
-    ) : login.status.word === 'ready' ? (
-      <UsageBars login={login} now={now} />
-    ) : null;
+  // A refused key is what the login's status says already; the same words again would be noise.
+  const said = keyRefused(login) && login.usage.provider?.via === 'unknown';
+  const quota = said ? null : login.usage.provider !== undefined ? (
+    <ProviderQuota reading={login.usage.provider} now={now} />
+  ) : login.status.word === 'ready' ? (
+    <UsageBars login={login} now={now} />
+  ) : null;
   return (
     <div className="flex min-w-0 max-w-xl flex-col gap-2">
       {quota}
@@ -242,7 +245,8 @@ function LoginPage({ login, name, machineName, client, reload, onBack, now, cloc
   const [notice, setNotice] = useState<string | null>(null);
   const [signedInFor, setSignedInFor] = useState<readonly string[] | null>(null);
   const [checking, setChecking] = useState(false);
-  const word = checking ? 'checking' : login.status.word;
+  const status = shownStatus(login);
+  const word = checking ? 'checking' : status.word;
   const needsSignIn = login.status.word === 'needs_sign_in';
   // An Ollama login lists what Ollama has installed: read once when its page opens, then on Check again.
   const ollama = login.environment?.preset?.id === OLLAMA_PRESET_ID;
@@ -294,7 +298,7 @@ function LoginPage({ login, name, machineName, client, reload, onBack, now, cloc
         <AccountStatus
           word={word}
           showLabel
-          {...(checking ? {} : { label: login.status.label })}
+          {...(checking ? {} : { label: status.label })}
           className="text-row font-semibold text-fg"
         />
         <p className="m-0 text-cell leading-base text-muted">
@@ -308,6 +312,11 @@ function LoginPage({ login, name, machineName, client, reload, onBack, now, cloc
         {login.environment === undefined ? null : (
           <MissingKeyForms
             environment={login.environment}
+            refused={refusedKey(login)}
+            stillRefused={async name => {
+              const now = (await readLogins(client)).logins.find(each => each.id === login.id);
+              return now !== undefined && refusedKey(now) === name;
+            }}
             client={client}
             machineName={machineName}
             authority={changes.authority}
@@ -469,6 +478,8 @@ function LoginRow({
 }) {
   const [refused, setRefused] = useState<string | null>(null);
   const refusal = authorityRefusal(changes);
+  const status = shownStatus(login);
+  const isRefused = keyRefused(login);
   const signedOut = login.status.word === 'needs_sign_in';
   const canSignIn = signedOut && login.signIn.available;
   return (
@@ -481,7 +492,7 @@ function LoginRow({
           data-login-row={login.id}
           onClick={onOpen}
         >
-          <AccountStatus word={login.status.word} label={login.status.label} className="mt-1" />
+          <AccountStatus {...status} className="mt-1" />
           <span className="flex min-w-0 flex-1 flex-col gap-1">
             <span className="block min-h-9 break-words pr-40 text-row font-semibold text-fg" data-login-name="">
               {name}
@@ -489,7 +500,7 @@ function LoginRow({
             <LoginIds login={login} />
             <LoginBadges login={login} card />
             <span className="text-cell text-muted">
-              {login.status.label} · {loginUse(login, name)}
+              {status.label} · {loginUse(login, name)}
             </span>
             {signedOut && !login.signIn.available ? (
               <span className="text-meta text-warn" data-login-card-why="">
@@ -604,15 +615,15 @@ function LoginRow({
               Sign in
             </Button>
           ) : null}
-          {(login.environment?.missingSecrets.length ?? 0) > 0 ? (
+          {isRefused || (login.environment?.missingSecrets.length ?? 0) > 0 ? (
             <Button
               type="button"
               variant="primary"
               data-login-card-add-key={login.id}
-              aria-label={`Add the key of ${name}`}
+              aria-label={`${isRefused ? 'Change' : 'Add'} the key of ${name}`}
               onClick={onOpen}
             >
-              Add key
+              {isRefused ? 'Change key' : 'Add key'}
             </Button>
           ) : null}
         </div>

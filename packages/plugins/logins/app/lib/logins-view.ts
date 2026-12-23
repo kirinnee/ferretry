@@ -14,7 +14,14 @@
 
 import type { HarnessKey } from '@ferretry/core-ferrets/contract';
 import { harnessCommandWord, harnessName, harnessWords, supportedHarnessKeys } from '../../contract/harness-words.ts';
-import { chipNames, type LoginList, type LoginUsageWindow, type LoginView } from '../../contract/index.ts';
+import {
+  chipNames,
+  keyRefused,
+  type LoginList,
+  type LoginStatusWord,
+  type LoginUsageWindow,
+  type LoginView,
+} from '../../contract/index.ts';
 import { timeUntil } from './harness-login-model.ts';
 
 export type HarnessKind = HarnessKey;
@@ -110,8 +117,30 @@ export const loginUse = (login: LoginView, title?: string): string => {
 export const slotBadge = (login: LoginView): string | null =>
   login.clonedFrom === undefined ? null : `Copied slot from ${login.clonedFrom}`;
 
+/** The mark and word a login is drawn with: its status, or "Key refused" when its provider said no to the stored key. */
+export const shownStatus = (login: LoginView): { readonly word: LoginStatusWord; readonly label: string } =>
+  keyRefused(login)
+    ? { word: 'needs_sign_in', label: 'Key refused' }
+    : { word: login.status.word, label: login.status.label };
+
+/**
+ * The NAME of the secret the provider refused, when it can only be one: the login names exactly one and holds no other key. A
+ * refusal does not say which key it was about, so with several nothing is offered for replacing: it could be a good one.
+ */
+export const refusedKey = (login: LoginView): string | null => {
+  const { variables = [], missingSecrets = [] } = login.environment ?? {};
+  const names = new Set(variables.flatMap(variable => (variable.kind === 'secret' ? variable.secrets : [])));
+  const [name] = names;
+  const sure = names.size === 1 && missingSecrets.length === 0 && variables.every(({ kind }) => kind !== 'hidden');
+  return keyRefused(login) && sure && name !== undefined ? name : null;
+};
+
 /** The sentence under the status on a login's page. */
 export const loginExplanation = (login: LoginView): string => {
+  if (keyRefused(login))
+    return refusedKey(login) === null
+      ? 'The provider refused a key of this login when asked for its usage. Change the right one in Settings › Secrets.'
+      : 'The provider refused this key when asked for its usage. Paste a new one.';
   const missing = login.environment?.missingSecrets.length ?? 0;
   if (missing > 0)
     return missing === 1 ? 'Its key is not on this machine yet.' : 'Its keys are not on this machine yet.';
@@ -172,7 +201,8 @@ export interface LoginGroup {
 }
 
 /** A login waiting for the person: signed out, and not one they switched off themselves. */
-const waits = (login: LoginView): boolean => login.status.word === 'needs_sign_in' && login.disabled === undefined;
+const waits = (login: LoginView): boolean =>
+  (login.status.word === 'needs_sign_in' || keyRefused(login)) && login.disabled === undefined;
 
 /** A login that is a key: what it waits for is the key, there is nothing to sign in to. */
 const isKey = (login: LoginView): boolean => login.store === 'environment';
