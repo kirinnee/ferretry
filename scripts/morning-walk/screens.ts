@@ -2205,6 +2205,90 @@ async function s28(rig: Rig, w: World): Promise<void> {
       await sleep(30_000); // the pack scene leaves the lead working: let it go idle
       const rnd = (lo: number, hi: number): number => lo + Math.floor(Math.random() * (hi - lo + 1));
       for (const series of BOX_ORDER) {
+        if (/^G[12]S?$/u.test(series)) {
+          // (G) TWO SENDS WITHIN ONE SECOND: 'yes! NN' Enter, then 'go on NN' (half of them beginning with the SAME letters) Enter; the box read every 100 ms for 2 s after the second Enter
+          const slow = series.endsWith('S');
+          const twoG = series.startsWith('G2');
+          const pagesG = twoG ? [w.desk, w.phone] : [w.desk];
+          await go(w.desk, m, chatPath(lead), 3500);
+          if (twoG) await go(w.phone, m, chatPath(lead), 3500);
+          if (slow) {
+            // a slow line: every request of the pages delayed by 1.5 s (Chrome's own throttling; whether it reaches the daemon session is NOT proved)
+            for (const p of pagesG) {
+              const cdp = await p.page.context().newCDPSession(p.page);
+              await cdp.send('Network.enable');
+              await cdp.send('Network.emulateNetworkConditions', {
+                offline: false,
+                latency: 1500,
+                downloadThroughput: -1,
+                uploadThroughput: -1,
+              });
+            }
+          }
+          const nG = Number(process.env.MW_S28_NG ?? (slow ? '10' : '40'));
+          const beforeG = recorded().length;
+          let back = 0;
+          let backOther = 0;
+          const oddG: string[] = [];
+          const sentG: { first: string; second: string }[] = [];
+          for (let n = 1; n <= nG; n += 1) {
+            const first = `yes! ${series} ${String(n).padStart(2, '0')}`;
+            const second =
+              n % 2 === 0
+                ? `yes go on ${series} ${String(n).padStart(2, '0')}`
+                : `go on ${series} ${String(n).padStart(2, '0')}`;
+            sentG.push({ first, second });
+            await boxClick(w.desk);
+            await w.desk.page.keyboard.type(first);
+            await w.desk.page.keyboard.press('Enter');
+            await sleep(rnd(100, 400));
+            await w.desk.page.keyboard.type(second);
+            await w.desk.page.keyboard.press('Enter');
+            let seenHere = '';
+            let seenOther = '';
+            const t0 = Date.now();
+            while (Date.now() - t0 < 2000) {
+              await sleep(100);
+              const mine = (await boxWords(w.desk)).trim();
+              if (mine !== '') seenHere = mine;
+              if (twoG) {
+                const other = (await boxWords(w.phone)).trim();
+                if (other !== '') seenOther = other;
+              }
+            }
+            if (seenHere !== '') back += 1;
+            if (seenOther !== '') backOther += 1;
+            if ((seenHere !== '' || seenOther !== '') && oddG.length < 8)
+              oddG.push(
+                `#${String(n)} after "${second}": typing page box "${seenHere.slice(0, 40)}"${twoG ? `, other page box "${seenOther.slice(0, 40)}"` : ''}`,
+              );
+            for (const p of pagesG) {
+              await boxClick(p);
+              await p.page.keyboard.press('Control+A');
+              await p.page.keyboard.press('Delete');
+            }
+            await sleep(1500);
+          }
+          await sleep(slow ? 8000 : 4000);
+          const rowsG = recorded().slice(beforeG);
+          let onceG = 0;
+          let inOrder = 0;
+          const oddRec: string[] = [];
+          for (const { first, second } of sentG) {
+            const fi = rowsG.map((r, i) => (r.message.trim() === first ? i : -1)).filter(i => i >= 0);
+            const se = rowsG.map((r, i) => (r.message.trim() === second ? i : -1)).filter(i => i >= 0);
+            if (fi.length === 1 && se.length === 1) {
+              onceG += 1;
+              if ((fi[0] ?? 0) < (se[0] ?? 0)) inOrder += 1;
+              else if (oddRec.length < 5) oddRec.push(`"${first}" after "${second}"`);
+            } else if (oddRec.length < 5)
+              oddRec.push(`"${first}" x${String(fi.length)}, "${second}" x${String(se.length)}`);
+          }
+          const lineG = `S28 series ${series} (${twoG ? 'two pages' : 'one page'}${slow ? ', SLOW line (Chrome latency 1.5 s on every page request; reach to the daemon session not proved)' : ''}; two sends within one second: first words, Enter, second words, Enter; second words begin with the SAME letters in half of the rounds; ${String(nG)} rounds): box NOT empty 2 s after the second Enter (typing page): ${String(back)}${twoG ? `, other page: ${String(backOther)}` : ''}; both messages recorded once and whole: ${String(onceG)} of ${String(nG)}; in order: ${String(inOrder)} of ${String(nG)}${oddG.length > 0 ? `; first hits: ${oddG.join(' // ')}` : ''}${oddRec.length > 0 ? `; record odd: ${oddRec.join(' // ')}` : ''}`;
+          if (back > 0 || backOther > 0 || onceG < nG || inOrder < nG) api.broken(lineG);
+          else api.seen(lineG);
+          continue;
+        }
         if (/^E[1-5]$/u.test(series)) {
           // E1 same first letter, no pause · E2 the same on two pages · E3 ANOTHER first and last letter · E4 same first letter, 200 ms then human keys · E5 same first letter, 150 ms then fast keys
           const cfg = {
