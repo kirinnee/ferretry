@@ -5462,6 +5462,242 @@ async function s43(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S44 TRAIN D D7 (everlee's list): Sort quickly half-way held, Later with Change/Undo, the end; item pages with options, the "More" menu, a notice; a form with one field empty; a row with back-ticks; first page; settings ─────
+async function s44(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S44',
+    'TRAIN D D7: Sort quickly (rest, half-way left, half-way right, Later with Change/Undo, the end), item pages (options with meanings, More menu, a notice), a form with one field empty before and after sending, a row with back-ticks, first page, settings of the swipes',
+    async api => {
+      api.seen(STAND_IN);
+      const sha = (process.env.MW_SHA10 ?? 'unknownsha').slice(0, 10);
+      const dir = join(process.env.MW_OUT ?? '.', 'pictures');
+      mkdirSync(dir, { recursive: true });
+      const { m } = w;
+      if (!(await pack(rig, w)) || w.helperA === undefined) {
+        api.notSeen('NOT TESTED: no ferret to ask from');
+        return;
+      }
+      const helperA = w.helperA;
+      const snap = async (p: Phone, scene: string, dark: boolean, full = false): Promise<void> => {
+        const width = p.tag.includes('1280') ? '1280' : '390';
+        const file = join(dir, `${sha}-D7-${scene}-${width}${dark ? '-dark' : ''}.jpg`);
+        await p.page.screenshot({ path: file, type: 'jpeg', quality: 90, fullPage: full }).catch(() => undefined);
+        rig.log(`picture ${file}`);
+        api.picture(file);
+      };
+      const bodyOf = async (p: Phone, n = 360): Promise<string> =>
+        flat(
+          await p.page
+            .locator('body')
+            .innerText()
+            .catch(() => ''),
+        ).slice(0, n);
+      const add = async (title: string, extra: string[]): Promise<void> => {
+        const r = await rig.fy(m, [
+          'agenda',
+          'add',
+          '--title',
+          title,
+          '--session',
+          helperA,
+          '--premise',
+          'made up for the walk',
+          '--context',
+          'nothing real, a made-up fact',
+          ...extra,
+        ]);
+        rig.log(`agenda add "${title}": exit ${String(r.code)} ${flat(r.out + r.err).slice(0, 160)}`);
+      };
+      await add('Walk question', ['--kind', 'yesno', '--ask', 'Should the walk go on?']);
+      await add('Walk choice', [
+        '--kind',
+        'choice',
+        '--ask',
+        'Which of the three made-up colours?',
+        '-o',
+        'Blue: calm and easy on the eye, the one most people pick',
+        '-o',
+        'Green: fresh, but harder to read in sunlight',
+        '-o',
+        'Red: loud, for warnings only',
+        '--option-detail',
+        'Blue=Reads best on every screen and in the dark.',
+        '--recommend',
+        'Blue',
+        '--recommend-why',
+        'it reads best',
+      ]);
+      await add('Walk form', [
+        '--kind',
+        'form',
+        '--ask',
+        'Two small made-up questions',
+        '--field',
+        'colour|one|Which colour?|Blue|Green|Red',
+        '--field',
+        'note|text|Anything to add?',
+      ]);
+      await add('Walk code line', [
+        '--kind',
+        'yesno',
+        '--ask',
+        'Should `bun test` run before `git push origin main` in this made-up repo?',
+      ]);
+      await add('Walk notice', [
+        '--kind',
+        'info',
+        '--ask',
+        'Nothing to do: a made-up notice that only says things went well.',
+      ]);
+      await sleep(6000);
+      for (const look of [null, LOOKS[0]] as const) {
+        const dark = look !== null;
+        for (const p of [w.phone, w.desk]) {
+          const tag = `${p.tag}${dark ? ' dark' : ''}`;
+          await setLook(p, look);
+          // the list with a back-tick row
+          await go(p, m, 'agenda', 4500);
+          api.seen(`[${tag}] the Inbox: ${await bodyOf(p, 420)}`);
+          await snap(p, 'list-with-backticks', dark);
+          // 1. SORT QUICKLY
+          const sort = p.page.locator('[data-sort-quickly]').first();
+          if ((await sort.count().catch(() => 0)) === 0) {
+            api.broken(`[${tag}] no "Sort quickly" button with five open items`);
+          } else {
+            await sort.click({ timeout: 3000 }).catch(() => undefined);
+            await sleep(2500);
+            api.seen(`[${tag}] first card at rest: ${await bodyOf(p, 300)}`);
+            await snap(p, 'sort-1-rest', dark);
+            const box = await p.page
+              .locator('main, [role="main"], body')
+              .first()
+              .boundingBox()
+              .catch(() => null);
+            const cx = (box?.x ?? 0) + (box?.width ?? 390) / 2;
+            const cy = (box?.y ?? 0) + Math.min(420, (box?.height ?? 800) / 2);
+            const drag = async (dx: number, hold: string | null, release: boolean): Promise<void> => {
+              await p.page.mouse.move(cx, cy);
+              await p.page.mouse.down();
+              await p.page.mouse.move(cx + dx / 2, cy, { steps: 10 });
+              await p.page.mouse.move(cx + dx, cy, { steps: 8 });
+              await sleep(500);
+              if (hold !== null) {
+                api.seen(`[${tag}] held ${hold}: ${await bodyOf(p, 300)}`);
+                await snap(p, hold, dark);
+              }
+              if (release) await p.page.mouse.up();
+            };
+            await drag(-70, 'sort-2-half-left-held', false);
+            await p.page.mouse.move(cx, cy, { steps: 8 }); // back to the middle: no swipe done
+            await p.page.mouse.up();
+            await sleep(1200);
+            api.seen(`[${tag}] after letting go in the middle: ${await bodyOf(p, 220)}`);
+            await drag(70, 'sort-3-half-right-held', false);
+            await p.page.mouse.move(cx, cy, { steps: 8 });
+            await p.page.mouse.up();
+            await sleep(1200);
+            await drag(150, null, true);
+            await sleep(1800);
+            api.seen(`[${tag}] after the right swipe (Later, Change, Undo): ${await bodyOf(p, 300)}`);
+            await snap(p, 'sort-4-later-change-undo', dark);
+            // to the end: swipe left until "All sorted"
+            for (let i = 0; i < 8; i += 1) {
+              if (/all sorted/iu.test(await bodyOf(p, 800))) break;
+              await drag(-150, null, true);
+              await sleep(1500);
+            }
+            api.seen(`[${tag}] the end: ${await bodyOf(p, 260)}`);
+            await snap(p, 'sort-5-end', dark);
+            await p.page.keyboard.press('Escape').catch(() => undefined);
+            await sleep(700);
+          }
+          // 2. ITEM PAGES: a question with options that have meanings, the More menu, a notice
+          for (const [name, re, scene] of [
+            ['choice', /Which of the three made-up colours|Walk choice/u, 'item-options'],
+            ['notice', /made-up notice that only says|Walk notice/u, 'item-notice'],
+          ] as const) {
+            await go(p, m, 'agenda', 4000);
+            const row = p.page.getByText(re).first();
+            if ((await row.count().catch(() => 0)) === 0) {
+              api.notSeen(`[${tag}] the ${name} item was not on the list`);
+              continue;
+            }
+            await row.click({ timeout: 3000 }).catch(() => undefined);
+            await sleep(2500);
+            api.seen(`[${tag}] the ${name} item page: ${await bodyOf(p, 420)}`);
+            await snap(p, scene, dark);
+            if (name === 'choice') {
+              await p.page
+                .getByRole('button', { name: 'More' })
+                .first()
+                .click({ timeout: 2500 })
+                .catch(() => undefined);
+              await sleep(900);
+              api.seen(`[${tag}] the More menu: ${await bodyOf(p, 300)}`);
+              await snap(p, 'item-more-menu', dark);
+              await p.page.keyboard.press('Escape').catch(() => undefined);
+            }
+          }
+          // 3. THE FORM: one field empty, before sending and after
+          if (!dark) {
+            await go(p, m, 'agenda', 4000);
+            const row = p.page.getByText(/Two small made-up questions|Walk form/u).first();
+            if ((await row.count().catch(() => 0)) > 0) {
+              await row.click({ timeout: 3000 }).catch(() => undefined);
+              await sleep(2500);
+              await snap(p, 'form-before', dark);
+              await p.page
+                .getByText(/^Blue/u)
+                .first()
+                .click({ timeout: 2500 })
+                .catch(() => undefined);
+              await sleep(700);
+              api.seen(`[${tag}] the form, one field filled, the note empty: ${await bodyOf(p, 380)}`);
+              await snap(p, 'form-filled-one', dark);
+              await p.page
+                .getByRole('button', { name: /^(send|answer|submit|done|send answer)/iu })
+                .first()
+                .click({ timeout: 2500 })
+                .catch(() => undefined);
+              await sleep(2500);
+              api.seen(`[${tag}] after sending: ${await bodyOf(p, 380)}`);
+              await snap(p, 'form-after', dark);
+            } else api.notSeen(`[${tag}] the form item was not on the list`);
+          }
+          // 8. THE FIRST PAGE (the processor above 100% on a loaded server shows the word 'full' where 4630 has it)
+          if (!dark) {
+            await p.page.goto(`${APP}/d/${m.daemonId}/`, { waitUntil: 'domcontentloaded' }).catch(() => undefined);
+            await sleep(5000);
+            await dismissNotNow(p);
+            api.seen(`[${tag}] first page: ${await bodyOf(p, 520)}`);
+            await snap(p, 'first-page', dark, true);
+          }
+        }
+      }
+      // 7. THE SETTINGS OF THE SWIPES
+      for (const look of [null, LOOKS[0]] as const) {
+        const dark = look !== null;
+        for (const p of [w.phone, w.desk]) {
+          if (dark && p.tag.includes('1280')) continue;
+          await setLook(p, look);
+          await go(p, m, 'settings', 4500);
+          const line = p.page.getByText(/In Sort quickly, show Skip and Later as/u).first();
+          if ((await line.count().catch(() => 0)) > 0) {
+            await line.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => undefined);
+            await sleep(800);
+            await snap(p, 'settings-swipes', dark);
+          } else api.notSeen(`[${p.tag}${dark ? ' dark' : ''}] the settings line for Sort quickly was not on Settings`);
+        }
+      }
+      api.notSeen(
+        'NOT RUN here: a held change (needs a loosening edit of a config file held for the owner) and a repo\'s commands row ("Review") (needs a project with commands)',
+      );
+      await setLook(w.phone, null);
+      await setLook(w.desk, null);
+    },
+  );
+}
+
 async function s27(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S27',
@@ -5885,6 +6121,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S41')) await s41(rig, w);
     if (only?.includes('S42')) await s42(rig, w);
     if (only?.includes('S43')) await s43(rig, w);
+    if (only?.includes('S44')) await s44(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
     if (only?.includes('S33')) await s33(rig, w);
@@ -5923,6 +6160,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S41')) await s41(rig, w);
     if (only?.includes('S42')) await s42(rig, w);
     if (only?.includes('S43')) await s43(rig, w);
+    if (only?.includes('S44')) await s44(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
     if (only?.includes('S33')) await s33(rig, w);
