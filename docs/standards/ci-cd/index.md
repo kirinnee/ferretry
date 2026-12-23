@@ -273,7 +273,7 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   (2026-12-22, `stuck-ladder.test.ts` took 33 s beside others):** a file over its line in a real run is run ONCE MORE ALONE by `slow-files.ts junit` itself (the same sealed
   command as its group, its tier's config, no `--coverage`, its report under the temporary directory, never where a ledger or the guarantee proof reads), after
   every other test of that caller has ended, and only that number judges it: still over = red with both numbers; under = a warning with both numbers and a line
-  in the step summary; a second run that is red, killed or leaves no report = red; more than 3 files over their line in one run = red with no second run. The 30 s,
+  in the step summary; a second run that is red, killed or leaves no report = red (an integration file gets the pinned Chrome on `PATH` and one warm start first, like its shard; a file that needs more than that fails its second run, red as it was before, not worse); more than 3 files over their line in one run = red with no second run. The 30 s,
   the list and the 1.5x headroom are unchanged, and `slow-files.ts check` (the table) stays exact. (2) **no group over 780 s**
   (`group-files.sh`, `test-seconds.ts budget <tier>`). (3) **no segment over its minutes** (`scripts/ci/segment-budget.ts`, budgets in `config/ci-budget.json`):
   a segment's predicted time is its slowest job (the job's groups fitted longest-first onto the runner's slots, plus the setup seconds); the total is the slowest

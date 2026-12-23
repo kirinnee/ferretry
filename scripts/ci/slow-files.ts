@@ -205,9 +205,15 @@ export const runAlone = async (file: string): Promise<Alone> => {
       const pinned = Bun.spawnSync(['bun', 'scripts/ci/pin-chrome.ts'], { stdout: 'pipe', stderr: 'ignore' });
       const dirOfChrome = pinned.exitCode === 0 ? pinned.stdout.toString().trim() : '';
       if (dirOfChrome !== '') path = `${dirOfChrome}:${path}`;
+      // The same one warm start the shards pay before any test's clock starts (a cold first Chrome is the slow part of a second run too).
+      Bun.spawnSync(['./scripts/ci/warm-chrome.sh'], {
+        env: { ...process.env, PATH: path },
+        stdout: 'ignore',
+        stderr: 'ignore',
+      });
     }
     const child = Bun.spawnSync(plan.argv, {
-      env: { ...process.env, ...plan.env, PATH: path },
+      env: { ...process.env, ...plan.env, PATH: path, ...(tierOf(file) === 'int' ? { FY_CI_CHROME_WARM: '1' } : {}) },
       stdout: 'pipe',
       stderr: 'pipe',
       timeout: RERUN_TIMEOUT_MS,
