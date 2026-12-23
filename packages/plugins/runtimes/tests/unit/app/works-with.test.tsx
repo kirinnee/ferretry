@@ -24,9 +24,10 @@ describe('worksWithWords', () => {
     expect(worksWithWords(both, [])).toBe('Claude Code and Codex');
   });
 
-  it('puts the tools installed on this machine first, and says them as the machine labels them', () => {
+  it('names only the tools on this machine, as the machine labels them; with none here, what the login needs', () => {
     const tools = [tool('claude-code', 'Claude Code CLI', false), tool('codex', 'Codex CLI', true)];
-    expect(worksWithWords(both, tools)).toBe('Codex CLI and Claude Code CLI');
+    expect(worksWithWords(both, tools)).toBe('Codex CLI');
+    expect(worksWithWords(both, [tool('codex', 'Codex CLI', false)])).toBe('Claude Code and Codex CLI');
   });
 
   it('names three, then counts the rest, but never hides a single one behind "1 more"', () => {
@@ -40,7 +41,7 @@ describe('worksWithWords', () => {
 });
 
 describe('the works-with panel', () => {
-  it('draws nothing until the machine has answered, then the line with the installed tool first', async () => {
+  it('draws nothing until the machine has answered, then the line with the installed tool', async () => {
     let release: () => void = () => undefined;
     const gate = new Promise<void>(resolve => {
       release = resolve;
@@ -52,7 +53,7 @@ describe('the works-with panel', () => {
     expect(view.words()).toBeUndefined();
     release();
     await settle();
-    expect(view.words()).toBe('Works with: Codex and Claude Code');
+    expect(view.words()).toBe('Works with: Codex');
     await view.unmount();
   });
 

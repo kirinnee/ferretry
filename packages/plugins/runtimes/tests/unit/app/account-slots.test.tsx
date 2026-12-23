@@ -132,7 +132,7 @@ describe('the new-ferret account slot, Usage on', () => {
     expect(claude.textContent).toContain('Claude Code');
     expect(claude.textContent).toContain('5 h 58% left');
     // More than a quarter is left, so it does not say when it is full again.
-    expect(claude.textContent).not.toContain('full in');
+    expect(claude.textContent).not.toContain('refills in');
     const codex = must(
       tiles.find(tile => tile.dataset.runtimeTile === 'codex-b'),
       'codex',

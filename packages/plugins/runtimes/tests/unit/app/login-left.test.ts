@@ -12,28 +12,28 @@ const row = (fields: Partial<UsageAccountView>): UsageAccountView => ({ agent: '
 
 describe('fullAgain: when a window is full again', () => {
   it('says minutes under an hour, and never "0 min"', () => {
-    expect(fullAgain(NOW + 40 * MINUTE, NOW)).toBe('full in 40 min');
-    expect(fullAgain(NOW + 59 * MINUTE, NOW)).toBe('full in 59 min');
-    expect(fullAgain(NOW + 10_000, NOW)).toBe('full in 1 min');
-    expect(fullAgain(NOW - 5 * MINUTE, NOW), 'a time that has passed is the soonest there is').toBe('full in 1 min');
+    expect(fullAgain(NOW + 40 * MINUTE, NOW)).toBe('refills in 40 min');
+    expect(fullAgain(NOW + 59 * MINUTE, NOW)).toBe('refills in 59 min');
+    expect(fullAgain(NOW + 10_000, NOW)).toBe('refills in 1 min');
+    expect(fullAgain(NOW - 5 * MINUTE, NOW), 'a time that has passed is the soonest there is').toBe('refills in 1 min');
   });
 
   it('says hours, with the minutes left over only when there are some, inside the day', () => {
-    expect(fullAgain(NOW + 100 * MINUTE, NOW)).toBe('full in 1 h 40 min');
-    expect(fullAgain(NOW + 2 * HOUR, NOW)).toBe('full in 2 h');
-    expect(fullAgain(NOW + 23 * HOUR + 59 * MINUTE, NOW)).toBe('full in 23 h 59 min');
+    expect(fullAgain(NOW + 100 * MINUTE, NOW)).toBe('refills in 1 h 40 min');
+    expect(fullAgain(NOW + 2 * HOUR, NOW)).toBe('refills in 2 h');
+    expect(fullAgain(NOW + 23 * HOUR + 59 * MINUTE, NOW)).toBe('refills in 23 h 59 min');
   });
 
   it('says the weekday inside the coming week, and the date after it, in the zone it is given', () => {
     // 2026-12-22 is a Tuesday; three days on it is a Friday, and 8 days on is 30 Dec.
-    expect(fullAgain(NOW + 3 * DAY, NOW, 'UTC')).toBe('full Fri');
-    expect(fullAgain(NOW + 8 * DAY, NOW, 'UTC')).toBe('full Dec 30');
+    expect(fullAgain(NOW + 3 * DAY, NOW, 'UTC')).toBe('refills Fri');
+    expect(fullAgain(NOW + 8 * DAY, NOW, 'UTC')).toBe('refills Dec 30');
     // The same instant is the next day in a zone that is ahead of it.
-    expect(fullAgain(Date.parse('2026-12-25T23:30:00.000Z'), NOW, 'Asia/Singapore')).toBe('full Sat');
+    expect(fullAgain(Date.parse('2026-12-25T23:30:00.000Z'), NOW, 'Asia/Singapore')).toBe('refills Sat');
   });
 
   it('uses the reader’s own zone when none is given', () => {
-    expect(fullAgain(NOW + 3 * DAY, NOW)).toMatch(/^full (Thu|Fri|Sat)$/u);
+    expect(fullAgain(NOW + 3 * DAY, NOW)).toMatch(/^refills (Thu|Fri|Sat)$/u);
   });
 });
 
@@ -48,9 +48,9 @@ describe('loginLeft: what is left on a login', () => {
       }),
       NOW,
     );
-    expect(left.fiveHour).toEqual({ left: 62, resets: 'full in 1 h 40 min' });
+    expect(left.fiveHour).toEqual({ left: 62, resets: 'refills in 1 h 40 min' });
     expect(left.week?.left).toBe(17);
-    expect(left.week?.resets).toStartWith('full ');
+    expect(left.week?.resets).toStartWith('refills ');
     expect(left.note).toBeUndefined();
     expect(left.money).toBeUndefined();
   });
@@ -128,12 +128,14 @@ describe('tightestLeft: what is left as ONE number', () => {
   it('says when it is full again only once a quarter or less is left', () => {
     const resets = NOW + 2 * HOUR;
     expect(tightestLeft(row({ fiveHourPercent: 75, fiveHourResetAt: resets }), NOW)).toEqual({
-      fiveHour: { left: 25, resets: 'full in 2 h' },
+      fiveHour: { left: 25, resets: 'refills in 2 h' },
     });
     expect(tightestLeft(row({ fiveHourPercent: 74, fiveHourResetAt: resets }), NOW)).toEqual({
       fiveHour: { left: 26 },
     });
-    expect(tightestLeft(row({ weeklyPercent: 95, weeklyResetAt: NOW + 3 * DAY }), NOW).week?.resets).toMatch(/^full /u);
+    expect(tightestLeft(row({ weeklyPercent: 95, weeklyResetAt: NOW + 3 * DAY }), NOW).week?.resets).toMatch(
+      /^refills /u,
+    );
   });
 
   it('falls back to the money, and says nothing when nothing was measured', () => {

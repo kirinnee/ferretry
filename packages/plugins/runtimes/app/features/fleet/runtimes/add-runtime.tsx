@@ -133,16 +133,16 @@ export function AddRuntimeForm({
   const names = loginWords(runtimes, logins, true);
   const loginName = (item: PickableLogin): string => item.machine?.label ?? names.get(item.id)?.name ?? item.id;
 
-  // Only the harnesses that can use this login: the installed first, and the first of those this login has no runtime in is picked.
+  // Only the harnesses on this machine that can use this login: one nobody put here is not named (owner, 2026-12-22). With none of them
+  // here it says which it needs. The first of them this login has no runtime in is picked.
   const installed = (key: HarnessKind): boolean => harnessInstalled(machine, key);
   const usable = credential === undefined ? [] : credentialHarnesses(credential).filter(key => registered.has(key));
-  const harnesses = usable.toSorted((left, right) => Number(installed(right)) - Number(installed(left)));
+  const here = usable.filter(installed);
+  const harnesses = here.length === 0 ? usable : here;
   const onLogin = (key: HarnessKind, all: readonly RuntimeView[] = listed) =>
     all.find(item => item.credential.id === credential?.id && item.harness === key);
   const harness =
-    harnesses.find(key => key === draft.harness) ??
-    harnesses.find(key => installed(key) && onLogin(key) === undefined) ??
-    harnesses[0];
+    harnesses.find(key => key === draft.harness) ?? harnesses.find(key => onLogin(key) === undefined) ?? harnesses[0];
   const harnessLabel = (key: HarnessKind): string =>
     machine?.tools.find(tool => tool.harness === key)?.label ?? harnessName(key);
   const native = harness !== undefined && !HARNESSES.includes(harness);
@@ -252,7 +252,7 @@ export function AddRuntimeForm({
       credential: credential.id,
       profile: profileName,
       ...(plain ? { createPlainProfile: true as const } : {}),
-      ...(harnesses.length > 1 || native ? { harness } : {}),
+      ...(usable.length > 1 || native ? { harness } : {}),
       ...(model === undefined || model === startsOn ? {} : { model }),
       create: true,
       // Two runtimes on one login are two rows: nothing to ask.

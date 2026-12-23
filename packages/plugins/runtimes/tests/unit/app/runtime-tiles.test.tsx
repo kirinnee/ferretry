@@ -233,12 +233,12 @@ describe('the runtime tiles', () => {
     // The five hours leave 60 and the week 90: one number, 60, and no reset time while it is above a quarter.
     expect(tile(view, 'claude-a').textContent).toContain('5 h 60% left');
     expect(tile(view, 'claude-a').textContent).not.toContain('Week');
-    expect(tile(view, 'claude-a').textContent).not.toContain('full in');
+    expect(tile(view, 'claude-a').textContent).not.toContain('refills in');
     // The week is the tighter one here, and a quarter or less is left, so it says when it is full again.
     expect(tile(view, 'codex-c').textContent).toContain('Week 10% left');
-    expect(tile(view, 'codex-c').textContent).toMatch(/full /u);
+    expect(tile(view, 'codex-c').textContent).toMatch(/refills /u);
     expect(tile(view, 'claude-d').textContent).toContain('5 h 20% left');
-    expect(tile(view, 'claude-d').textContent).toContain('full in 1 h');
+    expect(tile(view, 'claude-d').textContent).toContain('refills in 1 h');
   });
 
   it('keep one Tab stop, and step over the greyed ones with the arrows, Home and End, wrapping at both ends', async () => {

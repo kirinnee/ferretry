@@ -292,11 +292,31 @@ describe('Add runtime: Login', () => {
     expect(text(view.container, '[data-add-runtime-login-sub]')).not.toContain('claude-personal');
   });
 
-  it('says on its tool’s radio when that tool is not installed here', async () => {
-    const view = await mountHost({ data: DUAL_DATA, machine: NOT_INSTALLED_CODEX });
+  it('names no tool that is not on this machine, and still says which one runs', async () => {
+    const calls: Call[] = [];
+    const view = await mountHost({
+      data: DUAL_DATA,
+      machine: NOT_INSTALLED_CODEX,
+      calls,
+      routes: STAGED_ROUTES(DUAL_DATA),
+    });
     await pickLogin(view.container, 'deepseek', DUAL_DATA);
+    expect(harnessesOf(view.container)).toEqual(['claude-code']);
+    expect(view.container.textContent).not.toContain('Codex');
+    await click(view.container, '[data-change-submit]');
+    await settle();
+    expect(proposed(calls)).toMatchObject([{ change: { credential: 'deepseek', harness: 'claude-code' } }]);
+  });
+
+  it('with none of a login’s tools here, says which it needs and that they are not installed', async () => {
+    const none = {
+      ...NOT_INSTALLED_CODEX,
+      tools: NOT_INSTALLED_CODEX.tools.map(tool => ({ ...tool, installed: false })),
+    };
+    const view = await mountHost({ data: DUAL_DATA, machine: none });
+    await pickLogin(view.container, 'deepseek', DUAL_DATA);
+    expect(harnessesOf(view.container)).toEqual(['claude-code', 'codex']);
     expect(text(view.container, '[data-add-runtime-harness="codex"]')).toContain('not installed');
-    expect(text(view.container, '[data-add-runtime-harness="claude-code"]')).not.toContain('not installed');
   });
 
   it('E12: with no logins it says so, offers to add one, and cannot be sent', async () => {
@@ -779,8 +799,8 @@ describe('Add runtime: a login that drives both CLIs', () => {
   const runsAt = (container: ParentNode): string | undefined =>
     harnessesOf(container).find(key => harnessRadio(container, key).checked);
 
-  it('is offered once, with a radio for each tool it drives, the one installed first', async () => {
-    const view = await mountHost({ data: DUAL_DATA, machine: NOT_INSTALLED_CODEX });
+  it('is offered once, with a radio for each tool it drives', async () => {
+    const view = await mountHost({ data: DUAL_DATA });
     expect(await loginsOf(view.container)).toEqual(['Claude · personal', 'API key']);
     await pickLogin(view.container, 'deepseek', DUAL_DATA);
     expect(harnessesOf(view.container)).toEqual(['claude-code', 'codex']);

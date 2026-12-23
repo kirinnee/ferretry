@@ -1,7 +1,7 @@
 /**
  * Logins' `logins.works-with` slot: the one line on a login's own page that says which harnesses can use it: "Works with: Claude Code,
- * OpenCode, Ferretry and 2 more", the ones on this machine first. It is said here and as the choice in Add runtime, and nowhere else: a
- * runtime has one harness.
+ * OpenCode, Ferretry and 2 more". Only those on this machine are named: one the person never put here is not (owner, 2026-12-22). With none
+ * of them here it names what the login needs. It is said here and as the choice in Add runtime, and nowhere else.
  */
 import { isWorksWithSlotProps } from '@ferretry/plugin-logins/contract';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
@@ -17,9 +17,10 @@ const NAMED = 3;
 
 export const worksWithWords = (harnesses: readonly string[], tools: readonly HarnessOnMachine[]): string => {
   const known = new Map<string, HarnessOnMachine>(tools.map(tool => [tool.harness, tool]));
-  const names = harnesses
-    .toSorted((a, b) => Number(known.get(b)?.installed ?? false) - Number(known.get(a)?.installed ?? false))
-    .map(harness => known.get(harness)?.label ?? harnessName(harness));
+  const here = harnesses.filter(harness => known.get(harness)?.installed === true);
+  const names = (here.length === 0 ? harnesses : here).map(
+    harness => known.get(harness)?.label ?? harnessName(harness),
+  );
   const rest = names.length - NAMED;
   // "and 1 more" is as long as the name it hides.
   if (rest > 1) return `${names.slice(0, NAMED).join(', ')} and ${String(rest)} more`;

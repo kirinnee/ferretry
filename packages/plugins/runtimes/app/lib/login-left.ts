@@ -13,18 +13,18 @@ export type LoginLeft = Pick<LoginUsageProps, 'fiveHour' | 'week' | 'money' | 'n
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 
-/** When a window is full again: "full in 40 min", "full in 1 h 40 min", "full Sat". */
+/** When a window is full again: "refills in 40 min", "refills in 1 h 40 min", "refills Sat" (Home says the same). */
 export const fullAgain = (at: number, now: number, timeZone?: string): string => {
   const minutes = Math.max(1, Math.round((at - now) / MINUTE));
-  if (minutes < 60) return `full in ${String(minutes)} min`;
+  if (minutes < 60) return `refills in ${String(minutes)} min`;
   if (at - now < DAY) {
     const rest = minutes % 60;
-    return `full in ${String(Math.floor(minutes / 60))} h${rest === 0 ? '' : ` ${String(rest)} min`}`;
+    return `refills in ${String(Math.floor(minutes / 60))} h${rest === 0 ? '' : ` ${String(rest)} min`}`;
   }
   // A day name alone is only clear inside the coming week.
   const words =
     at - now < 6 * DAY ? { weekday: 'short' as const } : { month: 'short' as const, day: 'numeric' as const };
-  return `full ${new Intl.DateTimeFormat('en-US', { ...words, ...(timeZone === undefined ? {} : { timeZone }) }).format(at)}`;
+  return `refills ${new Intl.DateTimeFormat('en-US', { ...words, ...(timeZone === undefined ? {} : { timeZone }) }).format(at)}`;
 };
 
 const windowLeft = (used: number | undefined, resetAt: number | undefined, now: number): LoginLeft['fiveHour'] => {
