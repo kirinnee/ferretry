@@ -2850,6 +2850,76 @@ async function s28f(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S6b THE TIME PAGE GROWS WHILE THE FERRET WORKS (everlee/dominik): a call of at least 90 s, Time open, two pictures 30 s apart, no reload ────
+async function s6b(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S6b',
+    'INSIGHTS while it works: a ferret with a call of at least 90 s, the Time tab open with the header still saying it works, two pictures 30 s apart at 1280 and 390, the headline and the numbers read each time, no reload',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      const worker = await newFerret(rig, m, 'Grower', 'Hello. You do a long call.');
+      await rig.waitFor(
+        'the grower to be listed',
+        async () => (await rig.ferrets(m)).some(f => f.id === worker),
+        60_000,
+      );
+      await sleep(6000);
+      const sent = await rig.sayAs(m, worker, 'NEST: 100 120 || WORK: 100');
+      api.seen(`told the grower to run a nested call of 100 s and WORK (exit ${sent.code})`);
+      await sleep(8000);
+      const panel = '[data-panel$=".time"]';
+      for (const p of [w.desk, w.phone]) {
+        await go(p, m, chatPath(worker), 3000);
+        const opened = await openSide(p, /^time/i);
+        if (!opened.opened) {
+          api.broken(`[${p.tag}] no "Time" entry in the New tab menu`);
+          continue;
+        }
+        await sleep(4000);
+        const headerState = async (): Promise<string> => {
+          const t = flat(
+            await p.page
+              .locator('body')
+              .innerText()
+              .catch(() => ''),
+          );
+          return /Working|Running|Writing/u.test(t.slice(0, 600))
+            ? 'working'
+            : /Your turn/u.test(t.slice(0, 600))
+              ? 'YOUR TURN (finished)'
+              : 'unclear';
+        };
+        const figures = async (): Promise<string> =>
+          flat(
+            await p.page
+              .locator(panel)
+              .first()
+              .innerText()
+              .catch(() => ''),
+          ).slice(0, 700);
+        const s0 = await headerState();
+        const f0 = await figures();
+        api.picture(await rig.shot(p, 'S6b-time-t0'));
+        await sleep(30_000);
+        const s1 = await headerState();
+        const f1 = await figures();
+        api.picture(await rig.shot(p, 'S6b-time-t30'));
+        api.seen(
+          `[${p.tag}] header at t0: ${s0}, at t30: ${s1}; Time page at t0: "${f0.slice(0, 300)}"; at t30 (no reload): "${f1.slice(0, 300)}"`,
+        );
+        if (s0 !== 'working' || s1 !== 'working')
+          api.notSeen(`[${p.tag}] the header did not say it works at both looks (${s0} / ${s1}): not judged`);
+        else
+          api.check(
+            f0 !== f1,
+            `[${p.tag}] the Time page figures changed in 30 s with no reload while the ferret works`,
+          );
+      }
+    },
+  );
+}
+
 async function s27(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S27',
@@ -3210,6 +3280,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (wanted('S14')) await s14(rig, w);
     // the NO GO points of the night, named in --only (they are not part of an unqualified --final)
     if (only?.includes('S5c')) await s5c(rig, w);
+    if (only?.includes('S6b')) await s6b(rig, w);
     if (only?.includes('S28')) await s28(rig, w);
     if (only?.includes('S28F')) await s28f(rig, w);
     if (only?.includes('S11b')) await s11b(rig, w);
@@ -3230,6 +3301,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (wanted('S20')) await s20(rig, w);
     if (only?.includes('S21')) await s21(rig, w);
     if (only?.includes('S5c')) await s5c(rig, w);
+    if (only?.includes('S6b')) await s6b(rig, w);
     if (only?.includes('S28')) await s28(rig, w);
     if (only?.includes('S28F')) await s28f(rig, w);
     if (only?.includes('S11b')) await s11b(rig, w);
