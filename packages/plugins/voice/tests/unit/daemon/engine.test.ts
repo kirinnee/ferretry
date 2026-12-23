@@ -57,6 +57,8 @@ class Files implements EnginePathsPort {
 class FakeThread implements SpeechThread {
   readonly calls: SpeechCall['kind'][] = [];
   terminated = false;
+  /** Why its engine let it go: what the log will say. */
+  why: string | undefined;
   private ended: (() => void)[] = [];
   constructor(
     private readonly text = 'hello there',
@@ -83,7 +85,8 @@ class FakeThread implements SpeechThread {
         return { id: 1, ok: true as const, kind: 'release' as const };
     }
   }
-  async terminate() {
+  async terminate(why?: string) {
+    this.why = why;
     this.terminated = true;
     for (const listener of this.ended) listener();
   }
@@ -247,10 +250,18 @@ describe('the speech engine: use', () => {
     last?.fn();
     await Promise.resolve();
     expect(threads[1]?.terminated).toBe(true);
+    expect([threads[0]?.why, threads[1]?.why]).toEqual(['install', 'idle']);
     expect((await engine.view()).loaded).toBe(false);
     await engine.transcribe(new Float32Array(16_000));
     expect(threads).toHaveLength(3);
     expect((await engine.view()).loaded).toBe(true);
+  });
+
+  test('one that is loaded when the person removes it is let go for that reason', async () => {
+    const { engine, threads } = await ready();
+    await engine.transcribe(new Float32Array(16_000));
+    await engine.remove();
+    expect(threads.at(-1)).toMatchObject({ terminated: true, why: 'removed' });
   });
 
   test('a call that is opened and then refused the microphone: two quick presses are one load, and it leaves memory after the idle time', async () => {

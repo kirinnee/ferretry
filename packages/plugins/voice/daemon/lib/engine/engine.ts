@@ -39,7 +39,7 @@ import {
   throwIfCancelled,
   wholeRoles,
 } from './installer.ts';
-import type { EngineCompanion, EnginePathsPort, HttpPort, SpeechThread } from './ports.ts';
+import type { EngineCompanion, EnginePathsPort, HttpPort, LetGo, SpeechThread } from './ports.ts';
 import {
   LOAD_ROLES,
   type LoadRole,
@@ -243,8 +243,11 @@ export class SpeechEngine implements VoiceEngineApi {
   private set googleFailure(reason: string | undefined) {
     this.googleReason = reason;
     this.googleCause = 'start';
+    this.googleError = undefined;
   }
   private googleReason: string | undefined;
+  /** As {@link nativeError}, for Google's engine. */
+  private googleError: unknown;
   private googleCause: 'start' | 'stopped' | 'install' = 'start';
   /** Why the last Install did not finish, when an installed engine kept carrying speech anyway: said beside that engine, never a failed state. */
   private installFailure: string | undefined;
@@ -542,7 +545,7 @@ export class SpeechEngine implements VoiceEngineApi {
   async view(): Promise<VoiceEngineView> {
     this.noteChoice();
     // An idle engine loaded for the other pick is let go now (the next use would): what is said below is about what serves next.
-    if (this.installing === undefined && (await this.staleLoad())) await this.unload();
+    if (this.installing === undefined && (await this.staleLoad())) await this.unload('pick');
     const installed = await this.installedKind();
     const kind = this.installing === undefined ? installed : undefined;
     // An Install is shown as what it was pressed for; its engine is `next` until it has decided (see `runInstall`).
@@ -996,18 +999,21 @@ export class SpeechEngine implements VoiceEngineApi {
    * decode says so as {@link NativeUnavailable}, which sends the install to WebAssembly.
    */
   private async proveItLoads(kind: EngineKind, pin?: GoogleKit): Promise<void> {
+    /** What the engine on trial itself threw, when the one beside it was tried in its place. */
+    const own = (): unknown =>
+      kind === 'google' ? this.googleError : kind === 'native' ? this.nativeError : undefined;
     try {
       // A native proof starts from nothing loaded: models woken meanwhile (they would be WebAssembly) are not the engine on trial.
       // A turn that is open is never cut off for it: the swap waits for the turn to end.
       if (kind !== 'wasm') await this.unloadWhenFree();
       const loadedAt = await this.ensureLoaded(pin).catch((error: unknown) => {
-        // The slower engine beside it was tried inside that load and failed as well: this proof still answers for the native one.
-        throw kind === 'native' && this.nativeError !== undefined ? this.nativeError : error;
+        // The engine beside it was tried inside that load and failed as well: this proof still answers for the one on trial.
+        throw own() ?? error;
       });
       if (kind !== 'wasm' && loadedAt.kind !== kind)
         throw new NativeUnavailable(
           (kind === 'google' ? this.googleFailure : this.nativeFailure) ?? `the ${kind} engine did not start`,
-          kind === 'native' ? { cause: this.nativeError } : undefined,
+          { cause: own() },
         );
       const decodeMs = (await this.transcribeOn(loadedAt, new Float32Array(SPEECH_SAMPLE_RATE))).decodeMs;
       this.selfTest = { loadMs: loadedAt.loadMs, decodeMs, memoryMb: loadedAt.memoryMb };
@@ -1033,7 +1039,7 @@ export class SpeechEngine implements VoiceEngineApi {
     this.removals += 1;
     const gone = (async (): Promise<void> => {
       try {
-        await this.unload();
+        await this.unload('removed');
         await this.landed();
         for (const file of this.everyFile) await this.parts.files.remove(file);
         await this.parts.companion?.()?.remove();
@@ -1152,7 +1158,7 @@ export class SpeechEngine implements VoiceEngineApi {
         },
         // A decode that does not come back cannot be interrupted: its thread is ended, and the next use starts a new one.
         abandon: () => {
-          if (this.thread === thread) void this.unload();
+          if (this.thread === thread) void this.unload('stuck');
         },
       }),
       () => ranOn,
@@ -1210,12 +1216,12 @@ export class SpeechEngine implements VoiceEngineApi {
    * Ends the worker now, freeing its memory. A later call loads again. A load still in flight is SUPERSEDED: it ends
    * its own thread when it lands and never publishes it, so no worker is left behind and no second load is started here.
    */
-  async unload(): Promise<void> {
-    await this.letGo(true);
+  async unload(why?: LetGo): Promise<void> {
+    await this.letGo(true, why);
   }
 
   /** {@link unload}; `ask` is false for a Google child stuck in a call: it could not answer, so its thread is ended at once. */
-  private async letGo(ask: boolean): Promise<void> {
+  private async letGo(ask: boolean, why?: LetGo): Promise<void> {
     this.generation += 1;
     const before = this.retiring;
     const landing = this.loading;
@@ -1230,13 +1236,13 @@ export class SpeechEngine implements VoiceEngineApi {
     const ending = (async (): Promise<void> => {
       // A native engine is asked to free its models first: a thread that is only ended keeps them (see `collectNative`).
       if (thread !== undefined && native) await this.release(thread);
-      await Promise.all([thread?.terminate(), google === undefined ? undefined : this.endGoogle(google, ask)]);
+      await Promise.all([thread?.terminate(why), google === undefined ? undefined : this.endGoogle(google, ask, why)]);
     })();
     // A child stuck in a call is not waited for: the next turn never pays for a call that will not come back (see `GoogleTurns`).
     if (ask && (google !== undefined || native)) this.retire(ending);
     // A load that is still under way cannot be ended here: it frees and ends itself when it lands, and the next one waits for that too.
     if (landing !== undefined) this.retire(this.atMost(landing));
-    await Promise.all([ending, ask ? before : undefined, this.parts.detector?.unload()]);
+    await Promise.all([ending, ask ? before : undefined, this.parts.detector?.unload(why)]);
   }
 
   /** Holds the next load (and Remove) back until `ending` is through: a free or a landing, {@link RELEASE_WAIT} at most, and the end of its thread. */
@@ -1253,21 +1259,21 @@ export class SpeechEngine implements VoiceEngineApi {
   }
 
   /** Ends Google's child, asked first to free its transcriber: a thread that is only ended leaves the model (about 1.3 GB) in the host. */
-  private async endGoogle(google: GoogleThread, ask = true): Promise<void> {
+  private async endGoogle(google: GoogleThread, ask = true, why?: LetGo): Promise<void> {
     if (ask) await this.release(google);
-    await google.terminate();
+    await google.terminate(why);
   }
 
   /** {@link unload}, except while a turn holds the engine: that engine is left to the turn (and to the idle timer after it). */
   private async unloadIfFree(): Promise<void> {
-    if (this.loadedAt?.google?.turns.busy !== true) await this.unload();
+    if (this.loadedAt?.google?.turns.busy !== true) await this.unload('install');
   }
 
   /** {@link unload} once no turn holds the engine: waits for the open turn to release the line, so its final decode is never cut off. */
   private async unloadWhenFree(): Promise<void> {
     for (let host = this.loadedAt?.google; host?.turns.busy === true; host = this.loadedAt?.google)
       await host.turns.idle();
-    await this.unload();
+    await this.unload('install');
   }
 
   /** Asks the thread to let go of the native handles, and waits for that (or the clock) before the thread is ended. */
@@ -1314,7 +1320,7 @@ export class SpeechEngine implements VoiceEngineApi {
     this.cancelIdle = this.parts.clock.after(IDLE_UNLOAD, () => {
       this.cancelIdle = undefined;
       this.parts.log.info('voice.engine.idle_unload');
-      void this.unload();
+      void this.unload('idle');
     });
   }
 
@@ -1326,7 +1332,7 @@ export class SpeechEngine implements VoiceEngineApi {
     for (;;) {
       this.noteChoice();
       if (this.retiring !== undefined) await this.retiring;
-      else if (await this.staleLoad(pin)) await this.unload();
+      else if (await this.staleLoad(pin)) await this.unload('pick');
       else if (this.retiring === undefined) break;
     }
     // Asked after the last wait, right before a load begins: an Install or a Remove may have started since the caller looked.
@@ -1368,6 +1374,7 @@ export class SpeechEngine implements VoiceEngineApi {
         // A host that STOPPED (a crash, a deadline) is given another start at the next use, until it has stopped too often in a row.
         if (wasStopped(error) && this.googleFailure === undefined) throw error;
         this.googleFailure ??= reasonFor(error);
+        this.googleError = error;
         this.parts.log.warn('voice.engine.google_failed', { reason: this.googleFailure });
         if (!(await this.has(this.nativeSet)) && !(await this.has(this.catalog))) {
           // Nothing to fall back to is installed: say why, once, and that Install fetches today's engine (Google's is not tried again until then).
@@ -1467,7 +1474,7 @@ export class SpeechEngine implements VoiceEngineApi {
         google: {
           thread: child,
           turns: new GoogleTurns(child, this.parts.clock, () => {
-            if (this.loadedAt?.google?.thread === child) void this.letGo(false);
+            if (this.loadedAt?.google?.thread === child) void this.letGo(false, 'stuck');
           }),
         },
       };
