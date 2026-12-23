@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { heldAskKey, loopsAskCardOf, watchAskKey } from '../../contract/index.ts';
+import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import { itemsRig, watchFacts } from '../support/items-rig.ts';
+// The raiser these words belong to: ../../daemon/lib/items/owner-items.ts
 
 const DIGEST = 'a'.repeat(64);
 const OTHER = 'b'.repeat(64);
@@ -31,8 +33,8 @@ describe('the owner items: a watch waiting for approval', () => {
     expect(input).toMatchObject({ kind: 'reply', about: { kind: 'task', ref: 'F12' }, raisedBy: 'daemon', urgency: 2 });
     expect(input).not.toHaveProperty('from');
     expect(String(input.title)).not.toContain('fy ');
-    expect(String(input.why)).toContain('fy watch show F12');
-    expect(String(input.why)).toContain(`fy watch approve F12 --digest ${DIGEST}`);
+    expect(String(input.context)).toContain('fy watch show F12');
+    expect(String(input.context)).toContain(`fy watch approve F12 --digest ${DIGEST}`);
   });
 
   test('an approved watch is not asked about, and an item whose watch was approved tells the lead then closes as approved', async () => {
@@ -353,9 +355,9 @@ describe('the owner items: a stopped loop that ends in other ways', () => {
   test('the commands the item names are the real ones, in full', async () => {
     const r = withHeld();
     await r.items.reconcile();
-    const why = String(r.raised[0]?.input.why);
-    expect(why).toContain('fy task drop F12 --reason "<why>"');
-    expect(why).toContain('fy task stage F12 work');
+    const context = String(r.raised[0]?.input.context);
+    expect(context).toContain('fy task drop F12 --reason "<why>"');
+    expect(context).toContain('fy task stage F12 work');
   });
 });
 
@@ -468,6 +470,16 @@ describe('the owner items: after New spec, the ferret that MAY write the spec is
     expect(r.itemsList()[0]?.state).not.toBe('open');
   });
 
+  test('a task owned by the person (no owner ferret): the holder is told to ask the owner, and is given no command it may not use', async () => {
+    const r = withHeld();
+    await r.items.reconcile();
+    r.world.holds.set('F12', { stage: 'parked', hold: undefined, lastBy: { kind: 'owner' } });
+    await r.items.reconcile();
+    expect(r.told).toHaveLength(1);
+    expect(r.told[0]?.message).toContain('Ask the owner for the new spec');
+    expect(r.told[0]?.message).not.toContain('fy task supersede');
+  });
+
   test('a holder that owns the task is told the command itself', async () => {
     const r = withHeld();
     await r.items.reconcile();
@@ -475,5 +487,37 @@ describe('the owner items: after New spec, the ferret that MAY write the spec is
     await r.items.reconcile();
     expect(r.told).toHaveLength(1);
     expect(r.told[0]?.message).toContain('fy task supersede F12 --words "<what changed>"');
+  });
+});
+
+describe('the owner items read well with the worst input (every word of a raised item goes through the notice checker)', () => {
+  test('a stopped loop with a long task title and every reason: a short title, a short first line, the rest in the details', async () => {
+    const r = itemsRig();
+    r.world.tripped = [{ task: 'F12', generation: 2, lead: 'fy-lead' }];
+    r.world.leads.set('F12', 'fy-lead');
+    r.world.holds.set('F12', {
+      stage: 'stalled',
+      title: 'Make the long running rounds of the very long named task stop in a clear way',
+      hold: {
+        ask: HOLD.ask,
+        words:
+          'The deadline has passed. The same needs stayed open. The round limit is used up. Nothing new was found in three rounds in a row, so it stopped.',
+      },
+    });
+    await r.items.reconcile();
+    const input = r.raised[0]?.input as { title: string; why: string; context: string };
+    expect(input.title.length).toBeLessThanOrEqual(50);
+    expect(input.title.endsWith('… stopped after round 3')).toBe(true);
+    expect(input.title).not.toContain('F12');
+    expect(input.context).toContain('Task: F12');
+    checkNoticeWords({ title: input.title, why: input.why, context: input.context });
+  });
+
+  test('a watch waiting for approval: a short title with the ref, a first line, the commands in the details', async () => {
+    const r = withWatch({ lead: 'fy-lead' });
+    await r.items.reconcile();
+    const input = r.raised[0]?.input as { title: string; why: string; context: string };
+    expect(input.title).toBe('F12: a watch waits for your approval');
+    checkNoticeWords({ title: input.title, why: input.why, context: input.context });
   });
 });

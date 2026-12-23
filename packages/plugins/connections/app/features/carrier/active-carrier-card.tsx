@@ -100,7 +100,7 @@ const SELF_HOSTING_NOTE =
   'whatever the daemon publishes.';
 
 /** The lead word for each status. */
-export const CONNECTION_STATUS_LABEL: Readonly<Record<ConnectionStatusKind, string>> = {
+const CONNECTION_STATUS_LABEL: Readonly<Record<ConnectionStatusKind, string>> = {
   direct: 'Direct',
   webrtc: 'WebRTC',
   tunnel: 'Via Cloudflare tunnel',
@@ -127,14 +127,14 @@ const relayName = (method: Extract<ConnectionMethod, { kind: 'relay' }>): string
  * What follows the status word, naming WHICH carrier of its kind: a relay's operator and host, a
  * tunnel's hostname (one random label, never the fingerprint). Direct and WebRTC need nothing more.
  */
-export const carrierDetail = (method: ConnectionMethod): string | undefined => {
+const carrierDetail = (method: ConnectionMethod): string | undefined => {
   if (method.kind === 'relay') return relayName(method);
   if (method.kind === 'tunnel') return new URL(method.tunnelUrl).host;
   return undefined;
 };
 
 /** Reconnecting outranks any measured carrier: the router's answer is the LAST one that won. */
-export const connectionStatusKind = (
+const connectionStatusKind = (
   method: ConnectionMethod | undefined,
   health: ConnectionHealthState | undefined,
 ): ConnectionStatusKind => (health?.kind === 'reconnecting' ? 'reconnecting' : (method?.kind ?? 'none'));

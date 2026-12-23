@@ -172,7 +172,7 @@ describe('FleetProposalStore', () => {
     const whole = store.consume(store.open(staged('whole')).id);
     store.settle(whole);
     const partly = store.consume(store.open(staged('partly')).id);
-    partly.landed = ['learning.yaml'];
+    partly.landed = ['lessons.yaml'];
     partly.notLanded = ['voice.yaml'];
     store.settle(partly);
     advance(FIFTEEN_MINUTES + 1);
@@ -184,10 +184,10 @@ describe('FleetProposalStore', () => {
     // Assert
     should(partlyAnswer.problem).equal('consumed');
     should(partlyAnswer.message).containEql(
-      'Part of this change was applied: learning.yaml. The rest was not: voice.yaml.',
+      'Part of this change was applied: lessons.yaml. The rest was not: voice.yaml.',
     );
     should(partlyAnswer.message).not.containEql('expired');
-    should(partlyAnswer.extra).eql({ landed: ['learning.yaml'], notLanded: ['voice.yaml'] });
+    should(partlyAnswer.extra).eql({ landed: ['lessons.yaml'], notLanded: ['voice.yaml'] });
     should(wholeAnswer.message).not.containEql('expired');
     should(wholeAnswer.message).containEql('has already been applied');
   });

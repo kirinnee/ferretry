@@ -115,14 +115,14 @@ describe('the dialog notice and the rules a ferret can be taught', () => {
   });
 
   it('should name the two shipped harnesses as before', () => {
-    should(dialogNotice(dialog('claude') as never).subject).containEql('in Claude Code');
-    should(dialogNotice(dialog('codex') as never).subject).containEql('in Codex');
-    should(dialogNotice(dialog(undefined) as never).subject).containEql('in its harness');
+    should(dialogNotice(dialog('claude') as never).context).containEql('Program: Claude Code');
+    should(dialogNotice(dialog('codex') as never).context).containEql('Program: Codex');
+    should(dialogNotice(dialog(undefined) as never).context).containEql('Program: its program');
   });
 
   it('should name a third harness by its own key, never Claude Code', () => {
-    should(dialogNotice(dialog('fake-third') as never).subject).containEql('in fake-third');
-    should(dialogNotice(dialog('fake-third') as never).subject).not.containEql('Claude');
+    should(dialogNotice(dialog('fake-third') as never).context).containEql('Program: fake-third');
+    should(dialogNotice(dialog('fake-third') as never).context).not.containEql('Claude');
   });
 
   it('should teach no rule for a screen a third harness drew', () => {

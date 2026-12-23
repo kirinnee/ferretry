@@ -65,6 +65,14 @@ export interface ApplyAct {
 }
 
 /**
+ * Whether a change writes or removes an instructions file. Those are held for the owner unless the save is confirmed
+ * (`instructionsItemHeld`, owner ruling !A525 item 9: the owner's own save in the app is never held), and a set that is held
+ * is not written at all, so the page has to ask for the passkey before the write, not after it.
+ */
+export const writesInstructions = (documents: readonly { readonly path: string }[]): boolean =>
+  documents.some(({ path }) => /\/instructions\/[^/]+\.yaml$/u.test(path));
+
+/**
  * What the boundary lends ONE apply, used inside the serialised section: the proposal is resolved there, so the act
  * is decided from the change as it is THEN, never from a read that raced an apply in flight (C59 O5-10b R1).
  */
@@ -75,9 +83,10 @@ export interface ApplyBracket {
   readonly known?: () => void;
   /**
    * Called once the change is resolved (consumed) and before any work, with its kind. Answers the act to run it in, or
-   * `undefined` when the kind is not an act; THROWS to refuse (the change is put back, nothing was written).
+   * `undefined` when the kind is not an act and this one change needs no confirmation of its own (a login edit that adds a
+   * secret reference, or a write of an instructions file: see {@link writesInstructions}); THROWS to refuse (the change is put back, nothing was written).
    */
-  readonly open?: (kind: string, addsSecretReference?: boolean) => ApplyAct | undefined;
+  readonly open?: (kind: string, needsOwnConfirmation?: boolean) => ApplyAct | undefined;
   /** Told what the executor left held, refused or unfinished (see `ExecutorCaller.left`). */
   readonly left?: (state: ApplyLeft, kind: string) => void;
 }

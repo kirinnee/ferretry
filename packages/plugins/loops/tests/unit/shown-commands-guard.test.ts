@@ -13,7 +13,7 @@ import { heldAskKey, watchAskKey } from '../../contract/ask-keys.ts';
 import { SHOWN_COMMANDS } from '../../contract/shown-commands.ts';
 import { loopsAskRenderer } from '../../app/features/ask-cards/renderer.tsx';
 import { tripAsk } from '../../daemon/lib/rounds/breaker.ts';
-import { heldClosedMessages, heldItemWhy, watchItemWhy } from '../../daemon/lib/items/texts.ts';
+import { heldClosedMessages, heldItemContext, watchItemContext } from '../../daemon/lib/items/texts.ts';
 import { buildWatchVerbs } from '../../cli/lib/watch-commands.ts';
 import { DIGEST, fakeClient, flush, heldTask, refused, watchRow } from './app/ask-cards-rig.ts';
 
@@ -52,12 +52,12 @@ describe('the instruction file shows only the table’s commands', () => {
 
 describe('the text Loops produces shows only the table’s commands', () => {
   test('the owner item of a watch', () => {
-    const found = expectShown(watchItemWhy({ task: TASK, digest: '<digest>', lead: 'maple' }));
+    const found = expectShown(watchItemContext({ task: TASK, digest: '<digest>', lead: 'maple' }));
     expect(found.length).toBe(3);
   });
 
   test('the owner item of a stopped loop', () => {
-    const found = expectShown(heldItemWhy({ task: TASK, round: 3, words: 'three rounds ended on one finding.' }));
+    const found = expectShown(heldItemContext({ task: TASK, round: 3, words: 'three rounds ended on one finding.' }));
     expect(found.length).toBe(3);
   });
 
@@ -87,8 +87,7 @@ describe('the text Loops produces shows only the table’s commands', () => {
       choices: [],
       board: { moved: true },
     });
-    expect(expectShown(ask.why).length).toBe(2);
-    expect(expectShown(ask.context).length).toBe(1);
+    expect(expectShown(ask.context).length).toBe(3);
   });
 
   test('`fy watch show` of a pending watch names the approve command', async () => {

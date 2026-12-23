@@ -345,6 +345,18 @@ describe('the adapters over the plugins', () => {
         },
       } as never).leadStanding('z'),
     ).toBe('unknown');
+    // the roster is asked FIRST: one that completes DURING the lookup may have missed the lead, so it is not known yet
+    let complete = false;
+    const completing = ferretsAdapter({
+      ...api,
+      get: async (id: string) => {
+        complete = true;
+        return await (api as { get: (id: string) => Promise<unknown> }).get(id);
+      },
+      rosterComplete: async () => complete,
+    } as never);
+    expect(await completing.leadStanding('z')).toBe('unknown');
+    expect(await completing.leadStanding('z')).toBe('gone');
     await adapter.stop('a', 'why');
     expect(stops[0]).toEqual(['a', 'polite', 'why']);
   });

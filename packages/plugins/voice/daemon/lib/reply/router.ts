@@ -14,7 +14,8 @@ export function routeReplyVoice(parts: {
   const chosen = (): ReplySpeakerApi => (parts.provider() === 'elevenlabs' ? parts.elevenlabs : parts.kokoro);
   return {
     view: async () => await chosen().view(),
-    warm: async () => await chosen().warm(),
+    warm: async when => await chosen().warm(when),
+    freed: async () => await chosen().freed?.(),
     hold: () => chosen().hold?.() ?? (() => undefined),
     speak: async text => await chosen().speak(text),
   };

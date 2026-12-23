@@ -8,6 +8,8 @@ import {
   type AskAnswerV2,
   type AskId,
   answerCursor,
+  clipAtWord,
+  clipLines,
   type CloseReason,
   type AsksApiV2,
   isOwner,
@@ -182,6 +184,8 @@ export interface AskDetails {
 }
 
 const PROMPT_SHOWN = 400;
+/** What is bought, in a title: "Spend $1.20 on one picture?" stays under the 50 a title may take. */
+const TITLE_WHAT = 28;
 
 /** Every answer of this plugin's asks after the stored cursor, oldest first, across pages. */
 async function allAnswers(asks: SpendAsks, from: string | undefined): Promise<AskAnswerV2[]> {
@@ -294,11 +298,11 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
   const stem = requestStem(details.ferret, details.request);
   const prefix = `${stem}${details.receiptSequence}-`;
   const entry = `${prefix}${details.cost}`;
-  const shown = details.prompt.length > PROMPT_SHOWN ? `${details.prompt.slice(0, PROMPT_SHOWN - 1)}…` : details.prompt;
+  const shown = clipLines(details.prompt, PROMPT_SHOWN);
   let draft: RaiseInput = {
     kind: 'permission',
-    title: `Spend ${usdWords(details.cost)} on ${details.what} (${details.model})?`,
-    why: `A ferret asked for ${details.what} that costs ${usdWords(details.cost)}, over your ${usdWords(details.threshold)} limit for one creative call. Nothing is spent until you approve.`,
+    title: `Spend ${usdWords(details.cost)} on ${clipAtWord(details.what, TITLE_WHAT)}?`,
+    why: `It costs ${usdWords(details.cost)}, over your ${usdWords(details.threshold)} limit for one call. Nothing is spent until you approve.\n- Made with ${details.model}`,
     howToResolve:
       'Approve to let the ferret make it, or reject to refuse. Approving spends once; asking again asks again.',
     context: `${details.promptLabel}:\n${shown}`,
@@ -455,7 +459,7 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
     if (held)
       draft = {
         ...draft,
-        why: `A ferret asked again for ${details.what} at ${usdWords(details.cost)}. You rejected this same request earlier, so it asks again at any price. Nothing is spent until you approve.`,
+        why: `You rejected this request before, so it asks again. It costs ${usdWords(details.cost)}. Nothing is spent until you approve.\n- Made with ${details.model}`,
       };
     const current = knownAt(entry);
     if (current?.decision === 'declined' && current.why !== 'gone') return { kind: 'declined' };

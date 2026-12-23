@@ -30,7 +30,7 @@ const STUB = (log: string) => `#!/bin/sh
 echo "$@" >> '${log}'
 [ "$1" = "-G" ] || exit 2
 case "$2" in
-  github-atomi|github-durian) printf 'user git\\nhostname github.com\\nport 22\\n' ;;
+  github-acorn|github-durian) printf 'user git\\nhostname github.com\\nport 22\\n' ;;
   *) printf 'hostname %s\\n' "$2" ;;
 esac
 `;
@@ -39,7 +39,7 @@ async function world() {
   const parent = await realpath(await mkdtemp(`${tmpdir()}/fy-nick-`));
   parents.push(parent);
   const user = join(parent, 'user');
-  const project = join(user, 'nitroso');
+  const project = join(user, 'lantern');
   const bin = join(parent, 'bin');
   const log = join(parent, 'ssh.log');
   for (const folder of [
@@ -53,8 +53,8 @@ async function world() {
     bin,
   ])
     await mkdir(folder, { recursive: true });
-  await writeFile(join(project, 'zinc', '.git', 'config'), CONFIG('git@github-atomi:AtomiCloud/nitroso.zinc.git'));
-  await writeFile(join(project, 'zinc-2', '.git', 'config'), CONFIG('https://github.com/atomicloud/nitroso.zinc'));
+  await writeFile(join(project, 'zinc', '.git', 'config'), CONFIG('git@github-acorn:AcmeHarbor/lantern.zinc.git'));
+  await writeFile(join(project, 'zinc-2', '.git', 'config'), CONFIG('https://github.com/acmeharbor/lantern.zinc'));
   await writeFile(join(project, 'durian', '.git', 'config'), CONFIG('ssh://git@github-durian/ProtoDurian/app'));
   await writeFile(join(project, 'durian-2', '.git', 'config'), CONFIG('git@github-durian:ProtoDurian/app.git'));
   await writeFile(
@@ -112,16 +112,16 @@ describe('nicknames and grouped checkouts over the real imports root', () => {
       { path: 'misc/tool', remote: 'https://work-git/team/tool' },
       {
         path: 'zinc',
-        remote: 'https://github.com/AtomiCloud/nitroso.zinc',
+        remote: 'https://github.com/AcmeHarbor/lantern.zinc',
         provider: 'github',
-        via: 'github-atomi',
+        via: 'github-acorn',
         checkouts: 2,
         checkoutPaths: ['zinc', 'zinc-2'],
       },
     ]);
     expect(found.checkoutPaths).toHaveLength(6);
     const asked = (await Bun.file(w.log).text()).trim().split('\n').sort();
-    expect(asked).toEqual(['-G github-atomi', '-G github-durian', '-G work-git']);
+    expect(asked).toEqual(['-G github-acorn', '-G github-durian', '-G work-git']);
   });
   test('with no ssh at all the scan still answers: a nickname just stays a host of its own', async () => {
     const w = await world();

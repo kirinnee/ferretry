@@ -88,6 +88,25 @@ describe('R-0419 writing a file asks `configure`, then the fleet’s `use`, and 
     });
   });
 
+  test('a device without Fleet configure may write or remove no item a profile is made of, passkey or not', () => {
+    const w = world();
+    w.enrol('phone', { ...FULL_DEVICE_GRANTS, fleet: { use: true, configure: false } });
+    w.stepUps.grant(subjectOf('phone'));
+    for (const path of [
+      'claude-code/settings/mine.yaml',
+      'codex/settings/mine.yaml',
+      'claude-code/hooks/mine.yaml',
+      'codex/hooks/mine.yaml',
+      'mcp/mine.yaml',
+    ])
+      for (const act of ['write', 'confirm', 'discard'] as const) {
+        const refused = refusedWith(
+          judgeConfigAccess(ask(act, 'owner-viewer', standingOf(w, { device: 'phone' }), path)),
+        );
+        expect([path, act, refused.status, refused.body.code]).toEqual([path, act, 403, 'grant_device_not_granted']);
+      }
+  });
+
   test('Browser configure permits the proposal but a loosening still needs the owner’s fresh proof', () => {
     const w = world();
     w.enrol('phone');

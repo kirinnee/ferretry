@@ -21,7 +21,7 @@
  */
 
 import { isCarrierOutage, useChatScrollSlot, useDaemonControls, useDeviceSync, useOptionalRouter } from '@ferretry/app';
-import { StaleMark, useLayoutMode } from '@ferretry/app/ui';
+import { cn, StaleMark, useLayoutMode } from '@ferretry/app/ui';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import type { PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -381,7 +381,11 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
 
   return (
     <ConversationBodyContext.Provider value={log.bodies}>
-      <div className="h-full min-h-0 w-full" data-daemon={daemonId} data-session={ferretId}>
+      <div
+        className={cn('min-h-0 w-full', ask === undefined && 'h-full')}
+        data-daemon={daemonId}
+        data-session={ferretId}
+      >
         {/* These live regions outlive every loading/error/content swap. */}
         <p aria-live="polite" className="sr-only" data-session-state={chatState} role="status">
           {CHAT_STATE_MESSAGE[chatState]}
@@ -415,6 +419,8 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
                 onSubmit={submitSend}
                 {...(question === undefined ? {} : { question })}
                 {...(readingPosition === undefined ? {} : { readingPosition })}
+                // The log arrives on its own line, often before the first read of the ferret: until that read answers or fails, nothing failed.
+                opening={view === null && error === null}
                 refreshError={issue}
                 // The machine's sends as the chat draws them: the ledger JOINED with the queue, so a message only the queue holds (a dialog is open,
                 // the ferret is busy) is handed to the slot by id too, and a panel that waits for a send to land (Voice's grey line) sees it.
