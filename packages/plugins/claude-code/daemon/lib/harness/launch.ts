@@ -173,9 +173,11 @@ export function homeText(inputs: HomeInputs): HomeText {
   // that one already weighed (`runtimeModels`), and here a project's settings and a resumed conversation still win over it. Where
   // the settings themselves send Claude to a cloud it is left out: a cloud's model names are the person's own.
   const own = settingsDocument(inputs);
-  const model = onACloud(own)
-    ? undefined
-    : inputs.parts.flatMap(part => (part.kind === 'model' ? [part.model] : [])).at(-1);
+  // (A token launch turns every cloud off in its overlay below, so there the settings' switch says nothing.)
+  const model =
+    inputs.tokenLogin !== true && onACloud(own)
+      ? undefined
+      : inputs.parts.flatMap(part => (part.kind === 'model' ? [part.model] : [])).at(-1);
   const settings = deepMergeSettings({ ...own, ...(model === undefined ? {} : { model }) }, fixed.settings);
   // The compaction trigger a login publishes (a `compact` part), where Claude reads it: `autoCompactWindow`.
   const compactAt = inputs.parts.flatMap(part => (part.kind === 'compact' ? [part.at] : [])).at(-1);

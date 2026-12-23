@@ -445,7 +445,7 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
     const derived = runtimeModels({
       harness,
       modelSet: resolved.modelSet,
-      ...ownModelsOf(resolved, credential),
+      ...ownModelsOf(resolved, input.bodies?.settings, credential),
       ...(availableModels === undefined ? {} : { availableModels }),
       ...(input.modelCatalogs === undefined ? {} : loginModelCatalog(credential, harness, input.modelCatalogs)),
     });

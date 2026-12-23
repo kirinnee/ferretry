@@ -229,7 +229,7 @@ describe('runtimeModels', () => {
       const settingsBodies = Object.fromEntries(parts.map(([name, { document }]) => [name, document])) as never;
       const answer = resolveProfile({ model, profile: 'p', harness: 'claude', settingsBodies });
       if (!answer.ok) throw new Error('the profile did not resolve');
-      return answer.resolved;
+      return { profile: answer.resolved, bodies: settingsBodies };
     };
     const resolved = (document: Record<string, unknown>, env?: Record<string, string>, flags: readonly string[] = []) =>
       profileOf({
@@ -241,21 +241,23 @@ describe('runtimeModels', () => {
         store: env === undefined ? 'host' : 'environment',
         ...(env === undefined ? {} : { env }),
       }) as never;
+    const read = ({ profile, bodies }: ReturnType<typeof profileOf>, credential?: ReturnType<typeof login>) =>
+      ownModelsOf(profile, bodies, credential);
     const M = 'ANTHROPIC_MODEL';
 
     it('should read the settings’ model, and the fixed one from where the launch obeys it first', () => {
-      should(ownModelsOf(resolved({ model: 'opus[1m]' }), login())).eql({ settingsModel: 'opus[1m]' });
+      should(read(resolved({ model: 'opus[1m]' }), login())).eql({ settingsModel: 'opus[1m]' });
       const env = login({ [M]: 'of-login' });
-      should(ownModelsOf(resolved({}), env)).eql({ fixedModel: 'of-login' });
-      should(ownModelsOf(resolved({}, { [M]: 'of-profile' }), env)).eql({ fixedModel: 'of-profile' });
+      should(read(resolved({}), env)).eql({ fixedModel: 'of-login' });
+      should(read(resolved({}, { [M]: 'of-profile' }), env)).eql({ fixedModel: 'of-profile' });
       const inSettings = { env: { [M]: 'of-settings' } };
-      should(ownModelsOf(resolved(inSettings, { [M]: 'of-profile' }), env)).eql({ fixedModel: 'of-settings' });
+      should(read(resolved(inSettings, { [M]: 'of-profile' }), env)).eql({ fixedModel: 'of-settings' });
       for (const flags of [
         ['--model', 'of-flag'],
         ['--model=of-flag'],
         ['--model=first', '--verbose', '--model', 'of-flag'],
       ])
-        should(ownModelsOf(resolved(inSettings, undefined, flags), env)).eql({ fixedModel: 'of-flag' });
+        should(read(resolved(inSettings, undefined, flags), env)).eql({ fixedModel: 'of-flag' });
     });
 
     it('should read a flag only from a word of its own', () => {
@@ -265,7 +267,7 @@ describe('runtimeModels', () => {
         ['--model'],
         ['--model', '--verbose'],
       ])
-        should(ownModelsOf(resolved({}, undefined, flags))).eql({});
+        should(read(resolved({}, undefined, flags))).eql({});
     });
 
     it('should let the item later in the alphabet win, as the launch does, whatever order the profile layers them in', () => {
@@ -275,18 +277,33 @@ describe('runtimeModels', () => {
         { 'z-last': flag('haiku'), 'a-first': flag('opus') },
         { 'a-first': flag('opus'), 'z-last': flag('haiku') },
       ])
-        should(ownModelsOf(profileOf(items))).eql({ fixedModel: 'haiku' });
+        should(read(profileOf(items))).eql({ fixedModel: 'haiku' });
       for (const items of [
         { 'z-last': says('haiku'), 'm-mid': says('sonnet'), 'a-first': says('opus') },
         { 'a-first': says('opus'), 'z-last': says('haiku'), 'm-mid': says('sonnet') },
       ])
-        should(ownModelsOf(profileOf(items))).eql({ fixedModel: 'env-haiku', settingsModel: 'haiku' });
+        should(read(profileOf(items))).eql({ fixedModel: 'env-haiku', settingsModel: 'haiku' });
+      // Two that agree and a third between them: the profile's own record of who overrode whom forgets the first.
+      const agree = { 'z-last': says('opus'), 'a-first': says('opus'), 'm-mid': says('haiku') };
+      should(read(profileOf(agree))).eql({ fixedModel: 'env-opus', settingsModel: 'opus' });
     });
 
-    it('should read no name from a secret, from "default", or from what is no model name', () => {
-      should(ownModelsOf(undefined, login())).eql({});
-      should(ownModelsOf(resolved({ model: 'default' }), login({ [M]: '${secret:M}' }))).eql({});
-      for (const name of ['', 'two words', 7]) should(ownModelsOf(resolved({ model: name }), login())).eql({});
+    it('should say that a model is fixed which it cannot read: a secret, or a value that is no model name', () => {
+      should(ownModelsOf(undefined, undefined, login())).eql({});
+      should(read(resolved({ model: 'default' }), login({ [M]: '${secret:M}' }))).eql({ fixedModel: null });
+      should(read(resolved({ model: 'haiku' }, { [M]: '${secret:M}' }))).eql({
+        fixedModel: null,
+        settingsModel: 'haiku',
+      });
+      should(read(resolved({ env: { [M]: '' } }), login({ [M]: 'of-login' }))).eql({});
+      for (const name of ['', 'two words', 7]) should(read(resolved({ model: name }), login())).eql({});
+    });
+
+    it('should not weigh the settings where a flag makes Claude Code read none of the person’s own', () => {
+      for (const flags of [['--setting-sources=project'], ['--setting-sources', 'project,local']])
+        should(read(resolved({ model: 'haiku' }, undefined, flags))).eql({ fixedModel: null, settingsModel: 'haiku' });
+      for (const flags of [['--setting-sources=user,project'], ['--setting-sources', 'user']])
+        should(read(resolved({ model: 'haiku' }, undefined, flags))).eql({ settingsModel: 'haiku' });
     });
   });
 

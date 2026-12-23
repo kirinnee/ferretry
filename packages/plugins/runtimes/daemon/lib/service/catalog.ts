@@ -1220,14 +1220,14 @@ function modelsView(
   resolved: ResolvedProfile | undefined,
   harness: HarnessKind,
   credential: AccountModel['credentials'][string],
-  sources: ModelCatalogSources | undefined,
+  { modelCatalogs: sources, settingsBodies }: Pick<CatalogFacts, 'modelCatalogs' | 'settingsBodies'>,
   kit: RuntimesHarnessKit | undefined,
 ): { readonly models?: RuntimeModels } {
   if (sources === undefined) return {};
   const derived = runtimeModels({
     harness,
     modelSet: resolved?.modelSet,
-    ...ownModelsOf(resolved, credential),
+    ...ownModelsOf(resolved, settingsBodies, credential),
     ...loginModelCatalog(credential, harness, sources),
   });
   if (derived.catalog === undefined) return {};
@@ -1370,7 +1370,7 @@ export function runtimeCatalog(model: AccountModel, facts: CatalogFacts): Runtim
             profile: runtime.profile,
             stack,
             modelSet: modelSetView(resolved),
-            ...modelsView(resolved, harness, credential, facts.modelCatalogs, facts.kits?.get(harness)),
+            ...modelsView(resolved, harness, credential, facts, facts.kits?.get(harness)),
             ...(fixed.view === undefined ? {} : { fixedLayer: fixed.view }),
             launch: act(blocked),
             // A budget alone is no switch: the runtime cannot launch (its `launch` says why), but nothing is off.

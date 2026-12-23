@@ -1428,6 +1428,47 @@ describe('materialiseFleet', () => {
       should(chosen?.launchEnv ?? {}).not.have.property('ANTHROPIC_MODEL');
     });
 
+    /** Where something Ferretry cannot read decides the model, the answer is the one it always gave: these three pass on the old rule too. */
+    describe('a model decided by what cannot be read', () => {
+      const LISTED = sources.catalogs.anthropic?.claude?.models ?? [];
+      const SHIPPED = LISTED.find(model => model.default)?.id;
+      const withoutSet = DEFAULT_LAYERS.filter(layer => layer !== 'modelSets/claude');
+      const key = (more: Record<string, unknown>) => ({
+        'claude-you': { harness: 'claude', store: 'environment', ...more },
+        'codex-work': { harness: 'codex', store: 'ferretry' },
+      });
+      const published = (credentials: unknown, own: Record<string, unknown>, layers: readonly string[]) =>
+        plan(
+          modelOf({
+            ...(credentials === undefined ? {} : { credentials: credentials as never }),
+            components: { ...COMPONENTS, settings: { own: { harness: 'claude', file: 'own.json', ...own } } } as never,
+            profiles: { default: { layers: [...layers, 'settings/own'] } },
+          }),
+          { modelCatalogs: sources, bodies: { settings: { own: { model: 'haiku' } } } },
+        ).manifest.accounts[0];
+
+      it('should keep the shipped default where the model is a secret, and publish the secret by name only', () => {
+        const env = { ANTHROPIC_API_KEY: '${secret:KEY}', ANTHROPIC_MODEL: '${secret:MODEL}' };
+        const account = published(key({ preset: 'anthropic-api-key', env }), {}, withoutSet);
+        should(account?.defaultModel).equal(SHIPPED);
+        should(account?.models.map(model => model.id)).eql(LISTED.map(model => model.id));
+        should(account?.secretEnv).have.property('ANTHROPIC_MODEL');
+      });
+
+      it('should keep the model set of a key with no preset, which has no list and so names no model for a start', () => {
+        const account = published(key({ env: { ANTHROPIC_API_KEY: '${secret:KEY}' } }), {}, DEFAULT_LAYERS);
+        should(account?.defaultModel).equal('claude-opus-5-5');
+        should(account?.models.map(model => model.id)).eql(['claude-opus-5-5', 'claude-sonnet-5-5']);
+        should(account).not.have.property('modelCatalog');
+      });
+
+      it('should keep the shipped default where a flag leaves the person’s own settings out', () => {
+        const account = published(undefined, { flags: ['--setting-sources=project'] }, withoutSet);
+        should(account?.defaultModel).equal(SHIPPED);
+        should(account?.models.map(model => model.id)).eql(LISTED.map(model => model.id));
+      });
+    });
+
     describe("a Codex runtime's own picker", () => {
       const deepseekModel = (settings?: Record<string, unknown>) =>
         modelOf({

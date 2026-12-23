@@ -86,8 +86,11 @@ export interface RuntimeModels {
 export interface RuntimeModelsInput {
   readonly harness: HarnessKind;
   readonly modelSet: ResolvedModelSet | undefined;
-  /** The model a `--model` flag or an `ANTHROPIC_MODEL` of the login or the profile fixes: Claude Code obeys it over every setting. */
-  readonly fixedModel?: string;
+  /**
+   * The model a `--model` flag or an `ANTHROPIC_MODEL` of the login or the profile fixes: Claude Code obeys it over every setting.
+   * `null` when something fixes it that cannot be read here (a secret): then nothing of the person's is weighed.
+   */
+  readonly fixedModel?: string | null;
   /** The `model` of the harness settings the profile gives the runtime, when they name one. */
   readonly settingsModel?: string;
   readonly catalog?: ModelCatalog;
@@ -212,47 +215,56 @@ export function noModelReason(
 const modelName = (value: unknown): string | undefined =>
   typeof value === 'string' && value !== 'default' && CLI_MODEL.test(value) ? value : undefined;
 
-type OwnProfile = Pick<ResolvedProfile, 'settings' | 'env' | 'flags' | 'conflicts'>;
+type OwnProfile = Pick<ResolvedProfile, 'applied' | 'env' | 'flags'>;
+/** What each settings component says, by name. */
+type SettingsBodies = Readonly<Record<string, Readonly<Record<string, unknown>>>>;
 
 /**
  * What the settings say at `path` once the harness has merged them: it merges the items in NAME order, whatever order the profile
- * layers them in, so where two items differ the one later in the alphabet counts.
+ * layers them in, so the last one in the alphabet that says something counts.
  */
-function settingAt(resolved: OwnProfile, path: readonly string[]): unknown {
-  const setters = resolved.conflicts
-    .filter(conflict => conflict.field === 'settings' && conflict.path.join('\0') === path.join('\0'))
-    .flatMap(conflict => [conflict.winner, ...conflict.overridden]);
-  if (setters.length > 0) return setters.reduce((a, b) => (b.layer.name > a.layer.name ? b : a)).value;
-  return path.reduce<unknown>((at, key) => (at as Record<string, unknown> | undefined)?.[key], resolved.settings.value);
-}
-
-/** The model the items' launch flags name: every flag is its own word, items in name order, and Claude Code takes the last one. */
-function flagModel(flags: OwnProfile['flags']): string | undefined {
-  const words = flags.toSorted((a, b) => (a.layer.name < b.layer.name ? -1 : Number(a.layer.name > b.layer.name)));
-  return words.reduce<string | undefined>((named, { flag }, at) => {
-    if (flag.startsWith('--model=')) return flag.slice('--model='.length);
-    const next = words[at + 1]?.flag;
-    return flag === '--model' && next !== undefined && !next.startsWith('-') ? next : named;
+function settingAt(resolved: OwnProfile, bodies: SettingsBodies | undefined, path: readonly string[]): unknown {
+  const names = resolved.applied.filter(layer => layer.componentKind === 'settings').map(layer => layer.name);
+  return names.toSorted().reduce<unknown>((found, name) => {
+    const said = path.reduce<unknown>((at, key) => (at as Record<string, unknown> | undefined)?.[key], bodies?.[name]);
+    return said ?? found;
   }, undefined);
 }
 
+/** What the items' launch flags give `name`: every flag is its own word, items in name order, and Claude Code takes the last one. */
+function flagValue(flags: OwnProfile['flags'], name: string): string | undefined {
+  const words = flags.toSorted((a, b) => (a.layer.name < b.layer.name ? -1 : Number(a.layer.name > b.layer.name)));
+  return words.reduce<string | undefined>((given, { flag }, at) => {
+    if (flag.startsWith(`${name}=`)) return flag.slice(name.length + 1);
+    const next = words[at + 1]?.flag;
+    return flag === name && next !== undefined && !next.startsWith('-') ? next : given;
+  }, undefined);
+}
+
+/** Whether a flag makes Claude Code read no settings of the person's own home, where the default of a start is written. */
+const leavesOutTheirs = (flags: OwnProfile['flags']): boolean =>
+  flagValue(flags, '--setting-sources')?.split(',').includes('user') === false;
+
 /**
  * The models the person's own configuration names, as `runtimeModels` takes them. The fixed one is what the launch really obeys: a
- * `--model` flag, then the `env` of the settings document, then the profile's variables, then the login's (measured).
+ * `--model` flag, then the `env` of the settings document, then the profile's variables, then the login's (measured). Where it is
+ * fixed by something that cannot be read here, the answer stays the one without the person's own (`null`).
  */
 export const ownModelsOf = (
   resolved: OwnProfile | undefined,
+  bodies: SettingsBodies | undefined,
   credential?: Parameters<typeof credentialVariables>[0],
 ): Pick<RuntimeModelsInput, 'fixedModel' | 'settingsModel'> => {
-  const fixedModel = modelName(
+  const fixed =
     (resolved === undefined
       ? undefined
-      : (flagModel(resolved.flags) ??
-        settingAt(resolved, ['env', CLAUDE_MODEL]) ??
+      : (flagValue(resolved.flags, '--model') ??
+        settingAt(resolved, bodies, ['env', CLAUDE_MODEL]) ??
         resolved.env[CLAUDE_MODEL]?.value)) ??
-      (credential === undefined ? undefined : credentialVariables(credential)[CLAUDE_MODEL]),
-  );
-  const settingsModel = resolved === undefined ? undefined : modelName(settingAt(resolved, ['model']));
+    (credential === undefined ? undefined : credentialVariables(credential)[CLAUDE_MODEL]);
+  const unknown = resolved !== undefined && leavesOutTheirs(resolved.flags);
+  const fixedModel = fixed === undefined || fixed === '' ? (unknown ? null : undefined) : (modelName(fixed) ?? null);
+  const settingsModel = resolved === undefined ? undefined : modelName(settingAt(resolved, bodies, ['model']));
   return {
     ...(fixedModel === undefined ? {} : { fixedModel }),
     ...(settingsModel === undefined ? {} : { settingsModel }),
@@ -288,7 +300,7 @@ export function runtimeModels(input: RuntimeModelsInput): RuntimeModels {
   // with no model runs on it, so the two cannot differ. On another company's list the person's Claude names mean nothing, and its
   // own default stands as before.
   const set = input.modelSet?.source === 'model-set' ? input.modelSet : undefined;
-  const own = isOwnClaudeCatalog(input.catalog, input.harness);
+  const own = isOwnClaudeCatalog(input.catalog, input.harness) && input.fixedModel !== null;
   const chosenSet =
     set === undefined || isShippedSet(set, input.harness, catalogDefault(half).id)
       ? undefined

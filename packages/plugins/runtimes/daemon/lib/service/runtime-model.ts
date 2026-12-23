@@ -77,7 +77,7 @@ function profileStartsOn(
     catalog !== undefined &&
     isOwnClaudeCatalog(catalog, harness) &&
     isShippedSet(modelSet, harness, starterModelsOf(own.sources)[harness]) &&
-    (settings.unread.length > 0 || ownModelsOf(resolved.resolved).settingsModel !== undefined);
+    (settings.unread.length > 0 || ownModelsOf(resolved.resolved, own.bodies).settingsModel !== undefined);
   return theirs ? undefined : modelSet.default;
 }
 
