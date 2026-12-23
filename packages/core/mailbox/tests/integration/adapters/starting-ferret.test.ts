@@ -146,23 +146,25 @@ describe('a message to a ferret that is still starting', () => {
         should(world.keys[0]?.at ?? 0).aboveOrEqual(startsAt);
       });
 
-  it('should not wait for ever for a start that failed: it is handed over, so the send path can tell the sender', async () => {
-    const world = new World('agent');
-    void world.sends.send({ id: ID, sendId: 'q-1', message: 'hello', senderReference: LEAD });
-    await settle();
-    await world.at(5);
-    should(world.state('q-1')).equal('queued');
-    // The start failed: the ferret is stopped. The message is no longer held for "launching".
-    world.status = 'stopped';
-    let handedOver = 0;
-    const waiting = foldQueue(world.log).find(message => message.id === 'q-1')?.waitReason;
-    should(waiting).equal('launching');
-    await world.deliverer.changed(ID).catch(() => {
-      handedOver += 1;
+  for (const kind of ['human', 'agent'] as const)
+    it(`should not wait for ever for a start that failed: ${kind === 'human' ? 'the owner' : 'a lead'}'s message is handed over`, async () => {
+      const world = new World(kind);
+      void world.sends.send({
+        id: ID,
+        sendId: 'q-1',
+        message: 'hello',
+        ...(kind === 'agent' ? { senderReference: LEAD } : {}),
+      });
+      await settle();
+      await world.at(5);
+      should(world.keys).eql([]);
+      should(world.state('q-1')).equal('queued');
+      // The start failed: the ferret is stopped. Nothing holds the message for "launching" any more, so the send path
+      // (which never starts a stopped ferret for a lead, and tells it) is the one that answers it.
+      world.status = 'stopped';
+      await world.deliverer.changed(ID);
+      await world.at(10);
+      should(world.keys.map(key => key.words)).eql(['hello']);
+      should(world.state('q-1')).equal('delivered');
     });
-    await world.at(8);
-    const after = foldQueue(world.log).find(message => message.id === 'q-1');
-    should(after?.waitReason).not.equal('launching');
-    should(handedOver).equal(0);
-  });
 });
