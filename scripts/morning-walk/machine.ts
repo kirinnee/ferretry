@@ -1256,6 +1256,25 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
             api.seen(
               `the owner's notice in the agenda: ${flat(notice).slice(0, 360)} || agenda page text: ${flat(ag).slice(0, 700)}`,
             );
+            for (const f of ['state/usage/pause-told.json', 'state/usage/pauses.json']) {
+              try {
+                api.seen(`${f}: ${flat(readFileSync(join(m.home, f), 'utf8')).slice(0, 400)}`);
+              } catch (e) {
+                api.seen(`${f}: not readable (${String(e).slice(0, 80)})`);
+              }
+            }
+            for (const ph of both) {
+              await ph.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`, {
+                waitUntil: 'domcontentloaded',
+              });
+              await sleep(3500);
+              api.picture(await rig.shot(ph, 'S10C-agenda-notice'));
+            }
+            const own = await rig.api(m, 'GET', '/v1/asks');
+            api.seen(`GET /v1/asks: ${own.status} ${flat(own.text).slice(0, 600)}`);
+            await desk.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/`, { waitUntil: 'domcontentloaded' });
+            await sleep(3500);
+            api.seen(`the ferret list at 1280 (Needs you?): ${flat(await bodyText(desk)).slice(0, 500)}`);
             const raise = await rig.fy(m, ['login', 'budget', 'walk', '--clear']);
             const st = await rig.api(m, 'GET', '/v1/config/status');
             for (const held of (JSON.parse(st.text) as { pending?: { path: string; etag: string }[] }).pending ?? [])
