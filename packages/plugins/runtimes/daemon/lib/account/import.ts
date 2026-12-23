@@ -56,18 +56,18 @@ import {
 } from '../settings.ts';
 import { modelHarness } from './layering.ts';
 import { secretNameAt } from './secret-names.ts';
-import {
-  type AccountModel,
-  type ComponentKind,
-  type Credential,
-  type InstructionsComponent,
-  type LayeredProfile,
-  type LayerReferenceText,
-  type McpComponent,
-  type ModelSetComponent,
-  type Runtime,
-  type SettingsComponent,
-  type SkillsComponent,
+import type {
+  AccountModel,
+  ComponentKind,
+  Credential,
+  InstructionsComponent,
+  LayeredProfile,
+  LayerReferenceText,
+  McpComponent,
+  ModelSetComponent,
+  Runtime,
+  SettingsComponent,
+  SkillsComponent,
 } from './schema.ts';
 
 // ── What the host scan hands in ──────────────────────────────────────────────────────────────────

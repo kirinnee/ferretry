@@ -96,7 +96,6 @@ export function loosenings(before: unknown, after: unknown, rules: LooseningRule
       else if (from !== undefined && to !== undefined && to < from) continue;
       else sentences.push(`${path} changed to something that is not earlier`);
     } else if (off.has(path) && a === true && b === false) {
-      continue;
     } else {
       sentences.push(`${path} ${b === undefined ? 'was dropped' : a === undefined ? 'was added' : 'changed'}`);
     }

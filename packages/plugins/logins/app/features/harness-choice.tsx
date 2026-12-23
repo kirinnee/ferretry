@@ -3,7 +3,7 @@
  * is pressed), so an arrow key that moves the choice changes nothing on the machine.
  */
 import { harnessWords } from '../../contract/harness-words.ts';
-import { type HarnessKind } from '../lib/logins-view.ts';
+import type { HarnessKind } from '../lib/logins-view.ts';
 import { ChoiceCards } from '../ui.ts';
 
 export function HarnessChoice({

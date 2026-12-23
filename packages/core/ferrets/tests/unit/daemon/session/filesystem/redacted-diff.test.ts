@@ -310,20 +310,16 @@ describe('a hunk header section heading is part of the old and the new side (R-0
   });
 
   it('R-0150 the shape real `git diff --no-index` prints (recorded) is masked', async () => {
-    {
-      for (const eol of ['\n', '\r\n']) {
-        const base = ['a=1', `KEY=${HEAD_LINES[0]}`, HEAD_LINES[1], HEAD_LINES[2], 'b=2']
-          .map(l => `${l}${eol}`)
-          .join('');
-        const raw = recordedGitDiff(base, `${base}c=3${eol}`);
-        should(raw.includes(`@@ KEY=${HEAD_LINES[0]}\n`)).be.true();
-        for (const joiner of ['\n', '\r\n']) {
-          const { text, covered } = await new FakeRedaction(new Map([['V' as never, HEAD_LINES.join(joiner)]])).read(
-            scope => redactedDiff(raw, scope),
-          );
-          should(HEAD_LINES.some(line => text.includes(line))).be.false();
-          should(covered).be.true();
-        }
+    for (const eol of ['\n', '\r\n']) {
+      const base = ['a=1', `KEY=${HEAD_LINES[0]}`, HEAD_LINES[1], HEAD_LINES[2], 'b=2'].map(l => `${l}${eol}`).join('');
+      const raw = recordedGitDiff(base, `${base}c=3${eol}`);
+      should(raw.includes(`@@ KEY=${HEAD_LINES[0]}\n`)).be.true();
+      for (const joiner of ['\n', '\r\n']) {
+        const { text, covered } = await new FakeRedaction(new Map([['V' as never, HEAD_LINES.join(joiner)]])).read(
+          scope => redactedDiff(raw, scope),
+        );
+        should(HEAD_LINES.some(line => text.includes(line))).be.false();
+        should(covered).be.true();
       }
     }
   });

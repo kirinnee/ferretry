@@ -121,7 +121,7 @@ describe('the command of a Codex script that is no plain JSON string', () => {
     expect(commandKindOf(run('cmd: `cd ${dir} && bun test`') as string)).toBe('test');
     expect(commandKindOf(run('cmd: `${prefix} && bun run build`') as string)).toBe('build');
     // nested braces, strings with a brace in them, and a template inside the expression are counted to the matching brace
-    expect(commandKindOf(run('cmd: `cd ${a ? \`x${b}\` : "}"} && bun test ${{ k: { v: 1 } }.k.v}`') as string)).toBe(
+    expect(commandKindOf(run('cmd: `cd ${a ? `x${b}` : "}"} && bun test ${{ k: { v: 1 } }.k.v}`') as string)).toBe(
       'test',
     );
     // the text around is what the kind reads: the placeholder is no program and no subcommand

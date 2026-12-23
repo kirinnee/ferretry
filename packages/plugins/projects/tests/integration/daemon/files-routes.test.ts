@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ferret, owner, type TestCaller, testHost } from '@ferretry/kernel/testing';
 import type { Instant } from '@ferretry/std';
-import { type ProjectFilesAnswer, type ProjectFilesStatus, type ProjectInfo } from '../../../contract/index.ts';
+import type { ProjectFilesAnswer, ProjectFilesStatus, ProjectInfo } from '../../../contract/index.ts';
 import { implementProjects } from '../../../daemon/index.ts';
 import type { ProjectIndex } from '../../../daemon/features/files/build.ts';
 import { fakeMachine } from '../../unit/daemon/support.ts';

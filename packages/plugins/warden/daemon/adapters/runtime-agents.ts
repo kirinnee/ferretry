@@ -1,5 +1,5 @@
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
-import { type CoreAccount } from '../lib/foreign.ts';
+import type { CoreAccount } from '../lib/foreign.ts';
 import { FleetWardenAgents } from '../lib/index.ts';
 import type { WardenAgentInventory } from '../lib/sweep.ts';
 

@@ -13,7 +13,7 @@ import { parseSessionId } from '../../../daemon/lib/session-id.ts';
 import { createSessionEvent, encodeSessionEvent } from '../../../daemon/lib/storage/journal.ts';
 import {
   memoryStorage,
-  RecordingLog,
+  type RecordingLog,
   SESSION_STORE_FILES,
   sessionConfig,
   sessionState,
