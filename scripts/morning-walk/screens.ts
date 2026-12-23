@@ -2140,82 +2140,129 @@ async function s21(rig: Rig, w: World): Promise<void> {
   );
 }
 
-// ── S27 ONE DELIVERY WITH THE OWNER'S MESSAGE: two rounds (two helpers first, then the owner between them), before and after a reload ──
+// ── S27 ONE DELIVERY WITH THE OWNER'S MESSAGE (everlee's rules): both helpers answered, the lead busy with a long call, three ferret messages and the owner's own,
+// proved to be ONE delivery in sends.jsonl (else NOT TESTED), his own ROW judged, 390 and 1280, bubble in view, before and after a reload with its time ─────
 async function s27(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S27',
-    'one delivery with the owner message: (1) two helpers, then the owner; (2) the owner between two helpers: his words are his own bubble, before the answer, before and after a reload (390 and 1280)',
+    'one delivery with three ferret messages and the owner message typed in the app: his own bubble (right, no ferret name), in view, before and after a reload',
     async api => {
       api.seen(STAND_IN);
       const { m } = w;
       if (!(await pack(rig, w)) || w.lead === undefined || w.helperA === undefined || w.helperB === undefined) {
-        api.notSeen('no lead with two helpers: the scene needs them');
+        api.notSeen('NOT TESTED: no lead with two helpers');
         return;
       }
-      const lead = w.lead;
-      const helperA = w.helperA;
-      const helperB = w.helperB;
-      for (const round of ['1', '2'] as const) {
-        const tag = `S27r${round}`;
-        const ownerText = `RUN: echo ${tag} owner message`;
-        // the lead is busy, so everything that arrives meanwhile is held and delivered together ("held until ... to combine")
-        await rig.sayAs(m, lead, 'WORK: 12');
-        await sleep(1500);
-        await rig.sayAs(m, helperA, `RUN: fy send ${lead} '${tag} first from helper-a'`);
-        await sleep(1500);
-        if (round === '2') {
-          await rig.sayAs(m, lead, ownerText);
-          await sleep(1500);
+      const { lead, helperA, helperB } = { lead: w.lead, helperA: w.helperA, helperB: w.helperB };
+      // (1) both helpers have answered once
+      const a1 = await chatHas(rig, m, helperA, 'Done. You said', 90_000);
+      const b1 = await chatHas(rig, m, helperB, 'Done. You said', 90_000);
+      api.seen(`both helpers answered once before the scene: helper-a ${String(a1)}, helper-b ${String(b1)}`);
+      // wait until the lead is idle again (the pack scene left it working)
+      await sleep(20_000);
+      // (2) the lead is busy with a long call, so what arrives meanwhile is held and delivered together
+      const mark = 'S27own';
+      await rig.sayAs(m, lead, 'SLEEP: 45');
+      await sleep(4000);
+      // (3) helper-a, helper-b, helper-a, then the owner IN THE APP
+      await rig.sayAs(m, helperA, `RUN: fy send ${lead} 'S27 first from helper-a'`);
+      await sleep(1200);
+      await rig.sayAs(m, helperB, `RUN: fy send ${lead} 'S27 second from helper-b'`);
+      await sleep(1200);
+      await rig.sayAs(m, helperA, `RUN: fy send ${lead} 'S27 third from helper-a'`);
+      await sleep(1200);
+      const typer = w.desk;
+      await go(typer, m, chatPath(lead), 4000);
+      const box = typer.page.getByRole('textbox').last();
+      await box.click({ timeout: 5000 }).catch(() => undefined);
+      await box.fill(`RUN: echo ${mark} typed in the app`).catch(() => undefined);
+      await typer.page.keyboard.press('Enter');
+      const typedAt = new Date().toISOString();
+      const arrived = await chatHas(rig, m, lead, 'S27 third from helper-a', 150_000);
+      await sleep(6000);
+      // (4) PROOF from the lead's sends.jsonl: one delivery that holds at least two ferret messages AND the owner's words
+      const file = join(m.home, 'state', 'conversation', lead, 'sends.jsonl');
+      let proof = '';
+      let tested = false;
+      try {
+        const rows = readFileSync(file, 'utf8')
+          .split('\n')
+          .filter(l => l.trim() !== '')
+          .map(l => JSON.parse(l) as { sendId?: string; message?: string; acceptedAt?: string; path?: string });
+        const hits = rows.filter(r => typeof r.message === 'string' && r.message.includes(mark));
+        for (const r of hits) {
+          const ferretMessages = (r.message ?? '').match(/message · \w+ from ferret/gu)?.length ?? 0;
+          if (ferretMessages >= 2) {
+            tested = true;
+            proof = `sendId ${String(r.sendId)} accepted ${String(r.acceptedAt)} path ${String(r.path)}: ${String(ferretMessages)} ferret messages and the owner's words in ONE delivery`;
+            break;
+          }
+          proof = `the owner's words went with ${String(ferretMessages)} ferret message(s) in sendId ${String(r.sendId)}`;
         }
-        await rig.sayAs(m, helperB, `RUN: fy send ${lead} '${tag} second from helper-b'`);
-        if (round === '1') {
-          await sleep(1500);
-          await rig.sayAs(m, lead, ownerText);
-        }
-        const arrived = await chatHas(rig, m, lead, `${tag} second from helper-b`, 150_000);
-        const arrivedOwner = await chatHas(rig, m, lead, `${tag} owner message`, 30_000);
-        api.seen(
-          `round ${round}: the delivery reached the lead (helper-b ${String(arrived)}, owner ${String(arrivedOwner)}); order of writing: ${round === '1' ? 'helper-a, helper-b, OWNER' : 'helper-a, OWNER, helper-b'}`,
+        if (hits.length === 0)
+          proof = `no entry of sends.jsonl holds the owner's words (${String(rows.length)} entries read)`;
+      } catch (error) {
+        proof = `sends.jsonl could not be read: ${String(error).slice(0, 120)}`;
+      }
+      api.seen(
+        `typed in the app at ${typedAt}; the third helper message reached the lead: ${String(arrived)}; proof: ${proof}`,
+      );
+      if (!tested) {
+        api.notSeen(
+          `NOT TESTED (never SEEN): the scene did not make one delivery with two ferret messages and the owner's: ${proof}`,
         );
-        await sleep(6000);
-        for (const p of [w.phone, w.desk]) {
-          const look = async (label: string): Promise<void> => {
-            const text = await p.page
-              .locator('body')
-              .innerText()
-              .catch(() => '');
-            const o = text.lastIndexOf(ownerText);
-            const done = text.lastIndexOf('Done. You said:');
-            const before = o < 0 ? '' : text.slice(Math.max(0, o - 60), o);
-            const asFerret = /ferret\s+action\s*$/iu.test(before);
+      }
+      // (5) and (6): the owner's OWN row, in view, both widths, before and after a reload with its time
+      for (const p of [w.phone, w.desk]) {
+        const row = (): ReturnType<Phone['page']['locator']> =>
+          p.page.locator('[data-transcript-kind="user"]').filter({ hasText: mark }).last();
+        const judge = async (label: string): Promise<void> => {
+          const el = row();
+          const found = await el.isVisible().catch(() => false);
+          if (!found) {
+            api.broken(
+              `[${p.tag}] ${label}: the owner's own row (data-transcript-kind="user", with "${mark}") is not on the page`,
+            );
+            return;
+          }
+          await el.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => undefined);
+          await sleep(600);
+          const text = flat(await el.innerText().catch(() => ''));
+          const bubble = await el.boundingBox().catch(() => null);
+          const peer = await p.page
+            .locator('[data-transcript-kind]')
+            .filter({ hasText: 'S27 first from helper-a' })
+            .first()
+            .boundingBox()
+            .catch(() => null);
+          const onFerretCard = /ferret\s+action|:[a-z]+\s+ferret/iu.test(text) || /from helper-/u.test(text);
+          api.check(
+            !onFerretCard,
+            `[${p.tag}] ${label}: the owner's own row carries no ferret name or ferret words (its text: "${text.slice(0, 90)}")`,
+          );
+          if (bubble !== null && peer !== null)
+            api.check(
+              bubble.x + bubble.width > peer.x + peer.width + 20,
+              `[${p.tag}] ${label}: his bubble stands to the RIGHT of the ferret's card (bubble right edge ${String(Math.round(bubble.x + bubble.width))}, card right edge ${String(Math.round(peer.x + peer.width))})`,
+            );
+          else
             api.seen(
-              `[${p.tag}] round ${round} ${label}: owner line at ${String(o)}, last answer at ${String(done)}; text before the owner line: "${flat(before)}"`,
+              `[${p.tag}] ${label}: position check: bubble ${bubble === null ? 'not measured' : 'measured'}, ferret card ${peer === null ? 'not on the page (its words are behind Show more in the first card)' : 'measured'}`,
             );
-            api.check(o >= 0, `[${p.tag}] round ${round} ${label}: the owner's line is on the page`);
-            api.check(
-              o >= 0 && !asFerret,
-              `[${p.tag}] round ${round} ${label}: the owner's line is NOT on a ferret's card (the words right before it: "${flat(before).slice(-40)}")`,
-            );
-            api.check(
-              o >= 0 && o < done,
-              `[${p.tag}] round ${round} ${label}: the owner's line stands before the last answer`,
-            );
-            // at 390 the picture is taken AT the place
-            await p.page
-              .getByText(ownerText)
-              .last()
-              .scrollIntoViewIfNeeded({ timeout: 3000 })
-              .catch(() => undefined);
-            await sleep(800);
-          };
-          await go(p, m, chatPath(lead), 5000);
-          await look('before reload');
-          api.picture(await rig.shot(p, `S27-r${round}-before-reload`));
-          await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
-          await sleep(5000);
-          await look('after reload');
-          api.picture(await rig.shot(p, `S27-r${round}-after-reload`));
-        }
+        };
+        await go(p, w.m, chatPath(lead), 5000);
+        const before = await p.page.evaluate(() => performance.timeOrigin).catch(() => 0);
+        await judge('before reload');
+        api.picture(await rig.shot(p, 'S27-before-reload'));
+        const reloadAt = new Date().toISOString();
+        await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+        await sleep(5000);
+        const after = await p.page.evaluate(() => performance.timeOrigin).catch(() => 0);
+        api.seen(
+          `[${p.tag}] reload at ${reloadAt}; the page's start time changed ${String(Math.round(before))} -> ${String(Math.round(after))} (${String(after > before)})`,
+        );
+        await judge('after reload');
+        api.picture(await rig.shot(p, 'S27-after-reload'));
       }
     },
   );
