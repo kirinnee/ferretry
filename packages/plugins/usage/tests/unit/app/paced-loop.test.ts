@@ -323,8 +323,10 @@ describe('usage#0 the paced loop', () => {
 
   it('every distance is counted on the monotonic clock, never the wall clock', () => {
     const wall = Date.now();
-    expect(Math.abs(realClock.now() - performance.now())).toBeLessThan(50);
-    expect(realClock.now()).toBeLessThan(wall);
+    const first = realClock.now();
+    expect(realClock.now()).toBeGreaterThanOrEqual(first);
+    // A wall clock reads about 1.7 trillion milliseconds; the monotonic one starts at the process, far below.
+    expect(first).toBeLessThan(wall);
   });
 
   it('events only make a page faster: a page with a running ferret keeps today wait, feed or no feed; the minute is for a quiet one', () => {

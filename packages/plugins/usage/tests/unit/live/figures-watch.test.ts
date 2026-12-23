@@ -9,6 +9,7 @@ import {
   ANNOUNCE_GAP_MS,
   FiguresWatch,
   INTEREST_MS,
+  MAX_ROOTS,
   SETTLE_PASSES,
   WATCH_LIMIT,
 } from '../../../daemon/lib/live/figures-watch.ts';
@@ -280,6 +281,58 @@ describe('usage#0 the figures watch', () => {
     await r.watch.tick();
     expect(r.looked).toContain('page');
     expect(r.looked).toHaveLength(WATCH_LIMIT);
+  });
+
+  test('a page list is capped: the interest read longest ago goes first, and a ferret already listed keeps its place', async () => {
+    const r = rig([{ id: 'x' }]);
+    for (let at = 0; at < MAX_ROOTS; at += 1) {
+      r.watch.touch(`f${String(at)}`);
+      r.advance(10);
+    }
+    expect(r.watch.roots).toHaveLength(MAX_ROOTS);
+    r.watch.touch('f5'); // read again: still one entry, in its old place
+    expect(r.watch.roots).toHaveLength(MAX_ROOTS);
+    r.watch.touch('fresh');
+    expect(r.watch.roots).toHaveLength(MAX_ROOTS);
+    expect(r.watch.roots).toContain('fresh');
+    expect(r.watch.roots).toContain('f5');
+    expect(r.watch.roots).not.toContain('f0');
+  });
+
+  test('something that moved without a ferret file (a session newly counted) is said while a page looks, and never when none does', async () => {
+    const nobody = rig([{ id: 'a' }]);
+    nobody.watch.noteMoved();
+    await nobody.watch.tick();
+    expect(nobody.told()).toBe(0);
+    const r = rig([{ id: 'a' }]);
+    r.marks.set('a', 's1');
+    r.watch.touch('a');
+    await r.watch.tick();
+    expect(r.told()).toBe(1);
+    r.advance(ANNOUNCE_GAP_MS);
+    r.watch.noteMoved();
+    await r.watch.tick();
+    expect(r.told()).toBe(2);
+  });
+
+  test('a look that throws is a ferret that cannot be read: one event, then silence', async () => {
+    let told = 0;
+    let now = 1_000_000;
+    const watch = new FiguresWatch({
+      nowMs: () => now,
+      ferrets: async () => [ferretSummary({ id: 'a', state: 'stopped' })],
+      mark: async () => {
+        throw new Error('gone');
+      },
+      announce: () => {
+        told += 1;
+      },
+    });
+    watch.touch('a');
+    await watch.tick();
+    now += ANNOUNCE_GAP_MS;
+    await watch.tick();
+    expect(told).toBe(1);
   });
 
   test('two open pages on two big packs (over 80 ferrets together) give no event when nothing moves, whatever order they are read in', async () => {
