@@ -643,7 +643,18 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
           result.row.usageRefusal === null &&
           typeof marker.tokens === 'number' &&
           (result.row.raw.tokens ?? 0) < marker.tokens;
-        const kept = entry !== undefined && (shrank || (result.row.usageRefusal !== null && marker?.hasUsage === true));
+        // A price list that LOSES a model (an edit) must not take away dollars a proven row already shows: the model is off the list
+        // NOW, but what was spent was priced when it was counted. The row keeps its figures and says so, and comes back to a read the
+        // day the price returns (the signature moves with the list).
+        const priceLost =
+          marker !== undefined &&
+          marker.hasUsage &&
+          typeof marker.dollars === 'number' &&
+          result.row.usageRefusal === null &&
+          result.row.raw.equivalentApiCostUsdMicros === null;
+        const kept =
+          entry !== undefined &&
+          (shrank || priceLost || (result.row.usageRefusal !== null && marker?.hasUsage === true));
         if (kept) keptProven += 1;
         if (entry !== undefined) {
           if (kept) this.keptOld.add(entry.session.id);

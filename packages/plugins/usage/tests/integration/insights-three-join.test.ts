@@ -6,7 +6,8 @@
  *  1. A running ferret's row moves by an event: still ONE row for it, and its number is the cost route's number.
  *  2. A ferret ends while the page is being looked at: one row all the way (running, ended, indexed), the event said once per 2.5 s.
  *  3. A price list that loses a model ("no price now"): the ended row keeps its old dollars and says so, the running row says it has
- *     no price (never 0), and neither is counted twice.
+ *     no price (never 0), and neither is counted twice; with the conversation gone too the old dollars still stand; and the figure of
+ *     the cost route (what a budget reads) for the ended ferret does not move.
  */
 import { describe, expect, test } from 'bun:test';
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
@@ -131,6 +132,8 @@ async function boot(extraRunners = 0) {
     logins,
     counters,
     grow: (id: string, ...more: object[]) => void transcripts.get(id)?.push(...more),
+    /** The conversation file is gone (cleaned up): the ferret reads as an empty file from now on. */
+    lose: (id: string) => void transcripts.set(id, []),
   };
 }
 type World = Awaited<ReturnType<typeof boot>>;
@@ -260,7 +263,7 @@ describe('the index, the running rows and the figures event, together', () => {
     await w.h.stop();
   });
 
-  test('a price list that loses a model: both rows keep their tokens, say they have no price (never 0), and neither is counted twice', async () => {
+  test('a price list that loses a model: the ended row keeps its old dollars and says so, the running row has no price (never 0), nobody counted twice', async () => {
     const w = await boot();
     await settleCost(w);
     await w.h.runJob('usage-ingest');
@@ -274,16 +277,46 @@ describe('the index, the running rows and the figures event, together', () => {
     await settleCost(w);
     const after = await rowsOf(w);
     for (const id of ['lead', 'runner']) expect(after.filter(row => row.id === id)).toHaveLength(1);
-    for (const id of ['lead', 'runner']) {
-      const row = after.find(each => each.id === id);
-      // Its tokens stay counted; its dollars are a gap that says why, never a 0 and never a number made from nothing.
-      expect(row?.tokens).toBe(before.find(each => each.id === id)?.tokens ?? null);
-      if (row?.equivalentApiCostUsdMicros === null) expect(row.costGap ?? null).not.toBeNull();
-      else
-        expect(row?.equivalentApiCostUsdMicros ?? null).toBe(
-          before.find(each => each.id === id)?.equivalentApiCostUsdMicros ?? null,
-        );
-    }
+    const leadAfter = after.find(row => row.id === 'lead');
+    // The ended row keeps what it was priced at, with its tokens, and says the price is the old one.
+    expect(leadAfter?.equivalentApiCostUsdMicros).toBe(lead?.equivalentApiCostUsdMicros ?? null);
+    expect(leadAfter?.tokens).toBe(lead?.tokens ?? null);
+    expect(leadAfter?.keepsOldPrice).toBe(true);
+    // The running row has no price now: tokens counted, dollars a gap that says why, never 0.
+    const runner = after.find(row => row.id === 'runner');
+    expect(runner?.tokens ?? 0).toBeGreaterThan(0);
+    if (runner?.equivalentApiCostUsdMicros === null) expect(runner.costGap ?? null).not.toBeNull();
+    else expect(runner?.equivalentApiCostUsdMicros ?? 0).toBeGreaterThan(0);
+    // And the price comes back: the row is read again at the new list and says nothing about an old price.
+    w.logins.setModelPrices(PRICED);
+    await w.clock.advance(20 * 60_000);
+    await w.h.runJob('usage-ingest');
+    const back = (await rowsOf(w)).find(row => row.id === 'lead');
+    expect(back?.equivalentApiCostUsdMicros).toBe(lead?.equivalentApiCostUsdMicros ?? null);
+    await w.h.stop();
+  });
+
+  test('the price is gone AND the conversation is gone: the old dollars and tokens stand, and the cost figure of the ended ferret does not fall', async () => {
+    const w = await boot();
+    const costBefore = await settleCost(w, 'lead');
+    await w.h.runJob('usage-ingest');
+    const lead = (await rowsOf(w)).find(row => row.id === 'lead');
+    expect(lead?.equivalentApiCostUsdMicros ?? 0).toBeGreaterThan(0);
+    w.logins.setModelPrices([]);
+    w.lose('lead');
+    await w.clock.advance(60_000);
+    await w.h.runJob('usage-ingest');
+    const rows = await rowsOf(w);
+    expect(rows.filter(row => row.id === 'lead')).toHaveLength(1);
+    const after = rows.find(row => row.id === 'lead');
+    expect(after?.equivalentApiCostUsdMicros).toBe(lead?.equivalentApiCostUsdMicros ?? null);
+    expect(after?.tokens).toBe(lead?.tokens ?? null);
+    expect(after?.keepsOldPrice).toBe(true);
+    // What a budget reads for this ferret does not fall by itself: the figure is the same or says it is partial, never a smaller exact one.
+    const costAfter = await settleCost(w, 'lead');
+    const was = costBefore.total?.usdMicros ?? 0;
+    const now = costAfter.total?.usdMicros ?? 0;
+    if (now < was) expect(costAfter.coverage.pending + (costAfter.total?.unpricedCalls ?? 0)).toBeGreaterThan(0);
     await w.h.stop();
   });
 });
