@@ -156,7 +156,7 @@ and the longest routing prompt:
 | Section                                  | Characters | ≈ tokens | When                        |
 | ---------------------------------------- | ---------- | -------- | --------------------------- |
 | Tools (terminals, browser pages)         | 1,294      | 324      | every agent runtime         |
-| Ferretry settings (short "Set up" skill) | 493        | 123      | every agent runtime         |
+| Ferretry settings (short "Set up" skill) | 576        | 144      | every agent runtime         |
 | Notify (`fy notify`, the Inbox)          | 303        | 76       | every agent runtime         |
 | Board (opt-in; `fy task`, tasks)         | 757        | 189      | every agent runtime         |
 | Agenda (`fy agenda`, with answer shapes) | 1,289      | 322      | `FY_AGENDA=1`               |

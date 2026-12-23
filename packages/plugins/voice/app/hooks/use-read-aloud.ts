@@ -16,7 +16,7 @@ import { useDeviceVoiceSettingsStore } from './use-live-voice-settings.ts';
 
 let shared: ReadAloudController | null = null;
 
-const browserReadAloud = (): ReadAloudController => {
+export const browserReadAloud = (): ReadAloudController => {
   shared ??= createReadAloud({
     speaker: browserSpeaker(),
     onMark: readingMark.set,

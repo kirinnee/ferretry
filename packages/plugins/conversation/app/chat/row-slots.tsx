@@ -78,7 +78,7 @@ export function rowSlotEntry(
 }
 
 /** The commands of a `tool` row that ask for a card (`fy-commands.ts`); a row that stands for a sent message has none. */
-const rowFyCommands = (entry: TranscriptEntry): readonly ConversationRowFyCommand[] =>
+export const rowFyCommands = (entry: TranscriptEntry): readonly ConversationRowFyCommand[] =>
   entry.kind !== 'tool' || entry.sent !== undefined
     ? []
     : (entry.tools ?? []).flatMap(call => fyCommandsOf(call, CLIENT_NAME));

@@ -71,15 +71,55 @@ export default fragment({
         scope: 'machine',
       }),
     ],
-    // What a person can change by asking a ferret (`fy setting`). The speed is this device's own voice only: the computer's
-    // voice has none yet, and the card says so (`app/lib/voice-chat/chat-settings.ts`).
+    // What a person can change by asking a ferret (`fy setting`), each kept in this browser (`app/features/chat-settings/`).
     settables: [
       settable('voice.speed', {
         where: 'device',
         title: 'Reading speed',
-        says: ['voice', 'speech', 'reading', 'talk', 'fast', 'slow', 'speed', 'rate'],
+        says: ['voice', 'speech', 'reading', 'talk', 'talks', 'fast', 'slow', 'speed', 'rate'],
         value: { kind: 'number', min: 0.8, max: 2, step: 0.1, less: 'slower', more: 'faster', unit: 'x' },
+        // TRUE UNTIL the computer's own voice takes a speed (`daemon/worker/reply.worker.ts` speaks at a fixed 1.0).
+        note: 'This is for replies this device reads itself. The computer’s own voice, which speaks in voice mode, has no speed setting yet.',
         page: { tab: 'voice-reply' },
+      }),
+      settable('voice.voice', {
+        where: 'device',
+        title: 'Voice',
+        says: ['voice', 'accent', 'sound', 'woman', 'man', 'speaker'],
+        value: { kind: 'named', maxLength: 200 },
+        note: 'Each device has voices of its own. “best” is the device’s best voice.',
+        page: { tab: 'voice-reply' },
+      }),
+      settable('voice.read-aloud', {
+        where: 'device',
+        title: 'Read replies aloud',
+        says: ['read', 'aloud', 'speak', 'say', 'silent', 'quiet', 'voice'],
+        value: { kind: 'switch' },
+        page: { tab: 'voice-reply' },
+      }),
+      settable('voice.read-button', {
+        where: 'device',
+        title: 'Read aloud button on each reply',
+        says: ['read', 'aloud', 'button'],
+        value: { kind: 'switch' },
+        page: { tab: 'voice-reply' },
+      }),
+      settable('voice.pause', {
+        where: 'device',
+        title: 'Pause before sending',
+        says: ['voice', 'pause', 'wait', 'interrupt', 'interrupts', 'cuts', 'cut', 'soon', 'early'],
+        value: {
+          kind: 'choice',
+          options: [
+            { id: 'quick', label: 'Quick' },
+            { id: 'normal', label: 'Normal' },
+            { id: 'thinker', label: 'Thinker' },
+          ],
+          less: 'shorter',
+          more: 'longer',
+        },
+        note: 'It counts from the next time voice mode is turned on.',
+        page: { tab: 'voice-mode' },
       }),
     ],
   },

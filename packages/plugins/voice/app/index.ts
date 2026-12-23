@@ -5,10 +5,19 @@ import manifest from '../manifest.ts';
 import { provideOpusWorker } from './lib/stream/opus-env.ts';
 import { createCallBoard } from './features/call/call-board.ts';
 import { callHostView } from './features/call/call-host.tsx';
+import { voiceSettingBindings } from './features/chat-settings/setting-bindings.ts';
+import { LiveVoiceSettingsStore } from './lib/voice-chat/live-settings.ts';
+import { browserStorage } from './lib/voice-store.tsx';
 import { createVoiceModeStore } from './lib/voice-mode/voice-mode-store.ts';
 import { voiceSurfaces } from './surfaces.tsx';
 import { readingMark } from './lib/voice-chat/reading-mark.ts';
 import { speedupKeyPanel } from './features/speedups/key-row.tsx';
+
+/**
+ * This device's voice settings, one store for the page: a store per machine would each hold its own copy and write it back
+ * over a choice made through another (Settings of one machine, the setting card in a chat of the next).
+ */
+const liveVoice = new LiveVoiceSettingsStore(browserStorage());
 
 /** The page's one voice call: every machine's surfaces and call host share it, so one call is on at a time. */
 const calls = createCallBoard(createVoiceModeStore());
@@ -39,6 +48,7 @@ const voiceApp = implementApp(manifest, {
     } = voiceSurfaces(client, {
       loadSpeechAssets: async () => (await import('./speech-assets.ts')).speechAssets,
       board: calls,
+      liveVoice,
     });
     // The WebAssembly Opus worker's built URL, read only when a browser without WebCodecs Opus needs it.
     provideOpusWorker(async () => (await import('./opus-assets.ts')).opusWorkerUrl);
@@ -70,6 +80,8 @@ const voiceApp = implementApp(manifest, {
 // Conversation's spoken lines draw the words the reply voice has said (`conversation.reading-mark`): the one store the reading feeds.
 export default provideToShell(voiceApp, {
   hooks: { [CONVERSATION_READING_MARK_HOOK]: () => readingMark },
+  // What a person asks a ferret for ("my voice is too fast"), bound to this device's own settings.
+  settings: () => voiceSettingBindings({ store: liveVoice, inCall: () => calls.live() !== undefined }),
   // The voice call runs here, once per machine at the frame root, so it goes on whatever page is open.
   background: { call: callHostView(calls) },
 });
