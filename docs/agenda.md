@@ -773,9 +773,14 @@ hit on one, open the **Inbox** item, never a `/session/<id>` page.
   already have; it is not an extra privilege, and the owner-only `GET` stays the only route that lists the board.
 - **Ping decides the buzz.** A Warden notice buzzes the phone exactly when its request says `ping` (urgency `NOTICE_BUZZ_URGENCY`, which Access buzzes from, once per ask, so an in-place re-word never buzzes again); without `ping` it is quiet. The orphans list, the stuck-queue list and the unsent-message list never ping: a ferret’s lead is told instead (`warden/daemon/lib/lead.ts`: its parent, else that parent’s parent while the parent has finished, one message per episode, one Activity entry), and the list holds only what has no lead above it, so the owner reads it silently. A ferret’s first Warden notification of an episode pings; a second one for the same ferret is listed quietly. The orphans list is raised again only when a task joins it.
 - **One item per cause.** The same `sourceRef` refreshes in place:
-  - `warden:auto-move-failed` — "N ferrets could not be moved", listing each (up to 12, then "…and N more."). A
-    ferret that stops, is gone, or moved to another login drops off; the item resolves when the list is empty. A
-    stopped ferret is never added.
+  - `warden:auto-move-failed` — the ONE notice of every ferret that waits for a login or could not be moved: "Willow is
+    waiting for its login" (one), "3 ferrets are waiting for a login" (several; "could not switch logins" only when ALL
+    failed for another reason). The second line says what is true: "Nothing to do. It goes on Thu, Dec 24, 10:00 AM PST."
+    when the Warden resumes it itself, "Start it again after …" when it does not. One point per ferret (name, its login,
+    why, when it goes on, the command when another login can take it now), whole ferrets up to the cap, then "…and N more.".
+    A ferret that stops, is gone, runs again after its limit reset, or moved to another login drops off; the item resolves
+    when the list is empty. A stopped ferret is never added. A ferret has no notice of its own beside it. Old per-ferret
+    notices (`f.<ferret>.warden-auto-move*`) are closed by the Warden at start and with every pass (`old-notices.ts`).
   - `warden:orphans` — one item naming the tasks that have nobody working on them, titled "A task has nobody working on it"
     (or "N tasks have nobody working on them"), one plain line per task: "&B1 Fix simcha Loge 502 is waiting in
     Review/CI, but no ferret is assigned, so nothing will happen to it." A task leaves it when someone takes it. The
@@ -821,8 +826,8 @@ hit on one, open the **Inbox** item, never a `/session/<id>` page.
   and `list()`. Only notice-type items belong here; gate items and Not-good follow-ups never do. A Warden notice
   about a sub-ferret with no owner home reaches it through `AgendaService` (home rule, step 4).
 - **The open view of "could not be moved".** One place lists the ferrets: each with its reason and its action. A
-  ferret mid-turn says "Wait for it to finish its turn"; one no login can take says "Wait for a login to reset"
-  (the reason names when, if known); one a login can take shows a command that runs, `fy migrate <id> -a <login>`,
+  ferret mid-turn says "It can switch when its turn ends"; one no login can take says when it goes on, or when to
+  start it again; one a login can take shows a command that runs, `fy move <id> -a <login>`,
   with the login the Warden's own auto-migrate would pick (the most headroom first). The command stays on one line,
   copy button at the right edge. The Why, Context and What-I-need blocks do not repeat the list.
 - **Migration.** On first start after this shipped, the daemon folds the old per-ferret notices (`warden-auto-move`,
