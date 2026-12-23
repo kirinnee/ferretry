@@ -15,6 +15,7 @@ import {
   homeFerrets,
   lineOf,
   parkedOnPerson,
+  restWords,
   sinceWords,
   STOPPED_WINDOW_MS,
   wantsDoingLine,
@@ -95,6 +96,7 @@ describe('the counts', () => {
     expect(homeFerrets([], nobody, new Map(), NOW)).toEqual({
       counts: { working: 0, needYou: 0, idle: 0, stopped: 0 },
       rows: [],
+      rest: undefined,
     });
   });
 });
@@ -124,15 +126,29 @@ describe('the rows', () => {
   });
 });
 
+describe('a list that is cut', () => {
+  it('says how many are shown of how many, and where the ones that ask stand', () => {
+    const many = Array.from({ length: 9 }, (_, at) => ferret(`f${String(at)}`));
+    const needing = new Map([['f0', asks('Which branch?')]]);
+    const { rest } = homeFerrets(many, needing, new Map(), NOW);
+    expect(rest).toEqual({ shown: 6, all: 9, asking: true });
+    if (rest === undefined) throw new Error('no rest');
+    expect(restWords(rest, false)).toBe('6 of 9 shown. The ones that ask you are under Needs you.');
+    expect(restWords({ ...rest, asking: false }, true)).toBe('6 of 9+ shown.');
+    expect(homeFerrets(many, nobody, new Map(), NOW).rest).toMatchObject({ asking: false });
+    expect(homeFerrets(many.slice(0, 6), needing, new Map(), NOW).rest).toBeUndefined();
+  });
+});
+
 describe('the line under the title', () => {
   const line = (f: ListedFerret, needing = nobody, doing?: string): string => {
     const title = 'T';
     return lineOf(f, title, needing, doing);
   };
 
-  it('says the question of a ferret that asks', () => {
-    expect(line(ferret('a'), new Map([['a', asks('Which branch?')]]))).toBe('Asks you: Which branch?');
-    expect(line(ferret('a'), new Map([['a', asks('')]]))).toBe('Asks you a question');
+  it('says that a ferret waits for an answer, never its question: that stands in Needs you', () => {
+    expect(line(ferret('a'), new Map([['a', asks('Which branch?')]]))).toBe('Waits for your answer');
+    expect(line(ferret('a'), new Map([['a', asks('')]]))).toBe('Waits for your answer');
   });
 
   it('says what a parked ferret waits for', () => {
@@ -160,6 +176,10 @@ describe('the line under the title', () => {
   it('knows a person-wait from a peer-wait', () => {
     expect(parkedOnPerson(ferret('a', { waiting: { condition: 'the owner to approve' } }))).toBe(true);
     expect(parkedOnPerson(ferret('a', { waiting: { condition: 'you', peerName: 'Zoe' } }))).toBe(false);
+    // Stopped with its old wait still written down: it waits for nobody, so it is counted as stopped, not under Ask you.
+    const stopped = ferret('a', { state: 'stopped', stateAt: ago(HOUR), waiting: { condition: 'you' } });
+    expect(parkedOnPerson(stopped)).toBe(false);
+    expect(homeFerrets([stopped], nobody, new Map(), NOW).counts).toMatchObject({ needYou: 0, stopped: 1 });
     expect(parkedOnPerson(ferret('a', { waiting: { condition: 'CI' } }))).toBe(false);
   });
 
@@ -173,10 +193,14 @@ describe('the line under the title', () => {
 
 describe('the time since', () => {
   it('says now, minutes, hours and days; unreadable is nothing', () => {
-    expect(sinceWords(ago(10_000), NOW)).toBe('now');
-    expect(sinceWords(ago(4 * MIN), NOW)).toBe('4 min');
-    expect(sinceWords(ago(3 * HOUR), NOW)).toBe('3 h');
-    expect(sinceWords(ago(50 * HOUR), NOW)).toBe('2 d');
-    expect(sinceWords('not a time', NOW)).toBe('');
+    expect(sinceWords(ago(10_000), NOW, 'idle')).toBe('now');
+    expect(sinceWords(ago(4 * MIN), NOW, 'idle')).toBe('4 min ago');
+    expect(sinceWords(ago(3 * HOUR), NOW, 'idle')).toBe('3 h ago');
+    expect(sinceWords(ago(50 * HOUR), NOW, 'idle')).toBe('2 d ago');
+    expect(sinceWords('not a time', NOW, 'idle')).toBe('');
+    // One that works began then and is still at it: "3 h ago" beside this minute's step would read as if it stood still.
+    expect(sinceWords(ago(3 * HOUR), NOW, 'working')).toBe('for 3 h');
+    expect(sinceWords(ago(4 * MIN), NOW, 'starting')).toBe('for 4 min');
+    expect(sinceWords(ago(10_000), NOW, 'working')).toBe('now');
   });
 });

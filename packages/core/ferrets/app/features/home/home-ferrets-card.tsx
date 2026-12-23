@@ -25,7 +25,7 @@ import { DOING_OPENING_MAX, type DoingCandidate, useDoingLines } from './use-doi
 import { useListDaemon } from '../list/use-list-daemon.ts';
 import { useNeedsYou } from '../list/use-needs-you.ts';
 import { useFerretList } from '../list/use-ferret-list.ts';
-import { type HomeCounts, homeFerrets, sinceWords, wantsDoingLine } from './home-ferrets-model.ts';
+import { type HomeCounts, homeFerrets, restWords, sinceWords, wantsDoingLine } from './home-ferrets-model.ts';
 import { useNow } from '@ferretry/app/ui';
 
 const EMPTY_TEXT = 'No ferret has worked here yet. Start one and it shows here: what it does, and when it needs you.';
@@ -135,6 +135,8 @@ export function HomeFerretsCard({ client }: { readonly client: LiveFerretsClient
     );
   // The window left stopped ferrets out (or is only a saved part): a count of them is a floor, never a false whole.
   const floor = read.more || read.partial === true;
+  // Without Agenda a parked ferret may have no line of its own in Needs you, so the words that point there are left out.
+  const rest = view.rest === undefined ? undefined : { ...view.rest, asking: view.rest.asking && knowsWho };
   return (
     <HomeCard link={link} title="Ferrets now">
       <dl className="fy-hm__counts">
@@ -165,10 +167,11 @@ export function HomeFerretsCard({ client }: { readonly client: LiveFerretsClient
             line={row.line}
             title={row.title}
             to={ferretChatHref(daemon, row.ferret.id)}
-            when={sinceWords(row.ferret.stateAt, now)}
+            when={sinceWords(row.ferret.stateAt, now, row.ferret.state)}
           />
         ))}
       </ul>
+      {rest === undefined ? null : <p className="fy-hm__note">{restWords(rest, floor)}</p>}
       {read.heldAt === undefined ? null : <StaleMark now={now} refreshed={false} savedAt={read.heldAt} />}
     </HomeCard>
   );

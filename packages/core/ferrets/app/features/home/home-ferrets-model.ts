@@ -6,7 +6,7 @@
  *   or parked on a person; such a ferret is counted here and nowhere else. Agent-born ferrets count like any other.
  * - THE ROWS: at most {@link HOME_ROWS}; the ferrets that do NOT wait on the person first, newest first (Needs you already lists
  *   their questions; the waiting ones only fill the places left over). The chosen ones are read newest first.
- * - THE LINE: what a ferret waits for (its question), what it does (its last step, when one was read), why it ended, else the state
+ * - THE LINE: that it waits for your answer (the question itself stands in Needs you, once), what it does (its last step, when one was read), why it ended, else the state
  *   word and the folder it works in.
  */
 import type { FerretNeedsYou, ListedFerret } from '../../../contract/index.ts';
@@ -35,6 +35,8 @@ interface HomeFerretRow {
 
 export interface HomeFerrets {
   readonly counts: HomeCounts;
+  /** Said under the rows when they are not all of them: how many are shown, and where the ones that ask stand. */
+  readonly rest: { readonly shown: number; readonly all: number; readonly asking: boolean } | undefined;
   readonly rows: readonly HomeFerretRow[];
 }
 
@@ -46,8 +48,9 @@ const instantMs = (instant: string): number => {
 /** The words of a wait that is for a person, not for a peer ferret or a clock. */
 const PERSON = /\b(you|owner|human|person)\b/iu;
 
-/** Parked on a person: it declared a wait that names no peer and says it is for the owner. */
+/** Parked on a person: it declared a wait that names no peer and says it is for the owner. One that stopped since waits for nobody. */
 export const parkedOnPerson = (ferret: ListedFerret): boolean =>
+  ferret.state !== 'stopped' &&
   ferret.waiting !== undefined &&
   ferret.waiting.peerName === undefined &&
   ferret.waiting.condition !== undefined &&
@@ -83,8 +86,7 @@ export function lineOf(
   needing: ReadonlyMap<string, FerretNeedsYou>,
   doing: string | undefined,
 ): string {
-  const asked = needing.get(ferret.id);
-  if (asked !== undefined) return asked.ask.trim() === '' ? 'Asks you a question' : `Asks you: ${asked.ask.trim()}`;
+  if (needing.has(ferret.id)) return 'Waits for your answer';
   if (parkedOnPerson(ferret)) return waitsWords(ferret);
   const wait = ferret.waiting;
   if (wait !== undefined && ferret.state !== 'stopped') {
@@ -137,11 +139,28 @@ export function homeFerrets(
       const { title } = ferretTitles(ferret);
       return { ferret, title, needs, line: lineOf(ferret, title, needing, doing.get(ferret.id)) };
     });
-  return { counts: { working, needYou, idle, stopped }, rows };
+  const rest =
+    shown.length <= rows.length
+      ? undefined
+      : { shown: rows.length, all: shown.length, asking: rows.filter(row => row.needs).length < needYou };
+  return { counts: { working, needYou, idle, stopped }, rows, rest };
 }
 
-/** How long ago, in short words: "now", "4 min", "3 h", "2 d". An unreadable instant is "". */
-export function sinceWords(instant: string, now: number): string {
+/** Under a list that is cut: "6 of 36 shown. The ones that ask you are under Needs you." `floor`: more stopped ones than were read. */
+export const restWords = (rest: NonNullable<HomeFerrets['rest']>, floor: boolean): string =>
+  `${String(rest.shown)} of ${String(rest.all)}${floor ? '+' : ''} shown.${rest.asking ? ' The ones that ask you are under Needs you.' : ''}`;
+
+/**
+ * Since when a ferret is in its state, in short words: "now", then "4 min ago", "3 h ago", "2 d ago" for one that rests or stopped, and
+ * "for 4 min", "for 3 h" for one that WORKS: its state began then, and it is still at it. An unreadable instant is "".
+ */
+export function sinceWords(instant: string, now: number, state: ListedFerret['state']): string {
+  const long = howLong(instant, now);
+  if (long === '' || long === 'now') return long;
+  return state === 'working' || state === 'starting' ? `for ${long}` : `${long} ago`;
+}
+
+function howLong(instant: string, now: number): string {
   const at = Date.parse(instant);
   if (!Number.isFinite(at)) return '';
   const minutes = Math.max(0, Math.round((now - at) / 60_000));

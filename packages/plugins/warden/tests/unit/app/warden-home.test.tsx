@@ -362,7 +362,8 @@ describe('a notice about a ferret on the first page', () => {
       await settle();
       const line = view.container.querySelector('.fy-need')?.textContent ?? '';
       expect(line).toStartWith('Fix the login loop');
-      expect(line).toContain('Zoe is waiting on a trust prompt. Open its terminal and choose.');
+      expect(line).toContain('It is waiting on a trust prompt. Open its terminal and choose.');
+      expect(line).not.toContain('Zoe');
       expect(asked.filter(route => route === 'GET /v1/ferrets')).toHaveLength(1);
     } finally {
       await view.unmount();
@@ -373,7 +374,25 @@ describe('a notice about a ferret on the first page', () => {
     const [line] = wardenHomeNeeds(wardenStatus({ ferretNotices: [notice] } as never));
     if (line === undefined) throw new Error('no line');
     expect(titledNeed(line, new Map())).toBe(line);
-    expect(titledNeed(line, new Map([['zoe', 'Zoe']]))).toBe(line);
+    expect(titledNeed(line, new Map([['zoe', { title: 'Zoe', callsign: 'Zoe' }]]))).toBe(line);
+    // A sentence that does not start with the callsign stays whole.
+    const other = titledNeed(
+      { ...line, title: 'Zoey is waiting' },
+      new Map([['zoe', { title: 'Fix it', callsign: 'Zoe' }]]),
+    );
+    expect(other.why).toStartWith('Zoey is waiting.');
+  });
+
+  it('says once what the daemon says twice: its why starts with the notice’s own sentence', () => {
+    const title = 'Zoe is waiting on a trust prompt in Claude Code';
+    const why = `${title}; open its terminal to read and choose.`;
+    const [line] = wardenHomeNeeds(wardenStatus({ ferretNotices: [{ ...notice, title, why }] } as never));
+    if (line === undefined) throw new Error('no line');
+    expect(line.why).toBe('Open its terminal to read and choose.');
+    expect(titledNeed(line, new Map([['zoe', { title: 'Fix the login loop', callsign: 'Zoe' }]]))).toMatchObject({
+      title: 'Fix the login loop',
+      why: 'It is waiting on a trust prompt in Claude Code. Open its terminal to read and choose.',
+    });
   });
 
   it('is closed by Dismiss, which then reads the status again; a refusal offers another try', async () => {

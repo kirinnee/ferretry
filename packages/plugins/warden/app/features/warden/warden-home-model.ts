@@ -122,6 +122,13 @@ const selfTrouble = (status: WardenStatusView): WardenHomeNeed | undefined => {
   return undefined;
 };
 
+/** A notice's why without the sentence its title already is ("Zoe is waiting …" / "Zoe is waiting …; open its terminal"): never said twice. */
+const withoutTitle = (title: string, why: string): string => {
+  if (title === '' || !why.startsWith(title)) return why;
+  const rest = why.slice(title.length).replace(/^[\s.,;:–—-]+/u, '');
+  return `${rest.charAt(0).toUpperCase()}${rest.slice(1)}`;
+};
+
 /** The lines of "Needs you": ferrets that wait on the owner, open machine notices, then the Warden's own trouble. */
 export const wardenHomeNeeds = (status: WardenStatusView, now: number = Date.now()): readonly WardenHomeNeed[] => {
   const items: WardenHomeNeed[] = [];
@@ -149,7 +156,7 @@ export const wardenHomeNeeds = (status: WardenStatusView, now: number = Date.now
         notice: notice.id,
         tone: 'warn',
         title: notice.title,
-        why: notice.why,
+        why: withoutTitle(notice.title, notice.why),
       });
   for (const notice of wardenWaitingNotices(status))
     items.push({
@@ -181,15 +188,25 @@ export const wardenHomeNeeds = (status: WardenStatusView, now: number = Date.now
   ];
 };
 
+/** What the ferret list calls a ferret: its title, and the callsign the Warden writes. */
+export interface FerretHomeName {
+  readonly title: string;
+  readonly callsign?: string;
+}
+
 /**
  * A line about a ferret as the page's other lines say it: the title the ferret list shows on top (so the person finds it there), the
- * Warden's sentence with the callsign under it. Without a title, or when the title is the callsign itself, the line stays as it is.
+ * Warden's sentence under it. The sentence starts with the callsign, a second name nothing else on the page says, so it says "It".
+ * Without a title, or when the title is the callsign itself, the line stays as it is.
  */
-export const titledNeed = (need: WardenHomeNeed, titles: ReadonlyMap<string, string>): WardenHomeNeed => {
+export const titledNeed = (need: WardenHomeNeed, names: ReadonlyMap<string, FerretHomeName>): WardenHomeNeed => {
   if (need.kind !== 'ferret' && need.kind !== 'ferret-notice') return need;
-  const title = titles.get(need.ferret);
+  const { title, callsign = '' } = names.get(need.ferret) ?? {};
   if (title === undefined || need.title.toLowerCase().startsWith(title.toLowerCase())) return need;
-  const said = /[.!?]$/u.test(need.title) ? need.title : `${need.title}.`;
+  const name = need.title.replace(/^:/u, '');
+  const named = callsign !== '' && name.toLowerCase().startsWith(`${callsign.toLowerCase()} `);
+  const sentence = named ? `It${name.slice(callsign.length)}` : need.title;
+  const said = /[.!?]$/u.test(sentence) ? sentence : `${sentence}.`;
   return { ...need, title, why: `${said} ${need.why}`.trim() };
 };
 

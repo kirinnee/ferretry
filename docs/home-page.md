@@ -57,6 +57,9 @@ Reads: only the working rows on screen that do not wait on the person, at most f
 event names the ferret, never a timer, at least 20 s between two reads of one ferret, and the old line stays while the next is read
 or if it fails.
 
+A ferret that asks says only "Waits for your answer" there: its question stands once, in Needs you. When the rows are not all the ferrets
+counted above them, a line under them says so ("6 of 36 shown. The ones that ask you are under Needs you.").
+
 ## Questions with Agenda off
 
 With Agenda off Asks says what waits on the owner from the Device Sync object `agenda:summary` (counts of the owner's open asks by
@@ -90,8 +93,8 @@ is a line only when the request itself is no longer open (the notice was put awa
 
 Warden's open notices about ONE ferret (a trust prompt, a ferret left dead at the revive cap) are Warden's own lines, with Agenda on or
 off: its status carries the newest 20 (`ferretNotices`), a flag or not, because a flag that is queued or left alone is not drawn. "Dismiss"
-closes one. A ferret has one line of Warden's, never two. It is headed by the title the ferret list shows, with Warden's sentence and the
-callsign under it; the list is read only when there is such a line. Agenda draws Warden's notices only where Warden's panel cannot run.
+closes one. A ferret has one line of Warden's, never two. It is headed by the title the ferret list shows, with Warden's sentence
+under it (it starts with "It": the callsign is a second name nothing else on the page says); the list is read only when there is such a line. Agenda draws Warden's notices only where Warden's panel cannot run.
 
 With Agenda off, a GitHub account that GitHub no longer accepts is Git accounts' line (`signed-out`); with Agenda on, Agenda draws its notice
 and Git accounts reads nothing. A phone approval or a sign-in code that waits is a line both ways: Agenda's when it is on, one of the

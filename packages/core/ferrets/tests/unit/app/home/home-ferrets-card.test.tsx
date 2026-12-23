@@ -156,9 +156,10 @@ describe('Ferrets now', () => {
     );
     expect(titles(root)).toHaveLength(6);
     expect(counts(root).Working).toBe('30');
+    expect(root.textContent).toContain('6 of 30 shown.');
   });
 
-  it('puts a ferret that asks first, counts it once and says its question', async () => {
+  it('puts a ferret that asks first, counts it once and says that it waits for an answer', async () => {
     const held = new Map([['q', { count: 1, latestAt: ago(MIN), ask: 'Which fix should I apply?' }]]);
     const hook: FerretsNeedsYou = {
       subscribe: () => () => undefined,
@@ -175,7 +176,7 @@ describe('Ferrets now', () => {
     expect(counts(root)).toEqual({ Working: '1', 'Ask you': '1', Idle: '0', Stopped: '0' });
     // The ferret that asks is counted and its question is in Needs you: it only fills a place left over.
     expect(titles(root)).toEqual(['Newest', 'Fix the redirect']);
-    expect(subs(root)[1]).toBe('Asks you: Which fix should I apply?');
+    expect(subs(root)[1]).toBe('Waits for your answer');
   });
 
   it('says it could not read, with a way to try again, when the list fails', async () => {

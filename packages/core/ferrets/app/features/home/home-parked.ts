@@ -31,7 +31,7 @@ export function parkedLines(
   needing: ReadonlyMap<string, FerretNeedsYou>,
 ): readonly ParkedLine[] {
   const parked = ferrets
-    .filter(ferret => parkedOnPerson(ferret) && !needing.has(ferret.id) && ferret.state !== 'stopped')
+    .filter(ferret => parkedOnPerson(ferret) && !needing.has(ferret.id))
     .sort((a, b) => instantMs(b.stateAt) - instantMs(a.stateAt) || a.id.localeCompare(b.id));
   const shown: ParkedLine[] = parked.slice(0, HOME_PARKED_CAP).map(ferret => ({
     key: `parked:${ferret.id}`,
