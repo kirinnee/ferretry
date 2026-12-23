@@ -62,13 +62,13 @@ set -euo pipefail
 #      expected files), the configuration's keys (a subset of an allow-list with no `build`, `data_blobs`, `wasm_modules`
 #      or `text_blobs`), `.main == "worker.js"` and the pinned Worker `.name`; it also runs no `bash`, `sh`, `source` or
 #      `node` on a file, and a wrangler `deploy` by path or through `node` needs `--no-bundle` like a bare one.
-#   4e. The rolling preview (`rolling-preview.yaml`, called by `int-after.yaml`'s `preview` job; docs/standards/ci-cd, "Rolling preview")
-#      publishes the `v5-preview` pre-release and nothing else. It has no push, tag or schedule trigger; ONLY its `publish` job can
-#      write, and that job (and int-after's `preview` job, the only job of that file that can write) opens its `if` with the one
-#      ref `rebuild/5.0-after` and needs the caller's `inputs.publish == true`, an input of `workflow_call` ONLY (default false; a
-#      dispatch has none, so no standalone entry can write); neither uses an environment or reads a secret; `preview` also needs a
-#      green executed run (`int`, `verdict` AND `guard` all success), or a sealed train proof (`gate` said `proved` and `int` was skipped, with
-#      `verdict` and `guard` success: the Guard re-read the green pull_request run that proved the tree); and the workflow names no `Casks/` or semantic-release.
+#   4e. The rolling preview (docs/standards/ci-cd, "Rolling preview"): `rolling-preview.yaml`, called by `int-after.yaml`'s `preview` job, BUILDS
+#      the files and can write nothing: no job of either file may write, use an environment or read a secret; it has no push, tag or schedule
+#      trigger; `preview` opens on the one ref `rebuild/5.0-after` and needs a green executed run (`int`, `verdict` AND `guard` all success), or a
+#      sealed train proof (`gate` said `proved` and `int` was skipped, with `verdict` and `guard` success). The files become public in
+#      ONE place, `pwa-pages-v5.yaml`'s `publish-build`, the only job of these files that can write: exactly `contents: write` and
+#      `actions: read`, no environment, no secret, no status function in its `if`, after `deploy` succeeded, running preview.sh and nothing else;
+#      and `deploy` waits for `public-build` (read only), so an app without its build is not deployed.
 #      `scripts/release/preview.sh` names only the tag `v5-preview`, marks the release a pre-release and never latest, and never
 #      pushes, creates or moves a ref or tag itself (the release creates it once, on the default branch: no `git/refs` call).
 #      `v5-preview` does not match cd.yaml's `v*.*.*`.
@@ -205,10 +205,9 @@ for workflow in "${workflows[@]}"; do
   fi
   while IFS=$'\t' read -r job guarded; do
     [[ ${guarded} == yes ]] || fail "${workflow}: job ${job} can write, use an environment or read a secret, so its if must require ${main_ref}"
-  done < <(json "${workflow}" | jq -r --arg ref "${main_ref}" --arg wf "${workflow}" --arg ia "${int_after}" '
+  done < <(json "${workflow}" | jq -r --arg ref "${main_ref}" '
     .jobs // {} | to_entries[]
     | select((.value | tostring | test("contents\": *\"write|secrets\\.|\"environment\"")))
-    | select(($wf == $ia and .key == "preview") | not)
     | "\(.key)\t\(if ((.value.if // "") | tostring | contains($ref)) then "yes" else "no" end)"')
 done
 
@@ -217,14 +216,8 @@ if [[ -f ${rolling} ]]; then
   can_write='test("contents\": *\"write|secrets\\.|\"environment\"")'
   triggers "${rolling}" | jq -e 'keys | all(. == "workflow_call" or . == "workflow_dispatch" or . == "pull_request")' >/dev/null ||
     fail "${rolling} may be triggered only by workflow_call, workflow_dispatch and pull_request (no push, tag or schedule)"
-  json "${rolling}" | jq -e '[.jobs | to_entries[] | select(.value | tostring | '"${can_write}"') | .key] == ["publish"]' >/dev/null ||
-    fail "${rolling}: only the publish job may write, use an environment or read a secret"
-  json "${rolling}" | jq -e --arg ref "${rolling_ref_guard}" '(.jobs.publish.if | tostring) as $if | ($if | startswith("${{ " + $ref + " && github.event_name != '"'"'pull_request'"'"'")) and ($if | contains("inputs.publish == true"))' >/dev/null ||
-    fail "${rolling}: the publish job's if must OPEN with ${rolling_ref_guard} && github.event_name != 'pull_request' and require inputs.publish == true"
-  triggers "${rolling}" | jq -e '(.workflow_call.inputs.publish.default == false) and ((.workflow_dispatch.inputs // {}) | has("publish") | not) and ((.pull_request // {}) | has("inputs") | not)' >/dev/null ||
-    fail "${rolling}: publish must be an input of workflow_call alone, defaulting to false (a dispatch or pull_request run must not be able to write)"
-  json "${rolling}" | jq -e '(.jobs.publish | has("environment") | not) and (tostring | test("secrets\\.") | not)' >/dev/null ||
-    fail "${rolling}: the publish job uses no environment and no secret (the job's own token, contents: write, is enough)"
+  json "${rolling}" | jq -e '[.jobs[] | select(tostring | '"${can_write}"')] | length == 0' >/dev/null ||
+    fail "${rolling}: no job may write, use an environment or read a secret (it builds; pwa-pages-v5.yaml publishes)"
   json "${rolling}" | jq -e '[.. | strings | select(test("Casks/|semantic-release"))] | length == 0' >/dev/null ||
     fail "${rolling} names Casks/ or semantic-release"
   # Like .goreleaser.yaml above, the script is read where it exists: a tree of workflows alone (the other guard tests') checks the
@@ -238,8 +231,8 @@ if [[ -f ${rolling} ]]; then
   # shellcheck disable=SC2053,SC2193
   [[ v5-preview != v*.*.* ]] || fail "v5-preview matches cd.yaml's v*.*.* tag filter"
   if [[ -f ${int_after} ]]; then
-    json "${int_after}" | jq -e '[.jobs | to_entries[] | select(.value | tostring | '"${can_write}"') | .key] | all(. == "preview")' >/dev/null ||
-      fail "${int_after}: only the preview job may write, use an environment or read a secret"
+    json "${int_after}" | jq -e '[.jobs | to_entries[] | select(.value | tostring | '"${can_write}"') | .key] == []' >/dev/null ||
+      fail "${int_after}: no job may write, use an environment or read a secret"
     json "${int_after}" | jq -e --arg ref "${rolling_ref_guard}" '
       .jobs.preview as $p
       | ($p.uses == "./.github/workflows/rolling-preview.yaml")
@@ -247,8 +240,7 @@ if [[ -f ${rolling} ]]; then
         and ($p.if | tostring | contains("needs.guard.result == '"'"'success'"'"'"))
         and ($p.if | tostring | contains("needs.gate.result == '"'"'success'"'"'"))
         and ($p.if | tostring | contains("needs.gate.outputs.proved == '"'"'true'"'"' && needs.int.result == '"'"'skipped'"'"'") and contains("needs.gate.outputs.run == '"'"'true'"'"' && needs.int.result == '"'"'success'"'"'"))
-        and ($p.needs | index("int") != null and index("verdict") != null and index("guard") != null)
-        and ($p.with.publish == true)' >/dev/null ||
+        and ($p.needs | index("int") != null and index("verdict") != null and index("guard") != null)' >/dev/null ||
       fail "${int_after}: the preview job must call rolling-preview.yaml only on ${rolling_ref_guard} after int, verdict AND guard succeeded"
   else
     fail "${rolling} is called by ${int_after}, which is missing"
@@ -320,8 +312,23 @@ if [[ -f ${preview} ]]; then
     fail "${preview}: before the upload, the project job (token, no checkout) must read the production deployment from the Cloudflare Pages API, then the verify job (no secret, no Cloudflare variable) must verify the signed record and refuse (git merge-base --is-ancestor) a commit that is not a descendant of it; deploy must need both, and their hand-off artifacts must be named with github.run_attempt (a re-run of the deploy job alone must not reuse a stale decision, and the token must not reach the pushed commit's scripts)"
   json "${preview}" | jq -e '(.jobs.sign.environment == "pwa-release-v5") and (.jobs.deploy.environment == "pwa-deploy-v5") and (.jobs.project.environment == "pwa-deploy-v5") and ((.jobs.verify.environment // null) == null)' >/dev/null ||
     fail "${preview}: sign must use pwa-release-v5, project and deploy pwa-deploy-v5, and verify no environment"
-  json "${preview}" | jq -e '[.jobs[] | .permissions // {} | .["contents"] // "none"] | all(. == "read")' >/dev/null ||
-    fail "${preview} may only read contents"
+  json "${preview}" | jq -e '[.jobs | to_entries[] | select(.key != "publish-build") | .value.permissions // {} | .["contents"] // "none"] | all(. == "read")' >/dev/null ||
+    fail "${preview} may only read contents, but for its publish-build job"
+  # THE APP AND THE PUBLIC TEST BUILD MOVE TOGETHER (4e): found before the deploy, public only after it.
+  json "${preview}" | jq -e '
+    .jobs["public-build"] as $find | .jobs["publish-build"] as $publish
+    | ($find.permissions == {contents: "read", actions: "read"})
+      and ($find | tostring | test("secrets\\.|\"environment\"") | not)
+      and (.jobs.deploy.needs | index("public-build") != null)
+      and ([.jobs[] | has("continue-on-error")] | any | not)
+      and ($publish.permissions == {contents: "write", actions: "read"})
+      and ($publish | tostring | test("secrets\\.|\"environment\"") | not)
+      and ($publish.needs | index("public-build") != null and index("deploy") != null)
+      and ($publish.if | tostring | test("always|failure|cancelled") | not)
+      and ([$publish.steps[] | .uses // empty | split("@")[0]] == ["actions/checkout", "actions/download-artifact"])
+      and ([$publish.steps[] | select(.uses // "" | startswith("actions/download-artifact")) | .with["artifact-ids"]] == ["${{ needs.public-build.outputs.artifact }}"])
+      and ([$publish.steps[] | .run // empty] | length == 1 and all(contains("./scripts/release/preview.sh publish preview-out")))' >/dev/null ||
+    fail "${preview}: publish-build must be the one writer (contents: write and actions: read, no secret, no environment), run only preview.sh publish on the artifact public-build found, and only after deploy succeeded; deploy must need public-build"
   # The deploy holds a Pages-only token of its own, in its own environment: never the repository-level production token.
   if rg -q 'secrets\.CLOUDFLARE_API_TOKEN|secrets\.CLOUDFLARE_ACCOUNT_ID' "${preview}"; then
     fail "${preview} must not read the repository-level CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID; use the CLOUDFLARE_PAGES_V5_* secrets of pwa-deploy-v5"

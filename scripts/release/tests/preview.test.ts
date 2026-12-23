@@ -358,6 +358,170 @@ describe('preview.sh publish', () => {
   });
 });
 
+describe('preview.sh find', () => {
+  const RUN_OK = { id: 7, status: 'completed', event: 'push', head_branch: 'rebuild/5.0-after' };
+  type Run = Partial<typeof RUN_OK> & { readonly fork?: true; readonly otherCommit?: true };
+  const BUILT = { name: 'Rolling preview / Build the preview', conclusion: 'success' };
+
+  /**
+   * GitHub's answers as files and a `gh` that runs the script's own `--jq` over them, so every condition in it is judged for real.
+   * The app commit is the kit's: a merge that changes nothing, whose first parent is the build's commit.
+   */
+  const scene = (
+    options: {
+      readonly runs?: readonly Run[];
+      readonly jobs?: readonly object[];
+      readonly artifacts?: readonly object[];
+      /** Commits GitHub says are not on the base branch. */
+      readonly offBranch?: 'all';
+      readonly appChanges?: true;
+      readonly unreadable?: 'runs' | 'jobs' | 'artifacts' | 'compare';
+    } = {},
+  ) => {
+    const { dir, old, next } = repository();
+    git(dir, 'checkout', '-q', '-b', 'side', old);
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'the live app');
+    const live = git(dir, 'rev-parse', 'HEAD');
+    git(dir, 'checkout', '-q', '--detach', next);
+    git(dir, 'merge', '-q', '-s', 'ours', '--no-edit', live);
+    if (options.appChanges) {
+      writeFileSync(join(dir, 'x'), 'changed');
+      git(dir, 'commit', '-q', '-a', '--amend', '-m', 'an app with a change of its own');
+    }
+    const app = git(dir, 'rev-parse', 'HEAD');
+    const state = join(dir, 'answers');
+    mkdirSync(state);
+    mkdirSync(join(dir, 'bin'), { recursive: true });
+    const answer = (name: string, value: unknown): void => writeFileSync(join(state, name), JSON.stringify(value));
+    answer('runs', {
+      workflow_runs: (options.runs ?? [{}]).map(({ fork, otherCommit, ...run }) => ({
+        ...RUN_OK,
+        ...run,
+        head_sha: otherCommit ? old : next,
+        repository: { id: 1 },
+        head_repository: { id: fork ? 2 : 1 },
+      })),
+    });
+    answer('jobs', { jobs: options.jobs ?? [{ name: 'Guard', conclusion: 'success' }, BUILT] });
+    answer('artifacts', { artifacts: options.artifacts ?? [{ id: 41, expired: false }] });
+    writeFileSync(
+      join(dir, 'bin', 'gh'),
+      `#!/usr/bin/env bash
+echo "$*" >>'${state}/calls.log'
+[[ $1 == api ]] || exit 9
+shift
+[[ $1 != --paginate ]] || shift
+case "$1" in
+repos/o/r/compare/${next}...rebuild/5.0-after) name=compare; body='{"status":"${options.offBranch === 'all' ? 'diverged' : 'ahead'}"}' ;;
+repos/o/r/compare/*) name=compare; body='{"status":"diverged"}' ;;
+"repos/o/r/actions/workflows/int-after.yaml/runs?branch=rebuild/5.0-after&head_sha=${next}&per_page=100") name=runs ;;
+"repos/o/r/actions/runs/"*"/jobs?per_page=100") name=jobs ;;
+"repos/o/r/actions/runs/"*"/artifacts?name=rolling-preview") name=artifacts ;;
+*) echo "unexpected call: $1" >&2; exit 9 ;;
+esac
+[[ $name != '${options.unreadable ?? 'none'}' ]] || { echo 'gh: HTTP 503' >&2; exit 1; }
+[[ $2 == --jq ]] || exit 9
+if [[ -n \${body:-} ]]; then jq -r "$3" <<<"$body"; else jq -r "$3" '${state}/'"$name"; fi
+`,
+    );
+    chmodSync(join(dir, 'bin', 'gh'), 0o755);
+    const find = (env: Record<string, string> = {}) =>
+      bash(dir, ['find', app], {
+        GITHUB_REPOSITORY: 'o/r',
+        PREVIEW_WAIT_SECONDS: '0',
+        PREVIEW_POLL_SECONDS: '0.1',
+        ...env,
+      });
+    return { find, next, state };
+  };
+
+  test("the kit's merge changes nothing: its first parent's build, by run and artifact id, and nothing is written", () => {
+    const { find, next, state } = scene();
+    expect(find()).toMatchObject({ code: 0, out: `sha=${next}\nrun=7\nartifact=41\n` });
+    expect(readFileSync(join(state, 'calls.log'), 'utf8')).not.toMatch(/-X|--method|release/u);
+  });
+
+  test('an app that is not the code of a base commit has no build: refused before any run is read', () => {
+    for (const options of [{ appChanges: true }, { offBranch: 'all' }] as const) {
+      const { find, state } = scene(options);
+      const done = find();
+      expect(done).toMatchObject({ code: 1, out: '' });
+      expect(done.err).toContain('there is no build that goes with this app');
+      expect(readFileSync(join(state, 'calls.log'), 'utf8')).not.toContain('actions/');
+    }
+  });
+
+  test('an artifact of the right name from the wrong place is never taken', () => {
+    for (const run of [
+      { fork: true },
+      { event: 'pull_request' },
+      { head_branch: 'rebuild/preview' },
+      { otherCommit: true },
+    ] as const) {
+      const done = scene({ runs: [run] }).find();
+      expect(done).toMatchObject({ code: 1, out: '' });
+      expect(done.err).toContain('holds a build');
+    }
+  });
+
+  test('a run whose build job was red, skipped or missing, or whose artifact is gone, has no build', () => {
+    for (const options of [
+      { jobs: [{ ...BUILT, conclusion: 'failure' }] },
+      { jobs: [{ ...BUILT, conclusion: 'skipped' }] },
+      { jobs: [{ name: 'Guard', conclusion: 'success' }] },
+      { artifacts: [{ id: 41, expired: true }] },
+      { artifacts: [] },
+      { runs: [] },
+    ])
+      expect(scene(options).find()).toMatchObject({ code: 1, out: '' });
+  });
+
+  test('a red run beside a green one, and the newest of two artifacts', () => {
+    const { find, next } = scene({
+      runs: [{ id: 7 }, { id: 8, event: 'workflow_dispatch' }],
+      artifacts: [
+        { id: 41, expired: false },
+        { id: 43, expired: false },
+        { id: 44, expired: true },
+      ],
+    });
+    expect(find().out).toBe(`sha=${next}\nrun=7\nartifact=43\n`);
+  });
+
+  test('a run still going is waited for, and not for ever', () => {
+    const pending = { runs: [{ status: 'in_progress' }], jobs: [{ ...BUILT, conclusion: null }] };
+    const late = scene(pending).find();
+    expect(late).toMatchObject({ code: 1, out: '' });
+    expect(late.err).toContain('is not ready after 0 s');
+    const { find, next, state } = scene(pending);
+    // The build turns green while the script waits: the second look at the jobs answers so.
+    writeFileSync(
+      join(state, '..', 'bin', 'sleep'),
+      `#!/bin/sh\necho '${JSON.stringify({ jobs: [BUILT] })}' >'${state}/jobs'\n`,
+    );
+    chmodSync(join(state, '..', 'bin', 'sleep'), 0o755);
+    expect(find({ PREVIEW_WAIT_SECONDS: '60' }).out).toBe(`sha=${next}\nrun=7\nartifact=41\n`);
+  });
+
+  test('an answer GitHub does not give is a failure, never "there is none"', () => {
+    for (const unreadable of ['compare', 'runs', 'jobs', 'artifacts'] as const) {
+      const done = scene({ unreadable }).find();
+      expect(done).toMatchObject({ code: 1, out: '' });
+      expect(done.err).toContain('could not');
+    }
+  });
+
+  test('the names it looks for are the names the workflows use', () => {
+    const script = readFileSync(SCRIPT, 'utf8');
+    const intAfter = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'int-after.yaml'), 'utf8');
+    const rolling = readFileSync(WORKFLOW, 'utf8');
+    const caller = /\n {2}preview:\n {4}name: (.+)\n/u.exec(intAfter)?.[1];
+    const callee = /\n {2}build:\n {4}name: (.+)\n/u.exec(rolling)?.[1];
+    expect(script).toContain(`\nBUILD_JOB='${caller} / ${callee}'\n`);
+    expect(script).toContain(`\nBUILD_ARTIFACT='${/ name: (rolling-\S+)\n/u.exec(rolling)?.[1]}'\n`);
+  });
+});
+
 describe('the three places that spell the tag agree', () => {
   const spelled = (file: string, pattern: RegExp): string | undefined => pattern.exec(readFileSync(file, 'utf8'))?.[1];
 
