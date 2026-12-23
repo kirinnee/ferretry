@@ -29,6 +29,8 @@ type AnalyticsSessionUsageFold =
       readonly floor?: true;
       /** The floor was made at a record that was not whole: the session is read again a few times. */
       readonly again?: true;
+      /** Some requests of this reading have NO PRICE (the model is off the list): its dollars are what the others cost. */
+      readonly unpriced?: true;
     }
   | { readonly kind: 'refused'; readonly reason: AnalyticsUsageRefusal };
 
