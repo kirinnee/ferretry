@@ -98,9 +98,6 @@ function eveningWords(night: Pick<EveningState['nights'][number], 'rows' | 'time
     };
   return {
     title: `Sign in tonight: ${String(more.length + 1)} sign-ins end`,
-    why: [
-      'They end before 9 AM and cannot renew themselves. Sign in before bed.',
-      ...night.rows.map(row => `- ${clipAtWord(row.name, 60)} ends ${endsAt(row)}`),
-    ].join('\n'),
+    why: 'They end before 9 AM and cannot renew themselves. Sign in before bed.',
   };
 }

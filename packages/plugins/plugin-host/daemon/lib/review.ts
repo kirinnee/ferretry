@@ -115,7 +115,7 @@ export function reviewAsk(facts: ReviewFacts): RaiseInput {
   return {
     kind: 'task',
     title: reviewTitle(facts),
-    why: `${facts.changedBy === undefined ? 'Someone' : 'A ferret'} saved ${facts.replaces === undefined ? 'a new plugin' : 'a new version'}. ${facts.replaces === undefined ? 'It does not run' : 'The old version keeps running'} until you approve.`,
+    why: `${facts.changedBy === undefined ? 'Someone' : 'A ferret'} saved ${facts.replaces === undefined ? 'a new plugin' : 'a new version'}. ${facts.replaces === undefined ? 'It does not run' : 'The old version keeps running'} until you approve.\n- Plugin \`${facts.id}\`${facts.version === undefined ? '' : ` ${facts.version}`}${facts.replaces === undefined ? ', new' : `, replaces ${facts.replaces}`}`,
     howToResolve:
       'Open Settings › Plugins, read the diff and press Approve (it asks for your passkey). A ferret cannot approve.',
     context: `${prefix}${fenced(diff, 'diff')}`,

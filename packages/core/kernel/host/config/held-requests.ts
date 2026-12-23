@@ -182,16 +182,16 @@ function heldAuthorLine(author: HeldAuthor, callsign?: string): string {
   return extras.length === 0 ? `${named}.` : `${named}, and ${extras.join(', and ')}.`;
 }
 
-/** The Request for one held edit, in the daemon's words only. `key` is the raise key this Request is made under. */
 /**
- * The part of a path a title names: its last segment (`limits.yaml`), and when even that is long its END, which is what tells one file
- * from another. The whole path is in the details.
+ * The file a title names: its last segment (`limits.yaml`) when that is short, else `undefined`: the title then says "a settings
+ * file" and the whole path stays in the details. Never cut.
  */
-const fileInTitle = (path: string): string => {
+const fileInTitle = (path: string): string | undefined => {
   const name = path.split('/').at(-1) || path;
-  return name.length <= 28 ? name : `…${name.slice(-27)}`;
+  return name.length <= 28 ? name : undefined;
 };
 
+/** The Request for one held edit, in the daemon's words only. `key` is the raise key this Request is made under. */
 export function heldRequestOf(
   edit: HeldConfigEdit,
   author: HeldAuthor = {},
@@ -200,9 +200,12 @@ export function heldRequestOf(
 ): HeldRequestInput {
   const changes = heldChanges(edit.sentences);
   const shown = edit.sentences.slice(0, 3).map(heldSentence);
+  const file = fileInTitle(edit.path);
   const what = edit.removal ? `The removal of \`${edit.path}\`` : `A change to \`${edit.path}\``;
   return {
-    title: edit.removal ? `Allow removing ${fileInTitle(edit.path)}?` : `Allow a change to ${fileInTitle(edit.path)}?`,
+    title: edit.removal
+      ? `Allow removing ${file ?? 'a settings file'}?`
+      : `Allow a change to ${file ?? 'a settings file'}?`,
     premise: 'It loosens what this computer allows. The old setting stays until you decide.',
     context: [
       `${what} is held.`,
@@ -235,7 +238,7 @@ export function heldRequestOf(
       default: 'wait-for-reset',
       problemKey: key,
       yes: ['allow'],
-      unlocks: `Puts the change to ${fileInTitle(edit.path)} into effect.`,
+      unlocks: `Puts the change to ${file ?? 'the settings file'} into effect.`,
     },
     raiseKey: key,
   };

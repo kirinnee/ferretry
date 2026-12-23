@@ -74,6 +74,7 @@ export class AsksNeeds implements NeedAsks {
                   `Allow updates ${tool} to ${version} in ${project.name}. Not now changes nothing.`,
                   NOTICE_LINE_LENGTH,
                 ),
+            `- Project: ${project.name}`,
             ...request.about,
             '',
             `${who} says:`,
@@ -81,7 +82,7 @@ export class AsksNeeds implements NeedAsks {
           ].join('\n'),
           MAX_WHY,
         ),
-        context: ['Tool', ...request.about.map(line => `- ${line}`), '', `Project: ${project.name}`].join('\n'),
+        context: ['Tool', ...request.about.map(line => `- ${line}`)].join('\n'),
         howToResolve:
           update === undefined
             ? `Allow installs ${tool} in ${project.name}; ${who} can then use it with \`fy tool run ${tool} -- …\` (once any sign-in it needs is done) and has it on its path from its next start. Not now installs nothing.`

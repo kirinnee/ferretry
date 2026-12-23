@@ -73,9 +73,8 @@ export async function showRecovery(
         ...base,
         kind: 'task',
         title: 'A paid call is blocked',
-        why: 'Nothing was spent. Mark this done to cancel the call.',
+        why: `Nothing was spent. Mark this done to cancel the call.\n- Its first approval, \`^${original}\`, could not be checked.`,
         context: [
-          `Its first approval, \`^${original}\`, could not be checked.`,
           'Nothing was sent or reserved.',
           'This item cannot approve spending.',
           ...(base.context === undefined ? [] : ['', base.context]),

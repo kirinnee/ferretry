@@ -302,10 +302,10 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
   let draft: RaiseInput = {
     kind: 'permission',
     title: `Spend ${usdWords(details.cost)} on ${clipAtWord(details.what, TITLE_WHAT)}?`,
-    why: `It costs ${usdWords(details.cost)}, over your ${usdWords(details.threshold)} limit for one call. Nothing is spent until you approve.`,
+    why: `It costs ${usdWords(details.cost)}, over your ${usdWords(details.threshold)} limit for one call. Nothing is spent until you approve.\n- Made with ${details.model}`,
     howToResolve:
       'Approve to let the ferret make it, or reject to refuse. Approving spends once; asking again asks again.',
-    context: `Made with ${details.model}.\n${details.promptLabel}:\n${shown}`,
+    context: `${details.promptLabel}:\n${shown}`,
     raisedBy: 'daemon',
     from: details.ferret,
     urgency: 2,
@@ -459,7 +459,7 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
     if (held)
       draft = {
         ...draft,
-        why: `You rejected this request before, so it asks again. It costs ${usdWords(details.cost)}. Nothing is spent until you approve.`,
+        why: `You rejected this request before, so it asks again. It costs ${usdWords(details.cost)}. Nothing is spent until you approve.\n- Made with ${details.model}`,
       };
     const current = knownAt(entry);
     if (current?.decision === 'declined' && current.why !== 'gone') return { kind: 'declined' };
