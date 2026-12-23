@@ -589,6 +589,70 @@ describe('AnalyticsIngestionService.ingest', () => {
     should(test.store.rows()).be.empty();
   });
 
+  it('should give a started-again ferret its old row back when its conversation was cleaned up, and say it keeps its old price', async () => {
+    // Arrange: a proven row, then the ferret goes back to work (its row is set aside), then it ends again with an unreadable transcript.
+    let evidence: TurnEvidence = readEvidence([usageEvent('claude-opus-5', 1_000, 500)]);
+    const test = harness([candidate({ id: 's1', status: 'stopped' })], async () => evidence);
+    await test.service.ingest();
+    const proven = test.store.saved.get('s1')!;
+    should(proven.raw.tokens).equal(1_500);
+    test.setCandidates([candidate({ id: 's1', status: 'running', finishedAt: null })]);
+    await test.service.ingest();
+    should(test.store.rows()).be.empty();
+    evidence = undefined;
+
+    // Act: it ends again, its conversation gone.
+    test.setCandidates([candidate({ id: 's1', status: 'stopped', finishedAt: '2026-08-01T02:00:00.000Z' })]);
+    const ended = await test.service.ingest();
+
+    // Assert: the old tokens and dollars stand, it says so, and it says "at least" (the end time moved).
+    should(ended.keptProven).equal(1);
+    should(test.store.saved.get('s1')?.raw.tokens).equal(1_500);
+    should(test.store.saved.get('s1')?.raw.equivalentApiCostUsdMicros).equal(proven.raw.equivalentApiCostUsdMicros);
+    const row = test.service.read().rows[0];
+    should(row?.keepsOldPrice).equal(true);
+    should(row?.atLeast).equal(true);
+  });
+
+  it('should count a started-again ferret as it ends when its new reading beats the old row, and forget what was set aside', async () => {
+    let evidence: TurnEvidence = readEvidence([usageEvent('claude-opus-5', 1_000, 500)]);
+    const test = harness([candidate({ id: 's1', status: 'stopped' })], async () => evidence);
+    await test.service.ingest();
+    test.setCandidates([candidate({ id: 's1', status: 'running', finishedAt: null })]);
+    await test.service.ingest();
+    evidence = readEvidence([usageEvent('claude-opus-5', 1_000, 500), usageEvent('claude-opus-5', 2_000, 500)]);
+
+    test.setCandidates([candidate({ id: 's1', status: 'stopped', finishedAt: '2026-08-01T02:00:00.000Z' })]);
+    const ended = await test.service.ingest();
+
+    should(ended.keptProven).equal(0);
+    should(test.store.saved.get('s1')?.raw.tokens).equal(4_000);
+    should(test.service.read().rows[0]?.keepsOldPrice).be.undefined();
+    // Once used, nothing stays set aside: a later pass that cannot read it leaves the new row, not a ghost of the old one.
+    should(test.store.saved.get('s1')?.raw.tokens).equal(4_000);
+  });
+
+  it('should keep only a bounded number of started-again rows aside: the oldest are counted afresh, the rest come back', async () => {
+    let evidence: TurnEvidence = readEvidence([usageEvent('claude-opus-5', 10, 10)]);
+    const ids = Array.from({ length: 2_010 }, (_, n) => `s${String(n)}`);
+    const test = harness(
+      ids.map(id => candidate({ id, status: 'stopped' })),
+      async () => evidence,
+      { concurrency: 50 },
+    );
+    await test.service.ingest();
+    test.setCandidates(ids.map(id => candidate({ id, status: 'running', finishedAt: null })));
+    await test.service.ingest();
+    should(test.store.rows()).be.empty();
+    evidence = undefined;
+
+    test.setCandidates(ids.map(id => candidate({ id, status: 'stopped', finishedAt: '2026-08-01T02:00:00.000Z' })));
+    const ended = await test.service.ingest();
+
+    // 2,000 are set aside at most, and every one of them comes back whole; the 10 oldest had nothing set aside.
+    should(ended.keptProven).equal(2_000);
+  });
+
   it('should fold every session when there are more of them than the concurrency allows', async () => {
     // Arrange
     const test = harness(
