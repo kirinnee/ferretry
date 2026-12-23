@@ -106,9 +106,9 @@ export const loginUse = (login: LoginView, title?: string): string => {
     : `${lead} ${names.map(entry => `${entry.shown ?? entry.name}${entry.note ?? ''}`).join(', ')}`;
 };
 
-/** "Shared with the claude command" for a login kept in the person's own store. */
+/** "Same sign-in as claude in your terminal" for a login kept in the person's own store. */
 export const terminalBadge = (login: LoginView): string | null =>
-  login.sharedWithTerminal ? `Shared with the ${harnessCommandWord(login.harness)} command` : null;
+  login.sharedWithTerminal ? `Same sign-in as ${harnessCommandWord(login.harness)} in your terminal` : null;
 
 /** "Copied slot from studio-mac" for an empty slot a clone made. */
 export const slotBadge = (login: LoginView): string | null =>

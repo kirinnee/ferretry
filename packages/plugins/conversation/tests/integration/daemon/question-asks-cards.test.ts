@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { AskId, AskRow, CloseInput, RaiseInput } from '@ferretry/core-asks/contract/v2';
+import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import type { Instant } from '@ferretry/std';
 import type { Question } from '../../../contract/index.ts';
 import {
@@ -98,12 +99,18 @@ describe('the card a question is', () => {
     const tooMany = Array.from({ length: 300 }, (_, n) => ({ label: `option ${String(n)}` }));
     await asks.raise('lead', question('call_1', { text: `${'long '.repeat(100)}end`, options: tooMany }));
     expect(raised[0]?.kind).toBe('reply');
-    expect(raised[0]?.title.endsWith('…')).toBe(true);
-    expect(raised[0]?.title.length).toBeLessThanOrEqual(240);
+    // The title is the topic: the question, cut at a word. The first line says who asks; the whole question is the context.
+    expect(raised[0]?.title.length).toBeLessThanOrEqual(50);
+    expect(raised[0]?.title.endsWith('long…')).toBe(true);
+    const first = (raised[0] as { why: string }).why;
+    expect(first.length).toBeLessThanOrEqual(160);
+    expect(first.startsWith('A ferret asks: long long')).toBe(true);
+    expect(first.endsWith('long…')).toBe(true);
     expect(raised[0]?.context).toContain('end');
 
     await asks.raise('lead', question('call_2', { text: '   ', options: [] }));
     expect(raised[1]?.title).toBe('A question for you');
+    expect((raised[1] as { why: string }).why).toBe('A ferret asks: it needs your answer.');
     expect(raised[1]?.context).toBeUndefined();
   });
 });
@@ -114,10 +121,10 @@ describe('who the card says is waiting', () => {
   test('is the ferret’s name as a person reads it, never its id', async () => {
     const { asks, raised } = board({}, {}, async ferret => (ferret === 'mxzj6ovx-050525da' ? 'derron' : undefined));
     await asks.raise('mxzj6ovx-050525da', question('call_1'));
-    expect(why(raised[0])).toBe('Derron is waiting on your answer.');
+    expect(why(raised[0])).toBe('Derron asks: Which mode?');
   });
 
-  test('is "This ferret" when the name is unknown or cannot be read, and the raise still goes through', async () => {
+  test('is "A ferret" when the name is unknown or cannot be read, and the raise still goes through', async () => {
     for (const nameOf of [
       async () => undefined,
       async () => '  ',
@@ -125,11 +132,11 @@ describe('who the card says is waiting', () => {
     ]) {
       const { asks, raised } = board({}, {}, nameOf);
       await asks.raise('mxzj6ovx-050525da', question('call_1'));
-      expect(why(raised[0])).toBe('This ferret is waiting on your answer.');
+      expect(why(raised[0])).toBe('A ferret asks: Which mode?');
     }
   });
 
-  test('a name that is too slow to read is no name: the card says "This ferret" and the raise is not held up', async () => {
+  test('a name that is too slow to read is no name: the card says "A ferret" and the raise is not held up', async () => {
     const timers: (() => void)[] = [];
     const port = board({}, {}, () => new Promise<string | undefined>(() => undefined));
     const asks = new QuestionAsks(port.port, undefined, () => new Promise<string | undefined>(() => undefined), {
@@ -142,7 +149,20 @@ describe('who the card says is waiting', () => {
     await Promise.resolve();
     for (const fire of timers) fire();
     await raising;
-    expect(why(port.raised[0])).toBe('This ferret is waiting on your answer.');
+    expect(why(port.raised[0])).toBe('A ferret asks: Which mode?');
+  });
+
+  test('the worst case still reads well: the longest name and the longest question, as the notice words ask', async () => {
+    const worst = 'Aurelia the second of the very long name';
+    const { asks, raised } = board({}, {}, async () => worst);
+    await asks.raise('mxzj6ovx-050525da', question('call_1', { text: `${'A long question. '.repeat(80)}end` }));
+    const card = raised[0] as unknown as { title: string; why: string; context?: string };
+    expect(card.title.length).toBeLessThanOrEqual(50);
+    checkNoticeWords({
+      title: card.title,
+      why: card.why,
+      ...(card.context === undefined ? {} : { context: card.context }),
+    });
   });
 
   test('a rename or a retry raises under the same key, so the board keeps its one card', async () => {

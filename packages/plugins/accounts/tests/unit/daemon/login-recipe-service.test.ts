@@ -16,7 +16,7 @@ const WORK_SIGN_IN = 'si_0000000000000002';
 const NOW = '2026-11-01T09:00:00.000Z';
 const CURRENT = '# Sign in\nClick Sign in.';
 /** The only words about the change that the ask itself carries; the change is read behind the owner-only accounts read. */
-const FIXED_CONTEXT = 'A ferret proposed a sign-in recipe change — review it here';
+const FIXED_CONTEXT = 'The sign-in on github.com.\nThe recipe and the reason are in Settings › Accounts.';
 
 const baseListing = list();
 const fixture = baseListing.signIns.find(each => each.id === GITHUB_SIGN_IN);
@@ -198,7 +198,8 @@ describe('a ferret proposing steps', () => {
     should(w.calls.cards[0]).match({
       sourceRef: 'rp_0000000000000009',
       signIn: GITHUB_SIGN_IN,
-      subject: 'Recipe change on github.com',
+      ferretDoes: 'proposes a recipe change',
+      why: 'Review the sign-in recipe change on github.com. Nothing changes until you approve it.',
     });
     // Asks' text is every ferret's to read: a FIXED sentence, never the recipe lines or the ferret's reason.
     should(w.calls.cards[0]?.context).equal(FIXED_CONTEXT);
@@ -236,7 +237,7 @@ describe('a ferret proposing steps', () => {
 
     should(terminal.calls.cards[0]?.howToResolve).containEql(`on the account's sudo@kirin-box › Recipe`);
     should(matchOnly.calls.cards[0]?.howToResolve).containEql(`on the account's app.vercel.com › Recipe`);
-    should(matchOnly.calls.cards[0]?.subject).equal('Recipe change for app.vercel.com');
+    should(matchOnly.calls.cards[0]?.why).containEql('for app.vercel.com');
   });
 
   it('should still answer pending when Asks refuses the card, and when the card cannot be linked to the proposal', async () => {

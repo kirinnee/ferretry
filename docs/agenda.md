@@ -880,7 +880,7 @@ fy agenda add "Please review the held change to warden.yaml" --kind todo --title
 A held edit no longer waits for a ferret to tell the owner. The daemon raises ONE Request per held edit
 (`packages/core/kernel/host/config/held-requests.ts`) at boot and each time a file's state moves to held:
 
-- **What the Request says.** "Held change to <file>", the daemon's own sentences for what it loosens ("raises the limit
+- **What the Request says.** "Allow a change to <file>?" (the file's last part), the daemon's own sentences for what it loosens ("raises the limit
   from 5 to 50"), and who made it. Never file text. A sentence is bounded to one safe line and a sentence that looks like it
   carries a credential is replaced by a line that names none; some sentences do carry a name a ferret chose (a proxy
   address, a login or shell name), which is why the filter exists, not a promise that every word is fixed. Many sentences carry

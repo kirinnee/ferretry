@@ -78,7 +78,7 @@ describe('how a login is worded', () => {
   });
 
   it('badges a login shared with the terminal or copied as an empty slot, and explains a copied slot', () => {
-    expect(terminalBadge(login({ sharedWithTerminal: true }))).toBe('Shared with the claude command');
+    expect(terminalBadge(login({ sharedWithTerminal: true }))).toBe('Same sign-in as claude in your terminal');
     expect(terminalBadge(login())).toBeNull();
     expect(slotBadge(login({ clonedFrom: 'mac' }))).toBe('Copied slot from mac');
     expect(

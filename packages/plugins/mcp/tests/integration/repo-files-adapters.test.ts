@@ -3,11 +3,12 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AskConflictError, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
-import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import { checkNoticeWords, StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { diskRoot } from '@ferretry/kernel/testing';
 import { AsksRepoFiles } from '../../daemon/adapters/repo-files-asks.ts';
 import { RootRepoFilesReader } from '../../daemon/adapters/repo-files-reader.ts';
 import { McpDocumentUnreadable } from '../../daemon/lib/inventory/service.ts';
+import { repoFilesAskWords } from '../../daemon/lib/repo-files/service.ts';
 
 /** The adapters of the repository-files approval, on a real folder and the real asks store (docs/repo-trust.md). */
 
@@ -146,7 +147,7 @@ describe('AsksRepoFiles', () => {
   const request = {
     key: 'claude\ngithub.com/o/r\nabc',
     ferret: 'ferret-1',
-    title: 'Approve the harness files of r',
+    title: 'Approve the commands of r',
     why: 'it would run something',
     context: '- .claude/settings.json › hooks: echo',
     howToResolve: 'Open the panel',
@@ -223,5 +224,18 @@ describe('Kiro directory documents', () => {
     await rm(join(folder, '.kiro/hooks/link.json'));
     for (let i = 0; i < 257; i++) await writeFile(join(folder, '.kiro/hooks/h' + i + '.json'), '{}');
     await expect(reader.documents('f1', folder, '.kiro/hooks')).rejects.toThrow('too many');
+  });
+});
+
+describe('the words of the ask for a repository’s files', () => {
+  test('the longest folder name and a long sentence are cut at a word, so the title and the first line stay short', () => {
+    const words = repoFilesAskWords(
+      'a-repository-with-a-very-long-folder-name-that-goes-on',
+      `Changed since you approved them: ${'3 items (scripts they run) '.repeat(12)}would run something.`,
+    );
+    expect(words.title.length).toBeLessThanOrEqual(50);
+    expect(words.why.length).toBeLessThanOrEqual(160);
+    checkNoticeWords(words);
+    expect(repoFilesAskWords('r', undefined).why).toBe('A repository file would run or allow commands.');
   });
 });
