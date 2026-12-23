@@ -93,6 +93,8 @@ async function open(options: Options) {
         },
         carriers: options.carriers ?? [],
         remembered: options.remembered ?? false,
+        // This file is about the stop screen, not about the seconds before it.
+        openingGraceMs: 0,
       },
       root,
     );

@@ -28,7 +28,7 @@ describe('a plugin list that failed to read is asked again, not left as the verd
   for (const how of ['throw', 'status', 'damaged'] as const) {
     test(`${how}: unreadable first, then read by itself`, async () => {
       const transport = flaky(2, how);
-      const client = new DaemonClient({ transport, surfaces: CORE, rereadAfterMs: [5] });
+      const client = new DaemonClient({ transport, surfaces: CORE, rereadAfterMs: [5], openingGraceMs: 0 });
       await client.start();
       expect(client.inventory?.kind).toBe('unreadable');
       await until(() => client.inventory?.kind === 'read', 'the plugin list to be read again');
@@ -43,7 +43,7 @@ describe('a plugin list that failed to read is asked again, not left as the verd
 
   test('the wait grows through the list and the last one repeats', async () => {
     const transport = flaky(99, 'throw');
-    const client = new DaemonClient({ transport, surfaces: CORE, rereadAfterMs: [5, 40] });
+    const client = new DaemonClient({ transport, surfaces: CORE, rereadAfterMs: [5, 40], openingGraceMs: 0 });
     await client.start();
     await until(() => pluginReads(transport) >= 3, 'three reads');
     expect(client.inventory?.kind).toBe('unreadable');

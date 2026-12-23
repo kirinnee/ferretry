@@ -54,6 +54,7 @@ async function render(options: { readonly unreachable?: boolean } = {}) {
     surfaces: [...CORE],
     daemons,
     connect: async () => (options.unreachable === true ? undefined : transport),
+    openingGraceMs: 0,
   });
   go('/d/d1');
   const view = await mount(
