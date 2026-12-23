@@ -500,9 +500,10 @@ run ...` with one `run` / `skip` line per plugin and why, or `CI scope: FULL - <
 - **The commit hook's typecheck takes a slot, not a queue.** A cold `tsc` peaks at 10-11 GB and uses every core for
   about a minute, so `typecheck.sh` bounds how many run at once on a machine by a per-user flock; one slot made
   twenty worktrees committing wait twenty typechecks (40-90 minutes). The slot count is now
-  `clamp(min(floor(MemAvailable / 26 GB), floor((cores - load1) / 8)), 1, 4)`
-  (`scripts/local/typecheck-lock.sh`; `TYPECHECK_SLOTS=n` overrides it; a busy or unreadable box gets one, never
-  none). The wait is still bounded (`TYPECHECK_LOCK_WAIT`, 600 s), CI never takes a slot.
+  `clamp(min(floor(MemAvailable / 14 GB), floor(cores / 5)), 2, 6)`
+  (`scripts/local/typecheck-lock.sh`; MemAvailable is what is free when the run asks; one typecheck peaks near 12 GB;
+  `TYPECHECK_SLOTS=n` overrides it; an unreadable box gets one, never none; measured 2026-12-23 on a 32-core box beside a
+  preflight: with the old formula six callers waited up to 741 s, with six slots all finished in about 235 s). The wait is still bounded (`TYPECHECK_LOCK_WAIT`, 600 s), CI never takes a slot.
 - **The 5.0 checks re-read only what a commit changed.** The checks whose answer for a file is a pure function of its
   bytes (banned-globals, no-compat, one-format, read-scoped, the client-half scan of contract-consumes, the vocabulary
   scan, and the import records the shared model reads) keep that answer in `node_modules/.cache/fy-check`

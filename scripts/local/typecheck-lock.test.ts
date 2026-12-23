@@ -26,54 +26,48 @@ const meminfo = (availableKb: number): string => {
   return file;
 };
 
-const loadavg = (one: number): string => {
-  const file = join(scratch(), 'loadavg');
-  writeFileSync(file, `${one} 20.00 30.00 3/1500 12345\n`);
-  return file;
-};
-const slots = (availableGb: number, load: number, cores = 32, env = ''): string =>
-  run(`${env} typecheck_slot_count "${meminfo(availableGb * GB)}" "${loadavg(load)}" ${cores}`).stdout.trim();
+const slots = (availableGb: number, cores = 32, env = ''): string =>
+  run(`${env} typecheck_slot_count "${meminfo(availableGb * GB)}" ${cores}`).stdout.trim();
 
-test('memory sets one slot per 26 GB available, between 1 and 4, when the CPU is idle', () => {
-  expect(slots(10, 0)).toBe('1');
-  expect(slots(25, 0)).toBe('1');
-  expect(slots(52, 0)).toBe('2');
-  expect(slots(80, 0)).toBe('3');
-  expect(slots(173, 0)).toBe('4');
-  expect(slots(900, 0)).toBe('4');
+test('memory sets one slot per 14 GB that is FREE, between 2 and 6, on a 32-core box', () => {
+  expect(slots(10)).toBe('2'); // never fewer than two
+  expect(slots(27)).toBe('2');
+  expect(slots(42)).toBe('3');
+  expect(slots(56)).toBe('4');
+  expect(slots(70)).toBe('5');
+  expect(slots(84)).toBe('6');
+  expect(slots(900)).toBe('6'); // never more than six
 });
 
-test('the CPU guard gives one slot per 8 idle cores: a box at load 20 of 32 cores gets one, a busy one never none', () => {
-  expect(slots(900, 0)).toBe('4'); // 32 idle cores
-  expect(slots(900, 6)).toBe('3'); // 26 idle
-  expect(slots(900, 16)).toBe('2'); // 16 idle
-  expect(slots(900, 20)).toBe('1'); // 12 idle
-  expect(slots(900, 60)).toBe('1'); // oversubscribed: still one, a commit is never refused
-  expect(slots(900, 31.9)).toBe('1');
+test('the cores set one slot per 5: 32 cores allow six, 16 allow three, 8 allow two, however much memory is free', () => {
+  expect(slots(900, 32)).toBe('6');
+  expect(slots(900, 24)).toBe('4');
+  expect(slots(900, 16)).toBe('3');
+  expect(slots(900, 8)).toBe('2'); // floor
+  expect(slots(900, 4)).toBe('2'); // floor: a commit is never refused
 });
 
-test('the smaller of the memory and CPU answers wins', () => {
-  expect(slots(52, 0)).toBe('2'); // memory is the limit
-  expect(slots(900, 16)).toBe('2'); // CPU is the limit
-  expect(slots(52, 16)).toBe('2');
-  expect(slots(25, 0)).toBe('1');
+test('the smaller of the memory and the cores wins, and the box at 110 GB free (three READY runs beside) still gets seven by memory, six by cores', () => {
+  expect(slots(110, 32)).toBe('6');
+  expect(slots(60, 32)).toBe('4'); // memory is the limit
+  expect(slots(900, 16)).toBe('3'); // the cores are the limit
+  expect(slots(40, 16)).toBe('2');
 });
 
-test('an unreadable meminfo, loadavg or core count (a machine without /proc) keeps one at a time', () => {
+test('an unreadable meminfo or core count (a machine without /proc) keeps one at a time', () => {
   const absent = join(scratch(), 'absent');
-  expect(run(`typecheck_slot_count "${absent}" "${loadavg(0)}" 32`).stdout.trim()).toBe('1');
-  expect(run(`typecheck_slot_count "${meminfo(900 * GB)}" "${absent}" 32`).stdout.trim()).toBe('1');
-  expect(run(`typecheck_slot_count "${meminfo(900 * GB)}" "${loadavg(0)}" ""`).stdout.trim()).toBe('1');
+  expect(run(`typecheck_slot_count "${absent}" 32`).stdout.trim()).toBe('1');
+  expect(run(`typecheck_slot_count "${meminfo(900 * GB)}" ""`).stdout.trim()).toBe('1');
   const garbage = join(scratch(), 'meminfo');
   writeFileSync(garbage, 'nothing useful here\n');
-  expect(run(`typecheck_slot_count "${garbage}" "${loadavg(0)}" 32`).stdout.trim()).toBe('1');
+  expect(run(`typecheck_slot_count "${garbage}" 32`).stdout.trim()).toBe('1');
 });
 
-test('TYPECHECK_SLOTS overrides the count, clamped to 1..4; a non-number is ignored', () => {
-  expect(slots(900, 60, 32, 'TYPECHECK_SLOTS=3')).toBe('3');
-  expect(slots(900, 60, 32, 'TYPECHECK_SLOTS=0')).toBe('1');
-  expect(slots(900, 60, 32, 'TYPECHECK_SLOTS=9')).toBe('4');
-  expect(slots(900, 0, 32, 'TYPECHECK_SLOTS=banana')).toBe('4');
+test('TYPECHECK_SLOTS overrides the count, clamped to 1..6; a non-number is ignored', () => {
+  expect(slots(900, 32, 'TYPECHECK_SLOTS=3')).toBe('3');
+  expect(slots(900, 32, 'TYPECHECK_SLOTS=0')).toBe('1');
+  expect(slots(900, 32, 'TYPECHECK_SLOTS=9')).toBe('6');
+  expect(slots(900, 32, 'TYPECHECK_SLOTS=banana')).toBe('6');
 });
 
 /** Holds an exclusive flock on `path` until killed, and answers once it has it. */

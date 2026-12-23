@@ -91,7 +91,7 @@ if [ -z "${CI:-}" ] && command -v flock >/dev/null 2>&1; then
     echo '⚠️  no trusted per-user directory for the typecheck lock (need an own-only directory under XDG_RUNTIME_DIR or ~/.cache, and a package name); checking without it' >&2
   else
     cores="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || true)"
-    slots="$(typecheck_slot_count /proc/meminfo /proc/loadavg "${cores}")"
+    slots="$(typecheck_slot_count /proc/meminfo "${cores}")"
     typecheck_take_slot "${lock_dir}" "${product}" "${slots}" "${lock_wait}"
   fi
 fi
