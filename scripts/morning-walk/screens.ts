@@ -5988,6 +5988,61 @@ async function s47(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S48 TRAIN D 4612: the ferret list in Paint: working (round, soft), waiting for you (diamond), finished or stopped (SQUARE) ───────────────────────────────
+async function s48(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S48',
+    'TRAIN D 4612: the ferret list with a working, a waiting-for-you, a finished and a stopped ferret, in Paint light: 390 and 1280',
+    async api => {
+      api.seen(STAND_IN);
+      const sha = (process.env.MW_SHA10 ?? 'unknownsha').slice(0, 10);
+      const dir = join(process.env.MW_OUT ?? '.', 'pictures');
+      mkdirSync(dir, { recursive: true });
+      const { m } = w;
+      await newFerret(rig, m, 'Working one', 'SLEEP: 600');
+      await newFerret(rig, m, 'Waiting one', 'ASK: Which of the two made-up options should the walk take?');
+      await newFerret(rig, m, 'Finished one', 'RUN: fy signal done "all finished"');
+      const stopId = await newFerret(rig, m, 'Stopped one', 'SLEEP: 600');
+      await sleep(40000);
+      const stop = await rig.fy(m, ['stop', stopId, '--yes']);
+      rig.log(`fy stop ${stopId}: exit ${String(stop.code)} ${flat(stop.out + stop.err).slice(0, 160)}`);
+      await sleep(12000);
+      for (const p of [w.phone, w.desk]) {
+        const width = p.tag.includes('1280') ? '1280' : '390';
+        await setLook(p, null);
+        for (const [path, scene] of [
+          ['', 'first-page'],
+          ['ferrets', 'ferret-list'],
+        ] as const) {
+          await p.page.goto(`${APP}/d/${m.daemonId}/${path}`, { waitUntil: 'domcontentloaded' }).catch(() => undefined);
+          await sleep(5000);
+          await dismissNotNow(p);
+          api.seen(
+            `[${p.tag}] ${scene}: ${flat(
+              await p.page
+                .locator('body')
+                .innerText()
+                .catch(() => ''),
+            ).slice(0, 420)}`,
+          );
+          const f = join(dir, `${sha}-4612-${scene}-${width}.jpg`);
+          await p.page.screenshot({ path: f, type: 'jpeg', quality: 90 }).catch(() => undefined);
+          rig.log(`picture ${f}`);
+          api.picture(f);
+          if (width === '1280') {
+            const g = join(dir, `${sha}-4612-${scene}-sidebar-1280.jpg`);
+            await p.page
+              .screenshot({ path: g, type: 'jpeg', quality: 95, clip: { x: 0, y: 40, width: 320, height: 520 } })
+              .catch(() => undefined);
+            rig.log(`picture ${g}`);
+            api.picture(g);
+          }
+        }
+      }
+    },
+  );
+}
+
 async function s27(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S27',
@@ -6415,6 +6470,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S45')) await s45(rig, w);
     if (only?.includes('S46')) await s46(rig, w);
     if (only?.includes('S47')) await s47(rig, w);
+    if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
     if (only?.includes('S33')) await s33(rig, w);
@@ -6457,6 +6513,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S45')) await s45(rig, w);
     if (only?.includes('S46')) await s46(rig, w);
     if (only?.includes('S47')) await s47(rig, w);
+    if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
     if (only?.includes('S33')) await s33(rig, w);
