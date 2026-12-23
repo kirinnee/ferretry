@@ -103,6 +103,8 @@ const harnessOver = (
     state: 'ok',
     version: '0.145.0',
   }),
+  /** Whether the owner said yes to Ferretry's own report hooks (absent: the harness holds no answer, as in production). */
+  signalHooksTrusted?: () => boolean,
 ) => {
   const { written, privateDirectories, roots } = fakeRoots();
   /** The launch-settings records the launches wrote, in order. */
@@ -111,6 +113,7 @@ const harnessOver = (
     selected: selectEverything,
     ...(fyCommand === undefined ? {} : { fyCommand }),
     ...(channel === undefined ? {} : { channel }),
+    ...(signalHooksTrusted === undefined ? {} : { signalHooksTrusted }),
     kernel: {
       roots,
       state: {
@@ -742,10 +745,17 @@ describe('the Codex harness: the channel a launch runs on', () => {
 
   for (const [name, launch] of launches) {
     it(`a typed ${name} carries native signal hooks only in its launch overlay`, async () => {
-      const world = harnessOver(LOCATED, 'auto', undefined, undefined, undefined, undefined, undefined, async () => ({
-        state: 'ok',
-        version: '0.170.0',
-      }));
+      const world = harnessOver(
+        LOCATED,
+        'auto',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        async () => ({ state: 'ok', version: '0.170.0' }),
+        () => true,
+      );
       const run = fakeRunner();
       await world.harness.prepareHome(specOf());
       await launch(world.harness, run.runner);
@@ -783,6 +793,7 @@ describe('the Codex harness: the channel a launch runs on', () => {
             state: 'ok',
             version: '0.170.0',
           }),
+          () => true,
         );
         const run = fakeRunner();
         await world.harness.prepareHome(specOf());
@@ -816,6 +827,7 @@ describe('the Codex harness: the channel a launch runs on', () => {
           undefined,
           async () => 'protocol',
           async () => ({ state: 'ok', version: '0.170.0' }),
+          () => true,
         );
         const run = fakeRunner();
         await launch(world.harness, run.runner, specOf({ model: 'gpt-fast', effort: 'high' }));
@@ -842,6 +854,30 @@ describe('the Codex harness: the channel a launch runs on', () => {
       },
     );
 
+    for (const channel of ['typed', 'protocol'] as const)
+      for (const [answer, trusted] of [
+        ['no answer', undefined],
+        ['a no', () => false],
+      ] as const)
+        it(`a ${channel} ${name} with ${answer} from the owner adds no hook for Codex to ask about`, async () => {
+          const world = harnessOver(
+            LOCATED,
+            'auto',
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            async () => channel,
+            async () => ({ state: 'ok', version: '0.170.0' }),
+            trusted,
+          );
+          const run = fakeRunner();
+          should((await launch(world.harness, run.runner)).ok).be.true();
+          const command = run.seen[0]?.spec.command.join(' ') ?? '';
+          should(command).not.containEql('hooks=');
+          should(command).not.containEql('hook-event');
+        });
+
     for (const channel of ['typed', 'protocol'] as const) {
       for (const [reason, version] of [
         ['older', async () => ({ state: 'ok' as const, version: '0.145.0' })],
@@ -863,6 +899,7 @@ describe('the Codex harness: the channel a launch runs on', () => {
             undefined,
             async () => channel,
             version,
+            () => true,
           );
           const run = fakeRunner();
           should((await launch(world.harness, run.runner)).ok).be.true();
