@@ -38,7 +38,15 @@ const GATE_PAGES = 5;
 
 const askFactOf = (ask: AskRow): TidyAskFact | undefined =>
   ask.state === 'open' || ask.state === 'answered'
-    ? { id: ask.id, subject: ask.title, kind: ask.type, raisedBy: ask.raisedBy, from: ask.from, state: ask.state }
+    ? {
+        id: ask.id,
+        subject: ask.title,
+        kind: ask.type,
+        raisedBy: ask.raisedBy,
+        from: ask.from,
+        state: ask.state,
+        ...(ask.finished === undefined ? {} : { finished: true }),
+      }
     : undefined;
 
 export class TidyService {

@@ -81,7 +81,10 @@ const CHOICE = {
 };
 const GOT_IT = { action: { type: 'got-it' }, after: 'Closed.' };
 const makeTopic = async (who: Parameters<typeof send>[2] = agentIn(LEAD)) =>
-  jsonBody(await send('POST', '/v1/topics', who, { topic: TOPIC })) as { id: string; etag: string };
+  jsonBody(await send('POST', '/v1/topics', who, { topic: TOPIC, newItem: { reason: 'fixture' } })) as {
+    id: string;
+    etag: string;
+  };
 const makeAgenda = async (topic: string, rounds?: unknown[], who: Parameters<typeof send>[2] = agentIn(LEAD)) => {
   const made = await send('POST', '/v1/agendas', who, { agenda: body(topic, rounds) });
   expect([made.status, made.status === 200 ? '' : made.body]).toEqual([200, '']);
@@ -230,7 +233,9 @@ describe('an agenda round is open, answering, then answered (class A)', () => {
     const route = routeDispatcher(topicRoutes(mine));
     const post = (method: string, path: string, payload: unknown, who: never = agentIn(LEAD) as never) =>
       route({ method, path, query: [], headers: who, body: JSON.stringify(payload) });
-    const t = jsonBody(await post('POST', '/v1/topics', { topic: TOPIC })) as { id: string };
+    const t = jsonBody(await post('POST', '/v1/topics', { topic: TOPIC, newItem: { reason: 'fixture' } })) as {
+      id: string;
+    };
     const a = jsonBody(
       await post('POST', '/v1/agendas', { agenda: body(t.id, [{ action: CHOICE, after: 'Out.' }]) }),
     ) as {

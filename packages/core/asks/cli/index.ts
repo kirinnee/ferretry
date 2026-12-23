@@ -54,7 +54,7 @@ export default implementCli(manifest, {
     const word = (invocation: VerbInvocation, name: string): string | undefined => text(invocation.options[name]);
     return {
       verbs: {
-        'topic new': topics((c, v) => c.newTopic(word(v, 'file'))),
+        'topic new': topics((c, v) => c.newTopic(word(v, 'file'), v.options.new === true, word(v, 'reason'))),
         'topic show <id>': topics((c, v) => c.showTopic(id(v), v.options.yaml === true, v.options.changes === true)),
         'topic put <id>': topics((c, v) => c.putTopic(id(v), word(v, 'file'))),
         'topic ls': topics(c => c.listTopics()),

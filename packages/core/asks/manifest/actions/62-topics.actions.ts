@@ -17,9 +17,13 @@ const AS_FILE: VerbOptionDecl = { flag: '--yaml', help: 'print the whole documen
 export default manifestFragment({
   cli: [
     verb('topic new', {
-      summary: 'create a topic: premise, context and free-form tabs, from a file',
+      summary: 'create a topic: premise, context and free-form tabs, from a file (refused when an open topic is near)',
       args: [],
-      options: [FILE],
+      options: [
+        FILE,
+        { flag: '--new', help: 'it is a different topic from the near open one that refused it (needs --reason)' },
+        { flag: '--reason <why>', help: 'with --new: why it is a different topic' },
+      ],
     }),
     verb('topic show <id>', {
       summary: 'print a topic and the agendas open on it (--changes: what its last rewrite changed)',
