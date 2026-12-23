@@ -1542,6 +1542,22 @@ esac
       );
       assert.ok(strictOnly.length <= 140, 'the strict sentence and the tree fit a status description');
     }
+    // A FAILED count says so even when the judge (and another job) is red too: the judge turns red with it, and the general sentence must not hide it.
+    assert.equal(
+      description(
+        statusCalls({
+          ...successful,
+          quick: { result: 'failure' },
+          int: { result: 'failure', outputs: { strict: 'failure' } },
+        }).calls,
+      ),
+      `the strict count did not pass (outcome: failure); it is a step of Integration Tests; tree ${tree}`,
+    );
+    // A count that never ran (skipped behind a red job) is not named: the general sentence stays.
+    assert.equal(
+      description(statusCalls({ ...successful, int: { result: 'failure', outputs: { strict: 'skipped' } } }).calls),
+      `one or more checks in the full set did not succeed; tree ${tree}`,
+    );
   }
   // Skipped jobs alone are not a failure of this proof.
   assert.ok(!statusCalls({ ...successful, int: { result: 'skipped' } }).calls.includes('--method DELETE'));
