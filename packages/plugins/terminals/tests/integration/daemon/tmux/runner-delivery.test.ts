@@ -70,6 +70,248 @@ describe('tmux runner message delivery', () => {
     });
   }
 
+  // A harness that is still starting draws its prompt and then redraws it a row lower (Codex 0.170 does, when its warning
+  // line appears). The guard refuses the write made between the two frames, and one refusal used to fail the whole start.
+  for (const stage of ['literal', 'buffer', 'paste', 'Enter'] as const) {
+    const text = stage === 'buffer' || stage === 'paste' ? 'first line\nsecond line' : 'one send';
+    const isStage = (write: readonly string[]) =>
+      stage === 'literal'
+        ? write.includes('-l')
+        : stage === 'buffer'
+          ? write[0] === 'set-buffer'
+          : stage === 'paste'
+            ? write[0] === 'paste-buffer'
+            : write.at(-1) === 'Enter';
+    const typed = (world: ReturnType<typeof subject>) =>
+      world.server.calls.filter(call => call.includes('-l') || call[0] === 'paste-buffer');
+
+    it(`F13803 a prompt redrawn a row lower right before ${stage} is looked at again, and the turn is sent once`, async () => {
+      const world = subject();
+      let redraws = 0;
+      let admitted = 0;
+      world.beforeGuard(write => {
+        if (!isStage(write) || redraws === 2) return;
+        redraws += 1;
+        world.server.transcript = `${world.server.transcript}\none more startup line`;
+      });
+
+      const outcome = await world.runner.deliver(world.handle, {
+        text,
+        starting: true,
+        beforeWrite: async () => {
+          admitted += 1;
+        },
+      });
+
+      expect(outcome).toBe('turn-started');
+      expect(redraws).toBe(2);
+      expect(admitted).toBe(1);
+      expect(world.server.submitted).toEqual([text]);
+      expect(typed(world)).toHaveLength(1);
+      expect(world.server.heldBuffers()).toEqual([]);
+    });
+
+    it(`F13803 a pane that never stops redrawing before ${stage} is given up on, with nothing sent`, async () => {
+      const world = subject();
+      world.beforeGuard(write => {
+        if (isStage(write)) world.server.transcript = `${world.server.transcript}\nmore output`;
+      });
+
+      const error = await world.runner.deliver(world.handle, { text, starting: true }).then(
+        () => undefined,
+        (caught: unknown) => caught,
+      );
+      expect(runnerDeliveryFailure(error)).toEqual(
+        stage === 'Enter' ? { kind: 'unconfirmed', stranded: false } : { kind: 'not_ready', why: 'busy' },
+      );
+      expect(world.server.submitted).toEqual([]);
+      expect(typed(world)).toHaveLength(stage === 'Enter' ? 1 : 0);
+    });
+  }
+
+  for (const stage of ['literal', 'Enter'] as const) {
+    it(`F13803 a dialog that comes up right before ${stage} of a first turn gets none of its keys`, async () => {
+      const world = subject();
+      world.beforeGuard(write => {
+        if (stage === 'literal' ? write.includes('-l') : write.at(-1) === 'Enter')
+          world.server.modal = 'Do you trust the files in this folder?\n> No, exit\n  Yes';
+      });
+
+      const error = await world.runner.deliver(world.handle, { text: 'one send', starting: true }).then(
+        () => undefined,
+        (caught: unknown) => caught,
+      );
+      expect(runnerDeliveryFailure(error)?.kind).toBe(stage === 'Enter' ? 'unconfirmed' : 'not_ready');
+      expect(world.server.submitted).toEqual([]);
+      expect(world.server.composer).toBe(stage === 'Enter' ? 'one send' : '');
+    });
+  }
+
+  it('F13803 a typing that fails after an earlier refusal never claims that nothing was typed', async () => {
+    const world = subject();
+    let tries = 0;
+    const real = world.server.execute.bind(world.server);
+    world.server.execute = async (argv, stdin) => {
+      const answer = await real(argv, stdin);
+      return argv.includes('-l') ? { code: 1, stdout: '', stderr: 'the tmux client was lost' } : answer;
+    };
+    world.beforeGuard(write => {
+      if (!write.includes('-l')) return;
+      tries += 1;
+      if (tries === 1) world.server.transcript = `${world.server.transcript}\none more startup line`;
+    });
+
+    const error = await world.runner.deliver(world.handle, { text: 'one send', starting: true }).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    expect(tries).toBe(2);
+    expect(world.server.composer).toBe('one send');
+    expect(runnerDeliveryFailure(error)).toBeUndefined();
+    expect(String(error)).toContain('the tmux client was lost');
+  });
+
+  const isEnter = (write: readonly string[]) => write[0] === 'send-keys' && write.at(-1) === 'Enter';
+  const enters = (world: ReturnType<typeof subject>) => world.server.calls.filter(isEnter).length;
+
+  it('F13803 a screen no reading knows that takes the composer away right before Enter gets no Enter', async () => {
+    const world = subject();
+    world.beforeGuard(write => {
+      if (!isEnter(write)) return;
+      world.server.modal = 'Choose a workspace\n  Personal (default)\n  Team';
+      world.server.modalReplacesComposer = true;
+    });
+
+    const error = await world.runner.deliver(world.handle, { text: 'one send', starting: true }).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    expect(runnerDeliveryFailure(error)).toEqual({ kind: 'unconfirmed', stranded: false });
+    expect(enters(world)).toBe(0);
+    expect(world.server.modal).toBeDefined();
+  });
+
+  it('F13803 an Enter the harness reads late, just as the second one is refused, is the only Enter', async () => {
+    const world = subject();
+    let tries = 0;
+    world.beforeGuard(write => {
+      if (!isEnter(write)) return;
+      tries += 1;
+      if (tries === 1) world.server.stalledUntilMs = world.server.nowMs + 12_100;
+      if (tries === 2) world.server.advance(200);
+    });
+
+    expect(await world.runner.deliver(world.handle, { text: 'one send', starting: true })).toBe('turn-started');
+    expect(tries).toBe(2);
+    expect(enters(world)).toBe(1);
+    expect(world.server.submitted).toEqual(['one send']);
+  });
+
+  it('F13803 an Enter the harness took late and parked behind its startup is not pressed again, though the turn is still drawn', async () => {
+    const world = subject();
+    let tries = 0;
+    let parked = false;
+    const real = world.server.execute.bind(world.server);
+    world.server.execute = async (argv, stdin) => {
+      const answer = await real(argv, stdin);
+      return parked && argv[0] === 'capture-pane' && !argv.includes('-S')
+        ? { ...answer, stdout: `${answer.stdout.trimEnd()}\n\n  Waiting for startup  · esc cancel\n` }
+        : answer;
+    };
+    world.beforeGuard(write => {
+      if (!isEnter(write)) return;
+      tries += 1;
+      if (tries === 1) world.server.stalledUntilMs = world.server.nowMs + 60_000;
+      if (tries !== 2) return;
+      parked = true;
+      world.server.transcript = `${world.server.transcript}\none more startup line`;
+    });
+
+    expect(await world.runner.deliver(world.handle, { text: 'one send', starting: true })).toBe('turn-started');
+    expect([tries, enters(world)]).toEqual([2, 1]);
+  });
+
+  it('F13803 an Enter still unread when the next one is refused is the last key: unconfirmed, never a second Enter', async () => {
+    const world = subject();
+    let tries = 0;
+    world.beforeGuard(write => {
+      if (!isEnter(write)) return;
+      tries += 1;
+      if (tries === 1) world.server.stalledUntilMs = world.server.nowMs + 60_000;
+      if (tries === 2) world.server.transcript = `${world.server.transcript}\none more startup line`;
+    });
+
+    const error = await world.runner.deliver(world.handle, { text: 'one send', starting: true }).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    expect(runnerDeliveryFailure(error)).toEqual({ kind: 'unconfirmed', stranded: false });
+    expect([tries, enters(world)]).toEqual([2, 1]);
+  });
+
+  it('F13803 the looks of one start share one wait for the prompt, so a slow redraw cannot stretch it', async () => {
+    const world = subject();
+    world.beforeGuard(write => {
+      if (!write.includes('-l')) return;
+      world.server.transcript = `${world.server.transcript}\none more startup line`;
+      world.server.startupWaitUntilMs = world.server.nowMs + 20_000;
+    });
+
+    const error = await world.runner.deliver(world.handle, { text: 'one send', starting: true }).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    expect(runnerDeliveryFailure(error)?.kind).toBe('not_ready');
+    expect(world.server.nowMs).toBeLessThan(40_000);
+    expect(world.server.submitted).toEqual([]);
+  });
+
+  for (const change of [{ command: 'shell' }, { pid: 9999 }, { session: 'fy-webterm-person' }]) {
+    it(`F13803 a pane whose ${Object.keys(change)[0]} changed is not looked at again: gone, after one refused key`, async () => {
+      const world = subject();
+      world.beforeGuard(() => world.replace(change));
+
+      const error = await world.runner.deliver(world.handle, { text: 'one send', starting: true }).then(
+        () => undefined,
+        (caught: unknown) => caught,
+      );
+      expect(runnerDeliveryFailure(error)).toEqual({ kind: 'not_ready', why: 'exited' });
+      expect(world.guards).toHaveLength(1);
+      expect(world.server.composer).toBe('');
+    });
+  }
+
+  it('F13803 a message to a running ferret is not tried again over a redraw', async () => {
+    const world = subject();
+    world.beforeGuard(() => {
+      world.server.transcript = `${world.server.transcript}\nmore output`;
+    });
+
+    const error = await world.runner.deliver(world.handle, { text: 'one send' }).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    expect(runnerDeliveryFailure(error)).toEqual({ kind: 'not_ready', why: 'busy' });
+    expect(world.guards).toHaveLength(1);
+  });
+
+  it('F13803 a person who types while the prompt redraws keeps their words: the turn is not typed onto them', async () => {
+    const world = subject();
+    world.beforeGuard(write => {
+      if (!write.includes('-l')) return;
+      world.server.transcript = `${world.server.transcript}\none more startup line`;
+      world.server.composer = 'my own words';
+    });
+
+    const error = await world.runner.deliver(world.handle, { text: 'one send', starting: true }).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    expect(runnerDeliveryFailure(error)).toEqual({ kind: 'composer_occupied', draft: 'my own words' });
+    expect(world.server.composer).toBe('my own words');
+    expect(world.server.submitted).toEqual([]);
+  });
+
   it('delivers one multiline turn by guarded paste to the exact pane handle', async () => {
     const { runner, server, acts, handle } = subject();
     let before = 0;
