@@ -1526,6 +1526,77 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
       },
     );
 
+  // ── S43: round 3 pages: a runtime without its key (4532), the login card's name (4530), Warden and Packs times in the owner's zone (4524) ──
+  if (wanted('S43'))
+    await rig.step(
+      'S43',
+      `ROUND 3 PAGES: needs a key, card name in Used by + sign-in panel, Warden and Packs times (${STANDIN})`,
+      async api => {
+        const cur = await rig.api(m, 'GET', '/v1/config/file?path=logins/glmwalk.yaml');
+        const etag = cur.status === 200 ? ((JSON.parse(cur.text) as { etag?: string }).etag ?? '') : '';
+        const put = await rig.api(m, 'PUT', '/v1/config/file', {
+          path: 'logins/glmwalk.yaml',
+          text: 'harness: claude-code\nstore: environment\nenv:\n  ANTHROPIC_AUTH_TOKEN: ${secret:GLM_WALK_NO_SUCH_KEY}\n  ANTHROPIC_BASE_URL: https://api.z.ai/api/anthropic\n',
+          etag,
+        });
+        rig.log(`login glmwalk (key not stored): ${put.status} ${put.text.slice(0, 160)}`);
+        const st = await rig.api(m, 'GET', '/v1/config/status');
+        for (const held of (JSON.parse(st.text) as { pending?: { path: string; etag: string }[] }).pending ?? [])
+          await rig.api(m, 'POST', '/v1/config/confirm', { path: held.path, etag: held.etag });
+        await sleep(5000);
+        for (const [label, args] of [
+          ['runtime ls', ['runtime', 'ls']],
+          ['login ls', ['login', 'ls']],
+        ] as const) {
+          const r = await rig.fy(m, [...args]);
+          api.seen(`fy ${label}: ${flat(r.out + r.err).slice(0, 700)}`);
+        }
+        const at = async (ph: Phone, path: string, name: string): Promise<string> => {
+          await ph.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}${path}`, {
+            waitUntil: 'domcontentloaded',
+          });
+          await sleep(4500);
+          const t = flat(await bodyText(ph));
+          api.seen(`[${ph.tag}] ${name} (${path}): ${t.slice(0, 600)}`);
+          api.picture(await rig.shot(ph, name));
+          return t;
+        };
+        for (const ph of both) {
+          await ph.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/settings`, {
+            waitUntil: 'domcontentloaded',
+          });
+          await sleep(3500);
+          const links = await ph.page.$$eval('a', as =>
+            as.map(a => `${a.getAttribute('href')} ${(a.textContent ?? '').trim().slice(0, 30)}`),
+          );
+          api.seen(
+            `[${ph.tag}] settings links: ${links
+              .filter(l => /settings|warden|pack|login|runtime/iu.test(l))
+              .slice(0, 40)
+              .join(' | ')
+              .slice(0, 1500)}`,
+          );
+        }
+        for (const ph of both) {
+          await at(ph, '/settings/runtimes/runtimes', 'S43-runtimes');
+          for (const path of ['/settings/logins', '/settings/runtimes/logins', '/settings/accounts/logins']) {
+            const t = await at(ph, path, 'S43-logins-try');
+            if (/glmwalk|GLM/u.test(t)) break;
+          }
+        }
+        for (const ph of both) {
+          for (const path of ['/warden', '/settings/warden', '/settings/warden/warden']) {
+            const t = await at(ph, path, 'S43-warden-try');
+            if (/Warden/u.test(t) && !/not found/iu.test(t.slice(0, 200))) break;
+          }
+          for (const path of ['/packs', '/settings/packs', '/settings/packs/packs']) {
+            const t = await at(ph, path, 'S43-packs-try');
+            if (/Pack/u.test(t) && !/not found/iu.test(t.slice(0, 200))) break;
+          }
+        }
+      },
+    );
+
   // ── S12 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
   if (wanted('S12'))
     await rig.step(
