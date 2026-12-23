@@ -4034,6 +4034,22 @@ async function s35(rig: Rig, w: World): Promise<void> {
   );
 }
 
+/** The ask line of each walk item: the build before 4577 lists an agenda item by this line, the newer one by its title. */
+const ASK_OF: Readonly<Record<string, string>> = {
+  'Walk question': 'Should the walk go on?',
+  'Walk approval': 'May the walk run a made-up command?',
+  'Walk choice': 'Which of the three made-up colours?',
+  'Walk reply': 'Tell the walk what to call the made-up thing',
+  'Walk long one': 'A long made-up question: should the walk read the whole of it before it answers?',
+  'Walk to snooze': 'A made-up question to put off until later?',
+  'Walk to skip': 'A made-up question to skip?',
+  'Walk not needed': 'A made-up question nobody needs to answer?',
+  'Which of three made-up colours should the walk use': 'Pick the colour the made-up walk page should use from now on.',
+};
+const escapeRe = (t: string): string => t.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+const rowOf = (p: Phone, title: string): ReturnType<Phone['page']['getByText']> =>
+  p.page.getByText(new RegExp(`^(${escapeRe(title)}|${escapeRe(ASK_OF[title] ?? title)})$`, 'u')).first();
+
 // ── S36 TRAIN A, my rows P1-P3: the Agenda page in every state, Skip / Later / X / half-written words, Logins + Paint + link to Secrets ─────────────────────────
 async function s36(rig: Rig, w: World): Promise<void> {
   await rig.step(
@@ -4192,7 +4208,7 @@ async function s36(rig: Rig, w: World): Promise<void> {
               .click({ timeout: 2500 })
               .catch(() => undefined);
             await sleep(1000);
-            const row = p.page.getByText(title, { exact: true }).first();
+            const row = rowOf(p, title);
             if ((await row.count().catch(() => 0)) === 0) {
               api.notSeen(`[${p.tag}] ${dark ? 'dark' : 'light'}: the row "${title}" is not in the Inbox`);
               continue;
@@ -4481,7 +4497,7 @@ async function s37(rig: Rig, w: World): Promise<void> {
             .click({ timeout: 2500 })
             .catch(() => undefined);
           await sleep(1000);
-          const row = p.page.getByText(title, { exact: true }).first();
+          const row = rowOf(p, title);
           if ((await row.count().catch(() => 0)) === 0) {
             api.notSeen(`[${p.tag}] ${dark ? 'dark' : 'light'}: the long ask is not in the Inbox`);
             continue;
@@ -4610,7 +4626,7 @@ async function s38(rig: Rig, w: World): Promise<void> {
           .click({ timeout: 2500 })
           .catch(() => undefined);
         await sleep(1000);
-        const row = p.page.getByText(title, { exact: true }).first();
+        const row = rowOf(p, title);
         if ((await row.count().catch(() => 0)) === 0) return false;
         await row.click({ timeout: 3000 }).catch(() => undefined);
         await sleep(2500);
@@ -4633,8 +4649,7 @@ async function s38(rig: Rig, w: World): Promise<void> {
           .catch(() => undefined);
         await sleep(1200);
         return (
-          (await p.page
-            .getByText(title, { exact: true })
+          (await rowOf(p, title)
             .count()
             .catch(() => 0)) > 0
         );
