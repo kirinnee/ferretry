@@ -519,7 +519,9 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     const acts = (await service.answerActs(id)).filter(
       each => each.at >= from && (until === undefined || each.at < until),
     );
-    const act = acts.at(-1);
+    // The finishing row names the row it finished and the answer it carried: exact, whatever the clock said.
+    const stamped = await service.stampedAnswer(id, number, all.find(each => each.v > number)?.v);
+    const act = stamped !== undefined ? { at: from, json: stamped } : acts.at(-1);
     const answeredHere = act !== undefined;
     const closed = answeredHere || (found.row.state !== 'open' && number === latest);
     return jsonResponse({
@@ -609,8 +611,8 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       else {
         // The receipt of a request keeps whether it took effect: the same request again answers as it first did, and an old version of an item
         // that moved or was closed elsewhere is refused every time.
-        const done = await asks.closeIfRevision(ref, request.askVersion, closing, meta);
-        if (!done.consumed)
+        const done = await service.closeIfRevisionOutcome('asks', ref, request.askVersion, closing, meta);
+        if (!done.landed && !done.consumed)
           throw new NoEffectError(
             409,
             'the item changed since you read it: read it again, then dismiss',

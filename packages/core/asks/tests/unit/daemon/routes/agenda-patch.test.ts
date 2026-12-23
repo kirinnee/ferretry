@@ -849,3 +849,42 @@ describe('finish keeps a long decision whole, and an old-version dismiss is refu
     expect((await dismiss('elsewhere-1')).status).toBe(409);
   });
 });
+
+describe('history reads the answer a finish carried', () => {
+  test('a needs-info reply is not an answer, and the finishing row names the answer exactly', async () => {
+    const K2 = 'f-stamp';
+    const id = await raise(K2, { subject: 'Stamp it' });
+    await rig
+      .service()
+      .answer('host', id as never, { effect: 'needs-info', text: 'Which one?' }, { requestId: 'st-1', by: 'host' });
+    const notYet = jsonBody(await call({ method: 'GET', path: `${base(K2)}/${id}/versions/1`, headers: human })) as {
+      lifecycle: string;
+    };
+    expect(notYet.lifecycle).toBe('active');
+    await rig
+      .service()
+      .answer('host', id as never, { effect: 'choose', choice: 'Hold' }, { requestId: 'st-2', by: 'host' });
+    await call({
+      method: 'POST',
+      path: base(K2),
+      headers: agentIn(K2) as never,
+      body: JSON.stringify({ action: 'resolve', id, result: 'We held it back until Monday.' }),
+    });
+    const old = jsonBody(await call({ method: 'GET', path: `${base(K2)}/${id}/versions/1`, headers: human }));
+    expect(JSON.stringify(old)).toContain('"choice":"Hold"');
+  });
+});
+
+describe('closeIfRevision keeps its meaning for every other caller', () => {
+  test('the same request again says it did not consume the revision itself, and says it landed', async () => {
+    const K3 = 'f-consume';
+    const id = await raise(K3, { subject: 'Consume once' });
+    const version = await versionsOf(K3, id);
+    const meta = { requestId: 'consume-1', by: K3 };
+    const first = await rig
+      .service()
+      .closeIfRevisionOutcome('asks', id as never, version, { reason: 'withdrawn' }, meta);
+    const again = await rig.service().closeIfRevision(K3, id as never, version, { reason: 'withdrawn' }, meta);
+    expect([first.consumed, first.landed, again.consumed, again.landed]).toEqual([true, true, false, true]);
+  });
+});
