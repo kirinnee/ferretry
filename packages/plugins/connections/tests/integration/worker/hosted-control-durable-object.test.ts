@@ -937,7 +937,9 @@ describe('hosted relay reservations heal themselves', () => {
    */
   async function lockedOut(rows = 16) {
     const harness = makeObject();
-    await configure(harness);
+    // That day's ceiling, as an operator's own document: 16 beside the other defaults would read as today's default.
+    const incident = { maxConcurrentConnectionsPerDaemon: 16, maxTrackedDaemons: 9_999 };
+    await configure(harness, enabledConfiguration(incident));
     for (let index = 0; index < 16; index += 1) {
       harness.runtime.clock += 1;
       should(await reserve(harness, reservationId(index))).deepEqual({ ok: true });

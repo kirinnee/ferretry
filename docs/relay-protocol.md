@@ -741,8 +741,7 @@ before it is challenged.
 
 **Many clients, each in its own session.** At least `maxSessions` (8) client sessions may be connected at
 once, and the reference rendezvous admits 16 before it refuses `4429` — three devices on a chat, say, at
-five sessions each. The hosted relay counts the daemon's own socket towards its 16 connections per daemon
-(§13), so there the usable number is 15 and the next one is refused `4432`. There is no shared "the client" slot to be ambiguous about. Each session
+five sessions each. The hosted relay's own ceiling per daemon (§13) sits above that number on purpose. There is no shared "the client" slot to be ambiguous about. Each session
 is an independent end-to-end conversation with its own keys, and one client can never address
 another's session.
 
@@ -1094,7 +1093,7 @@ and the `relay-hosted.yaml` header). Publishing restarts the Worker and its Dura
 **Not dropped:** tunnels (traffic goes straight to the host through Cloudflare, and the tunnel control
 object holds provisioning rows only), direct connections, anything the daemon is doing (only its carrier
 restarts), the hosted meter and its leases (durable rows; the dead sockets' reservations are reclaimed on the
-next report or by the 10-minute lease, and a daemon is nowhere near its 16-socket ceiling with one stale
+next report or by the 10-minute lease, and a daemon is nowhere near its 24-socket ceiling with one stale
 slot), and the link store (its own Worker).
 
 **Healthy-path expectation (unmeasured): about 1 to 3 seconds of reconnecting.** The new version is serving
@@ -1106,7 +1105,7 @@ that is invisible; the screen keeps showing the last good content meanwhile.
 **There is no upper bound on the outage.** The 10 s figure caps _each_ browser retry delay, not the total:
 browser retries continue forever. Slower paths exist: a daemon dial can itself wait up to 15 s
 (`carrier.ts`) before it fails and backs off; detection of a dead socket can take a ping interval plus the 10 s pong bound
-("Endpoint keepalive"); and a deployment sitting at the 16-per-daemon or 512-global socket ceiling can have reservations
+("Endpoint keepalive"); and a deployment sitting at the 24-per-daemon or 512-global socket ceiling can have reservations
 stranded until the 10-minute lease, because an admission without live evidence cannot reclaim them at once
 (`hosted-control.ts`, `hosted.ts`) — a `4432` then makes the daemon wait 60–120 s before its next try
 (`bun-relay-carrier.ts`, `carrier.ts`). **Durable daemon work is preserved**, because the relay holds no
@@ -1207,9 +1206,13 @@ Default limits are deliberately configuration, not protocol constants:
 
 | Ceiling                   | Per daemon |  Global |
 | ------------------------- | ---------: | ------: |
-| Concurrent WebSockets     |         16 |     512 |
+| Concurrent WebSockets     |         24 |     512 |
 | Encoded bytes per minute  |    512 MiB |   4 GiB |
 | Encoded bytes per UTC day |     20 GiB | 200 GiB |
+
+The 24 are the 16 client sessions a rendezvous admits, the daemon's own socket, the 4 unproved daemon sockets
+a rendezvous holds at most (§9), and three spare: a daemon that redials while its dead socket is still counted
+must never be refused `4432`, because it then waits minutes and every device waits with it.
 
 At most 10,000 daemon metric rows are created. The operator can replace all limits through the same
 runtime configuration endpoint.
@@ -2704,7 +2707,7 @@ the close code intact instead of demoting the carrier, and §13 carries the rest
 gap, including the live event feed that swallows the refusal entirely. Every session open is also a
 socket arrival against
 §9's 30-per-minute admission (shared with the daemon's own redial), and a hosted daemon holds at
-most 16 concurrent sockets (§13); a reconnect loop backing off to a 15-second cap costs about four
+most 24 concurrent sockets (§13); a reconnect loop backing off to a 15-second cap costs about four
 arrivals a minute per stream, so the budgets hold — but they are budgets, not slack.
 
 One conformance rule for clients, because it is a credential-lifetime hazard and not a style point:
