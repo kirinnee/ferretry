@@ -24,7 +24,8 @@ export interface LiveWiring {
   readonly afterIngest: (pass: { readonly ingested: number }) => void;
 }
 
-const allowed = (status: number): boolean => status >= 200 && status < 300;
+/** A read that was allowed: an answer, or "nothing changed" (the reach is checked before any tag is compared). */
+const allowed = (status: number): boolean => (status >= 200 && status < 300) || status === 304;
 
 export function wireLive(deps: {
   readonly kernel: Pick<KernelPorts, 'events' | 'jobs'>;
