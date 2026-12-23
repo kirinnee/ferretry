@@ -11,7 +11,7 @@ echo "--- comps"; $D/fy components 2>&1 | head -12 | cut -c1-200
 echo "--- layers"; $D/fy component --help 2>&1 | head -14 | cut -c1-160; $D/fy instructions ls 2>&1 | head -5
 echo sk-made-up | $D/fy secret set DEEPSEEK_API_KEY >/dev/null 2>&1
 $D/fy login add deepseek --id l-deepseek --env ANTHROPIC_BASE_URL=http://127.0.0.1:1 >/dev/null 2>&1
-echo "--- build"; $D/fy profile build p1 --layer instructions/main --yes 2>&1 | head -5 | cut -c1-250
+echo "--- comp add help"; $D/fy component add --help 2>&1 | head -24 | cut -c1-200
 echo "--- ls"; $D/fy profile ls 2>&1 | head -5
 $D/fy runtime add v4rt --credential l-deepseek --profile p1 --agent --yes 2>&1 | head -6 | cut -c1-250
 echo "--- runtimes"; $D/fy runtimes 2>&1 | head -6 | cut -c1-250
