@@ -430,6 +430,8 @@ describe('connections: judged before a byte is read, one time limit, a few at on
     const stop = idleDocker(r.channel);
     await raw(r.channel, undefined, 0);
     await raw(r.channel, 'x'.repeat(5000), 0);
+    // `raw` returns when the peer has been let go; the channel reports each refusal a turn later.
+    await eventually(() => r.refused.length >= 2);
     stop();
     expect(r.refused).toEqual(['parent', 'parent']);
     expect(r.answered).toEqual([]);
