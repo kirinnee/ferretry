@@ -1,6 +1,7 @@
 import { type ReactNode, useSyncExternalStore } from 'react';
 import type { StreamState } from '../../../contract/index.ts';
 import type { VoiceStreamHandle } from '../stream/voice-stream.ts';
+import type { VoiceModeStore } from './voice-mode-store.ts';
 
 /**
  * SLOTS (V-0): places in voice mode's screens that a later feature fills by registering a component, instead of editing the

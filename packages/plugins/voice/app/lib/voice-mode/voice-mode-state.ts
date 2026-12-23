@@ -26,6 +26,8 @@ export interface VoiceModeStatus {
   readonly sentence: string;
   /** How the last turn that did not go ended, in words (the chat draws its own; the call bar draws this when the chat is off screen). */
   readonly outcome?: { readonly turn: number; readonly sentence: string } | null;
+  /** The stream dropped and is being reopened: the call says "Reconnecting", whatever else it says beside it. */
+  readonly reconnecting?: boolean;
 }
 
 /** Before the runner has said anything. */

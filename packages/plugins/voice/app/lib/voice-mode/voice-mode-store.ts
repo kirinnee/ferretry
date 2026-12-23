@@ -84,7 +84,8 @@ export function createVoiceModeStore(mint: () => string = newVoiceSession): Voic
         was.voice === status.voice &&
         was.sentence === status.sentence &&
         was.outcome?.turn === status.outcome?.turn &&
-        was.outcome?.sentence === status.outcome?.sentence
+        was.outcome?.sentence === status.outcome?.sentence &&
+        was.reconnecting === status.reconnecting
       )
         return;
       set(ferretId, { ...current, status });

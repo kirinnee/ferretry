@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { encodeClaimFrame, encodeSpeakFrame, type StreamSnapshot } from '../../../contract/index.ts';
 import type { StreamParts } from '../../../daemon/lib/stream/session.ts';
-import { CALLER, chat, FakeEmbedder, OTHER, rig, type Rig, turn } from '../../support/daemon/speaker-rig.ts';
+import { CALLER, chat, FakeEmbedder, NEAR, OTHER, rig, type Rig, turn } from '../../support/daemon/speaker-rig.ts';
 
 /**
  * AN ECHO THE PERSON CAN CLAIM. The reply asks "A, or B?" and one second after it ends the person answers "B": the same words
@@ -52,6 +52,21 @@ describe('an echo the caller said is kept for one press', () => {
     expect(claims(r)?.claims).toEqual([
       { turn: last?.turn ?? -1, outcome: 'sent', sendId: `spk123:${last?.turn ?? -1}` },
     ]);
+  });
+
+  test('a voice the lock cannot place (unsure) is still offered the claim: a short answer is often unsure, not the caller', async () => {
+    const r = await answered(NEAR);
+    const last = r.snapshot().last;
+    expect(last).toMatchObject({ outcome: 'dropped', code: 'echo', claimable: true });
+    claim(r, last?.turn ?? -1);
+    await r.talk(400);
+    expect(r.sent).toHaveLength(2);
+    expect(r.sent[1]).toContain(ANSWER);
+  });
+
+  test('a lock that is off offers the claim too', async () => {
+    const r = await answered(CALLER, { speaker: 'off' });
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'echo', claimable: true });
   });
 
   test('another voice only: still dropped as an echo, but nothing is kept and no claim is offered', async () => {

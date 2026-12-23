@@ -773,7 +773,7 @@ describe('the call bar: every refused turn, its 6 s, its press, and a dropped co
     await settle();
     expect(refused()).toBeNull();
     expect(q('[data-call-bar-claim]')).toBeNull();
-    expect(r.store.get(A).drafts.some(draft => draft.notSent !== undefined)).toBe(false);
+    expect(r.store.get(A).drafts?.some(draft => draft.notSent !== undefined)).toBe(false);
   });
 
   test.each(['other_speaker', 'speaker_unsure', 'echo'])(

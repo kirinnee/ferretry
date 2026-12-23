@@ -776,8 +776,9 @@ export function VoiceModeSession({
       voice,
       sentence,
       outcome: outcome === null ? null : { turn: outcomeTurn, sentence: outcome },
+      reconnecting,
     });
-  }, [store, ferretId, shownState, voice, sentence, outcome, outcomeTurn]);
+  }, [store, ferretId, shownState, voice, sentence, outcome, outcomeTurn, reconnecting]);
 
   // The slots are handed the state the Talk button shows, and the call that ends voice mode.
   const end = () => store.end(ferretId);

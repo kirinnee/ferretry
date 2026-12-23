@@ -8,7 +8,6 @@ import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import { AudioLines, Mic, MicOff, PhoneOff, X } from 'lucide-react';
 import { useReadAloudController } from '../../hooks/use-read-aloud.ts';
 import { useVoiceMode, type VoiceModeState } from '../../lib/voice-mode/voice-mode-store.ts';
-import { RECONNECTING_SENTENCE } from '../../lib/voice-mode/turn-loss.ts';
 import { Button } from '../../shell-voice.ts';
 import { CallNotes } from './call-notes.tsx';
 import { useLockMark } from '../speaker-lock/lock-mark.tsx';
@@ -19,7 +18,7 @@ import './call.css';
 /** One short word for what the call is doing. A question or a paused microphone says to come back. */
 function callWord({ muted, status }: Pick<VoiceModeState, 'muted' | 'status'>, asking: boolean): string {
   if (asking) return 'Asks you';
-  if (status.sentence === RECONNECTING_SENTENCE) return 'Reconnecting';
+  if (status.reconnecting === true) return 'Reconnecting';
   if (muted) return 'Muted';
   if (status.state === 'muted') return 'Mic paused';
   if (status.voice !== 'none') return 'Speaking';

@@ -6,6 +6,7 @@
  */
 import { useEffect, useState } from 'react';
 import type { LiveDraft } from '../../lib/voice-mode/draft.ts';
+import { usePageVisible } from '../../lib/voice-mode/wake.ts';
 import { CLAIM_EXPIRED_SENTENCE, CLAIM_FAILED_SENTENCE, CLAIM_LABEL, sendClaim } from './claim.ts';
 import { notSentLabel } from './speaker-view.ts';
 import './speaker-lock.css';
@@ -19,9 +20,10 @@ export const CHIP_MS = 6_000;
  */
 const began = new WeakMap<LiveDraft, number>();
 
-/** What is left of a chip's time, always between none and the whole of it. */
+/** What is left of a chip's time, always between none and the whole of it. The time starts when the chip can be SEEN: not while the page is hidden. */
 const leftOf = (draft: LiveDraft): number => {
   const now = performance.now();
+  if (!began.has(draft) && document.visibilityState === 'hidden') return CHIP_MS;
   const from = began.get(draft) ?? now;
   if (!began.has(draft)) began.set(draft, from);
   return Math.min(CHIP_MS, Math.max(0, CHIP_MS - (now - from)));
@@ -44,8 +46,10 @@ function Chip({
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [tapped, setTapped] = useState(false);
+  const seen = usePageVisible();
   const held = hovered || focused;
   useEffect(() => {
+    if (!seen) return undefined; // nobody can see it: its time has not begun, or is paused
     if (held) {
       began.set(draft, Number.POSITIVE_INFINITY);
       // Let go, or left with the chat while held: it counts again from now.
@@ -56,7 +60,7 @@ function Chip({
       onGone();
     }, leftOf(draft));
     return () => clearTimeout(timer);
-  }, [held, draft, onGone]);
+  }, [held, seen, draft, onGone]);
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: hover and focus only hold the chip on screen; its one action is the button inside
     <div

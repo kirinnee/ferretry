@@ -471,6 +471,7 @@ export class VoiceStream implements SocketHandler {
   }
 
   private async finishTurn(cut: number, ending: { readonly muted: boolean; readonly capped: boolean }): Promise<void> {
+    this.refusal = {}; // the numbers of a turn belong to it alone: a held or no-words turn never carries the last one's
     this.phase = 'working';
     // The end of speech on the phone's capture clock (before the cut moves the buffer): the hold is measured from when they stopped.
     const endedUnit = this.samples.unitAt(Math.max(0, this.lastSpeechEnd - 1));
