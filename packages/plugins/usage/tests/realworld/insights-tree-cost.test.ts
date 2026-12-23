@@ -1,5 +1,5 @@
 /**
- * What the tree costs one Insights read: 60 running ferrets and 3,000 ended rows in packs of four, read through the real route.
+ * What the tree costs one Insights read: 60 running ferrets and 3,000 ended rows in 30 packs of a lead and 99 helpers, read through the real route.
  * The same file runs on the build before (`tree` is never filled) and on this one: the median of the reads is printed, so the two
  * can be set side by side. The only assertion is a ceiling a read must never reach, not a promise about the machine it runs on.
  */
@@ -27,14 +27,14 @@ const PAGE: ContextEventPage = {
 };
 
 describe('the cost of tree in one Insights read', () => {
-  test('reads 60 running ferrets and 3,000 ended rows in packs of four, three kinds of question, inside a ceiling, and prints the medians', async () => {
+  test('reads 60 running ferrets and 3,000 ended rows in 30 packs of a lead and 99 helpers, three kinds of question, inside a ceiling, and prints the medians', async () => {
     const ferrets = new FakeFerrets();
     for (let n = 0; n < 3_000; n += 1)
       ferrets.add({
         id: ferretId(`end-${String(n)}`),
         state: 'stopped',
         login: 'work',
-        ...(n % 4 === 0 ? {} : { parent: ferretId(`end-${String(n - (n % 4))}`) }),
+        ...(n % 100 === 0 ? {} : { parent: ferretId(`end-${String(n - (n % 100))}`) }),
       });
     for (let n = 0; n < 60; n += 1) ferrets.add({ id: ferretId(`run-${String(n)}`), state: 'working', login: 'work' });
     const conversation = {
