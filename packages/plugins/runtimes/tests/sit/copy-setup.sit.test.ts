@@ -137,7 +137,10 @@ describe('copying a setup to an empty computer (SIT)', () => {
     });
     const review = CloneReviewSchema.parse(await ok(to, 'POST', '/v1/runtimes/clone/review', request));
     const before = await names(to);
-    const answer = await apply(to, copyChange({ review, request, choices: { mode: 'alongside', skip: [] } }));
+    const answer = await apply(
+      to,
+      copyChange({ review, request, choices: { mode: 'alongside', skip: [], full: true } }),
+    );
 
     expect(answer.outcome).toBe('executed');
     expect(await names(to)).toEqual(expect.arrayContaining(before));
