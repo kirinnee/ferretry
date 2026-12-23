@@ -1,0 +1,421 @@
+import { describe, expect, it } from 'bun:test';
+import { harnessPromptCardsOf } from '@ferretry/app';
+import { FerretsChanged } from '@ferretry/core-ferrets/contract';
+import { ferretSummary } from '@ferretry/core-ferrets/contract/testing';
+import type { PluginClient } from '@ferretry/kernel/manifest';
+import { HomeLogins } from '../../../app/lib/home-logins-store.ts';
+import { FerretSignInPanel, needsInputOf } from '../../../app/views/ferret-sign-in-panel.tsx';
+import { LoginSignedIn } from '../../../contract/index.ts';
+import { login, loginList } from '../cli/fakes.ts';
+import { interact, mount, type Mounted, must } from '../support/dom.ts';
+import { type Call, scripted } from './support/client.ts';
+import { claudeFlow } from './support/harness-login.ts';
+import { typeInto } from './support/typing.ts';
+
+const FERRET = 'GET /v1/ferrets/:ferretId';
+const PROMPT = 'GET /v1/ferrets/:ferretId/prompt';
+const LIST = 'GET /v1/logins';
+const START = 'POST /v1/logins/sign-in';
+const FLOW = 'GET /v1/logins/sign-in/:flowId';
+const CODE = 'POST /v1/logins/sign-in/:flowId';
+const SEND = 'POST /v1/ferrets/:ferretId/send';
+const RESUME = 'POST /v1/ferrets/:ferretId/resume';
+const RESTART = 'POST /v1/restarts';
+const SECRETS = 'POST /v1/secrets';
+const GRANTS = 'GET /v1/grants';
+const OPEN = { capabilities: [{ capability: 'fleet', use: true, configure: true, configureRefusal: 'granted' }] };
+const SHUT = { capabilities: [{ capability: 'fleet', use: true, configure: false, configureRefusal: 'not-granted' }] };
+
+const ENDED = {
+  word: 'needs_sign_in',
+  label: 'Needs sign-in',
+  reason: 'refresh_expired',
+  explanation: 'The sign-in ended.',
+  lastCheckInconclusive: false,
+};
+const good = (extra: Record<string, unknown> = {}) =>
+  login({ id: 'claude-work', label: 'work', email: undefined, usedBy: ['work'], ...extra });
+const ended = (extra: Record<string, unknown> = {}) => good({ status: ENDED, ...extra });
+
+const refusal = (message: string, status: number, code: string): Error =>
+  Object.assign(new Error(message), { status, code });
+
+/** The daemon of one computer: what it answers now, the writes it got, and its two wake-ups. */
+const world = (ferret: Record<string, unknown> = {}, first = ended()) => {
+  const calls: Call[] = [];
+  const listeners = new Set<{ readonly name: string; readonly run: (payload: never) => void }>();
+  const summaries = new Map<string, unknown>();
+  const at = {
+    list: loginList(first),
+    prompt: {} as unknown,
+    grants: OPEN as unknown,
+    routes: {} as Record<string, unknown>,
+  };
+  const put = (id: string, over: Record<string, unknown>): void => {
+    summaries.set(id, ferretSummary({ id, login: 'claude-work', runtime: 'work', ...over }));
+  };
+  put('f1', ferret);
+  const answers: Record<string, unknown> = {
+    [FERRET]: (call: Call) => summaries.get(call.params?.ferretId ?? '') ?? refusal('no such ferret', 404, 'none'),
+    [PROMPT]: () => at.prompt,
+    [LIST]: () => at.list,
+    [GRANTS]: () => at.grants,
+  };
+  const client = {
+    ...scripted(
+      new Proxy(
+        {},
+        {
+          has: (_, key) => String(key) in at.routes || String(key) in answers,
+          get: (_, key) => at.routes[String(key)] ?? answers[String(key)],
+        },
+      ) as Record<string, unknown>,
+      calls,
+    ),
+    subscribe: (event: { readonly name: string }, run: (payload: never) => void) => {
+      const entry = { name: event.name, run };
+      listeners.add(entry);
+      return () => listeners.delete(entry);
+    },
+  } as unknown as Pick<PluginClient, 'call' | 'subscribe'>;
+  const tell = async (name: string, payload: unknown): Promise<void> => {
+    await interact(() => {
+      for (const each of [...listeners]) if (each.name === name) each.run(payload as never);
+    });
+    await settle();
+  };
+  return {
+    at,
+    calls,
+    client,
+    put,
+    /** One store per computer, as the app shares it between the chats on screen; its reads wait for nothing. */
+    store: new HomeLogins(
+      client,
+      {
+        now: () => Date.now(),
+        schedule: run => {
+          const timer = setTimeout(run, 0);
+          return () => clearTimeout(timer);
+        },
+      },
+      undefined,
+    ),
+    ferretMoved: async (over: Record<string, unknown>, id = 'f1') => {
+      put(id, over);
+      await tell(FerretsChanged.name, { ferret: id, generation: 1 });
+    },
+    signedIn: async (next = good()) => {
+      at.list = loginList(next);
+      await tell(LoginSignedIn.name, {});
+    },
+    writes: () => calls.filter(call => !call.route.startsWith('GET ')),
+  };
+};
+
+const settle = async (): Promise<void> => {
+  for (let slice = 0; slice < 4; slice += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 10)));
+};
+const until = async (reached: () => boolean, what: string): Promise<void> => {
+  for (let slice = 0; slice < 300 && !reached(); slice += 1)
+    await interact(() => new Promise(resolve => setTimeout(resolve, 10)));
+  if (!reached()) throw new Error(`never happened: ${what}`);
+};
+
+type World = ReturnType<typeof world>;
+const show = async (w: World, props: Partial<Parameters<typeof FerretSignInPanel>[0]> = {}): Promise<Mounted> => {
+  const view = await mount(
+    <FerretSignInPanel client={w.client} ferret="f1" store={w.store} answerMs={40} pollMs={10} {...props} />,
+  );
+  await settle();
+  return view;
+};
+const card = (view: Mounted): HTMLElement | null => view.container.querySelector('[data-ferret-sign-in]');
+const kind = (view: Mounted): string | null => card(view)?.getAttribute('data-ferret-sign-in') ?? null;
+const button = (view: Mounted, label: string): HTMLButtonElement | undefined =>
+  Array.from(view.container.querySelectorAll('button')).find(each => each.textContent?.trim() === label);
+const press = async (view: Mounted, label: string): Promise<void> => {
+  const target = must(button(view, label), `the "${label}" button`);
+  await interact(() => target.click());
+  await settle();
+};
+
+describe('the sign-in card above a chat’s message box', () => {
+  it('draws nothing for a ferret on a good login, for no ferret, and for one that is done', async () => {
+    const w = world({}, good());
+    expect(card(await show(w))).toBeNull();
+    expect(card(await show(w, { ferret: undefined as never }))).toBeNull();
+    const done = world({ state: 'stopped', cause: { kind: 'completed' } });
+    expect(card(await show(done))).toBeNull();
+    // A ferret that asks for no login does not even cost the read of the logins.
+    expect(done.calls.map(call => call.route)).toEqual([FERRET]);
+  });
+
+  it('says it by itself, in one line with one button, and starts nothing', async () => {
+    const w = world();
+    const view = await show(w);
+    expect(kind(view)).toBe('needs');
+    expect(card(view)?.textContent).toContain('needs signing in again');
+    expect(view.container.querySelectorAll('button')).toHaveLength(1);
+    await settle();
+    expect(w.writes()).toEqual([]);
+    expect(harnessPromptCardsOf('f1')).toEqual([{ kind: 'login', prompt: 'sign-in' }]);
+  });
+
+  it('starts no sign-in when the chat is opened again, on this page or another', async () => {
+    const w = world();
+    const first = await show(w);
+    await first.unmount();
+    expect(harnessPromptCardsOf('f1')).toEqual([]);
+    const again = await show(w);
+    const elsewhere = await show({ ...w, client: { ...w.client } });
+    expect([kind(again), kind(elsewhere)]).toEqual(['needs', 'needs']);
+    expect(w.writes()).toEqual([]);
+  });
+
+  it('signs in here, then tells the ferret to go on once, on the person’s press only', async () => {
+    const w = world();
+    const flow = { ...claudeFlow('awaiting-code'), loginId: 'claude-work' };
+    w.at.routes = {
+      [START]: flow,
+      [FLOW]: flow,
+      [CODE]: () => {
+        w.at.list = loginList(good());
+        return { outcome: 'accepted', flow: { ...claudeFlow('complete'), loginId: 'claude-work' } };
+      },
+      [SEND]: { ferret: 'f1', disposition: 'sent' },
+    };
+    const view = await show(w);
+    await press(view, 'Sign in');
+    expect(w.writes().map(call => call.route)).toEqual([START]);
+    const code = 'made-up-code-4711';
+    await typeInto(must(view.container.querySelector('input'), 'the code box'), code);
+    await interact(() => must(view.container.querySelector('form'), 'the code form').requestSubmit());
+    await until(() => kind(view) === 'go-on', 'the login works again');
+    expect(w.writes().filter(call => call.route === SEND)).toEqual([]);
+
+    await press(view, 'Go on');
+    const sent = w.writes().filter(call => call.route === SEND);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      params: { ferretId: 'f1' },
+      body: { message: 'The login claude-work is signed in again. Go on from where you stopped.' },
+    });
+    // The code went to the sign-in and nowhere else.
+    expect(w.calls.filter(call => JSON.stringify(call.body ?? null).includes(code)).map(call => call.route)).toEqual([
+      CODE,
+    ]);
+    expect(kind(view)).toBe('told');
+    expect(button(view, 'Go on')).toBeUndefined();
+
+    await w.ferretMoved({ state: 'working' });
+    await w.ferretMoved({ state: 'idle' });
+    expect(card(view)).toBeNull();
+  });
+
+  it('starts no sign-in by itself when the login ends again after it was signed in here', async () => {
+    const w = world();
+    const flow = { ...claudeFlow('awaiting-code'), loginId: 'claude-work' };
+    w.at.routes = { [START]: flow, [FLOW]: flow };
+    const view = await show(w);
+    await press(view, 'Sign in');
+    await w.signedIn();
+    expect(kind(view)).toBe('go-on');
+    await w.signedIn(ended());
+    expect(kind(view)).toBe('needs');
+    expect(view.container.querySelector('[data-login-sign-in]')).toBeNull();
+    expect(w.writes().map(call => call.route)).toEqual([START]);
+  });
+
+  it('starts a ferret that stopped with its login, and offers it after a reload too', async () => {
+    const w = world({ state: 'stopped', cause: { kind: 'login_ended' } }, good());
+    w.at.routes = { [RESUME]: { id: 'f1' } };
+    const view = await show(w);
+    expect(kind(view)).toBe('go-on');
+    expect(w.writes()).toEqual([]);
+    await press(view, 'Go on');
+    expect(w.writes()).toMatchObject([{ route: RESUME, params: { ferretId: 'f1' } }]);
+    await w.ferretMoved({ state: 'working' });
+    expect(card(view)).toBeNull();
+  });
+
+  it('is reported only while it is on screen, so the tool’s own “sign-in ended” card never stands back for nothing', async () => {
+    const w = world({}, good());
+    const reported = (): number => harnessPromptCardsOf('f1').length;
+    const view = await show(w);
+    expect([card(view), reported()]).toEqual([null, 0]);
+    w.at.prompt = { dialog: { kind: 'login-ended', title: 'Login expired' } };
+    await view.unmount();
+    const asked = await show(w, { toolAsks: 'Login expired' });
+    expect([kind(asked), reported()]).toEqual(['go-on', 1]);
+    w.at.prompt = {};
+    await w.ferretMoved({ state: 'working' });
+    expect([card(asked), reported()]).toEqual([null, 0]);
+    // The logins can not be read: this card has nothing to show, and says so by not being reported.
+    const blind = world();
+    blind.at.list = refusal('no', 503, 'unavailable') as never;
+    expect([card(await show(blind)), reported()]).toEqual([null, 0]);
+  });
+
+  it('one sign-in moves the card of every ferret on that login, and starts none of them', async () => {
+    const w = world();
+    w.put('f2', { state: 'stopped', cause: { kind: 'login_ended' } });
+    w.put('f3', { login: 'other', runtime: 'other' });
+    w.at.list = loginList(ended(), ended({ id: 'other', label: 'other', usedBy: ['other'] }));
+    const [one, two, three] = [await show(w), await show(w, { ferret: 'f2' }), await show(w, { ferret: 'f3' })];
+    expect([kind(one), kind(two), kind(three)]).toEqual(['needs', 'needs', 'needs']);
+    w.at.list = loginList(good(), ended({ id: 'other', label: 'other', usedBy: ['other'] }));
+    await w.ferretMoved({});
+    await interact(() => w.store.again());
+    await settle();
+    expect([kind(one), kind(two), kind(three)]).toEqual(['go-on', 'go-on', 'needs']);
+    expect(w.writes()).toEqual([]);
+  });
+
+  it('offers a restart, never the same message again, when the tool ends the same way after it was told', async () => {
+    const w = world({}, good());
+    w.at.prompt = { turnState: 'needs-input', dialog: { kind: 'login-ended', title: 'Login expired' } };
+    w.at.routes = {
+      [SEND]: { ferret: 'f1', disposition: 'sent' },
+      [RESTART]: { restarted: [{ id: 'f1' }], queued: [], skipped: [], failed: [] },
+    };
+    const view = await show(w, { toolAsks: 'Login expired' });
+    expect(kind(view)).toBe('go-on');
+    await press(view, 'Go on');
+    await w.ferretMoved({ state: 'working' });
+    await w.ferretMoved({ state: 'idle' });
+    expect(kind(view)).toBe('stuck');
+    expect(button(view, 'Go on')).toBeUndefined();
+    await press(view, 'Restart and go on');
+    expect(w.writes().map(call => call.route)).toEqual([SEND, RESTART, SEND]);
+    expect(w.writes()[1]?.body).toEqual({ scope: 'ids', ids: ['f1'], when: 'now' });
+  });
+
+  it('counts silence as the answer after a while: the line is still there, so a restart is offered', async () => {
+    const w = world({}, good());
+    w.at.prompt = { dialog: { kind: 'login-ended', title: 'Login expired' } };
+    w.at.routes = { [SEND]: { ferret: 'f1', disposition: 'sent' } };
+    const view = await show(w, { toolAsks: 'Login expired' });
+    await press(view, 'Go on');
+    await until(() => kind(view) === 'stuck', 'the silence counted');
+  });
+
+  it('says why a press did not go, keeps the button, and sends a lost message as the same one', async () => {
+    const w = world({ state: 'idle' }, good());
+    w.at.prompt = { dialog: { kind: 'login-ended', title: 'Login expired' } };
+    let answer: unknown = Object.assign(new Error('gone'), { name: 'RelaySessionError' });
+    w.at.routes = { [SEND]: () => answer };
+    const view = await show(w, { toolAsks: 'Login expired', answerMs: 60_000 });
+    await press(view, 'Go on');
+    expect(view.container.querySelector('[role="alert"]')?.textContent).toContain('It may still have done it');
+    answer = refusal('This ferret is waiting for an answer.', 409, 'send_refused');
+    await press(view, 'Go on');
+    expect(view.container.querySelector('[role="alert"]')?.textContent).toBe('This ferret is waiting for an answer.');
+    answer = { ferret: 'f1', disposition: 'sent' };
+    await press(view, 'Go on');
+    const ids = w.writes().map(call => (call.body as { readonly sendId: string }).sendId);
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[1]);
+    expect(view.container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('a press twice in one moment is one message', async () => {
+    const w = world({}, good());
+    w.at.prompt = { dialog: { kind: 'login-ended', title: 'Login expired' } };
+    w.at.routes = { [SEND]: { ferret: 'f1', disposition: 'sent' } };
+    const view = await show(w, { toolAsks: 'Login expired' });
+    const target = must(button(view, 'Go on'), 'the button');
+    await interact(() => {
+      target.click();
+      target.click();
+    });
+    await settle();
+    expect(w.writes()).toHaveLength(1);
+  });
+
+  it('a restart that must wait for running work sends nothing and says so', async () => {
+    const w = world({ harness: 'codex' });
+    w.at.routes = {
+      [RESTART]: { restarted: [], queued: [{ id: 'f1', reason: 'in-flight' }], skipped: [], failed: [] },
+    };
+    const view = await show(w);
+    await w.signedIn();
+    // It says that it restarts before the press, not after it.
+    expect(button(view, 'Go on')).toBeUndefined();
+    await press(view, 'Restart and go on');
+    expect(w.writes().map(call => call.route)).toEqual([RESTART]);
+    expect(view.container.querySelector('[role="alert"]')?.textContent).toContain('still has work running');
+  });
+
+  it('takes a missing key here, into the secret store only', async () => {
+    const environment = (missingSecrets: string[]) => ({
+      variables: [
+        { name: 'ANTHROPIC_AUTH_TOKEN', kind: 'secret', secrets: ['WORK_KEY'], set: missingSecrets.length === 0 },
+      ],
+      quotaSource: 'zai-coding-plan',
+      missingSecrets,
+      test: { available: true, spends: 'nothing', note: 'x' },
+    });
+    const keyless = ended({ store: 'environment', environment: environment(['WORK_KEY']) });
+    const w = world({}, keyless);
+    w.at.routes = {
+      'GET /v1/secrets': { v: 1, health: 'ready', secrets: [], references: [] },
+      [SECRETS]: () => {
+        w.at.list = loginList(good({ store: 'environment', environment: environment([]) }));
+        return { name: 'WORK_KEY', createdAt: '2026-11-01T10:00:00.000Z', updatedAt: '2026-11-01T10:00:00.000Z' };
+      },
+      [RESTART]: { restarted: [{ id: 'f1' }], queued: [], skipped: [], failed: [] },
+      [SEND]: { ferret: 'f1', disposition: 'sent' },
+    };
+    const view = await show(w);
+    expect(card(view)?.textContent).toContain('needs its key');
+    await press(view, 'Add key');
+    const key = 'SENTINEL-made-up-words';
+    await typeInto(must(view.container.querySelector('input'), 'the key box'), key);
+    await until(() => button(view, 'Save key')?.disabled === false, 'the button is offered');
+    await press(view, 'Save key');
+    await until(() => kind(view) === 'go-on', 'the key is there');
+    await press(view, 'Restart and go on');
+    expect(w.writes().map(call => call.route)).toEqual([SECRETS, RESTART, SEND]);
+    const carried = w.calls.filter(call => JSON.stringify(call).includes(key)).map(call => call.route);
+    expect(carried).toEqual([SECRETS]);
+    expect(view.container.innerHTML).not.toContain(key);
+  });
+
+  it('says where the login comes from, and offers no button, where there is nothing to sign in to here', async () => {
+    const reason = 'This login reads a token file. Make a new token where that file comes from.';
+    const w = world({}, ended({ signIn: { available: false, reason } }));
+    const view = await show(w);
+    expect(card(view)?.textContent).toContain(reason);
+    expect(view.container.querySelectorAll('button')).toHaveLength(0);
+  });
+
+  it('a device that may not sign in is told so, and starts nothing', async () => {
+    const w = world();
+    w.at.grants = SHUT;
+    const view = await show(w);
+    await press(view, 'Sign in');
+    expect(view.container.querySelector('[data-login-sign-in="start"]')).not.toBeNull();
+    expect(w.writes()).toEqual([]);
+  });
+
+  it('a sign-in the machine refuses is said in the card, and “Not now” folds it away', async () => {
+    const w = world();
+    w.at.routes = { [START]: refusal('Unlock this machine first.', 403, 'grant_step_up_required') };
+    const view = await show(w);
+    await press(view, 'Sign in');
+    expect(card(view)?.textContent).toContain('Unlock this machine first.');
+    await press(view, 'Not now');
+    expect(button(view, 'Sign in')).toBeDefined();
+    expect(view.container.querySelector('[data-login-sign-in]')).toBeNull();
+  });
+});
+
+describe('what the chat says the ferret’s tool asks for', () => {
+  it('is the title of its dialog, or nothing', () => {
+    expect(needsInputOf({})).toBeUndefined();
+    expect(needsInputOf({ needsInput: {} })).toBeUndefined();
+    expect(needsInputOf({ needsInput: { harnessDialog: {} } })).toBe('');
+    expect(needsInputOf({ needsInput: { harnessDialog: { title: 'Login expired' } } })).toBe('Login expired');
+  });
+});

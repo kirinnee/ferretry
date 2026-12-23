@@ -58,6 +58,8 @@ export interface FreshDaemonOptions {
    * place the daemon trusts a client from (`bindProgram`). The built-in agent is launched through that client (`fy acp`).
    */
   readonly clientBesideDaemon?: string;
+  /** When the housekeeping jobs may begin, in seconds after the start (default: an hour, so never within a test). */
+  readonly backgroundDelaySeconds?: number;
 }
 
 async function run(program: string, args: readonly string[], cwd: string): Promise<void> {
@@ -136,7 +138,7 @@ export async function startFreshDaemon(options: FreshDaemonOptions = {}): Promis
       FY_LOCAL_MODELS: 'off',
       FY_RELAY_DIRECTORY_ORIGIN: 'off',
       FY_UPDATE_CHECK: 'off',
-      FYD_BACKGROUND_DELAY_SECONDS: '3600',
+      FYD_BACKGROUND_DELAY_SECONDS: String(options.backgroundDelaySeconds ?? 3600),
       ...launch.env,
     },
     stdout: 'pipe',
