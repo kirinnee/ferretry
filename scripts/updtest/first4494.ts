@@ -18,6 +18,7 @@ const RB = Number(process.env.UT_RB ?? 10);
 const WAIT = Number(process.env.UT_WAIT ?? 40);
 const ccBin = process.env.UT_CC_BIN ?? '/home/kirin/updtest/cc/node_modules/.bin/claude';
 const SESSIONS = join(HOME, 'state', 'sessions');
+const P = (line: string): void => { appendFileSync(join(U, 'progress.txt'), `${new Date().toISOString().slice(11, 23)} ${line}\n`); };
 
 interface Seen { at: number; mark: string; tools: number }
 const deliveries: Seen[] = [];
@@ -83,7 +84,6 @@ const logLines = (since: number): string[] => { try { return readFileSync(up.log
 
 interface Round { mode: string; n: number; killedAt: string; beforeKill: number; afterRestart: number; total: number; note: string; id: string }
 const rounds: Round[] = [];
-const P = (line: string): void => { appendFileSync(join(U, 'progress.txt'), `${new Date().toISOString().slice(11, 23)} ${line}\n`); };
 
 const doRound = async (mode: 'A' | 'B', n: number): Promise<void> => {
   const mark = `CRASH-${mode}-${n}`;
