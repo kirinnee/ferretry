@@ -12,12 +12,34 @@ export const HomeJsonSchema = z.strictObject({
 });
 export type HomeJson = z.infer<typeof HomeJsonSchema>;
 
-/** What the kernel (or `fy`) found at `FY_HOME`, read by the adapter; `decideHome` itself touches nothing. */
+/**
+ * The folders a first boot makes inside the home BEFORE `home.json`, in the order it makes them: the one list `openHome`
+ * creates from and `decideHome` recognises, so a boot killed in that few-ms window leaves what the next boot knows as its own.
+ */
+export const HOME_SCAFFOLDING_FOLDERS = ['config', 'state', 'state/kernel', 'run', 'logs'] as const;
+
+/** The one file inside that scaffolding: the home lock (`run/daemon.lock`, §9.2), taken before `openHome` and carrying no state. */
+export const HOME_SCAFFOLDING_FILES = ['run/daemon.lock'] as const;
+
+/** The most entries a probe looks at inside a home with no `home.json`; more than this is not scaffolding. */
+export const HOME_SCAN_LIMIT = 200;
+
+/** One thing found inside a home (looked at without following a link); `path` is relative to the home, with `/`. */
+export interface HomeEntry {
+  readonly path: string;
+  readonly kind: 'directory' | 'file' | 'link' | 'other';
+}
+
+/**
+ * What the kernel (or `fy`) found at `FY_HOME`, read by the adapter; `decideHome` itself touches nothing.
+ * `no-home-json`: `entries` is everything inside (at most {@link HOME_SCAN_LIMIT}), `'too-many'` when there was more,
+ * and absent when the reader did not look.
+ */
 export type HomeProbe =
   | { readonly kind: 'missing' }
   | { readonly kind: 'empty' }
   | { readonly kind: 'io-error'; readonly message: string }
-  | { readonly kind: 'no-home-json' }
+  | { readonly kind: 'no-home-json'; readonly entries?: readonly HomeEntry[] | 'too-many' }
   | { readonly kind: 'home-json'; readonly text: string };
 
 export type HomeDecision =
@@ -39,9 +61,22 @@ const NOT_A_HOME_SENTENCE = (home: string): string =>
   'If it is a Ferretry 5 home whose home.json was lost, restore home.json from a backup.';
 
 /**
+ * Whether everything inside is a folder or the lock file this daemon makes itself: a first boot killed before it wrote
+ * `home.json` left exactly that, and nothing of anybody's. A link, an unknown name or a file anywhere else is not.
+ */
+function onlyOurScaffolding(entries: readonly HomeEntry[] | 'too-many' | undefined): boolean {
+  if (entries === undefined || entries === 'too-many') return false;
+  const folders: readonly string[] = HOME_SCAFFOLDING_FOLDERS;
+  const files: readonly string[] = HOME_SCAFFOLDING_FILES;
+  return entries.every(entry =>
+    entry.kind === 'directory' ? folders.includes(entry.path) : entry.kind === 'file' && files.includes(entry.path),
+  );
+}
+
+/**
  * The one question the kernel asks on start (§9.3); `fy` calls the same function. The product never decides that a
- * folder is an old home and never moves a whole home: anything but nothing, empty, or a format-1 `home.json` is
- * refused with nothing touched. Pure and total.
+ * folder is an old home and never moves a whole home: anything but nothing, empty (or only the folders and lock a
+ * first boot makes), or a format-1 `home.json` is refused with nothing touched. Pure and total.
  */
 export function decideHome(home: string, probe: HomeProbe): HomeDecision {
   switch (probe.kind) {
@@ -55,6 +90,8 @@ export function decideHome(home: string, probe: HomeProbe): HomeDecision {
         sentence: `Ferretry could not read ${home} (${probe.message}), so it will not use or change it.`,
       };
     case 'no-home-json':
+      // Our own empty scaffolding is a home whose first boot was cut short: it is empty, so the next boot sets it up.
+      if (onlyOurScaffolding(probe.entries)) return { kind: 'create' };
       return { kind: 'refuse', found: 'not-empty-no-home-json', sentence: NOT_A_HOME_SENTENCE(home) };
     case 'home-json': {
       let decoded: unknown;
