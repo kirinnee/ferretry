@@ -110,12 +110,12 @@ test('a budget stops the ferrets on its login', async () => {
     r = fy(tree, ['login', 'budget', 'bud', '--daily-trigger', String(TRIGGER), '--daily-hard', String(HARD)]);
     console.log(`BUDGET SET BEFORE ANY WORK (exit ${r.code}): ${flat(r.out + r.err)}`);
   }
-  const ina = await start('Idle Ina', 'hi');
+  const ina = await start('Ina', 'hi');
   say(`Idle Ina ${ina.id} HTTP ${ina.status} ${ina.status >= 300 ? ina.text : ''}`);
   say(`Ina's turn ran after ${await until('the reply of Ina', 60_000, () => transcript(ina.id).includes('SYNTHETIC-plain'))} ms`);
   const early = Date.now();
   mode = 'busy';
-  const bea = await start('Busy Bea', 'work');
+  const bea = await start('Bea', 'work');
   say(`Busy Bea ${bea.id} HTTP ${bea.status}`);
   say(`Bea works after ${await until('the reply of Bea', 60_000, () => transcript(bea.id).includes('SYNTHETIC-busy'))} ms`);
   if (!before) await sleep(12_000);
@@ -189,7 +189,7 @@ test('a budget stops the ferrets on its login', async () => {
   for (const [who, id] of [['Ina', ina.id], ['Bea', bea.id]] as const) console.log(`fy status ${who}: ${flat(fy(tree, ['status', id]).out).slice(0, 700)}`);
   r = fy(tree, ['login', 'check', 'bud']);
   console.log(`fy login check: ${r.code} ${flat(r.out + r.err).slice(0, 700)}`);
-  const late = await start('Late Lou', 'hi');
+  const late = await start('LateLou', 'hi');
   console.log(`a NEW start while held: HTTP ${late.status} ${late.text}`);
   r = fy(tree, ['resume', bea.id]);
   console.log(`fy resume Bea while held: exit ${r.code} ${flat(r.out + r.err).slice(0, 500)}`);
