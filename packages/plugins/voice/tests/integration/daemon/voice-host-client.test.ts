@@ -411,21 +411,27 @@ describe('deadlines', () => {
     await host.terminate();
   });
 
-  describe('a use while the idle host is still ending', () => {
-    /** A host that went idle and was asked to end, but holds on until `release`; every later host stops at once. */
-    const leaving = async () => {
+  describe('a use while the host before is still ending', () => {
+    /** A host that went idle and was asked to end, but does not go until `release` (its SIGKILL is held too); every later host stops at once. */
+    const leaving = async (
+      work: (channel: ReturnType<typeof open>, clock: ReturnType<typeof fixedClock>) => Promise<void>,
+    ) => {
       const clock = fixedClock();
-      let release: (() => void) | undefined;
+      const started: number[] = [];
+      const kills: (() => void)[] = [];
+      let held = true;
       const slow: typeof spawns = {
         ...spawns,
         start: (program, args, options) => {
           const child = spawns.start(program, args, options);
+          started.push(child.pid);
+          const isFirst = started.length === 1;
           return new Proxy(child, {
             get: (target, key) => {
               if (key === 'kill')
-                return (signal?: string) => {
-                  if (signal === 'SIGTERM' && release === undefined) release = () => target.kill('SIGTERM');
-                  else target.kill(signal as 'SIGTERM');
+                return (signal?: 'SIGTERM' | 'SIGKILL') => {
+                  if (isFirst && held) kills.push(() => target.kill(signal));
+                  else target.kill(signal);
                 };
               const value = Reflect.get(target, key) as unknown;
               return typeof value === 'function' ? (value as () => unknown).bind(target) : value;
@@ -436,44 +442,97 @@ describe('deadlines', () => {
       const host = hostOf({ clock, idleMs: 5_000, spawn: slow });
       const first = open(host);
       const { pid } = await first.call(speak('hi'));
-      await first.terminate();
+      await work(first, clock);
       await clock.advance(5_500);
-      expect(release).toBeDefined();
+      expect(kills).toHaveLength(1);
       expect(alive(pid)).toBe(true);
-      return { host, old: pid, release: () => release?.() };
+      const release = (): void => {
+        held = false;
+        for (const kill of kills.splice(0)) kill();
+      };
+      return { host, clock, started, old: pid, release };
     };
+    const idle = async (channel: ReturnType<typeof open>): Promise<void> => await channel.terminate();
 
-    test('is taken, not told "it stopped"; it runs on a new host once the old one, and its memory, is gone', async () => {
-      const { host, old, release } = await leaving();
-      let answered = false;
-      const pending = open(host)
-        .call(speak('again'))
-        .then(reply => {
-          answered = true;
-          return reply;
-        });
-      await Bun.sleep(300);
-      expect(alive(old)).toBe(true);
-      expect(answered).toBe(false);
+    test('is taken, not told "it stopped", and runs on a new host started only when the old one is really gone', async () => {
+      const { host, clock, started, old, release } = await leaving(idle);
+      const pending = open(host).call(speak('again'));
+      // Past the kill at the end of the grace: asked to die is not gone.
+      await clock.advance(3_000);
+      await Bun.sleep(100);
+      expect(started).toEqual([old]);
       release();
-      expect((await pending).pid).not.toBe(old);
+      const { pid } = await pending;
       expect(alive(old)).toBe(false);
+      expect(started).toEqual([old, pid]);
+      await host.terminate();
+      expect(await gone(pid)).toBe(true);
+    });
+
+    test('bulk work waits the same way', async () => {
+      const { host, started, old, release } = await leaving(idle);
+      const pending = failureOf(host.bulk.hash({ dir: '/x', name: 'y', bytes: 1, sha256: 'z' }));
+      await Bun.sleep(100);
+      expect(started).toEqual([old]);
+      release();
+      for (let tries = 0; tries < 100 && started.length < 2; tries += 1) await Bun.sleep(20);
+      expect(started).toHaveLength(2);
+      expect(alive(old)).toBe(false);
+      await host.terminate();
+      expect(await pending).toBeInstanceOf(ChildStopped);
+    });
+
+    test('is told after 10 s when the old one will not go; the next use waits for it again', async () => {
+      const { host, clock, started, old, release } = await leaving(idle);
+      const pending = failureOf(open(host).call(speak('again')));
+      await clock.advance(10_500);
+      const failure = await pending;
+      expect(failure).toBeInstanceOf(ChildStopped);
+      const next = open(host).call(speak('later'));
+      await Bun.sleep(100);
+      expect(started).toEqual([old]);
+      release();
+      expect((await next).pid).not.toBe(old);
+      expect(started).toHaveLength(2);
       await host.terminate();
     });
 
-    test('and a daemon that stops then waits for both hosts', async () => {
-      const { host, old, release } = await leaving();
+    test('and a daemon that stops then waits for the old one, and starts no other', async () => {
+      const { host, started, old, release } = await leaving(idle);
       const pending = failureOf(open(host).call(speak('again')));
       let ended = false;
       const ending = host.terminate().then(() => {
         ended = true;
       });
-      await Bun.sleep(300);
+      expect(await pending).toBeInstanceOf(ChildStopped);
+      await Bun.sleep(100);
       expect(ended).toBe(false);
       release();
       await ending;
-      expect(await gone(old)).toBe(true);
-      expect(await pending).toBeInstanceOf(ChildStopped);
+      expect(alive(old)).toBe(false);
+      expect(started).toEqual([old]);
+    });
+
+    test('a call the old host still owes an answer does not count against the new one', async () => {
+      // One miss on the old host leaves its close unanswered; that close runs out while the host is ending.
+      const { host, clock, started, release } = await leaving(async (channel, time) => {
+        await channel.call(speak('HANGCLOSE'));
+        const missed = failureOf(channel.call(speak('HANG')));
+        await Bun.sleep(100);
+        await time.advance(61_000);
+        await missed;
+      });
+      await clock.advance(16_000);
+      release();
+      const second = failureOf(open(host).call(speak('HANG')));
+      for (let tries = 0; tries < 100 && started.length < 2; tries += 1) await Bun.sleep(20);
+      await Bun.sleep(150);
+      await clock.advance(61_000);
+      // The second real miss in a row, not the third: the channel ends and the host stays.
+      expect((await second).message).not.toMatch(/three times in a row/u);
+      expect((await open(host).call(speak('ok'))).pid).toBe(started[1] as number);
+      expect(started).toHaveLength(2);
+      await host.terminate();
     });
   });
 

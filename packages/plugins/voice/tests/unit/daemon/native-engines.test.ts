@@ -881,6 +881,31 @@ describe('the voice host stops while the fast engine is installed', () => {
       },
     );
 
+    test('Cancel while the engine is unloaded, just before the fast files would be deleted: they stay', async () => {
+      const script: Script = {};
+      const { engine, files } = make(script);
+      await engine.install();
+      await engine.settled();
+      const before = [...files.held.keys()].sort();
+      let probes = 0;
+      let cancelled: Promise<unknown> | undefined;
+      script.probeStops = 2;
+      script.onNative = () => {
+        probes += 1;
+      };
+      const unload = engine.unload.bind(engine);
+      engine.unload = async () => {
+        await unload();
+        if (probes === 2) cancelled ??= engine.cancelInstall();
+      };
+      await engine.install();
+      await engine.settled();
+      await cancelled;
+      expect(cancelled).toBeDefined();
+      expect([...files.held.keys()].sort()).toEqual(before);
+      expect((await engine.view()).runtime?.kind).toBe('native');
+    });
+
     test('a library that will not load is not tried again', async () => {
       const { engine, requests } = make({ probeFails: true });
       await engine.install();
