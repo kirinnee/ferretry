@@ -25,6 +25,7 @@ import {
   decodeSpeakerFrame,
   decodeUplinkUnit,
   isStopWordOnly,
+  loneWords,
   SPEAKER_DROP_CODES,
 } from '../../../contract/index.ts';
 import { Announcer } from './announce.ts';
@@ -123,6 +124,8 @@ export class VoiceStream implements SocketHandler {
   private readonly held = new HeldWords(() => this.deliverer.sendNow.vouched.has(this.turn));
   /** Judges a turn that is only a noise ("um", a nod to a ferret that works): held or unsent. */
   private readonly lone: LoneTurns;
+  /** While such a turn is judged: whether "It's me" was tapped meanwhile (its drop of the held words waits until the turn has gone its way). */
+  private judging: { tapped: boolean } | undefined;
   private words: PendingWords | undefined;
   private last: TurnOutcome | undefined;
   /** Numbers about the turn that just ended (how long after the reply, what the lock heard): the log line of a refusal carries them. */
@@ -225,7 +228,12 @@ export class VoiceStream implements SocketHandler {
   private onText(text: string): void {
     if (this.start !== undefined) {
       const answer = decodeSpeakerFrame(text);
-      if (answer !== undefined) return void (this.speaker.answer(answer, this.samples) && this.expireShort(false));
+      if (answer !== undefined) {
+        const relearn = this.speaker.answer(answer, this.samples);
+        if (relearn && this.judging !== undefined) this.judging.tapped = true;
+        else if (relearn) this.expireShort(false);
+        return;
+      }
       if (onClaimFrame(text, this.speaker, this.deliverer, this.turn)) return;
       // One line to speak. A device that did not ask for the reply voice has no business sending one: that is a protocol error.
       if (this.start.reply !== 'machine') throw new StreamProtocolError('this stream did not ask for the reply voice');
@@ -628,16 +636,30 @@ export class VoiceStream implements SocketHandler {
     const words = this.held.join(text); // held words are the start of this one: "Our budget for dinner is" + "thirty dollars" is one message
     // Only a noise, after nothing or after another noise (what carries on an unfinished sentence is part of it).
     const chat = this.start?.purpose === 'chat';
-    const alone = chat && (!this.held.active || (this.held.short && other !== SHORT_HOLD));
-    const lone = alone ? await this.lone.judge({ turn, text, joined: words }) : undefined;
-    if (this.ended) return;
+    // A turn the lock holds waits anyway: only a cut-off letter, which joins nothing, is judged for it.
+    const alone =
+      chat &&
+      (other === SHORT_HOLD ? !this.held.active && loneWords(text) === 'letter' : !this.held.active || this.held.short);
+    const verdict = alone ? this.lone.judge({ turn, text, joined: words }) : undefined;
+    let lone: Awaited<typeof verdict>;
+    let tapped = false;
+    if (verdict instanceof Promise) {
+      ({ lone, tapped } = await this.reserved(turn, words, other === SHORT_HOLD, verdict));
+      if (this.ended) return;
+    } else lone = verdict;
     if (lone === 'drop') {
       // Kept for "That was me", with the lock's evidence when the lock was holding this very turn.
       if (other === SHORT_HOLD) this.speaker.expireHold(turn, text);
       else this.speaker.keepEchoed(turn, text);
       this.setWords(text, true);
-      return this.settle({ turn, outcome: 'dropped', code: SPEAKER_DROP_CODES.unsure });
+      this.settle({ turn, outcome: 'dropped', code: SPEAKER_DROP_CODES.unsure });
+      if (tapped) {
+        this.emit(() => undefined); // this turn's outcome goes down before the held words' own
+        this.expireShort(false);
+      }
+      return;
     }
+    const roomy = this.held.room(words, heardLength, ending);
     const unfinished = chat && lone !== 'send' && this.held.holds(words, heardLength, ending);
     if (other === SHORT_HOLD || lone === 'hold' || unfinished) {
       // Unfinished (or too short to tell): keep listening instead of sending half a sentence. No outcome is settled: the turn is not over.
@@ -647,7 +669,7 @@ export class VoiceStream implements SocketHandler {
         speechEndMs,
         heardLength,
         marks.flushStartMs - marks.heardMs,
-        other === SHORT_HOLD || (lone === 'hold' && 'lone'),
+        other === SHORT_HOLD || lone === 'hold',
         onset,
       );
       this.parts.log.info('voice.stream.held', { stream: this.parts.streamId, turn });
@@ -655,9 +677,30 @@ export class VoiceStream implements SocketHandler {
       this.opened = undefined;
       this.failures = 0;
       this.phase = 'idle';
+      // A chain of noises that has no room left, or a mute, waits for nothing more: unsent at once, never sent for being long.
+      if (lone === 'hold' && !roomy) this.expireShort(true);
+      else if (tapped) this.expireShort(false);
       return;
     }
     return this.sendWords(words, turn, marks);
+  }
+
+  /** Waits (half a second at most) for what to do with a nod or a letter. Until then its words are kept if the stream ends. */
+  private async reserved<T>(
+    turn: number,
+    words: string,
+    short: boolean,
+    verdict: Promise<T>,
+  ): Promise<{ lone: T; tapped: boolean }> {
+    const release = this.held.reserve(words, turn, short);
+    const judging = { tapped: false };
+    this.judging = judging;
+    try {
+      return { lone: await verdict, tapped: judging.tapped };
+    } finally {
+      this.judging = undefined;
+      if (!this.ended) release();
+    }
   }
 
   private async sendHeld(): Promise<void> {
@@ -676,7 +719,7 @@ export class VoiceStream implements SocketHandler {
   private expireShort(over: boolean): void {
     const held = this.held.take();
     if (held === undefined) return;
-    this.speaker.expireHold(held.turn, held.text, held.short === 'lone');
+    this.speaker.expireHold(held.turn, held.text);
     // `held.text` is already repaired (the context terms and the glossary ran when the turn ended): display what the claim would send.
     this.words = newWords(this.words, held.turn, held.text, true);
     const outcome: TurnOutcome = { turn: held.turn, outcome: 'dropped', code: SPEAKER_DROP_CODES.unsure };
