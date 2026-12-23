@@ -110,6 +110,58 @@ describe('the marker of a state home', () => {
   });
 });
 
+/** A first boot killed before it wrote home.json leaves only its own folders, its lock and a temp file: the daemon reads that as empty, so `fy` must too (install and restart). */
+describe('a home a killed first boot left behind', () => {
+  const SCAFFOLDING = ['config', 'state', 'state/kernel', 'run', 'logs'];
+  async function leftover(extra: (home: string) => Promise<void> = async () => undefined): Promise<string> {
+    const home = join(await temp(), 'home');
+    await mkdir(home);
+    for (const folder of SCAFFOLDING) await mkdir(join(home, folder));
+    await extra(home);
+    return home;
+  }
+
+  it('should call the five folders, the lock and the home.json temp file empty, and say the daemon creates it', async () => {
+    const plain = await leftover();
+    const withLock = await leftover(home => writeFile(join(home, 'run/daemon.lock'), ''));
+    const withTemp = await leftover(async home => {
+      await writeFile(join(home, 'run/daemon.lock'), '');
+      await writeFile(join(home, 'home.json.683458cc-162f-4e9c-a0a4-2b3d9d048263.tmp'), '{\n');
+    });
+    for (const home of [plain, withLock, withTemp]) {
+      should(await homeMarker.inspect(home)).equal('empty');
+      should(await serviceRefusal(home)).equal(
+        `${home} is not a Ferretry home; the daemon creates it on its first start`,
+      );
+    }
+  });
+
+  it('should keep calling it unclaimed, with the older-home sentence, when anything else is in it', async () => {
+    const elsewhere = await temp();
+    const cases: Record<string, (home: string) => Promise<void>> = {
+      'a file at the top': home => writeFile(join(home, 'notes.txt'), 'mine'),
+      'a log line in logs/': home => writeFile(join(home, 'logs/fyd.log'), 'x\n'),
+      'an identity in state/kernel': home => writeFile(join(home, 'state/kernel/identity.json'), '{}'),
+      'another file in run/': home => writeFile(join(home, 'run/daemon.pid'), '1'),
+      'an unknown folder': home => mkdir(join(home, 'cache')),
+      'a link in place of a folder': async home => {
+        await rm(join(home, 'logs'), { recursive: true });
+        await symlink(elsewhere, join(home, 'logs'));
+      },
+      'a link named daemon.lock': home => symlink(join(elsewhere, 'x'), join(home, 'run/daemon.lock')),
+      'a folder named daemon.lock': home => mkdir(join(home, 'run/daemon.lock')),
+      'a lock over the size cap': home => writeFile(join(home, 'run/daemon.lock'), Buffer.alloc(65_537)),
+      'a temp file over the size cap': home => writeFile(join(home, 'home.json.abc.tmp'), Buffer.alloc(4097)),
+      'a half-written home.json that is not the temp name': home => writeFile(join(home, 'home.json'), '{"format":'),
+    };
+    for (const [name, extra] of Object.entries(cases)) {
+      const home = await leftover(extra);
+      should(await homeMarker.inspect(home)).equal('unclaimed', name);
+      should(await serviceRefusal(home)).containEql(`${home} is not empty and has no home.json`, name);
+    }
+  });
+});
+
 /** What the service definitions say of a folder that is not a Ferretry 5 home: ours, or the older-home sentence. */
 describe('why a service definition may not be written for a home', () => {
   it('should say nothing of a Ferretry 5 home', async () => {

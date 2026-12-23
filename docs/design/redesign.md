@@ -3034,7 +3034,7 @@ start the kernel asks one question, `decideHome` (in the kernel contract; `fy` c
 
 | What is at `FY_HOME`                                                                                                                           | What happens                                                             |
 | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| nothing, an empty folder, or only the empty folders (and `run/daemon.lock`) a first boot makes before `home.json`                              | create the tree, write `home.json`, start                                |
+| nothing, an empty folder, or only the empty folders (plus `run/daemon.lock` and a `home.json.<id>.tmp`) a first boot makes before `home.json`  | create the tree, write `home.json`, start                                |
 | `home.json` that parses, with `format: 1`                                                                                                      | start; each file is then checked (below)                                 |
 | **anything else**: a non-empty folder with no `home.json`; a `home.json` that cannot be read; a **lower** or **higher** `format`; any IO error | **refuse to start, touch nothing**, and say what it found and what to do |
 

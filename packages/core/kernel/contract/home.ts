@@ -72,6 +72,35 @@ const NOT_A_HOME_SENTENCE = (home: string): string =>
   `${OLDER_HOME_REMEDY}\n` +
   'If it is a Ferretry 5 home whose home.json was lost, restore home.json from a backup.';
 
+/** What a reader of a home must offer the scan: a look at one path without following a link, and a folder's names. */
+export interface HomeScanPort {
+  lstat(path: string): Promise<{ readonly kind: HomeEntry['kind']; readonly size: number } | undefined>;
+  list(path: string): Promise<readonly string[]>;
+}
+
+/**
+ * Everything inside `home` (`top`: its names, already listed), for `decideHome`: the ONE scan, shared by the daemon's probe
+ * and `fy`'s home marker. Bounded: no more than {@link HOME_SCAN_LIMIT} entries, `'too-many'` past that. A path that
+ * is gone by the time it is looked at (another daemon setting the home up) is not an entry. Reads only.
+ */
+export async function scanHomeEntries(
+  port: HomeScanPort,
+  home: string,
+  top: readonly string[],
+): Promise<readonly HomeEntry[] | 'too-many'> {
+  const found: HomeEntry[] = [];
+  const queue = [...top];
+  for (let next = 0; next < queue.length; next += 1) {
+    if (queue.length > HOME_SCAN_LIMIT) return 'too-many';
+    const path = queue[next] as string;
+    const info = await port.lstat(`${home}/${path}`);
+    if (info === undefined) continue;
+    found.push(info.kind === 'file' ? { path, kind: info.kind, size: info.size } : { path, kind: info.kind });
+    if (info.kind === 'directory') for (const name of await port.list(`${home}/${path}`)) queue.push(`${path}/${name}`);
+  }
+  return found;
+}
+
 /**
  * Whether everything inside is a folder, the lock file or the `home.json` temp file this daemon makes itself: a first boot killed before it wrote
  * `home.json` left exactly that, and nothing of anybody's. A link, an unknown name or a file anywhere else is not.

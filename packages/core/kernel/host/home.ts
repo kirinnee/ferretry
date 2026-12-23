@@ -4,30 +4,11 @@ import {
   decideHome,
   HOME_FORMAT,
   HOME_SCAFFOLDING_FOLDERS,
-  HOME_SCAN_LIMIT,
   type HomeDecision,
-  type HomeEntry,
   type HomeProbe,
+  scanHomeEntries,
 } from '../contract/home.ts';
 import type { HostFs } from './adapters/node-fs.ts';
-
-/**
- * Everything inside `home`, looked at without following a link, for `decideHome` to tell our own empty scaffolding from
- * anything else. Bounded: it looks at no more than {@link HOME_SCAN_LIMIT} entries, and answers `'too-many'` past that.
- */
-async function scanHome(fs: HostFs, home: string, top: readonly string[]): Promise<readonly HomeEntry[] | 'too-many'> {
-  const found: HomeEntry[] = [];
-  const queue = [...top];
-  for (let next = 0; next < queue.length; next += 1) {
-    if (queue.length > HOME_SCAN_LIMIT) return 'too-many';
-    const path = queue[next] as string;
-    const info = await fs.lstat(`${home}/${path}`);
-    if (info === undefined) continue; // gone while reading: another daemon is setting the home up, so it is not an entry
-    found.push(info.kind === 'file' ? { path, kind: info.kind, size: info.size } : { path, kind: info.kind });
-    if (info.kind === 'directory') for (const name of await fs.list(`${home}/${path}`)) queue.push(`${path}/${name}`);
-  }
-  return found;
-}
 
 /** Reads what is at `FY_HOME` for `decideHome` (§9.3). Touches nothing. */
 export async function probeHome(fs: HostFs, home: string): Promise<HomeProbe> {
@@ -37,7 +18,8 @@ export async function probeHome(fs: HostFs, home: string): Promise<HomeProbe> {
     if (info.kind !== 'directory') return { kind: 'io-error', message: 'it is not a folder' };
     const entries = await fs.list(home);
     if (entries.length === 0) return { kind: 'empty' };
-    if (!entries.includes('home.json')) return { kind: 'no-home-json', entries: await scanHome(fs, home, entries) };
+    if (!entries.includes('home.json'))
+      return { kind: 'no-home-json', entries: await scanHomeEntries(fs, home, entries) };
     return { kind: 'home-json', text: await fs.readText(`${home}/home.json`) };
   } catch (error) {
     return { kind: 'io-error', message: error instanceof Error ? error.message : 'unknown error' };
