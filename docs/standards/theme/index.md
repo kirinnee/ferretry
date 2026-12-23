@@ -124,6 +124,13 @@ What it does not judge: a shadow written straight into a rule instead of a token
 style draws itself, a sticky header (it sticks at the scroll box's edge, so give it `top: var(--room-ex-top)`), and every cutting box not yet
 on the class (the settings pages, chip rows and sideways scrollers: found by running the check over each page).
 
+## A page scrolls in `.fy-main`, or fills it
+
+A page scrolls in `.fy-main`, or it fills it and scrolls inside; never a scroll box without a height. `.fy-main` is a plain block: a
+child with `flex: 1` has nothing to fill, so a scroll box in it grows with its rows and never scrolls (the ferret list on a phone, 22 Dec 2026).
+A page that wants the whole area puts `fy-page-fill` (`styles/shell.css`) on its root: a column as tall as `.fy-main`, with a `min-height` so a
+very low window scrolls in `.fy-main` instead. Only inside `.fy-main` (the same screen in the drawer keeps its own slot). Today only the ferret list screen uses it.
+
 ## The gate
 
 [`tests/support/browser/round-safe.ts`](../../../packages/app/tests/support/browser/round-safe.ts) is geometric, not a human
