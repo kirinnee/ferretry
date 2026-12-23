@@ -154,11 +154,11 @@ function Filter({
 }) {
   return (
     <fieldset className="tm-filter" data-tree-filter="" aria-label="Filter">
-      <div className="tm-ticks">
+      <div className="tm-kindpicks">
         {kinds.map(kind => (
           <button
             aria-pressed={kindIsOn(filter, kind)}
-            className="tm-tick"
+            className="tm-kindpick"
             key={kind}
             onClick={() => change(toggleKind(filter, kind, kinds))}
             type="button"
