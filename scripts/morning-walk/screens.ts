@@ -1077,7 +1077,8 @@ async function s8(rig: Rig, w: World): Promise<void> {
         await sleep(6000);
         const sent = await rig.sayAs(m, driver, `RUN: fy browser page open walkpage http://127.0.0.1:${site.port}/`);
         api.seen(`the ferret opened http://127.0.0.1:${site.port}/ with fy browser page open (exit ${sent.code})`);
-        for (const p of [w.phone, w.desk]) {
+        // MW_DESK_ONLY=1: only the 1280 window ever looks at the display (the 390 window stays on its first page)
+        for (const p of process.env.MW_DESK_ONLY === '1' ? [w.desk] : [w.phone, w.desk]) {
           await go(p, m, chatPath(driver), 5000);
           // an agent-opened page reveals its panel at once; else open it from "+"
           // the agent's page is a tab of its own ("walkpage"): open the side column, select the tab; try until the live frame section exists
@@ -1105,6 +1106,16 @@ async function s8(rig: Rig, w: World): Promise<void> {
             .waitFor({ timeout: 60_000 })
             .then(() => true)
             .catch(() => false);
+          if (!live)
+            api.seen(
+              `[${p.tag}] what the browser panel SAYS: ${flat(
+                await p.page
+                  .locator('section.fy-remote-browser')
+                  .first()
+                  .innerText()
+                  .catch(() => '(no browser panel on the page)'),
+              ).slice(0, 300)}`,
+            );
           api.check(
             live,
             `[${p.tag}] the browser panel fills with the live display (state: ${await p.page
@@ -1902,7 +1913,7 @@ async function s21(rig: Rig, w: World): Promise<void> {
                 .innerText({ timeout: 2000 })
                 .catch(() => ''),
             );
-            const bad = /can.t read what .* offers|session on it failed/iu.test(text);
+            const bad = /can.t read what .* offers|session on it failed|plugin list could not be read/iu.test(text);
             const good = /this machine is set up|connection|ferret checks|spend today|new ferret/iu.test(text) && !bad;
             const now = Date.now();
             if (bad && errSince === 0) errSince = now;
