@@ -129,7 +129,9 @@ for (const [preset, secret] of Object.entries(PRESETS)) {
   await sleep(5000);
   if (process.env.UT_HELPERBA === '1') {
     helperFy = join(cbOld, 'fy'); currentRuntime = rt?.name ?? id; helperAt = 0;
-    const hb = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: currentRuntime, mode: 'auto', prompt: 'RUN-HELPER please' });
+    const hb = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: currentRuntime, mode: 'auto', prompt: 'hi-L' });
+    await sleep(9000);
+    fy(OLD, ['send', String(hb.json?.id ?? ''), 'RUN-HELPER please']);
     console.log(`[helper BEFORE swap, OLD fy ${helperFy}] ${preset}: lead start ${hb.status}`);
     await waitFor(() => helperAt > 0, 40_000);
     await sleep(16000);
