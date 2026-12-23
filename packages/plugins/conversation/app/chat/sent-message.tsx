@@ -55,13 +55,14 @@ const heldDetail = (sent: SentMessage, due: string | undefined): string | undefi
 /** Whether `instant` has passed, on this device's clock: the row changes by itself when it does. */
 const usePassed = (instant: number | undefined): boolean => {
   const [now, setNow] = useState(Date.now);
-  const left = instant === undefined ? 0 : instant - now;
+  const passed = instant !== undefined && instant <= now;
+  // Counted from NOW, not from the mount: a card drawn while its command still ran learns the instant later.
   useEffect(() => {
-    if (left <= 0) return undefined;
-    const timer = setTimeout(() => setNow(Date.now()), left);
+    if (instant === undefined || passed) return undefined;
+    const timer = setTimeout(() => setNow(Math.max(instant, Date.now())), Math.max(0, instant - Date.now()));
     return () => clearTimeout(timer);
-  }, [left]);
-  return instant !== undefined && left <= 0;
+  }, [instant, passed]);
+  return passed;
 };
 
 /** What a send's body says when this reader could not see the words. */

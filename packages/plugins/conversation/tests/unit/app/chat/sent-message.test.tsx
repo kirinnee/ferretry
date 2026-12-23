@@ -9,6 +9,7 @@ import { pageClock } from '../../../support/app/page-clock.ts';
 import { readSentMessage, type SentMessage } from '../../../../app/chat/peer-delivery.ts';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
 import { interact, mount, must } from '@ferretry/app/testing';
+import { useState } from 'react';
 
 const sentRow = (
   sent: Partial<SentMessage> = {},
@@ -168,6 +169,23 @@ describe('a message this ferret sent', () => {
     const later = await mount(<TranscriptRow entry={sentRow({ state: 'held', hold, dueAt })} />);
     expect(words(later.container.querySelector('.fy-sent-state'))).toStartWith('Sent');
     await later.unmount();
+  });
+
+  test('counts the hold from now, not from when the card was drawn: a send that ran for a minute first', async () => {
+    let hear: (entry: ReturnType<typeof sentRow>) => void = () => undefined;
+    const Card = () => {
+      const [entry, setEntry] = useState(sentRow({ state: 'sending' }));
+      hear = setEntry;
+      return <TranscriptRow entry={entry} />;
+    };
+    const view = await mount(<Card />);
+    const shown = () => words(view.container.querySelector('.fy-sent-state'));
+    await clock.wait(60_000);
+    await interact(() => hear(sentRow({ state: 'held', hold: { kind: 'fyi' }, dueAt: Date.now() + 30_000 })));
+    expect(shown()).toStartWith('Held');
+    await clock.wait(31_000);
+    expect(shown()).toStartWith('Sent');
+    await view.unmount();
   });
 
   test('opens nothing when the card carries no calls', async () => {
