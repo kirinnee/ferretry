@@ -196,6 +196,16 @@ describe('scripts/local/devshell-source.sh', () => {
     expect(run(parent).status).toBe(1);
   });
 
+  test('a checkout whose own path a flake URL cannot carry (a space, # or ?) fails loudly so .envrc falls back', () => {
+    const parent = mkdtempSync(join(tmpdir(), 'My Projects '));
+    scratch.push(parent);
+    const spaced = join(parent, 'repo');
+    cpSync(checkout(), spaced, { recursive: true });
+    const result = run(spaced);
+    expect(result.status).toBe(1);
+    expect(result.err).toContain('cannot be written in a flake URL');
+  });
+
   test('a restrictive umask changes neither the name nor the exec bit', () => {
     const directory = checkout();
     const path = folder(directory);

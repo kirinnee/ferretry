@@ -53,6 +53,8 @@ for name in "${names[@]}"; do if [ -e "${name}" ] || [ -L "${name}" ]; then pres
 for name in "${present[@]}"; do [ -f "${name}" ] || fail "an input is not a regular file: ${name}"; done
 
 base="${PWD}/.direnv/devshell-src"
+# A flake URL cannot carry a space, '#' or '?' (a checkout cloned into "My Projects"): fail, and .envrc falls back.
+case "${base}" in *[[:space:]\#\?]*) fail "${base} cannot be written in a flake URL" ;; esac
 mkdir -p "${base}"
 tmp="$(mktemp -d "${base}/.new.XXXXXX")"
 final=""
