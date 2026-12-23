@@ -1,12 +1,8 @@
-import {
-  type AnalyticsRawSession,
-  type AnalyticsRunning,
-  analyticsCatalogAliasGroups,
-} from '../../../contract/index.ts';
+import type { AnalyticsRawSession, AnalyticsRunning } from '../../../contract/index.ts';
 import { costGapOf, currentRateCost } from './cost-evidence.ts';
 import { gateAnalyticsIngest } from './ingest.ts';
 import type { AnalyticsIngestCandidate } from './ingestion.ts';
-import type { AnalyticsPricingRate } from './pricing.ts';
+import { type AnalyticsPricingRate, analyticsCatalogAliasGroups } from './pricing.ts';
 import { deriveAnalyticsSessionRecord } from './session-record.ts';
 import { foldFromSpend, type WholeSpend } from './spend-fold.ts';
 

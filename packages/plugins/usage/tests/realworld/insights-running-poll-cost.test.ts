@@ -13,7 +13,7 @@ import { testHost } from '@ferretry/kernel/testing';
 import type { ContextEventPage } from '@ferretry/plugin-conversation/contract';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
-import { ok } from '@ferretry/std';
+import { type Instant, ok } from '@ferretry/std';
 import type { AnalyticsResponse } from '../../contract/index.ts';
 import { LiveCostSchema } from '../../contract/index.ts';
 import { analyticsRangeDays } from '../../app/features/analytics/analytics-overview.ts';
@@ -45,8 +45,8 @@ describe('what the running ferrets add to one whole poll of the page', () => {
         id: ferretId(`end-${String(n)}`),
         state: 'stopped',
         login: 'work',
-        createdAt: created,
-        stateAt: new Date(Date.parse(created) + 3_600_000).toISOString(),
+        createdAt: created as Instant,
+        stateAt: new Date(Date.parse(created) + 3_600_000).toISOString() as Instant,
       });
     }
     for (let n = 0; n < 60; n += 1)
@@ -54,7 +54,7 @@ describe('what the running ferrets add to one whole poll of the page', () => {
         id: ferretId(`run-${String(n)}`),
         state: 'working',
         login: 'work',
-        createdAt: new Date(Date.parse(NOW) - (n % 20) * DAY_MS - 3_600_000).toISOString(),
+        createdAt: new Date(Date.parse(NOW) - (n % 20) * DAY_MS - 3_600_000).toISOString() as Instant,
       });
     const conversation = {
       ...fakeConversation(),
