@@ -62,6 +62,7 @@ import {
 } from './host-assembly.ts';
 import { organizationTypeOfAccountDocument } from './lib/account-organization-type.ts';
 import { loginOrganizationType } from './lib/login-organization-type.ts';
+import { ownRuleParts } from './lib/own-rules.ts';
 import { profileInstructionParts } from './lib/profile-instructions.ts';
 import { factsByFormerName, LaunchGate, type RuntimeLaunchFactsSource } from './lib/launch-gate.ts';
 import { presetElsewhere, readsAnotherCatalog } from './lib/launch-model.ts';
@@ -764,6 +765,15 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           // The login's compaction trigger, from the facts `start.decide` read (never its environment: docs/secrets.md).
           'launch.parts': () => [
             { id: 'runtimes-compact-at', item: launchGate.parts },
+            // Ferretry's own rules (tools, settings files, browser, hypermedia, Pack, a helper's reporting): before every plugin's own words (the default is 50) and the person's last.
+            {
+              id: 'runtimes-own-rules',
+              order: 20,
+              item: ownRuleParts(ctx.kernel.identity.binaries.client, {
+                warn: message => ctx.kernel.log.warn(message),
+                after: (ms, fn) => ctx.kernel.clock.after(milliseconds(ms), fn),
+              }),
+            },
             // The person's own rules: the instruction items the launching runtime's profile names, read at every launch.
             {
               id: 'runtimes-profile-instructions',
