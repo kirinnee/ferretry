@@ -75,6 +75,7 @@ if (!up.ready) throw new Error('daemon did not start');
 const daemonOrigin = `http://127.0.0.1:${PORT}`;
 await call('PATCH', '/v1/security', { unlockOnOpen: false });
 fy(OLD, ['secret', 'set', 'PAGE_KEY'], `sk-made-up-${crypto.randomUUID()}`);
+console.log(`  runtime link -> ${JSON.stringify(fy(OLD, ['runtime', 'link', 'claude-code', '--yes', '--name', 'ask-host']).out.slice(0, 80))}`);
 fy(OLD, ['login', 'add', 'claude-code', '--id', 'page-env', '--no-sign-in', '--yes', '--env', 'ANTHROPIC_AUTH_TOKEN=${secret:PAGE_KEY}', '--env', `ANTHROPIC_BASE_URL=http://127.0.0.1:${model.port}`]);
 await call('POST', '/v1/config/confirm', {}).catch(() => undefined);
 const started = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: 'page-env', mode: 'auto', name: 'AskFerret', prompt: 'hi from the ask test' });
@@ -146,14 +147,15 @@ const send = fy(OLD, ['send', ferretId, 'RUN-ASK please']);
 console.log(`  send RUN-ASK -> exit ${send.code}`);
 await sleep(15_000);
 await report('AFTER the ferret asked (home)');
-const a1 = await page.evaluate(() => { const a = [...document.querySelectorAll('a[href]')].map(x => (x as HTMLAnchorElement).getAttribute('href') ?? '').filter(h => /agenda|ask|attention/i.test(h)); return a.slice(0, 5).join(' '); });
-console.log(`  links to agenda/ask: ${a1}`);
-const chat = await page.evaluate((fid) => { const a = [...document.querySelectorAll('a[href]')].map(x => (x as HTMLAnchorElement).getAttribute('href') ?? '').find(h => h.includes(fid.slice(0, 12))); return a ?? ''; }, ferretId);
-console.log(`  link to the ferret: ${chat}`);
+const linksNow = async (): Promise<string[]> => page.evaluate(() => [...new Set([...document.querySelectorAll('a[href]')].map(x => (x as HTMLAnchorElement).getAttribute('href') ?? '').filter(h => h.startsWith('/d/')))]);
+console.log(`  in-app links on the home: ${(await linksNow()).join(' ')}`);
+// a menu button (phone) may hide the links
+const menu = page.getByRole('button', { name: /menu|navigation|open/i }).first();
+if (await menu.count() > 0) { await menu.click({ timeout: 3000 }).catch(() => undefined); await sleep(1500); console.log(`  after opening a menu button: links ${(await linksNow()).join(' ')}`); await report('MENU OPEN'); }
 const itemsList = fy(OLD, ['agenda', 'ls', '--session', ferretId]);
 console.log(`  fy agenda ls -> ${(itemsList.out + itemsList.err).replace(/\s+/g, ' ').slice(0, 300)}`);
-for (const href of [chat, a1.split(' ')[0] ?? '']) {
-  if (href === '') continue;
+const visit = [...new Set((await linksNow()).filter(h => /agenda|ask|attention|inbox|ferret|work|board|today/i.test(h)))].slice(0, 6);
+for (const href of visit) {
   await page.goto(`${siteOrigin}${href}`).catch(() => undefined);
   await sleep(6000);
   await report(`PAGE ${href}`);
