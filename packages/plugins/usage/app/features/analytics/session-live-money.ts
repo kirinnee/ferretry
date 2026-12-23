@@ -151,7 +151,13 @@ export const sessionMoney = (cost: LiveCost, id: string, hints: MoneyHints = {})
     ownFloor: mineFloor,
     totalMicros: parts.length === 0 ? null : parts.reduce((sum, micros) => sum + micros, 0),
     totalFloor:
-      mineFloor || unseen > 0 || everyone.some(each => each.figure.floor) || childrenPartial || treeIncomplete,
+      mineFloor ||
+      unseen > 0 ||
+      // A part with no figure at all (no price included) is missing from the sum, whether it is unread or has no price to count with.
+      mine.micros === null ||
+      everyone.some(each => each.figure.floor || each.figure.micros === null) ||
+      childrenPartial ||
+      treeIncomplete,
     children: everyone.length,
     childrenPartial,
     unseen,

@@ -868,6 +868,8 @@ describe('SessionAnalyticsSurface', () => {
       const first = page.calls.filter(call => call.route === COST).length;
       await pause(150);
       expect(text(page.renderer)).not.toContain('not counted yet');
+      // The child's money is missing from the sum, so the total is a floor.
+      expect(text(page.renderer)).toContain('At least $2.70');
       expect(page.calls.filter(call => call.route === COST).length).toBe(first);
     });
 
