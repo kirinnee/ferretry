@@ -7,6 +7,7 @@ import {
   type ReplyVoiceSelfTest,
   type ReplyVoiceView,
   type VoiceEngineFailureCode,
+  type VoiceFailure,
   VoiceEngineError,
   type VoiceRuntime,
 } from '../../../contract/index.ts';
@@ -20,6 +21,7 @@ import {
   throwIfCancelled,
   wholeRoles,
 } from '../engine/installer.ts';
+import { detailOf } from '../engine/detail.ts';
 import type { EnginePathsPort, HttpPort, ReplyThread } from '../engine/ports.ts';
 import { NATIVE_ADDON_ROLE, type NativeParts } from '../native/catalog.ts';
 import { asUnavailable, installNativeFirst, NativeUnavailable, reasonOf, type RuntimeKind } from '../native/install.ts';
@@ -95,7 +97,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
   /** Said beside a working voice after an Install of it was cancelled (cleared by the next Install). */
   private cancelNote: string | undefined;
   private doneBytes = 0;
-  private failure: { code: VoiceEngineFailureCode; sentence: string } | undefined;
+  private failure: VoiceFailure | undefined;
   private selfTest: ReplyVoiceSelfTest | undefined;
   private loaded: Loaded | undefined;
   private loading: Promise<Loaded> | undefined;
@@ -162,32 +164,40 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     return total;
   }
 
+  /** What runs, as ONE quiet sentence with no engine failure text in it; the raw reason is `detail` (behind the (i)) and in the log. */
   private runtimeOf(kind: RuntimeKind, upgradeBytes: number | undefined): VoiceRuntime {
     const machine = this.parts.machine();
+    const stopped = this.stops.latest;
     if (kind === 'native') {
       const threads = this.parts.native?.threads() ?? 1;
       return {
         kind,
         threads,
         sentence:
-          this.stops.latest !== undefined
-            ? `The fast native engine stopped on ${machine}: ${this.stops.latest}. It starts again the next time the voice is needed.`
-            : `The fast native engine is running it on ${machine}, on up to ${threads} ${threads === 1 ? 'thread' : 'threads'}.`,
+          stopped !== undefined
+            ? `The voice stopped on ${machine} for a moment. It starts again the next time it is needed.`
+            : `The voice works on ${machine}, with the fast engine.`,
+        ...detailOf([
+          stopped === undefined ? undefined : `The fast native engine stopped: ${stopped}`,
+          `The fast native engine runs on up to ${threads} ${threads === 1 ? 'thread' : 'threads'}.`,
+        ]),
       };
     }
     const native = this.parts.native;
-    const why =
+    const reason =
       native === undefined
-        ? 'The built-in engine is running it.'
+        ? undefined
         : native.target === undefined
-          ? `There is no native engine for ${native.platform}, so ${machine} runs it on the slower built-in engine.`
-          : this.nativeFailure !== undefined
-            ? `The fast native engine could not start on ${machine} (${this.nativeFailure}), so it runs on the slower built-in engine.`
-            : `${machine} runs it on the slower built-in engine. The fast native engine can be installed in its place.`;
+          ? `There is no native engine for ${native.platform}`
+          : this.nativeFailure === undefined
+            ? undefined
+            : `The fast native engine could not start on ${machine} (${this.nativeFailure})`;
+    const offer = upgradeBytes === undefined ? '' : ' A faster engine can be installed.';
     return {
       kind,
       threads: 1,
-      sentence: why,
+      sentence: `The voice works on ${machine}, with the built-in engine.${offer}`,
+      ...detailOf([reason]),
       ...(upgradeBytes === undefined ? {} : { upgradeBytes }),
     };
   }
