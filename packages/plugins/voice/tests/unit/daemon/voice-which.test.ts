@@ -3,8 +3,9 @@ import { createHash } from 'node:crypto';
 import { fixedClock } from '@ferretry/kernel/testing';
 import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
 import { SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
-import type { EnginePathsPort, ReplyThread, SpeechThread } from '../../../daemon/lib/engine/ports.ts';
+import type { EnginePathsPort } from '../../../daemon/lib/engine/ports.ts';
 import { LOAD_ROLES } from '../../../daemon/lib/engine/protocol.ts';
+import { slowVoice } from '../../../daemon/lib/engine/voice-words.ts';
 import { NATIVE_ADDON_ROLE, type NativeTarget } from '../../../daemon/lib/native/catalog.ts';
 import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
 import { REPLY_ROLES, type ReplyFile } from '../../../daemon/lib/reply/catalog.ts';
@@ -202,7 +203,8 @@ describe('the line says Fast voice or Slow voice, because ...', () => {
     test('the fast engine stopped three times in a row: "Slow voice, because the fast voice would not keep running", no button, the reason behind the (i)', async () => {
       const made = rig({ onDisk: [...WASM_ONLY[key], ...NATIVE_ONLY[key]] });
       const stop = async (): Promise<void> => {
-        if (key === 'speech') await expect(made.engine.transcribe(new Float32Array(7))).rejects.toThrow(/stopped/u);
+        if ('transcribe' in made.engine)
+          await expect(made.engine.transcribe(new Float32Array(7))).rejects.toThrow(/stopped/u);
         else await expect(made.engine.speak('SEGV')).rejects.toThrow(/stopped/u);
       };
       await stop();
@@ -251,6 +253,14 @@ describe('the line says Fast voice or Slow voice, because ...', () => {
       expect(runtime?.sentence).not.toMatch(LIBRARY_NAMES);
       expect(runtime?.detail).toContain('libstdc++.so.6');
     });
+  });
+});
+
+describe('the other reasons the slow voice gives', () => {
+  test('the fast engine could not be installed (a download or a disk), which is not the same as not starting', () => {
+    expect(slowVoice({ gaveUp: 'install', installable: false, nothingHere: false })).toBe(
+      'Slow voice, because the fast voice could not be installed.',
+    );
   });
 });
 
@@ -353,6 +363,20 @@ describe('the log says which engine ran and for how many seconds, and never a wo
     expect(lines[0]?.fields).toMatchObject({ engine: 'wasm', seconds: 4 });
     expect(typeof lines[0]?.fields.audioSeconds).toBe('number');
     noWords(made.lines);
+  });
+
+  test('a turn finished twice is logged once, and a turn that was given up is not logged at all', async () => {
+    const made = speechRig({ onDisk: NATIVE_ONLY.speech });
+    const turn = await made.engine.openTurn();
+    await turn.push(new Float32Array(16_000));
+    await turn.finish();
+    await turn.finish();
+    expect(made.lines.filter(entry => entry.message === 'voice.engine.heard')).toHaveLength(1);
+    const dropped = await made.engine.openTurn();
+    await dropped.push(new Float32Array(16_000));
+    dropped.cancel();
+    await dropped.finish().catch(() => undefined);
+    expect(made.lines.filter(entry => entry.message === 'voice.engine.heard')).toHaveLength(1);
   });
 
   test('one reply piece: engine, seconds to speak and seconds of sound', async () => {

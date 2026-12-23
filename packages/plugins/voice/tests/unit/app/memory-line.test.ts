@@ -5,13 +5,13 @@ import { switchLabel } from '../../../app/features/settings/switch-label.ts';
 
 /** The memory line speaks for the engine that REALLY runs, never for the one the picker would choose. */
 
-const CHOICE = {
+const CHOICE: NonNullable<VoiceEngineView['choice']> = {
   selected: 'google',
   options: [
     { id: 'google', label: 'Large', description: 'd', credit: 'c', sizeBytes: 1 },
     { id: 'google-small', label: 'Small', description: 'd', credit: 'c', sizeBytes: 1 },
   ],
-} as const;
+};
 
 const view = (over: Partial<VoiceEngineView>): VoiceEngineView => ({
   state: 'ready',
@@ -48,6 +48,14 @@ describe('the speech memory line', () => {
     expect(speechMemory(view({ choice: { ...CHOICE, selected: 'google-small' }, runtime: run })).words).toContain(
       '440 MiB',
     );
+  });
+
+  test('installing or failed: the plan is not known to the page, so no figure is claimed', () => {
+    expect(speechMemory(view({ state: 'installing', choice: CHOICE }))).toEqual({
+      of: 'unknown',
+      words: 'uses memory',
+    });
+    expect(speechMemory(view({ state: 'failed', choice: CHOICE }))).toEqual({ of: 'unknown', words: 'uses memory' });
   });
 
   test('not installed: the plan is Google’s when the machine can run it, nobody’s figure when not', () => {

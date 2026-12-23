@@ -117,8 +117,10 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
   private nativeFailure: string | undefined;
   /** Why the fast engine would not start during the Install that is running now: only the failure detail of THAT Install reads it. */
   private nativeUnavailable: string | undefined;
-  /** Whether the fast engine was given up because it stopped too often in a row (not because it would not start): the slow voice says which. */
-  private gaveUpByStops = false;
+  /** WHY the fast engine is out, by the reason text it carries (nativeFailure): it would not start, or it stopped too often in a row. */
+  private readonly causes = new Map<string, 'start' | 'stopped'>();
+  /** Which engine the last self-test proved: a measurement of another engine is never shown beside the one that runs now. */
+  private selfTestKind: RuntimeKind | undefined;
   /** The native host's stops since a call last succeeded: a few in a row give the voice up for the WebAssembly one. */
   private readonly stops = new StopLedger();
   /** What an install in flight is fetching, so the progress bar's total follows a fall to WebAssembly. */
@@ -211,7 +213,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
       kind,
       threads: 1,
       sentence: slowVoice({
-        gaveUp: this.nativeFailure === undefined ? undefined : this.gaveUpByStops ? 'stopped' : 'start',
+        gaveUp: this.nativeFailure === undefined ? undefined : (this.causes.get(this.nativeFailure) ?? 'start'),
         installable: upgradeBytes !== undefined,
         nothingHere: native === undefined || native.target === undefined,
       }),
@@ -260,7 +262,9 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
       doneBytes: state === 'installing' ? Math.max(this.doneBytes, present) : present,
       loaded: this.loaded !== undefined && this.loading === undefined,
       ...(failure !== undefined && state === 'failed' ? { failure } : {}),
-      ...(this.selfTest !== undefined && state === 'ready' ? { selfTest: this.selfTest } : {}),
+      ...(this.selfTest !== undefined && state === 'ready' && this.selfTestKind === kind
+        ? { selfTest: this.selfTest }
+        : {}),
       ...(kind !== undefined && state === 'ready' ? { runtime: this.noted(this.runtimeOf(kind, upgradable)) } : {}),
     };
   }
@@ -364,7 +368,6 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     // The room for the whole native plan is asked for before anything is downloaded, not file by file as it goes.
     await ensureRoom(files, await missingOf(files, this.nativeSet));
     this.nativeFailure = undefined;
-    this.gaveUpByStops = false;
     this.stops.clear();
     const result = await installNativeFirst({
       fetchAddon: async () => {
@@ -456,6 +459,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
         realTimeFactor: audioMs === 0 ? 0 : spoken.speakMs / audioMs,
         memoryMb: loaded.memoryMb,
       };
+      this.selfTestKind = loaded.kind;
       this.parts.log.info('voice.reply.ready', { ...this.selfTest, engine: loaded.kind });
     } catch (error) {
       if (kind === 'native') asUnavailable(error);
@@ -472,7 +476,6 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     this.selfTest = undefined;
     this.failure = undefined;
     this.nativeFailure = undefined;
-    this.gaveUpByStops = false;
     this.stops.clear();
     return await this.view();
   }
@@ -543,8 +546,8 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
   private noteStopped(reason: string): void {
     this.parts.log.warn('voice.reply.native_stopped', { reason });
     if (this.stops.note(reason)) {
-      this.gaveUpByStops = true;
       this.nativeFailure = `it stopped ${MAX_CONSECUTIVE_STOPS} times in a row; the last time ${reason}`;
+      this.causes.set(this.nativeFailure, 'stopped');
       this.parts.log.warn('voice.reply.native_given_up', { reason: this.nativeFailure });
     }
   }

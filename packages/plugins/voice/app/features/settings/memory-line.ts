@@ -27,7 +27,10 @@ export function speechMemory(view: VoiceEngineView): SpeechMemory {
       ? { of: 'unknown', words: 'uses memory' }
       : { of: 'measured', words: `used about ${mebibytes(view.selfTest.memoryMb)} of memory when it was last tested` };
   }
-  if (runs === undefined && view.choice === undefined) return { of: 'unknown', words: 'uses memory' };
+  // Installing or failed, the plan is the daemon's to choose and the page cannot tell it: only a machine that has installed nothing and
+  // offers the Google models (its plan) states Google's figures; any other state states none.
+  if (runs === undefined && (view.state !== 'not_installed' || view.choice === undefined))
+    return { of: 'unknown', words: 'uses memory' };
   return view.choice?.selected === 'google-small'
     ? {
         of: 'small',

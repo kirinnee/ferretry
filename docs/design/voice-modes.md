@@ -283,7 +283,7 @@ every reply had gaps. The native engine described above is now built for both en
   if that fails. A refused hash or a failed download is NOT turned into the slower engine: it is shown. Settings says which
   engine runs, in words (`Fast voice.`, or `Slow voice, because <plain reason>.` — no engine, library or path name), and offers
   "Switch to the fast voice" to a machine that was installed on WebAssembly. A fast engine that stopped or would not start with
-  nothing else installed is a voice that needs attention (`Speech could not start on <machine>. Try again.`), never "Not installed";
+  nothing else installed is a voice that needs attention (`Speech could not start on <machine>. Try again.`), never "Not installed" (a file that failed its check is deleted, so that case IS "Not installed" again: Install fetches it);
   the reason it would not start is kept beside the Install that met it, so a failed download of the built-in engine still carries it.
   The daemon log carries, per hearing and per reply piece, `voice.engine.heard` and `voice.reply.spoke`: `{engine, seconds, audioSeconds}`
   — the engine's kind and numbers only, never a word.

@@ -10,7 +10,7 @@ export const FAST_VOICE = 'Fast voice.';
 /** What is known about why the slow engine is the one that runs. */
 export interface SlowFacts {
   /** The fast engine was tried here and is not what runs: it would not start, or it stopped too often in a row. */
-  readonly gaveUp: 'start' | 'stopped' | undefined;
+  readonly gaveUp: 'start' | 'stopped' | 'install' | undefined;
   /** The fast engine can be fetched now (a button offers it). */
   readonly installable: boolean;
   /** This kind of machine has no fast engine at all. */
@@ -24,10 +24,12 @@ export function slowVoice({ gaveUp, installable, nothingHere }: SlowFacts): stri
       ? 'the fast voice would not keep running.'
       : gaveUp === 'start'
         ? 'the fast voice would not start on this machine.'
-        : installable
-          ? 'the fast voice is not installed yet.'
-          : nothingHere
-            ? 'there is no fast voice for this kind of machine.'
-            : 'the fast voice is not available on this machine.';
+        : gaveUp === 'install'
+          ? 'the fast voice could not be installed.'
+          : installable
+            ? 'the fast voice is not installed yet.'
+            : nothingHere
+              ? 'there is no fast voice for this kind of machine.'
+              : 'the fast voice is not available on this machine.';
   return `Slow voice, because ${because}`;
 }
