@@ -53,7 +53,7 @@ async function steps(daemon: RealDaemon, loops: boolean): Promise<string[]> {
   expect(made.code, made.err).toBe(0);
   const id = (made.json as { task: { id: string } }).task.id;
 
-  // Triage, as the paragraph spells it: `--no <question>` once, and with no `--no` all clear.
+  // Triage, as the paragraph spells it: all clear; a no with its discovery; a no on noBlockingUnknowns with its blocking assumption.
   const triaged = await fy('owner', [
     'task',
     'triage',
@@ -66,8 +66,43 @@ async function steps(daemon: RealDaemon, loops: boolean): Promise<string[]> {
     'low',
     '--no',
     'placeKnown',
+    '--discovery',
+    'investigation',
   ]);
   expect(triaged.code, triaged.err).toBe(0);
+  const unknown = await fy('owner', [
+    'task',
+    'triage',
+    id,
+    '--kind',
+    'make',
+    '--size',
+    'small',
+    '--risk',
+    'low',
+    '--no',
+    'noBlockingUnknowns',
+    '--discovery',
+    'investigation',
+    '--assume-blocking',
+    'the vendor API limit',
+  ]);
+  expect(unknown.code, unknown.err).toBe(0);
+  // The old spelling the paragraph does NOT use: a no alone is refused (a partly clear task needs discovery).
+  const alone = await fy('owner', [
+    'task',
+    'triage',
+    id,
+    '--kind',
+    'make',
+    '--size',
+    'small',
+    '--risk',
+    'low',
+    '--no',
+    'placeKnown',
+  ]);
+  expect(alone.code).not.toBe(0);
   const clear = await fy('owner', ['task', 'triage', id, '--kind', 'make', '--size', 'small', '--risk', 'low']);
   expect(clear.code, clear.err).toBe(0);
 
@@ -141,9 +176,11 @@ describe('the steps of the Board instruction, with the real CLI and a real daemo
   });
 
   it('runs with Loops off: Board’s commands work and the Loops ones say it is off', async () => {
-    const daemon = await bootRealDaemon([{ id: 'fx-lead', mode: 'auto' }], {
-      'config/plugins.yaml': 'work: on\nplugins:\n  loops: off\n',
-    });
+    const daemon = await bootRealDaemon(
+      [{ id: 'fx-lead', mode: 'auto' }],
+      {},
+      { workOn: 'work: on\nplugins:\n  loops: off\n' },
+    );
     try {
       console.log((await steps(daemon, false)).join('\n\n'));
     } finally {
