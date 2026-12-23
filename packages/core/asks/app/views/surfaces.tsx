@@ -4,6 +4,7 @@
  */
 import { daemonOfClient } from '@ferretry/app';
 import type { PanelProps, PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
+import { createHomeNeedsPanel } from '../features/home/home-needs-panel.tsx';
 import { FerretAsksPanel } from '../features/asks/ferret-asks-panel.tsx';
 import { WaitingScreen } from '../features/asks/waiting-screen.tsx';
 
@@ -13,6 +14,7 @@ export function createSurfaces(client: PluginClient) {
     asks: (_props: ScreenProps) => <WaitingScreen client={client} daemon={daemon} />,
     'ferret-asks': ({ subject }: PanelProps) =>
       subject === undefined ? null : <FerretAsksPanel client={client} daemon={daemon} ferret={subject} />,
+    'home-needs': createHomeNeedsPanel(client),
   };
 }
 
