@@ -148,11 +148,12 @@ const call = async (r: ReturnType<typeof rig>) => {
   return store;
 };
 
-const SILENT = [
+type Up = { control: ReturnType<typeof sentUnit>['control']; sound: boolean };
+const SILENT: Up[] = [
   { control: 'muted', sound: false },
   { control: 'none', sound: false },
 ];
-const LIVE = [
+const LIVE: Up[] = [
   { control: 'none', sound: true },
   { control: 'none', sound: true },
 ];
