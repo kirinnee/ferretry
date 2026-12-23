@@ -1897,6 +1897,92 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
       },
     );
 
+  // ── S31: change a runtime: rename it in Settings › Runtimes, reload the page, the new name stands ────────────────────────────
+  if (wanted('S31'))
+    await rig.step(
+      'S31',
+      `RUNTIME RENAME: rename a runtime in Settings, reload, the new name stands (${STANDIN})`,
+      async api => {
+        const prof = await rig.fy(m, [
+          'profile',
+          'build',
+          'walk-plain-3',
+          'instructions/walk-main',
+          '--layer',
+          'modelSets/walk-models',
+          'instructions/walk-main',
+          '--yes',
+        ]);
+        rig.log(`profile build walk-plain-3: exit ${prof.code} ${flat(prof.out + prof.err).slice(0, 160)}`);
+        const add = await rig.fy(m, [
+          'runtime',
+          'add',
+          'claude-spare',
+          '--login',
+          'walk',
+          '--profile',
+          'walk-plain-3',
+          '--yes',
+        ]);
+        rig.log(`runtime add claude-spare: exit ${add.code} ${flat(add.out + add.err).slice(0, 200)}`);
+        api.check(add.code === 0, 'a spare runtime claude-spare exists to rename');
+        const base = `${rig.app}/d/${encodeURIComponent(m.daemonId)}`;
+        await desk.page.goto(`${base}/settings`, { waitUntil: 'domcontentloaded' });
+        await sleep(4000);
+        await desk.page
+          .getByRole('link', { name: /^Runtimes/u })
+          .first()
+          .click({ timeout: 8000 })
+          .catch(e => rig.log(`Runtimes link: ${String(e).slice(0, 100)}`));
+        await sleep(3500);
+        await dump(rig, desk, 'runtimes page');
+        api.check(/claude-spare/u.test(await bodyText(desk)), 'the runtimes page lists claude-spare');
+        api.picture(await rig.shot(desk, 'S31-runtimes-before'));
+        const menu = desk.page.locator('button[data-runtime-actions="claude-spare"]').first();
+        if (await menu.count()) {
+          await menu.click({ timeout: 6000 }).catch(e => rig.log(`More click: ${String(e).slice(0, 100)}`));
+          await sleep(800);
+          await desk.page
+            .getByRole('menuitem', { name: /Rename/u })
+            .first()
+            .click({ timeout: 6000 })
+            .catch(e => rig.log(`menu Rename: ${String(e).slice(0, 100)}`));
+        } else {
+          await desk.page
+            .locator('[data-runtime-rename="claude-spare"]')
+            .first()
+            .click({ timeout: 6000 })
+            .catch(e => rig.log(`Rename click: ${String(e).slice(0, 100)}`));
+        }
+        await sleep(1200);
+        const input = desk.page.locator('[data-runtime-rename-input]').first();
+        await input
+          .fill('claude-renamed', { timeout: 8000 })
+          .catch(e => rig.log(`rename input: ${String(e).slice(0, 100)}`));
+        api.picture(await rig.shot(desk, 'S31-rename-typed'));
+        await desk.page
+          .locator('[data-runtime-rename-save]')
+          .first()
+          .click({ timeout: 8000 })
+          .catch(e => rig.log(`rename save: ${String(e).slice(0, 100)}`));
+        await sleep(3500);
+        await dump(rig, desk, 'after rename');
+        await desk.page.reload({ waitUntil: 'domcontentloaded' });
+        await sleep(5000);
+        const text = await bodyText(desk);
+        api.check(
+          /claude-renamed/u.test(text) && !/claude-spare/u.test(text),
+          'after a reload the page shows claude-renamed and no longer claude-spare',
+        );
+        api.picture(await rig.shot(desk, 'S31-runtimes-after-reload'));
+        const list = await rig.fy(m, ['runtimes']);
+        api.check(
+          /claude-renamed/u.test(list.out) && !/claude-spare/u.test(list.out),
+          "'fy runtimes' on the machine lists claude-renamed, not claude-spare",
+        );
+      },
+    );
+
   // ── END: the first page at 1280 at the end of the run (what does "Spend today" say) ───────────────────────────────────────────
   if (only === undefined || wanted('END'))
     await rig.step('END', `FIRST PAGE AT THE END of the run, 1280: what "Spend today" says (${STANDIN})`, async api => {
