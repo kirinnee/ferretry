@@ -589,6 +589,11 @@ export class AsksService {
    * (an agenda patch, a standing re-word) makes the stale close `consumed: false` and leaves the ask open. A replay of the
    * same request answers `false` too (its first result is not kept): the caller reads the ask, never assumes.
    */
+  /** Whether this caller already has a receipt for this request id: a repeat of a request that landed (a lost response), not a new one. */
+  async hasReceipt(caller: string, requestId: string): Promise<boolean> {
+    return (await this.#deps.store.seen(caller, requestId)) !== undefined;
+  }
+
   async closeIfRevision(
     caller: string,
     ref: AskRef,
@@ -719,6 +724,19 @@ export class AsksService {
             projectionOf(await this.#deps.store.one<ObjectDb>(planObject(row.id))),
           );
         const words = patchedWords(row, document);
+        // A recommendation never names an option the list no longer has.
+        if (document.options !== undefined) {
+          const kept = new Set((document.options as readonly { label: string }[]).map(o => o.label.toLowerCase()));
+          const said = (document.recommendation ?? '').toLowerCase();
+          const gone = (JSON.parse(row.options_json ?? '[]') as readonly { label: string }[]).find(
+            o => !kept.has(o.label.toLowerCase()) && said.includes(o.label.toLowerCase()),
+          );
+          if (gone !== undefined)
+            throw new AskRefusedError(
+              `the recommendation names "${gone.label}", which is no longer an option: rewrite the recommendation`,
+              'invalid',
+            );
+        }
         if (options.ferret === true) {
           const stored = await readDocument(this.#deps.store, row.id);
           const before = comparedOfDocument((stored as NonNullable<typeof stored>).read.document);
@@ -874,9 +892,25 @@ export class AsksService {
         // The question the owner saw: the title, and the real ask sentence when a short title was given beside it.
         const sentence = (row.how_to_resolve ?? '').split(/\n\s*\n/u)[0]?.trim() ?? '';
         const question = sentence === '' || sentence === row.title ? row.title : `${row.title}: ${sentence}`;
-        const why = finishedWords({ result: text, question: clipText(question, 400), decided, answered });
+        // The whole decision stays whole in a tab; the Got it itself says it in at most a few lines.
+        const shortDecided =
+          decided === undefined
+            ? undefined
+            : decided.length > 300
+              ? `${clipText(decided, 260)} (shortened: his full words are in the tab “What you decided”)`
+              : decided;
+        const why = finishedWords({ result: text, question: clipText(question, 240), decided: shortDecided, answered });
         const words = documentWords(
-          { etag: etagOf(idText(row.id), row.version), kind: 'notice', title: row.title, why, tabs: [] },
+          {
+            etag: etagOf(idText(row.id), row.version),
+            kind: 'notice',
+            title: row.title,
+            why,
+            tabs:
+              decided !== undefined && decided !== shortDecided
+                ? [{ id: 'decided', name: 'What you decided', body: decided }]
+                : [],
+          },
           {
             about: { kind: row.about_kind, ...(row.about_ref === null ? {} : { ref: row.about_ref }) } as never,
             urgency: Math.min(row.urgency, 1),
@@ -1675,6 +1709,18 @@ export class AsksService {
    * Who dismissed each of these asks (the `by` of its `dismiss` act): what a board needs to say whether the OWNER cleared an ask
    * or a lead did. An ask with no entry was closed by its raiser, with no act. At most one chunk of 200 per call.
    */
+  /** The owner's last answer to this ask, as recorded when he gave it (the item's own copy is cleared when it is finished or re-asked). */
+  async lastAnswerAct(id: string): Promise<{ readonly at: string; readonly json: string } | undefined> {
+    const parsed = AskIdSchema.safeParse(id);
+    if (!parsed.success) return undefined;
+    const found = await this.#deps.store.rows<{ at: string; answer_json: string }>({
+      sql: "SELECT at, answer_json FROM ask_acts WHERE ask_id = ? AND effect <> 'dismiss' ORDER BY seq DESC LIMIT 1",
+      params: [idNumber(parsed.data)],
+    });
+    const row = found[0];
+    return row === undefined ? undefined : { at: row.at, json: row.answer_json };
+  }
+
   async dismissers(ids: readonly number[]): Promise<ReadonlyMap<number, string>> {
     const wanted = ids.slice(0, FIND_MAX_LIMIT);
     if (wanted.length === 0) return new Map();

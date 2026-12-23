@@ -510,7 +510,7 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
         <AskHead closeLabel={closeLabel} onClose={onBack} title={plainTitle(subject.title)}>
           {!open ? (
             <p className="fy-ask-page__meta" data-ask-closed="">
-              {subject.state}
+              {subject.state === 'answered' && subject.kind === 'notice' ? 'acknowledged' : subject.state}
             </p>
           ) : subject.waiting === 'snoozed' && subject.snoozedUntil !== undefined ? (
             <p className="fy-ask-page__meta">snoozed until {pacificMoment(subject.snoozedUntil)}</p>

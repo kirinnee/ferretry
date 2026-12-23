@@ -100,10 +100,13 @@ export function topicRoutes(
       if (call.request.headers.get(TOPIC_OWNER_WRITE_HEADER) === '1')
         requireOwner(actorId(call), 'Topic autonomy and pinned suggestions');
       return jsonResponse(
-        await service.replaceTopic('asks', pathId(call) as never, body, {
-          requestId: requestIdOf(call),
-          by: actorId(call),
-        }),
+        await service.replaceTopic(
+          'asks',
+          pathId(call) as never,
+          body,
+          { requestId: requestIdOf(call), by: actorId(call) },
+          { ferret: checks && !isOwner(actorId(call)) },
+        ),
       );
     }),
     'POST /v1/agendas': guarded(async call => {

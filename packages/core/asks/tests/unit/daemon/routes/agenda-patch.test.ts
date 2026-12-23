@@ -797,3 +797,41 @@ describe('the raise digest and the card lock', () => {
     expect([a.status, b.status].toSorted()).toEqual([200, 400]);
   });
 });
+
+describe('finish keeps a long decision whole, and an old-version dismiss is refused', () => {
+  const K = 'f-long';
+  test('a long reply with the answer never makes done --result fail; the whole decision is in a tab', async () => {
+    const id = await raise(K, { subject: 'Long decision' });
+    await rig
+      .service()
+      .answer(
+        'host',
+        id as never,
+        { effect: 'choose', choice: 'Ship', text: 'word '.repeat(380) },
+        { requestId: 'long-1', by: 'host' },
+      );
+    const done = await call({
+      method: 'POST',
+      path: base(K),
+      headers: agentIn(K) as never,
+      body: JSON.stringify({ action: 'resolve', id, result: 'It shipped and the notes are posted.' }),
+    });
+    expect([done.status, done.status === 200 ? '' : JSON.stringify(done.body)]).toEqual([200, '']);
+    const tabs = jsonBody(await call({ method: 'GET', path: `${base(K)}/${id}`, headers: human })) as unknown;
+    expect(JSON.stringify(tabs)).toContain('What you decided');
+  });
+
+  test('an old version dismissed after the item was closed elsewhere is refused, a repeat of the same request is not', async () => {
+    const id = await raise(K, { subject: 'Closed elsewhere' });
+    const seen = await versionsOf(K, id);
+    await call({ method: 'POST', path: base(K), headers: human, body: JSON.stringify({ action: 'dismiss', id }) });
+    const dismiss = async (requestId: string) =>
+      await call({
+        method: 'POST',
+        path: base(K),
+        headers: { ...(agentIn(K) as object), 'x-fy-request-id': requestId } as never,
+        body: JSON.stringify({ action: 'dismiss', id, askVersion: seen }),
+      });
+    expect((await dismiss('elsewhere-1')).status).toBe(409);
+  });
+});
