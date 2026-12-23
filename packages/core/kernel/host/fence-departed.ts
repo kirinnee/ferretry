@@ -594,8 +594,10 @@ export function departedStore(fs: HostFs, home: string, tell: PrivateRecoveryLog
           for (const [key, place] of changes) {
             if (place === undefined) known.delete(key);
             else {
-              // Kept from a refused look or a cut-off save: it adds to the ledger, it never replaces a stricter entry.
-              const kept = joined(known.get(key), place);
+              // Kept from a refused look or a cut-off save: it adds to the ledger, it never replaces a stricter entry. Only two
+              // KNOWN birth times that differ prove another object under a reused number: the one held is gone, the new one counts.
+              const before = known.get(key);
+              const kept = before !== undefined && !sameBirth(before, place) ? place : joined(before, place);
               known.set(key, kept);
               changes.set(key, kept);
             }

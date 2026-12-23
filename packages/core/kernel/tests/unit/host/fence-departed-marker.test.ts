@@ -200,10 +200,16 @@ const failingLedger = (fs: HostFs, state: { failing: boolean }): HostFs => ({
   },
 });
 
-for (const restart of [true, false])
-  test(`a sighting kept from a refused look never replaces a stricter entry, ${restart ? 'after a crash' : 'in the same process'}`, async () => {
+for (const [restart, birth] of [
+  [true, 'unknown'],
+  [true, 'the same'],
+  [false, 'unknown'],
+  [false, 'the same'],
+] as const)
+  test(`a sighting kept from a refused look never replaces a stricter entry, birth ${birth}, ${restart ? 'after a crash' : 'in the same process'}`, async () => {
     const w = await world();
-    const stricter: IndexedPlace = { ...w.row, birthNs: 0n, path: `${w.home}/state/holder/first-origin.json` };
+    const birthNs = birth === 'unknown' ? 0n : (w.row.birthNs ?? 0n);
+    const stricter: IndexedPlace = { ...w.row, birthNs, path: `${w.home}/state/holder/first-origin.json` };
     const seed = departedStore(w.fs, w.home);
     await seed.hold([{ ...w.row, key: '1:1', device: 1n, inode: 1n }], declarations);
     await seed.hold([stricter], declarations);
@@ -213,10 +219,24 @@ for (const restart of [true, false])
     expect(await readFile(w.marker, 'utf8')).toContain(String(w.row.inode));
     state.failing = false;
     const after = await (restart ? departedStore(w.fs, w.home) : store).hold([], declarations);
-    expect(after.departed.get(w.row.key)).toMatchObject({ birthNs: 0n, path: stricter.path });
+    expect(after.departed.get(w.row.key)).toMatchObject({ birthNs, path: stricter.path });
     const again = await departedStore(w.fs, w.home).hold([], declarations);
-    expect(again.departed.get(w.row.key)).toMatchObject({ birthNs: 0n, path: stricter.path });
+    expect(again.departed.get(w.row.key)).toMatchObject({ birthNs, path: stricter.path });
   });
+
+test('a reused inode number after a crash is the new file: its owner is not refused for the one that is gone', async () => {
+  const w = await world();
+  const gone: IndexedPlace = { ...w.row, birthNs: 5n, path: `${w.home}/state/gone/old.json` };
+  const seed = departedStore(w.fs, w.home);
+  await seed.hold([{ ...w.row, key: '1:1', device: 1n, inode: 1n }], declarations);
+  await seed.hold([gone], declarations);
+  const live: IndexedPlace = { ...w.row, birthNs: 9n };
+  await expect(
+    departedStore(failingLedger(w.fs, { failing: true }), w.home).hold([live], declarations),
+  ).rejects.toThrow();
+  for (let at = 0; at < 2; at += 1)
+    expect((await departedStore(w.fs, w.home).hold([live], declarations)).departed.has(live.key)).toBe(false);
+});
 
 test('a marker grows with every refused look, and an entry that cannot be written never costs the others', async () => {
   const w = await world();
@@ -234,6 +254,8 @@ test('a marker grows with every refused look, and an entry that cannot be writte
   await expect(store.hold([place(1000n)], declarations)).rejects.toThrow();
   await expect(store.hold([place(2000n)], declarations)).rejects.toThrow();
   await expect(store.hold([place(3000n, 'x'.repeat(20_000))], declarations)).rejects.toThrow();
+  // A start that meets the marker and then sees such an entry itself keeps every name the marker had.
+  await expect(departedStore(w.fs, w.home).hold([place(4000n, 'y'.repeat(20_000))], declarations)).rejects.toThrow();
   const told: { sentence: string; limited: boolean }[] = [];
   const after = await departedStore(w.fs, w.home, (sentence, limited) => void told.push({ sentence, limited })).hold(
     [],
