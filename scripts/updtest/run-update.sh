@@ -16,11 +16,11 @@ dev() { (cd "$UT_TREES/wt-$NEW" && direnv exec . bun "$HERE/device.ts" "$@") 2>&
 echo "##### RUN $NAME: OLD=$OLD ($(git -C $UT_TREES/wt-$OLD rev-parse HEAD)) NEW=$NEW ($(git -C $UT_TREES/wt-$NEW rev-parse HEAD)) folder=$UT_ROOT/home"
 ut prep
 ut up "$OLD" 00-boot | head -3
-echo "## SEED"; ut seed 1 | grep -a "FAIL\|seed phase"
+echo "## SEED"; ut seed 1 "$OLD" | grep -a "FAIL\|seed phase"
 ut down term
 ut up "$OLD" 00-boot2 | head -1
-ut seed 2 | grep -a "FAIL\|seed phase"
-ut seed 3 | grep -a "FAIL\|seed phase"
+ut seed 2 "$OLD" | grep -a "FAIL\|seed phase"
+ut seed 3 "$OLD" | grep -a "FAIL\|seed phase"
 dev pair "$OLD" | tail -1
 echo "## BASELINE (OLD running)"; ut inv 00-old "$OLD" | tail -1; ut check "$OLD"; dev check "$OLD" | tail -3
 START=$(date -u +%Y-%m-%dT%H:%M:%S)

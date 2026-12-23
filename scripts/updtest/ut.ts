@@ -60,8 +60,8 @@ function viaFy(tree: TreeKey, name: string, args: string[], input?: string): str
 
 // ---- seed -----------------------------------------------------------------------------------------------------------
 
-async function seed(phase: string): Promise<void> {
-  const T: TreeKey = 'old';
+async function seed(phase: string, tree: string): Promise<void> {
+  const T: TreeKey = trees(tree);
   if (phase === '1') await seedOne(T);
   else if (phase === '2') await seedTwo(T);
   else await seedThree(T);
@@ -410,7 +410,7 @@ async function main(): Promise<void> {
       console.log(JSON.stringify(await stopDaemon(a === 'kill' ? 'SIGKILL' : 'SIGTERM')));
       return;
     case 'seed':
-      await seed(a ?? '1');
+      await seed(a ?? '1', b ?? 'old');
       return;
     case 'inv': {
       await inventory(a ?? 'inv', trees(b ?? ''));
