@@ -100,7 +100,11 @@ export function Dialog({
             )}
           </div>
         )}
-        <div className="fy-dialog__body" data-dialog-body="" data-scroller={scroller}>
+        <div
+          className={scroller === 'content' ? 'fy-dialog__body' : 'fy-dialog__body fy-outer-room'}
+          data-dialog-body=""
+          data-scroller={scroller}
+        >
           {children}
         </div>
         {footer === undefined ? null : <div className="fy-dialog__foot">{footer}</div>}

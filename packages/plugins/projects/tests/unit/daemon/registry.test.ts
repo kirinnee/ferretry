@@ -211,7 +211,7 @@ describe('ProjectRegistry rename (B5-19 S11)', () => {
 
     const renamed = await projects.rename(added.value.id, 'Beta');
 
-    expect(renamed.ok && renamed.value).toEqual({ ...before, name: 'Beta' });
+    expect(renamed.ok && renamed.value).toEqual({ ...before, name: 'Beta', handle: 'beta', aliases: ['alpha'] });
     expect(store.file.projects).toHaveLength(1);
     expect(await projects.find(added.value.id)).toMatchObject({
       id: added.value.id,

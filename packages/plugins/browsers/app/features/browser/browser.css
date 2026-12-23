@@ -225,6 +225,18 @@
   max-width: 100%;
   width: auto;
 }
+/* Fit: the picture fills its panel in its own shape — drawn LARGER than its size as well as smaller, so a page that has another size than
+   the panel (the new size is on its way, another screen sized it last) is never a small picture in a grey box. The image box is the panel;
+   the viewer places clicks and the input surface from the rectangle the picture really covers inside it. */
+.fy-remote-browser-canvas[data-fit] > img {
+  height: 100%;
+  inset: 0;
+  max-height: none;
+  max-width: none;
+  object-fit: contain;
+  position: absolute;
+  width: 100%;
+}
 .fy-remote-browser-canvas > p {
   color: var(--fg-soft);
   margin: 24px;

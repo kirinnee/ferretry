@@ -66,6 +66,7 @@ import {
   type CodeReference,
   findReferences,
   parseReferenceHref,
+  REFERENCE_ARCHIVED_ATTRIBUTE,
   REFERENCE_ORIGIN_ATTRIBUTE,
   type ReferenceResolvers,
   type ResolvedReference,
@@ -77,13 +78,15 @@ import {
   revalidateReference,
   type SkillReferenceResolver,
   type SurfaceReferenceResolver,
+  type ProjectReferenceResolver,
   type TaskReferenceResolver,
 } from '../references/grammar.ts';
 import { useScreenHref } from '../router/screen-href.ts';
 import { trustedHighlight } from '../security/trusted-types.ts';
+import { type ReferenceAnswers, useReferenceAnswers } from '../references/reference-demand.ts';
 import { LOCATION_FENCE_LANGUAGE, parseLocationBlock } from '../shared/location-share.ts';
 import { LocationChip } from '../shared/location-chip.tsx';
-import { type ClipboardWriter } from '../ui/copy-button.tsx';
+import type { ClipboardWriter } from '../ui/copy-button.tsx';
 import { ExternalLink } from '../ui/external-link.tsx';
 import { fenceLanguage, highlightToHtml } from './highlight.ts';
 import { CopyableFence, CopyableSpan } from './markdown-copy.tsx';
@@ -188,6 +191,8 @@ export interface MarkdownProps {
   readonly surfaceReferenceResolver?: SurfaceReferenceResolver;
   /** Proves `/skill` and `$skill` against this session's own skills catalog. */
   readonly skillReferenceResolver?: SkillReferenceResolver;
+  /** Proves `+project` against the machine's project list, aliases included. Without it, prose. */
+  readonly projectReferenceResolver?: ProjectReferenceResolver;
   /** Session filesystem context. Without it, code-shaped text stays plain. */
   readonly resolveFilePaths?: FilePathResolver;
   readonly onTaskOpen?: (id: string, opener?: HTMLElement | null) => void;
@@ -196,6 +201,12 @@ export interface MarkdownProps {
    * plain click is still taken by `onTaskOpen` after the task is proved again. Absent: the reference envelope.
    */
   readonly taskHref?: (id: string) => string | undefined;
+  /** Where a proved `^ask` points as an ordinary address (the item's own page), so a new tab or a middle click opens the item and not the chat again. */
+  readonly agendaHref?: (id: string) => string | undefined;
+  /** Where a proved `+project` points as an ordinary address (its page on the machine it was proved on), so a new tab or a middle click opens it. */
+  readonly projectHref?: (handle: string) => string | undefined;
+  /** Opens a proved project; the handle is the project's CURRENT one (the live index is asked for its address when the link is drawn and again when it is followed). */
+  readonly onProjectOpen?: (handle: string, opener?: HTMLElement | null) => void;
   readonly onCodeReferenceOpen?: (reference: CodeReference, opener?: HTMLElement | null) => void;
   readonly onAgendaOpen?: (id: AgendaId, opener?: HTMLElement | null) => void;
   /** Focuses one proved live surface — the terminal or page the token names.
@@ -205,6 +216,11 @@ export interface MarkdownProps {
   readonly onSkillOpen?: (name: string, opener?: HTMLElement | null) => void;
   /** In-app navigation for a proved agent reference. */
   readonly onNavigate?: (to: string) => void;
+  /**
+   * The answers behind this text's tokens (`reference-demand.ts`): the reads its kinds need start while it is on screen, and it
+   * draws again only when one of its own tokens' answers changed. Without it the proofs above are read as they are.
+   */
+  readonly referenceAnswers?: ReferenceAnswers;
 }
 
 /**
@@ -248,9 +264,12 @@ const renderCodeNodes = (rendering: MarkdownRendering, nodes: readonly CodeNode[
       );
     return (
       <a
-        data-fy-reference={referenceIdentity(node.reference)}
-        href={rendering.destination(node.reference)}
         key={key}
+        data-fy-reference={referenceIdentity(node.reference)}
+        {...(node.reference.kind === 'project' && node.reference.archived
+          ? { [REFERENCE_ARCHIVED_ATTRIBUTE]: '' }
+          : {})}
+        href={rendering.destination(node.reference)}
         onClick={rendering.referenceClick(node.reference)}
         title={referenceTitle(node.reference)}
       >
@@ -412,15 +431,22 @@ export const Markdown = memo(function Markdown({
   agendaReferenceResolver,
   surfaceReferenceResolver,
   skillReferenceResolver,
+  projectReferenceResolver,
   resolveFilePaths,
   onTaskOpen,
   taskHref,
+  agendaHref,
+  projectHref,
+  onProjectOpen,
   onCodeReferenceOpen,
   onAgendaOpen,
   onSurfaceOpen,
   onSkillOpen,
   onNavigate,
+  referenceAnswers,
 }: MarkdownProps) {
+  // Moves only when an answer to one of THIS text's tokens does, so the proofs below are read again for it alone.
+  useReferenceAnswers(referenceAnswers, text);
   const screenHref = useScreenHref();
   const agentPath = (target: { readonly daemonId: string; readonly sessionId: string }): string | undefined =>
     screenHref(target.daemonId, 'conversation', 'chat', { ferret: target.sessionId });
@@ -462,6 +488,7 @@ export const Markdown = memo(function Markdown({
     attention: agendaReferenceResolver,
     surface: surfaceReferenceResolver,
     skill: skillReferenceResolver,
+    project: projectReferenceResolver,
   };
   // Re-proving a rendered link asks whether its CANONICAL path is still one we
   // resolved, not whether the authored candidate maps to it again.
@@ -497,6 +524,9 @@ export const Markdown = memo(function Markdown({
       case 'loop':
         // No opener until the Loops screens (L4) lend one: a proved loop is not yet a click target.
         break;
+      case 'project':
+        onProjectOpen?.(target.handle, opener);
+        break;
       case 'surface':
         onSurfaceOpen?.(target, opener);
         break;
@@ -521,6 +551,8 @@ export const Markdown = memo(function Markdown({
         return onAgendaOpen !== undefined;
       case 'loop':
         return false;
+      case 'project':
+        return onProjectOpen !== undefined;
       case 'surface':
         return onSurfaceOpen !== undefined;
       case 'skill':
@@ -533,7 +565,11 @@ export const Markdown = memo(function Markdown({
       ? (agentPath(target) ?? referenceHref(target))
       : target.kind === 'task'
         ? (taskHref?.(target.id) ?? referenceHref(target))
-        : referenceHref(target);
+        : target.kind === 'attention'
+          ? (agendaHref?.(target.id) ?? referenceHref(target))
+          : target.kind === 'project'
+            ? (projectHref?.(target.handle) ?? referenceHref(target))
+            : referenceHref(target);
 
   /**
    * THE one click behaviour, shared by prose links and code decorations. A

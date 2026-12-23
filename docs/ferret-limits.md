@@ -308,6 +308,43 @@ your user slice caps memory at 48 GiB (set in /etc/systemd/system/user-1000.slic
 owner; without it the ferrets simply get the budget minus 4 GiB. On a box with no such cap there is no step.
 (The measured box has had it applied by hand and needs none.)
 
+## When the machine is full: the start line
+
+A ferret that **another ferret** asks for (`fy new`, a pack) while the machine is holding starts is not refused any
+more. It is **put in line**. There is **one line for the whole computer**; the daemon decides when from what it measures
+(nobody passes an amount of load), and the lead only waits, cancels, or hears when it starts. The machine holds starts
+when its memory, disk or Ferretry's own memory is too high, the load average is high, **or the whole machine is stalled**
+(Linux pressure-stall files, so another project's builds that no lead here can see count too):
+
+| Stall (last 10 s, share of time some task waited) | Holds at | Opens again at or below |
+| ------------------------------------------------- | -------- | ----------------------- |
+| CPU (`/proc/pressure/cpu`, `some`)                | 50 %     | 25 %                    |
+| Memory (`/proc/pressure/memory`, `some`)          | 10 %     | 2 %                     |
+| IO (`/proc/pressure/io`, `full`)                  | 25 %     | 10 %                    |
+
+Two lines each, so a reading that hovers does not flap (the numbers are the design's, §3.1). Where a file is missing
+(macOS, a kernel without PSI, a container that hides it) that signal is **off**, never read as zero. A stall hold reads
+as "waiting for the machine to be less busy". The file is read off the main thread every 5 seconds, never in the start.
+
+A ferret in line:
+
+- it gets its real id and callsign at once, and `fy new` answers at once with
+  `queued nova (<id>): waiting for memory: 2 ahead of you`;
+- the line is **first come, first served**; every 5 seconds the daemon looks at the load guard and, when it is no
+  longer holding starts, starts the **oldest** one (one per look, so the guard has re-read the machine before the next);
+- when it starts, the ferret that asked gets **one message**: `nova started after waiting 6 min for memory.`;
+- `fy stop <id>` cancels it before anything launches; its lead ending cancels it too (it would report to nobody);
+- it is visible as the words **waiting for memory: 2 ahead of you** in `fy new`, `fy ps`, `fy status <id>`, the
+  app's ferret list and `fy daemon status` (`start line  3 waiting …`);
+- it survives a daemon restart (its request is a `start-queue.json` beside its record, `0600`; the line is rebuilt
+  from those files and a restart releases nothing by itself);
+- the Warden does not treat it as a stalled start, and it counts as a helper of its lead against the lead's limit.
+
+**Owner first:** a person's own start never waits (it was never held), so it always goes ahead of the line. A recovery
+and the Warden's, the board's and loops' starts are **never** put in line either: they keep today's behaviour. At most 200 starts wait; the 201st is refused as before. The per-lead limit (`limit_reached`) and
+`depth_exceeded` are still refusals. The plan this was cut from, and what v1 left out, is
+[design/ferret-capacity.md](design/ferret-capacity.md).
+
 ## Declared gaps
 
 - A kill is attributed to a ferret from the kernel's counters on the fleet slice and its scopes; when several

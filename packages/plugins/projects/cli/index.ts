@@ -73,6 +73,9 @@ export default implementCli(manifest, {
         'project unarchive': guarded(async invocation => {
           await controller.archive(invocation.args[0] ?? '', false, { json: on(invocation, 'json') });
         }),
+        'project show': guarded(async invocation => {
+          await controller.show(invocation.args[0] ?? '', { json: on(invocation, 'json') });
+        }),
         'project list': guarded(async invocation => {
           await controller.list({ json: on(invocation, 'json') });
         }),

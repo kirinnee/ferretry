@@ -8,6 +8,7 @@ import { PageOpenedMark } from './features/browser/page-opened-mark.tsx';
 import { BrowserTab } from './features/settings/browser-tab.tsx';
 import { OpenLinksInPanel } from './features/settings/open-links-in-panel.tsx';
 import { browserLoginPort, DaemonBrowserLoginStore } from './lib/browser-login.ts';
+import { referenceProofHooks } from './reference-proof-hooks.ts';
 import { linkProvisionFor } from './lib/link-provision.ts';
 import type { BrowserDaemon } from './lib/scope.ts';
 import { daemonOfClient } from '@ferretry/app';
@@ -60,6 +61,7 @@ export default provideToShell(
     // A page the agent opens (`browsers.page-changed`): heard on every page, once per machine, so a ferret's row gets its dot
     // whether or not its chat is open, and the ferret on screen switches to the page.
     background: { 'page-opened': PageOpenedListener },
+    hooks: referenceProofHooks,
     // S7: where a tap on an external link opens, built per machine over Browsers' own client there.
     links: linkProvisionFor,
     // Settings › This device (S4): "Open links in". No machine, no client.

@@ -61,7 +61,7 @@ type InteractionMode = 'auto' | 'interactive';
  *   symbols  @ files, then the direct sigils `:` agents, `!` agenda and `&` tasks. No `@@` tiers.
  *   both     either way works.
  *
- * `/` and `%` open in every mode. The default is the ladder because a single repeated key
+ * `/`, `%` and `+` open in every mode (`+` has no `@` rung, so a mode that offered only the ladder would leave projects unfindable). The default is the ladder because a single repeated key
  * teaches itself from the legend, while the symbols are ordinary punctuation in prose.
  */
 export type SuggestionKeys = 'ladder' | 'symbols' | 'both';

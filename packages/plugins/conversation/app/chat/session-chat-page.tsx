@@ -28,6 +28,7 @@ import {
   TERMINAL_STATUSES,
   statusMark,
   useAppHook,
+  useReferenceProofs,
   useLiveActivity,
 } from '@ferretry/app';
 import type { LiveActivityFeed } from '@ferretry/app';
@@ -259,6 +260,7 @@ export function SessionChatPage({
     () => chatFileProof({ ferretId, client, fileOpen, cwd, showFiles: () => showFiles.current?.() }),
     [ferretId, client, fileOpen, cwd],
   );
+  const proofs = useReferenceProofs(daemonId, ferretId, onNavigate);
   const references = useMemo(
     () =>
       chatReferenceSurface({
@@ -267,11 +269,12 @@ export function SessionChatPage({
         client,
         fleet,
         files,
+        proofs,
         ...(onNavigate === undefined ? {} : { onNavigate }),
       }),
     // `fleet` keeps its identity until a fact the proof reads changes (an id, a callsign, a ferret going live or
     // dormant, a folder), so a working <-> idle tick keeps the surface.
-    [daemonId, ferretId, client, fleet, files, onNavigate],
+    [daemonId, ferretId, client, fleet, files, proofs, onNavigate],
   );
   // A message handed to the agent through a file is read back through the same client, so the transcript shows what
   // the person sent rather than the pointer the agent was typed.

@@ -15,32 +15,27 @@
  *
  * Call it where `beforeAll` is legal (the top of the file, or a `describe`): it registers the hooks that start the scene and
  * stop it. It uses `sharedChromium` and never closes the browser: a test file owns its contexts, never the process's browser.
- *
- * `server: true` runs the real-app scene server (`sceneOrigin`: ONE Vite per test process, an origin per entry) instead of building one bundle: pages are the
- * app's own routes (`/d/ws/...`) rather than one `/`.
  */
 import { afterAll, beforeAll } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import type { BrowserContext, BrowserContextOptions, Page } from 'playwright-core';
 import { sharedChromium } from './chromium.ts';
 import { waitFor } from './wait-for.ts';
-import { sceneBuilder, sceneOrigin } from './index.ts';
+import { sceneBuilder } from './index.ts';
 import { type CellLike, cellWidth, isPhoneCell } from './visual-cells.ts';
 
 /** How long the scene may take to build or start, the first time. */
 const START_BUDGET_MS = 180_000;
 
 export interface VisualSceneOptions {
-  /** The scene entry. Relative paths resolve against `from`; the real-app server needs it absolute-resolvable the same way. */
+  /** The scene entry. Relative paths resolve against `from` . */
   readonly entry: string;
   /** The folder a relative `entry` is read from: pass `import.meta.dir`. Defaults to the working directory. */
   readonly from?: string;
   /** `FY_<shots>_SHOTS_DIR` keeps screenshots there when set; the name without `FY_` and `_SHOTS_DIR`. */
   readonly shots?: string;
-  /** Serve the app's real routes through the scene server (Vite) instead of one built bundle. */
-  readonly server?: boolean;
   /** Context options every cell gets (locale, timezone, reduced motion). A cell's own viewport and scheme win. */
   readonly context?: BrowserContextOptions;
 }
@@ -119,26 +114,24 @@ export function visualScene(options: VisualSceneOptions): VisualScene {
     httpServer = Bun.serve({
       hostname: '127.0.0.1',
       port: 0,
-      fetch: request => {
+      fetch: async request => {
         const path = new URL(request.url).pathname;
         if (path === '/app.js') return new Response(js, { headers: { 'content-type': 'text/javascript' } });
         // The scene is the page for every route a scene opens (`/d/ws/settings/…`); a path with a file extension is an asset, and a
         // missing one stays a 404 so it shows.
-        if (!(path.split('/').at(-1) ?? '').includes('.'))
-          return new Response(page, { headers: { 'content-type': 'text/html' } });
-        return new Response('not here', { status: 404 });
+        const name = path.split('/').at(-1) ?? '';
+        if (!name.includes('.')) return new Response(page, { headers: { 'content-type': 'text/html' } });
+        // A file the stylesheets name (a font) was written beside the bundle: answered by its name, wherever the route that asked is.
+        const file = Bun.file(join(directory, basename(name)));
+        return (await file.exists()) ? new Response(file) : new Response('not here', { status: 404 });
       },
     });
     origin = httpServer.url.origin;
   };
 
-  const startServer = async (): Promise<void> => {
-    origin = await sceneOrigin(entry);
-  };
-
   beforeAll(async () => {
     await sharedChromium();
-    await (options.server === true ? startServer() : buildBundle());
+    await buildBundle();
     if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
   }, START_BUDGET_MS);
 

@@ -7,6 +7,16 @@
    ============================================================================ */
 :root[data-style='paint'],
 [data-swatch][data-style='paint'] {
+  /* OUTER ROOM: how far this style paints beyond a box, per side, from its shadows and focus ring (soft shadows by half their blur).
+     A box that cuts gives it back inside itself (`.fy-outer-room`); `theme-outer-room.test.ts` fails when these are smaller than what is drawn. */
+  --room-control-top: 4px;
+  --room-control-right: 4px;
+  --room-control-bottom: 4px;
+  --room-control-left: 4px;
+  --room-panel-top: 4px;
+  --room-panel-right: 6px;
+  --room-panel-bottom: 10px;
+  --room-panel-left: 6px;
   --font-display: 'Averia Serif Libre', Georgia, 'Times New Roman', serif;
   --tracking-display: -0.01em;
   --weight-display: 700;
@@ -63,6 +73,13 @@
    Its rows draw on the page, the sky and the hills, which the palette tests read as flat colours at 4.5:1. */
 [data-style='paint'] .fy-sbar__ferrets:where(:not([data-swatch]:not([data-style='paint']) *)) {
   background: transparent;
+}
+
+/* The step pages' stuck foot (a page taller than the window, as with the keyboard open) fills the page colour inside the column, a
+   flat block with hard edges on the painted page. The same fill and the line above it, carried out to the window's edges at any
+   width (an image border 100vw wide on each side; it paints, it takes no room, so nothing scrolls sideways). */
+[data-style='paint'] .fy-spf__footer[data-stuck='true']:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  border-image: linear-gradient(var(--border) 0 1px, var(--spf-fill, var(--bg)) 1px) 0 fill / 0 / 0 100vw;
 }
 
 /* The message above Next on a phone lies OVER the page: in Paint it is a card like the choices above it (their ground, edge and

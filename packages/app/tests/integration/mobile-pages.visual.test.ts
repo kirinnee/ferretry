@@ -2,7 +2,7 @@
  * EVERY PAGE LOOKS RIGHT AT A PHONE'S WIDTH (owner point 8, 2026-11-17: "make sure all the mobile layout looks nice too"), in a
  * real browser over the REAL app: every shipped plugin's own app half and its own stylesheet (`fixtures/mobile-scene.tsx`),
  * on ONE fake machine (`fixtures/mobile-fake-daemon.ts`; no daemon, no network, every name and number made up). The scene is
- * served by `serve-scene.ts` over Vite, because the app loads its views with Vite's dynamic-import variables.
+ * served by the one bundle `build-scene.ts` makes (it expands the app's dynamic-import variables into literal imports).
  *
  * At 390px (and 360px, the narrowest phone worth drawing), light and dark, on each page the app has:
  *
@@ -29,19 +29,19 @@ const scene = new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathname;
 let browser: Browser;
 let origin = '';
 
-/** One scene server for the whole run (the shared helper starts it once and compiles the app before a case asks). */
-const sceneHost = visualScene({ entry: scene, server: true });
+/** The scene: the real app built once (cached by its inputs) and served by the shared helper. */
+const sceneHost = visualScene({ entry: scene });
 
 beforeAll(async () => {
   browser = await sharedChromium();
   origin = sceneHost.origin();
 }, 400_000);
 
-/** Every page a phone reaches: where it is, and what proves it has drawn (not the loading line, not an error). */
+/** Every page a phone reaches: where it is, and what proves it has drawn (not the loading line, not an error). The ferret list opens on the look a fresh browser gets (`?look=default`: Paint with Watercolour); the other scenes start on Studio. */
 const PAGES = [
   { name: 'chat', path: '/d/ws/ferrets/zoe/chat', ready: '[data-composer-send]' },
-  // The phone's ferret list has four invented ferrets here, which is nothing to scroll: its own case, with enough of them, comes with the phone-list change.
-  { name: 'ferrets', path: '/d/ws/ferrets', ready: '[data-sbar-session]', wheel: false },
+  // Forty more invented ferrets (`?crowd=40`), so the phone's ferret list is longer than the window.
+  { name: 'ferrets', path: '/d/ws/ferrets?look=default&crowd=40', ready: '[data-sbar-session]' },
   // A case waits for something only the real page has, never for the shell alone: an error line would draw `.fy-main` too.
   { name: 'agenda', path: '/d/ws/agenda', ready: 'text=Invented question number 1?' },
   { name: 'board', path: '/d/ws/board', ready: 'text=Invented card number 1' },
