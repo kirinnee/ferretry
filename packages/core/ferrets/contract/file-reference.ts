@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { FerretsFileOpen } from './app-hooks/file-open.provided-hook.ts';
 
 /**
  * PROOF FOR AN `@file` REFERENCE (docs/reference-standard.md: syntax is never proof), single-sourced here because
@@ -115,3 +116,21 @@ export const resolveFilePaths = async (
   );
   return proved;
 };
+
+/**
+ * Asks `fileOpen` to show a proved reference: its path, and its line or range when it names one. Every opener of a proved
+ * `@file` (the chat's, an agenda card's) goes through here, so a line is never dropped by one of them. The selection is
+ * passed ONLY when there is one, so a provider from before the argument existed is called exactly as it always was.
+ * Whether the numbers can be drawn is Files' to decide, not this function's.
+ */
+export const openReferencedFile = (
+  fileOpen: FerretsFileOpen,
+  ferretId: string,
+  reference: { readonly path: string; readonly line?: number | undefined; readonly endLine?: number | undefined },
+): boolean =>
+  reference.line === undefined
+    ? fileOpen.open(ferretId, reference.path)
+    : fileOpen.open(ferretId, reference.path, {
+        line: reference.line,
+        ...(reference.endLine === undefined ? {} : { endLine: reference.endLine }),
+      });

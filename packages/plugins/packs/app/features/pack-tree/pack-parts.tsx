@@ -21,8 +21,8 @@ export function StateWord({ member }: { readonly member: Member }) {
 export function PrChip({ member, none }: { readonly member: Member; readonly none?: boolean }) {
   if (member.pr === undefined)
     return none === true ? (
-      <span className="fy-pk-chip" data-tone="neutral">
-        no PR
+      <span aria-label="no PR" className="fy-pk-nopr" role="img" title="no PR">
+        —
       </span>
     ) : null;
   const chip = prChip(member.pr);
