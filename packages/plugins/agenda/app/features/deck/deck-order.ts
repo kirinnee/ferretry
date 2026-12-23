@@ -18,17 +18,25 @@ export const deckOrder = <Row extends Orderable>(rows: readonly Row[]): readonly
 /** The ids the deck holds when it opens. */
 export const openDeck = (rows: readonly Orderable[]): readonly AskRow['id'][] => deckOrder(rows).map(row => row.id);
 
-/** The deck's ids that are still open on the machine, in the deck's order: an answered or closed one is gone. */
+/**
+ * The deck's ids that are still open on the machine, in the deck's order: an answered or closed one is gone. `keep` names the ones
+ * this device itself just hid by answering (the card stays until the machine has the answer or refuses it), which is not the same
+ * as an item closed elsewhere.
+ */
 export const keepOpen = (
   deck: readonly AskRow['id'][],
   stillOpen: readonly Pick<AskRow, 'id'>[],
+  keep: ReadonlySet<string> = new Set(),
 ): readonly AskRow['id'][] => {
-  const open = new Set(stillOpen.map(row => row.id));
-  return deck.filter(id => open.has(id));
+  const open = new Set(stillOpen.map(row => row.id as string));
+  return deck.filter(id => open.has(id) || keep.has(id));
 };
 
 /** Rows that came after the deck opened (in the order the deck would take them): "All sorted" offers them. */
-export const arrivals = <Row extends Orderable>(opened: readonly string[], nowOpen: readonly Row[]): readonly Row[] => {
-  const known = new Set(opened);
+export const arrivals = <Row extends Orderable>(
+  opened: readonly AskRow['id'][],
+  nowOpen: readonly Row[],
+): readonly Row[] => {
+  const known = new Set<string>(opened);
   return deckOrder(nowOpen.filter(row => !known.has(row.id)));
 };

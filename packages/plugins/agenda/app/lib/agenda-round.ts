@@ -11,7 +11,7 @@ import { agendaCall, type AgendaCall, requestIdHeaders } from './agenda-call.ts'
 import { AGENDA_ANSWER, AGENDA_ONE } from './agenda-wire.ts';
 
 /** What the page draws of one agenda: the words and the current round's action. */
-export type AgendaRound = Pick<AgendaRead, 'id' | 'etag' | 'state' | 'action' | 'request'> & {
+export type AgendaRound = Pick<AgendaRead, 'id' | 'etag' | 'state' | 'action'> & {
   readonly answering?: true | undefined;
   readonly agenda: Pick<AgendaRead['agenda'], 'premise' | 'context' | 'whereWeAre' | 'links' | 'rounds'>;
 };
@@ -39,7 +39,7 @@ export const readAgendaRound = async (client: AgendaCall, id: string): Promise<A
 /** What the owner says to the current round: a pick, `got-it`, or `later` (the daemon sets the return time). */
 export type AgendaRoundReply =
   | { readonly type: 'got-it' }
-  | { readonly type: 'later' }
+  | { readonly type: 'later'; readonly until?: string }
   | { readonly type: 'choice'; readonly choice: string };
 
 /** The owner's reply to the current round; sent once under one request id per press. */
