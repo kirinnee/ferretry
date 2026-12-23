@@ -98,6 +98,7 @@ import type {
   ProfileProgram,
   TypeResult,
 } from './ports.ts';
+import { PASTE_TITLE } from './ports.ts';
 import { actionOriginsOf, bindingOf, mayRebind, replacedAsShown, sameSignIn } from './rebind.ts';
 import {
   codeCardKeys,
@@ -3474,8 +3475,6 @@ function auditDetail(request: InputRequest): InputAuditDetail {
     ...(request.source === undefined ? {} : { copy: request.source.name }),
   };
 }
-
-const PASTE_TITLE = 'Wants to paste a secure copy';
 
 /** Where a secret applies, as the card and the agenda say it: a machine save says so too. */
 function scopeWords(facts: Extract<InputTargetFacts, { readonly kind: 'secret' }>): string {
