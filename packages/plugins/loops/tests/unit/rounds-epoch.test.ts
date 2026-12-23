@@ -522,6 +522,43 @@ describe('the outbox: what is told, and when it is no longer worth telling', () 
     expect(r.fakes.notes.filter(note => note.includes('Rounds passed'))).toHaveLength(1); // the note is not doubled
   });
 
+  test('a lead that is NOT KNOWN YET (the records are still loading) keeps its run and its waiting delivery; once the roster is complete it is told once', async () => {
+    const r = await rig();
+    const reviewer = await toReviewing(r, HEAD_A);
+    r.fakes.checks = green(HEAD_A);
+    await review(r, reviewer, 1, HEAD_A, 'ready');
+    r.fakes.wakeRefusals = 1000;
+    await r.ticks(2); // passed; the wake is refused, the decision waits in the outbox
+    expect((await r.run())?.state).toBe('passed');
+    // a restart: the lead is not found, and the roster is not complete
+    r.fakes.leads.clear();
+    r.fakes.rosterComplete = false;
+    await r.ticks(3);
+    const waiting = (await r.ledger.outboxOf('F12')).find(row => row.kind === 'pass');
+    expect(waiting?.voided).toBeNull();
+    expect(waiting?.done).toBe(false);
+    expect(toLead(r)).toEqual([]);
+    // the records are loaded and the lead is there: the same delivery goes
+    r.fakes.leads.add('fy-lead');
+    r.fakes.rosterComplete = true;
+    r.fakes.wakeRefusals = 0;
+    await r.ticks(2);
+    expect((await r.ledger.outboxOf('F12')).find(row => row.kind === 'pass')?.done).toBe(true);
+  });
+
+  test('a run whose lead is not known yet is neither stopped nor stepped; once the lead is known it goes on', async () => {
+    const r = await rig();
+    await r.ticks(1);
+    r.fakes.leads.clear();
+    r.fakes.rosterComplete = false;
+    await r.ticks(3);
+    expect((await r.run())?.state).toBe('active');
+    r.fakes.leads.add('fy-lead');
+    r.fakes.rosterComplete = true;
+    await r.ticks(1);
+    expect((await r.run())?.state).toBe('active');
+  });
+
   test('a wake to a reviewer that has ended is voided, and a delivery that throws is warned about and retried', async () => {
     const r = await rig();
     const reviewer = await toReviewing(r, HEAD_A);

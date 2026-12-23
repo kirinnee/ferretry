@@ -79,6 +79,8 @@ export interface RoundBoard {
         readonly lastReason?: string | undefined;
         /** Who wrote that move or drop: only a person's words are "his words". */
         readonly lastBy?: MovedBy | undefined;
+        /** The task's owner ferret, when its owner is a ferret. */
+        readonly owner?: string | undefined;
         readonly hold: { readonly ask: string; readonly words: string } | undefined;
       }
     | undefined
@@ -110,9 +112,10 @@ export interface RoundFerrets {
   standing(ferret: string): Promise<RoleStanding>;
   /** Asks a live role to stop (polite). Never kills. */
   stop(ferret: string, reason: string): Promise<void>;
-  /** Whether the lead is a live or resumable ferret that exists: a run for a lead that is gone is stopped. */
-  leadExists(lead: string): Promise<boolean>;
-  /** The same question for anything that STOPS, TELLS or CLOSES because a lead is gone: not found while the records load is `unknown`, not gone. */
+  /**
+   * Whether the lead is there. Anything that STOPS, DROPS, TELLS or CLOSES because a lead is gone asks this: only `gone` (not found
+   * in a COMPLETE roster) may; `unknown` (the records are still loading, or one cannot be read) waits for the next tick.
+   */
   leadStanding(lead: string): Promise<LeadStanding>;
 }
 

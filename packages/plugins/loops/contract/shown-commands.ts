@@ -16,6 +16,29 @@ export const SHOWN_COMMANDS = {
   taskStageWork: (task: string) => `fy task stage ${task} work`,
   taskDrop: (task: string) => `fy task drop ${task} --reason "<why>"`,
   taskSupersede: (task: string) => `fy task supersede ${task} --words "<what changed>"`,
+  roundRule: (task: string) => `fy round rule ${task} <issue> --reason "<why>"`,
+  loopHalt: () => 'fy loop halt --clear',
 } as const;
 
 export type ShownCommand = keyof typeof SHOWN_COMMANDS;
+
+/**
+ * WHO each shown command is FOR, and so who the integration test types it as: `owner` = the person at the machine (the admin token, no
+ * session id); `lead` = a ferret that leads (the admin token naming its session); `holder` = the ferret that holds the task; `owner-ferret`
+ * = the ferret that OWNS the task (a different one from the holder), whom the Board lets change a spec. A text shows a command only to the
+ * one it is for: `watchApprove` is typed by the owner himself; after New spec the task's owner ferret is told `taskSupersede`.
+ */
+export type ShownFor = 'owner' | 'lead' | 'holder' | 'owner-ferret';
+export const SHOWN_FOR = {
+  watchStart: 'lead',
+  watchShow: 'lead',
+  watchApprove: 'owner',
+  watchStop: 'owner',
+  roundShow: 'lead',
+  roundStart: 'holder',
+  roundRule: 'lead',
+  taskStageWork: 'owner',
+  taskDrop: 'owner',
+  taskSupersede: 'owner-ferret',
+  loopHalt: 'owner',
+} as const satisfies Record<ShownCommand, ShownFor>;
