@@ -80,7 +80,7 @@ import type {
   FerretNames,
   FerretParents,
 } from './ports.ts';
-import { heldInNewIn, type NewHold, withQuickTree } from '../work/triage-first.ts';
+import { heldInNewIn, type NewHold } from '../work/triage-first.ts';
 import { githubUpdated, prUpdateRequestName } from '../work/github-moves.ts';
 import type { PrBatch, PrUpdate, PrUpdateOutcome } from './pr-cache.ts';
 import { countsOf, inScope, pageOf, passesFilters } from './query.ts';
@@ -1062,11 +1062,7 @@ export class BoardService {
     named: readonly TaskId[] = [],
     openBoard = true,
   ) {
-    const index = await withQuickTree(
-      await workingIndex(this.ports.store, this.requireMachine(), task.id, named, openBoard),
-      task,
-      this.ports.store,
-    );
+    const index = await workingIndex(this.ports.store, this.requireMachine(), task.id, named, openBoard);
     const standing = await this.standing(caller, task);
     const handsDown =
       assignee !== undefined &&

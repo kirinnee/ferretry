@@ -137,40 +137,6 @@ describe('WorkController.triage', () => {
     should(output.lines[0]).not.containEql('next: spec');
   });
 
-  it('should name the holder when a new triage sent his quick ask back to New (it has grown)', async () => {
-    // Arrange
-    const { gateway, output, work } = controller();
-    const base = boardTask({ id: 'F7', assignee: 'helper' });
-    gateway.answer = {
-      ...taskResponse({
-        ...base,
-        work: { kind: 'make', stage: 'triage' },
-        history: [
-          ...base.history,
-          {
-            seq: 2,
-            at: base.createdAt,
-            actor: { kind: 'daemon' },
-            type: 'staged',
-            from: 'work',
-            to: 'triage',
-            reason: 'this has grown',
-            lane: 'new',
-          },
-        ],
-      }),
-      made: [],
-      route: 'spec',
-    };
-
-    // Act
-    await work.triage('F7', { ...FLAGS, size: 'medium' });
-
-    // Assert
-    should(output.lines[0]).containEql('it has grown, so it is back in New');
-    should(output.lines[0]).containEql('helper holds it and was told to stop');
-  });
-
   it('should default what the flags leave out: no performance, absolute mode, no discovery, not an emergency', async () => {
     // Arrange
     const { gateway, work } = controller();

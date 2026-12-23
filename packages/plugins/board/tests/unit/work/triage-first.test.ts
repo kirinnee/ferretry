@@ -9,11 +9,9 @@ import {
   chainOf,
   heldInNew,
   heldInNewIn,
-  saysTiny,
   tinyAskPromotion,
   triageFirstSentence,
 } from '../../../daemon/lib/work/triage-first.ts';
-import { doneSignalled } from '../../../daemon/lib/work/recorded-done.ts';
 import { AGENT_ASK, boardTask, MACHINE, NOW } from '../../support/board.ts';
 import { TOPIC, workWorld } from '../../support/work.ts';
 import manifest from '../../../manifest.ts';
@@ -192,87 +190,6 @@ describe('tasks already at work before the update keep going', () => {
   });
 });
 
-describe('his tiny ask that grows is stopped', () => {
-  /** His ask, quick and at work as a TRIAGE left it (the history has the triage), held by `lead`. */
-  const quickAsk = (over: Partial<Task> = {}): Task => {
-    const base = boardTask({ id: 'F1' });
-    return his({
-      assignee: 'lead',
-      work: { kind: 'make', stage: 'work', triage: triage({ size: 'tiny', quick: true }) },
-      history: [
-        ...base.history,
-        {
-          seq: 2,
-          at: NOW,
-          actor: { kind: 'daemon' },
-          type: 'triaged',
-          kind: 'make',
-          size: 'tiny',
-          risk: 'low',
-          route: 'spec',
-          made: [],
-          lane: 'new',
-        },
-      ],
-      ...over,
-    });
-  };
-  const child = (id: string, over: Partial<Task> = {}): Task =>
-    boardTask({ id, ask: AGENT_ASK, parent: { id: 'F1' }, ...over });
-
-  it('should let the first task under it start as quick, and hold the second ("this has grown")', async () => {
-    const world = workWorld([quickAsk(), child('F2'), child('F3')]);
-
-    expect((await world.work.quickStart('F2' as TaskId, HELPER))?.work.stage).toBe('work');
-    expect(await world.work.quickStart('F3' as TaskId, HELPER)).toBeNull();
-    expect(stored(world, 'F3' as TaskId).work.stage).toBe('triage');
-  });
-
-  it('should read a task that already runs under it as the first one', async () => {
-    const running = child('F2', { work: { kind: 'make', stage: 'work', triage: triage({ quick: true }) } });
-    const world = workWorld([quickAsk(), running, child('F3')]);
-
-    expect(await world.work.quickStart('F3' as TaskId, HELPER)).toBeNull();
-  });
-
-  it('should send his quick ask back to triage on a new triage that no longer says tiny, with no quick mark', async () => {
-    const world = workWorld([quickAsk()]);
-
-    await world.work.triage(F1, { triage: triage({ size: 'small' }) }, OWNER);
-
-    const task = stored(world, F1);
-    expect(task.work.stage).toBe('triage');
-    expect(task.work.triage?.quick).not.toBe(true);
-    expect(task.history.at(-1)).toMatchObject({ type: 'staged', from: 'work', to: 'triage' });
-  });
-
-  it('should send it back on a money tag too: a tag the new triage stores is the one the Board can see', async () => {
-    const world = workWorld([quickAsk()]);
-
-    await world.work.triage(F1, { triage: tiny({ risk: { level: 'low', tags: ['money'] } }) }, OWNER);
-
-    expect(stored(world, F1).work.stage).toBe('triage');
-  });
-
-  it('should keep it at work, quick, on a new triage that still says tiny, low risk and clear', async () => {
-    const world = workWorld([quickAsk()]);
-
-    await world.work.triage(F1, { triage: tiny() }, OWNER);
-
-    expect(stored(world, F1).work.stage).toBe('work');
-    expect(stored(world, F1).work.triage?.quick).toBe(true);
-    expect(stored(world, F1).history.at(-1)?.type).toBe('triaged');
-  });
-
-  it('should allow the new triage even though a task already runs under it', async () => {
-    const world = workWorld([quickAsk(), child('F2', { work: { kind: 'make', stage: 'work' } })]);
-
-    await world.work.triage(F1, { triage: triage({ size: 'medium' }) }, OWNER);
-
-    expect(stored(world, F1).work.stage).toBe('triage');
-  });
-});
-
 describe('the paths round the rule are closed', () => {
   it('should hold his ask put UNDER an agent’s task: the task itself counts, not only the top', async () => {
     const world = workWorld([boardTask({ id: 'F9', ask: AGENT_ASK }), his({ parent: { id: 'F9' } })]);
@@ -325,29 +242,6 @@ describe('his quick ask finishes by its done, whatever its kind', () => {
   });
 });
 
-describe('his asks at work before the update are left alone', () => {
-  /** His ask at work on the quick mark a quick START wrote (no triage event), as every ask of his at work is today, a big one too. */
-  const inFlight = (): Task =>
-    his({ assignee: 'lead', work: { kind: 'make', stage: 'work', triage: triage({ size: 'tiny', quick: true }) } });
-  const child = (id: string, over: Partial<Task> = {}): Task =>
-    boardTask({ id, ask: AGENT_ASK, parent: { id: 'F1' }, ...over });
-
-  it('should start the next task under it even with one running: no "has grown" for work in flight', async () => {
-    const running = child('F2', { work: { kind: 'make', stage: 'work', triage: triage({ quick: true }) } });
-    const world = workWorld([inFlight(), running, child('F3')]);
-
-    expect((await world.work.quickStart('F3' as TaskId, HELPER))?.work.stage).toBe('work');
-  });
-
-  it('should never send it back to New on a new triage, whatever its size', async () => {
-    const world = workWorld([inFlight()]);
-
-    await world.work.triage(F1, { triage: triage({ size: 'large' }) }, OWNER).catch(() => undefined);
-
-    expect(stored(world, F1).work.stage).toBe('work');
-  });
-});
-
 describe('the one answer: is this task still in New, why, who does what', () => {
   const ask = (over: Partial<Task> = {}): Task => his(over);
   const answer = (task: Task, others: readonly Task[] = []) => {
@@ -368,7 +262,12 @@ describe('the one answer: is this task still in New, why, who does what', () => 
     expect(answer(child, [ask()])).toMatchObject({ kind: 'triage', sentence: expect.stringContaining('&F1') });
   });
 
-  it('should say "needs its spec and his yes" for his ask triaged small and still in New', () => {
+  it('should say nothing for a task in discovery, spec or plans, even under his ask: it is not in New', () => {
+    for (const stage of ['discovery', 'spec', 'plans'] as const)
+      expect(answer(ask({ work: { kind: 'make', stage, triage: triage({ size: 'small' }) } }))).toBeUndefined();
+  });
+
+  it('should say "needs its spec" for his ask triaged small and still in New', () => {
     const task = ask({ work: { kind: 'make', stage: 'triage', triage: triage({ size: 'small' }) } });
 
     expect(answer(task)).toMatchObject({ kind: 'spec', sentence: expect.stringContaining('needs its spec') });
@@ -392,97 +291,6 @@ describe('the one answer: is this task still in New, why, who does what', () => 
   });
 });
 
-describe('a done said while his ask is in New is kept and counts at the promotion', () => {
-  it('should keep the done on his untriaged ask and finish the task when its triage says tiny', async () => {
-    const world = workWorld([his({ assignee: 'lead' })]);
-    const task = stored(world, F1);
-    const kept = doneSignalled(
-      task,
-      { now: NOW, actor: { kind: 'daemon' }, index: new BoardIndex([task], MACHINE) },
-      true,
-    );
-    expect(kept.work.doneSignalledAt).toBe(NOW);
-    expect(kept.work.stage).toBe('triage');
-    world.store.cards.set(F1, kept);
-
-    await world.work.triage(F1, { triage: tiny() }, OWNER);
-
-    expect(stored(world, F1).work.stage).toBe('done');
-  });
-});
-
-describe('his quick ask grown or promoted: who is told and what starts', () => {
-  const quickAskOf = (over: Partial<Task> = {}): Task => {
-    const base = boardTask({ id: 'F1' });
-    return his({
-      assignee: 'helper',
-      work: { kind: 'make', stage: 'work', triage: triage({ size: 'tiny', quick: true }) },
-      history: [
-        ...base.history,
-        {
-          seq: 2,
-          at: NOW,
-          actor: { kind: 'daemon' },
-          type: 'triaged',
-          kind: 'make',
-          size: 'tiny',
-          risk: 'low',
-          route: 'spec',
-          made: [],
-          lane: 'new',
-        },
-      ],
-      ...over,
-    });
-  };
-
-  it('should tell the holder to stop when its triage says it has grown', async () => {
-    const told: string[] = [];
-    const world = workWorld([quickAskOf()], { grown: async (task, holder) => void told.push(`${holder}:${task.id}`) });
-
-    await world.work.triage(F1, { triage: triage({ size: 'medium' }) }, OWNER);
-
-    expect(stored(world, F1).work.stage).toBe('triage');
-    expect(told).toEqual(['helper:F1']);
-  });
-
-  it('should keep it at work, with no untrue "grown" move, when a still-tiny triage finds it waits on something', async () => {
-    const blocker = boardTask({ id: 'F2', work: { kind: 'make', stage: 'work' } });
-    const told: string[] = [];
-    const world = workWorld([blocker, quickAskOf({ dependsOn: [{ task: { id: 'F2' }, until: 'build-after' }] })], {
-      grown: async (_task, holder) => void told.push(holder),
-    });
-
-    await world.work.triage(F1, { triage: tiny() }, OWNER);
-
-    expect(stored(world, F1).work.stage).toBe('work');
-    expect(stored(world, F1).history.at(-1)?.type).not.toBe('staged');
-    expect(told).toEqual([]);
-  });
-
-  it('should start the task a helper holds under his untriaged ask once the ask is triaged tiny', async () => {
-    const world = workWorld([
-      his({ assignee: 'lead' }),
-      boardTask({ id: 'F2', ask: AGENT_ASK, parent: { id: 'F1' }, assignee: 'helper' }),
-    ]);
-    expect(stored(world, 'F2' as TaskId).work.stage).toBe('triage');
-
-    await world.work.triage(F1, { triage: tiny() }, OWNER);
-
-    expect(stored(world, 'F2' as TaskId).work.stage).toBe('work');
-  });
-
-  it('should say yes to a still-tiny record and no to a small one', () => {
-    const held = his({ assignee: 'lead' });
-    const small = triagedWork(held, tiny({ size: 'small' }), { hasChildren: false });
-    const yes = triagedWork(held, tiny(), { hasChildren: false });
-    if (!small.ok || !yes.ok) throw new Error('refused');
-
-    expect(saysTiny(yes.value)).toBe(true);
-    expect(saysTiny(small.value)).toBe(false);
-  });
-});
-
 describe('every command a sentence names exists', () => {
   const verbs = manifest.actions.cli;
   const flagsOf = (verb: string): string[] =>
@@ -501,5 +309,47 @@ describe('every command a sentence names exists', () => {
 
   it('should name `fy task focus` as a verb that exists', () => {
     expect(verbs.some(each => each.verb === 'task focus')).toBe(true);
+  });
+});
+
+describe('the tasks a helper holds under his ask start after every triage of it', () => {
+  const held = (): Task[] => [
+    his({ assignee: 'lead' }),
+    boardTask({ id: 'F2', ask: AGENT_ASK, parent: { id: 'F1' }, assignee: 'helper' }),
+  ];
+
+  it.each([
+    ['tiny', tiny()],
+    ['small', tiny({ size: 'small' })],
+    ['medium', tiny({ size: 'medium' })],
+  ])('should start the held task once the ask is triaged %s', async (_name, record) => {
+    const world = workWorld(held());
+    expect(stored(world, 'F2' as TaskId).work.stage).toBe('triage');
+
+    await world.work.triage(F1, { triage: record }, OWNER);
+
+    expect(stored(world, 'F2' as TaskId).work.stage).toBe('work');
+  });
+
+  it('should start it even when the tiny ask waits on another task and stays in New', async () => {
+    const blocker = boardTask({ id: 'F3', work: { kind: 'make', stage: 'work' } });
+    const world = workWorld([
+      blocker,
+      his({ assignee: 'lead', dependsOn: [{ task: { id: 'F3' }, until: 'build-after' }] }),
+      boardTask({ id: 'F2', ask: AGENT_ASK, parent: { id: 'F1' }, assignee: 'helper' }),
+    ]);
+
+    await world.work.triage(F1, { triage: tiny() }, OWNER);
+
+    expect(stored(world, F1).work.stage).toBe('triage');
+    expect(stored(world, 'F2' as TaskId).work.stage).toBe('work');
+  });
+
+  it('should leave a task nobody holds alone: it is not waiting for a ferret', async () => {
+    const world = workWorld([his({ assignee: 'lead' }), boardTask({ id: 'F2', ask: AGENT_ASK, parent: { id: 'F1' } })]);
+
+    await world.work.triage(F1, { triage: tiny() }, OWNER);
+
+    expect(stored(world, 'F2' as TaskId).work.stage).toBe('triage');
   });
 });

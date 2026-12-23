@@ -18,7 +18,6 @@ import { type TaskContext, withEvent } from '../board/task-actions.ts';
 import { waitingOn } from './dependencies.ts';
 import type { WorkHost } from './stage-service.ts';
 import { quickDoneRecorded, quickFinish, quickRecordDone } from './quick-path.ts';
-import { chainOf, heldInNew } from './triage-first.ts';
 
 /** What the finishing of a quick task's done needs of its write: the clock and the actor, as the board's own events take them. */
 type DoneContext = Pick<TaskContext, 'now' | 'actor' | 'index'>;
@@ -29,16 +28,7 @@ type DoneContext = Pick<TaskContext, 'now' | 'actor' | 'index'>;
  */
 export const doneSignalled = (noted: Task, context: DoneContext, watching: boolean): Task => {
   const waiting = blockedBy(noted, context.index).map(ref => ({ ref }));
-  // His ask nobody triaged (or a task held under it) is still in New: the done is KEPT, and the promotion that sends it to work finishes it.
-  const hold = heldInNew(
-    noted,
-    chainOf(noted, id => context.index.get({ id })),
-  );
-  const kept =
-    hold !== undefined && hold.kind !== 'spec' && noted.work.doneSignalledAt === undefined
-      ? { ...noted.work, doneSignalledAt: context.now }
-      : null;
-  const recorded = kept ?? quickRecordDone(noted, context.now, watching, waiting);
+  const recorded = quickRecordDone(noted, context.now, watching, waiting);
   let finished = recorded === null ? noted : { ...noted, work: recorded };
   for (const step of quickFinish(noted, context.now, watching, waiting) ?? [])
     finished = withEvent(

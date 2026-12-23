@@ -40,7 +40,6 @@ import { taskCategory } from './graph.ts';
 import type { BoardDiagnostics, ProjectBoards, ProjectAdopter, FerretFocus } from './ports.ts';
 import type { BoardService, TaskHolders, SignalDoneOutcome } from './service.ts';
 import { clip } from './signal-done.ts';
-import { topNeedsTriage, triageFirstSentence } from '../work/triage-first.ts';
 
 /** The longest ask a task keeps; a longer brief is cut, and the brief field says so. */
 const MAX_ASK_LENGTH = MAX_TASK_BRIEF_LENGTH;
@@ -508,28 +507,16 @@ export class FerretTasks {
   }
 
   /**
-   * Why a `fy new` by `lead` must wait: the task the lead is anchored on is, or hangs under, the owner's own ask that stands in New and
-   * nobody triaged. The sentence names the triage command and the way for other work. `undefined` when it may go on (no anchor, a
-   * triaged ask, an agent's task).
+   * Why a `fy new` by `lead` must wait: the task the lead is anchored on is itself still in New under the owner's own ask that nobody
+   * triaged. The sentence names the triage command and the way for other work. `undefined` when it may go on (no anchor, an anchor at
+   * work or past it, a triaged ask, an agent's task).
    */
   async newUnderRefusal(lead: string): Promise<string | undefined> {
     const anchor = await this.ports.focus.anchorOf(lead);
-    const asked = anchor === null ? undefined : (await this.chainOfRef(anchor)).find(each => topNeedsTriage(each));
-    return asked === undefined
+    const held = anchor === null ? undefined : await this.ports.board.heldInNew(anchor.id);
+    return held?.kind !== 'triage'
       ? undefined
-      : `${triageFirstSentence(asked)} Work that is not part of it goes under another task of yours: \`${this.ports.bin} new --task <other task>\`, or \`${this.ports.bin} task focus <other task>\` first and then \`${this.ports.bin} new\`.`;
-  }
-
-  /** The task `ref` and every task above it, the top task last; empty when it cannot be read. */
-  private async chainOfRef(ref: TaskRef): Promise<readonly Task[]> {
-    const read = async (id: TaskId): Promise<Task | undefined> =>
-      (await this.ports.board.snapshotOf([id])).cards.find(each => each.id === id);
-    const chain: Task[] = [];
-    for (let current = await read(ref.id); current !== undefined && chain.length < 64; ) {
-      chain.push(current);
-      current = current.parent === null ? undefined : await read(current.parent.id);
-    }
-    return chain;
+      : `${held.sentence} Work that is not part of it goes under another task of yours: \`${this.ports.bin} new --task <other task>\`, or \`${this.ports.bin} task focus <other task>\` first and then \`${this.ports.bin} new\`.`;
   }
 
   /** What a start says of a task that stays in New (the one answer {@link BoardService.heldInNew} gives), else `undefined`. */
@@ -548,8 +535,8 @@ export class FerretTasks {
       const to = task.owner === ferret ? ferret : task.owner;
       await this.ports.tell(
         to,
-        `${formatTaskRef(task)} is still in New, so ${ferret}'s done moves nothing${held.kind === 'spec' ? '' : ' yet (it is kept)'}. ${held.sentence}`,
-        `still-new-${task.id}`,
+        `${formatTaskRef(task)} is still in New, so ${ferret}'s done moves nothing${held.kind === 'spec' ? '' : ' yet'}. ${held.sentence}${held.kind === 'triage' ? ` Then say done again (\`${this.ports.bin} signal done\`): until it is triaged the done is not kept.` : ''}`,
+        `still-new-${task.id}-${held.kind}`,
       );
     } catch (error) {
       this.ports.diagnostics.warn(`could not say that ${formatTaskRef(task)} is still in New: ${said(error)}`);

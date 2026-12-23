@@ -176,14 +176,6 @@ export class WorkController {
         `${formatTaskRef(response.card)} triaged — tiny, low risk and clear: it is at work (lane ${response.card.lane}), no spec; hand it on${made}.`,
       );
     }
-    // His quick ask that went back to New (it has grown): its holder was told to stop, and the lead reads who that is.
-    const last = response.card.history[response.card.history.length - 1];
-    if (last?.type === 'staged' && last.from === 'work' && last.to === 'triage') {
-      const holder = response.card.assignee;
-      return this.deps.output.success(
-        `${formatTaskRef(response.card)} triaged — it has grown, so it is back in New: next: spec and the owner's yes${made}.${holder === null ? '' : ` ${holder} holds it and was told to stop.`}`,
-      );
-    }
     this.deps.output.success(
       `${formatTaskRef(response.card)} triaged — next: ${response.route ?? 'spec'}${made}. Move it with \`${this.deps.binary} task stage ${formatTaskRef(response.card)} <stage>\``,
     );

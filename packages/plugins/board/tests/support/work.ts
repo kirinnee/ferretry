@@ -54,8 +54,6 @@ export const workWorld = (
     readonly standingTopics?: boolean | 'throws' | 'raced';
     /** What a pause does (E6's hook); absent: none. */
     readonly pause?: (ids: readonly TaskId[]) => Promise<void>;
-    /** What the Work service does when his quick ask went back to New while a ferret holds it (the holder is told). */
-    readonly grown?: (task: Task, holder: string) => Promise<void>;
   } = {},
 ) => {
   const store = new MemoryBoardStore(tasks);
@@ -146,7 +144,7 @@ export const workWorld = (
     options.pause === undefined ? {} : { pause: options.pause },
   );
   // As the daemon wires it: work starting on a topic asks the topic's word once, whichever way the task got there.
-  const work = new WorkService(workPorts, board, (task, caller) => spec.topicWord(task, caller), options.grown);
+  const work = new WorkService(workPorts, board, (task, caller) => spec.topicWord(task, caller));
   return { store, ports, board, work, prove, rounds, spec, raised };
 };
 
