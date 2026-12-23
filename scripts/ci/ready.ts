@@ -137,7 +137,8 @@ const reusedPart = (id: string, title: string, minutesAgo: number): Part => {
   return {
     id,
     title,
-    start: 'beside',
+    // Runs nothing, so it starts at once: it must not wait in the queue that starts one part every look (that would hold SIT back).
+    start: 'now',
     command: ['bash', '-c', `echo "✅ ${words}"`],
     mustSay: /✅ reused: quick gates/u,
     note: words,
@@ -206,12 +207,14 @@ export const packageOf = (file: string): string | undefined =>
   /^(packages\/(?:core|plugins)\/[^/]+|packages\/[^/]+)\//u.exec(file)?.[1];
 
 /**
- * For a "green only alone" line of the preflight: is a test of it in a file this change touches, or in a package it touches? That is the
- * one case where "load, not the change" may be wrong (a race or a tight limit the change brought in shows only under load), so the table says
- * "in your change, look at it". `undefined` when it is neither (or the diff could not be read).
+ * For a "green only alone" line of the preflight: is a test of it in a file this change touches, or in a package it touches? Those are the cases
+ * this mark can SEE where "load, not the change" may be wrong (a race or a tight limit the change brought in shows only under load), so the table
+ * says "in your change, look at it". It does not see a change in a package the test only USES, nor one under scripts/: no mark there is not proof
+ * that it was load. A diff that could not be read says so, so that nobody reads the missing mark as "not yours".
  */
+export const UNREADABLE_DIFF = 'the diff could not be read: look at it yourself';
 export const lookAtIt = (line: string, changed: readonly string[] | undefined): string | undefined => {
-  if (changed === undefined) return undefined;
+  if (changed === undefined) return UNREADABLE_DIFF;
   const files = [...line.matchAll(/(\S+) › /gu)].map(match => match[1] ?? '');
   const touched = new Set(changed.map(packageOf).filter((p): p is string => p !== undefined));
   if (files.some(file => changed.includes(file))) return 'in your change (this file changed), look at it';
@@ -628,7 +631,7 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
     };
   };
 
-  const first = parts.find(part => part.start === 'now');
+  const first = parts.find(part => part.start === 'now' && part.reused !== true);
   if (options.serial === true) {
     // One after the other, in the order of the table: the way the check was run before this script. The maximum load is read here too.
     const sampler = setInterval(sample, options.lookMs);
@@ -649,6 +652,8 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
   sample();
   const early = hasRoom(options.load(), options.cores) ? lead : [];
   for (const part of early) launch(part, undefined);
+  // A reused part runs nothing: it starts at once, whatever the load, and holds nothing back.
+  for (const part of parts) if (part.reused === true && part.command !== undefined) launch(part, undefined);
   if (early.length > 0 && first !== undefined) await Bun.sleep(options.firstGapMs ?? 3000);
   if (first !== undefined) launch(first, undefined);
   let sawFull = false;
@@ -714,7 +719,8 @@ export const reuseNow = (env: Readonly<Record<string, string | undefined>> = pro
   const head = sh(['git', 'rev-parse', 'HEAD'])?.trim();
   const tree = sh(['git', 'rev-parse', 'HEAD^{tree}'])?.trim();
   const gitDir = sh(['git', 'rev-parse', '--absolute-git-dir'])?.trim();
-  const status = sh(['git', 'status', '--porcelain']);
+  // --untracked-files=all: a repository whose config says status.showUntrackedFiles=no must not hide a new file.
+  const status = sh(['git', 'status', '--porcelain', '--untracked-files=all']);
   if (head === undefined || tree === undefined || gitDir === undefined || status === undefined)
     return { reuse: false, why: 'git could not be read' };
   let file: string | undefined;
@@ -795,7 +801,7 @@ const main = async (): Promise<number> => {
       ? `${run.verdict.last} (${[
           run.notJudged.length > 0 ? `${String(run.notJudged.length)} not judged` : '',
           run.greenAlone.length > 0 ? `${String(run.greenAlone.length)} group(s) green only alone` : '',
-          look > 0 ? `${String(look)} of them in your change, look at it` : '',
+          look > 0 ? `${String(look)} of them to look at (in your change, or the diff could not be read)` : '',
           reused.length > 0 ? `${reused.join(' + ')} reused from the quick gates` : '',
         ]
           .filter(word => word !== '')

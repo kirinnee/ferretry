@@ -564,8 +564,8 @@ describe('"green only alone" in your own change says so', () => {
     expect(lookAtIt(line, ['packages/plugins/warden/daemon/a.ts', 'scripts/ci/ready.ts'])).toBeUndefined();
   });
 
-  test('a diff that could not be read says nothing (it never claims a test is yours)', () => {
-    expect(lookAtIt(line, undefined)).toBeUndefined();
+  test('a diff that could not be read says so: the missing mark is not read as "not yours"', () => {
+    expect(lookAtIt(line, undefined)).toBe('the diff could not be read: look at it yourself');
   });
 
   test('every case of a line with several is looked at', () => {
@@ -641,10 +641,15 @@ describe('tsc and both knips the quick gates just passed are not run again', () 
 
   test('THE PLANT: a change after the proof was written makes the checkout dirty, so reuse is refused and the part runs and goes RED', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'ready-reuse-'));
+    // No GIT_* variable may reach these calls: a run started from a git hook has GIT_DIR / GIT_INDEX_FILE set, and the commit would go to the REAL repo.
+    const clean = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
     const git = (...args: string[]): string => {
-      const done = Bun.spawnSync(['git', '-C', dir, ...args], { stdout: 'pipe', stderr: 'pipe' });
+      const done = Bun.spawnSync(['git', '-C', dir, ...args], { stdout: 'pipe', stderr: 'pipe', env: clean });
       return done.stdout.toString().trim();
     };
+    const gitVars = Object.keys(process.env).filter(key => key.startsWith('GIT_'));
+    const saved = Object.fromEntries(gitVars.map(key => [key, process.env[key]]));
+    for (const key of gitVars) delete process.env[key];
     git('init', '-q');
     git('config', 'user.email', 'r@example.test');
     git('config', 'user.name', 'r');
@@ -692,6 +697,67 @@ describe('tsc and both knips the quick gates just passed are not run again', () 
       expect(reuseNow({}).reuse).toBe(false);
     } finally {
       process.chdir(here);
+      for (const [key, value] of Object.entries(saved)) if (value !== undefined) process.env[key] = value;
     }
+  });
+
+  test('a repository that hides untracked files (status.showUntrackedFiles=no) cannot hide a new file from the check', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ready-reuse-untracked-'));
+    const clean = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+    const git = (...args: string[]): string =>
+      Bun.spawnSync(['git', '-C', dir, ...args], { stdout: 'pipe', stderr: 'pipe', env: clean })
+        .stdout.toString()
+        .trim();
+    const gitVars = Object.keys(process.env).filter(key => key.startsWith('GIT_'));
+    const saved = Object.fromEntries(gitVars.map(key => [key, process.env[key]]));
+    for (const key of gitVars) delete process.env[key];
+    git('init', '-q');
+    git('config', 'user.email', 'r@example.test');
+    git('config', 'user.name', 'r');
+    git('config', 'status.showUntrackedFiles', 'no');
+    writeFileSync(join(dir, 'bun.lock'), 'lock');
+    writeFileSync(join(dir, '.pre-commit-config.yaml'), 'hooks');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'one');
+    const sum = (text: string): string => createHash('sha256').update(text).digest('hex');
+    writeFileSync(
+      join(dir, '.git', 'quick-gates-green'),
+      `${git('rev-parse', 'HEAD')} ${git('rev-parse', 'HEAD^{tree}')} ${String(Math.floor(Date.now() / 1000) - 60)} typecheck,a-deadcode,a-deadcode-production bun.lock=${sum('lock')} hooks=${sum('hooks')}\n`,
+    );
+    const here = process.cwd();
+    process.chdir(dir);
+    try {
+      expect(reuseNow({}).reuse).toBe(true);
+      writeFileSync(join(dir, 'brand-new.ts'), 'export const x = 1;\n');
+      expect(reuseNow({}).reuse).toBe(false);
+    } finally {
+      process.chdir(here);
+      for (const [key, value] of Object.entries(saved)) if (value !== undefined) process.env[key] = value;
+    }
+  });
+
+  test('the reused parts start at once, even on a full server: they do not wait in the queue that starts one part every look', async () => {
+    const base = {
+      alone: ['typecheck'],
+      full: ['a-deadcode', 'a-deadcode-production'],
+      preflightArgs: [],
+      changed: [],
+      forceSit: false,
+    };
+    const reused = planParts({ ...base, reuse: { minutesAgo: 2 } }).filter(p => p.reused === true);
+    const started: string[] = [];
+    const parts: Part[] = [
+      part('preflight', 'sleep 1; echo "✅ READY: ok"', { mustSay: /✅ READY/u }),
+      ...reused,
+      part('sit', 'echo sit'),
+    ];
+    const ran = await runParts(parts, { ...rig(), load: () => 99, lookMs: 10_000, log: line => started.push(line) });
+    const sitSeconds = Number(/SIT\s+(\d+) s/u.exec(ran.verdict.table)?.[1] ?? '0');
+    expect(ran.verdict.ok).toBe(true);
+    // a full server (load 99 on 8 cores) holds a 'beside' part back; the reused ones are not held back: their table rows carry no "server full"
+    const rows = ran.verdict.table.split('\n').filter(row => row.includes('reused: quick gates'));
+    expect(rows).toHaveLength(2);
+    expect(rows.every(row => !row.includes('server full'))).toBe(true);
+    expect(sitSeconds).toBeGreaterThanOrEqual(0);
   });
 });
