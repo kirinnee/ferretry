@@ -10,6 +10,7 @@ import {
   type VerbInvocation,
 } from '@ferretry/kernel/manifest';
 import { LoopsEndpoints, type WatchRow } from '../../contract/index.ts';
+import { SHOWN_COMMANDS } from '../../contract/shown-commands.ts';
 
 const OK = 0;
 const USAGE = 2;
@@ -63,10 +64,18 @@ export const printable = (text: string): string =>
     char === '\t' ? char : `\\u{${(char.codePointAt(0) ?? 0).toString(16)}}`,
   );
 
+/** An approved watch whose folder cannot be read is approved but runs nothing; a pending one tells the command that answers it. */
+const statusOf = (row: WatchRow): string =>
+  row.approval === 'approved'
+    ? row.folder === undefined
+      ? 'approved, but the folder cannot be read now: nothing runs until it can'
+      : 'approved'
+    : `WAITING FOR THE OWNER: nothing runs until he approves it, or you type ${SHOWN_COMMANDS.watchApprove(row.task, row.digest)} for him`;
+
 function renderWatch(row: WatchRow): string {
   const s = row.stats;
   const lines = [
-    `${row.task}  ${row.state}  ${row.approval === 'approved' ? 'approved' : 'WAITING FOR THE OWNER: nothing runs until `fy watch approve`'}`,
+    `${row.task}  ${row.state}  ${statusOf(row)}`,
     `probe: ${row.spec.probe.kind}  ${printable(row.spec.probe.target)}  (every ${String(row.spec.everySec)} s, timeout ${String(row.spec.probe.timeoutSec)} s)`,
     `folder: ${row.folder === undefined ? 'cannot be read' : printable(row.folder)}`,
     `wakes: ${printable(row.spec.wake)} (${printable(row.lead)})   window: ${row.spec.window === 'forever' ? 'until stopped' : `until ${row.spec.window.until}`}   now: ${row.window.state}${row.window.canProve ? ' (can prove)' : ''}`,
