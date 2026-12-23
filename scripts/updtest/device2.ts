@@ -11,6 +11,8 @@ import { join } from 'node:path';
 import { U, URL, TREES, call, sha8, say, type TreeKey } from './lib.ts';
 
 const [cmd, which, originArg] = process.argv.slice(2);
+const APP_ORIGIN = process.env.UT_APP_ORIGIN ?? 'https://ferretry.pages.dev';
+const CLAIM = originArg ?? APP_ORIGIN;
 const tree = TREES[(which ?? 'fin-base') as TreeKey];
 const imp = async (path: string): Promise<any> => await import(join(tree, 'packages/app/src', path));
 const { WebCryptoRelayCrypto } = await imp('session/webcrypto.ts');
@@ -100,8 +102,8 @@ async function probe(): Promise<void> {
     say(`DEVICE the machine says testInstance=${JSON.stringify((h.body as { testInstance?: unknown })?.testInstance ?? null)} version=${JSON.stringify((h.body as { version?: unknown })?.version ?? null)}`);
     await show(t, 'ferrets', 'GET', '/v1/ferrets');
     await show(t, 'passkeys', 'GET', '/v1/passkeys');
-    await show(t, 'unlock options', 'POST', '/v1/unlock/options', {});
-    await show(t, 'registration options', 'POST', '/v1/passkeys/options', {});
+    await show(t, 'unlock options', 'POST', '/v1/unlock/options', { origin: CLAIM });
+    await show(t, 'registration options', 'POST', '/v1/passkeys/options', { origin: CLAIM });
     say('DEVICE-PROBE-DONE');
   } finally { t.close?.(); }
 }
@@ -109,10 +111,10 @@ async function probe(): Promise<void> {
 async function register(): Promise<void> {
   const t = await open();
   try {
-    const o = await show(t, 'registration options', 'POST', '/v1/passkeys/options', {});
+    const o = await show(t, 'registration options', 'POST', '/v1/passkeys/options', { origin: CLAIM });
     const opts = o.body as { challenge?: string; rp?: { id: string }; confirm?: unknown };
     if (o.status !== 200 || typeof opts?.challenge !== 'string' || typeof opts.rp?.id !== 'string') { say('DEVICE-REGISTER-REFUSED at the options step'); return; }
-    const origin = originArg ?? `https://${opts.rp.id}`;
+    const origin = CLAIM;
     const made = createCredential(opts.rp.id, opts.challenge, origin);
     const r = await show(t, `register (passkey made at ${origin}, rp ${opts.rp.id})`, 'POST', '/v1/passkeys', made.wire);
     if (r.status !== undefined && r.status < 300) { mkdirSync(join(U, 'device'), { recursive: true }); writeFileSync(passkeyFile, JSON.stringify(made.saved), { mode: 0o600 }); say('DEVICE-REGISTERED'); } else say('DEVICE-REGISTER-REFUSED');
@@ -124,7 +126,7 @@ async function unlock(): Promise<void> {
   try {
     if (!existsSync(passkeyFile)) throw new Error('no saved passkey');
     const saved = JSON.parse(readFileSync(passkeyFile, 'utf8')) as { credentialId: string; privateKey: string; counter: number; rpId: string; origin: string };
-    const o = await show(t, 'unlock options', 'POST', '/v1/unlock/options', {});
+    const o = await show(t, 'unlock options', 'POST', '/v1/unlock/options', { origin: CLAIM });
     const opts = o.body as { challenge?: string; rpId?: string; allowCredentials?: { id: string }[] };
     if (o.status !== 200 || typeof opts?.challenge !== 'string') { say('DEVICE-UNLOCK-REFUSED at the options step'); return; }
     const origin = originArg ?? saved.origin;

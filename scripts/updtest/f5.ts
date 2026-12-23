@@ -20,7 +20,7 @@ const show = (r: { code: number; out: string; err: string }): string => (r.out +
 const FYV = (cb: string) => (args: string[], input?: string) => { process.env.UT_CBIN = cb; return fy(TREE, args, input); };
 const useBuild = (cb: string): void => { process.env.UT_CBIN = cb; rmSync(join(BIN, 'fy'), { force: true }); symlinkSync(join(cb, 'fy'), join(BIN, 'fy')); };
 const device = (args: string[]): string => {
-  const r = run([process.execPath, join(HERE, 'device2.ts'), ...args, ...(args.length < 2 ? [TREE] : [])], { cwd: join(process.env.UT_TREES ?? '/home/kirin/updtest', `wt-${TREE}`), env: { ...envFor(), PATH: `${BIN}:/usr/bin:/bin:${process.execPath.replace(/\/bun$/, '')}`, UT_ROOT: U, UT_PORT: process.env.UT_PORT ?? '7457', UT_TREES: process.env.UT_TREES ?? '/home/kirin/updtest' }, timeoutMs: 120_000 });
+  const r = run([process.execPath, join(HERE, 'device2.ts'), ...args, ...(args.length < 2 ? [TREE] : [])], { cwd: join(process.env.UT_TREES ?? '/home/kirin/updtest', `wt-${TREE}`), env: { ...envFor(), PATH: `${BIN}:/usr/bin:/bin:${process.execPath.replace(/\/bun$/, '')}`, UT_ROOT: U, UT_PORT: process.env.UT_PORT ?? '7457', ...(process.env.UT_APP_ORIGIN === undefined ? {} : { UT_APP_ORIGIN: process.env.UT_APP_ORIGIN }), UT_TREES: process.env.UT_TREES ?? '/home/kirin/updtest' }, timeoutMs: 120_000 });
   return (r.out + r.err).split('\n').filter(l => l.trim() !== '' && !/^direnv|agent-env/.test(l)).map(l => '    ' + l.slice(0, 700)).join('\n');
 };
 
@@ -78,7 +78,7 @@ chmodSync(join(BIN, 'claude'), 0o755);
 const snap = async (fyv: (a: string[], i?: string) => ReturnType<typeof fy>): Promise<Record<string, string>> => {
   const s: Record<string, string> = {};
   const fl = await call('GET', '/v1/ferrets');
-  const list = ((fl.json as { ferrets?: { id: string; state?: string; name?: string }[] } | undefined)?.ferrets ?? []);
+  const fj = fl.json as unknown; const list = (Array.isArray(fj) ? fj : ((fj as { ferrets?: unknown[] } | undefined)?.ferrets ?? [])) as { id: string; state?: string; name?: string }[];
   s['ferrets'] = `${list.length}: ${list.map(f => `${f.name ?? f.id.slice(-6)}=${f.state ?? '?'}`).sort().join(' ')}`;
   for (const f of list) {
     const dir = join(HOME, 'state', 'claude-code', 'agent-homes', f.id, 'projects');
@@ -105,6 +105,7 @@ const secFlags = async (): Promise<string> => { const r = await call('GET', '/v1
 out(`\n############ PHASE A: the TEST build (preview: origin ferretry-v5.pages.dev, no passkey) on port ${process.env.UT_PORT}`);
 process.env.UT_PREVIEW = '1';
 useBuild(cbTest);
+process.env.UT_APP_ORIGIN = 'https://ferretry-v5.pages.dev';
 const up = await startDaemon('f5-test', TREE);
 if (!up.ready) { out(`TEST DAEMON DID NOT START: ${readFileSync(up.log, 'utf8').slice(-900).replace(/\s+/g, ' ')}`); process.exit(2); }
 const F = FYV(cbTest);
@@ -125,10 +126,10 @@ const TEXT = '- LSN-ONE: Always answer rivers questions with the word pelican-AL
 const g0 = await call('GET', '/v1/lessons/global');
 const put = await call('PUT', '/v1/lessons/global', { text: TEXT, etag: String((g0.json as { etag?: string } | undefined)?.etag ?? '') });
 out(`Global lessons PUT -> ${put.status}`);
-const term = F(['terminal', 'open', '--name', 'rehearsal', '--yes']);
+const term = F(['terminal', 'open', 'rehearsal', 'sleep 3000']);
 out(`terminal open -> ${term.code}: ${show(term).slice(0, 200)}`);
 if (term.code !== 0) out(`  (terminal verbs: ${show(F(['terminal', '--help'])).slice(0, 400)})`);
-out(`board/Work status: ${show(F(['board', 'status'])).slice(0, 140)}`);
+out(`Work on: ${show(F(['plugin', 'on', 'board', '--no-restart'])).slice(0, 160)}`);
 out(`\nPAIR a device under the TEST build:\n${device(['pair'])}`);
 const pairedAt = Date.now();
 const snapA = await snap(F);
@@ -146,6 +147,7 @@ await stopDaemon('SIGTERM');
 process.env.UT_PREVIEW = '0';
 delete process.env.UT_PREVIEW;
 useBuild(cbVar);
+process.env.UT_APP_ORIGIN = VARIANT === 'rc' ? 'https://ferretry-v5.pages.dev' : 'https://ferretry.pages.dev';
 const upB = await startDaemon('f5-var', TREE);
 out(`${VARIANT} daemon ready=${upB.ready} exited=${upB.exited} in ${upB.ms} ms`);
 if (!upB.ready) { out(`BOOT LOG TAIL: ${readFileSync(upB.log, 'utf8').slice(-1500).replace(/\s+/g, ' ')}`); }
@@ -172,7 +174,9 @@ else {
   out(`  host mints a pairing code (fy pair at the machine): ${show(V(['pair'])).replace(/[A-Z0-9]{4,}-[A-Z0-9]{4,}/g, '<code>').slice(0, 300)}`);
   out(`\nROW 2: the device MAKES a passkey (window reopened by the owner at the machine):\n${device(['register'])}`);
   out(`\nROW 2: the device UNLOCKS with it:\n${device(['unlock'])}`);
-  out(`\nROW 5-ish: the same passkey presented as if made at the OTHER address (preview address) :\n${device(['unlock', TREE, 'https://ferretry-v5.pages.dev'])}`);
+  const OTHER = VARIANT === 'rc' ? 'https://ferretry.pages.dev' : 'https://ferretry-v5.pages.dev';
+  out(`\nROW 5: the same passkey, but the page says it is at the OTHER address (${OTHER}):\n${device(['unlock', TREE, OTHER])}`);
+  out(`\nROW 5: a new passkey made at the OTHER address (${OTHER}) — asked of the machine:\n${device(['register', TREE, OTHER])}`);
   out(`\nROW 3: the busy ferret kept working through the change? model-server saw ${busyRounds} rounds of ${NR}; handed at +${busyHanded === 0 ? 'never' : Math.round((busyHanded - t0) / 1000)} s from the swap start`);
   for (let i = 0; i < 100 && busyRounds < Number(process.env.UT_PROBE_ROUND ?? '50') + 2; i++) await sleep(3000);
   out(`ROW 3: pane probe outputs the model got (first = before/at the swap, second = later; BIN/fy is the ${VARIANT} build now):`);
@@ -185,6 +189,7 @@ out(`\n############ PHASE C: THE WAY BACK: ${VARIANT} -> TEST on the same home`)
 await stopDaemon('SIGTERM');
 process.env.UT_PREVIEW = '1';
 useBuild(cbTest);
+process.env.UT_APP_ORIGIN = 'https://ferretry-v5.pages.dev';
 const upC = await startDaemon('f5-back', TREE);
 out(`TEST daemon again: ready=${upC.ready} exited=${upC.exited} in ${upC.ms} ms`);
 if (!upC.ready) out(`BOOT LOG TAIL: ${readFileSync(upC.log, 'utf8').slice(-1500).replace(/\s+/g, ' ')}`);
