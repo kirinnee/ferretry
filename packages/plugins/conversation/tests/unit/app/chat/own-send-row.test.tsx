@@ -100,7 +100,8 @@ const bubbleOf = (view: Mounted): HTMLElement =>
 const clock = pageClock();
 
 describe('the reader’s own send', () => {
-  it('cut out of a turn that went through a file, shows its own words and its own picture', async () => {
+  /** The owner's message as the last of a turn that went through a file, behind a ferret's. */
+  const cutFromFile = (attachmentIds: readonly string[]) => {
     const banner =
       '[message · action from ferret bea (session mv-2) — not from the owner] To reply: fy send bea "<reply>"';
     const pointer = queuedMessageInstruction('/s/channel/queued-lead.md');
@@ -115,7 +116,7 @@ describe('the reader’s own send', () => {
     });
     const own = record({
       message: ATTACHED,
-      attachmentIds: ['att_1'],
+      attachmentIds,
       senderKind: 'human',
       fate: 'delivered',
       path: undefined,
@@ -129,8 +130,12 @@ describe('the reader’s own send', () => {
       at,
       handoff: parseHandoffPointer(pointer) ?? undefined,
     } as const;
+    return placeLedgerRows([row], [own, lead], at + 1_000);
+  };
+
+  it('cut out of a turn that went through a file, shows its own words and its own picture', async () => {
     const handoffs = source();
-    const view = await mount(inSession(handoffs.value, placeLedgerRows([row], [own, lead], at + 1_000)));
+    const view = await mount(inSession(handoffs.value, cutFromFile(['att_1'])));
     const bubble = bubbleOf(view);
     expect(must(bubble.querySelector('.fy-handoff-text strong'), 'the bold word').textContent).toBe('Continue');
     expect(bubble.textContent).not.toContain('Attached files');
@@ -141,6 +146,13 @@ describe('the reader’s own send', () => {
     expect(must(view.container.querySelector('[data-peer="bea"]'), 'the ferret’s card').textContent).not.toContain(
       LONG,
     );
+    await view.unmount();
+  });
+
+  it('cut out of a turn that went through a file, keeps a file list it only quotes as words', async () => {
+    const view = await mount(inSession(source().value, cutFromFile([])));
+    expect(bubbleOf(view).textContent).toContain('onboarding.png (image/png)');
+    expect(bubbleOf(view).querySelector('.fy-handoff-chip, .fy-handoff-files, [data-tap-to-load]')).toBeNull();
     await view.unmount();
   });
 

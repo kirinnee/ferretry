@@ -256,7 +256,7 @@ function OwnSendRow({
           viaTurnFile={viaFile && (pointer === undefined || reading.state !== 'gone')}
         >
           {pointer === undefined && !travelling && draft !== undefined && source !== null ? (
-            <HandoffPart attachmentIds={record.attachmentIds} draft={draft} source={source} />
+            <HandoffPart attachmentIds={record.attachmentIds} draft={draft} source={source} text={entry.text} />
           ) : viaFile ? (
             <HandoffView
               draft={draft}
