@@ -145,7 +145,7 @@ test('a worker-rendered row pins before the next frame without waiting for resiz
 
 test('the message that replaces a live draft keeps its place on screen: the same row, never taken down and made again', async () => {
   const before: TranscriptEntry[] = [{ id: 'u1', kind: 'user', text: 'Look' }];
-  const draw = (tail: TranscriptEntry) => <Transcript daemonId="d" sessionId="s" entries={[...before, tail]} live />;
+  const draw = (tail: TranscriptEntry) => <Transcript daemonId="d" sessionId="s" entries={[...before, tail]} />;
   view = await mount(draw({ id: 'draft:t:0', kind: 'assistant', text: 'The folder' }));
   const reply = () =>
     must(view?.container.querySelector('[data-transcript-kind="assistant"]') ?? undefined, 'the reply row');
@@ -156,7 +156,7 @@ test('the message that replaces a live draft keeps its place on screen: the same
 });
 
 test('a draft that is the first row of its piece keeps the piece when its message lands', async () => {
-  const draw = (only: TranscriptEntry) => <Transcript daemonId="d" sessionId="s" entries={[only]} live />;
+  const draw = (only: TranscriptEntry) => <Transcript daemonId="d" sessionId="s" entries={[only]} />;
   view = await mount(draw({ id: 'draft:t:0', kind: 'assistant', text: 'The folder' }));
   const piece = must(view.container.querySelector('[data-transcript-piece]') ?? undefined, 'the piece');
   await view.render(draw({ id: 'a2', kind: 'assistant', text: 'The folder holds', speechId: 'draft:t:0' }));
@@ -184,7 +184,7 @@ for (const { name, waiting, landed } of [
         text: `Row ${from + index}`,
       }));
     const drawn = async (entries: readonly TranscriptEntry[]) => {
-      const element = <Transcript daemonId="d" sessionId="s" entries={entries} live />;
+      const element = <Transcript daemonId="d" sessionId="s" entries={entries} />;
       if (view === undefined) view = await mount(element);
       else await view.render(element);
       expect(view.container.querySelectorAll('[data-transcript-kind]').length).toBe(entries.length);
