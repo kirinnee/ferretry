@@ -215,6 +215,8 @@ export const toolLine = (have: Have, tool: ExpressTool, installed: boolean | und
 export type KeyAnswer =
   /** It works; `left` says what is left when the provider tells ("$12.40 left"). */
   | { readonly kind: 'works'; readonly login: string; readonly secret: string; readonly left?: string }
+  /** The login is there, but the provider has no free check: the first answer is the check, and nobody says it works before. */
+  | { readonly kind: 'unchecked'; readonly login: string; readonly secret: string }
   /** The provider was asked and refused it. */
   | { readonly kind: 'refused' }
   /** Nobody could be asked, or the machine would not take it: the sentence to show. */

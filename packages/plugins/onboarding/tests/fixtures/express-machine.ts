@@ -1,4 +1,4 @@
-import { REAL_PROVIDER_PRESET_CATALOG } from '@ferretry/plugin-logins/contract/testing';
+import { REAL_PROVIDER_PRESET_CATALOG, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 
 const AT = '2026-12-22T19:00:00.000Z';
@@ -31,7 +31,7 @@ export function expressMachine(
           secrets.delete(init.params?.name ?? '');
           return undefined;
         case 'GET /v1/logins':
-          return { format: 1, machine: 'm', logins: [] };
+          return { format: 1, machine: 'm', logins: [...logins].map(id => sampleLogin(id, { store: 'environment' })) };
         case 'POST /v1/logins/changes':
           staged = init.body as { kind: string; id: string };
           return { id: 'c1', change: staged, summary: 's', consequences: [], expiresAt: AT, state: 'pending' };
@@ -56,7 +56,7 @@ export function expressMachine(
   return { client: client as unknown as PluginClient, calls, logins, secrets };
 }
 
-type Hello = 'ok' | 'reported' | 'error' | 'stopped';
+type Hello = 'ok' | 'question' | 'recovered' | 'reported' | 'error' | 'stopped';
 const TOOL = { harness: 'claude-code', label: 'Claude Code' };
 const runtime = (name: string, available = true) => ({
   name,
@@ -80,6 +80,7 @@ export function helloMachine({
 } = {}) {
   const starts: { body: unknown; requestId: string | undefined }[] = [];
   const defaults: unknown[] = [];
+  const stops: string[] = [];
   const machine = expressMachine('ok');
   let installed = false;
   const words = {
@@ -90,7 +91,13 @@ export function helloMachine({
     ],
     reported: [{ kind: 'assistant-text', text: 'API Error: 402 Insufficient Balance' }],
     error: [{ kind: 'error', text: 'the request was refused' }],
-    stopped: [],
+    recovered: [
+      { kind: 'error', text: 'busy, trying again' },
+      { kind: 'assistant-text', text: 'Hello!' },
+    ],
+    question: [{ kind: 'user', text: 'hello' }],
+    // It said something on its way and then was gone: not an answer.
+    stopped: [{ kind: 'assistant-text', text: 'I will look first.' }],
   }[hello];
   const client = {
     subscribe: () => () => undefined,
@@ -153,6 +160,11 @@ export function helloMachine({
           return { id: 'f1' };
         case 'GET /v1/ferrets/:ferretId':
           return { name: 'juniper', state: hello === 'stopped' ? 'stopped' : 'idle' };
+        case 'POST /v1/ferrets/:ferretId/stop':
+          stops.push(init.params?.ferretId ?? '');
+          return {};
+        case 'GET /v1/ferrets/:ferretId/question':
+          return { question: hello === 'question' ? { text: 'What should we build?' } : null };
         case 'GET /v1/ferrets/:ferretId/conversation-rows':
           return { rows: words };
         default:
@@ -160,5 +172,12 @@ export function helloMachine({
       }
     },
   };
-  return { client: client as unknown as PluginClient, starts, defaults };
+  return {
+    client: client as unknown as PluginClient,
+    starts,
+    defaults,
+    stops,
+    logins: machine.logins,
+    secrets: machine.secrets,
+  };
 }
