@@ -20,6 +20,7 @@
  */
 import {
   applyTextOp,
+  composeTextOps,
   DRAFT_STREAM_RESYNC_CLOSE,
   diffToTextOp,
   type DraftClientFrame,
@@ -313,23 +314,32 @@ export function useSharedDraft({
   /** The box the tap emptied while its clear was still being worked out: not an edit of the person's, so never published as one. */
   const emptiedByTap = useRef<string | null>(null);
 
+  /** The edit that takes the sent words out, while a tap has emptied the box and their clear is still being worked out. */
+  const unsent = useCallback((): TextOp | undefined => {
+    const op = emptiedByTap.current === null ? undefined : marked.current?.op;
+    return op !== undefined && textOpBaseLength(op) === state.current.text.length ? op : undefined;
+  }, []);
+
   /**
    * Puts the draft's text into the box. While a tap's clear is still being worked out, that is the draft WITHOUT the sent
    * words: what another device adds shows at once (a key typed over a box that hid it would take it out), the sent words never.
    */
-  const show = useCallback((remote?: TextOp): void => {
-    let next = state.current.text;
-    if (textNow.current === emptiedByTap.current) {
-      const op = marked.current?.op;
-      if (op === undefined || textOpBaseLength(op) !== next.length) return;
-      next = applyTextOp(next, op);
-      emptiedByTap.current = next;
-    }
-    if (next === textNow.current) return;
-    textNow.current = next;
-    if (remote !== undefined) callbacks.current.onRemote?.(remote, next);
-    callbacks.current.setText(next);
-  }, []);
+  const show = useCallback(
+    (remote?: TextOp): void => {
+      let next = state.current.text;
+      if (textNow.current === emptiedByTap.current) {
+        const op = unsent();
+        if (op === undefined) return;
+        next = applyTextOp(next, op);
+        emptiedByTap.current = next;
+      }
+      if (next === textNow.current) return;
+      textNow.current = next;
+      if (remote !== undefined) callbacks.current.onRemote?.(remote, next);
+      callbacks.current.setText(next);
+    },
+    [unsent],
+  );
   const run = useCallback(
     (step: SharedDraftStep, local = false): void => {
       if (step.remote !== undefined) carry(step.remote);
@@ -366,9 +376,16 @@ export function useSharedDraft({
    */
   const publish = useCallback((): void => {
     const next = textNow.current;
-    if (!enabled || next === state.current.text || next === emptiedByTap.current) return;
-    carry(diffToTextOp(state.current.text, next));
-    run(applyLocalText(state.current, next, ids), true);
+    if (!enabled || next === emptiedByTap.current) return;
+    // Words typed over the emptied box are an edit of WHAT IT SHOWS: compared with the sent words still in the draft, a
+    // first letter they share would be taken for theirs, and leave with them.
+    const out = unsent();
+    const shown = out === undefined ? state.current.text : applyTextOp(state.current.text, out);
+    if (next === shown) return;
+    const typed = diffToTextOp(shown, next);
+    const change = out === undefined ? typed : composeTextOps(out, typed);
+    carry(change);
+    run(applyLocalText(state.current, next, ids, false, change), true);
     const now = timers.now();
     if (now - typingReported.current >= SHARED_DRAFT_TYPING_REPORT_MS) {
       typingReported.current = now;
@@ -379,7 +396,7 @@ export function useSharedDraft({
       typingReported.current = 0;
       tell({ typing: false });
     });
-  }, [enabled, ids, run, tell, timers, carry]);
+  }, [enabled, ids, run, tell, timers, carry, unsent]);
 
   // The stream: opened per ferret, reopened whenever it ends, until this composer goes.
   useEffect(() => {
@@ -619,6 +636,7 @@ export function useSharedDraft({
       else {
         // The box shows `left` from now, but the draft's own edit is the clear's, later: the box's change is not its own edit.
         emptiedByTap.current = left;
+        textNow.current = left;
         waiting.push(() => {
           // Words entered since the tap and not yet an edit go first: the clear is drawn over the box.
           publish();

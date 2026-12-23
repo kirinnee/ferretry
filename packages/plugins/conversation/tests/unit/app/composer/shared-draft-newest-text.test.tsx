@@ -326,3 +326,20 @@ test('dictated words drawn just as a file is attached stay', async () => {
     edit: ['spoken'],
   });
 });
+
+test('words typed after Enter that begin like the sent ones, or are the same, stay whole', async () => {
+  for (const next of ['a', 'abc', 'ab', 'b']) {
+    const page = await openPage();
+    page.enter('a');
+    page.enter('ab');
+    page.send('send-1');
+
+    page.enter(next);
+    await page.frames(ack('me-1', ['a'], 2));
+    const second = page.edits().at(-1);
+    await page.frames(ack('me-2', second?.text ?? [], 3));
+    await page.frames(ack('send-1', [], 4));
+
+    expect({ next, box: page.box() }).toEqual({ next, box: next });
+  }
+});
