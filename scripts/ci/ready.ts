@@ -10,9 +10,13 @@
  *   P4 SIT         `scripts/ci/test.sh sit`, only when the diff touches packages/cli, a *.sit.test.* file or a compile script
  *                  (or FY_READY_SIT=1 asks for it), and the table says which file asked
  *
- * ORDER. P1 starts at once. P2 and P3 start beside it only while the 1-minute load average is below the cores, looked at again every
- * 15 s; otherwise they start when P1 ends, in any case (never worse than one after the other). The table says `waited N s: server full`.
- * The tsc slot (a per-user lock, scripts/local/typecheck-lock.sh) stays with typecheck.sh: this script never takes it.
+ * ORDER. P2 (tsc) starts FIRST, at t=0, when the server has room: typecheck.sh counts its slots once, from the load at its start, and
+ * with the groups already running that load is our own (one slot, a wait behind any neighbour's typecheck). P1 starts a moment later.
+ * P3 starts beside P1 only while the 1-minute load average is below the cores, looked at again every 15 s; otherwise it starts when P1
+ * ends, in any case (never worse than one after the other). A server with no room at t=0 starts tsc like P3. The table says
+ * `waited N s: server full`. The tsc slot (a per-user lock, scripts/local/typecheck-lock.sh) stays with typecheck.sh: this script never
+ * takes it, but it reads how long tsc waited for it (READY_VERBOSE=1 makes the hook print it) and says so apart from the work.
+ * The old way (FY_READY_SERIAL=1) keeps the old order: preflight, tsc, knip, SIT, one after the other.
  *
  * VERDICT. One table (part, seconds, GREEN / RED / KILLED / NOT RUN / SKIPPED) and a last line `READY: GREEN` or `READY: RED (parts)`.
  * Exit 0 ONLY when every part that must run ran to its end and was green. A part with no result (never started, killed, crashed)
@@ -30,8 +34,10 @@ export interface Part {
   readonly title: string;
   /** What starts it; absent for a part that is not asked this time (then `skipped` says why). */
   readonly command?: readonly string[];
-  /** `now`: starts at once. `beside`: starts beside the groups while the server has room, else after them. */
-  readonly start: 'now' | 'beside';
+  /** `first`: before everything, when the server has room (else like `beside`). `now`: starts at once. `beside`: starts beside the groups while the server has room, else after them. */
+  readonly start: 'first' | 'now' | 'beside';
+  /** The log tells how long the part waited for the typecheck slot (tsc). */
+  readonly slotLog?: true;
   /** For a part that is not asked: the reason shown in the table. */
   readonly skipped?: string;
   /** A line the log must contain for a zero exit to count (the preflight's READY line). */
@@ -58,7 +64,22 @@ export interface Result {
   readonly said?: boolean;
   /** True when the log held a line the part must not say. */
   readonly saidTooMuch?: boolean;
+  /** How long a part with a typecheck slot waited for it, and whether it gave up waiting and checked anyway. */
+  readonly slot?: SlotWait;
 }
+
+export interface SlotWait {
+  readonly seconds: number;
+  readonly anyway: boolean;
+}
+
+/** What a typecheck log says about its slot: `still held after N s; checking anyway` (the limit ran out) or `slot taken after N s`. */
+export const slotWaitOf = (log: string): SlotWait | undefined => {
+  const gaveUp = /still held after (\d+) s; checking anyway/u.exec(log);
+  if (gaveUp?.[1] !== undefined) return { seconds: Number(gaveUp[1]), anyway: true };
+  const got = /typecheck slot taken after (\d+) s/u.exec(log);
+  return got?.[1] === undefined ? undefined : { seconds: Number(got[1]), anyway: false };
+};
 
 /** The file that makes the SIT lane run, or undefined: packages/cli, a SIT test, or a compile script. */
 export const COMPILE_SCRIPTS = /^scripts\/release\/compile(\.sh|-executable\.ts)$/u;
@@ -94,7 +115,7 @@ export const planParts = (input: {
     'ready',
     ...ids,
   ];
-  const hookPart = (id: string, name: string, list: readonly string[] | undefined): Part =>
+  const hookPart = (id: string, name: string, list: readonly string[] | undefined, own: Partial<Part> = {}): Part =>
     list === undefined || list.length === 0
       ? broken(
           id,
@@ -107,8 +128,9 @@ export const planParts = (input: {
           start: 'beside',
           command: chain(list),
           mustNotSay: /Skipped/u,
-          env: { SKIP: '' },
+          env: { SKIP: '', READY_VERBOSE: '1' },
           dropEnv: ['CI'],
+          ...own,
         };
   const reason = input.forceSit ? 'FY_READY_SIT=1' : input.changed === undefined ? undefined : sitReason(input.changed);
   const compile = input.changed?.some(file => COMPILE_SCRIPTS.test(file)) === true;
@@ -147,7 +169,7 @@ export const planParts = (input: {
       mustSay: /✅ READY/u,
       env: { SKIP: '' },
     },
-    hookPart('tsc', 'tsc', input.alone),
+    hookPart('tsc', 'tsc', input.alone, { start: 'first', slotLog: true }),
     hookPart('knip', 'knip', input.full),
     sit,
   ];
@@ -187,6 +209,11 @@ export const judge = (parts: readonly Part[], results: ReadonlyMap<string, Resul
       part.note,
       state === 'skipped' ? part.skipped : undefined,
       result?.waited !== undefined ? `waited ${String(result.waited)} s: server full` : undefined,
+      result?.slot === undefined
+        ? undefined
+        : result.slot.anyway
+          ? `waited ${String(result.slot.seconds)} s, checked anyway`
+          : `waited ${String(result.slot.seconds)} s for the typecheck slot, worked ${String(Math.max(0, (result.seconds ?? 0) - result.slot.seconds))} s`,
       state === 'red' && result?.code === 0 && result.saidTooMuch === true
         ? 'exit 0 but its log says Skipped: a hook was turned off'
         : undefined,
@@ -280,6 +307,8 @@ export interface RunOptions {
   readonly log: (line: string) => void;
   /** The old way, for the comparison only: each part waits for the one before it (preflight, then tsc, then knip, then SIT). */
   readonly serial?: boolean;
+  /** How long the first part runs alone before the preflight starts (tsc counts its typecheck slots in that time). */
+  readonly firstGapMs?: number;
 }
 
 export interface Run {
@@ -349,6 +378,9 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
           ...(waited === undefined ? {} : { waited }),
           said: part.mustSay === undefined ? true : part.mustSay.test(readFileSync(log, 'utf8')),
           saidTooMuch: part.mustNotSay === undefined ? false : part.mustNotSay.test(readFileSync(log, 'utf8')),
+          ...(part.slotLog === true && slotWaitOf(readFileSync(log, 'utf8')) !== undefined
+            ? { slot: slotWaitOf(readFileSync(log, 'utf8')) as SlotWait }
+            : {}),
         });
         options.log(
           `${code === 0 && (signal === undefined || signal === null) ? '✅' : '❌'} ${part.id} ended in ${String(seconds)} s`,
@@ -388,19 +420,33 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
 
   const first = parts.find(part => part.start === 'now');
   if (options.serial === true) {
-    // One after the other, in the order of the table: the way the check was run before this script.
+    // One after the other, in the order of the table: the way the check was run before this script. The maximum load is read here too.
+    const sampler = setInterval(() => {
+      loadMax = Math.max(loadMax, options.load());
+    }, options.lookMs);
+    loadMax = Math.max(loadMax, options.load());
     for (const part of parts) {
       launch(part, undefined);
       await running.get(part.id);
     }
+    clearInterval(sampler);
     return finish();
   }
   const t0 = Date.now();
+  // A part that leads (tsc) starts BEFORE the others when the server has room, so that its slot count sees the neighbours' load only.
+  const lead = parts.filter(part => part.start === 'first' && part.command !== undefined);
+  loadMax = Math.max(loadMax, options.load());
+  const early = hasRoom(options.load(), options.cores) ? lead : [];
+  for (const part of early) launch(part, undefined);
+  if (early.length > 0 && first !== undefined) await Bun.sleep(options.firstGapMs ?? 3000);
   if (first !== undefined) launch(first, undefined);
   let sawFull = false;
   // The others start beside the groups while the server has room (looked at at every look, one start per look, since a start changes
   // the load), and in any case the moment the groups end.
-  const waiting = parts.filter(part => part.start === 'beside' && part.command !== undefined);
+  const waiting = parts.filter(
+    part =>
+      (part.start === 'beside' || (part.start === 'first' && !early.includes(part))) && part.command !== undefined,
+  );
   while (waiting.length > 0) {
     const load = options.load();
     loadMax = Math.max(loadMax, load);

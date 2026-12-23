@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -11,6 +11,7 @@ import {
   planParts,
   runParts,
   sitReason,
+  slotWaitOf,
   stateOf,
 } from './ready.ts';
 
@@ -281,5 +282,102 @@ describe('the order', () => {
 describe('ready.sh is a file a server can run', () => {
   test('it carries the executable bit, so a run that names scripts/ci/ready.sh starts', () => {
     expect(statSync(join(import.meta.dir, 'ready.sh')).mode & 0o111).not.toBe(0);
+  });
+});
+
+describe('tsc leads, and says what it waited for', () => {
+  const lines = async (parts: readonly Part[], over: Partial<ReturnType<typeof rig>> & { serial?: boolean } = {}) => {
+    const said: string[] = [];
+    const run = await runParts(parts, { ...rig(), firstGapMs: 30, log: line => said.push(line), ...over });
+    return { said, run };
+  };
+  const started = (said: readonly string[], id: string): number =>
+    said.findIndex(line => line.startsWith(`▶️  ${id} starts`));
+  const base = { changed: ['docs/a.md'], forceSit: false, preflightArgs: [] };
+
+  test('the plan: tsc starts first and asks for the verbose hook; the table keeps its old order', () => {
+    const plan = planParts({ ...base, alone: ['typecheck'], full: ['k'] });
+    expect(plan.map(p => p.id)).toEqual(['preflight', 'tsc', 'knip', 'sit']);
+    const tsc = plan.find(p => p.id === 'tsc');
+    expect(tsc?.start).toBe('first');
+    expect(tsc?.slotLog).toBe(true);
+    expect(tsc?.env?.READY_VERBOSE).toBe('1');
+    expect(plan.find(p => p.id === 'preflight')?.start).toBe('now');
+  });
+
+  test('tsc has begun before any other part of the run, when the server has room', async () => {
+    const { said } = await lines([
+      part('preflight', 'sleep 0.2; echo "✅ READY"', { mustSay: /✅ READY/u }),
+      part('tsc', 'sleep 0.2', { start: 'first' }),
+      part('knip', 'true'),
+    ]);
+    expect(started(said, 'tsc')).toBeGreaterThanOrEqual(0);
+    expect(started(said, 'tsc')).toBeLessThan(started(said, 'preflight'));
+    expect(started(said, 'tsc')).toBeLessThan(started(said, 'knip'));
+  });
+
+  test('a server with no room at the start runs tsc like knip: after the preflight has begun', async () => {
+    const { said, run } = await lines(
+      [
+        part('preflight', 'sleep 0.1; echo "✅ READY"', { mustSay: /✅ READY/u }),
+        part('tsc', 'true', { start: 'first' }),
+      ],
+      { load: () => 99 },
+    );
+    expect(started(said, 'preflight')).toBeLessThan(started(said, 'tsc'));
+    expect(run.verdict.ok).toBe(true);
+  });
+
+  test('the old way keeps the old order, and reads the maximum load too', async () => {
+    const { said, run } = await lines(
+      [
+        part('preflight', 'echo "✅ READY"', { mustSay: /✅ READY/u }),
+        part('tsc', 'true', { start: 'first' }),
+        part('knip', 'true'),
+      ],
+      { serial: true, load: () => 7.5 },
+    );
+    expect(said.filter(line => line.startsWith('▶️')).map(line => line.split(' ')[1])).toEqual([
+      'preflight',
+      'tsc',
+      'knip',
+    ]);
+    expect(run.loadMax).toBe(7.5);
+  });
+
+  test('the wait for the typecheck slot is read from the log and said apart from the work', async () => {
+    expect(slotWaitOf('⏳ waiting for another typecheck\n✅ typecheck slot taken after 120 s')).toEqual({
+      seconds: 120,
+      anyway: false,
+    });
+    expect(slotWaitOf('⚠️  the typecheck lock is still held after 600 s; checking anyway')).toEqual({
+      seconds: 600,
+      anyway: true,
+    });
+    expect(slotWaitOf('nothing about a lock')).toBeUndefined();
+    const parts = [part('tsc', 'true', { slotLog: true })];
+    const waited = judge(parts, new Map([['tsc', { code: 0, seconds: 294, slot: { seconds: 120, anyway: false } }]]));
+    expect(waited.table).toContain('waited 120 s for the typecheck slot, worked 174 s');
+    const gaveUp = judge(parts, new Map([['tsc', { code: 0, seconds: 787, slot: { seconds: 600, anyway: true } }]]));
+    expect(gaveUp.table).toContain('waited 600 s, checked anyway');
+    const ran = await runParts(
+      [part('tsc', 'echo "✅ typecheck slot taken after 3 s"; sleep 0.05', { slotLog: true })],
+      rig(),
+    );
+    expect(ran.verdict.table).toContain('waited 3 s for the typecheck slot');
+  });
+
+  test('gate-hook.sh asks pre-commit for the output of a passing hook only when READY_VERBOSE=1', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ready-gatehook-'));
+    const seen = join(dir, 'args');
+    writeFileSync(join(dir, 'pre-commit'), `#!/usr/bin/env bash\necho "$*" > "${seen}"\n`, { mode: 0o755 });
+    const call = (extra: Record<string, string>): string => {
+      Bun.spawnSync(['bash', join(import.meta.dir, 'gate-hook.sh'), 'typecheck'], {
+        env: { ...process.env, PATH: `${dir}:${process.env.PATH ?? ''}`, READY_VERBOSE: '', ...extra },
+      });
+      return readFileSync(seen, 'utf8');
+    };
+    expect(call({})).toBe('run typecheck --all-files --show-diff-on-failure\n');
+    expect(call({ READY_VERBOSE: '1' })).toBe('run typecheck --all-files --show-diff-on-failure --verbose\n');
   });
 });
