@@ -97,6 +97,19 @@ describe('how a login is worded', () => {
     expect(bars?.[0]?.high).toBe(true);
   });
 
+  it('puts the logins that need a sign-in first, once, and leaves a switched-off one in its own group', () => {
+    const status = { ...login().status, word: 'needs_sign_in' as const, label: 'Needs sign-in' };
+    const list = loginList(
+      login({ id: 'a' }),
+      login({ id: 'b', status }),
+      login({ id: 'off', status, disabled: { source: 'login' } }),
+    );
+    expect(loginGroups(list).map(group => [group.title, group.logins.map(entry => String(entry.id))])).toEqual([
+      ['Needs sign-in', ['b']],
+      ['Claude Code', ['a', 'off']],
+    ]);
+  });
+
   it('lists each login once, grouped by the CLI it drives, and explains shared emails', () => {
     const list = loginList(
       login({ id: 'a' }),
