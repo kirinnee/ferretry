@@ -56,12 +56,19 @@ describe('the repository-files ask', () => {
     expect(text(root, '[data-repo-files-review]')).toContain('echo done && curl https://x.example');
     expect(root.querySelector('[data-repo-files-moved]')).toBeNull();
     // What not approving does to the ferret, said once and true to the gate (a refused start leaves it stopped).
-    expect(text(root, '[data-repo-files-declined]')).toBe(
-      'If you do not approve, the ferret does not start. Use Skip to leave this request without approving.',
-    );
+    expect(text(root, '[data-repo-files-declined]')).toBe('If you do not approve, the ferret does not start.');
     await click(root, '[data-repo-files-approve]');
     expect(calls.find(call => call.route === APPROVE)?.body).toEqual({ digest: DIGEST });
-    expect(text(root, '[data-repo-files-ask]')).toBe('Approved. The ferret is starting.');
+    expect(text(root, '[data-repo-files-ask]')).toBe('Approved. 1 ferret that was waiting is starting now.');
+  });
+
+  it('does not promise a start when no ferret was waiting', async () => {
+    const { root } = await draw({
+      [READ]: pending,
+      [APPROVE]: { approval: 'approved', changed: true, resumed: 0 },
+    });
+    await click(root, '[data-repo-files-approve]');
+    expect(text(root, '[data-repo-files-ask]')).toBe('Approved. Nothing was waiting to start.');
   });
 
   it('says so when the files changed since the ask was raised, and shows what they say now', async () => {
@@ -73,15 +80,22 @@ describe('the repository-files ask', () => {
 
   it('says plainly: ferret gone, already approved, unreadable; offers no button without the right', async () => {
     const gone = Object.assign(new Error('no ferret x'), { status: 404, code: 'not-found' });
-    expect(text((await draw({ [READ]: gone })).root, '[data-repo-files-ask]')).toBe(
-      'This ferret is gone, so there is nothing left to approve.',
-    );
+    const goneDrawn = await draw({ [READ]: gone }, { context: '- .claude/settings.json › a: echo saved' });
+    expect(text(goneDrawn.root, '[data-repo-files-ask]')).toContain('This ferret is gone, so there is nothing left');
+    // The saved list stays readable (as text) with nothing to press.
+    expect(text(goneDrawn.root, '[data-repo-files-context]')).toContain('echo saved');
+    expect(goneDrawn.root.querySelector('[data-repo-files-approve]')).toBeNull();
+    await mounted?.unmount();
     await mounted?.unmount();
     const approved = await draw({ [READ]: { state: 'approved', folder: '/w', entries: [hook], digest: DIGEST } });
     expect(text(approved.root, '[data-repo-files-ask]')).toContain('already approved');
     await mounted?.unmount();
-    const unreadable = await draw({ [READ]: { state: 'unreadable', folder: '/w', entries: [], line: 'x is a link.' } });
-    expect(text(unreadable.root, '[data-repo-files-ask]')).toBe('x is a link.');
+    const unreadable = await draw(
+      { [READ]: { state: 'unreadable', folder: '/w', entries: [], line: 'x is a link.' } },
+      { context: '- .claude/settings.json › a: echo saved' },
+    );
+    expect(text(unreadable.root, '[data-repo-files-ask]')).toContain('x is a link.');
+    expect(text(unreadable.root, '[data-repo-files-context]')).toContain('echo saved');
     expect(unreadable.root.querySelector('[data-repo-files-approve]')).toBeNull();
     await mounted?.unmount();
     const limited = await draw({ [READ]: pending }, { canControl: false });
