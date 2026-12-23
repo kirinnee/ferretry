@@ -19,6 +19,7 @@ const HAND: Record<string, string> = { deepseek: 'deepseek-v4-pro', 'zai-glm': '
 const REPLY = 'SYNTHETIC-REPLY-SWAP';
 
 let helperAt = 0;
+let currentRuntime = '';
 interface Seen { at: number; model: string; marks: string[]; big: boolean }
 const seen: Seen[] = [];
 let helperCommand = '';
@@ -44,7 +45,7 @@ const server = Bun.serve({
     if (body.stream !== true) return Response.json({ ...message, content: [{ type: 'text', text: REPLY }], stop_reason: 'end_turn' });
     const ev: [string, unknown][] = [['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }]];
     if (wantsHelper) {
-      const command = `${join(cbNew, 'fy')} new --mode auto 'helper-hi'`;
+      const command = `${join(cbNew, 'fy')} new --mode auto --runtime ${currentRuntime} 'helper-hi'`;
       helperCommand = command;
       helperAt = Date.now();
       ev.push(
@@ -166,6 +167,7 @@ for (const preset of Object.keys(PRESETS)) {
   // 3. a HELPER: the ferret runs `fy new` itself
   at = Date.now();
   helperAt = 0;
+  currentRuntime = name;
   const h = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: name, mode: 'auto', prompt: 'hi-L' });
   await sleep(9000);
   const leadId = String(h.json?.id ?? '');
