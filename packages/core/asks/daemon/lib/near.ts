@@ -22,6 +22,8 @@ export interface NearCandidate extends NearText {
   readonly from: string | undefined;
   /** The card it is about (`F12`), when it is about one. */
   readonly card: string | undefined;
+  /** An agenda written as an item (it has a page): its sentences name the `fy agenda` verbs, not `fy topic agenda`. */
+  readonly page?: boolean;
 }
 
 /** The new item. */
