@@ -79,6 +79,50 @@ const codex = login({
   usage: { fiveHour: {}, weekly: {} },
 });
 
+describe('what is left on a login', () => {
+  const read = (at: string | undefined, store = 'ferretry') =>
+    login({ store, usage: { fiveHour: { usedPercent: 12 }, weekly: {}, ...(at === undefined ? {} : { at }) } });
+  const age = (container: HTMLElement) => text(container, '[data-login-usage-age]');
+
+  it('says how old a number is once it is an hour old, because nobody reads an idle login', async () => {
+    expect(age((await open([read('2026-10-10T07:00:00.000Z')])).container)).toBe('Read 3 days ago');
+    expect(age((await open([read('2026-10-13T06:30:00.000Z')])).container)).toBe('Read 1 hour ago');
+    expect(age((await open([read('2026-10-13T07:30:00.000Z')])).container)).toBeUndefined();
+    expect(age((await open([read(undefined)])).container)).toBeUndefined();
+  });
+
+  it('shows the numbers of a new sign-in when they arrive, without another visit', async () => {
+    const listeners: (() => void)[] = [];
+    let used: number | undefined;
+    const client = {
+      ...scripted({
+        [LIST]: () =>
+          loginList(login({ usage: { fiveHour: used === undefined ? {} : { usedPercent: used }, weekly: {} } })),
+      }),
+      subscribe: ((_event: unknown, listener: () => void) => {
+        listeners.push(listener);
+        return () => undefined;
+      }) as never,
+    };
+    const view = await mount(<SignInsTab client={client} now={() => NOW} />);
+    await until(() => view.container.querySelector('[data-login-usage="unknown"]') !== null, 'no numbers yet');
+
+    used = 42;
+    await interact(() => {
+      for (const listener of listeners) listener();
+    });
+
+    await until(() => (view.container.textContent ?? '').includes('42% used'), 'the numbers');
+  });
+
+  it('says that a sign-in shared with the terminal is not read, instead of "not measured yet"', async () => {
+    const view = await open([login({ store: 'host', usage: { fiveHour: {}, weekly: {} } })]);
+    expect(text(view.container, '[data-login-usage="unknown"]')).toBe(
+      'This sign-in is shared with your terminal, so what is left on it is not read here.',
+    );
+  });
+});
+
 describe('the Sign-ins list', () => {
   it('groups logins by tool, with status, use, badges and the usage bars', async () => {
     const view = await open([personal, work, codex]);

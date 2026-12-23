@@ -730,9 +730,11 @@ export default implementDaemon(manifest, {
         },
       },
       subscribers: {
-        'logins.changed': () => {
+        'logins.changed': ({ loginId, change }) => {
           inner.invalidate();
           quota.keysChanged();
+          // Its quota is known before anybody looks or works on it (docs/provider-quotas.md).
+          if (change === 'added' || change === 'edited') void quota.readLogin(loginId);
         },
         'vault.secrets-changed': () => quota.keysChanged(),
         // A ferret stopped while idle starts no `turn.ended`, so the index would wait for the 15 minute backstop to take its row: its
