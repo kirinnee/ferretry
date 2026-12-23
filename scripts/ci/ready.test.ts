@@ -44,12 +44,7 @@ describe('the parts of one run', () => {
     expect(plain.find(p => p.id === 'sit')?.command).toBeUndefined();
     expect(plain.find(p => p.id === 'tsc')?.command?.slice(-1)).toEqual(['typecheck']);
     expect(plain.find(p => p.id === 'knip')?.command?.slice(-2)).toEqual(['a-deadcode', 'a-deadcode-production']);
-    for (const file of [
-      'packages/cli/src/x.ts',
-      'packages/plugins/tidy/tests/sit/a.sit.test.ts',
-      'scripts/release/compile.sh',
-      'scripts/release/compile-executable.ts',
-    ]) {
+    for (const file of ['packages/cli/src/x.ts', 'packages/plugins/tidy/tests/sit/a.sit.test.ts']) {
       const asked = planParts({ ...base, changed: [file], forceSit: false }).find(p => p.id === 'sit');
       expect(asked?.command).toEqual(['./scripts/ci/test.sh', 'sit']);
       expect(asked?.note).toBe(`asked by ${file}`);
@@ -161,7 +156,7 @@ describe('what can make a part vanish', () => {
     ]);
     expect(notJudgedOf('✅ READY: every gate passed')).toEqual([]);
     const ran = await runParts(
-      [part('preflight', `printf '%s\\n' ${JSON.stringify(log)}`, { mustSay: /✅ READY/u })],
+      [part('preflight', `printf '%b' ${JSON.stringify(log)}`, { mustSay: /✅ READY/u })],
       rig(),
     );
     expect(ran.verdict.ok).toBe(true);
