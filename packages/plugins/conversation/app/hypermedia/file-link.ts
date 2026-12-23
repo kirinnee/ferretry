@@ -89,6 +89,9 @@ const unwritten = (target: string): string =>
     .replace(/\\([!-/:-@[-`{-~])/gu, '$1')
     .replace(/&(amp|lt|gt|quot|#39|#x27);/gu, (_, name: string) => ENTITY[name] ?? '');
 
+/** A target this short is read again from inside, for a link it may hold; a longer one is passed over, so the scan stays linear. */
+const INSIDE_MAX = 256;
+
 /** The targets of `](...)`: `<...>` to its `>`, else up to a space or the `)` that closes it (nested pairs and escapes allowed). One pass, no backtracking. */
 function inlineTargets(text: string): string[] {
   const found: string[] = [];
@@ -98,7 +101,7 @@ function inlineTargets(text: string): string[] {
     if (opener === -1) return found;
     // An opener written with an odd run of backslashes before it (`\](`) is the words `](`, not a link: what follows it is read afresh.
     let slashes = 0;
-    while (slashes < 8 && text[opener - 1 - slashes] === '\\') slashes += 1;
+    while (text[opener - 1 - slashes] === '\\') slashes += 1;
     if (slashes % 2 === 1) {
       from = opener + 2;
       continue;
@@ -116,8 +119,9 @@ function inlineTargets(text: string): string[] {
           break;
         }
       }
-      // The next opener is looked for AFTER what was just read, so a text of nothing but openers is scanned once, not 2,050 times each.
-      from = close;
+      // The next opener is looked for AFTER what was just read, so a text of nothing but openers is scanned once, not 2,050 times each;
+      // inside a SHORT closed target too (`]([a](b.md))`: the first `](` was only words), a bounded rescan of at most INSIDE_MAX characters.
+      from = close - start <= INSIDE_MAX ? start + 1 : close;
       continue;
     }
     let depth = 0;
@@ -130,7 +134,7 @@ function inlineTargets(text: string): string[] {
       else if (char === ')' && depth-- === 0) break;
     }
     if (end > start) found.push(text.slice(start, end));
-    from = Math.max(from, end);
+    from = end - start <= INSIDE_MAX ? start + 1 : Math.max(from, end);
   }
 }
 

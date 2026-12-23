@@ -43,6 +43,7 @@ describe('useHeadingLanding', () => {
   const rig = (waitMs = 60) => {
     const scrolled: string[] = [];
     const settledCount = { n: 0 };
+    const settledWith: Array<{ id: string }> = [];
     let pane: HTMLDivElement | null = null;
     const Probe = ({ request, ready }: { request: { id: string } | undefined; ready: boolean }) => {
       const ref = useRef<HTMLDivElement>(null);
@@ -50,7 +51,8 @@ describe('useHeadingLanding', () => {
         paneRef: ref,
         request,
         ready,
-        onSettled: () => {
+        onSettled: (settledRequest: { id: string }) => {
+          settledWith.push(settledRequest);
           settledCount.n += 1;
         },
         scroll: (_pane, target) => void scrolled.push(target.id),
@@ -65,7 +67,7 @@ describe('useHeadingLanding', () => {
         />
       );
     };
-    return { Probe, scrolled, settledCount, pane: () => pane as HTMLDivElement };
+    return { Probe, scrolled, settledCount, settledWith, pane: () => pane as HTMLDivElement };
   };
 
   it('scrolls to the heading when the document is already drawn, once for one request', async () => {
@@ -109,14 +111,16 @@ describe('useHeadingLanding', () => {
   });
 
   it('tells its tab the request is over once it has landed, so the tab forgets it', async () => {
-    const { Probe, scrolled, settledCount, pane } = rig();
-    const view = await mount(<Probe request={{ id: 'later' }} ready />);
+    const { Probe, scrolled, settledCount, settledWith, pane } = rig();
+    const request = { id: 'later' };
+    const view = await mount(<Probe request={request} ready />);
     await settle();
     expect(settledCount.n).toBe(0);
     await interact(async () => pane().appendChild(page('dh-_r_0_-later').firstElementChild as Element));
     await settle();
     expect(scrolled).toEqual(['dh-_r_0_-later']);
     expect(settledCount.n).toBe(1);
+    expect(settledWith).toEqual([request]);
     await view.unmount();
   });
 

@@ -1,7 +1,7 @@
 import { describe, expect, it, setSystemTime } from 'bun:test';
 import { FERRETS_PROVIDED_APP_HOOKS, FERRETS_FILE_OPEN_HOOK, isFerretsFileOpen } from '../../../../contract/index.ts';
 import { createFileOpen } from '../../../../app/features/files/file-open-hook.ts';
-import { useFileOpenRequest } from '../../../../app/features/files/open-request.ts';
+import { markFileOpenHandled, useFileOpenRequest } from '../../../../app/features/files/open-request.ts';
 import type { FerretsClient } from '../../../../app/lib/client.ts';
 import { render, run } from '../support/react.ts';
 
@@ -57,6 +57,20 @@ describe('ferrets.file-open', () => {
       opener.open('f1', 'src/b.ts');
     });
     expect(shown(renderer)).toBe('-');
+  });
+
+  it('should not hand a request again that Files already served, when the panel mounts again within the fresh window', () => {
+    const scope = { client, ferretId: 'served' };
+    const first = render(<Listener ferretId="served" />);
+    run(() => {
+      createFileOpen(client).open('served', 'docs/a.md', undefined, 'intro');
+    });
+    expect(shown(first)).toBe('docs/a.md');
+    run(() => first.unmount());
+    // Mounted again at once, before Files said it served the request: it is still the click that brings the panel up.
+    expect(shown(render(<Listener ferretId="served" />))).toBe('docs/a.md');
+    markFileOpenHandled(scope, Number.MAX_SAFE_INTEGER);
+    expect(shown(render(<Listener ferretId="served" />))).toBe('none');
   });
 
   it('should carry the heading of a link to the Files panel, and nothing for a caller that sent none', () => {

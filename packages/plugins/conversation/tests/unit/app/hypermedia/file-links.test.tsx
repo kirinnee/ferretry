@@ -93,10 +93,10 @@ describe('fileLinkCandidates, the forms a link is written in', () => {
     expect(fileLinkCandidates('a.md', String.raw`two \\](x.md)`)).toContain('x.md');
   });
 
-  it('looks for the next opener after the target it just read, never inside it', () => {
-    // Each opener is scanned once: what a target already covered is not walked again (a crafted file of openers froze the page).
-    expect(fileLinkCandidates('a.md', '[a](b](c.md)')).not.toContain('c.md');
-    expect(fileLinkCandidates('a.md', '[a](<b](c.md>)')).not.toContain('c.md');
+  it('reads a link inside a short target, and an opener the words left alone, and passes a long target once', () => {
+    expect(fileLinkCandidates('a.md', 'See ]([docs](docs.md))')).toContain('docs.md');
+    expect(fileLinkCandidates('a.md', 'the code `](` then [docs](docs.md)')).toContain('docs.md');
+    expect(fileLinkCandidates('a.md', `[a](b](${'c'.repeat(300)}.md)`).length).toBeLessThan(3);
     expect(fileLinkCandidates('a.md', '[a](one.md) then [b](<two.md>) and [c](three.md)')).toEqual([
       'one.md',
       'two.md',

@@ -55,7 +55,7 @@ export interface FileInstanceSurfaceOptions {
   onViewChange: (view: FileView) => void;
   onClearSelection: () => void;
   /** The tab's heading request is over (landed, run out or overtaken): forget it, so it never lands again. */
-  onHeadingSettled?: () => void;
+  onHeadingSettled?: (request: { readonly id: string }) => void;
   /**
    * Bumped by the host when an open should move focus into the content (never on touch, where an unrequested focus
    * summons the keyboard). Switching between EXISTING tabs never bumps it, so focus stays where the reader put it.

@@ -42,7 +42,7 @@ export interface HeadingLanding {
   /** The file's text is here and drawn as Markdown (not source lines, raw or a diff). */
   readonly ready: boolean;
   /** The request is over (landed, run out or overtaken): the tab drops it. */
-  readonly onSettled?: () => void;
+  readonly onSettled?: (request: { readonly id: string }) => void;
   readonly scroll?: (pane: HTMLElement, target: Element) => void;
   readonly waitMs?: number;
 }
@@ -74,7 +74,7 @@ export function useHeadingLanding({
     const done = (): void => {
       settled.current = request;
       stop();
-      settle.current?.();
+      settle.current?.(request);
     };
     const land = (): boolean => {
       const target = findHeading(pane, request.id);
