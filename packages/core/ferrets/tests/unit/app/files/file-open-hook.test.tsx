@@ -20,6 +20,12 @@ function LineListener({ ferretId }: { readonly ferretId: string }) {
   return <p>{line === undefined ? '-' : `${String(line)}${endLine === undefined ? '' : `-${String(endLine)}`}`}</p>;
 }
 
+/** Shows the heading of the newest request, or `-` for none. */
+function HeadingListener({ ferretId }: { readonly ferretId: string }) {
+  const request = useFileOpenRequest({ client, ferretId });
+  return <p>{request?.reference.heading ?? '-'}</p>;
+}
+
 const shown = (renderer: ReturnType<typeof render>): string => {
   const [text] = renderer.root.findByType('p').children;
   return String(text);
@@ -49,6 +55,19 @@ describe('ferrets.file-open', () => {
     expect(shown(renderer)).toBe('7');
     run(() => {
       opener.open('f1', 'src/b.ts');
+    });
+    expect(shown(renderer)).toBe('-');
+  });
+
+  it('should carry the heading of a link to the Files panel, and nothing for a caller that sent none', () => {
+    const renderer = render(<HeadingListener ferretId="f1" />);
+    const opener = createFileOpen(client);
+    run(() => {
+      opener.open('f1', 'docs/a.md', undefined, 'intro');
+    });
+    expect(shown(renderer)).toBe('intro');
+    run(() => {
+      opener.open('f1', 'docs/b.md');
     });
     expect(shown(renderer)).toBe('-');
   });

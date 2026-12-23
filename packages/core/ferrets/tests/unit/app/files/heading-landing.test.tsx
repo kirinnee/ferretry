@@ -1,0 +1,112 @@
+import { describe, expect, it } from 'bun:test';
+import { useRef } from 'react';
+import { findHeading, useHeadingLanding } from '../../../../app/features/files/heading-landing.ts';
+import { interact, mount } from '../support/dom.ts';
+
+/**
+ * A link to a heading of a Markdown file (`other.md#intro`) lands on it once the document is drawn, once per request, and a heading
+ * the file does not have leaves it at the top and says nothing.
+ */
+
+const page = (...ids: string[]): HTMLDivElement => {
+  const pane = document.createElement('div');
+  for (const id of ids) {
+    const heading = document.createElement('h2');
+    heading.id = id;
+    pane.appendChild(heading);
+  }
+  return pane;
+};
+
+describe('findHeading', () => {
+  it('finds the heading with that id, by its exact slug first and by its case second, and nothing else', () => {
+    const pane = page('intro', 'Setup-Steps');
+    expect(findHeading(pane, 'intro')?.id).toBe('intro');
+    expect(findHeading(pane, 'setup-steps')?.id).toBe('Setup-Steps');
+    expect(findHeading(pane, 'missing')).toBeNull();
+    const paragraph = document.createElement('p');
+    paragraph.id = 'plain';
+    pane.appendChild(paragraph);
+    expect(findHeading(pane, 'plain')).toBeNull();
+  });
+});
+
+const settle = async (): Promise<void> => {
+  await interact(async () => {
+    for (let turn = 0; turn < 6; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  });
+};
+
+describe('useHeadingLanding', () => {
+  const rig = () => {
+    const scrolled: string[] = [];
+    let pane: HTMLDivElement | null = null;
+    const Probe = ({ request, ready }: { request: { id: string } | undefined; ready: boolean }) => {
+      const ref = useRef<HTMLDivElement>(null);
+      useHeadingLanding({
+        paneRef: ref,
+        request,
+        ready,
+        scroll: (_pane, target) => void scrolled.push(target.id),
+        waitMs: 60,
+      });
+      return (
+        <div
+          ref={node => {
+            ref.current = node;
+            pane = node;
+          }}
+        />
+      );
+    };
+    return { Probe, scrolled, pane: () => pane as HTMLDivElement };
+  };
+
+  it('scrolls to the heading when the document is already drawn, once for one request', async () => {
+    const { Probe, scrolled, pane } = rig();
+    const request = { id: 'intro' };
+    const view = await mount(<Probe request={request} ready={false} />);
+    pane().appendChild(page('intro').firstElementChild as Element);
+    await interact(() => view.render(<Probe request={request} ready />));
+    await settle();
+    expect(scrolled).toEqual(['intro']);
+    await interact(() => view.render(<Probe request={request} ready />));
+    await settle();
+    expect(scrolled).toEqual(['intro']);
+    // Asking again (a new request for the same heading) lands again.
+    await interact(() => view.render(<Probe request={{ id: 'intro' }} ready />));
+    await settle();
+    expect(scrolled).toEqual(['intro', 'intro']);
+    await view.unmount();
+  });
+
+  it('waits for a document that is still being drawn, and lands as soon as the heading appears', async () => {
+    const { Probe, scrolled, pane } = rig();
+    const view = await mount(<Probe request={{ id: 'later' }} ready />);
+    await settle();
+    expect(scrolled).toEqual([]);
+    await interact(async () => pane().appendChild(page('later').firstElementChild as Element));
+    await settle();
+    expect(scrolled).toEqual(['later']);
+    await view.unmount();
+  });
+
+  it('leaves a file whose heading never comes at its top, and stops looking', async () => {
+    const { Probe, scrolled, pane } = rig();
+    const view = await mount(<Probe request={{ id: 'nope' }} ready />);
+    await interact(() => new Promise<void>(resolve => setTimeout(resolve, 120)));
+    await interact(async () => pane().appendChild(page('nope').firstElementChild as Element));
+    await settle();
+    expect(scrolled).toEqual([]);
+    await view.unmount();
+  });
+
+  it('does nothing while the text is not drawn as Markdown', async () => {
+    const { Probe, scrolled, pane } = rig();
+    const view = await mount(<Probe request={{ id: 'intro' }} ready={false} />);
+    pane().appendChild(page('intro').firstElementChild as Element);
+    await settle();
+    expect(scrolled).toEqual([]);
+    await view.unmount();
+  });
+});
