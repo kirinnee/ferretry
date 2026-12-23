@@ -7,7 +7,7 @@ import type { ApiRequest, CallStanding } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { type TestHost, testHost } from '@ferretry/kernel/testing';
 import { type ConversationFollowProof, type FerretId, Harnesses, Runners } from '../../../../contract/index.ts';
-import { ConversationLeaseFiles } from '../../../../contract/state.ts';
+import { ConversationLeaseFiles, FerretHistoryFiles } from '../../../../contract/state.ts';
 import { FAKE_HARNESS_FACTS, FakeHarness, FakeRunner } from '../../../../contract/testing/index.ts';
 import ferrets from '../../../../daemon/index.ts';
 import { runtimesPlugin } from './runtimes-plugin.ts';
@@ -162,6 +162,28 @@ describe('a hook report of another conversation, over the daemon as wired', () =
     expect((await w.report(ferret, OLD)).status).toBe(202);
     await w.until(async () => (await w.conversationOf(ferret)) === OLD);
     expect(await w.conversationOf(ferret)).toBe(OLD);
+  });
+
+  test('a journal with a torn last line, or a line of another ferret, takes no ferret back, whatever its sound lines say', async () => {
+    for (const planted of [
+      (sound: string) => `${sound}{"schemaVersion":1,"sequen`,
+      (sound: string, ferret: string) => sound.replaceAll(ferret, SOURCE),
+    ]) {
+      const w = await boot();
+      const ferret = await w.start('/work/a');
+      expect((await w.report(ferret, NEW)).status).toBe(202);
+      const files = w.host.state('ferrets');
+      const raw = () => files.raw(FerretHistoryFiles, ferret) ?? '';
+      await w.until(async () => raw().includes('session.conversation_followed'));
+      files.plant(FerretHistoryFiles, planted(raw(), ferret), ferret);
+      expect(raw()).toContain('session.conversation_followed');
+      w.control.proof = { proved: true, cleared: true, back: true, size: 10 };
+
+      expect((await w.report(ferret, OLD)).status).toBe(202);
+      await w.until(async () => raw().includes('session.conversation_not_followed'));
+      expect(raw()).toContain('session.conversation_not_followed');
+      expect(await w.conversationOf(ferret)).toBe(NEW);
+    }
   });
 
   test('another ferret’s record that names the conversation refuses it, however well it is proved', async () => {

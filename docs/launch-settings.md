@@ -272,12 +272,14 @@ is set, so a background copy's turn is never taken for the ferret's.
 way round: the file of the conversation Ferrets HOLDS lists the reported one, and every step from there to its end is one of
 the same five. The reported file must be a plain file in the project folder, in good shape, that only does not name the held
 conversation. That lineage does not say whose the earlier conversation was (a fork's source is another ferret's), so the
-ferret's OWN journal must also say it was in it: a `session.conversation_followed` from it or to it in the journal's last 4 MiB. The
-record and lease rules above hold too. A report of the old conversation that arrives late, after the new one was followed, therefore moves the record back until the
+ferret's OWN journal must also say it was in it: a `session.conversation_followed` from it or to it. The journal is
+read whole (one over 16 MiB is a no), and one line in it that cannot be read, is torn, is another ferret's or is out of order makes the answer no. The record and lease rules above hold too. A report of the old conversation that arrives late, after the new one was followed, therefore moves the record back until the
 next report of the new one moves it forward again.
 **Declared gaps:** `/resume` onto a conversation that is not in the held one's lineage, or that this ferret's journal does not
-name, is not followed, because nothing proves it was this ferret's; an ARCHIVED ferret's record is not asked whether it names the
-conversation, so a person's `/resume` onto the fork of an archived ferret is followed; a Claude that writes no lineage line (seen on 2.1.353 with no login and a stand-in model) has its `/clear` refused after ten seconds; on an older Claude that writes no lineage line, `/clear` is not followed either (nothing in
+name, is not followed, because nothing proves it was this ferret's. That also refuses a conversation that WAS its own when a crash cut
+the line short (no `from`, or no line at all), or when the ferret passed through it while the daemon did not follow (the line then
+names only the two ends); the record stays on the newer one; an ARCHIVED ferret's record is not asked whether it names the
+conversation, so a person's `/resume` onto the conversation of an archived fork is followed; a Claude that writes no lineage line (seen on 2.1.353 with no login and a stand-in model) has its `/clear` refused after ten seconds; on an older Claude that writes no lineage line, `/clear` is not followed either (nothing in
 its new file names the old one), and its messages keep being read from the conversation Ferretry holds. After a daemon restart
 the "done" memory is gone: the next report re-checks the home and the leases once (the follow journal line may then be missing for a switch a crash cut short).
 

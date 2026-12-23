@@ -93,7 +93,8 @@ describe('a lineage line (Claude 2.1.353)', () => {
 
   test('is refused when the held conversation is not in it', () => {
     expect(judge([derived([step(THIRD, 'branch')])])).toEqual(unnamed);
-    expect(judge([derived([])])).toEqual(unnamed);
+    // A lineage line that lists nothing says nothing: that is no file in good shape.
+    expect(judge([derived([])])).toEqual(no);
   });
 
   test('is refused when it is odd: another version, another conversation, no list, an entry that is no object', () => {
@@ -105,6 +106,17 @@ describe('a lineage line (Claude 2.1.353)', () => {
     // Odd entries are never taken for "merely names another conversation".
     expect(judge([derived([step(THIRD, 7)])])).toEqual(no);
     expect(judge([derived([{ type: 'claude_code_session', id: 7, via: 'clear' }])])).toEqual(no);
+    // One odd entry anywhere, before the held conversation too, and the whole line is not read.
+    for (const odd of [
+      { id: THIRD, via: 'clear' },
+      { type: 'another_session', id: THIRD, via: 'clear' },
+      { type: 'claude_code_session', id: '', via: 'clear' },
+      { type: 'claude_code_session', id: THIRD, via: '' },
+      { type: 'claude_code_session', id: THIRD },
+    ]) {
+      expect(judge([derived([odd])])).toEqual(no);
+      expect(judge([derived([odd, step(BOUND, 'clear')])])).toEqual(no);
+    }
   });
 
   test('decides alone: the FIRST lineage line, whatever marks the carried records have', () => {

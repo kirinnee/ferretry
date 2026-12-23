@@ -80,20 +80,20 @@ function judgeLineage(record: Record<string, unknown>, reported: string, bound: 
   const { v, sessionId, sessions } = record;
   if (v !== 1 || sessionId !== reported || !Array.isArray(sessions))
     return no('the file’s derived-from record is not one this ferret can read');
-  const steps: { readonly id: unknown; readonly via: unknown }[] = [];
+  const steps: { readonly id: string; readonly via: string }[] = [];
   for (const entry of sessions as unknown[]) {
-    if (typeof entry !== 'object' || entry === null)
+    const { type, id, via } = (entry ?? {}) as { type?: unknown; id?: unknown; via?: unknown };
+    if (type !== 'claude_code_session' || typeof id !== 'string' || id === '' || typeof via !== 'string' || via === '')
       return no('the file’s derived-from record has an entry that cannot be read');
-    const { id, via } = entry as { id?: unknown; via?: unknown };
     steps.push({ id, via });
   }
   const from = steps.findIndex(step => step.id === bound);
   if (from < 0) {
     const why = 'the file was not derived from this ferret’s conversation';
-    return steps.every(step => typeof step.id === 'string' && typeof step.via === 'string') ? unnamed(why) : no(why);
+    return steps.length > 0 ? unnamed(why) : no(why);
   }
   const taken = steps.slice(from);
-  if (!taken.every(step => typeof step.via === 'string' && OWN_STEPS.has(step.via)))
+  if (!taken.every(step => OWN_STEPS.has(step.via)))
     return no(
       'the file was made by a step this ferret does not take itself (a background copy, or one Ferretry does not know)',
     );
