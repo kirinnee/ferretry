@@ -793,6 +793,30 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         });
         api.check(await waitReady(rig, m, lead30), `the lead ${lead30} is up before the burner`);
         await sleep(4000);
+        // a TRIAL helper with exactly the same command, before the burner: it must run and answer
+        await rig.sayAs(
+          m,
+          lead30,
+          `RUN: fy new --runtime claude-default --cwd ${m.project} --name "Trial Helper" "Say hello." 2>&1 | head -c 300`,
+        );
+        const trialUp = await rig.waitFor(
+          'the trial helper',
+          async () =>
+            (await rig.ferrets(m)).some(
+              f => f.parent === lead30 && /Trial/u.test(f.name ?? '') && f.state !== undefined,
+            ),
+          90_000,
+          2000,
+        );
+        const trial = (await rig.ferrets(m)).find(f => f.parent === lead30 && /Trial/u.test(f.name ?? ''));
+        const trialRan =
+          trial !== undefined &&
+          (await waitReady(rig, m, trial.id, 90_000)) &&
+          (await rig.waitFor('trial answer', () => /stand-in/u.test(transcriptOf(m, trial.id)), 60_000, 2000));
+        api.check(
+          trialUp && trialRan,
+          `the trial helper (same command, burner off) started and answered (${JSON.stringify(trial)})`,
+        );
         writeFileSync(marker(`ready-${role}`), wall());
         rig.log(`ready-${role} written at ${wall()}: waiting for the burner's go`);
         const went = await rig.waitFor('the burner go', () => existsSync(marker('go')), 25 * 60_000, 3000);
@@ -811,10 +835,19 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         const seenStates = new Map<string, string>();
         let ownerSecs: number | undefined;
         let ownerStarted = false;
+        let statusSaid = false;
         const watch = async (limitSec: number, until: () => boolean): Promise<void> => {
           while (sec() < limitSec && !until()) {
             const rows = (await rig.ferrets(m)).filter(f => f.parent === lead30 || /^Line Helper/u.test(f.name ?? ''));
+            if (!statusSaid && sec() >= 60) {
+              statusSaid = true;
+              const st = await rig.fy(m, ['daemon', 'status']);
+              const line = flat(st.out + st.err).match(/start line[^|]{0,120}/iu)?.[0] ?? '(no start-line line)';
+              rig.log(`+${sec()} s fy daemon status (${role}): ${line} || ${flat(st.out + st.err).slice(0, 400)}`);
+              api.seen(`1 min after GO, fy daemon status says: ${line}`);
+            }
             for (const f of rows) {
+              if (/Trial/u.test(f.name ?? '')) continue;
               if (seenStates.get(f.id) !== f.state) {
                 seenStates.set(f.id, f.state ?? '?');
                 rig.log(`+${sec()} s helper ${f.id} ${f.name}: state ${f.state}`);
