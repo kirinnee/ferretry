@@ -3,7 +3,7 @@ import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
 import { EMPTY_MCP_CATALOG_STATE, type McpCatalogStateFile } from '../../../contract/index.ts';
 import { RepoFilesGate } from '../../../daemon/lib/repo-files/gate.ts';
 import { RepoFiles, type RepoFilesDeps, type RepoFilesSubject } from '../../../daemon/lib/repo-files/service.ts';
-import { ownHomeNote, ownHomeNoteIn } from '../../../daemon/lib/repo-files/own-home-words.ts';
+import { ownHomeNote } from '../../../daemon/lib/repo-files/own-home-words.ts';
 import { repoFilesFamilyOfKey } from '../../../daemon/lib/repo-files/surface.ts';
 
 /**
@@ -163,9 +163,9 @@ describe('every other case is judged as ever', () => {
     expect(kiroAsked).toBeInstanceOf(LaunchRefusal);
     expect((kiroAsked as Error).message).toContain('your own Kiro settings. Kiro reads them by itself');
     expect(kiro.raised).toHaveLength(1);
-    // The sentence is found at the end of the read's line, for a surface that composes its own text.
+    // The sentence ends the read's one line, so the panel carries it too.
     const line = (await kiro.service.read(subject({ harness: 'kiro' }))).read.line;
-    expect(ownHomeNoteIn(line)).toBe(ownHomeNote('kiro'));
+    expect(line?.endsWith(ownHomeNote('kiro') as string)).toBe(true);
   });
 
   test('the sentence is never for a repository, an unsure home, or Claude Code (which is not asked at all)', async () => {
@@ -175,7 +175,7 @@ describe('every other case is judged as ever', () => {
       const message = ((await refused(codex.service, { harness: 'codex' })) as Error).message;
       expect(message).not.toContain('home folder');
       const line = (await codex.service.read(subject({ harness: 'codex' }))).read.line;
-      expect(ownHomeNoteIn(line)).toBeUndefined();
+      expect(line).not.toContain('home folder');
     }
     expect(ownHomeNote('claude')).toBeUndefined();
     const claude = setup(yes);

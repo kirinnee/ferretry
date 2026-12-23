@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { nodeFs } from '../../../../core/kernel/host/adapters/node-fs.ts';
@@ -40,8 +40,18 @@ const git = async (cwd: string, ...args: string[]): Promise<void> => {
 
 beforeAll(async () => {
   scratch = await realpath(await mkdtemp(join(tmpdir(), 'fy-own-home-')));
-  for (const name of ['home', 'other', 'home/work', 'dotfiles-home', 'in-checkout/home', 'sub', 'kernel-home/state'])
+  for (const name of [
+    'home',
+    'other',
+    'home/work',
+    'dotfiles-home',
+    'in-checkout/home',
+    'sub',
+    'home/.ferretry/state/vault',
+  ])
     await mkdir(join(scratch, name), { recursive: true });
+  // The daemon's own home sits INSIDE the person's home (as `~/.ferretry` does); the kernel's fence needs its key file.
+  await writeFile(join(scratch, 'home', '.ferretry', 'state', 'vault', 'vault.key'), 'protected-fixture');
   await git(join(scratch, 'dotfiles-home'), 'init', '-b', 'main');
   await git(join(scratch, 'in-checkout'), 'init', '-b', 'main');
   await symlink(join(scratch, 'home'), join(scratch, 'link-to-home'));
@@ -55,7 +65,7 @@ afterAll(async () => {
 const roots = (folder: string) =>
   rootsPortFor(
     nodeFs(() => 'x'),
-    { home: join(scratch, 'kernel-home'), plugin: 'mcp', worktrees: join(scratch, 'kernel-worktrees') },
+    { home: join(scratch, 'home', '.ferretry'), plugin: 'mcp', worktrees: join(scratch, 'kernel-worktrees') },
     ['imports'],
     () => undefined,
   ).root('imports', { subfolder: folder, within: folder });
