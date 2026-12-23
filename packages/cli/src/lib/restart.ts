@@ -8,7 +8,7 @@
 
 import { classifyUnreachable, DAEMON_STARTING_ERROR, type Unreachable } from '@ferretry/kernel/contract';
 
-export { classifyUnreachable, type Unreachable };
+export { classifyUnreachable };
 
 const DAEMON_RESTART_PATIENCE_MS = 60_000;
 const MAX_BACKOFF_MS = 2_000;

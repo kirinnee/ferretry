@@ -115,7 +115,7 @@ export class PluginPausedError extends ShellError {
 }
 
 /** The key this process remembers "the protocol matched" by (every package id is a different string). */
-export const PROTOCOL_SEEN = '*protocol';
+const PROTOCOL_SEEN = '*protocol';
 
 /** What a passing call proved: the protocol, every core package and the owner. */
 export const provenBy = (id: string): readonly string[] => [PROTOCOL_SEEN, ...CORE_IDS, id];
