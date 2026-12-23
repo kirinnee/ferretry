@@ -92,11 +92,12 @@ manifest, the wrapper and the runtime list can never disagree:
 - **The models** are exactly the catalog's for the runtime's CLI. The profile's model set no longer
   chooses the list (a profile is shared by logins on different providers), but **its default wins** when
   it names one of the catalog's models, by id or by a tier alias (`opus`).
-- **Which default wins on Claude's own models** (a sign-in, or a key of Claude's maker): an `ANTHROPIC_MODEL` the login or the
-  profile fixes, then the model set the person chose for the runtime, then the `model` in their own Claude settings, then the
-  model set Ferretry ships. The winner is the published default, by the exact name a start uses. A `[1m]` they wrote is
-  dropped where the list says the model holds a million tokens by itself (the window stays the same, and Claude Code sends no beta
-  switch), and kept where the window is smaller or not stated. A model the list does not know gets a row of its own.
+- **Which default wins on Claude's own models** (a sign-in, or a key of Claude's maker): a model a `--model` flag or an
+  `ANTHROPIC_MODEL` of the login or the profile fixes, shown exactly as written; then the model set the person chose for the
+  runtime; then the `model` in their own Claude settings; then the model set Ferretry ships. The winner is the published default,
+  by the exact name a start uses. A `[1m]` in a model set or the settings is dropped where the list says the model holds a million
+  tokens by itself (the window stays the same, and Claude Code sends no beta switch); where the window is smaller or not stated,
+  the marked name is a row beside the plain one. A model the list does not know gets a row of its own.
 - **The tier pins** are set in the wrapper's environment (`ANTHROPIC_DEFAULT_OPUS_MODEL`,
   `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL`). A pin
   REPLACES the login file's value for that variable — that is how a login made before a model changed
