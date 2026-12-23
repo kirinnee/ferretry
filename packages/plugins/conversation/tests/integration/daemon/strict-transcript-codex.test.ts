@@ -39,7 +39,7 @@ async function readingOf(lines: readonly object[]) {
   const ferrets = new FakeFerrets();
   ferrets.add({ id: ferretId('f'), harness: 'codex', state: 'working' });
   Object.assign(ferrets, {
-    harness: async () => ({
+    reading: async () => ({
       transcriptBytes: async () => ({
         format: 'codex',
         file: 'checked-rollout',

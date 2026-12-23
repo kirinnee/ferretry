@@ -33,6 +33,7 @@ const facts = (overrides: Partial<PackFleetFacts> = {}): PackFleetFacts => ({
   credentials: [credential()],
   tools: [],
   unlaunchable: {},
+  reportedZone: undefined,
   now: NOW,
   ...overrides,
 });
@@ -291,11 +292,15 @@ describe('why a runtime cannot start a ferret', () => {
       undefined,
       over({
         level: 'over_trigger',
+        timeZone: 'America/Los_Angeles',
         daily: { level: 'over_trigger', trigger: 40, spentUsd: 41.2, resetsAt: '2026-10-31T07:00:00.000Z' },
         weekly: { level: 'ok', spentUsd: 1, resetsAt: 'x' },
       }),
     );
-    should(soft).match({ code: 'over_budget', message: /spent \$41\.20 of its \$40\.00 daily trigger/u });
+    should(soft).match({
+      code: 'over_budget',
+      message: /spent \$41\.20 of its \$40\.00 daily trigger on this machine; back at Sat 12:00 AM PDT$/u,
+    });
     const hard = refusal(
       runtime(),
       undefined,
@@ -305,9 +310,32 @@ describe('why a runtime cannot start a ferret', () => {
         daily: { level: 'over_trigger', trigger: 10, spentUsd: 11, resetsAt: 'x' },
       }),
     );
-    should(hard).match({ code: 'over_budget', message: /\$120\.00 of its \$100\.00 weekly hard limit/u });
+    should(hard).match({
+      code: 'over_budget',
+      message: /\$120\.00 of its \$100\.00 weekly hard limit on this machine; back at Tue, Nov 3, 12:00 AM UTC$/u,
+    });
     should(refusal(runtime(), undefined, over({ level: 'ok' }))).be.undefined();
     should(refusal(runtime(), undefined, over({ level: 'over_trigger' }))).be.undefined();
+  });
+
+  it('should say when a login is back in the owner’s reported zone, else the budget’s, else UTC (named)', () => {
+    const budget = {
+      level: 'over_trigger',
+      daily: { level: 'over_trigger', trigger: 40, spentUsd: 41.2, resetsAt: '2026-10-31T07:00:00.000Z' },
+    } as FleetCredentialView['budget'];
+    const message = (patch: object, zone?: string) =>
+      refusal(
+        runtime(),
+        undefined,
+        facts({
+          credentials: [credential({ budget: { ...budget, ...patch } as FleetCredentialView['budget'] })],
+          ...(zone === undefined ? {} : { reportedZone: zone }),
+        }),
+      )?.message;
+    should(message({ timeZone: 'America/Los_Angeles' }, 'Asia/Singapore')).endWith('back at Sat 3:00 PM GMT+8');
+    should(message({ timeZone: 'America/Los_Angeles' })).endWith('back at Sat 12:00 AM PDT');
+    should(message({})).endWith('back at Sat 7:00 AM UTC');
+    should(message({}, 'America/Los_Angeles')).endWith('back at Sat 12:00 AM PDT');
   });
 
   it('should say a floor as one when some use is not counted or some requests have no price', () => {

@@ -146,11 +146,12 @@ describe('where the modes are contributed', () => {
       'lessons.ferret-lessons',
       'packs.pack-mode',
     ]);
-    // The main line is the name, the status (and why it stopped or its ladder step, shown only then) and whose turn it is: no mode, no Info, no Actions.
+    // The main line is the name, the status (and why it stopped or its ladder step, shown only then; Usage adds the spend limit's own sentence for a ferret a budget stopped) and whose turn it is: no mode, no Info, no Actions.
     expect([...panelsInSlot('ferret.toolbar')].sort()).toEqual([
       'conversation.turn',
       'ferrets.name',
       'ferrets.status',
+      'usage.budget-stop',
       'warden.ferret-why',
     ]);
     // Info and every Action are one click behind the same one menu.

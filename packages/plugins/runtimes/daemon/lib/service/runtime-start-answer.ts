@@ -19,7 +19,7 @@ import type {
   RuntimeStartResolution,
   RuntimeStartSource,
 } from '@ferretry/core-ferrets/contract';
-import type { LoginView, LoginsApi } from '@ferretry/plugin-logins/contract';
+import { budgetResetWords, type LoginView, type LoginsApi } from '@ferretry/plugin-logins/contract';
 import { RuntimeIdSchema, type RuntimesApi } from '../../../contract/index.ts';
 import { runtimeModelCatalog } from '../runtime-model-catalog.ts';
 
@@ -28,6 +28,12 @@ export interface RuntimeStartAnswerDeps {
   /** The machine's default runtime; absent: the answer names none. */
   readonly default?: RuntimesApi['default'];
   readonly logins: Pick<LoginsApi, 'list'> & Partial<Pick<LoginsApi, 'launchRefusal'>>;
+  /**
+   * How Usage words the hold on a login its budget holds ("over its daily budget on this machine (its $10.00 hard limit) until
+   * Wed 4:00 PM PST"), the end in the zone the owner's device last reported. Absent, or `undefined` for a login: the sentence is
+   * worded here from the login's own budget view, the end in the budget's zone with the zone named.
+   */
+  readonly heldPhrase?: (login: string) => string | undefined;
   /**
    * The published runtimes (`RuntimesApi.catalog`), read for what a runtime serves. Absent: the answer has no `catalog`
    * member, which a move onto another runtime reads as "not built yet".
@@ -43,20 +49,24 @@ export interface RuntimeStartAnswerDeps {
 const REMEDY = 'run `fy runtimes` to see what can start, or fix it in Settings';
 
 /** Why `login` cannot be spent now, in one sentence; `undefined` when it can. */
-function whyNot(login: LoginView): string | undefined {
+function whyNot(login: LoginView, heldPhrase: RuntimeStartAnswerDeps['heldPhrase']): string | undefined {
   if (login.disabled !== undefined) {
     const { reason, until } = login.disabled;
     return `login ${login.id} is switched off${reason === undefined ? '' : ` (${reason})`}${until === undefined ? '' : ` until ${until}`}`;
   }
   const held = [login.budget?.daily, login.budget?.weekly].flatMap((period, index) =>
-    period === undefined || period.level === 'ok' ? [] : [{ period, name: index === 0 ? 'daily' : 'weekly' }],
+    period === undefined || period.level === 'ok'
+      ? []
+      : [{ period, name: (index === 0 ? 'daily' : 'weekly') as 'daily' | 'weekly' }],
   );
   const worst = held.find(entry => entry.period.level === 'over_hard') ?? held[0];
   if (worst === undefined) return undefined;
   const { period, name } = worst;
+  const phrase = heldPhrase?.(login.id);
+  if (phrase !== undefined && phrase !== '') return `login ${login.id} is ${phrase}`;
   const hard = period.level === 'over_hard';
   const limit = hard ? period.hard : period.trigger;
-  return `login ${login.id} is over its ${name} budget on this machine${limit === undefined ? '' : ` (its $${limit.toFixed(2)} ${hard ? 'hard limit' : 'trigger'})`} until ${period.resetsAt}`;
+  return `login ${login.id} is over its ${name} budget on this machine${limit === undefined ? '' : ` (its $${limit.toFixed(2)} ${hard ? 'hard limit' : 'trigger'})`} until ${budgetResetWords(Date.parse(period.resetsAt), (login.budget as NonNullable<LoginView['budget']>).timeZone, name)}`;
 }
 
 export function runtimeStartAnswer(deps: RuntimeStartAnswerDeps): RuntimeStartSource {
@@ -68,7 +78,7 @@ export function runtimeStartAnswer(deps: RuntimeStartAnswerDeps): RuntimeStartSo
       return { ok: false, sentence: `login ${name} could not be checked, so the ferret was not started` };
     const found = listed.logins.find(entry => entry.id === name);
     if (found === undefined) return { ok: false, sentence: `login ${name} does not exist on this machine` };
-    const reason = whyNot(found);
+    const reason = whyNot(found, deps.heldPhrase);
     return reason === undefined ? { ok: true } : { ok: false, sentence: reason };
   };
   const resolve = async (

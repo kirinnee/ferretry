@@ -222,7 +222,7 @@ async function codexRig(initial: number, startedAt = '2026-10-13T08:00:00.000Z')
   let opened = 0;
   const encoder = new TextEncoder();
   Object.assign(ferrets, {
-    harness: async () => ({
+    reading: async () => ({
       transcriptBytes: async () => {
         const bytes = encoder.encode(text);
         let counted = false;

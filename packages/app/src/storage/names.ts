@@ -9,7 +9,7 @@
  * | Storage        | Name                                                       |
  * | -------------- | ---------------------------------------------------------- |
  * | localStorage   | `fy:<id>:<name>` (`<id>` a subsystem id, or `app`)          |
- * | sessionStorage | `fy:app:trail`, `fy:app:scroll`                            |
+ * | sessionStorage | `fy:app:trail`, `fy:app:scroll`, `fy:app:reloaded-for`     |
  * | IndexedDB      | `fy-<id>` (one database per subsystem that needs one)      |
  * | Cache Storage  | release caches unchanged; speech models `fy:voice:<model>` |
  */
@@ -46,12 +46,14 @@ export function speechModelCache(model: string): string {
   return `fy:voice:${checked('speech model', model, NAME)}`;
 }
 
-/** The shell's own names. sessionStorage for the trail and scroll memory; localStorage for device settings. */
+/** The shell's own names. sessionStorage for the trail, scroll memory and last own reload; localStorage for device settings. */
 export const APP_STORAGE = {
   /** sessionStorage: the router's trail of history entries in this tab. */
   trail: 'fy:app:trail',
   /** sessionStorage: remembered scroll positions per history entry. */
   scroll: 'fy:app:scroll',
+  /** sessionStorage: the start scripts of the apps this tab reloaded itself for, so it never does so twice for one. */
+  reloadedFor: 'fy:app:reloaded-for',
   /** localStorage: this device's theme (a device setting, §5.2). */
   theme: localKey(APP_OWNER, 'theme'),
   /** localStorage: this device's layout override (`--device`, §5.3). */

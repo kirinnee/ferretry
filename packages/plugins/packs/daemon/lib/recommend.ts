@@ -13,6 +13,7 @@
  *
  * Pure: the fleet's facts and the routing prompt in, the list out.
  */
+import { budgetResetWords } from '@ferretry/plugin-logins/contract';
 import {
   isSupportedHarnessKey,
   type MachineTool,
@@ -49,6 +50,11 @@ export interface PackFleetFacts {
   readonly paneLimits?: ReadonlyMap<string, PaneLimit> | undefined;
   /** Now, so a quota window whose reset time has passed counts as fresh. Absent: no reset is assumed. */
   readonly now?: string;
+  /**
+   * The zone a device really reported (Usage's `reportedTimeZone`, read from memory): a budget's end is said in it, then in the
+   * budget's own zone, then in UTC (named). Absent: Usage is off or no device has reported. The caller passes it in; nothing here reads a port.
+   */
+  readonly reportedZone: string | undefined;
 }
 
 const refusal = (code: PackRefusal['code'], message: string, remedy?: string): PackRefusal => ({
@@ -82,7 +88,10 @@ export function runtimeRefusal(
       `${tool.label} is not installed on this machine, so ${name} cannot start.`,
       `Install ${tool.label}, or pick another runtime.`,
     );
-  const budget = overBudget(facts.credentials.find(candidate => candidate.id === runtime.credential.id));
+  const budget = overBudget(
+    facts.credentials.find(candidate => candidate.id === runtime.credential.id),
+    facts.reportedZone,
+  );
   if (budget !== undefined)
     return refusal(
       'over_budget',
@@ -128,10 +137,10 @@ export function runtimeRefusal(
 }
 
 /**
- * "spent $41.20 of its $40.00 daily trigger on this machine; back at 2026-10-31T07:00:00.000Z" — or
+ * "spent $41.20 of its $40.00 daily trigger on this machine; back at Sat 12:00 AM PDT" (the end in the owner's reported zone, else the budget's, named) — or
  * `undefined` when the login's budget holds nothing. The worse period speaks; a tie goes to the longer.
  */
-function overBudget(credential: PackCredentialFacts | undefined): string | undefined {
+function overBudget(credential: PackCredentialFacts | undefined, reportedZone: string | undefined): string | undefined {
   const budget = credential?.budget;
   if (budget === undefined || budget.level === 'ok') return undefined;
   const periods = (['weekly', 'daily'] as const).flatMap(period => {
@@ -145,7 +154,7 @@ function overBudget(credential: PackCredentialFacts | undefined): string | undef
   const limit = (hard ? view.hard : view.trigger) ?? 0;
   // A floor is said as one: the same rule as the budget page's (Logins' `budgetIsFloor`).
   const floor = budget.partial === true || (budget.unpriced ?? 0) > 0;
-  return `spent ${floor ? 'at least ' : ''}${usdWords(view.spentUsd)} of its ${usdWords(limit)} ${period} ${hard ? 'hard limit' : 'trigger'} on this machine; back at ${view.resetsAt}`;
+  return `spent ${floor ? 'at least ' : ''}${usdWords(view.spentUsd)} of its ${usdWords(limit)} ${period} ${hard ? 'hard limit' : 'trigger'} on this machine; back at ${budgetResetWords(Date.parse(view.resetsAt), reportedZone ?? budget.timeZone ?? 'UTC', period)}`;
 }
 
 /** Whether a runtime offers a model, from its catalog when its login reads one, else its model set. */

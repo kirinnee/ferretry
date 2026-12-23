@@ -12,9 +12,13 @@ const gate = { audit: async () => undefined, policy: () => undefined };
 /**
  * A REAL DAEMON SIDE AND A REAL WORKER PHONES LANE ON ONE LINK: the Remotes and Devices plugins in a test host, and the worker's
  * own end of the link's `phones` lane (the same lane mux the daemon runs, over the test host's link socket) running `phoneLane`, the
- * composition `fyw run` uses, with `environment` saying where `adb` is. Nothing of the worker is faked here.
+ * composition `fyw run` uses, with `environment` saying where `adb` is. Nothing of the worker is faked here, except the clock it
+ * times a finger with when a test hands one in (`now`).
  */
-export async function workerOnRealLink(environment: Readonly<Record<string, string | undefined>>) {
+export async function workerOnRealLink(
+  environment: Readonly<Record<string, string | undefined>>,
+  now: () => number = Date.now,
+) {
   const host = await testHost({ plugins: [remotes, devices], fakes: { gate } });
   const link = await host.socket('/v1/remotes/link', { as: device(WORKER) });
   link.handler?.fromClient(
@@ -56,7 +60,7 @@ export async function workerOnRealLink(environment: Readonly<Record<string, stri
       const handle = setTimeout(run, delayMs);
       return () => clearTimeout(handle);
     },
-    now: Date.now,
+    now,
     say: line => void said.push(line),
   })(lane, ['android']);
   return {

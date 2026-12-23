@@ -29,7 +29,7 @@ async function rig(text: string, login: string, stateAt: string, mtimeMs: number
   record(login, stateAt);
   const rollout = { text, mtimeMs, onOpen: () => {} };
   Object.assign(ferrets, {
-    harness: async () => ({
+    reading: async () => ({
       transcriptBytes: async () => {
         rollout.onOpen();
         const bytes = new TextEncoder().encode(rollout.text);

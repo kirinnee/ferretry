@@ -101,7 +101,7 @@ describe('S167 callers are handed no value; a login Test goes only to the loginâ
         new ScriptedAuthorizer({ kind: 'completion', payload: { data: [] } }),
         new RecordingTransport(),
       ),
-      clock: { monotonicMs: () => 0, now: () => '2026-10-16T09:00:00.000Z' as never },
+      clock: { monotonicMs: () => 0, now: () => '2026-10-16T09:00:00.000Z' as never, pause: async () => {} },
     });
     const preset = builtInPresets().find(entry => entry.id === 'deepseek');
 
