@@ -141,8 +141,12 @@ export const TIDY_CODES = {
 
 // ─── config and state ─────────────────────────────────────────────────────────────────────────────────────────────
 
-/** Today's defaults (`defaultScratchCollectorConfig`). */
-export const SCRATCH_DEFAULTS = { enabled: true, ttlHours: 24, perSweep: 20 } as const;
+/**
+ * Today's defaults (`defaultScratchCollectorConfig`). The automatic sweep is OFF: it deletes a stopped ferret's folder
+ * for good, and until it reads every parent folder's `.git` and the live ferrets around it, a folder inside a worktree
+ * is not provably scratch. Turning it on is a loosening the owner confirms (`tidyLoosens`).
+ */
+export const SCRATCH_DEFAULTS = { enabled: false, ttlHours: 24, perSweep: 20 } as const;
 
 /** `config/tidy.yaml`. */
 export const TidyConfigSchema = z.strictObject({

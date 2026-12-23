@@ -14,6 +14,7 @@ import type { FerretSummary, FerretsApi } from '@ferretry/core-ferrets/contract'
 import type { FencedPath, FolderRefusal, RootHandle } from '@ferretry/kernel/contract';
 import type { Instant, Result } from '@ferretry/std';
 import type { ScratchEntry, ScratchPlanView, ScratchSweepView } from '../../contract/index.ts';
+import { dirname } from 'node:path/posix';
 import { quarantinedScratchPath, scratchEligibility } from './scratch-policy.ts';
 
 /** What is AT a name, the leaf not followed (the kernel's `RootLstat`). */
@@ -57,13 +58,21 @@ interface Scan {
 
 const GIT = '.git';
 
+/** A bare or mirror repository has no `.git` name but holds the same unpushed commits: HEAD, objects and refs together. */
+const holdsRepository = (names: readonly string[]): boolean =>
+  names.includes(GIT) || (names.includes('HEAD') && names.includes('objects') && names.includes('refs'));
+
+/** Two folders overlap when one is the other or lies inside it. */
+const overlaps = (left: string, right: string): boolean =>
+  left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
+
 export class ScratchCollector {
   constructor(private readonly ports: ScratchPorts) {}
 
   async plan(limit = this.ports.config().perSweep): Promise<readonly ScratchPlanView[]> {
     const { ferrets, worktrees } = this.ports;
     const all = await ferrets.list();
-    const liveFolders = new Set(all.filter(ferret => ferret.state !== 'stopped').map(ferret => ferret.folder));
+    const liveFolders = this.liveFoldersOf(all);
     const stopped = all
       .filter(ferret => ferret.state === 'stopped')
       .filter(hasLocalFolder)
@@ -84,7 +93,8 @@ export class ScratchCollector {
         nowMs: this.ports.nowMs(),
         ttlMs,
         gitWorktree: scan.gitWorktree,
-        sharedWithLive: liveFolders.has(ferret.folder),
+        insideRepository: await this.insideRepository(folder.value, root),
+        sharedWithLive: liveFolders.some(live => overlaps(live, folder.value)),
       });
       plans.push(viewOf(ferret, folder.value, scan, verdict));
     }
@@ -98,6 +108,8 @@ export class ScratchCollector {
     let failures = 0;
     for (const plan of await this.plan()) {
       if (!plan.eligible) continue;
+      // The plan was read a moment ago: look at the parents and the live ferrets again right before the act.
+      if (!(await this.stillAlone(plan.directory as FencedPath))) continue;
       const result = await this.reclaim(plan.directory as FencedPath, plan.entries);
       failures += result.failures;
       if (result.removed === 0) continue;
@@ -106,6 +118,45 @@ export class ScratchCollector {
     }
     if (ferrets > 0) await this.ports.record({ ferrets, bytes });
     return { ferrets, bytes, failures };
+  }
+
+  /**
+   * True when any parent folder, up to (not including) the scratch root, holds a `.git` (file or folder) or a bare
+   * repository, or cannot be read: a folder inside a checkout is that checkout's own files, never scratch.
+   */
+  private async insideRepository(folder: FencedPath, root: Result<FencedPath, FolderRefusal>): Promise<boolean> {
+    const { worktrees } = this.ports;
+    if (!root.ok) return true;
+    let parent = dirname(folder);
+    while (parent !== root.value && parent.length > root.value.length && parent !== dirname(parent)) {
+      const resolved = worktrees.resolve(parent);
+      if (!resolved.ok) return true;
+      try {
+        if (holdsRepository(await worktrees.list(resolved.value))) return true;
+      } catch {
+        return true;
+      }
+      parent = dirname(parent);
+    }
+    return parent !== root.value;
+  }
+
+  /** The act's last check: no repository above, and no ferret that works in, above or below this folder. */
+  private async stillAlone(directory: FencedPath): Promise<boolean> {
+    const { ferrets, worktrees } = this.ports;
+    if (await this.insideRepository(directory, worktrees.resolve(''))) return false;
+    return !this.liveFoldersOf(await ferrets.list()).some(live => overlaps(live, directory));
+  }
+
+  /** Where a ferret that is not stopped works, inside the root; one outside it can not be a parent or child of a scratch folder. */
+  private liveFoldersOf(all: readonly FerretSummary[]): readonly string[] {
+    const found: string[] = [];
+    for (const ferret of all) {
+      if (ferret.state === 'stopped' || ferret.folder === undefined) continue;
+      const resolved = this.ports.worktrees.resolve(ferret.folder);
+      if (resolved.ok) found.push(resolved.value);
+    }
+    return found;
   }
 
   /** Lists the direct children with their sizes; `undefined` when the folder cannot be read at all. */
@@ -120,7 +171,7 @@ export class ScratchCollector {
     const entries: ScratchEntry[] = [];
     let bytes = 0;
     let newest: number | undefined;
-    let gitWorktree = names.some(name => name === GIT || name.startsWith('.fy-remove-'));
+    let gitWorktree = holdsRepository(names) || names.some(name => name.startsWith('.fy-remove-'));
     for (const name of names) {
       const child = worktrees.resolve(`${directory}/${name}`);
       if (!child.ok) continue;
@@ -158,7 +209,7 @@ export class ScratchCollector {
     } catch {
       return { bytes: 0, newestMtimeMs: undefined, kind: 'directory', gitWorktree: true };
     }
-    let gitWorktree = names.some(name => name === GIT || name.startsWith('.fy-remove-'));
+    let gitWorktree = holdsRepository(names) || names.some(name => name.startsWith('.fy-remove-'));
     for (const name of names) {
       const child = worktrees.resolve(`${path}/${name}`);
       if (!child.ok) continue;
