@@ -14,17 +14,20 @@ import { tomlInline } from './toml.ts';
 import { compareVersions } from './update/version.ts';
 
 /**
- * Where the report looks for `curl` first: folders only the system's own administrator can write. A hook runs outside the sandbox
- * a ferret's own commands may be in, so a `curl` the ferret put somewhere on its `PATH` must not come before the system's. One fixed
- * text, the same on every machine: the approval is of the text.
+ * The only folders the report takes `curl` from: those only the system's own administrator can write. A hook runs outside the sandbox
+ * a ferret's own commands may be in, so nothing on the ferret's `PATH` is ever run; without a `curl` here the report does nothing.
+ * One fixed text, the same on every machine: the approval is of the text.
  */
-const SYSTEM_FOLDERS = '/usr/bin:/bin:/run/current-system/sw/bin';
+const SYSTEM_FOLDERS = ['/usr/bin', '/bin', '/run/current-system/sw/bin'] as const;
+
+/** The programs a report can run; the daemon says so once when a machine has none of them. */
+export const SYSTEM_CURLS: readonly string[] = SYSTEM_FOLDERS.map(folder => `${folder}/curl`);
 
 /** A silent best-effort report: bounded background curl, no event input read, credential only on stdin, never argv. */
 export const codexSignalCommand = (kind: FerretSignalKind): string =>
   [
     'set +x',
-    `PATH="${SYSTEM_FOLDERS}\${PATH:+:$PATH}"`,
+    `PATH="${SYSTEM_FOLDERS.join(':')}"`,
     'token="${FY_SESSION_TOKEN:-}"; home="${FY_HOME:-}"',
     '[ -n "$token" ] && [ -n "$home" ] && command -v curl >/dev/null 2>&1 || exit 0',
     // A credential containing curl-config syntax is not a credential we can safely transmit. Refuse without output.

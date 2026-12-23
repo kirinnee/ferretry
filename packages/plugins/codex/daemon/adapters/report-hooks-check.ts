@@ -1,6 +1,6 @@
 import type { Clock, FencedPath, RootHandle, SpawnPort } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
-import { codexSignalCheckArguments, codexSignalHooksTrusted } from '../lib/signal-hook.ts';
+import { codexSignalCheckArguments, codexSignalHooksTrusted, SYSTEM_CURLS } from '../lib/signal-hook.ts';
 import type { ReportHooksCheck } from '../lib/update/index.ts';
 import { probeEnvironment } from './probe.ts';
 
@@ -15,6 +15,8 @@ export interface ReportHooksCheckPorts {
   readonly clock: Pick<Clock, 'after'>;
   /** A folder of this plugin's own: Codex refuses to start when its `CODEX_HOME` is not there. */
   readonly workspace: Pick<RootHandle, 'resolve' | 'makeDirectory'>;
+  /** Whether this host can run the program at this path; a look that could not be made answers no as well. */
+  readonly runnable: (path: string) => Promise<boolean>;
   readonly environment: (name: 'PATH' | 'LANG') => Promise<string | undefined>;
   readonly clientVersion: string;
   readonly warn: (message: string) => void;
@@ -28,6 +30,8 @@ export interface ReportHooksCheckPorts {
  * {@link probeEnvironment}: a home of this check's own that no login is ever put in, and every proxy pointed at nothing.
  */
 export class HostReportHooksCheck implements ReportHooksCheck {
+  #saidOff = false;
+
   constructor(private readonly ports: ReportHooksCheckPorts) {}
 
   async trusted(binary: string, version: string): Promise<boolean | undefined> {
@@ -42,10 +46,23 @@ export class HostReportHooksCheck implements ReportHooksCheck {
         this.ports.warn(
           `Codex ${version} does not read the approval of Ferretry's own hooks as expected; its ferrets start without them`,
         );
+      else await this.#sayWithoutCurl();
       return trusted;
     } catch {
       return undefined;
     }
+  }
+
+  /** Approved hooks that can send nothing are silent, so the daemon says it, once. */
+  async #sayWithoutCurl(): Promise<void> {
+    if (this.#saidOff) return;
+    for (const curl of SYSTEM_CURLS) if (await this.ports.runnable(curl)) return;
+    // `/bin/sh` is on every host: when even that is "not there", the looks failed (a very busy computer) and prove nothing.
+    if (!(await this.ports.runnable('/bin/sh'))) return;
+    this.#saidOff = true;
+    this.ports.warn(
+      `Codex's reports to Ferretry (turn ended, waiting for you, compaction) are off on this machine: there is no ${SYSTEM_CURLS.join(', ')}. Codex ferrets work as before; install curl there to turn the reports on.`,
+    );
   }
 
   async #folder(name: string): Promise<FencedPath> {
