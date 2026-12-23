@@ -9,7 +9,7 @@ import { useAskBeforeLeaving } from '../compose/unsaved-guard.tsx';
 import { AppearanceSettingsBody, DeviceSettingsBody } from './device-settings-page.tsx';
 import { Link } from './link.tsx';
 import { SettingsNav } from './settings-nav.tsx';
-import { SettingsOfflineLine } from './settings-offline-line.tsx';
+import { SettingsOfflineLine, useHeldTrue } from './settings-offline-line.tsx';
 import { PanelTitleContext } from '../compose/panel-title.ts';
 import {
   APPEARANCE_TAB,
@@ -208,8 +208,8 @@ export function DaemonSettingsPage({
     tabId !== undefined ? undefined : tab === DEVICE_TAB ? 'device' : tab === APPEARANCE_TAB ? 'appearance' : undefined;
   const shellEntry = SHELL_PAGES.find(entry => entry.page === shellPage);
   const active = choice.kind === 'tab' && !listOnly && shellPage === undefined ? choice.tab : undefined;
-  // A machine page of an away machine: the shell's one line stands over it and no loader turns under the line (`shell.css`).
-  const away = !online && active !== undefined && scopeOf(active) !== 'device';
+  // A machine page of an away machine: the shell's one line stands over it and no loader turns under the line (`shell.css`), once it has been away a moment: a machine still being connected to is not away yet.
+  const away = useHeldTrue(!online && active !== undefined && scopeOf(active) !== 'device');
   // A tab the address NAMES (a click on its link, or a deep link) takes focus (a screen reader says its name) and the
   // page opens at ITS TOP: the panel sits beside the list now, so there is nothing to scroll past. A bare /settings
   // steals no focus, and a Back/Forward/reload whose scroll was saved is the scroll memory's to put back.

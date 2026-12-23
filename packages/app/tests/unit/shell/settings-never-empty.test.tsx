@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { generated } from '../../../src/generated/surfaces.ts';
 import { scopeOf } from '../../../src/shell/settings-tab.ts';
 import { settingsOfflineWords } from '../../../src/shell/settings-offline-line.tsx';
+import { interact } from '../../support/dom.ts';
 import { bootApp, settle } from './frame-fixtures.tsx';
 
 /**
@@ -16,6 +17,11 @@ const TABS = generated.surfaces.flatMap(entry =>
 );
 
 const MACHINE = 'ws';
+
+/** Turns of the page clock until the page has had its short wait (a machine is "away" only after it, so a healthy one never flashes the line). */
+const settleFor = async (container: HTMLElement): Promise<void> => {
+  for (let turn = 0; turn < 8 && container.querySelector('[data-settings-offline]') === null; turn += 1) await settle();
+};
 const pathOf = (tab: { readonly plugin: string; readonly id: string }): string =>
   `/d/${MACHINE}/settings/${tab.plugin}/${tab.id}`;
 
@@ -62,7 +68,7 @@ describe('every settings tab says something while its machine fails to answer', 
     if (machineTab === undefined) throw new Error('no machine tab in the registry');
     const app = await bootApp({ surfaces: generated.surfaces, machines: [MACHINE], path: pathOf(machineTab), reads: 'never' });
     try {
-      await settle();
+      await settleFor(app.view.container);
       const line = app.view.container.querySelector('[data-settings-offline]');
       expect(line?.textContent).toContain(settingsOfflineWords('ws-host'));
       expect(line?.querySelector('[data-settings-look-again]')?.textContent).toBe('Look again now');
@@ -73,10 +79,34 @@ describe('every settings tab says something while its machine fails to answer', 
     if (deviceTab === undefined) return;
     const other = await bootApp({ surfaces: generated.surfaces, machines: [MACHINE], path: pathOf(deviceTab), reads: 'never' });
     try {
-      await settle();
+      await settleFor(other.view.container);
       expect(other.view.container.querySelector('[data-settings-offline]')).toBeNull();
     } finally {
       await other.view.unmount();
+    }
+  }, 60_000);
+});
+
+describe('the offline line waits out the moment a machine is still being connected to', () => {
+  test('no line in the first moment, the line (and the loader hiding) after it, and it goes when the machine is live', async () => {
+    const tab = TABS.find(candidate => candidate.scope === 'machine');
+    if (tab === undefined) throw new Error('no machine tab in the registry');
+    const app = await bootApp({ surfaces: generated.surfaces, machines: [MACHINE], path: pathOf(tab), reads: 'never' });
+    try {
+      const page = (): Element | null => app.view.container.querySelector('.fy-settings-page');
+      // bootApp has run the page clock about 120 ms: the machine is not live yet, and that is not "away" yet.
+      expect(app.view.container.querySelector('[data-settings-offline]')).toBeNull();
+      expect(page()?.hasAttribute('data-machine-offline')).toBe(false);
+      await settleFor(app.view.container);
+      expect(app.view.container.querySelector('[data-settings-offline]')).not.toBeNull();
+      expect(page()?.hasAttribute('data-machine-offline')).toBe(true);
+      // The machine comes live: the line leaves by itself.
+      await interact(async () => app.machine(MACHINE).transport.openFeed());
+      await settle();
+      expect(app.view.container.querySelector('[data-settings-offline]')).toBeNull();
+      expect(page()?.hasAttribute('data-machine-offline')).toBe(false);
+    } finally {
+      await app.view.unmount();
     }
   }, 60_000);
 });
