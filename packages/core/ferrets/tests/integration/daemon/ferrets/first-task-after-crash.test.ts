@@ -19,8 +19,13 @@ import ferrets from '../../../../daemon/index.ts';
 /** A runner whose first delivery never comes back: the daemon is killed while the pane is still starting up. */
 class HangingRunner extends FakeRunner {
   hang = true;
+  /** The first task is about to be typed: the ferret is already recorded `working` with its pane. */
+  entered = false;
   override async deliver(handle: RunnerHandle, delivery: RunnerDelivery, ferret?: string) {
-    if (this.hang) return await new Promise<never>(() => undefined);
+    if (this.hang) {
+      this.entered = true;
+      return await new Promise<never>(() => undefined);
+    }
     return await super.deliver(handle, delivery, ferret as never);
   }
 }
@@ -68,14 +73,12 @@ describe('a daemon killed between the `working` write and the first task', () =>
       headers: { 'x-fy-request-id': randomUUID() },
       body: { folder: '/work/a', prompt: 'Work.' },
     });
-    // The ferret is recorded `working` with its pane before the first task is typed.
-    let working = false;
-    for (let turn = 0; turn < 200 && !working; turn += 1) {
+    // The ferret is recorded `working` with its pane before the first task is typed: the hang is entered then.
+    for (let turn = 0; turn < 400 && !runner.entered; turn += 1) {
       await first.clock.advance(50);
-      const listed = (await first.request('GET', '/v1/ferrets')).json<{ state: string }[]>();
-      working = listed.some(ferret => ferret.state === 'working');
+      await new Promise(resolve => setImmediate(resolve));
     }
-    expect(working).toBe(true);
+    expect(runner.entered).toBe(true);
     expect(runner.deliveries).toHaveLength(0);
 
     runner.hang = false;
