@@ -386,7 +386,7 @@ export default definePlugin({
       'chatgpt.com',
       'api.z.ai',
       'www.minimax.io',
-      'api.deepseek.com',
+      '127.0.0.1',
       'api.moonshot.ai',
       'openrouter.ai',
       'ai-gateway.vercel.sh',

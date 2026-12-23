@@ -19,7 +19,7 @@ export function spendSecretOf(login: LoginView | undefined, variable: string): S
 const BUILT_IN_QUOTA_HOSTS: Readonly<Partial<Record<ProviderQuotaSource, readonly string[]>>> = {
   'zai-coding-plan': ['api.z.ai'],
   'minimax-token-plan': ['www.minimax.io'],
-  'deepseek-balance': ['api.deepseek.com'],
+  'deepseek-balance': ['127.0.0.1'],
   'moonshot-balance': ['api.moonshot.ai', 'api.moonshot.cn'],
   'openrouter-key': ['openrouter.ai'],
   'vercel-credits': ['ai-gateway.vercel.sh'],
