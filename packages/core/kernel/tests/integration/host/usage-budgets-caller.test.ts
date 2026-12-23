@@ -5,7 +5,6 @@ import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
 import { RUNTIME_START_KEY, RuntimeStart, Logins, Runners, type FerretId } from '../../../../ferrets/contract/index.ts';
 import { FakeLoginKind, FakeRunner, FakeRuntimeStart } from '../../../../ferrets/contract/testing/index.ts';
 import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '../../../../gate/contract/testing/index.ts';
-import { FakeMailbox } from '../../../../mailbox/contract/testing/index.ts';
 import { type SecretName } from '../../../../vault/contract/index.ts';
 import { FakeVault } from '../../../../vault/contract/testing/index.ts';
 import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
@@ -62,6 +61,7 @@ const world = async () => {
     plugins: [
       real('ferrets'),
       // The budget counts what Context reads from the transcript, through the real Conversation (built before Usage, which needs it).
+      real('mailbox'),
       real('conversation'),
       real('usage'),
       real('claude-code'),
@@ -121,7 +121,6 @@ const world = async () => {
       gate: new FakeGate(),
       vault,
       asks: new StubAsksV2(),
-      mailbox: new FakeMailbox(),
       logins: fakeLogins([sampleLogin('work')]),
     },
   });
@@ -150,7 +149,14 @@ const spend = (host: Awaited<ReturnType<typeof world>>, ferret: string): void =>
         id: `request-${randomUUID()}`,
         model: MODEL,
         content: [{ type: 'text', text: 'ok' }],
-        usage: { input_tokens: inputTokens, output_tokens: outputTokens },
+        // A real Claude request states its cache fields; without them the reader calls the usage incomplete.
+        usage: {
+          input_tokens: inputTokens,
+          output_tokens: outputTokens,
+          cache_read_input_tokens: 0,
+          cache_creation_input_tokens: 0,
+          cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 },
+        },
       },
     });
   host

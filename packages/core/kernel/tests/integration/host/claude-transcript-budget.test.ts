@@ -5,7 +5,6 @@ import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
 import { RUNTIME_START_KEY, RuntimeStart, Logins, Runners } from '../../../../ferrets/contract/index.ts';
 import { FakeLoginKind, FakeRunner, FakeRuntimeStart } from '../../../../ferrets/contract/testing/index.ts';
 import { FakeGate, ownerStanding, StandInAdmission } from '../../../../gate/contract/testing/index.ts';
-import { FakeMailbox } from '../../../../mailbox/contract/testing/index.ts';
 import { type SecretName } from '../../../../vault/contract/index.ts';
 import { FakeVault } from '../../../../vault/contract/testing/index.ts';
 import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
@@ -13,10 +12,10 @@ import { daemonImplementations } from '../../../src/generated/plugins.ts';
 import { testHost } from '../../../testing/index.ts';
 
 /**
- * M4 / audit A fix 1, the plan's turn-budget case: the REAL Ferrets, the REAL Claude Code harness and the REAL Usage halves,
+ * M4 / audit A fix 1, the plan's turn-budget case: the REAL Ferrets, Claude Code harness, Conversation and Usage halves,
  * as the generated registry builds them, over a fixture Claude transcript in the shared history pool (Claude writes through the home's projects link). The transcript's
- * `usage` record (1200 input, 300 output tokens on a priced model) is read back by the harness, handed to Usage through
- * Ferrets' `turnUsage`, priced from the owner's catalog, and a daily budget below that figure TRIPS: the login is paused
+ * `usage` records (1200 input, 300 output tokens on a priced model) are read by the REAL Conversation (the reader Context's fold
+ * and the budget count through), handed to Usage as cost cells, priced from the owner's catalog, and a daily budget below that figure TRIPS: the login is paused
  * and a new start on it is refused. Before the transcript exists the same budget is not reached, so the pause is the
  * transcript's doing. Fixture values only; no real credential, binary or owner state.
  */
@@ -63,6 +62,7 @@ const world = async () => {
     plugins: [
       real('ferrets'),
       // The budget counts what Context reads from the transcript, through the real Conversation (built before Usage, which needs it).
+      real('mailbox'),
       real('conversation'),
       real('usage'),
       real('claude-code'),
@@ -121,7 +121,6 @@ const world = async () => {
       gate: new FakeGate(),
       vault,
       asks: new StubAsksV2(),
-      mailbox: new FakeMailbox(),
       logins: fakeLogins([sampleLogin('work')]),
     },
   });
@@ -161,7 +160,14 @@ test('M4 a Claude transcript with spend trips the daily budget; the same ferret 
           id: `request-${randomUUID()}`,
           model: MODEL,
           content: [{ type: 'text', text: 'ok' }],
-          usage: { input_tokens: inputTokens, output_tokens: outputTokens },
+          // A real Claude request states its cache fields; without them the reader calls the usage incomplete.
+          usage: {
+            input_tokens: inputTokens,
+            output_tokens: outputTokens,
+            cache_read_input_tokens: 0,
+            cache_creation_input_tokens: 0,
+            cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 },
+          },
         },
       });
     host
