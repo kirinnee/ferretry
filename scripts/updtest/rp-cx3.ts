@@ -59,7 +59,7 @@ const link = fy(TREE, ['runtime', 'link', 'codex', '--yes', '--name', 'cx-host']
 out(`runtime link codex -> ${link.code}`);
 const rts = fy(TREE, ['runtime', 'ls']).out;
 out(`runtimes: ${rts.replace(/\s+/g, ' ').slice(0, 300)}`);
-const baseProfile = (/cx-host[^\n]*?Profile:\s*([\w-]+)/u.exec(rts)?.[1]) ?? 'codex-starter';
+const baseProfile = (/^profile:\s*([\w-]+)/mu.exec(readFileSync(join(HOME, 'config/runtimes/cx-host.yaml'), 'utf8'))?.[1]) ?? 'codex-default';
 out(`profile the host runtime uses (the rules profile builds on it, so Codex keeps its made-up provider): ${baseProfile}`);
 const loginOf = (/cx-host[^\n]*?Login:\s*([\w-]+)/u.exec(rts)?.[1]) ?? 'codex-you';
 out(`login used for the rules runtime: ${loginOf}`);
