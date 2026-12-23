@@ -13,7 +13,6 @@ import {
   floorSignature,
   isAsideSignature,
   isCurrentRulesSignature,
-  isFloorSignature,
   sameSignature,
   unAsideSignature,
 } from './store.ts';
@@ -687,8 +686,10 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         // old-way row may rightly be counted again at what is on the list): the model is off the list
         // NOW, but what was spent was priced when it was counted. The row keeps its figures and says so, and comes back to a read the
         // day the price returns (the signature moves with the list).
-        // Also when only SOME models leave the list: the new reading then prices what it can (a floor, "at least") and its dollars
-        // are fewer than the stored ones. A price CUT with every call priced is not a floor and replaces the row.
+        // Also when only SOME models leave the list: the new reading then has calls with NO PRICE and its dollars are fewer than the
+        // stored ones. A price CUT with every call priced replaces the row, and so does a floor made for another reason (a cache write
+        // with no split by lifetime): only a call without a price says that the price is what is missing. (A row with an unpriced
+        // model that also gets a price cut keeps the old amount: declared.)
         const newDollars = result.row.raw.equivalentApiCostUsdMicros;
         const priceLost =
           marker !== undefined &&
@@ -696,7 +697,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
           isCurrentRulesSignature(marker.signature) &&
           typeof marker.dollars === 'number' &&
           result.row.usageRefusal === null &&
-          (newDollars === null || (isFloorSignature(result.row.signature) && newDollars < marker.dollars));
+          (newDollars === null || (result.unpriced && newDollars < marker.dollars));
         const kept =
           entry !== undefined &&
           (shrank || priceLost || (result.row.usageRefusal !== null && marker?.hasUsage === true));
@@ -768,7 +769,12 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
   private async materialize(
     entry: AdmittedCandidate,
     catalog: readonly AnalyticsPricingRate[],
-  ): Promise<{ readonly row: AnalyticsStoredSession; readonly sourceError: boolean; readonly again: boolean }> {
+  ): Promise<{
+    readonly row: AnalyticsStoredSession;
+    readonly sourceError: boolean;
+    readonly again: boolean;
+    readonly unpriced: boolean;
+  }> {
     // The catalog's alias groups have to reach the FOLD, not just the pricing step after it: the fold
     // is where two spellings become one identity or a mixed-model refusal, and a refusal decided
     // without them is one nothing downstream can reverse.
@@ -791,6 +797,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     return {
       sourceError: folded === undefined,
       again: fold.kind === 'usage' && fold.again === true,
+      unpriced: fold.kind === 'usage' && fold.unpriced === true,
       row: {
         raw: derived.raw,
         finishedAt: entry.session.finishedAt,
