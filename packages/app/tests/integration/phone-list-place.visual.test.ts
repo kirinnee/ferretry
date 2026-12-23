@@ -4,7 +4,7 @@
  * keeps none otherwise). Scroll far down the list, open a chat, come back, and the same row stands at the same place:
  *   - by the screen's own way (Menu, then the Ferrets place in the drawer),
  *   - by the browser's Back,
- *   - after an old chat, another page and a reload (an old chat is not the last word),
+ *   - after an old chat, another page and a fresh load (an old chat is not the last word),
  *   - a chat from a link, then its neighbours (the first return puts the ferret in sight, every later one keeps that place).
  * The put-back's own rules (a list that got shorter, a changed list, the end for sure) are unit cases (`putBack()`, no browser).
  *
@@ -94,10 +94,26 @@ const scrollDown = async (tab: Page): Promise<void> => {
   await rest(tab);
 };
 
-const toChat = async (tab: Page, ferret: string): Promise<void> => {
-  await tab.locator(`[data-sbar-session="${ferret}"]`).first().click();
+/**
+ * Leaves the list for a ferret's chat and says where the list stood THE MOMENT it was left: the place is read and the row's link is
+ * clicked in one browser task, so nothing (a wheel still gliding, a scroll-into-view of the click itself) can sit between "where it
+ * was" and "where it was left".
+ */
+const toChat = async (tab: Page, ferret: string): Promise<{ top: number; first: string | null }> => {
+  const left = await tab.evaluate(id => {
+    const list = document.querySelector('.fy-sbar__list');
+    const box = list?.getBoundingClientRect();
+    const rows = [...document.querySelectorAll('[data-sbar-session]')];
+    const first = rows.find(row => box !== undefined && row.getBoundingClientRect().bottom > box.top + 1);
+    const row = document.querySelector(`[data-sbar-session="${id}"]`);
+    const link = row?.querySelector('a') ?? row;
+    if (!(link instanceof HTMLElement)) throw new Error(`no row for ${id}`);
+    link.click();
+    return { top: Math.round(list?.scrollTop ?? -1), first: first?.getAttribute('data-sbar-session') ?? null };
+  }, ferret);
   await tab.waitForSelector('[data-composer-send]', { timeout: 30_000 });
   await settled(tab, { within: 30_000 });
+  return left;
 };
 
 const LIST = '/d/ws/ferrets?crowd=40&theme=studio-light&scroll=real';
@@ -133,9 +149,9 @@ describe('the phone list keeps its place after a chat', () => {
     try {
       await ready(tab);
       await scrollDown(tab);
-      const before = await place(tab);
-      expect(before.top, 'the list really scrolled').toBeGreaterThan(500);
-      await toChat(tab, before.first ?? '');
+      const seen = await place(tab);
+      expect(seen.top, 'the list really scrolled').toBeGreaterThan(500);
+      const before = await toChat(tab, seen.first ?? '');
       await viaMenu(tab);
       await back(tab);
       same(await place(tab), before);
@@ -150,9 +166,9 @@ describe('the phone list keeps its place after a chat', () => {
     try {
       await ready(tab);
       await scrollDown(tab);
-      const before = await place(tab);
-      expect(before.top).toBeGreaterThan(500);
-      await toChat(tab, before.first ?? '');
+      const seen = await place(tab);
+      expect(seen.top).toBeGreaterThan(500);
+      const before = await toChat(tab, seen.first ?? '');
       await tab.goBack();
       await back(tab);
       same(await place(tab), before);
@@ -162,7 +178,7 @@ describe('the phone list keeps its place after a chat', () => {
     }
   });
 
-  it.concurrent('an OLD chat does not pull the list: chat, back, scroll elsewhere, another page, back, then a reload: same row, same place', async () => {
+  it.concurrent('an OLD chat does not pull the list: chat, back, scroll elsewhere, another page, back, then a fresh load: same row, same place', async () => {
     const { tab, problems, close } = await open(LIST);
     try {
       await ready(tab);
@@ -181,7 +197,7 @@ describe('the phone list keeps its place after a chat', () => {
       await tab.locator('.fy-drawer--overlay a[href$="/ferrets"]').first().click();
       await back(tab);
       same(await place(tab), before);
-      await tab.reload();
+      await tab.goto(`${origin}${LIST}`); // a fresh load (the in-app link drops the scene's ?crowd, which a reload would keep out)
       await back(tab);
       same(await place(tab), before);
       expect(problems).toEqual([]);
