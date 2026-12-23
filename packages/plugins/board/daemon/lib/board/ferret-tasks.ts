@@ -40,6 +40,7 @@ import { taskCategory } from './graph.ts';
 import type { BoardDiagnostics, ProjectBoards, ProjectAdopter, FerretFocus } from './ports.ts';
 import type { BoardService, TaskHolders, SignalDoneOutcome } from './service.ts';
 import { clip } from './signal-done.ts';
+import { topNeedsTriage, triageFirst, triageFirstSentence } from '../work/triage-first.ts';
 
 /** The longest ask a task keeps; a longer brief is cut, and the brief field says so. */
 const MAX_ASK_LENGTH = MAX_TASK_BRIEF_LENGTH;
@@ -265,6 +266,9 @@ export class FerretTasks {
         };
       }
       const { parent, from } = await this.parentFor(lead, request.brief);
+      // A helper under his own untriaged ask would go round the triage: the top task is triaged first (nothing is made or launched).
+      const top = parent === null ? undefined : await this.topOf(parent);
+      if (top !== undefined && topNeedsTriage(top)) return { refusal: triageFirstSentence(top), notes: [] };
       const childBoard =
         projectId ??
         (cwd === undefined
@@ -473,7 +477,8 @@ export class FerretTasks {
         );
       }
       for (const note of placed.notes) this.ports.diagnostics.warn(`${formatTaskRef(task)}: ${note}`);
-      return { card: await this.workStarted(task, start.ferret), project: placed.project, notes: placed.notes };
+      const card = await this.workStarted(task, start.ferret);
+      return { card, project: placed.project, notes: [...placed.notes, ...this.triageNotes(card)] };
     } catch (error) {
       const note = `No task was made for ${start.ferret}: ${said(error)}`;
       this.ports.diagnostics.warn(note);
@@ -492,6 +497,24 @@ export class FerretTasks {
       this.ports.diagnostics.warn(`could not start ${formatTaskRef(task)} on its quick path: ${said(error)}`);
       return task;
     }
+  }
+
+  /** The top task of the tree the task `ref` hangs under; `undefined` when it cannot be read. */
+  private async topOf(ref: TaskRef): Promise<Task | undefined> {
+    const read = async (id: TaskId): Promise<Task | undefined> =>
+      (await this.ports.board.snapshotOf([id])).cards.find(each => each.id === id);
+    let current = await read(ref.id);
+    for (let steps = 0; current !== undefined && current.parent !== null && steps < 64; steps += 1) {
+      const parent = await read(current.parent.id);
+      if (parent === undefined) break;
+      current = parent;
+    }
+    return current;
+  }
+
+  /** What a start says of a task that stays in New: his own ask is triaged by the ferret before anything else. */
+  private triageNotes(card: Task): readonly string[] {
+    return card.parent === null && triageFirst(card, card) ? [triageFirstSentence(card)] : [];
   }
 
   /** Whether a lead's new task may go on `projectId`: its board is on, or the parent (already judged) is on it. */
@@ -516,11 +539,8 @@ export class FerretTasks {
       this.ports.diagnostics.warn(`could not name the board of ${formatTaskRef(task)}: ${said(error)}`);
       return undefined;
     });
-    return {
-      card: await this.workStarted(task, ferret),
-      ...(project === undefined ? {} : { project }),
-      notes: [],
-    };
+    const card = await this.workStarted(task, ferret);
+    return { card, ...(project === undefined ? {} : { project }), notes: [...this.triageNotes(card)] };
   }
 
   /**

@@ -58,7 +58,7 @@ const quickRecord = (kind: WorkBlock['kind']): TriageRecord => ({
 export const isQuick = (task: Pick<Task, 'work'>): boolean => task.work.triage?.quick === true;
 
 /** The task nobody has triaged: at `triage` with no record, and still open. */
-const isUntriaged = (task: Pick<Task, 'work' | 'dropped'>): boolean =>
+export const isUntriaged = (task: Pick<Task, 'work' | 'dropped'>): boolean =>
   task.work.stage === 'triage' && task.work.triage === undefined && task.dropped === null;
 
 const changed = (task: Task, change: StageChange): QuickChange => ({

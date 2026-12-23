@@ -52,6 +52,7 @@ import { cycleCheck } from './blocks-service.ts';
 import { waitingOn } from './dependencies.ts';
 import { type Holds, holdsOf } from './holds.ts';
 import { quickStart, quickStartRefusal } from './quick-path.ts';
+import { tinyAskPromotion, topTaskOf, triageFirst } from './triage-first.ts';
 import { admitted } from './stage-admission.ts';
 import {
   NEEDS_UNBLOCKED,
@@ -158,6 +159,8 @@ export class WorkService {
       return triageChildOf(task, (await this.judgedTriage(task, request)).route);
     });
     if ('twin' in planned) return planned.twin;
+    // His own ask, triaged tiny / low risk / clear with no owner trigger, goes to work in this same write (the Board marks it quick).
+    let promotedToWork = false;
     // archived: refuse (default) — a person's or a ferret's triage of a task on an archived board is turned away, inside this write.
     const done = await this.host.write(
       id,
@@ -200,6 +203,20 @@ export class WorkService {
         );
         // The parent waits for what its route made: a mitigation or a scoping find-out is finished work or the parent is not.
         for (const made of born) written = this.waitingOn(written, made.id, now, actor);
+        const promotion = tinyAskPromotion(
+          held,
+          decided.value,
+          await this.topTask(held),
+          now,
+          await waitingOn(held, this.ports),
+        );
+        promotedToWork = promotion !== null;
+        if (promotion !== null)
+          written = withEvent(
+            { ...written, work: promotion.work, laneId: promotion.lane },
+            { type: 'staged', from: promotion.from, to: promotion.to, reason: promotion.reason, lane: promotion.lane },
+            { now, actor },
+          );
         const stored = this.ports.valid(written);
         // The response is built from what this write stores and goes into the request's row WITH it: no later read can change it.
         const response = await this.responseOf(stored, born, {
@@ -214,6 +231,7 @@ export class WorkService {
     if (replayed || done === undefined) return this.repeated((await this.answerOf(stamp))?.answer);
     await this.host.afterWrite(caller, done.task, [done.task.projectId]);
     for (const made of done.born) await this.host.afterWrite({ kind: 'daemon' }, made, [made.projectId]);
+    if (promotedToWork) await this.workStarted?.(done.task, caller);
     return done.response;
   }
 
@@ -232,6 +250,8 @@ export class WorkService {
           const held: Task =
             read.assignee === null && caller.kind === 'ferret' ? { ...read, assignee: caller.ferret } : read;
           const now = this.ports.clock.now();
+          // His own untriaged ask stays in New: a start on it is not a triage (docs/board.md "A task nobody triaged").
+          if (triageFirst(held, await this.topTask(held))) return { task: null, result: null };
           // The SAME dependency rule as an explicit move to work, asked of the task this write holds: a task that waits on
           // something stays where it is (nothing is assigned or moved).
           const waiting = await waitingOn(held, this.ports);
@@ -395,6 +415,18 @@ export class WorkService {
    * written as a block's row is (`since`, its event the kind's own: done): a mitigation is an act and a scoping or fanned-out
    * find-out is never built, so a `build-after` wait (what `shipped` reads as) on it would be DANGLING, never freed.
    */
+  /** The top task of the tree `task` hangs under (itself when it has no parent). */
+  private async topTask(task: Task): Promise<Task> {
+    const seen = new Map<TaskId, Task>();
+    for (let current = task; current.parent !== null && seen.size < 64; ) {
+      const parent = await this.ports.store.get(current.parent.id);
+      if (parent === undefined) break;
+      seen.set(parent.id, parent);
+      current = parent;
+    }
+    return topTaskOf(task, id => seen.get(id));
+  }
+
   private waitingOn(task: Task, on: TaskId, now: string, actor: Task['createdBy']): Task {
     return withEvent(
       {

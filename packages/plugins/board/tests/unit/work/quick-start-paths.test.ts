@@ -5,7 +5,7 @@ import { FerretTasks } from '../../../daemon/lib/board/ferret-tasks.ts';
 import { admitNamedTask } from '../../../daemon/lib/board/start-hooks.ts';
 import { BoardService } from '../../../daemon/lib/board/service.ts';
 import { waitingOn } from '../../../daemon/lib/work/dependencies.ts';
-import { boardTask, NOW, PROJECT } from '../../support/board.ts';
+import { AGENT_ASK, boardTask, NOW, PROJECT } from '../../support/board.ts';
 import { workWorld } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
@@ -16,7 +16,7 @@ const owner = { kind: 'owner' } as const;
 
 /** F2 waits on F1 (build-after) and nobody triaged it: every real start path meets the same admission. */
 async function startRig(boardOver: object = {}) {
-  const rig = workWorld([blocker(), boardTask({ id: 'F2', dependsOn: [buildAfter] })]);
+  const rig = workWorld([blocker(), boardTask({ ask: AGENT_ASK, id: 'F2', dependsOn: [buildAfter] })]);
   const tasks = new FerretTasks({
     board: Object.assign(Object.create(rig.board), boardOver),
     work: rig.work,
@@ -71,7 +71,7 @@ test('fy new --task refuses a blocked quick start before handing over', async ()
 });
 
 test('a handover that a dependency overtakes after the judgement still assigns nothing', async () => {
-  const { board, store, ports } = workWorld([blocker(), boardTask({ id: 'F2' })]);
+  const { board, store, ports } = workWorld([blocker(), boardTask({ ask: AGENT_ASK, id: 'F2' })]);
   const held = { owner: 'lead', assignee: null };
   const stored = await store.get('F2');
   store.cards.set('F2', { ...stored!, owner: 'lead' });
@@ -94,7 +94,7 @@ test('approval settles an open spec-after and finishes a recorded done without a
     work: { kind: 'make', stage: 'spec', triage: triaged, spec: workSpecOf({ version: 1, markdown }) },
     askedBy: 'person',
   });
-  const { board, work, spec, store, ports } = workWorld([before, boardTask({ id: 'F2' })]);
+  const { board, work, spec, store, ports } = workWorld([before, boardTask({ ask: AGENT_ASK, id: 'F2' })]);
   await work.quickStart('F2', helper);
   await board.act('F2', { action: 'depend', task: { id: 'F1' }, until: 'spec-after' }, owner);
   expect(await waitingOn((await store.get('F2'))!, ports)).toHaveLength(1);
@@ -113,7 +113,7 @@ test.each([
 ] as const)(
   'with the watcher off and a cached %s PR, a recorded done goes to %s when its dependency clears',
   async (state, expected) => {
-    const { work, store, ports } = workWorld([blocker(), boardTask({ id: 'F2' })]);
+    const { work, store, ports } = workWorld([blocker(), boardTask({ ask: AGENT_ASK, id: 'F2' })]);
     await work.quickStart('F2', helper);
     const task = (await store.get('F2'))!;
     const pr = PrLinkSchema.parse({

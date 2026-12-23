@@ -317,8 +317,26 @@ is the one that skips the spec step).
 
 ### A task nobody triaged
 
-A helper's task, or one a person asked a ferret for, is born in New and nobody writes its triage. So that it never sits in New for
-good, the Board gives it a **quick path**:
+A helper's task is born in New and nobody writes its triage. So that it never sits in New for good, the Board gives it a **quick
+path** (below). **The owner's own ask is the exception: it is triaged first.** Whose ask it is is read on the **top** task of the tree
+(its stored `askedBy: person`), because a child made under it is the agent's by its own record and would go round the rule. While the
+top task is his and nobody triaged it, no ferret starts on it by the quick path:
+
+- a ferret that **hands it on** (`fy new --task`), **claims** it or starts under it is refused before anything is written, with one
+  sentence that names the command (`fy task triage <id> --kind … --size … --risk …`; a `--no <question>` answer needs
+  `--discovery`);
+- the owner's own **Start** (or a New session on it) goes on, and the task **stays in New**: the ferret is told to triage it first.
+
+After the triage the Board decides by what the record says. **Tiny, low risk, all clear, no risk tag, no emergency, no discovery, no
+blocking assumption** on his own top task: the Board itself marks it `quick` and moves it to work in the same write (reason "his ask,
+triaged tiny, low risk and clear: no spec step"); this keeps "direct and no-code work goes fast". Anything else takes the normal spec
+and his yes. Its intent stands on the topic as the task's own title, stage and lane (the topic's to-do list), as for every task.
+`TINY_ASK_PATH` (`daemon/lib/work/triage-first.ts`) is the one constant that turns the tiny path off: with `false` every ask of his
+gets a spec and his yes first. A task already at work before this rule keeps its mark and goes on to built and done as before.
+**Not built:** a Board notice that stops a quick task of his when it grows past tiny (a second child task, a new triage, a contract or
+money tag): left out of this first version (it needs a new stored fact); the owner's yes at the spec step is what bounds a bigger ask.
+
+Every other task takes the quick path:
 
 1. When a ferret **starts** work on it (`fy new`, `fy start --card`) or **claims** it, the Board writes the smallest true triage
    record (`size: tiny`, clear, low risk, no discovery, marked `quick`, reason "started without triage") and moves it to **work**
