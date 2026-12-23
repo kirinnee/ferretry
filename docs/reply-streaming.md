@@ -233,7 +233,7 @@ it already opens a new turn the chat cannot see, so a send held after it has an 
 once, kept in draw memory and persisted on this device until the echo lands.
 
 A draft that ended and is never covered (an interrupted turn) goes once the machine was heard for 10 s after its end or when the
-next user message appears. Time the line was dead does not count: its message could not come then. It also goes when a newer reply appears that did not match its words, unless that reply is another
+next user message appears. Time the line was dead does not count: its message could not come then. So one silence between two frames counts as 5 s at most. It also goes when a newer reply appears that did not match its words, unless that reply is another
 draft's or was already on screen when the chat first held this one.
 
 **Words once shown stay until their message replaces them, in the same place:**

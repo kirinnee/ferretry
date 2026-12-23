@@ -848,7 +848,10 @@ describe('the live event stream, as the screen wires it', () => {
         await runAsync(async () => opened[0]?.listeners.onClose('gone', 1006));
         await runAsync(async () => pauses.shift()?.());
         await frame(1, idle);
-        skew += 9_000;
+        // A long silence on a stream that then goes on proves no more than a short one.
+        skew += 60_000;
+        await frame(1, idle);
+        skew += 4_000;
         await frame(1, idle);
         expect(view.container.textContent).toContain('Half a thought');
 

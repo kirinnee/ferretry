@@ -52,6 +52,12 @@ const LIVE_STREAM_RETRY_MS = 5_000;
  */
 const RESUMED_DRAFT_MS = 2_000;
 
+/**
+ * The most one silence between two frames counts as hearing the machine. A working ferret's stream speaks every second, a quiet
+ * one every 30 s; a longer silence may as well be a dead spot, or a phone asleep, on a line that then goes on.
+ */
+const HEARD_GAP_MS = 5_000;
+
 /** Close codes that are the daemon (or the carrier) saying no, not a drop. */
 const REFUSAL_CLOSE_CODES: ReadonlySet<number> = new Set([1008, 4403]);
 
@@ -103,7 +109,7 @@ export interface LiveStreamListeners {
   readonly draft: (draft: HeldDraft | null) => void;
   /**
    * How long the machine has been heard, in ms, said with every frame before what it brings: the time BETWEEN the frames of
-   * one stream. It stands still while the line is dead, also before anybody has noticed. A draft's `endedAt` is on this clock, so its
+   * one stream, at most {@link HEARD_GAP_MS} a time. It stands still while the line is dead, also before anybody has noticed. A draft's `endedAt` is on this clock, so its
    * words never leave because their message could not come.
    */
   readonly heard?: (ms: number) => void;
@@ -146,7 +152,7 @@ export function openLiveFerretStream(
         onFrame: data => {
           if (stopped) return;
           const at = Date.now();
-          heard += Math.max(0, at - (lastFrameAt ?? at));
+          heard += Math.min(HEARD_GAP_MS, Math.max(0, at - (lastFrameAt ?? at)));
           lastFrameAt = at;
           listeners.heard?.(heard);
           const frame = readLiveFrame(data, ferretId);
