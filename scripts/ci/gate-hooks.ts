@@ -41,6 +41,10 @@ export const LEFT_OUT: Readonly<Record<string, string>> = {
     'the formatter rewrites files, so CI runs it as its own part (`quick-part.sh format`, on a copy of the tree); the preflight runs that same part beside the pool (12 s measured on a test server)',
   'a-commit-msg': 'judges one commit message, at commit time: there is no tree to check',
   'a-pre-push-fresh': 'judges a push, at push time: it needs the refs being pushed',
+  'a-no-home-content-msg':
+    'judges one commit message, at commit time: there is no tree to check (the same guard runs over every pushed message in a-no-home-content-push)',
+  'a-no-home-content-push':
+    'judges the commits a push sends, at push time: it needs the refs being pushed (its commit-time twin, a-no-home-content, runs in the gates and finds nothing on a machine without such files)',
 };
 
 const runsInPreCommit = (hook: ConfiguredHook): boolean =>

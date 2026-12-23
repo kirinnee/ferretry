@@ -330,7 +330,9 @@ for (const hasLead of [true, false])
     } else {
       const open = (await w.asks.find({ state: ['open'] })).rows;
       expect(open).toHaveLength(1);
-      expect(JSON.stringify(open)).toContain('its work folder is missing');
+      expect(JSON.stringify(await Promise.all(open.map(row => w.asks.show(row.id))))).toContain(
+        'its work folder is missing',
+      );
     }
   });
 
@@ -396,7 +398,7 @@ test('a damaged boot ledger lists one quiet fault while an ordinary same-boot cr
   await subsystem.run(false);
   expect(w.ferrets.resumes).toHaveLength(1);
   const notices = (await w.asks.find({ state: ['open'] })).rows;
-  expect(notices.filter(row => JSON.stringify(row).includes('cannot read its boot recovery ledger'))).toHaveLength(1);
+  expect(notices.filter(row => JSON.stringify(row).includes('cannot read its restart notes'))).toHaveLength(1);
   expect(w.logged.filter(row => row.includes('fleet.warden_boot_recovery_unreadable'))).toHaveLength(1);
 });
 

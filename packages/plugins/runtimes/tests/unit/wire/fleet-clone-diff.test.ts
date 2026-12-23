@@ -17,7 +17,7 @@ const BUNDLE = { format: 'ferretry-clone' };
 
 describe('the settings documents a copy merges', () => {
   it('should be the three configuration files and the controls, and nothing else', () => {
-    should([...CLONE_SETTINGS_DOCS]).eql(['warden.yaml', 'learning.yaml', 'voice.yaml', 'controls']);
+    should([...CLONE_SETTINGS_DOCS]).eql(['warden.yaml', 'lessons.yaml', 'voice.yaml', 'controls']);
   });
 
   it('should be what a review request and a clone.import may carry', () => {

@@ -19,6 +19,7 @@ type Job = {
     if?: string;
     name?: string;
     run?: string;
+    with?: Record<string, string | boolean>;
     env?: Record<string, string>;
     'continue-on-error'?: boolean | string;
   }[];
@@ -587,7 +588,46 @@ assert.equal(judge(successful), 0);
 assert.equal(ci.env?.FY_STRICT_GUARANTEES_BLOCKING, 'true', 'the strict report is blocking (the count reached 0)');
 assert.equal(ci.jobs['strict-guarantees'], undefined, 'the strict count is a step of the Integration Tests judge');
 assert.equal(jobOf(ci, 'int').env, undefined, 'the switch lives at workflow level, one value for both readers');
-assert.ok(needsOf('int').includes('quick'), "the judge reads Quick's unit and scripts reports, so it needs quick");
+// THE JUDGE WAITS FOR THE PARTS, NOT FOR QUICK CHECKS. It reads the unit and scripts JUnit reports, which the two quick PARTS upload themselves
+// (`coverage-quick-a`, `coverage-quick-b`, `if: always()`); Quick Checks only merges the same files, and it ends AFTER the last integration shard
+// now, so `needs: quick` cost every round about 36 s of idle runner (run 51367196416: shards ended 15:25:58, the judge started 15:26:34).
+assert.deepEqual(
+  [...needsOf('int')].sort(),
+  ['int-shards', 'proof', 'quick-shards'],
+  'the judge needs the two parts, never the Quick Checks judge',
+);
+assert.equal(needsOf('int').includes('quick'), false, 'the judge must not wait for Quick Checks');
+for (const name of ['quick', 'quick-shards', 'int-shards', 'int'])
+  assert.ok(needsOf('full').includes(name), `Full CI still needs ${name} by itself`);
+{
+  // The parts upload exactly the folders the strict count reads, under one name per part, after a red part too.
+  const upload = need(jobOf(ci, 'quick-shards').steps, "'steps' of quick-shards").find(
+    step => step.name === "Upload this part's reports",
+  );
+  assert.ok(upload, 'the quick parts have an upload step');
+  assert.equal(upload.if, 'always()', 'a RED part still uploads its reports');
+  assert.equal(upload.with?.name, 'coverage-quick-${{ matrix.part }}');
+  const paths = String(upload.with?.path)
+    .split('\n')
+    .map(line => line.trim());
+  for (const folder of ['coverage/unit/', 'coverage/scripts/'])
+    assert.ok(paths.includes(folder), `the part upload carries ${folder}, which the strict count reads`);
+  assert.equal(upload.with?.['if-no-files-found'], 'warn');
+  // Quick Checks and the integration judge download the parts the same way (same pattern, merged, into coverage/): the same files.
+  const downloadOf = (job: string, name: string) =>
+    need(jobOf(ci, job).steps, `'steps' of ${job}`).find(step => step.name === name);
+  const judgeDownload = downloadOf('quick', "Download both parts' reports");
+  const intDownload = downloadOf('int', "Download both quick parts' unit and scripts reports");
+  assert.ok(judgeDownload && intDownload, 'both judges download the quick parts');
+  for (const key of ['pattern', 'merge-multiple', 'path'])
+    assert.equal(
+      intDownload.with?.[key],
+      judgeDownload.with?.[key],
+      `the integration judge downloads the parts the way Quick Checks does (${key})`,
+    );
+  assert.equal(intDownload.with?.pattern, 'coverage-quick-*');
+  assert.equal(intDownload['continue-on-error'], true, 'a missing part report is a finding in the count, not a stop');
+}
 assert.equal(needsOf('full').includes('strict-guarantees'), false);
 {
   const strictStep = need(jobOf(ci, 'int').steps, 'steps of int').find(step => step.id === 'strict');
@@ -598,7 +638,7 @@ assert.equal(needsOf('full').includes('strict-guarantees'), false);
     'a red count turns the judge red while the one switch is true (the old job did; `rerun --failed` heals a dropped download only that way)',
   );
   assert.equal(strictStep.if, '${{ !cancelled() }}', 'the count runs after a red test job too');
-  for (const name of ['Download the unit report', 'Download the scripts report'])
+  for (const name of ["Download both quick parts' unit and scripts reports"])
     assert.equal(
       need(jobOf(ci, 'int').steps, 'steps of int').find(step => step.name === name)?.if,
       '${{ !cancelled() }}',
@@ -683,8 +723,8 @@ const legacy: Record<string, { needs: string[]; if: string }> = {
   'quick-shards': { needs: [], if: guard },
   quick: { needs: ['quick-shards'], if: `!cancelled() && ${guard}` },
   'int-shards': { needs: [], if: A },
-  // The judge also carries the strict count (it reads Quick's unit and scripts reports), so it needs `quick` as well.
-  int: { needs: ['int-shards', 'quick'], if: `!cancelled() && ${A}` },
+  // The judge also carries the strict count (it reads the quick parts' unit and scripts reports), so it needs `quick-shards` as well.
+  int: { needs: ['int-shards', 'quick-shards'], if: `!cancelled() && ${A}` },
   'full-gates': { needs: [], if: A },
   compile: { needs: [], if: A },
   smoke: { needs: ['compile'], if: A },
@@ -1502,6 +1542,22 @@ esac
       );
       assert.ok(strictOnly.length <= 140, 'the strict sentence and the tree fit a status description');
     }
+    // A FAILED count says so even when the judge (and another job) is red too: the judge turns red with it, and the general sentence must not hide it.
+    assert.equal(
+      description(
+        statusCalls({
+          ...successful,
+          quick: { result: 'failure' },
+          int: { result: 'failure', outputs: { strict: 'failure' } },
+        }).calls,
+      ),
+      `the strict count did not pass (outcome: failure); it is a step of Integration Tests; tree ${tree}`,
+    );
+    // A count that never ran (skipped behind a red job) is not named: the general sentence stays.
+    assert.equal(
+      description(statusCalls({ ...successful, int: { result: 'failure', outputs: { strict: 'skipped' } } }).calls),
+      `one or more checks in the full set did not succeed; tree ${tree}`,
+    );
   }
   // Skipped jobs alone are not a failure of this proof.
   assert.ok(!statusCalls({ ...successful, int: { result: 'skipped' } }).calls.includes('--method DELETE'));
