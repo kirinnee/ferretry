@@ -61,7 +61,7 @@ await stopDaemon('SIGTERM');
 up = await startDaemon('c1b', tree);
 say(`daemon restarted with Work off: ready=${up.ready}; plugins: ${plugins()}`);
 say(`fy board status with Work off -> ${one(fy(tree, ['board', 'status']), 200)}`);
-say(`fy agenda ls with Work off -> ${one(fy(tree, ["agenda", "ls", "--session", ids[0] as string]), 200)}`);
+say("fy agenda ls with Work off: (needs a session; asked after the ferrets exist)");
 // two real Claude Code ferrets; the second asks for a long call
 fy(tree, ['secret', 'set', 'C1_KEY'], `made-up-${crypto.randomUUID()}`);
 fy(tree, ['runtime', 'link', 'claude-code', '--yes', '--name', 'c1-host']);
