@@ -531,14 +531,11 @@ function formProblem(fields: readonly AgendaFormField[], values: FormValues): st
       if (unknown !== undefined) return `${unknown} is not an option of field ${field.id} (${allowed.join(', ')})`;
       if (new Set(picked.map(each => each.trim())).size !== picked.length)
         return `field ${field.id} lists an option twice`;
-      if (picked.length === 0 && field.required !== false) return `field ${field.id} needs an answer`;
       continue;
     }
     if (value !== undefined && typeof value !== 'string') return `field ${field.id} takes one answer, not a list`;
-    if (value === undefined || value.trim() === '') {
-      if (field.required !== false) return `field ${field.id} needs an answer`;
-      continue;
-    }
+    // NOTHING is required (&F922): the owner may send any subset, so an omitted or blank field is simply left empty.
+    if (value === undefined || value.trim() === '') continue;
     const allowed =
       field.type === 'yesno'
         ? ['Yes', 'No']

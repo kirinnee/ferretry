@@ -283,14 +283,17 @@ describe('an agenda', () => {
     const topic = await makeTopic();
     const form = { type: 'form', fields: [{ id: 'region', type: 'text', label: 'Region' }] };
     const asked = await makeAgenda(topic.id, [{ action: form, after: 'We deploy there.' }]);
+    // nothing is required (&F922): a form with no value is a form left empty, and it is answered
+    const empty = await makeAgenda(topic.id, [{ action: form, after: 'We deploy there.' }]);
     expect(
       (
-        await send('POST', `/v1/agendas/${asked.id}/answer`, human, {
-          etag: asked.etag,
+        await send('POST', `/v1/agendas/${empty.id}/answer`, human, {
+          etag: empty.etag,
           reply: { type: 'form', values: {} },
         })
       ).status,
-    ).toBe(400);
+    ).toBe(200);
+    expect((await readAgenda(empty.id)).agenda.rounds[0].reply.answer.values).toEqual({});
     expect(
       (
         await send('POST', `/v1/agendas/${asked.id}/answer`, human, {
