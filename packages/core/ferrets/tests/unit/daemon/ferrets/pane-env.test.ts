@@ -175,34 +175,11 @@ describe('a pane-env launch part', () => {
     const f = fixture([answering([pane({ A: '1' }), { kind: 'env', env: { B: '2' } }])], '/daemon/bin');
     await f.service.start({ folder: '/work', by: 'owner' }, PERSON_ORIGIN);
     expect(Object.keys(f.asked[0] ?? {}).toSorted()).toEqual(
-      ['A', 'B', 'FY_SESSION_ID', 'FY_SESSION_MODE', 'FY_SESSION_TOKEN'].filter(name => name in (f.asked[0] ?? {})),
+      ['A', 'B', 'FY_HYPERMEDIA', 'FY_SESSION_ID', 'FY_SESSION_MODE', 'FY_SESSION_TOKEN', 'FY_SUB_FERRET'].filter(
+        name => name in (f.asked[0] ?? {}),
+      ),
     );
     expect(f.asked[0]).not.toHaveProperty('PATH');
-  });
-
-  test('a launch with a shell gets the folder of the ferret’s own client FIRST, and a launch without one never asks for it', async () => {
-    const asked: string[] = [];
-    const ownClient = async (ferret: string) => (asked.push(ferret), '/sessions/own/bin');
-    const shell: LaunchPart = { kind: 'shell', name: 'nix', env: { PATH: '/nix/a' } };
-    const withShell = fixture([answering([shell, pane({}, 'git-accounts', ['/fy/shims'])])], '/daemon/bin', {
-      ownClient,
-    });
-    await withShell.service.start({ folder: '/work', by: 'owner' }, PERSON_ORIGIN);
-    expect(asked).toHaveLength(1);
-    expect(withShell.asked[0]?.PATH).toBe('/sessions/own/bin:/fy/shims:/nix/a:/daemon/bin');
-
-    const without = fixture([answering([pane({ A: '1' })])], '/daemon/bin', { ownClient });
-    await without.service.start({ folder: '/work', by: 'owner' }, PERSON_ORIGIN);
-    expect(asked).toHaveLength(1);
-    expect(without.asked[0]).not.toHaveProperty('PATH');
-  });
-
-  test('a shell launch whose client folder could not be made goes on without it', async () => {
-    const shell: LaunchPart = { kind: 'shell', name: 'nix', env: { PATH: '/nix/a' } };
-    const f = fixture([answering([shell])], '/daemon/bin', { ownClient: async () => undefined });
-    const started = await f.service.start({ folder: '/work', by: 'owner' }, PERSON_ORIGIN);
-    expect(started.ok).toBe(true);
-    expect(f.asked[0]?.PATH).toBe('/nix/a:/daemon/bin');
   });
 
   test('a launch that throws says its step and the error’s class once, and never the message', async () => {

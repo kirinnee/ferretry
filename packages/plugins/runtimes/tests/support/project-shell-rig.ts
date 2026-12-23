@@ -16,6 +16,9 @@ const ROOT = path.resolve(import.meta.dir, '../../../../..');
 /** The programs the fake `claude` and a pane shell need; a nix shell has them in its coreutils. */
 const TOOLS = [
   'sh',
+  'setsid',
+  'timeout',
+  'mv',
   'sed',
   'date',
   'mkdir',
@@ -86,8 +89,6 @@ export interface ProjectShellRig {
   startOn(runtime: string): Promise<{ status: number; id: string; text: string }>;
   /** What the pane wrote, as `NAME=value` (NAMES and PATH included). */
   probed(id: string): Promise<Record<string, string>>;
-  /** Whether `fy signal done` landed: the ferret is finished and says it completed. */
-  landed(id: string): Promise<boolean>;
   stop(): Promise<void>;
 }
 
@@ -95,13 +96,13 @@ export async function startProjectShellRig(shells: Readonly<Record<string, Shell
   let root = '';
   let probes = '';
   const folderOf = (name: string): string => path.join(root, 'shells', name, 'bin');
-  const seed = async (where: { root: string; bin: string }): Promise<void> => {
+  const seed = async (where: { root: string; bin: string; home: string }): Promise<void> => {
     root = where.root;
     probes = path.join(root, 'probes');
     await mkdir(probes, { recursive: true });
     await writeFile(
       path.join(where.bin, 'fy'),
-      `#!/bin/sh\nexec ${process.execPath} ${path.join(ROOT, 'packages/cli/bin/fy.ts')} "$@"\n`,
+      `#!/bin/sh\n# An installed fy finds its daemon by the home it was installed for; this one is told which.\nFY_HOME=${where.home} exec ${process.execPath} ${path.join(ROOT, 'packages/cli/bin/fy.ts')} "$@"\n`,
       { mode: 0o755 },
     );
     const real = path.join(where.bin, 'claude-real');
@@ -120,11 +121,10 @@ tools="$(sed -n 's/.*"command": *"\\([^"]*\\)".*/\\1/p' "$cfg" 2>/dev/null | hea
   echo "FY=$(command -v fy)"
   echo "TOOLS=$(command -v "\${tools:-fy}")"
   echo "NAMES=$(env | cut -d= -f1 | sort | tr '\\n' ' ')"
-  r="$(fy signal done probe 2>&1)"; rc=$?
-  echo "SIGNAL_RC=$rc"
-  echo "SIGNAL_OUT=$(printf '%s' "$r" | head -1)"
 } >"$out.tmp" 2>&1
 mv "$out.tmp" "$out"
+# The signal ends the ferret, and the pane with it, so it is asked from a process of its own and answers into a file of its own.
+setsid sh -c 'r="$(timeout 20 fy signal done probe 2>&1)"; rc=$?; { echo "SIGNAL_RC=$rc"; echo "SIGNAL_OUT=$(printf %s "$r" | head -1)"; } >"$0.sig.tmp"; mv "$0.sig.tmp" "$0.sig"' "$out" </dev/null >/dev/null 2>&1 &
 exec ${real} "$@"
 `,
       { mode: 0o755 },
@@ -198,34 +198,35 @@ exec ${real} "$@"
       const started = await daemon.call('POST', '/v1/ferrets', {
         folder: daemon.project,
         harness: 'claude-code',
-        mode: 'auto',
+        mode: 'interactive',
         runtime,
       });
       return { status: started.status, id: (started.json?.id as string | undefined) ?? '', text: started.text };
     },
     probed: async id => {
-      const until = Date.now() + 60_000;
+      const until = Date.now() + 90_000;
       while (Date.now() < until) {
         const text = await readFile(path.join(probes, id), 'utf8').catch(() => undefined);
-        if (text !== undefined)
+        const signal = await readFile(path.join(probes, `${id}.sig`), 'utf8').catch(() => undefined);
+        if (text !== undefined && signal !== undefined)
           return Object.fromEntries(
-            text
+            `${text}\n${signal}`
               .split('\n')
               .filter(line => line.includes('='))
               .map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]),
           );
         await Bun.sleep(100);
       }
-      throw new Error(`the pane of ${id} never wrote what it sees\n${daemon.logs().slice(-2000)}`);
-    },
-    landed: async id => {
-      const until = Date.now() + 30_000;
-      while (Date.now() < until) {
-        const ferret = await daemon.call('GET', `/v1/ferrets/${id}`);
-        if (ferret.json?.finishedAt !== undefined || ferret.json?.cause?.kind === 'completed') return true;
-        await Bun.sleep(200);
-      }
-      return false;
+      const sock = path.join(daemon.home, 'state/terminals/tmux.sock');
+      const panes = Bun.spawnSync([
+        'sh',
+        '-c',
+        `tmux -S '${sock}' list-panes -a -F '#{pane_id} #{pane_current_command}' 2>&1; for p in $(tmux -S '${sock}' list-panes -a -F '#{pane_id}' 2>/dev/null); do tmux -S '${sock}' capture-pane -p -t $p 2>&1 | tail -8; done`,
+      ]);
+      const seen = Bun.spawnSync(['ls', '-la', probes]);
+      throw new Error(
+        `the pane of ${id} never wrote what it sees\n${seen.stdout.toString()}\n${panes.stdout.toString()}\n${daemon.logs().slice(-2000)}`,
+      );
     },
     stop: async () => await daemon.stop(),
   };

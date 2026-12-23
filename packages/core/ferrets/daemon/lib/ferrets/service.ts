@@ -282,11 +282,6 @@ export interface FerretsPorts {
    * else. A port's error can hold launch values, so its message is never passed here. Unbound in a unit fixture.
    */
   launchFailed?(step: LaunchStep, errorClass: string): void;
-  /**
-   * The folder (first on the pane's PATH) that holds ONLY the ferret's own client, for a launch that enters a project shell, or
-   * `undefined` (no daemon PATH, or the file could not be written: said once there, the launch goes on). Unbound in a unit fixture.
-   */
-  ownClient?(ferret: FerretId): Promise<string | undefined>;
   /** The ONE provider that plans the files a start was given (`start -f`); unbound or none: a start that carries attachments is refused. */
   openingAttachments?(): OpeningAttachmentsSource | undefined;
   /**
@@ -3306,7 +3301,7 @@ export class FerretsService
     role: FerretRecord['role'],
     parent: FerretRecord['parent'],
     token: string,
-    given: readonly LaunchPart[],
+    parts: readonly LaunchPart[],
     login: Readonly<Record<string, string>>,
     signedIn: Readonly<Record<string, string>>,
     subscriptionRefusal: string | undefined,
@@ -3319,13 +3314,6 @@ export class FerretsService
     >
   > {
     const env: Record<string, string> = { ...login, ...modeSwitchDefaults(mode) };
-    // A project shell brings its own tools, which win. The client the ferret speaks to its daemon with is the exception:
-    // with the folder that holds only it in front, a shell's `fy` (another build) can never be the one a pane runs.
-    const ownClient = given.some(part => part.kind === 'shell') ? await this.ports.ownClient?.(ferret) : undefined;
-    const parts: readonly LaunchPart[] =
-      ownClient === undefined
-        ? given
-        : [{ kind: 'pane-env', plugin: 'ferrets', env: {}, pathPrepend: [ownClient] }, ...given];
     for (const part of parts) {
       if (part.kind !== 'env' && part.kind !== 'shell') continue;
       // A shell's `PATH` goes in FRONT of the pane's, never in its place: its tools win, and `fy` (the daemon's own
