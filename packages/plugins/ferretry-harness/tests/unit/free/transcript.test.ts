@@ -196,7 +196,8 @@ describe('resuming: the loop has rebuilt its history from the journal', () => {
     expect(resumeTail([], null)).toEqual([]);
   });
 
-  test('an anchor the history does not have: nothing is guessed', () => {
-    expect(resumeTail(loop, messageDigest(user('elsewhere')))).toEqual([]);
+  test('an anchor the history does not have: the person’s new message is still taken', () => {
+    expect(resumeTail(loop, messageDigest(user('elsewhere')))).toEqual([user('four')]);
+    expect(resumeTail([user('a'), { role: 'tool', callId: 'c', text: 'o' }], messageDigest(user('b')))).toEqual([]);
   });
 });

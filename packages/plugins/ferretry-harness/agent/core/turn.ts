@@ -6,6 +6,7 @@
  * Per tool: announce (`tool-call`) → ask the person when its kind can change something → `tool-start` (fsync) → run →
  * `tool-result` (fsync). A crash after `tool-start` leaves the tool's effect unknown; a resume says so and never runs it again.
  */
+import { withoutPictures } from './handoff.ts';
 import { historyBody } from './history-diff.ts';
 import { allowed, needsAsk, titleOf } from './permission.ts';
 import { boundInput } from './updates.ts';
@@ -19,6 +20,7 @@ import type {
   Effort,
   ModeDriver,
   ModelEvent,
+  ModelMessage,
   PrepareCallInput,
   ProviderAdapter,
   ProviderError,
@@ -65,7 +67,13 @@ const TOOL_CANCELLED = 'cancelled before it ran';
 const TURN_CANCELLED = 'not run — the turn was cancelled first';
 const REJECTED = 'the person did not allow this tool call';
 
-export async function runTurn(deps: TurnDeps, prompt: string, signal: AbortSignal): Promise<TurnResult> {
+/** `opened` is what the model is given instead of `prompt` (`openHandoff`); the chat and the runner's record keep the prompt as sent. */
+export async function runTurn(
+  deps: TurnDeps,
+  prompt: string,
+  signal: AbortSignal,
+  opened?: ModelMessage,
+): Promise<TurnResult> {
   const { log, driver, limits } = deps;
   const totals = { inputTokens: 0, outputTokens: 0, costUsd: 0 };
   const startedAt = deps.now();
@@ -80,6 +88,8 @@ export async function runTurn(deps: TurnDeps, prompt: string, signal: AbortSigna
   log.emit({ kind: 'turn', state: 'started' }, false);
   // The person's words are durable before anything else happens.
   log.emit({ kind: 'user', text: prompt }, true);
+  if (opened !== undefined)
+    log.emit({ kind: 'history', keep: log.conversation.messages.length - 1, append: [opened as never] }, true);
   const emergency = { compacted: false };
 
   for (let step = 1; step <= limits.maxSteps; step += 1) {
@@ -182,6 +192,13 @@ async function modelStep(
       // Only an attempt that put nothing in the chat may be run again: a retry after text would say it twice.
       if (log.nextSeq === startedAt) {
         const kind = (error as { kind?: unknown } | null)?.kind;
+        // A model that takes no pictures refuses the whole request, and would refuse every later one: they leave the history for good.
+        const plain =
+          kind === 'bad-request' || kind === 'not-found' ? withoutPictures(log.conversation.messages) : undefined;
+        if (plain !== undefined) {
+          log.emit(historyBody(log.conversation.messages, plain, undefined) as EventBody, true);
+          continue;
+        }
         if (kind === 'bad-request' && !offered && driver.onProviderError !== undefined) {
           offered = true;
           if ((await driver.onProviderError(error as ProviderError)) === 'retry') continue;

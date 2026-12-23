@@ -192,14 +192,15 @@ export const messageDigest = (m: ModelMessage): string => sha256Hex(JSON.stringi
 /**
  * After a restart the loop rebuilds its history from the journal (what happened), while `transcript.json` holds what the model
  * sees (what it kept and the notes this mode added). The file already holds everything up to the last message the loop had when
- * the file was written (the anchor); the messages after it in the rebuilt history are the ones to add. Without an anchor the
- * person's last message is the only one that can be told to be new.
+ * the file was written (the anchor); the messages after it in the rebuilt history are the ones to add. When the anchor is not in the
+ * history (none was kept, or a kill came between the file and the journal) the person's last message is the only one that can be told
+ * to be new: a resume always begins with one.
  */
 export function resumeTail(loop: readonly ModelMessage[], anchor: string | null): readonly ModelMessage[] {
   const at = anchor === null ? -1 : loop.findLastIndex(m => messageDigest(m) === anchor);
   if (at >= 0) return loop.slice(at + 1);
   const last = loop.at(-1);
-  return anchor === null && last?.role === 'user' ? [last] : [];
+  return last?.role === 'user' ? [last] : [];
 }
 
 /** A rough size for a history no provider has measured (characters over four, an image at its usual cost): only for a compaction's before and after. */
