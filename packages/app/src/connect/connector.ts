@@ -5,6 +5,7 @@ import { type CarrierDial, SessionTransport } from '../session/session-transport
 import { HEARTBEAT_GRACE_SECONDS, RELAY_CLOSE_CODES, type RelayCrypto } from '../session/wire/index.ts';
 import type {
   CarrierDialer,
+  ControlLane,
   DeviceClaims,
   PairDirectInput,
   PairedOver,
@@ -78,10 +79,18 @@ export class ControlLaneTransport implements DaemonTransport {
     private readonly main: SessionTransport,
     private readonly paths: ReadonlySet<string>,
     private readonly openControl: () => SessionTransport | undefined,
+    private readonly lane?: ControlLane,
   ) {}
 
   async request(request: TransportRequest): Promise<TransportAnswer> {
-    if (!this.paths.has(request.path)) return await this.main.request(request);
+    const answer = await this.#carry(request);
+    this.lane?.answered(request.method, request.path, answer.status);
+    return answer;
+  }
+
+  async #carry(request: TransportRequest): Promise<TransportAnswer> {
+    if (!this.paths.has(request.path) && this.lane?.rides(request.method, request.path) !== true)
+      return await this.main.request(request);
     this.#control ??= this.openControl();
     if (this.#control === undefined) throw new Error(CONTROL_UNREACHABLE);
     return await this.#control.request(request);
@@ -122,7 +131,7 @@ export function connector(options: ConnectorOptions): (daemon: PairedDaemon) => 
     const main = new SessionTransport({ ...keyed, dial: chosen.dial });
     const control = chosen.carrier?.control;
     if (control === undefined || control.paths.length === 0) return main;
-    return new ControlLaneTransport(main, new Set(control.paths), () => {
+    const openControl = (): SessionTransport | undefined => {
       let dial: CarrierDial | undefined;
       try {
         dial = control.dial(daemon);
@@ -130,7 +139,8 @@ export function connector(options: ConnectorOptions): (daemon: PairedDaemon) => 
         dial = undefined;
       }
       return dial === undefined ? undefined : new SessionTransport({ ...keyed, dial });
-    });
+    };
+    return new ControlLaneTransport(main, new Set(control.paths), openControl, control.lane?.(daemon));
   };
 }
 
