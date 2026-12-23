@@ -3,6 +3,8 @@
  * `/assets/mic-worklet-<hash>.js`) and served with the app's real headers. It does what a call does at its start: gives the
  * worklet's address as `app/index.ts` does, opens the shipped microphone reader, and counts what it sends. It reports through `window.__probe`.
  */
+// First, as the app's entry does it (zod's code generation is a `new Function` the page's policy refuses).
+import '../../../../../app/src/security/zod-jitless.ts';
 import { browserMic, provideMicWorklet } from '../../../app/lib/stream/mic-source.ts';
 import { trustedWorkerUrl } from '../../../app/shell-voice.ts';
 
