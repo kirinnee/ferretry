@@ -21,8 +21,11 @@ class HangingRunner extends FakeRunner {
   hang = true;
   /** The first task is about to be typed: the ferret is already recorded `working` with its pane. */
   entered = false;
+  /** Begin the first-turn effect (the ledger admits it) and THEN hang: the pointer may have been typed, nobody knows. */
+  begin = false;
   override async deliver(handle: RunnerHandle, delivery: RunnerDelivery, ferret?: string) {
     if (this.hang) {
+      if (this.begin) await delivery.beforeWrite?.();
       this.entered = true;
       return await new Promise<never>(() => undefined);
     }
@@ -89,6 +92,50 @@ describe('a daemon killed between the `working` write and the first task', () =>
     // Today nothing types it: the ferret sits at an idle prompt with its task file written (this is the red).
     expect(runner.deliveries).toHaveLength(1);
     expect(runner.deliveries[0]?.delivery.text).toContain('turn-001');
+  });
+
+  test('never types it again when it BEGAN and never settled: it may have been typed', async () => {
+    const runner = new HangingRunner();
+    runner.begin = true;
+    const first = await boot(runner);
+    void first.request('POST', '/v1/ferrets', {
+      headers: { 'x-fy-request-id': randomUUID() },
+      body: { folder: '/work/a', prompt: 'Work.' },
+    });
+    for (let turn = 0; turn < 400 && !runner.entered; turn += 1) {
+      await first.clock.advance(50);
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    expect(runner.entered).toBe(true);
+
+    runner.hang = false;
+    const second = await first.restart();
+    await second.settle();
+    for (const job of second.jobIds()) await second.runJob(job);
+
+    expect(runner.deliveries).toHaveLength(0);
+  });
+
+  test('leaves a ferret alone whose record is older than the crash window', async () => {
+    const runner = new HangingRunner();
+    const first = await boot(runner);
+    void first.request('POST', '/v1/ferrets', {
+      headers: { 'x-fy-request-id': randomUUID() },
+      body: { folder: '/work/a', prompt: 'Work.' },
+    });
+    for (let turn = 0; turn < 400 && !runner.entered; turn += 1) {
+      await first.clock.advance(50);
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    expect(runner.entered).toBe(true);
+    await first.clock.advance(16 * 60_000);
+
+    runner.hang = false;
+    const second = await first.restart();
+    await second.settle();
+    for (const job of second.jobIds()) await second.runJob(job);
+
+    expect(runner.deliveries).toHaveLength(0);
   });
 
   test('does not type it again when it was typed and settled (control: passes today)', async () => {

@@ -22,7 +22,12 @@ import type { DaemonStorage } from '../adapters/storage/session-storage.ts';
 import { KeyedSerialExecutor } from '../adapters/storage/keyed-serial-executor.ts';
 import type { FerretSessionPort, OpeningFile, ReviveTurn, ReviveTurnRequest } from '../lib/ferrets/service.ts';
 import { type SessionDocumentSeed, sessionDocument, sessionStateDocument } from '../lib/ferrets/session-document.ts';
-import { assignedTaskDocument, queuedPayloadFile, turnFileInstruction } from '../lib/protocol/turn-handoff.ts';
+import {
+  assignedTaskDocument,
+  promptOfAssignedTask,
+  queuedPayloadFile,
+  turnFileInstruction,
+} from '../lib/protocol/turn-handoff.ts';
 
 import type { SessionEffectKey } from '../lib/session/effects/types.ts';
 import { defaultSessionResumeSettings } from '../lib/session/resume/settings.ts';
@@ -256,6 +261,15 @@ export class SessionFiles {
       assign: async (ferret, prompt) => {
         const id = parseSessionId(ferret);
         return turnFileInstruction(await this.taskStore(id).writeAssignedTask(id, assignedTaskDocument(prompt)));
+      },
+      firstTurnRecovery: async ferret => {
+        const id = parseSessionId(ferret);
+        const first = (await this.turnStore(id).list(id, { strict: false })).find(document => document.turn === 1);
+        const prompt = first === undefined ? undefined : promptOfAssignedTask(first.text);
+        if (prompt === undefined) return undefined;
+        const { key, fingerprint } = firstTurnEffect(id, prompt);
+        const standing = await this.effectLedger(id).inspect(key, fingerprint);
+        return { standing, prompt, instruction: turnFileInstruction(this.taskStore(id).file(id)) };
       },
       admitFirstTurn: async (ferret, prompt) => {
         const id = parseSessionId(ferret);

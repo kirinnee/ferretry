@@ -333,7 +333,14 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
             harnessOf(current.harness)?.screenReader,
             ferret,
           );
-          if (!attached.ok) log.warn('a persisted pane could not be attached', { ferret, reason: attached.error });
+          if (!attached.ok) {
+            log.warn('a persisted pane could not be attached', { ferret, reason: attached.error });
+            return;
+          }
+          // A daemon that died between the `working` write and the first task leaves a ferret idle at its prompt: finish it once.
+          const recovered = await service.recoverFirstTurn(ferret, runner).catch(() => 'failed' as const);
+          if (recovered === 'typed' || recovered === 'failed' || recovered === 'begun')
+            log.warn('a ferret restarted before its first task was settled', { ferret, recovered });
         });
       }
     },
