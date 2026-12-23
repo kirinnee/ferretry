@@ -23,7 +23,7 @@ import {
 } from '../engine/installer.ts';
 import { detailOf } from '../engine/detail.ts';
 import { FAST_VOICE, slowVoice } from '../engine/voice-words.ts';
-import type { EnginePathsPort, HttpPort, ReplyThread } from '../engine/ports.ts';
+import type { EnginePathsPort, HttpPort, LetGo, ReplyThread } from '../engine/ports.ts';
 import { NATIVE_ADDON_ROLE, type NativeParts } from '../native/catalog.ts';
 import { asUnavailable, installNativeFirst, NativeUnavailable, reasonOf, type RuntimeKind } from '../native/install.ts';
 import { MAX_CONSECUTIVE_STOPS, StopLedger, wasStopped } from '../native/stopped.ts';
@@ -505,7 +505,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
 
   async remove(): Promise<ReplyVoiceView> {
     if (this.installing !== undefined) throw new VoiceEngineError('not_ready', 'Wait for the install to finish first.');
-    await this.unload();
+    await this.unload('removed');
     for (const file of new Set([...this.catalog, ...this.nativeOnly])) await this.parts.files.remove(file);
     this.selfTest = undefined;
     this.failure = undefined;
@@ -547,8 +547,8 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     return { samples: reply.samples, speakMs: reply.speakMs };
   }
 
-  /** Ends the thread now, freeing its memory. A load still in flight is SUPERSEDED: it ends its own thread when it lands. */
-  async unload(): Promise<void> {
+  /** Ends the thread now, freeing its memory (an Install asks for it, unless `why` says otherwise). A load still in flight is SUPERSEDED: it ends its own thread when it lands. */
+  async unload(why: LetGo = 'install'): Promise<void> {
     this.generation += 1;
     this.cancelIdle?.();
     this.cancelIdle = undefined;
@@ -557,7 +557,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     this.loading = undefined;
     // A native engine is asked to free its models first: a thread that is only ended keeps them (see `collectNative`).
     if (loaded?.kind === 'native') await this.release(loaded.thread);
-    await loaded?.thread.terminate();
+    await loaded?.thread.terminate(why);
   }
 
   /** Asks the thread to let go of the native handles, and waits for that (or the clock) before the thread is ended. */
@@ -610,7 +610,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     this.cancelIdle = this.parts.clock.after(REPLY_IDLE_UNLOAD, () => {
       this.cancelIdle = undefined;
       this.parts.log.info('voice.reply.idle_unload');
-      void this.unload();
+      void this.unload('idle');
     });
   }
 

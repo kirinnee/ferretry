@@ -1,7 +1,7 @@
 import type { ChildHandle, Clock, SpawnPort } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import { fileURLToPath } from 'node:url';
-import type { RequestThread } from '../lib/engine/ports.ts';
+import type { LetGo, RequestThread } from '../lib/engine/ports.ts';
 import {
   type BulkFile,
   type BulkIdentity,
@@ -126,9 +126,12 @@ function endedWith(code: number | null): string {
 
 export interface VoiceHostParts {
   readonly spawn: Pick<SpawnPort, 'start'>;
-  readonly clock: Pick<Clock, 'after'>;
+  readonly clock: Pick<Clock, 'after' | 'nowMs'>;
   readonly command: HostCommand;
-  /** Where what the host prints on stdout and stderr goes, bounded, as diagnostics. Without one it is read and dropped. */
+  /**
+   * Where one line goes for each engine that is let go and for each host that ends, and what the host prints on stdout and stderr, bounded,
+   * as diagnostics. Without one nothing is said, and what is printed is read and dropped.
+   */
   readonly log?: DiagnosticLog;
   /** How long an unused host lives (a test shortens it). */
   readonly idleMs?: number;
@@ -384,6 +387,9 @@ interface ChannelState {
   readonly ready: Promise<void>;
   over: boolean;
   wanted: boolean;
+  readonly openedMs: number;
+  /** Why its engine let it go, once it did. */
+  why?: LetGo | undefined;
 }
 
 /**
@@ -403,6 +409,8 @@ interface ChannelState {
  *   the next use starts a new host. The daemon is not touched.
  * - A host with nothing open for {@link HOST_IDLE_MS} is ended, so an idle machine holds none; a use while it is still ending
  *   waits for a new one.
+ * - WHAT IS LET GO IS SAID, once each: every engine (which one, why, after how many seconds, how many are still open) and every host. A host
+ *   that stays is then explained by the log: the engine with no such line is the one that holds it.
  * - NEVER TWO AT ONCE. However a host ends, the next one is started only when it has really exited (the old one may still hold hundreds
  *   of MB): what is asked meanwhile waits, and is told after {@link GONE_WAIT_MS} if the old one will not go.
  */
@@ -441,6 +449,7 @@ export class VoiceHost {
       ready: open.then(() => undefined),
       over: false,
       wanted: false,
+      openedMs: this.parts.clock.nowMs(),
     };
     // A failed open is seen by the first call (or by nobody: an engine that never calls is not told twice).
     state.ready.catch(() => undefined);
@@ -462,9 +471,10 @@ export class VoiceHost {
         this.misses = 0;
         return reply;
       },
-      terminate: async () => {
+      terminate: async why => {
         if (state.over || state.wanted) return;
         state.wanted = true;
+        state.why = why;
         state.process.rejectChannel(number, stopped());
         try {
           await state.process.call(number, { kind: 'host.close' });
@@ -557,6 +567,7 @@ export class VoiceHost {
   private ensure(): HostProcess {
     if (this.process !== undefined && !this.process.over) return this.process;
     if (this.stopping) throw new ChildStopped('The voice host was stopped.');
+    const startedMs = this.parts.clock.nowMs();
     const proc: HostProcess = new HostProcess(
       this.parts,
       {
@@ -568,6 +579,10 @@ export class VoiceHost {
         ended: reason => {
           if (this.process === proc) this.process = undefined;
           for (const state of [...this.channels.values()]) if (state.process === proc) this.endChannel(state, reason);
+          this.parts.log?.info('voice.host.ended', {
+            reason: reason ?? (this.stopping ? 'stopping' : 'idle'),
+            seconds: this.secondsSince(startedMs),
+          });
         },
       },
       this.last === undefined || this.last.isGone ? undefined : this.last.gone,
@@ -607,9 +622,20 @@ export class VoiceHost {
         reason === undefined ? `The ${state.words} was stopped.` : `The ${state.words} stopped: ${reason}.`,
       ),
     );
+    this.parts.log?.info('voice.host.let_go', {
+      engine: state.words,
+      program: state.program,
+      reason: reason ?? state.why ?? (this.stopping ? 'stopping' : 'closed'),
+      seconds: this.secondsSince(state.openedMs),
+      open: this.channels.size,
+    });
     // An engine that ended its own channel hears it too (with no reason): it clears what it held for it.
     for (const listener of state.ended) listener(reason);
     this.maybeIdle();
+  }
+
+  private secondsSince(ms: number): number {
+    return Math.round((this.parts.clock.nowMs() - ms) / 100) / 10;
   }
 
   private maybeIdle(): void {

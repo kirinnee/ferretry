@@ -179,6 +179,7 @@ class FakeVoice implements SpeechThread {
     private readonly loadFails?: string,
     private readonly nativeRuns = false,
     private readonly vadFails?: () => string | undefined,
+    private readonly nativeLoadFails?: () => string | undefined,
   ) {}
   async call(request: SpeechCall) {
     this.calls.push(request);
@@ -186,6 +187,8 @@ class FakeVoice implements SpeechThread {
       case 'load':
         if (this.loadFails !== undefined) throw new Error(this.loadFails);
         if (request.engine === 'vad' && this.vadFails?.() !== undefined) throw new Error(this.vadFails());
+        if (request.engine === 'native' && this.nativeLoadFails?.() !== undefined)
+          throw new Error(this.nativeLoadFails());
         return { id: 1, ok: true as const, kind: 'load' as const, loadMs: 50, memoryMb: 10 };
       case 'transcribe':
         return { id: 1, ok: true as const, kind: 'transcribe' as const, text: 'built in words', decodeMs: 30 };
@@ -232,6 +235,8 @@ function rig(
     wasmLoadFails?: string;
     /** The voice detection beside Google's engine cannot load: it throws this, read at each load. */
     vadFails?: () => string | undefined;
+    /** The fast engine beside it cannot load: it throws this, read at each load. */
+    nativeLoadFails?: () => string | undefined;
     /** A download whose address contains this answers 404. */
     notFound?: string;
     /** This build has the small Google model. */
@@ -278,7 +283,13 @@ function rig(
     clock: { after: options.after ?? (() => () => undefined) },
     machine: () => 'Studio Mac',
     start: () => {
-      const voice = new FakeVoice(speechCalls, options.wasmLoadFails, options.nativeRuns, options.vadFails);
+      const voice = new FakeVoice(
+        speechCalls,
+        options.wasmLoadFails,
+        options.nativeRuns,
+        options.vadFails,
+        options.nativeLoadFails,
+      );
       voices.push(voice);
       return voice;
     },
@@ -610,6 +621,37 @@ describe("Google cannot run here: today's engine runs, and the reason is said on
         const later = rig({ native: true, nativeRuns: true, files, pick: { current: 'google' } });
         expect((await later.engine.transcribe(new Float32Array(16_000))).text).toBe('hello there');
         expect(later.requested).toEqual([]);
+      },
+    );
+
+    test.each([
+      ['takes over', undefined, 'native'],
+      ['will not load either', 'The speech engine could not load: the graph would not build.', 'wasm'],
+    ] as const)(
+      'its own library refuses at the load of its test, with the fast engine installed beside it, which %s: Google gives way and says why, and its files stay',
+      async (_words, nativeFails, runs) => {
+        const script: Script = {};
+        const files = new Files();
+        const pick: { current: GoogleChoice | undefined } = { current: undefined };
+        const beside: { broken?: string | undefined } = {};
+        const { engine } = rig({
+          native: true,
+          nativeRuns: true,
+          files,
+          script,
+          pick,
+          nativeLoadFails: () => beside.broken,
+        });
+        expect((await install(engine)).runtime?.kind).toBe('native');
+        pick.current = 'google';
+        expect((await install(engine)).runtime?.kind).toBe('google');
+        const google = [...files.held.keys()];
+        script.loadFails = 'libEGL.so.1: cannot open shared object file';
+        beside.broken = nativeFails;
+        const view = await install(engine);
+        expect(view).toMatchObject({ state: 'ready', runtime: { kind: runs } });
+        expect(JSON.stringify(view.runtime)).toContain('libEGL.so.1');
+        for (const role of google) expect(files.has(role)).toBe(true);
       },
     );
 

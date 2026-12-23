@@ -659,7 +659,7 @@ describe('what a host prints', () => {
     );
   });
 
-  test('a host that printed nothing logs nothing, and without a log what it printed is read and dropped', async () => {
+  test('a host that printed nothing says nothing about it, and without a log what it printed is read and dropped', async () => {
     const quiet = logged();
     const a = thread({ log: quiet.log });
     await a.call(speak('quiet'));
@@ -667,7 +667,51 @@ describe('what a host prints', () => {
     const noLog = thread();
     await noLog.call(speak('NOISE'));
     await noLog.end();
-    expect(quiet.lines).toEqual([]);
+    expect(quiet.lines.filter(line => line.message.startsWith('voice host printed'))).toEqual([]);
+  });
+
+  test('each engine that is let go is one line (which, why, how long, how many are left), and so is the host that ends for want of any', async () => {
+    const { lines, log } = logged();
+    const clock = fixedClock();
+    const host = hostOf({ log, clock, idleMs: 5_000 });
+    const a = open(host, 'reply');
+    const b = open(host, 'speech');
+    const first = await a.call(speak('one'));
+    await b.call(speak('two'));
+    await clock.advance(3_000);
+    await a.terminate('idle');
+    await a.terminate('removed');
+    await clock.advance(1_500);
+    await b.terminate();
+    await clock.advance(5_000);
+    expect(await gone(first.pid)).toBe(true);
+    for (let tries = 0; tries < 100 && lines.length < 3; tries += 1) await Bun.sleep(20);
+    expect(lines).toEqual([
+      {
+        message: 'voice.host.let_go',
+        fields: { engine: 'reply voice', program: 'reply', reason: 'idle', seconds: 3, open: 1 },
+      },
+      {
+        message: 'voice.host.let_go',
+        fields: { engine: 'speech engine', program: 'speech', reason: 'closed', seconds: 4.5, open: 0 },
+      },
+      { message: 'voice.host.ended', fields: { reason: 'idle', seconds: 9.5 } },
+    ]);
+  });
+
+  test('an engine whose host crashed, and one still open when the daemon stops, are said with that reason', async () => {
+    const { lines, log } = logged();
+    const host = hostOf({ log });
+    await failureOf(open(host, 'reply').call(speak('SEGV')));
+    await open(host, 'speech').call(speak('hi'));
+    await host.terminate();
+    const said = lines.filter(line => line.message.startsWith('voice.host.'));
+    expect(said.map(line => [line.message, line.fields?.engine, line.fields?.reason])).toEqual([
+      ['voice.host.let_go', 'reply voice', 'it crashed (SIGSEGV)'],
+      ['voice.host.ended', undefined, 'it crashed (SIGSEGV)'],
+      ['voice.host.let_go', 'speech engine', 'stopping'],
+      ['voice.host.ended', undefined, 'stopping'],
+    ]);
   });
 });
 
