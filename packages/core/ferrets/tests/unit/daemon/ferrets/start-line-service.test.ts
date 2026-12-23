@@ -139,6 +139,30 @@ describe('a start the machine cannot take yet waits in line', () => {
 });
 
 describe('its turn comes', () => {
+  test('a same-process stop during an early release lookup cannot erase the already admitted decision', async () => {
+    const { f, decides } = lineFixture();
+    const entered = Promise.withResolvers<void>();
+    const unblock = Promise.withResolvers<void>();
+    let releasing = false;
+    f.ports.runtimeStart = async () => {
+      if (releasing) {
+        entered.resolve();
+        await unblock.promise;
+      }
+      return { ok: true, harness: 'claude-code' };
+    };
+    await f.service.start({ ...ASK, runtime: 'r' }, AGENT_ORIGIN);
+    releasing = true;
+    const pending = f.service.releaseQueued(ferretId('kid1'));
+    await entered.promise;
+    await f.service.stop(ferretId('kid1'), 'now', 'cancel during runtime lookup');
+    unblock.resolve();
+    expect((await pending)?.result.ok).toBe(false);
+    expect(decides()).toBe(1);
+    expect(f.runner.starts).toBe(0);
+    expect(waitingOf(f, 'kid1')).toBeUndefined();
+  });
+
   for (const moment of ['before release', 'during decision']) {
     test(`a real runtime repoint ${moment} cannot launch a different identity from the one checked`, async () => {
       const { f, line } = lineFixture();
