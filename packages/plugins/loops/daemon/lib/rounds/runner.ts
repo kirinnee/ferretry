@@ -56,6 +56,7 @@ import {
   readMakeSpec,
   stepBackLine,
 } from '../../../contract/index.ts';
+import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import type { RoleRecord, RoundMeta, RoundPatch, RoundRecord, RoundStore } from '../round-store.ts';
 import {
   type ChecksVerdict,
@@ -542,7 +543,7 @@ export class RoundRunner {
     const verify =
       message.unverified === 0
         ? ''
-        : ` ${String(message.unverified)} finding(s) were code reading only and a verifier could not turn them into a test or an input, so they are notes: read them with \`fy round show ${entry.task}\`.`;
+        : ` ${String(message.unverified)} finding(s) were code reading only and a verifier could not turn them into a test or an input, so they are notes: read them with \`${SHOWN_COMMANDS.roundShow(entry.task)}\`.`;
     return `Rounds passed on ${message.sha} (round ${String(entry.round)}). ${board} ${where} Auto-merge is not armed. Merge only this exact commit: your topic's grant covers it, or the owner is asked (\`gh pr merge --squash --match-head-commit ${message.sha}\`); otherwise tell the owner it is ready.${verify}`;
   }
 
