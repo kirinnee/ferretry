@@ -157,6 +157,22 @@ process.env.UT_CBIN = NEW;
 relink(NEW);
 up = await startDaemon('u-new', TREE);
 out(`\n=== U1 SWAP old -> new: new daemon ready=${up.ready} after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+if (process.env.UT_REFUSE === '1') {
+  const tReady = Date.now();
+  let first = -1; const tries: string[] = [];
+  for (let i = 0; i < 40; i++) {
+    const r = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', mode: 'auto', runtime: 'cc-env', name: 'refuse-' + i, prompt: 'MK-rf' + i + ' hello' });
+    const s = ((Date.now() - tReady) / 1000).toFixed(1);
+    tries.push(s + 's:' + r.status);
+    if (r.status < 300) { first = Number(s); break; }
+    if (i === 0) out('  first refusal text: ' + r.text.slice(0, 200));
+    await sleep(5000);
+  }
+  out('\n=== REFUSE-TIMING: daemon ready -> Claude Code start (auto, cc-env) every 5 s; tries ' + tries.join(' ') + '; first yes after ' + (first < 0 ? 'NEVER (200 s)' : first + ' s'));
+  const codexTry = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'codex', mode: 'auto', runtime: 'cx-host', name: 'refuse-codex', prompt: 'MK-rfx hello' });
+  out('  a Codex start right after: ' + codexTry.status);
+  out('U DONE'); claudeSrv.stop(true); codexSrv.stop(true); await stopDaemon('SIGTERM').catch(() => undefined); process.exit(0);
+}
 await sleep(10_000);
 await snap('right after the swap');
 for (let i = 0; i < (WALK === 'b' ? 80 : 0); i++) { const t = transcript(ferrets.m1 as string); if (['MK-m1', 'MK-q1', 'MK-q2', 'MK-q3'].every(m => t.includes(`REPLY(${m})`)) && transcript(ferrets.m2 as string).includes('REPLY(MK-m2)')) break; await sleep(4000); }
