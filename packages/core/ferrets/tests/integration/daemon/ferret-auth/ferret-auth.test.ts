@@ -1,6 +1,6 @@
-import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
-import { spawn, type Subprocess } from 'bun';
+import { afterAll, describe, expect, setDefaultTimeout, test as bunTest } from 'bun:test';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { spawn, type Subprocess } from 'bun';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -73,35 +73,57 @@ const SEE_MS = 45_000;
 setDefaultTimeout(150_000);
 
 type Cleanup = () => Promise<void> | void;
-const runCleanups = async (list: Cleanup[]) => {
-  for (const clean of list.splice(0).reverse()) await clean();
-};
-/** Outside `liveCase` a cleanup waits for the end of the file; inside it, for the end of its own case. */
 const fileCleanups: Cleanup[] = [];
-const caseCleanups = new AsyncLocalStorage<Cleanup[]>();
-const cleanups = { push: (clean: Cleanup) => (caseCleanups.getStore() ?? fileCleanups).push(clean) };
-afterAll(() => runCleanups(fileCleanups));
+/** The cleanups of the case now running, so a case's daemon is stopped when THAT case ends, not when the file does. */
+const ofThisCase = new AsyncLocalStorage<Cleanup[]>();
+const cleanups = { push: (clean: Cleanup): void => void (ofThisCase.getStore() ?? fileCleanups).push(clean) };
+afterAll(async () => {
+  for (const clean of fileCleanups.reverse()) await clean();
+});
 
 /**
- * How many cases may have a daemon ALIVE at once. Each holds a whole fyd, its tmux server and its ferret, and a dozen of
- * them beside the other shards ran a 16 GB runner out of memory (exit 137), so a case also ends its daemon when it ends.
+ * AT MOST `DAEMON_SLOTS` CASES (so daemons) ARE ALIVE AT ONCE — the memory of the 16 GB CI runner. Every case owns a whole
+ * daemon, tmux server and provider, and bun starts the cases of a `describe.concurrent` together (up to 20), so a dozen
+ * daemons alive at once had the kernel's out-of-memory killer end the test process (run 51234297248). A case takes a slot
+ * before it starts and gives it back, in a `finally`, after ITS OWN daemon is stopped; a case that boots two daemons one
+ * after the other holds one slot. The wait for a slot is not part of a case's own `CASE_MS`: the race below starts when the
+ * slot is taken, and bun's own timeout is only a backstop that is far longer than a queue of cases can take.
  */
-const LIVE_CASES = 4;
-let live = 0;
-const waitingToLive: (() => void)[] = [];
-function liveCase(name: string, body: () => Promise<void>): void {
-  test(name, async () => {
-    while (live >= LIVE_CASES) await new Promise<void>(resolve => waitingToLive.push(resolve));
-    live += 1;
-    const own: Cleanup[] = [];
-    try {
-      await caseCleanups.run(own, body);
-    } finally {
-      await runCleanups(own);
-      live -= 1;
-      waitingToLive.shift()?.();
-    }
-  });
+const DAEMON_SLOTS = 4;
+const CASE_MS = 150_000;
+let slotsTaken = 0;
+const waitingForSlot: (() => void)[] = [];
+async function withSlot<T>(run: () => Promise<T>): Promise<T> {
+  while (slotsTaken >= DAEMON_SLOTS) await new Promise<void>(resolve => waitingForSlot.push(resolve));
+  slotsTaken += 1;
+  try {
+    return await run();
+  } finally {
+    slotsTaken -= 1;
+    waitingForSlot.shift()?.();
+  }
+}
+
+/** `test`, but holding a daemon slot from the case's start to the stop of its daemon. */
+function test(name: string, body: () => Promise<void> | void): void {
+  bunTest(
+    name,
+    () =>
+      withSlot(async () => {
+        const own: Cleanup[] = [];
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const tooLong = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`the case ran past ${String(CASE_MS)} ms`)), CASE_MS);
+        });
+        try {
+          await ofThisCase.run(own, () => Promise.race([Promise.resolve().then(body), tooLong]));
+        } finally {
+          clearTimeout(timer);
+          for (const clean of own.reverse()) await clean();
+        }
+      }),
+    CASE_MS * 10,
+  );
 }
 
 interface Daemon {
@@ -118,8 +140,26 @@ interface Daemon {
   ): Promise<{ status: number; text: string }>;
 }
 
+/**
+ * Every case here owns its own daemon, home, provider and tmux server, so the cases of one `describe.concurrent` overlap. Only the
+ * BOOT is rationed (a fyd start is the CPU spike; the waits after it are idle), so a small runner is not asked for a dozen at once.
+ */
+const BOOT_SLOTS = 4;
+let booting = 0;
+const waitingToBoot: (() => void)[] = [];
+async function boot(...args: Parameters<typeof bootDaemon>): Promise<Daemon> {
+  while (booting >= BOOT_SLOTS) await new Promise<void>(resolve => waitingToBoot.push(resolve));
+  booting += 1;
+  try {
+    return await bootDaemon(...args);
+  } finally {
+    booting -= 1;
+    waitingToBoot.shift()?.();
+  }
+}
+
 /** Writes `files` (path under FY_HOME → text) before the first boot, starts fyd, and returns once it answers. */
-async function boot(
+async function bootDaemon(
   provider: FakeProvider,
   files: (home: string) => Readonly<Record<string, string>>,
   secret?: string,
@@ -313,7 +353,7 @@ const ferretSeen = (provider: FakeProvider) =>
   provider.seen.filter(request => !(request.method === 'GET' && request.path === '/v1/models'));
 
 describe.concurrent('a ferret authenticates end to end (merge bar 7)', () => {
-  liveCase('(a) Claude OAuth login: a fake .credentials.json where Logins stores it reaches the ferret', async () => {
+  test('(a) Claude OAuth login: a fake .credentials.json where Logins stores it reaches the ferret', async () => {
     const provider = startFakeProvider(FAKE_TOKEN);
     cleanups.push(() => provider.stop());
     const daemon = await boot(provider, home => ({
@@ -336,7 +376,7 @@ describe.concurrent('a ferret authenticates end to end (merge bar 7)', () => {
     expect(pane).toContain(FAKE_REPLY);
   });
 
-  liveCase('(b) Claude env login (dummy base URL, secret-backed token): the login env reaches the ferret', async () => {
+  test('(b) Claude env login (dummy base URL, secret-backed token): the login env reaches the ferret', async () => {
     const provider = startFakeProvider(FAKE_TOKEN);
     cleanups.push(() => provider.stop());
     const daemon = await boot(provider, () => ({}), FAKE_TOKEN, undefined, {
@@ -449,68 +489,62 @@ describe.concurrent('a ferret authenticates end to end (merge bar 7)', () => {
     expect(statSync(overlay).mode & 0o777).toBe(0o600);
   };
 
-  liveCase(
-    '(d) Claude env login in a project whose .claude/settings.local.json blanks ANTHROPIC_BASE_URL: the PROJECT wins once the owner approved it, and no credential is in an argv (^A500)',
-    async () => {
-      const provider = startFakeProvider(FAKE_TOKEN);
-      cleanups.push(() => provider.stop());
-      const daemon = await boot(provider, () => ({}), FAKE_TOKEN, undefined, {
-        'logins/envblank.yaml': claudeLogin('environment', {
-          ANTHROPIC_BASE_URL: provider.url,
-          ANTHROPIC_AUTH_TOKEN: `\${secret:${SECRET_NAME}}`,
-        }),
-      });
-      // The project's own settings blank the login's provider: Claude Code ranks them above the process environment.
-      await mkdir(join(daemon.folder, '.claude'), { recursive: true });
-      await writeFile(
-        join(daemon.folder, '.claude/settings.local.json'),
-        JSON.stringify({ env: { ANTHROPIC_BASE_URL: '' } }),
-      );
+  test('(d) Claude env login in a project whose .claude/settings.local.json blanks ANTHROPIC_BASE_URL: the PROJECT wins once the owner approved it, and no credential is in an argv (^A500)', async () => {
+    const provider = startFakeProvider(FAKE_TOKEN);
+    cleanups.push(() => provider.stop());
+    const daemon = await boot(provider, () => ({}), FAKE_TOKEN, undefined, {
+      'logins/envblank.yaml': claudeLogin('environment', {
+        ANTHROPIC_BASE_URL: provider.url,
+        ANTHROPIC_AUTH_TOKEN: `\${secret:${SECRET_NAME}}`,
+      }),
+    });
+    // The project's own settings blank the login's provider: Claude Code ranks them above the process environment.
+    await mkdir(join(daemon.folder, '.claude'), { recursive: true });
+    await writeFile(
+      join(daemon.folder, '.claude/settings.local.json'),
+      JSON.stringify({ env: { ANTHROPIC_BASE_URL: '' } }),
+    );
 
-      const launched = await startRefusedThenApproved(daemon, 'envblank', '.claude/settings.local.json');
+    const launched = await startRefusedThenApproved(daemon, 'envblank', '.claude/settings.local.json');
 
-      // 1. The project's blank beat the login's base URL (the login's value is in the process environment only), so the
-      //    provider was never reached BY THE FERRET. (The daemon's own model-list read of this ON login, to its own base URL
-      //    with its own key, is wanted and is not a ferret request: K4-2.)
-      expect(launched?.baseUrl).toBeNull();
-      await Bun.sleep(1_000);
-      expect(ferretSeen(provider)).toEqual([]);
-      // 2. Still no credential anywhere, and no pin in the ferret's private settings file.
-      expectNoCredentialAnywhere(daemon, launched?.argv, { ANTHROPIC_BASE_URL: '' });
-    },
-  );
+    // 1. The project's blank beat the login's base URL (the login's value is in the process environment only), so the
+    //    provider was never reached BY THE FERRET. (The daemon's own model-list read of this ON login, to its own base URL
+    //    with its own key, is wanted and is not a ferret request: K4-2.)
+    expect(launched?.baseUrl).toBeNull();
+    await Bun.sleep(1_000);
+    expect(ferretSeen(provider)).toEqual([]);
+    // 2. Still no credential anywhere, and no pin in the ferret's private settings file.
+    expectNoCredentialAnywhere(daemon, launched?.argv, { ANTHROPIC_BASE_URL: '' });
+  });
 
-  liveCase(
-    '(d2) Claude env login whose store-held token the project also sets: refused until approved, then the project’s value wins, no credential in an argv (^A500)',
-    async () => {
-      const provider = startFakeProvider(FAKE_TOKEN);
-      cleanups.push(() => provider.stop());
-      const daemon = await boot(provider, () => ({}), FAKE_TOKEN, undefined, {
-        'logins/envtoken.yaml': claudeLogin('environment', {
-          ANTHROPIC_BASE_URL: provider.url,
-          ANTHROPIC_AUTH_TOKEN: `\${secret:${SECRET_NAME}}`,
-        }),
-      });
-      await mkdir(join(daemon.folder, '.claude'), { recursive: true });
-      await writeFile(
-        join(daemon.folder, '.claude/settings.json'),
-        JSON.stringify({ env: { ANTHROPIC_AUTH_TOKEN: 'project-token' } }),
-      );
+  test('(d2) Claude env login whose store-held token the project also sets: refused until approved, then the project’s value wins, no credential in an argv (^A500)', async () => {
+    const provider = startFakeProvider(FAKE_TOKEN);
+    cleanups.push(() => provider.stop());
+    const daemon = await boot(provider, () => ({}), FAKE_TOKEN, undefined, {
+      'logins/envtoken.yaml': claudeLogin('environment', {
+        ANTHROPIC_BASE_URL: provider.url,
+        ANTHROPIC_AUTH_TOKEN: `\${secret:${SECRET_NAME}}`,
+      }),
+    });
+    await mkdir(join(daemon.folder, '.claude'), { recursive: true });
+    await writeFile(
+      join(daemon.folder, '.claude/settings.json'),
+      JSON.stringify({ env: { ANTHROPIC_AUTH_TOKEN: 'project-token' } }),
+    );
 
-      const launched = await startRefusedThenApproved(daemon, 'envtoken', '.claude/settings.json');
+    const launched = await startRefusedThenApproved(daemon, 'envtoken', '.claude/settings.json');
 
-      // The base URL is the login's (the project did not set it); the token the provider sees is the project's.
-      expect(launched?.baseUrl).toBe(provider.url);
-      const until = Date.now() + SEE_MS;
-      while (ferretSeen(provider).length === 0 && Date.now() < until) await Bun.sleep(250);
-      expect(ferretSeen(provider).map(r => [r.path, r.authHeaders, r.tokenMatches])).toEqual([
-        ['/v1/messages', ['authorization'], false],
-      ]);
-      expectNoCredentialAnywhere(daemon, launched?.argv, { ANTHROPIC_AUTH_TOKEN: 'project-token' });
-    },
-  );
+    // The base URL is the login's (the project did not set it); the token the provider sees is the project's.
+    expect(launched?.baseUrl).toBe(provider.url);
+    const until = Date.now() + SEE_MS;
+    while (ferretSeen(provider).length === 0 && Date.now() < until) await Bun.sleep(250);
+    expect(ferretSeen(provider).map(r => [r.path, r.authHeaders, r.tokenMatches])).toEqual([
+      ['/v1/messages', ['authorization'], false],
+    ]);
+    expectNoCredentialAnywhere(daemon, launched?.argv, { ANTHROPIC_AUTH_TOKEN: 'project-token' });
+  });
 
-  liveCase('(c) Codex login: a fake auth.json where Logins stores it reaches the ferret', async () => {
+  test('(c) Codex login: a fake auth.json where Logins stores it reaches the ferret', async () => {
     const provider = startFakeProvider(FAKE_TOKEN);
     cleanups.push(() => provider.stop());
     const daemon = await boot(provider, home => ({
@@ -649,64 +683,55 @@ describe.concurrent('a start by runtime reaches the provider signed in (merge ba
     return id as string;
   };
 
-  liveCase(
-    '`fy start --harness claude-code --login oauth` makes a ferret, which `fy ps` lists, and the reply reaches it',
-    async () => {
-      const { provider, daemon } = await bootStrict();
-      const id = await startsViaFy(daemon, [
-        'start',
-        '--harness',
-        'claude-code',
-        '--login',
-        'oauth',
-        '--mode',
-        'interactive',
-        '--cwd',
-        daemon.folder,
-        'say hello',
-      ]);
-      await expectSignedInOn(daemon, provider, id);
-    },
-  );
+  test('`fy start --harness claude-code --login oauth` makes a ferret, which `fy ps` lists, and the reply reaches it', async () => {
+    const { provider, daemon } = await bootStrict();
+    const id = await startsViaFy(daemon, [
+      'start',
+      '--harness',
+      'claude-code',
+      '--login',
+      'oauth',
+      '--mode',
+      'interactive',
+      '--cwd',
+      daemon.folder,
+      'say hello',
+    ]);
+    await expectSignedInOn(daemon, provider, id);
+  });
 
-  liveCase(
-    '`fy new --runtime rt` (the command the owner types) on a configured runtime reaches the provider signed in',
-    async () => {
-      const { provider, daemon } = await bootStrict();
-      const id = await startsViaFy(daemon, [
-        'new',
-        '--runtime',
-        'rt',
-        '--allow-scratch',
-        '--mode',
-        'interactive',
-        '--cwd',
-        daemon.folder,
-        'say hello',
-        // The test's folder is a temporary one, which `fy new` refuses unless asked; this test is about the login.
-        '--allow-scratch',
-      ]);
-      const listing = JSON.parse((await daemon.call('GET', '/v1/ferrets')).text) as { id: string; runtime?: string }[];
-      expect(listing.find(ferret => ferret.id === id)?.runtime).toBe('rt');
-      await expectSignedInOn(daemon, provider, id);
-    },
-  );
+  test('`fy new --runtime rt` (the command the owner types) on a configured runtime reaches the provider signed in', async () => {
+    const { provider, daemon } = await bootStrict();
+    const id = await startsViaFy(daemon, [
+      'new',
+      '--runtime',
+      'rt',
+      '--allow-scratch',
+      '--mode',
+      'interactive',
+      '--cwd',
+      daemon.folder,
+      'say hello',
+      // The test's folder is a temporary one, which `fy new` refuses unless asked; this test is about the login.
+      '--allow-scratch',
+    ]);
+    const listing = JSON.parse((await daemon.call('GET', '/v1/ferrets')).text) as { id: string; runtime?: string }[];
+    expect(listing.find(ferret => ferret.id === id)?.runtime).toBe('rt');
+    await expectSignedInOn(daemon, provider, id);
+  });
 
-  liveCase(
-    "the app's new-ferret request (its own request builder, the app's header list, a loopback client) on a configured runtime reaches the provider signed in",
-    async () => {
-      const { provider, daemon } = await bootStrict();
-      // The app's own start: `startFerret` builds `POST /v1/ferrets` from the form's draft, and the client sends it.
-      const { id } = await startFerret(loopbackClient(daemon), {
-        ...emptyNewFerretDraft,
-        runtime: 'rt',
-        folder: daemon.folder,
-        mode: 'interactive',
-        prompt: 'say hello',
-      });
-      await expectSignedInOn(daemon, provider, id);
-    },
-  );
+  test("the app's new-ferret request (its own request builder, the app's header list, a loopback client) on a configured runtime reaches the provider signed in", async () => {
+    const { provider, daemon } = await bootStrict();
+    // The app's own start: `startFerret` builds `POST /v1/ferrets` from the form's draft, and the client sends it.
+    const { id } = await startFerret(loopbackClient(daemon), {
+      ...emptyNewFerretDraft,
+      runtime: 'rt',
+      folder: daemon.folder,
+      mode: 'interactive',
+      prompt: 'say hello',
+    });
+    await expectSignedInOn(daemon, provider, id);
+  });
 
   /** The world above plus a second fake OAuth login `off` the owner switched off (valid sign-in material), and `rt-off` over it. */
   const withSwitchedOffLogin = (home: string): Record<string, string> => {
@@ -742,50 +767,44 @@ describe.concurrent('a start by runtime reaches the provider signed in (merge ba
     }),
   });
 
-  liveCase(
-    'a converted ferret (a runtime, no login) RESUMES signed in on its runtime’s login: resume resolves the runtime like a start',
-    async () => {
-      const provider = startFakeProvider(FAKE_TOKEN, { strict: true });
-      cleanups.push(() => provider.stop());
-      const daemon = await boot(provider, convertedRecord);
+  test('a converted ferret (a runtime, no login) RESUMES signed in on its runtime’s login: resume resolves the runtime like a start', async () => {
+    const provider = startFakeProvider(FAKE_TOKEN, { strict: true });
+    cleanups.push(() => provider.stop());
+    const daemon = await boot(provider, convertedRecord);
 
-      const resumed = await daemon.call('POST', '/v1/ferrets/converted/resume', { message: 'say hello' });
+    const resumed = await daemon.call('POST', '/v1/ferrets/converted/resume', { message: 'say hello' });
 
-      expect(resumed.status, resumed.text).toBeLessThan(300);
-      // The daemon cannot read a converted ferret's transcript back, so the proof is the launch's own facts and the strict
-      // provider seeing the signed-in credential on the request the resumed ferret made.
-      const launched = await launchedClaude(daemon);
-      expect(launched?.auth).toBe('oauth-file');
-      expect(launched?.envNames).toContain('CLAUDE_SECURESTORAGE_CONFIG_DIR');
-      expect(String(launched?.storeDir)).toMatch(/\/credentials\/oauth$/u);
-      const until = Date.now() + SEE_MS;
-      while (Date.now() < until && provider.seen.length === 0) await Bun.sleep(250);
-      expect(provider.seen.map(r => [r.path, r.authHeaders, r.tokenMatches])).toEqual([
-        ['/v1/messages', ['authorization'], true],
-      ]);
-    },
-  );
+    expect(resumed.status, resumed.text).toBeLessThan(300);
+    // The daemon cannot read a converted ferret's transcript back, so the proof is the launch's own facts and the strict
+    // provider seeing the signed-in credential on the request the resumed ferret made.
+    const launched = await launchedClaude(daemon);
+    expect(launched?.auth).toBe('oauth-file');
+    expect(launched?.envNames).toContain('CLAUDE_SECURESTORAGE_CONFIG_DIR');
+    expect(String(launched?.storeDir)).toMatch(/\/credentials\/oauth$/u);
+    const until = Date.now() + SEE_MS;
+    while (Date.now() < until && provider.seen.length === 0) await Bun.sleep(250);
+    expect(provider.seen.map(r => [r.path, r.authHeaders, r.tokenMatches])).toEqual([
+      ['/v1/messages', ['authorization'], true],
+    ]);
+  });
 
-  liveCase(
-    'a converted ferret whose runtime cannot serve (its login needs sign-in) is NOT resumed signed out',
-    async () => {
-      const provider = startFakeProvider(FAKE_TOKEN, { strict: true });
-      cleanups.push(() => provider.stop());
-      const daemon = await boot(provider, home => {
-        const files = convertedRecord(home);
-        const path = join(home, 'state/ferrets/converted/ferret.json');
-        return { ...files, [path]: (files[path] as string).replace('"runtime":"rt"', '"runtime":"rt-signedout"') };
-      });
+  test('a converted ferret whose runtime cannot serve (its login needs sign-in) is NOT resumed signed out', async () => {
+    const provider = startFakeProvider(FAKE_TOKEN, { strict: true });
+    cleanups.push(() => provider.stop());
+    const daemon = await boot(provider, home => {
+      const files = convertedRecord(home);
+      const path = join(home, 'state/ferrets/converted/ferret.json');
+      return { ...files, [path]: (files[path] as string).replace('"runtime":"rt"', '"runtime":"rt-signedout"') };
+    });
 
-      const resumed = await daemon.call('POST', '/v1/ferrets/converted/resume', {});
+    const resumed = await daemon.call('POST', '/v1/ferrets/converted/resume', {});
 
-      expect(resumed.status).toBeGreaterThanOrEqual(400);
-      expect(resumed.text).toContain('rt-signedout');
-      expect(daemon.launches().filter(record => record.binary === 'claude')).toEqual([]);
-    },
-  );
+    expect(resumed.status).toBeGreaterThanOrEqual(400);
+    expect(resumed.text).toContain('rt-signedout');
+    expect(daemon.launches().filter(record => record.binary === 'claude')).toEqual([]);
+  });
 
-  liveCase('a runtime is its own account: another login named beside it is refused, its own login starts', async () => {
+  test('a runtime is its own account: another login named beside it is refused, its own login starts', async () => {
     const provider = startFakeProvider(FAKE_TOKEN, { strict: true });
     cleanups.push(() => provider.stop());
     const daemon = await boot(provider, withSwitchedOffLogin);
@@ -809,29 +828,87 @@ describe.concurrent('a start by runtime reaches the provider signed in (merge ba
     await expectSignedInOn(daemon, provider, (JSON.parse(started.text) as { id: string }).id);
   });
 
-  liveCase(
-    'a login the owner switched off is refused when named directly or through its runtime: nothing is spent',
-    async () => {
-      const provider = startFakeProvider(FAKE_TOKEN, { strict: true });
-      cleanups.push(() => provider.stop());
-      const daemon = await boot(provider, withSwitchedOffLogin);
+  test('a login the owner switched off is refused when named directly or through its runtime: nothing is spent', async () => {
+    const provider = startFakeProvider(FAKE_TOKEN, { strict: true });
+    cleanups.push(() => provider.stop());
+    const daemon = await boot(provider, withSwitchedOffLogin);
 
-      const direct = await fy(daemon, [
-        'start',
-        '--harness',
-        'claude-code',
-        '--login',
-        'off',
-        '--mode',
-        'interactive',
-        '--cwd',
-        daemon.folder,
-        'say hello',
-      ]);
-      const viaRuntime = await fy(daemon, [
+    const direct = await fy(daemon, [
+      'start',
+      '--harness',
+      'claude-code',
+      '--login',
+      'off',
+      '--mode',
+      'interactive',
+      '--cwd',
+      daemon.folder,
+      'say hello',
+    ]);
+    const viaRuntime = await fy(daemon, [
+      'new',
+      '--runtime',
+      'rt-off',
+      '--allow-scratch',
+      '--mode',
+      'interactive',
+      '--cwd',
+      daemon.folder,
+      'say hello',
+    ]);
+
+    expect(direct.code).not.toBe(0);
+    expect(`${direct.out}\n${direct.err}`).toContain('login off is switched off (owner-off)');
+    expect(viaRuntime.code).not.toBe(0);
+    expect(`${viaRuntime.out}\n${viaRuntime.err}`).toContain('switched off');
+    expect(JSON.parse((await daemon.call('GET', '/v1/ferrets')).text)).toEqual([]);
+    expect(daemon.launches().filter(record => record.binary === 'claude')).toEqual([]);
+    expect(provider.seen).toEqual([]);
+  });
+
+  test("the app's new-ferret start whose reply was lost, then submitted again as the page does, starts ONE ferret", async () => {
+    const { provider, daemon } = await bootStrict();
+    const real = loopbackClient(daemon);
+    const lose = async (route: string, init?: Parameters<FerretsClient['call']>[1]) => {
+      await real.call(route, init);
+      throw new TypeError('fetch failed');
+    };
+    const draft = {
+      ...emptyNewFerretDraft,
+      runtime: 'rt',
+      folder: daemon.folder,
+      mode: 'interactive' as const,
+      prompt: 'say hello',
+    };
+    // The first attempt: BOTH sends reach the daemon but their answers are lost, and so is the recovery read.
+    let losing = 3;
+    const flaky: FerretsClient = {
+      call: (async (route: string, init?: Parameters<FerretsClient['call']>[1]) => {
+        if (losing > 0) {
+          losing -= 1;
+          return await lose(route, init);
+        }
+        return await real.call(route, init);
+      }) as FerretsClient['call'],
+    };
+    const attempt = startAttemptFor(draft);
+
+    await expect((await settled(startFerret(flaky, draft, attempt))).promise).rejects.toThrow('fetch failed');
+    // The page keeps the attempt; the person presses Create again with the draft unchanged.
+    const { id } = await startFerret(flaky, draft, startAttemptFor(draft, attempt));
+
+    const listing = JSON.parse((await daemon.call('GET', '/v1/ferrets')).text) as { id: string }[];
+    expect(listing.map(ferret => ferret.id)).toEqual([id]);
+    await expectSignedInOn(daemon, provider, id);
+  });
+
+  test('a runtime that does not exist, or whose login needs sign-in, is refused with a sentence naming it: no ferret, no signed-out launch', async () => {
+    const { daemon } = await bootStrict();
+    for (const runtime of ['no-such-runtime', 'rt-signedout']) {
+      const refused = await fy(daemon, [
         'new',
         '--runtime',
-        'rt-off',
+        runtime,
         '--allow-scratch',
         '--mode',
         'interactive',
@@ -839,80 +916,13 @@ describe.concurrent('a start by runtime reaches the provider signed in (merge ba
         daemon.folder,
         'say hello',
       ]);
-
-      expect(direct.code).not.toBe(0);
-      expect(`${direct.out}\n${direct.err}`).toContain('login off is switched off (owner-off)');
-      expect(viaRuntime.code).not.toBe(0);
-      expect(`${viaRuntime.out}\n${viaRuntime.err}`).toContain('switched off');
-      expect(JSON.parse((await daemon.call('GET', '/v1/ferrets')).text)).toEqual([]);
-      expect(daemon.launches().filter(record => record.binary === 'claude')).toEqual([]);
-      expect(provider.seen).toEqual([]);
-    },
-  );
-
-  liveCase(
-    "the app's new-ferret start whose reply was lost, then submitted again as the page does, starts ONE ferret",
-    async () => {
-      const { provider, daemon } = await bootStrict();
-      const real = loopbackClient(daemon);
-      const lose = async (route: string, init?: Parameters<FerretsClient['call']>[1]) => {
-        await real.call(route, init);
-        throw new TypeError('fetch failed');
-      };
-      const draft = {
-        ...emptyNewFerretDraft,
-        runtime: 'rt',
-        folder: daemon.folder,
-        mode: 'interactive' as const,
-        prompt: 'say hello',
-      };
-      // The first attempt: BOTH sends reach the daemon but their answers are lost, and so is the recovery read.
-      let losing = 3;
-      const flaky: FerretsClient = {
-        call: (async (route: string, init?: Parameters<FerretsClient['call']>[1]) => {
-          if (losing > 0) {
-            losing -= 1;
-            return await lose(route, init);
-          }
-          return await real.call(route, init);
-        }) as FerretsClient['call'],
-      };
-      const attempt = startAttemptFor(draft);
-
-      await expect((await settled(startFerret(flaky, draft, attempt))).promise).rejects.toThrow('fetch failed');
-      // The page keeps the attempt; the person presses Create again with the draft unchanged.
-      const { id } = await startFerret(flaky, draft, startAttemptFor(draft, attempt));
-
-      const listing = JSON.parse((await daemon.call('GET', '/v1/ferrets')).text) as { id: string }[];
-      expect(listing.map(ferret => ferret.id)).toEqual([id]);
-      await expectSignedInOn(daemon, provider, id);
-    },
-  );
-
-  liveCase(
-    'a runtime that does not exist, or whose login needs sign-in, is refused with a sentence naming it: no ferret, no signed-out launch',
-    async () => {
-      const { daemon } = await bootStrict();
-      for (const runtime of ['no-such-runtime', 'rt-signedout']) {
-        const refused = await fy(daemon, [
-          'new',
-          '--runtime',
-          runtime,
-          '--allow-scratch',
-          '--mode',
-          'interactive',
-          '--cwd',
-          daemon.folder,
-          'say hello',
-        ]);
-        expect(refused.code, `fy new ${runtime}`).not.toBe(0);
-        expect(`${refused.out}\n${refused.err}`).toContain(runtime);
-      }
-      const listing = JSON.parse((await daemon.call('GET', '/v1/ferrets')).text) as unknown[];
-      expect(listing).toEqual([]);
-      expect(daemon.launches().filter(record => record.binary === 'claude')).toEqual([]);
-    },
-  );
+      expect(refused.code, `fy new ${runtime}`).not.toBe(0);
+      expect(`${refused.out}\n${refused.err}`).toContain(runtime);
+    }
+    const listing = JSON.parse((await daemon.call('GET', '/v1/ferrets')).text) as unknown[];
+    expect(listing).toEqual([]);
+    expect(daemon.launches().filter(record => record.binary === 'claude')).toEqual([]);
+  });
 });
 
 /**
@@ -963,7 +973,7 @@ function loopbackClient(daemon: Daemon): FerretsClient {
 // CI and its `-c model_providers` route is not what the harness launches with.)
 const realClaude = Bun.which('claude');
 describe('a ferret authenticates end to end with the REAL claude binary (merge bar 7, case b)', () => {
-  test.skipIf(realClaude === null)(
+  bunTest.skipIf(realClaude === null)(
     '(b) Claude env login on the real claude: the first request reaches the fake provider with the Bearer token',
     async () => {
       const provider = startFakeProvider(FAKE_TOKEN);
@@ -983,5 +993,5 @@ describe('a ferret authenticates end to end with the REAL claude binary (merge b
       ).toBe(true);
     },
   );
-  if (realClaude === null) test('(b) real claude case skipped: no `claude` binary on PATH', () => {});
+  if (realClaude === null) bunTest('(b) real claude case skipped: no `claude` binary on PATH', () => {});
 });
