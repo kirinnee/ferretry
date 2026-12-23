@@ -165,11 +165,9 @@ describe('a daemon killed between the `working` write and the first task', () =>
     runner.stickFirst = true;
     const second = await first.restart();
     await second.settle();
-    // The attach job is never awaited here: a recovery that held it would never come back.
-    for (const job of second.jobIds()) {
-      if (job === 'ferrets.reattach-panes') void second.runJob(job);
-      else await second.runJob(job);
-    }
+    // Only the attach job runs, and it is never awaited: a recovery that held it would never come back. (The stuck pane keeps
+    // ITS OWN lifecycle lane for as long as it is not ready, which the other jobs would wait on: that is per ferret.)
+    void second.runJob('ferrets.reattach-panes');
     for (let turn = 0; turn < 600 && runner.deliveries.length < 2; turn += 1) {
       await second.clock.advance(50);
       await new Promise(resolve => setImmediate(resolve));
