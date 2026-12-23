@@ -22,6 +22,8 @@ export interface PendingAnswer {
   readonly at: string;
   readonly requestId: string;
   readonly answer: AnswerInput;
+  /** What the owner's request really said, when the stored answer was enriched (files named by the machine): the request's digest is over THIS, so a retry of the same request id after a restart still finds its own stamp. */
+  readonly said?: AnswerInput;
   /** The WHOLE etag the reply was read at (the agenda's id and its version). */
   readonly etag: string;
 }

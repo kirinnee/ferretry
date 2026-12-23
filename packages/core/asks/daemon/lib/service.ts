@@ -1007,6 +1007,7 @@ export class AsksService {
       at: this.#deps.clock.now(),
       requestId,
       answer,
+      ...(answer === asked ? {} : { said: asked }),
       etag: options.etag ?? `${options.ref}.v${row.version}`,
     };
     const at = given.at;
@@ -1348,7 +1349,7 @@ export class AsksService {
         request: {
           caller: pending.by,
           requestId: receiptKey(ref, pending.requestId),
-          digest: digestOf('answer', [ref, replyPayload(pending.answer, pending.etag)]),
+          digest: digestOf('answer', [ref, replyPayload(pending.said ?? pending.answer, pending.etag)]),
           result: '{}',
         },
         statements: decision.statements,

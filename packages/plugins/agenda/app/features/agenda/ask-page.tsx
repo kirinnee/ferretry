@@ -155,6 +155,8 @@ const HOLDS_MORE =
 type Taken = { readonly ids: readonly string[] } | { readonly stop: string };
 
 /** The wire's refusal of a field it does not know (a machine older than this app) reads as this, only when files were sent. */
+const NOT_SAVED = 'Your files are not saved yet, so nothing was sent. Try again in a moment.';
+const isNotSent = (failure: unknown): boolean => (failure as { notSent?: boolean } | null)?.notSent === true;
 const OLDER_MACHINE = ' If this machine is older than this app, update the machine to answer with files.';
 
 /** Escape belongs to a field or an editor that has the focus (it may leave a mode there); on a button or a link it closes the page. */
@@ -313,13 +315,20 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     if (files.pending) return { stop: 'The files are still going up. Answer once they have.' };
     return { ids: files.ids };
   };
+  /** A chip still only on this page could vanish with it: the answer waits until the daemon confirmed the draft, then looks at the box AGAIN. */
+  const afterConfirm = async (ids: readonly string[]): Promise<Taken> => {
+    if (ids.length === 0) return { ids };
+    if (!((await composer()?.confirmed?.()) ?? true)) return { stop: NOT_SAVED };
+    return takeFiles();
+  };
   const give = async (
     key: string,
     body: ReturnType<AskAnswer['body']>,
     said = '',
     label?: string,
-    files: readonly string[] = [],
+    taken: readonly string[] = [],
   ): Promise<void> => {
+    let files = taken;
     if (subject === undefined || giving.current) return;
     if (deck?.onSending(id) === false) return;
     giving.current = true;
@@ -327,6 +336,9 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     setPressed(key);
     setPhase({ kind: 'sending' });
     try {
+      const checked = await afterConfirm(files);
+      if ('stop' in checked) throw Object.assign(new Error(checked.stop), { notSent: true });
+      files = checked.ids;
       const withFiles = files.length > 0 && body.action === 'resolve' ? { ...body, attachmentIds: [...files] } : body;
       const outcome = await runtime.answers.give(daemon, subject, withFiles);
       // The words went with the answer: they leave the composer, unless something else was typed meanwhile or nobody knows they arrived.
@@ -353,7 +365,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       deck?.onRefused(id);
       setPhase({
         kind: 'refused',
-        message: files.length > 0 ? `${wordsOf(failure)}${OLDER_MACHINE}` : wordsOf(failure),
+        message: files.length > 0 && !isNotSent(failure) ? `${wordsOf(failure)}${OLDER_MACHINE}` : wordsOf(failure),
       });
       // A changed ask is a usual reason for a refusal: what is on screen is read afresh.
       reload();
@@ -393,13 +405,17 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     setHeldPick(null);
     if (deck?.onSending(id) === false) return;
     giving.current = true;
+    let sentIds: readonly string[] = [];
     setHint(null);
     setPressed(reply.type === 'choice' ? reply.choice : reply.type);
     setPhase({ kind: 'sending' });
     try {
-      await answerAgendaRound(runtime.client, held, reply, taken.ids);
+      const checked = await afterConfirm(taken.ids);
+      if ('stop' in checked) throw Object.assign(new Error(checked.stop), { notSent: true });
+      sentIds = checked.ids;
+      await answerAgendaRound(runtime.client, held, reply, sentIds);
       // The machine has it: exactly those files leave the box (any file added meanwhile stays).
-      if (taken.ids.length > 0) composer()?.release?.(taken.ids);
+      if (sentIds.length > 0) composer()?.release?.(sentIds);
       setPhase({ kind: 'sent', maybe: false });
       reload();
       setRoundTurn(turn => turn + 1);
@@ -417,7 +433,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       setPressed(null);
       setPhase({
         kind: 'refused',
-        message: taken.ids.length > 0 ? `${wordsOf(failure)}${OLDER_MACHINE}` : wordsOf(failure),
+        message: sentIds.length > 0 && !isNotSent(failure) ? `${wordsOf(failure)}${OLDER_MACHINE}` : wordsOf(failure),
       });
       setRoundTurn(turn => turn + 1);
     } finally {

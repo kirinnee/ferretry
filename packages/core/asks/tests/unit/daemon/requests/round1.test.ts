@@ -257,6 +257,29 @@ describe('an expired Request (class: its default ran once; nothing raises it aga
     r.at -= minutes(22);
   });
 
+  test('a late allow with files is refused with a sentence before anything changes; without files it goes on as before', async () => {
+    const made = await raise({ key: 'k-late-files', request: { default: 'deny' }, waiting: 'api-fix' });
+    r.at += minutes(11);
+    await r.requests.expireDue();
+    const expired = await read(made.id);
+    const att = `att_${'a'.repeat(64)}`;
+    const refused = await r.send('POST', `/v1/agendas/${made.id}/answer`, human, {
+      etag: expired.etag,
+      reply: { type: 'choice', choice: 'allow' },
+      attachmentIds: [att],
+    });
+    expect([refused.status, JSON.stringify(refused.body)]).toEqual([
+      expect.any(Number),
+      expect.stringContaining('came too late to carry files'),
+    ]);
+    expect(refused.status).toBeGreaterThanOrEqual(400);
+    // nothing was applied: only the default's own act is in the feed, and the same etag still answers
+    expect((await feed(made.id)).map(act => act.answer.effect)).toEqual(['reject']);
+    expect((await answer(made.id, expired.etag, { type: 'choice', choice: 'allow' })).status).toBe(200);
+    expect((await feed(made.id)).map(act => act.answer.effect)).toEqual(['reject', 'ask-again']);
+    r.at -= minutes(11);
+  });
+
   test('the ask-again effect is the topics service’s alone: the generic answer verb refuses it', async () => {
     const made = await raise({ key: 'k-generic' });
     expect(

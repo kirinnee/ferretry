@@ -35,6 +35,9 @@ interface Box {
   failed: boolean;
   place: boolean;
   released: (readonly string[])[];
+  /** False = the shared draft has not confirmed its chips yet. */
+  confirmed: boolean;
+  marks: [readonly string[], string][];
 }
 
 let mounted: Mounted | null = null;
@@ -84,6 +87,8 @@ const open = async (
     failed: false,
     place: false,
     released: [],
+    confirmed: true,
+    marks: [],
   };
   release = registerComposerQuoteTarget({
     daemonId,
@@ -94,6 +99,8 @@ const open = async (
     files: () =>
       box.more ? undefined : { ids: box.ready, pending: box.pending, failed: box.failed, place: box.place },
     release: ids => void box.released.push(ids),
+    confirmed: async () => box.confirmed,
+    mark: (ids, line) => void box.marks.push([ids, line]),
     replaceDraft: (next, options) => {
       box.draft = next;
       if (options?.focus !== false) box.focused += 1;
@@ -593,6 +600,49 @@ describe('the composer under an open ask', () => {
       expect(bodyOf(question.posts()[0])).toContain('"attachmentIds":["att_a"]');
       expect(bodyOf(question.posts()[0])).toContain('Sunday Table');
       expect(question.box.released).toEqual([['att_a']]);
+    });
+
+    it('a draft the daemon has not confirmed yet sends NOTHING: the chip is not safe, and the box says so', async () => {
+      const choice = await open(CHOICE);
+      choice.box.ready = ['att_a'];
+      choice.box.confirmed = false;
+      await click(choice.root, '[data-recommended]');
+      expect(choice.posts()).toEqual([]);
+      expect(choice.root.textContent).toContain('not saved yet');
+      expect(choice.box.released).toEqual([]);
+    });
+
+    it('a file named in an EARLIER round’s recorded answer wears the quiet line; nothing is removed', async () => {
+      const action = { type: 'got-it' };
+      const { box } = await open({ type: 'agenda' }, undefined, {
+        before: table => {
+          table.world.daemon.agendas.A1 = {
+            id: 'A1',
+            etag: 'etag-1',
+            state: 'open',
+            action,
+            agenda: {
+              premise: 'A spec.',
+              context: '',
+              whereWeAre: '',
+              links: { tasks: [], artifacts: [] },
+              rounds: [
+                {
+                  action,
+                  reply: {
+                    at: '2026-12-23T12:00:00.000Z',
+                    by: 'owner',
+                    answer: { effect: 'done', attachmentIds: ['att_a'] },
+                  },
+                },
+                { action },
+              ],
+            },
+          };
+        },
+      });
+      expect(box.marks).toEqual([[['att_a'], 'went with your last answer']]);
+      expect(box.released).toEqual([]);
     });
 
     it('an answer with no files is exactly as before: no field is added', async () => {

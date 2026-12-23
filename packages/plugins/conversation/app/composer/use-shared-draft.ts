@@ -193,6 +193,11 @@ export interface SharedDraft {
   readonly sent: (mark: SharedDraftSendMark, requestId?: string) => string | null;
   /** The marked send did not go: forget the mark. */
   readonly abandonSend: (mark: SharedDraftSendMark) => void;
+  /**
+   * Whether every edit made so far (a chip added included) has been CONFIRMED by the daemon, waiting at most `waitMs` for it. False = something
+   * is still only here (nothing in flight is lost silently): an answer that carries files must not go on a draft that could vanish with the page.
+   */
+  readonly confirmed: (waitMs?: number) => Promise<boolean>;
   /** Whether a stream is open right now. */
   readonly live: boolean;
   /** The files and places every device agrees on, this device's unanswered changes included. */
@@ -650,6 +655,29 @@ export function useSharedDraft({
     [enabled, timers],
   );
 
+  const confirmed = useCallback(
+    async (waitMs: number = SHARED_DRAFT_SEND_CLEAR_WAIT_MS): Promise<boolean> => {
+      if (!enabled) return true;
+      const unsettled = (): boolean =>
+        state.current.inflight !== undefined || state.current.buffer !== undefined || queued.current.length > 0;
+      if (!unsettled()) return true;
+      return await new Promise<boolean>(resolve => {
+        let cancel: (() => void) | undefined;
+        const done = (value: boolean): void => {
+          settled.current.delete(listener);
+          cancel?.();
+          resolve(value);
+        };
+        const listener = (): void => {
+          if (!unsettled()) done(true);
+        };
+        settled.current.add(listener);
+        cancel = timers.after(waitMs, () => done(false));
+      });
+    },
+    [enabled, timers],
+  );
+
   const abandonSend = useCallback((mark: SharedDraftSendMark): void => {
     if (marked.current?.mark === mark) marked.current = null;
   }, []);
@@ -765,6 +793,7 @@ export function useSharedDraft({
     sendClear,
     sent,
     abandonSend,
+    confirmed,
     live,
     items,
     changeItems,

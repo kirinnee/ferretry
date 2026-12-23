@@ -738,6 +738,8 @@ export function Composer({
     failed: sharedItems.entries.some(entry => entry.status === 'failed'),
     place: location !== null,
   };
+  const confirmedNow = useRef<() => Promise<boolean>>(async () => true);
+  confirmedNow.current = () => shared.confirmed();
   /** Takes exactly these files out once an answer has carried them: a file added meanwhile is not theirs, and stays. */
   const releaseNow = useRef<(ids: readonly string[]) => void>(() => undefined);
   releaseNow.current = ids => {
@@ -761,6 +763,7 @@ export function Composer({
             draft: () => draftRef.current,
             holdsMore: () => holdsMore.current,
             files: () => boxNow.current,
+            confirmed: () => confirmedNow.current(),
             mark: (ids, line) => setMarks(then => new Map([...then, ...ids.map(id => [id, line] as const)])),
             release: ids => releaseNow.current(ids),
             replaceDraft: appNote.around(next => {

@@ -153,6 +153,8 @@ export interface ReadingHalf {
   readonly api: ReadingApi;
   /** `conversation.stage` (Ferrets' start asks it): one indexed conversation's transcript staged where its harness resumes it. */
   readonly stage: ConversationStageSource['stage'];
+  /** Whether a stored original of this ferret is `ok`, proven `gone` (absent or altered), or `unknown` (not readable right now). */
+  probeAttachment(ferret: string, id: string): Promise<'ok' | 'gone' | 'unknown'>;
   /** Manifest metadata only: no original bytes are read. */
   lookupAttachment(
     ferret: string,
@@ -480,6 +482,7 @@ export function buildReading(deps: {
     api,
     stage: async ({ harness, conversation, source }) => await links.service.stage(harness, conversation, source),
     lookupAttachment: async (ferret, id) => await attachments.scoped.lookup(ferret, id),
+    probeAttachment: async (ferret, id) => await attachments.scoped.probe(ferret, id),
     download: async (ferret, id) => await attachments.scoped.download(ferret, id),
     forkTurn: async (ferret, point, binding) => await reader.reads.forkTurn(ferret, point, binding),
     copyAttachments: async (from, to) => await attachments.scoped.copy(from, to),

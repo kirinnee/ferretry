@@ -88,6 +88,8 @@ export interface ComposerQuoteTarget extends DaemonFerretScope {
   readonly holdsMore?: () => boolean;
   /** What the box holds of files and places RIGHT NOW (read at the press, and again after any wait). */
   readonly files?: () => BoxFiles | undefined;
+  /** Whether the box's draft (its files included) is confirmed by the daemon, waiting a little for it; false = nothing may be sent on it yet. */
+  readonly confirmed?: () => Promise<boolean>;
   /** Puts a quiet line under these files' chips (nothing is removed: the owner decides). */
   readonly mark?: (ids: readonly string[], line: string) => void;
   /** Takes exactly these files (by id) out of the box once the machine has accepted them with an answer; any other file stays. */

@@ -1,5 +1,5 @@
 import type { StatePort } from '@ferretry/kernel/contract';
-import type { AttachmentOriginalsPort } from '../lib/ferret-attachments.ts';
+import { type AttachmentOriginalsPort, OriginalMissingError } from '../lib/ferret-attachments.ts';
 import { ATTACHMENT_MANIFEST_STATE, ATTACHMENT_ORIGINAL_STATE, nameOf, SEPARATOR } from './state.ts';
 
 /**
@@ -27,7 +27,7 @@ export class StateAttachmentOriginals implements AttachmentOriginalsPort {
   async readOriginal(ferretId: string, attachmentId: string): Promise<Uint8Array> {
     const read = await this.state.read(ATTACHMENT_ORIGINAL_STATE, nameOf(ferretId, attachmentId));
     if (!read.ok) throw new Error(read.error.sentence);
-    if (read.value === undefined) throw new Error('the attachment original is missing');
+    if (read.value === undefined) throw new OriginalMissingError('the attachment original is missing');
     return new Uint8Array(read.value);
   }
 

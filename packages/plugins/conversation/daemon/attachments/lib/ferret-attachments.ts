@@ -120,6 +120,9 @@ export function parseStoredAttachmentManifest(document: unknown, attachmentId: s
  * Every id handed to it has already been validated, so an implementation may use them as path
  * segments. Any failure it throws other than the documented absences is read as `corrupt`.
  */
+/** An original that is definitely not there (as against one that could not be read right now): the only absence a delivery may degrade on. */
+export class OriginalMissingError extends Error {}
+
 export interface AttachmentOriginalsPort {
   /** The entry names that are directories under this ferret's tree; empty when there is no tree. */
   attachmentIds(ferretId: string): Promise<readonly string[]>;
@@ -304,6 +307,28 @@ export class AttachmentStore {
     return this.durableView(await this.stored(ferretId, attachmentId));
   }
 
+  /**
+   * What a delivery may rely on: `ok` (manifest, original and digest all hold), `gone` (proven absent or altered: no manifest, no original, or a
+   * digest that does not match) or `unknown` (it could not be read right now, which proves nothing about the file).
+   */
+  async probe(ferretId: string, attachmentId: string): Promise<'ok' | 'gone' | 'unknown'> {
+    let stored: StoredAttachment;
+    try {
+      stored = await this.stored(ferretId, attachmentId);
+    } catch (error) {
+      return error instanceof AttachmentError && error.failure === 'not_found' ? 'gone' : 'unknown';
+    }
+    let bytes: Uint8Array;
+    try {
+      bytes = await this.options.originals.readOriginal(ferretId, attachmentId);
+    } catch (error) {
+      return error instanceof OriginalMissingError ? 'gone' : 'unknown';
+    }
+    return bytes.byteLength === stored.size && createHash('sha256').update(bytes).digest('hex') === stored.sha256
+      ? 'ok'
+      : 'gone';
+  }
+
   async download(
     ferretId: string,
     attachmentId: string,
@@ -410,6 +435,9 @@ export function ferretScopedAttachments(store: AttachmentStore, exists: (ferretI
       await require(ferretId);
       return await store.lookup(ferretId, attachmentId);
     },
+    /** What a delivery may rely on (see {@link AttachmentStore.probe}); a ferret that is not there proves nothing about its files. */
+    probe: async (ferretId: string, attachmentId: string): Promise<'ok' | 'gone' | 'unknown'> =>
+      (await exists(ferretId)) ? await store.probe(ferretId, attachmentId) : 'unknown',
     upload: async (
       ferretId: string,
       request: { readonly filename: string; readonly mime: string; readonly bytes: Uint8Array },

@@ -2,6 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import {
   type AttachmentOriginalsPort,
+  OriginalMissingError,
   PdfDecryptError,
   type PdfDecryptor,
   parseStoredAttachmentManifest,
@@ -21,6 +22,7 @@ class MemoryOriginals implements AttachmentOriginalsPort {
   failList = false;
   failManifest = false;
   failPublish = false;
+  unreadable = false;
 
   tree(sessionId: string): Map<string, { original?: Uint8Array; manifest?: string }> {
     const existing = this.trees.get(sessionId);
@@ -42,7 +44,8 @@ class MemoryOriginals implements AttachmentOriginalsPort {
 
   async readOriginal(sessionId: string, attachmentId: string): Promise<Uint8Array> {
     const original = this.trees.get(sessionId)?.get(attachmentId)?.original;
-    if (original === undefined) throw new Error('missing');
+    if (this.unreadable) throw new Error('i/o error');
+    if (original === undefined) throw new OriginalMissingError('missing');
     return original.slice();
   }
 
@@ -207,6 +210,27 @@ describe('AttachmentStore', () => {
     should(await refusal(store.download('session-a', uploaded.id))).have.property('failure', 'corrupt');
     originals.tree('session-a').set(uploaded.id, { manifest: entry?.manifest });
     should(await refusal(store.download('session-a', uploaded.id))).have.property('failure', 'corrupt');
+  });
+
+  it('probes what a delivery may rely on: ok, gone only when PROVEN (absent, altered, no manifest), unknown on a read error', async () => {
+    const { store, originals } = harness();
+    const uploaded = await store.upload('session-a', {
+      filename: 'n.txt',
+      mime: 'text/plain',
+      bytes: new Uint8Array([1]),
+    });
+    const entry = originals.tree('session-a').get(uploaded.id);
+    should(await store.probe('session-a', uploaded.id)).equal('ok');
+    originals.unreadable = true;
+    should(await store.probe('session-a', uploaded.id)).equal('unknown');
+    originals.unreadable = false;
+    originals.tree('session-a').set(uploaded.id, { ...entry, original: new Uint8Array([2]) });
+    should(await store.probe('session-a', uploaded.id)).equal('gone');
+    originals.tree('session-a').set(uploaded.id, { manifest: entry?.manifest });
+    should(await store.probe('session-a', uploaded.id)).equal('gone');
+    originals.tree('session-a').delete(uploaded.id);
+    should(await store.probe('session-a', uploaded.id)).equal('gone');
+    should(await store.probe('session-b', uploaded.id)).equal('gone');
   });
 
   it('leaves the original intact and locked after a wrong password or a failed decryption', async () => {

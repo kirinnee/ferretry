@@ -12,7 +12,6 @@ const NOT_TYPED_CODES: ReadonlySet<string> = new Set(['composer_occupied', 'sess
  * The caller is the owner: an agenda answer is the owner's own words.
  */
 /** The refusal a send gives, BEFORE anything is typed, when a file it names cannot be handed to the ferret. */
-const FILE_REFUSED = 'an attached file could not be handed to the agent';
 
 /** The stored files of a ferret, by manifest only (the reading half owns the store). */
 export type AttachmentLookup = (
@@ -20,13 +19,13 @@ export type AttachmentLookup = (
   id: string,
 ) => Promise<{ readonly id: string; readonly filename: string }>;
 
-/** Whether a stored file can really be read back now (its digest checked), as a send will need it: false = gone or broken. */
-export type AttachmentReadable = (ferret: string, id: string) => Promise<boolean>;
+/** What a stored file is right now: `ok` (readable, digest checked), `gone` (proven absent or altered), `unknown` (not readable right now: proves nothing). */
+export type AttachmentProbe = (ferret: string, id: string) => Promise<'ok' | 'gone' | 'unknown'>;
 
 export function askDeliveryOf(
   api: Pick<ConversationApi, 'send' | 'sendRecord'>,
   lookup?: AttachmentLookup,
-  readable?: AttachmentReadable,
+  probe?: AttachmentProbe,
 ): AskDelivery {
   const delivery: AskDelivery = {
     files: async (ferret, ids) => {
@@ -34,6 +33,8 @@ export function askDeliveryOf(
       const found = await Promise.all(
         ids.map(async (id): Promise<AskFile | undefined> => {
           try {
+            // Held means its original is really there NOW (not just a manifest): a file already known missing is never accepted.
+            if (probe !== undefined && (await probe(ferret, id)) !== 'ok') return undefined;
             const one = await lookup(ferret, id);
             return { id: one.id, name: one.filename };
           } catch {
@@ -57,12 +58,18 @@ export function askDeliveryOf(
       if (sent.ok) return;
       // A file that is gone by delivery time never holds the answer back: the SAME send id goes again without it, and the words say which
       // file is missing. The refusal came before anything was typed, so nothing was recorded under that id and no second message can exist.
-      if (ids !== undefined && ids.length > 0 && sent.error.message.includes(FILE_REFUSED)) {
-        // Which files are gone: the ones the store no longer finds (if it names none, the refusal had another reason and every file is left out).
-        // Only a file that is really gone or broken is replaced by the sentence; any that reads fine goes again, unchanged.
-        const reads = await Promise.all((files ?? []).map(async file => (await readable?.(ferret, file.id)) === true));
-        const gone = (files ?? []).filter((_file, at) => !reads[at]);
-        const missing = gone.length === 0 ? (files ?? []) : gone;
+      if (ids !== undefined && ids.length > 0) {
+        // The CLASSIFIER is the store's own proof, never the refusal's wording: only a file proven gone (absent, or its digest no longer holds)
+        // is replaced by the sentence. A file that reads fine, or could not be read right now, is never dropped: with no proven loss the
+        // refusal stands and the effect is retried unchanged (a transient write failure must not cost the owner's files).
+        const proofs = await Promise.all(
+          (files ?? []).map(async file => (await probe?.(ferret, file.id)) ?? 'unknown'),
+        );
+        const missing = (files ?? []).filter((_file, at) => proofs[at] === 'gone');
+        if (missing.length === 0) {
+          if (NOT_TYPED_CODES.has(sent.error.code)) throw new AskNotTypedError(sent.error.message);
+          throw new Error(sent.error.message);
+        }
         const kept = (files ?? []).filter(file => !missing.some(lost => lost.id === file.id)).map(file => file.id);
         const again = await api.send(
           ferret as never,
