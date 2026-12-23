@@ -101,7 +101,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
   private installing: Promise<void> | undefined;
   /** Stops the running Install (the person's Cancel): its downloads end, and what it added is deleted. */
   private installAbort: AbortController | undefined;
-  /** Said beside a working voice after an Install of it was cancelled (cleared by the next Install). */
+  /** Said beside a working voice after an Install of it was cancelled or did not finish (cleared by the next Install). */
   private cancelNote: string | undefined;
   private doneBytes = 0;
   private failure: VoiceFailure | undefined;
@@ -121,8 +121,11 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
   private set nativeFailure(reason: string | undefined) {
     this.nativeReason = reason;
     this.nativeCause = 'start';
+    this.nativeError = undefined;
   }
   private nativeReason: string | undefined;
+  /** What the load behind {@link nativeFailure} threw, for a proof that met the slower engine in its place: whose fault it was is read from it. */
+  private nativeError: unknown;
   private nativeCause: 'start' | 'stopped' = 'start';
   /** Why the fast engine would not start during the Install that is running now: only the failure detail of THAT Install reads it. */
   private nativeUnavailable: string | undefined;
@@ -291,6 +294,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
 
   async install(): Promise<ReplyVoiceView> {
     if (this.installing === undefined) {
+      const wasReady = this.failure === undefined;
       this.failure = undefined;
       this.cancelNote = undefined;
       this.doneBytes = 0;
@@ -298,7 +302,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
       const abort = new AbortController();
       this.installAbort = abort;
       const before: { whole?: ReadonlySet<string> } = {};
-      const run = this.runInstall(abort.signal, before)
+      const run = this.runInstall(wasReady, abort.signal, before)
         .catch(async (error: unknown) => {
           if (error instanceof VoiceEngineError && error.code === 'cancelled') {
             await this.settleCancelled(before.whole);
@@ -354,8 +358,14 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     else this.cancelNote = 'You cancelled it. The voice you already had was kept.';
   }
 
-  private async runInstall(signal: AbortSignal, before: { whole?: ReadonlySet<string> }): Promise<void> {
-    before.whole = await wholeRoles(this.parts.files, [...new Set([...this.catalog, ...this.nativeOnly])]);
+  private async runInstall(
+    wasReady: boolean,
+    signal: AbortSignal,
+    before: { whole?: ReadonlySet<string> },
+  ): Promise<void> {
+    const whole = await wholeRoles(this.parts.files, [...new Set([...this.catalog, ...this.nativeOnly])]);
+    before.whole = whole;
+    const worked = wasReady ? await this.installedKind() : undefined;
     throwIfCancelled(signal);
     const { files, http } = this.parts;
     const count = (received: number): void => {
@@ -377,6 +387,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     this.nativeFailure = undefined;
     this.stops.clear();
     const result = await installNativeFirst({
+      worked: worked === 'native',
       fetchAddon: async () => {
         // The library (and the unrelated bytes already there) count toward the bar; the model follows.
         await fetchSet(this.nativeAddonFiles);
@@ -410,12 +421,23 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
         await this.unload();
         // The files may be a working engine's from before: a cancelled Install never deletes them.
         throwIfCancelled(signal);
-        for (const file of this.nativeOnly) await files.remove(file);
+        for (const file of this.nativeOnly) if (!whole.has(file.role)) await files.remove(file);
       },
       dropWasm: async () => {
         for (const file of this.wasmOnly) await files.remove(file);
       },
+    }).catch((error: unknown) => {
+      // An engine that worked stays given up only when it was at fault itself; a Cancel, or anything else, leaves it to be tried at its next use.
+      if (worked === 'native') this.nativeFailure = signal.aborted ? undefined : this.nativeUnavailable;
+      throw error;
     });
+    if (result.kept !== undefined) {
+      this.nativeFailure = undefined; // what the failed proof noted against it is taken back: it is judged again at its next use
+      throwIfCancelled(signal);
+      this.parts.log.warn('voice.reply.install_failed', { code: 'load_failed', reason: result.kept });
+      this.cancelNote = 'The last Install did not finish: the voice you already had was kept.';
+      return;
+    }
     if (result.reason !== undefined) this.nativeFailure = result.reason;
   }
 
@@ -454,9 +476,14 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     try {
       // A native proof starts from nothing loaded: a voice woken meanwhile (it would be WebAssembly) is not the engine on trial.
       if (kind === 'native') await this.unload();
-      const loaded = await this.ensureLoaded();
+      const loaded = await this.ensureLoaded().catch((error: unknown) => {
+        // The slower engine beside it was tried inside that load and failed as well: this proof still answers for the native one.
+        throw kind === 'native' && this.nativeError !== undefined ? this.nativeError : error;
+      });
       if (kind === 'native' && loaded.kind !== 'native')
-        throw new NativeUnavailable(this.nativeFailure ?? 'the native engine did not start');
+        throw new NativeUnavailable(this.nativeFailure ?? 'the native engine did not start', {
+          cause: this.nativeError,
+        });
       const spoken = await this.speakOn(loaded, TEST_LINE);
       const audioMs = (spoken.samples.length / 16_000) * 1000;
       this.selfTest = {
@@ -618,6 +645,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
         // A host that STOPPED (a crash, a deadline) is given another start at the next use, until it has stopped too often in a row.
         if (wasStopped(error) && this.nativeFailure === undefined) throw error;
         this.nativeFailure ??= reasonFor(error);
+        this.nativeError = error;
         this.parts.log.warn('voice.reply.native_failed', { reason: this.nativeFailure });
         if (!(await this.has(this.catalog))) throw error;
       }

@@ -42,7 +42,20 @@ export function asUnavailable(error: unknown): never {
   throw new NativeUnavailable(reasonOf(error), { cause: error });
 }
 
+/** How the voice's workers say that the library itself refused (`speech.worker.ts`, `reply.worker.ts`): nothing else a call fails with begins like this. */
+const LIBRARY_REFUSED = /^The (?:reply voice|speech engine) could not (?:probe|load): /u;
+
+/** Whether a failed test tells something about the engine itself: its library refused, or one of its files was not the pinned one (and is deleted). */
+function itsOwnFault(error: unknown): boolean {
+  if (error instanceof VoiceEngineError && error.code === 'hash_mismatch') return true;
+  if (LIBRARY_REFUSED.test(String((error as Error | undefined)?.message))) return true;
+  const cause = (error as { cause?: unknown } | null)?.cause;
+  return cause !== undefined && itsOwnFault(cause);
+}
+
 export interface NativeInstallSteps {
+  /** The native engine WORKED as this Install began (ready, its files whole). It then gives way only by its own fault: see {@link NativeInstallResult.kept}. */
+  readonly worked?: boolean;
   /** The native files of this machine's package, downloaded and hash-checked (the library alone, the smallest part). */
   readonly fetchAddon: () => Promise<void>;
   /** Loads the addon alone in a worker. Throws {@link NativeUnavailable} when this machine cannot run it. */
@@ -58,7 +71,7 @@ export interface NativeInstallSteps {
    * still carry why the fast one is not running.
    */
   readonly unavailable?: (reason: string) => void;
-  /** The native engine did not start: its files are deleted, so a restart does not try them again. */
+  /** The native engine did not start: the files this Install fetched for it are deleted, so a restart does not try them again. What was whole before stays. */
   readonly dropNative: () => Promise<void>;
   /** The native engine runs: the WebAssembly engine's own files are dead weight and are deleted. */
   readonly dropWasm: () => Promise<void>;
@@ -68,6 +81,8 @@ export interface NativeInstallResult {
   readonly kind: RuntimeKind;
   /** Why the native engine is not the one running, when it was tried and did not start. */
   readonly reason?: string;
+  /** Why this Install did not finish, when the engine that worked before it was kept as it was: nothing was fetched in its place, nothing deleted. */
+  readonly kept?: string;
 }
 
 /**
@@ -80,6 +95,9 @@ export interface NativeInstallResult {
  * system's out-of-memory kill or a missed deadline ends it under this test too. So ONE stop in the whole install gets one more try, on
  * a new process; a second stop goes on as any other failure. A refusal with its own code (no memory, a cancel) is never tried again,
  * and each try begins by looking for the person's Cancel (the steps do).
+ *
+ * AN ENGINE THAT WORKED IS NOT TRADED FOR A STOPPED PROCESS. When the native engine worked as the Install began (`worked`), only its own
+ * fault sends it to the WebAssembly engine; after two stops, or a decode that failed, it goes on being the engine (`kept`).
  */
 export async function installNativeFirst(steps: NativeInstallSteps): Promise<NativeInstallResult> {
   let retried = false;
@@ -100,6 +118,7 @@ export async function installNativeFirst(steps: NativeInstallSteps): Promise<Nat
     await survivingOneStop(async () => await steps.prove('native'));
   } catch (error) {
     if (!(error instanceof NativeUnavailable)) throw error;
+    if (steps.worked === true && !itsOwnFault(error)) return { kind: 'native', kept: error.reason };
     steps.unavailable?.(error.reason);
     await steps.dropNative();
     await steps.fetchRest('wasm');
