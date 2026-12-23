@@ -527,12 +527,15 @@ if (ROWS.includes('r4')) {
     const firsts = (tr.match(/turn-001\.md/g) ?? []).length;
     const pane = paneOf(id);
     const q = pane === undefined ? false : QUESTION.test(shot(pane));
-    const rep = (await arrived(id)).arrived;
+    let rep = (await arrived(id)).arrived;
+    const ov = /[1-9]\d* mention hooks/.test(argvInfo(id)) || / 1 mention hooks/.test(argvInfo(id));
+    let late = false;
+    if (rep === 0) { await sleep(10_000); rep = (await arrived(id)).arrived; late = rep > 0; }
     r.total++;
     if (reply && nModel - asked === 1 && firsts <= 2) r.once++; // the transcript names the file once in the message and may repeat it in the harness's own echo: counted by the model's requests (exactly 1) too
     if (q) r.question++;
     if (rep > 0) r.reported++;
-    out(`  ${kind} ${k}: reply ${reply}; model asked ${nModel - asked} time(s) for this start; transcript mentions of the first message ${firsts}; question in pane ${q}; reports ${rep}; ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+    out(`  ${kind} ${k}: reply ${reply}; model asked ${nModel - asked} time(s) for this start; transcript mentions of the first message ${firsts}; question in pane ${q}; hook overlay in the launch ${ov}; reports ${rep}${late ? ' (arrived late, after 15 s)' : ''}; ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   };
   const n4 = Number(process.env.UT_N4 ?? '10');
   for (let k = 1; k <= n4; k++) await oneStart('quiet', k);
