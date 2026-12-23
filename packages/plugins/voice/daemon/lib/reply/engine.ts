@@ -101,7 +101,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
   private installing: Promise<void> | undefined;
   /** Stops the running Install (the person's Cancel): its downloads end, and what it added is deleted. */
   private installAbort: AbortController | undefined;
-  /** Said beside a working voice after an Install of it was cancelled (cleared by the next Install). */
+  /** Said beside a working voice after an Install of it was cancelled or did not finish (cleared by the next Install). */
   private cancelNote: string | undefined;
   private doneBytes = 0;
   private failure: VoiceFailure | undefined;
@@ -291,6 +291,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
 
   async install(): Promise<ReplyVoiceView> {
     if (this.installing === undefined) {
+      const wasReady = this.failure === undefined;
       this.failure = undefined;
       this.cancelNote = undefined;
       this.doneBytes = 0;
@@ -298,7 +299,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
       const abort = new AbortController();
       this.installAbort = abort;
       const before: { whole?: ReadonlySet<string> } = {};
-      const run = this.runInstall(abort.signal, before)
+      const run = this.runInstall(wasReady, abort.signal, before)
         .catch(async (error: unknown) => {
           if (error instanceof VoiceEngineError && error.code === 'cancelled') {
             await this.settleCancelled(before.whole);
@@ -354,8 +355,14 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     else this.cancelNote = 'You cancelled it. The voice you already had was kept.';
   }
 
-  private async runInstall(signal: AbortSignal, before: { whole?: ReadonlySet<string> }): Promise<void> {
-    before.whole = await wholeRoles(this.parts.files, [...new Set([...this.catalog, ...this.nativeOnly])]);
+  private async runInstall(
+    wasReady: boolean,
+    signal: AbortSignal,
+    before: { whole?: ReadonlySet<string> },
+  ): Promise<void> {
+    const whole = await wholeRoles(this.parts.files, [...new Set([...this.catalog, ...this.nativeOnly])]);
+    before.whole = whole;
+    const worked = wasReady ? await this.installedKind() : undefined;
     throwIfCancelled(signal);
     const { files, http } = this.parts;
     const count = (received: number): void => {
@@ -377,6 +384,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     this.nativeFailure = undefined;
     this.stops.clear();
     const result = await installNativeFirst({
+      worked: worked === 'native',
       fetchAddon: async () => {
         // The library (and the unrelated bytes already there) count toward the bar; the model follows.
         await fetchSet(this.nativeAddonFiles);
@@ -410,12 +418,18 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
         await this.unload();
         // The files may be a working engine's from before: a cancelled Install never deletes them.
         throwIfCancelled(signal);
-        for (const file of this.nativeOnly) await files.remove(file);
+        for (const file of this.nativeOnly) if (!whole.has(file.role)) await files.remove(file);
       },
       dropWasm: async () => {
         for (const file of this.wasmOnly) await files.remove(file);
       },
     });
+    if (result.kept !== undefined) {
+      throwIfCancelled(signal);
+      this.parts.log.warn('voice.reply.install_failed', { code: 'load_failed', reason: result.kept });
+      this.cancelNote = 'The last Install did not finish: the voice you already had was kept.';
+      return;
+    }
     if (result.reason !== undefined) this.nativeFailure = result.reason;
   }
 

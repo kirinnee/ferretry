@@ -797,6 +797,7 @@ export class SpeechEngine implements VoiceEngineApi {
     this.nativeFailure = undefined;
     this.stops.clear();
     const result = await installNativeFirst({
+      worked: worked === 'native',
       fetchAddon: async () => {
         await fetchSet(this.nativeAddonFiles);
       },
@@ -830,12 +831,17 @@ export class SpeechEngine implements VoiceEngineApi {
         await this.unloadIfFree();
         // The files may be a working engine's from before: a cancelled Install never deletes them.
         throwIfCancelled(signal);
-        for (const file of this.nativeAddonFiles) await files.remove(file);
+        for (const file of this.nativeAddonFiles) if (!whole.has(file.role)) await files.remove(file);
       },
       dropWasm: async () => {
         for (const file of this.wasmOnly) await files.remove(file);
       },
     });
+    if (result.kept !== undefined) {
+      throwIfCancelled(signal);
+      // The Install's own handler says it beside the engine, which stays ready.
+      throw new VoiceEngineError('load_failed', SENTENCES.load_failed, { cause: new Error(result.kept) });
+    }
     if (result.reason !== undefined) this.nativeFailure = result.reason;
   }
 
