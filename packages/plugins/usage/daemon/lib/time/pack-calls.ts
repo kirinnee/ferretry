@@ -5,8 +5,8 @@ import { TIME_PACK_LIMITS, type TimeCalls, type TimePackCalls } from '../../../c
 import { CONTEXT_LIMITS, packOf } from '../context/analyzer.ts';
 import type { Budget } from '../context/fold-reads.ts';
 import type { TimeAnalyzer } from './analyzer.ts';
-import { NO_METER, readMeter } from './calls-analyzer.ts';
-import { finishTree, foldTree, mergeTrees, type TreeSum } from './calls-tree.ts';
+import { NO_METER, NO_READINGS, readMeter } from './calls-analyzer.ts';
+import { emptyTreeSum, finishTree, foldTree, mergeTrees, type TreeSum } from './calls-tree.ts';
 import { finishedTime } from './fold.ts';
 import { chooseLanes, readLeadFirst, treeOrder } from './pack.ts';
 
@@ -28,6 +28,9 @@ interface KeptSum {
   readonly file: string;
   readonly size: number;
   readonly checkpoint: string | undefined;
+  /** The meter answered, with no rows for it: asked again before this is used (cheap), and dropped when it has rows now. */
+  readonly noReadings: boolean;
+  readonly identity: string | undefined;
   readonly bytes: number;
 }
 
@@ -101,6 +104,9 @@ interface Part {
   readonly noReadings: boolean;
 }
 
+const SHOWING = (shown: number, total: number): string =>
+  `Showing ${String(shown)} of ${String(total)} ferrets: the lead, the ones still running and the longest alive.`;
+
 const UNREAD: Part = { status: 'unread', live: false, sum: undefined, meter: undefined, noReadings: false };
 
 export class TimePackCallsAnalyzer {
@@ -123,6 +129,26 @@ export class TimePackCallsAnalyzer {
     const now = deps.nowMs();
     const shown = chooseLanes(order, now, TIME_PACK_LIMITS.lanes);
     const members = order.filter(member => shown.has(member.id));
+    // A daemon with no meter (this computer measures nothing) can have no tree: answered at once, no transcript is read.
+    if (deps.meter() === undefined)
+      return {
+        v: 1,
+        ferret: rootId,
+        computedAt: new Date(deps.nowMs()).toISOString() as TimePackCalls['computedAt'],
+        live: false,
+        tree: finishTree(emptyTreeSum()),
+        ferrets: {
+          total: order.length,
+          shown: members.length,
+          read: 0,
+          partial: 0,
+          unread: 0,
+          unreadable: 0,
+          noReadings: 0,
+        },
+        meter: { state: 'off', why: NO_METER },
+        ...(order.length > members.length ? { note: SHOWING(members.length, order.length) } : {}),
+      };
     const budget: Budget = { bytes: CONTEXT_LIMITS.readBytes, deadline: now + CONTEXT_LIMITS.elapsedMs };
     const parts = new Map<string, Part>();
     await readLeadFirst(summary, members, async member => {
@@ -143,11 +169,9 @@ export class TimePackCallsAnalyzer {
     const answered = all.flatMap(part => (part.meter === undefined ? [] : [part.meter]));
     const meter: TimeCalls['meter'] = answered.some(each => each.state === 'on')
       ? { state: 'on' }
-      : (answered[0] ?? (deps.meter() === undefined ? { state: 'off', why: NO_METER } : { state: 'on' }));
+      : (answered[0] ?? { state: 'on' });
     const notes = [
-      order.length > members.length
-        ? `Showing ${String(members.length)} of ${String(order.length)} ferrets: the lead, the ones still running and the longest alive.`
-        : undefined,
+      order.length > members.length ? SHOWING(members.length, order.length) : undefined,
       ferrets.partial + ferrets.unread > 0
         ? `Read so far: ${String(ferrets.read)} of ${String(members.length)} ferrets.`
         : undefined,
@@ -175,8 +199,20 @@ export class TimePackCallsAnalyzer {
       const state = await analyzer
         .fileState(member.id, { from: kept.size, file: kept.file, checkpoint: kept.checkpoint })
         .catch(() => undefined);
-      if (state?.file === kept.file && state.size === kept.size)
-        return { status: 'read', live: false, sum: kept.sum, meter: { state: 'on' }, noReadings: false };
+      if (state?.file === kept.file && state.size === kept.size) {
+        if (!kept.noReadings)
+          return { status: 'read', live: false, sum: kept.sum, meter: { state: 'on' }, noReadings: false };
+        // Kept with no readings: only the meter is asked again. Still nothing (or it fails): the kept sum stands. Rows now: read it again.
+        const again = await readMeter(this.deps.meter(), member.id, kept.identity, true);
+        if (again.meter.state !== 'on')
+          return {
+            status: 'read',
+            live: false,
+            sum: kept.sum,
+            meter: { state: 'off', why: NO_READINGS },
+            noReadings: true,
+          };
+      }
       this.#cache.delete(member.id);
     }
     if (budget.bytes <= 0 || this.deps.nowMs() >= budget.deadline) return UNREAD;
@@ -190,22 +226,33 @@ export class TimePackCallsAnalyzer {
         return { status: whole ? 'read' : 'partial', live, sum: undefined, meter: undefined, noReadings: false };
       const fold = finishedTime(advanced.fold, undefined, false);
       const shellRuns = fold.runs.long.length > 0;
-      const found = await readMeter(this.deps.meter(), member.id, transcriptSourceIdentity(fold.file), shellRuns);
+      const identity = transcriptSourceIdentity(fold.file);
+      const found = await readMeter(this.deps.meter(), member.id, identity, shellRuns);
       const sum = foldTree(fold.runs, found.readings);
-      // A finished ferret is kept only when it was read to its end, the meter answered, and it stopped long enough ago that late readings are in.
+      const noReadings = found.meter.state === 'off' && shellRuns;
+      // A finished ferret is kept when it was read to its end, it stopped long enough ago that late readings are in, and the meter ANSWERED
+      // (with rows, or with none for it). A meter that failed is not an answer: nothing is kept then.
       if (
         stopped &&
         whole &&
-        found.meter.state === 'on' &&
+        (found.meter.state === 'on' || found.meter.why === NO_READINGS) &&
         now - Date.parse(member.finishedAt ?? member.stateAt) > SETTLED_MS
       )
-        this.#cache.set(member.id, { key, sum, file: fold.file, size: fold.size, checkpoint: fold.checkpoint });
+        this.#cache.set(member.id, {
+          key,
+          sum,
+          file: fold.file,
+          size: fold.size,
+          checkpoint: fold.checkpoint,
+          noReadings,
+          identity,
+        });
       return {
         status: whole ? 'read' : 'partial',
         live,
         sum,
         meter: found.meter,
-        noReadings: found.meter.state === 'off' && shellRuns,
+        noReadings,
       };
     } catch (error) {
       if (error instanceof ApiError && error.code === 'plugin_unavailable') throw error;

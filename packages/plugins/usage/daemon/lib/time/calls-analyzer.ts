@@ -11,7 +11,7 @@ import { finishedTime } from './fold.ts';
 export const NO_METER =
   'This daemon has no call meter (it measures on Linux only), so CPU and memory are not measured here.';
 const METER_FAILED = 'The call meter did not answer, so CPU and memory are not shown for now.';
-const NO_READINGS = 'No readings right now: the call meter has no numbers for this ferret yet.';
+export const NO_READINGS = 'No readings right now: the call meter has no numbers for this ferret yet.';
 
 export interface TimeCallsDeps {
   readonly analyzer: Pick<TimeAnalyzer, 'gated' | 'advance'>;

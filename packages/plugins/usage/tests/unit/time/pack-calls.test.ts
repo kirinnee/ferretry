@@ -2,7 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
 import type { ContextEvent, ContextEventPage } from '@ferretry/plugin-conversation/contract';
 import type { CallMeterApi, CallMeterRow, CallTreeStack, CallWord } from '@ferretry/plugin-terminals/contract';
-import { ok } from '@ferretry/std';
+import { ApiError } from '@ferretry/kernel/contract';
+import { err, ok } from '@ferretry/std';
 import { TimePackCallsSchema } from '../../../contract/index.ts';
 import { MemoryFoldCache } from '../../../daemon/lib/context/fold-cache.ts';
 import { FoldReads } from '../../../daemon/lib/context/fold-reads.ts';
@@ -36,6 +37,12 @@ interface Member {
   grown?: number;
   size?: number;
   broken?: boolean;
+  /** Its transcript is refused (the reader says not found). */
+  refused?: boolean;
+  /** Its transcript has no events yet. */
+  empty?: boolean;
+  /** The reader says a plugin it needs is off. */
+  unavailable?: boolean;
 }
 
 const summaryOf = (member: Member): FerretSummary =>
@@ -74,7 +81,7 @@ const rowOf = (tree: CallTreeStack[]): CallMeterRow =>
 
 function rig(
   members: Member[],
-  options: { rows?: Record<string, CallMeterRow[]>; noMeter?: boolean; slowAfter?: string } = {},
+  options: { rows?: Record<string, CallMeterRow[]>; noMeter?: boolean; slowAfter?: string; failMeter?: boolean } = {},
 ) {
   const stats = { calls: new Map<string, number>(), probes: 0, asked: [] as string[] };
   let skew = 0;
@@ -82,10 +89,15 @@ function rig(
   const read = async (ferret: string, page: { from?: number; validateOnly?: boolean } = {}) => {
     const member = members.find(each => each.id === ferret) as Member;
     if (member.broken === true) throw new Error('unreadable transcript');
-    const events: ContextEvent[] = new Scenario()
-      .person(member.born)
-      .call(member.born + 1, 'c1', 'Bash', { command: member.command ?? 'test' })
-      .result(member.born + 601, 'c1').events;
+    if (member.unavailable === true) throw new ApiError(503, 'Conversation is off', 'plugin_unavailable');
+    if (member.refused === true) return err({ code: 'not_found', message: 'no transcript' } as never);
+    const events: ContextEvent[] =
+      member.empty === true
+        ? []
+        : new Scenario()
+            .person(member.born)
+            .call(member.born + 1, 'c1', 'Bash', { command: member.command ?? 'test' })
+            .result(member.born + 601, 'c1').events;
     const end = (member.size ?? events.length * 100) + (member.grown ?? 0);
     const from = page.from ?? 0;
     if (page.validateOnly === true) {
@@ -128,6 +140,7 @@ function rig(
   const meter: CallMeterApi = {
     rows: async (ferret, identity) => {
       stats.asked.push(`${ferret}:${identity}`);
+      if (options.failMeter === true) throw new Error('the meter is down');
       return identity === TOKEN.slice(0, 16) ? (options.rows?.[ferret] ?? []) : [];
     },
   };
@@ -256,7 +269,7 @@ describe('the command tree over a pack', () => {
     // a daemon with no meter at all
     const nothing = await rig([lead], { noMeter: true }).packCalls.analyze('lead' as FerretId, all);
     expect(nothing.meter.state).toBe('off');
-    expect(nothing.ferrets.noReadings).toBe(1);
+    expect(nothing.ferrets).toMatchObject({ total: 1, shown: 1, noReadings: 0 });
   });
 
   test('a stopped ferret is read once, and again when its file grew; a live one is read every time', async () => {
@@ -305,6 +318,105 @@ describe('the command tree over a pack', () => {
     const answer = await rig(members, { rows: {} }).packCalls.analyze('lead' as FerretId, all);
     expect(answer.ferrets).toMatchObject({ total: 46, shown: 40, read: 40 });
     expect(answer.note).toContain('Showing 40 of 46 ferrets');
+  });
+});
+
+describe('old ferrets with no readings, a meter that fails, and no meter at all', () => {
+  const old = (count: number): Member[] => [
+    lead,
+    ...Array.from({ length: count - 1 }, (_, at) => ({
+      id: `h${String(at)}`,
+      parent: 'lead',
+      born: 10 + at,
+      done: 700 + at,
+    })),
+  ];
+  const reads = (stats: { calls: Map<string, number> }): number =>
+    [...stats.calls.values()].reduce((sum, each) => sum + each, 0);
+
+  test('40 old ferrets the meter has nothing for are read once: two asks are 40 reads, not 80, and the meter is asked both times', async () => {
+    const { packCalls, stats } = rig(old(40), { rows: {} });
+    const first = await packCalls.analyze('lead' as FerretId, all);
+    expect(first.ferrets).toMatchObject({ shown: 40, read: 40, noReadings: 40 });
+    expect(reads(stats)).toBe(40);
+    const second = await packCalls.analyze('lead' as FerretId, all);
+    expect(reads(stats)).toBe(40); // no transcript was read again
+    expect(stats.asked.length).toBe(80); // only the meter was asked again, and the file probed
+    expect(second.ferrets).toEqual(first.ferrets);
+    expect(second.meter).toEqual(first.meter);
+    expect(second.tree).toEqual(first.tree);
+  });
+
+  test('a meter that has rows later is seen: that ferret is read again and now has a tree', async () => {
+    const rows: Record<string, CallMeterRow[]> = {};
+    const { packCalls, stats } = rig(old(3), { rows });
+    const first = await packCalls.analyze('lead' as FerretId, all);
+    expect(first.tree.groups).toEqual([]);
+    rows.h0 = ROWS.a;
+    const second = await packCalls.analyze('lead' as FerretId, all);
+    expect(stats.calls.get('h0')).toBe(2);
+    expect(stats.calls.get('h1')).toBe(1);
+    expect(second.ferrets).toMatchObject({ read: 3, noReadings: 2 });
+    expect(second.meter).toEqual({ state: 'on' });
+    expect(second.tree.groups[0]).toMatchObject({ group: 'test', runs: 1 });
+  });
+
+  test('a meter that fails is not an answer: nothing is kept, and the next ask reads again', async () => {
+    const { packCalls, stats } = rig(old(3), { failMeter: true });
+    const first = await packCalls.analyze('lead' as FerretId, all);
+    expect(first.meter.state).toBe('off');
+    expect(first.ferrets.noReadings).toBe(3);
+    await packCalls.analyze('lead' as FerretId, all);
+    expect(reads(stats)).toBe(6);
+  });
+
+  test('a kept ferret with no readings whose meter now fails is still the kept one', async () => {
+    const options = { rows: {} as Record<string, CallMeterRow[]>, failMeter: false };
+    const { packCalls, stats } = rig(old(2), options);
+    await packCalls.analyze('lead' as FerretId, all);
+    options.failMeter = true;
+    const second = await packCalls.analyze('lead' as FerretId, all);
+    expect(reads(stats)).toBe(2);
+    expect(second.ferrets).toMatchObject({ read: 2, noReadings: 2 });
+  });
+
+  test('a daemon with no meter answers at once, with the reason, and reads no transcript at all', async () => {
+    const { packCalls, stats } = rig(old(5), { noMeter: true });
+    const answer = await packCalls.analyze('lead' as FerretId, all);
+    expect(TimePackCallsSchema.parse(answer)).toEqual(answer);
+    expect(reads(stats)).toBe(0);
+    expect(stats.probes).toBe(0);
+    expect(answer.meter.state).toBe('off');
+    expect(answer.meter.why).toContain('no call meter');
+    expect(answer.tree).toEqual({ groups: [], unmeasured: 0, leftOut: 0, noEnd: 0 });
+    expect(answer.ferrets).toEqual({
+      total: 5,
+      shown: 5,
+      read: 0,
+      partial: 0,
+      unread: 0,
+      unreadable: 0,
+      noReadings: 0,
+    });
+    // and over the pack's limit it still says how many it left out
+    const many = await rig(old(45), { noMeter: true }).packCalls.analyze('lead' as FerretId, all);
+    expect(many.ferrets).toMatchObject({ total: 45, shown: 40 });
+    expect(many.note).toContain('Showing 40 of 45 ferrets');
+  });
+
+  test('a transcript that is refused is unreadable, one with no events has no tree, and a plugin that is off is the answer', async () => {
+    const answer = await rig(
+      [lead, { id: 'a', parent: 'lead', born: 60, refused: true }, { id: 'b', parent: 'lead', born: 70, empty: true }],
+      { rows: ROWS },
+    ).packCalls.analyze('lead' as FerretId, all);
+    expect(answer.ferrets).toMatchObject({ total: 3, read: 2, unreadable: 1 });
+    expect(answer.tree.groups[0]).toMatchObject({ runs: 1 });
+    await expect(
+      rig([lead, { id: 'a', parent: 'lead', born: 60, unavailable: true }], { rows: ROWS }).packCalls.analyze(
+        'lead' as FerretId,
+        all,
+      ),
+    ).rejects.toMatchObject({ code: 'plugin_unavailable' });
   });
 });
 
