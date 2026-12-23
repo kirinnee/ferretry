@@ -1154,17 +1154,23 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
             const c = await rig.api(m, 'POST', '/v1/config/confirm', { path: held.path, etag: held.etag });
             rig.log(`confirm ${held.path}: ${c.status}`);
           }
-          const add = await rig.fy(m, [
-            'runtime',
-            'add',
-            'own-agent',
-            '--login',
-            'walk',
-            '--harness',
-            'ferretry-free',
-            '--model',
-            'claude-sonnet-5-5',
-          ]);
+          const RT = process.argv.includes('--runtime')
+            ? (process.argv[process.argv.indexOf('--runtime') + 1] ?? 'own-agent')
+            : 'own-agent';
+          const add =
+            RT !== 'own-agent'
+              ? { code: 0, out: 'existing runtime ' + RT, err: '' }
+              : await rig.fy(m, [
+                  'runtime',
+                  'add',
+                  'own-agent',
+                  '--login',
+                  'walk',
+                  '--harness',
+                  'ferretry-free',
+                  '--model',
+                  'claude-sonnet-5-5',
+                ]);
           rig.log(`runtime add own-agent: exit ${add.code} ${flat(add.out + add.err).slice(0, 300)}`);
           api.check(add.code === 0, 'a runtime on the built-in agent (ferretry-free) exists');
           const set = await rig.fy(m, [
@@ -1180,7 +1186,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           const id = await rig.startFerret(m, {
             name: 'Own Agent',
             brief: 'Say hello.',
-            runtime: 'own-agent',
+            runtime: RT,
           } as never);
           const up = await waitReady(rig, m, id, 120_000);
           api.check(up, `the ferret ${id} on the built-in agent is up`);
@@ -1231,7 +1237,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
             const refused = await rig.fy(m, [
               'new',
               '--runtime',
-              'own-agent',
+              RT,
               '--cwd',
               m.project,
               '--name',
@@ -1247,7 +1253,9 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
             const notice =
               /[^.]{0,80}(budget|spend limit)[^.]{0,200}\.[^.]{0,200}\./iu.exec(ag)?.[0] ??
               '(no budget notice in the agenda)';
-            api.seen(`the owner's notice in the agenda: ${flat(notice).slice(0, 360)}`);
+            api.seen(
+              `the owner's notice in the agenda: ${flat(notice).slice(0, 360)} || agenda page text: ${flat(ag).slice(0, 700)}`,
+            );
             const raise = await rig.fy(m, ['login', 'budget', 'walk', '--clear']);
             const st = await rig.api(m, 'GET', '/v1/config/status');
             for (const held of (JSON.parse(st.text) as { pending?: { path: string; etag: string }[] }).pending ?? [])

@@ -271,6 +271,9 @@ export async function startRig(options: RigOptions): Promise<Rig> {
     shim,
     [
       '#!/bin/sh',
+      ...(process.argv.includes('--real-claude')
+        ? [`exec '${process.argv[process.argv.indexOf('--real-claude') + 1]}' "$@"`]
+        : []),
       'case "${1:-}" in',
       '  --help|-h)',
       `    printf 'Usage: claude [options] [command] [prompt]\\n\\nOptions:\\n  --permission-mode <mode>  Permission mode to use for the session (choices: "acceptEdits", "auto", "bypassPermissions", "default", "dontAsk", "plan")\\n  -v, --version  Output the version number\\n'`,
