@@ -1083,6 +1083,15 @@ test('a harness whose installer is opt-in is marked so in the scan, and is still
   expect(installed.json()).toMatchObject({ outcomes: [{ harness: 'fourth', outcome: 'installed' }] });
 });
 
+test('a start that names nothing takes claude-default whatever tool it runs in, never a runtime made from another login', async () => {
+  const f = await fixture();
+  // Only its own file says so: no default is saved, and the runtime made from the key must not step in for it.
+  f.host.setConfig('runtimes', { 'claude-default': { harness: 'fourth', login: 'key', profile: 'plain' } });
+  expect(await f.api.default()).toBe(RuntimeIdSchema.parse('claude-default'));
+  const started = await f.api.resolve();
+  expect(started.ok ? started.runtime.id : started.sentence).toBe('claude-default');
+});
+
 test('the generic port resolves the configured default and its catalog without legacy model translation', async () => {
   const f = await fixture();
   f.host.setConfig('runtimes.yaml', { defaultRuntime: 'custom' });
