@@ -20,6 +20,12 @@ const DELAY = Number(process.env.UT_DELAY ?? '1500');
 const codexBinary = process.env.CODEX_SIT_BINARY ?? join(process.env.HOME ?? '', '.cache/ferretry/codex/0.170.0/codex');
 const ccBin = process.env.UT_CC_BIN ?? '/home/kirin/updtest/cc/node_modules/.bin/claude';
 const REPLY = 'SYNTHETIC-REPLY-FIVE';
+/** UT_PRESET: make the login from a provider preset (deepseek, zai-glm, minimax, openrouter) with NO model chosen, as a person does. */
+const PRESET = process.env.UT_PRESET ?? '';
+const PRESET_SECRET: Record<string, string> = { deepseek: 'DEEPSEEK_API_KEY', 'zai-glm': 'ZAI_API_KEY', minimax: 'MINIMAX_API_KEY', openrouter: 'OPENROUTER_API_KEY' };
+/** What each provider lists as its models (made up in the provider's own naming): the daemon picks from this list. */
+const PROVIDER_MODELS: Record<string, string[]> = { deepseek: ['deepseek-v4-flash', 'deepseek-v4-pro'], 'zai-glm': ['glm-5.4', 'glm-5.3-flash'], minimax: ['MiniMax-M3.1', 'MiniMax-M3.1-Flash-Preview'], openrouter: ['anthropic/claude-sonnet-5-5', 'deepseek/deepseek-v4-flash'] };
+const modelsAsked: string[] = [];
 const TOKENS = [1, 2, 3, 4, 5].map(k => `FIVE-${k}-ZQ`);
 
 // ── made-up model servers; every request is recorded with its arrival and end time, and the messages it carries
@@ -30,19 +36,21 @@ const record = (body: string): Req => {
   reqs.push(r);
   return r;
 };
+const isTurnBody = (text: string): boolean => !/"max_tokens":\s*1[,}]/u.test(text.slice(0, 600)) || program === 'codex';
 const server = Bun.serve({
   hostname: '127.0.0.1',
   port: 0,
   async fetch(request) {
     const url = new URL(request.url);
     if (request.method === 'GET') {
-      if (url.pathname.endsWith('/models')) return Response.json({ data: [{ id: 'claude-haiku-4-5', type: 'model', display_name: 'Haiku', created_at: '2025-10-01T00:00:00Z' }], has_more: false, first_id: 'claude-haiku-4-5', last_id: 'claude-haiku-4-5' });
+      if (url.pathname.endsWith('/models')) { const ids = PROVIDER_MODELS[PRESET] ?? ['claude-haiku-4-5']; return Response.json({ data: ids.map(id => ({ id, type: 'model', display_name: id, created_at: '2025-10-01T00:00:00Z' })), has_more: false, first_id: ids[0], last_id: ids[ids.length - 1] }); }
       return Response.json({});
     }
     const text = await request.text();
     const body = (() => { try { return JSON.parse(text) as { stream?: boolean; model?: string }; } catch { return {}; } })() as { stream?: boolean; model?: string };
     if (url.pathname.endsWith('/count_tokens')) return Response.json({ input_tokens: 10 });
     const r = record(text);
+    if (isTurnBody(text)) modelsAsked.push(String(body.model ?? '(none)'));
     const n = reqs.length;
     // only a model turn waits; Claude Code's small side requests (a title, a quota probe) answer at once
     const isTurn = program === 'codex' ? true : text.length > 1500 || r.marks.length > 0 || /turn-\d+\.md/u.test(text);
@@ -77,10 +85,11 @@ if (process.env.UT_SH !== 'dash') {
   const bash = Bun.which('bash');
   if (bash !== null && !existsSync(join(BIN, 'sh'))) symlinkSync(bash, join(BIN, 'sh'));
 }
+if (process.env.UT_CBIN !== undefined && !existsSync(join(BIN, 'fy'))) symlinkSync(join(process.env.UT_CBIN, 'fy'), join(BIN, 'fy'));
 if (program === 'codex') {
   const codexHome = join(USER_HOME, '.codex');
   mkdirSync(codexHome, { recursive: true, mode: 0o700 });
-  writeFileSync(join(codexHome, 'config.toml'), `model = "fake-model"\nmodel_provider = "fake"\ncheck_for_update_on_startup = false\n[model_providers.fake]\nname = "fake"\nbase_url = "http://127.0.0.1:${server.port}/v1"\nwire_api = "responses"\n[analytics]\nenabled = false\n[features]\nplugins = false\napps = false\nresponses_websockets = false\nresponses_websockets_v2 = false\n[tui]\nscreen_reader_detection_done = true\n[projects.${JSON.stringify(PROJ)}]\ntrust_level = "trusted"\n`);
+  writeFileSync(join(codexHome, 'config.toml'), `${process.env.UT_CODEX_MODEL === undefined ? "" : `model = "${process.env.UT_CODEX_MODEL}"\n`}model_provider = "fake"\ncheck_for_update_on_startup = false\n[model_providers.fake]\nname = "fake"\nbase_url = "http://127.0.0.1:${server.port}/v1"\nwire_api = "responses"\n[analytics]\nenabled = false\n[features]\nplugins = false\napps = false\nresponses_websockets = false\nresponses_websockets_v2 = false\n[tui]\nscreen_reader_detection_done = true\n[projects.${JSON.stringify(PROJ)}]\ntrust_level = "trusted"\n`);
   writeFileSync(join(codexHome, 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'synthetic-not-a-real-key' }), { mode: 0o600 });
   if (!existsSync(join(BIN, 'codex'))) symlinkSync(codexBinary, join(BIN, 'codex'));
 }
@@ -117,17 +126,19 @@ if (program === 'codex') {
   fy(tree, ['runtime', 'link', 'codex', '--yes', '--name', 'five-host']);
   runtime = 'five-host';
 } else {
-  fy(tree, ['secret', 'set', 'FIVE_KEY'], `sk-made-up-${crypto.randomUUID()}`);
+  const keyName = PRESET === '' ? 'FIVE_KEY' : (PRESET_SECRET[PRESET] ?? 'FIVE_KEY');
+  fy(tree, ['secret', 'set', keyName], `sk-made-up-${crypto.randomUUID()}`);
   fy(tree, ['runtime', 'link', 'claude-code', '--yes', '--name', 'five-claude-host']);
-  const env = ['--env', 'ANTHROPIC_AUTH_TOKEN=${secret:FIVE_KEY}', '--env', `ANTHROPIC_BASE_URL=http://127.0.0.1:${server.port}`];
+  const env = PRESET === '' ? ['--env', 'ANTHROPIC_AUTH_TOKEN=${secret:FIVE_KEY}', '--env', `ANTHROPIC_BASE_URL=http://127.0.0.1:${server.port}`] : ['--env', `ANTHROPIC_BASE_URL=http://127.0.0.1:${server.port}`];
+  const who = PRESET === '' ? 'claude-code' : PRESET;
   if (program === 'claude') {
-    const r = fy(tree, ['login', 'add', 'claude-code', '--id', 'five-env', '--no-sign-in', '--yes', ...env]);
-    say(`login add five-env -> ${r.code}`);
+    const r = fy(tree, ['login', 'add', who, '--id', 'five-env', ...(PRESET === '' ? ['--no-sign-in'] : []), '--yes', ...env]);
+    say(`login add five-env (${who}) -> ${r.code} ${r.code === 0 ? '' : r.out.slice(0, 300)}`);
     runtime = 'five-env';
   } else {
     // Ferretry's own agent: an Anthropic-compatible key login with a weak model, then the same runtime.put the Sign-in page makes
-    const r = fy(tree, ['login', 'add', 'claude-code', '--id', 'five-key', '--no-sign-in', '--yes', ...env, '--env', 'ANTHROPIC_MODEL=claude-haiku-4-5']);
-    say(`login add five-key -> ${r.code}`);
+    const r = fy(tree, ['login', 'add', who, '--id', 'five-key', ...(PRESET === '' ? ['--no-sign-in'] : []), '--yes', ...env, ...(PRESET === '' ? ['--env', 'ANTHROPIC_MODEL=claude-haiku-4-5'] : [])]);
+    say(`login add five-key (${who}) -> ${r.code} ${r.code === 0 ? '' : r.out.slice(0, 300)}`);
     await call('POST', '/v1/logins/five-key/model-list/refresh', {});
     const staged = await call('POST', '/v1/runtimes/proposals', { change: { kind: 'runtime.put', name: 'ferretry-strict', credential: 'five-key', profile: 'plain', createPlainProfile: true, harness: 'ferretry-strict', create: true } });
     say(`runtime.put staged -> ${staged.status} ${staged.text.slice(0, 160)}`);
@@ -209,6 +220,11 @@ for (let k = 0; k < 5; k++) {
 console.log(`\nFIVE MESSAGES IN A ROW (${program}, tree ${tree}, ${process.env.UT_CBIN === undefined ? 'source' : 'compiled'} programs, sh ${process.env.UT_SH === 'dash' ? 'dash' : 'bash'}; every model answer takes ${DELAY} ms): ${bad} of 5 wrong`);
 console.log('n | message | sent -> model sees it | pane | typed at | transcript | once? | order | wait');
 for (const row of rows) console.log(row);
+{
+  const tally = new Map<string, number>();
+  for (const m of modelsAsked) tally.set(m, (tally.get(m) ?? 0) + 1);
+  console.log(`MODELS ASKED (model of every turn request, never a key; ${program}${PRESET === '' ? '' : ` on preset ${PRESET}`}, no model chosen by the person): ${[...tally].map(([m, n]) => `${m} x${n}`).join(', ')}`);
+}
 console.log(`model turns during the five: ${reqs.slice(mark).filter(r => r.marks.length > 0).length} requests carried a message; ${reqs.length - mark} requests in all`);
 const logFile = join(HOME, 'logs', 'fyd.log');
 const warn = (existsSync(logFile) ? readFileSync(logFile, 'utf8') : '').split('\n').filter(l => /"level":"(warn|error)"/u.test(l) && /queue|send|deliver|typed|pane|message/iu.test(l)).slice(-6);
