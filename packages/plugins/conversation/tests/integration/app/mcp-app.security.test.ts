@@ -240,6 +240,9 @@ afterAll(async () => {
 // something NOT to happen and the watchdog lifetimes included, and none is dropped. Four cases stay serial because they read the server's ONE request
 // ledger (they empty it, then count a request in it): 'should be opaque', 'should refuse fetch...', 'should not render an app that declares network
 // domains' and 'should tear the frame down when the app navigates itself'. A serial case runs alone, so no other page's request lands in its count.
+// Three more stay serial because they act inside a short window that a neighbour would use up: 'should not let a double-click land on the sheet' (the sheet's
+// 750 ms 'Allow is off' time), 'should disable the Allow buttons again when the layout changes' and 'should stop an app at its lifetime and tell it first' (250 ms and
+// short lifetimes): beside the others the double-click case went red 9 of 122 runs on one to two cores with its guard intact, alone 0 of 45.
 describe('MCP App frame — the boundary', () => {
   test('should be opaque: no storage, no cookie, no parent document, no app token', async () => {
     ledger.length = 0;
@@ -436,7 +439,7 @@ describe('MCP App bridge — consent and what the app can make happen', () => {
     }
   });
 
-  test.concurrent('should not let a double-click land on the sheet: Allow is disabled at first, the frame cannot move the sheet, and an early click never answers', async () => {
+  test('should not let a double-click land on the sheet: Allow is disabled at first, the frame cannot move the sheet, and an early click never answers', async () => {
     const page = await newPage();
     try {
       await mount(page, '');
@@ -486,7 +489,7 @@ describe('MCP App bridge — consent and what the app can make happen', () => {
     }
   });
 
-  test.concurrent('should disable the Allow buttons again when the layout changes while the sheet is open', async () => {
+  test('should disable the Allow buttons again when the layout changes while the sheet is open', async () => {
     const page = await newPage();
     try {
       await mount(page, '');
@@ -686,7 +689,7 @@ describe('MCP App host — what is not run', () => {
 });
 
 describe('MCP App frame — the watchdog', () => {
-  test.concurrent('should stop an app at its lifetime and tell it first', async () => {
+  test('should stop an app at its lifetime and tell it first', async () => {
     const page = await newPage();
     try {
       await mount(page, '', { deadlines: { hardMs: 1_200, readyMs: 5_000 } });

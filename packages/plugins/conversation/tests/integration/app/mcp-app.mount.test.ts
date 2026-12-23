@@ -232,7 +232,8 @@ describe('MCP App mounted in the chat', () => {
     try {
       // A failed read cannot be interpreted as a server switch that is on.
       await show(page, { screensOn: true, unavailable: true });
-      await page.waitForTimeout(100);
+      // 600 ms, not 100: with the check removed, 100 ms was too short to see the wrong frame appear (it stayed green 6 of 6 in the old file).
+      await page.waitForTimeout(600);
       expect(await page.locator('[data-mcp-app-off]').count()).toBe(0);
       expect(await page.locator('iframe').count()).toBe(0);
       expect(await routes(page)).not.toContain('GET /v1/ferrets/:ferretId/apps/:sha256');
