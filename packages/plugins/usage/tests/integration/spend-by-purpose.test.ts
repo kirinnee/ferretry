@@ -1,22 +1,22 @@
 import { describe, expect, test } from 'bun:test';
 import type { FerretPurpose } from '@ferretry/core-ferrets/contract';
-import { FakeFerrets, ferretId, T0 } from '@ferretry/core-ferrets/contract/testing';
+import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { testHost } from '@ferretry/kernel/testing';
-import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import usage from '../../daemon/index.ts';
+import { conversationWithRequests, requestOf } from '../support/index-conversation.ts';
 
 // W-09: spend by purpose. A ferret says what it is for when it starts (`fy new --purpose`); Usage groups what it spent by
 // that word. A ferret that named none is Unlabelled — never guessed from its transcript — so the groups always add up
 // to the whole.
 
-const host = async (ferrets: FakeFerrets) =>
+const host = async (ferrets: FakeFerrets, requests: ReadonlyMap<string, never[]>) =>
   await testHost({
     plugins: [usage],
     fakes: {
       ferrets,
-      conversation: fakeConversation(),
+      conversation: conversationWithRequests(requests),
       logins: fakeLogins([sampleLogin('work')]),
       vault: new FakeVault(),
     },
@@ -34,10 +34,12 @@ const groupsOf = async (h: Awaited<ReturnType<typeof host>>, query: string): Pro
   return ((await answer.json()) as { readonly results: readonly Group[] }).results;
 };
 
+/** The transcripts of every ferret `spend` made, by id: one request each, of `tokens` uncached input. */
+const transcripts = new Map<string, never[]>();
 const spend = (ferrets: FakeFerrets, name: string, purpose: FerretPurpose | undefined, tokens: number): void => {
   const id = ferretId(name);
   ferrets.add({ id, state: 'stopped', login: 'work', ...(purpose === undefined ? {} : { purpose }) });
-  ferrets.setTurnUsage(id, [{ turn: 1, at: T0, model: 'claude-sonnet-4-5', inputTokens: tokens, outputTokens: 0 }]);
+  transcripts.set(id, [requestOf(1, `m-${name}`, tokens, 0)] as never[]);
 };
 
 describe('W-09 Usage groups spend by what each ferret was started for', () => {
@@ -50,7 +52,7 @@ describe('W-09 Usage groups spend by what each ferret was started for', () => {
     spend(ferrets, 'builder-b', 'implementation', 1_600);
     spend(ferrets, 'odd-job', 'other', 3_200);
     spend(ferrets, 'before-the-field', undefined, 6_400);
-    const h = await host(ferrets);
+    const h = await host(ferrets, transcripts);
 
     const groups = await groupsOf(h, 'sum by (purpose) {}');
     const total = await groupsOf(h, 'sum {}');
@@ -75,7 +77,7 @@ describe('W-09 Usage groups spend by what each ferret was started for', () => {
     const ferrets = new FakeFerrets();
     spend(ferrets, 'checker', 'review', 200);
     spend(ferrets, 'builder', 'implementation', 800);
-    const h = await host(ferrets);
+    const h = await host(ferrets, transcripts);
 
     const groups = await groupsOf(h, 'sum {purpose=review}');
 

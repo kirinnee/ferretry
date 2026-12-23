@@ -6,7 +6,10 @@ import {
   analyticsIngestSignature,
   analyticsPricingCatalogFingerprint,
   CARRIED_SIGNATURE_PREFIX,
-  isCarriedSignature,
+  isCurrentRulesSignature,
+  floorSignature,
+  isFloorSignature,
+  sameSignature,
   decideAnalyticsIndexSchema,
   type AnalyticsIndexShape,
   type AnalyticsSignedEvidence,
@@ -206,9 +209,31 @@ describe('analyticsIngestSignature', () => {
   });
 });
 
-describe('isCarriedSignature', () => {
-  it('should tell a signature carried from schema 4 from one this build computed', () => {
-    should(isCarriedSignature(`${CARRIED_SIGNATURE_PREFIX}0123abcd`)).be.true();
-    should(isCarriedSignature('0123abcd0123abcd0123abcd0123abcd')).be.false();
+describe('isCurrentRulesSignature', () => {
+  it('should tell a signature this build computed from one a build before the counting rules (or schema 4) wrote', () => {
+    should(
+      isCurrentRulesSignature(analyticsIngestSignature(EVIDENCE, analyticsPricingCatalogFingerprint([RATE]))),
+    ).be.true();
+    should(isCurrentRulesSignature('0123abcd0123abcd0123abcd0123abcd')).be.false();
+    should(isCurrentRulesSignature(`${CARRIED_SIGNATURE_PREFIX}0123abcd`)).be.false();
+  });
+});
+
+describe('the floor stamp', () => {
+  const plain = analyticsIngestSignature(EVIDENCE, analyticsPricingCatalogFingerprint([RATE]));
+  it('is the same free-text signature with a second stamp: current, a floor, and the same pass as the plain one', () => {
+    const floor = floorSignature(plain);
+    should(floor.startsWith('r2f:')).be.true();
+    should(isCurrentRulesSignature(floor)).be.true();
+    should(isFloorSignature(floor)).be.true();
+    should(isFloorSignature(plain)).be.false();
+    should(sameSignature(floor, plain)).be.true();
+    should(sameSignature(plain, plain)).be.true();
+  });
+  it('never makes a signature of another pass the same, nor a bare or carried one a floor', () => {
+    should(sameSignature(floorSignature(plain), `${plain}x`)).be.false();
+    should(sameSignature(undefined, plain)).be.false();
+    should(floorSignature('0123abcd')).equal('0123abcd');
+    should(isFloorSignature(`${CARRIED_SIGNATURE_PREFIX}0123abcd`)).be.false();
   });
 });
