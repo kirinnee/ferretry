@@ -22,6 +22,16 @@
    ============================================================================ */
 :root[data-style='pixel'],
 [data-swatch][data-style='pixel'] {
+  /* OUTER ROOM: how far this style paints beyond a box, per side, from its shadows and focus ring (soft shadows by half their blur).
+     A box that cuts gives it back inside itself (`.fy-outer-room`); `theme-outer-room.test.ts` fails when these are smaller than what is drawn. */
+  --room-control-top: 5px;
+  --room-control-right: 5px;
+  --room-control-bottom: 5px;
+  --room-control-left: 5px;
+  --room-panel-top: 7px;
+  --room-panel-right: 5px;
+  --room-panel-bottom: 5px;
+  --room-panel-left: 7px;
   /* ═══ structural token layer ═══ */
   --font-display: 'Pixelify Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-body: 'Inter var', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;

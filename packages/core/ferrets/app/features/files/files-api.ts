@@ -5,6 +5,7 @@ import { FsSaveAnswerSchema, FsSaveChangedSchema, type FsSaveAnswer } from '../.
 import { callFailure } from '../../lib/client.ts';
 import { grantRefusalSentence } from './refusal-words.ts';
 import { type FilesScope, scopeKey } from './scope.ts';
+import { isMarkdownPath } from './files-model.ts';
 import {
   type FsChanges,
   FsChangesSchema,
@@ -58,6 +59,14 @@ const read = async (
   if (signal?.aborted) throw abortReason(signal);
   return answer;
 };
+
+/**
+ * What a read of a Markdown file adds to its query: `ignored=markdown` says this page can show such a file when Git ignores it
+ * (read only, with the note). A daemon that does not know it ignores it and refuses as before; the daemon never shows an ignored
+ * file to a reader that did not ask. Not for a revision.
+ */
+const shownIgnored = (path: string, rev: 'head' | undefined): Record<string, string> =>
+  rev === undefined && isMarkdownPath(path) ? { ignored: 'markdown' } : {};
 
 const pathQuery = (path: string, extra?: Record<string, string>): Record<string, string> | undefined => {
   const query: Record<string, string> = { ...extra };
@@ -116,7 +125,15 @@ export const fsApi = {
     rev: 'head' | undefined,
     signal: AbortSignal | undefined,
     press?: ReadPress,
-  ): Promise<FsFile> => readJson(FsFileSchema, scope, FILE, pathQuery(path, rev ? { rev } : undefined), signal, press),
+  ): Promise<FsFile> =>
+    readJson(
+      FsFileSchema,
+      scope,
+      FILE,
+      pathQuery(path, { ...(rev ? { rev } : {}), ...shownIgnored(path, rev) }),
+      signal,
+      press,
+    ),
   /**
    * "Has it changed?": the file read again, with the version this page holds. The machine answers without the text while the
    * file still has that version. Always quiet: it is the page's own question and never opens a passkey prompt.
@@ -129,7 +146,9 @@ export const fsApi = {
     deadlineMs: number = FOLLOW_DEADLINE_MS,
   ): Promise<FsFollow> => {
     const answer = await withDeadline(
-      readJson(FsFollowSchema, scope, FILE, pathQuery(path, { known }), signal, { quiet: true }),
+      readJson(FsFollowSchema, scope, FILE, pathQuery(path, { known, ...shownIgnored(path, undefined) }), signal, {
+        quiet: true,
+      }),
       deadlineMs,
     );
     if (answer === NO_ANSWER) throw new Error('The machine did not answer the question about this file in time.');

@@ -56,7 +56,7 @@ it('a WebRTC channel announces ready with its own nonzero session id before any 
   const device = await fx.paired();
   expect(await browser.handshake(session.sessionId, fx.daemonId)).toBe(true);
   await browser.auth(device);
-  await browser.until(() => browser.last('authenticated') !== undefined);
+  await browser.until(() => browser.last('authenticated') !== undefined, 'authenticated');
   fx.clock.advance(30_000);
   await browser.settled();
 
@@ -101,7 +101,7 @@ it('R682 over WebRTC the §6 pin authenticates the daemon, not DTLS: a wrong pin
   const wrongPin = await impostor.browser.handshake(impostor.session.sessionId, 'fy_daemon_not_this_one');
   await pinned.browser.auth(device);
   await pinned.browser.send({ t: 'req', id: 1, method: 'GET', path: '/v1/health', headers: {} });
-  await pinned.browser.until(() => fx.requests.length > 0);
+  await pinned.browser.until(() => fx.requests.length > 0, 'the routed request');
 
   // Assert — only the pinned session keys, and what it carries is stamped by the kernel: a remote webrtc arrival
   // keyed by the daemon-minted peer, the principal the device proof earned, nothing DTLS said.
@@ -123,7 +123,10 @@ it('R675 pairing never crosses WebRTC: the channel carries the uniform pair-refu
 
   // Act — a well-formed pairing, its proof bound to this session's own transcript.
   await browser.pair();
-  await browser.until(() => browser.last('pair-refused') !== undefined && browser.end !== undefined);
+  await browser.until(
+    () => browser.last('pair-refused') !== undefined && browser.end !== undefined,
+    'pair-refused and the end of the session',
+  );
 
   // Assert
   expect(browser.last('pair-refused')).toMatchObject({ reason: 'pairing_refused' });
@@ -223,7 +226,7 @@ it('R670 WebRTC sessions are never charged against hosted ceilings: more than th
       await channel.browser.auth(device);
     }
   for (const channel of channels)
-    await channel.browser.until(() => channel.browser.last('authenticated') !== undefined);
+    await channel.browser.until(() => channel.browser.last('authenticated') !== undefined, 'authenticated');
 
   // Assert — every one is live; nothing refused with a hosted code, and no channel closed.
   expect(channels).toHaveLength(wanted);
