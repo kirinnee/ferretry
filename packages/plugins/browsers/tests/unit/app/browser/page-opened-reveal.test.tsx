@@ -4,7 +4,7 @@ import manifest from '../../../../manifest.ts';
 import { PageOpenedMark } from '../../../../app/features/browser/page-opened-mark.tsx';
 import { browserViewerSlot } from '../../../../app/lib/scope.ts';
 
-describe('a page the agent opens stays behind, marked', () => {
+describe('a page the agent opens shows at once', () => {
   test('the row has its own mark, drawn through the ferrets list', () => {
     const panels = manifest.ui?.panels ?? [];
     expect(panels.some(panel => panel.slot === 'ferret.side' && panel.id === 'browser')).toBe(true);

@@ -15,7 +15,6 @@ import {
 } from '@ferretry/app/testing';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { BrowserPanel } from '../../../../app/features/browser/browser-panel.tsx';
-import { noteOpened } from '../../../../app/lib/unseen-pages.ts';
 import { PageChanged } from '../../../../contract/index.ts';
 import type { BrowserPageSummary, BrowserStatus } from '../../../../contract/wire/browser.ts';
 import {
@@ -71,8 +70,7 @@ const press = async (selector: string): Promise<void> => {
   await settle();
 };
 
-/** `sessionId`: the new-page ledger lives for the app session, so a test that reads it names a ferret of its own. */
-const open = async (pageState: 'ready' | 'error' = 'ready', sessionId = 'session-a') => {
+const open = async (pageState: 'ready' | 'error' = 'ready') => {
   clock ??= installManualClock(); // a test that opens two panels keeps one clock, so the real one comes back
   let pages: readonly BrowserPageSummary[] = [KIT, MINE];
   const closed: string[] = [];
@@ -86,7 +84,7 @@ const open = async (pageState: 'ready' | 'error' = 'ready', sessionId = 'session
       pages = pages.filter(item => item.id !== body.pageId);
     }
     const status = {
-      sessionId,
+      sessionId: 'session-a',
       viewport: { width: 1280, height: 800 },
       viewers: 1,
       persistentProfile: true,
@@ -107,7 +105,7 @@ const open = async (pageState: 'ready' | 'error' = 'ready', sessionId = 'session
   const store = new WorkspaceInstances();
   const page = await mount(
     <WorkspaceInstancesProvider store={store}>
-      <BrowserPanel daemon={browserDaemon(client)} sessionId={sessionId} />
+      <BrowserPanel daemon={browserDaemon(client)} sessionId="session-a" />
     </WorkspaceInstancesProvider>,
   );
   await interact(() => heard.live(true));
@@ -116,20 +114,10 @@ const open = async (pageState: 'ready' | 'error' = 'ready', sessionId = 'session
     store,
     page,
     closed,
-    /** A ferret opened another page (its own `fy browser open`, which sends no event the app acts on): the panel reads the list again. */
-    openElsewhere: async (added: BrowserPageSummary) => {
-      pages = [...pages, added];
-      await interact(() => heard.emit(PageChanged, { ferret: sessionId, page: added.id, change: 'updated' }));
-      await interact(async () => {
-        clock?.advance(320);
-      });
-      await settle();
-      await settle();
-    },
     /** The daemon closed a page without this reader asking, and says so. */
     closeElsewhere: async (id: string) => {
       pages = pages.filter(item => item.id !== id);
-      await interact(() => heard.emit(PageChanged, { ferret: sessionId, page: id, change: 'closed' }));
+      await interact(() => heard.emit(PageChanged, { ferret: 'session-a', page: id, change: 'closed' }));
       await interact(async () => {
         clock?.advance(320);
       });
@@ -164,32 +152,6 @@ describe('BrowserPanel instance tabs', () => {
       [key('p2'), 'idle'],
     ]);
     await broken.page.unmount();
-  });
-
-  test('a page a ferret opens after the first read is new until its tab is selected; a person’s page and the pages already there are not', async () => {
-    const { store, page, openElsewhere } = await open('ready', 'ferret-new');
-    const status = (id: string): string | undefined => store.list().find(tab => tab.key === key(id))?.status;
-    expect([status('p1'), status('p2')], 'listed at the start: nobody could have looked').toEqual(['idle', 'idle']);
-    await openElsewhere({
-      id: 'p3',
-      url: 'https://example.test/p3',
-      title: 'report',
-      openedBy: { by: 'agent', sessionId: 'kit' },
-      ownerName: 'Kit',
-    });
-    expect(status('p3')).toBe('new');
-    expect(status('p1')).toBe('idle');
-    await interact(() => store.select(key('p3')));
-    await settle();
-    expect(status('p3'), 'selecting its tab is looking at it').toBe('idle');
-    await openElsewhere({
-      id: 'p4',
-      url: 'https://example.test/p4',
-      title: 'mine',
-      openedBy: { by: 'human', deviceId: 'phone' },
-    });
-    expect(status('p4'), 'a person’s own page is never marked').toBe('idle');
-    await page.unmount();
   });
 
   test('× on a page a ferret opened asks once; Keep it leaves the tab and the page', async () => {
@@ -306,28 +268,5 @@ describe('BrowserPanel instance tabs', () => {
       expect(closed).toEqual([]);
       await page.unmount();
     });
-  });
-});
-
-describe('BrowserPanel new-page mark, whichever of the event, the list and the selection comes first', () => {
-  const status = (store: WorkspaceInstances, id: string): string | undefined =>
-    store.list().find(tab => tab.key === key(id))?.status;
-
-  test('a page the app was told of before the panel ever read the list is new on the first read', async () => {
-    noteOpened('daemon-a', 'ferret-early', 'p1');
-    const { store, page } = await open('ready', 'ferret-early');
-    expect(status(store, 'p1')).toBe('new');
-    expect(status(store, 'p2'), 'a page nobody told the app about is the baseline').toBe('idle');
-    await page.unmount();
-  });
-
-  test('the tab already looked at is never marked: an event that arrives for it is cleared at once', async () => {
-    const { store, page } = await open('ready', 'ferret-late');
-    await interact(() => store.select(key('p2')));
-    await settle();
-    await interact(() => noteOpened('daemon-a', 'ferret-late', 'p2'));
-    await settle();
-    expect(status(store, 'p2'), 'selected, so looked at, whichever came first').toBe('idle');
-    await page.unmount();
   });
 });

@@ -89,8 +89,6 @@ export function SideTabRow({
   const [closing, setClosing] = useState<ReadonlySet<string>>(new Set());
   const motion = useMotionAllowed();
   const [edges, setEdges] = useState({ start: false, end: false });
-  // How many tabs a ferret opened that nobody has looked at ("new"). Only said, never acted on: the row never moves by itself.
-  const fresh = tabs.filter(tab => statusOf(tab) === 'new').length;
   const measure = useCallback((): void => {
     const element = row.current;
     if (element === null || vertical) return;
@@ -412,7 +410,7 @@ export function SideTabRow({
           <button
             type="button"
             className="kt-tab shrink-0 gap-1 !px-2"
-            aria-label={fresh === 0 ? `Show all ${tabs.length} tabs` : `Show all ${tabs.length} tabs, ${fresh} new`}
+            aria-label={`Show all ${tabs.length} tabs`}
             aria-haspopup="dialog"
             aria-expanded={gridOpen}
             data-instance-grid-open=""
@@ -420,13 +418,6 @@ export function SideTabRow({
           >
             <LayoutGrid size={14} aria-hidden="true" />
             <span className="text-meta">{tabs.length}</span>
-            {fresh === 0 ? null : (
-              <span
-                aria-hidden="true"
-                className="size-2 shrink-0 rounded-full bg-current text-accent"
-                data-grid-new=""
-              />
-            )}
           </button>
         ) : null}
         {choices.length === 0 ? null : (

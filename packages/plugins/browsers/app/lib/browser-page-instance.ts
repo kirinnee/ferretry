@@ -21,8 +21,6 @@ export interface PageFacts {
   readonly asking?: boolean;
   /** The page's own load failed (the daemon's `pageState: 'error'`, for the page on show). */
   readonly failed?: boolean;
-  /** A ferret opened the page and nobody has looked at it yet (`unseen-pages.ts`): the tab says "new" until it is selected. */
-  readonly fresh?: boolean;
 }
 
 /** Why a page is drawn with the globe, in a short sentence for its tab's tooltip (the daemon's reason, never the page's words). */
@@ -58,11 +56,9 @@ export const browserPageInstance = (
       ? 'error'
       : page.challenge !== undefined || facts.asking === true
         ? 'needs-you'
-        : facts.fresh === true
-          ? 'new'
-          : driver !== null
-            ? 'working'
-            : 'idle';
+        : driver !== null
+          ? 'working'
+          : 'idle';
   return {
     id: page.id,
     label: browserPageLabel(page),

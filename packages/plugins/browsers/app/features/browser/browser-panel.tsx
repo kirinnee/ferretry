@@ -9,21 +9,14 @@
  * daemon already masked, and an input request is raised through the Vault, not here.
  */
 
-import {
-  announcePanelReveal,
-  useFullscreen,
-  usePanelIntent,
-  useWorkspaceInstanceList,
-  useWorkspaceInstances,
-} from '@ferretry/app';
+import { useFullscreen, usePanelIntent, useWorkspaceInstanceList, useWorkspaceInstances } from '@ferretry/app';
 import type { PanelIntent } from '@ferretry/kernel/manifest';
 import { Button } from '@ferretry/app/ui';
-import { useCallback, useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useId, useMemo, useState } from 'react';
 import { useBrowserControl } from '../../hooks/use-browser-control.ts';
 import { useBrowserLogin } from '../../hooks/use-browser-login.ts';
 import type { DaemonBrowserLoginStore } from '../../lib/browser-login.ts';
 import { browserPageInstance } from '../../lib/browser-page-instance.ts';
-import { noteSeen, notePagesListed, useUnseenPages } from '../../lib/unseen-pages.ts';
 import { useBrowserPageClose } from './use-browser-page-close.tsx';
 import { browserPageForKey, useSessionBrowser } from './use-session-browser.ts';
 import { type BrowserDaemon, browserSessionScope, browserViewerSlot } from '../../lib/scope.ts';
@@ -47,11 +40,6 @@ export interface BrowserPanelProps {
   readonly intent?: PanelIntent;
 }
 
-/** The workspace key of a page's tab is the panel's key, a colon and the page id. */
-const PAGE_TAB_PREFIX = 'browsers.browser:';
-const noSubscription = (): (() => void) => () => undefined;
-const noSelection = (): string => '';
-
 /** The panel for one ferret. Without a ferret there is no browser to show. */
 export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, intent }: BrowserPanelProps) {
   const login = useBrowserLogin(daemon, loginStore);
@@ -64,9 +52,6 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
   const control = useBrowserControl(scope, daemon);
   const fullscreen = useFullscreen<HTMLDivElement>();
   const owner = useWorkspaceInstances();
-  // Looking at a page is having its tab selected: read off the workspace's own selection, so the tab a reveal passes through on its
-  // way to the page it wants is not a look (only the one that stays selected is).
-  const selectedTab = useSyncExternalStore(owner?.subscribe ?? noSubscription, owner?.active ?? noSelection);
   const [focused, setFocused] = useState<{ readonly request: number; readonly pageId: string }>();
   // The ended tab the reader selected: a page that no longer exists is never activated, it is read here (see `endedView`).
   const [endedId, setEndedId] = useState<string>();
@@ -87,30 +72,10 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
   const page = activeId === undefined ? undefined : browserPageForKey(status, activeId);
   const key = page === undefined ? undefined : (page.name ?? page.id);
   const close = useBrowserPageClose(pages, candidate => control.driverFor(candidate.name ?? candidate.id));
-  const livePages = useMemo(
-    () =>
-      (status?.pages ?? []).filter(
-        candidate => candidate.ownerSessionId === undefined || candidate.ownerSessionId === sessionId,
-      ),
-    [status, sessionId],
+  const livePages = (status?.pages ?? []).filter(
+    candidate => candidate.ownerSessionId === undefined || candidate.ownerSessionId === sessionId,
   );
   const onShow = remoteBrowserPage(status);
-  // A page a ferret opened stays behind with a "new" mark until its tab is selected (`unseen-pages.ts`).
-  const unseen = useUnseenPages(daemon.daemonId, sessionId);
-  // What the last read listed decides which pages are new (`unseen-pages.ts`); when it took away the last one, the ferret's row and the
-  // closed column say so no more. `askedAt` changes with every read, so an identical list still settles an event that came before it.
-  useEffect(() => {
-    if (status === null) return;
-    if (notePagesListed(daemon.daemonId, sessionId, livePages, pages.askedAt))
-      announcePanelReveal({ daemon: daemon.daemonId, ferret: sessionId, panel: 'browsers.browser', clear: true });
-  }, [daemon.daemonId, sessionId, status, livePages, pages.askedAt]);
-  // The tab that STAYS selected is the one being looked at, so it is never new, whichever of the event, the list and the
-  // selection arrived first: this runs again when the new-set changes, not only when the selection does.
-  useEffect(() => {
-    if (!selectedTab.startsWith(PAGE_TAB_PREFIX)) return;
-    const looked = selectedTab.slice(PAGE_TAB_PREFIX.length);
-    if (unseen.has(looked)) noteSeen(daemon.daemonId, sessionId, looked);
-  }, [daemon.daemonId, sessionId, selectedTab, unseen]);
   const workspace = useWorkspaceInstanceList(
     'browsers.browser',
     [
@@ -118,7 +83,6 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
         const pageKey = candidate.name ?? candidate.id;
         return browserPageInstance(candidate, control.driverFor(pageKey), false, {
           asking: control.askFor(pageKey) !== null,
-          fresh: unseen.has(candidate.id),
           // The daemon reports a load error for the page on show only; no other page is called broken on a guess.
           failed: onShow?.pageState === 'error' && onShow.activePageId === candidate.id,
         });
