@@ -77,6 +77,13 @@ const statLines = (stat: readonly FileStat[]): string =>
 const writer = (facts: ReviewFacts): string =>
   facts.changedBy === undefined ? 'someone with access to the folder (not known)' : `the ferret \`${facts.changedBy}\``;
 
+/** The author's version text, for one line of the notice: no line break and no backtick of theirs can shape it. */
+const versionText = (version: string): string => clipAtWord(oneLine(version.replaceAll('`', '')), 40);
+
+/** Which plugin this is, in one line: its id, its version and what it replaces. */
+const pluginLine = (facts: ReviewFacts): string =>
+  `Plugin \`${facts.id}\`${facts.version === undefined ? '' : ` ${versionText(facts.version)}`}${facts.replaces === undefined ? ', new' : `, replaces ${versionText(facts.replaces)}`}`;
+
 /** "Approve the plugin <id>?": the id is cut at a word so the title is at most 50 characters; the version and what it replaces are in the details. */
 export function reviewTitle(facts: ReviewFacts): string {
   return `Approve the plugin ${clipAtWord(facts.id, 28)}?`;
@@ -88,7 +95,7 @@ export function reviewAsk(facts: ReviewFacts): RaiseInput {
   const head = [
     ...(facts.loadsCodeAtRunTime ? [RED_FLAG] : []),
     ...(facts.programs.length > 0 ? [RED_PROGRAMS] : []),
-    `Plugin \`${facts.id}\`${facts.version === undefined ? '' : ` ${facts.version}`}${facts.replaces === undefined ? ', new.' : `, replaces ${facts.replaces}.`}`,
+    `${pluginLine(facts)}.`,
     facts.refusal === undefined
       ? `## What changed\nThe author's own words, shown as plain text (nothing in it is a heading or a list of this review):\n${facts.whatChanged === undefined ? '_the author did not say_' : revealInvisible(fenced(facts.whatChanged, 'text'))}`
       : `## Why it cannot be reviewed yet\n${oneLine(facts.refusal)}`,
@@ -115,7 +122,7 @@ export function reviewAsk(facts: ReviewFacts): RaiseInput {
   return {
     kind: 'task',
     title: reviewTitle(facts),
-    why: `${facts.changedBy === undefined ? 'Someone' : 'A ferret'} saved ${facts.replaces === undefined ? 'a new plugin' : 'a new version'}. ${facts.replaces === undefined ? 'It does not run' : 'The old version keeps running'} until you approve.\n- Plugin \`${facts.id}\`${facts.version === undefined ? '' : ` ${facts.version}`}${facts.replaces === undefined ? ', new' : `, replaces ${facts.replaces}`}`,
+    why: `${facts.changedBy === undefined ? 'Someone' : 'A ferret'} saved ${facts.replaces === undefined ? 'a new plugin' : 'a new version'}. ${facts.replaces === undefined ? 'It does not run' : 'The old version keeps running'} until you approve.\n- ${pluginLine(facts)}`,
     howToResolve:
       'Open Settings › Plugins, read the diff and press Approve (it asks for your passkey). A ferret cannot approve.',
     context: `${prefix}${fenced(diff, 'diff')}`,

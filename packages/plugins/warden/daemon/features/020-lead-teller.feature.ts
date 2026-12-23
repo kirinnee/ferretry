@@ -85,7 +85,7 @@ function register({
     // A move that did not happen joins the ONE list notice (set by the moves feature), never a card of its own.
     // The list answers whether the ferret is on it now (`false`: stopped, gone or not written); an answer that is not `false` counts as on it.
     noteMove: async (sessionId, sentence) => {
-      const listed: unknown = await late.moveList.note(
+      return await late.moveList.note(
         sessionId,
         await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(sentence)),
         false,
@@ -93,8 +93,8 @@ function register({
           kind: 'failed',
         },
       );
-      return listed !== false;
     },
+    rosterComplete: async () => (await ferrets.rosterComplete?.()) === true,
     ownerItemExists: async key =>
       (await asks.find({ key: RaiseKeySchema.parse(key), state: ['open'], limit: 1 })).rows.length > 0,
     memory: leadMemory,

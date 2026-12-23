@@ -113,9 +113,21 @@ const movedRule = (facts: OldNoticeFacts): OldNoticeRule => ({
   },
 });
 
+const STOPPED_KEY = /^f\.[A-Za-z0-9_-]+\.warden-stopped\./u;
+
+/**
+ * The notice of a stopped ferret that still needs the owner (a move report that could not go on the one list) is over only when the
+ * ferret is READ as running again; a ferret that is gone ends it before this rule (complete roster). Unread stays.
+ */
+const stoppedRule = (facts: OldNoticeFacts): OldNoticeRule => ({
+  matches: notice => notice.ferret !== undefined && STOPPED_KEY.test(notice.key),
+  isOver: async notice => (notice.ferret === undefined ? undefined : await facts.ferretRuns(notice.ferret)),
+});
+
 /** Every rule the clean-up knows. */
 export const oldNoticeRules = (facts: OldNoticeFacts): readonly OldNoticeRule[] => [
   movedRule(facts),
+  stoppedRule(facts),
   ...RULES_BY_DAY,
   ...reviveRules(facts),
 ];

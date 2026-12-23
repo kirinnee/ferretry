@@ -261,3 +261,88 @@ describe('a ferret that cannot be read stays on the list, and the answer says wh
     should(context).containEql('fy move f1 -a claude-b');
   });
 });
+
+describe('a command in the details stays exact', () => {
+  it('should put the name for an id in the words, never inside a code span', async () => {
+    const id = 'mxko2u9z-c3d4b16d';
+    const { failures, raised } = list({ [id]: { agent: 'claude-a', name: 'Willow' } });
+    await failures.note(id, `Not moved: ${id} has a job running; resume it with \`fy resume ${id}\` first.`, false, {
+      kind: 'failed',
+    });
+    const context = raised.at(-1)!.request.context!;
+    should(context).containEql(`\`fy resume ${id}\``);
+    should(context).containEql('Willow has a job running');
+  });
+
+  it('should keep a command whole when the name for the id makes the reason longer, and leave it out whole when it cannot fit', async () => {
+    const id = 'mxko2u9z-c3d4b16d';
+    const { failures, raised } = list({ [id]: { agent: 'claude-a' } });
+    const tail = ` Resume it: \`fy resume ${id}\`.`;
+    const lead = `${id} has a job running. `;
+    const words = 'word '.repeat(60).slice(0, 239 - lead.length - tail.length - 1);
+    await failures.note(id, `${lead}${words}.${tail}`, false, { kind: 'failed' });
+    should(raised.at(-1)!.request.context).containEql(`\`fy resume ${id}\``);
+
+    await failures.note(id, `${lead}${'word '.repeat(38)}${tail}`, false, { kind: 'failed' });
+    const context = raised.at(-1)!.request.context!;
+    should(context.split('`').length % 2).equal(1);
+    should(context).not.containEql('fy resume');
+  });
+});
+
+describe('the words promise only what is true when they are written', () => {
+  const build = (resumes: () => Promise<boolean | undefined>, candidate?: string) => {
+    const raised: { request: MachineRaise }[] = [];
+    const machine: MachineAgendaPort = {
+      raiseOrUpdate: async (_ref, request) => void raised.push({ request }),
+      resolve: async () => undefined,
+    };
+    const failures = new AutoMoveFailures(
+      new Members(),
+      machine,
+      {
+        current: async () => ({ agent: 'claude-a', name: 'Willow' }),
+        candidate: async () => candidate,
+        resumes,
+      },
+      () => NOW,
+    );
+    return { failures, raised };
+  };
+
+  it('should stop saying "nothing to do" when a hold appears between two looks', async () => {
+    // Arrange: the ferret is resumed by itself at first
+    let resumed: boolean | undefined = true;
+    const { failures, raised } = build(async () => resumed);
+    await failures.note('f1', 'waits', false, waiting());
+    should(raised.at(-1)!.request.why).startWith('Nothing to do. It goes on ');
+
+    // Act: a hold appears; then the fact cannot be read
+    resumed = false;
+    await failures.reconcile();
+    should(raised.at(-1)!.request.why).startWith('Start it again after ');
+    resumed = undefined;
+    await failures.reconcile();
+    should(raised.at(-1)!.request.why).startWith('Its login resets ');
+    should(raised.at(-1)!.request.why).not.containEql('Nothing to do');
+  });
+
+  it('should promise nothing when no reset time is known, although its settings allow a restart', async () => {
+    const one = build(async () => true);
+    const { resetAtMs: _none, ...unknownReset } = waiting();
+    await one.failures.note('f1', 'waits', false, unknownReset);
+    should(one.raised.at(-1)!.request.why).equal('Its reset time is not known. Start it again if it does not go on.');
+    should(one.raised.at(-1)!.request.context).not.containEql('It goes on');
+    await one.failures.note('f2', 'waits', false, unknownReset);
+    should(one.raised.at(-1)!.request.why).equal('Their reset times are not known. Start them again if they do not go on.');
+  });
+
+  it('should leave "Then it can switch" and "No other login is set up" out when they are not true', async () => {
+    const turn = build(async () => false);
+    await turn.failures.note('f1', 'Not moved: a job is in the way', false, { kind: 'failed' });
+    should(turn.raised.at(-1)!.request.why).not.containEql('Then it can switch');
+    const known = build(async () => false, 'claude-b');
+    await known.failures.note('f1', 'waits', false, waiting({ looked: NO_OTHER_LOGIN }));
+    should(known.raised.at(-1)!.request.context).not.containEql('No other login is set up');
+  });
+});

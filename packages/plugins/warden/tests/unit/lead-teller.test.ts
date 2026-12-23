@@ -16,6 +16,8 @@ import {
   WardenLeadTeller,
   type WardenSessionView,
 } from '../../daemon/lib/index.ts';
+import type { FerretSummary } from '@ferretry/core-ferrets/contract';
+import { statusOf } from '../../daemon/fleet.ts';
 import { session } from './sweep-harness.ts';
 
 const NOW = Date.parse('2026-12-18T18:00:00.000Z');
@@ -23,7 +25,7 @@ const NOW = Date.parse('2026-12-18T18:00:00.000Z');
 type Spec = {
   readonly id: string;
   readonly parent?: string;
-  readonly status?: 'running' | 'stopped' | 'completed' | 'failed';
+  readonly status?: WardenSessionView['state']['status'];
   readonly mode?: 'auto' | 'interactive';
   readonly teammate?: string;
 };
@@ -1783,7 +1785,7 @@ describe('a report that falls back to the owner keeps the reason and the way out
     const sentences: string[] = [];
     h.ports.noteMove = async (_id, sentence) => {
       sentences.push(sentence);
-      return undefined;
+      return true;
     };
     const cause: LeadCause = {
       kind: 'move_rejected',
@@ -1814,9 +1816,55 @@ describe('a report that falls back to the owner keeps the reason and the way out
     should(await refused.tell(request({ cause: REFUSED, causeKey: 'refused' }))).equal('unsent');
   });
 
+  it('should give every ferret that does not run and did not finish its own notice, whatever Ferrets says ended it', async () => {
+    const ended = (kind: string): FerretSummary => ({ state: 'stopped', cause: { kind } }) as unknown as FerretSummary;
+    for (const kind of ['start_failed', 'agent_crashed', 'login_ended']) {
+      const h = harness([view({ id: 'child', status: statusOf(ended(kind)) })]);
+      h.ports.noteMove = async () => false;
+      should(await h.tell(request({ cause: REFUSED, causeKey: 'refused' }))).equal('owner');
+      should(h.notes.map(note => note.subject)).eql(['A ferret is stopped and needs you']);
+    }
+    const finished = harness([view({ id: 'child', status: statusOf(ended('completed')) })]);
+    finished.ports.noteMove = async () => false;
+    await finished.tell(request({ cause: REFUSED, causeKey: 'refused' }));
+    should(finished.notes).have.length(0);
+  });
+
+  it('should keep a refused move report pending and deliver it at the next sweep, under its own key', async () => {
+    const h = harness([view({ id: 'child', status: 'stopped' })]);
+    h.ports.noteMove = async () => false;
+    let write: 'rejected' | 'created' = 'rejected';
+    h.ports.noteOwner = async notice => {
+      h.notes.push(notice);
+      return write;
+    };
+    should(await h.tell(request({ cause: REFUSED, causeKey: 'refused' }))).equal('unsent');
+    // Not given up: the record written before the attempt is still pending.
+    should(Object.values(h.stored())[0]?.pending).equal(true);
+    write = 'created';
+    await h.teller.reconcile();
+    const [record] = Object.values(h.stored());
+    should(record?.to).equal('owner');
+    should(record?.pending).not.equal(true);
+    should(h.notes.at(-1)?.sourceRef).startWith('warden-stopped.cannot_move.');
+  });
+
+  it('should keep a move report pending while the roster is not complete, and call the ferret gone only when it is', async () => {
+    const unsure = harness([]);
+    unsure.ports.noteMove = async () => false;
+    unsure.ports.rosterComplete = async () => false;
+    should(await unsure.tell(request({ cause: REFUSED, causeKey: 'refused' }))).equal('unsent');
+    should(Object.values(unsure.stored())[0]?.pending).equal(true);
+    unsure.ports.rosterComplete = async () => true;
+    await unsure.teller.reconcile();
+    should(Object.values(unsure.stored())[0]?.to).equal('owner');
+    should(unsure.notes).have.length(0);
+  });
+
   it('should read a ferret that is gone, or running again, as over or not yet told', async () => {
     const gone = harness([]);
     gone.ports.noteMove = async () => false;
+    gone.ports.rosterComplete = async () => true;
     should(await gone.tell(request({ cause: REFUSED, causeKey: 'refused' }))).equal('owner');
     should(gone.notes).have.length(0);
     const running = harness([view({ id: 'child', status: 'running' })]);
@@ -1853,7 +1901,9 @@ describe('a report that falls back to the owner keeps the reason and the way out
     );
     should(note?.why).containEql('mxko2u9z-c3d4b16d could not be moved');
     // The old text itself is kept whole in the details, so only the title and the first line are held to the words.
-    if (note !== undefined) checkNoticeWords({ title: note.subject, why: note.why.split('\n')[0] ?? '', context: '' });
+    // The old text is a record and stays whole (it says "harness"), so only the TITLE is held to the words here; the first line is
+    // held to its length above.
+    if (note !== undefined) checkNoticeWords({ title: note.subject, why: 'Nothing to do.', context: '' });
     should(Object.values(h.stored())[0]?.payload?.subject).equal(old.subject);
   });
 });

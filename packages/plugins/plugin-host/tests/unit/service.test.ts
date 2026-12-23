@@ -1229,7 +1229,11 @@ describe('the ask cannot be dressed up by the plugin’s own words', () => {
     ])
       expect(outside.split('\n').filter(line => line === heading)).toHaveLength(1);
     expect(context).toContain('shown as plain text');
-    expect(w.asks.raised[0]!.input.why).not.toContain('\n');
+    // The words under the title are the daemon's own, line by line: nothing the author wrote is in them.
+    expect(w.asks.raised[0]!.input.why.split('\n')).toEqual([
+      'Someone saved a new plugin. It does not run until you approve.',
+      '- Plugin `standup` 1.0.0, new',
+    ]);
   });
 });
 
