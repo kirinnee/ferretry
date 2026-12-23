@@ -88,6 +88,12 @@ export const sitReason = (changed: readonly string[]): string | undefined =>
     file => /^packages\/cli\//u.test(file) || /\.sit\.test\.[cm]?[jt]sx?$/u.test(file) || COMPILE_SCRIPTS.test(file),
   );
 
+/**
+ * pre-commit's own line for a hook it did not run: the hook's name, dots, then `Skipped` at the end of the line (a hook the caller's `SKIP`
+ * turned off, or one with no files). With `--verbose` a hook's OWN words are in the log too: they may say "Skipped" and are not that line.
+ */
+export const SKIPPED_LINE = /\.{3,}(?:\(no files to check\))?Skipped\s*$/mu;
+
 /** A part that cannot be decided is RED, never skipped: it fails at once and says why. */
 const broken = (id: string, title: string, why: string): Part => ({
   id,
@@ -127,7 +133,7 @@ export const planParts = (input: {
           title: `${name} (${list.join(', ')})`,
           start: 'beside',
           command: chain(list),
-          mustNotSay: /Skipped/u,
+          mustNotSay: SKIPPED_LINE,
           env: { SKIP: '', READY_VERBOSE: '1' },
           dropEnv: ['CI'],
           ...own,
@@ -254,6 +260,22 @@ export const notJudgedOf = (log: string): readonly string[] => {
   return list;
 };
 
+/** The lines of the slow-file gate that name a test file over 30 s (`<file> takes N s, over the 30 s a test file may take: ...`). */
+export const slowFilesOf = (log: string): readonly string[] => [
+  ...new Set(
+    log
+      .split('\n')
+      .filter(line => /takes \d+ s, over the \d+ s a test file may take/u.test(line))
+      .map(line => line.trim()),
+  ),
+];
+
+/** MemAvailable of /proc/meminfo in GB; undefined where there is none (macOS). */
+export const freeGbOf = (meminfo: string): number | undefined => {
+  const kb = /^MemAvailable:\s+(\d+) kB/mu.exec(meminfo)?.[1];
+  return kb === undefined ? undefined : Number(kb) / 1024 / 1024;
+};
+
 /** Whether a part that may start beside the groups can start now: the 1-minute load is below the cores. */
 export const hasRoom = (load1: number, cores: number): boolean => load1 < cores;
 
@@ -307,6 +329,8 @@ export interface RunOptions {
   readonly log: (line: string) => void;
   /** The old way, for the comparison only: each part waits for the one before it (preflight, then tsc, then knip, then SIT). */
   readonly serial?: boolean;
+  /** The free memory of the machine in GB, read at every look; the run says the least it saw. */
+  readonly freeGb?: () => number | undefined;
   /** How long the first part runs alone before the preflight starts (tsc counts its typecheck slots in that time). */
   readonly firstGapMs?: number;
 }
@@ -315,6 +339,10 @@ export interface Run {
   readonly dir: string;
   readonly verdict: Verdict;
   readonly loadMax: number;
+  /** The least free memory (GB) seen during the run, when the options could read it. */
+  readonly memMinGb?: number;
+  /** The test files over 30 s the preflight's slow-file gate named (its `takes N s, over the 30 s` lines). */
+  readonly slowFiles: readonly string[];
   readonly seconds: number;
   /** What a green preflight said it did NOT judge (its `   - ` lines): READY says how many. */
   readonly notJudged: readonly string[];
@@ -339,6 +367,13 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
   const results = new Map<string, Result>();
   const running = new Map<string, Promise<void>>();
   let loadMax = 0;
+  let memMin: number | undefined;
+  /** The load and the least free memory, read at every look (and once at the start and the end). */
+  const sample = (): void => {
+    loadMax = Math.max(loadMax, options.load());
+    const free = options.freeGb?.();
+    if (free !== undefined) memMin = memMin === undefined ? free : Math.min(memMin, free);
+  };
   const launch = (part: Part, waited: number | undefined): void => {
     if (part.command === undefined) return;
     const log = join(dir, `${part.id}.log`);
@@ -408,6 +443,8 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
       dir,
       verdict,
       loadMax,
+      ...(memMin === undefined ? {} : { memMinGb: memMin }),
+      slowFiles: results.has('preflight') ? slowFilesOf(logOf('preflight')) : [],
       seconds,
       notJudged: results.has('preflight') ? notJudgedOf(logOf('preflight')) : [],
       sitSkipped: results.has('sit')
@@ -421,21 +458,22 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
   const first = parts.find(part => part.start === 'now');
   if (options.serial === true) {
     // One after the other, in the order of the table: the way the check was run before this script. The maximum load is read here too.
-    const sampler = setInterval(() => {
-      loadMax = Math.max(loadMax, options.load());
-    }, options.lookMs);
-    loadMax = Math.max(loadMax, options.load());
-    for (const part of parts) {
-      launch(part, undefined);
-      await running.get(part.id);
+    const sampler = setInterval(sample, options.lookMs);
+    sample();
+    try {
+      for (const part of parts) {
+        launch(part, undefined);
+        await running.get(part.id);
+      }
+    } finally {
+      clearInterval(sampler);
     }
-    clearInterval(sampler);
     return finish();
   }
   const t0 = Date.now();
   // A part that leads (tsc) starts BEFORE the others when the server has room, so that its slot count sees the neighbours' load only.
   const lead = parts.filter(part => part.start === 'first' && part.command !== undefined);
-  loadMax = Math.max(loadMax, options.load());
+  sample();
   const early = hasRoom(options.load(), options.cores) ? lead : [];
   for (const part of early) launch(part, undefined);
   if (early.length > 0 && first !== undefined) await Bun.sleep(options.firstGapMs ?? 3000);
@@ -449,7 +487,7 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
   );
   while (waiting.length > 0) {
     const load = options.load();
-    loadMax = Math.max(loadMax, load);
+    sample();
     const groups = first === undefined ? undefined : running.get(first.id);
     const groupsDone = first === undefined || groups === undefined || results.has(first.id);
     const waited = sawFull ? Math.round((Date.now() - t0) / 1000) : undefined;
@@ -460,11 +498,12 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
     } else sawFull = true;
     if (waiting.length > 0) await Promise.race([Bun.sleep(options.lookMs), groups ?? Bun.sleep(options.lookMs)]);
   }
-  const sampler = setInterval(() => {
-    loadMax = Math.max(loadMax, options.load());
-  }, options.lookMs);
-  await Promise.all(running.values());
-  clearInterval(sampler);
+  const sampler = setInterval(sample, options.lookMs);
+  try {
+    await Promise.all(running.values());
+  } finally {
+    clearInterval(sampler);
+  }
   return finish();
 };
 
@@ -483,6 +522,13 @@ const main = async (): Promise<number> => {
     cores,
     load: () => loadavg()[0] ?? 0,
     lookMs: 15_000,
+    freeGb: () => {
+      try {
+        return freeGbOf(readFileSync('/proc/meminfo', 'utf8'));
+      } catch {
+        return undefined;
+      }
+    },
     log: line => console.log(line),
     serial: process.env.FY_READY_SERIAL === '1',
   });
@@ -497,8 +543,9 @@ const main = async (): Promise<number> => {
   if (run.notJudged.length > 0)
     console.log(`NOT judged here (the preflight's own list):\n${run.notJudged.map(line => `   - ${line}`).join('\n')}`);
   console.log(
-    `load: 1-minute maximum ${run.loadMax.toFixed(1)} on ${String(cores)} cores; whole run ${String(run.seconds)} s; logs ${run.dir}`,
+    `load: 1-minute maximum ${run.loadMax.toFixed(1)} on ${String(cores)} cores; least free memory ${run.memMinGb === undefined ? 'unknown' : `${run.memMinGb.toFixed(1)} GB`}; slow-file gate reds ${String(run.slowFiles.length)}; whole run ${String(run.seconds)} s; logs ${run.dir}`,
   );
+  for (const line of run.slowFiles) console.log(`   slow file: ${line}`);
   console.log(
     run.verdict.ok && run.notJudged.length > 0
       ? `${run.verdict.last} (${String(run.notJudged.length)} not judged)`

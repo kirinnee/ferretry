@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -12,6 +12,9 @@ import {
   runParts,
   sitReason,
   slotWaitOf,
+  SKIPPED_LINE,
+  slowFilesOf,
+  freeGbOf,
   stateOf,
 } from './ready.ts';
 
@@ -249,22 +252,20 @@ describe('the order', () => {
 
   test('the old way (FY_READY_SERIAL) runs each part only after the one before it ended', async () => {
     const flag = join(mkdtempSync(join(tmpdir(), 'ready-serial-')), 'first-ended');
+    // tsc and knip are green only when the preflight has already ended (it makes the flag as its last act).
     const parts: Part[] = [
-      part('preflight', `sleep 0.3; echo "✅ READY"; : > ${flag}`, { mustSay: /✅ READY/u }),
+      part('preflight', `sleep 0.4; echo "✅ READY"; : > ${flag}`, { mustSay: /✅ READY/u }),
       part('tsc', `test -f ${flag}`),
       part('knip', `test -f ${flag}`),
     ];
     const serial = await runParts(parts, { ...rig(), serial: true });
     expect(serial.verdict.ok).toBe(true);
-    const beside = await runParts(
-      parts.map(p =>
-        p.id === 'preflight'
-          ? { ...p, command: sh(`sleep 0.3; echo "✅ READY"; rm -f ${flag}.2`) }
-          : { ...p, command: sh(`test ! -f ${flag}.2`) },
-      ),
-      rig(),
-    );
-    expect(beside.verdict.ok).toBe(true);
+    // The same parts side by side: tsc and knip run while the preflight still sleeps, find no flag, and are RED. That is the proof
+    // the two modes differ, and that a part which needs the one before it would be caught.
+    rmSync(flag, { force: true });
+    const beside = await runParts(parts, rig());
+    expect(beside.verdict.ok).toBe(false);
+    expect(beside.verdict.red).toEqual(['tsc', 'knip']);
   });
 
   test('two checks at once on one machine make their own log folders', async () => {
@@ -379,5 +380,45 @@ describe('tsc leads, and says what it waited for', () => {
     };
     expect(call({})).toBe('run typecheck --all-files --show-diff-on-failure\n');
     expect(call({ READY_VERBOSE: '1' })).toBe('run typecheck --all-files --show-diff-on-failure --verbose\n');
+  });
+});
+
+describe('what the table keeps beside the seconds', () => {
+  test('only the pre-commit line saying Skipped turns a part red; the own words of a hook with that word do not', () => {
+    expect(SKIPPED_LINE.test('typecheck......................................................Skipped')).toBe(true);
+    expect(SKIPPED_LINE.test('a-deadcode.............................(no files to check)Skipped')).toBe(true);
+    expect(SKIPPED_LINE.test('Hook ok\n  Skipped 3 files in the cache\nStep Skipped for the browser tier')).toBe(false);
+    expect(
+      SKIPPED_LINE.test('typecheck.......................Passed\n- duration: 3s\nSkipped project references'),
+    ).toBe(false);
+  });
+
+  test('a verbose hook that says Skipped in its own words stays green; a skipped hook is red', async () => {
+    const own = await runParts(
+      [part('tsc', 'echo "typecheck.....Passed"; echo "  the cache Skipped 3 files"', { mustNotSay: SKIPPED_LINE })],
+      rig(),
+    );
+    expect(own.verdict.ok).toBe(true);
+    const off = await runParts([part('tsc', 'echo "typecheck.........Skipped"', { mustNotSay: SKIPPED_LINE })], rig());
+    expect(off.verdict.ok).toBe(false);
+  });
+
+  test('the slow files the preflight named, and the least free memory, come out of the run', async () => {
+    const log = [
+      'slow-files gate (scripts/ci/slow-files.ts junit) failed:',
+      'packages/a/tests/unit/x.test.ts takes 41 s, over the 30 s a test file may take: split it',
+      'packages/a/tests/unit/x.test.ts takes 41 s, over the 30 s a test file may take: split it',
+      'packages/b/tests/unit/y.test.ts takes 33 s, over the 30 s a test file may take: split it',
+    ].join('\n');
+    expect(slowFilesOf(log)).toHaveLength(2);
+    expect(slowFilesOf('✅ no test file is over 30 s')).toEqual([]);
+    expect(freeGbOf('MemTotal: 1 kB\nMemAvailable: 8388608 kB\n')).toBe(8);
+    expect(freeGbOf('nothing')).toBeUndefined();
+    let free = 90;
+    const ran = await runParts([part('preflight', 'echo "✅ READY"; sleep 0.1', { mustSay: /✅ READY/u })], {
+      ...rig(),
+      freeGb: () => (free -= 30),
+    });
+    expect(ran.memMinGb).toBeLessThan(60);
   });
 });
