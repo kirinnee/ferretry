@@ -1057,9 +1057,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
       'S20',
       `EARLY SEND: a lead starts a helper with fy new, then fy send after 0/2/5/8/15 s, three fresh helpers each (${STANDIN})`,
       async api => {
-        const el = await rig.startFerret(m, { name: 'Early Lead', brief: 'You are the lead. Wait for instructions.' });
-        api.check(await waitReady(rig, m, el), `the lead ${el} is up`);
-        await sleep(8000);
+        let el = '';
         const COL =
           (process.argv.includes('--s20') ? process.argv[process.argv.indexOf('--s20') + 1] : undefined) ??
           process.env.MW_S20 ??
@@ -1086,7 +1084,21 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         );
         const rows: string[] = [];
         const ownerRows: { d: number; r: number; name: string; later: string; first: string; told: string }[] = [];
-        for (const d of [0, 2, 5, 8, 15]) {
+        const delays = (
+          process.argv.includes('--delays') ? (process.argv[process.argv.indexOf('--delays') + 1] ?? '') : '0,2,5,8,15'
+        )
+          .split(',')
+          .map(Number);
+        for (const d of delays) {
+          // a fresh lead per delay: an unattended ferret may have at most 4 running helpers
+          if (COL !== 'owner') {
+            el = await rig.startFerret(m, {
+              name: `Early Lead ${d}`,
+              brief: 'You are the lead. Wait for instructions.',
+            });
+            api.check(await waitReady(rig, m, el), `the lead ${el} is up`);
+            await sleep(8000);
+          }
           const outs = [1, 2, 3].map(r => join(dir, `out-${d}-${r}.txt`));
           if (COL !== 'owner')
             for (const [i, o] of outs.entries())
@@ -1145,7 +1157,8 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           const list = await rig.ferrets(m);
           for (const [i, o] of (COL === 'owner' ? [] : outs).entries()) {
             const said = existsSync(o) ? flat(readFileSync(o, 'utf8')) : 'no output';
-            const row = list.find(f => f.name === `Early ${d}-${i + 1}`);
+            const hid = /\((mx[a-z0-9]+-[a-z0-9]+)\)/u.exec(said)?.[1];
+            const row = list.find(f => f.id === hid);
             let ledger = 'no helper found';
             let times = 0;
             if (row !== undefined) {
@@ -1180,7 +1193,9 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
                 }
               }
             }
-            const line = `delay ${d} s #${i + 1}: SENDER SAW: ${said.slice(0, 230)} | MESSAGE: ${ledger.slice(0, 160)} | in the helper's pane ${times}x`;
+            const stateAtSend = /state at send: \S+ \(mx[^)]*\) (\w+)/u.exec(said)?.[1] ?? '?';
+            const sentExit = /send exit (\d+): (.*?)(?: finished)?$/u.exec(said);
+            const line = `LEAD->HELPER ${d} s #${i + 1}: helper was ${stateAtSend} when sent | SENDER TOLD (exit ${sentExit?.[1] ?? '?'}): ${(sentExit?.[2] ?? said).slice(0, 110)} | MESSAGE: ${ledger.slice(0, 150)} | in the pane ${times}x`;
             rig.log(line);
             rows.push(line);
             api.seen(line);
