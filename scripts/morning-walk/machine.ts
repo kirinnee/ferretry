@@ -564,9 +564,19 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         await rig.sayAs(
           m,
           asker,
-          'RUN: fy agenda add --title "Badge colour" --premise "The badge needs a colour before the release" --context "Blue is calmer, green is louder" --option Blue --option Green "Which colour should the badge be?"',
+          'RUN: sh -c \'fy agenda add --title "Badge colour" --premise "The badge needs a colour before the release" --context "Blue is calmer, green is louder" --option Blue --option Green "Which colour should the badge be?"; echo raised; sleep 75\'',
         );
         await sleep(12_000);
+        // the ferret's shell is still inside its turn (sleeping): its row in the list while the question waits
+        {
+          const row = (await rig.ferrets(m)).find(f => f.id === asker);
+          rig.log(`the asking ferret's record while its turn runs: ${JSON.stringify(row)}`);
+          await desk.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/`, { waitUntil: 'domcontentloaded' });
+          await sleep(4500);
+          await dump(rig, desk, 'list while the question waits');
+          api.seen(`the ferret row text while it waits: ${(await bodyText(desk)).slice(0, 260)}`);
+          api.picture(await rig.shot(desk, 'S4-list-row-while-waiting'));
+        }
         const home = `${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`;
         for (const [page, label] of [
           [desk, '1280'],
@@ -2215,5 +2225,8 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         /Spend today[^A-Za-z]{0,40}([^ ]+(?: [^ ]+){0,3})/u.exec(text)?.[0] ?? '(no Spend today on the page)';
       api.seen(`first page text near 'Spend today': ${spend.slice(0, 120)}`);
       api.picture(await rig.shot(desk, 'END-first-page'));
+      await phone.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/`, { waitUntil: 'domcontentloaded' });
+      await sleep(5000);
+      api.picture(await rig.shot(phone, 'END-first-page'));
     });
 });
