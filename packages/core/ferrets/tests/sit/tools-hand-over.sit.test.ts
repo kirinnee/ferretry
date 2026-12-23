@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
 import { createHash, randomBytes } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -14,6 +14,8 @@ import { FerretTokensSchema } from '../../contract/state.ts';
 // the daemon reports another hash for a package, and the `fy` found on the PATH is the real program built with that hash
 // (`fixtures/patch-build.ts`). The launcher on the PATH is the only stand-in, and it records every start. The run record's pid
 // is changed after a restart because a daemon of this fixture lives in this process and keeps its pid; a real update does not.
+// ONE daemon serves the whole file, and each test begins on the build the last one left: a daemon of this fixture lives in the
+// test process, and every boot of one stays in its memory, which the CI machine for this tier has little of.
 const ROOT = resolve(import.meta.dir, '../../../../..');
 const AT = '2026-12-01T00:00:00.000Z';
 const TOKEN = `fys_${randomBytes(32).toString('base64url')}`;
@@ -23,10 +25,12 @@ let registry: DaemonRegistry;
 let daemon: StartedDaemon;
 let scratch: string;
 let pidCounter = 900_000;
+/** The build the daemon is on now ('' is this one), and the number the next build is named by. */
+let running = '';
+let builds = 0;
 
-beforeEach(async () => {
+beforeAll(async () => {
   registry = await realDaemonRegistry();
-  scratch = await mkdtemp(join(tmpdir(), 'fy-tools-hand-over-'));
   daemon = await startDaemon({ name: 'A', daemon: registry } as never, {
     version: '5.0.0',
     seed: async home => {
@@ -65,6 +69,14 @@ beforeEach(async () => {
       );
     },
   });
+}, 120_000);
+
+afterAll(async () => {
+  await daemon?.stop();
+});
+
+beforeEach(async () => {
+  scratch = await mkdtemp(join(tmpdir(), 'fy-tools-hand-over-'));
   // The `fy` on the pane's PATH: the real program, as the build named in `to` (none: this build). Every start is recorded.
   await mkdir(join(scratch, 'bin'));
   const launcher = join(scratch, 'bin', 'fy');
@@ -81,15 +93,17 @@ exec ${process.execPath} ${join(ROOT, 'packages/cli/bin/fy.ts')} "$@"
   );
   await chmod(launcher, 0o755);
   await writeFile(join(scratch, 'launches'), '');
-}, 120_000);
+  await installed(running);
+});
 
 afterEach(async () => {
-  await daemon?.stop();
   await rm(scratch, { recursive: true, force: true });
 });
 
-/** The machine is updated: the daemon comes back reporting `build` for one package, and says it is another process. */
-async function update(build: string): Promise<void> {
+/** The machine is updated: the daemon comes back reporting another build for one package, and says it is another process. Answers that build. */
+async function update(): Promise<string> {
+  builds += 1;
+  const build = `build-${String(builds)}`;
   const asks = registry.contractHashes.asks as { canonical: string; effective: string };
   const another = {
     ...registry,
@@ -100,6 +114,8 @@ async function update(build: string): Promise<void> {
   const run = JSON.parse(await readFile(record, 'utf8')) as Record<string, unknown>;
   pidCounter += 1;
   await writeFile(record, JSON.stringify({ ...run, pid: pidCounter }), { mode: 0o600 });
+  running = build;
+  return build;
 }
 
 /** What the `fy` on the PATH is from now on: the build named, or this one for ''. */
@@ -109,12 +125,13 @@ const launches = async (): Promise<string[]> =>
 
 type Answer = { id: unknown; result?: { isError?: boolean; content?: { text: string }[] } };
 
-/** A real `fy mcp serve` as a harness runs it: started once, spoken to over stdin and stdout. */
+/** A real `fy mcp serve` of the build the daemon is on, as a harness runs it: started once, spoken to over stdin and stdout. */
 function harness() {
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(process.env))
     if (value !== undefined && !name.startsWith('FY_') && name !== 'FERRETRY_TOOLS_SUCCESSOR') env[name] = value;
-  const child = Bun.spawn([process.execPath, join(ROOT, 'packages/cli/bin/fy.ts'), 'mcp', 'serve'], {
+  const patched = running === '' ? [] : ['--preload', join(import.meta.dir, 'fixtures/patch-build.ts')];
+  const child = Bun.spawn([process.execPath, ...patched, join(ROOT, 'packages/cli/bin/fy.ts'), 'mcp', 'serve'], {
     cwd: ROOT,
     env: {
       ...env,
@@ -122,6 +139,7 @@ function harness() {
       FY_HOME: daemon.home,
       FY_SESSION_ID: 'lead-1',
       FY_SESSION_TOKEN: TOKEN,
+      ...(running === '' ? {} : { FY_TEST_BUILD: `asks=${running}` }),
     },
     stdin: 'pipe',
     stdout: 'pipe',
@@ -179,75 +197,6 @@ function harness() {
 
 const words = (answer: Answer): string => answer.result?.content?.[0]?.text ?? '';
 
-test('after an update the same line answers a call, and after a second update again, with one fresh server at a time and none left behind', async () => {
-  await installed('');
-  const tools = harness();
-  await tools.start();
-  tools.call(2);
-  const second = await tools.answer(2);
-  expect(words(second)).not.toContain(PLAIN);
-
-  await update('build-b');
-  await installed('build-b');
-  tools.call(3);
-  const third = await tools.answer(3);
-  // The same daemon answer as before the update, over the same line: the fresh server's, not the plain refusal.
-  expect(words(third), tools.said()).toBe(words(second));
-  expect(third.result?.isError).toBe(second.result?.isError);
-  expect(await launches()).toHaveLength(1);
-
-  await update('build-c');
-  await installed('build-c');
-  tools.call(4);
-  const fourth = await tools.answer(4);
-  expect(words(fourth), tools.said()).toBe(words(second));
-  expect(await launches()).toHaveLength(2);
-
-  // The harness's handshake was answered once; the replay's answer never reached it; nothing was answered twice.
-  expect(tools.lines.filter(line => line.id === 1)).toHaveLength(1);
-  expect(tools.lines.filter(line => line.id === REPLAYED)).toHaveLength(0);
-  expect(new Set(tools.lines.map(line => line.id)).size).toBe(tools.lines.length);
-
-  tools.child.stdin.end();
-  expect(await tools.child.exited).toBe(0);
-  for (const pid of await launches()) {
-    const until = Date.now() + 10_000;
-    const alive = (): boolean => {
-      try {
-        process.kill(Number(pid), 0);
-        return true;
-      } catch {
-        return false;
-      }
-    };
-    while (alive() && Date.now() < until) await Bun.sleep(50);
-    expect(alive(), `fresh server ${pid} was left running`).toBe(false);
-  }
-}, 180_000);
-
-test('when the fy on the PATH is still the old build the call gets one plain answer, and nothing is started again for 30 seconds', async () => {
-  await installed('');
-  const tools = harness();
-  await tools.start();
-  tools.call(2);
-  expect(words(await tools.answer(2))).not.toContain(PLAIN);
-
-  await update('build-b');
-  tools.call(3);
-  const refused = await tools.answer(3);
-  expect(refused.result?.isError).toBe(true);
-  expect(words(refused)).toContain(PLAIN);
-  expect(words(refused)).not.toContain('daemon restart');
-  expect(await launches()).toHaveLength(1);
-
-  tools.call(4);
-  expect(words(await tools.answer(4))).toContain(PLAIN);
-  expect(await launches()).toHaveLength(1);
-
-  tools.child.stdin.end();
-  expect(await tools.child.exited).toBe(0);
-}, 180_000);
-
 /** Waits for every process in `pids` to be gone; a fresh server left running is the failure. */
 async function expectGone(pids: readonly string[]): Promise<void> {
   for (const pid of pids) {
@@ -265,28 +214,41 @@ async function expectGone(pids: readonly string[]): Promise<void> {
   }
 }
 
-test('two calls made at once at the second update are both handed on and answered, none as one that may have run', async () => {
-  await installed('');
+test('after each of three updates the same line answers, two calls at once too, with one fresh server at a time and none left behind', async () => {
   const tools = harness();
   await tools.start();
   tools.call(2);
-  const first = await tools.answer(2);
+  const second = await tools.answer(2);
+  expect(words(second)).not.toContain(PLAIN);
 
-  await update('build-b');
-  await installed('build-b');
+  await installed(await update());
   tools.call(3);
-  await tools.answer(3);
+  const third = await tools.answer(3);
+  // The same daemon answer as before the update, over the same line: the fresh server's, not the plain refusal.
+  expect(words(third), tools.said()).toBe(words(second));
+  expect(third.result?.isError).toBe(second.result?.isError);
+  expect(await launches()).toHaveLength(1);
 
-  await update('build-c');
-  await installed('build-c');
+  await installed(await update());
   tools.call(4);
+  const fourth = await tools.answer(4);
+  expect(words(fourth), tools.said()).toBe(words(second));
+  expect(await launches()).toHaveLength(2);
+
+  // Two calls made at once: both are handed on and answered, none as one that may have run.
+  await installed(await update());
   tools.call(5);
-  for (const id of [4, 5]) {
+  tools.call(6);
+  for (const id of [5, 6]) {
     const answer = await tools.answer(id);
-    expect(words(answer), tools.said()).toBe(words(first));
+    expect(words(answer), tools.said()).toBe(words(second));
     expect(words(answer)).not.toContain('may or may not have run');
   }
-  expect(await launches()).toHaveLength(2);
+  expect(await launches()).toHaveLength(3);
+
+  // The harness's handshake was answered once; the replay's answer never reached it; nothing was answered twice.
+  expect(tools.lines.filter(line => line.id === 1)).toHaveLength(1);
+  expect(tools.lines.filter(line => line.id === REPLAYED)).toHaveLength(0);
   expect(new Set(tools.lines.map(line => line.id)).size).toBe(tools.lines.length);
 
   tools.child.stdin.end();
@@ -294,21 +256,47 @@ test('two calls made at once at the second update are both handed on and answere
   await expectGone(await launches());
 }, 180_000);
 
-for (const signal of ['SIGTERM', 'SIGKILL'] as const)
-  test(`the outer server ended by ${signal} leaves no fresh server behind`, async () => {
-    await installed('');
-    const tools = harness();
+test('when the fy on the PATH is still the old build the call gets one plain answer, and nothing is started again for 30 seconds', async () => {
+  const tools = harness();
+  await tools.start();
+  tools.call(2);
+  expect(words(await tools.answer(2))).not.toContain(PLAIN);
+
+  await update();
+  tools.call(3);
+  const refused = await tools.answer(3);
+  expect(refused.result?.isError).toBe(true);
+  expect(words(refused)).toContain(PLAIN);
+  expect(words(refused)).not.toContain('daemon restart');
+  expect(await launches()).toHaveLength(1);
+
+  tools.call(4);
+  expect(words(await tools.answer(4))).toContain(PLAIN);
+  expect(await launches()).toHaveLength(1);
+
+  tools.child.stdin.end();
+  expect(await tools.child.exited).toBe(0);
+}, 180_000);
+
+test('an outer server ended by SIGTERM or by SIGKILL leaves no fresh server behind', async () => {
+  const ends = [
+    { signal: 'SIGTERM', tools: harness() },
+    { signal: 'SIGKILL', tools: harness() },
+  ] as const;
+  for (const { tools } of ends) {
     await tools.start();
     tools.call(2);
-    await tools.answer(2);
-    await update('build-b');
-    await installed('build-b');
+    expect(words(await tools.answer(2))).not.toContain(PLAIN);
+  }
+  await installed(await update());
+  for (const [index, { signal, tools }] of ends.entries()) {
     tools.call(3);
     expect(words(await tools.answer(3)), tools.said()).not.toContain(PLAIN);
     const started = await launches();
-    expect(started).toHaveLength(1);
+    expect(started).toHaveLength(index + 1);
 
     tools.child.kill(signal);
     await tools.child.exited;
-    await expectGone(started);
-  }, 180_000);
+    await expectGone(started.slice(index));
+  }
+}, 180_000);
