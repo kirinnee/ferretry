@@ -3469,7 +3469,7 @@ async function s31(rig: Rig, w: World): Promise<void> {
         p: Phone,
       ): Promise<{ x: number; y: number; width: number; height: number } | undefined> => {
         const h = await p.page
-          .getByText(/needs you/i)
+          .locator('[data-sbar-needs-you]')
           .first()
           .elementHandle()
           .catch(() => null);
@@ -3505,6 +3505,24 @@ async function s31(rig: Rig, w: World): Promise<void> {
           }
         }
         await sleep(1200);
+        if (
+          (await pg.page
+            .locator('[data-sbar-needs-you]')
+            .count()
+            .catch(() => 0)) === 0
+        ) {
+          await pg.page
+            .getByText(/^Agents\s*\d*$/u)
+            .first()
+            .click({ timeout: 2000 })
+            .catch(() => undefined);
+          await sleep(1200);
+        }
+        const nn = await pg.page
+          .locator('[data-sbar-needs-you]')
+          .count()
+          .catch(() => 0);
+        api.seen(`[${pg.tag}] rows marked data-sbar-needs-you in the list: ${String(nn)}`);
       };
       for (const look of [null, LOOKS[0]] as const) {
         const mode = look === null ? 'light' : 'dark';
