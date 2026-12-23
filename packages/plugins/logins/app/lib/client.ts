@@ -49,6 +49,12 @@ const daemonRefusal = (error: unknown): (CallFailure & { readonly status: number
     : null;
 };
 
+/** The code of a refusal the daemon answered, or nothing for any other failure. */
+export const refusalCode = (error: unknown): string | undefined => {
+  const code = daemonRefusal(error)?.code;
+  return typeof code === 'string' ? code : undefined;
+};
+
 /** One readable sentence for whatever went wrong, saying WHAT went wrong. */
 export const refusalSentence = (error: unknown): string => {
   const refusal = daemonRefusal(error);

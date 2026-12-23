@@ -10,7 +10,7 @@
  */
 
 import { SecretListSchema } from '@ferretry/core-vault/contract';
-import type { LoginsClient } from './client.ts';
+import { type LoginsClient, refusalCode } from './client.ts';
 
 const PUT_ROUTE = 'POST /v1/secrets' as const;
 const LIST_ROUTE = 'GET /v1/secrets' as const;
@@ -35,7 +35,22 @@ export async function heldSecretNames(client: LoginsClient): Promise<ReadonlySet
   return new Set(secrets.filter(secret => secret.scope === undefined).map(secret => secret.name));
 }
 
-/** Files `value` under `name` in the Vault, replacing one already filed there: callers ask the person first. */
-export async function saveSecret(client: LoginsClient, name: string, value: string): Promise<void> {
-  await client.call(PUT_ROUTE, { body: { name, value } });
+/**
+ * Files `value` under `name` in the Vault. A name the Vault holds by then is left as it is and answered `exists`: the
+ * daemon looks and writes in one step, so a key saved from another device in between is safe. `replace` writes over it,
+ * and a caller passes that only when the person said so.
+ */
+export async function saveSecret(
+  client: LoginsClient,
+  name: string,
+  value: string,
+  replace = false,
+): Promise<'saved' | 'exists'> {
+  try {
+    await client.call(PUT_ROUTE, { body: { name, value, ...(replace ? {} : { onlyNew: true }) } });
+    return 'saved';
+  } catch (error) {
+    if (!replace && refusalCode(error) === 'secret_exists') return 'exists';
+    throw error;
+  }
 }

@@ -101,7 +101,7 @@ describe('a login whose key is missing', () => {
     await save();
     await until(() => c.querySelector('[data-login-key-saved]') !== null, 'the answer');
 
-    expect(posts(calls).map(call => call.body)).toEqual([{ name: 'GLM_WORK', value: KEY }]);
+    expect(posts(calls).map(call => call.body)).toEqual([{ name: 'GLM_WORK', value: KEY, onlyNew: true }]);
     expect(JSON.stringify(calls.filter(call => call.route !== FILE))).not.toContain(KEY);
     expect(c.innerHTML).not.toContain(KEY);
     await until(() => c.querySelector('[data-login-missing-key]') === null, 'the box, gone');
@@ -141,7 +141,7 @@ describe('a login whose key is missing', () => {
     await until(() => !button().disabled, 'Save key, ready');
     await save();
     await until(() => c.querySelector('[data-login-key-saved]') !== null, 'the answer');
-    expect(posts(calls).map(call => call.body)).toEqual([{ name: 'GLM_WORK', value: KEY }]);
+    expect(posts(calls).map(call => call.body)).toEqual([{ name: 'GLM_WORK', value: KEY, onlyNew: true }]);
     await view.unmount();
   });
 
@@ -167,6 +167,25 @@ describe('a login whose key is missing', () => {
     await until(() => c.querySelector('[data-login-missing-key] [data-change-refusal]') !== null, 'the sentence');
     expect(c.querySelector('[data-change-refusal]')?.textContent).toBe('The box was emptied. Paste the key again.');
     expect(posts(calls)).toEqual([]);
+    await view.unmount();
+  });
+
+  it('never replaces a key saved from another device after it looked: the daemon says so', async () => {
+    const calls: Call[] = [];
+    const { view, c, paste, button, save } = await page(
+      {
+        [LIST]: loginList(glm(['GLM_WORK'])),
+        [HELD]: held(),
+        [FILE]: Object.assign(new Error('x'), { status: 409, code: 'secret_exists', message: 'It is there.' }),
+      },
+      calls,
+    );
+    await paste(KEY);
+    await until(() => !button().disabled, 'Save key, ready');
+    await save();
+    await until(() => c.querySelector('[data-login-key-saved]') !== null, 'the answer');
+    expect(posts(calls).map(call => call.body)).toEqual([{ name: 'GLM_WORK', value: KEY, onlyNew: true }]);
+    expect(c.querySelector('[data-login-key-saved]')?.textContent).toContain('was not saved');
     await view.unmount();
   });
 

@@ -192,7 +192,7 @@ describe('the paste screen', () => {
     // The value went to the secrets route, under the preset's own secret name, and nowhere else.
     expect(calls.map(call => [call.route, call.body])).toEqual([
       ['GET /v1/secrets', undefined],
-      ['POST /v1/secrets', { name: 'ZAI_API_KEY', value: KEY }],
+      ['POST /v1/secrets', { name: 'ZAI_API_KEY', value: KEY, onlyNew: true }],
     ]);
     expect(given.value?.[0]).toBe('zai-glm');
     expect(given.value?.[1].values).toEqual({ ANTHROPIC_BASE_URL: 'https://api.z.ai/api/paas/v4' });
@@ -328,6 +328,32 @@ describe('the paste screen', () => {
       );
 
       expect(posts(calls).map(call => call.body)).toEqual([{ name: 'ZAI_API_KEY', value: KEY }]);
+      await view.unmount();
+    });
+
+    it('is kept when it was saved from somewhere else after the look, and can then be replaced', async () => {
+      const { view, calls } = await mountPaste({
+        'GET /v1/secrets': NONE_HELD,
+        'POST /v1/secrets': (call: Call) => {
+          if ((call.body as { onlyNew?: boolean }).onlyNew !== true) return { name: 'x' };
+          throw Object.assign(new Error('x'), { status: 409, code: 'secret_exists', message: 'It is there.' });
+        },
+      });
+      const c = view.container;
+      const go = () =>
+        interact(() => must(c.querySelector('[data-paste-continue]') as HTMLButtonElement | null, 'Continue').click());
+
+      await go();
+      expect(c.textContent).toContain('ZAI_API_KEY was saved from somewhere else just now');
+      await interact(() =>
+        must(c.querySelector('[data-paste-replace="ZAI_API_KEY"]') as HTMLInputElement | null, 'Replace').click(),
+      );
+      await go();
+
+      expect(posts(calls).map(call => call.body)).toEqual([
+        { name: 'ZAI_API_KEY', value: KEY, onlyNew: true },
+        { name: 'ZAI_API_KEY', value: KEY },
+      ]);
       await view.unmount();
     });
 

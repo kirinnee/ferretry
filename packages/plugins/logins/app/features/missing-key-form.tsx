@@ -2,9 +2,9 @@
  * The box a missing key is pasted into, on the login's own page: where "Add key" ends. One field for each secret the login names and
  * the Vault does not hold, its NAME already filled in. The key follows the one-click provider form's contract (`quick-key-form.tsx`):
  * typed into a hidden, uncontrolled field, read from it on submit, emptied as it is sent once to `POST /v1/secrets`, never put anywhere else.
- * A name the Vault turns out to hold after all is left as it is: this form adds a missing key. The look is the last thing before the
- * write, after the passkey question (`passkey-first.ts`). GAP: the two are separate requests, so a key another device saves in the
- * instant between them is replaced; only the daemon can close that (an "only if there is none" write).
+ * A name the Vault turns out to hold after all is left as it is: this form adds a missing key. The write itself is
+ * "only if there is none", checked inside the daemon; the look before it, after the passkey question (`passkey-first.ts`), only
+ * saves sending a key that would be refused.
  */
 
 import { useId, useRef, useState } from 'react';
@@ -77,7 +77,7 @@ function MissingKeyForm({
       field.clear();
       if (!held) {
         sent = true;
-        await saveSecret(client, name, key);
+        held = (await saveSecret(client, name, key)) === 'exists';
       }
       onDone(
         held

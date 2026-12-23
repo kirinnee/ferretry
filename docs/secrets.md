@@ -69,6 +69,8 @@ fy secret rm STRIPE_KEY --project <project-id>
 - **Who may write: the owner.** `POST /v1/secrets` (with a `target`), `DELETE /v1/secrets/:name` (the scoped key) and
   `POST /v1/secrets/:name/keep` are `secrets.configure` and refuse a ferret at every scope (`ownerOnly`); a ferret can only ask
   (an input request). A ferret uses a secret by name in its OWN scopes only: its own, its project's and the machine's.
+  A save that carries `onlyNew: true` never replaces: the store looks and writes in one turn, and a name it holds is left as it
+  is and answered `409 secret_exists`. The key forms in Logins save that way unless the person chose to replace.
 - **A ferret secret ends with the ferret** — when it ENDS FOR GOOD (the change that says it is `gone`: archived or purged,
   once), not when it stops: a stopped ferret can resume, and a daemon restart stops every ferret before it revives, so a
   stop or a restart keeps its secrets. The owner can tap **Keep** to survive even that end (`kept: true` on the entry

@@ -211,7 +211,7 @@ describe('the key-only form', () => {
 
     // The value went to the Vault under the preset's own secret name, once, and nowhere else.
     expect(calls.filter(call => call.route === FILE).map(call => call.body)).toEqual([
-      { name: 'ZAI_API_KEY', value: KEY },
+      { name: 'ZAI_API_KEY', value: KEY, onlyNew: true },
     ]);
     expect(JSON.stringify(calls.filter(call => call.route !== FILE))).not.toContain(KEY);
     // The login carries the preset's plain defaults and a reference for the key; an optional blank is left out.
@@ -265,6 +265,24 @@ describe('the key-only form', () => {
     expect(calls.filter(call => call.route === FILE).map(call => call.body)).toEqual([
       { name: 'ZAI_API_KEY', value: KEY },
     ]);
+    expect(c.innerHTML).not.toContain(KEY);
+    await view.unmount();
+  });
+
+  it('asks the same question when the name was saved from another device after it looked', async () => {
+    const calls: Call[] = [];
+    const exists = Object.assign(new Error('x'), { status: 409, code: 'secret_exists', message: 'It is there.' });
+    const view = await mountForm(
+      scripted({ [LIST]: loginList(), [GRANTS]: OPEN, [HELD]: NONE_HELD, [FILE]: exists }, calls),
+    );
+    const c = view.container;
+    await type(view, KEY);
+    await press(c.querySelector('[data-change-submit]'), 'Add');
+    await until(() => c.querySelector('[data-quick-key-held="ZAI_API_KEY"]') !== null, 'the question');
+    expect(calls.filter(call => call.route === FILE).map(call => call.body)).toEqual([
+      { name: 'ZAI_API_KEY', value: KEY, onlyNew: true },
+    ]);
+    expect(calls.some(call => call.route === STAGE)).toBe(false);
     expect(c.innerHTML).not.toContain(KEY);
     await view.unmount();
   });
