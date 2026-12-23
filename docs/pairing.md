@@ -532,6 +532,14 @@ Whatever draws a QR of a pairing link is handling a credential for somebody's ma
   document a frame shows now began, against the daemon's own ledger). So a target a link once tainted reads the app's own page again
   once a REAL document load brought it in after the pairing was over: that is why the `/pair` page leaves by a document load
   (`location.assign`) rather than a router move, which would keep the link's own document.
+  **A document that comes AND goes between the two looks of a call takes its marker and its sighting count with it**, so
+  both looks can say "nothing". The worker therefore counts real document commits and frames that go
+  (`NavigationEvidence.documents`; a hash change or a pushState does not move it), and a call that HANDS CONTENT BACK (a read, a
+  picture, a pdf, a script's result, the console and network logs, a wait or scroll that answers about the page's words — not a
+  click or a form fill) is discarded when that count moved and an app origin was in the group before, after or at any point
+  between — with no credential of this daemon live, because a code another machine minted is not in the daemon's own ledger. A
+  page that loads foreign frames all the time (an ad, a video) is not refused. The worker also asks the sighting count BEFORE
+  the marker, so a code that shows between the two searches is found by the second.
   **Console and network reads keep the lifetime refusal**: their worker buffers span document loads and may still hold
   records from the pairing document. A new document authorizes only current-document content, never those older logs.
   The non-secret, pending "Name this machine" offer stays with the paired machine across this document load until the
