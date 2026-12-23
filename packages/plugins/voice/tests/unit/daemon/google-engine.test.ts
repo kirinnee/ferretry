@@ -330,7 +330,7 @@ describe('Google first', () => {
     expect(view.state).toBe('ready');
     expect(view.runtime).toMatchObject({ kind: 'google' });
     expect(view.runtime?.threads).toBeUndefined(); // no thread count is claimed: the library has no setting for it
-    expect(view.runtime?.sentence).toContain("Google's speech engine");
+    expect(view.runtime?.sentence).toBe('Fast voice.');
     expect(view.label).toContain('Google');
     expect(requested[0]).toBe(LIBRARY.wheel.url);
     expect(requested.indexOf(MODEL.url)).toBeGreaterThan(requested.indexOf(LIBRARY.wheel.url));
@@ -390,7 +390,7 @@ describe("Google cannot run here: today's engine runs, and the reason is said on
     const { engine, requested, logged } = rig({ google: { target: undefined, platform: 'darwin-x64' } });
     const view = await install(engine);
     expect(view.runtime).toMatchObject({ kind: 'wasm' });
-    expect(view.runtime?.sentence).toBe('Speech works on Studio Mac, with the built-in engine.');
+    expect(view.runtime?.sentence).toStartWith('Slow voice, because ');
     expect(view.runtime?.detail).toContain('There is no Google speech engine for darwin-x64');
     expect(requested).not.toContain(LIBRARY.wheel.url);
     expect(requested).not.toContain(MODEL.url);
@@ -405,7 +405,7 @@ describe("Google cannot run here: today's engine runs, and the reason is said on
     expect(view.state).toBe('ready');
     expect(view.runtime).toMatchObject({ kind: 'wasm' });
     // ONE quiet line: no library name, no path. The raw reason waits behind the (i).
-    expect(view.runtime?.sentence).toBe('Speech works on Studio Mac, with the built-in engine.');
+    expect(view.runtime?.sentence).toStartWith('Slow voice, because ');
     expect(view.runtime?.sentence).not.toMatch(/libEGL|Google|could not start/u);
     expect(view.runtime?.detail).toContain(
       "Google's speech engine could not start on Studio Mac (libEGL.so.1: cannot open shared object file)",

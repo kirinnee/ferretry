@@ -29,6 +29,7 @@ import {
   removeReplyVoice,
   type VoiceEngineClient,
 } from './voice-engine-api.ts';
+import { replyMemory } from './memory-line.ts';
 import { TechnicalDetail } from './small-print.tsx';
 import { useInstallPoll } from './use-install-poll.ts';
 
@@ -434,7 +435,7 @@ export function ReplyVoiceRow({ state, speechReady, hear, provider = 'kokoro' }:
           </p>
           <p className="m-0">
             Without it, this device&apos;s own voice reads the replies. Installing downloads {megabytes(view.sizeBytes)}{' '}
-            once; it uses up to about 0.8 GB of memory only while it is speaking.
+            once; it {replyMemory(view)} only while it is speaking.
           </p>
           {view.selfTest === undefined ? null : (
             <p className="m-0" data-voice-reply-selftest="">
@@ -514,7 +515,7 @@ export function ReplyVoiceRow({ state, speechReady, hear, provider = 'kokoro' }:
               disabled={busy}
               onClick={state.install}
             >
-              <Zap size={14} aria-hidden="true" /> Switch to the fast engine ({megabytes(view.runtime.upgradeBytes)})
+              <Zap size={14} aria-hidden="true" /> Switch to the fast voice ({megabytes(view.runtime.upgradeBytes)})
             </button>
           )}
           {(view.state === 'ready' || (view.state === 'failed' && view.doneBytes > 0)) && (
