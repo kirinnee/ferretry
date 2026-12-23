@@ -587,6 +587,9 @@ Wherever the person is after a move, the call bar (`features/call/call-notes.tsx
   "Starting the microphone. Allow it if your browser asks." (bar: "Starting") until the first unit of real sound has left the page, on **every** stream the call
   opens (`VoiceStreamHandle.onHearing`); after Unmute "Muted" stays until real sound leaves. While the browser still has to ask, the stream is **not opened**
   (`MicSource.ask`): a machine ends a stream with no sound for 5 s, and a question can stay open longer. Where the microphone is already allowed the order is as before.
+- **Mute and what was said before it**: nothing captured after the press leaves the page. Sound captured BEFORE it may still arrive a moment later: up to 32 units
+  (1.28 s) can be on their way unanswered (the session's credit window), and on a line that stalls more waits behind them until the stream ends; a new
+  stream after a cut carries none of it. The first unit after the press says `muted`, so the order tells the two apart, not the clock.
 - **a dropped connection**: the bar says "Reconnecting" (status `reconnecting`), not "Listening". A close with a turn open
   says what was lost: `4408` (the page went silent) and `1008` (audio faster than real time) say "The connection dropped.
   Please say that again." (`DROPPED_SENTENCE`; `lostATurn` now counts both); the abrupt closes (no code, `1006`, `1012`) keep
