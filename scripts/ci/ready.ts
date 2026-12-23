@@ -344,7 +344,7 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
         const seconds = Math.round((Date.now() - at) / 1000);
         results.set(part.id, {
           code,
-          ...(signal === undefined || signal === null ? {} : { signal }),
+          ...(signal === undefined || signal === null ? {} : { signal: String(signal) }),
           seconds,
           ...(waited === undefined ? {} : { waited }),
           said: part.mustSay === undefined ? true : part.mustSay.test(readFileSync(log, 'utf8')),
