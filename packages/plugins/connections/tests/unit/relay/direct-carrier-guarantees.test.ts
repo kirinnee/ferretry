@@ -8,6 +8,7 @@ import type { ApiRequest, Arrival, CarrierKey, SessionLayer, SocketDownstream } 
 import { HEARTBEAT_REQUEST, HEARTBEAT_RESPONSE, SESSION_CLOSE_CODES } from '@ferretry/kernel/wire';
 import { FakeSessions } from '../../support/sessions.ts';
 import {
+  DIRECT_PROVED_PER_PEER,
   DIRECT_UPGRADE_WINDOW_MS,
   DIRECT_UPGRADES_PER_PEER,
   DirectSession,
@@ -101,7 +102,9 @@ function harness() {
     const socket = new Socket();
     const handler = await attach(socket.downstream);
     await handler.open();
-    return { socket, handler, proof: () => proofs[proofs.length - 1]!() };
+    // This arrival's own proof, not whichever came last when it is called.
+    const proof = proofs[proofs.length - 1] as () => void;
+    return { socket, handler, proof };
   };
   return {
     layer,
@@ -118,6 +121,61 @@ function harness() {
 }
 
 describe('direct carrier admission', () => {
+  test('a paired device that opens the app again and again is never made to wait for the minute to end', async () => {
+    const h = harness();
+    // Twenty opens of a page with five live streams each, all inside one window.
+    for (let index = 0; index < 100; index += 1) {
+      const { handler, proof } = await h.arrive('192.0.2.7');
+      proof();
+      handler.close();
+    }
+    expect(h.opened()).toBe(100);
+  });
+
+  test('proved sessions have a roof of their own: a page that dials in a loop is refused until the minute ends', async () => {
+    const h = harness();
+    for (let index = 0; index < DIRECT_PROVED_PER_PEER; index += 1) {
+      const { handler, proof } = await h.arrive('192.0.2.7');
+      proof();
+      handler.close();
+    }
+    await expect(h.admit('192.0.2.7')).rejects.toMatchObject({ status: 429 });
+    await expect(h.admit('192.0.2.8')).resolves.toBeInstanceOf(Function);
+    h.advance(DIRECT_UPGRADE_WINDOW_MS);
+    await expect(h.admit('192.0.2.7')).resolves.toBeInstanceOf(Function);
+  });
+
+  test('what a proved device gives back is only its own place: the unproven arrivals of its address still end at the window', async () => {
+    const h = harness();
+    for (let index = 0; index < 5; index += 1) {
+      const { handler, proof } = await h.arrive('192.0.2.7');
+      proof();
+      proof();
+      handler.close();
+    }
+    for (let index = 0; index < DIRECT_UPGRADES_PER_PEER; index += 1) (await h.arrive('192.0.2.7')).handler.close();
+    await expect(h.admit('192.0.2.7')).rejects.toMatchObject({ status: 429 });
+  });
+
+  test('a proof that comes after its socket closed gives nothing back', async () => {
+    const h = harness();
+    for (let index = 0; index < DIRECT_UPGRADES_PER_PEER; index += 1) {
+      const { handler, proof } = await h.arrive('192.0.2.7');
+      handler.close();
+      proof();
+    }
+    await expect(h.admit('192.0.2.7')).rejects.toMatchObject({ status: 429 });
+  });
+
+  test('a proof that comes after the window ended frees nothing in the next one', async () => {
+    const h = harness();
+    const late = await h.arrive('192.0.2.7');
+    h.advance(DIRECT_UPGRADE_WINDOW_MS);
+    for (let index = 0; index < DIRECT_UPGRADES_PER_PEER; index += 1) (await h.arrive('192.0.2.7')).handler.close();
+    late.proof();
+    await expect(h.admit('192.0.2.7')).rejects.toMatchObject({ status: 429 });
+  });
+
   test('R36 an upgrade is admitted before any public-key work is done for it', async () => {
     const h = harness();
     // Admitted: the route answers the upgrade, and the Kernel session (its key agreement and signature) is not opened.

@@ -21,7 +21,8 @@ import { listenLocal } from './listener.ts';
 import { operatorLimits } from './operator-limits.ts';
 import { holdUntilStopped, startedByLaunchd } from './refusal-hold.ts';
 import { filterByLevel, renderSettings, settingsForRun } from './home-settings.ts';
-import { exitWithParent, stopOnSignalReporting } from './stop-signals.ts';
+import { exitWithParent, stopWhenStarted } from './stop-signals.ts';
+import { reportStart } from './start-report.ts';
 import { bootTimings } from './session/timings.ts';
 import { bundledInstructionText, fileLogSink, realAdapters } from './wiring.ts';
 /** The manifest's version, which `scripts/release/bump.sh` stamps; the JSON import is bundled into the compiled binary. */
@@ -97,7 +98,7 @@ async function main(): Promise<number> {
   }
   // Written by `scripts/gen/registries.ts` (git-ignored). A LITERAL path: `bun build --compile` bundles only what it can read.
   const registry = (await import('../src/generated/plugins.ts')) as unknown as GeneratedRegistry;
-  const outcome = await bootHost({
+  const starting = bootHost({
     home,
     version: VERSION,
     binaries: { ...PRODUCT_BINARIES, client: BINARY },
@@ -130,19 +131,16 @@ async function main(): Promise<number> {
         remove: path => rm(path, { force: true }),
       }),
   });
+  // The stop is bounded (jobs.ts, stop-signals.ts); a job that ignored its signal never keeps the process alive.
+  const stopped = stopWhenStarted(starting, line => process.stderr.write(line));
+  const outcome = await starting;
   if (outcome.kind === 'refused') {
     process.stderr.write(`${outcome.sentence}\n`);
     // Under launchd an exit is a respawn every 10 s, so a refused home is held idle instead (see `holdUntilStopped`).
-    return outcome.cause === 'home' && startedByLaunchd(process.env) ? await holdUntilStopped(78) : 78;
+    return outcome.cause === 'home' && startedByLaunchd(process.env) ? await holdUntilStopped(78, stopped) : 78;
   }
-  const { host } = outcome;
-  for (const line of await host.doctor()) if (line.state === 'fail') process.stderr.write(`fyd: ${line.detail}\n`);
-  process.stderr.write(`fyd ${VERSION} ready (${host.identity.fingerprint.slice(0, 12)})\n`);
-  // The stop is bounded (jobs.ts, stop-signals.ts); a job that ignored its signal never keeps the process alive.
-  await stopOnSignalReporting(
-    () => host.stop(),
-    line => process.stderr.write(line),
-  );
+  await reportStart(outcome.host, VERSION, line => process.stderr.write(line));
+  await stopped;
   await writer.flush();
   process.exit(0);
 }

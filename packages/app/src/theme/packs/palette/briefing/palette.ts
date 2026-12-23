@@ -11,6 +11,7 @@ export default {
     'viz-1': 'var(--tool-read)',
     'viz-4': 'var(--src-computer)',
     // Briefing: the colours of the owner's reference report (C59 O6b), measured from it: a lavender-grey page (#E9EBF4) with white cards and deep navy ink (#00081C), a bright blue for the accent (#424CEC by day, the reference's #555FFF taken down just far enough to read 4.5:1 as text on the page and on its own glows; #9AA1FF at night, the reference's #8A92FF lifted so it holds 4.5:1 on its own glows), one hot pink for the problem (#F91974 in the reference, held to #B80E55 here so it reads as text) and for the glows, and a navy ground (#0E1220) at night. The page is the reference's own: soft blue glows at the top and hot-pink glows at the foot (`--surface-mesh`, held low so every text ink keeps its contrast on the worst pixel), and the current step on the progress rail is pink. Code is a navy block in BOTH modes, as in the reference. Look only: the colours of a calm written report, no content of one.
+    veil: 'color-mix(in srgb, var(--bg) 60%, transparent)', // Paint's text veil: this palette's own Needs-you label read 4.43 on the strong grain at the default
     bg: '#e9ebf4',
     surface: '#ffffff',
     'surface-2': '#f3f5fa',
@@ -108,6 +109,7 @@ export default {
     'viz-1': 'var(--tool-read)',
     'viz-4': 'var(--src-computer)',
     'viz-5': 'color-mix(in srgb, var(--tool-bash), var(--tool-edit))',
+    veil: 'color-mix(in srgb, var(--bg) 60%, transparent)', // Paint's text veil: this palette's own Needs-you label read 4.43 on the strong grain at the default
     bg: '#0e1220',
     surface: '#161b2b',
     'surface-2': '#1c2235',

@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import should from 'should';
 import { codexTokenRefresh } from '../../../daemon/adapters/credentials/token-refresh.ts';
+import { programAbsent } from '../../../daemon/lib/shared/located-program.ts';
 
 const folders: string[] = [];
 afterEach(async () => {
@@ -44,6 +45,30 @@ describe('the Codex renewal path', () => {
     const attempt = await refresh.refresh({ kind: THIRD_HARNESS_KEY } as never, never);
 
     should(attempt).deepEqual({ outcome: 'unavailable', reason: `${THIRD_HARNESS_KEY} is not supported here` });
+  });
+
+  it('should run the Codex `prepare` found, by its path, when no PATH has it', async () => {
+    const path = (await codexOnPath('cat >/dev/null & echo "refresh_token_expired" >&2; sleep 1')).split(':')[0];
+    const refresh = codexTokenRefresh(bunSpawn({ PATH: '/usr/bin:/bin' }), clock, async () => ({
+      found: true,
+      path: `${path}/codex`,
+    }));
+
+    await refresh.prepare?.();
+    const attempt = await refresh.refresh(target, never);
+
+    should(attempt).match({ outcome: 'ran', evidence: { codes: ['refresh_token_expired'] } });
+  });
+
+  it('should start nothing when `prepare` found no Codex', async () => {
+    const refresh = codexTokenRefresh(bunSpawn({ PATH: '/usr/bin:/bin' }), clock, async () => programAbsent('Codex'));
+
+    await refresh.prepare?.();
+
+    should(await refresh.refresh(target, never)).deepEqual({
+      outcome: 'unavailable',
+      reason: 'Codex is not on this machine yet.',
+    });
   });
 
   it('should hand back the closed-set words the app-server printed, and nothing else it said', async () => {

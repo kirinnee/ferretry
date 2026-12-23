@@ -120,6 +120,7 @@ describe.skipIf(!isLinuxScript)('claude setup-token on a private pty', () => {
     let now = 0;
     const service = new TokenLoginService({
       spawn: spawnSetupToken(spawnPort(dir), rootIn(join(dir, 'creds'))),
+      locate: async () => ({ found: true, path: 'claude' }),
       putSecret: async (_name, value) => {
         puts.push(value);
       },

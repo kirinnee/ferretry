@@ -65,5 +65,4 @@ export const AntigravityCodeRequestSchema = z.strictObject({
 export type AntigravityCodeRequest = z.infer<typeof AntigravityCodeRequestSchema>;
 
 /** The sentence when this agy is not the version whose sign-in screens were read: never a guess. */
-export const ANTIGRAVITY_SCREEN_CHANGED =
-  'This Antigravity version changed its sign-in screen; sign in at a terminal: agy';
+export const ANTIGRAVITY_SCREEN_CHANGED = 'This Antigravity version changed its sign-in screen; sign in at a terminal';

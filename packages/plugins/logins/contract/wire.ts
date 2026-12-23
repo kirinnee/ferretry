@@ -1067,6 +1067,11 @@ const failureShape = {
    * without signing in again. `reason` says which places were checked and what each held.
    */
   recheck: z.literal(true).optional(),
+  /**
+   * Set when the harness's own program is not on the machine, so there was nothing to sign in with: a surface offers to
+   * install it and to look again, instead of a fresh sign-in that would end the same way.
+   */
+  missingTool: z.literal(true).optional(),
 };
 
 /**

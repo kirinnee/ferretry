@@ -20,6 +20,8 @@ import { filterLibrary, ITEM_KIND_WORDS, ITEM_KINDS, type ItemKind, type Profile
 export interface LibraryFilter {
   readonly query: string;
   readonly kind: ItemKind | 'all';
+  /** A section's own kinds: only these are offered (its Add), and the kind menu lists no others. */
+  readonly kinds?: readonly ItemKind[];
 }
 
 export const NO_FILTER: LibraryFilter = { query: '', kind: 'all' };
@@ -47,6 +49,7 @@ function FilterBar({
 }) {
   const search = useId();
   const kind = useId();
+  const kinds = filter.kinds === undefined || filter.kinds.length === 0 ? ITEM_KINDS : filter.kinds;
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
       <label htmlFor={search} className="sr-only">
@@ -63,19 +66,21 @@ function FilterBar({
         data-library-search=""
         onChange={event => onFilter({ ...filter, query: event.currentTarget.value })}
       />
-      <span className="contents" data-library-kind="">
-        <SelectBox
-          id={kind}
-          className="w-auto"
-          label="Filter by kind"
-          value={filter.kind}
-          onChange={next => onFilter({ ...filter, kind: next as LibraryFilter['kind'] })}
-          options={[
-            { value: 'all', label: 'All kinds' },
-            ...ITEM_KINDS.map(each => ({ value: each, label: ITEM_KIND_WORDS[each] })),
-          ]}
-        />
-      </span>
+      {kinds.length === 1 ? null : (
+        <span className="contents" data-library-kind="">
+          <SelectBox
+            id={kind}
+            className="w-auto"
+            label="Filter by kind"
+            value={filter.kind}
+            onChange={next => onFilter({ ...filter, kind: next as LibraryFilter['kind'] })}
+            options={[
+              { value: 'all', label: 'All kinds' },
+              ...kinds.map(each => ({ value: each, label: ITEM_KIND_WORDS[each] })),
+            ]}
+          />
+        </span>
+      )}
     </div>
   );
 }
@@ -225,7 +230,7 @@ export function LibraryPanel(
   },
 ) {
   const { items, filter, onFilter, removing, onRemoveDrop } = props;
-  const shown = filterLibrary(items, filter.query, filter.kind);
+  const shown = filterLibrary(items, filter.query, filter.kind, filter.kinds);
   return (
     <section
       aria-label="Component library"
@@ -271,7 +276,7 @@ export function AddPicker(
 ) {
   const { open, onClose, items, filter, onFilter, refusal, profileLabel } = props;
   const heading = useId();
-  const shown = filterLibrary(items, filter.query, filter.kind);
+  const shown = filterLibrary(items, filter.query, filter.kind, filter.kinds);
   return createPortal(
     <BottomSheet
       id="profile-add-picker"
