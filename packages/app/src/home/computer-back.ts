@@ -44,3 +44,13 @@ export function useComputerBack(again: (before: number) => void, now: () => numb
  */
 export const staleAfterGap = (lastReadAt: number | undefined, before: number): boolean =>
   lastReadAt === undefined || lastReadAt < before;
+
+/** How old an answer may be and still count as "now" for a place that says "nothing" (an answer older than this is read again first). */
+export const ANSWER_NOW_MS = 10_000;
+
+/**
+ * Whether an answer is of NOW: it was read well (`lastOkAt`, epoch ms; `undefined` if never) no more than {@link ANSWER_NOW_MS} before
+ * `now`. A store that outlives the page keeps its last answer; one read hours ago must not be said as sure when the person comes back.
+ */
+export const answeredNow = (lastOkAt: number | undefined, now: number): boolean =>
+  lastOkAt !== undefined && now - lastOkAt <= ANSWER_NOW_MS;

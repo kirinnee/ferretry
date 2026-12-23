@@ -11,6 +11,7 @@ import {
   openRequest,
   useAppHook,
   useNeeds,
+  useNeedsAnswers,
   useOptionalRouter,
 } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
@@ -23,6 +24,9 @@ import { useRequestCards } from './use-request-cards.ts';
 
 export const HOME_NEEDS_ID = 'asks.home-needs';
 
+/** Places that wait for what THIS one says (they draw only on a sure 0 of it), so it must not wait for them. */
+const WAITING_FOR_ASKS: readonly string[] = ['ferrets.home-parked'];
+
 export function HomeNeeds({ daemon }: { readonly daemon: string | undefined }) {
   const agendaOn = useAppHook(daemon, AGENDA_PROVIDES, AGENDA_PLUGIN) !== undefined;
   const read = useRequestCards(daemon ?? '', daemon !== undefined && !agendaOn);
@@ -30,26 +34,52 @@ export function HomeNeeds({ daemon }: { readonly daemon: string | undefined }) {
   const asked = useQuestionCount(daemon, daemon !== undefined && !agendaOn);
   const router = useOptionalRouter();
   const questions = asked.status === 'ready' ? asked.questions : 0;
-  // What the cards do not explain: asks on the owner of any other kind (a prompt a ferret stopped at, a permission) beyond the cards
-  // this page draws. When a kind could not be read its cards are unknown, so nothing is subtracted and the line below says so instead.
+  // What the other places say: one that has not answered (or is still reading) could be explaining an ask this line would repeat, and
+  // one that stands for asks says how many ("Warden's Disk is nearly full" is a task on the owner and its own line), so they are taken off.
+  const others = [...useNeedsAnswers()].filter(([id]) => id !== HOME_NEEDS_ID && !WAITING_FOR_ASKS.includes(id));
+  const othersPending = others.some(
+    ([, said]) =>
+      said === undefined || (typeof said === 'object' && said.reading === true && said.failed === undefined),
+  );
+  const standFor = others.reduce((sum, [, said]) => sum + (typeof said === 'object' ? (said.asks ?? 0) : 0), 0);
   const unchecked = read.status === 'ready' ? read.unchecked : 0;
+  const stillReadingKinds = read.status === 'ready' ? read.reading : 0;
+  // "More things wait" is said only when it is SURE: every kind of card and every other place answered (or failed), and the machine's
+  // count is today's. A kind that could not be read leaves the cards unknown, so nothing is subtracted and the note below stands.
+  const sure =
+    asked.status === 'ready' &&
+    asked.stale !== true &&
+    read.status === 'ready' &&
+    unchecked === 0 &&
+    stillReadingKinds === 0 &&
+    !othersPending;
   const unexplained =
-    asked.status === 'ready' && read.status === 'ready' && unchecked === 0
-      ? unexplainedBy(read.cards, asked.others)
+    sure && read.status === 'ready' && asked.status === 'ready'
+      ? Math.max(0, unexplainedBy(read.cards, asked.others) - standFor)
       : 0;
+  const cannotCheck = read.status === 'failed';
   const waiting = `${daemon === undefined ? '' : daemonHomeHref(daemon)}/asks`;
-  const drawn = lines.length + (questions > 0 ? 1 : 0) + (unexplained > 0 ? 1 : 0) + (unchecked > 0 ? 1 : 0);
+  const drawn =
+    lines.length +
+    (questions > 0 ? 1 : 0) +
+    (unexplained > 0 ? 1 : 0) +
+    (unchecked > 0 ? 1 : 0) +
+    (cannotCheck ? 1 : 0);
+  // A plain number says "this is all, and it is known now". Lines may stand on an older answer; the all-clear may not.
+  const notFinal = read.status === 'ready' && asked.status === 'ready' && (!sure || read.old);
   useNeeds(
     HOME_NEEDS_ID,
     agendaOn
       ? 0
-      : read.status === 'failed'
-        ? { failed: 'requests', drawn }
-        : asked.status === 'failed'
-          ? { failed: 'questions', drawn }
+      : asked.status === 'failed'
+        ? { failed: 'questions', drawn }
+        : read.status === 'failed' || unchecked > 0
+          ? { failed: 'requests', drawn }
           : read.status === 'reading' || asked.status === 'reading'
             ? undefined
-            : drawn,
+            : notFinal
+              ? { reading: true, drawn }
+              : drawn,
   );
   if (daemon === undefined || agendaOn) return null;
   return (
@@ -79,6 +109,16 @@ export function HomeNeeds({ daemon }: { readonly daemon: string | undefined }) {
           <Button onClick={() => openRequest({ daemon, ask: line.ask })}>{line.act}</Button>
         </NeedLine>
       ))}
+      {cannotCheck ? (
+        <NeedLine
+          icon={<NavIcon name="inbox" />}
+          title="Could not check your requests"
+          tone="quiet"
+          why="Something may be waiting for you. Try again."
+        >
+          <Button onClick={read.retry}>Try again</Button>
+        </NeedLine>
+      ) : null}
       {unchecked === 0 ? null : (
         <NeedLine
           icon={<NavIcon name="inbox" />}

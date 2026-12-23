@@ -3,7 +3,9 @@
  * badge already keep (`ME_QUERY`): one line per FERRET that waits (its oldest ask is the why), then the machine's own waiting
  * notices. Each group is cut at {@link HOME_NEEDS_CAP} lines and one line says how many more and opens the Agenda.
  *
- * Warden's own notices are not drawn here: Warden draws those, and a thing is said once on the page. Nor is a login that ended
+ * Warden draws its OWN lines (the machine-own notices and tasks it raises: "Disk is nearly full", held actions, flags), so those are
+ * not drawn here: a thing is said once on the page. What Warden asks about a FERRET ("Move Zoe to Claude 2?", type `permission`) is
+ * nobody's line but this one: it is an approval with its own button. Nor is a login that ended
  * (that is Logins' line), unless Logins cannot draw its own: then the notice stays. Logins' reminders are drawn: nobody else says them.
  */
 
@@ -14,8 +16,15 @@ import { needsYouFerrets } from './needs-you-rows.ts';
 /** The most lines of one group (ferrets, or the machine's notices) before one line opens the rest. */
 export const HOME_NEEDS_CAP = 4;
 
-/** The raiser whose notices Warden itself draws. */
+/** The raiser whose machine-own notices and tasks Warden itself draws. */
 export const WARDEN_RAISER = 'warden';
+
+/** Warden's approval about a ferret (it proposes to move it to another login): no panel but this draws it. */
+const isWardenApproval = (row: AskRow): boolean =>
+  row.raiser === WARDEN_RAISER && row.type === 'permission' && row.about.kind !== 'machine';
+
+/** What Warden draws itself: everything it raised except an approval about a ferret. */
+const wardenDraws = (row: AskRow): boolean => row.raiser === WARDEN_RAISER && !isWardenApproval(row);
 
 /** The raiser of a login's notices. Logins draws ONE of them itself, a login that ended ({@link isEndedLogin}). */
 export const LOGINS_RAISER = 'logins';
@@ -81,6 +90,35 @@ const ferretLines = (
       ];
 };
 
+/** Warden's approvals about ferrets that wait on the owner, newest first: one line each, with its own Answer. */
+const approvalLines = (rows: readonly AskRow[]): readonly HomeNeedLine[] => {
+  const own = rows
+    .filter(row => row.state === 'open' && row.waiting === 'owner' && isWardenApproval(row))
+    .sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
+  const shown: HomeNeedLine[] = own.slice(0, HOME_NEEDS_CAP).map(row => ({
+    key: `approval:${row.id}`,
+    tone: 'accent',
+    title: row.title,
+    why: row.summary ?? 'Warden asks for your approval.',
+    act: 'Answer',
+    to: row.about.ref === undefined ? { kind: 'agenda' } : { kind: 'ask', ferret: row.about.ref, ask: row.id },
+  }));
+  const rest = own.length - shown.length;
+  return rest <= 0
+    ? shown
+    : [
+        ...shown,
+        {
+          key: 'approvals-more',
+          tone: 'accent',
+          title: `${plural(rest, 'more approval', 'more approvals')} wait for you`,
+          why: 'Warden is asking before it moves a ferret.',
+          act: 'Open Agenda',
+          to: { kind: 'agenda' },
+        },
+      ];
+};
+
 /** The machine's own waiting notices (no ferret raised them; not Warden's), newest first. */
 const machineLines = (rows: readonly AskRow[], options: HomeNeedOptions): readonly HomeNeedLine[] => {
   const own = rows
@@ -88,7 +126,8 @@ const machineLines = (rows: readonly AskRow[], options: HomeNeedOptions): readon
       row =>
         row.from === undefined &&
         row.state === 'open' &&
-        row.raiser !== WARDEN_RAISER &&
+        !wardenDraws(row) &&
+        !isWardenApproval(row) &&
         !(options.loginsDraws && isEndedLogin(row)) &&
         (row.type === 'notice' || groupOf(row) === 'needs-you'),
     )
@@ -122,20 +161,33 @@ export const homeNeedLines = (
   rows: readonly AskRow[],
   nameOf: (ferret: string) => string | undefined,
   options: HomeNeedOptions = { loginsDraws: false },
-): readonly HomeNeedLine[] => [...ferretLines(rows, nameOf), ...machineLines(rows, options)];
+): readonly HomeNeedLine[] => [...ferretLines(rows, nameOf), ...approvalLines(rows), ...machineLines(rows, options)];
+
+/** What the panel tells the page: see {@link homeNeedsAnswer}. */
+export type HomeNeedsAnswer =
+  | undefined
+  | number
+  | { readonly failed?: string; readonly reading?: true; readonly drawn?: number };
 
 /**
- * What the panel tells the page it drew: `undefined` while nothing was read, `failed` when no live read ever came. A first page that
- * drew nothing with more pages behind it is not an all-clear: it is reading while the bounded walk (`walk`) goes on, and failed
- * when the walk ended with pages still unread (an older question may be there), never 0.
+ * What the panel tells the page it drew. A plain number means "this is all, and it is known NOW"; anything less sure says so and
+ * still counts the lines that stand (lines may stay on an old answer, the all-clear may not):
+ * - a read that FAILED (also after a good one: a change was heard and its read failed) is `{ failed, drawn }`, until a good read comes;
+ * - a first page that drew nothing with more pages behind it is reading while the bounded walk goes on, and failed when it ended with
+ *   pages still unread (an older question may be there), never 0;
+ * - lines kept from before while the list is read again from page one are `{ reading, drawn }`;
+ * - a list the store kept from an EARLIER visit (`fresh` false: its last good read is older than "now") is an old answer too: the
+ *   lines stand, and `{ reading, drawn }` is said until the read of this visit is in.
  */
 export const homeNeedsAnswer = (
   list: { readonly held: boolean; readonly failed: boolean; readonly next: string | null | undefined },
   drawn: number,
-  walk: 'idle' | 'done' = 'idle',
-): undefined | number | { readonly failed: string } => {
-  if (list.held) return list.failed ? { failed: 'questions' } : undefined;
-  if (list.next === undefined) return list.failed ? { failed: 'questions' } : undefined;
-  if (drawn > 0 || list.next === null) return drawn;
-  return walk === 'done' ? { failed: 'questions' } : undefined;
+  walk: 'idle' | 'running' | 'done' = 'idle',
+  fresh = true,
+): HomeNeedsAnswer => {
+  if (list.failed) return { failed: 'questions', drawn };
+  if (list.held || list.next === undefined) return undefined;
+  if (walk === 'running') return drawn > 0 ? { reading: true, drawn } : undefined;
+  if (drawn > 0 || list.next === null) return fresh ? drawn : { reading: true, drawn };
+  return walk === 'done' ? { failed: 'questions', drawn } : undefined;
 };

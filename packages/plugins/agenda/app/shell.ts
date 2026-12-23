@@ -31,6 +31,8 @@ export {
   useFerretWorkspace,
   useSlotHasUsablePanels,
   useSlotPanelUsable,
+  answeredNow,
+  useReturnedAt,
   useReferenceSurface,
   useProjectReferences,
   useHarnessPromptCards,
