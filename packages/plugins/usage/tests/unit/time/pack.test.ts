@@ -198,6 +198,48 @@ describe('the pack timeline', () => {
     expect(answer.lanes[2]?.depth).toBe(2);
   });
 
+  test('a stopped ferret whose cost could not be read is not kept: the number shows once it reads, and a cost that never reads is tried once a minute', async () => {
+    const { analyzer } = rig([lead, { id: 'a', parent: 'lead', born: 60, length: 300, done: 360 }]);
+    let at = T0 + 10_000_000;
+    let failing = true;
+    const tries = new Map<string, number>();
+    const pack = new TimePackAnalyzer({
+      analyzer: {
+        gated: async work => await analyzer.gated(work),
+        advance: async (ferret, budget) => await analyzer.advance(ferret, budget),
+        fileState: async (ferret, from) => await analyzer.fileState(ferret, from),
+        cost: async (ferret, budget) => {
+          tries.set(ferret, (tries.get(ferret) ?? 0) + 1);
+          return failing
+            ? { status: 'unreadable', note: undefined, fold: undefined as never }
+            : await analyzer.cost(ferret, budget);
+        },
+      },
+      get: async id =>
+        id === 'lead' ? summaryOf(lead) : summaryOf({ id: 'a', parent: 'lead', born: 60, length: 300, done: 360 }),
+      list: async () => [summaryOf(lead), summaryOf({ id: 'a', parent: 'lead', born: 60, length: 300, done: 360 })],
+      rates: async () => CATALOG,
+      nowMs: () => at,
+    });
+    const lane = async () => {
+      const answer = await pack.analyze('lead' as FerretId, all);
+      return { answer, lane: answer.lanes.find(each => each.ferret === 'a') };
+    };
+    expect((await lane()).lane?.usdMicros).toBeNull();
+    for (const step of [1_000, 30_000]) {
+      at += step;
+      const again = await lane();
+      expect(pack.whole(again.answer)).toBe(false);
+    }
+    expect(tries.get('a')).toBe(1);
+    at += 60_000;
+    await lane();
+    expect(tries.get('a')).toBe(2);
+    failing = false;
+    at += 60_000;
+    expect(typeof (await lane()).lane?.usdMicros).toBe('number');
+  });
+
   test('THE TRAP: a second request reads nothing of 40 ended helpers, and one that was resumed is read again', async () => {
     const members: Member[] = [
       { id: 'lead', born: 0, length: 5_000 },

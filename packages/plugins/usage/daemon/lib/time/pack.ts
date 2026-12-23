@@ -44,6 +44,8 @@ interface Lane {
 }
 
 const LANE_CACHE_LIMITS = { lanes: 400, bytes: 8 * 1024 * 1024 } as const;
+/** A cost that could not be read is tried again at most this often per ferret: a failed try forgets Context's fold and reads the whole transcript. */
+const COST_RETRY_MS = 60_000;
 const SPAN_BYTES = 120;
 const CELL_BYTES = 600;
 
@@ -192,6 +194,8 @@ export class TimePackAnalyzer {
   readonly #cache: LaneCache;
   /** The answers whose every lane was read to its end and priced from a cost read to its end. */
   readonly #whole = new WeakSet<TimePack>();
+  /** When each ferret's cost last failed to read (cleared by a read that worked). */
+  readonly #costFailedAt = new Map<string, number>();
   constructor(private readonly deps: TimePackDeps) {
     this.#cache = deps.cache ?? new LaneCache();
     deps.onInvalidated?.(ferret => this.#cache.delete(ferret));
@@ -361,7 +365,14 @@ export class TimePackAnalyzer {
       return { status: 'unread', live: false, lane: undefined };
     try {
       const advanced = await analyzer.advance(member.id, budget);
-      const cost = await analyzer.cost(member.id, budget);
+      const failedAt = this.#costFailedAt.get(member.id);
+      const paused = failedAt !== undefined && this.deps.nowMs() - failedAt < COST_RETRY_MS;
+      const cost = paused ? undefined : await analyzer.cost(member.id, budget);
+      const priced = cost !== undefined && cost.status !== 'unreadable';
+      if (!paused) {
+        if (priced) this.#costFailedAt.delete(member.id);
+        else this.#costFailedAt.set(member.id, this.deps.nowMs());
+      }
       if (advanced.status === 'unreadable') return { status: 'unreadable', live: false, lane: undefined };
       const live = !stopped && advanced.status === 'read';
       const fold = finishedTime(
@@ -390,13 +401,14 @@ export class TimePackAnalyzer {
         checkpoint: fold.checkpoint,
       };
       const whole = advanced.status === 'read';
-      // A finished lane is kept unless its price was cut by a limit a later request lifts: a permanent doubt is part of the lane.
-      if (stopped && whole && cost !== undefined && cost.transient !== true) this.#cache.set(member.id, key, lane);
+      // A finished lane is kept unless its price was cut by a limit a later request lifts, or was not read at all: a permanent doubt is part of the lane.
+      const settled = priced && cost.transient !== true;
+      if (stopped && whole && settled) this.#cache.set(member.id, key, lane);
       return {
         status: whole ? 'read' : 'partial',
         live,
         lane,
-        ...(whole && cost !== undefined && cost.transient !== true ? { whole: true as const } : {}),
+        ...(whole && settled ? { whole: true as const } : {}),
       };
     } catch (error) {
       if (error instanceof ApiError && error.code === 'plugin_unavailable') throw error;
