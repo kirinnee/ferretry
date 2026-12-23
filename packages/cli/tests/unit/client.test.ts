@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import { defineEvent } from '@ferretry/kernel/contract';
+import { defineEvent, PROTOCOL } from '@ferretry/kernel/contract';
 import { definePlugin, tool } from '@ferretry/kernel/manifest';
 import should from 'should';
 import { z } from 'zod';
@@ -557,6 +557,21 @@ describe('the guard keeps up with the daemon (§9.6)', () => {
         .catch((failure: unknown) => failure);
       should((fresh as Error).message).containEql('update fy or the daemon');
       should((fresh as { exitCode?: number }).exitCode).equal(1);
+    });
+
+    it('should say the machine was updated when the daemon moved to another protocol, either way, after a match', async () => {
+      for (const protocol of [PROTOCOL + 1, PROTOCOL - 1]) {
+        let inventory = healthy;
+        const { deps } = depsOf(registry, () => inventory);
+        const client = pluginClient(deps, 'board');
+        await client.call('GET /v1/cards/:id', { params: { id: 'a' } });
+        inventory = { ...healthy, protocol } as never;
+        deps.inventory.invalidate();
+        const error = await client
+          .call('GET /v1/cards/:id', { params: { id: 'b' } })
+          .catch((failure: unknown) => failure);
+        updated(error);
+      }
     });
 
     it('should not call a core piece that is turned off an update: that is not a build', async () => {
