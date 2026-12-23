@@ -3879,3 +3879,253 @@ describe('the voice stream: the time from the last word to the send is the pause
     expect(r.transcribed.at(-1)).toBeGreaterThanOrEqual(44_000);
   });
 });
+
+/**
+ * A LATE TURN IS SENT LATE, WHOLE, AND SAID OUT LOUD.
+ *
+ * The speech engine on a machine with no native library (WebAssembly) has ONE thread: a live-words decode that is running holds the
+ * pause check back. The sound is all in the buffer; only the check is late. So the turn is sent late, never lost, and never sent
+ * without its beginning. Every number here is the engine's decode time against the sound's own length ("ratio").
+ */
+describe('the voice stream: a late turn (one engine thread shared by the pause check and the decode)', () => {
+  type Clock = { after: (delay: never, fn: () => void) => () => void };
+  /** The engine's one thread: a decode of `share(ms of sound, nth decode)` ms of the stream's clock holds the pause check back too. */
+  const lane = async (
+    share: (soundMs: number, nth: number) => number,
+    record: object = chat,
+    options: { onDecode?: (soundMs: number, nth: number) => Promise<void> | undefined } = {},
+  ) => {
+    let clock: Clock | undefined;
+    let tail: Promise<unknown> = Promise.resolve();
+    let nth = 0;
+    const onThread = async <T>(ms: number, value: () => T): Promise<T> => {
+      const run = tail.then(async () => {
+        if (ms > 0) await new Promise<void>(resolve => (clock as Clock).after(ms as never, resolve));
+        return value();
+      });
+      tail = run.then(
+        () => undefined,
+        () => undefined,
+      );
+      return await run;
+    };
+    const r = await rig({
+      engine: {
+        detectSpeech: async samples => await onThread(0, () => fakeSpans(samples)),
+        transcribe: async samples => {
+          nth += 1;
+          const soundMs = Math.round(samples.length / 16);
+          const ms = Math.round(share(soundMs, nth));
+          await options.onDecode?.(soundMs, nth);
+          return await onThread(ms, () => ({ text: `heard ${soundMs}`, decodeMs: ms, realTimeFactor: 1 }));
+        },
+      },
+    });
+    clock = r.clock as unknown as Clock;
+    r.start(record);
+    await r.talk(1_500);
+    return r;
+  };
+  /** The sound each sent message was made of, in ms (the fake decode says "heard <ms>"). */
+  const soundOf = (r: Rig): number[] => r.sent.map(item => Number(/heard (\d+)$/u.exec(item.message)?.[1] ?? 0));
+  const failureCodes = (r: Rig): (string | undefined)[] =>
+    r
+      .snapshots()
+      .flatMap(item => (item.last?.outcome === 'failed' ? [item.last.code] : item.error ? [item.error.code] : []));
+  /** Speaks one sentence, then waits (in 200 ms steps) until it is sent or lost; returns how long after the last word. */
+  const sentence = async (r: Rig, ms: number): Promise<number> => {
+    await r.talk(ms, { loud: true });
+    let waited = 0;
+    while (r.sent.length === 0 && waited < 60_000 && r.snapshot().last?.outcome !== 'failed') {
+      await r.talk(200);
+      waited += 200;
+    }
+    await r.talk(3_000);
+    return waited;
+  };
+
+  for (const ratio of [0.36, 0.6, 1.0, 1.5, 2.0, 3.0]) {
+    test(`ratio ${ratio}: a 5 s sentence is sent once, whole, however late`, async () => {
+      const r = await lane(ms => ms * ratio);
+      const waited = await sentence(r, 5_000);
+      console.info(
+        `@@late ratio=${ratio} sound=${JSON.stringify(soundOf(r))} waitedMs=${waited} failures=${failureCodes(r).join()}`,
+      );
+      expect(failureCodes(r)).toEqual([]);
+      expect(r.sent).toHaveLength(1);
+      expect(soundOf(r)[0]).toBeGreaterThanOrEqual(5_000);
+    });
+  }
+
+  test('two 5 s sentences 2 s apart at ratio 1.2 are both sent, whole, in order', async () => {
+    const r = await lane(ms => ms * 1.2);
+    await r.talk(5_000, { loud: true });
+    await r.talk(2_000);
+    await r.talk(5_000, { loud: true });
+    await r.talk(40_000);
+    console.info(`@@late two sentences sound=${JSON.stringify(soundOf(r))} failures=${failureCodes(r).join()}`);
+    expect(failureCodes(r)).toEqual([]);
+    expect(r.sent).toHaveLength(2);
+    expect(soundOf(r).every(ms => ms >= 5_000)).toBe(true);
+  });
+
+  test('a 7 s sentence spoken during a 9 s final decode is sent whole, after the first', async () => {
+    const r = await lane(ms => (ms > 4_900 && ms < 6_500 ? 9_000 : 100));
+    await r.talk(5_000, { loud: true });
+    await r.talk(2_500);
+    await r.talk(7_000, { loud: true });
+    await r.talk(40_000);
+    console.info(
+      `@@late 7 s during a 9 s final sound=${JSON.stringify(soundOf(r))} failures=${failureCodes(r).join()}`,
+    );
+    expect(failureCodes(r)).toEqual([]);
+    expect(r.sent).toHaveLength(2);
+    expect(soundOf(r)[1]).toBeGreaterThanOrEqual(7_000);
+  });
+
+  test('an engine stuck 25 s inside a 30 s sentence sends nothing of it, says engine_behind, and the next sentence is whole', async () => {
+    const r = await lane((_ms, nth) => (nth === 2 ? 25_000 : 100));
+    await r.talk(30_000, { loud: true });
+    await r.talk(10_000);
+    console.info(`@@late stuck 25 s sound=${JSON.stringify(soundOf(r))} failures=${failureCodes(r).join()}`);
+    expect(r.sent).toEqual([]); // not even the end of the sentence, which is a sentence without its beginning
+    expect(failureCodes(r)).toContain('engine_behind');
+    await r.talk(3_000, { loud: true });
+    await r.talk(8_000);
+    expect(r.sent).toHaveLength(1);
+    expect(soundOf(r)[0]).toBeGreaterThanOrEqual(3_000);
+    expect(soundOf(r)[0]).toBeLessThan(4_500);
+  });
+
+  test('more than 20 s of only silence waiting is not a lost turn: it is nothing, and the next sentence is whole', async () => {
+    let hold: (() => void) | undefined;
+    let armed = false;
+    let clock: Clock | undefined;
+    const r = await rig({
+      engine: {
+        detectSpeech: async samples => {
+          if (armed) {
+            armed = false;
+            await new Promise<void>(resolve => {
+              hold = resolve;
+            });
+          }
+          return fakeSpans(samples);
+        },
+      },
+    });
+    clock = r.clock as unknown as Clock;
+    void clock;
+    r.start(chat);
+    await r.talk(1_500);
+    armed = true;
+    await r.talk(25_000); // the pause check is held 25 s while only quiet arrives
+    hold?.();
+    await r.talk(2_000);
+    expect(failureCodes(r)).toEqual([]);
+    expect(r.snapshot().turn).toBe(0);
+    await r.talk(3_000, { loud: true });
+    await r.talk(4_000);
+    expect(r.sent).toHaveLength(1);
+  });
+
+  test('a person who goes on speaking while the check is late: no pause between = ONE message, a pause between = two, in order', async () => {
+    const r = await lane(ms => ms * 1.5);
+    await r.talk(4_000, { loud: true });
+    await r.talk(300); // under the 0.5 s a Quick pause needs? it is a pause only if it reaches 0.5 s
+    await r.talk(4_000, { loud: true });
+    await r.talk(40_000);
+    expect(failureCodes(r)).toEqual([]);
+    expect(r.sent).toHaveLength(1);
+    expect(soundOf(r)[0]).toBeGreaterThanOrEqual(8_000);
+  });
+
+  test('muting while the check is late: what was said before the mute is still sent, late', async () => {
+    const r = await lane(ms => ms * 1.5);
+    await r.talk(5_000, { loud: true });
+    await r.talk(40, { control: 'muted' });
+    await r.talk(30_000, { control: 'muted' });
+    expect(failureCodes(r)).toEqual([]);
+    expect(r.sent).toHaveLength(1);
+    expect(soundOf(r)[0]).toBeGreaterThanOrEqual(5_000);
+  });
+
+  test('ending the call while the check is late: nothing is sent, and the page was told it was behind', async () => {
+    const r = await lane(ms => ms * 1.5, { ...chat, behind: 1 });
+    await r.talk(5_000, { loud: true });
+    await r.talk(1_000);
+    expect(r.snapshots().some(item => item.behind === true)).toBe(true);
+    await r.talk(40, { control: 'end' });
+    await r.talk(30_000);
+    expect(r.sent).toEqual([]);
+    expect(r.closes.length).toBeGreaterThan(0);
+  });
+
+  test('a FINAL decode that fails keeps the sound that came after it: that is a new sentence, and it is sent whole', async () => {
+    // The first sentence's final decode (5.6 s of sound) never answers; the second sentence (3 s) is said while it hangs.
+    const r = await lane(ms => (ms >= 5_000 ? 10 * 60_000 : 50));
+    await r.talk(5_000, { loud: true });
+    await r.talk(1_500);
+    await r.talk(3_000, { loud: true });
+    await r.talk(35_000);
+    expect(failureCodes(r)).toContain('engine_timeout');
+    expect(r.sent).toHaveLength(1);
+    expect(soundOf(r)[0]).toBeGreaterThanOrEqual(3_000);
+    expect(soundOf(r)[0]).toBeLessThan(4_500);
+  });
+
+  test('a mute clears the skip: the first sentence after unmuting is NOT skipped', async () => {
+    const r = await lane((_ms, nth) => (nth === 2 ? 25_000 : 100));
+    await r.talk(24_000, { loud: true }); // the turn is given up at 20 s of sound waiting; the rest of the sentence is skipped
+    await r.talk(80, { control: 'muted' });
+    await r.talk(2_000, { control: 'muted' });
+    await r.talk(80, { control: 'unmuted' });
+    await r.talk(3_000, { loud: true });
+    await r.talk(30_000);
+    expect(failureCodes(r)).toContain('engine_behind');
+    expect(r.sent).toHaveLength(1);
+    expect(soundOf(r)[0]).toBeGreaterThanOrEqual(3_000);
+    expect(soundOf(r)[0]).toBeLessThan(4_500);
+  });
+
+  test('sound that would overflow the cap fails the turn: it is never sent with a hole', async () => {
+    let calls = 0;
+    let release: (() => void) | undefined;
+    const r = await rig({
+      engine: {
+        detectSpeech: async samples => {
+          calls += 1;
+          if (calls === 1 || calls === 2) return fakeSpans(samples);
+          await new Promise<void>(resolve => {
+            release ??= resolve;
+          });
+          return fakeSpans(samples);
+        },
+      },
+    });
+    r.start(chat);
+    await r.talk(1_500);
+    for (let at = 0; at < 150_000; at += 200) await r.talk(200, { loud: true });
+    release?.();
+    await r.talk(5_000);
+    expect(r.sent).toEqual([]);
+    expect(failureCodes(r)).toContain('engine_behind');
+  }, 60_000);
+
+  test('`behind` goes only to a page that asked for it in its start record, and clears once the turn is sent', async () => {
+    const asked = await lane(ms => ms * 1.5, { ...chat, behind: 1 });
+    await sentence(asked, 5_000);
+    expect(asked.snapshots().some(item => item.behind === true)).toBe(true);
+    expect(asked.snapshot().behind).toBeUndefined();
+    const silent = await lane(ms => ms * 1.5);
+    await sentence(silent, 5_000);
+    expect(silent.snapshots().every(item => !('behind' in item))).toBe(true);
+  });
+
+  test('`behind` is not said for a turn that is merely being decoded in time', async () => {
+    const r = await lane(ms => ms * 0.2, { ...chat, behind: 1 });
+    await sentence(r, 5_000);
+    expect(r.sent).toHaveLength(1);
+    expect(r.snapshots().some(item => item.behind === true)).toBe(false);
+  });
+});
