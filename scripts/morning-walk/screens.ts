@@ -4983,6 +4983,156 @@ async function s39(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S40 TRAIN B V6: the product's own notice words (sky's dump of what the raisers say), drawn in the Agenda Inbox: lists at 390, 1280, dark, and five opened ones ──
+async function s40(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S40',
+    'TRAIN B V6: the notices of the raisers (made-up values from their own tests) raised through the agenda, the lists and five opened ones at 390, 1280 and dark',
+    async api => {
+      api.seen(STAND_IN);
+      api.seen(
+        "HOW: each notice below was raised through `fy agenda add` with the words of the daemon raiser from sky's dump of the raisers' own tests; the daemon raiser path itself is NOT exercised here",
+      );
+      const sha = (process.env.MW_SHA10 ?? 'unknownsha').slice(0, 10);
+      const dir = join(process.env.MW_OUT ?? '.', 'pictures');
+      mkdirSync(dir, { recursive: true });
+      const { m } = w;
+      if (!(await pack(rig, w)) || w.helperA === undefined) {
+        api.notSeen('NOT TESTED: no ferret to ask from');
+        return;
+      }
+      const helperA = w.helperA;
+      const file = process.env.MW_NOTICES ?? '';
+      let rows: Record<string, unknown>[] = [];
+      try {
+        const parsed = JSON.parse(readFileSync(file, 'utf8')) as unknown;
+        rows = (Array.isArray(parsed) ? parsed : ((parsed as { raises?: unknown[] }).raises ?? [])) as Record<
+          string,
+          unknown
+        >[];
+      } catch (error) {
+        api.notSeen(`NOT TESTED: the notice words could not be read (${String(error).slice(0, 100)})`);
+        return;
+      }
+      const text = (v: unknown): string => (typeof v === 'string' ? v : '');
+      // one per raiser, at most twenty
+      const seenRaisers = new Set<string>();
+      const picked: Record<string, unknown>[] = [];
+      for (const r of rows) {
+        const key = text(r.raiser) + '|' + text(r.type);
+        if (seenRaisers.has(key)) continue;
+        seenRaisers.add(key);
+        picked.push(r);
+        if (picked.length >= 20) break;
+      }
+      api.seen(`notice words read: ${String(rows.length)} raises, ${String(picked.length)} distinct raisers used`);
+      let n = 0;
+      const sheet: string[] = [];
+      for (const r of picked) {
+        n += 1;
+        const title = (text(r.title) || `Notice ${String(n)}`).slice(0, 120);
+        const why = text(r.why) || text(r.summary) || title;
+        const options = Array.isArray(r.options)
+          ? (r.options as unknown[])
+              .map(o => (typeof o === 'string' ? o : text((o as { label?: unknown }).label)))
+              .filter(Boolean)
+          : [];
+        const args = [
+          'agenda',
+          'add',
+          '--title',
+          title,
+          '--ask',
+          (text(r.summary) || title).slice(0, 200),
+          '--premise',
+          why.split('\n')[0]?.slice(0, 300) ?? title,
+          '--context',
+          (text(r.context) || why).split('\n')[0]?.slice(0, 300) ?? title,
+          ...(text(r.howToResolve) !== '' ? ['--resolve', text(r.howToResolve).slice(0, 300)] : []),
+          ...(options.length >= 2
+            ? ['--kind', 'choice', ...options.slice(0, 4).flatMap(o => ['-o', o.slice(0, 60)])]
+            : ['--kind', 'info']),
+          '--session',
+          helperA,
+        ];
+        const res = await rig.fy(m, args);
+        sheet.push(
+          `${String(n)}. raiser ${text(r.raiser)} (${text(r.type)}): exit ${String(res.code)} "${title.slice(0, 70)}" ${res.code === 0 ? '' : flat(res.out + res.err).slice(0, 100)}`,
+        );
+      }
+      api.seen(`raised: ${sheet.join(' || ').slice(0, 1800)}`);
+      await sleep(6000);
+      for (const look of [null, LOOKS[0]] as const) {
+        const dark = look !== null;
+        for (const p of [w.phone, w.desk]) {
+          const wd = p.tag.includes('1280') ? '1280' : '390';
+          await setLook(p, look);
+          const snap = async (scene: string): Promise<void> => {
+            const f = join(dir, `${sha}-V6-${scene}-${wd}${dark ? '-dark' : ''}.jpg`);
+            await p.page.screenshot({ path: f, type: 'jpeg', quality: 90 }).catch(() => undefined);
+            rig.log(`picture ${f}`);
+            api.picture(f);
+          };
+          for (const filter of ['Needs an answer', 'Updates']) {
+            await go(p, m, 'agenda', 4500);
+            await p.page
+              .getByText(/^Inbox/u)
+              .first()
+              .click({ timeout: 2500 })
+              .catch(() => undefined);
+            await sleep(900);
+            await p.page
+              .getByText(new RegExp(`^${filter}`, 'u'))
+              .first()
+              .click({ timeout: 2500 })
+              .catch(() => undefined);
+            await sleep(1200);
+            const tag = filter === 'Updates' ? 'updates' : 'needs';
+            await snap(`list-${tag}`);
+            // scroll the list down in two steps for the rest of the rows
+            for (const step of [1, 2]) {
+              await p.page.mouse.move(200, 500);
+              await p.page.mouse.wheel(0, 700);
+              await sleep(700);
+              await snap(`list-${tag}-more${String(step)}`);
+            }
+          }
+          // five opened ones: the 1st, 5th, 9th, 13th, 17th of the picked titles
+          let opened = 0;
+          for (const r of picked.filter((_, i) => i % 4 === 0).slice(0, 5)) {
+            const title = (text(r.title) || '').slice(0, 120);
+            if (title === '') continue;
+            await go(p, m, 'agenda', 4000);
+            await p.page
+              .getByText(/^Inbox/u)
+              .first()
+              .click({ timeout: 2500 })
+              .catch(() => undefined);
+            await sleep(900);
+            for (const filter of ['Updates', 'Needs an answer']) {
+              await p.page
+                .getByText(new RegExp(`^${filter}`, 'u'))
+                .first()
+                .click({ timeout: 2500 })
+                .catch(() => undefined);
+              await sleep(900);
+              const row = p.page.getByText(title, { exact: true }).first();
+              if ((await row.count().catch(() => 0)) > 0) {
+                await row.click({ timeout: 3000 }).catch(() => undefined);
+                await sleep(2200);
+                opened += 1;
+                await snap(`open-${String(opened)}`);
+                break;
+              }
+            }
+          }
+          api.seen(`[${p.tag}] ${dark ? 'dark' : 'light'}: opened ${String(opened)} notices`);
+        }
+      }
+    },
+  );
+}
+
 async function s27(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S27',
@@ -5402,6 +5552,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S37')) await s37(rig, w);
     if (only?.includes('S38')) await s38(rig, w);
     if (only?.includes('S39')) await s39(rig, w);
+    if (only?.includes('S40')) await s40(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
     if (only?.includes('S33')) await s33(rig, w);
@@ -5436,6 +5587,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S37')) await s37(rig, w);
     if (only?.includes('S38')) await s38(rig, w);
     if (only?.includes('S39')) await s39(rig, w);
+    if (only?.includes('S40')) await s40(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
     if (only?.includes('S33')) await s33(rig, w);
