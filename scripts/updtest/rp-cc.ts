@@ -624,6 +624,9 @@ if (ROWS.includes('d3')) {
   writeFileSync(join(flakeDir, 'flake.nix'), 'import-free: ');
   writeFileSync(join(flakeDir, 'flake.nix'), '{\n  inputs.nixpkgs.url = "' + NP + '";\n  outputs = { self, nixpkgs }: let pkgs = nixpkgs.legacyPackages.x86_64-linux; in { devShells.x86_64-linux.default = pkgs.mkShell { packages = [ pkgs.hello ]; }; };\n}\n');
   for (const g of [['init', '-q', '.'], ['add', '.'], ['-c', 'user.email=ut@example.test', '-c', 'user.name=ut', 'commit', '-q', '-m', 'init']]) Bun.spawnSync(['git', ...g], { cwd: flakeDir, stdout: 'ignore', stderr: 'ignore' });
+  const lk = Bun.spawnSync(['nix', '--extra-experimental-features', 'nix-command flakes', 'flake', 'lock'], { cwd: flakeDir, stdout: 'pipe', stderr: 'pipe' });
+  out('  nix flake lock in the made-up flake -> ' + lk.exitCode + ' ' + (lk.stdout.toString() + lk.stderr.toString()).replace(/\s+/g, ' ').slice(0, 120));
+  for (const g of [['add', '.'], ['-c', 'user.email=ut@example.test', '-c', 'user.name=ut', 'commit', '-q', '-m', 'lock']]) Bun.spawnSync(['git', ...g], { cwd: flakeDir, stdout: 'ignore', stderr: 'ignore' });
   const add = fy(TREE, ['shell', 'add', 'proj', '--flake', 'git+file://' + flakeDir, '--floating', '--yes']);
   out('  fy shell add proj --flake path:<made-up flake with hello> --floating -> ' + add.code + ' ' + (add.out + add.err).replace(/\s+/g, ' ').slice(0, 200));
   const bld = fy(TREE, ['shell', 'build', 'proj']);
