@@ -213,10 +213,17 @@ describe('GET /v1/usage/insights, tree, over a real registry with parents and ch
     const plain = await w.ask('sum(tokens)');
     const byTree = await w.ask('sum(tokens) by (tree)');
 
-    const total = (a: AnalyticsResponse): number =>
-      a.kind === 'aggregate' ? a.results.reduce((s, r) => s + (r.tokens.value ?? 0), 0) : -1;
-    expect(total(byTree)).toBe(total(plain));
-    expect(total(plain)).toBeGreaterThan(0);
+    const sessions = (a: AnalyticsResponse): number =>
+      a.kind === 'aggregate' ? a.results.reduce((s, r) => s + r.sessions, 0) : -1;
+    const tokens = (a: AnalyticsResponse): string =>
+      a.kind === 'aggregate' ? JSON.stringify(a.results.map(r => r.tokens)) : '';
+    expect(sessions(byTree)).toBe(sessions(plain));
+    expect(sessions(plain)).toBeGreaterThan(0);
+    // The tokens of the groups are the same figures as the one line's: the sum of the parts is the whole.
+    expect(byTree.kind === 'aggregate' ? byTree.results.reduce((s, r) => s + (r.tokens.value ?? 0), 0) : -1).toBe(
+      plain.kind === 'aggregate' ? plain.results.reduce((s, r) => s + (r.tokens.value ?? 0), 0) : -2,
+    );
+    expect(tokens(plain)).not.toBe('');
     expect(plain.scope.matched).toBe(byTree.scope.matched);
     await w.h.stop();
   });

@@ -392,6 +392,7 @@ export function AnalyticsOverviewPage({
             overview={overview}
             bucketing={bucketing}
             machines={machines.length}
+            names={ferretNames(costs)}
             commands={
               requestCommands === undefined ? undefined : (
                 <CommandInsightsSection
@@ -522,11 +523,14 @@ function OverviewSections({
   overview,
   bucketing,
   machines,
+  names,
   commands,
 }: {
   readonly overview: AnalyticsOverview;
   readonly bucketing: AnalyticsBucketing;
   readonly machines: number;
+  /** Names of the ferrets running now, by id (from the running list the page already read). */
+  readonly names: ReadonlyMap<string, string>;
   readonly commands: ReactNode;
 }) {
   const [metric, setMetric] = useState<OverviewMetric>('cost');
@@ -632,7 +636,7 @@ function OverviewSections({
         </Fold>
       )}
 
-      <TopSessions sessions={overview.topSessions} machines={machines} names={ferretNames(costs)} />
+      <TopSessions sessions={overview.topSessions} machines={machines} names={names} />
     </FoldPage>
   );
 }
