@@ -15,7 +15,7 @@ test('a generic answer to a repository-files approval is refused and the ask sta
   try {
     const raise = async (kind: 'permission' | 'task', key: string) =>
       await asks.raise(
-        { kind, title: key, why: 'It waits.', about: { kind: 'machine' }, raisedBy: 'daemon' },
+        { kind, title: 'A project waits', why: 'It waits.', about: { kind: 'machine' }, raisedBy: 'daemon' },
         { requestId: key, raiseKey: key as never },
       );
     const files = await raise('permission', 'mcp.repo-files:0123456789abcdef01234567');
