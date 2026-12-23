@@ -21,5 +21,5 @@ compile() { # <key> -> prints the cbin folder
 }
 export UT_CBIN_OLD=$(compile "$OLD") UT_CBIN_NEW=$(compile "$NEW")
 echo "##### SWAP $NAME old=$OLD $(git -C $UT_TREES/wt-$OLD rev-parse HEAD) new=$NEW $(git -C $UT_TREES/wt-$NEW rev-parse HEAD) sh=$UT_SH (compiled)"
-cd "$UT_TREES/wt-$NEW" && direnv exec . bun "$HERE/swap.ts" "$OLD" "$NEW" 2>&1 | grep -av '^direnv' | cut -c1-600
+cd "$UT_TREES/wt-${UT_RUNIN:-$NEW}" && direnv exec . bun "$HERE/${UT_SCRIPT:-swap.ts}" "$OLD" "$NEW" 2>&1 | grep -av '^direnv' | cut -c1-600
 echo "exit ${PIPESTATUS[0]}"

@@ -1,0 +1,167 @@
+/**
+ * page.ts <oldTree> <newTree> — a PAGE OF THE OLD BUILD KEPT OPEN ACROSS THE UPDATE (lizzette's check for the final update test).
+ * The OLD build's real app is built (`site.ts` of the OLD tree, signed with a throwaway key), served, and opened in headless Chrome; the page is
+ * paired with the OLD daemon (this world's home, port UT_PORT) and shows lists and a ferret chat. Then the OLD daemon is stopped and the NEW one started
+ * on the SAME folder and port, and the page is NOT reloaded: what it shows (screen text, screenshots) is written down at once, after 15 s, after 60 s,
+ * after a click inside the page (SPA navigation) and after a new message typed in the chat; then the page is reloaded and read again.
+ * Needs UT_CBIN_OLD / UT_CBIN_NEW (compiled fy/fyd of both builds), run from the OLD tree (cwd) so its app builds.
+ */
+import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { chromium } from 'playwright-core';
+import { BIN, HOME, PORT, PROJ, call, fy, prepWorld, say, sleep, startDaemon, stopDaemon, TREES } from './lib.ts';
+
+const OLD = process.argv[2] ?? '';
+const NEW = process.argv[3] ?? '';
+const cbOld = process.env.UT_CBIN_OLD as string;
+const cbNew = process.env.UT_CBIN_NEW as string;
+const out = join(process.env.UT_ROOT ?? '/tmp', 'shots');
+mkdirSync(out, { recursive: true });
+const ccBin = process.env.UT_CC_BIN ?? '/home/kirin/updtest/cc/node_modules/.bin/claude';
+const REPLY = 'SYNTHETIC-REPLY-PAGE';
+
+// ── a made-up /v1/messages server so one ferret has a real conversation to show
+const model = Bun.serve({
+  hostname: '127.0.0.1', port: 0,
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (request.method === 'GET') return Response.json({ data: [], has_more: false });
+    const text = await request.text();
+    if (url.pathname.endsWith('/count_tokens')) return Response.json({ input_tokens: 10 });
+    const body = (() => { try { return JSON.parse(text) as { stream?: boolean; model?: string }; } catch { return {}; } })() as { stream?: boolean; model?: string };
+    const message = { id: 'msg_page', type: 'message', role: 'assistant', model: body.model ?? 'fake', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 5 } };
+    if (body.stream !== true) return Response.json({ ...message, content: [{ type: 'text', text: REPLY }], stop_reason: 'end_turn' });
+    const ev: [string, unknown][] = [
+      ['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }],
+      ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }],
+      ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: REPLY } }],
+      ['content_block_stop', { type: 'content_block_stop', index: 0 }],
+      ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 5 } }],
+      ['message_stop', { type: 'message_stop' }],
+    ];
+    return new Response(ev.map(([n, d]) => `event: ${n}\ndata: ${JSON.stringify(d)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } });
+  },
+});
+
+prepWorld();
+rmSync(join(BIN, 'claude'), { force: true });
+symlinkSync(ccBin, join(BIN, 'claude'));
+chmodSync(join(BIN, 'claude'), 0o755);
+rmSync(join(BIN, 'fy'), { force: true });
+symlinkSync(join(cbNew, 'fy'), join(BIN, 'fy'));
+
+// ── the OLD build's app
+process.env.UT_CBIN = cbOld;
+const oldRoot = TREES[OLD] as string;
+say('building the OLD build\'s app (vite) …');
+const siteMod = (await import(join(oldRoot, 'packages/app/tests/realworld/bad-network/site.ts'))) as { buildSite: (relay?: string) => Promise<{ files: ReadonlyMap<string, Uint8Array>; work: string }>; serveSite: (f: ReadonlyMap<string, Uint8Array>) => { port: number; stop: () => Promise<void> } };
+const built = await siteMod.buildSite('off');
+const site = siteMod.serveSite(built.files);
+const siteOrigin = `http://127.0.0.1:${site.port}`;
+say(`OLD app served at ${siteOrigin}`);
+
+const up = await startDaemon('page-old', OLD);
+if (!up.ready) { say(`OLD DAEMON DID NOT START: ${up.log}`); process.exit(2); }
+const daemonOrigin = `http://127.0.0.1:${PORT}`;
+await call('PATCH', '/v1/security', { unlockOnOpen: false });
+// a login + a ferret with a real conversation + an agenda item
+fy(OLD, ['secret', 'set', 'PAGE_KEY'], `sk-made-up-${crypto.randomUUID()}`);
+fy(OLD, ['login', 'add', 'claude-code', '--id', 'page-env', '--no-sign-in', '--yes', '--env', 'ANTHROPIC_AUTH_TOKEN=${secret:PAGE_KEY}', '--env', `ANTHROPIC_BASE_URL=http://127.0.0.1:${model.port}`]);
+const started = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: 'page-env', mode: 'auto', name: 'PageFerret', prompt: 'hi from the page test' });
+const ferretId = String(started.json?.id ?? '');
+say(`ferret ${ferretId} start HTTP ${started.status}`);
+const ag = fy(OLD, ['agenda', 'add', 'PAGE-TEST-AGENDA-ITEM: please read this', '--yes']);
+say(`agenda add -> ${ag.code} ${(ag.out + ag.err).slice(0, 120)}`);
+await sleep(8000);
+
+// ── pair a phone-sized page with the OLD daemon
+const identity = JSON.parse((await call('GET', '/v1/pair/identity')).text) as { daemonId: string };
+const minted = await call('POST', '/v1/pair/code', {});
+const body = JSON.parse(minted.text) as { code: string; pairUrl?: string };
+const frag = new URL(body.pairUrl as string).hash.slice(1);
+const fp = new Map(frag.split(';').slice(1).map(p => [p.slice(0, p.indexOf('=')), p.slice(p.indexOf('=') + 1)])).get('fp') ?? '';
+const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true });
+const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, serviceWorkers: 'allow' });
+const page = await context.newPage();
+const logs: string[] = [];
+page.on('console', m => { if (['error', 'warning'].includes(m.type())) logs.push(`[${m.type()}] ${m.text().slice(0, 220)}`); });
+page.on('pageerror', e => logs.push(`[pageerror] ${String(e).slice(0, 220)}`));
+const text = async (): Promise<string> => (await Promise.race([page.evaluate(() => (document.body?.innerText ?? '').replace(/\s+/g, ' ').trim()).catch(() => 'the page could not be read'), sleep(4000).then(() => 'the page did not answer')])).slice(0, 700) || 'a blank page';
+const shot = async (name: string): Promise<void> => { await page.screenshot({ path: join(out, `${name}.png`) }).catch(() => undefined); };
+await page.goto(`${siteOrigin}/pair`);
+await page.evaluate(f => { window.location.hash = f; }, `v1;url=${encodeURIComponent(daemonOrigin)};code=${body.code};fp=${fp}`);
+await page.getByRole('button', { name: 'Connect' }).click();
+const offer = page.locator('[data-first-passkey-offer]');
+await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 });
+if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).click({ timeout: 10_000 });
+await page.locator('[data-paired-toast]').waitFor({ timeout: 60_000 });
+await page.getByRole('button', { name: 'Not now' }).first().click({ timeout: 3000 }).catch(() => undefined);
+say(`paired; url ${page.url().replace(/#.*/, '')}`);
+const base = `${siteOrigin}/d/${encodeURIComponent(identity.daemonId)}`;
+await page.goto(`${base}/agenda`);
+await sleep(6000);
+console.log(`\n== BEFORE the update (page of the OLD build, OLD daemon)\n  agenda page says: ${await text()}`);
+await shot('1-before-agenda');
+await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active != null, null, { timeout: 120_000, polling: 500 }).catch(() => undefined);
+const links = await page.evaluate(() => [...document.querySelectorAll('a[href]')].map(a => (a as HTMLAnchorElement).getAttribute('href')).filter(h => h && h.startsWith('/d/')).slice(0, 25));
+console.log(`  links on the page: ${links.join(' ')}`);
+const chatHref = `${base}/ferrets/${ferretId}`;
+await page.goto(chatHref).catch(() => undefined);
+await sleep(6000);
+console.log(`  ferret chat page (${chatHref.replace(siteOrigin, '')}) says: ${await text()}`);
+await shot('2-before-chat');
+
+// ── the update: OLD daemon stopped, NEW started on the same folder and port; the page is NOT reloaded
+console.log('\n== THE UPDATE: the OLD daemon is stopped and the NEW one started on the same folder and port; the page is not reloaded');
+const stopped = await stopDaemon('SIGTERM');
+const tStop = Date.now();
+await sleep(5000);
+console.log(`  5 s after the old daemon stopped (no daemon running), the page says: ${await text()}`);
+await shot('3-daemon-down');
+process.env.UT_CBIN = cbNew;
+const upNew = await startDaemon('page-new', NEW);
+console.log(`  new daemon ready: ${upNew.ready} after ${upNew.ms} ms (old stopped in ${stopped.ms} ms)`);
+for (const wait of [5, 15, 60]) {
+  await sleep(wait === 5 ? 5000 : wait === 15 ? 10_000 : 45_000);
+  console.log(`  ${Math.round((Date.now() - tStop) / 1000)} s after the old daemon stopped, the chat page says: ${await text()}`);
+  await shot(`4-after-${wait}s-chat`);
+}
+// a click inside the page (SPA navigation), no reload
+const nav = await page.evaluate(() => { const a = [...document.querySelectorAll('a[href^="/d/"]')].find(x => /agenda/i.test((x as HTMLAnchorElement).getAttribute('href') ?? '')) as HTMLAnchorElement | undefined; if (a) { a.click(); return a.getAttribute('href'); } return null; });
+await sleep(5000);
+console.log(`  clicked in-page link ${nav}: the page says: ${await text()}`);
+await shot('5-after-click-agenda');
+// a new message typed in the chat
+await page.evaluate(() => { history.back(); });
+await sleep(4000);
+const box = page.locator('textarea, [contenteditable="true"], input[type="text"]').first();
+const typed = await box.count() > 0;
+if (typed) {
+  await box.click().catch(() => undefined);
+  await page.keyboard.type('NEW-MESSAGE-AFTER-UPDATE please answer');
+  await page.keyboard.press('Enter');
+}
+await sleep(12_000);
+console.log(`  typed a new message in the chat (composer found: ${typed}), 12 s later the page says: ${await text()}`);
+await shot('6-after-new-message');
+const seenByModel = await call('GET', `/v1/ferrets/${ferretId}`);
+console.log(`  daemon says the ferret is: ${String(seenByModel.json?.state)}`);
+const tr = fy(NEW, ['transcript', ferretId, '--json', '--limit', '50']).out;
+console.log(`  the new message reached the ferret's transcript: ${tr.includes('NEW-MESSAGE-AFTER-UPDATE')}`);
+
+// ── after a reload
+await page.reload().catch(() => undefined);
+await sleep(8000);
+console.log(`\n== AFTER a reload (page now served by the app the service worker holds)\n  chat page says: ${await text()}`);
+await shot('7-after-reload-chat');
+await page.goto(`${base}/agenda`).catch(() => undefined);
+await sleep(6000);
+console.log(`  agenda page says: ${await text()}`);
+await shot('8-after-reload-agenda');
+console.log(`\npage console problems (${logs.length}): ${logs.slice(0, 12).join(' | ')}`);
+console.log(`screenshots in ${out}`);
+await browser.close();
+await stopDaemon('SIGTERM');
+await site.stop();
+model.stop(true);
+process.exit(0);
