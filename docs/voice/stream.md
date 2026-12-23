@@ -94,9 +94,14 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
   read, and a sentence was sent with wrong words and logged as `sent`. The worklet copies the microphone off the main thread in the same 2048-sample blocks and
   posts each with the audio time at which it ended, so a block that comes late is whole, and is judged by when it was CAPTURED: sound captured while muted
   (or before the Mute, or just after the Unmute) goes out as zeros however late the block arrives; a block captured while the page's own voice spoke
-  (local only) is never sent live; a late block is never marked heard (the echo guard's answer belongs to the moment); the echo canceller places a block by its own time;
-  a block older than 5 s is dropped and treated like a pause. Today's reader stays in the code and is used for the rest of the call when there is no `audioWorklet`,
-  loading the script fails, or no block has come a second after the start while the audio context runs (one line on the page's console names the reader and why).
+  (local only) is never sent live (nor is a unit that holds any of its sound: the first unit after local only ended, when sound of it still waits in the page's queue, is local too; the exception is a barge-in, a `release`, whose last 600 ms and any block of it still on its way go out in order after the kept units); a late block is never marked heard (the echo guard's answer belongs to the moment); the echo canceller places a block by its own time;
+  a block older than 5 s is dropped and treated like a pause. **One limit for a hung page or a held encoder:** the worklet posts at most 8 blocks beyond what the page says it
+  has taken (`{ taken }`, sent after each) and keeps only the newest 5 s of the rest; a page that comes back after 30 s is given the few blocks it was owed (too old, dropped)
+  and then the last 5 s, in order, nothing between (a gap between two blocks is a hole, never joined), and nothing older than 5 s is ever sent. Units waiting for the encoder are
+  bounded the same way: past 125 (5 s) the oldest are dropped and the newest 25 stay, in order. **Memory, whatever the length of the hang:** about 0.33 MB waiting in the worklet
+  (40 blocks of 8 KB), 0.07 MB posted (8 blocks), and at most about 0.3 MB of units waiting for the encoder: under 0.8 MB. Today's reader stays in the code and is used for the rest of
+  the call when there is no `audioWorklet`, loading the script takes more than 2 s or fails (a script that comes later is ignored), or no block has come a second after the context
+  ran (one line on the page's console names the reader and why). Only voice mode's own microphone reads with a worklet; the talk test in Settings and dictation read as they always did.
   Every browser on an iPhone or iPad (Safari inside), desktop Safari and Firefox keep today's reader. One constant (`MIC_READER`) chooses the reader;
   `localStorage['fy-voice-reader'] = 'script' | 'worklet'` switches one browser without a new version. The script is allowed through the `fy-worker` Trusted
   Types policy as exactly `/assets/mic-worklet-<hash>.js` (and its dev address).

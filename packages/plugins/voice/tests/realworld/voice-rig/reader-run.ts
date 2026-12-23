@@ -98,10 +98,12 @@ export async function main(): Promise<void> {
   const results: Record<string, Record<string, Try[]>> = {};
   try {
     const onlyRow = process.env.FY_VOICE_RIG_ROW;
+    /** `FY_VOICE_RIG_BROKEN=1`: the worklet's address is one the server does not have; only the worklet reader is run (it must fall back and the words stay right). */
+    const broken = process.env.FY_VOICE_RIG_BROKEN === '1';
     for (const row of ROWS) {
       if (onlyRow !== undefined && !row.name.startsWith(onlyRow)) continue;
       results[row.name] = {};
-      for (const reader of ['script', 'worklet'] as const) {
+      for (const reader of broken ? (['worklet'] as const) : (['script', 'worklet'] as const)) {
         const list: Try[] = [];
         results[row.name]![reader] = list;
         for (let n = 1; n <= tries; n += 1) {
@@ -122,6 +124,7 @@ export async function main(): Promise<void> {
               wavPath: await writeMic(work, wav),
               seconds: 13,
               reader,
+              ...(broken ? { brokenWorklet: true } : {}),
               ...(cpuSlowdown === undefined ? {} : { cpuSlowdown }),
               ...(row.hold === undefined ? {} : { hold: row.hold }),
               onMicOpen: () => undefined,

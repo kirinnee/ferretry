@@ -10,7 +10,10 @@ interface Posted {
   readonly end: number;
 }
 
-type Processor = { process(inputs: Float32Array[][]): boolean };
+type Processor = {
+  process(inputs: Float32Array[][]): boolean;
+  readonly port: { onmessage: ((event: { data: { taken: number } }) => void) | null };
+};
 
 const SOURCE = new URL('../../../app/worker/mic-worklet.ts', import.meta.url);
 /** The audio thread's own globals, which the page does not have. */
@@ -29,7 +32,10 @@ let posted: Posted[] = [];
 beforeAll(async () => {
   for (const name of NAMES) Object.assign(saved, { [name]: world[name] });
   world.AudioWorkletProcessor = class {
-    readonly port = { postMessage: (message: Posted): void => void posted.push(message) };
+    readonly port = {
+      postMessage: (message: Posted): void => void posted.push(message),
+      onmessage: null as ((event: { data: { taken: number } }) => void) | null,
+    };
   };
   world.registerProcessor = (name: string, processor: new () => Processor): void => {
     if (name === 'fy-mic') registered = processor;
@@ -92,6 +98,53 @@ describe('the microphone worklet', () => {
     run(processor, 16, () => undefined);
     expect(posted).toHaveLength(1);
     expect(posted[0]?.samples.every(sample => sample === 0)).toBe(true);
+  });
+
+  describe('a page that stops taking blocks (a hung page) has a limit', () => {
+    const hang = (blocks: number): Processor => {
+      posted = [];
+      const processor = new (registered as new () => Processor)();
+      // Each block holds its own number, so what is posted can be told apart.
+      for (let quantum = 0; quantum < blocks * 16; quantum += 1) {
+        world.currentTime = (quantum * 128) / 16_000;
+        processor.process([[new Float32Array(128).fill(Math.floor(quantum / 16) + 1)]]);
+      }
+      return processor;
+    };
+
+    test('with nothing taken, at most 8 blocks are posted, however long the page is held (red)', () => {
+      hang(235); // 30 s
+      expect(posted).toHaveLength(8);
+    });
+
+    test('what the page takes lets more through; the blocks kept are the newest 5 s, in order, and the rest are gone (red)', () => {
+      const processor = hang(235); // a 30 s hang
+      let guard = 0;
+      while (guard < 200) {
+        guard += 1;
+        const before = posted.length;
+        processor.port.onmessage?.({ data: { taken: before } });
+        if (posted.length === before) break;
+      }
+      // The first 8 were posted at once; then the newest 40 (196 to 235), nothing between.
+      expect(posted).toHaveLength(48);
+      expect(posted.slice(0, 8).map(block => block.samples[0])).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+      expect(posted.slice(8).map(block => block.samples[0])).toEqual(
+        Array.from({ length: 40 }, (_, index) => 196 + index),
+      );
+      expect(posted.at(-1)?.end).toBeCloseTo(235 * 0.128, 9);
+    });
+
+    test('a page that keeps up never waits: every block is posted as it is made (the 3 above)', () => {
+      posted = [];
+      const processor = new (registered as new () => Processor)();
+      for (let quantum = 0; quantum < 16 * 30; quantum += 1) {
+        world.currentTime = (quantum * 128) / 16_000;
+        processor.process([[new Float32Array(128).fill(1)]]);
+        if (quantum % 16 === 15) processor.port.onmessage?.({ data: { taken: posted.length } });
+      }
+      expect(posted).toHaveLength(30);
+    });
   });
 
   test('keeps the processor alive', () => {

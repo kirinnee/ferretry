@@ -33,11 +33,13 @@ interface Cfg {
   readonly transcript: string;
   readonly reader?: 'script' | 'worklet';
   readonly hold?: { readonly ms: number; readonly everyMs: number };
+  /** The worklet's address is one the server does not have: the load fails. */
+  readonly brokenWorklet?: boolean;
 }
 
 export interface RigLog {
   /** Every unit the phone SENT up: when, and how loud (RMS 0..1). */
-  uplink: { at: number; rms: number }[];
+  uplink: { at: number; rms: number; control?: string }[];
   /** Every downlink frame: when it arrived, the stream's state, and whether (and where) it holds a non-zero sample. */
   frames: { at: number; state: string; turn: number; bytes: number; firstNonZero: number }[];
   /** `AudioBufferSourceNode.start/stop`: the moment of the call, and (start) when the sound is scheduled to be HEARD. */
@@ -66,7 +68,7 @@ const cfg = (globalThis as unknown as { __cfg: Cfg }).__cfg;
 // The shipped reader switch, and where the build would have put the worklet (the rig serves it under the allowed name).
 if (cfg.reader !== undefined) localStorage.setItem('fy-voice-reader', cfg.reader);
 provideMicWorklet(
-  async () => '/assets/mic-worklet-rig.js',
+  async () => (cfg.brokenWorklet === true ? '/assets/mic-worklet-gone.js' : '/assets/mic-worklet-rig.js'),
   line => console.info(line),
 );
 /** A busy page: from the first unit it sends, the main thread is held `hold.ms` every `hold.everyMs`. */
@@ -125,10 +127,11 @@ WebSocket.prototype.send = function patched(this: WebSocket, data: string | Arra
     if (upClass !== undefined) {
       try {
         // The unit leaves now; how loud it was is read back from its Opus packet by the page's own decoder (a moment later).
-        const entry = { at: now(), rms: 0 };
+        const entry: RigLog['uplink'][number] = { at: now(), rms: 0 };
         log.uplink.push(entry);
         holdPage();
-        const { packet } = decodeUplinkUnit(upClass, bytes);
+        const { packet, control } = decodeUplinkUnit(upClass, bytes);
+        entry.control = control;
         if (packet.length > 0)
           void listener
             .then(decoder => decoder.decode(packet))

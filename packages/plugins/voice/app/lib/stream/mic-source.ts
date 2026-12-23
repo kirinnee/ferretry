@@ -3,6 +3,7 @@ import {
   PRE_ROLL_UNITS,
   type SampleCut,
   STREAM_SAMPLE_RATE,
+  UNIT_MS,
   UNIT_SAMPLES,
 } from '../../../contract/index.ts';
 import { trustedWorkerUrl } from '../../shell-voice.ts';
@@ -41,6 +42,8 @@ export interface MicEnvironment {
   readerSwitch?(): string | undefined;
   /** One line to the page's log (which reader this call uses, and why). */
   log?(line: string): void;
+  /** Why this environment has no worklet reader, for the log line (an environment that is not voice mode's). */
+  noWorkletWhy?: string;
 }
 
 /** One block of the microphone as the worklet posts it: 2048 samples, and the audio time at which the block ENDED. */
@@ -51,7 +54,11 @@ interface MicWorkletBlock {
 
 /** The worklet node as this file uses it: a node that posts blocks. */
 export interface MicWorkletNode extends AudioNode {
-  readonly port: { onmessage: ((event: { readonly data: MicWorkletBlock }) => void) | null };
+  readonly port: {
+    onmessage: ((event: { readonly data: MicWorkletBlock }) => void) | null;
+    /** Tells the worklet how many blocks the page has taken (`{ taken }`): what lets it post more. */
+    postMessage(message: unknown): void;
+  };
 }
 
 /**
@@ -75,6 +82,17 @@ const FIRST_BLOCK_MS = 1_000;
  * several of them; the first block after an Unmute is blank by this rule exactly as it always was.
  */
 const AFTER_MS = 20;
+
+/** The worklet's module may take this long to load; then today's reader reads, and a module that comes later is ignored. */
+const WORKLET_LOAD_MS = 2_000;
+/**
+ * THE LIMIT FOR UNITS WAITING TO BE ENCODED (a held encoder, a slow phone): when more than this many wait, the OLDEST are dropped and only
+ * the newest {@link KEEP_PENDING_UNITS} stay; order holds, and nothing dropped is sent late. 125 units are 5 s, the same age as a stale block.
+ */
+const MAX_PENDING_UNITS = 125;
+const KEEP_PENDING_UNITS = 25;
+/** What a barge-in sends from before its release: the kept units, and any block of this long that is still on its way. */
+const PRE_ROLL_S = (PRE_ROLL_UNITS * UNIT_MS) / 1_000;
 
 /** Two audio times closer than this (seconds) are the same instant: a block that begins where a span ended is not in it. */
 const TIME_EPS = 1e-6;
@@ -147,12 +165,15 @@ export function resampler(from: number, to: number): (block: Float32Array) => Fl
  * stays: it is used for the rest of a call when there is no worklet, loading it fails, or no block comes in the first second.
  */
 export function browserMic(
-  environment: MicEnvironment = browserEnvironment(),
+  environmentGiven?: MicEnvironment,
   openEncoder: OpenEncoder = linkClass => createPacketEncoder(linkClass),
   echo?: MicEcho,
   /** Told the moment the capture is granted (the microphone is open), before the encoder is made; a promise it returns is awaited before any sound is captured. */
   live: () => void | Promise<void> = ignore,
+  /** Voice mode's own microphone: the page's environment may read with a worklet. The talk test and dictation read as they always did. */
+  voice = false,
 ): MicSource & { resume(): Promise<void> } {
+  const environment = environmentGiven ?? browserEnvironment(voice);
   let encoder: PacketEncoder | undefined;
   let stream: MediaStream | undefined;
   /** A capture the browser granted that nothing runs on yet: `start` takes it, `stop` lets it go (a start that failed included). */
@@ -182,7 +203,11 @@ export function browserMic(
   /** Audio time before which a block holds sound that may have been captured while muted (or away): it is zeros however late it comes. */
   let silenceUntil = 0;
   /** The audio times at which the microphone was local only (`to` is infinite while it is). A block captured in one is never sent live. */
-  let localSpans: { from: number; to: number }[] = [];
+  let localSpans: { from: number; to: number; released?: true }[] = [];
+  /** The local span before the last block ended by a RELEASE (a barge-in), not by the page's voice ending on its own. */
+  let localReleased = false;
+  /** The sound waiting in the queue, or held by the resampler, was heard while local only: the next unit that holds any of it is local too. */
+  let tainted = false;
   /** The capture context's own clock, which a worklet block's time is on. */
   const audioNow = (): number => context?.currentTime ?? 0;
   /** The audio time a `release` was asked at: the page's own voice was over then, however long the queued release takes to run. */
@@ -190,8 +215,10 @@ export function browserMic(
   const setLocal = (value: boolean, at = audioNow()): void => {
     if (value === localOnly) return;
     localOnly = value;
-    if (value) localSpans.push({ from: at, to: Number.POSITIVE_INFINITY });
-    else {
+    if (value) {
+      localReleased = false;
+      localSpans.push({ from: at, to: Number.POSITIVE_INFINITY });
+    } else {
       const last = localSpans.at(-1);
       if (last !== undefined) last.to = at;
       localSpans = localSpans.filter(span => span.to > audioNow() - STALE_S - 1);
@@ -250,6 +277,7 @@ export function browserMic(
     queue = new Float32Array(0);
     queueEcho = 0;
     rawQueue = new Float32Array(0);
+    tainted = false;
     resample = resampler(rate, STREAM_SAMPLE_RATE);
     echo?.drop();
   };
@@ -275,11 +303,15 @@ export function browserMic(
         return () => track.removeEventListener(type, run);
       };
       return [
-        on('mute', pause),
+        on('mute', () => {
+          stalePaused = false;
+          pause();
+        }),
         on('unmute', () => {
           if (paused && environment.visible() && track.readyState === 'live') back();
         }),
         on('ended', () => {
+          stalePaused = false;
           pause();
           if (environment.visible()) void reopen();
         }),
@@ -347,7 +379,12 @@ export function browserMic(
       // The page's own voice is over as of this moment: a block that begins now or later is not local, whenever the queued release runs.
       releaseAt = audioNow();
       const open = localSpans.at(-1);
-      if (open !== undefined && open.to === Number.POSITIVE_INFINITY) open.to = releaseAt;
+      if (open !== undefined && open.to === Number.POSITIVE_INFINITY) {
+        open.to = releaseAt;
+        // What was captured in the last PRE_ROLL before this moment is the barge-in: a block of it that comes late is live, in order.
+        open.released = true;
+      }
+      localReleased = true;
       queueRelease();
     },
     setMuted(next) {
@@ -397,6 +434,10 @@ export function browserMic(
       }
       /** Units go out in the order they were captured, each after its own encode. */
       let encoding: Promise<void> = Promise.resolve();
+      /** Units made and not yet gone, and the oldest still worth sending: a unit before `dropBelow` is dropped when its turn comes. */
+      let made = 0;
+      let pending = 0;
+      let dropBelow = 0;
       const emit = (
         samples: Int16Array,
         mutedAtCapture: boolean,
@@ -406,11 +447,17 @@ export function browserMic(
         echo: number,
         raw: Int16Array | undefined,
       ): void => {
+        made += 1;
+        pending += 1;
+        const mine = made;
+        // THE RULE: more than MAX_PENDING_UNITS waiting means the encoder (or the page) is far behind. The oldest are dropped, the newest
+        // KEEP_PENDING_UNITS stay, the order holds, and nothing dropped is sent late.
+        if (pending > MAX_PENDING_UNITS) dropBelow = mine - KEEP_PENDING_UNITS + 1;
         encoding = encoding
           .then(async () => {
-            if (wanted !== generation) return;
+            if (wanted !== generation || mine < dropBelow) return;
             const packet = mutedAtCapture ? silence : await opened.encode(samples);
-            if (wanted !== generation) return;
+            if (wanted !== generation || mine < dropBelow) return;
             // `heard` is what it was at CAPTURE, carried through the encode (and the keep below), never read again here.
             const stamp = place === undefined ? {} : { place };
             if (muted)
@@ -436,6 +483,9 @@ export function browserMic(
           })
           .catch((cause: unknown) => {
             if (wanted === generation) onFailed(cause);
+          })
+          .finally(() => {
+            pending -= 1;
           });
       };
       queueRelease = () => {
@@ -494,6 +544,11 @@ export function browserMic(
         }
         let from = 0;
         let carried = queueEcho;
+        // Sound heard while local only that is still waiting here (or held by the resampler) leaves in the first unit this block
+        // completes: that unit is local, unless the page's voice ended by a release (a barge-in), whose sound goes out in order.
+        // Anything held back: sound in the queue, a resampler that carries a sample between blocks, a canceller that runs behind.
+        const holdsSound = queue.length > 0 || rate !== STREAM_SAMPLE_RATE || echo !== undefined;
+        const carriesLocal = tainted && !localReleased && holdsSound;
         for (; from + UNIT_SAMPLES <= joined.length; from += UNIT_SAMPLES) {
           const unitSamples = toUnit(joined, from);
           const rawUnit =
@@ -503,7 +558,7 @@ export function browserMic(
           emit(
             unitSamples,
             mutedAtCapture,
-            localAtCapture,
+            localAtCapture || (from === 0 && carriesLocal),
             heardAtCapture,
             placeAtCapture,
             Math.max(carried, blockEcho),
@@ -511,6 +566,7 @@ export function browserMic(
           );
           carried = 0;
         }
+        tainted = localAtCapture || (tainted && from === 0);
         queueEcho = from < joined.length ? Math.max(carried, blockEcho) : 0;
         queue = joined.slice(from);
         // Uncancelled (muted, or no canceller), the raw sound IS the queue.
@@ -528,7 +584,8 @@ export function browserMic(
         processor.onaudioprocess = event =>
           takeBlock(event.inputBuffer.getChannelData(0), event.playbackTime, {
             mutedAtCapture: muted || straddles,
-            localAtCapture: false,
+            // Local only as the block is read; a release asked for is already the barge-in, not local.
+            localAtCapture: localOnly && !releasing,
             heard: heardNow(),
             place: placeNow(),
           });
@@ -539,6 +596,9 @@ export function browserMic(
       const wireWorklet = (worklet: MicWorkletNode): void => {
         workletNode = worklet;
         node = worklet;
+        /** Blocks the page has taken from this worklet, and where the last one ended: a gap between two is a hole the worklet dropped. */
+        let taken = 0;
+        let lastEnd: number | undefined;
         worklet.port.onmessage = event => {
           if (wanted !== generation || workletNode !== worklet) return; // a block of an old capture never reaches the new one
           const { samples, end } = event.data;
@@ -546,6 +606,10 @@ export function browserMic(
           const startAt = end - length / captureContext.sampleRate;
           const age = captureContext.currentTime - end;
           gotBlock = true;
+          taken += 1;
+          worklet.port.postMessage({ taken }); // what lets the worklet post more: it posts at most a few ahead of this
+          if (lastEnd !== undefined && end - lastEnd > (1.5 * length) / captureContext.sampleRate) reset(); // never joined across a hole
+          lastEnd = end;
           if (age > STALE_S) {
             // Too old to be the person's present: dropped, and handled like a pause until a fresh block comes.
             reset();
@@ -563,11 +627,16 @@ export function browserMic(
           takeBlock(
             samples,
             // The canceller counts back two blocks from the playback time to find where the block began: hand it the block's own time.
-            end - length / captureContext.sampleRate + (2 * length) / STREAM_SAMPLE_RATE,
+            startAt + (2 * length) / captureContext.sampleRate,
             {
               // Everything before the Unmute (and a moment after) is zeros whenever it comes: the block's own time decides, not the order.
               mutedAtCapture: muted || startAt < silenceUntil,
-              localAtCapture: localSpans.some(span => startAt < span.to - TIME_EPS && end > span.from + TIME_EPS),
+              // A span a release ended is local up to the pre-roll before the release: what is later is the barge-in.
+              localAtCapture: localSpans.some(
+                span =>
+                  startAt < (span.released === true ? span.to - PRE_ROLL_S : span.to) - TIME_EPS &&
+                  end > span.from + TIME_EPS,
+              ),
               // What was playing, and where the reply's sound was, belong to the moment of capture: a late block cannot say.
               heard: late ? false : heardNow(),
               place: late ? undefined : placeNow(),
@@ -590,21 +659,12 @@ export function browserMic(
         (environment.log ?? ignoreLine)(`voice microphone reader: script (${why})`);
       };
       let gotBlock = false;
-      const startedAt = environment.now();
-      const wantsWorklet = await chooseWorklet(environment, captureContext);
-      if (wanted !== generation) {
-        opened.close();
-        for (const track of stream?.getTracks() ?? []) track.stop();
-        void captureContext.close();
-        return;
-      }
-      if (wantsWorklet.kind === 'worklet') {
-        wireWorklet(wantsWorklet.node);
-        (environment.log ?? ignoreLine)('voice microphone reader: worklet');
-      } else {
-        wireScript();
-        (environment.log ?? ignoreLine)(`voice microphone reader: script (${wantsWorklet.why})`);
-      }
+      /** When a check first saw the context running with the worklet wired: a worklet gets FIRST_BLOCK_MS from then to deliver. */
+      let runningSince: number | undefined;
+      /** The module is loading; and when it began, and the answer a timeout gives in its place. */
+      let loadingSince: number | undefined = environment.now();
+      let timedOut: ((answer: { readonly kind: 'script'; readonly why: string }) => void) | undefined;
+      // The capture is watched from here, BEFORE the module loads: a track that ends meanwhile is a pause like any other.
       report = onState ?? ignore;
       paused = false;
       lastBlockAt = environment.now();
@@ -614,17 +674,43 @@ export function browserMic(
           if (paused && environment.visible()) void reopen();
         }),
         environment.repeat(() => {
-          if (!paused && !environment.visible() && environment.now() - lastBlockAt > STALL_MS) pause();
-          // A worklet that has not delivered a block a second after the start, in a context that runs, is given up for today's reader.
-          if (
-            workletNode !== undefined &&
-            !gotBlock &&
-            environment.now() - startedAt >= FIRST_BLOCK_MS &&
-            captureContext.state === 'running'
-          )
-            fallbackToScript('no block came in the first second');
+          const now = environment.now();
+          if (!paused && !environment.visible() && now - lastBlockAt > STALL_MS) pause();
+          // A module that has not loaded in time is given up for today's reader; one that comes later is ignored.
+          if (loadingSince !== undefined && now - loadingSince >= WORKLET_LOAD_MS)
+            timedOut?.({
+              kind: 'script',
+              why: `loading the worklet took more than ${String(WORKLET_LOAD_MS / 1_000)} s`,
+            });
+          // A worklet that has not delivered a block a second after the context ran is given up for today's reader.
+          if (workletNode === undefined || gotBlock) return;
+          if (captureContext.state !== 'running') runningSince = undefined;
+          else {
+            runningSince ??= now;
+            if (now - runningSince >= FIRST_BLOCK_MS) fallbackToScript('no block came in the first second');
+          }
         }, STALL_CHECK_MS),
       ];
+      const deadline = new Promise<{ readonly kind: 'script'; readonly why: string }>(resolve => {
+        timedOut = resolve;
+      });
+      const wantsWorklet = await Promise.race([
+        chooseWorklet(environment, captureContext, () => wanted === generation && loadingSince !== undefined),
+        deadline,
+      ]);
+      loadingSince = undefined;
+      // A stop (and a start after it) has freed this start's things itself, and the outer variables may be the next start's: leave them.
+      if (wanted !== generation) return;
+      if (wantsWorklet.kind === 'worklet') {
+        wireWorklet(wantsWorklet.node);
+        (environment.log ?? ignoreLine)('voice microphone reader: worklet');
+      } else {
+        wireScript();
+        (environment.log ?? ignoreLine)(`voice microphone reader: script (${wantsWorklet.why})`);
+      }
+      lastBlockAt = environment.now();
+      // A track that ended while the module loaded paused the call: the microphone is asked for again now there is a node to hang it on.
+      if (paused && environment.visible()) void reopen();
     },
     stop() {
       generation += 1;
@@ -664,11 +750,15 @@ const ignoreLine = (line: string): void => readerLog?.(line);
 async function chooseWorklet(
   environment: MicEnvironment,
   context: AudioContext,
+  /** Still wanted: a load that answers after its start was given up or stopped makes no node. */
+  current: () => boolean,
 ): Promise<
   { readonly kind: 'worklet'; readonly node: MicWorkletNode } | { readonly kind: 'script'; readonly why: string }
 > {
   const choice = environment.readerSwitch?.();
   if (choice === 'script') return { kind: 'script', why: "switched to it by localStorage['fy-voice-reader']" };
+  // An environment that is not voice mode's has no worklet to choose, whatever the switch or the engine says.
+  if (environment.noWorkletWhy !== undefined) return { kind: 'script', why: environment.noWorkletWhy };
   if (choice !== 'worklet') {
     if (MIC_READER !== 'worklet') return { kind: 'script', why: 'this build uses it' };
     if (environment.chromium?.() !== true) return { kind: 'script', why: "this browser's engine is not Chromium" };
@@ -680,6 +770,7 @@ async function chooseWorklet(
     const url = await environment.workletUrl();
     if (url === undefined) return { kind: 'script', why: 'this build has no worklet script' };
     await context.audioWorklet.addModule(url);
+    if (!current()) return { kind: 'script', why: 'the start was given up while the worklet loaded' };
     return { kind: 'worklet', node: environment.workletNode(context) };
   } catch (cause) {
     return {
@@ -703,7 +794,7 @@ function toUnit(joined: Float32Array, at: number): Int16Array {
  * reply as media instead of as a voice call, which the phone's own echo canceller may not hear.
  */
 export const voiceModeMic = (): MicSource & { resume(): Promise<void> } =>
-  browserMic(undefined, undefined, echoReference, reopenVoiceOutput);
+  browserMic(undefined, undefined, echoReference, reopenVoiceOutput, true);
 
 /** Chromium's engine (Chrome and Edge, desktop and Android), not a WebKit one: every browser on an iPhone or iPad is Safari inside. */
 function chromiumEngine(): boolean {
@@ -714,16 +805,22 @@ function chromiumEngine(): boolean {
   return brands?.some(({ brand }) => brand === 'Chromium') ?? /Chrome\/|Edg\//u.test(agent);
 }
 
-function browserEnvironment(): MicEnvironment {
+function browserEnvironment(voice: boolean): MicEnvironment {
   return {
-    workletUrl: async () => (workletUrlLoader === undefined ? undefined : trustedWorkerUrl(await workletUrlLoader())),
-    workletNode: context =>
-      new AudioWorkletNode(context, 'fy-mic', {
-        numberOfInputs: 1,
-        numberOfOutputs: 1,
-        channelCount: 1,
-      }) as MicWorkletNode,
-    chromium: chromiumEngine,
+    // Only voice mode's own microphone reads with a worklet; the talk test in Settings and dictation read as they always did.
+    ...(voice
+      ? {
+          workletUrl: async () =>
+            workletUrlLoader === undefined ? undefined : trustedWorkerUrl(await workletUrlLoader()),
+          workletNode: (context: AudioContext) =>
+            new AudioWorkletNode(context, 'fy-mic', {
+              numberOfInputs: 1,
+              numberOfOutputs: 1,
+              channelCount: 1,
+            }) as MicWorkletNode,
+          chromium: chromiumEngine,
+        }
+      : { noWorkletWhy: "this microphone is not voice mode's" }),
     readerSwitch: () => {
       try {
         return localStorage.getItem('fy-voice-reader') ?? undefined;

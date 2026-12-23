@@ -74,7 +74,16 @@ interface Fake {
   /** The ScriptProcessor's hook, when the call reads with one. */
   script(): ((event: unknown) => void) | null;
   /** The worklet's port, to call an old capture's handler by hand. */
-  readonly port: { onmessage: ((event: { data: { samples: Float32Array; end: number } }) => void) | null };
+  readonly port: {
+    onmessage: ((event: { data: { samples: Float32Array; end: number } }) => void) | null;
+    postMessage(message: unknown): void;
+  };
+  /** What the page told the worklet through its port (the blocks it has taken). */
+  readonly sent: unknown[];
+  /** The next `addModule` waits until the returned call is made (a slow load); later ones do not. */
+  holdModule(): () => void;
+  /** The capture context's state is set (`running`, `suspended`). */
+  state(value: string): void;
   readonly modules: string[];
   /** The next `addModule` fails. */
   failModule(): void;
@@ -105,8 +114,14 @@ function fake(sampleRate: number, reader: Reader = READER): Fake {
   const logs: string[] = [];
   const modules: string[] = [];
   let moduleFails = false;
-  const port: { onmessage: ((event: { data: { samples: Float32Array; end: number } }) => void) | null } = {
+  const sent: unknown[] = [];
+  let moduleGate: Promise<void> | undefined;
+  const port: {
+    onmessage: ((event: { data: { samples: Float32Array; end: number } }) => void) | null;
+    postMessage(message: unknown): void;
+  } = {
     onmessage: null,
+    postMessage: message => void sent.push(message),
   };
   const tracks: FakeTrack[] = [];
   let stops = 0;
@@ -149,6 +164,9 @@ function fake(sampleRate: number, reader: Reader = READER): Fake {
       reader === 'worklet'
         ? {
             addModule: async (url: string) => {
+              const held = moduleGate;
+              moduleGate = undefined;
+              if (held !== undefined) await held;
               if (moduleFails) throw new Error('addModule failed');
               modules.push(url);
             },
@@ -273,6 +291,17 @@ function fake(sampleRate: number, reader: Reader = READER): Fake {
     },
     script: () => script.onaudioprocess,
     port,
+    sent,
+    holdModule: () => {
+      let open: () => void = () => undefined;
+      moduleGate = new Promise<void>(resolve => {
+        open = resolve;
+      });
+      return open;
+    },
+    state: value => {
+      context.state = value;
+    },
     modules,
     failModule: () => {
       moduleFails = true;
@@ -1859,7 +1888,20 @@ describe('the worklet reader: a late block is judged by the audio time it was ca
     });
 
     test.each([
-      ['the switch says worklet', { getItem: (key: string) => (key === 'fy-voice-reader' ? 'worklet' : null) }, true],
+      [
+        'the switch says worklet',
+        { getItem: (key: string) => (key === 'fy-voice-reader' ? 'worklet' : null) },
+        true,
+        true,
+        '',
+      ],
+      [
+        "a microphone that is not voice mode's (the talk test, dictation), though the switch says worklet",
+        { getItem: (key: string) => (key === 'fy-voice-reader' ? 'worklet' : null) },
+        false,
+        false,
+        "voice microphone reader: script (this microphone is not voice mode's)",
+      ],
       [
         "the page's storage is refused: the browser's engine decides (not Chromium here)",
         {
@@ -1868,10 +1910,12 @@ describe('the worklet reader: a late block is judged by the audio time it was ca
           },
         },
         false,
+        true,
+        "voice microphone reader: script (this browser's engine is not Chromium)",
       ],
     ] as const)(
       "the page's own environment, and %s: the loader the entry gave, under the policy, and the reader is logged",
-      async (_name, storage, worklet) => {
+      async (_name, storage, worklet, voice, scriptLine) => {
         const real = {
           audioContext: (globalThis as { AudioContext?: unknown }).AudioContext,
           workletNode: (globalThis as { AudioWorkletNode?: unknown }).AudioWorkletNode,
@@ -1924,16 +1968,12 @@ describe('the worklet reader: a late block is judged by the audio time it was ca
           async () => '/assets/mic-worklet-abc123.js',
           line => void lines.push(line),
         );
-        const mic = browserMic(undefined, encoder);
+        const mic = browserMic(undefined, encoder, undefined, undefined, voice);
         try {
           await mic.start(() => undefined, 'clean', FAILED);
           expect(added).toEqual(worklet ? ['/assets/mic-worklet-abc123.js'] : []);
           expect(nodes.map(node => node.name)).toEqual(worklet ? ['fy-mic'] : []);
-          expect(lines).toEqual(
-            worklet
-              ? ['voice microphone reader: worklet']
-              : ["voice microphone reader: script (this browser's engine is not Chromium)"],
-          );
+          expect(lines).toEqual(worklet ? ['voice microphone reader: worklet'] : [scriptLine]);
         } finally {
           mic.stop();
           provideMicWorklet(undefined);
@@ -1985,5 +2025,280 @@ describe('the worklet reader: a late block is judged by the audio time it was ca
       );
       expect(readerLine(h)).toBe('voice microphone reader: worklet');
     });
+  });
+});
+
+/**
+ * THE HARDENING ROUND (review of 4572): what local only, a slow load, a stop and a start, and a hung page may and may not do. Each case
+ * was written against the code as it was before the cure; the notes say which reader it was red for.
+ */
+describe('local only: sound heard while the page spoke is never in a live unit', () => {
+  const lvl = (value: number): Float32Array => new Float32Array(2048).fill(value);
+  const SAMPLE = (level: number): number => Math.round(level * 32768);
+  for (const reader of READERS)
+    describe(`[${reader}]`, () => {
+      const feed = (f: Fake, block: Float32Array, end: number): void => {
+        f.at(end);
+        if (reader === 'worklet') f.post(block, end, end);
+        else f.process(block);
+      };
+      const open = async () => {
+        const f = fake(16_000, reader);
+        const units: MicUnit[] = [];
+        const mic = browserMic(f.environment, encoder);
+        await mic.start(unit => void units.push(unit), 'clean', FAILED);
+        return { f, mic, units };
+      };
+
+      test('the remainder of a local block (8 ms) leaves with no live unit, whatever block completes it (red for both readers)', async () => {
+        const { f, mic, units } = await open();
+        f.at(1);
+        mic.setLocalOnly?.(true);
+        feed(f, lvl(0.5), 1.128); // 3 whole units; 128 samples stay in the queue
+        await flush();
+        f.at(1.2);
+        mic.setLocalOnly?.(false); // ended on its own: nothing kept is ever sent
+        feed(f, lvl(0.1), 1.4);
+        await flush();
+        const live = units.filter(unit => unit.local === undefined && unit.silent !== true);
+        expect(live.length).toBeGreaterThan(0);
+        // EVERY live unit, the first mixed one above all: no sample of the local level (0.5), only the live one (0.1).
+        for (const unit of live) expect(Math.max(...unit.samples)).toBeLessThanOrEqual(SAMPLE(0.1));
+      });
+
+      test('a release 8 ms into a block: the rest of that block is the barge-in and goes out after the kept units, in order (red for the worklet)', async () => {
+        const { f, mic, units } = await open();
+        f.at(0);
+        mic.setLocalOnly?.(true);
+        feed(f, lvl(0.5), 0.128);
+        feed(f, lvl(0.5), 0.256);
+        feed(f, lvl(0.5), 0.384);
+        await flush();
+        f.at(0.392); // 8 ms into the block that ends at 0.512
+        mic.release?.();
+        feed(f, lvl(0.5), 0.512);
+        feed(f, lvl(0.5), 0.64);
+        await flush();
+        const lastKept = units.map(unit => unit.preRoll === true).lastIndexOf(true);
+        expect(lastKept).toBeGreaterThanOrEqual(0);
+        const after = units.slice(lastKept + 1);
+        expect(after.length).toBeGreaterThanOrEqual(5);
+        for (const unit of after) expect(peakOf(unit)).toBeGreaterThan(0); // no hole of 128 ms
+        expect(after.every(unit => unit.local === undefined)).toBe(true);
+      });
+
+      if (reader === 'worklet') {
+        test('a release with two blocks of the last 600 ms still on their way: they follow the kept units, live, in order (red)', async () => {
+          const { f, mic, units } = await open();
+          f.at(0);
+          mic.setLocalOnly?.(true);
+          feed(f, lvl(0.5), 0.128);
+          feed(f, lvl(0.5), 0.256);
+          await flush();
+          f.at(0.6);
+          mic.release?.();
+          f.post(lvl(0.4), 0.384, 0.62); // captured before the release, on its way until now
+          f.post(lvl(0.4), 0.512, 0.64);
+          await flush();
+          const lastKept = units.map(unit => unit.preRoll === true).lastIndexOf(true);
+          const after = units.slice(lastKept + 1);
+          expect(after.length).toBeGreaterThanOrEqual(5);
+          for (const unit of after) expect(peakOf(unit)).toBeGreaterThan(0);
+        });
+
+        test('a block from before the last 600 ms, arriving after the release, stays local: silence upstream', async () => {
+          const { f, mic, units } = await open();
+          f.at(0);
+          mic.setLocalOnly?.(true);
+          f.at(1.5);
+          mic.release?.();
+          f.post(lvl(0.4), 0.5, 1.52); // a second before the release: not part of it
+          await flush();
+          const fresh = units.filter(unit => unit.preRoll !== true);
+          expect(fresh.length).toBeGreaterThan(0);
+          for (const unit of fresh) expect(peakOf(unit)).toBe(0);
+        });
+      }
+    });
+});
+
+describe('the worklet is loaded within a limit, and a stop and a start never touch each other', () => {
+  const lvl = (value: number): Float32Array => new Float32Array(2048).fill(value);
+  const states = (): { list: MicState[]; push: (state: MicState) => void } => {
+    const list: MicState[] = [];
+    return { list, push: state => void list.push(state) };
+  };
+
+  test("a load that never ends: after 2 s today's reader reads, and says why; a module that comes later is ignored (red)", async () => {
+    const f = fake(16_000, 'worklet');
+    const release = f.holdModule();
+    const units: MicUnit[] = [];
+    const mic = browserMic(f.environment, encoder);
+    let started = false;
+    void mic
+      .start(unit => void units.push(unit), 'clean', FAILED)
+      .then(() => {
+        started = true;
+      });
+    await flush();
+    expect(started).toBe(false);
+    f.advance(2_500);
+    await flush();
+    expect(started).toBe(true);
+    expect(f.logs).toContain('voice microphone reader: script (loading the worklet took more than 2 s)');
+    f.script()?.({ inputBuffer: { getChannelData: () => lvl(0.3) } });
+    await flush();
+    expect(units.length).toBeGreaterThan(0);
+    release();
+    await flush();
+    expect(f.logs.filter(line => line === 'voice microphone reader: worklet')).toHaveLength(0);
+    expect(f.port.onmessage).toBeNull();
+    mic.stop();
+  });
+
+  test('a track that ends while the module loads is seen: the call is paused and the microphone asked for again (red)', async () => {
+    const f = fake(16_000, 'worklet');
+    const release = f.holdModule();
+    const seen = states();
+    const mic = browserMic(f.environment, encoder);
+    const starting = mic.start(() => undefined, 'clean', FAILED, seen.push);
+    await flush();
+    f.tracks[0]?.fire('ended');
+    release();
+    await starting;
+    await flush();
+    expect(seen.list).toContainEqual({ paused: true });
+    expect(f.constraints.length).toBe(2);
+    mic.stop();
+  });
+
+  test('a stop and a new start while the first load is held: the old one frees its own things only (red)', async () => {
+    const f = fake(16_000, 'worklet');
+    const release = f.holdModule();
+    const units: MicUnit[] = [];
+    const mic = browserMic(f.environment, encoder);
+    const first = mic.start(() => undefined, 'clean', FAILED);
+    await flush();
+    mic.stop();
+    await mic.start(unit => void units.push(unit), 'clean', FAILED);
+    expect(f.trackStops()).toBe(1);
+    expect(f.closed()).toBe(1);
+    release();
+    await first;
+    await flush();
+    expect(f.tracks[1]?.stopped).toBe(false); // the new call's own capture
+    expect(f.trackStops()).toBe(1);
+    expect(f.closed()).toBe(1); // the closed context is not closed again
+    f.post(lvl(0.3), 0.128, 0.128);
+    await flush();
+    expect(units.length).toBeGreaterThan(0); // and it still delivers
+    mic.stop();
+  });
+
+  test('a stale block, then the system mutes the track, then a fresh block: the call stays paused (red)', async () => {
+    const f = fake(16_000, 'worklet');
+    const seen = states();
+    const mic = browserMic(f.environment, encoder);
+    await mic.start(() => undefined, 'clean', FAILED, seen.push);
+    f.post(lvl(0.2), 1, 7);
+    await flush();
+    expect(seen.list.at(-1)).toEqual({ paused: true });
+    f.tracks[0]?.fire('mute');
+    f.post(lvl(0.2), 7.1, 7.12);
+    await flush();
+    expect(seen.list.at(-1)).toEqual({ paused: true });
+    mic.stop();
+  });
+
+  test("the echo canceller's time follows the context's own rate, 48 kHz included (red)", async () => {
+    const asked: number[] = [];
+    const echo = {
+      cancel: (block: Float32Array, _context: unknown, playbackTime?: number) => {
+        asked.push(playbackTime ?? Number.NaN);
+        return { out: block, echo: 0 };
+      },
+      drop: () => undefined,
+    } as unknown as Parameters<typeof browserMic>[2];
+    const f = fake(48_000, 'worklet');
+    const mic = browserMic(f.environment, encoder, echo);
+    await mic.start(() => undefined, 'clean', FAILED);
+    f.post(lvl(0.2), 5, 5.01);
+    expect(asked[0]).toBeCloseTo(5 + 2048 / 48_000, 9);
+    mic.stop();
+  });
+
+  test('a context that runs late is given up one second after it ran, not one second after the start (red)', async () => {
+    const f = fake(16_000, 'worklet');
+    f.state('suspended');
+    const mic = browserMic(f.environment, encoder);
+    await mic.start(() => undefined, 'clean', FAILED);
+    f.advance(3_000);
+    expect(f.logs.filter(line => line.includes('script'))).toHaveLength(0);
+    f.state('running');
+    f.advance(500);
+    expect(f.logs.filter(line => line.includes('script'))).toHaveLength(0); // it has run for no time yet
+    f.advance(1_500);
+    expect(f.logs.filter(line => line.includes('no block came in the first second'))).toHaveLength(0 + 1);
+    mic.stop();
+  });
+});
+
+describe('a hung page and a held encoder have a limit, and the newest sound is what recovers', () => {
+  const lvl = (value: number): Float32Array => new Float32Array(2048).fill(value);
+
+  test('the page takes a block: the worklet is told how many it has taken (red)', async () => {
+    const f = fake(16_000, 'worklet');
+    const mic = browserMic(f.environment, encoder);
+    await mic.start(() => undefined, 'clean', FAILED);
+    f.post(lvl(0.1), 0.128, 0.128);
+    f.post(lvl(0.1), 0.256, 0.256);
+    f.post(lvl(0.1), 0.384, 0.384);
+    expect(f.sent).toEqual([{ taken: 1 }, { taken: 2 }, { taken: 3 }]);
+    mic.stop();
+  });
+
+  test('a hole between two blocks is not joined: the second block starts its own units (red)', async () => {
+    const f = fake(16_000, 'worklet');
+    const units: MicUnit[] = [];
+    const mic = browserMic(f.environment, encoder);
+    await mic.start(unit => void units.push(unit), 'clean', FAILED);
+    f.post(lvl(0.1), 0.128, 0.128); // 3 units; 128 samples wait
+    f.post(lvl(0.2), 2, 2.01); // a second and more later: the page was held, the worklet dropped what was between
+    await flush();
+    expect(units[3]?.samples[0]).toBe(Math.round(0.2 * 32768)); // not 0.1: the 128 old samples are gone
+    mic.stop();
+  });
+
+  test('a held encoder: at most 125 units wait, the oldest are dropped, the newest are sent in order (red)', async () => {
+    const f = fake(16_000, 'worklet');
+    let held = false;
+    let open: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      open = resolve;
+    });
+    const slow: OpenEncoder = async () => ({
+      engine: 'wasm',
+      encode: async samples => {
+        if (held) await gate;
+        const out = new Int16Array(2);
+        out[0] = samples[0] ?? 0;
+        out[1] = samples.reduce((peak, sample) => Math.max(peak, Math.abs(sample)), 0);
+        return new Uint8Array(out.buffer);
+      },
+      close: () => undefined,
+    });
+    const units: MicUnit[] = [];
+    const mic = browserMic(f.environment, slow);
+    await mic.start(unit => void units.push(unit), 'clean', FAILED);
+    held = true;
+    for (let block = 1; block <= 100; block += 1) f.post(lvl(block / 200), block * 0.128, block * 0.128); // 320 units
+    open();
+    for (let round = 0; round < 60; round += 1) await flush();
+    expect(units.length).toBeLessThanOrEqual(125);
+    expect(units.length).toBeGreaterThan(0);
+    const firsts = units.map(unit => unit.samples[0] ?? 0);
+    expect([...firsts].sort((a, b) => a - b)).toEqual(firsts); // order held
+    expect(firsts.at(-1)).toBe(Math.round(0.5 * 32768)); // the newest block's sound is the last one sent
+    mic.stop();
   });
 });

@@ -12,14 +12,47 @@ declare const currentTime: number;
 declare const sampleRate: number;
 declare function registerProcessor(name: string, processor: new () => object): void;
 declare class AudioWorkletProcessor {
-  readonly port: { postMessage(message: unknown, transfer?: Transferable[]): void };
+  readonly port: {
+    postMessage(message: unknown, transfer?: Transferable[]): void;
+    onmessage: ((event: { readonly data: { readonly taken: number } }) => void) | null;
+  };
 }
 
 const BLOCK = 2048;
+/**
+ * THE LIMIT FOR A HUNG PAGE. The page tells how many blocks it has TAKEN (`{ taken }`, after each); no more than this many are posted
+ * beyond that, so what sits in the port is never more than this. The rest wait HERE, and only the newest KEEP_S seconds of them: a
+ * page that comes back after 30 s gets the first few blocks it was owed and then the last 5 s, nothing between (the page reads the
+ * hole), and it never holds more than about 0.4 MB of this for any hang.
+ */
+const WINDOW = 8;
+/** The page drops a block older than this anyway (`STALE_S` in `mic-source.ts`), so older ones are not kept. */
+const KEEP_S = 5;
 
 class FyMic extends AudioWorkletProcessor {
   private block = new Float32Array(BLOCK);
   private filled = 0;
+  /** Blocks posted, and blocks the page says it has taken. */
+  private sent = 0;
+  private taken = 0;
+  private readonly waiting: { samples: Float32Array; end: number }[] = [];
+  private readonly keep = Math.ceil((KEEP_S * sampleRate) / BLOCK);
+
+  constructor() {
+    super();
+    this.port.onmessage = event => {
+      this.taken = event.data.taken;
+      this.flush();
+    };
+  }
+
+  private flush(): void {
+    while (this.waiting.length > 0 && this.sent - this.taken < WINDOW) {
+      const block = this.waiting.shift() as { samples: Float32Array; end: number };
+      this.port.postMessage(block, [block.samples.buffer]);
+      this.sent += 1;
+    }
+  }
 
   process(inputs: Float32Array[][]): boolean {
     const input = inputs[0]?.[0];
@@ -33,9 +66,11 @@ class FyMic extends AudioWorkletProcessor {
       at += take;
       if (this.filled === BLOCK) {
         // The block ended where the piece just copied ended: this quantum's start plus what was consumed of it.
-        this.port.postMessage({ samples: this.block, end: currentTime + at / sampleRate }, [this.block.buffer]);
+        this.waiting.push({ samples: this.block, end: currentTime + at / sampleRate });
+        if (this.waiting.length > this.keep) this.waiting.shift();
         this.block = new Float32Array(BLOCK);
         this.filled = 0;
+        this.flush();
       }
     }
     return true;

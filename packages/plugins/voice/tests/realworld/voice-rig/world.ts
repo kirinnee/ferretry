@@ -367,6 +367,10 @@ export async function runPage(options: {
   readonly hold?: { readonly ms: number; readonly everyMs: number };
   /** The page's processor slowed this many times (a phone's, by the browser's own throttle); unset = not slowed. */
   readonly cpuSlowdown?: number;
+  /** Press the microphone's Mute button this long after the first unit left the page (a real mouse press, queued while a hold lasts). */
+  readonly pressMuteAfterFirstUnitMs?: number;
+  /** The worklet's address is one the server does not have. */
+  readonly brokenWorklet?: boolean;
   /** Told every console line the page writes. */
   readonly onConsole?: (text: string) => void;
 }): Promise<RigLog> {
@@ -377,6 +381,7 @@ export async function runPage(options: {
     transcript: `http://127.0.0.1:${String(options.links.http.port)}/transcript`,
     ...(options.reader === undefined ? {} : { reader: options.reader }),
     ...(options.hold === undefined ? {} : { hold: options.hold }),
+    ...(options.brokenWorklet === true ? { brokenWorklet: true } : {}),
   });
   const browser = await chromium.launch({
     executablePath,
@@ -406,7 +411,23 @@ export async function runPage(options: {
     await tab.locator('[data-voice-mode-start]').click();
     await tab.locator('[data-voice-mode-controls]').waitFor({ state: 'visible', timeout: 180_000 });
     options.onMicOpen();
-    await Bun.sleep(options.seconds * 1000);
+    const opened = Date.now();
+    if (options.pressMuteAfterFirstUnitMs !== undefined) {
+      // The first unit is read before any hold starts; the button is measured then, and pressed with a real mouse event at its time.
+      let firstAt: number | undefined;
+      while (firstAt === undefined && Date.now() - opened < 8_000) {
+        firstAt = (await tab.evaluate(
+          () => (globalThis as unknown as { __rig: { uplink: { at: number }[] } }).__rig.uplink[0]?.at,
+        )) as number | undefined;
+        if (firstAt === undefined) await Bun.sleep(10);
+      }
+      const box = await tab.locator('[data-voice-mode-mic-mute]').boundingBox();
+      if (firstAt !== undefined && box !== null) {
+        await Bun.sleep(Math.max(0, firstAt + options.pressMuteAfterFirstUnitMs - Date.now()));
+        await tab.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      }
+    }
+    await Bun.sleep(Math.max(0, options.seconds * 1000 - (Date.now() - opened)));
     await options.beforeEnd?.();
     options.onConsole?.(
       `panel: ${(
