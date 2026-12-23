@@ -27,7 +27,7 @@
  *
  * WHAT IT DOES NOT. Requests on the same login from another machine, or from outside Ferretry; a sub-agent's own transcript.
  */
-import { WINDOW_SPAN_MS, windowFloor } from '../context/fold-state.ts';
+import { WINDOW_BUCKET_MS, WINDOW_SPAN_MS, windowFloor } from '../context/fold-state.ts';
 import { cellOf } from '../context/rolling.ts';
 import type { SessionWindows } from '../context/session-spend.ts';
 
@@ -44,7 +44,12 @@ export interface MeteredFerret {
 /** What the background reader holds for one ferret now: nothing yet, a floor, or the whole of it. */
 export type MeterRead =
   | { readonly status: 'unread' }
-  | { readonly status: 'partial' | 'read'; readonly cells: SessionWindows };
+  | {
+      readonly status: 'partial' | 'read';
+      readonly cells: SessionWindows;
+      /** When the read these cells come from BEGAN (epoch ms). Absent: not known, so a stopped ferret is never settled on it. */
+      readonly readAtMs?: number | undefined;
+    };
 
 export interface SpendMeterPorts {
   /** Every ferret that may have run since `sinceMs`: running, or changed since then. */
@@ -88,6 +93,8 @@ interface Cell {
 const ARCHIVE_OLD_RUN = 20;
 /** How many archived ferrets one refresh asks the reader about (its queue is bounded; the rest follow on the next ticks). */
 const ARCHIVE_PER_REFRESH = 64;
+/** A cell dated later than this past now was written by a clock that is wrong: the amount cannot be sure of the week then. */
+const FUTURE_SLACK_MS = 2 * WINDOW_BUCKET_MS;
 
 /** One ferret being tracked: what the meter keeps of it, and what it is sure of. */
 interface FerretTrack {
@@ -251,6 +258,26 @@ export class SpendMeter {
     // Cells the fold dropped at its cap reached back to `evictedThrough`: lost for good only when this meter never held them.
     if (evictedThrough !== undefined && evictedThrough > track.heldThrough)
       track.lostThrough = Math.max(track.lostThrough, evictedThrough);
+    // One request is on ONE login. When the read now holds at least as many requests of a quarter hour and model as were kept,
+    // the cells kept for it under another login (a login history that was corrected after the first read) are dropped, so
+    // the same requests are never counted on two logins. A read that holds fewer (a read again from the start) drops nothing.
+    const groupOf = (key: string): string => {
+      const at = cellOf(key);
+      return `${String(at.bucket)}|${at.model}`;
+    };
+    const callsByGroup = (cells: Iterable<readonly [string, { readonly calls: number }]>): Map<string, number> => {
+      const sums = new Map<string, number>();
+      for (const [key, cell] of cells) sums.set(groupOf(key), (sums.get(groupOf(key)) ?? 0) + cell.calls);
+      return sums;
+    };
+    const nowCalls = callsByGroup(Object.entries(windows));
+    const keptCalls = callsByGroup(track.cells);
+    for (const key of [...track.cells.keys()]) {
+      const group = groupOf(key);
+      const now = nowCalls.get(group);
+      if (windows[key] === undefined && now !== undefined && now >= (keptCalls.get(group) ?? 0))
+        track.cells.delete(key);
+    }
     let sawUnknownLogin = false;
     for (const [key, cell] of Object.entries(windows)) {
       const { bucket, login } = cellOf(key);
@@ -262,8 +289,12 @@ export class SpendMeter {
     // A whole read that states a login for every call drops the cells that had none.
     if (read.status === 'read' && !sawUnknownLogin)
       for (const key of track.cells.keys()) if (cellOf(key).login === '') track.cells.delete(key);
-    track.status = read.status === 'read' ? 'whole' : 'partial';
-    track.settledAt = !track.running && read.status === 'read' ? track.changedAtMs : undefined;
+    // A stopped ferret is whole only on a read that BEGAN after its last change: one begun before it may have missed the last
+    // minute (the ferret may have spent most of its money then), so it is partial, and asked again until a read follows.
+    const afterChange = read.readAtMs !== undefined && read.readAtMs >= (track.changedAtMs ?? 0);
+    const whole = read.status === 'read' && (track.running || afterChange);
+    track.status = whole ? 'whole' : 'partial';
+    track.settledAt = !track.running && whole ? track.changedAtMs : undefined;
   }
 
   /** What the ferrets on `logins` cost in `[startMs, endMs)`. */
@@ -289,8 +320,14 @@ export class SpendMeter {
       const concerns = track.history === undefined || unknownLoginCell || [...touched].some(login => logins.has(login));
       if (!concerns) continue;
       // A history the meter cannot read puts every budgeted login in doubt, whatever was read.
+      // A cell dated in the future (a ferret can write such a line itself) moved the fold's week edge past the real week, so the
+      // cells before it may be gone: the amount is a floor.
       const doubt =
-        track.status !== 'whole' || track.lostThrough >= startMs || unknownLoginCell || track.history === undefined;
+        track.status !== 'whole' ||
+        track.lostThrough >= startMs ||
+        unknownLoginCell ||
+        track.history === undefined ||
+        newestBucket(track) > this.#nowMs + FUTURE_SLACK_MS;
       if (doubt) partial = true;
     }
     return { usdMicros, unpriced, requests, partial };

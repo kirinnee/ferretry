@@ -116,13 +116,17 @@ later change.
 
 **Which ferrets are read.** Once a minute the meter asks the reader about each ferret whose login history holds a budgeted
 login, and asks it to read the ones it lacks. A ferret whose history cannot be read is read too, and every budgeted login is
-then partial. A stopped ferret that was read whole and has not changed since is not asked for again.
+then partial. A stopped ferret is counted **whole only on a read that began after it stopped** (a read made while it ran may
+miss its last minutes); until then it is partial and asked for again, and once it has been read whole and has not changed since
+it is not asked for again. If a login's history is corrected after a first read (the same requests ran on another login), the
+requests are counted on the corrected login only.
 
 **When it is not sure, it says so, and says the hard limit can act late.** A login's amount is **partial** (a floor, "at
 least", never quietly whole) when a ferret that ever ran on it has not been read yet or could not be, was read only in part,
 lost cells to the fold's cell cap before the meter held them (after a restart), holds requests whose login could not be
 read, has a login history that cannot be read, when the archived ferrets of this week are still being read, or when the
-period reaches back past the seven days a fold remembers (a daylight-saving week is 169 hours). A request with **no price**
+period reaches back past the seven days a fold remembers (a daylight-saving week is 169 hours), or when a ferret holds a cell
+dated in the future (a clock that is wrong can make the fold forget the week before it). A request with **no price**
 counts as unpriced, never as $0, and the amount is then a floor too. A floor is below the truth, so **the hard limit can act
 late**: a partial amount that is already past a limit still acts, but one that is not may be past it. Everywhere a floor is
 shown it is said as one: the budget page ("At least $X", and "Some older use is not counted, so the hard limit can act
