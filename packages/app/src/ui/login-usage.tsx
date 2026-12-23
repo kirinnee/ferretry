@@ -29,14 +29,7 @@ export function UsageBar({ name, left, resets }: UsageWindow & { readonly name: 
   const whole = wholeLeft(left);
   return (
     <div className="fy-usage-bar" data-tone={usageTone(left)}>
-      <div
-        aria-label={`${name}: ${String(whole)}% left`}
-        aria-valuemax={100}
-        aria-valuemin={0}
-        aria-valuenow={whole}
-        className="fy-usage-bar__track"
-        role="meter"
-      >
+      <div aria-label={`${name}: ${String(whole)}% left`} className="fy-usage-bar__track" role="img">
         <span className="fy-usage-bar__fill" style={{ width: `${String(whole)}%` }} />
       </div>
       <div className="fy-usage-bar__words">
