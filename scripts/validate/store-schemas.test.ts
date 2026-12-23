@@ -30,7 +30,7 @@ const { schemaHash } = ops;
 const WHERE = 'packages/plugins/demo/contract/state.ts';
 const def = (over: Record<string, unknown> = {}): Declared['def'] =>
   ({ kind: 'state', name: 'demo', path: 'demo.json', store: 'json', format: 1, ...over }) as Declared['def'];
-const declare = (over: Record<string, unknown> = {}, pkg = 'demo'): Declared => ({
+const storeOf = (over: Record<string, unknown> = {}, pkg = 'demo'): Declared => ({
   def: def(over),
   where: WHERE,
   pkg,
@@ -50,7 +50,7 @@ const row = (store: Computed, covered = 'initial'): Row => ({
 });
 
 const docStore = (states: readonly [string, ...string[]], over: Record<string, unknown> = {}): Computed =>
-  compute([declare({ schema: doc(states), ...over })], new Map(), kernel).stores[0] as Computed;
+  compute([storeOf({ schema: doc(states), ...over })], new Map(), kernel).stores[0] as Computed;
 
 const LIST = [
   "CREATE TABLE runs (id TEXT PRIMARY KEY, state TEXT CHECK (state IN ('active','passed')))",
@@ -64,7 +64,7 @@ function sqliteStore(
   earlier?: readonly EarlierEntry[],
   tested = true,
 ): Computed {
-  const d = declare({ path: 'demo.sqlite', store: 'sqlite', ...over });
+  const d = storeOf({ path: 'demo.sqlite', store: 'sqlite', ...over });
   const served = new Map([
     [
       `${d.def.name}:${d.def.path}`,
@@ -100,9 +100,9 @@ describe('what the code declares but the check cannot hash is a recorded gap, ne
   test('a sqlite file no worker serves, and a json file with no schema; caches carry nothing', () => {
     const out = compute(
       [
-        declare({ path: 'x.sqlite', store: 'sqlite' }),
-        declare({ name: 'bare', path: 'bare.json' }),
-        declare({ name: 'cache', store: 'sqlite-cache', path: 'c.sqlite' }),
+        storeOf({ path: 'x.sqlite', store: 'sqlite' }),
+        storeOf({ name: 'bare', path: 'bare.json' }),
+        storeOf({ name: 'cache', store: 'sqlite-cache', path: 'c.sqlite' }),
       ],
       new Map(),
       kernel,
@@ -112,7 +112,7 @@ describe('what the code declares but the check cannot hash is a recorded gap, ne
   });
   test('a jsonl file with no schema on its def is hashed through the line schema named for it', () => {
     const external = new Map([['demo:demo.jsonl', doc(STATES_V1)]]);
-    const out = compute([declare({ path: 'demo.jsonl', store: 'jsonl' })], new Map(), kernel, { external });
+    const out = compute([storeOf({ path: 'demo.jsonl', store: 'jsonl' })], new Map(), kernel, { external });
     expect(out.uncovered).toEqual([]);
     expect(out.stores[0]?.hash).toBe(documentHash(doc(STATES_V1)));
   });
@@ -130,20 +130,20 @@ describe('what the code declares but the check cannot hash is a recorded gap, ne
   });
   test('B3: ids carry the package; the same file declared twice is one store, with two schemas it is red', () => {
     const a = compute(
-      [declare({ schema: doc(STATES_V1) }, 'one'), declare({ schema: doc(STATES_V1) }, 'two')],
+      [storeOf({ schema: doc(STATES_V1) }, 'one'), storeOf({ schema: doc(STATES_V1) }, 'two')],
       new Map(),
       kernel,
     );
     expect(a.stores.map(store => store.id)).toEqual(['one:demo.json', 'two:demo.json']);
     const same = compute(
-      [declare({ schema: doc(STATES_V1) }), declare({ name: 'again', schema: doc(STATES_V1) })],
+      [storeOf({ schema: doc(STATES_V1) }), storeOf({ name: 'again', schema: doc(STATES_V1) })],
       new Map(),
       kernel,
     );
     expect(same.stores).toHaveLength(1);
     expect(same.problems).toEqual([]);
     const differ = compute(
-      [declare({ schema: doc(STATES_V1) }), declare({ name: 'again', schema: doc(STATES_V2) })],
+      [storeOf({ schema: doc(STATES_V1) }), storeOf({ name: 'again', schema: doc(STATES_V2) })],
       new Map(),
       kernel,
     );
@@ -156,7 +156,7 @@ describe('what the code declares but the check cannot hash is a recorded gap, ne
   });
   test('renaming a def at the same path keeps its id (and so its history)', () => {
     expect(docStore(STATES_V1).id).toBe(
-      compute([declare({ name: 'renamed', schema: doc(STATES_V1) })], new Map(), kernel).stores[0]?.id as string,
+      compute([storeOf({ name: 'renamed', schema: doc(STATES_V1) })], new Map(), kernel).stores[0]?.id as string,
     );
   });
 });
@@ -430,7 +430,7 @@ describe('N2: a store cannot leave the record by vanishing from the code', () =>
   });
   test('a sqlite def that turned into a cache leaves the gate: refused (the opener would WIPE the file)', () => {
     const was = sqliteStore(LIST);
-    const cache = compute([declare({ path: 'demo.sqlite', store: 'sqlite-cache' })], new Map(), kernel);
+    const cache = compute([storeOf({ path: 'demo.sqlite', store: 'sqlite-cache' })], new Map(), kernel);
     expect(said(run(cache.stores, [], [row(was)]).refusals)[0]).toContain('became a cache');
   });
   test('a defineState whose name the scan cannot read is named, not skipped', () => {

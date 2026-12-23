@@ -16,7 +16,7 @@ import { useDaemonClient } from '../../lib/voice-store.tsx';
 import { PauseRow } from './pause-row.tsx';
 import { SlotOutlet, voiceModeSettingsRows } from '../../lib/voice-mode/slots.tsx';
 import { HeldPick, MachineEngineChoice, saveMachineEngine } from './machine-engine-choice.tsx';
-import { ModelNotice } from './model-notice.tsx';
+import { EngineSmallPrint } from './small-print.tsx';
 import { ReplyVoiceSourceRow, type ReplyVoiceSourceState, useReplyVoiceSource } from './elevenlabs-voice.tsx';
 import { type HearItProps, ReplyVoiceRow, type ReplyVoiceState, useReplyVoice } from './reply-voice.tsx';
 import type { SpeedupClientFactory } from '../speedups/key-row.tsx';
@@ -34,8 +34,6 @@ import './voice-settings.css';
 
 /** Megabytes as people count them (1,000,000 bytes), the way the download size is quoted. */
 const megabytes = (bytes: number): string => `${Math.round(bytes / 1_000_000).toLocaleString('en-US')} MB`;
-
-const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)} s`;
 
 function StateChip({ view }: { readonly view: VoiceEngineView }) {
   if (view.state === 'ready')
@@ -145,12 +143,11 @@ function VoiceModePanel({
                 mode on your voice.
               </p>
             )}
+            <EngineSmallPrint view={view} />
           </div>
         }
       >
         <div className="fy-vs-body">
-          <p className="fy-vs-note text-fg">{view.label}</p>
-          {view.speaker !== undefined && <ModelNotice speaker={view.speaker} />}
           {view.choice !== undefined && view.state !== 'installing' && (
             <MachineEngineChoice choice={view.choice} busy={busy} onChoose={onChoose} />
           )}
@@ -180,20 +177,12 @@ function VoiceModePanel({
           )}
           {view.state === 'ready' && (
             <p className="fy-vs-note" data-tone="ok" role="status" data-voice-engine-ready="">
-              {view.selfTest === undefined
-                ? `Installed on ${view.machine}.`
-                : `Installed on ${view.machine}. It loaded in ${seconds(view.selfTest.loadMs)} on its last start.`}
+              Installed on {view.machine}.
             </p>
           )}
           {view.state === 'ready' && view.runtime !== undefined && (
-            <p
-              className="fy-vs-note"
-              data-tone={view.runtime.kind !== 'wasm' ? 'ok' : undefined}
-              data-voice-runtime={view.runtime.kind}
-            >
-              {view.runtime.kind !== 'wasm' && (
-                <Zap size={14} aria-hidden="true" className="mr-1 inline align-text-bottom" />
-              )}
+            // ONE quiet line (never green: nothing is wrong, whichever engine runs); the reason it is this engine is behind the (i).
+            <p className="fy-vs-note" data-voice-runtime={view.runtime.kind}>
               {view.runtime.sentence}
             </p>
           )}

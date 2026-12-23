@@ -16,7 +16,7 @@ This page is the reader-facing summary. It owns no behaviour: when a contract mo
 
 Both spend API-key, proxy and endpoint logins through the Vault (use, never read). **A Claude Pro or Max sign-in is refused**
 (`SUBSCRIPTION_REFUSAL`: "Claude Pro and Max sign-ins only work in Claude Code (Anthropic's terms); pick an API key or another
-login."). Nothing is installed: once offered, discovery finds it as `builtin` (`HarnessInstallSource`). **It is not offered yet**: `FERRETRY_HARNESS_OFFERED` (`packages/plugins/ferretry-harness/contract/offered.ts`, one constant, `false`) makes `discover()` and `runtime.detect()` answer "not found" with a sentence, so no setup lists it; the launch path is unchanged and is tested by calling it directly. Flipping the constant to `true` is the whole switch.
+login."). Nothing is installed: once offered, discovery finds it as `builtin` (`HarnessInstallSource`). **It is offered**: `FERRETRY_HARNESS_OFFERED` (`packages/plugins/ferretry-harness/contract/offered.ts`) is `true`; set to `false`, `discover()` and `runtime.detect()` answer "not found" with a sentence and no setup lists it.
 
 Logins lists the two keys on a login only when it can be planned (`LoginsApi.providerPlan`). A login with no API-key variable, a
 cloud credential, another tool's key, or a Codex provider that adds query parameters is not offered, and a launch on it is
@@ -27,14 +27,28 @@ apart from an API key, so the built-in agent will try to spend it. A login that 
 
 ## Two halves
 
-- **Agent half** (`agent/`): runs inside `fy acp`. Placeholders until their pull requests land: `agent/main.ts` (`runAcpAgent`),
+- **Agent half** (`agent/`): runs inside `fy acp`: `agent/main.ts` (`runAcpAgent`),
   `agent/providers` (`createProvider`), `agent/modes/free` (`freeMode`), `agent/modes/strict` (`strictMode`), `agent/tools`
   (`strictTools`), `agent/mcp` (`connectMcp`).
 - **Daemon half** (`daemon/`): the two `Harness` values, the ferret's agent home, and two routes (below).
 
-The launch is `env FY_AGENT_MODE=<free|strict> FY_AGENT_HOME=<home> <abs fy> acp`. The daemon writes the login's
+The launch is `env FY_HOME=<state home> FY_AGENT_MODE=<free|strict> FY_AGENT_HOME=<home> FY_AGENT_READABLE=<folders> <abs fy> acp`. The daemon writes the login's
 `ProviderPlan` (variable NAMES only: the wire, the key variable, the base-URL variable) to `provider-plan.json` in the home at
 each launch; the values reach the child through the Vault's child environment.
+
+## How it gets its task
+
+Ferretry hands every ferret its task, a revive's turn and a long queued message through a FILE and types one line that points at it.
+`FY_AGENT_READABLE` names the ferret's OWN hand-off folders (`LaunchSpec.readable`: `turns/`, `channel/`, `attachments/` of its session
+folder, joined by `:`). They are readable by the strict tools and never writable; the session folder around them (`environment.json`,
+the effect ledger) and every other ferret's folder stay refused.
+
+The agent opens the file itself (`agent/core/handoff.ts`), in both modes: the first model call already holds the person's words, so no
+call is spent on reading them. The chat and the runner's record keep the pointer, which the app turns back into the message. Pictures the
+message names (PNG, JPEG, GIF, WebP; at most 8, 3.75 MB each, 10 MB together) go in the same message. When a provider refuses the
+request, or it is too large, it is asked once more with a sentence in place of the pictures; they leave the history only when that call is accepted. A document over 100 KiB is left to the model to read in pages.
+
+**Declared gap:** the file tools return text only, so a picture that is only in the work folder still cannot be seen.
 
 ## What the ACP runner learns (`_meta["ferretry.dev"]`)
 
@@ -139,7 +153,7 @@ spilled to `<FY_AGENT_HOME>/tool-output` (mode `0600`).
 
 - **bash gets no credentials.** Its environment drops every named secret (`secretEnvNames`, the provider key variable) AND every
   name that looks like a credential (`*API_KEY`, `*_KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL`), even when the mode
-  hands in an explicit environment. The session's own `FY_SESSION_TOKEN` / `FY_TOKEN` are the one exception: they stay, so `fy`
+  hands in an explicit environment. The ferret's own credential (`FY_SESSION_TOKEN`, `FY_SESSION_BOARD_CAPABILITY`) is the one exception: it stays, so `fy`
   works from bash, and their VALUE is masked in every output like the rest.
 - **Every tool masks secret values in its output.** The agent process holds the provider key in its own environment (it has to,
   to call the provider), and a tool can read it: `tr "\0" "\n" < /proc/$PPID/environ`, a file, a grep. So one masker, built from
@@ -156,7 +170,7 @@ spilled to `<FY_AGENT_HOME>/tool-output` (mode `0600`).
 
 ## Free mode: one bash tool
 
-The free mode (`agent/modes/free`) is the Freehand port: ONE tool, `bash`, run as `bash -lc` in the session's folder with its output
+The free mode (`agent/modes/free`) is the Freehand port: ONE tool, `bash`, run as `bash -c` (no login profile) in the session's folder with its output
 kept in `<session>/log/outputs/t<turn>_c<k>.txt`. The model reads and edits its own `transcript.json`.
 
 - **bash gets no credentials, and masks what it shows.** Its environment drops the provider's variables, the daemon `FY_TOKEN` AND every

@@ -57,10 +57,10 @@ describe('the reply Claude Code is painting', () => {
     expect(parseClaudeReply(`❯ hello\n\n● words\n${rule}\n${rule}`, COLUMNS)).toBeUndefined();
   });
 
-  it('keeps the words before a tool heading whose result is not drawn yet, and a macOS marker, and a CRLF capture', () => {
+  it('keeps the words before a tool heading whose result is not drawn yet, and reads a macOS marker and a CRLF capture', () => {
     const rule = '─'.repeat(40);
     const composer = `${rule}\n❯ \n${rule}\n  ⏸ esc to interrupt`;
-    const screen = `❯ go\r\n\r\n⏺ Let me look around.\r\n\r\n  Bash(ls -la)\r\n  ⎿  Running…\r\n\r\n${composer}`;
+    const screen = `❯ go\r\n\r\n⏺ Let me look around.\r\n\r\n  Bash(ls -la)\r\n\r\n${composer}`;
     expect(parseClaudeReply(screen, COLUMNS)).toBe('Let me look around.');
     expect(parseClaudeReply(`❯ go\n\n● Let me look.\n\n  Bash(ls)\n\n${composer}`, COLUMNS)).toBe('Let me look.');
     expect(
@@ -84,8 +84,8 @@ describe('the reply Claude Code is painting', () => {
   it('reads a tool group as work: running, collapsed, and a call whose heading wraps (real 2.1.327 captures)', () => {
     // A live group (`Searching for 2 patterns, reading 3 files… (ctrl+o to expand)` with its `⎿` row).
     expect(parseClaudeReply(pane('tool-group-running'), COLUMNS)).toBeUndefined();
-    // A running Bash call whose command wraps over three rows under a `Waiting · 7s` status: only the words before it.
-    expect(parseClaudeReply(pane('bash-waiting-wrapped'), COLUMNS)).toBe('Let me look around first.');
+    // A running Bash call whose command wraps over three rows under a `Waiting · 7s` status: the words before it are finished.
+    expect(parseClaudeReply(pane('bash-waiting-wrapped'), COLUMNS)).toBeUndefined();
     // The group collapsed (`Searched for … (ctrl+o to expand)`, no `⎿`), then the reply that follows it: only the reply.
     const collapsed = parseClaudeReply(pane('tool-group-collapsed'), COLUMNS) as string;
     expect(collapsed.startsWith('Here is the final answer after the tool work')).toBe(true);
@@ -262,6 +262,89 @@ describe('a block that opens like a tool call is a tool block, however it wraps 
     expect(of('● Searching for 2 patterns… · 2s…')).toBeUndefined();
     expect(of('● Words first.', '', '  Searching for 2 patterns, reading 1 file… · 12s…', '  And the answer.')).toBe(
       'Words first.\n\nAnd the answer.',
+    );
+  });
+});
+
+/**
+ * THE OWNER'S FLICKER (2026-12-22): Claude Code 2.1.353 heads a running call with the call's own description (`Listing project
+ * directory · 2s` over `⎿  $ ls -la`) and blinks its marker about every 0.6 s. Six real frames of one call, in order, 120
+ * columns; and two real frames, 64 columns, with a notice of Claude's own right above the composer.
+ */
+describe('a running call headed by its own description', () => {
+  const rule = '─'.repeat(40);
+  const composer = `${rule}\n❯ \n${rule}`;
+  const of = (...block: string[]) => parseClaudeReply(`❯ go\n\n${block.join('\n')}\n\n${composer}`, COLUMNS);
+  const BLINK = [
+    'described-call-1-marker-on',
+    'described-call-2-marker-off',
+    'described-call-3-marker-on',
+    'described-call-4-marker-off',
+    'described-call-5-timer-marker-on',
+    'described-call-6-timer-marker-off',
+  ];
+
+  it('shows and takes away nothing while its marker blinks', () => {
+    const shown = BLINK.map(name => parseClaudeReply(pane(name), 120));
+    const changes = shown.filter((text, index) => index > 0 && text !== shown[index - 1]).length;
+    expect({ changes, shown }).toEqual({ changes: 0, shown: BLINK.map(() => undefined) });
+  });
+
+  it('is never words, alone or under the words before it, with one row of description or several', () => {
+    expect(of('● Listing project directory · 2s', '  ⎿  $ ls -la')).toBeUndefined();
+    expect(of('● Words first.', '', '  Listing project directory', '  ⎿  $ ls -la')).toBeUndefined();
+    expect(of('● Words first.', '', '  Listing every folder of the', '  project', '  ⎿  $ ls -la')).toBeUndefined();
+  });
+
+  it('leaves the reply after it whole, and drops thinking folded into a group or alone', () => {
+    expect(of('● Listing project directory', '  ⎿  a.md', '', '● Here is the answer.')).toBe('Here is the answer.');
+    expect(of('● Words first.', '', '  Thought for 2s, read 1 file, ran 2 shell commands')).toBe('Words first.');
+    expect(of('● Words first.', '', '  Thought for 1m 4s')).toBe('Words first.');
+    expect(of('● Thought for a while, then chose the first.')).toBe('Thought for a while, then chose the first.');
+  });
+
+  it("never reads Claude's notice above the composer as the end of the reply", () => {
+    const table = '┌──────┬───────┐\n│ repo │ state │\n├──────┼───────┤\n│ one  │ green │\n└──────┴───────┘';
+    expect(pane('notice-above-composer-warning')).toContain('⚠ claude.ai connectors');
+    expect(parseClaudeReply(pane('notice-above-composer-warning'), 64)).toBe(table);
+    expect(pane('notice-above-composer-effort')).toContain('◐ medium · /effort');
+    expect(parseClaudeReply(pane('notice-above-composer-effort'), 64)).toBe(table);
+  });
+
+  it('is not words before its `⎿` row is drawn either: a live group that begins with thinking (real frames)', () => {
+    expect(pane('thinking-group-marker-on')).toContain('● Thinking for 12s, running 1 shell command…');
+    expect(parseClaudeReply(pane('thinking-group-marker-on'), 120)).toBeUndefined();
+    expect(pane('thinking-group-marker-off')).toContain('\n  Thinking for 12s, running 1 shell command…');
+    expect(parseClaudeReply(pane('thinking-group-marker-off'), 120)).toBeUndefined();
+    expect(of('● Thinking for 1s…')).toBeUndefined();
+    expect(of('● Words first.', '', '  Thinking for 1m 2s, running 1 shell command…')).toBe('Words first.');
+    expect(of('● Thinking for a second, I would keep it.')).toBe('Thinking for a second, I would keep it.');
+  });
+
+  it('reads a group that wraps in a narrow pane as one row', () => {
+    const wrapped = [
+      '  Searched for 2 patterns, read 1 file, listed 1 directory,',
+      '  ran 3 shell commands · 2 failed',
+    ];
+    expect(of('● Words first.', '', ...wrapped)).toBe('Words first.');
+    expect(of('● Words first.', '', ...wrapped, '', '  And the answer.')).toBe('Words first.\n\nAnd the answer.');
+    expect(
+      of('● Searching for 2 patterns, reading 1 file, listing 1', '  directory, running 3 shell commands…'),
+    ).toBeUndefined();
+  });
+
+  it("never reads Claude's own news, drawn with a reply's marker, as the reply (real frames)", () => {
+    expect(pane('notice-background-command')).toContain(
+      '● Background command "Wait in the background" completed (exit code 0)',
+    );
+    expect(parseClaudeReply(pane('notice-background-command'), 120)).toBeUndefined();
+    expect(pane('notice-agent-finished')).toContain('● Agent "Explore the repo" finished');
+    expect(parseClaudeReply(pane('notice-agent-finished'), 120)).toBeUndefined();
+    expect(pane('notice-agents-launched')).toContain('● 2 background agents launched');
+    expect(parseClaudeReply(pane('notice-agents-launched'), 120)).toBeUndefined();
+    expect(of('● Background command "Wait in the', '  background" failed with exit code 1')).toBeUndefined();
+    expect(of('● Agent "Explore" finished, and it found two bugs.')).toBe(
+      'Agent "Explore" finished, and it found two bugs.',
     );
   });
 });

@@ -12,6 +12,7 @@ import {
   TokenLoginService,
   URL_WAIT_MS,
 } from '../../../daemon/lib/token-login/service.ts';
+import { type LocatedProgram, programAbsent } from '../../../daemon/lib/shared/located-program.ts';
 
 const REAL = readFileSync(new URL('../../fixtures/setup-token-pty.typescript.txt', import.meta.url), 'utf8');
 const TOKEN = `sk-ant-oat01-${'AbC_d-0123'.repeat(10)}`;
@@ -35,6 +36,7 @@ function fakeWorld(
     readonly write?: LoginWriteResult;
     readonly existing?: Record<string, { harness: string; token?: string }>;
     readonly killThrows?: boolean;
+    readonly locate?: () => Promise<LocatedProgram>;
   } = {},
 ) {
   const timers: { at: number; run: () => void; live: boolean }[] = [];
@@ -78,6 +80,7 @@ function fakeWorld(
   };
   const service = new TokenLoginService({
     spawn,
+    locate: options.locate ?? (async () => ({ found: true, path: '/usr/bin/claude' })),
     putSecret: async (name, value) => {
       if (options.putFails === true) throw new Error('vault is full');
       puts.push({ name, value });
@@ -181,6 +184,24 @@ describe('the Claude 1-year token login', () => {
     should(((await world.service.start('a'.repeat(60)).catch(error => error)) as TokenLoginRefusal).code).equal(
       'bad_login_id',
     );
+  });
+
+  it('should say Claude Code is missing, and start nothing, when it is not on the machine', async () => {
+    const world = fakeWorld({ locate: async () => programAbsent('Claude Code') });
+    const refused = (await world.service.start('work-2').catch(error => error)) as TokenLoginRefusal;
+    should(refused.message).equal('Claude Code is not on this machine yet. Install Claude Code, then look again.');
+    should(refused.code).equal('no_link');
+    should(world.children).be.empty();
+  });
+
+  it('should start nothing when the daemon stopped while Claude Code was looked up', async () => {
+    const looking = Promise.withResolvers<LocatedProgram>();
+    const world = fakeWorld({ locate: () => looking.promise });
+    const pending = world.service.start('work-2').catch(error => error);
+    world.service.shutdown();
+    looking.resolve({ found: true, path: '/usr/bin/claude' });
+    should(((await pending) as TokenLoginRefusal).code).equal('no_link');
+    should(world.children).be.empty();
   });
 
   it('should give up when no link appears, and end the child', async () => {

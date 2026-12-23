@@ -6016,7 +6016,9 @@ int	5.7	packages/app/tests/integration/settings-narrow.visual.test.ts
 int	0.4	packages/app/tests/integration/two-release/two-release.test.tsx
 int	1.2	packages/app/tests/integration/unlock-over-sheet.visual.test.ts
 int	1.1	packages/app/tests/integration/zod-first-entry.visual.test.ts
-int	18.9	packages/cli/tests/integration/agenda-real-daemon.test.ts
+int	3.4	packages/cli/tests/integration/agenda-real-daemon-answers.test.ts
+int	2.1	packages/cli/tests/integration/agenda-real-daemon-items.test.ts
+int	3.4	packages/cli/tests/integration/agenda-real-daemon.test.ts
 int	18.8	packages/cli/tests/integration/agenda-targets-real-daemon.test.ts
 int	1.1	packages/cli/tests/integration/agent-tools/session-credential-gateway.test.ts
 int	9.5	packages/cli/tests/integration/ask-buzz-real-daemon.test.ts

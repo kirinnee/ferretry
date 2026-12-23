@@ -73,8 +73,10 @@
  * else, exactly as Claude's code goes to stdin and nowhere else.
  */
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
-import { byHarness, type HarnessKind, isHarness, isKind } from '../shared/harness.ts';
+import { byHarness, harnessKey, type HarnessKind, isHarness, isKind } from '../shared/harness.ts';
 import { sanitizeHarnessEnv } from '../shared/harness-env.ts';
+import { isProgramMissing, type LocatedProgram, programAbsent } from '../shared/located-program.ts';
+import { harnessName } from '../../../contract/harness-words.ts';
 import type {
   HarnessLoginFlow,
   HarnessLoginStartRequest,
@@ -119,6 +121,7 @@ import { type CallbackPortHolder, type HeldVerdict, heldPortsWords, isLeftoverCo
 import type {
   HarnessLoginCallbackDeliver,
   HarnessLoginChild,
+  HarnessLoginChildSpec,
   HarnessLoginFlowBase,
   HarnessLoginPortHolders,
   HarnessLoginSpawn,
@@ -154,8 +157,8 @@ export interface DaemonHarnessLoginOptions {
   readonly windowMinutes?: number;
   /** Resolves a credential id to what a sign-in for it launches (account model §4.6). */
   readonly credentialTargets: { target(loginId: string): Promise<CredentialSignInTarget> };
-  /** The harness command, by this daemon's one rule. A sign-in launches it directly. */
-  readonly locate: (harness: HarnessKind) => string | undefined;
+  /** The harness's program, asked afresh by the one rule its starts use. A sign-in launches it directly. */
+  readonly locate: (harness: HarnessKind) => Promise<LocatedProgram>;
   /** Who listens on Codex's callback ports, so starting over can clear a leftover Codex sign-in. */
   readonly portHolders: HarnessLoginPortHolders;
   /** The ports a Codex link sign-in listens on. Codex's own, unless a test names others. */
@@ -208,6 +211,17 @@ export const HARNESS_LOGIN_LINK_SECONDS = 60;
  * The finding — where it looked and what each place held — follows it.
  */
 export const NO_USABLE_LOGIN = 'the sign-in finished, but no usable login was found for this credential.';
+
+/** What a shell and `env` exit with when the program they were asked for is not there: an npm `codex` on a machine with no Node. */
+const PROGRAM_NOT_FOUND_EXIT = 127;
+
+/** The harness's program could not be started, with the ending a person reads. */
+class ProgramDidNotStart extends Error {
+  constructor(readonly ending: ClaudeLoginFailure & CodexLoginFailure) {
+    super(ending.reason);
+    this.name = 'ProgramDidNotStart';
+  }
+}
 
 /** How many settled flows are kept so a poller can still read its own outcome. */
 const RETAINED_FLOWS = 8;
@@ -676,12 +690,11 @@ export class HarnessLoginService {
       await this.#gone(before.replaced);
       if (before.clearPorts && !settled(record.stage)) await this.#clearCallbackPorts(record);
       if (settled(record.stage)) return;
-      const binary = this.options.locate(target.harness);
-      if (binary === undefined) {
-        this.#end(
-          record,
-          `the ${target.harness} command is not installed on this machine, so there is nothing to sign in with`,
-        );
+      const program = await this.options.locate(target.harness);
+      if (settled(record.stage)) return;
+      if (!program.found) {
+        const { reason, remedy, absent } = program;
+        this.#endWith(record, { stage: 'failed', reason, remedy, ...(absent === true ? { missingTool: absent } : {}) });
         return;
       }
       await target.prepare();
@@ -693,8 +706,8 @@ export class HarnessLoginService {
         record.spawned = true;
         // The child's whole life goes through the target, so its login folder is swept of the harness's caches after it ends.
         code = await target.around(async () => {
-          const child = this.options.spawn({
-            command: [binary, ...target.arguments, ...argvFor(record.stage)],
+          const child = this.#start(target.harness, {
+            command: [program.path, ...target.arguments, ...argvFor(record.stage)],
             environment: { ...sanitizeHarnessEnv(this.options.environment), ...target.environment },
             onLine: line => this.#observe(record, line),
           });
@@ -709,6 +722,15 @@ export class HarnessLoginService {
       const ending = this.#ending(record.stage, { exit: code });
       if (ending !== undefined) {
         this.#endWith(record, ending);
+        return;
+      }
+      if (!published(record.stage) && code === PROGRAM_NOT_FOUND_EXIT) {
+        const name = harnessName(harnessKey(target.harness));
+        this.#endWith(record, {
+          stage: 'failed',
+          reason: `${name} is on this machine, but another program it needs was not found (most often Node.js).`,
+          remedy: `Install Node.js, or install ${name} again, then start a new sign-in.`,
+        });
         return;
       }
       if (!published(record.stage)) {
@@ -732,7 +754,27 @@ export class HarnessLoginService {
       }
       this.#finish(record);
     } catch (error) {
-      this.#end(record, error instanceof Error && error.message.length > 0 ? error.message : 'the sign-in failed');
+      if (error instanceof ProgramDidNotStart) this.#endWith(record, error.ending);
+      else this.#end(record, error instanceof Error && error.message.length > 0 ? error.message : 'the sign-in failed');
+    }
+  }
+
+  /** Start the child; a start the system refuses ends in words, never in the system's own sentence. */
+  #start(harness: HarnessKind, spec: HarnessLoginChildSpec): HarnessLoginChild {
+    try {
+      return this.options.spawn(spec);
+    } catch (error) {
+      const name = harnessName(harnessKey(harness));
+      const { reason, remedy } = programAbsent(name);
+      throw new ProgramDidNotStart(
+        isProgramMissing(error)
+          ? { stage: 'failed', reason, remedy, missingTool: true }
+          : {
+              stage: 'failed',
+              reason: `${name} is on this machine but could not be started.`,
+              remedy: `Install ${name} again, then start a new sign-in.`,
+            },
+      );
     }
   }
 

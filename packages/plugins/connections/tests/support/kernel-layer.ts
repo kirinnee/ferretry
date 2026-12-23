@@ -69,6 +69,8 @@ export interface RealSessionLayer {
   readonly daemonId: string;
   /** Pairs a device with the mode, then runs hs1 → hs2 and a signed `auth` record over `link`, as a browser would. */
   proveDevice(link: CarrierLink, sessionId: SessionId): Promise<void>;
+  /** An `auth` record this daemon must refuse: signed with a key that is not the device's, or naming a device it never knew. */
+  failDevice(link: CarrierLink, sessionId: SessionId, how: 'wrong-key' | 'unknown-device'): Promise<void>;
   /** The same as {@link proveDevice} for a member: a signed `member` record, which a carrier cannot tell from a device's. */
   proveMember(link: CarrierLink, sessionId: SessionId): Promise<void>;
   /** Runs hs1 → hs2 and sends the sealed keyless `guest` claim for registry `public` over `link`, as a browser would. */
@@ -90,11 +92,18 @@ export async function realSessionLayer(): Promise<RealSessionLayer> {
     clock: { nowMs: () => Date.parse('2026-11-07T09:00:00.000Z'), after: () => () => undefined },
   });
   let devices = 0;
-  const proveHolder = async (link: CarrierLink, sessionId: SessionId, kind: 'device' | 'member'): Promise<void> => {
+  const presentHolder = async (
+    link: CarrierLink,
+    sessionId: SessionId,
+    kind: 'device' | 'member',
+    held: 'own-key' | 'wrong-key' | 'unknown-device',
+  ): Promise<void> => {
     devices += 1;
     const key = await sessionCrypto.generateDeviceKey();
     const deviceId = `fy_${kind}_id_${String(devices).padEnd(22, 'x')}`;
-    (kind === 'device' ? device : member).keys.set(deviceId, toBase64Url(key.publicKeySpki));
+    const known = held === 'own-key' ? key : await sessionCrypto.generateDeviceKey();
+    if (held !== 'unknown-device')
+      (kind === 'device' ? device : member).keys.set(deviceId, toBase64Url(known.publicKeySpki));
     const appSession = toBase64Url(sessionCrypto.randomBytes(16));
     const pending = await startClientHandshake(sessionCrypto, sessionId, identity.daemonId);
     link.inbound(
@@ -135,9 +144,13 @@ export async function realSessionLayer(): Promise<RealSessionLayer> {
     for (let attempt = 0; attempt < 200 && layer.report().preCredential >= before; attempt += 1)
       await new Promise(resolve => setTimeout(resolve, 5));
     if (layer.report().preCredential >= before)
-      throw new Error(`the device proof was not accepted: ${layer.report().lastRefusal ?? 'no refusal reported'}`);
+      throw new Error(`the device proof was not judged: ${layer.report().lastRefusal ?? 'no refusal reported'}`);
     await settle();
   };
+  const proveHolder = (link: CarrierLink, sessionId: SessionId, kind: 'device' | 'member') =>
+    presentHolder(link, sessionId, kind, 'own-key');
+  const failDevice = (link: CarrierLink, sessionId: SessionId, how: 'wrong-key' | 'unknown-device') =>
+    presentHolder(link, sessionId, 'device', how);
   const proveDevice = (link: CarrierLink, sessionId: SessionId) => proveHolder(link, sessionId, 'device');
   const proveMember = (link: CarrierLink, sessionId: SessionId) => proveHolder(link, sessionId, 'member');
   const claimGuest = async (link: CarrierLink, sessionId: SessionId): Promise<void> => {
@@ -172,7 +185,7 @@ export async function realSessionLayer(): Promise<RealSessionLayer> {
     }
     await settle();
   };
-  return { layer, daemonId: identity.daemonId, proveDevice, proveMember, claimGuest };
+  return { layer, daemonId: identity.daemonId, proveDevice, proveMember, failDevice, claimGuest };
 }
 
 /** Pulls from the browser's side of `link` until the daemon's handshake frame arrives. */

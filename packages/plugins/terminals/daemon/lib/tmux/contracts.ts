@@ -7,6 +7,8 @@ export interface TmuxCommandResult {
   readonly code: number;
   readonly stdout: string;
   readonly stderr: string;
+  /** The guard refused this write, so nothing of it reached the pane: only the cursor row moved since the frame it was decided on. */
+  readonly moved?: true;
 }
 
 /** Implemented by the process adapter; every command excludes the executable and socket flags. */

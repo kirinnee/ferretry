@@ -126,6 +126,8 @@ export interface CodexLoginFailure {
   readonly reason: string;
   readonly remedy: string;
   readonly lastCode?: HarnessLoginLastCode;
+  /** Codex's program is not on this machine. */
+  readonly missingTool?: true;
 }
 
 /** Where every Codex login starts: running, with neither value yet. */
@@ -389,6 +391,7 @@ export function codexProjection(base: HarnessLoginFlowBase, stage: CodexLoginSta
       reason: stage.reason,
       remedy: stage.remedy,
       ...(stage.lastCode === undefined ? {} : { lastCode: stage.lastCode }),
+      ...(stage.missingTool === undefined ? {} : { missingTool: stage.missingTool }),
     };
   }
   // `collecting`, `device-unavailable` and `linking` are all reported as `starting`: the wire's word

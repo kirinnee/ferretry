@@ -99,6 +99,18 @@ export class MachineLoadGuard {
     const loadHigh = pressure.loadPerCpu >= this.limits.maxLoadPerCpu;
     const load = loadHigh || stall;
     const holdStarts = daemonMemory || memory || load || disk || lagMs > this.limits.holdLagMs;
+    // Only the CPU holds: every other signal is READABLE and open (an unread one is no proof), the loop is prompt and the
+    // memory and IO stalls are open. The load average or the CPU stall is what holds.
+    const cpuOnly =
+      load &&
+      !daemonMemory &&
+      !memory &&
+      !disk &&
+      !diskUnread &&
+      pressure.freeMemoryRatio !== undefined &&
+      lagMs <= this.limits.holdLagMs &&
+      !this.stalled.memory &&
+      !this.stalled.io;
     const slowLong = this.slowSince !== undefined && atMs - this.slowSince >= this.limits.shedAfterMs;
     const shedOptional = holdStarts || slowLong;
     const delayed = lagMs > this.limits.holdLagMs || slowLong;
@@ -113,6 +125,7 @@ export class MachineLoadGuard {
     this.current = Object.freeze({
       shedOptional,
       holdStarts,
+      ...(cpuOnly && !slowLong ? { cpuOnly: true as const } : {}),
       reason: daemonMemory
         ? 'daemon-memory'
         : memory

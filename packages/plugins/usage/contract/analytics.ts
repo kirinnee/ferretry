@@ -253,6 +253,12 @@ export const AnalyticsRawSessionSchema = z.object({
    * daemon older than this field, which reads as "no reason given", never as "priced".
    */
   costGap: z.string().nullable().optional(),
+  /**
+   * `true` when this row keeps the figures (and the price) it was stored with because its conversation can no longer be read: a
+   * price edit or a new rule sent it to be read again, the read was refused, and a stored number is never dropped because its
+   * source is gone. Absent otherwise, and from a daemon older than the field. A different reason from `countedOldWay`.
+   */
+  keepsOldPrice: z.boolean().optional(),
   turns: z.number().finite().nonnegative().nullable(),
   durationMs: z.number().finite().nonnegative().nullable(),
   /** See the aggregate measure. Defaulted on read for the same older-daemon reason. */
@@ -326,6 +332,11 @@ const AnalyticsResponseBaseShape = {
     allSessions: z.literal(true),
     indexed: NonNegativeIntegerSchema,
     matched: NonNegativeIntegerSchema,
+    /**
+     * How many of the `matched` sessions (the asked period and filters) keep their stored figures and price because their
+     * conversation can no longer be read: `keepsOldPrice` rows. Zero when none; absent from a daemon older than the field.
+     */
+    keepsOldPrice: NonNegativeIntegerSchema.optional(),
     /**
      * The instants a range resolved to when the daemon answered, half-open. Present exactly when the
      * query carried a range, so a relative `[7d]` can be drawn on an axis without guessing the clock.

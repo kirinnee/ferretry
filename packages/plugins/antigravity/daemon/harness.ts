@@ -39,10 +39,10 @@ const RUNNER_FOR_DEADLINE = milliseconds(1_500);
 
 /**
  * THE one sentence for "this Antigravity ferret is not signed in", whichever route it runs on: an ACP start is refused with it
- * (it never hangs waiting for a sign-in it has no terminal for), and a pane reports it through startFailure. It names the host remedy.
+ * (it never hangs waiting for a sign-in it has no terminal for), and a pane reports it through startFailure. It names the way in: the app, because Ferretry's own agy is on no PATH.
  */
 export const ANTIGRAVITY_NOT_SIGNED_IN =
-  'Antigravity is not signed in on this machine; run agy in your terminal to sign in, then start the ferret again.';
+  'Antigravity is not signed in on this machine; press Sign in with Google in Settings › Logins, then start the ferret again.';
 
 /** What agy answers to `--version` that this plugin can name: the first dotted number. */
 const VERSION = /(\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)/u;

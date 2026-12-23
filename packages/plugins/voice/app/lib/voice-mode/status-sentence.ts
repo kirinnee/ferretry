@@ -3,7 +3,7 @@
  * hands it what it knows and draws nothing itself.
  */
 import type { StreamState } from '../../../contract/index.ts';
-import type { MicState } from '../stream/voice-stream.ts';
+import type { MicHearing, MicState } from '../stream/voice-stream.ts';
 import { RECONNECTING_SENTENCE } from './turn-loss.ts';
 
 /** What each machine state says. `working` here is the MACHINE turning the pause into words, not the ferret. */
@@ -29,13 +29,18 @@ export interface StatusInput {
   readonly working: boolean;
   /** The machine said it is late with the open turn (its snapshot's `behind`): the words will be sent, late. */
   readonly behind?: boolean;
-  /** The machine's state, and the one shown (mute wins). */
+  /** Whether real sound leaves the page: until it does, nothing here says the person is heard. */
+  readonly hearing: MicHearing;
+  /** The machine's state, and the one shown (mute wins, and lasts until real sound leaves after Unmute). */
   readonly state: StreamState;
   readonly shown: StreamState;
 }
 
 /** What the Talk button says while the machine is late with what was said (the turn is sent once it catches up). */
 export const BEHIND_SENTENCE = 'Still working on what you said. It will be sent. No need to repeat it.';
+
+/** What it says until the microphone's first sound has left the page. True whether or not the browser is asking for permission. */
+export const MIC_STARTING_SENTENCE = 'Starting the microphone. Allow it if your browser asks.';
 
 /** The first sentence: what is happening now. */
 export function statusSentence(input: StatusInput): string {
@@ -48,6 +53,7 @@ export function statusSentence(input: StatusInput): string {
         ? 'Mic paused. The reply voice keeps going. Tap Resume to listen again.'
         : 'Mic paused. The reply voice keeps going; the microphone is back when this page is.')
     );
+  if (input.hearing === 'starting' && shown !== 'muted') return MIC_STARTING_SENTENCE;
   if (input.behind === true) return BEHIND_SENTENCE;
   if (input.speaking)
     return input.machineVoice || input.echoPassed

@@ -32,6 +32,7 @@ import {
   decodeParameter,
   jsonResponse,
   type Log,
+  queryValue,
   type RouteHandler,
 } from '@ferretry/kernel/contract';
 import type { z } from 'zod';
@@ -46,7 +47,9 @@ import {
   ProfileDraftRequestSchema,
   ProfileDraftViewSchema,
   ProposalApplyRequestSchema,
+  type RuntimeCatalog,
   RuntimeCatalogSchema,
+  WITH_NAMES,
 } from '../../contract/index.ts';
 import {
   FleetCatalogFreshStepUpRequired,
@@ -111,6 +114,12 @@ function freshStepUpRefusal(message: string): ApiResponse {
   );
 }
 
+/** The runtimes as a reader that did not ask for the names knows them (`WITH_NAMES`). */
+const withoutNames = (catalog: RuntimeCatalog): RuntimeCatalog => ({
+  ...catalog,
+  runtimes: catalog.runtimes.map(({ label: _name, ...runtime }) => runtime),
+});
+
 /**
  * This subsystem's handlers, keyed by the manifest's route keys. Who may call, and what the audit log records, are
  * the manifest's descriptors now; a handler only does the work.
@@ -125,7 +134,11 @@ export function fleetCatalogRoutes(subsystem: FleetCatalogSubsystem, log?: Log) 
       const request = await parseBody(call.request, ProfileDraftRequestSchema);
       return await answer(ProfileDraftViewSchema, () => subsystem.previewProfile(request));
     },
-    'GET /v1/runtimes': async () => await answer(RuntimeCatalogSchema, () => subsystem.runtimes()),
+    'GET /v1/runtimes': async call =>
+      await answer(RuntimeCatalogSchema, async () => {
+        const catalog = await subsystem.runtimes();
+        return queryValue(call.request, 'names') === WITH_NAMES.names ? catalog : withoutNames(catalog);
+      }),
     'POST /v1/runtimes/proposals': async call => {
       const request = await parseBody(call.request, AccountChangeRequestSchema, { maxBytes: MAX_CHANGE_BODY_BYTES });
       // Staging a clone describes it for THIS caller: a settings document the caller may not write is refused now.

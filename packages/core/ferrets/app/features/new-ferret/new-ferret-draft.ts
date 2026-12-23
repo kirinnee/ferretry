@@ -16,6 +16,7 @@ import {
   HarnessKeySchema,
   RuntimeNameSchema,
   StartOptionsSchema,
+  START_NEVER_RAN,
 } from '@ferretry/core-ferrets/contract';
 import { z } from 'zod';
 import type { FerretsClient } from '../../lib/client.ts';
@@ -132,6 +133,10 @@ export function startAttemptFor(draft: NewFerretDraft, held?: StartAttempt): Sta
   const payload = JSON.stringify(buildStartBody(draft));
   return held !== undefined && held.payload === payload ? held : { requestId: crypto.randomUUID(), payload };
 }
+
+/** Whether the daemon answered that this attempt's ferret failed at its start and is stopped, so its id can never start one. */
+export const startIsOver = (error: unknown): boolean =>
+  error instanceof Error && 'code' in error && error.code === START_NEVER_RAN;
 
 /** Whether a call died without an answer from the daemon (a dropped carrier, a network error, a deadline): the start may still have happened. */
 function lostAnswer(error: unknown): boolean {

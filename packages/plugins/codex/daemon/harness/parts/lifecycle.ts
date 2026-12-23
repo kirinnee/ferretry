@@ -95,10 +95,11 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     // tier) costs nothing extra, so it is passed as asked.
     const fast =
       spec.options?.fast === true && !(await options.fastVerified?.(spec.model)) ? undefined : spec.options?.fast;
+    const signals = options.signalHooksTrusted?.() === true;
     // A failed version read removes optional signals, never the ability to launch Codex.
     let version: string | undefined;
     try {
-      version = await probe.launchVersion?.(executable, kernel.clock);
+      if (signals) version = await probe.launchVersion?.(executable, kernel.clock);
     } catch {
       /* unknown capability: omit the optional hook overlay */
     }
@@ -115,7 +116,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
         ...(channel === 'protocol' ? [] : codexCorrelationArguments(spec.home)),
         ...CODEX_QUESTIONS_OFF,
         ...codexToolsServerArguments(options.fyCommand ?? 'fy'),
-        ...codexSignalArguments(version, settingsFlags(items)),
+        ...(signals ? codexSignalArguments(version, settingsFlags(items)) : []),
       ],
       ...(resume === undefined ? {} : { resume }),
       ...(spec.model === undefined ? {} : { model: spec.model }),

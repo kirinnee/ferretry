@@ -96,7 +96,7 @@ describe('deriveLoginChange: adding from a preset for one of its CLIs', () => {
     should(patch.claude).be.undefined();
     should(patch.codex).be.undefined();
     should(patch.env).eql({ DEEPSEEK_API_KEY: KEY });
-    should(edit.summary).equal('Add a Codex login codex-deepseek from DeepSeek');
+    should(edit.summary).equal('Add the login codex-deepseek from DeepSeek');
   });
 
   it('should still refuse the other CLI’s missing variable when no halves are named', () => {

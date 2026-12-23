@@ -236,6 +236,11 @@ function StartCard({ call }: { readonly call: PackStartCall }) {
             {progress.reason}
           </p>
         ) : null}
+        {progress.state === 'failed' && call.retried === true ? (
+          <p className="fy-pack-line fy-pack-retried" data-pack-retried="">
+            Tried again — the next start is below.
+          </p>
+        ) : null}
         {progress.state === 'unread' ? (
           <p className="fy-pack-muted fy-pack-line">Its answer was not recognised — see the command.</p>
         ) : null}
@@ -276,6 +281,9 @@ function StartCard({ call }: { readonly call: PackStartCall }) {
       : started.probe === 'cached'
         ? 'probe cached'
         : `answered the probe in ${String(started.probe)} ms`;
+  const detail = [outcome.decidedBy === undefined ? '' : `decided by ${outcome.decidedBy}`, probe ?? '']
+    .filter(Boolean)
+    .join(' · ');
   return (
     <>
       <header>
@@ -283,11 +291,9 @@ function StartCard({ call }: { readonly call: PackStartCall }) {
         <PeerName peer={{ name: outcome.name ?? outcome.id, ferretId: outcome.id }} surface={surface} />
       </header>
       <p className="fy-pack-mono fy-pack-line">
-        {runsOn(outcome.runtime, outcome.model ?? call.model, outcome.effort ?? call.effort)}
+        {runsOn(outcome.runtime ?? call.runtime, outcome.model ?? call.model, outcome.effort ?? call.effort)}
       </p>
-      <p className="fy-pack-muted fy-pack-line">
-        {[`decided by ${outcome.decidedBy}`, probe].filter(Boolean).join(' · ')}
-      </p>
+      {detail === '' ? null : <p className="fy-pack-muted fy-pack-line">{detail}</p>}
       {outcome.note === undefined ? null : <p className="fy-pack-muted fy-pack-line">{outcome.note}</p>}
       {outcome.attempts.length > 1 ? (
         <Fold label={`Tried ${String(outcome.attempts.length)} candidates`}>
