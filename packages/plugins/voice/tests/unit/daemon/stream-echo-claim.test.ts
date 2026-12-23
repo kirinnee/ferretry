@@ -71,9 +71,11 @@ describe('an echo the caller said is kept for one press', () => {
 
   test('another voice only: still dropped as an echo, but nothing is kept and no claim is offered', async () => {
     const r = await answered(OTHER);
-    const last = r.snapshot().last;
+    // The same words in another voice may end as two turns (the lock cuts where the voice changes): look at the echo one.
+    const last = r.snapshots().find(snapshot => snapshot.last?.code === 'echo')?.last;
     expect(last).toMatchObject({ outcome: 'dropped', code: 'echo' });
     expect(last?.claimable).toBeUndefined();
+    expect(r.snapshots().some(snapshot => snapshot.last?.claimable === true)).toBe(false);
     claim(r, last?.turn ?? -1);
     await r.talk(400);
     expect(r.sent).toHaveLength(1);
