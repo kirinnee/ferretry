@@ -1523,28 +1523,46 @@ describe('AnalyticsIngestionService documents of a stopped session', () => {
     should(test.service.read().rows[0]?.keepsOldPrice).be.undefined();
   });
 
-  it('should count the reads of a floor made at a record that was not whole, and stop counting when a read ends whole', async () => {
+  it('should read a floor made at a record that was not whole again after a wait, and stop once a read ends whole', async () => {
     // Arrange: a fold that says "read it again" (the last line may arrive a moment later).
     let pausing = true;
+    let nowMs = Date.parse('2026-08-02T00:00:00.000Z');
     const test = harness(
       [candidate({ id: 's1' })],
       async () => readEvidence([usageEvent('claude-opus-5', 1_000, 500)]),
       {
+        clock: { now: () => new Date(nowMs).toISOString() },
         folds: {
           foldFor: async (_id, aliasGroups) => {
             const fold = foldAnalyticsTurns(readEvidence([usageEvent('claude-opus-5', 1_000, 500)]), aliasGroups);
-            return pausing && fold.kind === 'usage' ? { ...fold, again: true } : fold;
+            return pausing && fold.usage.kind === 'usage'
+              ? { ...fold, usage: { ...fold.usage, again: true as const } }
+              : fold;
           },
         },
       },
     );
+    const quarterHour = 15 * 60_000;
 
-    // Act and assert: the pass stores the floor; a later read that ends whole is stored as it is.
-    const first = await test.service.ingest();
-    should(first.ingested).equal(1);
-    pausing = false;
-    test.setPricing([...RATES]);
+    // Act and assert: the floor is stored, read again after the wait, and not again before it.
+    should((await test.service.ingest()).ingested).equal(1);
     should(test.store.saved.get('s1')?.raw.tokens).equal(1_500);
+    nowMs += quarterHour - 1_000;
+    await test.service.ingest();
+    should(test.store.saved.get('s1')?.raw.tokens).equal(1_500);
+    nowMs += 2_000;
+    await test.service.ingest();
+    pausing = false;
+    nowMs += quarterHour + 1_000;
+    await test.service.ingest();
+    nowMs += quarterHour + 1_000;
+    await test.service.ingest();
+    nowMs += quarterHour + 1_000;
+    await test.service.ingest();
+
+    // Assert: it was read at the start and after each wait that was due, and no more once a read ended whole.
+    should(test.store.saved.get('s1')?.raw.tokens).equal(1_500);
+    should(test.reads.length).be.within(3, 4);
   });
 
   for (const catalog of ['unchanged', 'changed', 'missing'] as const) {
