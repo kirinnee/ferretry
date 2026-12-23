@@ -8,7 +8,7 @@ import { type RefObject, useEffect, useRef } from 'react';
 import { scrollFileLineIntoView } from './files-tab-model.ts';
 
 /** How long a drawn document is waited for before the request is let go. */
-export const HEADING_WAIT_MS = 10_000;
+const HEADING_WAIT_MS = 10_000;
 
 const HEADINGS = 'h1,h2,h3,h4,h5,h6,[data-demoted-heading]';
 

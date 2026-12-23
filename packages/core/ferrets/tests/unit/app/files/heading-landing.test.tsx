@@ -40,7 +40,7 @@ const settle = async (): Promise<void> => {
 };
 
 describe('useHeadingLanding', () => {
-  const rig = () => {
+  const rig = (waitMs = 60) => {
     const scrolled: string[] = [];
     let pane: HTMLDivElement | null = null;
     const Probe = ({ request, ready }: { request: { id: string } | undefined; ready: boolean }) => {
@@ -50,7 +50,7 @@ describe('useHeadingLanding', () => {
         request,
         ready,
         scroll: (_pane, target) => void scrolled.push(target.id),
-        waitMs: 60,
+        waitMs,
       });
       return (
         <div
@@ -94,9 +94,10 @@ describe('useHeadingLanding', () => {
   });
 
   it('leaves a file whose heading never comes at its top, and stops looking', async () => {
-    const { Probe, scrolled, pane } = rig();
+    const { Probe, scrolled, pane } = rig(0);
     const view = await mount(<Probe request={{ id: 'nope' }} ready />);
-    await interact(() => new Promise<void>(resolve => setTimeout(resolve, 120)));
+    // The wait is over at once (0 ms), so nothing here waits: the heading that comes after is not looked for.
+    await settle();
     await interact(async () => pane().appendChild(page('dh-_r_0_-nope').firstElementChild as Element));
     await settle();
     expect(scrolled).toEqual([]);
