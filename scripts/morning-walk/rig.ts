@@ -34,6 +34,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { createConnection } from 'node:net';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { type Browser, type BrowserContext, type CDPSession, type Page, chromium } from 'playwright-core';
@@ -402,7 +403,25 @@ export async function startRig(options: RigOptions): Promise<Rig> {
     return { code, out: scrub(o), err: scrub(e) };
   };
 
+  /** The preview build listens on 7457 only: wait (up to 20 min) while another run on this server holds it, so two walks never collide. */
+  const waitPreviewPortFree = async (): Promise<void> => {
+    if (build !== 'preview') return;
+    const busy = (): Promise<boolean> =>
+      new Promise(done => {
+        const s = createConnection({ host: '127.0.0.1', port: 7457 });
+        s.once('connect', () => (s.destroy(), done(true)));
+        s.once('error', () => done(false));
+      });
+    const until = Date.now() + 20 * 60_000;
+    let said = false;
+    while (Date.now() < until && (await busy())) {
+      if (!said) log('port 7457 is held by another run on this server: waiting for it');
+      said = true;
+      await sleep(5000);
+    }
+  };
   const bootDaemon = async (machine: Machine): Promise<void> => {
+    await waitPreviewPortFree();
     const child = spawn(fydBin, [], { cwd: machine.parent, env: machine.env, stdio: ['ignore', 'pipe', 'pipe'] });
     let seen = '';
     let ready = false;
