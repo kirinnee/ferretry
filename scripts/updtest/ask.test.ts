@@ -22,6 +22,7 @@ const out = join(process.env.UT_ROOT ?? '/tmp', 'shots');
 mkdirSync(out, { recursive: true });
 const ccBin = process.env.UT_CC_BIN ?? '/home/kirin/updtest/cc/node_modules/.bin/claude';
 const REPLY = 'SYNTHETIC-REPLY-ASK';
+let askedOnce = false;
 const fyAbs = join(cbNew, 'fy');
 const model = Bun.serve({
   hostname: '127.0.0.1', port: 0, idleTimeout: 0,
@@ -36,7 +37,8 @@ const model = Bun.serve({
     if (hasResult) console.log('  [model] tool result the ferret got: ' + lastUser.replace(/\\n/g, ' ').slice(0, 1200));
     const message = { id: 'msg_ask', type: 'message', role: 'assistant', model: body.model ?? 'fake', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 5 } };
     if (body.stream !== true) return Response.json({ ...message, content: [{ type: 'text', text: REPLY }], stop_reason: 'end_turn' });
-    const asks = lastUser.includes('RUN-ASK') && !hasResult;
+    const asks = !hasResult && !askedOnce && (lastUser.includes('RUN-ASK') || /turn-\d+\.md/.test(lastUser) || lastUser.includes('hi from the ask test'));
+    if (asks) askedOnce = true;
     const ev: [string, unknown][] = [['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }]];
     if (asks) {
       const command = `for v in FY_SESSION_TOKEN FY_HOME FY_URL FY_TOKEN FY_PORT FY_SESSION_BOARD_CAPABILITY; do eval "x=\\\${$v-}"; if [ -n "$x" ]; then echo "$v set"; else echo "$v not set"; fi; done; echo "which fy: $(command -v fy)"; ${fyAbs} agenda add -k yesno --title "Should I go on" --premise "A ferret needs a yes or no" --context "It wants to continue with the plan after the swap" "May I continue with the plan?" 2>&1; echo "agenda add exit code: $?"; ${fyAbs} ask ls 2>&1 | head -3`;
