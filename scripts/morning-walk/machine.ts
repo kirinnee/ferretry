@@ -992,43 +992,17 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           ),
           'the ferret is finished (stopped)',
         );
-        // the timer is the only thing made faster: archiveAfter is 1 h at least (config/retention.yaml), so the ferret's end time is moved 3 h into the past while the daemon is down
+        // no hand edit of any store: archiveAfter is set to its minimum (1 h) and the walk WAITS for the real timer
         const put = await rig.api(m, 'PUT', '/v1/config/file', {
           path: 'retention.yaml',
           text: 'format: 1\nkinds:\n  ferret: { archiveAfter: 1h, deleteAfter: off }\n',
         });
         rig.log(`retention.yaml: ${put.status} ${put.text.slice(0, 120)}`);
-        const past = new Date(Date.now() - 3 * 3600_000).toISOString();
-        await rig.restartMachine(m, {
-          whileDown: async () => {
-            const { Database } = await import('bun:sqlite');
-            const file = join(m.home, 'state', 'ferrets', 'lineage.sqlite');
-            const db = new Database(file);
-            const tables = db.query("select name, sql from sqlite_master where type='table'").all() as {
-              name: string;
-              sql: string;
-            }[];
-            rig.log(`lineage schema: ${tables.map(t => t.sql.replace(/\s+/gu, ' ').slice(0, 260)).join(' || ')}`);
-            for (const t of tables) {
-              const cols = (db.query(`pragma table_info(${t.name})`).all() as { name: string; type: string }[]).filter(
-                c => /end/iu.test(c.name),
-              );
-              for (const c of cols) {
-                const isNumber = /int|real|num/iu.test(c.type);
-                const res = db
-                  .query(`update ${t.name} set ${c.name} = ? where ${c.name} is not null and id = ?`)
-                  .run(isNumber ? Date.now() - 3 * 3600_000 : past, id);
-                rig.log(`moved ${t.name}.${c.name} for ${id}: ${JSON.stringify(res)}`);
-              }
-            }
-            db.close();
-          },
-        });
         const gone = await rig.waitFor(
           'the ferret to leave the live list (archive pass, every minute)',
           async () => !(await rig.ferrets(m)).some(f => f.id === id),
-          150_000,
-          3000,
+          80 * 60_000,
+          20_000,
         );
         api.check(gone, "the finished ferret left the daemon's live list (GET /v1/ferrets)");
         const archived = await rig.api(m, 'GET', '/v1/archived-sessions');
