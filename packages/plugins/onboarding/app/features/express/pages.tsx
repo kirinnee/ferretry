@@ -398,7 +398,7 @@ export function KeyPage({
   const wrong = state.kind === 'refused' || state.kind === 'failed';
   return (
     <StepPageFrame
-      title={`Paste your ${have.keyOf} key`}
+      title={state.kind === 'works' ? 'Your key works' : `Paste your ${have.keyOf} key`}
       page={`express.key.${have.id}`}
       pose={wrong ? 'worried' : state.kind === 'works' ? 'cheer' : state.kind === 'checking' ? 'think' : 'sit'}
       progress={progressAt(2)}
@@ -429,7 +429,9 @@ export function KeyPage({
           ) : state.kind === 'works' ? (
             <p className="fy-ex-said" data-tone="ok" data-express-works="">
               <Check size={20} aria-hidden="true" />
-              <span>It works.{state.left === undefined ? '' : ` ${state.left}.`}</span>
+              <span>
+                {have.keyOf} accepts it.{state.left === undefined ? '' : ` ${state.left}.`}
+              </span>
             </p>
           ) : state.kind === 'refused' ? (
             <Problem words={refusedWords(have)} />

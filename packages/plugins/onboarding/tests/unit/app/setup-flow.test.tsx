@@ -612,7 +612,13 @@ const later = (ms: number): Promise<void> =>
       for (let turn = 0; turn < 3; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
     }
   });
-const settle = (): Promise<void> => later(20);
+/** Lets the page settle; the first question (Express or Advanced?) is answered with Advanced, so every walk below is of the setup pages. */
+const settle = async (): Promise<void> => {
+  await later(20);
+  if ((view?.container.querySelector('[data-express-go="advanced"]') ?? null) === null) return;
+  await press('[data-express-go="advanced"]');
+  await later(20);
+};
 const press = (selector: string) => interact(() => view?.container.querySelector<HTMLElement>(selector)?.click());
 const next = () => press('[data-step-next]');
 const pageKey = (): string | null | undefined =>
@@ -629,6 +635,36 @@ const snapshotStorage = (area: Storage): readonly (readonly [string, string | nu
   Object.keys(area)
     .sort()
     .map(key => [key, area.getItem(key)] as const);
+
+describe('the first question', () => {
+  const machine = () => {
+    const base = fakeDaemon(A, 'Studio');
+    const agents = {
+      ...must(base.steps[0], 'a step'),
+      plugin: 'onboarding',
+      id: 'agents',
+      order: 2,
+      stepHost: true,
+      state: 'pending',
+    };
+    return { ...base, steps: [agents, ...base.steps] } as unknown as Machine;
+  };
+
+  it('asks Express or Advanced before anything else, and Advanced is the setup as it was, with a way back', async () => {
+    const run = setup({ machines: [machine()] });
+    view = await mount(run.tree);
+    await later(40);
+    expect(view.container.textContent).toContain('Express or Advanced?');
+    expect(pageKey()).toBeUndefined();
+    expect(run.answers).toEqual([]);
+    await press('[data-express-go="advanced"]');
+    await later(20);
+    expect(pageKey()).toBe('onboarding.agents');
+    await press('[data-step-back]');
+    await later(20);
+    expect(view.container.textContent).toContain('Express or Advanced?');
+  });
+});
 
 describe('the setup flow', () => {
   it('draws one page at a time, the machine first, and goes on and back', async () => {
@@ -2900,6 +2936,7 @@ describe('Permissions through the real flow: time and the last answer', () => {
     });
     view = await mount(run.tree);
     await later(500);
+    await settle();
     return run;
   };
 

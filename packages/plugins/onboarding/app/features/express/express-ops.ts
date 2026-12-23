@@ -374,6 +374,9 @@ export interface FirstAnswer {
   readonly words: string;
 }
 
+/** The first ferret itself said it cannot go on: trying again needs a NEW ferret, where a lost connection finds the same one. */
+export class FirstFerretFailed extends Error {}
+
 /** How long the first words may take before Express says so: a cold start and a slow model, not a hang. */
 const ANSWER_MS = 180_000;
 
@@ -406,7 +409,7 @@ export async function sayHello(
         }),
       );
       const failed = rows.find(row => row.kind === 'error')?.text;
-      if (failed !== undefined) throw new Error(`${have.name} answered with an error: ${failed}`);
+      if (failed !== undefined) throw new FirstFerretFailed(`${have.name} answered with an error: ${failed}`);
       const said = rows
         .filter(row => row.kind === 'assistant-text')
         .at(-1)
