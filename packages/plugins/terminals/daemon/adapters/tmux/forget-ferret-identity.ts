@@ -21,7 +21,7 @@ export interface IdentityScrubBound {
  * Clears every mark of a ferret ({@link FERRET_MARKS}) from the tmux server's GLOBAL environment, at boot: a terminal opened
  * later inherits no other ferret's identity, and the client in it takes nobody's terminal for a ferret's.
  *
- * The daemon drops them from its own environment (`dropFerretIdentity`), but its tmux server outlives it: a
+ * The daemon hands its children none of them, but its tmux server outlives it: a
  * server first started by an earlier daemon that was itself started inside a ferret's pane still holds that
  * ferret's `FY_SESSION_TOKEN`, and every terminal it opens without `-e` inherits it. Session panes are not at
  * risk (they are handed their own credential and id explicitly); terminals are.

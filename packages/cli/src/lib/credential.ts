@@ -48,7 +48,7 @@ export function inPane(environment: Environment): boolean {
  * 2. `ferret`: a `fys_` credential in the environment. Decided from the credential alone, never from
  *    `FY_SESSION_ID`: the admin token file is not opened (S53), and every refusal the daemon gives is the answer (S54).
  * 3. `admin`: a person's own shell, or `--as-owner` set the ferret's credential aside (S58).
- * 4. `lost`: inside a ferret, and its credential did not reach this process. Nothing is presented: a ferret is never taken for
+ * 4. `lost`: inside a ferret, and its credential did not reach this command. Nothing is presented: a ferret is never taken for
  *    the owner because something between its launch and this command dropped a variable.
  */
 export type CredentialPlan =
@@ -68,7 +68,7 @@ export function credentialPlan(environment: Environment, options: { readonly asO
 
 /** Said, with nothing sent, when a command runs inside a ferret whose own credential did not reach it. */
 export const LOST_CREDENTIAL_REFUSAL =
-  'this ferret’s own session credential is missing here (FY_SESSION_TOKEN, starting with fys_), so nothing was sent. The host admin token is not used in its place. Restart this ferret; if it stays, its harness drops the variable from its shell';
+  'this ferret’s own session credential is missing here (FY_SESSION_TOKEN, starting with fys_), so nothing was sent and the host admin token is not used in its place: restart this ferret, or see whether its harness drops that variable from its shell';
 
 /**
  * Said on stderr when `--as-owner` sets the ferret's own credential aside: the daemon cannot tell the result from
