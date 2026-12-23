@@ -75,10 +75,14 @@ import { readDocument } from '../document.ts';
 import type { AsksService } from '../service.ts';
 import { type AsksStorePort, unwrap } from '../store/ports.ts';
 import { planAskRow } from '../store/queries.ts';
-import type { NearCandidate } from '../near.ts';
+import { KeyedQueue } from '../keyed-queue.ts';
+import { type NearCandidate, nearItem, nearSentence } from '../near.ts';
 import { changedAnything, stillTrueProblem, unchangedFields } from '../unchanged.ts';
 import { type AskDb, idNumber, idText, waitingOf } from '../store/rows.ts';
+import { clipText } from '../../../contract/v2/text.ts';
 import { insertMessage } from '../store/statements.ts';
+
+const MAX_MESSAGE = 2_048;
 import {
   existingAgenda,
   existingPatch,
@@ -194,7 +198,15 @@ interface StoredAgenda {
  * the caller sends the whole document with the etag it read, there is no append. Exactly once per request id as every write.
  * An answer is the asks service's own (the exactly-once path); this adds the check that the reply fits the round it answers.
  */
+/** What a creation carries beyond its words: a raise key, a topic to wake, and a ferret's near check (its sentence when a near one is open, and the reason it is a different one). */
+interface CreateOptions {
+  readonly wake?: number | undefined;
+  readonly raiseKey?: string | undefined;
+  readonly near?: { readonly reason: string | undefined; readonly sentence: () => Promise<string | undefined> };
+}
+
 export class TopicsService {
+  readonly #creates = new KeyedQueue();
   readonly #receipts = new InMemoryReceipts<unknown>();
 
   constructor(private readonly deps: TopicsServiceDeps) {}
@@ -207,6 +219,8 @@ export class TopicsService {
     input: TopicCreate,
     meta: RequestMeta,
     raiseKey?: string,
+    /** A ferret's own topic is compared with its open ones: on for a ferret (never the owner, never a plugin's raise key) unless a rig says false. */
+    options: { readonly near?: boolean } = {},
   ): Promise<{ readonly id: AskId; readonly etag: string }> {
     const parsed = TopicCreateSchema.parse(input);
     const { requestId } = RequestMetaSchema.parse(meta);
@@ -224,7 +238,24 @@ export class TopicsService {
       urgency: parsed.urgency,
     };
     this.#fits(write);
-    return await this.#created(by, requestId, digestOf('topic.create', parsed), write, who, { raiseKey });
+    const near = (options.near ?? true) && who.raisedBy === 'agent' && !isOwner(by) && raiseKey === undefined;
+    return await this.#created(by, requestId, digestOf('topic.create', parsed), write, who, {
+      raiseKey,
+      ...(near
+        ? {
+            near: {
+              reason: parsed.newItem?.reason,
+              sentence: async () => {
+                const verdict = nearItem(
+                  { title: write.title, ask: write.premise, from: by, card: undefined },
+                  await this.nearOpen(by, 'topic', undefined),
+                );
+                return verdict === undefined ? undefined : nearSentence(verdict, `^${verdict.item.id}`, 'fy', 'topic');
+              },
+            },
+          }
+        : {}),
+    });
   }
 
   /** The open topics `by` raised (index `asks_raiser`), newest first, at most 50: what a near check compares a new topic with. */
@@ -258,7 +289,7 @@ export class TopicsService {
     /** Who waits on it, when that is not the writer (a daemon part raising for a ferret). */
     waiter?: string,
     /** `plugin`: the writer is a plugin acting as itself on a topic that is somebody else's (the board asking its question on the topic a task belongs to). */
-    options: { readonly plugin?: boolean } = {},
+    options: { readonly plugin?: boolean; readonly near?: boolean } = {},
   ): Promise<{ readonly id: AskId; readonly etag: string }> {
     const parsed = AgendaCreateSchema.parse(input);
     const { requestId } = RequestMetaSchema.parse(meta);
@@ -295,9 +326,31 @@ export class TopicsService {
     };
     this.#fits(write);
     // An agenda written on an ARCHIVED topic brings the topic back, in the same transaction as the agenda.
+    const near =
+      (options.near ?? true) &&
+      who.raisedBy === 'agent' &&
+      !isOwner(by) &&
+      raiseKey === undefined &&
+      waiter === undefined &&
+      options.plugin !== true &&
+      parsed.request === undefined;
     return await this.#created(by, requestId, digestOf('agenda.create', parsed), write, who, {
       wake: topic.kind === 'topic' ? topic.id : undefined,
       raiseKey,
+      ...(near
+        ? {
+            near: {
+              reason: parsed.newItem?.reason,
+              sentence: async () => {
+                const verdict = nearItem(
+                  { title: agenda.title, ask: agenda.premise, from: by, card: agenda.topic },
+                  await this.nearOpen(by, 'agenda', agenda.topic),
+                );
+                return verdict === undefined ? undefined : nearSentence(verdict, `^${verdict.item.id}`, 'fy', 'agenda');
+              },
+            },
+          }
+        : {}),
     });
   }
 
@@ -1130,17 +1183,20 @@ export class TopicsService {
     digest: string,
     write: ObjectWrite,
     who: Who,
-    options: { readonly wake?: number | undefined; readonly raiseKey?: string | undefined } = {},
+    options: CreateOptions = {},
   ): Promise<{ readonly id: AskId; readonly etag: string }> {
-    return (await this.#receipts.once(by, requestId, digest, async () => {
-      const made = await this.#insert({ caller: by, requestId, digest }, write, who, options);
-      if (made === undefined)
-        throw new AskRefusedError(
-          `${who.from ?? 'that ferret'} already has the most open asks it may (20): answer or close one first`,
-          'full',
-        );
-      return made;
-    })) as { id: AskId; etag: string };
+    const run = async (): Promise<{ id: AskId; etag: string }> =>
+      (await this.#receipts.once(by, requestId, digest, async () => {
+        const made = await this.#insert({ caller: by, requestId, digest }, write, who, options);
+        if (made === undefined)
+          throw new AskRefusedError(
+            `${who.from ?? 'that ferret'} already has the most open asks it may (20): answer or close one first`,
+            'full',
+          );
+        return made;
+      })) as { id: AskId; etag: string };
+    // A ferret's creates go one at a time, so two at once cannot both pass the near check before either is written.
+    return options.near === undefined ? await run() : await this.#creates.run(by, run);
   }
 
   /** The one INSERT of an object; `undefined` when a statement's guard refused it (the ferret's cap, or a key somebody took first). */
@@ -1148,13 +1204,18 @@ export class TopicsService {
     request: { readonly caller: string; readonly requestId: string; readonly digest: string },
     write: ObjectWrite,
     who: Who,
-    options: { readonly wake?: number | undefined; readonly raiseKey?: string | undefined },
+    options: CreateOptions,
   ): Promise<{ id: AskId; etag: string } | undefined> {
     const { store, clock } = this.deps;
     const seen = await store.seen(request.caller, request.requestId);
     if (seen !== undefined) {
       if (seen.digest !== request.digest) throw reused(request.requestId);
       return JSON.parse(seen.result) as { id: AskId; etag: string };
+    }
+    // After the replay: a lost response finds its own item, never refuses it.
+    if (options.near !== undefined && options.near.reason === undefined) {
+      const sentence = await options.near.sentence();
+      if (sentence !== undefined) throw new AskRefusedError(sentence, 'invalid');
     }
     const id = await store.nextId();
     const result = { id: idText(id), etag: etagOf(idText(id), 1) };
@@ -1168,6 +1229,17 @@ export class TopicsService {
         at,
         ...(options.raiseKey === undefined ? {} : { raiseKey: options.raiseKey }),
       }),
+      // The reason it is a new one is its first message, written with it.
+      ...(options.near?.reason === undefined
+        ? []
+        : [
+            insertMessage(
+              id,
+              request.caller,
+              clipText(`Why this is a new item: ${options.near.reason}`, MAX_MESSAGE),
+              at,
+            ),
+          ]),
       // The topic comes back in the same transaction (an archived one is open again), and a topic gone since is a refusal.
       ...(options.wake === undefined ? [] : [wakeTopic(options.wake, at)]),
     ];

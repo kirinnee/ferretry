@@ -124,9 +124,11 @@ export class RequestsService {
     input: AgendaCreate,
     meta: RequestMeta,
     raiseKey?: string,
+    options: { readonly near?: boolean } = {},
   ): Promise<RequestRaised | { readonly id: AskId; readonly etag: string }> {
     const parsed = AgendaCreateSchema.parse(input);
-    if (parsed.request === undefined) return await this.deps.topics.createAgenda(caller, parsed, meta, raiseKey);
+    if (parsed.request === undefined)
+      return await this.deps.topics.createAgenda(caller, parsed, meta, raiseKey, undefined, options);
     return await this.#keyed(parsed.request.problemKey, () => this.#createLocked(caller, parsed, meta, raiseKey));
   }
 
