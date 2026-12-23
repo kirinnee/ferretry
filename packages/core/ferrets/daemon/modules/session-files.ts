@@ -264,8 +264,14 @@ export class SessionFiles {
       },
       firstTurnRecovery: async ferret => {
         const id = parseSessionId(ferret);
-        const first = (await this.turnStore(id).list(id, { strict: false })).find(document => document.turn === 1);
-        const prompt = first === undefined ? undefined : promptOfAssignedTask(first.text);
+        const turns = await this.turnStore(id).list(id, { strict: false });
+        // Only the start's own assigned task: turn one, written by no author, with no later turn after it (a later turn
+        // is a revive or a send that ran, and a person's turn one is never the start's task).
+        const first = turns.find(document => document.turn === 1);
+        const prompt =
+          first === undefined || first.by !== undefined || turns.length !== 1
+            ? undefined
+            : promptOfAssignedTask(first.text);
         if (prompt === undefined) return undefined;
         const { key, fingerprint } = firstTurnEffect(id, prompt);
         const standing = await this.effectLedger(id).inspect(key, fingerprint);

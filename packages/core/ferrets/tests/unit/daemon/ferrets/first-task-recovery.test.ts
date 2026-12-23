@@ -1,0 +1,159 @@
+import { describe, expect, test } from 'bun:test';
+import { PERSON_ORIGIN, type FerretId, type FerretRecord } from '../../../../contract/index.ts';
+import type { SessionEffectAdmission } from '../../../../daemon/lib/session/effects/types.ts';
+import { promptOfAssignedTask } from '../../../../daemon/lib/protocol/turn-handoff.ts';
+import { parseSessionId } from '../../../../daemon/lib/session-id.ts';
+import { started, turnFile, world, type World } from '../../../support/daemon/deliver-turns-world.ts';
+
+/**
+ * What a restart may type of a start's first task (the boot job's rule, on the service and the session files): only the
+ * ferret's FIRST launch of a NEW conversation, still recent, whose first-turn effect was never begun. Everything else is
+ * left alone, with the reason said. Fixture values only.
+ */
+
+type Recovery = NonNullable<NonNullable<World['ports']['session']>['firstTurnRecovery']>;
+
+/** The service's session port, with the recovery answer a test wants (the real one is proved below). */
+function answering(w: World, found: Awaited<ReturnType<Recovery>>, admitting?: SessionEffectAdmission): void {
+  const session = w.ports.session;
+  if (session === undefined) throw new Error('the fixture has a session port');
+  (w.ports as { session: unknown }).session = {
+    ...session,
+    firstTurnRecovery: async () => found,
+    ...(admitting === undefined ? {} : { admitFirstTurn: async () => admitting }),
+  };
+}
+
+const POINTER = 'Read /x/turns/turn-001.md completely now, then follow every instruction inside it.';
+
+async function working(w: World): Promise<FerretId> {
+  const id = (await started(w, 'Build the thing.')) as FerretId;
+  expect(w.registry.get(id)?.state).toBe('working');
+  return id;
+}
+
+describe('recoverFirstTurn: the service decides, the ledger admits', () => {
+  test('a recent first launch whose first turn was never begun is typed once through the start admission', async () => {
+    const w = await world();
+    const id = await working(w);
+    const typed = w.runner.deliveries.length;
+    answering(w, { standing: 'unclaimed', prompt: 'Build the thing.', instruction: POINTER }, 'perform');
+    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('typed');
+    expect(w.runner.deliveries.slice(typed).map(delivery => delivery.delivery.text)).toEqual([POINTER]);
+  });
+
+  test('a first turn the admission refuses is reported failed and types nothing', async () => {
+    const w = await world();
+    const id = await working(w);
+    const typed = w.runner.deliveries.length;
+    answering(w, { standing: 'unclaimed', prompt: 'Build the thing.', instruction: POINTER }, 'conflict');
+    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('failed');
+    expect(w.runner.deliveries).toHaveLength(typed);
+  });
+
+  test('a settled first turn is left alone and one that began but never settled is never typed again', async () => {
+    const w = await world();
+    const id = await working(w);
+    const typed = w.runner.deliveries.length;
+    answering(w, { standing: 'settled', prompt: 'Build the thing.', instruction: POINTER });
+    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('settled');
+    for (const standing of ['unsettled', 'conflict'] as const) {
+      answering(w, { standing, prompt: 'Build the thing.', instruction: POINTER });
+      expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('begun');
+    }
+    expect(w.runner.deliveries).toHaveLength(typed);
+  });
+
+  test('nothing is typed when the ferret has no readable first task, when asking fails, or when it is not working', async () => {
+    const w = await world();
+    const id = await working(w);
+    const typed = w.runner.deliveries.length;
+    answering(w, undefined);
+    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('skipped');
+    (w.ports as { session: unknown }).session = {
+      ...w.ports.session,
+      firstTurnRecovery: async () => {
+        throw new Error('the ledger is unreadable');
+      },
+    };
+    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('skipped');
+    answering(w, { standing: 'unclaimed', prompt: 'Build the thing.', instruction: POINTER }, 'perform');
+    expect(await w.service.recoverFirstTurn('mw7bp88g-0000ffff' as FerretId, w.runner)).toBe('skipped');
+    await w.service.stop(id, 'now');
+    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('skipped');
+    (w.ports as { session: unknown }).session = { ...w.ports.session, firstTurnRecovery: undefined };
+    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('skipped');
+    expect(w.runner.deliveries).toHaveLength(typed);
+  });
+
+  test('a record older than the crash window is left alone, an unreadable time too', async () => {
+    const w = await world();
+    const id = await working(w);
+    const record = w.registry.get(id) as FerretRecord;
+    answering(w, { standing: 'unclaimed', prompt: 'Build the thing.', instruction: POINTER }, 'perform');
+    const typed = w.runner.deliveries.length;
+    w.registry.put({ ...record, stateAt: '2026-12-22T00:00:00.000Z' as never });
+    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('too-old');
+    w.registry.put({ ...record, stateAt: 'not a time' as never });
+    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('too-old');
+    expect(w.runner.deliveries).toHaveLength(typed);
+  });
+
+  test('a later launch (a resume or revive) and a launch that continued a conversation (a fork) are never handed the first task', async () => {
+    const w = await world();
+    const id = await working(w);
+    const record = w.registry.get(id) as FerretRecord;
+    answering(w, { standing: 'unclaimed', prompt: 'Build the thing.', instruction: POINTER }, 'perform');
+    const typed = w.runner.deliveries.length;
+    w.registry.put({ ...record, launchCount: 2 });
+    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('not-first');
+    w.registry.put({ ...record, launches: [{ at: record.stateAt, fresh: false }] });
+    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('not-first');
+    w.registry.put({ ...record, launches: undefined });
+    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('not-first');
+    expect(w.runner.deliveries).toHaveLength(typed);
+  });
+});
+
+describe('firstTurnRecovery: only the start’s own assigned task counts', () => {
+  const recovery = (w: World, id: string) => w.files.port.firstTurnRecovery?.(id as never);
+
+  test('the start’s task, as its prompt and the pointer to it, with where its ledger stands', async () => {
+    const w = await world();
+    const id = await started(w, 'Build the thing.');
+    const found = await recovery(w, id);
+    expect(found?.prompt).toBe('Build the thing.');
+    expect(found?.instruction).toContain(turnFile(w, id, 1));
+    // The start typed and settled it.
+    expect(found?.standing).toBe('settled');
+  });
+
+  test('a ferret with no turn one, one with a later turn, and one whose turn one has an author answer nothing', async () => {
+    const w = await world();
+    const none = await started(w);
+    expect(await recovery(w, none)).toBeUndefined();
+
+    const later = await started(w, 'Build the thing.');
+    await w.service.stop(later as never, 'now');
+    expect((await w.service.resume(later as never, 'Carry on.', { origin: PERSON_ORIGIN })).ok).toBe(true);
+    expect(await recovery(w, later)).toBeUndefined();
+
+    const authored = await started(w, 'Build the thing.');
+    await w.files
+      .turnStore(parseSessionId(authored))
+      .writeTurn(parseSessionId(authored), 1, '# Assigned task\n\nBuild.\n', {
+        kind: 'owner',
+      });
+    expect(await recovery(w, authored)).toBeUndefined();
+  });
+
+  test('a turn one that is not an assigned-task document answers nothing', async () => {
+    const w = await world();
+    const id = await started(w, 'Build the thing.');
+    await w.files.turnStore(parseSessionId(id)).writeTurn(parseSessionId(id), 1, 'Just a message.\n');
+    expect(await recovery(w, id)).toBeUndefined();
+    expect(promptOfAssignedTask('Just a message.\n')).toBeUndefined();
+    expect(promptOfAssignedTask('# Assigned task\n\nno newline')).toBeUndefined();
+    expect(promptOfAssignedTask('# Assigned task\n\nBuild.\n')).toBe('Build.');
+  });
+});

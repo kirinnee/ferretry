@@ -2864,18 +2864,23 @@ export class FerretsService
    * the `working` write and the typing) is at an idle prompt with its task file written and no pointer typed, and nothing
    * else would type it. The pointer is typed ONCE through the same admission as a start (so a second pass, or a race with a
    * send, types nothing twice), only while the record is recent (the crash window is the harness start-up; an old ferret
-   * with no ledger record is not one that lost its task) and the ledger says `unclaimed`. A first turn that BEGAN but never
+   * with no ledger record is not one that lost its task), only the ferret's FIRST launch of a NEW conversation (never a resume,
+   * revive or fork) and the ledger says `unclaimed`. A first turn that BEGAN but never
    * settled may have been typed: it is never typed again. Runs inside the ferret's own lifecycle section (the caller holds it).
    * Answers what it did, for the log.
    */
   async recoverFirstTurn(
     ferret: FerretId,
     runner: Runner,
-  ): Promise<'typed' | 'failed' | 'settled' | 'begun' | 'too-old' | 'skipped'> {
+  ): Promise<'typed' | 'failed' | 'settled' | 'begun' | 'too-old' | 'not-first' | 'skipped'> {
     const record = this.registry.get(ferret);
     const recovery = this.ports.session?.firstTurnRecovery;
     if (record === undefined || record.state !== 'working' || record.handle === undefined || recovery === undefined)
       return 'skipped';
+    // Positive proof that this record is the ONE launch that opened a NEW conversation for this task: a resume or revive
+    // is a later launch (its task was a numbered turn of its own), a fork continues a conversation that already ran its
+    // inherited turn one. Neither may be handed a first task by inference.
+    if (record.launchCount !== 1 || record.launches?.[0]?.fresh !== true) return 'not-first';
     const found = await recovery.call(this.ports.session, ferret).catch(() => undefined);
     if (found === undefined) return 'skipped';
     if (found.standing === 'settled') return 'settled';
