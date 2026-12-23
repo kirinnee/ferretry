@@ -144,8 +144,6 @@ export const AskFullSchema = AskRowSchema.extend({
   answeredBy: z.string().min(1).max(256).optional(),
   version: z.number().int().positive(),
   raiseKey: z.string().optional(),
-  /** Only on an open notice read by itself (never on a list row): the ferret finished it and it waits for the owner's Got it. */
-  finished: z.strictObject({ answered: z.boolean() }).optional(),
 });
 export type AskFull = z.infer<typeof AskFullSchema>;
 
