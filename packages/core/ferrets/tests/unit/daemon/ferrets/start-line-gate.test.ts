@@ -77,6 +77,8 @@ describe('a replayed request id and the start line', () => {
     expect(f.runner.starts).toBe(0);
     expect(line.size()).toBe(1);
 
+    // A recovery attempt can choose a new free callsign; a name collision must not hide a competing launch.
+    f.ports.newName = () => 'recovered-name';
     const restored = new FerretsService(f.registry, f.tokens, f.ports);
     restored.bindStartLine(line);
     const recovered = createStartGate({

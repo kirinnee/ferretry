@@ -239,6 +239,7 @@ describe('its turn comes', () => {
       expect(done?.result.ok).toBe(outcome === 'started');
       if (outcome === 'started') expect(launchWait).toBeUndefined();
       expect(waitingOf(f, 'kid1')).toBeUndefined();
+      expect(line.has(ferretId('kid1'))).toBe(false);
       expect(files.size).toBe(0);
       expect(f.registry.get(ferretId('kid1'))?.state).toBe(outcome === 'started' ? 'working' : 'stopped');
     });

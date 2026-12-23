@@ -7,7 +7,7 @@ async function step(directory: string, action: string, harness: string, scenario
   const child = Bun.spawn(
     [
       process.execPath,
-      join(import.meta.dir, '../../support/queued-launch-process.ts'),
+      join(import.meta.dir, '../../fixtures/queued-launch-process.ts'),
       directory,
       action,
       harness,
@@ -36,7 +36,7 @@ async function step(directory: string, action: string, harness: string, scenario
     state: string;
     queue: number;
     result?: { ok: boolean; error?: { code: string; reason: string } };
-    history: { type: string; data: { reason?: string } }[];
+    history: { type: string; data: { reason?: string; code?: string; settled?: boolean } }[];
   };
 }
 

@@ -1,5 +1,5 @@
 import type { MachineHold } from '@ferretry/kernel/contract';
-import type { FerretId, FerretWaiting, LaunchOrigin, StartRequest } from '../../../contract/index.ts';
+import type { FerretId, FerretRecord, FerretWaiting, LaunchOrigin, StartRequest } from '../../../contract/index.ts';
 import type { QueuedStart, QueueWaitingFor } from '../../../contract/state/start-queue.state.ts';
 import type { StartAdmission } from './start-admission.ts';
 
@@ -78,6 +78,8 @@ export interface LeftLine {
  */
 export class StartLine {
   private readonly order: Waiting[] = [];
+  /** Released starts still owned by this line until finish; true means a stop cancelled their decision words. */
+  private readonly releasing = new Map<FerretId, boolean>();
   private readonly max: number;
 
   constructor(private readonly ports: StartLinePorts) {
@@ -89,7 +91,7 @@ export class StartLine {
   }
 
   has(ferret: FerretId): boolean {
-    return this.order.some(each => each.id === ferret);
+    return this.releasing.has(ferret) || this.order.some(each => each.id === ferret);
   }
 
   /** Whether one more may wait. */
@@ -210,10 +212,21 @@ export class StartLine {
     };
   }
 
-  /** A stop takes a waiting ferret out of the line: like {@link leave}, and the lead is told it never started. */
+  /** Claims a release until finish, so request-id recovery and the interrupted-start pass cannot launch it independently. */
+  release(ferret: FerretId): LeftLine | undefined {
+    const left = this.leave(ferret);
+    if (left !== undefined) this.releasing.set(ferret, false);
+    return left;
+  }
+
+  /** A stop takes a waiting ferret out of the line, or clears an in-flight release's words at once and prevents their return. */
   cancel(ferret: FerretId): LeftLine | undefined {
     const left = this.leave(ferret);
     if (left !== undefined) this.ports.cancelled?.(ferret, left);
+    else if (this.releasing.has(ferret)) {
+      this.releasing.set(ferret, true);
+      this.ports.show(ferret, undefined);
+    }
     return left;
   }
 
@@ -223,10 +236,11 @@ export class StartLine {
    */
   async deciding<T>(ferret: FerretId, left: LeftLine, decide: () => Promise<T>): Promise<T> {
     try {
-      this.ports.show(ferret, {
-        since: left.since as FerretWaiting['since'],
-        condition: lineWords(left.waitingFor, 0),
-      });
+      if (this.releasing.get(ferret) === false)
+        this.ports.show(ferret, {
+          since: left.since as FerretWaiting['since'],
+          condition: lineWords(left.waitingFor, 0),
+        });
       return await decide();
     } finally {
       this.ports.show(ferret, undefined);
@@ -235,6 +249,7 @@ export class StartLine {
 
   /** The start (or cancel) is over: the file goes. */
   async finish(ferret: FerretId): Promise<void> {
+    this.releasing.delete(ferret);
     await this.ports.remove(ferret).catch(() => undefined);
   }
 
@@ -304,7 +319,18 @@ export function queuedOf(
   };
 }
 
-/** The request a released start runs: what it kept, as the request it was. */
-export function requestOf(queued: QueuedStart): StartRequest {
-  return queued.request as unknown as StartRequest;
+/** The request a release runs, on the canonical runtime/harness/login already admitted in its record, never a new default. */
+export function requestOf(
+  queued: QueuedStart,
+  record?: Pick<FerretRecord, 'harness' | 'runtime' | 'login'>,
+): StartRequest {
+  const request = queued.request as unknown as StartRequest;
+  if (record === undefined) return request;
+  const { harness: _harness, runtime: _runtime, login: _login, ...kept } = request;
+  return {
+    ...kept,
+    harness: record.harness,
+    ...(record.runtime === undefined ? {} : { runtime: record.runtime }),
+    ...(record.login === undefined ? {} : { login: record.login }),
+  };
 }

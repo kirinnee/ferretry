@@ -151,6 +151,19 @@ describe('what a waiting start keeps', () => {
     expect('detach' in doc.request).toBe(false);
     expect(QueuedStartSchema.safeParse(doc).success).toBe(true);
     expect(requestOf(doc)).toMatchObject({ folder: '/work', by: 'ferret' });
+    expect(requestOf(doc, { harness: 'codex', runtime: 'stable-runtime', login: 'login' })).toMatchObject({
+      harness: 'codex',
+      runtime: 'stable-runtime',
+      login: 'login',
+      folder: '/work',
+      by: 'ferret',
+    });
+    const direct = requestOf(
+      { ...doc, request: { ...doc.request, runtime: 'old-alias', login: 'old-login' } },
+      { harness: 'claude-code' },
+    );
+    expect(direct.runtime).toBeUndefined();
+    expect(direct.login).toBeUndefined();
   });
 });
 

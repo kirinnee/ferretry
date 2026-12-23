@@ -817,7 +817,7 @@ export class FerretsService
     const line = this.line;
     if (line === undefined) return undefined;
     const queued = await line.queued(id);
-    const left = line.leave(id);
+    const left = line.release(id);
     if (left === undefined) return undefined;
     try {
       let result: Result<FerretId, StartFailure>;
@@ -828,7 +828,7 @@ export class FerretsService
             : await this.startNamed(
                 id,
                 queued.name,
-                requestOf(queued),
+                requestOf(queued, this.registry.get(id)),
                 queued.origin,
                 {
                   ferret: id,
@@ -1201,7 +1201,7 @@ export class FerretsService
     request: StartRequest,
     origin: LaunchOrigin,
     admission: StartAdmission,
-    decide: FerretsPorts['decide'] = this.ports.decide.bind(this.ports),
+    decide?: FerretsPorts['decide'],
   ): Promise<Result<FerretId, StartFailure>> {
     // A canonical work folder goes through the same check as the anchor.
     const anchor = this.ports.folder(request.folder);
@@ -1222,7 +1222,11 @@ export class FerretsService
     const asked = request.runtime ?? fallback.value;
     const resolved = await this.resolveRuntime(
       asked,
-      { harness: request.harness, login: request.login },
+      {
+        harness: request.harness,
+        login: request.login,
+        ...(admission.released === undefined ? {} : { relaunch: true as const }),
+      },
       undefined,
       launchMode(request.options?.mode),
     );
@@ -1253,7 +1257,7 @@ export class FerretsService
           admission.released !== undefined && this.queuedDecisions.has(id)
             ? { decision: { allow: true } as HookDecision, request, notice: admission.released.notice }
             : await decideStart(
-                decide,
+                decide ?? this.ports.decide.bind(this.ports),
                 {
                   ferret: id,
                   name,
@@ -1417,15 +1421,17 @@ export class FerretsService
     admission: StartAdmission,
     notice: string | undefined,
   ): Promise<Result<FerretId, StartFailure>> {
+    // Publish the remembered decision before the entry: a tick may release it while the queued journal write awaits IO.
+    this.queuedDecisions.add(record.id);
     try {
       await line.hold(
         record.id,
         queuedOf(record.name, request, origin, admission, waitingFor, this.ports.now(), notice),
       );
       await this.ports.history?.(record.id, 'start.queued', { waitingFor });
-      this.queuedDecisions.add(record.id);
       return ok(record.id);
     } catch {
+      this.queuedDecisions.delete(record.id);
       await line.finish(record.id);
       await this.settle(record, 'stopped', 'stopped', { kind: 'start_failed' }).catch(() => undefined);
       return failed('failed', QUEUE_UNAVAILABLE);
