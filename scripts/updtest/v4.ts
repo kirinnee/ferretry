@@ -16,7 +16,8 @@ const ccBin = process.env.UT_CC_BIN ?? '/home/kirin/updtest/cc/node_modules/.bin
 const PORT = process.env.UT_PORT ?? '?';
 const SLOWSEC = Number(process.env.UT_SLOWSEC ?? '30');
 const REPLY = 'SYNTHETIC-REPLY-V4';
-interface Seen { at: number; stream: boolean; model: string; lastUser: string; hasConv: Record<string, boolean>; toolResult: boolean }
+interface Seen { at: number; stream: boolean; model: string; lastUser: string; hasConv: Record<string, boolean>; toolResult: boolean; tools: number; firstMarks: string[]; hasPath: boolean }
+const pathOf: Record<string, string> = {};
 const seen: Seen[] = [];
 const MARKS = ['five-1', 'five-2', 'five-3', 'five-4', 'five-5', 'hi-B', 'MID-1', 'hi-C', 'again-C', 'hi-D', 'SLOW-DONE'];
 const handedTool: Record<string, number> = {};
@@ -36,13 +37,21 @@ const server = Bun.serve({
     for (const m of MARKS) hasConv[m] = messages.includes(m);
     const toolResult = lastUser.includes('tool_result');
     if (process.env.UT_DEBUG !== '0') console.log(`[req] stream=${body.stream === true} model=${body.model} tools=${(body as { tools?: unknown[] }).tools?.length ?? 0} lastUser=${lastUser.replace(/\\n/g, ' ').replace(/"cache_control":\{[^}]*\}/g, '').slice(0, 220)}`);
-    seen.push({ at: Date.now(), stream: body.stream === true, model: String(body.model ?? '(none)'), lastUser, hasConv, toolResult });
+    const tools = (body as { tools?: unknown[] }).tools?.length ?? 0;
+    // the first message of a ferret is a FILE it is told to read (turns/turn-001.md): read the same file here
+    const pathM = lastUser.match(/\/[A-Za-z0-9_.\/-]*\/turns\/turn-\d+\.md/);
+    let fileText = '';
+    if (pathM !== null && tools > 0 && !toolResult) { try { fileText = readFileSync(pathM[0], 'utf8'); } catch { fileText = ''; } }
+    const firstMarks = MARKS.filter(m => fileText.includes(m));
+    if (pathM !== null) for (const m of firstMarks) pathOf[m] ??= pathM[0];
+    const hasPath = Object.values(pathOf).some(p => messages.includes(p));
+    seen.push({ at: Date.now(), stream: body.stream === true, model: String(body.model ?? '(none)'), lastUser, hasConv, toolResult, tools, firstMarks, hasPath });
     if (toolResult) {
       const tr = lastUser.replace(/\\n/g, ' ').replace(/"cache_control":\{[^}]*\}/g, '').slice(0, 900);
       console.log(`[tool result seen by the model] ${tr}`);
       if (lastUser.includes('SLOW-DONE')) toolResultB = Date.now();
     }
-    const want = (mark: string): boolean => body.stream === true && !toolResult && lastUser.includes(mark) && handedTool[mark] === undefined;
+    const want = (mark: string): boolean => body.stream === true && !toolResult && tools > 0 && (firstMarks.includes(mark) || lastUser.includes(mark)) && handedTool[mark] === undefined;
     const message = { id: `msg_${seen.length}`, type: 'message', role: 'assistant', model: body.model ?? 'fake', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 5 } };
     if (body.stream !== true) return Response.json({ ...message, content: [{ type: 'text', text: REPLY }], stop_reason: 'end_turn' });
     const ev: [string, unknown][] = [['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }]];
@@ -131,7 +140,7 @@ const resumeF = async (id: string, msg: string): Promise<string> => {
   const r = await call('POST', `/v1/ferrets/${id}/resume`, {}); await sleep(6000); const s = F(['send', id, msg]); return `${r.status}; send ${s.code}`;
 };
 const waitFor = async (pred: () => boolean, ms: number): Promise<boolean> => { const t = Date.now() + ms; while (Date.now() < t) { if (pred()) return true; await sleep(250); } return pred(); };
-const arrivals = (mark: string, from = 0): number => seen.filter(s => s.at >= from && s.stream && s.lastUser.includes(mark)).length;
+const arrivals = (mark: string, from = 0): number => seen.filter(s => s.at >= from && s.stream && s.tools > 0 && (s.firstMarks.includes(mark) || s.lastUser.includes(mark))).length;
 
 // ---- row 1: five starts, each message once
 console.log('\n== ROW 1: five starts, each first message once');
@@ -159,7 +168,7 @@ const sb = F(['send', b.id, 'MID-1 please note this']);
 console.log(`  sent MID-1 ${Math.round((sentAt - (handedTool['hi-B'] ?? sentAt)) / 1000)} s after the tool call was handed out (tool asked: ${gotTool}); send -> ${sb.code}: ${show(sb)}`);
 await waitFor(() => arrivals('MID-1', sentAt) > 0, SLOWSEC * 1000 + 60_000);
 await sleep(8000);
-const arr = seen.filter(s => s.at >= sentAt && s.stream && s.lastUser.includes('MID-1'));
+const arr = seen.filter(s => s.at >= sentAt && s.stream && s.tools > 0 && s.lastUser.includes('MID-1'));
 console.log(`ROW 2 RESULT: MID-1 reached the model ${arr.length}x (once = ${arr.length === 1}); first at +${arr[0] === undefined ? 'never' : Math.round((arr[0].at - sentAt) / 1000) + ' s'} after the send; the tool call ended at +${toolResultB === 0 ? 'never seen' : Math.round((toolResultB - sentAt) / 1000) + ' s'} after the send; it came ${arr[0]?.toolResult ? 'WITH the tool result' : 'as its own request'}`);
 console.log(`  queue of the ferret: ${show(F(['queue', b.id]))}`);
 
@@ -176,8 +185,8 @@ const atR = Date.now();
 console.log(`  resume -> ${await resumeF(c.id, 'again-C hello again')}`);
 await waitFor(() => arrivals('again-C', atR) > 0, 60_000);
 await sleep(4000);
-const after = seen.filter(s => s.at >= atR && s.stream && s.lastUser.includes('again-C'));
-console.log(`ROW 3 RESULT: before the stop the model asked ${modelBefore}; after the resume ${after[0]?.model ?? '(no request)'} (same: ${after[0]?.model === modelBefore}); the request after the resume carries the first message 'hi-C' in its history: ${after[0]?.hasConv['hi-C'] ?? false}; again-C arrived ${after.length}x`);
+const after = seen.filter(s => s.at >= atR && s.stream && s.tools > 0 && s.lastUser.includes('again-C'));
+console.log(`ROW 3 RESULT: before the stop the model asked ${modelBefore}; after the resume ${after[0]?.model ?? '(no request)'} (same: ${after[0]?.model === modelBefore}); the request after the resume carries the first message of the ferret (its turn file ${pathOf['hi-C'] === undefined ? '(not seen)' : pathOf['hi-C'].split('/').slice(-3).join('/')}) in its history: ${after[0]?.hasPath ?? false}; again-C arrived ${after.length}x`);
 
 // ---- row 4: fy signal done from the ferret's shell
 console.log('\n== ROW 4: fy signal done from the ferret\'s own shell');
