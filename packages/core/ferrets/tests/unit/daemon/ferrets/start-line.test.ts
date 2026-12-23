@@ -14,6 +14,7 @@ import {
   queueableFor,
   queuedOf,
   requestOf,
+  sameLaunchIdentity,
   StartLine,
   START_LINE_MAX,
   waitingForOf,
@@ -54,6 +55,13 @@ function lineOver(files = new Map<string, QueuedStart>(), max?: number) {
   });
   return { line, files, shown };
 }
+
+test('a checked launch identity matches only the same harness, runtime and login', () => {
+  const identity = { harness: 'claude-code', runtime: 'r', login: 'l' };
+  expect(sameLaunchIdentity(identity, { ...identity })).toBe(true);
+  for (const changed of [{ harness: 'codex' }, { runtime: 'renamed' }, { login: 'other' }])
+    expect(sameLaunchIdentity(identity, { ...identity, ...changed })).toBe(false);
+});
 
 describe('the words a waiting ferret shows', () => {
   test.each([

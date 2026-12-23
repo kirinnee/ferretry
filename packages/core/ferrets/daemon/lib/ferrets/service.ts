@@ -1,6 +1,13 @@
 import { reserveForLogin } from './login-owned-env.ts';
 import { machineStartRefusal } from './machine-start-hold.ts';
-import { queuedOf, queueableFor, requestOf, type StartLine } from './start-line.ts';
+import {
+  queuedOf,
+  queueableFor,
+  requestOf,
+  sameLaunchIdentity,
+  type QueuedLaunchIdentity,
+  type StartLine,
+} from './start-line.ts';
 import { posix } from 'node:path';
 import { canonicalFolder, canonicalHome } from './folder-spelling.ts';
 import { FerretFolderGuard } from '../worktrees/ferret-folders.ts';
@@ -623,6 +630,9 @@ const STARTUP_EXITED = "the ferret's pane exited while its harness was still sta
 const DETACHED_LAUNCH_FAILED = 'the launch failed after the start was answered';
 /** What a start that could not be put in the start line says: the ferret is settled stopped and nothing launched. */
 const QUEUE_UNAVAILABLE = 'the machine is full and this start could not be put in line, so it did not start';
+/** A re-pointed waiting record is not the identity whose launch facts were checked; it needs a new start. */
+const QUEUED_IDENTITY_CHANGED =
+  'its runtime, harness or login changed while it waited to start, so it did not start; ask again';
 
 /** Tells a resume's caller what it decided; a caller's own failure there never changes the resume. */
 function tellDecided(options: ServiceResumeOptions | undefined, disposition: 'running' | 'relaunching'): void {
@@ -737,7 +747,7 @@ export class FerretsService
   /** The line a start waits in while the machine holds starts (bound once by the start-queue feature; absent: starts are refused as before). */
   private line: StartLine | undefined;
   /** Decisions this process made for waiting starts. A rebuilt line has none: its launch facts must be checked now. */
-  private readonly queuedDecisions = new Set<FerretId>();
+  private readonly queuedDecisions = new Map<FerretId, QueuedLaunchIdentity>();
 
   constructor(
     private readonly registry: FerretRegistry,
@@ -1251,11 +1261,15 @@ export class FerretsService
       async () => {
         // A parent always makes this a helper, including when the request says lead.
         const role = request.parent !== undefined ? 'helper' : (request.role ?? 'lead');
+        const launchIdentity = { harness: harnessKey, runtime: runtimeName, login };
+        const queuedDecision = admission.released === undefined ? undefined : this.queuedDecisions.get(id);
+        if (queuedDecision !== undefined && !sameLaunchIdentity(queuedDecision, launchIdentity))
+          return failed('refused', QUEUED_IDENTITY_CHANGED);
         // Only a start decided by THIS process may reuse that decision (and the takers' in-memory launch facts).
         // A restored start goes through the same decision path, including its refusal sentence, before it launches.
         const decided =
-          admission.released !== undefined && this.queuedDecisions.has(id)
-            ? { decision: { allow: true } as HookDecision, request, notice: admission.released.notice }
+          queuedDecision !== undefined
+            ? { decision: { allow: true } as HookDecision, request, notice: admission.released?.notice }
             : await decideStart(
                 decide ?? this.ports.decide.bind(this.ports),
                 {
@@ -1352,6 +1366,8 @@ export class FerretsService
               const waiting = this.registry.get(id);
               if (waiting === undefined || waiting.state !== 'starting' || waiting.handle !== undefined)
                 return failed('refused', 'it was stopped while it waited, so it did not start');
+              // Repointing uses this same lane: the record cannot change identity between this check and the launch.
+              if (!sameLaunchIdentity(waiting, launchIdentity)) return failed('refused', QUEUED_IDENTITY_CHANGED);
               recordedOk();
               // Its start begins NOW: a helper that waited past the slow-start limit is not a slow start the moment it leaves the line.
               const beginning = { ...waiting, stateAt: this.ports.now() };
@@ -1422,7 +1438,7 @@ export class FerretsService
     notice: string | undefined,
   ): Promise<Result<FerretId, StartFailure>> {
     // Publish the remembered decision before the entry: a tick may release it while the queued journal write awaits IO.
-    this.queuedDecisions.add(record.id);
+    this.queuedDecisions.set(record.id, { harness: record.harness, runtime: record.runtime, login: record.login });
     try {
       await line.hold(
         record.id,

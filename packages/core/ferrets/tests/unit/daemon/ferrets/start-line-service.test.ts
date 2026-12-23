@@ -139,6 +139,33 @@ describe('a start the machine cannot take yet waits in line', () => {
 });
 
 describe('its turn comes', () => {
+  for (const moment of ['before release', 'during decision']) {
+    test(`a real runtime repoint ${moment} cannot launch a different identity from the one checked`, async () => {
+      const { f, line } = lineFixture();
+      await f.service.start({ ...ASK, runtime: 'before' }, AGENT_ORIGIN);
+      const rename = { from: 'before', to: 'after', fromWrapper: '/before', toWrapper: '/after' };
+      const service = moment === 'before release' ? f.service : new FerretsService(f.registry, f.tokens, f.ports);
+      service.bindStartLine(line);
+      if (moment === 'before release') await service.repointRuntime(rename);
+      else
+        f.ports.decide = async () => {
+          await service.repointRuntime(rename);
+          return { allow: true };
+        };
+      const released = await service.releaseQueued(ferretId('kid1'));
+      expect(released?.result).toMatchObject({
+        ok: false,
+        error: {
+          code: 'refused',
+          reason: 'its runtime, harness or login changed while it waited to start, so it did not start; ask again',
+        },
+      });
+      expect(f.runner.starts).toBe(0);
+      expect(f.registry.get(ferretId('kid1'))).toMatchObject({ runtime: 'after', state: 'stopped' });
+      expect(line.has(ferretId('kid1'))).toBe(false);
+    });
+  }
+
   test('a decision is remembered before a visible queue entry can be released while its journal write is pending', async () => {
     const { f, decides } = lineFixture();
     const journal = Promise.withResolvers<void>();

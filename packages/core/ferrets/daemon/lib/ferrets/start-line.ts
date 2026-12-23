@@ -319,11 +319,15 @@ export function queuedOf(
   };
 }
 
+/** The selection a queued decision admitted, not a snapshot of a runtime's published launch facts. */
+export type QueuedLaunchIdentity = Pick<FerretRecord, 'harness' | 'runtime' | 'login'>;
+
+/** A runtime repoint may change a waiting record: a decision can launch only the identity it checked. */
+export const sameLaunchIdentity = (left: QueuedLaunchIdentity, right: QueuedLaunchIdentity): boolean =>
+  left.harness === right.harness && left.runtime === right.runtime && left.login === right.login;
+
 /** The request a release runs, on the canonical runtime/harness/login already admitted in its record, never a new default. */
-export function requestOf(
-  queued: QueuedStart,
-  record?: Pick<FerretRecord, 'harness' | 'runtime' | 'login'>,
-): StartRequest {
+export function requestOf(queued: QueuedStart, record?: QueuedLaunchIdentity): StartRequest {
   const request = queued.request as unknown as StartRequest;
   if (record === undefined) return request;
   const { harness: _harness, runtime: _runtime, login: _login, ...kept } = request;
