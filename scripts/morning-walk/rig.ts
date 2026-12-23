@@ -245,7 +245,21 @@ export async function startRig(options: RigOptions): Promise<Rig> {
   const shimDir = join(work, 'shim');
   mkdirSync(shimDir, { recursive: true });
   const shim = join(shimDir, 'claude');
-  writeFileSync(shim, `#!/bin/sh\nexec '${process.execPath}' '${join(HERE, 'standin.ts')}' "$@"\n`);
+  // The daemon asks `claude --help` whether Auto permission mode exists (autoPermissionModeRefusal) before it starts an Auto ferret;
+  // the shim answers that one question the way the real program words it, and runs the stand-in for everything else.
+  writeFileSync(
+    shim,
+    [
+      '#!/bin/sh',
+      'case "${1:-}" in',
+      '  --help|-h)',
+      `    printf 'Usage: claude [options] [command] [prompt]\\n\\nOptions:\\n  --permission-mode <mode>  Permission mode to use for the session (choices: "acceptEdits", "auto", "bypassPermissions", "default", "dontAsk", "plan")\\n  -v, --version  Output the version number\\n'`,
+      '    exit 0 ;;',
+      'esac',
+      `exec '${process.execPath}' '${join(HERE, 'standin.ts')}' "$@"`,
+      '',
+    ].join('\n'),
+  );
   chmodSync(shim, 0o755);
 
   // 3. the signed app, then a TLS front under the production origin's name
@@ -513,6 +527,14 @@ export async function startRig(options: RigOptions): Promise<Rig> {
       1000,
     );
     log(`runtime claude-default listed: ${listed}`);
+    // a restart must never cut a fleet apply short (it leaves a stale lock and every launch is then refused)
+    const lock = join(machine.home, 'fleet', '.fy-fleet-apply.lock');
+    let quiet = 0;
+    for (let i = 0; i < 120 && quiet < 4; i += 1) {
+      quiet = existsSync(lock) ? 0 : quiet + 1;
+      await sleep(500);
+    }
+    log(`fleet apply lock gone: ${!existsSync(lock)}`);
   };
 
   const rig: Rig = {
@@ -573,6 +595,8 @@ export async function startRig(options: RigOptions): Promise<Rig> {
       const named = await api(machine, 'PUT', '/v1/config/file', { path: 'host.yaml', text: `name: ${name}\n` });
       log(`naming ${name}: ${named.status}`);
       await configureHarness(machine);
+      // plugins are read at boot: the confirmed plugins.yaml (work: on = Board and Agenda) counts after one clean restart
+      await rig.restartMachine(machine);
       front(machine);
       machines.push(machine);
       log(
