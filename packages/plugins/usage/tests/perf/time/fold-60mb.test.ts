@@ -103,7 +103,7 @@ test('a made-up 60 MB transcript folds with bounded memory and no long hold of t
     stat: async () => ({ size: info.size, mtimeMs: info.mtimeMs }),
     close: async () => undefined,
   };
-  const ferrets = Object.assign(fake, { harness: async () => ({ transcriptBytes: async () => handle }) as never });
+  const ferrets = Object.assign(fake, { reading: async () => ({ transcriptBytes: async () => handle }) as never });
   const h = await testHost({
     plugins: [conversation, usage],
     clock: {
