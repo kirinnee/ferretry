@@ -103,9 +103,10 @@ export async function main(): Promise<void> {
             if (/engine_behind/u.test(text)) behind.push(text);
           });
           const links = startLinks(CLEAN, bridge.port);
+          let page: Awaited<ReturnType<typeof runPage>>;
           const stamps = bridge.begin(`reader-${reader}-${String(n)}`);
           try {
-            const page = await runPage({
+            page = await runPage({
               bridgePort: bridge.port,
               links,
               wavPath: await writeMic(work, wav),
