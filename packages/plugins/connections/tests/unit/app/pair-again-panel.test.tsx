@@ -32,6 +32,7 @@ const record = (carriers: readonly unknown[], pairedOver?: 'direct'): PairedDaem
   lastSelectedAt: 1,
 });
 
+const NO_SWITCHES = Object.freeze({});
 let view: Mounted | null = null;
 afterEach(async () => {
   await view?.unmount();
@@ -50,11 +51,16 @@ function panel(stored: PairedDaemon, at: number) {
   noteClientDaemon(client, DAEMON);
   const Panel = buildConnectionsApp({ manifest, client }, undefined, undefined, {
     webrtc: undefined,
-    tunnelSwitch: {} as never,
+    // The Settings tab draws the card and the preference: it reads the tunnel switch, which here knows nothing.
+    tunnelSwitch: {
+      subscribe: () => () => undefined,
+      snapshot: () => NO_SWITCHES,
+      refresh: async () => undefined,
+    } as never,
     health,
     now: () => at,
     daemons: { get: () => stored },
-  }).panels.carrier;
+  }).settings.connection;
   return { health, Panel };
 }
 

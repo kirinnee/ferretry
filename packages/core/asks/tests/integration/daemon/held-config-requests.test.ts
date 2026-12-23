@@ -9,6 +9,7 @@ import { config } from '@ferretry/kernel/host';
 import type { Needer } from '@ferretry/kernel/manifest';
 import { type TestHost, testHost } from '@ferretry/kernel/testing';
 import { AsksPortV2, RequestRaiseSchema } from '../../../contract/v2/index.ts';
+import { checkNoticeWords } from '../../../contract/testing/notice-words.ts';
 import asks from '../../../daemon/index.ts';
 import { HELD_CHANGE_KEY_PREFIX } from '../../../daemon/lib/topics/held-change.ts';
 import { ownerAdmission } from '../../support/daemon/owner-admission.ts';
@@ -124,4 +125,21 @@ test('an edit that was decided and is made again is a NEW Request: the one the d
 
 test('the machine refuses an answer to a held change under the very prefix the kernel raises it with', () => {
   expect(HELD_CHANGE_KEY_PREFIX).toBe(config.HELD_KEY_PREFIX);
+});
+
+test('the Request for a held edit reads well with the worst input: a long path, a removal, several sentences, an unknown ferret', () => {
+  const longPath = 'plugins/a-plugin-with-a-very-long-folder-name/a-configuration-file-with-a-very-long-name.yaml';
+  for (const edit of [
+    { ...held('e1'), path: longPath },
+    { ...held('e2'), removal: true },
+    {
+      ...held('e3'),
+      sentences: ['raises the limit from 5 to 50', 'turns voice on', 'lets any ferret use the browser'],
+    },
+  ]) {
+    const input = config.heldRequestOf(edit, { ferret: 'mxko2u9z-c3d4b16d' });
+    expect(input.title.length).toBeLessThanOrEqual(50);
+    checkNoticeWords({ title: input.title, why: input.premise, context: input.context });
+  }
+  expect(config.heldRequestOf({ ...held('e1'), path: longPath }).title).toBe('Allow a change to a settings file?');
 });
