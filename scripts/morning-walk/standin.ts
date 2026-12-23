@@ -20,6 +20,7 @@
  *   SLEEP: <seconds>            a long Bash tool call (sleep), so a ferret is visibly "working" for a while
  *   NEST: <seconds> <MB>        one Bash call whose command really runs nix > bun > tsc (links to the real bun under those names);
  *                               the innermost really burns CPU for <seconds> and holds <MB> of memory: the real call meter reads it
+ *   SAY: <text>                 the answer is exactly this text (marks such as +project &F1 ^A1 :ferret @file are then links in the chat)
  *   WORK: <seconds>             about <seconds> of ordinary turns (a small command, an answer, tokens) so numbers keep moving
  * ASK: is a REAL question to the person: an AskUserQuestion tool call with no result yet; the NEXT message line is the answer, which
  * is recorded as its result, and the ferret says it received it.
@@ -217,15 +218,16 @@ const turn = async (message: string): Promise<void> => {
   write({ type: 'user', message: { role: 'user', content: message }, origin: { kind: 'human' } });
   const messageId = `msg_${crypto.randomUUID().replaceAll('-', '').slice(0, 20)}`;
   const lines = message
-    .split(/\n| \|\| /u)
+    .split(/\n| \|\| | ## /u)
     .map(line => line.trim())
     .filter(Boolean);
-  const directives = lines.filter(line => /^(RUN|WRITE|ASK|SLEEP|NEST|WORK):/u.test(line));
+  const directives = lines.filter(line => /^(RUN|WRITE|ASK|SLEEP|NEST|WORK|SAY):/u.test(line));
   thinking(
     messageId,
     `The person wrote: "${message.slice(0, 160)}". I will answer in plain words and do what they asked.`,
   );
   let question = '';
+  let said = '';
   if (directives.length === 0) {
     await bash(
       messageId,
@@ -276,6 +278,8 @@ const turn = async (message: string): Promise<void> => {
           40 + round,
         );
       }
+    } else if (kind === 'SAY') {
+      said = body;
     } else if (kind === 'ASK') {
       question = body;
     }
@@ -309,7 +313,10 @@ const turn = async (message: string): Promise<void> => {
     );
     return;
   }
-  const answer = `Done. You said: "${message.replace(/\s+/gu, ' ').slice(0, 120)}". (stand-in reply: ${inTokens} in / ${outTokens} out so far)`;
+  const answer =
+    said !== ''
+      ? said
+      : `Done. You said: "${message.replace(/\s+/gu, ' ').slice(0, 120)}". (stand-in reply: ${inTokens} in / ${outTokens} out so far)`;
   assistant(messageId, { type: 'text', text: answer }, 'end_turn', 20 + answer.length / 4);
 };
 
