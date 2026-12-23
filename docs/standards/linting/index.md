@@ -317,6 +317,13 @@ public by accident. It runs in four places, because a commit made by plumbing (`
   `<path>:<line> holds the name of one of your logins or runtimes: is it a made-up one?` — never the name — and goes on. A name that stands
   anywhere in the base tree is an ordinary word of the product and does not warn. **A picture cannot be read**: it is said as
   `not compared`, and for a picture the text that was drawn counts, so the scene's data is what is looked at. Test data uses made-up names.
+- **Key-shaped text (a warning, never red):** an added line of a scene, fixture, test or doc (paths under `tests/`, `fixtures/`, `scenes/`,
+  `docs/`, `realworld/`, `*.test.*`, `*.md`) that holds a usual key beginning (`sk-`, `ghp_`, `xoxb-`, `AKIA`, a JWT) or a run of 32 or more
+  mixed letters, digits, `-` and `_` (not hex, not an ordinary word) and does not say `example`, `fake` or `not-a-key` prints
+  `<path>:<line> holds text shaped like a key or token…` — place only, never the text. A pretend key reads `sk-example-not-a-key`. What it
+  adds to gitleaks: `server-commit.sh` already REFUSES real shapes (gitleaks' default rules, before anything leaves); this warns at commit and
+  push time, and also for a made-up key that is not marked pretend, so a stand-in is never mistaken for a real one by the next reader. A line
+  gitleaks refused never gets here (it stops first), a line that copies a home file is red already, and lines the base already has do not count.
 - **No files at all** (another person's computer, CI, a server): passes silently. Some files unreadable: `not compared: <file>`
   and it goes on. None of the files that exist readable: it refuses (exit 2), because it compared nothing.
 - **A false alarm:** change the line. If it really is the repo's own text, the lead decides, and

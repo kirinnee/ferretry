@@ -11,7 +11,16 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { forms, nameRegex, namesIn, parseAllowed, scanDiff, withoutBase } from './no-home-content.ts';
+import {
+  forms,
+  KEY_PATH,
+  keyShaped,
+  nameRegex,
+  namesIn,
+  parseAllowed,
+  scanDiff,
+  withoutBase,
+} from './no-home-content.ts';
 
 // The home folder here is MADE UP: nothing of anybody's real files is read, printed or kept. The guard runs as a child process with
 // its own HOME, in throwaway git repositories, exactly the way a hook runs it.
@@ -825,4 +834,68 @@ test('the pure part: namesIn gives every different name once, a name with spaces
   expect(namesIn('runtime claude on login zebrafish and Claude again', re).sort()).toEqual(['claude', 'zebrafish']);
   expect(namesIn('the Blue   Heron login', re)).toEqual(['blue heron']);
   expect(namesIn('a blue sky and a heron', re)).toEqual([]);
+});
+
+test('key-shaped text in a scene, fixture, test or doc warns (place only, never the text); pretend keys, hashes, other paths and base lines do not', () => {
+  const w = world();
+  homeFile(w, '.claude/CLAUDE.md', `${COPIED}\n`);
+  // the shapes are built here, so this file holds none of them in one piece
+  const sk = `${'sk'}-${'proj'}-Ab12Cd34Ef56Gh78Ij90`;
+  const gh = `${'ghp'}_abcdefghijklmnopqrstuvwxyz0123456789`;
+  const aws = `${'AKIA'}ABCDEFGH12345678`;
+  const jwt = `${'eyJ'}hbGciOiJIUzI1NiJ9.${'eyJ'}zdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop012345`;
+  const run = `${'q8Zr3Kd9Lm2Xv7Bn5'}${'Tc1Wy4Hs6Jf0Pg8Ae3Uo'}`;
+  commit(w, { 'tests/old.json': `{"k": "${run}"}\n` });
+  put(
+    join(w.repo, 'tests/data.json'),
+    [
+      `"a": "${sk}"`,
+      `"b": "${gh}"`,
+      `"c": "${aws}"`,
+      `"d": "${jwt}"`,
+      `"e": "${run}x"`,
+      '"f": "sk-example-not-a-key"',
+      `"g": "${sk} fake"`,
+      `"h": "${'a1b2c3d4e5'.repeat(4)}"`,
+      '"i": "a_long_camel_case_identifier_name_here_without_digits"',
+      `{"k": "${run}"}`,
+      '',
+    ].join('\n'),
+  );
+  put(join(w.repo, 'src/app.ts'), `const k = "${sk}";\n`);
+  put(join(w.repo, 'docs/guide.md'), `token ${gh}\n`);
+  git(w, 'add', '-A');
+  const found = guard(w, ['--staged']);
+  expect(found.code).toBe(0); // a warning, never red
+  for (const place of [
+    'tests/data.json:1 (',
+    'tests/data.json:2 (',
+    'tests/data.json:3 (',
+    'tests/data.json:4 (',
+    'tests/data.json:5 (',
+    'docs/guide.md:1 (',
+  ])
+    expect(found.out).toContain(place);
+  for (const place of [
+    'tests/data.json:6 (',
+    'tests/data.json:7 (',
+    'tests/data.json:8 (',
+    'tests/data.json:9 (',
+    'tests/data.json:10 (',
+    'src/app.ts',
+  ])
+    expect(found.out).not.toContain(place);
+  expect(found.out).toContain('holds text shaped like a key or token and does not say example, fake or not-a-key');
+  for (const text of ['proj-', 'ghp', 'AKIA', 'q8Zr3', 'eyJ']) expect(found.out).not.toContain(text);
+});
+
+test('pure parts: keyShaped says yes only for key shapes and long random runs that do not say they are pretend', () => {
+  expect(keyShaped(`${'sk'}-${'ant'}-api03-abcdefghijklmnop`)).toBe(true);
+  expect(keyShaped('sk-example-not-a-key')).toBe(false);
+  expect(keyShaped('task-abcdefghijklmnopqrstuvwxyz')).toBe(false);
+  expect(keyShaped('0123456789abcdef0123456789abcdef0123')).toBe(false);
+  expect(keyShaped('short line')).toBe(false);
+  expect(KEY_PATH.test('packages/x/tests/unit/a.ts')).toBe(true);
+  expect(KEY_PATH.test('docs/a.md')).toBe(true);
+  expect(KEY_PATH.test('packages/x/src/a.ts')).toBe(false);
 });

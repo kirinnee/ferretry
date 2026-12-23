@@ -245,6 +245,53 @@ export const namesIn = (text: string, names: RegExp): string[] => [
   ),
 ];
 
+/** Where a made-up key belongs to the story: scenes, fixtures, tests and docs. A key-shaped line elsewhere is not looked at. */
+export const KEY_PATH =
+  /(?:^|\/)(?:tests?|__tests__|fixtures?|scenes?|docs?|testing|realworld|mocks?)(?:\/|$)|\.(?:test|spec)\.[cm]?[jt]sx?$|\.mdx?$/u;
+/** A line that says it is pretend is not a finding: write `sk-example-not-a-key`. */
+const PRETEND = /example|fake|not-a-key|notakey/iu;
+/** The usual beginnings of a real key or token. */
+const KEY_SHAPES: readonly RegExp[] = [
+  /\bsk-[A-Za-z0-9_-]{16,}/u,
+  /\bgh[pousr]_[A-Za-z0-9]{20,}/u,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}/u,
+  /\bxox[abeprs]-[A-Za-z0-9-]{10,}/u,
+  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/u,
+  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/u,
+];
+
+const entropy = (text: string): number => {
+  const counts = new Map<string, number>();
+  for (const char of text) counts.set(char, (counts.get(char) ?? 0) + 1);
+  let bits = 0;
+  for (const count of counts.values()) bits -= (count / text.length) * Math.log2(count / text.length);
+  return bits;
+};
+
+/**
+ * Whether a line holds key-shaped text that does not say it is pretend: a usual key beginning (sk-, ghp_, xoxb-, AKIA, a JWT) or a
+ * run of 32 or more letters, digits, - or _ that mixes upper case, lower case and digits and is not an ordinary word (entropy 4 bits a
+ * character or more; a hex string is a hash, not a key). Pure; never returns the text.
+ */
+export const keyShaped = (text: string): boolean => {
+  if (PRETEND.test(text)) return false;
+  if (KEY_SHAPES.some(shape => shape.test(text))) return true;
+  for (const run of text.match(/[A-Za-z0-9_-]{32,}/gu) ?? []) {
+    if (/^[0-9a-f]+$/u.test(run) || /^[0-9A-F]+$/u.test(run)) continue;
+    if (!/[a-z]/u.test(run) || !/[A-Z]/u.test(run) || !/\d/u.test(run)) continue;
+    if (entropy(run) >= 4) return true;
+  }
+  return false;
+};
+
+export interface KeyWarning {
+  readonly commit: string;
+  readonly path: string;
+  readonly line: number;
+  /** The trimmed line. Kept in memory for the base check; never printed. */
+  readonly form: string;
+}
+
 export interface Warning {
   readonly commit: string;
   readonly path: string;
@@ -279,6 +326,7 @@ export interface ScanResult {
   readonly hits: Hit[];
   readonly notCompared: NotCompared[];
   readonly warnings: Warning[];
+  readonly keys: KeyWarning[];
 }
 
 const unquote = (text: string): string =>
@@ -300,6 +348,7 @@ export interface Scanner {
 export const createScanner = (home: ReadonlyMap<string, string>, names?: RegExp): Scanner => {
   const hits: Hit[] = [];
   const warnings: Warning[] = [];
+  const keys: KeyWarning[] = [];
   const warn = (path: string, line: number, text: string): void => {
     if (names === undefined) return;
     for (const name of namesIn(text, names)) warnings.push({ commit, path, line, name });
@@ -374,11 +423,12 @@ export const createScanner = (home: ReadonlyMap<string, string>, names?: RegExp)
       const label = home.get(form);
       if (label !== undefined) {
         hits.push({ commit, path, line: number, label, form });
-        break;
+        return; // a copy of a home line is red already: no second word about the same line
       }
     }
+    if (KEY_PATH.test(path) && keyShaped(text)) keys.push({ commit, path, line: number, form: text.trim() });
   };
-  return { push, finish: () => ({ hits, notCompared: [...skipped.values()], warnings }) };
+  return { push, finish: () => ({ hits, notCompared: [...skipped.values()], warnings, keys }) };
 };
 
 export const scanDiff = (diff: Iterable<string>, home: ReadonlyMap<string, string>, names?: RegExp): ScanResult => {
@@ -595,6 +645,8 @@ export interface Judgement {
   readonly notCompared: NotCompared[];
   /** A name of one of the person's logins or runtimes stands here: a warning, never red. */
   readonly warnings: Warning[];
+  /** Key-shaped text that does not say it is pretend: a warning, never red. */
+  readonly keys: KeyWarning[];
 }
 
 const judge = (
@@ -617,7 +669,14 @@ const judge = (
       allowed.push(hit);
     }
   }
-  return { hits, allowed, unusedAllowed: allow.filter((_, index) => !used.has(index)), notCompared, warnings };
+  return {
+    hits,
+    allowed,
+    unusedAllowed: allow.filter((_, index) => !used.has(index)),
+    notCompared,
+    warnings,
+    keys: [],
+  };
 };
 
 interface Sources {
@@ -757,7 +816,7 @@ export const judgeSources = async (
   const pattern = nameRegex(names);
   const found =
     sources.diff === undefined
-      ? ({ hits: [], notCompared: [], warnings: [] } satisfies ScanResult)
+      ? ({ hits: [], notCompared: [], warnings: [], keys: [] } satisfies ScanResult)
       : await gitScan(sources.diff, home, pattern);
   let kept: Hit[] = [];
   if (found.hits.length > 0) {
@@ -776,7 +835,15 @@ export const judgeSources = async (
     const inBase = await namesInBase(await sources.base(), [...new Set(warnings.map(warning => warning.name))]);
     warnings = warnings.filter(warning => !inBase.has(warning.name));
   }
-  return judge(all, found.notCompared, warnings, allowEnv);
+  // Lines the base already has do not count for a key-shaped line either (compared trimmed, in memory).
+  let keys = found.keys;
+  if (keys.length > 0) {
+    const present = new Set(
+      (await baseLinesOf(await sources.base(), [...new Set(keys.map(key => key.form))])).map(row => row.trim()),
+    );
+    keys = keys.filter(key => !present.has(key.form));
+  }
+  return { ...judge(all, found.notCompared, warnings, allowEnv), keys };
 };
 
 // ---- the command ---------------------------------------------------------------------------------------------------
@@ -914,6 +981,11 @@ const report = async (sources: Sources): Promise<number> => {
       `⚠️  ${warning.line > 0 ? `${shown(warning.path)}:${warning.line}` : 'a file name'}${warning.commit === '' ? '' : ` (${warning.commit.slice(0, 10)})`} holds the name of one of your logins or runtimes: is it a made-up one?`,
     );
   if (places.length > SHOWN) out(`⚠️  ${places.length - SHOWN} more place(s) hold such a name`);
+  for (const key of result.keys.slice(0, SHOWN))
+    out(
+      `⚠️  ${shown(key.path)}:${key.line}${key.commit === '' ? '' : ` (${key.commit.slice(0, 10)})`} holds text shaped like a key or token and does not say example, fake or not-a-key: if it is made up, write sk-example-not-a-key (the text is not shown)`,
+    );
+  if (result.keys.length > SHOWN) out(`⚠️  ${result.keys.length - SHOWN} more place(s) hold key-shaped text`);
   for (const hit of result.allowed) out(`allowed by FY_HOME_CONTENT_OK: ${token(hit)}`);
   for (const entry of result.unusedAllowed)
     out(`FY_HOME_CONTENT_OK entry ${entry.id}:${entry.path}:${entry.line} matched no line`);
