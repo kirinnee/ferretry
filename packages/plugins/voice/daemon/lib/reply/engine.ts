@@ -444,8 +444,8 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     return await this.view();
   }
 
-  async warm(): Promise<void> {
-    await this.ensureLoaded();
+  async warm(when?: { readonly early: true }): Promise<void> {
+    await this.ensureLoaded(when?.early);
   }
 
   async speak(text: string): Promise<ReplySpeech> {
@@ -536,9 +536,9 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     });
   }
 
-  private async ensureLoaded(): Promise<Loaded> {
-    if (this.removals > 0)
-      throw new VoiceEngineError('not_ready', 'The reply voice is being removed from this machine.');
+  private async ensureLoaded(early = false): Promise<Loaded> {
+    if (this.removals > 0 || (early && this.installing !== undefined))
+      throw new VoiceEngineError('not_ready', 'The reply voice is being installed or removed on this machine.');
     if (this.loaded !== undefined) {
       this.touch();
       return this.loaded;

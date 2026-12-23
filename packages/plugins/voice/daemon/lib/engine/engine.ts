@@ -958,7 +958,15 @@ export class SpeechEngine implements VoiceEngineApi {
   }
 
   async detectSpeech(samples: Float32Array): Promise<readonly VoiceSpan[]> {
-    const { thread, kind } = await this.ensureLoaded();
+    return await this.detectOn(await this.ensureLoaded(), samples);
+  }
+
+  /** A tenth of a second of silence is looked at, so the pause detector is loaded too. */
+  async warm(): Promise<void> {
+    await this.detectOn(await this.ensureLoaded(undefined, true), new Float32Array(SPEECH_SAMPLE_RATE / 10));
+  }
+
+  private async detectOn({ thread, kind }: Loaded, samples: Float32Array): Promise<readonly VoiceSpan[]> {
     try {
       // On the native engine a decode holds `thread`, and a pause check behind it waits: the detector has a thread of its own.
       const own =
@@ -1046,10 +1054,12 @@ export class SpeechEngine implements VoiceEngineApi {
 
   private loadedAt: Loaded | undefined;
 
-  private async ensureLoaded(pin?: GoogleKit): Promise<Loaded> {
+  private async ensureLoaded(pin?: GoogleKit, early = false): Promise<Loaded> {
     this.noteChoice();
     if (await this.staleLoad(pin)) await this.unload();
-    if (this.removals > 0) throw new VoiceEngineError('not_ready', 'Speech is being removed from this machine.');
+    // Asked after the last wait, right before a load begins: an Install or a Remove may have started since the caller looked.
+    if (this.removals > 0 || (early && this.installing !== undefined))
+      throw new VoiceEngineError('not_ready', 'Speech is being installed or removed on this machine.');
     if (this.thread !== undefined && this.loadedAt?.thread === this.thread) {
       this.touch();
       return this.loadedAt;
