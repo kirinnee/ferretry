@@ -63,7 +63,8 @@ function viaFy(tree: TreeKey, name: string, args: string[], input?: string): str
 async function seed(phase: string): Promise<void> {
   const T: TreeKey = 'old';
   if (phase === '1') await seedOne(T);
-  else await seedTwo(T);
+  else if (phase === '2') await seedTwo(T);
+  else await seedThree(T);
   say(`seed phase ${phase} finished: ${steps.filter(s => s.ok).length} ok, ${steps.filter(s => !s.ok).length} failed`);
   writeFileSync(join(LOGS, `seed-steps-${phase}.json`), JSON.stringify(steps, null, 1));
 }
@@ -150,12 +151,12 @@ async function seedTwo(T: TreeKey): Promise<void> {
   if (ids[0] !== undefined) viaFy(T, 'terminal open', ['terminal', 'open', 'utterm', '--session', ids[0], '--', 'sh', '-c', 'echo terminal-seeded; sleep 3600']);
 
   // board tasks: lanes, a dependency, a PR link
-  viaFy(T, 'task new 1', ['task', 'new', '--title', 'Card one', '--kind', 'feature', '--summary', 'first card', '--ask', 'make card one', '--ask-source', 'https://example.test/ut', '--project', 'Update Test One', '--pr', 'https://github.com/example/ut/pull/1', '--json']);
-  viaFy(T, 'task new 2', ['task', 'new', '--title', 'Card two', '--kind', 'bug', '--summary', 'second card', '--ask', 'make card two', '--ask-source', 'https://example.test/ut', '--project', 'Update Test One', '--depends-on', 'F1', '--json']);
-  viaFy(T, 'task new 3', ['task', 'new', '--title', 'Card three', '--kind', 'chore', '--summary', 'third card', '--ask', 'make card three', '--ask-source', 'https://example.test/ut', '--project', 'Update Test One', '--json']);
+  viaFy(T, 'task new 1', ['task', 'new', '--title', 'Card one', '--kind', 'feature', '--summary', 'first card', '--ask', 'make card one', '--ask-source', 'https://example.test/ut', '--assignee', ids[0] ?? '', '--project', 'Update Test One', '--pr', 'https://github.com/example/ut/pull/1', '--json']);
+  viaFy(T, 'task new 2', ['task', 'new', '--title', 'Card two', '--kind', 'bug', '--summary', 'second card', '--ask', 'make card two', '--ask-source', 'https://example.test/ut', '--assignee', ids[0] ?? '', '--project', 'Update Test One', '--depends-on', 'F1', '--json']);
+  viaFy(T, 'task new 3', ['task', 'new', '--title', 'Card three', '--kind', 'chore', '--summary', 'third card', '--ask', 'make card three', '--ask-source', 'https://example.test/ut', '--assignee', ids[0] ?? '', '--project', 'Update Test One', '--json']);
   viaFy(T, 'task note F1', ['task', 'note', 'F1', 'a seeded note']);
-  viaFy(T, 'task stage F3', ['task', 'stage', 'F3', 'work', '--reason', 'seeded lane move']);
-  viaFy(T, 'task link F3', ['task', 'link', 'F3', '--branch', 'ut/branch-three']);
+  viaFy(T, 'task stage C1', ['task', 'stage', 'C1', 'work', '--reason', 'seeded lane move']);
+  viaFy(T, 'task link C1', ['task', 'link', 'C1', '--branch', 'ut/branch-three']);
   viaFy(T, 'board', ['board', '--project', 'Update Test One', '--all', '--json']);
 
   // agenda: four kinds, one done (the item belongs to a ferret's session)
@@ -170,6 +171,18 @@ async function seedTwo(T: TreeKey): Promise<void> {
   if (firstId !== undefined) viaFy(T, 'agenda done', ['agenda', 'done', ...ses, firstId, '--reason', 'seeded done']);
   viaFy(T, 'agenda ls', ['agenda', 'ls', ...ses, '--json']);
   await confirmHeld();
+}
+
+async function seedThree(T: TreeKey): Promise<void> {
+  const ps = fy(T, ['ps', '--json']);
+  const ferret = /"id":\s*"([^"]+)"/u.exec(ps.out)?.[1] ?? '';
+  const mk = (title: string, kind: string, extra: string[]): string =>
+    viaFy(T, `task new ${title}`, ['task', 'new', '--title', title, '--kind', kind, '--summary', `${title} summary`, '--ask', `please do ${title} in a different way`, '--ask-source', 'https://example.test/ut', '--assignee', ferret, '--project', 'Update Test One', '--new', '--json', ...extra]);
+  mk('Card two', 'bug', ['--depends-on', 'F1']);
+  mk('Card three', 'chore', []);
+  viaFy(T, 'task stage C1', ['task', 'stage', 'C1', 'work', '--reason', 'seeded lane move']);
+  viaFy(T, 'task link C1', ['task', 'link', 'C1', '--branch', 'ut/branch-three']);
+  viaFy(T, 'board', ['board', '--project', 'Update Test One', '--all', '--json']);
 }
 
 async function confirmHeld(): Promise<void> {
@@ -255,7 +268,7 @@ async function inventory(label: string, tree: TreeKey): Promise<Inv> {
     let stable = t.out;
     try {
       const j = JSON.parse(t.out.slice(t.out.indexOf('{')));
-      const r = (j.rows ?? j.entries ?? j.items ?? []) as unknown[];
+      const r = (Object.values(j).filter(Array.isArray).sort((x, y) => y.length - x.length)[0] ?? []) as unknown[];
       rows = r.length;
       stable = JSON.stringify(r);
     } catch {
@@ -269,7 +282,7 @@ async function inventory(label: string, tree: TreeKey): Promise<Inv> {
     let count: number | string = r.code === 0 ? '?' : `exit ${r.code}`;
     try {
       const j = JSON.parse(r.out.slice(Math.min(...['{', '['].map(c => (r.out.indexOf(c) < 0 ? 1e9 : r.out.indexOf(c))))));
-      const arr = Array.isArray(j) ? j : (Object.values(j).find(Array.isArray) as unknown[] | undefined);
+      const arr = Array.isArray(j) ? j : (Object.values(j).filter(Array.isArray).sort((x, y) => y.length - x.length)[0] as unknown[] | undefined);
       if (arr !== undefined) count = arr.length;
     } catch {
       /* count stays */
@@ -278,17 +291,25 @@ async function inventory(label: string, tree: TreeKey): Promise<Inv> {
   };
   fyJson('projects', ['project', 'list', '--json']);
   fyJson('board.all', ['board', '--project', 'Update Test One', '--all', '--state', 'all', '--json']);
-  for (const id of ['F1', 'F2', 'F3']) {
+  for (const id of ['F1', 'B1', 'C1']) {
     const t = fy(tree, ['task', 'show', id, '--yaml']);
     put(`task:${id}`, t.code, t.out.replaceAll(/^(revision|updatedAt|stateAt).*$/gmu, ''), t.code === 0 ? undefined : t.out.slice(0, 100));
   }
-  fyJson('agenda.open', ['agenda', 'ls', '--json']);
-  fyJson('agenda.history', ['agenda', 'history', '--json']);
+  const first = list[0]?.id ?? '';
+  fyJson('agenda.open', ['agenda', 'ls', '--session', first, '--json']);
+  fyJson('agenda.history', ['agenda', 'history', '--session', first, '--json']);
   fyJson('logins', ['login', 'ls', '--json']);
   fyJson('runtimes', ['runtime', 'ls', '--json']);
   fyJson('devices', ['device', 'ls', '--json']);
   const audit = fy(tree, ['daemon', 'audit', '--json']);
-  put('audit', audit.code, audit.out, audit.code === 0 ? undefined : audit.out.slice(0, 100));
+  let records: { at?: string; event?: string; outcome?: string }[] = [];
+  try {
+    records = (JSON.parse(audit.out).records ?? []) as typeof records;
+  } catch {
+    /* none */
+  }
+  writeFileSync(join(INV, `${label}.audit.json`), JSON.stringify(records.map(r => `${r.at}|${r.event}|${r.outcome}`)));
+  put('audit.records (compared as a subset, see below)', records.length, 'volatile', audit.code === 0 ? undefined : audit.out.slice(0, 100));
 
   writeFileSync(join(INV, `${label}.json`), JSON.stringify(inv, null, 1));
   // the second view: plain find + sha256 of the folder
@@ -312,6 +333,14 @@ function printDiff(a: string, b: string): void {
     console.log(`${k} | ${x?.count ?? '-'} | ${y?.count ?? '-'} | ${x?.hash ?? '-'} | ${y?.hash ?? '-'} | ${same ? 'same' : x === undefined ? 'NEW' : y === undefined ? 'MISSING' : 'CHANGED'}`);
   }
   console.log(`(${changed} of ${keys.length} rows differ)`);
+  try {
+    const au = JSON.parse(readFileSync(join(INV, `${a}.audit.json`), 'utf8')) as string[];
+    const bu = new Set(JSON.parse(readFileSync(join(INV, `${b}.audit.json`), 'utf8')) as string[]);
+    const lost = au.filter(r => !bu.has(r));
+    console.log(`AUDIT: ${au.length} records before, ${bu.size} after; ${lost.length} of the old ones missing now${lost.length > 0 ? `: ${lost.slice(0, 5).join(' ; ')}` : ''}`);
+  } catch (error) {
+    console.log(`AUDIT compare skipped: ${(error as Error).message}`);
+  }
   // the file view
   const rows = (l: string): Map<string, string> => new Map(readFileSync(join(INV, `${l}.tsv`), 'utf8').trim().split('\n').map(r => [r.split('\t')[0] ?? '', r]));
   const fa = rows(a);
@@ -333,8 +362,6 @@ function checks(tree: TreeKey): void {
   record('secret still works (value hash seen by the child)', r.out.includes(want), `exit ${r.code}; expected hash ${want.slice(0, 8)}..., output: ${r.out.slice(0, 90)}`);
   const t = fy(tree, ['secret', 'use', '--with', 'UT_TALK', '--', 'sh', '-c', 'printf %s "$UT_TALK" | sha256sum']);
   record('login secret UT_TALK works', t.out.includes(sha(FAKE.TALK)), `exit ${t.code}: ${t.out.slice(0, 90)}`);
-  const c = run([bunFor(tree), join(TREES[tree], 'packages/core/kernel/host/fyd.ts'), '--check'], { cwd: TREES[tree], env: envFor(), timeoutMs: 180_000 });
-  record('fyd --check', c.code === 0, `exit ${c.code}: ${c.out.slice(0, 600)}`);
   writeFileSync(join(LOGS, `check-${tree}-${Date.now()}.txt`), `${steps.map(s => `${s.ok ? 'OK' : 'FAIL'} ${s.name}: ${s.detail}`).join('\n')}\n`);
 }
 
@@ -380,9 +407,12 @@ async function main(): Promise<void> {
       if (backup !== undefined) {
         const dest = join(U, `backup-${backup}`);
         if (existsSync(dest)) throw new Error(`${dest} exists already`);
-        cpSync(HOME, dest, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
+        const copied = run(['cp', '-a', HOME, dest]);
+        if (copied.code !== 0) throw new Error(`cp -a failed: ${copied.err}`);
         say(`backup of the folder at ${dest}`);
       }
+      const c = run([bunFor(tree), join(TREES[tree], 'packages/core/kernel/host/fyd.ts'), '--check'], { cwd: TREES[tree], env: envFor(), timeoutMs: 180_000 });
+      console.log(`---- fyd --check of ${tree} on the stopped folder: exit ${c.code} ----\n${c.out}${c.err}`);
       const started = await startDaemon(label, tree);
       console.log(JSON.stringify(started));
       const log = readFileSync(started.log, 'utf8');
