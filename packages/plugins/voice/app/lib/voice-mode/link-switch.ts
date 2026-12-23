@@ -91,12 +91,18 @@ export function backlogWatch(): {
     readonly sent: number;
     readonly scanned: number | undefined;
     readonly idle: boolean;
+    /** The machine said it is late with an open turn (its own engine, not the link): that is never a bad connection. */
+    readonly behind?: boolean;
   }): boolean;
   reset(): void;
 } {
   let since: number | undefined;
   return {
-    observe({ nowMs, sent, scanned, idle }) {
+    observe({ nowMs, sent, scanned, idle, behind }) {
+      if (behind === true) {
+        since = undefined;
+        return false;
+      }
       if (!idle || scanned === undefined) return since !== undefined && nowMs - since >= BACKLOG_FOR_MS;
       if (sent - scanned <= BACKLOG_UNITS) {
         since = undefined;
