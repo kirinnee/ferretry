@@ -34,10 +34,19 @@ interface Files {
   readonly asked: { route: string; body?: unknown; query?: unknown }[];
 }
 
-/** The machine with its config files: one that is not there reads empty, as the kernel answers it. */
+/** What the kernel answers for a file that is not there: its schema's line, for an editor to begin with. */
+const SCHEMA_LINE = '# yaml-language-server: $schema=../.schema/item.json\n';
+
+/** The machine with its config files. `reads` answers one path otherwise: refused, or a removal that waits. */
 const withFiles = (
   machine: Machine,
-  script: { put?: unknown; remove?: unknown; texts?: Record<string, string>; etag?: string } = {},
+  script: {
+    put?: unknown;
+    remove?: unknown;
+    texts?: Record<string, string>;
+    reads?: Record<string, unknown>;
+    etag?: string;
+  } = {},
 ): Files => {
   const asked: Files['asked'] = [];
   const base = machineClient(machine);
@@ -55,12 +64,13 @@ const withFiles = (
         const held = script.texts?.[path];
         const answer =
           route === GET
-            ? {
+            ? (script.reads?.[path] ?? {
                 path,
                 exists: held !== undefined,
-                text: held ?? '',
+                text: held ?? SCHEMA_LINE,
                 etag: held === undefined ? 'absent' : (script.etag ?? 'e1'),
-              }
+                state: 'ok',
+              })
             : route === PUT
               ? (script.put ?? { path, etag: 'e2', outcome: 'applied' })
               : (script.remove ?? { path, etag: 'absent', outcome: 'removed' });
@@ -178,6 +188,55 @@ describe('a tool’s own settings and hooks are saved in their own file', () => 
     expect(text(root, '[data-component-problem]')).toBe('You already have one called my-hooks, for Codex.');
     expect(document.querySelector('[data-config-editor-text]')).toBeNull();
     expect(sent(files, PUT)).toEqual([]);
+  });
+
+  it('a name whose removal still waits for the owner is not free: it is off the disk and still in effect', async () => {
+    const machine = scriptedMachine({ catalog: withHooks() });
+    const path = 'codex/hooks/my-hooks.yaml';
+    const files = withFiles(machine, {
+      reads: { [path]: { path, exists: false, text: SCHEMA_LINE, etag: 'absent', state: 'pending' } },
+    });
+    const root = await open(machine, files);
+    await writeNew(root, 'my-hooks');
+    expect(text(root, '[data-component-problem]')).toBe(
+      'my-hooks, for Codex, still waits to be deleted. Confirm that first, or choose another name.',
+    );
+    expect(document.querySelector('[data-config-editor-text]')).toBeNull();
+  });
+
+  it('a machine that did not answer is not a free name: it is said, nothing opens, and the next press asks again', async () => {
+    const machine = scriptedMachine({ catalog: withHooks() });
+    const reads: Record<string, unknown> = {
+      'codex/hooks/my-hooks.yaml': Object.assign(new Error('The connection was lost.'), {
+        status: 503,
+        code: 'unavailable',
+      }),
+    };
+    const root = await open(machine, withFiles(machine, { reads }));
+    await writeNew(root, 'my-hooks');
+    expect(text(root, '[data-component-problem]')).toBe(
+      'Could not check whether this name is free. The connection was lost.',
+    );
+    expect(document.querySelector('[data-config-editor-text]')).toBeNull();
+    delete reads['codex/hooks/my-hooks.yaml'];
+    await click(root, '[data-component-write]');
+    expect(root.querySelector('[data-component-problem]')).toBeNull();
+    expect(document.querySelector('[data-config-editor-text]')).not.toBeNull();
+  });
+
+  it('a tool that is switched off has no items, so it takes no name', async () => {
+    const machine = scriptedMachine({ catalog: withHooks() });
+    const files = withFiles(machine, {
+      reads: {
+        'codex/hooks/my-hooks.yaml': Object.assign(new Error('not a Ferretry configuration file'), {
+          status: 400,
+          code: 'bad_request',
+        }),
+      },
+    });
+    const root = await open(machine, files);
+    await writeNew(root, 'my-hooks');
+    expect(document.querySelector('[data-config-editor-text]')).not.toBeNull();
   });
 
   it('a save that is held says so, and closing without a save changes nothing', async () => {

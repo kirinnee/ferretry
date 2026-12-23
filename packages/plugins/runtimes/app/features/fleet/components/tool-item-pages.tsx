@@ -12,7 +12,7 @@ import type { HarnessKey } from '@ferretry/core-ferrets/contract';
 import { ITEM_NAME_PATTERN, type ComponentKind, type ComponentView } from '../../../../contract/index.ts';
 import { harnessName, supportedHarnessKeys } from '../../../../contract/harness-words.ts';
 import type { RuntimesClient } from '../../../lib/client.ts';
-import { readConfigFile, reasonOf, removeConfigFile } from '../../../lib/config-files.ts';
+import { configErrorCode, readConfigFile, reasonOf, removeConfigFile } from '../../../lib/config-files.ts';
 import { Button, SelectBox } from '../../../ui.ts';
 import type { FileEditorProps } from '../profiles/profile-editor.tsx';
 import { CatalogNote, Hint, LinkRow, PageHead, RowList } from './catalog-ui.tsx';
@@ -47,21 +47,30 @@ function toolItemNameProblem(name: string, kind: ComponentKind, existing: readon
   return undefined;
 }
 
+/** What the machine answers for a file no plugin that is on declares: a tool that is switched off has no items. */
+const NO_SUCH_FILE = 'bad_request';
+
 /**
- * The tool that has a file of this name now, read from the machine: a file that waits for the owner, or that somebody made since
- * the list was read, counts too. A name is taken for BOTH tools, because a profile names an item without its tool.
+ * Why a new item cannot have this name, read from the machine, or `undefined` when it is free. A name is taken for BOTH tools,
+ * because a profile names an item without its tool; and it is taken by a file somebody made since the list was read, by one that
+ * waits for the owner, and by one whose removal waits (it is off the disk and still in effect). A question the machine did not
+ * answer THROWS: that is not a free name.
  */
-async function toolWithItem(client: RuntimesClient, kind: ToolItemKind, name: string): Promise<HarnessKey | undefined> {
-  const has = await Promise.all(
-    supportedHarnessKeys().map(key =>
-      // A tool that is switched off has no such file to read.
-      readConfigFile(client, toolItemPath(key, kind, name)).then(
-        file => file.exists,
-        () => false,
-      ),
-    ),
+async function nameTaken(client: RuntimesClient, kind: ToolItemKind, name: string): Promise<string | undefined> {
+  const answers = await Promise.all(
+    supportedHarnessKeys().map(async key => {
+      try {
+        const file = await readConfigFile(client, toolItemPath(key, kind, name));
+        if (file.exists) return `You already have one called ${name}, for ${harnessName(key)}.`;
+        if (file.state !== 'pending') return undefined;
+        return `${name}, for ${harnessName(key)}, still waits to be deleted. Confirm that first, or choose another name.`;
+      } catch (cause) {
+        if (configErrorCode(cause) === NO_SUCH_FILE) return undefined;
+        throw cause;
+      }
+    }),
   );
-  return supportedHarnessKeys().find((_key, index) => has[index]);
+  return answers.find(answer => answer !== undefined);
 }
 
 export function NewToolItemPage({
@@ -87,17 +96,19 @@ export function NewToolItemPage({
   const [writing, setWriting] = useState(false);
   const [saved, setSaved] = useState<SavedAs | undefined>(undefined);
   const [looking, setLooking] = useState(false);
-  const [taken, setTaken] = useState<{ readonly name: string; readonly by: HarnessKey } | undefined>(undefined);
+  /** What the machine said about a name at the last press. The next press asks again: the reason may be gone. */
+  const [refused, setRefused] = useState<{ readonly name: string; readonly why: string } | undefined>(undefined);
   const chosen = name.trim();
-  const problem =
-    toolItemNameProblem(chosen, kind, existing) ??
-    (taken?.name === chosen ? `You already have one called ${chosen}, for ${harnessName(taken.by)}.` : undefined);
+  const unusable = toolItemNameProblem(chosen, kind, existing);
+  const problem = unusable ?? (refused?.name === chosen ? refused.why : undefined);
   const write = async (): Promise<void> => {
     setLooking(true);
-    const by = await toolWithItem(client, kind, chosen);
+    const why = await nameTaken(client, kind, chosen).catch(
+      (cause: unknown) => `Could not check whether this name is free. ${reasonOf(cause)}`,
+    );
     setLooking(false);
-    if (by === undefined) setWriting(true);
-    else setTaken({ name: chosen, by });
+    setRefused(why === undefined ? undefined : { name: chosen, why });
+    if (why === undefined) setWriting(true);
   };
   return (
     <>
@@ -117,7 +128,7 @@ export function NewToolItemPage({
             onChange={event => setName(event.currentTarget.value)}
           />
           {problem === undefined ? null : (
-            <span className="text-cell text-err" data-component-problem="">
+            <span className="text-cell text-err" role="alert" data-component-problem="">
               {problem}
             </span>
           )}
@@ -140,7 +151,7 @@ export function NewToolItemPage({
           type="button"
           variant="primary"
           data-component-write=""
-          disabled={!online || looking || chosen === '' || problem !== undefined}
+          disabled={!online || looking || chosen === '' || unusable !== undefined}
           onClick={() => void write()}
         >
           Next: write it

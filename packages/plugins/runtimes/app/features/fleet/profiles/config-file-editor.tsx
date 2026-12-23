@@ -156,7 +156,7 @@ export function ConfigFileEditor({
       file => {
         if (!current) return;
         // A new file (`starter`) never opens one that somebody else made meanwhile: its text would be edited as if it were new.
-        if (starter !== undefined && file.exists && !written.current) {
+        if (starter !== undefined && (file.exists || file.state === 'pending') && !written.current) {
           setLoad({ status: 'failed', sentence: `${path} exists already. Close this and choose another name.` });
           return;
         }
