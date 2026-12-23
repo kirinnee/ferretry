@@ -30,8 +30,13 @@ export type SettableValue =
     }
   /** `on` or `off`. */
   | { readonly kind: 'switch' }
-  /** One of a short list. */
-  | { readonly kind: 'choice'; readonly options: readonly SettableOption[] }
+  /** One of a short list. A list in order (`small` to `large`) may name its steps too: `smaller`, `bigger`. */
+  | {
+      readonly kind: 'choice';
+      readonly options: readonly SettableOption[];
+      readonly less?: string;
+      readonly more?: string;
+    }
   /** A name only the device can check (a voice installed there): `fy` checks its length alone. */
   | { readonly kind: 'named'; readonly maxLength: number };
 
@@ -53,6 +58,8 @@ export interface SettableDecl<Name extends string = string> {
   /** Words a person says for it, for `fy setting find`. */
   readonly says: readonly string[];
   readonly value: SettableValue;
+  /** What the setting does NOT reach, in one or two plain sentences: `fy` tells the ferret and the card tells the person. */
+  readonly note?: string;
   /** The Settings page that holds it, for "Open in Settings". */
   readonly page?: { readonly tab: string; readonly setting?: string };
 }
@@ -69,17 +76,23 @@ const NAME = /^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/u;
 /** One word as it is typed in a shell and read back from the command: no space, no quote, no `=`. */
 const WORD = /^[a-z0-9][a-z0-9-]*$/u;
 
+const stepProblem = (value: { readonly less?: string; readonly more?: string }): string | undefined => {
+  const words = [value.less, value.more].filter(word => word !== undefined);
+  return words.some(word => !WORD.test(word)) || (words.length === 2 && words[0] === words[1])
+    ? 'its words for less and more must be two different words'
+    : undefined;
+};
+
 const valueProblem = (value: SettableValue): string | undefined => {
   if (value.kind === 'number') {
     if (!(value.step > 0) || !(value.min < value.max)) return 'its range is empty';
-    const words = [value.less, value.more].filter(word => word !== undefined);
-    if (words.some(word => !WORD.test(word)) || (words.length === 2 && words[0] === words[1]))
-      return 'its words for less and more must be two different words';
+    return stepProblem(value);
   }
   if (value.kind === 'choice') {
     const ids = value.options.map(option => option.id);
     if (ids.length < 2 || new Set(ids).size !== ids.length || ids.some(id => !WORD.test(id)))
       return 'its options must be two or more different words';
+    return stepProblem(value);
   }
   if (value.kind === 'named' && !(value.maxLength > 0)) return 'its longest name has no length';
   return undefined;

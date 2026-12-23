@@ -23,8 +23,10 @@ describe('the generated registry’s facts', () => {
   });
 
   it('carry the settings a person can ask for, and no two plugins name one alike', () => {
-    const names = registry.plugins.flatMap(entry => (entry.facts.settables ?? []).map(decl => decl.name));
-    should(names).containEql('voice.speed');
+    const names = [registry.kernel, ...registry.plugins].flatMap(entry =>
+      (entry.facts.settables ?? []).map(decl => decl.name),
+    );
+    should(names).containEql('voice.speed').and.containEql('look.mode');
     should(names.filter((name, at) => names.indexOf(name) !== at)).eql([]);
   });
 
