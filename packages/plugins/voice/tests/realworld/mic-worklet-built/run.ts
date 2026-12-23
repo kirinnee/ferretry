@@ -12,7 +12,6 @@ import { mkdtemp, readFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright-core';
-import { build } from 'vite';
 
 const here = import.meta.dir;
 const app = resolve(here, '../../../../../app');
@@ -35,6 +34,8 @@ async function realHeaders(): Promise<Record<string, string>> {
 
 export async function main(): Promise<void> {
   const out = await mkdtemp(join(tmpdir(), 'ferretry-mic-built-'));
+  // Vite is the app package's own dependency: resolved from there, as its build does.
+  const { build } = (await import(Bun.resolveSync('vite', app))) as typeof import('vite');
   const config = (await import(join(app, 'vite.config.ts'))).default;
   await build({
     ...config,
