@@ -56,24 +56,33 @@ machine's switch and its depth) rather than nothing; a stored value still wins.
   read its lead's own pack, context and last report included). The walk stops at a parent no longer held and at a loop. Absent when there are none.
 - **The Pack view** (`ferret.side` panel `pack`, `packages/plugins/packs/app/views/pack-panel.tsx`) is an instance tab: it opens
   from "+" and the ferret menu's "Open Pack", never from a fixed tab. It makes the two reads above for the whole pack, never one per
-  ferret. It is ONE page, the family as boxes that flow and scroll (it does not pan or zoom): the one or two ferrets nearest above, in small
-  boxes that say who they started; this ferret, marked "You are here"; and, in one band named "Started by this ferret", the ferrets it
-  started itself, as full boxes. A box is the name (a real link to its chat), the model, how it is doing (Working, Waiting, Needs you,
-  Ended: the words of `lib/helper-state.ts`), what it last said in one line (a button for the whole report), `turns · tokens · context ·
-cost`, and — when it started ferrets of its own — a button "3 more below" (a dot when one of them, at any depth, needs you) that opens
-  them as small boxes inside it; a small box folds its own the same way, at the same text size. **Order, everywhere: needs you, working,
-  waiting, ended.** Which branches are open belongs to the panel, so an open branch stays open when the pack is read again; "Open all" /
-  "Fold all" opens or folds every branch. A folded branch is not drawn at all; at most 150 boxes are drawn and a sentence says how many
-  were left out. The page is a **Graph** (a line from each starter down to the next and from "You are here" to each box of the band, or
-  to the band's frame when there are many or they wrap, never through a word) or the same boxes as a **List** (no lines, the ferrets a
-  box started indented beneath it, one real nested list with `aria-expanded` on the fold). A column under 560 px is always the List.
-  It reads the same two tables as before and, below the page, draws the ledger, "Last reported" and "State changes". A pack of more
-  than 12 members opens with its ended ferrets hidden and says how many. The column is 400 px by default and at most 720; the
+  ferret. It is ONE page whose Graph is a tree drawn DOWNWARDS (owner, 22 Dec: "opening downwards, instead of sidewards, on desktop"):
+  the ferrets above the asked one stand one under the other as small chips with a line down; "You are here" is centred over the grid of the
+  ferrets it started, in rows of as many 256 px columns as the canvas width allows (the width only, never what is open; a column is
+  always 256 px wide); more than fit wrap into the next row, a trunk runs down the left margin and each row has its own rail. A branch
+  opens BELOW its box, in its own column, indented 24 px with its rail at the left, to any depth, so opening makes that row higher and
+  pushes the rows under it down, and nothing beside or above it moves; a child ends at the same right edge as its parent, so a narrow box
+  says its last line in short words (`9 turns · 3.8M · 81%`, the full words for a screen reader). One column (a phone) is the same tree
+  as folders. A box is four lines (the name, a real link to its chat, and how it is doing; what it last said; the model and the cost;
+  `turns · tokens · context`), a second real control, "Details of <name>", that covers the rest of the box, and — when it started ferrets
+  of its own — a "+N" button under its lower edge (a ring when one of them, at any depth, needs you) that opens them. A ferret with more
+  than 8 children draws the ones that need you or work and folds its waiting ones into one last chip, "+6 waiting", that opens and folds them
+  in place; an open or folded chip never hides someone who needs you. **Order, everywhere: needs you, working, waiting, ended**; it
+  stays as first seen while a branch is open or a box is selected and is sorted again on "Back to You are here". Pressing a box (not its
+  name) shows its details: on a wide page a section at the top of the right column, on a phone a sheet from below (the phone's back
+  gesture closes it); they hold the last words in full, the figures and why one is missing, Reply for a ferret that needs you, and
+  Open chat. Which branches are open belongs to the panel, so an open branch stays open when the pack is read again; "Open all" /
+  "Fold all" opens or folds every branch and every waiting chip. The canvas is as tall as its tree on a mouse screen (up to 2400 px)
+  so the page's own wheel shows it all; it is dragged, and zoomed with Ctrl or ⌘ and the wheel or a pinch, never by a plain wheel; on a
+  phone one finger moves the tree and two zoom. At most 150 boxes are drawn and a sentence says how many were left out. The Graph can also
+  be the same boxes as a **List** (no lines, the ferrets a box started indented beneath it, one real nested list with `aria-expanded` on
+  the fold). It reads the same two tables as before and, below the page, draws the ledger, "Last reported" and "State changes". A pack
+  of more than 12 members opens with its ended ferrets hidden and says how many. The column is 400 px by default and at most 720; the
   shell's **Expand** button in every side tab's row (wide screens, "Back to chat" / Esc to return, never remembered) gives the column the
   whole row, and with it the 900 px desktop layout. Hiding and showing the panel never puts a second request out beside one still in
-  flight. Nothing in it is estimated: a figure the daemon did not measure says "not measured" (or "not shown" when this device may not
-  read it), never a zero, and its reason is the box's tooltip. An old saved layout or link that names the Helpers tab (`helpers`) lands
-  on the Pack page: one alias (`currentPanelId` in `packages/app/src/layout/layout.ts`), no migration.
+  flight. Nothing in it is estimated: a figure the daemon did not measure is left off the box and said, with its reason, in the details
+  ("not measured", or "not shown" when this device may not read it), never a zero. An old saved layout or link that names the Helpers
+  tab (`helpers`) lands on the Pack page: one alias (`currentPanelId` in `packages/app/src/layout/layout.ts`), no migration.
   **Parent and child are drawn, not implied** (owner, 22 Dec): every line runs from the ferret that started a ferret to the one it
   started. In a ferret's own header a helper says "started by <name>" as a link (and "Auto ferret" first when nobody typed to it), and in the
   ferret list a nested helper says "helper of <name>" (or "auto helper of <name>") beside the rail that joins it to its starter.
