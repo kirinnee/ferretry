@@ -1571,4 +1571,26 @@ describe('a proven row is never replaced by a smaller read of the same session',
     should(test.store.saved.get('cut')).deepEqual(before);
     should(test.store.fullReads).equal(reads);
   });
+
+  it('should say "at least" when the row is kept because the re-read was refused and the session ended LATER than the row says', async () => {
+    let nowMs = Date.parse('2026-08-02T00:00:00.000Z');
+    let evidence: TurnEvidence | undefined = readEvidence([usageEvent('claude-opus-5', 1_000, 500)]);
+    const test = harness([candidate({ id: 's1' })], async () => evidence!, {
+      clock: { now: () => new Date(nowMs).toISOString() },
+    });
+    await test.service.ingest();
+    const proven = test.store.saved.get('s1')!;
+    should(test.service.read().rows[0]?.atLeast).be.undefined();
+    // The session ran on (its end time moved) and a price edit sent it to be read again; the transcript is gone by then.
+    test.setCandidates([candidate({ id: 's1', finishedAt: '2026-08-01T05:00:00.000Z' })]);
+    const [rate] = RATES as [AnalyticsPricingRate];
+    test.setPricing([{ ...rate, pricingKey: 'operator:claude-opus-5:edited', rates: { ...rate.rates, input: 1 } }]);
+    evidence = undefined;
+    await test.service.ingest();
+    should(test.store.saved.get('s1')?.raw).deepEqual(proven.raw);
+    const read = test.service.read().rows[0];
+    should(read?.keepsOldPrice).equal(true);
+    // What was spent after the stored end time is not in the row: it says so.
+    should(read?.atLeast).equal(true);
+  });
 });
