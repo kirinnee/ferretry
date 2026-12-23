@@ -136,6 +136,15 @@ if (process.env.UT_ONLY === 'fypair') {
   await trial('ended-1', ['--phone'], 'ended');
   await trial('second-mint-1', ['--phone', '--no-wait'], 'second-mint');
   await trial('plain-running-1', [], 'running');
+  // (D) the owner's terminal `fy` after the move: the default port, with and without FY_HOME
+  const hostFy = (label: string, env: Record<string, string>, args: string[]): void => {
+    const r = Bun.spawnSync([join(cbVar, 'fy'), ...args], { env: { PATH: `${BIN}:/usr/bin:/bin`, LANG: 'C.UTF-8', FY_RELAY_DIRECTORY_ORIGIN: 'off', ...env }, stdout: 'pipe', stderr: 'pipe', timeout: 30_000 });
+    out(`  (D) ${label}: fy ${args.join(' ')} -> exit ${r.exitCode}: ${(r.stdout.toString() + ' ' + r.stderr.toString()).replace(/\s+/g, ' ').slice(0, 260)}`);
+  };
+  const H = process.env.UT_HOME ?? join(U, 'home');
+  for (const args of [['daemon', 'status'], ['secret', 'ls'], ['agenda', 'ls']]) hostFy('FY_HOME only (no FY_URL, no FY_PORT)', { HOME: join(U, 'userhome'), FY_HOME: H }, args);
+  hostFy('nothing set (own home = default ~/.ferretry)', { HOME: join(U, 'userhome') }, ['daemon', 'status']);
+  hostFy('nothing set, secret ls', { HOME: join(U, 'userhome') }, ['secret', 'ls']);
   out(`\npage console problems (${logs.length}): ${logs.slice(0, 12).join(' | ')}`);
   await browser.close();
   await stopDaemon('SIGTERM').catch(() => undefined);
