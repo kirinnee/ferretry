@@ -14,7 +14,7 @@ const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i
 const HEX = /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b/u;
 const ISO_TIME = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/u;
 
-/** Words of the code, not of the owner. Checked outside backticks: a command is written as it is typed. */
+/** Words of the code, not of the owner. Checked outside backticks (a command is written as it is typed) and never within a name (`my-wrapper`). */
 const OUR_WORDS = [
   'harness',
   'episode',
@@ -25,6 +25,12 @@ const OUR_WORDS = [
   'autoMove',
   'login_ended',
 ] as const;
+
+/** Words a title or a second line never needs: a plain one says it. The details may name the exact screen or setting. */
+const PLAIN_WORD_EXISTS = ['prompt', 'inbox', 'hook'] as const;
+
+/** A context the app reads as data and draws itself (the evening sign-in list): not words. */
+const isJson = (text: string | undefined): boolean => /^\s*\{[\s\S]*\}\s*$/u.test(text ?? '');
 
 const outsideBackticks = (text: string): string => text.replaceAll(/`[^`]*`/gu, ' ');
 
@@ -49,7 +55,7 @@ export function noticeWordFaults(words: CheckedWords): readonly string[] {
   for (const [name, text, cap] of [
     ['title', words.title, MAX_TITLE],
     ['why', words.why, MAX_WHY],
-    ['context', words.context ?? '', undefined],
+    ['context', isJson(words.context) ? '' : (words.context ?? ''), undefined],
     ['howToResolve', words.howToResolve ?? '', MAX_WHY],
   ] as const) {
     if (cap !== undefined && text.length === cap && !text.endsWith('…')) faults.push(`${name} was cut at its cap`);
@@ -60,8 +66,15 @@ export function noticeWordFaults(words: CheckedWords): readonly string[] {
     if (time !== undefined)
       faults.push(`${name} holds a machine time ("${time}"): say it in the owner's zone, with the day`);
     for (const word of OUR_WORDS)
-      if (new RegExp(`\\b${word}`, 'iu').test(plain)) faults.push(`${name} says "${word}", a word of ours`);
+      if (new RegExp(`(?<![\\w-])${word}`, 'iu').test(plain)) faults.push(`${name} says "${word}", a word of ours`);
   }
+  for (const [name, text] of [
+    ['title', words.title],
+    ['the first line of why', line],
+  ] as const)
+    for (const word of PLAIN_WORD_EXISTS)
+      if (new RegExp(`\\b${word}s?\\b`, 'iu').test(outsideBackticks(text)))
+        faults.push(`${name} says "${word}": use a plain word`);
   return faults;
 }
 
