@@ -28,6 +28,8 @@ class HangingRunner extends FakeRunner {
   stuck: string | undefined;
   /** Called when a delivery that will be answered arrives (after the restart): a test may stop the daemon right then. */
   beforeAnswered: (() => void) | undefined;
+  /** The delivery that was answered has finished (typed, or refused before a key): nothing later can still be written. */
+  answered = false;
   /** How many first deliveries were entered (and hung) so far. */
   count = 0;
   override async deliver(handle: RunnerHandle, delivery: RunnerDelivery, ferret?: string) {
@@ -42,7 +44,11 @@ class HangingRunner extends FakeRunner {
       return await new Promise<never>(() => undefined);
     }
     this.beforeAnswered?.();
-    return await super.deliver(handle, delivery, ferret as never);
+    try {
+      return await super.deliver(handle, delivery, ferret as never);
+    } finally {
+      this.answered = true;
+    }
   }
 }
 
@@ -104,6 +110,8 @@ describe('a daemon killed between the `working` write and the first task', () =>
 
     expect(runner.deliveries).toHaveLength(1);
     expect(runner.deliveries[0]?.delivery.text).toContain('turn-001');
+    // A restart cannot prove nobody did the task by hand meanwhile: the ferret is told it may be a repeat.
+    expect(runner.deliveries[0]?.delivery.text).toContain('If you have already done this task, say so and stop.');
   });
 
   test("types nothing when the daemon is stopped before the write boundary (the boot job's own signal reaches the recovery)", async () => {
@@ -133,6 +141,11 @@ describe('a daemon killed between the `working` write and the first task', () =>
       await new Promise(resolve => setImmediate(resolve));
     }
     await stopping;
+    // The detached recovery has ended, one way or the other, before anything is asserted about what it wrote.
+    for (let turn = 0; turn < 400 && !runner.answered; turn += 1) {
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    expect(runner.answered).toBe(true);
 
     expect(stopping).toBeDefined();
     expect(runner.deliveries).toHaveLength(0);
