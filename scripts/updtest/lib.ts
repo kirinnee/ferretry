@@ -27,7 +27,7 @@ export const LOGS = join(U, 'logs');
 export const INV = join(U, 'inv');
 export const PORT = Number(process.env.UT_PORT ?? 7491);
 export const URL = `http://127.0.0.1:${PORT}`;
-export const TREES = { old: join(U, 'wt-old'), new1: join(U, 'wt-new1'), new2: join(U, 'wt-new2') } as const;
+export const TREES = { old: join(U, 'wt-old'), new1: join(U, 'wt-new1'), new2: join(U, 'wt-new2'), new3: join(U, 'wt-new3'), new4: join(U, 'wt-new4') } as const;
 export type TreeKey = keyof typeof TREES;
 
 export const sha = (data: string | Uint8Array): string => createHash('sha256').update(data).digest('hex');

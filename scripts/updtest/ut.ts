@@ -38,7 +38,7 @@ import {
 } from './lib.ts';
 
 const trees = (key: string): TreeKey => {
-  if (key !== 'old' && key !== 'new1' && key !== 'new2') throw new Error(`tree must be old|new1|new2, got ${key}`);
+  if (key !== 'old' && key !== 'new1' && key !== 'new2' && key !== 'new3' && key !== 'new4') throw new Error(`tree must be old|new1|new2, got ${key}`);
   return key;
 };
 
@@ -237,6 +237,12 @@ async function inventory(label: string, tree: TreeKey): Promise<Inv> {
   const inv: Inv = {};
   const put = (kind: string, count: number | string, material: string, note?: string): void => {
     inv[kind] = { count, hash: sha8(material), ...(note === undefined ? {} : { note }) };
+    try {
+      mkdirSync(join(INV, `${label}.raw`), { recursive: true });
+      writeFileSync(join(INV, `${label}.raw`, `${kind.replaceAll(/[^A-Za-z0-9._-]/gu, '_')}.txt`), material);
+    } catch {
+      /* raw copy is best effort */
+    }
   };
   const health = await call('GET', '/v1/health');
   put('health.version', health.json?.version ?? '?', String(health.json?.version ?? ''), health.status === 200 ? 'status 200' : `status ${health.status}`);
@@ -270,7 +276,7 @@ async function inventory(label: string, tree: TreeKey): Promise<Inv> {
       const j = JSON.parse(t.out.slice(t.out.indexOf('{')));
       const r = (Object.values(j).filter(Array.isArray).sort((x, y) => y.length - x.length)[0] ?? []) as unknown[];
       rows = r.length;
-      stable = JSON.stringify(r);
+      stable = JSON.stringify(r.map(row => (row !== null && typeof row === 'object' ? { ...(row as object), selectionBinding: undefined } : row)));
     } catch {
       /* hash the raw text */
     }
@@ -298,7 +304,17 @@ async function inventory(label: string, tree: TreeKey): Promise<Inv> {
   const first = list[0]?.id ?? '';
   fyJson('agenda.open', ['agenda', 'ls', '--session', first, '--json']);
   fyJson('agenda.history', ['agenda', 'history', '--session', first, '--json']);
-  fyJson('logins', ['login', 'ls', '--json']);
+  {
+    // `login ls --json` carries volatile fields (checked-at, usage): hash only the stable ones
+    const r = fy(tree, ['login', 'ls', '--json']);
+    let rows: unknown[] = [];
+    try {
+      rows = ((JSON.parse(r.out).logins ?? []) as { id: string; store: string; harness: string; status?: { word?: string } }[]).map(l => [l.id, l.store, l.harness, l.status?.word]);
+    } catch {
+      /* none */
+    }
+    put('logins', rows.length, JSON.stringify(rows), JSON.stringify(rows));
+  }
   fyJson('runtimes', ['runtime', 'ls', '--json']);
   fyJson('devices', ['device', 'ls', '--json']);
   const audit = fy(tree, ['daemon', 'audit', '--json']);
@@ -392,6 +408,89 @@ async function main(): Promise<void> {
       await inventory(a ?? 'inv', trees(b ?? ''));
       return;
     }
+    case 'wbprobe': {
+      // The way back: what does the running (older) daemon do with each kind of act on a folder a newer release wrote?
+      const tree = trees(a ?? 'old');
+      const proj = join(HOME, 'state/projects/projects.json');
+      const before = sha(readFileSync(proj));
+      const show = (name: string, ok: boolean, detail: string): void => say(`WB ${ok ? 'allowed ' : 'REFUSED '} ${name}: ${detail.replaceAll(/\s+/gu, ' ').slice(0, 260)}`);
+      const ferrets = await call('GET', '/v1/ferrets');
+      const first = ((ferrets.json ?? []) as { id: string }[])[0]?.id ?? '';
+      let r = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', mode: 'interactive', runtime: 'ut-rt', name: 'WbProbe' });
+      show('start a new ferret', r.status === 201, `HTTP ${r.status} ${r.text}`);
+      for (const [name, args] of [
+        ['fy project list', ['project', 'list', '--json']],
+        ['fy project add (a third folder)', ['project', 'add', PROJ2, '--name', 'Second Again']],
+        ['fy board', ['board', '--project', 'Update Test One', '--all', '--json']],
+        ['fy task new', ['task', 'new', '--title', 'Wb card', '--kind', 'chore', '--summary', 'wb', '--ask', 'wb probe ask', '--ask-source', 'https://example.test/wb', '--assignee', first, '--project', 'Update Test One', '--new']],
+        ['fy agenda add', ['agenda', 'add', '--session', first, 'wb probe', '--title', 'Wb probe', '--kind', 'todo', '--premise', 'p', '--context', 'c']],
+        ['fy secret set', ['secret', 'set', 'UT_WB_SECRET']],
+        ['fy send to a live ferret', ['send', first, 'wb probe message']],
+        ['fy transcript', ['transcript', first, '--json', '--limit', '5']],
+        ['fy loop list', ['loop', 'list']],
+        ['fy device ls', ['device', 'ls', '--json']],
+        ['fy login ls', ['login', 'ls']],
+        ['fy runtime ls', ['runtime', 'ls']],
+      ] as const) {
+        const out = fy(tree, [...args], name === 'fy secret set' ? 'fake-wb-secret' : undefined);
+        show(name, out.code === 0, `exit ${out.code}: ${out.out}${out.err.split('\n').filter(l => !/Duplicate|devDep|warn:|^\s*\d+ \||^\s*\^|package\.json/u.test(l)).join(' ')}`);
+      }
+      const cfg = await call('GET', '/v1/config/status');
+      show('config status', cfg.status === 200, `issues ${JSON.stringify(cfg.json?.issues ?? []).slice(0, 200)}`);
+      const after = sha(readFileSync(proj));
+      say(`WB projects.json bytes before the probes ${before.slice(0, 12)} after ${after.slice(0, 12)}: ${before === after ? 'IDENTICAL (kept)' : 'CHANGED'}`);
+      return;
+    }
+    case 'killprep': {
+      // OLD is running on a folder: open a terminal, put a ferret mid-turn, churn writes, then SIGKILL it (power loss) in the middle.
+      const tree = trees(a ?? 'old');
+      const started = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', mode: 'interactive', runtime: 'ut-rt', name: 'KillOne' });
+      say(`start KillOne: ${started.status}`);
+      const id = String(started.json?.id ?? '');
+      for (let i = 0; i < 100; i++) {
+        if ((await call('GET', `/v1/ferrets/${id}`)).json?.state === 'idle') break;
+        await sleep(500);
+      }
+      say(`terminal: ${fy(tree, ['terminal', 'open', 'killterm', '--session', id, '--', 'sh', '-c', 'echo terminal-alive; sleep 3600']).out.slice(0, 120)}`);
+      writeFileSync(join(U, 'kill-ferret.txt'), id);
+      const acked: string[] = [];
+      const tasks: Promise<void>[] = [];
+      let n = 0;
+      const argv = (k: number): string[] => [bunFor(tree), join(TREES[tree], 'packages/cli/bin/fy.ts'), 'agenda', 'add', '--session', id, `kill churn ${k}`, '--title', `Kill churn ${k}`, '--kind', 'todo', '--premise', 'churn', '--context', 'churn'];
+      const churn = (async () => {
+        while (n < 60) {
+          const k = n++;
+          const child = Bun.spawn(argv(k), { cwd: PROJ, env: envFor(), stdout: 'ignore', stderr: 'ignore' });
+          tasks.push(child.exited.then(code => { if (code === 0) acked.push(`Kill churn ${k}`); }));
+          await sleep(120);
+        }
+      })();
+      // a message mid-turn and a stop of the daemon in the middle of the burst
+      void Bun.spawn([bunFor(tree), join(TREES[tree], 'packages/cli/bin/fy.ts'), 'send', id, 'mid-turn message before the power cut', '--now'], { cwd: PROJ, env: envFor(), stdout: 'ignore', stderr: 'ignore' });
+      await sleep(2500);
+      const killed = await stopDaemon('SIGKILL');
+      say(`SIGKILL: ${JSON.stringify(killed)} after ${n} churn writes started`);
+      await Promise.allSettled(tasks);
+      void churn;
+      writeFileSync(join(U, 'kill-acked.json'), JSON.stringify(acked));
+      say(`writes acknowledged (exit 0) before the kill: ${acked.length} of ${n}`);
+      return;
+    }
+    case 'killverify': {
+      const tree = trees(a ?? 'new4');
+      const acked = JSON.parse(readFileSync(join(U, 'kill-acked.json'), 'utf8')) as string[];
+      const id = readFileSync(join(U, 'kill-ferret.txt'), 'utf8');
+      const ls = fy(tree, ['agenda', 'ls', '--session', id, '--json']);
+      const have = new Set(((JSON.parse(ls.out).items ?? []) as { subject?: string; title?: string }[]).flatMap(i => [i.subject ?? '', i.title ?? '']));
+      const lost = acked.filter(t => ![...have].some(h => h.includes(t)));
+      say(`KILL acknowledged writes ${acked.length}; present after the update ${acked.length - lost.length}; LOST ${lost.length}${lost.length > 0 ? `: ${lost.slice(0, 8).join(', ')}` : ''}`);
+      say(`KILL terminals: ${fy(tree, ['terminal', 'list', '--session', id]).out.replaceAll(/\s+/gu, ' ').slice(0, 200)}`);
+      const f = await call('GET', `/v1/ferrets/${id}`);
+      say(`KILL the mid-turn ferret: state ${f.json?.state} cause ${JSON.stringify(f.json?.cause ?? null)}`);
+      const t = fy(tree, ['transcript', id, '--json', '--limit', '50']);
+      say(`KILL its transcript: ${t.code === 0 ? 'reads' : 'FAILS'}; the mid-turn text present: ${t.out.includes('mid-turn message') }`);
+      return;
+    }
     case 'diff':
       printDiff(a ?? '', b ?? '');
       return;
@@ -411,11 +510,13 @@ async function main(): Promise<void> {
         if (copied.code !== 0) throw new Error(`cp -a failed: ${copied.err}`);
         say(`backup of the folder at ${dest}`);
       }
-      const c = run([bunFor(tree), join(TREES[tree], 'packages/core/kernel/host/fyd.ts'), '--check'], { cwd: TREES[tree], env: envFor(), timeoutMs: 180_000 });
-      console.log(`---- fyd --check of ${tree} on the stopped folder: exit ${c.code} ----\n${c.out}${c.err}`);
+      const chk = run([bunFor(tree), join(TREES[tree], 'packages/core/kernel/host/fyd.ts'), '--check'], { cwd: TREES[tree], env: envFor(), timeoutMs: 180_000 });
+      console.log(`---- fyd --check of ${tree} on the stopped folder: exit ${chk.code} ----\n${chk.out}${chk.err}`);
+      const startIso = new Date().toISOString();
       const started = await startDaemon(label, tree);
       console.log(JSON.stringify(started));
-      const log = readFileSync(started.log, 'utf8');
+      await sleep(Number(process.env.UT_BOOTLOG_WAIT_MS ?? 8_000));
+      const log = `${readFileSync(started.log, 'utf8')}\n${(existsSync(join(HOME, 'logs/fyd.log')) ? readFileSync(join(HOME, 'logs/fyd.log'), 'utf8') : '').split('\n').filter(l => (/"at":"([^"]+)"/u.exec(l)?.[1] ?? '') >= startIso && !l.includes('slow to read')).join('\n')}`;
       console.log(`---- boot log (${started.log}), warnings/errors/migration lines ----\n${log.split('\n').filter(l => /warn|error|fail|migrat|upgrad|refus|damag|recover|stale|lock/iu.test(l)).slice(0, 80).join('\n')}`);
       if (!started.ready) {
         console.log(`---- the daemon did NOT become ready; log tail ----\n${log.split('\n').slice(-40).join('\n')}`);
