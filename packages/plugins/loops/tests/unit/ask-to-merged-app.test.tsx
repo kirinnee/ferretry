@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { ensureDom, interact, mount, type Mounted } from '@ferretry/app/testing';
+import { forgetFoldStores, revealFold } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { createAskToMergedPanel } from '../../app/features/ask-to-merged/view.tsx';
 import { ferretSummary } from '@ferretry/core-ferrets/contract/testing';
@@ -7,6 +8,10 @@ import { taskView as boardTask } from '../support/task-view.ts';
 
 ensureDom();
 let mounted: Mounted | null = null;
+beforeEach(() => {
+  window.localStorage.clear();
+  forgetFoldStores();
+});
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
@@ -34,11 +39,7 @@ const daemon = (broken: Readonly<Record<string, number>> = {}) => {
 };
 
 const open = async (root: HTMLElement) => {
-  const details = root.querySelector('details') as HTMLDetailsElement;
-  await interact(() => {
-    details.open = true;
-    details.dispatchEvent(new Event('toggle'));
-  });
+  await interact(() => (root.querySelector('[data-fold-toggle]') as HTMLElement).click());
   await flush();
 };
 
@@ -50,6 +51,16 @@ describe('the Ask to merged section', () => {
     await flush();
     expect(asked).toEqual([]);
     await open(mounted.container);
+    expect(asked).toContain('GET /v1/board/tasks/:taskId');
+  });
+
+  test('a jump into the section opens it, and a closed one has no line (its figure is only known by reading)', async () => {
+    const { client, asked } = daemon();
+    const Panel = createAskToMergedPanel(client);
+    mounted = await mount(<Panel subject="F7" />);
+    expect(mounted.container.querySelector('[data-fold-summary]')).toBeNull();
+    await interact(() => revealFold('task-detail', 'ask-to-merged'));
+    await flush();
     expect(asked).toContain('GET /v1/board/tasks/:taskId');
   });
 

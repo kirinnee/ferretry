@@ -5,7 +5,7 @@
  * problem, always with a word. Nothing is measured here and nothing is invented.
  */
 import { requestSidePanel } from '@ferretry/app';
-import { Button } from '@ferretry/app/ui';
+import { Button, Fold, FoldControls, FoldPage } from '@ferretry/app/ui';
 import { useState } from 'react';
 import type { SystemView } from '../../../contract/index.ts';
 import { useInsightsTimeZone } from '../../lib/insights-time-zone.ts';
@@ -22,6 +22,7 @@ import { Section } from '../time/time-section.tsx';
 import { LastHour } from './last-hour.tsx';
 import {
   bytesText,
+  closedLine,
   ferretsLine,
   ferretsUnknown,
   HOLD_WHY,
@@ -30,7 +31,6 @@ import {
   tilesOf,
   waitingLine,
 } from './system-model.ts';
-import { ClosedSection, PlainSection } from './system-section.tsx';
 import { useSystem } from './use-system.ts';
 
 const FIRST = 10;
@@ -102,43 +102,54 @@ function Waiting({ view, zone }: { readonly view: SystemView; readonly zone: str
   ];
   const nothing =
     unknown.length === 0 && !held && (waiting.restarts ?? []).length === 0 && (waiting.stopped ?? []).length === 0;
-  if (nothing) return <PlainSection says="Nothing is waiting." title="What is waiting" />;
   return (
-    <ClosedSection id="waiting" line={waitingLine(view, at)} title="What is waiting">
-      <ul className="sy-list" data-system-waiting="">
-        {held && hold !== null ? (
-          <li>
-            <span>
-              {hold.holdStarts ? 'New automatic ferrets are held' : 'Optional background work is paused'}
-              <small>{HOLD_WHY[hold.reason]}</small>
-            </span>
-          </li>
-        ) : null}
-        {(waiting.restarts ?? []).map(entry => (
-          <li key={`r-${entry.id}`}>
-            <span>
-              {entry.name} waits to restart
-              <small>{RESTART_WHY[entry.reason]}</small>
-            </span>
-            <span className="tm-mut">since {at(entry.since)}</span>
-          </li>
-        ))}
-        {(waiting.stopped ?? []).map(entry => (
-          <li key={`s-${entry.id}-${entry.at}`}>
-            <span>
-              {entry.name} had a process stopped for too much memory
-              <small>since Ferretry last started, newest first</small>
-            </span>
-            <span className="tm-mut">at {at(entry.at)}</span>
-          </li>
-        ))}
-      </ul>
-      {unknown.map(line => (
-        <p className="tm-cap" key={line}>
-          {line}
-        </p>
-      ))}
-    </ClosedSection>
+    <Fold
+      className="sy-sec"
+      id="system-waiting"
+      level={3}
+      title="What is waiting"
+      {...closedLine(nothing ? { says: 'nothing is waiting' } : waitingLine(view, at))}
+    >
+      {nothing ? (
+        <p className="tm-cap">Nothing is waiting.</p>
+      ) : (
+        <>
+          <ul className="sy-list" data-system-waiting="">
+            {held && hold !== null ? (
+              <li>
+                <span>
+                  {hold.holdStarts ? 'New automatic ferrets are held' : 'Optional background work is paused'}
+                  <small>{HOLD_WHY[hold.reason]}</small>
+                </span>
+              </li>
+            ) : null}
+            {(waiting.restarts ?? []).map(entry => (
+              <li key={`r-${entry.id}`}>
+                <span>
+                  {entry.name} waits to restart
+                  <small>{RESTART_WHY[entry.reason]}</small>
+                </span>
+                <span className="tm-mut">since {at(entry.since)}</span>
+              </li>
+            ))}
+            {(waiting.stopped ?? []).map(entry => (
+              <li key={`s-${entry.id}-${entry.at}`}>
+                <span>
+                  {entry.name} had a process stopped for too much memory
+                  <small>since Ferretry last started, newest first</small>
+                </span>
+                <span className="tm-mut">at {at(entry.at)}</span>
+              </li>
+            ))}
+          </ul>
+          {unknown.map(line => (
+            <p className="tm-cap" key={line}>
+              {line}
+            </p>
+          ))}
+        </>
+      )}
+    </Fold>
   );
 }
 
@@ -200,34 +211,45 @@ export function SystemPage({ connection, client, onNavigate, pollMs }: SystemPag
           </div>
         ))}
       </div>
-      <ClosedSection id="ferrets" line={ferretsLine(view)} title="Each ferret now">
-        {!view.ferrets.known ? (
-          <p className="tm-cap" data-system-ferrets-unknown="">
-            {ferretsUnknown(
-              view.ferrets.why,
-              view.ferrets.lastLookAt === undefined
-                ? undefined
-                : clockText(Date.parse(view.ferrets.lastLookAt), zone, { seconds: false, day: false }),
-            )}
-          </p>
-        ) : view.ferrets.rows.length === 0 ? (
-          <p className="tm-cap">No ferret is running.</p>
-        ) : (
-          <FerretTable open={openTime} rows={view.ferrets.rows} />
-        )}
-        <p className="tm-cap">Memory is read every 30 seconds. Memory includes files kept in memory for the ferret.</p>
-        <p className="tm-cap">CPU per ferret is not known yet; Time, Calls shows it per command.</p>
-        {view.ferrets.known && view.ferrets.readAt !== undefined ? (
+      <FoldPage page="system">
+        <FoldControls className="sy-fold-controls" />
+        <Fold
+          className="sy-sec"
+          id="system-ferrets"
+          level={3}
+          title="Each ferret now"
+          {...closedLine(ferretsLine(view))}
+        >
+          {!view.ferrets.known ? (
+            <p className="tm-cap" data-system-ferrets-unknown="">
+              {ferretsUnknown(
+                view.ferrets.why,
+                view.ferrets.lastLookAt === undefined
+                  ? undefined
+                  : clockText(Date.parse(view.ferrets.lastLookAt), zone, { seconds: false, day: false }),
+              )}
+            </p>
+          ) : view.ferrets.rows.length === 0 ? (
+            <p className="tm-cap">No ferret is running.</p>
+          ) : (
+            <FerretTable open={openTime} rows={view.ferrets.rows} />
+          )}
           <p className="tm-cap">
-            The daemon last looked at {clockText(Date.parse(view.ferrets.readAt), zone, { seconds: false, day: false })}
-            .
+            Memory is read every 30 seconds. Memory includes files kept in memory for the ferret.
           </p>
-        ) : null}
-      </ClosedSection>
-      <Waiting view={view} zone={zone} />
-      <ClosedSection id="hour" line={hourLine(view)} title="Last hour">
-        <LastHour rows={view.history} zone={zone} />
-      </ClosedSection>
+          <p className="tm-cap">CPU per ferret is not known yet; Time, Calls shows it per command.</p>
+          {view.ferrets.known && view.ferrets.readAt !== undefined ? (
+            <p className="tm-cap">
+              The daemon last looked at{' '}
+              {clockText(Date.parse(view.ferrets.readAt), zone, { seconds: false, day: false })}.
+            </p>
+          ) : null}
+        </Fold>
+        <Waiting view={view} zone={zone} />
+        <Fold className="sy-sec" id="system-last-hour" level={3} title="Last hour" {...closedLine(hourLine(view))}>
+          <LastHour rows={view.history} zone={zone} />
+        </Fold>
+      </FoldPage>
       <Section title="Settings and tools">
         <div className="sy-links">
           {(

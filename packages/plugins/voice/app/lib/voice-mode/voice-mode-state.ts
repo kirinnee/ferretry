@@ -24,7 +24,12 @@ export interface VoiceModeStatus {
   readonly voice: 'machine' | 'device' | 'none';
   /** The same, in one sentence: the Talk button's tooltip and its screen-reader announcement. */
   readonly sentence: string;
+  /** The machine said it is late with the open turn (it will be sent once it catches up); the call bar says "Catching up". */
+  readonly behind?: true;
 }
+
+/** The notice when the call ends while the machine was late with the person's last words (they are not sent). */
+export const BEHIND_END_NOTICE = 'Your last words were not sent.';
 
 /** Before the runner has said anything. */
 export const STARTING_STATUS: VoiceModeStatus = { state: 'loading', voice: 'none', sentence: 'Starting voice mode…' };
