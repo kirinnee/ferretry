@@ -19,7 +19,7 @@ afterEach(async () => {
 /** Pressing Talk first asks Ferrets whether the ferret is stopped. */
 const FERRET_READ = 'GET /v1/ferrets/:ferretId';
 
-const STARTING = { state: 'loading', voice: 'none', sentence: 'Starting voice mode…' } as const;
+const STARTING = { state: 'loading', voice: 'none', sentence: 'Starting voice mode…', micStarting: true } as const;
 
 const view = (patch: Partial<VoiceEngineView> = {}): VoiceEngineView => ({
   state: 'ready',

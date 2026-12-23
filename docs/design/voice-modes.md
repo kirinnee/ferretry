@@ -302,9 +302,9 @@ every reply had gaps. The native engine described above is now built for both en
   there is nothing to collect: the 0.5–0.7 GB a load used to keep when only a worker thread was ended is gone with the process.
 - **A native crash stops that engine and nothing else.** A segfault or abort inside sherpa-onnx or onnxruntime (or an out-of-memory
   kill) ends the host; the call that was waiting fails with a plain sentence (`The reply voice stopped: it crashed (SIGSEGV).`), the
-  turn or line fails cleanly, and Settings says `The fast native engine stopped on <machine>: …. It starts again the next time it is needed.`
+  turn or line fails cleanly, and Settings says one quiet line, `Speech stopped on <machine> for a moment. It starts again the next time it is needed.`, with the raw reason (`it crashed (SIGSEGV)`) only behind the row's (i) and in the log.
   The next use starts a new host. After **three stops in a row** (an answered call clears the count) the engine is given up for
-  WebAssembly until Install is run again, and Settings says why.
+  WebAssembly until Install is run again, and Settings says `Speech works on <machine>, with the built-in engine.` (never green, no library name or path); why is behind the (i) and in the log.
 
 Measured on the build box (AWS Xeon Platinum 8488C, 32 vCPU, shared, `nice 10`, load 8–15), same clip and same lines before and after:
 

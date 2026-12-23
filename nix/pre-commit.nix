@@ -238,7 +238,7 @@ pre-commit-lib.run {
       enable = true;
       name = "Ferretry 5.0 checks";
       entry = bun-script "scripts/validate/rebuild-checks.sh";
-      files = "^(packages/.*|scripts/(gen|validate)/.*|(.*/)?ports-pending/.*|release\\.json|docs/rebuild/guarantees\\.tsv|docs/rebuild/after-merge\\.json|package\\.json)$";
+      files = "^(packages/.*|scripts/(gen|validate)/.*|(.*/)?ports-pending/.*|config/store-schemas\\.tsv|release\\.json|docs/rebuild/guarantees\\.tsv|docs/rebuild/after-merge\\.json|package\\.json)$";
       pass_filenames = false;
       language = "system";
     };

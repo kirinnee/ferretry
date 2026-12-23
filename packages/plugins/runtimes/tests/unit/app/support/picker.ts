@@ -22,6 +22,8 @@ export const pickerAccount = (overrides: Partial<PickerAccount> & { wrapper: str
   id: `rt-${overrides.wrapper}`,
   name: overrides.wrapper,
   displayName: overrides.wrapper,
+  loginName: 'Claude',
+  toolName: harnessOf(overrides.wrapper) === 'codex' ? 'Codex' : 'Claude Code',
   kind: harnessOf(overrides.wrapper),
   credentialId: `login-${overrides.wrapper}`,
   defaultModel: null,

@@ -46,8 +46,10 @@ function cutReader(
   };
 }
 
-const evidenceOver = (reader: Pick<BoundTranscriptReader, 'read' | 'readCovering'>): EntriesSendEvidence =>
-  new EntriesSendEvidence(async () => ({ harness: 'claude', reader }));
+const evidenceOver = (
+  reader: Pick<BoundTranscriptReader, 'read' | 'readCovering'>,
+  harness = 'claude',
+): EntriesSendEvidence => new EntriesSendEvidence(async () => ({ harness, reader }));
 
 /** The tracker over the evidence, one send accepted at AT whose deadline has passed, a quiet idle pane. */
 async function tracked(
@@ -145,6 +147,26 @@ describe('P1-4: a long transcript’s delivered input is found, and an unprovabl
     const { retyped } = await tracked(evidence);
     expect(retyped).toEqual(['send-1']);
   });
+});
+
+describe('a tool that is neither Claude Code nor Codex: what arrived is proved, what did not is said and never typed again', () => {
+  for (const harness of ['ferretry-strict', 'ferretry-free', 'dsh', 'opencode', 'kiro', 'copilot', 'antigravity']) {
+    test(`${harness}: the message in its conversation is delivered, once`, async () => {
+      const first = await tracked(evidenceOver(cutReader([entry('u1', AT, MESSAGE)], false), harness));
+      expect(first.record()).toMatchObject({ fate: 'delivered', evidence: { harness, key: 'u1' } });
+      const second = await tracked(evidenceOver(cutReader([entry('u1', AT, MESSAGE)], false), harness), {
+        acceptedAt: '2026-11-11T00:00:02.000Z',
+        earlier: first.record(),
+      });
+      expect(second.record().fate).toBe('unaccounted');
+    });
+
+    test(`${harness}: a message that never got there is still noticed, and not typed a second time`, async () => {
+      const lost = await tracked(evidenceOver(cutReader([entry('u1', AT, 'something else')], false), harness));
+      expect(lost.record()).toMatchObject({ fate: 'unaccounted', unaccountedReason: 'transcript_unreadable' });
+      expect(lost.retyped).toEqual([]);
+    });
+  }
 });
 
 /**

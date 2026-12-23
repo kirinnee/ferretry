@@ -3,7 +3,8 @@
  * this plugin's own items (names of skills), live.
  */
 import { describe, expect, it } from 'bun:test';
-import type { SkillsItem } from '../../contract/index.ts';
+import { PROFILE_COMPONENT_FIELDS } from '@ferretry/plugin-runtimes/contract';
+import { type SkillsItem, SkillsItemSchema } from '../../contract/index.ts';
 import { skillsComponentSource } from '../../daemon/lib/profile-component-source.ts';
 
 describe('the skills profile component source', () => {
@@ -17,6 +18,10 @@ describe('the skills profile component source', () => {
     expect(await source.list()).toEqual(['review', 'writing']);
     expect(await source.read('review')).toEqual({ items: ['review'], harness: 'claude-code' });
     expect(await source.read('absent')).toBeUndefined();
+  });
+
+  it('gives Runtimes every field a skills file can hold', () => {
+    expect(Object.keys(SkillsItemSchema.shape).toSorted()).toEqual([...PROFILE_COMPONENT_FIELDS.skills].toSorted());
   });
 
   it('reads live: an edited or removed item is what the next read gives', async () => {

@@ -748,6 +748,21 @@ describe('the call bar: every refused turn, its 6 s, its press, and a dropped co
     }
   });
 
+  test('muted, then on another ferret’s page: a connection that drops there comes back muted', async () => {
+    const r = await onCall();
+    await interact(() => r.store.setMuted(A, true));
+    await mounted?.render(r.app(B));
+    await settle();
+    expect(r.opened()).toBe(1);
+    await interact(() => r.listeners().onClose('gone', 1011));
+    for (let tries = 0; tries < 200 && r.opened() < 2; tries += 1) await clockWait(25);
+    expect(r.opened()).toBe(2);
+    await interact(() => r.listeners().onOpen?.());
+    await r.pcm();
+    expect(q('.fy-call-bar__state')?.textContent).toBe('Reconnecting');
+    expect(r.lastControl()).toBe('muted');
+  });
+
   test('a dropped connection with no turn open only says Reconnecting', async () => {
     const r = await away();
     await frame(r, { state: 'listening', turn: 0 });

@@ -66,16 +66,21 @@ One rule, in the order an operator would expect it, applied per harness:
 1. **explicit override** — the path they named, from `FY_<KIND>_BIN` or `harness.paths.<kind>`.
 2. **extra search path** — `<directory>/<kind>` for each declared directory, the environment's
    first, then the document's.
-   **Codex only: pinned copy** — between 2 and 3, the copy Ferretry itself installed when somebody ticked Codex on a
-   machine that had none (`downloads/codex/current` names its folder; a look at the disk, nothing is run). It is
+   **Pinned copy** — between 2 and 3, the copy Ferretry itself installed when somebody ticked Claude Code or Codex on a
+   machine that had none (under that plugin's `downloads/`). It is on no `PATH`, so a bare name never finds it. It is
    found ahead of `PATH` only because it exists, and it never exists unless it was asked for.
 3. **inherited environment** — the ordinary `PATH` lookup this daemon has always done.
-4. **install folders** — only when 1–3 found nothing: `~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin`,
+4. **install folders** — only when 1–3 found nothing: `~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin`, `~/.claude/local`,
    `~/.nix-profile/bin`, `${XDG_STATE_HOME:-~/.local/state}/nix/profile/bin`, `/usr/local/bin`, and
    `/opt/homebrew/bin` on macOS. A daemon's `PATH` is captured when its unit file is written, so a tool installed
    afterwards into a folder `PATH` never listed would otherwise stay invisible until a restart. Every harness uses this list; it has one owner (`packages/core/ferrets/contract/harness-fallback.ts`), shared by the setup
    scan and the Claude Code and Codex lookups. The setup scan cannot read `XDG_STATE_HOME` (Runtimes may not start
    `printenv`), so it searches `~/.local/state` there; the two Agent CLI lookups use the real value.
+
+**Logins asks the same rule.** A sign-in, a sign-out, the 1-year token and a Codex renewal run the harness's own command, and
+ask the harness's plugin for it at every use through the slot `logins.harness-programs`
+(`packages/plugins/logins/contract/harness-programs.ts`), so a tool installed a moment ago is found with no restart. A tool that
+is nowhere is said in words (`missingTool` on the ended sign-in), and the page offers to install it and to look again.
 
 **The environment outranks the document**, per harness. Somebody repairing a service-managed daemon
 edits the unit file, and a document that quietly outranked it would make that edit look ignored —

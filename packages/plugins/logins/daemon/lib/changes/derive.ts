@@ -244,7 +244,7 @@ function addLogin(
       if (words.length > 1) {
         consequences.push(`One login, one secret: runtimes on it can run ${words.join(' or ')}.`);
       }
-      summary = `Add a ${words.join(' + ')} login ${change.id} from ${preset.label}`;
+      summary = `Add the login ${change.id} from ${preset.label}`;
     }
   } else {
     if (change.preset !== undefined || change.env !== undefined || change.cloudCredential !== undefined) {
@@ -270,9 +270,9 @@ function addLogin(
     }
   }
   checked(change.id, candidate);
-  // A login for one tool (a Copilot token, a Copilot-only provider login) is named for that tool, never for the CLI its file is written under.
+  // A key is not one tool's: which harnesses can use it is on the login's own page.
   if (store === 'environment' && change.preset === undefined) {
-    summary = `Add a ${toolWords(credentialOf(LoginFileSchema.parse(candidate))).join(' + ')} login ${change.id} from its environment`;
+    summary = `Add the login ${change.id} from its environment`;
   }
   return { writes: [{ id: change.id, patch: candidate }], summary, consequences, orphanedSecrets: [] };
 }

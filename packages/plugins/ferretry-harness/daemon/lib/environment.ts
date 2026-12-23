@@ -1,8 +1,8 @@
 import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
 import { AGENT_ENV, type AgentMode } from '../../contract/index.ts';
 
-/** The two variables the launch command sets, by name: what the ACP runner is asked to accept (`AcpApi.trustEnvironment`). */
-export const SETTABLE_NAMES: readonly string[] = [AGENT_ENV.mode, AGENT_ENV.home];
+/** The variables the launch command sets, by name: what the ACP runner is asked to accept (`AcpApi.trustEnvironment`). */
+export const SETTABLE_NAMES: readonly string[] = [AGENT_ENV.mode, AGENT_ENV.home, AGENT_ENV.readable];
 
 /**
  * Inherited variables the agent must never see: somebody else's credential or another route. The login's own variables
@@ -30,17 +30,24 @@ function assertCanonical(path: string, what: string): string {
 }
 
 /**
- * `env -u … FY_AGENT_MODE=<mode> FY_AGENT_HOME=<home> <absolute fy> acp`: the runner's closed `cli-acp` shape, and the only
- * way a Ferretry harness ferret is started or resumed. The variables carry no secret: a mode word and a path.
+ * `env -u … FY_AGENT_MODE=<mode> FY_AGENT_HOME=<home> FY_AGENT_READABLE=<folders> <absolute fy> acp`: the runner's closed `cli-acp`
+ * shape, and the only way a Ferretry harness ferret is started or resumed. The variables carry no secret: a mode word and paths.
  */
-export function agentCommand(mode: AgentMode, home: string, fy: string): readonly string[] {
+export function agentCommand(
+  mode: AgentMode,
+  home: string,
+  fy: string,
+  readable: readonly string[] = [],
+): readonly string[] {
   assertCanonical(home, 'private home');
   assertCanonical(fy, 'fy program path');
+  for (const folder of readable) assertCanonical(folder, 'hand-off folder');
   return [
     'env',
     ...UNSET.flatMap(name => ['-u', name]),
     `${AGENT_ENV.mode}=${mode}`,
     `${AGENT_ENV.home}=${home}`,
+    ...(readable.length === 0 ? [] : [`${AGENT_ENV.readable}=${readable.join(':')}`]),
     fy,
     'acp',
   ];
