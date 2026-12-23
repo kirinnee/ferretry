@@ -1,5 +1,6 @@
-import { afterAll, beforeAll, expect, it, setDefaultTimeout } from 'bun:test';
-import { readlink } from 'node:fs/promises';
+import { afterEach, expect, it, setDefaultTimeout } from 'bun:test';
+import { existsSync } from 'node:fs';
+import { readFile, readlink } from 'node:fs/promises';
 import path from 'node:path';
 import { type FreshDaemon, startFreshDaemon } from '../../support/fresh-daemon.ts';
 
@@ -27,30 +28,51 @@ const run = async (command: readonly string[], env: Readonly<Record<string, stri
   ]);
   return { code, out, err };
 };
-
-beforeAll(async () => {
-  daemon = await startFreshDaemon({ withoutClaude: true, signedInToCodex: true });
-  const linked = await run([process.execPath, CLI, 'runtime', 'link', 'codex', '--yes', '--name', 'codex-default'], {
-    FY_HOME: daemon.home,
-    FY_URL: daemon.url,
-    XDG_CONFIG_HOME: path.join(daemon.userHome, '.config'),
-    XDG_CACHE_HOME: path.join(daemon.userHome, '.cache'),
-  });
+const link = async (harness: 'claude' | 'codex') => {
+  const linked = await run(
+    [process.execPath, CLI, 'runtime', 'link', harness, '--yes', '--name', `${harness}-default`],
+    {
+      FY_HOME: daemon.home,
+      FY_URL: daemon.url,
+      XDG_CONFIG_HOME: path.join(daemon.userHome, '.config'),
+      XDG_CACHE_HOME: path.join(daemon.userHome, '.cache'),
+    },
+  );
   expect(linked.code, `${linked.out}${linked.err}\n${daemon.logs().slice(-3000)}`).toBe(0);
-});
+};
+const wrapper = (name: string) => path.join(daemon.home, 'fleet/bin', name);
+const homeOf = (out: string) => /^home=(.+)$/mu.exec(out)?.[1] ?? '';
 
-afterAll(async () => {
+afterEach(async () => {
   await daemon?.stop();
 });
 
 it('starts Codex by hand, signed in as the person, in the runtime’s own home', async () => {
-  const ran = await run([path.join(daemon.home, 'fleet/bin/codex-default')]);
+  daemon = await startFreshDaemon({ withoutClaude: true, codex: 'signed-in' });
+  await link('codex');
+
+  const ran = await run([wrapper('codex-default')]);
 
   expect(ran.err).toBe('');
   expect(ran.code).toBe(0);
-  const home = /^home=(.+)$/mu.exec(ran.out)?.[1] ?? '';
-  expect(home).toStartWith(path.join(daemon.home, 'fleet'));
+  expect(homeOf(ran.out)).toStartWith(path.join(daemon.home, 'fleet'));
   // One sign-in, shared in place: the runtime's home links to the person's own file and holds no copy.
-  expect(await readlink(path.join(home, 'auth.json'))).toBe(path.join(daemon.userHome, '.codex/auth.json'));
+  expect(await readlink(path.join(homeOf(ran.out), 'auth.json'))).toBe(path.join(daemon.userHome, '.codex/auth.json'));
   expect(ran.out).toContain('made-up-account');
+});
+
+it('publishes every runtime when Codex was never started, and the first sign-in by hand is the person’s own', async () => {
+  daemon = await startFreshDaemon({ signedInToClaude: true, codex: 'never-started' });
+  const own = path.join(daemon.userHome, '.codex');
+  await link('codex');
+  await link('claude');
+  // Publishing makes nothing in the person's home, and no runtime is lost over the folder that is not there.
+  expect(existsSync(own)).toBe(false);
+  expect(existsSync(wrapper('claude-default'))).toBe(true);
+
+  const ran = await run([wrapper('codex-default'), 'made-up-sign-in']);
+
+  expect(ran.err).toBe('');
+  expect(ran.code).toBe(0);
+  expect(await readFile(path.join(own, 'auth.json'), 'utf8')).toBe('signed-in-through-the-link\n');
 });

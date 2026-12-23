@@ -215,19 +215,9 @@
         "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
     }
     {
-      "dangling": true
-      "kind": "symlink"
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/auth.json"
-      "source": "/home/person/.codex/auth.json"
-      "unlessUnrecorded":
-        "key": "auth.json"
-        "namedLinkIsOurs": true
-        "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-    }
-    {
       "content":
         <<<
-          {"version":1,"entries":["AGENTS.md","auth.json","rules/ferretry.rules","skills/review"]}
+          {"version":1,"entries":["AGENTS.md","rules/ferretry.rules","skills/review"]}
 
         >>>
       "kind": "file"
@@ -249,6 +239,15 @@
           export FY_CREDENTIAL='codex-host'
           export FY_HOME='/fy'
           export FY_RUNTIME='codex-golden'
+
+          # Codex's sign-in is one file: link this home's auth.json to it (a link already right is left alone).
+          _fy_auth='/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/auth.json'
+          _fy_auth_target='/home/person/.codex/auth.json'
+          if [ -L "$_fy_auth" ] || [ ! -e "$_fy_auth" ]; then
+            (umask 077 && mkdir -p "${_fy_auth_target%/*}") 2>/dev/null
+            [ "$(readlink "$_fy_auth" 2>/dev/null)" = "$_fy_auth_target" ] || ln -sfn "$_fy_auth_target" "$_fy_auth" 2>/dev/null ||
+              echo 'ferretry: could not link this runtime to its Codex sign-in; sign in when Codex asks' >&2
+          fi
 
           # A ferret started in auto mode runs unattended: the fixed layer, the seeded prompts and the trusted folder.
           if [ "${FY_SESSION_MODE:-}" = auto ]; then
