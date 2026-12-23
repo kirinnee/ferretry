@@ -6,8 +6,8 @@
  * `fy send`, `fy browser page open`, nested nix > bun > tsc that really use CPU and memory for the real call meter); nothing is
  * answered by a faked route. What cannot be reached is said NOT SEEN with the reason.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import {
   APP as PRODUCTION_APP,
   type Machine,
@@ -217,6 +217,66 @@ async function pack(rig: Rig, w: World): Promise<boolean> {
 }
 
 // ── S5 PACK ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/** S5b: a person who SAVED a layout on the old build (its side panel names `helpers`) opens the new one: no empty tab, no refusal, Pack reachable. */
+async function s5saved(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S5b',
+    'PACK: a saved layout that still names "helpers" opens the new build without an empty tab or an error',
+    async api => {
+      api.seen(STAND_IN);
+      const lead = w.lead;
+      if (lead === undefined) {
+        api.notSeen('no lead ferret (S5 did not run): nothing to open');
+        return;
+      }
+      const file = join(w.m.home, 'config', 'layout.yaml');
+      mkdirSync(dirname(file), { recursive: true });
+      const before = existsSync(file) ? readFileSync(file, 'utf8') : null;
+      // what the old build wrote for a saved layout: the side panels list the Helpers tab by its old id
+      writeFileSync(
+        file,
+        'layout: default\ntheme: default\noverrides:\n  panels:\n    ferret.side: [queue, helpers, terminals, ferret-info]\n',
+      );
+      api.seen(`wrote ${file} the way the old build saved it (ferret.side names helpers)`);
+      await sleep(4000);
+      try {
+        for (const p of [w.phone, w.desk]) {
+          await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+          await go(p, w.m, chatPath(lead), 6000);
+          const toggle = p.page.locator('[data-side-toggle][aria-expanded="false"]').first();
+          if (await toggle.isVisible().catch(() => false)) {
+            await toggle.click();
+            await sleep(1200);
+          }
+          const body = flat(
+            await p.page
+              .locator('body')
+              .innerText()
+              .catch(() => ''),
+          );
+          const tabs = await names(p, '[role="tablist"]');
+          api.seen(`[${p.tag}] side tabs: ${tabs.join(' | ').slice(0, 200)}`);
+          api.check(!/helpers/i.test(tabs.join(' ')), `[${p.tag}] no tab called Helpers is left`);
+          api.check(
+            !/layout.*(refused|could not|not valid|invalid)|not an installed/i.test(body),
+            `[${p.tag}] no layout error on the page`,
+          );
+          const plus = await openSide(p, /^pack/i);
+          api.check(plus.opened, `[${p.tag}] Pack can still be opened from "+"`);
+          await sleep(3000);
+          const panel = p.page.locator('[data-panel$=".pack"]').first();
+          const text = flat(await panel.innerText().catch(() => ''));
+          api.check(text.length > 20, `[${p.tag}] the Pack panel is not empty (${text.length} characters)`);
+          await both(rig, api, [p], 'S5b-saved-helpers');
+        }
+      } finally {
+        if (before === null) rmSync(file, { force: true });
+        else writeFileSync(file, before);
+      }
+    },
+  );
+}
+
 async function s5(rig: Rig, w: World): Promise<void> {
   await rig.step('S5', 'PACK: one page, tree down, starts collapsed, figures, messages, List', async api => {
     api.seen(STAND_IN);
@@ -227,7 +287,7 @@ async function s5(rig: Rig, w: World): Promise<void> {
     const lead = w.lead as string;
     for (const p of [w.phone, w.desk]) {
       await go(p, w.m, chatPath(lead));
-      const plus = await openSide(p, /pack/i);
+      const plus = await openSide(p, /^pack/i);
       const offered = plus.offered.join(' | ');
       const helpers = /helpers/i.test(offered);
       api.seen(`[${p.tag}] "New tab" offers: ${offered.slice(0, 300)}`);
@@ -312,6 +372,88 @@ async function s5(rig: Rig, w: World): Promise<void> {
         api.notSeen(
           `[${p.tag}] fewer than three tree nodes (${nodes}): ${p.view === 'phone' ? 'a narrow column draws the list' : 'tree not drawn'}`,
         );
+      // THE ONE PACK PAGE (PR 4321): a graph that opens downwards, folded at first, movable, with the messages board and a List
+      const graphOn = (await count(p, '[data-pack-graph]')) > 0;
+      api.seen(
+        `[${p.tag}] this build's Pack is the ${graphOn ? 'NEW one page (graph)' : 'old split (tree / list)'}; folds ${await count(p, '[data-pack-fold]')}, cards ${await count(p, '[data-pack-card], [data-pack-open]')}, board ${await count(p, '[data-pack-messages-board]')}`,
+      );
+      if (graphOn) {
+        api.check(!helpers, `[${p.tag}] one page: there is no separate Helpers entry in "+"`);
+        const folds = p.page.locator('[data-pack-fold]');
+        const foldedAtFirst = await folds.evaluateAll(
+          els => els.filter(e => e.getAttribute('aria-expanded') === 'false').length,
+        );
+        api.check(
+          foldedAtFirst > 0 || (await folds.count()) === 0,
+          `[${p.tag}] a branch starts folded (${foldedAtFirst} of ${await folds.count()} folds closed)`,
+        );
+        const openAll = p.page.locator('[data-pack-open-all]').first();
+        if (await openAll.isVisible().catch(() => false)) {
+          await openAll.click().catch(() => undefined);
+          await sleep(1500);
+        }
+        const cards = await p.page.locator('[data-pack-card], [data-pack-open]').evaluateAll(els =>
+          els.map(e => {
+            const r = e.getBoundingClientRect();
+            return {
+              t: (e as HTMLElement).innerText.replace(/\s+/g, ' ').slice(0, 30),
+              x: Math.round(r.left),
+              y: Math.round(r.top),
+            };
+          }),
+        );
+        api.seen(`[${p.tag}] cards after Open all: ${JSON.stringify(cards).slice(0, 300)}`);
+        const here = cards.find(c => /you are here|margery|lead/i.test(c.t)) ?? cards[0];
+        const others = cards.filter(c => c !== here);
+        if (here !== undefined && others.length > 0)
+          api.check(
+            others.every(c => c.y >= here.y),
+            `[${p.tag}] the helpers sit BELOW the lead (lead y ${here.y})`,
+          );
+        else api.notSeen(`[${p.tag}] could not tell the lead card from the helper cards`);
+        // movable: drag the canvas and see whether anything moved
+        const canvas = p.page.locator('[data-pack-graph], [data-pack-canvas]').first();
+        const box = await canvas.boundingBox().catch(() => null);
+        if (box !== null && cards.length > 0) {
+          await p.page.mouse.move(box.x + box.width * 0.9, box.y + box.height * 0.9);
+          await p.page.mouse.down();
+          await p.page.mouse.move(box.x + box.width * 0.9 - 80, box.y + box.height * 0.9 - 60, { steps: 8 });
+          await p.page.mouse.up();
+          await sleep(800);
+          const moved = await p.page.locator('[data-pack-card], [data-pack-open]').evaluateAll(els =>
+            els.map(e => {
+              const r = e.getBoundingClientRect();
+              return { x: Math.round(r.left), y: Math.round(r.top) };
+            }),
+          );
+          const changed = moved.some((m, i) => cards[i] !== undefined && (m.x !== cards[i]?.x || m.y !== cards[i]?.y));
+          if (changed) api.seen(`[${p.tag}] dragging moved the graph`);
+          else
+            api.notSeen(
+              `[${p.tag}] a drag of 80 x 60 px moved no card (the graph may fit and not need to move; say if it must be movable)`,
+            );
+        }
+        const board = flat(
+          await p.page
+            .locator('[data-pack-messages-board]')
+            .first()
+            .innerText()
+            .catch(() => ''),
+        );
+        api.check(
+          /hello lead|thanks helper/i.test(board),
+          `[${p.tag}] the message diagram shows the S3 messages: ${board.slice(0, 160)}`,
+        );
+        const listTab = p.page.locator('[data-pack-switch] button', { hasText: /^list$/i }).first();
+        if (await listTab.isVisible().catch(() => false)) {
+          await listTab.click();
+          await sleep(1200);
+          api.check(
+            (await count(p, '[data-pack-row]')) >= 3,
+            `[${p.tag}] List shows a row per ferret (${await count(p, '[data-pack-row]')})`,
+          );
+        } else api.notSeen(`[${p.tag}] no List button in the Pack switch`);
+      }
       // the messages between the ferrets
       const feed = flat(
         await p.page
@@ -320,7 +462,17 @@ async function s5(rig: Rig, w: World): Promise<void> {
           .innerText()
           .catch(() => ''),
       );
-      const diagram = /hello lead|thanks helper/i.test(text + feed);
+      const diagram = /hello lead|thanks helper/i.test(
+        text +
+          feed +
+          flat(
+            await p.page
+              .locator('[data-pack-messages-board]')
+              .first()
+              .innerText()
+              .catch(() => ''),
+          ),
+      );
       api.check(diagram, `[${p.tag}] the S3 messages show in the pack ("hello lead" / "thanks helper")`);
       // List view
       const listButton = p.page.getByRole('button', { name: /^list$/i }).first();
@@ -365,7 +517,7 @@ async function s6(rig: Rig, w: World): Promise<void> {
       await sleep(35_000); // the nested commands finish; the meter has looked at them
       for (const p of [w.phone, w.desk]) {
         await go(p, m, chatPath(worker));
-        const opened = await openSide(p, /^time$|time/i);
+        const opened = await openSide(p, /^time/i);
         api.seen(`[${p.tag}] New tab offers: ${opened.offered.join(' | ').slice(0, 300)}`);
         if (!opened.opened) {
           api.broken(`[${p.tag}] no "Time" entry in the New tab menu`);
@@ -491,7 +643,7 @@ async function s7(rig: Rig, w: World): Promise<void> {
     );
     for (const p of [w.phone, w.desk]) {
       await go(p, m, chatPath(worker));
-      const opened = await openSide(p, /files/i);
+      const opened = await openSide(p, /^files/i);
       api.seen(`[${p.tag}] New tab offers: ${opened.offered.join(' | ').slice(0, 300)}`);
       if (!opened.opened) {
         api.broken(`[${p.tag}] no "Files" entry`);
@@ -575,7 +727,7 @@ async function s7(rig: Rig, w: World): Promise<void> {
         }
         if (!(await visible(p, panel))) {
           await go(p, m, chatPath(worker));
-          await openSide(p, /files/i);
+          await openSide(p, /^files/i);
         }
       }
       const problems = rig.takeProblems(p);
@@ -617,7 +769,14 @@ async function s8(rig: Rig, w: World): Promise<void> {
         for (const p of [w.phone, w.desk]) {
           await go(p, m, chatPath(driver), 5000);
           // an agent-opened page reveals its panel at once; else open it from "+"
-          if (!(await visible(p, '[data-panel$=".browser"]'))) {
+          // the agent's page is a tab of its own ("walkpage"): select it
+          await p.page
+            .getByText('walkpage', { exact: true })
+            .first()
+            .click({ timeout: 5000 })
+            .catch(() => undefined);
+          await sleep(1500);
+          if (!(await visible(p, '[data-panel$=".browser"]')) && !(await visible(p, 'section.fy-remote-browser'))) {
             const o = await openSide(p, /browser/i);
             api.seen(
               `[${p.tag}] panel did not appear by itself; New tab offers: ${o.offered.join(' | ').slice(0, 240)}`,
@@ -862,7 +1021,8 @@ const RECORDER = `(() => {
     }
   }).observe(root, { childList: true, subtree: true });
   const tick = () => {
-    const rows = Array.from(root.children).map(el => { const r = el.getBoundingClientRect(); return { id: idOf(el), top: Math.round(r.top), h: Math.round(r.height), len: textOf(el).length, head: textOf(el).slice(0, 24) }; });
+    let list = root; while (list.children.length === 1) list = list.children[0];
+    const rows = Array.from(list.children).map(el => { const r = el.getBoundingClientRect(); return { id: idOf(el), top: Math.round(r.top), h: Math.round(r.height), len: textOf(el).length, head: textOf(el).slice(0, 24) }; });
     rec.frames.push({ t: Math.round(performance.now() - rec.t0), n: rows.length, st: scroller ? Math.round(scroller.scrollTop) : -1, sh: scroller ? scroller.scrollHeight : -1, rows });
     if (rec.frames.length < 6000) requestAnimationFrame(tick);
   };
@@ -995,7 +1155,10 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
   const phone = await rig.openApp(m, 'phone');
   const desk = await rig.openApp(m, 'desktop');
   const w: World = { m, phone, desk };
-  if (wanted('S5')) await s5(rig, w);
+  if (wanted('S5')) {
+    await s5(rig, w);
+    await s5saved(rig, w);
+  }
   if (wanted('S14')) await s14(rig, w);
   if (wanted('S7')) await s7(rig, w);
   if (wanted('S8')) await s8(rig, w);
