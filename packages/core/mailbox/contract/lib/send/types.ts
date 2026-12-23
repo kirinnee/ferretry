@@ -88,6 +88,11 @@ export interface SendTarget {
   readonly id: SessionId;
   readonly status: SessionStatus;
   readonly mode: 'auto' | 'interactive';
+  /**
+   * Set while the ferret is `starting` and THIS process is the one starting it (its record changed at or after the boot, or it
+   * waits in the start line). A `starting` record from before the boot was cut off by a restart: nothing here will ever finish it.
+   */
+  readonly startingHere?: true | undefined;
   /** Which TUI is in the pane. The stop key is safe at an idle prompt in one of them and quits the
    *  other, so the harness decides whether a stop may be pressed at all. */
   readonly harness?: string | undefined;

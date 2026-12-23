@@ -41,6 +41,8 @@ class World {
   readonly keys: { readonly words: string; readonly at: number }[] = [];
   /** What the ferret is: `starting` has no pane, as a ferret waiting for its start has none. */
   status: SessionStatus = 'starting';
+  /** Whether this process is the one starting it; a `starting` record a restart left behind is not. */
+  startedHere = true;
   readonly sends: QueueingSends;
   readonly deliverer: QueueDeliverer;
   readonly began = this.clock.nowMs();
@@ -62,7 +64,15 @@ class World {
       scheduler: new ClockSendScheduler(this.clock),
       view: async id =>
         await new SendPathDeliveryView(
-          { read: async () => ({ id, status: this.status, mode: 'auto', turn: 0 }) },
+          {
+            read: async () => ({
+              id,
+              status: this.status,
+              mode: 'auto',
+              turn: 0,
+              ...(this.status === 'starting' && this.startedHere ? { startingHere: true as const } : {}),
+            }),
+          },
           {
             observe: async () =>
               this.status === 'starting'
@@ -170,6 +180,23 @@ describe('a message to a ferret that is still starting', () => {
       world.status = 'stopped';
       await world.deliverer.changed(ID);
       await world.at(10);
+      should(world.keys).eql([]);
+      should(world.state('q-1')).equal('failed');
+    });
+
+  for (const kind of ['human', 'agent'] as const)
+    it(`should not hold ${kind === 'human' ? "the owner's" : "a lead's"} message for a start a restart cut off: it fails at once, as before`, async () => {
+      const world = new World(kind);
+      // The record says `starting`, but it is from before this boot: nobody in this process is starting it.
+      world.startedHere = false;
+      void world.sends.send({
+        id: ID,
+        sendId: 'q-1',
+        message: 'hello',
+        ...(kind === 'agent' ? { senderReference: LEAD, label: 'blocker' as const } : {}),
+      });
+      await settle();
+      await world.at(2);
       should(world.keys).eql([]);
       should(world.state('q-1')).equal('failed');
     });

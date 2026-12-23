@@ -224,7 +224,8 @@ export class SendPathDeliveryView {
     const sendsNow = pane.activeWork ? await this.terminal.sendsNow?.(id).catch(() => false) : false;
     // A ferret still STARTING has no pane yet (its start may even be waiting in the start line), so a message sent to it
     // is held until it can take it: typed now it would be refused as "no live agent to type into" and fail for good.
-    const launching = target.status === 'starting' || this.gate.launching(id);
+    // Only a start THIS process makes is waited for: a `starting` record a restart left behind is never finished by anyone.
+    const launching = target.startingHere === true || this.gate.launching(id);
     return { target, pane, launching, ...(sendsNow === true ? { sendsNow: true } : {}) };
   }
 }
