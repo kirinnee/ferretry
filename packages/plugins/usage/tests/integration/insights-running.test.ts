@@ -8,7 +8,7 @@ import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
-import { testHost } from '@ferretry/kernel/testing';
+import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import type { ContextEventPage } from '@ferretry/plugin-conversation/contract';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
@@ -17,7 +17,7 @@ import { ok } from '@ferretry/std';
 import { type AnalyticsResponse, LiveCostSchema } from '../../contract/index.ts';
 import { sessionMoney } from '../../app/features/analytics/session-live-money.ts';
 import usage from '../../daemon/index.ts';
-import { message, turn, usage as usageEvent } from '../support/context-fixtures.ts';
+import { message, T0, turn, usage as usageEvent } from '../support/context-fixtures.ts';
 
 const PAGE: ContextEventPage = {
   v: 1,
@@ -56,7 +56,13 @@ const PRICES: readonly ModelPriceCatalog[] = [
   },
 ];
 
-async function boot(running: number, ended: number, config: Record<string, unknown> = {}, priced = false) {
+async function boot(
+  running: number,
+  ended: number,
+  config: Record<string, unknown> = {},
+  priced = false,
+  clock?: ReturnType<typeof fixedClock>,
+) {
   const ferrets = new FakeFerrets();
   for (let n = 0; n < running; n += 1)
     ferrets.add({ id: ferretId(`run-${String(n)}`), state: 'working', login: 'work' });
@@ -75,6 +81,7 @@ async function boot(running: number, ended: number, config: Record<string, unkno
     plugins: [usage],
     fakes: { ferrets, conversation, logins, vault: new FakeVault() },
     ...(Object.keys(config).length === 0 ? {} : { config }),
+    ...(clock === undefined ? {} : { clock }),
   });
   return { h, ferrets, reads };
 }
@@ -287,6 +294,8 @@ describe("one running ferret's own page (GET /v1/usage/insights?session=<id>&run
       0,
       { 'usage.yaml': { budgets: { work: { daily: { trigger: 5000, hard: 10000 } } }, timeZone: 'UTC' } },
       true,
+      // The invented transcript is stamped 2026-12-20 09:00 UTC: a daily budget sees it only when the clock stands on that day.
+      fixedClock(new Date(T0 + 3_600_000).toISOString()),
     );
     await costRead(w);
     // The budget tick only asks for a ferret's figures the first time: tick until the background reader has read it.
