@@ -64,7 +64,7 @@ const titleOf = (question: Pick<Question, 'text' | 'header'>): string => {
 
 /** What the owner reads first under the title: who asks and what, cut at a word. The whole question is the card's context. */
 const leadOf = (name: string | undefined, text: string): string =>
-  clipAtWord(`${ferretInTitle(name)} asks: ${text === '' ? 'it needs your answer.' : text}`, NOTICE_LINE_LENGTH);
+  clipAtWord(`${ferretInTitle(name)} asks: ${text.trim() === '' ? 'it needs your answer.' : text}`, NOTICE_LINE_LENGTH);
 
 const MAX_CONTEXT = 8_000;
 /** The most pages of open asks a reconcile reads: the owner's open question cards are far fewer. */

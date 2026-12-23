@@ -218,10 +218,10 @@ describe('the review ask', () => {
     expect(long.context).toContain('fy plugin inspect standup --diff');
     const tricky = reviewAsk({ ...facts, diff: '+```\n+````' });
     expect(tricky.context).toContain('`````diff');
-    expect(reviewAsk({ ...facts, changedBy: 'ferret-3', replaces: '0.9.0', whatChanged: 'More.' }).title).toContain(
+    expect(reviewAsk({ ...facts, changedBy: 'ferret-3', replaces: '0.9.0', whatChanged: 'More.' }).context).toContain(
       'replaces 0.9.0',
     );
-    expect(reviewTitle({ ...facts, version: undefined })).toBe('Approve the new plugin standup?');
+    expect(reviewTitle({ ...facts, version: undefined })).toBe('Approve the plugin standup?');
   });
 });
 

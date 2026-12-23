@@ -214,7 +214,7 @@ describe('the Request for one held edit', () => {
 
   test('says a removal is a removal', () => {
     const input = heldRequestOf({ ...edit('voice.yaml', 'e'), removal: true }, undefined);
-    expect(input.premise.startsWith('The removal of voice.yaml')).toBe(true);
+    expect(input.context.startsWith('The removal of `voice.yaml`')).toBe(true);
   });
 
   test('never carries a credential-looking sentence, only that one was involved', () => {

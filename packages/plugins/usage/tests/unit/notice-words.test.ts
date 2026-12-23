@@ -3,7 +3,7 @@ import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import { noticeWords } from '../../daemon/lib/notice-words.ts';
 
 const BODY = [
-  'To carry on now, start the same work on another login, such as claude-second-account-with-a-long-name, or raise the limit. It resets Thu, Dec 24, 10:00 AM PST.',
+  'To carry on now, start the same work on another login, such as claude-second-account-with-a-long-name, or raise the limit of this login, or wait for it to reset. It resets Thu, Dec 24, 10:00 AM PST.',
   'Login "claude-default" spent $50.00 today on this machine, past its $40.00 hard limit.',
   'Or wait for the reset and resume them with `fy resume <id>`.',
 ].join('\n');

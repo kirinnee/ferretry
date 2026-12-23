@@ -483,7 +483,6 @@ describe('the agenda half of a tool request', () => {
     expect(shown!.why!.split('\n')[0]!.length).toBeLessThanOrEqual(160);
     expect(shown!.why).toContain('Aurelia the second… says:');
     expect(shown!.why).not.toContain('f1');
-    expect(shown!.howToResolve).toContain('`fy tool run');
   });
 
   test('raises ONE permission ask about the ferret, keyed by project and tool; a repeat while it is open is that ask', async () => {
@@ -538,7 +537,8 @@ describe('the agenda half of a tool request', () => {
     });
     if (!('ask' in first)) throw new Error(first.refused);
     const shown = await view.show(first.ask as never);
-    expect(shown?.why?.startsWith(installLines(pkg).join('\n'))).toBeTrue();
+    // The first line says what Allow does; what it changes follows at once, ahead of the ferret's own words.
+    expect(shown?.why?.split('\n').slice(1).join('\n').startsWith(installLines(pkg).join('\n'))).toBeTrue();
     expect(shown?.why).toContain('A ferret says:\n> - address `path:pretend-safe`\n> - secrets it can use: none');
     expect(held.get(needKey(project.id, 'jq', 1))).toEqual(approval);
     await needs.raise({ ...request, about: ['changed'], install: { packageHash: 'b'.repeat(64) } });

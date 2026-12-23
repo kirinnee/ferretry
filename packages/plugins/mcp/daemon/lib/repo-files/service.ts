@@ -182,7 +182,7 @@ export const repoFilesAskWords = (
   where: string,
   line: string | undefined,
 ): { readonly title: string; readonly why: string } => ({
-  title: `Approve the commands of ${clipAtWord(where, 28)}`,
+  title: `Approve the commands of ${clipAtWord(where, 24)}`,
   why: clipAtWord(line ?? 'A repository file would run or allow commands.', NOTICE_LINE_LENGTH),
 });
 
