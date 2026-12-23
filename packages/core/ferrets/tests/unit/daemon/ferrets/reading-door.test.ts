@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { ApiError } from '@ferretry/kernel/contract';
-import type { FerretRecord } from '../../../../contract/index.ts';
+import type { AccountingTranscriptBytes, FerretRecord } from '../../../../contract/index.ts';
 import { additivesFixture } from './additives-fixture.ts';
 
 // FerretsApi.reading: the read-only door to a transcript. For a held ferret it gives the very members `harness` gives; for an
@@ -41,7 +41,7 @@ describe('an ARCHIVED ferret', () => {
       harnessConversation: 'fork-conversation',
       spendFrom: { conversation: 'fork-conversation', offset: 7 },
     });
-    const handle = await (await f.service.reading(f.id))!.transcriptBytes!();
+    const handle: AccountingTranscriptBytes | undefined = await (await f.service.reading(f.id))!.transcriptBytes!();
     expect(handle?.spendFromOffset).toBe(7);
     expect(handle?.ownerCreatedAt).toBe(f.record.createdAt);
     // A boundary bound to ANOTHER conversation is not this one's: it bills everything, never a wrong part.
@@ -49,7 +49,9 @@ describe('an ARCHIVED ferret', () => {
       harnessConversation: 'other-conversation',
       spendFrom: { conversation: 'fork-conversation', offset: 7 },
     });
-    expect((await (await other.service.reading(other.id))!.transcriptBytes!())?.spendFromOffset).toBeUndefined();
+    const bytes: AccountingTranscriptBytes | undefined = await (await other.service.reading(other.id))!
+      .transcriptBytes!();
+    expect(bytes?.spendFromOffset).toBeUndefined();
   });
 
   test('the harness the record names is the one asked (a ferret whose harness is off answers 503)', async () => {
@@ -111,8 +113,8 @@ describe('a HELD ferret', () => {
     });
     const seam = (await f.service.harness(f.id))!;
     const reading = (await f.service.reading(f.id))!;
-    const viaSeam = await seam.transcriptBytes!();
-    const viaReading = await reading.transcriptBytes!();
+    const viaSeam: AccountingTranscriptBytes | undefined = await seam.transcriptBytes!();
+    const viaReading: AccountingTranscriptBytes | undefined = await reading.transcriptBytes!();
     expect({ ...viaReading, file: undefined, read: undefined, stat: undefined, close: undefined }).toEqual({
       ...viaSeam,
       file: undefined,

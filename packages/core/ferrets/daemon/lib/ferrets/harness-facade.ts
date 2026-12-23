@@ -121,7 +121,7 @@ function harnessDeliveryFailure(failure: RunnerDeliveryFailure): HarnessDelivery
  * Conversation would refuse every read of such a ferret as unproved. A harness that is off when the seam opens keeps the
  * method, which then answers the 503. Both are resolved on every call, so an off harness is a 503.
  */
-export function transcriptMembers(
+function transcriptMembers(
   recordOf: () => FerretRecord | undefined,
   ports: Pick<FerretsPorts, 'harness'>,
   ferret: FerretId,
