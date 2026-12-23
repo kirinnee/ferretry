@@ -497,8 +497,24 @@ function onUsage(fold: TimeFold, event: Extract<ContextEvent, { kind: 'usage' }>
   if (fresh && !empty && !fold.open) startTurn(fold);
 }
 
+const states = new WeakMap<TimeFold, number>();
+let stateCount = 0;
+
+/**
+ * Which state a fold is in: a number no other fold or state of this process ever had. It changes whenever {@link foldTime} is given
+ * events, so what was worked out from one state (a ferret's folded lane) is used again only while the number is the same.
+ */
+export function foldState(fold: TimeFold): number {
+  const known = states.get(fold);
+  if (known !== undefined) return known;
+  stateCount += 1;
+  states.set(fold, stateCount);
+  return stateCount;
+}
+
 /** Folds a page of events into one ferret's time, in the order they were written. */
 export function foldTime(fold: TimeFold, events: readonly ContextEvent[]): void {
+  if (events.length > 0) states.set(fold, ++stateCount);
   for (const event of events) {
     if (inheritedEvent(fold, event)) {
       if (event.kind === 'turn' && event.state === 'started') fold.sawStarted = true;

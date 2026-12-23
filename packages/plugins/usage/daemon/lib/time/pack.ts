@@ -15,7 +15,7 @@ import type { Budget } from '../context/fold-reads.ts';
 import { breakdownRows } from './breakdown.ts';
 import type { CostRead } from './assemble.ts';
 import type { TimeAnalyzer } from './analyzer.ts';
-import { finishedTime, splitTotalKey } from './fold.ts';
+import { finishedTime, foldState, splitTotalKey, type TimeFold } from './fold.ts';
 import { failuresOf, foldSpans, type Span } from './spans.ts';
 
 /**
@@ -43,6 +43,37 @@ interface Lane {
   readonly checkpoint: string | undefined;
 }
 
+/**
+ * A live ferret's folded lane, worked out from ONE state of its fold. Between two looks at a ferret that did not move only its newest
+ * span grows (to the clock), so the rest of the fold is the same as long as that span was never joined to its neighbour: its pair is
+ * then never picked in any round, the pairs before it keep their order, and only the newest span itself is new.
+ */
+interface Memo {
+  readonly key: string;
+  /** {@link foldState} of the fold it came from. */
+  readonly state: number;
+  /** What it was worked out from: the spans there were, the one before the newest, and the newest (the one that grows). */
+  readonly length: number;
+  readonly before: Span | undefined;
+  readonly end: Span;
+  /** The folded lane; its last span is `end` itself. */
+  readonly spans: readonly Span[];
+  readonly bytes: number;
+}
+
+const sameSpan = (a: Span | undefined, b: Span | undefined): boolean =>
+  a === b ||
+  (a !== undefined &&
+    b !== undefined &&
+    a.kind === b.kind &&
+    a.waiting === b.waiting &&
+    a.from === b.from &&
+    a.to === b.to &&
+    a.id === b.id &&
+    a.folded === b.folded &&
+    a.failures === b.failures &&
+    a.failed === b.failed);
+
 const LANE_CACHE_LIMITS = { lanes: 400, bytes: 8 * 1024 * 1024 } as const;
 /** A cost Context answered 'unreadable' twice in a row is tried again at most this often per ferret: a failed try forgets its fold and reads the whole transcript. */
 const COST_RETRY_MS = 60_000;
@@ -53,6 +84,8 @@ const CELL_BYTES = 600;
 /** Finished lanes, memory only, least recently asked for first out. The key is every fact that changes when the ferret runs again. */
 export class LaneCache {
   readonly #entries = new Map<string, { key: string; lane: Lane; bytes: number; serial: number }>();
+  /** The folded lanes of ferrets that are still running: counted in the same bytes, and the first to go when room is needed. */
+  readonly #memos = new Map<string, Memo>();
   #bytes = 0;
   #serials = 0;
   /** A cache made after a restart keeps lanes of its own: its serials never repeat those of the one before. */
@@ -72,11 +105,42 @@ export class LaneCache {
     return entry.lane;
   }
 
+  /** The folded lane kept for a running ferret, if it was worked out from this very state of its fold under this key. */
+  memo(ferret: string, key: string, state: number): Memo | undefined {
+    const memo = this.#memos.get(ferret);
+    return memo?.key === key && memo.state === state ? memo : undefined;
+  }
+
+  remember(ferret: string, memo: Memo): void {
+    this.#drop(ferret);
+    for (const [other, old] of this.#memos) {
+      if (this.#memos.size < LANE_CACHE_LIMITS.lanes && this.#bytes + memo.bytes <= LANE_CACHE_LIMITS.bytes) break;
+      this.#bytes -= old.bytes;
+      this.#memos.delete(other);
+    }
+    // A ferret's lane that is kept and its running lane do not both exist; bytes are counted for what is held.
+    if (this.#bytes + memo.bytes > LANE_CACHE_LIMITS.bytes) return;
+    this.#memos.set(ferret, memo);
+    this.#bytes += memo.bytes;
+  }
+
+  #drop(ferret: string): void {
+    const memo = this.#memos.get(ferret);
+    if (memo !== undefined) this.#bytes -= memo.bytes;
+    this.#memos.delete(ferret);
+  }
+
   set(ferret: string, key: string, lane: Lane): void {
     const old = this.#entries.get(ferret);
     if (old !== undefined) this.#bytes -= old.bytes;
     this.#entries.delete(ferret);
+    this.#drop(ferret);
     const bytes = 1_024 + SPAN_BYTES * lane.spans.length + CELL_BYTES * lane.breakdown.length;
+    for (const [other, memo] of this.#memos) {
+      if (this.#bytes + bytes <= LANE_CACHE_LIMITS.bytes) break;
+      this.#bytes -= memo.bytes;
+      this.#memos.delete(other);
+    }
     for (const [other, entry] of this.#entries) {
       if (this.#entries.size < LANE_CACHE_LIMITS.lanes && this.#bytes + bytes <= LANE_CACHE_LIMITS.bytes) break;
       this.#bytes -= entry.bytes;
@@ -88,6 +152,7 @@ export class LaneCache {
   }
 
   delete(ferret: string): void {
+    this.#drop(ferret);
     const entry = this.#entries.get(ferret);
     if (entry !== undefined) this.#bytes -= entry.bytes;
     this.#entries.delete(ferret);
@@ -195,6 +260,7 @@ export class TimePackAnalyzer {
   readonly #cache: LaneCache;
   /** The answers whose every lane was read to its end and priced from a cost read to its end. */
   readonly #whole = new WeakSet<TimePack>();
+  #folded = 0;
   /** Each ferret's cost that answered 'unreadable': when, and how many times in a row (cleared by a read that worked; the newest few hundred are kept). */
   readonly #costFailed = new Map<string, { at: number; streak: number }>();
   constructor(private readonly deps: TimePackDeps) {
@@ -209,6 +275,11 @@ export class TimePackAnalyzer {
     options: { readonly breakdown?: boolean } = {},
   ): Promise<TimePack> {
     return await this.deps.analyzer.gated(async () => await this.#analyze(root, mayRead, options.breakdown === true));
+  }
+
+  /** How many times a lane was folded from all its spans (a running ferret that did not move is not: see {@link Memo}). */
+  get folded(): number {
+    return this.#folded;
   }
 
   /** Whether an answer `analyze` gave was whole: only then does it carry a tag. */
@@ -341,6 +412,38 @@ export class TimePackAnalyzer {
     return answer;
   }
 
+  /** The lane's spans folded to what a lane keeps; a running ferret whose fold did not move since the last look is not folded again. */
+  #folded_(ferret: string, key: string, fold: TimeFold, spans: readonly Span[]): Span[] {
+    const cap = TIME_PACK_LIMITS.lanePieces;
+    const end = spans.at(-1);
+    const state = foldState(fold);
+    const memo = this.#cache.memo(ferret, key, state);
+    if (
+      memo !== undefined &&
+      end !== undefined &&
+      memo.length === spans.length &&
+      sameSpan(memo.before, spans.at(-2)) &&
+      end.kind === memo.end.kind &&
+      end.waiting === memo.end.waiting &&
+      end.from === memo.end.from &&
+      end.to >= memo.end.to
+    )
+      return [...memo.spans.slice(0, -1), end];
+    this.#folded += 1;
+    const folded = foldLane(spans, cap);
+    if (end !== undefined && spans.length > cap && folded.at(-1) === end)
+      this.#cache.remember(ferret, {
+        key,
+        state,
+        length: spans.length,
+        before: spans.at(-2),
+        end,
+        spans: folded,
+        bytes: 1_024 + SPAN_BYTES * folded.length,
+      });
+    return folded;
+  }
+
   /** One ferret: its finished lane from memory when nothing of it can have changed, else the shared read. */
   async #read(
     member: FerretSummary,
@@ -392,7 +495,7 @@ export class TimePackAnalyzer {
       const lane: Lane = {
         startedAt: fold.startedAt,
         clock: fold.clock,
-        spans: foldLane(fold.spans, TIME_PACK_LIMITS.lanePieces),
+        spans: this.#folded_(member.id, key, advanced.fold, fold.spans),
         totals: Object.entries(fold.totals)
           .map(([totalKey, ms]) => ({ ...splitTotalKey(totalKey), ms }))
           .filter(row => row.ms > 0)
