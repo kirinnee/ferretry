@@ -311,7 +311,7 @@ const words = (n: number, from: number): string =>
  * tool call (its heading, then a result), a second tool row that reads like words ("Listing project directory…"), then more text.
  * The transcript gets each block only when it ENDS (a text record, a tool_use, its tool_result); the growing part is on the pane only.
  */
-const stream = async (messageId: string, seconds: number): Promise<void> => {
+const stream = async (messageId: string, seconds: number, alone = false): Promise<void> => {
   const part = (seconds * 1000) / 4;
   const growth = async (total: number, from: number, ms: number): Promise<string> => {
     const end = Date.now() + ms;
@@ -344,7 +344,8 @@ const stream = async (messageId: string, seconds: number): Promise<void> => {
   liveRows = [];
   pushRows(['● Bash(ls -la)', `  ⎿  ${(out.split('\n')[0] ?? '').slice(0, 60)}`]);
   // a running tool Claude names with words, no parentheses
-  liveRows = ['● Listing project directory…', '  ⎿  $ ls -la'];
+  // Claude always paints a result row under a running heading; `alone` is the OLD shape (never seen from Claude), kept as an extra
+  liveRows = alone ? ['● Listing project directory…'] : ['● Listing project directory…', '  ⎿  $ ls -la'];
   status = '✻ Running… (3s · esc to interrupt)';
   paint();
   await sleep(part / 2);
@@ -444,7 +445,7 @@ const turn = async (message: string): Promise<void> => {
         sayBlock(id, `Round ${round} done (${inTokens} in / ${outTokens} out so far).`, 'end_turn');
       }
     } else if (kind === 'STREAM') {
-      await stream(messageId, Math.max(20, Number(body) || 24));
+      await stream(messageId, Math.max(20, Number(body.split(' ')[0]) || 24), /\balone\b/u.test(body));
     } else if (kind === 'SAY') {
       said = body;
     } else if (kind === 'ASK') {

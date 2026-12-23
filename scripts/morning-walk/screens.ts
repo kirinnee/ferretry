@@ -1294,8 +1294,17 @@ async function s18(rig: Rig, w: World): Promise<void> {
       const streamer = await newFerret(rig, m, 'Streamer', 'Hello. You write long answers.');
       await sleep(8000);
       const looks: ((typeof LOOKS)[number] | null)[] = process.env.MW_S18_LOOKS === 'light' ? [null] : [null, ...LOOKS];
-      for (const look of looks) {
-        const lookId = look === null ? 'paint-light' : look.id;
+      // the counted runs, then one EXTRA with the old one-line tool heading (never seen from Claude): reported, not counted
+      const runs: [(typeof LOOKS)[number] | null, string, boolean][] = [
+        ...looks.map(l => [l, 'STREAM: 24', true] as [(typeof LOOKS)[number] | null, string, boolean]),
+        [null, 'STREAM: 24 alone', false],
+      ];
+      for (const [look, streamMessage, counted] of runs) {
+        const lookId = (look === null ? 'paint-light' : look.id) + (counted ? '' : '-heading-alone');
+        const fault = (text: string): void => {
+          if (counted) api.broken(text);
+          else api.seen(`EXTRA, NOT COUNTED (a shape Claude never paints): ${text}`);
+        };
         for (const p of [w.phone, w.desk]) {
           await setLook(p, look);
           await go(p, m, chatPath(streamer), 4000);
@@ -1316,7 +1325,7 @@ async function s18(rig: Rig, w: World): Promise<void> {
           await p.cdp
             .send('Page.startScreencast', { format: 'jpeg', quality: 35, everyNthFrame: 2 })
             .catch(() => undefined);
-          const sent = await rig.sayAs(m, streamer, 'STREAM: 24');
+          const sent = await rig.sayAs(m, streamer, streamMessage);
           rig.log(`[${p.tag} ${lookId}] told the streamer to write for 24 s: exit ${sent.code}`);
           await sleep(46_000);
           await p.cdp.send('Page.stopScreencast').catch(() => undefined);
@@ -1350,7 +1359,7 @@ async function s18(rig: Rig, w: World): Promise<void> {
             api.seen(
               `[${p.tag} ${lookId}] no blank frame, no vanishing or changing row, no shrinking row, no other font`,
             );
-          else for (const x of faults.slice(0, 12)) api.broken(`[${p.tag} ${lookId}] ${x}`);
+          else for (const x of faults.slice(0, 12)) fault(`[${p.tag} ${lookId}] ${x}`);
           writeFileSync(
             join(rig.out, `s18-${p.tag}-${lookId}.json`),
             JSON.stringify({ muts: rec.muts, frames: rec.frames.filter((_, i) => i % 4 === 0) }),
@@ -1364,7 +1373,7 @@ async function s18(rig: Rig, w: World): Promise<void> {
           else {
             const t1 = (listing[0] as Frame).t;
             const t2 = (listing.at(-1) as Frame).t;
-            api.broken(
+            fault(
               `[${p.tag} ${lookId}] the tool row "Listing project…" was on the page as if it were the reply, from ${t1} to ${t2} ms (${listing.length} frames)`,
             );
             const wall0 = rec.wall0 ?? 0;
@@ -1404,7 +1413,7 @@ async function s18(rig: Rig, w: World): Promise<void> {
           }
           const problems = rig.takeProblems(p);
           if (problems.length > 0)
-            api.broken(`[${p.tag} ${lookId}] problems while the ferret answered: ${problems.slice(0, 3).join(' // ')}`);
+            fault(`[${p.tag} ${lookId}] problems while the ferret answered: ${problems.slice(0, 3).join(' // ')}`);
         }
       }
       for (const p of [w.phone, w.desk]) await setLook(p, null);
