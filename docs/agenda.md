@@ -75,16 +75,19 @@ An agenda is a smaller view of a conversation (the owner, 2026-12-23), so an ope
 ferret's real message box**, never over a text box of its own. One column, always in this order:
 
 1. **Its short topic and an X.** Two lines at most; a tap on a longer title shows the whole of it. The X goes back to where the ask was opened: the
-   ferret's chat, else the Agenda. Under the title, small: who asks, since when, its number.
+   ferret's chat, else the Agenda. Under the title only a state that matters (snoozed until, answered): never who asks, since when or its number (the owner, 2026-12-23).
 2. **What this is about**, **Background** (closed when it is long) and **Where we are**.
 3. **What I need from you**: the ask, then **its options below it**, each with what it means and the recommended one marked with its
-   reason. Under them, quiet, **Skip** and one **Later** menu (1 hour, 4 hours, tomorrow).
+   reason. Under them, quiet: **Skip** (go on, it stays open), one **Later** menu (1 hour, 4 hours, tomorrow) and
+   **Not needed** (close it without an answer).
 4. The ferret's further tabs, closed until opened.
 
 - **Every part has a quiet Ask**: it puts a one-line quote of that part into the message box.
 - **A message sent from there is an ordinary message** in the conversation that names the ask (`[re ^A3 …]`); the ask stays open. The box says so: a
   small chip with the topic, which can be taken off for one plain message. Words
-  typed before an option or Skip is pressed go with that answer. A question is answered by Send itself.
+  typed before an option or Not needed is pressed go with that answer. A question is answered by Send itself.
+- **Skip sends nothing** and leaves the words in the box. **Not needed asks once more** ("Close it without an answer?") and sends nothing
+  before that second press; a rewrite of the item takes the question away.
 - **The title is the item's `--title`**, and its one-line ask opens "What I need from you". An item with no title of its own shows the
   ask as its title.
 - A part another plugin owns (an approval, a sign-in, a secret) stands in the place of the options, drawn by that plugin.
@@ -1453,32 +1456,31 @@ its task, `&F12`), and the machine. A row whose item is about a different task t
     it lands on the next item's frame — never on a removed node; reduced motion drops the fly-off as everywhere.
 - **Sort quickly is a deck**, for Inbox and for Requests alike (it replaces version 4's "Answer quickly" and its
   compass; the older rule that every item swipes in place is gone). A **Sort quickly** button sits at the top of each place and
-  is hidden when nothing is open. It opens the deck over the place: ONE item at a time, "3 of 12", an X back to the list. It adds
-  no route, view, event or schema: the deck is only app code over the same asks.
-  - **Each item is shown as its own ask page**: same parts, same buttons, same real message box. The deck draws no second ask.
+  is hidden when nothing is open. It opens the deck over the place: the place's heading and tabs give way to it, ONE item at a
+  time, "3 of 12", an X back to the list. It adds no route, view, event or schema: the deck is only app code over the same asks.
+  - **Each item is shown as its own ask page**: same parts, same buttons, same real message box (Background folded). The deck draws no
+    second ask. Every option is the same size, one under the other, the pick only a small badge.
   - **Order**: most urgent first, then the one waiting longest, the same for Inbox and Requests. The list is taken once when the
-    deck opens; an item answered or closed elsewhere drops out, one raised since waits for **All sorted**, which offers it.
-  - **Finger**, touch only (the gesture's `pointerType`, never the width: a mouse uses the buttons). **← ↑ →** give the item's own
-    answers, in the order `yesNoOrder` and the options list state — the first ←, the second ↑, the third →; two options ← and →;
-    **No ←, Yes →** whatever the listed order. While the finger is down the item says what letting go does. A drag never starts on a
-    control and never takes the page's own scrolling. On a wide screen the arrow keys do the same; no key does anything while a
-    text field has the focus. The buttons stay on the item: swiping is an extra, and each swipeable button shows its arrow.
-  - **↓ is Next**: the next item, nothing sent, the item stays open (the pull says "Next: stays open"; the deck bar has a Next
-    button too). The item's own Skip button closes an item; Next and the swipe never do. It works on every item.
-  - **What may be swiped** is decided in one place (`features/deck/swipe-rules.ts`), over the WHOLE ask as the page read it, never
-    the list row. Never by a swipe or a key: any `permission`, a risky yes (a Request's `match`), a secret (`input`), a form, an
-    answer that needs words, more than three options, a plugin's own item (plan or input form), a round that is not open, and
-    anything still being read. A kind it does not know is not swipeable. On those only ↓ works; the item's own buttons do the rest.
-    While a question waits in the message box (after Ask) the arrows do nothing and the item says "Send or clear your question
-    first".
-  - **Undo**: a swiped answer (or a button on a item that may be swiped) waits about five seconds — "Sent: Home server · Undo" —
-    and nothing reaches the machine meanwhile. The words typed in the box leave with it and come back on Undo, on a refusal and
-    when nobody knows whether it arrived. X, leaving the page, hiding the tab or the next answer sends the waiting one at once,
-    exactly once. A refusal (a changed ask by its version, a changed round by its etag) puts the item back with the machine's
-    own sentence; nothing is retried. A plain answer then goes through the outbox; a round's reply has none, so if the browser
-    kills the page inside the window the item is simply still open. On a item that may not be swiped, the buttons send at once and
-    the next item comes when the machine has the answer.
-  - **Reduced motion** (the system's or Settings › Appearance › Motion) drops the flight. Focus lands on the next item.
+    deck opens, from the rows of the SAME place and filter; an item answered, put off or closed elsewhere drops out, one raised since
+    waits for **All sorted**, which offers it.
+  - **A swipe never answers.** Touch only (the gesture's `pointerType`, never the width: a mouse uses the buttons). **Left is Skip**:
+    nothing is sent, the item stays open, the next item. **Right is Later**: the page's own snooze, sent at once, to tomorrow 9:00 in the
+    device's own time zone; the bar then says "Back at 9:00 AM tomorrow · Change · Undo" until the next act. Change offers 1 hour, 4 hours,
+    Tomorrow 9 AM and the device's own date and time; Undo brings the item back (an unsnooze). A refused Later brings the item back
+    with the machine's sentence; one nobody knows arrived says so and brings it back. On a wide screen ← and → do the same,
+    read on the deck's own surface: not a repeat, not in a field, not under a menu or dialog. Up and down only scroll. The item
+    moves with the finger and the ground it uncovers says what letting go does. A swipe works on EVERY item (an approval, a form too):
+    it sends no answer. Where the machine takes no Later (a notice, an agenda round that is not a choice or a got-it) the right
+    swipe springs back and says "Only Skip here". A drag never starts on a button or a field and never takes the page's own
+    scrolling; an item rewritten while the finger was down is not put off and says "This changed. Look again.". Words in the message box
+    stay there for Skip and Later (the page keeps drafts on this device); they never travel with a Later.
+  - **An answer is only pressed**, on the page, and goes out at once through the page's own path. When the machine has it the item
+    leaves by itself, the bar says "With your ferret: <the answer>" and the next item comes. Refused or unknown: the item stays,
+    with the page's own sentence. The page's own Skip is the same Skip as left; "Not needed" closes (its own "close it?" step).
+  - **What a swipe does** comes from one small object (`features/deck/deck-actions.ts`: left, right, the default time), so a setting
+    can replace it later. The times are one pure function each (`later-times.ts`).
+  - **Reduced motion** (the system's or Settings › Appearance › Motion) keeps the item still and shows what letting go does above it.
+    Focus lands on the next item. Escape on All sorted goes back to the list. X goes back to the list: nothing waits in the deck.
 
 - **A machine whose boards could not be read says so on its own line, and why** — "Couldn't read 3 items on Liftoff
   EC2 — the machine hit an error. Trying again." The reason is the last failed read's: `the machine hit an error` (a
