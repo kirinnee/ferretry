@@ -198,13 +198,22 @@ export const BannerQueueProvider = BannerQueueContext.Provider;
  * `turn` is true. `dismiss` forgets it on this device, so the next banner takes its place; `restore` takes the dismissal back
  * (for a banner whose reason has ended, so a new reason shows it again).
  *
+ * `dismissed` is whether the person put this banner away on this device. A LINE on a computer's first page (`useBanner(daemon,
+ * id, false)`) claims no turn, so it never holds a banner back, but it reads `dismissed` and calls `dismiss`: a dismissal made in
+ * either place counts in both.
+ *
  * Call it before any early return, and draw nothing when `turn` is false.
  */
 export function useBanner(
   daemon: string | undefined,
   id: BannerId,
   wanted: boolean,
-): { readonly turn: boolean; readonly dismiss: () => void; readonly restore: () => void } {
+): {
+  readonly turn: boolean;
+  readonly dismissed: boolean;
+  readonly dismiss: () => void;
+  readonly restore: () => void;
+} {
   const queue = useContext(BannerQueueContext);
   useSyncExternalStore(queue.subscribe, queue.version, queue.version);
   const dismissed = daemon !== undefined && queue.isDismissed(daemon, id);
@@ -219,7 +228,7 @@ export function useBanner(
   const restore = useCallback(() => {
     if (daemon !== undefined) queue.restore(daemon, id);
   }, [queue, daemon, id]);
-  return { turn: wants && queue.current(daemon, id) === id, dismiss, restore };
+  return { turn: wants && queue.current(daemon, id) === id, dismissed, dismiss, restore };
 }
 
 /** The panel (`<plugin>.<panel>`) holding this machine's page for setup, if any; the machine's home draws only that one. */

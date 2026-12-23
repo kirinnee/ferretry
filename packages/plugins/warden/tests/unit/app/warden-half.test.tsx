@@ -25,7 +25,7 @@ ensureDom();
 await Promise.all([
   import('../../../app/views/warden-settings.tsx'),
   import('../../../app/views/warden-screen.tsx'),
-  import('../../../app/views/warden-dashboard.tsx'),
+  import('../../../app/views/warden-home.tsx'),
   import('../../../app/views/warden-ferret.tsx'),
 ]);
 
@@ -148,8 +148,8 @@ describe('the Warden half, bound to the shell', () => {
       'ferret-warden',
       'ferret-why',
       'onboarding-step',
-      'warden-strip',
-      'warden-verdicts',
+      'warden-foot',
+      'warden-needs',
     ]);
     expect(Object.keys(half.settings)).toEqual(['warden']);
 
@@ -173,20 +173,19 @@ describe('the Warden half, bound to the shell', () => {
     await view.unmount();
   });
 
-  it('draws the pack-health strip and the verdicts for the daemon it was built for', async () => {
+  it('draws its lines and its fact on the first page from ONE status read', async () => {
     const client = fakeClient({ ...WARDEN });
     const half = app.build?.({ manifest, client }) as AppHalf<typeof manifest>;
-    const Strip = half.panels['warden-strip'] as () => ReactNode;
-    const Verdicts = half.panels['warden-verdicts'] as () => ReactNode;
+    const Needs = half.panels['warden-needs'] as () => ReactNode;
+    const Foot = half.panels['warden-foot'] as () => ReactNode;
     const view = await mount(
       <Suspense fallback={null}>
-        <Strip />
-        <Verdicts />
+        <Needs />
+        <Foot />
       </Suspense>,
     );
     await settle();
-    expect(client.calls).toContain('GET /v1/warden/status');
-    expect(client.calls).toContain('GET /v1/warden/verdicts');
+    expect(client.calls.filter(call => call === 'GET /v1/warden/status')).toHaveLength(1);
     await view.unmount();
   });
 

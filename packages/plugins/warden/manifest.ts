@@ -195,13 +195,13 @@ export default definePlugin({
     ],
   },
 
-  // Today's PWA drew the pack-health strip and the recent verdicts on the ferrets dashboard (`session-dashboard.tsx`):
-  // here they are the dashboard's `daemon.status` panels.
+  // The Warden's two places on a computer's first page: the ferrets that wait on the owner, and when they were last checked:
+  // the recent results are on the Warden page.
   ui: {
     screens: [screen('warden', { path: 'warden', nav: { label: 'Warden', icon: 'shield', order: 60 } })],
     panels: [
-      panel('daemon.status', { id: 'warden-strip', order: 60 }),
-      panel('daemon.status', { id: 'warden-verdicts', order: 61 }),
+      panel('home.needs', { id: 'warden-needs', order: 30 }),
+      panel('home.foot', { id: 'warden-foot', order: 20 }),
       // Ferrets' own pages: the Warden's word about a ferret in its Info, and its row in the Actions ▾ menu.
       panel('ferret.side', { id: 'ferret-warden', order: 30 }),
       // Why a ferret is stopped, or the stuck-ladder step it is on, beside Ferrets' own status (order 20).

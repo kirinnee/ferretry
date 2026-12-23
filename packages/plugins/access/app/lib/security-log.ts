@@ -151,11 +151,6 @@ export function auditActorWords(actor: AuditActor): string {
   return actor.deviceId === undefined ? 'a paired device' : `device ${auditShortId(actor.deviceId)}`;
 }
 
-/** A paired device as the notice names it: the quoted label beside the short id nobody chose. */
-export function deviceLabel(device: PairedDevice): string {
-  return `“${device.name}” (${auditShortId(device.id)})`;
-}
-
 type DetailValue = string | number | boolean;
 
 /** `reason-given` / `keyId` as quiet lower-case words: "reason given", "key id". */
@@ -368,15 +363,11 @@ const CARRIER_WORDS: Readonly<Record<'direct' | 'relay', string>> = {
   relay: 'over the relay',
 };
 
-/**
- * The notice: the quoted label, the short id, the carrier when the daemon kept it, and the daemon's
- * own instant beside the relative phrase — every fact but the name is one nobody who paired chose.
- */
-export function newDeviceNoticeText(device: PairedDevice, machine: string, nowMs: number): string {
-  const over = device.pairedOver === undefined ? '' : ` ${CARRIER_WORDS[device.pairedOver]}`;
-  return `A device calling itself ${deviceLabel(device)} was paired with ${machine}${over} ${relativeWords(device.createdAt, nowMs)} (${absoluteWords(device.createdAt)}).`;
-}
+/** The line's title: the device's own name, said plainly. */
+export const newDeviceTitle = (device: PairedDevice): string => `${device.name} was added`;
 
-export function removedDeviceText(device: PairedDevice, machine: string): string {
-  return `${deviceLabel(device)} was removed. It can no longer reach ${machine}.`;
+/** The line's reason: how it was paired when the daemon kept that, and how long ago — "Paired over the relay 20 days ago." */
+export function newDeviceWhy(device: PairedDevice, nowMs: number): string {
+  const over = device.pairedOver === undefined ? '' : ` ${CARRIER_WORDS[device.pairedOver]}`;
+  return `Paired${over} ${relativeWords(device.createdAt, nowMs)}.`;
 }
