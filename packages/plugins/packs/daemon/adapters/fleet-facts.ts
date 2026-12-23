@@ -47,7 +47,9 @@ export class FleetFacts {
   constructor(
     private readonly runtimes: () => RuntimesApi | undefined,
     private readonly logins: () => Pick<LoginsApi, 'list'> | undefined,
-    private readonly usage: () => Pick<UsageApi, 'paneLimits'> | undefined,
+    private readonly usage: () =>
+      | (Pick<UsageApi, 'paneLimits'> & Partial<Pick<UsageApi, 'reminderTimeZone'>>)
+      | undefined,
     private readonly now: () => string,
     private readonly ferretLimits: () => Pick<PackQuotaSource, 'paneLimits'> | undefined = () => undefined,
   ) {}
@@ -57,7 +59,7 @@ export class FleetFacts {
     const logins = this.logins();
     const usage = this.usage();
     const ferretLimits = this.ferretLimits();
-    const [catalog, tools, credentials, panes, proven] = await Promise.all([
+    const [catalog, tools, credentials, panes, proven, reportedZone] = await Promise.all([
       runtimes?.catalog?.() ?? [],
       runtimes?.tools?.() ?? [],
       logins === undefined
@@ -67,6 +69,8 @@ export class FleetFacts {
       ferretLimits === undefined
         ? (new Map() as ReadonlyMap<string, PaneLimit>)
         : settle(async () => await ferretLimits.paneLimits(), new Map() as ReadonlyMap<string, PaneLimit>),
+      // A failing read, or Usage off, is no zone: the budget's own is then used. Never an error, never a delayed start.
+      usage === undefined ? undefined : settle(async () => await usage.reminderTimeZone?.(), undefined),
     ]);
     const paneLimits = new Map(paneLimitsOf(panes, catalog));
     for (const [login, limit] of proven) paneLimits.set(login, limit);
@@ -94,6 +98,7 @@ export class FleetFacts {
       unlaunchable: Object.fromEntries(refusals.flat()),
       paneLimits,
       now: this.now(),
+      ...(reportedZone === undefined ? {} : { reportedZone }),
     };
   }
 }

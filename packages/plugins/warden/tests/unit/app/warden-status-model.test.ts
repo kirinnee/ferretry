@@ -8,6 +8,7 @@ import {
   wardenExhaustionLabel,
   wardenInvestigationHead,
   wardenLoginProblem,
+  wardenNeedsLabel,
   wardenNeedsYouCount,
   wardenPacedUntil,
   wardenSelfWatchLine,
@@ -188,9 +189,42 @@ describe('wardenTriageLabel', () => {
     });
 
     // Act / Assert
-    expect(wardenTriageLabel(paced)).toBe('Rules only (Jev paused until 07:00, LLM cap hit)');
-    expect(wardenPacedUntil(paced, 'jev')).toBe('07:00 UTC');
+    expect(wardenTriageLabel(paced, { timeZone: 'America/Los_Angeles' })).toBe(
+      'Rules only (Jev paused until Thu 12:00 AM PDT, LLM cap hit)',
+    );
+    expect(wardenPacedUntil(paced, 'jev', { timeZone: 'America/Los_Angeles' })).toBe('Thu 12:00 AM PDT');
+    // The DEVICE's zone, whatever the daemon's: Singapore reads GMT+8, UTC reads UTC, never a fixed "UTC" cut out of the ISO text.
+    expect(wardenPacedUntil(paced, 'jev', { timeZone: 'Asia/Singapore' })).toBe('Thu 3:00 PM GMT+8');
+    expect(wardenPacedUntil(paced, 'jev', { timeZone: 'UTC' })).toBe('Thu 7:00 AM UTC');
+    expect(wardenTriageLabel(paced, { timeZone: 'Asia/Singapore' })).toBe(
+      'Rules only (Jev paused until Thu 3:00 PM GMT+8, LLM cap hit)',
+    );
     expect(wardenPacedUntil(paced, 'investigation')).toBeUndefined();
+  });
+
+  it('should count only the Warden’s flags: never "nobody needs you", and "items" when a machine notice is in the number', () => {
+    // Arrange
+    const owner = wardenStatus();
+    const ferret = wardenStatus({ wardenRunning: false });
+    const notice = {
+      id: 'A9',
+      title: 'The disk is nearly full',
+      why: 'Disk: 97% full.',
+      howToResolve: 'Free disk space.',
+      since: InstantSchema.parse('2026-07-31T11:00:00.000Z'),
+      needsOwner: true,
+    };
+    const withNotice = wardenStatus({ notices: [notice] });
+
+    // Act / Assert
+    expect(wardenNeedsLabel(owner, 0, true)).toBe('no Warden flags');
+    expect(wardenNeedsLabel(owner, 0, false)).toBe('no evidence yet');
+    expect(wardenNeedsLabel(owner, 1, true)).toBe('1 Warden flag');
+    expect(wardenNeedsLabel(owner, 2, true)).toBe('2 Warden flags');
+    expect(wardenNeedsLabel(withNotice, 2, true)).toBe('2 Warden items');
+    // The ferret's own view keeps its words.
+    expect(wardenNeedsLabel(ferret, 0, true)).toBe('no flags for your work');
+    expect(wardenNeedsLabel(ferret, 3, true)).toBe('3 flagged for your work');
   });
 
   it('should name the layers in effect, any the owner switched on that a cap stopped, or Off', () => {
@@ -212,7 +246,7 @@ describe('wardenTriageLabel', () => {
     });
 
     // Act
-    const labels = [both, capped, investigationCapped, rules, off_, disabled].map(wardenTriageLabel);
+    const labels = [both, capped, investigationCapped, rules, off_, disabled].map(status => wardenTriageLabel(status));
 
     // Assert
     expect(labels).toEqual([

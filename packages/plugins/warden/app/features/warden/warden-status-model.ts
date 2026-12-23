@@ -18,6 +18,8 @@ import type {
   WardenStatusView,
   WardenTriageReason,
 } from '../../wire.ts';
+import { type ViewerClock, viewerZoneName } from '@ferretry/app';
+import { zonedWords } from '@ferretry/std';
 import { displayCallsign } from '../../lib/callsign.ts';
 import { FLAG_CHIPS, layersLabel } from './warden-vocabulary.ts';
 
@@ -144,24 +146,37 @@ export const wardenNeedsYouCount = (status: WardenStatusView): number => {
 };
 
 /**
- * What the strip says of the flags, in whose voice. The owner is told who needs THEM; a ferret's view (the only one
- * that carries `wardenRunning`) is about its own work, so it is never told that nobody needs "you".
+ * What the strip says of the flags, in whose voice. The strip knows only what the WARDEN flagged (and the machine notices it
+ * holds), and stands beside a list that says what needs the owner, so it counts the Warden's flags and never claims that
+ * "nobody needs you". A ferret's view (the only one that carries `wardenRunning`) is about its own work.
+ * `needs` counts the flagged ferrets AND the machine notices that want the owner: when notices are in it the word is
+ * "items", which is true of both; a count of flags alone says "flags".
  */
 export const wardenNeedsLabel = (status: WardenStatusView, needs: number, reporting: boolean): string => {
   const ferretView = status.wardenRunning !== undefined;
-  if (needs > 0) return ferretView ? `${needs} flagged for your work` : `${needs} need you`;
+  if (needs > 0) {
+    if (ferretView) return `${needs} flagged for your work`;
+    const noun = wardenWaitingNotices(status).length === 0 ? 'flag' : 'item';
+    return `${needs} Warden ${noun}${needs === 1 ? '' : 's'}`;
+  }
   if (!reporting) return 'no evidence yet';
-  return ferretView ? 'no flags for your work' : 'nobody needs you';
+  return ferretView ? 'no flags for your work' : 'no Warden flags';
 };
 
 /**
- * When a cap reached only for this hour is back, `07:00 UTC` — or undefined when the cap is not
- * paced (reached for the day, or not reached).
+ * When a cap reached only for this hour is back, in the DEVICE's zone with its name (`Wed 7:00 AM PST`) — or undefined when
+ * the cap is not paced (reached for the day, or not reached).
  */
-export const wardenPacedUntil = (status: Pick<WardenStatusView, 'spend'>, cap: WardenCap): string | undefined => {
+export const wardenPacedUntil = (
+  status: Pick<WardenStatusView, 'spend'>,
+  cap: WardenCap,
+  clock: ViewerClock = {},
+): string | undefined => {
   const { spend } = status;
   if (spend === undefined || !(spend.capsPaced ?? []).includes(cap)) return undefined;
-  return spend.pacedUntil === undefined ? 'the next hour' : `${spend.pacedUntil.slice(11, 16)} UTC`;
+  return spend.pacedUntil === undefined
+    ? 'the next hour'
+    : zonedWords(Date.parse(spend.pacedUntil), viewerZoneName(clock));
 };
 
 /** Why a layer the owner switched on is off right now, in a few words. */
@@ -185,16 +200,14 @@ const LAYER_PAUSED: Readonly<Record<keyof typeof LAYER_OFF, string>> = {
  * The layers in effect, and any the owner switched on that are off now and why: `Rules + Jev + LLM`,
  * `Rules + LLM (Jev cap hit)`, `Rules only (no login)`, `Off`.
  */
-export const wardenTriageLabel = (status: WardenStatusView): string => {
+export const wardenTriageLabel = (status: WardenStatusView, clock: ViewerClock = {}): string => {
   const { triage } = status;
   if (!status.config.enabled || triage.jev.reason === 'disabled' || triage.llm.reason === 'disabled') return 'Off';
   const label = layersLabel({ jev: triage.jev.active, llm: triage.llm.active });
   const paced = (reason: keyof typeof LAYER_OFF): string | undefined => {
     const cap = reason === 'jev_cap' ? 'jev' : reason === 'investigation_cap' ? 'investigation' : undefined;
-    const until = cap === undefined ? undefined : wardenPacedUntil(status, cap);
-    return until === undefined
-      ? undefined
-      : `${cap === 'jev' ? 'Jev' : 'full checks'} paused until ${until.replace(' UTC', '')}`;
+    const until = cap === undefined ? undefined : wardenPacedUntil(status, cap, clock);
+    return until === undefined ? undefined : `${cap === 'jev' ? 'Jev' : 'full checks'} paused until ${until}`;
   };
   const off = [triage.jev, triage.llm]
     .map(layer => layer.reason)

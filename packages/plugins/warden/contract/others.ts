@@ -17,6 +17,8 @@ interface UsagePaneLimit {
 }
 
 export interface UsageHeadroomApi {
+  /** The zone the owner's device last reported (before any device has, the computer's own), or `undefined`. A sentence names a time in it. */
+  reminderTimeZone?(): Promise<string | undefined>;
   /** Percent of the quota left for a login, or `undefined` when unknown. */
   headroomPercent(login: string): Promise<number | undefined>;
   /** The limits live ferrets' panes prove (the Move's own "is this login out of quota" evidence). */

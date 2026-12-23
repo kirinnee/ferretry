@@ -2,7 +2,8 @@
  * "WAITING ON YOU": one plain list of every ask waiting on the owner across this machine's ferrets, newest first, each with
  * the same answer controls as in the ferret's chat. Not an agenda: no tabs, no kinds, no tracking.
  *
- * With the Agenda plugin on, Agenda is where the asks are (its page and its Needs you list), so this page says that and
+ * With the Agenda off, one quiet sentence says that notices show only with the Agenda on (the questions themselves show here,
+ * empty list included). With the Agenda plugin on, Agenda is where the asks are (its page and its Needs you list), so this page says that and
  * links there instead of drawing a second list.
  */
 import { daemonHomeHref, useAppHook, useOptionalRouter } from '@ferretry/app';
@@ -50,6 +51,9 @@ function Everything({ client, daemon }: WaitingScreenProps) {
   return (
     <main className={PAGE} data-waiting-on-you="">
       <h1 className="m-0 text-lg font-semibold text-fg">Waiting on you</h1>
+      <p className="m-0 text-cell leading-base text-muted" data-notices-need-agenda="">
+        Notices from your ferrets and this machine show only with the Agenda on.
+      </p>
       <AsksList
         asks={newestFirst}
         empty="Nothing is waiting on you."

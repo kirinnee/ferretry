@@ -26,9 +26,12 @@ enough). One function words it (`budgetResetWords(ms, zone, period)`, Logins' co
 login budget`'s "Paused: …"): the zone the owner's device last reported (`state/usage/reminder-zone.json`, below), else the
   budget's own zone. The host's zone is never used for this: a report that never came must not turn into "UTC" on a server. A
   terminal command (`fy login ls`, `fy login check`) has no device behind it, so it words the end in the budget's zone, named.
-- **In the Warden's and Packs' sentences** (the Warden's refusal "back at …" and the revive hold "which resets at …", Packs' "back at …"): the
-  budget's own zone, named. They read the login's budget from the fleet facts, which carry that zone, and they do not read Usage's
-  held phrase or the device's report: a link between plugins just for a zone was not built.
+- **In the Warden's and Packs' sentences** (the Warden's refusal "back at …" and the revive hold "which resets at …", Packs' "back at …",
+  and the Warden's paced-cap words "paused until …" / "Try again at …"): the zone the owner's device last reported, read from Usage's port
+  (`reminderTimeZone`; both plugins already use that port) once per facts read and passed in as a value, so the wording functions stay pure; then
+  the budget's own zone; then UTC, named. Usage off, a port without it, or a read that fails is "no zone", never an error and never a
+  delayed start. Known edge: before any device has reported, that call answers the computer's own zone. The Warden's app words
+  its paced-cap times in the zone of the device showing the page.
 
 Other times that are not budget sentences were seen and not changed: "switched off … until", "Auto-revive is paused until", "waiting until".
 

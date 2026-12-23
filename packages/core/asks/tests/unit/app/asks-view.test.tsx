@@ -281,6 +281,48 @@ describe('Waiting on you', () => {
     expect(w.calls.at(-1)?.quiet).toBe(false);
   });
 
+  it('says in one quiet sentence that notices show only with the Agenda on: with the list empty or not, never with the Agenda on', async () => {
+    // Arrange
+    const SENTENCE = 'Notices from your ferrets and this machine show only with the Agenda on.';
+    const w = await world();
+    const sentence = (root: Element) => root.querySelector('[data-notices-need-agenda]')?.textContent;
+
+    // Act: Agenda off, nothing waiting
+    mounted = await mount(
+      <WithAppHooks provided={{}}>
+        <WaitingScreen client={w.client} daemon="alpha" />
+      </WithAppHooks>,
+    );
+    await settle();
+
+    // Assert: said, beside the empty line (the questions themselves do show here, so the sentence says nothing of them)
+    expect(sentence(mounted.container)).toBe(SENTENCE);
+    expect(mounted.container.querySelector('[data-asks-empty]')).not.toBeNull();
+
+    // Act: Agenda off, a question waiting
+    await mounted.unmount();
+    await w.raise('f1', CHOICE);
+    mounted = await mount(
+      <WithAppHooks provided={{}}>
+        <WaitingScreen client={w.client} daemon="alpha" />
+      </WithAppHooks>,
+    );
+    await settle();
+    expect(sentence(mounted.container)).toBe(SENTENCE);
+    expect(mounted.container.querySelector('[data-ask="f1/A1"]')).not.toBeNull();
+
+    // Agenda on: not said
+    await mounted.unmount();
+    mounted = await mount(
+      <WithAppHooks provided={AGENDA_ON}>
+        <WaitingScreen client={w.client} daemon="alpha" />
+      </WithAppHooks>,
+    );
+    await settle();
+    expect(sentence(mounted.container)).toBeUndefined();
+    expect(mounted.container.textContent).not.toContain('show only with the Agenda on');
+  });
+
   it('says nothing is waiting, and says where the asks are when Agenda is on', async () => {
     // Arrange
     const w = await world();

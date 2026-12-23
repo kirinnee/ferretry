@@ -40,14 +40,14 @@ describe('WardenStrip', () => {
       expect(text).toContain('Ferret checks');
       expect(text).toContain('Rules only');
       expect(text).toContain('swept 2m ago');
-      expect(text).toContain('nobody needs you');
+      expect(text).toContain('no Warden flags');
       expect(view.container.querySelector('.text-ok')).not.toBeNull();
     } finally {
       await view.unmount();
     }
   });
 
-  it('should speak of the ferret’s own work, never "nobody needs you", on a ferret’s view', async () => {
+  it('should speak of the ferret’s own work, never "no Warden flags", on a ferret’s view', async () => {
     // Arrange: only a ferret's status carries wardenRunning
     const view = await mount(
       <WardenStrip status={wardenStatus({ lastSweepAt: SWEPT, wardenRunning: false })} now={NOW} />,
@@ -58,7 +58,7 @@ describe('WardenStrip', () => {
 
       // Assert
       expect(text).toContain('no flags for your work');
-      expect(text).not.toContain('nobody needs you');
+      expect(text).not.toContain('no Warden flags');
     } finally {
       await view.unmount();
     }
@@ -92,7 +92,7 @@ describe('WardenStrip', () => {
       const glance = [...view.container.querySelectorAll('span')].find(span => span.getAttribute('title') !== null);
 
       // Assert
-      expect(view.container.textContent).toContain('2 need you');
+      expect(view.container.textContent).toContain('2 Warden flags');
       expect(view.container.textContent).not.toContain('sus_thinking');
       expect(glance?.textContent).toBe('long think');
       expect(glance?.getAttribute('title')).toBe('long think: Ms-98');
@@ -199,8 +199,8 @@ describe('WardenStrip open notice line', () => {
       expect(line?.textContent).toBe('The disk is nearly full');
       expect(line?.className).toContain('text-warn');
       expect(view.container.querySelector('svg.text-warn')).not.toBeNull();
-      expect(view.container.textContent).toContain('1 need you');
-      expect(view.container.textContent).not.toContain('nobody needs you');
+      expect(view.container.textContent).toContain('1 Warden item');
+      expect(view.container.textContent).not.toContain('no Warden flags');
     } finally {
       await view.unmount();
     }
@@ -243,12 +243,12 @@ describe('WardenStrip open notices that do not need the owner, and notices that 
     needsOwner: true,
   };
 
-  it('should not call a daily line a need: green shield, nobody needs you, no warning sentence', async () => {
+  it('should not call a daily line a need: green shield, no Warden flags, no warning sentence', async () => {
     const view = await mount(
       <WardenStrip status={wardenStatus({ lastSweepAt: SWEPT, notices: [daily, { ...daily, id: 'A3' }] })} now={NOW} />,
     );
     try {
-      expect(view.container.textContent).toContain('nobody needs you');
+      expect(view.container.textContent).toContain('no Warden flags');
       expect(view.container.querySelector('[data-testid="warden-open-notice"]')).toBeNull();
       expect(view.container.querySelector('.text-ok')).not.toBeNull();
     } finally {
@@ -262,18 +262,18 @@ describe('WardenStrip open notices that do not need the owner, and notices that 
     );
     try {
       expect(view.container.querySelector('[data-testid="warden-open-notice"]')?.textContent).toBe(disk.title);
-      expect(view.container.textContent).toContain('1 need you');
+      expect(view.container.textContent).toContain('1 Warden item');
     } finally {
       await view.unmount();
     }
   });
 
-  it('should never say nobody needs you, nor show a green shield, when the owner’s notices were not read', async () => {
+  it('should never say no Warden flags, nor show a green shield, when the owner’s notices were not read', async () => {
     const view = await mount(
       <WardenStrip status={wardenStatus({ lastSweepAt: SWEPT, notices: undefined })} now={NOW} />,
     );
     try {
-      expect(view.container.textContent).not.toContain('nobody needs you');
+      expect(view.container.textContent).not.toContain('no Warden flags');
       expect(view.container.textContent).toContain('couldn’t read notices');
       expect(view.container.querySelector('.text-ok')).toBeNull();
       expect(view.container.querySelector('svg.text-warn')).not.toBeNull();
