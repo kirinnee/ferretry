@@ -42,6 +42,19 @@ describe('what a failed tool call tells the model', () => {
     should(toolFailure(null)).equal(null);
   });
 
+  it('should say, for a client that was updated under it, that trying again will not help and what does', () => {
+    const updated = Object.assign(new Error('The machine was updated while this fy command was running'), {
+      code: 'machine_updated',
+    });
+    const said = toolFailure(updated) as Error;
+    should(said.message)
+      .match(/NOT sent/u)
+      .and.match(/will not help/u)
+      .and.match(/restarted/u);
+    should(said.message).not.match(/run the command again/u);
+    should(said).have.property('cause', updated);
+  });
+
   it('should word a tool call that fails and change nothing else of the client', async () => {
     const client = withToolAnswers(clientFailingWith(withCode('ECONNREFUSED')));
     await client.tool('agenda_list').then(
