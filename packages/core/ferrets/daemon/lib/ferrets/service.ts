@@ -644,13 +644,6 @@ export type FirstTaskRecovery =
 /** How long after the LAUNCH a restart may still finish a first turn the ledger never began (the harness start-up is seconds; a crash and a restart are minutes). */
 const FIRST_TURN_RECOVERY_WINDOW_MS = 15 * 60_000;
 
-/**
- * Said to a ferret whose first task is typed by a RESTART. The window the daemon cannot rule out is a person who handed the
- * assignment to the surviving pane by hand while it was down (no ledger record, no later turn): that ferret may have done
- * the task already, and reading the pointer a second time must not make it do the work twice.
- */
-const RECOVERED_NOTE = ' If you have already done this task, say so and stop.';
-
 /** The ledger did not admit the first turn's write; thrown from `beforeWrite`, so the runner types no key. */
 class FirstTurnNotPerformed extends Error {}
 
@@ -2951,7 +2944,7 @@ export class FerretsService
     const typed = await this.deliverFirstTurn(
       ferret,
       runner,
-      { kind: 'first', prompt: found.prompt, instruction: `${found.instruction}${RECOVERED_NOTE}` },
+      { kind: 'first', prompt: found.prompt, instruction: found.instruction },
       {},
       stillUntouched,
     );

@@ -8,6 +8,7 @@ import { type TestHost, testHost } from '@ferretry/kernel/testing';
 import { Harnesses, Runners, type RunnerDelivery, type RunnerHandle } from '../../../../contract/index.ts';
 import { FakeHarness, FakeRunner } from '../../../../contract/testing/index.ts';
 import ferrets from '../../../../daemon/index.ts';
+import { turnFileInstruction, turnFileOfInstruction } from '../../../../daemon/lib/protocol/turn-handoff.ts';
 
 /**
  * A daemon that dies AFTER it wrote a ferret `working` and BEFORE it admitted and typed the first task leaves that ferret idle at
@@ -109,9 +110,12 @@ describe('a daemon killed between the `working` write and the first task', () =>
     for (const job of second.jobIds()) await second.runJob(job);
 
     expect(runner.deliveries).toHaveLength(1);
-    expect(runner.deliveries[0]?.delivery.text).toContain('turn-001');
-    // A restart cannot prove nobody did the task by hand meanwhile: the ferret is told it may be a repeat.
-    expect(runner.deliveries[0]?.delivery.text).toContain('If you have already done this task, say so and stop.');
+    const text = runner.deliveries[0]?.delivery.text ?? '';
+    expect(text).toContain('turn-001');
+    // Every reader of a turn pointer takes it only as the WHOLE message: the recovery types exactly what a start types.
+    const file = turnFileOfInstruction(text);
+    expect(file).toContain('turn-001');
+    expect(text).toBe(turnFileInstruction(file ?? ''));
   });
 
   test("types nothing when the daemon is stopped before the write boundary (the boot job's own signal reaches the recovery)", async () => {

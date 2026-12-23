@@ -42,9 +42,7 @@ describe('recoverFirstTurn: the service decides, the ledger admits', () => {
     const typed = w.runner.deliveries.length;
     answering(w, { standing: 'unclaimed', prompt: 'Build the thing.', instruction: POINTER }, 'perform');
     expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('typed');
-    expect(w.runner.deliveries.slice(typed).map(delivery => delivery.delivery.text)).toEqual([
-      `${POINTER} If you have already done this task, say so and stop.`,
-    ]);
+    expect(w.runner.deliveries.slice(typed).map(delivery => delivery.delivery.text)).toEqual([POINTER]);
   });
 
   test('a send that lands before the write boundary refuses the typing and leaves the ledger untouched', async () => {
@@ -88,9 +86,7 @@ describe('recoverFirstTurn: the service decides, the ledger admits', () => {
     const typed = w.runner.deliveries.length;
     answering(w, { standing: 'unclaimed', prompt: 'Build the thing.', instruction: POINTER }, 'perform');
     expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('typed');
-    expect(w.runner.deliveries.slice(typed).map(delivery => delivery.delivery.text)).toEqual([
-      `${POINTER} If you have already done this task, say so and stop.`,
-    ]);
+    expect(w.runner.deliveries.slice(typed).map(delivery => delivery.delivery.text)).toEqual([POINTER]);
   });
 
   test('an idle ferret whose first task BEGAN or SETTLED is still never typed again', async () => {
