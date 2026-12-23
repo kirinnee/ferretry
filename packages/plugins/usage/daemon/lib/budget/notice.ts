@@ -40,7 +40,9 @@ export function budgetNoticeText(notice: BudgetNotice, cli: string, machine: str
       ? []
       : [`Moved to another login by the Warden: ${relocated.map(session => `:${session.name}`).join(', ')}.`]),
   ];
-  const stoppedWords = ran.length === 0 ? 'No ferret was running on it.' : ran.join(' ');
+  // "No ferret was running" only when none was stopped, moved or left running (a ferret that could not be stopped was running).
+  const stoppedWords =
+    ran.length > 0 ? ran.join(' ') : notice.failed.length === 0 ? 'No ferret was running on it.' : '';
   const failedWords =
     notice.failed.length === 0
       ? []
@@ -48,8 +50,9 @@ export function budgetNoticeText(notice: BudgetNotice, cli: string, machine: str
           `Could not stop yet (tried again every minute): ${notice.failed.map(session => `:${session.name}`).join(', ')}.`,
         ];
   const reset = budgetResetWords(notice.resetsAtMs, zone ?? notice.timeZone, notice.period);
-  // The way on is the FIRST sentence, complete with its end inside 160 characters: Agenda › Updates shows only that much of the
-  // body, folded to one line (core Asks' `summaryOf`). The numbers, the ferrets and the commands follow; the reset is said once.
+  // The way on is the FIRST sentence: Agenda › Updates shows only the first 160 characters of the body, folded to one line (core
+  // Asks' `summaryOf`). It is whole for an alternative login id up to 33 characters in the worst zone (39 weekly, 48 daily in Pacific
+  // time); a longer id cuts only the reset, the way on stays readable. The numbers, ferrets and commands follow; the reset is said once.
   const other = `another login${notice.alternative === undefined ? '' : `, such as ${notice.alternative}`}`;
   const ferretsAffected = notice.stopped.length + notice.failed.length > 0;
   const wayOn = ferretsAffected
@@ -63,7 +66,7 @@ export function budgetNoticeText(notice: BudgetNotice, cli: string, machine: str
     summary: `${notice.login} spent ${spent}.`,
     body: [
       wayOn,
-      `Login "${notice.login}" spent ${spent}.${lateWords} ${stoppedWords}`,
+      `Login "${notice.login}" spent ${spent}.${lateWords}${stoppedWords === '' ? '' : ` ${stoppedWords}`}`,
       ...failedWords,
       ...(ferretsAffected ? ['Ferretry does not move them for you.'] : []),
       `Or wait for the reset and resume them with \`${cli} resume <id>\`.`,
