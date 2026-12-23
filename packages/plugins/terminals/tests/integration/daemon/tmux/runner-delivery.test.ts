@@ -147,6 +147,30 @@ describe('tmux runner message delivery', () => {
     });
   }
 
+  it('F13803 a typing that fails after an earlier refusal never claims that nothing was typed', async () => {
+    const world = subject();
+    let tries = 0;
+    const real = world.server.execute.bind(world.server);
+    world.server.execute = async (argv, stdin) => {
+      const answer = await real(argv, stdin);
+      return argv.includes('-l') ? { code: 1, stdout: '', stderr: 'the tmux client was lost' } : answer;
+    };
+    world.beforeGuard(write => {
+      if (!write.includes('-l')) return;
+      tries += 1;
+      if (tries === 1) world.server.transcript = `${world.server.transcript}\none more startup line`;
+    });
+
+    const error = await world.runner.deliver(world.handle, { text: 'one send', starting: true }).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    expect(tries).toBe(2);
+    expect(world.server.composer).toBe('one send');
+    expect(runnerDeliveryFailure(error)).toBeUndefined();
+    expect(String(error)).toContain('the tmux client was lost');
+  });
+
   const isEnter = (write: readonly string[]) => write[0] === 'send-keys' && write.at(-1) === 'Enter';
   const enters = (world: ReturnType<typeof subject>) => world.server.calls.filter(isEnter).length;
 

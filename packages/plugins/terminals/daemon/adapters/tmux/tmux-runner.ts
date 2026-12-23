@@ -1193,6 +1193,8 @@ export class TmuxRunner implements Runner {
             calledOff = true;
             return { code: 1, stdout: '', stderr: 'the write was called off at the last moment' };
           }
+          // This write speaks for itself: an earlier refusal must not say "nothing was typed" about it if it fails otherwise.
+          blocked = undefined;
           const result = await this.options.tmux.execute(guarded);
           if (result.stdout.includes(GUARD_REFUSED)) {
             blocked = await whyRefused();
