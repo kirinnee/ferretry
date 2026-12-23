@@ -833,13 +833,18 @@ async function s6(rig: Rig, w: World): Promise<void> {
           await sleep(5000);
           for (const id of ['where', 'timeline', 'sankey']) {
             const t = p.page.locator(`[data-panel$=".time"] [data-fold="${id}"] [data-fold-toggle]`).first();
-            if (await t.isVisible().catch(() => false)) await t.click().catch(() => undefined);
+            // a title is clicked only while it is closed: a second click would close what is open
+            if (
+              (await t.isVisible().catch(() => false)) &&
+              (await t.getAttribute('aria-expanded').catch(() => 'true')) === 'false'
+            )
+              await t.click().catch(() => undefined);
             await sleep(900);
           }
           if (step === 'sankey') {
             await p.page
               .locator('[data-panel$=".time"]')
-              .getByRole('button', { name: /^diagram$/i })
+              .getByRole('radio', { name: /^diagram$/i })
               .first()
               .click({ timeout: 3000 })
               .catch(() => undefined);
@@ -1818,6 +1823,122 @@ async function chatDark(rig: Rig, w: World): Promise<void> {
   });
 }
 
+// ── S21 THE FIRST PAGE 40 TIMES: how often does "Can't read what <machine> offers" show, and for how long ──────────────────────
+/** One open of the first page as a person does it: a reload, a new address in the same tab, or a closed tab opened again (the pairing stays). */
+async function s21(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S21',
+    'the first page opened 40 times (390 and 1280, reload / new address / closed and reopened), then 20 under load',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      const url = `${APP}/d/${m.daemonId}/`;
+      const modes = ['reload', 'goto', 'reopen'] as const;
+      const results: {
+        n: number;
+        view: string;
+        mode: string;
+        load: boolean;
+        drawnMs: number | null;
+        errMs: number;
+        ended: string;
+      }[] = [];
+      const openOnce = async (n: number, load: boolean): Promise<void> => {
+        const p = n % 2 === 0 ? w.phone : w.desk;
+        const mode = modes[Math.floor(n / 2) % modes.length] as (typeof modes)[number];
+        let page = p.page;
+        let extra: typeof page | undefined;
+        try {
+          if (mode === 'reload') await page.reload({ waitUntil: 'commit' }).catch(() => undefined);
+          else if (mode === 'goto') await page.goto(url, { waitUntil: 'commit' }).catch(() => undefined);
+          else {
+            // the tab is closed and a new one opened: only one window of the device is ever live
+            await page.goto('about:blank').catch(() => undefined);
+            extra = await p.context.newPage();
+            page = extra;
+            await page.goto(url, { waitUntil: 'commit' }).catch(() => undefined);
+          }
+          const t0 = Date.now();
+          let drawnMs: number | null = null;
+          let errMs = 0;
+          let errSince = 0;
+          let ended = 'drawn';
+          while (Date.now() - t0 < 45_000) {
+            const text = flat(
+              await page
+                .locator('body')
+                .innerText({ timeout: 2000 })
+                .catch(() => ''),
+            );
+            const bad = /can.t read what .* offers|session on it failed/iu.test(text);
+            const good = /this machine is set up|connection|ferret checks|spend today|new ferret/iu.test(text) && !bad;
+            const now = Date.now();
+            if (bad && errSince === 0) errSince = now;
+            if (!bad && errSince !== 0) {
+              errMs += now - errSince;
+              errSince = 0;
+            }
+            if (good && drawnMs === null) drawnMs = now - t0;
+            if (good && errSince === 0 && now - t0 > 2500) break;
+            await sleep(250);
+          }
+          if (errSince !== 0) {
+            errMs += Date.now() - errSince;
+            ended = 'STILL AN ERROR AFTER 45 s';
+          } else if (drawnMs === null) ended = 'NEVER DREW';
+          results.push({ n, view: p.tag, mode, load, drawnMs, errMs, ended });
+          if (errMs > 0 || ended !== 'drawn')
+            api.picture(await rig.shot({ ...p, page }, `S21-open-${String(n)}-${mode}`));
+        } finally {
+          if (extra !== undefined) await extra.close().catch(() => undefined);
+        }
+        if (extra !== undefined) {
+          // back to the one live page of the device
+          await p.page.goto(url, { waitUntil: 'domcontentloaded' }).catch(() => undefined);
+          await sleep(2500);
+        }
+      };
+      for (let n = 0; n < 40; n += 1) await openOnce(n, false);
+      // under load: busy loops on half of the cores, niced, ended by their own PIDs
+      const cores = Math.max(2, Math.floor((await import('node:os')).cpus().length / 2));
+      const busy = Array.from({ length: cores }, () =>
+        Bun.spawn(['nice', '-n', '5', 'sh', '-c', 'while :; do :; done'], { stdout: 'ignore', stderr: 'ignore' }),
+      );
+      try {
+        await sleep(3000);
+        for (let n = 0; n < 20; n += 1) await openOnce(n, true);
+      } finally {
+        for (const b of busy) b.kill();
+      }
+      for (const load of [false, true]) {
+        const part = results.filter(r => r.load === load);
+        const bad = part.filter(r => r.errMs > 0 || r.ended !== 'drawn');
+        const drawn = part
+          .map(r => r.drawnMs)
+          .filter((x): x is number => x !== null)
+          .sort((a, b) => a - b);
+        const med = drawn[Math.floor(drawn.length / 2)] ?? 0;
+        const slow = drawn[drawn.length - 1] ?? 0;
+        const label = load ? 'under load (half the cores busy)' : 'normal';
+        api.check(
+          bad.length === 0,
+          `${label}: ${String(bad.length)} of ${String(part.length)} opens showed the error page or never drew; drawn after median ${String(med)} ms, slowest ${String(slow)} ms`,
+        );
+        for (const r of bad)
+          api.broken(
+            `${label}: open ${String(r.n)} ${r.view} ${r.mode}: error shown ${String(r.errMs)} ms, ${r.ended}`,
+          );
+      }
+      for (const mode of modes) {
+        const part = results.filter(r => r.mode === mode);
+        api.seen(
+          `mode ${mode}: ${String(part.filter(r => r.errMs > 0).length)} of ${String(part.length)} showed the error`,
+        );
+      }
+    },
+  );
+}
+
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
@@ -1832,6 +1953,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
   if (FINAL) {
     // the lead's order for the final walk; stop when time is up
     if (wanted('S20')) await s20(rig, w);
+    if (only?.includes('S21')) await s21(rig, w);
     if (wanted('S5')) {
       await s5(rig, w);
       await s5saved(rig, w);
@@ -1856,6 +1978,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (wanted('S18b')) await s18b(rig, w);
     if (wanted('S18c')) await s18c(rig, w);
     if (wanted('S20')) await s20(rig, w);
+    if (only?.includes('S21')) await s21(rig, w);
     if (wanted('S11')) await s11(rig, w);
     if (wanted('S9')) await s9(rig, w);
   }
