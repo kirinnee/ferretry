@@ -301,6 +301,9 @@ profile (`selectedComponents`); instructions need no harness-specific form, so t
 - **Once, whoever holds the words**: Ferrets keeps ONE copy of an instruction text that two sources hold (a profile item whose
   text is also in the Global lessons document, say): the LAST one stands, so the person's own rules keep their place at the end
   (`instructionsOnce`, `launch-preparation.ts`).
+  Only IDENTICAL text is kept once: an older, different copy of a rule in a profile item stands beside the newer one in
+  Global lessons. Before a machine goes live on this, take such old instruction items out of the profiles (or edit them to match),
+  so a ferret does not read two versions.
 - **A renamed runtime**: a launch that still names a runtime's former name (a rename cut off before it reached the ferret's record) gets the
   current runtime's profile, by the same lookup admission uses.
 - **A switch of runtime and a helper**: a launch reads the profile of the runtime the ferret's record names NOW, so a ferret moved

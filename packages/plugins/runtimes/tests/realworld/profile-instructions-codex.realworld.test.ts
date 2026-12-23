@@ -5,7 +5,7 @@
  *
  *   CODEX_SIT_BINARY=/path/to/codex bun test --timeout 600000 packages/plugins/runtimes/tests/realworld/profile-instructions-codex.realworld.test.ts
  *
- * It shows, for Codex: a start, a resume, a Restart CLI (edited words), the person's words last with the marker word at the
+ * It shows, for Codex: the ferret's own `fy` runs although the person's shell file puts another first (the PATH pin), a start, a resume, a Restart CLI (edited words), the person's words last with the marker word at the
  * very end, none twice, a claude-only item left out. Codex's own size limit is not a risk (`project_doc_max_bytes` counts the
  * project's files only; measured with this same binary, docs/launch-settings.md).
  *
@@ -60,6 +60,13 @@ test.skipIf(binary === undefined || !existsSync(binary ?? ''))(
       symlinkSync(found, join(BIN, tool));
     }
     symlinkSync(binary, join(BIN, 'codex'));
+    // The person's interactive shell files put ANOTHER `fy` first (Codex sources a snapshot of them before a login command).
+    const OTHER = join(USER, '.local', 'bin'); // a usual place for another fy: only then does a launch pin the ferret's PATH
+    mkdirSync(OTHER, { recursive: true });
+    writeFileSync(join(OTHER, 'fy'), '#!/bin/sh\necho OTHER\n', { mode: 0o755 });
+    for (const file of ['.zshrc', '.bashrc']) writeFileSync(join(USER, file), `export PATH="${OTHER}:$PATH"\n`);
+    for (const file of ['.profile', '.bash_profile', '.zprofile'])
+      writeFileSync(join(USER, file), '[ -n "$BASH_VERSION" ] && [ -f ~/.bashrc ] && . ~/.bashrc\n');
     Bun.spawnSync(['git', 'init', '-q', '.'], { cwd: PROJ });
     writeFileSync(join(PROJ, 'README.md'), 'x\n');
     Bun.spawnSync(['git', 'add', '.'], { cwd: PROJ });
@@ -76,13 +83,23 @@ test.skipIf(binary === undefined || !existsSync(binary ?? ''))(
         if (request.method === 'GET') return Response.json({});
         requests.push(await request.text());
         const n = requests.length;
-        const item = {
-          type: 'message',
-          id: `m${String(n)}`,
-          role: 'assistant',
-          status: 'completed',
-          content: [{ type: 'output_text', text: `ACK-${String(n)}`, annotations: [] }],
-        };
+        const item =
+          n === 1
+            ? {
+                type: 'function_call',
+                id: 'fc1',
+                call_id: 'c1',
+                name: 'exec_command',
+                arguments: JSON.stringify({ cmd: 'echo "which-fy=$(command -v fy)"; fy', workdir: PROJ }),
+                status: 'completed',
+              }
+            : {
+                type: 'message',
+                id: `m${String(n)}`,
+                role: 'assistant',
+                status: 'completed',
+                content: [{ type: 'output_text', text: `ACK-${String(n)}`, annotations: [] }],
+              };
         const response = {
           id: `r${String(n)}`,
           object: 'response',
@@ -205,6 +222,14 @@ test.skipIf(binary === undefined || !existsSync(binary ?? ''))(
       ferret = String(started.json?.id ?? '');
       await waitFor('the first request', () => requests.length >= 1, 90_000);
       check(requests[0] ?? '', 'start');
+      // The ferret's own `fy` runs, though the person's interactive file puts another one first (the PATH pin): the answer to the
+      // command the model asked for comes back in the second request.
+      await waitFor('the answer to the model command', () => requests.length >= 2, 90_000);
+      const second = requests[1] ?? '';
+      expect(second, 'the pane fy is found, not the one the person file puts first').toContain(
+        `which-fy=${join(BIN, 'fy')}`,
+      );
+      expect(second).not.toContain(`which-fy=${OTHER}`);
       const agents = readFileSync(join(HOME, 'state/codex/agent-homes', ferret, 'AGENTS.md'), 'utf8');
       console.log(
         `start: first request ${String((requests[0] ?? '').length)} bytes; AGENTS.md ${String(agents.length)} bytes`,
