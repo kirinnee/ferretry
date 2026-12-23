@@ -233,6 +233,8 @@ function rig(
     small?: boolean;
     /** The person's pick, read at each use: a test moves it. */
     pick?: { current: GoogleChoice | undefined };
+    /** Stands in for the engine's clock (by default nothing it waits for ever comes). */
+    after?: (wait: unknown, run: () => void) => () => void;
     /** A download whose address contains this answers these bytes instead (the right size or not). */
     serve?: { readonly match: string; readonly bytes: Uint8Array };
   } = {},
@@ -268,7 +270,7 @@ function rig(
       },
     },
     files,
-    clock: { after: () => () => undefined },
+    clock: { after: options.after ?? (() => () => undefined) },
     machine: () => 'Studio Mac',
     start: () => {
       const voice = new FakeVoice(speechCalls, options.wasmLoadFails, options.nativeRuns);
@@ -1914,5 +1916,144 @@ describe('the fast engine first: with nothing picked, a machine that has a nativ
     expect(view.runtime?.upgradeBytes).toBe(NATIVE_ADDON.bytes);
     expect((await install(engine)).runtime?.kind).toBe('native');
     expect(requested).toEqual([NATIVE_ADDON.url]);
+  });
+});
+
+describe('an Install is registered before anything is read, and stays on the pick it was pressed with', () => {
+  const machine = { native: true, nativeRuns: true, small: true } as const;
+
+  test('Cancel in the same moment as the press stops it: nothing is fetched', async () => {
+    const { engine, requested } = rig(machine);
+    const pressed = engine.install();
+    const view = await engine.cancelInstall();
+    await pressed;
+    await engine.settled();
+    expect(view).toMatchObject({ state: 'failed', failure: { code: 'cancelled' } });
+    expect(requested).toEqual([]);
+  });
+
+  test('the same on a machine whose engine works: every file stays, and it stays ready', async () => {
+    const files = new Files();
+    const { engine } = rig({ ...machine, files });
+    await install(engine);
+    const before = [...files.held.keys()].sort();
+    const pressed = engine.install();
+    const view = await engine.cancelInstall();
+    await pressed;
+    expect(view).toMatchObject({ state: 'ready', runtime: { kind: 'native' } });
+    expect([...files.held.keys()].sort()).toEqual(before);
+  });
+
+  test('Remove in the same moment as the press is refused', async () => {
+    const { engine } = rig(machine);
+    const pressed = engine.install();
+    await expect(engine.remove()).rejects.toMatchObject({ code: 'not_ready' });
+    await pressed;
+    await engine.settled();
+    expect((await engine.view()).state).toBe('ready');
+  });
+
+  test('a pick made while the Install reads the disk waits for the next Install: this one stays native', async () => {
+    const pick: { current: GoogleChoice | undefined } = { current: undefined };
+    const files = new Files();
+    const { engine, requested } = rig({ ...machine, files, pick });
+    const size = files.size.bind(files);
+    files.size = async file => {
+      pick.current = 'google';
+      return await size(file);
+    };
+    const pressed = await engine.install();
+    expect(pressed.label).not.toContain('Google');
+    await engine.settled();
+    expect(requested).not.toContain(MODEL.url);
+    expect(VoiceEngineViewSchema.parse(await engine.view())).toMatchObject({
+      state: 'ready',
+      runtime: { kind: 'native' },
+      choice: { selected: 'google' },
+    });
+  });
+
+  test('a pick that moves to the other Google model during the download: the size and the name stay those of what is fetched', async () => {
+    const pick: { current: GoogleChoice | undefined } = { current: 'google' };
+    const files = new Files();
+    const { engine, requested } = rig({ ...machine, files, pick });
+    const offered = await engine.view();
+    const seen: { label: string; sizeBytes: number }[] = [];
+    const put = files.put.bind(files);
+    files.put = async (file, chunks) => {
+      if (file.role === MODEL.role) {
+        pick.current = 'google-small';
+        const { label, sizeBytes } = await engine.view();
+        seen.push({ label, sizeBytes });
+      }
+      await put(file, chunks);
+    };
+    await install(engine);
+    expect(seen).toEqual([{ label: offered.label, sizeBytes: offered.sizeBytes }]);
+    expect(requested).toContain(MODEL.url);
+    expect(requested).not.toContain(SMALL.url);
+  });
+});
+
+describe('two models are never held at once: a new load waits for the one that is being freed', () => {
+  /** An installed, loaded Google engine whose free answers only when the test says so. */
+  const freeing = async (after?: (wait: unknown, run: () => void) => () => void) => {
+    const files = new Files();
+    await install(rig({ files }).engine);
+    const built = rig({ files, ...(after === undefined ? {} : { after }) });
+    await built.engine.transcribe(new Float32Array(1600));
+    const first = built.hosts[0] as FakeGoogle;
+    const call = first.call.bind(first);
+    let freed = (): void => undefined;
+    const gate = new Promise<void>(resolve => (freed = resolve));
+    first.call = async request => {
+      if (request.kind === 'release') await gate;
+      return await call(request);
+    };
+    return { ...built, first, freed: () => freed() };
+  };
+
+  test('a use during the free starts no second engine until the first one is gone', async () => {
+    const { engine, hosts, first, freed } = await freeing();
+    const ending = engine.unload();
+    const next = engine.transcribe(new Float32Array(1600));
+    await Bun.sleep(10);
+    expect(hosts).toHaveLength(1);
+    freed();
+    await ending;
+    expect((await next).text).toBe('hello there');
+    expect(first.terminated).toBe(true);
+    expect(hosts).toHaveLength(2);
+  });
+
+  test('a free that never answers holds the next use only until its limit', async () => {
+    const waits: (() => void)[] = [];
+    const { engine, hosts, first } = await freeing((_wait, run) => {
+      waits.push(run);
+      return () => undefined;
+    });
+    void engine.unload();
+    const limit = waits.at(-1);
+    const next = engine.transcribe(new Float32Array(1600));
+    await Bun.sleep(10);
+    expect(hosts).toHaveLength(1);
+    limit?.();
+    expect((await next).text).toBe('hello there');
+    expect(first.terminated).toBe(true);
+    expect(hosts).toHaveLength(2);
+  });
+
+  test('a child stuck in a call holds nobody: the next use loads at once', async () => {
+    const files = new Files();
+    await install(rig({ files }).engine);
+    const { engine, hosts } = rig({ files });
+    const turn = await engine.openTurn();
+    const stuck = hosts[0] as FakeGoogle;
+    stuck.call = async () => await new Promise(() => undefined);
+    stuck.terminate = async () => await new Promise(() => undefined);
+    void turn.push(new Float32Array(1600));
+    turn.cancel();
+    expect((await engine.transcribe(new Float32Array(1600))).text).toBe('hello there');
+    expect(hosts).toHaveLength(2);
   });
 });
