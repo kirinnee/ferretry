@@ -20,6 +20,8 @@ export interface DeckFact {
 
 export interface AskDeckSeam {
   readonly facts: (fact: DeckFact) => void;
+  /** Menu mode: the page's "…" puts the item off until `at` through the deck (its bar, Change and Undo). Absent in a test seam. */
+  readonly laterAt?: ((at: Date) => void) | undefined;
   /** A pressed answer is about to go: `false` when the deck is busy with another act (then nothing is sent), else the deck locks until it settles. */
   readonly onSending: (id: string) => boolean;
   /** The machine said yes: the card leaves and the bar says what was sent. */

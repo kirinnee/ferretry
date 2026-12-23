@@ -90,7 +90,11 @@ const wordsOf = (failure: unknown): string =>
   failure instanceof Error && failure.message !== '' ? failure.message : 'The machine did not take that.';
 
 export function Deck({ runtime, rows, start, place, onClose, after = realAfter }: DeckProps) {
-  const actions = deckActions(useSortPreferences());
+  const sort = useSortPreferences();
+  const actions = deckActions(sort);
+  /** How Skip and Later are shown on this device: swiped (and the Later button), in the card's "…", or as two buttons. */
+  const swipes = sort.show === 'swipe';
+  const laterPick = useRef<(at: Date) => void>(() => undefined);
   const [opened, setOpened] = useState(() => openDeck(start));
   /** Items passed: skipped, put off, or answered (the deck does not come back to them unless Undo says so). */
   const [passed, setPassed] = useState<ReadonlySet<string>>(new Set());
@@ -168,6 +172,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
   const seam = useMemo<AskDeckSeam>(
     () => ({
       facts: setFact,
+      laterAt: at => laterPick.current(at),
       onSending: id => !freshNow.current && take(id, 'answer'),
       onSent: (id, label) => {
         if (lockNow.current?.item !== id || lockNow.current.act !== 'answer') return;
@@ -225,7 +230,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
     }
   };
 
-  const doLater = (held?: { readonly id: string; readonly version: string }): void => {
+  const doLater = (held?: { readonly id: string; readonly version: string }, picked?: Date): void => {
     const now = shownNow.current;
     if (current === undefined || lockNow.current !== null || freshNow.current) return;
     if (now === null) return;
@@ -239,7 +244,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
       return;
     }
     const act = now.later;
-    const at = actions.laterAt(new Date());
+    const at = picked ?? actions.laterAt(new Date());
     void run(
       now.id,
       'later',
@@ -255,6 +260,8 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
       },
     );
   };
+
+  laterPick.current = at => doLater(undefined, at);
 
   const undo = (shown: Extract<Bar, { kind: 'later' }>): void =>
     freshNow.current
@@ -298,7 +305,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
       onClose();
       return;
     }
-    if (!window.matchMedia(WIDE).matches || ownsKeys(event.target) || overlayOpen()) return;
+    if (!swipes || !window.matchMedia(WIDE).matches || ownsKeys(event.target) || overlayOpen()) return;
     const direction = directionOfKey(event.key);
     if (direction === undefined || current === undefined) return;
     event.preventDefault();
@@ -331,7 +338,12 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
         >
           <X aria-hidden="true" size={20} />
         </Button>
-        {current === undefined || shown === null || shown.later === null ? null : (
+        {current === undefined || sort.show !== 'buttons' ? null : (
+          <Button data-deck-skip-button="" disabled={busy} onClick={skip} size="sm" type="button" variant="quiet">
+            Skip
+          </Button>
+        )}
+        {current === undefined || shown === null || shown.later === null || sort.show === 'menu' ? null : (
           <Button
             data-deck-later-button=""
             disabled={busy}
@@ -426,7 +438,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
               ? null
               : { id: shownNow.current.id, version: shownNow.current.version }
           }
-          disabled={busy || fresh}
+          disabled={busy || fresh || !swipes}
           key={current}
           onCommit={act}
           onRefuse={() => setNotice(ONLY_SKIP)}

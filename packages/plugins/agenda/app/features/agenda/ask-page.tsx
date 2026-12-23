@@ -286,6 +286,8 @@ export function AskPage({
   /** When a Later with no other word comes back: this device's own choice (Settings), the same as in the deck. */
   const sorting = useSortPreferences();
   const usualLater = (now: Date): Date => laterUntil(sorting.later, now);
+  /** In a deck whose owner chose the menu: the page's clock and "…" put the item off through the deck. */
+  const inMenu = deck?.laterAt !== undefined && sorting.show === 'menu';
   /** Set the moment a press starts, so a second press in the same frame (before the page redraws) sends nothing. */
   const giving = useRef(false);
   /** A Later (or its Change or Undo) is on its way: a second press in the same frame is nothing. */
@@ -541,7 +543,13 @@ export function AskPage({
         disabled={!sendable || later?.busy === true}
         laterAt={usualLater}
         onCopyLink={copyLink}
-        onLater={canLater && deck === undefined ? at => void snooze(at, later) : undefined}
+        onLater={
+          canLater && deck === undefined
+            ? at => void snooze(at, later)
+            : canLater && inMenu
+              ? at => deck?.laterAt?.(at)
+              : undefined
+        }
         onNotNeeded={
           putOff && (!agenda || readyRound !== undefined) && sendable ? () => setSureOf(shown.version) : undefined
         }
@@ -599,7 +607,8 @@ export function AskPage({
           onCancel={() => setOwn(false)}
           onPick={at => {
             setOwn(false);
-            void snooze(at, later);
+            if (inMenu) deck?.laterAt?.(at);
+            else void snooze(at, later);
           }}
         />
       ) : null}

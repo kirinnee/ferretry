@@ -266,6 +266,66 @@ describe('the deck', () => {
     }
   });
 
+  it('show = swipe: arrows work, the Later button stays, and there is no Skip button', async () => {
+    const restore = wide();
+    try {
+      sortPreferencesStore().set({ show: 'swipe' });
+      const table = worldOf(choice(1), choice(2));
+      const root = await open(table);
+      expect(root.querySelector('[data-deck-skip-button]')).toBeNull();
+      expect(root.querySelector('[data-deck-later-button]')).not.toBeNull();
+      await key(root, 'ArrowLeft');
+      expect(count(root)).toBe('2 of 2');
+    } finally {
+      restore();
+    }
+  });
+
+  it('show = menu: no swiping, no bar Later; Later is in the card\u2019s "\u2026" and goes through the deck', async () => {
+    const restore = wide();
+    try {
+      sortPreferencesStore().set({ show: 'menu' });
+      const table = worldOf(choice(1), choice(2));
+      const root = await open(table);
+      await key(root, 'ArrowLeft');
+      await key(root, 'ArrowRight');
+      expect(count(root)).toBe('1 of 2');
+      expect(posts(table)).toHaveLength(0);
+      expect(root.querySelector('[data-deck-later-button]')).toBeNull();
+      expect(root.querySelector('[data-deck-skip-button]')).toBeNull();
+      await click(root, '[data-ask-more]');
+      await click(document.body, { text: 'Later: 1 hour' });
+      await spin();
+      expect(actions(table)).toEqual(['snooze']);
+      expect(count(root)).toBe('2 of 2');
+      expect(root.querySelector('[data-deck-later]')).not.toBeNull();
+    } finally {
+      restore();
+    }
+  });
+
+  it('show = buttons: no swiping; a Skip and a Later button stand in the bar', async () => {
+    const restore = wide();
+    try {
+      sortPreferencesStore().set({ show: 'buttons' });
+      const table = worldOf(choice(1), choice(2));
+      const root = await open(table);
+      await key(root, 'ArrowRight');
+      expect(count(root)).toBe('1 of 2');
+      expect(posts(table)).toHaveLength(0);
+      await click(root, '[data-deck-skip-button]');
+      await settle();
+      expect(count(root)).toBe('2 of 2');
+      expect(posts(table)).toHaveLength(0);
+      await click(root, '[data-deck-later-button]');
+      await spin();
+      expect(actions(table)).toEqual(['snooze']);
+      expect(root.querySelector('[data-deck-later]')).not.toBeNull();
+    } finally {
+      restore();
+    }
+  });
+
   it('the device settings decide the swipes: ← does nothing and → is Skip when so set', async () => {
     const restore = wide();
     try {
