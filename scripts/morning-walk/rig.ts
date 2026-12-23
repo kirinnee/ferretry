@@ -748,6 +748,13 @@ export async function startRig(options: RigOptions): Promise<Rig> {
           }
           copyFileSync(join(newDir, `fyd-${suffix}`), `${fydBin}.new`);
           log(`new build taken from ${newDir}`);
+          // the app of that build (built beside its binaries) goes live on the site, release 2, same key: an open page finds it by itself
+          const newDist = join(dirname(newDir), 'dist');
+          if (existsSync(join(newDist, 'index.html')) && !process.argv.includes('--swap-no-app')) {
+            const next = await buildSite('off', newDist, { key: site.key, sequence: 2, commit: 'b4d0002' });
+            plain.replace(next.files);
+            log(`app swapped on the site: release 2 of ${next.files.size} files from ${newDist}`);
+          }
         } else copyFileSync(fydBin, `${fydBin}.new`);
         chmodSync(`${fydBin}.new`, 0o755);
         try {

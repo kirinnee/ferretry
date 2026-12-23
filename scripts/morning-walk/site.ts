@@ -33,6 +33,7 @@ const COMPRESSIBLE = new Set(['html', 'js', 'mjs', 'css', 'json', 'webmanifest',
 const extensionOf = (path: string): string => path.slice(path.lastIndexOf('.') + 1).toLowerCase();
 
 export interface BuiltSite {
+  readonly key: Awaited<ReturnType<typeof releaseKey>>;
   /** Every file the signed release lists plus the worker and the list itself, path → bytes. */
   readonly files: ReadonlyMap<string, Uint8Array>;
   /** The total bytes of the files the browser downloads on a first visit is not known here; this is the release's size. */
@@ -42,7 +43,11 @@ export interface BuiltSite {
 }
 
 /** `vite build` of the app into `<work>/dist` (or the folder `FY_BAD_NETWORK_DIST` names), signed as release 1. */
-export const buildSite = async (relayDirectory = 'off', cacheDir?: string): Promise<BuiltSite> => {
+export const buildSite = async (
+  relayDirectory = 'off',
+  cacheDir?: string,
+  again?: { readonly key: Awaited<ReturnType<typeof releaseKey>>; readonly sequence: number; readonly commit: string },
+): Promise<BuiltSite> => {
   const work = await mkdtemp(join(tmpdir(), 'fy-bad-network-'));
   // A finished build for this sha is reused (cacheDir/index.html); otherwise it is built into cacheDir so the next run reuses it.
   let dist =
@@ -70,17 +75,17 @@ export const buildSite = async (relayDirectory = 'off', cacheDir?: string): Prom
     if (['release-manifest.json', 'release-manifest.sig', 'sw.verified.js'].includes(path)) continue;
     source.set(path, new Uint8Array(await readFile(join(dist, path))));
   }
-  const key = await releaseKey(work, 'trusted');
+  const key = again?.key ?? (await releaseKey(work, 'trusted'));
   const files = await signedRelease({
     directory: work,
     name: 'site',
     files: source,
-    identity: { commit: 'b4d0001', sequence: 1 },
+    identity: { commit: again?.commit ?? 'b4d0001', sequence: again?.sequence ?? 1 },
     key,
   });
   let releaseBytes = 0;
   for (const bytes of files.values()) releaseBytes += bytes.length;
-  return { files, releaseBytes, work };
+  return { files, releaseBytes, work, key };
 };
 
 /** The app's `_redirects`, as Pages applies them to a request no file answers. */
@@ -101,7 +106,8 @@ export interface SiteHit {
 }
 
 /** Serves `files` on a loopback ephemeral port; the origin a shaper puts a link in front of. */
-export const serveSite = (files: ReadonlyMap<string, Uint8Array>) => {
+export const serveSite = (first: ReadonlyMap<string, Uint8Array>) => {
+  let files = first;
   const zipped = new Map<string, Uint8Array>();
   const hits: SiteHit[] = [];
   const server = Bun.serve({
@@ -146,6 +152,11 @@ export const serveSite = (files: ReadonlyMap<string, Uint8Array>) => {
   return {
     port: server.port as number,
     hits: (): readonly SiteHit[] => [...hits],
+    /** The app's next release replaces the served files under every open page (an update on the site). */
+    replace: (next: ReadonlyMap<string, Uint8Array>): void => {
+      files = next;
+      zipped.clear();
+    },
     resetHits: (): void => {
       hits.length = 0;
     },
