@@ -128,6 +128,57 @@ describe('when an answer left', () => {
     expect(ids(store)).toEqual(['A1']);
   });
 
+  it('a reader that needs an answer of now joins a read that left late enough, and follows an older one with one more', async () => {
+    const world = askWorld({ '': page([row(1)]) });
+    let clock = 1_000;
+    const store = new AskStore(() => clock);
+    const { client, gates } = gated(world);
+    void store.read(D, client, AGENDA_QUERY);
+    await settle();
+    const joined = store.read(D, client, AGENDA_QUERY, 1_000);
+    clock = 5_000;
+    // Also from a listener, at the very moment the older answer lands: that is when a page asks.
+    let asked = false;
+    store.subscribe(() => {
+      if (asked || store.list(D, AGENDA_QUERY).readAt !== 1_000) return;
+      asked = true;
+      void store.read(D, client, AGENDA_QUERY, 4_000);
+    });
+    const follows = store.read(D, client, AGENDA_QUERY, 4_000);
+    await settle();
+    expect(gates).toHaveLength(1);
+    gates[0]?.();
+    await joined;
+    await settle();
+    expect(asked).toBe(true);
+    expect(gates).toHaveLength(2);
+    gates[1]?.();
+    await follows;
+    await settle();
+    expect(gates).toHaveLength(2);
+    expect(store.list(D, AGENDA_QUERY)).toMatchObject({ readAt: 5_000, reading: false, failed: false });
+  });
+
+  it('a change heard while only the device’s own copy is drawn is not lost', async () => {
+    const world = askWorld({ '': page([row(1)]) });
+    await new AskStore().read(D, world.client(), AGENDA_QUERY);
+    const store = new AskStore();
+    const { client, gates } = gated(world);
+    store.retain(D, AGENDA_QUERY);
+    void store.read(D, client, AGENDA_QUERY);
+    await settle();
+    expect(store.list(D, AGENDA_QUERY).held).toBe(true);
+    // It does not hold up the other lists of the machine.
+    await store.refresh(D, client);
+    expect(gates).toHaveLength(1);
+    gates[0]?.();
+    await settle();
+    expect(gates).toHaveLength(2);
+    gates[1]?.();
+    await settle();
+    expect(store.list(D, AGENDA_QUERY)).toMatchObject({ held: false, reading: false });
+  });
+
   it('an older read that lands after a newer one changes nothing, whether it answered or failed', async () => {
     const world = askWorld({ '': page([row(1)]) });
     let clock = 1_000;

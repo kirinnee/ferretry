@@ -113,7 +113,9 @@ lines may stay on an old answer, the all-clear may not.
 - A read that failed, also after a good one, is `{ failed, drawn }` until a good read comes (Agenda's ask list, each Asks request kind).
 - An answer counts from when its read LEFT, never from when it answered (`isOfNow`, `useAnswersSince`): what was on its way while something
   changed may say what was so before. A visit or a tab shown again accepts what left at most 10 s earlier, because changes were still
-  heard meanwhile. A link that was down accepts nothing from before it came back, however short the gap: nobody heard what changed in it.
+  heard meanwhile. A link that was down accepts nothing from before it came back, however short the gap: nobody heard what
+  changed in it. A link that takes more than 2 s to come up on opening counts the same; a quicker one keeps the reads of the opening, so what
+  changes in those 2 s can be missed until the next change.
 - An older answer keeps its lines, the head hears "reading", and the place reads again. A read that was already out through the gap is
   followed by one more, and of two reads that are out only the newer one counts.
 - "N more things wait for you" (Asks, Agenda off) is drawn only once every request kind and every other place has answered (or failed),

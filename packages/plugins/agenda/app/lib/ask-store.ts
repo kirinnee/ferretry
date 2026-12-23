@@ -81,6 +81,8 @@ export class AskStore {
   readonly #lists = new Map<string, AskList>();
   readonly #listeners = new Set<() => void>();
   readonly #inFlight = new Map<string, Promise<void>>();
+  /** When the first-page read of each list that is out was sent. */
+  readonly #sentAt = new Map<string, number>();
   readonly #generations = new Map<DaemonId, number>();
   readonly #peeked = new Set<string>();
   /** How many pages each list holds, and the query of each: what a refresh re-reads. */
@@ -124,18 +126,23 @@ export class AskStore {
 
   /**
    * Reads the first page: the held one is looked for once, drawn, then ONE live request replaces it. Once at a time per
-   * list: a second call joins the first.
+   * list: a second call joins the first, unless that one was sent before `since` (epoch ms): then one more follows it.
    */
-  read(daemon: DaemonId, client: AgendaCall, query: AskQuery): Promise<void> {
+  read(daemon: DaemonId, client: AgendaCall, query: AskQuery, since?: number): Promise<void> {
     const key = keyOf(daemon, query);
     const existing = this.#inFlight.get(key);
-    if (existing !== undefined) return existing;
+    if (existing !== undefined) {
+      const sent = this.#sentAt.get(key);
+      if (since === undefined || (sent !== undefined && sent >= since)) return existing;
+      return existing.then(() => this.read(daemon, client, query));
+    }
     const generation = this.#generations.get(daemon) ?? 0;
     this.#usedAt.set(key, this.now());
     this.#queries.set(key, { daemon, query });
     this.#paint(daemon, client, query, generation);
     this.#set(key, { ...this.list(daemon, query), reading: true });
     const leftAt = this.now();
+    this.#sentAt.set(key, leftAt);
     const promise = readAskPage(client, query)
       .then(
         async ({ page, unchanged }) => {
@@ -165,7 +172,9 @@ export class AskStore {
         },
       )
       .finally(() => {
-        if (this.#inFlight.get(key) === promise) this.#inFlight.delete(key);
+        if (this.#inFlight.get(key) !== promise) return;
+        this.#inFlight.delete(key);
+        this.#sentAt.delete(key);
       });
     this.#inFlight.set(key, promise);
     return promise;
@@ -204,12 +213,15 @@ export class AskStore {
     await Promise.all(
       known.map(async ([key, { query }]) => {
         const before = this.#lists.get(key);
-        if (before === undefined || before.held) return;
-        // A list that never answered (its first read failed) and that somebody shows is read as a first read: nothing else would,
+        if (before === undefined) return;
+        // A list that never answered (its first read is out or failed; the device's own copy may be drawn) and that somebody shows is read as a first read: nothing else would,
         // and "could not check" would stay for good after the computer came back.
-        if (before.next === undefined) {
-          if (told) await this.#inFlight.get(key);
-          if (this.#retained.has(key)) await this.read(daemon, client, query).catch(() => undefined);
+        if (before.held || before.next === undefined) {
+          if (!this.#retained.has(key)) return;
+          const out = told ? this.#inFlight.get(key) : undefined;
+          const read = (out ?? Promise.resolve()).then(() => this.read(daemon, client, query)).catch(() => undefined);
+          // With the device's copy drawn the other lists do not wait for this one: its first read may hang.
+          if (!before.held) await read;
           return;
         }
         const leftAt = this.now();

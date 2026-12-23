@@ -41,15 +41,15 @@ function HomeNeeds({ runtime }: { readonly runtime: AgendaRuntime }) {
   );
   const names = useSyncExternalStore(held.subscribe, held.getSnapshot, held.getSnapshot);
   // The store outlives the page: what it kept from an earlier visit is not "now". An answer of now (`useAnswersSince`) counts; an older
-  // one is read again first, and the page hears "reading" with the lines until it is in. `read` joins a read that is already out: when
-  // that one turns out to have left too early, its answer moves `readAt` and one more is made.
+  // one is read again first, and the page hears "reading" with the lines until it is in. A read that is already out is joined only when
+  // it left late enough; otherwise one more follows it.
   const since = useAnswersSince();
-  const { readAt } = list;
-  const fresh = isOfNow(readAt, since);
+  const fresh = isOfNow(list.readAt, since);
   useEffect(() => store.retain(daemon, ME_QUERY), [store, daemon]);
   useEffect(() => {
-    if (!isOfNow(readAt, since)) void store.read(daemon, client, ME_QUERY).catch(() => undefined);
-  }, [store, daemon, client, readAt, since]);
+    if (!isOfNow(store.list(daemon, ME_QUERY).readAt, since))
+      void store.read(daemon, client, ME_QUERY, since).catch(() => undefined);
+  }, [store, daemon, client, since]);
   const home = daemonHomeHref(runtime.connection.daemonId);
   // Logins draws its own line for a login that needs signing in, when its panel is on this page and can run on this machine.
   const loginsDraws = useSlotPanelUsable(daemon, 'home.needs', 'logins', 'signed-out');

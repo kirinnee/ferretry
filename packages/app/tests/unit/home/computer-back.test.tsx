@@ -73,6 +73,23 @@ describe('useComputerBack', () => {
     await view.unmount();
   });
 
+  test('a feed that takes long to come live for the first time left a gap like any other: back only now', async () => {
+    const clock = { at: 1_000 };
+    const quick = harness(false, clock);
+    const first = await mount(<quick.Place />);
+    clock.at = 3_000;
+    await quick.setOnline(true);
+    expect(quick.heard).toEqual([1_000]);
+    await first.unmount();
+    clock.at = 1_000;
+    const late = harness(false, clock);
+    const second = await mount(<late.Place />);
+    clock.at = 3_001;
+    await late.setOnline(true);
+    expect(late.heard).toEqual([3_001]);
+    await second.unmount();
+  });
+
   test('outside a computer’s view it never fires', async () => {
     const heard: number[] = [];
     function Alone() {

@@ -10,11 +10,15 @@
 import { useEffect, useRef } from 'react';
 import { useViewPlace } from '../shell/view-place.tsx';
 
+/** How long the feed may take to come live for the first time and the reads of the opening still count: what changes in it is missed. */
+const OPENING_MS = 2_000;
+
 /**
  * Calls `again(before)` once each time this computer's feed turns live after being down: what was read before `before` may have
  * missed a change. After a drop that is the moment it is BACK, because a read that got through during the gap still heard nothing
  * of what came after it. For a place drawn while the computer was still connecting it is when the place was drawn, so a normal
- * opening costs no second read. Outside a per-daemon view it never fires.
+ * opening costs no second read; but a feed that took longer than a moment (`OPENING_MS`) to come live left the same gap, and counts as
+ * back only now. Outside a per-daemon view it never fires.
  */
 export function useComputerBack(again: (before: number) => void, now: () => number = Date.now): void {
   const online = useViewPlace()?.online ?? true;
@@ -31,7 +35,9 @@ export function useComputerBack(again: (before: number) => void, now: () => numb
       return;
     }
     wasOnline.current = true;
-    const before = dropped.current ? clock.current() : drawnDown.current;
+    const at = clock.current();
+    const drawn = drawnDown.current;
+    const before = dropped.current || (drawn !== undefined && at - drawn > OPENING_MS) ? at : drawn;
     dropped.current = false;
     drawnDown.current = undefined;
     if (before !== undefined) latest.current(before);
