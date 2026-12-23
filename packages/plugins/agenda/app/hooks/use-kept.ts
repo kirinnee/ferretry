@@ -14,16 +14,6 @@ const keptOf = (owner: object): Map<string, string> => {
   return held;
 };
 
-/** Writes a kept text from outside its page (the deck puts words back for a card that is not drawn right now). */
-export const keepText = (owner: object, key: string, words: string): void => {
-  const kept = keptOf(owner);
-  if (words === '') kept.delete(key);
-  else kept.set(key, words);
-};
-
-/** What is kept under `key` right now (the deck puts words back and reads them again in its tests). */
-export const peekText = (owner: object, key: string): string => keptOf(owner).get(key) ?? '';
-
 /** A text kept under `key`; empty when nothing is. */
 export function useKept<T extends string>(
   owner: object,
