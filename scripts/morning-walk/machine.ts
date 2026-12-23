@@ -3,6 +3,7 @@
  *   bun scripts/morning-walk/machine.ts [--only S1,S2] [--out <dir>]
  * Claude is a STAND-IN (scripts/morning-walk/standin.ts): every result says so.
  */
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Glob } from 'bun';
@@ -1534,6 +1535,11 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           { env: { ...process.env, GO: '1' }, timeout: 700_000 },
         );
         void script;
+        rig.log(
+          `seven-runtimes.sh executed: sha256 ${createHash('sha256')
+            .update(readFileSync(join(import.meta.dir, 'seven-runtimes.sh')))
+            .digest('hex')}`,
+        );
         const text = ran.stdout.toString() + ran.stderr.toString();
         for (const line of text.split('\n').filter(Boolean)) rig.log(`seven-runtimes: ${line.slice(0, 260)}`);
         api.check(ran.exitCode === 1, `exit code is 1 because one row is NO (got ${ran.exitCode})`);
