@@ -18,6 +18,7 @@ import {
   heldAskKey,
   type OwnerChoice,
 } from '../../../contract/index.ts';
+import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 
 type TripStage = 'stalled' | 'failed';
 
@@ -37,8 +38,7 @@ export type OfferedChoice = (typeof OFFERED_CHOICES)[number];
 export const CHOICE_WORDS: Readonly<Record<OwnerChoice, { readonly label: string; readonly description: string }>> = {
   'more-rounds': {
     label: 'More rounds',
-    description:
-      'The task goes back to work; the lead then starts the rounds again with a fresh count (`fy round start`).',
+    description: 'The task goes back to work; the lead then starts the rounds again with a fresh count.',
   },
   split: {
     label: 'Split it',
@@ -46,8 +46,7 @@ export const CHOICE_WORDS: Readonly<Record<OwnerChoice, { readonly label: string
   },
   'change-spec': {
     label: 'New spec',
-    description:
-      'The approach or the goals are wrong: the task is parked, and the lead writes a new spec (`fy task supersede`).',
+    description: 'The approach or the goals are wrong: the task is parked, and the lead writes a new spec.',
   },
   drop: {
     label: 'Drop it',
@@ -97,8 +96,8 @@ export const tripAsk = (input: {
   task: input.task,
   key: heldAskKey(input.task, input.generation, input.round),
   title: `${input.task} stopped ${stoppedWhen(input.round)}`,
-  why: `${input.outcome.text} The loop does not go on by itself: it needs your choice. Use the buttons on the item (More rounds, New spec, Drop it), or type \`fy task stage ${input.task} work\` for more rounds.`,
-  context: `Reasons: ${input.outcome.reasons.join(', ')}. ${input.board.moved ? `The task is ${input.outcome.stage}.` : `The Board did not move the task to ${input.outcome.stage}: ${input.board.reason ?? 'the Board said no'}.`} Read the rounds with \`fy round show ${input.task}\`.`,
+  why: `${input.outcome.text} The loop does not go on by itself: it needs your choice. Use the buttons on the item (More rounds, New spec, Drop it), or type \`${SHOWN_COMMANDS.taskStageWork(input.task)}\` for more rounds, or \`${SHOWN_COMMANDS.taskDrop(input.task)}\` to drop it.`,
+  context: `Reasons: ${input.outcome.reasons.join(', ')}. ${input.board.moved ? `The task is ${input.outcome.stage}.` : `The Board did not move the task to ${input.outcome.stage}: ${input.board.reason ?? 'the Board said no'}.`} Read the rounds with \`${SHOWN_COMMANDS.roundShow(input.task)}\`.`,
   options: input.choices
     .filter((choice): choice is OfferedChoice => (OFFERED_CHOICES as readonly string[]).includes(choice))
     .map(choice => ({ choice, ...CHOICE_WORDS[choice] })),

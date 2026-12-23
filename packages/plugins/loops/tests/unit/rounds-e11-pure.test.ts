@@ -267,16 +267,27 @@ describe('adapters', () => {
     const cards = new Map<string, unknown>([
       [
         'F12',
-        { work: { stage: 'stalled', ownerHold: { ask: 'loops.trip:F12:g1:3', words: 'Same needs stayed open.' } } },
+        {
+          work: { stage: 'stalled', ownerHold: { ask: 'loops.trip:F12:g1:3', words: 'Same needs stayed open.' } },
+          history: [{ type: 'staged', to: 'stalled', reason: 'rounds: same needs' }],
+        },
       ],
-      ['F13', { work: { stage: 'work' } }],
+      [
+        'F13',
+        { work: { stage: 'work' }, history: [{ type: 'staged', to: 'work', reason: 'more rounds: only the login' }] },
+      ],
     ]);
     const board = boardAdapter(() => ({ card: async (task: string) => cards.get(task) }) as never);
     expect(await board.hold('F12')).toEqual({
       stage: 'stalled',
       hold: { ask: 'loops.trip:F12:g1:3', words: 'Same needs stayed open.' },
+      lastReason: 'rounds: same needs',
     });
-    expect(await board.hold('F13')).toEqual({ stage: 'work', hold: undefined });
+    expect(await board.hold('F13')).toEqual({
+      stage: 'work',
+      hold: undefined,
+      lastReason: 'more rounds: only the login',
+    });
     expect(await board.hold('F99')).toBeUndefined();
     await expect(boardAdapter(() => undefined).hold('F12')).rejects.toThrow('not running');
   });

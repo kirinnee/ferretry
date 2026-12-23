@@ -3,6 +3,7 @@
  * live state, and these words are what an app without the card (or with Loops blocked) shows. They say what is asked and the commands
  * to type; the title goes on a lock screen, so it never holds a command or any text a ferret wrote.
  */
+import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import { stoppedWhen } from '../rounds/breaker.ts';
 
 export interface WatchItemFacts {
@@ -14,7 +15,7 @@ export interface WatchItemFacts {
 export const watchItemTitle = (task: string): string => `${task}: a watch waits for your approval`;
 
 export const watchItemWhy = (facts: WatchItemFacts): string =>
-  `A ferret asks to run a check on this machine as ${facts.lead}. Nothing runs until you approve it. Use the buttons on the item. Without them, type \`fy watch show ${facts.task}\`, read the command, then \`fy watch approve ${facts.task} --digest ${facts.digest}\`; or \`fy watch stop ${facts.task}\` to refuse.`;
+  `A ferret asks to run a check on this machine as ${facts.lead}. Nothing runs until you approve it. Use the buttons on the item. Without them, type \`${SHOWN_COMMANDS.watchShow(facts.task)}\`, read the command, then \`${SHOWN_COMMANDS.watchApprove(facts.task, facts.digest)}\`; or \`${SHOWN_COMMANDS.watchStop(facts.task)}\` to refuse.`;
 
 export interface HeldItemFacts {
   readonly task: string;
@@ -26,35 +27,53 @@ export interface HeldItemFacts {
 export const heldItemTitle = (facts: HeldItemFacts): string => `${facts.task} stopped ${stoppedWhen(facts.round)}`;
 
 export const heldItemWhy = (facts: HeldItemFacts): string =>
-  `${facts.words} The loop does not go on by itself: it needs your choice. Use the buttons on the item: More rounds, New spec or Drop it. Without them, type \`fy task stage ${facts.task} work\` for more rounds, or \`fy task drop ${facts.task} --reason "<why>"\` to drop it. Read the rounds with \`fy round show ${facts.task}\`.`;
+  `${facts.words} The loop does not go on by itself: it needs your choice. Use the buttons on the item: More rounds, New spec or Drop it. Without them, type \`${SHOWN_COMMANDS.taskStageWork(facts.task)}\` for more rounds, or \`${SHOWN_COMMANDS.taskDrop(facts.task)}\` to drop it. Read the rounds with \`${SHOWN_COMMANDS.roundShow(facts.task)}\`.`;
 
 /** What a lead is told when its watch's item closes, by how it ended. */
 export const watchClosedWords = (task: string, how: 'approved' | 'withdrawn' | 'superseded'): string =>
   how === 'approved'
-    ? `${task}: the owner approved your watch; it runs now.`
+    ? `${task}: your watch is approved by the owner and runs now.`
     : how === 'withdrawn'
       ? `${task}: your watch is stopped (the owner rejected it, or it ended); nothing runs.`
-      : `${task}: your watch changed (another command, lead or folder, or a new start) and needs a new approval; the owner is asked again.`;
+      : `${task}: your watch changed (another command, lead or folder, or a new start) and needs a new approval: the owner is asked on his agenda.`;
 
-/** His words in the reason a hold answer wrote (`more rounds: <words>`, `new spec`, `drop: <words>`); a typed drop keeps its whole reason. */
-const wordsOf = (reason: string | undefined, stage: string | undefined): string | undefined => {
-  if (reason === undefined) return undefined;
+/** Who wrote the newest stage move or drop of the task: a person, a ferret by name, or the daemon. */
+export type MovedBy =
+  | { readonly kind: 'owner' }
+  | { readonly kind: 'ferret'; readonly name: string }
+  | { readonly kind: 'daemon' };
+
+/** The words in a reason: after the label an owner's button wrote (`more rounds: <words>`), or the whole typed reason. */
+const wordsOf = (reason: string | undefined): string | undefined => {
+  if (reason === undefined || reason.trim() === '') return undefined;
   const labelled = /^(?:more rounds|new spec|drop)(?:: ([\s\S]*))?$/u.exec(reason);
-  if (labelled !== null) return labelled[1];
-  return stage === 'dropped' ? reason : undefined;
+  return labelled === null ? reason : labelled[1]?.trim() === '' ? undefined : labelled[1];
 };
 
-const hisWords = (words: string | undefined): string =>
-  words === undefined ? 'He wrote no words.' : `His words: “${words}”.`;
-
-/** What a lead is told when the item of its stopped loop closes, by where the task stands now; `undefined` says nothing. */
-export const heldClosedWords = (task: string, stage: string | undefined, reason?: string): string | undefined => {
-  const his = hisWords(wordsOf(reason, stage));
+/** What a lead is told when the item of its stopped loop closes, by where the task stands now and WHO moved it; `undefined` says nothing. */
+export const heldClosedWords = (
+  task: string,
+  stage: string | undefined,
+  reason?: string,
+  by?: MovedBy,
+): string | undefined => {
+  const person = by?.kind === 'owner';
+  const who =
+    by === undefined ? 'someone' : by.kind === 'owner' ? 'the owner' : by.kind === 'ferret' ? by.name : 'the daemon';
+  const text = wordsOf(reason);
+  // His words only for a person's own act; a ferret's reason is given as that ferret's.
+  const tail = person
+    ? text === undefined
+      ? 'He wrote no words.'
+      : `His words: “${text}”.`
+    : text === undefined
+      ? 'No reason was given.'
+      : `${who}'s reason: “${text}”.`;
   if (stage === 'work')
-    return `${task}: the owner chose More rounds; the task is back at work. ${his} Run \`fy round start ${task}\` when you are ready.`;
+    return `${task}: ${person ? 'the owner chose More rounds' : `${who} moved the task back to work`}; the task is back at work. ${tail} Start the rounds again with \`${SHOWN_COMMANDS.roundStart(task)}\`.`;
   if (stage === 'parked')
-    return `${task}: the owner chose New spec; the task is parked. ${his} Write the new spec with \`fy task supersede ${task}\`.`;
-  if (stage === 'dropped') return `${task}: the owner dropped the task. ${his}`;
+    return `${task}: ${person ? 'the owner chose New spec' : `${who} parked the task`}; the task is parked. ${tail} Write the new spec with \`${SHOWN_COMMANDS.taskSupersede(task)}\`.`;
+  if (stage === 'dropped') return `${task}: ${person ? 'the owner' : who} dropped the task. ${tail}`;
   return undefined;
 };
 
