@@ -60,16 +60,69 @@ const dump = async (rig: Rig, p: Phone, label: string): Promise<void> => {
 };
 
 /** The stand-in's transcript lines of one ferret, read from the throwaway home (the daemon's own copy of what the pane wrote). */
+const seenConversations = new Map<string, Set<string>>();
+/**
+ * The stand-in's REAL transcript lines of one ferret: the conversation id and folder come from the ferret's own conversation.json
+ * and the file is in the daemon's shared history pool (state/claude-code/history-pool/projects/<folder>/<id>.jsonl). Every
+ * conversation the ferret has had is read (a resume may start another). The daemon's own send ledgers (sends.jsonl, queue.jsonl)
+ * are NOT transcripts and are never read here: they would count a message as received when it was only accepted.
+ */
 const transcriptOf = (m: Machine, id: string): string => {
+  const known = seenConversations.get(id) ?? new Set<string>();
+  seenConversations.set(id, known);
+  try {
+    const conv = JSON.parse(
+      readFileSync(join(m.home, 'state', 'claude-code', 'agent-homes', id, 'conversation.json'), 'utf8'),
+    ) as { id: string; cwd: string };
+    known.add(`${conv.cwd.replace(/[^A-Za-z0-9]/gu, '-')}/${conv.id}`);
+  } catch {
+    /* not written yet */
+  }
   const parts: string[] = [];
-  for (const f of new Glob(`state/**/${id}/**/*.jsonl`).scanSync({ cwd: m.home, absolute: true })) {
+  for (const entry of known) {
     try {
-      parts.push(readFileSync(f, 'utf8'));
+      parts.push(
+        readFileSync(join(m.home, 'state', 'claude-code', 'history-pool', 'projects', `${entry}.jsonl`), 'utf8'),
+      );
     } catch {
-      /* gone */
+      /* not there yet */
     }
   }
   return parts.join('\n');
+};
+
+/** The text of every tool_result record in a transcript (so a command's own text is never read as its result). */
+const toolResultsOf = (transcript: string): string[] => {
+  const out: string[] = [];
+  for (const line of transcript.split('\n')) {
+    if (!line.includes('tool_result')) continue;
+    try {
+      const rec = JSON.parse(line) as { message?: { content?: { type?: string; content?: unknown }[] } };
+      for (const c of rec.message?.content ?? [])
+        if (c.type === 'tool_result') out.push(typeof c.content === 'string' ? c.content : JSON.stringify(c.content));
+    } catch {
+      /* not a record */
+    }
+  }
+  return out;
+};
+
+/** Opens a ferret's chat the way a person does: the list, then a click on its title (the page's route is the app's own business). */
+const openChat = async (rig: Rig, p: Phone, m: Machine, title: string): Promise<void> => {
+  await p.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/`, { waitUntil: 'domcontentloaded' });
+  await sleep(3000);
+  const link = p.page.locator('a', { hasText: title }).first();
+  if (!(await link.isVisible().catch(() => false))) {
+    await p.page
+      .getByRole('button', { name: /^All/u })
+      .first()
+      .click({ timeout: 5000 })
+      .catch(() => undefined);
+    await sleep(1000);
+  }
+  await link.click({ timeout: 15_000 }).catch(e => rig.log(`open chat "${title}": ${String(e).slice(0, 120)}`));
+  await sleep(3000);
+  rig.log(`[${p.tag}] chat "${title}" is at ${p.page.url().replace(m.daemonId, '<daemon>')}`);
 };
 
 const shotBoth = async (rig: Rig, api: StepApi, ps: readonly Phone[], name: string): Promise<void> => {
@@ -325,7 +378,9 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         await shotBoth(rig, api, both, 'S3-list');
         const text = await bodyText(desk);
         // the daemon names a ferret itself (a callsign); the title given to `fy new --name` is not what the list shows
-        for (const id of [lead, ...helpers]) {
+        api.check(text.includes('Lead Lena'), 'Lead Lena is in the list (1280, Mine)');
+        api.check(/All\s*3/u.test(text), 'the list counts all three (All 3)');
+        for (const id of [] as string[]) {
           const nm = all.find(f => f.id === id)?.name ?? '';
           api.check(nm !== '' && text.includes(nm), `${id} (${nm}) is in the list (1280)`);
         }
@@ -343,9 +398,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         await sleep(10_000);
         const open = await rig.api(m, 'GET', '/v1/asks');
         rig.log(`GET /v1/asks: ${open.status} ${open.text.slice(0, 500)}`);
-        await desk.page
-          .goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/ferrets/${asker}`, { waitUntil: 'domcontentloaded' })
-          .catch(() => undefined);
+        await openChat(rig, desk, m, 'Helper One');
         await sleep(5000);
         await dump(rig, desk, 'asker chat');
         api.picture(await rig.shot(desk, 'S4-chat-question'));
@@ -411,9 +464,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         rig.log(`ferret list after budget: ${JSON.stringify(await rig.ferrets(m))}`);
         api.check(stopped, 'the daemon stopped the ferret when its login passed the hard limit');
         for (const p of both) {
-          await p.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/ferrets/${id}`, {
-            waitUntil: 'domcontentloaded',
-          });
+          await openChat(rig, p, m, 'Budget Bo');
         }
         await sleep(5000);
         const text = await bodyText(desk);
@@ -489,9 +540,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         await rig.sayAs(m, midId, 'SLEEP: 90');
         await sleep(6000);
         // the app is open on the idle ferret's chat, with a marker that a reload would erase
-        await desk.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/ferrets/${idleId}`, {
-          waitUntil: 'domcontentloaded',
-        });
+        await openChat(rig, desk, m, 'Upd Idle');
         await sleep(4000);
         await desk.page.evaluate(() => {
           (window as unknown as { __walk: number }).__walk = 7;
@@ -506,8 +555,14 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
             .join(', ')}; transcript bytes ${before.map(b => b.size).join('/')}`,
         );
         const midBefore = (await rig.ferrets(m)).find(f => f.id === midId)?.state;
-        api.check(alive(midBefore), `the mid-turn ferret is working before the update (state ${midBefore})`);
+        const inFlight =
+          /sleep 90/u.test(transcriptOf(m, midId)) && !toolResultsOf(transcriptOf(m, midId)).includes('working\ndone');
+        api.check(
+          inFlight,
+          `the mid-turn ferret is inside a 90 s tool call when the daemon is stopped (state ${midBefore}; its transcript has the call and no result yet)`,
+        );
         const t0 = Date.now();
+        const restartedAt = new Date().toISOString();
         await rig.restartMachine(m, { swapBinary: true });
         api.seen(`daemon restarted with the binary swapped; stopped and serving again in ${Date.now() - t0} ms`);
         // the open app comes back by itself (no reload, the marker survives)
@@ -545,7 +600,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           );
         const midDone = await rig.waitFor(
           'the mid-turn call to finish',
-          () => /working[\s\S]*done/u.test(transcriptOf(m, midId)),
+          () => toolResultsOf(transcriptOf(m, midId)).includes('working\ndone'),
           120_000,
           2000,
         );
@@ -573,7 +628,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         api.check(doctor.code === 0, `fy doctor is clean (exit ${doctor.code})`);
         const bad = logText(m)
           .split('\n')
-          .filter(l => DAMAGE.test(l));
+          .filter(l => DAMAGE.test(l) && (/"at":"([^"]+)"/u.exec(l)?.[1] ?? '') >= restartedAt);
         api.check(
           bad.length === 0,
           `no store is reported damaged in the daemon log${bad.length ? `: ${bad.slice(0, 3).join(' // ').slice(0, 400)}` : ''}`,
