@@ -234,10 +234,20 @@ async function loadedPage(shared: Shared, cell: Cell, tag: string, withReply: bo
     tab.on('console', message => {
       if (message.text().startsWith('[voice-mode]')) writeLog(tag, { page: message.text() });
     });
+    tab.on('console', message => {
+      if (message.type() === 'error' || message.type() === 'warning') console.log(`AECCON|${message.type()}|${message.text().slice(0, 200)}`);
+    });
+    tab.on('pageerror', error => console.log(`AECCON|pageerror|${String(error).slice(0, 200)}`));
     await tab.goto(`http://127.0.0.1:${String(bridge.port)}/`);
     await tab.locator('[data-fake-composer]').waitFor({ state: 'visible' });
     await tab.locator('[data-voice-mode-start]').click();
-    await tab.locator('[data-voice-mode-controls]').waitFor({ state: 'visible', timeout: 180_000 });
+    await tab
+      .locator('[data-voice-mode-controls]')
+      .waitFor({ state: 'visible', timeout: 40_000 })
+      .catch(async (error: unknown) => {
+        console.log(`AECDIAG|${(await tab.evaluate(() => document.body.innerText).catch(() => '?')).replaceAll('\n', ' / ').slice(0, 500)}`);
+        throw error;
+      });
     // The stream is open and the microphone is carrying: let the listening settle before anything is said.
     await Bun.sleep(1_500);
     const opened = epoch();
@@ -265,8 +275,27 @@ async function loadedPage(shared: Shared, cell: Cell, tag: string, withReply: bo
     if (play !== undefined && clip !== undefined && cell.atS !== undefined) {
       // The person's first SOUND (not the clip's first sample) lands `atS` after the reply's first sound.
       const target = (replyAt ?? opened) + cell.atS * 1000;
+      const press = async (): Promise<number> => {
+        await tab.locator('[data-voice-mode-controls] button[aria-pressed]').first().click();
+        return (await tab.evaluate(() => (globalThis as unknown as { __pressed: number }).__pressed)) as number;
+      };
+      let unmute: Promise<number> | undefined;
+      if (cell.unmuteMs !== undefined) {
+        await tab.evaluate(() => {
+          document.addEventListener('click', event => { (globalThis as unknown as { __pressed: number }).__pressed = performance.timeOrigin + event.timeStamp; }, true);
+        });
+        await sleepUntil(target - 3_000 - cell.unmuteMs);
+        await press();
+        await sleepUntil(target - cell.unmuteMs - 25);
+        unmute = press();
+      }
       await sleepUntil(target - clip.onsetMs - 4);
       nominalAt = play().spawnedAt + clip.onsetMs;
+      if (unmute !== undefined) {
+        const pressedAt = await unmute;
+        const state = await tab.locator('[data-voice-mode-controls] button[aria-pressed]').first().getAttribute('aria-pressed');
+        console.log(`MUTECELL|${cell.id}|${tag}|the sound came ${Math.round(nominalAt - pressedAt)} ms after the press|muted now: ${state}`);
+      }
     }
     const endAt =
       nominalAt === undefined

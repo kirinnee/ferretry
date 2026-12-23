@@ -179,7 +179,7 @@ export const newNonce = (): string =>
  * The class the rig's browser opens its stream in: a page with no round trip yet is on a cold link, which is class A (the rig has no
  * Connections to measure one; `voice-6`'s phones are told theirs).
  */
-const RIG_CLASS: LinkClass = 'a';
+const RIG_CLASS: LinkClass = 'clean';
 
 /** Reads a downlink frame of the class: its snapshot and the Opus packets of its audio area. */
 export const snapshotOf = (frame: Uint8Array, linkClass: LinkClass = RIG_CLASS) => decodeDownlinkUnit(linkClass, frame);
