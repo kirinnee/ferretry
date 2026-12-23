@@ -102,7 +102,7 @@ export class LaneCache {
       this.#bytes -= old.bytes;
       this.#memos.delete(other);
     }
-    // A ferret's lane that is kept and its running lane do not both exist; bytes are counted for what is held.
+    // What does not fit even alone is not kept: the next look folds again.
     if (this.#bytes + memo.bytes > LANE_CACHE_LIMITS.bytes) return;
     this.#memos.set(ferret, memo);
     this.#bytes += memo.bytes;
