@@ -104,12 +104,12 @@ export function createCallBoard(voiceMode: VoiceModeStore): CallBoard {
     tell();
   };
   /** One read of the ferret's name; of several in flight only the newest lands, so an old answer never undoes a rename. */
-  const readName = async (ferretId: string, client: CallClient): Promise<void> => {
+  const readName = async (ferretId: string, client: CallClient, signal?: AbortSignal): Promise<void> => {
     if (client.call === undefined) return;
     const mine = (reads.get(ferretId) ?? 0) + 1;
     reads.set(ferretId, mine);
-    const facts = await readCallNameFacts({ call: client.call }, ferretId);
-    if (facts === undefined || reads.get(ferretId) !== mine) return;
+    const facts = await readCallNameFacts({ call: client.call }, ferretId, signal);
+    if (facts === undefined || signal?.aborted === true || reads.get(ferretId) !== mine) return;
     const name = callNameOf(ferretId, facts);
     if (names.get(ferretId) === name) return;
     names.set(ferretId, name);
@@ -168,13 +168,34 @@ export function createCallBoard(voiceMode: VoiceModeStore): CallBoard {
     reading: ferretId => readings.get(ferretId),
     name: ferretId => names.get(ferretId) ?? ferretId,
     followName: (ferretId, client) => {
-      void readName(ferretId, client);
+      // At most ONE read of this follower is out at a time: a tick or an event that comes while one is parked (a step-up
+      // wait) only asks for one more read after it, and ending the follow cancels whatever is out.
+      const stop = new AbortController();
+      let out = false;
+      let again = false;
+      const read = (): void => {
+        if (stop.signal.aborted) return;
+        if (out) {
+          again = true;
+          return;
+        }
+        out = true;
+        void readName(ferretId, client, stop.signal).finally(() => {
+          out = false;
+          if (again) {
+            again = false;
+            read();
+          }
+        });
+      };
+      read();
       const unsubscribe = client.subscribe?.(FerretsChanged, change => {
-        if (change.ferret === ferretId) void readName(ferretId, client);
+        if (change.ferret === ferretId) read();
       });
       // A name already known stays until a later read says otherwise; the poll is what mends a failed read.
-      const poll = setInterval(() => void readName(ferretId, client), NAME_POLL_MS);
+      const poll = setInterval(read, NAME_POLL_MS);
       return () => {
+        stop.abort();
         clearInterval(poll);
         unsubscribe?.();
       };

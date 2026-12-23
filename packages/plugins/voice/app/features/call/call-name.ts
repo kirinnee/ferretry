@@ -26,9 +26,18 @@ export const callNameOf = (ferretId: string, facts?: CallNameFacts): string =>
 export async function readCallNameFacts(
   client: Pick<VoicePluginClient, 'call'>,
   ferretId: string,
+  signal?: AbortSignal,
 ): Promise<CallNameFacts | undefined> {
   try {
-    const read = CallNameFacts.safeParse(await client.call('GET /v1/ferrets/:ferretId', { params: { ferretId } }));
+    // QUIET: the page reads this on its own (a seat, a poll), so a daemon asking for a passkey step-up answers with a refusal
+    // and never raises a prompt in the middle of something the person is doing. A signal ends a read the call no longer needs.
+    const read = CallNameFacts.safeParse(
+      await client.call('GET /v1/ferrets/:ferretId', {
+        params: { ferretId },
+        quiet: true,
+        ...(signal === undefined ? {} : { signal }),
+      }),
+    );
     return read.success ? read.data : undefined;
   } catch {
     return undefined;

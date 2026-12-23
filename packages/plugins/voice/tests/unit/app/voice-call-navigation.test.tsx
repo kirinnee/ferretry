@@ -79,9 +79,25 @@ const rig = () => {
   /** What the machine says of each ferret (`GET /v1/ferrets/:ferretId`); a ferret not listed is one it cannot read. */
   const ferrets = new Map<string, Record<string, unknown>>();
   const changes = new Set<(change: { ferret: string; generation: number }) => void>();
+  /** What the page asked for ferret reads: whether each was quiet, and the ones held open until their signal aborts. */
+  const nameReads = { quiet: [] as boolean[], hold: false, parked: 0, started: 0 };
   const client = {
-    call: async (route: string, request?: { params?: Record<string, string> }) => {
+    call: async (
+      route: string,
+      request?: { params?: Record<string, string>; quiet?: boolean; signal?: AbortSignal },
+    ) => {
       if (route === 'GET /v1/ferrets/:ferretId') {
+        nameReads.quiet.push(request?.quiet === true);
+        if (nameReads.hold) {
+          nameReads.parked += 1;
+          nameReads.started += 1;
+          await new Promise<never>((_resolve, reject) =>
+            request?.signal?.addEventListener('abort', () => {
+              nameReads.parked -= 1;
+              reject(new Error('aborted'));
+            }),
+          );
+        }
         const facts = ferrets.get(request?.params?.['ferretId'] ?? '');
         if (facts === undefined) throw new Error('no such ferret');
         return facts;
@@ -168,6 +184,7 @@ const rig = () => {
     board,
     ferrets,
     /** How many listeners are following a ferret's changes now. */
+    nameReads,
     following: () => changes.size,
     /** The machine cannot read the ferret just now, and says it changed. */
     unreadable: (ferret: string) =>
@@ -1005,5 +1022,32 @@ describe('the call keeps its name current', () => {
     await interact(() => r.store.end(REAL));
     await settle();
     expect(r.following()).toBe(0);
+  });
+});
+
+describe('the call’s name reads are the page’s own', () => {
+  const REAL = 'mwbn0003-5e55c4ee';
+  const JAYDIN = { name: 'jaydin', title: 'Fix the call bar', state: 'working' };
+
+  test('every one is quiet, so a step-up is never raised for it', async () => {
+    const r = await onCall(REAL, JAYDIN);
+    await r.changed(REAL, JAYDIN);
+    await clockWait(30_000);
+    expect(r.nameReads.quiet.length).toBeGreaterThanOrEqual(3);
+    expect(r.nameReads.quiet.every(Boolean)).toBe(true);
+  });
+
+  test('a read parked behind a wait is one only, and ending the call cancels it', async () => {
+    const r = await onCall(REAL, JAYDIN);
+    r.nameReads.hold = true;
+    await r.changed(REAL, JAYDIN);
+    await clockWait(120_000);
+    expect(r.nameReads.started).toBe(1);
+    expect(r.nameReads.parked).toBe(1);
+    await interact(() => r.store.end(REAL));
+    await settle();
+    expect(r.nameReads.parked).toBe(0);
+    await clockWait(120_000);
+    expect(r.nameReads.started).toBe(1);
   });
 });
