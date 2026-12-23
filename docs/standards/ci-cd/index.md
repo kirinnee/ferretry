@@ -277,10 +277,16 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   in the step summary; a second run that is red, killed or leaves no report = red (an integration file gets the pinned Chrome on `PATH` and one warm start first, like its shard; **the Chrome limit:** a file that needs more than that fails its second run, red as it was before, not worse); more than 3 files over their line in one run = red with no second run. The 30 s,
   the list and the 1.5x headroom are unchanged, and `slow-files.ts check` (the table) stays exact. (2) **no group over 780 s**
   (`group-files.sh`, `test-seconds.ts budget <tier>`). (3) **no segment over its minutes** (`scripts/ci/segment-budget.ts`, budgets in `config/ci-budget.json`):
-  a segment's predicted time is its slowest job (the job's groups fitted longest-first onto the runner's slots, plus the setup seconds); the total is the slowest
-  segment plus the judge. `minutes` is the ratchet that FAILS Static (lowered with every cut that lands, never raised without a stated reason);
-  `targetMinutes` (10) only warns and prints the gap, so the cuts stay visible. Refresh the table from a real run after a batch of cuts
-  (`bun scripts/ci/test-seconds.ts refresh config/test-seconds.tsv <tier> <junit.xml...>`), then lower `minutes` to what it now predicts.
+  a segment's predicted time is its slowest job: the job's groups fitted longest-first onto the runner's slots (a group is its files' rows in
+  `config/test-seconds.tsv` plus its own extra), plus three MEASURED parts (the setup before the main step, the step's end after its last group, the tail).
+  The total is the slowest segment plus the judge. `minutes` (**7**) is the cap that FAILS Static, `warnMinutes` (**6.5**) only warns, `targetMinutes` (10)
+  is the owner's number. **Every time in the model comes from `config/ci-real-times.tsv`** (the run ids, GitHub's job and step times, each group's real wall and
+  its files' own JUnit seconds, over the newest 6 green first-attempt `train/*` rounds), and a per-group extra needs a median over at least 4 rounds:
+  `bun scripts/ci/real-times.ts refresh` is the ONE command that re-measures it and rewrites `config/test-seconds.tsv` (the median per file; the by-hand pins in
+  `config/test-groups.json` are never touched); run it BY HAND (nothing calls it yet: it must first run the gates itself and write nothing when one is red, a follow-up) after a landing and whenever `segment-budget.ts` says the
+  newest round is older than 7 days (said out loud, never red). Why: on 2026-12-23 a stale table predicted int job a at 7.7 min while GitHub measured 4.9 to 5.4;
+  141 of the 152 s gap was one group's stale rows. Every round now prints **predicted beside real** at its judges (`segment-budget.ts report <segment>`, the step
+  "Predicted against real"), and a unit test holds the prediction within half a minute of the recorded rounds' median.
 - **`tsc` runs alone in Static (2026-12-22).** `Static Checks` died twice (trains 16 and 17) with `tsc` "Killed", exit 137: `tsc` over this workspace
   peaks at 10-11 GB cold (3-6 GB incremental), and `quick.sh --static` ran it as one of the parallel `gates` hooks beside the format and build parts.
   The `typecheck` hook is now its own static part (`scripts/ci/gate-hooks.ts alone`, `pre-commit.sh typecheck`), run after the pool has finished and before
