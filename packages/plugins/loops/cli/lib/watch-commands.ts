@@ -64,19 +64,30 @@ export const printable = (text: string): string =>
     char === '\t' ? char : `\\u{${(char.codePointAt(0) ?? 0).toString(16)}}`,
   );
 
-/** An approved watch whose folder cannot be read is approved but runs nothing; a pending one tells the command that answers it. */
-const statusOf = (row: WatchRow): string =>
-  row.approval === 'approved'
-    ? row.folder === undefined
+/** An instant in Pacific time, as the card shows it. */
+const pacificAt = (instant: string): string =>
+  `${new Date(instant).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Los_Angeles' })} Pacific`;
+
+/**
+ * What the status line says to whoever reads it, a lead included: only the OWNER approves, on his agenda item or by typing the command
+ * himself (the daemon refuses a ferret). A watch whose folder cannot be read cannot be approved now, so it names no command.
+ */
+const statusOf = (row: WatchRow): string => {
+  if (row.approval === 'approved')
+    return row.folder === undefined
       ? 'approved, but the folder cannot be read now: nothing runs until it can'
-      : 'approved'
-    : `WAITING FOR THE OWNER: nothing runs until he approves it, or you type ${SHOWN_COMMANDS.watchApprove(row.task, row.digest)} for him`;
+      : 'approved';
+  return row.folder === undefined
+    ? 'WAITING FOR THE OWNER: it cannot be approved now, the lead\'s folder cannot be read; nothing runs'
+    : `WAITING FOR THE OWNER: only he approves this, on its agenda item or by typing ${SHOWN_COMMANDS.watchApprove(row.task, row.digest)} himself; nothing runs until then`;
+};
 
 function renderWatch(row: WatchRow): string {
   const s = row.stats;
   const lines = [
     `${row.task}  ${row.state}  ${statusOf(row)}`,
     `probe: ${row.spec.probe.kind}  ${printable(row.spec.probe.target)}  (every ${String(row.spec.everySec)} s, timeout ${String(row.spec.probe.timeoutSec)} s)`,
+    `started: ${pacificAt(s.startedAt)}   runs as ${printable(row.lead)} in ${row.folder === undefined ? 'a folder that cannot be read now' : printable(row.folder)}`,
     `folder: ${row.folder === undefined ? 'cannot be read' : printable(row.folder)}`,
     `wakes: ${printable(row.spec.wake)} (${printable(row.lead)})   window: ${row.spec.window === 'forever' ? 'until stopped' : `until ${row.spec.window.until}`}   now: ${row.window.state}${row.window.canProve ? ' (can prove)' : ''}`,
     `rules: ${row.spec.rules.length === 0 ? 'none' : row.spec.rules.map(rule => printable(JSON.stringify(rule))).join(' ')}${row.spec.decisionApi ? '  +decision API' : ''}${row.spec.modelFilter ? '  +model' : ''}`,
