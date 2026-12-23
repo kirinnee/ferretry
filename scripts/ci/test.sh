@@ -12,6 +12,7 @@ mode="${1:-}"
 group="${2:-}"
 [[ ${mode} != "unit" && ${mode} != "int" && ${mode} != "sit" && ${mode} != "realworld" && ${mode} != "perf" ]] && echo "❌ usage: $0 <unit|int|sit|realworld|perf> [group]" >&2 && exit 2
 [[ (${mode} == "realworld" || ${mode} == "perf") && -n ${group} ]] && echo "❌ the ${mode} tier has no groups" >&2 && exit 2
+[[ ${mode} == "sit" && -n ${group} && ${group} != "a" && ${group} != "b" ]] && echo "❌ the sit tier runs whole or as half a or b, not ${group}" >&2 && exit 2
 
 root_dir="$(git rev-parse --show-toplevel)"
 cd "${root_dir}"
@@ -120,8 +121,20 @@ if [[ ${mode} == "sit" ]]; then
     [[ -n ${CODEX_SIT_BINARY} ]] || { echo "❌ no pinned Codex for this platform: the Codex SIT cannot run here and would skip" >&2 && exit 1; }
   fi
   [[ -n ${CODEX_SIT_BINARY:-} ]] && export CODEX_SIT_BINARY
-  echo "🧪 Running sit tests..."
-  SIT_DRIVER=binary ./scripts/test/swept.sh bun test --config=bunfig.sit.toml "${timeout_flag[@]}"
+  # `test.sh sit <a|b>` runs ONE HALF of the SIT files (CI: the jobs `SIT (a)` and `SIT (b)`, scripts/ci/sit-halves.ts deals them);
+  # no half runs the whole tier in one process, as a local run does. The deal is checked here too: a file in no half is a red, never a skip.
+  sit_files=()
+  if [[ -n ${group} ]]; then
+    sit_list="$(mktemp)"
+    bun scripts/ci/sit-halves.ts "${group}" >"${sit_list}" || { echo "❌ sit half ${group}: sit-halves.ts failed" >&2 && rm -f "${sit_list}" && exit 1; }
+    mapfile -t sit_files <"${sit_list}"
+    rm -f "${sit_list}"
+    [[ ${#sit_files[@]} -gt 0 ]] || { echo "❌ sit half ${group} holds no test files" >&2 && exit 1; }
+    echo "🧪 Running sit half ${group}: ${#sit_files[@]} files..."
+  else
+    echo "🧪 Running sit tests..."
+  fi
+  SIT_DRIVER=binary ./scripts/test/swept.sh bun test --config=bunfig.sit.toml "${timeout_flag[@]}" "${sit_files[@]}"
   echo "✅ sit tests passed"
   exit 0
 fi
