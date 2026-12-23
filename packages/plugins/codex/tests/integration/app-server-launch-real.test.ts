@@ -1,5 +1,14 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appServerSocketPath, protocolPaneCommand, remoteAddress } from '../../daemon/lib/app-server/launch.ts';
@@ -36,11 +45,14 @@ describe('protocolPaneCommand (run for real, with a stand-in codex)', () => {
         'fi',
         'if [ "$1" = app-server ]; then',
         '  printf "%s\\n" "$@" > "$FAKE_ROOT/app.argv"',
+        '  if (: <&3) 2>/dev/null; then echo open; else echo closed; fi > "$FAKE_ROOT/app.fd3"',
         '  if [ -f "$FAKE_ROOT/mode-never" ]; then exec sleep 30; fi',
         '  if [ -f "$FAKE_ROOT/mode-dies" ]; then exit 3; fi',
         `  exec bun ${server} "\${3#unix://}"`,
         'fi',
         'printf "%s\\n" "$@" > "$FAKE_ROOT/tui.argv"',
+        'if (: <&3) 2>/dev/null; then echo open; else echo closed; fi > "$FAKE_ROOT/tui.fd3"',
+        'if [ -f "$FAKE_ROOT/mode-reads" ]; then cat > "$FAKE_ROOT/tui.stdin"; fi',
         'if [ -f "$FAKE_ROOT/mode-slow" ]; then exec sleep 30; fi',
       ].join('\n'),
     );
@@ -73,6 +85,31 @@ describe('protocolPaneCommand (run for real, with a stand-in codex)', () => {
     expect(readFileSync(join(root, 'tui.argv'), 'utf8').split('\n').slice(0, -1)).toEqual(tui(home).slice(1));
     expect(() => process.kill(Number(readFileSync(join(root, 'server.pid'), 'utf8')), 0)).toThrow();
   });
+
+  // `sh` is whichever shell the daemon's PATH finds: dash on Debian and Ubuntu, bash elsewhere. dash gives a background command
+  // /dev/null BEFORE its own redirections, so a TUI handed "stdin again" got no terminal and Codex ended at once.
+  for (const shell of ['/bin/dash', '/bin/bash'].filter(existsSync))
+    test(`the TUI reads the pane's own stdin, and the server never holds it, under ${shell}`, () => {
+      const home = join(root, `home stdin ${shell.slice(5)}`);
+      const bin = join(home, 'bin');
+      mkdirSync(bin, { recursive: true });
+      symlinkSync(shell, join(bin, 'sh'));
+      writeFileSync(join(root, 'mode-reads'), '');
+      try {
+        const done = Bun.spawnSync([...protocolPaneCommand({ argv: tui(home), home })], {
+          env: { PATH: `${bin}:${process.env.PATH ?? ''}`, FAKE_ROOT: root },
+          stdin: Buffer.from('typed into the pane'),
+          stdout: 'pipe',
+          stderr: 'pipe',
+        });
+        expect(done.exitCode).toBe(0);
+        expect(readFileSync(join(root, 'tui.stdin'), 'utf8')).toBe('typed into the pane');
+        expect(readFileSync(join(root, 'app.fd3'), 'utf8')).toBe('closed\n');
+        expect(readFileSync(join(root, 'tui.fd3'), 'utf8')).toBe('closed\n');
+      } finally {
+        rmSync(join(root, 'mode-reads'));
+      }
+    });
 
   test('refuses to unlink a live server socket', () => {
     const home = join(root, 'home live');
