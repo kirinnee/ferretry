@@ -9,10 +9,11 @@ import { REPO_FILE_KIND_WORD, repoFileGroups } from '../lib/repo-files-model.ts'
 function Entry({ entry }: { readonly entry: RepoFileEntry }) {
   return (
     <div className="flex min-w-0 flex-col gap-0.5" data-repo-file-entry={entry.label}>
-      <span className="break-words text-meta text-muted">
-        {entry.label} · {REPO_FILE_KIND_WORD[entry.kind]}
-      </span>
-      <code className="block whitespace-pre-wrap break-all font-mono text-2xs text-fg">{entry.text}</code>
+      <span className="break-words text-meta text-fg">{REPO_FILE_KIND_WORD[entry.kind]}</span>
+      <code className="block whitespace-pre-wrap break-all rounded-control border border-border-soft bg-surface-2 p-control-x font-mono text-meta text-fg">
+        {entry.text}
+      </code>
+      <span className="break-all font-mono text-2xs text-faint">{entry.label}</span>
     </div>
   );
 }

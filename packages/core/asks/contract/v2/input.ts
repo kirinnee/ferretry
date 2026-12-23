@@ -13,6 +13,8 @@ import { UNSTORABLE_TEXT_MESSAGE, storableText, unstorablePath } from './text.ts
 /** Limits are today's (`contract/index.ts` MAX_ASK_*): v2 changes where asks live, not how long their words may be. */
 export const MAX_TITLE = 240;
 export const MAX_WHY = 2_048;
+/** What an ask says the owner is to do when its raiser named nothing: it tells a reader nothing about THIS ask, so a page may leave it out. */
+export const DEFAULT_HOW_TO_RESOLVE = 'Answer this item on the agenda (it records who answered).';
 export const MAX_CONTEXT = 64_000;
 export const MAX_OPTIONS = 12;
 export const MAX_OPTION = 120;
