@@ -683,7 +683,7 @@ export const WardenOpenNoticeSchema = z.strictObject({
 });
 export type WardenOpenNotice = z.infer<typeof WardenOpenNoticeSchema>;
 
-/** One of the Warden's own open notices about ONE FERRET that sits on one ferret ("Zoe is waiting on a trust prompt"). */
+/** One of the Warden's own open notices that sits on one ferret ("Zoe is waiting on a trust prompt"). */
 export const WardenFerretNoticeSchema = z.object({
   id: z.string().min(1),
   ferret: FerretIdSchema,
