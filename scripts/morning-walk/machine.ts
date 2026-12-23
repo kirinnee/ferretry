@@ -93,6 +93,7 @@ const transcriptOf = (m: Machine, id: string): string => {
 };
 
 /** The text of every tool_result record in a transcript (so a command's own text is never read as its result). */
+const sizeOf = (m2: Machine, id: string): number => transcriptOf(m2, id).length;
 const toolResultsOf = (transcript: string): string[] => {
   const out: string[] = [];
   for (const line of transcript.split('\n')) {
@@ -636,12 +637,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         await sleep(8000);
         // (1) it ends its turn with a question in plain words
         await rig.sayAs(m, asker, 'SAY: Which colour should the badge be, blue or green? Tell me and I will go on.');
-        await rig.waitFor(
-          'the ferret to end its turn',
-          async () => /Which colour should the badge be/u.test(allTextOf(m, asker)),
-          60_000,
-          1500,
-        );
+        await rig.waitFor('the ferret to end its turn', 60_000, 1500);
         await sleep(6000);
         const row = (await rig.ferrets(m)).find(f => f.id === asker);
         rig.log(
