@@ -59,9 +59,38 @@ export const INDEX_ROWS_RULES_VERSION = 2;
 /** What a signature built under the current rules starts with. */
 export const CURRENT_RULES_PREFIX = `r${String(INDEX_ROWS_RULES_VERSION)}:`;
 
+/**
+ * The second stamp: a row built under the current rules whose figures are a FLOOR (a read to its end with a cache write that has no
+ * split by lifetime, a record that could not be read, an earlier conversation not counted). Its tokens and its known dollars are
+ * stored as they are and the row says "at least". It is the same free-text signature, so no shape moves.
+ */
+export const FLOOR_RULES_PREFIX = `r${String(INDEX_ROWS_RULES_VERSION)}f:`;
+
 /** Whether a stored signature was built under the current counting rules (a bare hash and a carried one were not). */
 export function isCurrentRulesSignature(signature: string): boolean {
-  return signature.startsWith(CURRENT_RULES_PREFIX);
+  return signature.startsWith(CURRENT_RULES_PREFIX) || signature.startsWith(FLOOR_RULES_PREFIX);
+}
+
+/** Whether a stored row's figures are a floor ("at least"). */
+export function isFloorSignature(signature: string): boolean {
+  return signature.startsWith(FLOOR_RULES_PREFIX);
+}
+
+/** The signature of a row whose figures are a floor: the pass's own signature with the second stamp. */
+export function floorSignature(signature: string): string {
+  return signature.startsWith(CURRENT_RULES_PREFIX)
+    ? `${FLOOR_RULES_PREFIX}${signature.slice(CURRENT_RULES_PREFIX.length)}`
+    : signature;
+}
+
+/** Whether two signatures name the same pass: a floor row stands for the same inputs as its unstamped signature. */
+export function sameSignature(a: string | undefined, b: string): boolean {
+  if (a === undefined) return false;
+  const plain = (signature: string): string =>
+    signature.startsWith(FLOOR_RULES_PREFIX)
+      ? `${CURRENT_RULES_PREFIX}${signature.slice(FLOOR_RULES_PREFIX.length)}`
+      : signature;
+  return plain(a) === plain(b);
 }
 
 /**

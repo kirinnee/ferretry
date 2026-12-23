@@ -22,7 +22,12 @@ export type AnalyticsUsageRefusal =
   | 'ambiguous_token_accounting';
 
 type AnalyticsSessionUsageFold =
-  | { readonly kind: 'usage'; readonly usage: AnalyticsSessionUsage }
+  | {
+      readonly kind: 'usage';
+      readonly usage: AnalyticsSessionUsage;
+      /** The figures are a floor: a read to its end whose tokens or dollars are "at least" (the row is stamped so). */
+      readonly floor?: true;
+    }
   | { readonly kind: 'refused'; readonly reason: AnalyticsUsageRefusal };
 
 /** How long a session was ACTIVE and over how many turns; `null` is "not stated", never zero. */

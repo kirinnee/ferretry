@@ -419,3 +419,41 @@ test('a recount of 200 finished ferrets does not hold back the hard stop of a ru
     await w.h.stop();
   }
 }, 180_000);
+
+// A FINISHED ferret of a tool whose report has a cache write with no split is a floor: the index keeps its tokens and its known dollars,
+// stamps the row (no new column) and says "at least"; a second pass leaves it as it is.
+test('the index keeps a floor row: known dollars stored, the row says at least, and a second pass does not read it again', async () => {
+  const w = await boot([{ id: 'done', state: 'stopped', turns: [{ ...turn(1), cacheWriteTokens: 1_000_000 }] }]);
+  try {
+    let reads = 0;
+    const real = w.fake.turnUsage.bind(w.fake);
+    Object.assign(w.fake, {
+      turnUsage: async (ferret: FerretId, since?: TurnUsage['at']) => {
+        reads += 1;
+        return await real(ferret, since);
+      },
+    });
+    const pass = async (): Promise<void> => {
+      let finished = false;
+      const running = w.h.runJob('usage-ingest').finally(() => {
+        finished = true;
+      });
+      for (let round = 0; round < 3_000 && !finished; round += 1) {
+        await w.h.clock.advance(0);
+        await Bun.sleep(1);
+      }
+      await running;
+    };
+    await pass();
+    const answer = JSON.stringify((await w.h.request('GET', '/v1/usage/insights')).json());
+    expect(answer).toContain('"atLeast":true');
+    expect(answer).toMatch(/"atLeast":1[,}]/u);
+    // One request: $15 of input plus the cache write at the cheaper lifetime ($3.75), stored as it is known.
+    expect(answer).toContain('"equivalentApiCostUsdMicros":18750000');
+    reads = 0;
+    await pass();
+    expect(reads).toBe(0);
+  } finally {
+    await w.h.stop();
+  }
+}, 120_000);

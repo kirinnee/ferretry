@@ -62,9 +62,14 @@ export function foldFromSpend(
         cacheWrite5mInputTokens: null,
         cacheWrite1hInputTokens: null,
         reasoningTokens: null,
-        // Priced request by request in the fold; a request with no price makes the whole row unpriced, never a floor.
-        costUsdMicros: !floor && spend.cost.unpricedCalls === 0 ? spend.cost.usdMicros : null,
+        // Priced request by request in the fold. A request with no price makes the row unpriced, never a floor passed off as a total,
+        // EXCEPT a floor row: the money that IS known is kept ("at least $45", not nothing); only a row with no price at all is unknown.
+        costUsdMicros:
+          spend.cost.unpricedCalls === 0 || (floor && spend.cost.unpricedCalls < spend.calls)
+            ? spend.cost.usdMicros
+            : null,
       },
+      ...(floor ? { floor: true as const } : {}),
     },
     // A tool that reports no prompts (OpenCode, Copilot, Kiro, dsh, the Ferretry harness) has no prompt count in the fold: unknown,
     // so the ferret's own send counter is used, never a 0 passed off as a count.

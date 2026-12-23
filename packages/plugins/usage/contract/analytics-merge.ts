@@ -214,6 +214,7 @@ function mergeScope(left: AnalyticsResponse['scope'], right: AnalyticsResponse['
     ...(left.countedOldWay === undefined || right.countedOldWay === undefined
       ? {}
       : { countedOldWay: left.countedOldWay + right.countedOldWay }),
+    ...(left.atLeast === undefined || right.atLeast === undefined ? {} : { atLeast: left.atLeast + right.atLeast }),
     ...(window === undefined ? {} : { window }),
   };
 }

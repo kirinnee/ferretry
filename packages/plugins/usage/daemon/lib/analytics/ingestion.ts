@@ -9,7 +9,9 @@ import {
   type AnalyticsStoredSession,
   analyticsIngestSignature,
   analyticsPricingCatalogFingerprint,
+  floorSignature,
   isCurrentRulesSignature,
+  sameSignature,
 } from './store.ts';
 import { type AnalyticsTranscriptFold, foldAnalyticsTurns } from './turn-fold.ts';
 
@@ -555,7 +557,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
 
     const stale = admitted.filter(entry => {
       const marker = stored.get(entry.session.id);
-      return !(marker?.signature === entry.signature && marker.hasUsage);
+      return !(sameSignature(marker?.signature, entry.signature) && marker?.hasUsage === true);
     });
     // Read only when something could be deferred, so a pass with nothing stale reads the clock once.
     const nowMs = stale.length === 0 ? 0 : passNowMs();
@@ -565,7 +567,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
       // A row counted the old way (or carried from schema 4) never matches the new signature, yet a refused re-fold of it stands
       // for the same wait.
       return !(
-        (marker?.signature === entry.signature || countedTheOldWay(marker)) &&
+        (sameSignature(marker?.signature, entry.signature) || countedTheOldWay(marker)) &&
         refused?.signature === entry.signature &&
         nowMs - refused.atMs < REFUSAL_RETRY_MS
       );
@@ -667,7 +669,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         finishedAt: entry.session.finishedAt,
         usageRefusal: fold.kind === 'refused' ? fold.reason : null,
         pricing: derived.pricing,
-        signature: entry.signature,
+        signature: fold.kind === 'usage' && fold.floor === true ? floorSignature(entry.signature) : entry.signature,
         ingestedAt: this.parts.clock.now(),
       },
     };
