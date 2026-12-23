@@ -278,6 +278,7 @@ export class SpendMeter {
       if (windows[key] === undefined && now !== undefined && now >= (keptCalls.get(group) ?? 0))
         track.cells.delete(key);
     }
+    track.cells.clear(); // MUTATION: no never-falls rule
     let sawUnknownLogin = false;
     for (const [key, cell] of Object.entries(windows)) {
       const { bucket, login } = cellOf(key);
