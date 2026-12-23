@@ -5,7 +5,7 @@
  * ingestion pass, not written with a `tree` already in them: faked rows that carried one hid this fault.
  */
 import { describe, expect, test } from 'bun:test';
-import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
+import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
@@ -39,7 +39,7 @@ class ArchivingFerrets extends FakeFerrets {
   archive(...ids: string[]): void {
     for (const id of ids) this.#archived.add(id);
   }
-  override async list(filter?: Parameters<FakeFerrets['list']>[0]): Promise<readonly FerretSummary[]> {
+  override async list(filter?: Parameters<FakeFerrets['list']>[0]): ReturnType<FakeFerrets['list']> {
     this.listCalls += 1;
     if (this.listFails) throw new Error('the registry cannot list now');
     return (await super.list(filter)).filter(ferret => !this.#archived.has(ferret.id));
