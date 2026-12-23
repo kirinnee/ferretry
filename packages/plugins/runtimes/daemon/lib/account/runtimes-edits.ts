@@ -13,6 +13,7 @@
  *
  * Pure.
  */
+import { MAX_NAME, stableSuffix } from './derived-runtimes.ts';
 import { type HarnessKind, harnessKeyOfKind } from '../manifest.ts';
 import { builtinProfileLayers, builtinProfileName, pinnedProfileName } from './builtin-autonomous.ts';
 import type { AccountModel, Runtime } from './schema.ts';
@@ -205,14 +206,18 @@ export interface DerivedAtSave {
  * The profile a runtime is saved on: the one named after its model. A runtime that was HERE is never put on one of that
  * name that a copy brought and that says something else (an MCP server, another model): it gets one of its own.
  */
-function nameToSaveOn(next: AccountModel, runtime: Runtime, harness: HarnessKind, model: string): string {
+export function nameToSaveOn(next: AccountModel, runtime: Runtime, harness: HarnessKind, model: string): string {
   const name = pinnedProfileName(harness, model);
   const brought = next.profiles[name];
-  if (brought?.clonedFromKey === undefined || runtime.clonedFromKey !== undefined) return name;
+  if (brought?.clonedFromKey === undefined || (runtime.clonedFromKey !== undefined && runtime.profile === name))
+    return name;
   const plain =
     same(brought.layers, builtinProfileLayers(harness, { [harness]: model }, name)) &&
     same(next.components.modelSets[name]?.models, [model]);
-  return plain ? name : `${name}-own`;
+  if (plain) return name;
+  // A long model name leaves no room for the ending: it is cut, and told apart by a word of its whole self.
+  const own = `${name}-own`;
+  return own.length <= MAX_NAME ? own : `${name.slice(0, MAX_NAME - 10).replace(/-+$/u, '')}-${stableSuffix(name)}-own`;
 }
 
 /**

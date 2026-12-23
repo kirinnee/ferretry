@@ -37,6 +37,18 @@ describe('the model a machine hands to another', () => {
     expect(sent.runtimes.bare).toEqual(MODEL.runtimes.bare as never);
   });
 
+  it('hands over nothing of a profile that a copy brought here under that name', () => {
+    const brought = { layers: ['mcp/notes'], clonedFromKey: 'abcdefghijklmnopqrstuvwxyz' };
+    const sent = exportedModel({
+      model: { ...MODEL, profiles: { ...MODEL.profiles, [OWN]: brought } } as never,
+      derivedRuntimes: new Set(['company']),
+      derivedProfiles: new Set(['ferretry-claude']),
+    });
+
+    expect(sent.runtimes.company?.profile).toBe(`${OWN}-own`);
+    expect(sent.profiles[`${OWN}-own`]?.layers).not.toContain('mcp/notes');
+  });
+
   it('leaves one that is on its own profile, and everything when it is not known what Ferretry made', () => {
     const once = { derivedRuntimes: new Set(['company']), derivedProfiles: new Set(['ferretry-claude', OWN]) };
     const sent = exportedModel({ model: MODEL, ...once });

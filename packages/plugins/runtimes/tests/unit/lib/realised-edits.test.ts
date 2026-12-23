@@ -4,9 +4,15 @@
  */
 import { describe, expect, it } from 'bun:test';
 import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
-import type { ProfileFile, RuntimeFile } from '../../../contract/index.ts';
+import { type ProfileFile, type RuntimeFile, RuntimeNameSchema } from '../../../contract/index.ts';
+import { pinnedProfileName } from '../../../daemon/lib/account/builtin-autonomous.ts';
 import { pinKey } from '../../../daemon/lib/account/derived-runtimes.ts';
-import { type DerivedAtSave, ownedFileBodies, realisedEdits } from '../../../daemon/lib/account/runtimes-edits.ts';
+import {
+  type DerivedAtSave,
+  nameToSaveOn,
+  ownedFileBodies,
+  realisedEdits,
+} from '../../../daemon/lib/account/runtimes-edits.ts';
 import {
   assembleRuntimesModel,
   NO_COMPONENTS,
@@ -134,6 +140,42 @@ describe('a change that brings a profile with the name of a generated one', () =
     expect(saved(arrives({ clonedFromKey: brought.clonedFromKey })).get('runtimes/mine.yaml')).toMatchObject({
       profile: own,
     });
+  });
+
+  it('lets a copied runtime go back to the plain profile', () => {
+    const brought = {
+      layers: [...(before.model.profiles[own]?.layers ?? []), 'mcp/notes'],
+      clonedFromKey: 'abcdefghijklmnopqrstuvwxyz',
+    };
+    const next = arrives(brought);
+    const back = {
+      credential: 'mine',
+      profile: 'ferretry-claude',
+      clonedFromKey: 'bcdefghijklmnopqrstuvwxyza',
+    } as never;
+
+    expect(saved({ ...next, runtimes: { ...next.runtimes, copied: back } }).get('runtimes/copied.yaml')).toMatchObject({
+      profile: `${own}-own`,
+    });
+  });
+
+  it('never makes a name the files would refuse, and keeps two long ones apart', () => {
+    // The last one has a dash exactly where the name is cut.
+    const long = 'long-'.repeat(8);
+    const names = [`${long}a`, `${long}b`, `x${long}`].map(model => {
+      const name = pinnedProfileName('claude', model);
+      const profiles = { [name]: { layers: ['mcp/notes'], clonedFromKey: 'abcdefghijklmnopqrstuvwxyz' } } as never;
+      return nameToSaveOn(
+        { ...before.model, profiles },
+        { credential: 'mine', profile: 'ferretry-claude' } as never,
+        'claude',
+        model,
+      );
+    });
+
+    for (const name of names) expect(RuntimeNameSchema.safeParse(name).success).toBe(true);
+    expect(new Set(names).size).toBe(names.length);
+    expect(names[0]).toEndWith('-own');
   });
 
   it('keeps a runtime on the model its profile names, whatever its login would start with here', () => {

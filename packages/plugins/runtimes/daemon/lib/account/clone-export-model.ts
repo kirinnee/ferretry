@@ -6,8 +6,9 @@
  *
  * Pure: no filesystem, no clock.
  */
-import { builtinProfileLayers, pinnedProfileName, starterModelSet } from './builtin-autonomous.ts';
+import { builtinProfileLayers, starterModelSet } from './builtin-autonomous.ts';
 import type { AccountModel } from './schema.ts';
+import { nameToSaveOn } from './runtimes-edits.ts';
 import { runtimeHarness } from './scope.ts';
 
 export function exportedModel(from: {
@@ -25,7 +26,7 @@ export function exportedModel(from: {
     const harness = runtimeHarness(model, runtime);
     const starts = model.components.modelSets[runtime.profile]?.default;
     if (harness === undefined || starts === undefined) continue;
-    const own = pinnedProfileName(harness, starts);
+    const own = nameToSaveOn(model, runtime, harness, starts);
     if (own === runtime.profile) continue;
     const pinned = { [harness]: starts };
     runtimes[name] = { ...runtime, profile: own };
