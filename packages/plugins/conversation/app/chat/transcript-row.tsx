@@ -488,6 +488,9 @@ function TranscriptTextRow({
   // Only the first text of a run names the agent; a continuation keeps the name for a screen reader.
   const continued = run?.role === 'continue';
   const footer = <MessageFooter clock={clockOfInstant(entry.at)} side="other" />;
+  // While the ferret works, its newest text may not be the run's last: a time shown now goes again when the next text
+  // comes, and everything below moves up by a line. It comes once, when the turn is over; until then as on any other text.
+  const timed = run === undefined || (run.end && !arriving);
   return (
     <article
       className={`fy-message fy-message-${entry.kind}${chrome ? ' fy-message-chrome' : ''}`}
@@ -515,7 +518,7 @@ function TranscriptTextRow({
       {body === undefined && entry.kind === 'assistant' ? (
         <RowSlot entry={entry} slot={CONVERSATION_ROW_ACTIONS_SLOT} />
       ) : null}
-      {run === undefined || run.end ? footer : <div className="fy-run-time">{footer}</div>}
+      {timed ? footer : <div className="fy-run-time">{footer}</div>}
     </article>
   );
 }

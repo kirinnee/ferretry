@@ -142,3 +142,29 @@ test('a worker-rendered row pins before the next frame without waiting for resiz
     globalThis.cancelAnimationFrame = originalCancel;
   }
 });
+
+test('while the ferret works no text’s time line comes and goes: the last one shows its time once the turn is over', async () => {
+  const at = Date.UTC(2026, 11, 23, 9, 0, 0);
+  const said = (count: number): TranscriptEntry[] => [
+    { id: 'ask', kind: 'user', text: 'Go on', at },
+    ...Array.from({ length: count }, (_, index) => ({
+      id: `a${index}`,
+      kind: 'assistant' as const,
+      text: `Step ${index}`,
+      at: at + 1_000 * (index + 1),
+    })),
+  ];
+  const timed = (): string[] =>
+    [...must(view, 'the chat').container.querySelectorAll('[data-transcript-kind="assistant"]')]
+      .filter(row => row.querySelector('.fy-receipt-line') !== null && row.querySelector('.fy-run-time') === null)
+      .map(row => row.textContent?.match(/Step \d/u)?.[0] ?? '');
+  const chat = (count: number, busy: boolean) => (
+    <Transcript busy={busy} daemonId="d" entries={said(count)} sessionId="s" />
+  );
+  view = await mount(chat(1, true));
+  expect(timed()).toEqual([]);
+  await view.render(chat(2, true));
+  expect(timed()).toEqual([]);
+  await view.render(chat(2, false));
+  expect(timed()).toEqual(['Step 1']);
+});
