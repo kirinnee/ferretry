@@ -14,9 +14,10 @@
  *  - A task that is unknown, that this caller cannot read, or a board that cannot be read is ONE sentence, never an empty tab.
  */
 
+import { useViewPlace } from '@ferretry/app';
 import { useNow } from '@ferretry/app/ui';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { type BoardResult, formatTaskRef, type TaskView, type WorkSpecResponse } from '../../contract/index.ts';
 import { useBoardTask } from '../hooks/use-board.ts';
 import { useSpecState } from '../hooks/use-spec-state.ts';
@@ -84,21 +85,16 @@ function SpecText({
 }) {
   const draw = useMemo(() => termedProse(task.terms), [task.terms]);
   const diff = useMemo(() => diffSections(before?.markdown ?? null, markdown), [before, markdown]);
-  // A heading may repeat: the count of the same heading so far makes each key one of a kind.
-  const keyed = useMemo(() => {
-    const seen = new Map<string, number>();
-    return diff.sections.map(section => {
-      const count = (seen.get(section.heading) ?? 0) + 1;
-      seen.set(section.heading, count);
-      return { key: `${section.heading}#${count}`, section };
-    });
-  }, [diff]);
   const changed = diff.sections.filter(section => section.change !== 'same');
   return (
     <div className="fy-item-work__text" data-spec-version={version}>
-      {before === null ? null : (
+      {before === null ? (
+        <p className="fy-item-work__changes" data-first="">
+          First time you read it on this device.
+        </p>
+      ) : (
         <p className="fy-item-work__changes" data-since={before.version}>
-          Since version {before.version}:{' '}
+          Changed since you last read it here (version {before.version}):{' '}
           {changed.length === 0 && diff.removed.length === 0
             ? 'no section changed.'
             : [
@@ -107,10 +103,14 @@ function SpecText({
                 ),
                 ...diff.removed.map(heading => `${heading} (removed)`),
               ].join(', ')}
+          {before.version === version - 1
+            ? null
+            : ' That is not the version just before this one: the versions between were not read here.'}
         </p>
       )}
-      {keyed.map(({ key, section }) => (
-        <section className="fy-item-work__section" data-change={section.change} key={key}>
+      {diff.sections.map(section => (
+        // The place of a section (its headings and its count) is one of a kind, so a repeated heading never shares a key.
+        <section className="fy-item-work__section" data-change={section.change} key={section.place}>
           {section.change === 'same' ? null : (
             <span className="kt-badge" data-tone={section.change === 'new' ? 'ok' : 'accent'}>
               {section.change}
@@ -123,9 +123,23 @@ function SpecText({
   );
 }
 
-function SpecTab({ runtime, task }: { readonly runtime: BoardRuntime; readonly task: TaskView }) {
+/** How long a version that was just read stands on screen before its Approve is drawn: a second tap meant for Read never lands on it. */
+export const APPROVE_SETTLE_MS = 800;
+
+function SpecTab({
+  runtime,
+  task,
+  stamp,
+}: {
+  readonly runtime: BoardRuntime;
+  readonly task: TaskView;
+  readonly stamp: string;
+}) {
   const now = useNow();
-  const stateOf = useSpecState(runtime.store, THIS_MACHINE, task);
+  const daemon = useViewPlace()?.daemon;
+  // Moves after a refused yes: the board's answer for the task is read again, so the tab never keeps a version the daemon has left.
+  const [turn, setTurn] = useState(0);
+  const stateOf = useSpecState(runtime.store, THIS_MACHINE, task, `${stamp}:${turn}`);
   const spec = task.work?.spec;
   const live: SpecRead | null = spec === undefined ? null : { version: spec.version, markdown: spec.markdown ?? '' };
   // What the owner is reading: the first version this tab drew, kept until THEY ask for the newer one (never swapped under their finger).
@@ -136,21 +150,55 @@ function SpecTab({ runtime, task }: { readonly runtime: BoardRuntime; readonly t
   }, [held, live, spec?.markdown]);
   const newer = held !== null && live !== null && live.version !== held.version;
   const [before, setBefore] = useState<SpecRead | null>(null);
+  // After the owner reads a newer version its Approve waits a moment (its place stays empty), and focus goes to the version line.
+  const [settled, setSettled] = useState(true);
+  const [focusNext, setFocusNext] = useState(false);
+  const versionLine = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (settled) return;
+    const timer = setTimeout(() => setSettled(true), APPROVE_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [settled]);
+  useEffect(() => {
+    if (!focusNext) return;
+    versionLine.current?.focus();
+    setFocusNext(false);
+  }, [focusNext]);
+  const readNewer = (next: SpecRead): void => {
+    setHeld(next);
+    setSettled(false);
+    setFocusNext(true);
+  };
   const shownVersion = shown?.version;
   const shownText = shown?.markdown;
   useEffect(() => {
     if (shownVersion === undefined || shownText === undefined || shownText === '') return;
-    setBefore(noteRead(browserKeeper(), task.id, { version: shownVersion, markdown: shownText }));
-  }, [task.id, shownVersion, shownText]);
+    setBefore(noteRead(browserKeeper(), daemon, task.id, { version: shownVersion, markdown: shownText }));
+  }, [daemon, task.id, shownVersion, shownText]);
   const view = useMemo(() => specView(task, stateOf, now), [task, stateOf, now]);
   if (spec === undefined || shown === null || view === null)
     return sentence(task.id, `${formatTaskRef({ id: task.id })} has no spec yet.`);
   const ref = formatTaskRef({ id: task.id });
-  const approve = async (version: number): Promise<BoardResult<WorkSpecResponse, BoardWriteError>> =>
-    await runtime.store.approveSpec(THIS_MACHINE, task.id, version);
+  // The press names the task AND the version of the text that is drawn; a refusal reads the task and the yes again.
+  const approve = async (version: number): Promise<BoardResult<WorkSpecResponse, BoardWriteError>> => {
+    const answer = await runtime.store.approveSpec(THIS_MACHINE, task.id, version);
+    if (!answer.ok) {
+      setTurn(value => value + 1);
+      void runtime.store.reconcile(THIS_MACHINE.daemonId, [task.id]);
+    }
+    return answer;
+  };
   return (
     <div className="fy-item-work" data-item-work="spec" data-task={task.id}>
-      <p className="fy-work-state" data-state={newer ? 'newer' : view.state}>
+      {newer && live !== null ? (
+        <p className="fy-item-work__newer" data-newer={live.version} role="status">
+          Version {live.version} came while you read version {shown.version}.{' '}
+          <button className="kt-btn" data-variant="ghost" onClick={() => readNewer(live)} type="button">
+            Read version {live.version}
+          </button>
+        </p>
+      ) : null}
+      <p className="fy-work-state" data-state={newer ? 'newer' : view.state} ref={versionLine} tabIndex={-1}>
         <span
           className="kt-badge"
           data-tone={view.state === 'approved' || view.state === 'needs-no-yes' ? 'ok' : 'accent'}
@@ -160,17 +208,13 @@ function SpecTab({ runtime, task }: { readonly runtime: BoardRuntime; readonly t
         {newer ? `of ${ref}` : `of ${ref}: ${view.stateText}`}
         {view.boundCrossed && !newer ? ' · it moved a bound the approved one had' : ''}
       </p>
-      {newer && live !== null ? (
-        <p className="fy-item-work__newer" data-newer={live.version} role="status">
-          Version {live.version} came while you read version {shown.version}.{' '}
-          <button className="kt-btn" data-variant="ghost" onClick={() => setHeld(live)} type="button">
-            Read version {live.version}
-          </button>
-        </p>
-      ) : null}
       {/* Only the version on screen can be said yes to, and only while it is also the version the board holds. */}
       {!newer && view.canApprove && view.version === shown.version ? (
-        <ApproveSpec onApprove={approve} version={shown.version} />
+        settled ? (
+          <ApproveSpec onApprove={approve} version={shown.version} />
+        ) : (
+          <div aria-hidden="true" className="fy-item-work__approve-wait" data-approve-waits="" />
+        )
       ) : null}
       {shown.markdown === '' ? (
         <p className="fy-board-detail__quiet">The text of version {shown.version} is not on this read.</p>
@@ -204,8 +248,19 @@ export const itemWork = (runtime: BoardRuntime, useNames: () => FerretNames): Ap
     const slot = isItemWorkProps(props) ? props : null;
     const names = useNames();
     const id = slot?.task ?? '';
-    // `stamp` moves when the item did; the board is watched by `board.changed`, so a read is already live.
-    const state = useBoardTask(runtime.store, id === '' ? undefined : THIS_MACHINE, id, { beat: false });
+    // The board is watched by `board.changed` AND by the normal beat while this tab is mounted (a missed event never leaves it wrong), and a
+    // new `stamp` (the item moved) reads the task again, as the slot's contract says.
+    const state = useBoardTask(runtime.store, id === '' ? undefined : THIS_MACHINE, id);
+    const stamp = slot?.stamp ?? '';
+    const first = useRef(true);
+    // biome-ignore lint/correctness/useExhaustiveDependencies: `stamp` is what moves when the item did
+    useEffect(() => {
+      if (first.current) {
+        first.current = false;
+        return;
+      }
+      if (id !== '') void runtime.store.reconcile(THIS_MACHINE.daemonId, [id]);
+    }, [stamp, id]);
     if (slot === null) return null;
     if (state.task === null) {
       const words = noTaskSentence(id, state);
@@ -216,7 +271,7 @@ export const itemWork = (runtime: BoardRuntime, useNames: () => FerretNames): Ap
       );
     }
     return slot.kind === 'spec' ? (
-      <SpecTab runtime={runtime} task={state.task} />
+      <SpecTab key={state.task.id} runtime={runtime} stamp={stamp} task={state.task} />
     ) : (
       <CardsTab names={names} runtime={runtime} task={id} />
     );
