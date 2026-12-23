@@ -72,6 +72,45 @@ describe('instance tabs in the tab row', () => {
     }
   });
 });
+describe('a tab a ferret just opened ("new")', () => {
+  const FRESH: readonly PhoneTab[] = [
+    { key: 'chat', label: 'Chat' },
+    { key: 'browsers.browser:a', label: 'a page', status: 'new' },
+  ];
+  it('is brought into view of the row without being selected, and the grid button says how many are new', async () => {
+    // Arrange
+    const shown: string[] = [];
+    const original = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+    Element.prototype.scrollIntoView = function (this: Element): void {
+      shown.push(this.getAttribute('data-instance-pill') ?? '(other)');
+    };
+    const selected: string[] = [];
+    const view = await mount(
+      <SideTabRow
+        rowId="r"
+        tabs={FRESH}
+        active="chat"
+        onSelect={key => selected.push(key)}
+        choices={[]}
+        onChoose={() => {}}
+        grid
+      />,
+    );
+    try {
+      // Assert
+      expect(shown).toContain('browsers.browser:a');
+      expect(selected, 'looked at by scrolling, never by choosing').toEqual([]);
+      const button = must(view.container.querySelector('[data-instance-grid-open]'), 'grid button');
+      expect(button.getAttribute('aria-label')).toBe('Show all 2 tabs, 1 new');
+      expect(button.querySelector('[data-grid-new]')).not.toBeNull();
+    } finally {
+      if (original === undefined) delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+      else Object.defineProperty(Element.prototype, 'scrollIntoView', original);
+      await view.unmount();
+    }
+  });
+});
+
 describe('the phone tab grid', () => {
   const open = async (closed: string[]) => {
     const view = await mount(row(closed, { grid: true }));
