@@ -10,11 +10,10 @@ import { TopicPage } from '../features/agenda/topic-page.tsx';
 import { AgendaClientContext } from '../lib/agenda-client-context.tsx';
 import { useAgendaLinks } from '../lib/agenda-links.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
-import type { TopicTabId } from '../lib/topic-model.ts';
 import { useRouter } from '../shell.ts';
 
 /** Writes the tab into the address without adding a history entry; a surface with no address does nothing. */
-const writeTab = (tab: TopicTabId): void => {
+const writeTab = (tab: string): void => {
   try {
     const url = new URL(globalThis.location.href);
     url.searchParams.set('tab', tab);
