@@ -654,6 +654,8 @@ export class SpeechEngine implements VoiceEngineApi {
       },
       retrying: reason => this.parts.log.warn('voice.engine.native_retry', { reason }),
       dropNative: async () => {
+        // The files may be a working engine's from before: a cancelled Install never deletes them.
+        throwIfCancelled(signal);
         await this.unloadIfFree();
         for (const file of this.nativeAddonFiles) await files.remove(file);
       },

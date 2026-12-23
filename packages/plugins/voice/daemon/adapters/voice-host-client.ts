@@ -357,7 +357,8 @@ interface ChannelState {
  *   misses in a row, across engines, restart the whole host. A bulk call's miss ends only that call.
  * - A host that dies (a fault, the system's out-of-memory kill) ends every channel at once, each with the same sentence, and
  *   the next use starts a new host. The daemon is not touched.
- * - A host with nothing open for {@link HOST_IDLE_MS} is ended, so an idle machine holds none; a use while it is still ending starts a new one.
+ * - A host with nothing open for {@link HOST_IDLE_MS} is ended, so an idle machine holds none; a use while it is still ending
+ *   starts a new one, whose calls wait until the old one is gone (at most the grace), so the two never hold models at once.
  */
 export class VoiceHost {
   private process: HostProcess | undefined;
@@ -380,6 +381,8 @@ export class VoiceHost {
   ): RequestThread<Call, Reply> {
     this.cancelIdle?.();
     this.cancelIdle = undefined;
+    // A host still on its way out may hold hundreds of MB: the new one takes this engine now, and its work once the old one is gone.
+    const cleared = this.leaving;
     const proc = this.ensure();
     const number = this.nextChannel++;
     const open = proc.call(number, { kind: 'host.open', program } as HostCall);
@@ -403,6 +406,7 @@ export class VoiceHost {
         if (state.over || state.wanted) throw new ChildStopped(`The ${words} stopped.`);
         try {
           await state.ready;
+          await cleared;
         } catch (error) {
           if (state.over) throw new ChildStopped(`The ${words} stopped.`);
           throw error;
