@@ -730,7 +730,7 @@ const main = async (): Promise<number> => {
       );
       if (out.verdict.kind === 'green-alone') {
         failed.splice(failed.indexOf(g), 1);
-        greenAlone.push(`${tier} group ${g}: ${out.verdict.words}`);
+        greenAlone.push(`${tier} group ${g}: ${out.verdict.words.replace(/\n\s*/gu, ' ')}`);
       } else again.set(g, out.verdict.words);
     }
     // A group counts as run only when it ran to its end: none that never started can pass for green.

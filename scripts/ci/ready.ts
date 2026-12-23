@@ -247,6 +247,19 @@ export const judge = (parts: readonly Part[], results: ReadonlyMap<string, Resul
   };
 };
 
+/** The groups the preflight found red beside others and green when run again alone (its `⚠️  N group(s) were red beside others and GREEN alone` block). */
+export const greenAloneOf = (log: string): readonly string[] => {
+  const lines = log.split('\n');
+  const at = lines.findIndex(line => /group\(s\) were red beside others and GREEN alone/u.test(line));
+  if (at < 0) return [];
+  const list: string[] = [];
+  for (const line of lines.slice(at + 1)) {
+    if (!line.startsWith('   - ')) break;
+    list.push(line.slice(5));
+  }
+  return list;
+};
+
 /** The lines a green preflight lists after "NOT everything in this diff is judged". */
 export const notJudgedOf = (log: string): readonly string[] => {
   const lines = log.split('\n');
@@ -354,6 +367,8 @@ export interface Run {
   readonly seconds: number;
   /** What a green preflight said it did NOT judge (its `   - ` lines): READY says how many. */
   readonly notJudged: readonly string[];
+  /** Groups red beside others and green alone: what load did, said at the end so that nobody reads it as a clean run. */
+  readonly greenAlone: readonly string[];
   /** The tests SIT skipped, by name (`(skip)` lines of its log). */
   readonly sitSkipped: readonly string[];
 }
@@ -457,6 +472,7 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
       slowFiles: results.has('preflight') ? slowFilesOf(logOf('preflight')) : [],
       seconds,
       notJudged: results.has('preflight') ? notJudgedOf(logOf('preflight')) : [],
+      greenAlone: results.has('preflight') ? greenAloneOf(logOf('preflight')) : [],
       sitSkipped: results.has('sit')
         ? logOf('sit')
             .split('\n')
@@ -568,6 +584,10 @@ const main = async (): Promise<number> => {
         .map(line => `   ${line}`)
         .join('\n')}`,
     );
+  if (run.greenAlone.length > 0)
+    console.log(
+      `Red beside others, GREEN when run again alone (load, not the change; both results are in the preflight log):\n${run.greenAlone.map(line => `   - ${line}`).join('\n')}`,
+    );
   if (run.notJudged.length > 0)
     console.log(`NOT judged here (the preflight's own list):\n${run.notJudged.map(line => `   - ${line}`).join('\n')}`);
   console.log(
@@ -575,8 +595,13 @@ const main = async (): Promise<number> => {
   );
   for (const line of run.slowFiles) console.log(`   slow file: ${line}`);
   console.log(
-    run.verdict.ok && run.notJudged.length > 0
-      ? `${run.verdict.last} (${String(run.notJudged.length)} not judged)`
+    run.verdict.ok && (run.notJudged.length > 0 || run.greenAlone.length > 0)
+      ? `${run.verdict.last} (${[
+          run.notJudged.length > 0 ? `${String(run.notJudged.length)} not judged` : '',
+          run.greenAlone.length > 0 ? `${String(run.greenAlone.length)} group(s) green only alone` : '',
+        ]
+          .filter(word => word !== '')
+          .join(', ')})`
       : run.verdict.last,
   );
   return run.verdict.ok ? 0 : 1;

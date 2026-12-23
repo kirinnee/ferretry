@@ -15,6 +15,7 @@ import {
   SKIPPED_LINE,
   slowFilesOf,
   freeGbOf,
+  greenAloneOf,
   stateOf,
 } from './ready.ts';
 
@@ -247,6 +248,19 @@ describe('the first line says how the parts run', () => {
     const line = await firstLine(true);
     expect(line).not.toContain('side by side');
     expect(line).toContain('one after the other');
+  });
+});
+
+describe('what load did is said', () => {
+  test('the groups red beside others and green alone come out of the preflight log, one line each', () => {
+    const log = [
+      '✅ READY for what it judges (38 static gate(s)).',
+      '⚠️  2 group(s) were red beside others and GREEN alone (load, not the change):',
+      '   - unit group a: green alone, red beside others: x.test.ts › one (first run: red; alone: 3 tests, all green)',
+      '   - int group b: green alone, red beside others: y.test.ts › two (first run: red; alone: 5 tests, all green)',
+    ].join('\n');
+    expect(greenAloneOf(log)).toHaveLength(2);
+    expect(greenAloneOf('✅ READY: nothing red')).toEqual([]);
   });
 });
 
