@@ -3188,7 +3188,8 @@ async function s29(rig: Rig, w: World): Promise<void> {
       const haveIds = await p.page
         .locator('[data-express-go]')
         .evaluateAll(els => els.map(e => e.getAttribute('data-express-go') ?? ''));
-      const pick = haveIds.includes('claude') ? 'claude' : haveIds[0];
+      const want = process.env.MW_S29_PICK ?? 'claude';
+      const pick = haveIds.includes(want) ? want : haveIds[0];
       if (pick === undefined) {
         api.notSeen(`[${p.tag}] no choice on "What do you have?"`);
         return;
@@ -3222,7 +3223,7 @@ async function s29(rig: Rig, w: World): Promise<void> {
       } else api.notSeen(`[${p.tag}] no Back button on "${t3}"`);
       // the first answer: if the page is on its way to one (Ready) wait for the ferret's words
       const ans = p.page.locator('[data-express-answer]').first();
-      for (let k = 0; k < 24; k += 1) {
+      for (let k = 0; k < (process.env.MW_S29_PICK === undefined ? 24 : 1); k += 1) {
         if (await ans.isVisible().catch(() => false)) break;
         await sleep(5000);
       }
