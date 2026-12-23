@@ -114,8 +114,10 @@ export function foldTree(rec: Leader, top: P, look: Look, kids: ReadonlyMap<numb
     const k = keyOf(p);
     const before = book.procs.get(k);
     const grew = Math.max(0, p.cpu - (before?.own ?? 0));
-    // It ran another program since the last look: its increase could be either's, so it is attributed to neither.
-    const own = before !== undefined && before.word !== p.word ? 0 : grew;
+    // It ran another program since the last look: what it used, and the time it was alive, since then could be either's, so it is
+    // attributed to neither (its short children from before the change go with them).
+    const changed = before !== undefined && before.word !== p.word;
+    const own = changed ? 0 : grew;
     const rise = Math.max(0, p.kids - (before?.kids ?? 0));
     let avail = book.pending.get(k) ?? 0;
     for (const [child, used] of before?.children ?? []) if (!present.has(child)) avail += used;
@@ -123,12 +125,13 @@ export function foldTree(rec: Leader, top: P, look: Look, kids: ReadonlyMap<numb
     book.pending.set(k, avail - taken);
     const short = rise - taken;
     if (own > 0) stackOf(rec, words).ticks += own;
-    if (short > 0) stackOf(rec, [...words, 'short']).ticks += short;
-    rec.attributed += own + short;
+    const told = changed ? 0 : short;
+    if (told > 0) stackOf(rec, [...words, 'short']).ticks += told;
+    rec.attributed += own + told;
     if (isAway(word)) rec.away = true;
     const stack = stackOf(rec, words);
     if (!young) stack.pages = Math.max(stack.pages, p.pages);
-    if (before !== undefined) {
+    if (before !== undefined && !changed) {
       const sk = stackKey(stack.words);
       // From the look before this one at the earliest: a process a look missed does not add the time of that look twice (two side by side).
       const since = look.at - Math.max(before.at, rec.seenAt);
@@ -167,9 +170,13 @@ export function foldTree(rec: Leader, top: P, look: Look, kids: ReadonlyMap<numb
   return living;
 }
 
-/** The stacks of a row: the largest 19 by CPU and `other` (what did not fit, and any stack that was already `other`), largest first. Never more CPU than the leader's own. */
+/**
+ * The stacks of a row: the largest 19 and `other` (what did not fit, and any stack that was already `other`), largest first. A stack ranks by
+ * the longer of its CPU and its time alive, so a program that mostly waits (nix) is not lost behind ones that work. Never more CPU than the leader's own.
+ */
 export function treeOf(stacks: ReadonlyMap<string, Stack>): CallTreeStack[] {
-  const bigger = (a: Stack, b: Stack): number => b.ticks - a.ticks || b.aliveMs - a.aliveMs;
+  const weight = (s: Stack): number => Math.max(s.ticks * TICK_MS, s.aliveMs);
+  const bigger = (a: Stack, b: Stack): number => weight(b) - weight(a) || b.ticks - a.ticks || b.aliveMs - a.aliveMs;
   const all = [...stacks.values()].filter(s => s.ticks > 0 || s.aliveMs > 0).sort(bigger);
   const isOther = (s: Stack): boolean => stackKey(s.words) === 'other';
   let shown = all;
