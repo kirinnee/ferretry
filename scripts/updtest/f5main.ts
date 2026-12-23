@@ -161,8 +161,8 @@ if (process.env.UT_ONLY === 'pair') {
   await look(p1, `7a OLD address, ${Math.round((Date.now() - p1At) / 60000)} min after P1 paired`, 'G1-old-address-late');
   await press(p1, /unlock/i, '7b OLD address late: pressed Unlock', 'G2-old-address-late-unlock');
   await press(p1, /add a passkey/i, '7c OLD address late: pressed Add a passkey', 'G3-old-address-late-add');
-  const w7 = fy(TREE, ['passkey', 'window', p1Dev?.id ?? '']);
-  out(`  [7d] fy passkey window P1 -> ${w7.code}: ${(w7.out + w7.err).replace(/\s+/g, " ").slice(0, 300)}`);
+  const w7 = fy(TREE, ['passkey', 'window', p1Dev?.name ?? '']);
+  out(`  [7d] fy passkey window '<P1 name as the page prints it>' -> ${w7.code}: ${(w7.out + w7.err).replace(/\s+/g, " ").slice(0, 300)}`);
   await p1.reload().catch(() => undefined);
   await sleep(8000);
   await press(p1, /unlock/i, '7e OLD address after the window was reopened: pressed Unlock', 'G4-old-address-reopened-unlock');
