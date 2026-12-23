@@ -51,6 +51,10 @@ async function world() {
   return { routes, opened, first };
 }
 
+/** The pages a route answered (its body is the JSON of the status). */
+const pagesOf = (answer: { readonly body: string }): { id: string; openedBy?: { by: string } }[] =>
+  (JSON.parse(answer.body) as { status: { pages: { id: string; openedBy?: { by: string } }[] } }).status.pages;
+
 const request = (kind: 'agent' | 'host', body: unknown) => {
   const { call } = callOf({ method: 'POST', path: '/v1/ferrets/s1/browser', body, kind });
   (call as { params: unknown }).params = new Map([['ferretId', 's1']]);
@@ -69,7 +73,7 @@ describe('a page a ferret opens through the act route', () => {
     await routes['POST /v1/ferrets/:ferretId/browser'](request('agent', { action: 'activate-page', pageId: first.id }));
 
     // Assert
-    const ids = (status as { status: { pages: { id: string }[] } }).status.pages.map(page => page.id);
+    const ids = pagesOf(status).map(page => page.id);
     const added = ids.filter(id => id !== first.id);
     should(added.length).equal(1);
     should(opened).eql([{ ferret: 's1', page: added[0] as string }]);
@@ -104,8 +108,9 @@ describe('a ferret’s announcement is of ITS OWN open, never of whatever else c
     ]);
 
     // Assert
-    const last = answers[2] as { status: { pages: { id: string; url: string; openedBy?: { by: string } }[] } };
-    const agentPages = last.status.pages.filter(page => page.id !== first.id && page.openedBy?.by === 'agent');
+    const agentPages = pagesOf(answers[2] as { body: string }).filter(
+      page => page.id !== first.id && page.openedBy?.by === 'agent',
+    );
     should(opened.map(entry => entry.page).sort()).eql(agentPages.map(page => page.id).sort());
     should(opened.length).equal(new Set(opened.map(entry => entry.page)).size);
     should(opened.length).equal(2);

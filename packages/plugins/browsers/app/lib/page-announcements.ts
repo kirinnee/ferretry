@@ -13,7 +13,7 @@ import { askOnOpen } from './ask-on-open.ts';
 import { noteGone, noteOpened } from './unseen-pages.ts';
 
 /** The Browser panel's key (`plugin.id`), as the ferret page's workspace names it. */
-export const BROWSER_PANEL = 'browsers.browser';
+const BROWSER_PANEL = 'browsers.browser';
 
 export interface PageChange {
   readonly ferret: string;
