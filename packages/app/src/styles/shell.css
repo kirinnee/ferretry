@@ -466,7 +466,10 @@
   min-width: 0;
   max-width: 100%;
   overflow: auto;
-  padding: 8px;
+  /* The panel's own padding is 8px, and it cuts: the style's outer room (`fy-outer-room`, set in views.tsx) raises it where the style paints
+     further out, and never grows the box outward (the slot around it cuts too). */
+  --room-pad: 8px;
+  --room-bleed: 0;
 }
 /* On a phone the pane is not drawn BESIDE the chat: the page's chip row (`ferret-workspace.tsx`) shows one panel at a time,
    full width, in the same host. `data-phone-active` is set while a panel (not the chat) is on show; every panel stays
@@ -495,7 +498,8 @@
     min-height: 0;
     min-width: 0;
     overflow-y: auto;
-    padding: 8px;
+    --room-pad: 8px;
+    --room-bleed: 0;
   }
 }
 
