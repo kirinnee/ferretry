@@ -58,7 +58,8 @@ into each launch on Codex 0.170 or newer as one `-c hooks={…}` flag, and the s
   login in it, every proxy pointed at nothing) whether it trusts exactly our four and not a stranger's hook beside them. Until
   the answer is yes a launch carries none of the four; a no is said once in the log and is final for that executable. The
   daemon asks a few seconds after it starts, so that already the first Codex ferret has them. A ferret started in those few
-  seconds, or first after a Codex update, starts without them.
+  seconds, or first after a Codex update, starts without them. Whatever changes the program file's `ctime` (a `chmod`, a new hard
+  link, as Nix's store optimising makes them) counts as an update too: one ferret without them, then it is right again.
 
 The hash covers our text, not the `curl` it runs, so the text takes `curl` only from `/usr/bin`, `/bin` and NixOS's system folder,
 which only an administrator can write, and never from the ferret's `PATH` (a hook runs outside the sandbox of Auto mode). On a

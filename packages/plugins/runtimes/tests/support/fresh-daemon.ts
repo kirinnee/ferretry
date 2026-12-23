@@ -58,6 +58,12 @@ export interface FreshDaemonOptions {
    * place the daemon trusts a client from (`bindProgram`). The built-in agent is launched through that client (`fy acp`).
    */
   readonly clientBesideDaemon?: string;
+  /** What else this machine has before its daemon first starts: another harness on `PATH` (`bin`), its settings in the person's home. */
+  readonly prepare?: (machine: {
+    readonly bin: string;
+    readonly userHome: string;
+    readonly project: string;
+  }) => Promise<void>;
 }
 
 async function run(program: string, args: readonly string[], cwd: string): Promise<void> {
@@ -115,6 +121,8 @@ export async function startFreshDaemon(options: FreshDaemonOptions = {}): Promis
       { mode: 0o600 },
     );
   }
+
+  await options.prepare?.({ bin, userHome, project });
 
   const port = await claimPort();
   const url = `http://127.0.0.1:${port}`;
