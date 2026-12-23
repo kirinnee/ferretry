@@ -699,7 +699,10 @@ refused by a self-hosted deployment's stateless Worker before any Durable Object
 deployment deliberately accepts any valid fingerprint, reserves account-wide capacity before
 routing it, and explains a refusal over an accepted WebSocket before closing so a browser can show
 the real reason. Beyond that: at most 4 unproved daemon sockets, at most 30 client socket arrivals per
-rendezvous per minute, a separate 30 for the daemon, and every limit above. Refused arrivals count.
+rendezvous per minute, a separate 30 for the daemon, and every limit above. An arrival refused
+for another reason counts; one refused only because the window is full does not, and is not written down either.
+Counting it let devices that go on asking hold their own lockout open for ever, across a deploy too. The 30
+are shared by how often each side dials, so a stranger who floods the window still crowds the owner's devices.
 The two windows are separate so that clients retrying against an absent daemon — every phone after a
 relay restart — can never spend the budget the returning daemon needs to end the outage; they once
 shared one, and the daemon was refused `4429` for as long as the clients kept trying.
