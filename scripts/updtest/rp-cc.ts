@@ -59,6 +59,7 @@ const server = Bun.serve({
     else if (/PERM (\w+)/.test(prompt)) { kind = 'PERM'; if (k === 0) command = `echo ran >> ${process.env.UT_ROOT}/marker-${/PERM (\w+)/.exec(prompt)?.[1]}`; }
     else if (/SHELLCHK/.test(prompt)) { kind = 'SHELLCHK'; if (k === 0) command = 'echo "SHELLCHK program=$(command -v hello || echo MISSING) fy=$(command -v fy || echo MISSING) PATH1=${PATH%%:*}" >> $UT_ROOT/marker-shell; timeout 30 fy signal done "shell check ok" >> $UT_ROOT/marker-shell 2>&1; echo "SIGNAL-EXIT=$?" >> $UT_ROOT/marker-shell'; }
     else if (/SLOW(\d+)/.test(prompt)) { kind = 'SLOW'; if (k < Number(/SLOW(\d+)/.exec(prompt)?.[1])) command = 'sleep 4'; }
+    if (stream && (body.tools?.length ?? 0) > 0 && !nested) { bodies.push({ at: Date.now(), prompt, text }); if (bodies.length > 120) bodies.shift(); }
     reqs.push({ at: Date.now(), nested, k, kind, n: msgs.length, first: firstText.slice(0, 30), prompt: prompt.slice(-60), stream, rules: ['first words', 'SECOND words', 'CODEXONLY-RULE'].map(w => w + ' x' + (text.split(w).length - 1)).join(', '), tools: body.tools?.length ?? 0, tool: k >= 1 ? JSON.stringify(msgs[msgs.length - 1]?.content ?? '').slice(0, 400) : '' });
     const ev: [string, unknown][] = [['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }]];
     if (command !== '') ev.push(['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: `toolu_${Date.now()}_${k}`, name: 'Bash', input: {} } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ command, description: 'rig work', timeout: 120000 }) } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 5 } }]);
@@ -127,6 +128,7 @@ const claudeArgs = (id: string): string => {
   }
   return found.length === 0 ? '(no --resume/--session-id flag seen)' : [...new Set(found)].join('; ');
 };
+const bodies: { at: number; prompt: string; text: string }[] = [];
 let proxy: ReturnType<typeof startProxy> | undefined;
 const proxyOn = (): void => { proxy = startProxy(HOME); };
 const proxyOff = (): void => { proxy?.stop(); proxy = undefined; };
@@ -640,6 +642,48 @@ if (ROWS.includes('d3')) {
   out('  record after the signal: state=' + JSON.stringify(rec.json?.state ?? rec.json?.status) + ' done=' + JSON.stringify(rec.json?.done ?? rec.json?.ended ?? null) + ' keys=' + Object.keys(rec.json ?? {}).slice(0, 30).join(','));
   const plain = await startCC('D3-plain', 'SHELLCHK MK-D3p hi', 'cc-env'); await waitReply(plain, 'MK-D3p', 90); await sleep(2000);
   out('  the same check on the plain runtime cc-env (no shell): marker lines now: ' + JSON.stringify(existsSync(marker) ? readFileSync(marker, 'utf8').split('\n').filter(l => l.startsWith('SHELLCHK')).map(l => l.slice(0, 200)) : []));
+}
+
+// ================= r4621: Ferretry's own rules in the request (new ferret, helper, a ferret that ran BEFORE a swap old -> new build, then ONE Restart CLI) + the owner's own profile rule
+if (ROWS.includes('r4621')) {
+  out('\n=== ROW 4621: Ferretry rules in the request: new ferret, helper, pre-swap ferret (+ one Restart CLI), owner rule beside');
+  const NEW = process.env.UT_CBIN as string; const OLD = process.env.UT_CBIN_RED as string;
+  out('  old build ' + OLD.split('/').pop()?.slice(0, 12) + '  ->  new build ' + NEW.split('/').pop()?.slice(0, 12));
+  const cfg = async (path: string, text: string): Promise<string> => {
+    const cur = await call('GET', '/v1/config/file?path=' + path);
+    const put = await call('PUT', '/v1/config/file', { path, text, etag: cur.json?.etag ?? '' });
+    const etag = put.json?.pending?.etag ?? (put.json?.outcome === 'held' ? put.json.etag : undefined);
+    const c = await call('POST', '/v1/config/confirm', etag === undefined ? {} : { path, etag }).catch(() => undefined);
+    return path + ': PUT ' + put.status + (etag === undefined ? '' : ' held->confirm ' + (c?.status ?? 'none'));
+  };
+  const ownerRule = 'OWNER-RULE-Z own words END-Z';
+  await stopDaemon('SIGTERM'); process.env.UT_CBIN = OLD;
+  const upO = await startDaemon('r4621old', TREE); out('  OLD daemon ready=' + upO.ready);
+  await sleep(14000);
+  out('  ' + await cfg('instructions/rule-z.yaml', 'text: ' + JSON.stringify(ownerRule) + '\n'));
+  out('  ' + await cfg('profiles/rpz.yaml', 'contents:\n  - instructions/rule-z\n'));
+  out('  ' + await cfg('runtimes/cc-z.yaml', 'login: cc-env\nprofile: rpz\n'));
+  await sleep(3000);
+  const heads = (id: string): string[] => { const p = join(HOME, 'state/claude-code/agent-homes', id, 'CLAUDE.md'); return existsSync(p) ? readFileSync(p, 'utf8').split('\n').filter(l => /^#{1,2} /.test(l)).map(l => l.replace(/^#+ /, '').trim()) : []; };
+  const secs = (label: string, id: string, mk: string, hs: string[]): void => {
+    const b = [...bodies].reverse().find(x => x.prompt.includes(mk));
+    const files = existsSync(join(HOME, 'state/claude-code/agent-homes', id, 'CLAUDE.md')) ? readFileSync(join(HOME, 'state/claude-code/agent-homes', id, 'CLAUDE.md'), 'utf8') : '';
+    const count = (t: string, h: string): number => t.split('## ' + h).length - 1 + (t.split('# ' + h).length - 1 - (t.split('## ' + h).length - 1));
+    if (b === undefined) { out('  [' + label + '] NOT LOOKED AT: no main request carrying ' + mk); return; }
+    const per = hs.map(h => h.slice(0, 26) + '=' + count(b.text, h)).join(' | ');
+    out('  [' + label + '] request sections (' + hs.length + ' headings of the ferret file): ' + per + ' || owner rule x' + countIn(b.text, 'OWNER-RULE-Z') + ' || file ' + files.length + ' bytes, owner rule x' + countIn(files, 'OWNER-RULE-Z'));
+  };
+  const asked = (mk: string): number => bodies.filter(x => x.prompt.includes(mk) && !/tool_result/.test('')).length;
+  const pre = await startCC('P4621', 'MK-P1 hi', 'cc-z'); out('  PRE-SWAP ferret ' + pre + ' on the OLD build; reply ' + await waitReply(pre, 'MK-P1', 90)); const hsOld = heads(pre); secs('old build, new ferret', pre, 'MK-P1', hsOld);
+  await stopDaemon('SIGTERM'); process.env.UT_CBIN = NEW; const t0 = Date.now();
+  const upN = await startDaemon('r4621new', TREE); out('  SWAPPED: new daemon ready=' + upN.ready + ' after ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s');
+  await sleep(14000);
+  out('  ' + send(pre, 'MK-P2 after swap, no restart')); out('  pre-swap ferret answers without a restart: ' + await waitReply(pre, 'MK-P2', 90) + '; main requests for that message: ' + bodies.filter(x => x.prompt.includes('MK-P2')).length); secs('pre-swap ferret, after the swap, no restart', pre, 'MK-P2', hsOld);
+  const rs = fy(TREE, ['restart', pre]); out('  Restart CLI -> ' + rs.code); await sleep(22000);
+  out('  ' + send(pre, 'MK-P3 after restart')); out('  answers after ONE Restart CLI: ' + await waitReply(pre, 'MK-P3', 90)); const hsNew = heads(pre); out('  headings now in the ferret file: ' + hsNew.length + ' (before ' + hsOld.length + '): ' + JSON.stringify(hsNew.map(h => h.slice(0, 30)))); secs('pre-swap ferret after ONE Restart CLI', pre, 'MK-P3', hsNew);
+  const nw = await startCC('N4621', 'MK-N1 hi', 'cc-z'); out('  NEW ferret ' + nw + ' on the new build; reply ' + await waitReply(nw, 'MK-N1', 90) + '; first message reached the model ' + bodies.filter(x => x.prompt.includes('MK-N1') && !/tool_result/.test(x.text.slice(-300))).length + ' time(s) (main requests naming it, incl. any tool step)'); secs('new ferret', nw, 'MK-N1', heads(nw));
+  const h1 = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', mode: 'auto', runtime: 'cc-z', name: 'H4621', prompt: 'MK-H1 hi', parent: nw });
+  out('  helper -> HTTP ' + h1.status); if (h1.status < 300) { const hid = String(h1.json?.id); out('  helper reply ' + await waitReply(hid, 'MK-H1', 90)); secs('helper', hid, 'MK-H1', heads(hid)); }
 }
 
 out('\nRP-CC DONE');
