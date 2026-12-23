@@ -7,6 +7,7 @@
  * Neither shows in `scrollWidth`, and neither shows with a script that sets `scrollTop`: only a real wheel over the content does.
  */
 import type { Page } from 'playwright-core';
+import { firstStuckShare, probeWheel } from '../wheel-probe.ts';
 
 export interface WheelEnd {
   /** How far the wheel moved the page, in pixels, summed over every scroller. 0 is a page that does not scroll. */
@@ -18,7 +19,14 @@ export interface WheelEnd {
   readonly last: string;
   /** A point where a scroller with room lies under the pointer and a wheel still moves nothing: the page is stuck there. */
   readonly stuck: string | null;
+  /** The longest a wheel took to move the page (0 when none was timed): a page that answers late says so here, and is not called stuck. */
+  readonly slowestMs: number;
 }
+
+/** How long a wheel may take to move a page before it is called stuck (a real page answers in a few frames; a loaded machine in a few seconds). */
+const PATIENCE_MS = 3_000;
+/** A wheel that took longer than this to move the page is printed, so the next red explains itself. */
+const SLOW_MS = 400;
 
 /** Every scroller's position added up: a wheel that moves any one of them changes it. */
 const position = async (tab: Page): Promise<number> =>
@@ -33,7 +41,8 @@ const position = async (tab: Page): Promise<number> =>
  * really painted on screen: a leaf element whose centre is inside the window and is what `elementFromPoint` finds there, so
  * a box clipped by its scroller or hidden under another does not count.
  */
-export const wheelToEnd = async (tab: Page): Promise<WheelEnd> => {
+export const wheelToEnd = async (tab: Page, options: { readonly patienceMs?: number } = {}): Promise<WheelEnd> => {
+  const patience = options.patienceMs ?? PATIENCE_MS;
   // Every scroller that has something to give, the one with most first, each with a spot that belongs to IT and not to a scroller
   // inside it (a header above the list is the outer scroller's own: a wheel there is what leads a person into a page that is too
   // long). The window's middle when nothing scrolls at all.
@@ -97,8 +106,9 @@ export const wheelToEnd = async (tab: Page): Promise<WheelEnd> => {
     ]);
   });
   let travelled = 0;
+  let slowest = 0;
   const size = tab.viewportSize() ?? { width: 390, height: 420 };
-  for (const share of [0.15, 0.3, 0.5, 0.7, 0.85]) {
+  const stuckShare = await firstStuckShare([0.15, 0.3, 0.5, 0.7, 0.85], async share => {
     const point = { x: size.width / 2, y: size.height * share };
     const under = await tab.evaluate(({ x, y }) => {
       for (let node = document.elementFromPoint(x, y); node !== null; node = node.parentElement)
@@ -106,22 +116,28 @@ export const wheelToEnd = async (tab: Page): Promise<WheelEnd> => {
           return true;
       return false;
     }, point);
-    if (!under) continue;
+    if (!under) return false;
     const from = at;
     await tab.mouse.move(point.x, point.y);
-    for (const step of [120, -120]) {
-      if (at !== from) break;
-      await tab.mouse.wheel(0, step);
-      await tab.waitForTimeout(200);
-      at = await position(tab);
-    }
-    if (at === from) stuck ??= Math.round(share * 100) + ' % down the window';
+    const probe = await probeWheel(
+      {
+        wheel: async step => await tab.mouse.wheel(0, step),
+        position: async () => await position(tab),
+        pause: async ms => await tab.waitForTimeout(ms),
+        now: () => performance.now(),
+      },
+      from,
+      patience,
+    );
+    if (probe.tookMs !== null) slowest = Math.max(slowest, probe.tookMs);
     // Back to where every scroller stood: the next point, and the wheel to the end below, start from the page as it opened.
     await tab.evaluate(() => {
       for (const [node, top] of (window as unknown as { __tops: [Element, number][] }).__tops) node.scrollTop = top;
     });
     at = await position(tab);
-  }
+    return probe.tookMs === null;
+  });
+  if (stuckShare !== null) stuck = Math.round(stuckShare * 100) + ' % down the window (waited ' + patience + ' ms)';
   for (const spot of places) travelled += await run(spot, 600);
   if (travelled === 0) for (const spot of places) travelled += await run(spot, -600);
   const end = await tab.evaluate(() => {
@@ -151,7 +167,8 @@ export const wheelToEnd = async (tab: Page): Promise<WheelEnd> => {
     }
     return { windowHeight: innerHeight, lastBottom: Math.round(lastBottom), last };
   });
-  return { moved: Math.round(travelled), stuck, ...end };
+  if (slowest > SLOW_MS) console.log('wheel-to-end: the slowest wheel took ' + slowest + ' ms to move the page');
+  return { moved: Math.round(travelled), stuck, slowestMs: slowest, ...end };
 };
 
 /** The sentence a failed case prints, or null when the page scrolled and ended on its content. */
