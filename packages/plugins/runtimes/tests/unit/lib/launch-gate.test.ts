@@ -346,6 +346,78 @@ describe('LaunchGate.parts: the models a key login’s Claude asks for', () => {
   });
 });
 
+describe('LaunchGate, a runtime nothing is published for', () => {
+  const world = (needs: boolean | 'unknown', facts?: typeof FACTS) => {
+    const calls: string[] = [];
+    const gate = new LaunchGate({
+      source: source(facts),
+      unpublished: {
+        needsItsModels: async login => {
+          calls.push(login);
+          if (needs === 'unknown') throw new Error('Logins is not there');
+          return needs;
+        },
+        publishSoon: () => calls.push('publish'),
+      },
+    });
+    return { gate, calls };
+  };
+  const START = input({ login: 'deepseek' } as never);
+  const SPEC = spec({ login: 'deepseek' } as never);
+  const REFUSED = {
+    allow: false,
+    reason:
+      'runtime work was not started: its models are not ready yet, and without them it would ask for one your key may not have; try again in a moment',
+  };
+
+  it('should refuse a login of another company, start and resume, and ask for a publish', async () => {
+    for (const by of ['owner', 'resume'] as const) {
+      const { gate, calls } = world(true);
+
+      should(await gate.decide({ ...START, by } as StartDecideInput)).eql(REFUSED);
+      should(calls).eql(['deepseek', 'publish']);
+      await should(gate.parts.parts(SPEC) as Promise<unknown>).be.rejected();
+    }
+  });
+
+  it('should refuse when nobody can say what kind of login it is', async () => {
+    should(await world('unknown').gate.decide(START)).eql(REFUSED);
+  });
+
+  it('should count the row of another tool as none', async () => {
+    const codex = { ...FACTS, kind: 'codex' } as never;
+
+    should(await world(true, codex).gate.decide(START)).eql(REFUSED);
+    should(await world(false, codex).gate.decide(START)).eql({ allow: true });
+  });
+
+  it('should ask nothing about a runtime that is published', async () => {
+    const { gate, calls } = world(true, FACTS);
+
+    should(await gate.decide(START)).eql({ allow: true });
+    should(calls).eql([]);
+  });
+
+  it('should start any other login, and a start with no login, with no facts as before', async () => {
+    const other = world(false);
+    const none = world(true);
+
+    should(await other.gate.decide(START)).eql({ allow: true });
+    should(await other.gate.parts.parts(SPEC)).eql([]);
+    should(await none.gate.decide(input())).eql({ allow: true });
+    should([...other.calls, ...none.calls]).eql(['deepseek']);
+  });
+
+  it('should leave another tool alone', async () => {
+    const { gate, calls } = world(true);
+
+    should(await gate.decide(input({ login: 'deepseek', harness: 'codex', compactAt: 200_000 } as never))).eql({
+      allow: true,
+    });
+    should(calls).eql([]);
+  });
+});
+
 describe('factsByFormerName', () => {
   const published: RuntimeLaunchFactsSource = { facts: async name => (name === 'now' ? FACTS : undefined) };
 
