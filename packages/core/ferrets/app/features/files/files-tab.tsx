@@ -172,6 +172,8 @@ export const FilesTab = ({
     (reference: ColumnCodeReference) => {
       if (!isOpenablePath(reference.path)) return;
       const selection = selectionFromReference(reference);
+      const heading =
+        reference.heading === undefined || reference.heading === '' ? undefined : { id: reference.heading };
       const host = hostOpenRef.current;
       if (host) {
         host(reference.path, selection);
@@ -179,8 +181,12 @@ export const FilesTab = ({
       }
       setTabs(current =>
         current.some(tab => tab.path === reference.path)
-          ? current.map(tab => (tab.path === reference.path ? { ...tab, selection } : tab))
-          : [...current, { path: reference.path, view: 'normal', selection }],
+          ? current.map(tab =>
+              tab.path === reference.path
+                ? { ...tab, selection, heading, ...(heading === undefined ? {} : { view: 'normal' as const }) }
+                : tab,
+            )
+          : [...current, { path: reference.path, view: 'normal', selection, heading }],
       );
       setActivePath(reference.path);
       workspaceOwner?.select(`ferrets.files:${reference.path}`);

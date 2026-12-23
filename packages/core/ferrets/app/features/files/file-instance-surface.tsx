@@ -29,7 +29,8 @@ import type { DraftRegistry } from './file-drafts.ts';
 import { editOffer, GRANT_WORDS, updatedWords } from './file-edit-model.ts';
 import { type DiscardAsk, EditActions, EditBody, EditButton, FollowNotes, useDraft } from './file-edit-panel.tsx';
 import { fsApi } from './files-api.ts';
-import { baseName, parseUnifiedDiff, renderableDiffLines } from './files-model.ts';
+import { baseName, isMarkdownPath, parseUnifiedDiff, renderableDiffLines } from './files-model.ts';
+import { useHeadingLanding } from './heading-landing.ts';
 import { ReloadAction, StaleNotice } from './files-reload.tsx';
 import { useFsResource } from './files-resource.ts';
 import { type FileView, type OpenFileTab, scrollFileLineIntoView } from './files-tab-model.ts';
@@ -147,6 +148,19 @@ export const useFileInstanceSurface = ({
     landedOn.current = { path: tab.path, selection: tab.selection };
     scrollFileLineIntoView(pane, target);
   }, [tab?.path, tab?.selection, file.data]);
+
+  // A link to a heading of a Markdown file lands on it once the document is drawn (`heading-landing.ts`).
+  useHeadingLanding({
+    paneRef,
+    request: tab?.heading,
+    ready:
+      tab !== null &&
+      file.data !== null &&
+      isMarkdownPath(tab.path) &&
+      tab.selection === undefined &&
+      !rawActive &&
+      !diffActive,
+  });
 
   const parsedDiff = useMemo(() => (diff.data === null ? null : parseUnifiedDiff(diff.data)), [diff.data]);
   // A diff that is nothing but plumbing headers has nothing to show — the emptiness test has to agree with what

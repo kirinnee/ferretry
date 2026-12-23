@@ -7,13 +7,15 @@ import { isOpenablePath } from '@ferretry/core-ferrets/contract';
  *
  * It stays inside the project by construction: a link that climbs above the project's top, is absolute, has a scheme, or
  * carries a backslash or control character names nothing. A fragment `#L10` or `#L10-L20` (the form a code host writes)
- * marks lines; any other fragment (a heading) opens the file and is not followed further.
+ * marks lines; any other fragment is a heading, which the file is opened and scrolled to once it is drawn.
  */
 export interface FileLinkTarget {
   /** Project-relative, every segment openable. */
   readonly path: string;
   readonly line?: number;
   readonly endLine?: number;
+  /** Any other fragment (`other.md#heading`): the heading to scroll to, as written (a slug). */
+  readonly heading?: string;
 }
 
 const SCHEME = /^[a-z][a-z\d+.-]*:/iu;
@@ -25,6 +27,18 @@ const FILE_KEY = /^file:(.+?)(?::masked)?$/u;
 export const fileKeyPath = (fileKey: string | undefined): string | null => {
   const named = fileKey === undefined ? null : FILE_KEY.exec(fileKey)?.[1];
   return named !== undefined && named !== null && isOpenablePath(named) ? named : null;
+};
+
+/** The heading a fragment names: percent-decoded, trimmed, bounded; `undefined` for nothing usable. */
+const headingOf = (fragment: string): string | undefined => {
+  let text = fragment;
+  try {
+    text = decodeURIComponent(fragment);
+  } catch {
+    // Written with a stray percent sign: the slug is read as it stands.
+  }
+  text = text.trim();
+  return text === '' || text.length > 200 ? undefined : text;
 };
 
 /** What the link `href`, written in the file `fromFile`, points at; `null` when it is not a link to a file of the project. */
@@ -55,7 +69,11 @@ export const relativeFileLink = (fromFile: string, href: string): FileLinkTarget
   if (!isOpenablePath(path)) return null;
   const lines = LINES.exec(fragment);
   const line = lines?.[1] === undefined ? undefined : Number(lines[1]);
-  if (line === undefined || line < 1) return { path };
+  if (line === undefined || line < 1) {
+    // `#L0` and the like are no heading; any other fragment is one, read as the slug it was written as.
+    const heading = fragment === '' || LINES.test(fragment) ? undefined : headingOf(fragment);
+    return heading === undefined ? { path } : { path, heading };
+  }
   const end = lines?.[2] === undefined ? undefined : Number(lines[2]);
   return { path, line, ...(end === undefined || end < line ? {} : { endLine: end }) };
 };
@@ -83,13 +101,16 @@ function inlineTargets(text: string): string[] {
     while (text[start] === ' ' || text[start] === '\t') start += 1;
     const limit = Math.min(text.length, start + MAX_TARGET + 2);
     if (text[start] === '<') {
-      for (let end = start + 1; end < limit; end += 1) {
-        if (text[end] === '\n') break;
-        if (text[end] === '>') {
-          found.push(text.slice(start + 1, end));
+      let close = start + 1;
+      for (; close < limit; close += 1) {
+        if (text[close] === '\n') break;
+        if (text[close] === '>') {
+          found.push(text.slice(start + 1, close));
           break;
         }
       }
+      // The next opener is looked for AFTER what was just read, so a text of nothing but openers is scanned once, not 2,050 times each.
+      from = close;
       continue;
     }
     let depth = 0;
@@ -102,6 +123,7 @@ function inlineTargets(text: string): string[] {
       else if (char === ')' && depth-- === 0) break;
     }
     if (end > start) found.push(text.slice(start, end));
+    from = Math.max(from, end);
   }
 }
 

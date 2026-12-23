@@ -26,7 +26,12 @@ let sequence = 0;
  * numbers are passed on as they came: the Files panel reads them through `selectionFromReference`, the one place that decides
  * whether a line is one it can draw.
  */
-export const requestFileOpen = (scope: FilesScope, path: string, selection?: FerretsFileOpenSelection): void => {
+export const requestFileOpen = (
+  scope: FilesScope,
+  path: string,
+  selection?: FerretsFileOpenSelection,
+  heading?: string,
+): void => {
   const key = scopeKey(scope);
   sequence += 1;
   madeAt.set(key, Date.now());
@@ -36,6 +41,7 @@ export const requestFileOpen = (scope: FilesScope, path: string, selection?: Fer
       path,
       ...(selection === undefined ? {} : { line: selection.line }),
       ...(selection?.endLine === undefined ? {} : { endLine: selection.endLine }),
+      ...(heading === undefined || heading === '' ? {} : { heading }),
     },
   });
   for (const listener of listeners.get(key) ?? []) listener();
