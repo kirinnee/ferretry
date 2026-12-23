@@ -98,14 +98,20 @@ export default manifestFragment({
   ],
   ui: {
     screens: [
-      screen('agenda', { path: 'agenda', nav: { label: 'Agenda', icon: 'inbox', order: 10 } }),
+      screen('agenda', { path: 'agenda', nav: { label: 'Agenda', icon: 'clipboard-list', order: 10 } }),
       screen('agenda-ask', { path: 'agenda/:ferret/:ask' }),
       // One topic's page (Work E16): its document, tasks, decisions, watches and log.
       screen('agenda-topic', { path: 'topic/:topic' }),
     ],
     panels: [panel('ferret.side', { id: 'ferret-agenda', order: 10 })],
     settings: [
-      settingsTab('agenda', { icon: 'inbox', group: 'agent-settings', label: 'Agenda', order: 20, scope: 'device' }),
+      settingsTab('agenda', {
+        icon: 'clipboard-list',
+        group: 'agent-settings',
+        label: 'Agenda',
+        order: 20,
+        scope: 'device',
+      }),
     ],
     // The ask page OFFERS the `agenda.conversation` slot (contract/slots.ts, lead decision Q9): Conversation contributes
     // the ferret's conversation and composer under an open ask; Agenda imports nothing of Conversation's.
