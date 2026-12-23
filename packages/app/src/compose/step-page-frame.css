@@ -177,6 +177,14 @@
   background: var(--spf-fill, var(--bg));
   border-top-color: var(--border);
 }
+/* Nothing to press and nothing to say (the page's own choices are the way on): no room is kept, so a page taller than the screen never
+   has an empty bar stuck over it. */
+.fy-spf__footer:not(:has(.fy-spf__actions > *)) {
+  background: transparent;
+  border-top-color: transparent;
+  min-height: 0;
+  position: static;
+}
 .fy-spf__actions {
   align-items: center;
   display: flex;
