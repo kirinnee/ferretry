@@ -10,6 +10,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { RuntimeFileSchema } from '../../packages/plugins/runtimes/contract/config.ts';
+import { LoginFileSchema } from '../../packages/plugins/logins/contract/wire.ts';
 import { dirname, join } from 'node:path';
 import {
   forms,
@@ -873,12 +875,12 @@ test('key-shaped text in a scene, fixture, test or doc warns (place only, never 
     'tests/data.json:3 holds',
     'tests/data.json:4 holds',
     'tests/data.json:5 holds',
+    'tests/data.json:7 holds', // the mark must be in the key itself, not elsewhere on the line
     'docs/guide.md:1 holds',
   ])
     expect(found.out).toContain(place);
   for (const place of [
     'tests/data.json:6 holds',
-    'tests/data.json:7 holds',
     'tests/data.json:8 holds',
     'tests/data.json:9 holds',
     'tests/data.json:10 holds',
@@ -898,4 +900,99 @@ test('pure parts: keyShaped says yes only for key shapes and long random runs th
   expect(KEY_PATH.test('packages/x/tests/unit/a.ts')).toBe(true);
   expect(KEY_PATH.test('docs/a.md')).toBe(true);
   expect(KEY_PATH.test('packages/x/src/a.ts')).toBe(false);
+});
+
+// ---- the shape of the files comes from OUR OWN schema, never from a guess: a login and a runtime hold `label:` ----
+
+/** A login file as the app writes it: built, checked and written through the schema the daemon reads it with. */
+const loginFile = (label: string): string =>
+  Bun.YAML.stringify(JSON.parse(JSON.stringify(LoginFileSchema.parse({ harness: 'claude-code', label }))));
+const runtimeFile = (label: string): string =>
+  Bun.YAML.stringify(JSON.parse(JSON.stringify(RuntimeFileSchema.parse({ login: 'main', profile: 'default', label }))));
+
+test('the label of a real login or runtime file is looked for, with @, + and a middle dot in it, in a REAL push', () => {
+  const w = world();
+  homeFile(w, '.ferretry5/config/logins/lg1.yaml', loginFile('Zebrafish Main'));
+  homeFile(w, '.ferretry5/config/logins/lg2.yaml', loginFile('ChatGPT · Heron Home'));
+  homeFile(w, '.ferretry5/config/logins/lg3.yaml', loginFile('kirin.work+codex@example.invalid'));
+  homeFile(w, '.ferretry5/config/runtimes/rt1.yaml', runtimeFile('Quick Otter Run'));
+  commit(w, { 'README.md': 'we write about claude here, and about nothing else of note\n' });
+  realPush(w);
+  git(w, 'add', '-A');
+  git(w, 'commit', '-q', '-m', 'the hook config');
+  expect(push(w, '-q', 'origin', 'main').code).toBe(0);
+  commit(
+    w,
+    {
+      'tests/labels.ts': [
+        'const a = "the login Zebrafish Main";',
+        'const b = "the login ChatGPT · Heron Home";',
+        'const c = "mail kirin.work+codex@example.invalid please";',
+        'const d = "runtime Quick Otter Run";',
+        'const e = "a login called Zebra only";',
+        '',
+      ].join('\n'),
+    },
+    'add labels',
+  );
+  const run = push(w, 'origin', 'HEAD:refs/heads/tmp/labels');
+  expect(run.code).toBe(0);
+  for (const place of ['tests/labels.ts:1', 'tests/labels.ts:2', 'tests/labels.ts:3', 'tests/labels.ts:4'])
+    expect(run.out).toContain(place);
+  expect(run.out).not.toContain('tests/labels.ts:5');
+  for (const word of ['zebrafish', 'otter', 'heron', 'kirin']) expect(run.out.toLowerCase()).not.toContain(word);
+});
+
+test('a name never prints through the person\'s own file, and not in the "matched no line" answer either', () => {
+  const w = world();
+  homeFile(w, '.ferretry5/config/logins/lg1.yaml', loginFile('Zebrafish Main'));
+  homeFile(w, '.claude/hooks/zebrafish main.sh', `${COPIED}\n`);
+  put(join(w.home, '.claude/hooks/zebrafish main.bin'), new Uint8Array([0, 1, 2, 3, 0]));
+  commit(w, { 'README.md': 'hello\n' });
+  put(join(w.repo, 'notes.md'), `${COPIED}\n`);
+  git(w, 'add', '-A');
+  const run = guard(w, ['--staged'], { env: { FY_HOME_CONTENT_OK: 'abcdef1:scenes/zebrafish-main.json:3' } });
+  expect(run.code).toBe(1);
+  expect(run.out).toContain('notes.md:1');
+  expect(run.out).toContain('matched no line');
+  expect(run.out.toLowerCase()).not.toContain('zebrafish');
+});
+
+test('only a name that does NOT stand in the base is hidden: a red line under a path with an ordinary name is found and its escape works', () => {
+  const w = world();
+  homeFile(w, '.ferretry5/config/runtimes/claude.yaml', runtimeFile('Claude'));
+  homeFile(w, '.ferretry5/config/logins/lg1.yaml', loginFile('Zebrafish Main'));
+  homeFile(w, '.claude/CLAUDE.md', `${COPIED}\n`);
+  commit(w, { 'packages/plugins/claude-code/base.ts': 'export const base = 1;\n' });
+  put(join(w.repo, 'packages/plugins/claude-code/leak.md'), `${COPIED}\n`);
+  git(w, 'add', '-A');
+  const red = guard(w, ['--staged']);
+  expect(red.code).toBe(1);
+  expect(red.out).toContain('packages/plugins/claude-code/leak.md:1');
+  const printed = /FY_HOME_CONTENT_OK=(\S+)/u.exec(red.out)?.[1] ?? '';
+  expect(printed).not.toBe('');
+  expect(guard(w, ['--staged'], { env: { FY_HOME_CONTENT_OK: printed } }).code).toBe(0);
+  // a path whose name is NOT in the base is hidden, named by a number, and that escape works too
+  git(w, 'reset', '-q');
+  put(join(w.repo, 'scenes/zebrafish-main.json'), `${COPIED}\n`);
+  git(w, 'add', 'scenes/zebrafish-main.json');
+  const hidden = guard(w, ['--staged']);
+  expect(hidden.code).toBe(1);
+  expect(hidden.out.toLowerCase()).not.toContain('zebrafish');
+  expect(hidden.out).toContain('a file whose name holds one of your logins or runtimes #1:1');
+  const token = /FY_HOME_CONTENT_OK=(\S+)/u.exec(hidden.out)?.[1] ?? '';
+  expect(token).toContain(':#1:1');
+  expect(guard(w, ['--staged'], { env: { FY_HOME_CONTENT_OK: token } }).code).toBe(0);
+});
+
+test('key text: the sentence says what to do with a real key; "example" elsewhere on the line does not silence a real shape', () => {
+  const sk = `${'sk'}-${'proj'}-Ab12Cd34Ef56Gh78Ij90`;
+  expect(keyShaped(`curl https://api.example.com -H "x-api-key: ${sk}"`)).toBe(true);
+  expect(keyShaped(`${'sk'}-example-not-a-key`)).toBe(false);
+  const w = world();
+  homeFile(w, '.claude/CLAUDE.md', `${COPIED}\n`);
+  commit(w, { 'README.md': 'hello\n' });
+  put(join(w.repo, 'tests/k.ts'), `const k = "${sk}";\n`);
+  git(w, 'add', '-A');
+  expect(guard(w, ['--staged']).out).toContain('if it is real, stop: do not push, replace the key');
 });

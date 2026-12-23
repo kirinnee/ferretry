@@ -182,8 +182,23 @@ export const loadHome = (home: string): HomeLines => {
 
 export const MIN_NAME = 4;
 
-/** The name field of a login or runtime file: the first `name:` line only; the rest of the text is dropped at once. */
-const nameField = (text: string): string | undefined => /^name:[ \t]*["']?([^"'#\n\r]*[^"'#\s])/mu.exec(text)?.[1];
+/** The value after `label:`: quoted (`"` or `'`) or plain up to a comment. Nothing else of the line is kept. */
+const fieldValue = (rest: string): string | undefined => {
+  const text = rest.trim();
+  if (text.startsWith('"')) return /^"((?:[^"\\]|\\.)*)"/u.exec(text)?.[1]?.replace(/\\(["\\])/gu, '$1');
+  if (text.startsWith("'")) return /^'((?:[^']|'')*)'/u.exec(text)?.[1]?.replace(/''/gu, "'");
+  const plain = text.replace(/[ \t]+#.*$/u, '').trim();
+  return plain === '' ? undefined : plain;
+};
+
+/**
+ * The names a login or runtime file gives itself. The real files hold `label:` (the name a person typed and sees; `LoginFileSchema` and
+ * `RuntimeFileSchema` in packages/plugins/{logins,runtimes}/contract); `name:` is kept for any file that has one. Top-level keys only.
+ */
+const nameFields = (text: string): string[] =>
+  [...text.matchAll(/^(?:label|name):(.*)$/gmu)]
+    .map(found => fieldValue(found[1] ?? ''))
+    .filter((value): value is string => value !== undefined);
 
 /** Where the logins and runtimes of both homes (version 4 and 5) keep one file each. */
 const NAME_FOLDERS = [
@@ -200,9 +215,15 @@ const NAME_FOLDERS = [
 export const loadNames = (home: string): string[] => {
   const names = new Set<string>();
   const add = (raw: string | undefined): void => {
-    if (raw === undefined || raw.length < MIN_NAME) return;
-    if (!/^[\p{L}\p{N}](?:[\p{L}\p{N}_. -]*[\p{L}\p{N}])?$/u.test(raw) || /^\d+$/u.test(raw)) return;
-    names.add(raw.toLowerCase().replace(/ +/gu, ' '));
+    const text = raw?.trim().toLowerCase().replace(/\s+/gu, ' ');
+    if (text === undefined || text.length < MIN_NAME || text.length > 80 || /\p{Cc}/u.test(text)) return;
+    if (
+      (text.match(/[\p{L}\p{N}]/gu)?.length ?? 0) < MIN_NAME ||
+      /^\d+$/u.test(text) ||
+      ['null', 'true', 'false'].includes(text)
+    )
+      return;
+    names.add(text);
   };
   for (const folder of NAME_FOLDERS) {
     let entries: string[];
@@ -217,7 +238,7 @@ export const loadNames = (home: string): string[] => {
       if (!/\.ya?ml$/u.test(entry)) continue;
       try {
         const path = join(home, folder, entry);
-        if (statSync(path).size <= 65_536) add(nameField(readFileSync(path, 'utf8')));
+        if (statSync(path).size <= 65_536) for (const value of nameFields(readFileSync(path, 'utf8'))) add(value);
       } catch {
         /* unreadable: its own name stays */
       }
@@ -274,9 +295,11 @@ const entropy = (text: string): number => {
  * character or more; a hex string is a hash, not a key). Pure; never returns the text.
  */
 export const keyShaped = (text: string): boolean => {
-  if (PRETEND.test(text)) return false;
-  if (KEY_SHAPES.some(shape => shape.test(text))) return true;
+  // The mark must stand in the key itself: `api.example.com` elsewhere on the line says nothing about the key.
+  for (const shape of KEY_SHAPES)
+    for (const found of text.matchAll(new RegExp(shape.source, 'gu'))) if (!PRETEND.test(found[0])) return true;
   for (const run of text.match(/[A-Za-z0-9_-]{32,}/gu) ?? []) {
+    if (PRETEND.test(run)) continue;
     if (/^[0-9a-f]+$/u.test(run) || /^[0-9A-F]+$/u.test(run)) continue;
     if (!/[a-z]/u.test(run) || !/[A-Z]/u.test(run) || !/\d/u.test(run)) continue;
     if (entropy(run) >= 4) return true;
@@ -647,6 +670,10 @@ export interface Judgement {
   readonly warnings: Warning[];
   /** Key-shaped text that does not say it is pretend: a warning, never red. */
   readonly keys: KeyWarning[];
+  /** Names that must not be printed: those that do NOT stand in the base. Kept in memory for the printing; never printed. */
+  readonly hide: string[];
+  /** The look-up of names in the base failed: the warnings may name ordinary words. */
+  readonly notChecked: boolean;
 }
 
 const judge = (
@@ -676,6 +703,8 @@ const judge = (
     notCompared,
     warnings,
     keys: [],
+    hide: [],
+    notChecked: false,
   };
 };
 
@@ -812,6 +841,7 @@ export const judgeSources = async (
   home: ReadonlyMap<string, string>,
   allowEnv: string | undefined,
   names: readonly string[] = [],
+  homeTexts: readonly string[] = [],
 ): Promise<Judgement> => {
   const pattern = nameRegex(names);
   const found =
@@ -831,10 +861,33 @@ export const judgeSources = async (
   );
   // A name that stands anywhere in the base tree is an ordinary word of the product, not a login of this person.
   let warnings = [...found.warnings, ...fromMessages.warnings];
-  if (warnings.length > 0) {
-    const inBase = await namesInBase(await sources.base(), [...new Set(warnings.map(warning => warning.name))]);
-    warnings = warnings.filter(warning => !inBase.has(warning.name));
+  // What may be printed: a name that stands in the base is an ordinary word, so a path under it is shown; one that does not is hidden.
+  // Only the newest base tree is asked (one `git grep`), and a look-up that fails says so instead of ending the run.
+  const candidates =
+    pattern === undefined
+      ? []
+      : [
+          ...new Set([
+            ...warnings.map(warning => warning.name),
+            ...[...all.map(hit => hit.label), ...homeTexts].flatMap(text => namesIn(text, pattern)),
+          ]),
+        ];
+  let inBase = new Set<string>();
+  let notChecked = false;
+  if (candidates.length > 0) {
+    try {
+      inBase = await namesInBase((await sources.base()).slice(0, 1), candidates);
+    } catch {
+      notChecked = true;
+    }
   }
+  warnings = warnings.filter(warning => !inBase.has(warning.name));
+  const hide = candidates.filter(name => !inBase.has(name));
+  const hideRe = nameRegex(hide);
+  const hiddenPaths = [...new Set(all.filter(hit => hideRe?.test(hit.path)).map(hit => hit.path))].sort();
+  const numbered = all.map(hit =>
+    hideRe?.test(hit.path) ? { ...hit, path: `#${hiddenPaths.indexOf(hit.path) + 1}` } : hit,
+  );
   // Lines the base already has do not count for a key-shaped line either (compared trimmed, in memory).
   let keys = found.keys;
   if (keys.length > 0) {
@@ -843,7 +896,7 @@ export const judgeSources = async (
     );
     keys = keys.filter(key => !present.has(key.form));
   }
-  return { ...judge(all, found.notCompared, warnings, allowEnv), keys };
+  return { ...judge(numbered, found.notCompared, warnings, allowEnv), keys, hide, notChecked };
 };
 
 // ---- the command ---------------------------------------------------------------------------------------------------
@@ -868,10 +921,13 @@ const HIDDEN = 'a file whose name holds one of your logins or runtimes';
 let hideIn: RegExp | undefined;
 const shown = (path: string): string => (hideIn?.test(path) ? HIDDEN : path);
 
-const where = (hit: Hit): string =>
-  `${shown(hit.path)}${hit.path === REF_NAME ? ` ${hit.line}` : `:${hit.line}`}${hit.commit === '' ? '' : ` (${hit.commit.slice(0, 10)})`}`;
+/** A hit under a hidden path carries its number (`#1`), which the printed escape names too. */
+const placeOf = (path: string): string => (path.startsWith('#') ? `${HIDDEN} ${path}` : shown(path));
 
-const token = (hit: Hit): string => `${hit.commit.slice(0, 12)}:${shown(hit.path)}:${hit.line}`;
+const where = (hit: Hit): string =>
+  `${placeOf(hit.path)}${hit.path === REF_NAME ? ` ${hit.line}` : `:${hit.line}`}${hit.commit === '' ? '' : ` (${hit.commit.slice(0, 10)})`}`;
+
+const token = (hit: Hit): string => `${hit.commit.slice(0, 12)}:${hit.path}:${hit.line}`;
 
 /**
  * What pre-commit hands a pre-push hook: ONE ref, in PRE_COMMIT_*. It sets no TO_REF for a commit without a parent or a push by address, so
@@ -945,10 +1001,16 @@ const report = async (sources: Sources): Promise<number> => {
   const homePath = process.env.HOME ?? homedir();
   const home = loadHome(homePath);
   const names = loadNames(homePath);
-  hideIn = nameRegex(names);
-  for (const skipped of home.notCompared) out(`not compared: ${skipped.label} (${skipped.why})`);
-  if (home.existing === 0 && names.length === 0) return 0; // another person's computer, CI, a server: nothing to compare with
+  hideIn = nameRegex(names); // until the base has been asked, every name is hidden
+  const sayHomeNotCompared = (): void => {
+    for (const skipped of home.notCompared) out(`not compared: ${shown(skipped.label)} (${skipped.why})`);
+  };
+  if (home.existing === 0 && names.length === 0) {
+    sayHomeNotCompared();
+    return 0; // another person's computer, CI, a server: nothing to compare with
+  }
   if (home.existing > 0 && home.read === 0) {
+    sayHomeNotCompared();
     out(
       'no-home-content: none of your own files could be read, so nothing was compared. Fix the access, then run it again.',
     );
@@ -956,11 +1018,22 @@ const report = async (sources: Sources): Promise<number> => {
   }
   let result: Judgement;
   try {
-    result = await judgeSources(sources, home.lines, process.env.FY_HOME_CONTENT_OK, names);
+    result = await judgeSources(
+      sources,
+      home.lines,
+      process.env.FY_HOME_CONTENT_OK,
+      names,
+      home.notCompared.map(skipped => skipped.label),
+    );
   } catch (error) {
+    sayHomeNotCompared();
     out(`no-home-content: cannot judge: ${error instanceof Error ? error.message : 'git failed'}`);
     return 2;
   }
+  hideIn = nameRegex(result.hide);
+  sayHomeNotCompared();
+  if (result.notChecked)
+    out('names were not checked against the base (git failed): a warning below may name an ordinary word');
   const SHOWN = 30;
   for (const skipped of result.notCompared.slice(0, SHOWN))
     out(`not compared: ${shown(skipped.path)} (${skipped.why})`);
@@ -983,14 +1056,14 @@ const report = async (sources: Sources): Promise<number> => {
   if (places.length > SHOWN) out(`⚠️  ${places.length - SHOWN} more place(s) hold such a name`);
   for (const key of result.keys.slice(0, SHOWN))
     out(
-      `⚠️  ${shown(key.path)}:${key.line}${key.commit === '' ? '' : ` (${key.commit.slice(0, 10)})`} holds text shaped like a key or token and does not say example, fake or not-a-key: if it is made up, write sk-example-not-a-key (the text is not shown)`,
+      `⚠️  ${shown(key.path)}:${key.line}${key.commit === '' ? '' : ` (${key.commit.slice(0, 10)})`} holds text shaped like a key or token and does not say example, fake or not-a-key: if it is made up, write sk-example-not-a-key; if it is real, stop: do not push, replace the key (the text is not shown)`,
     );
   if (result.keys.length > SHOWN) out(`⚠️  ${result.keys.length - SHOWN} more place(s) hold key-shaped text`);
   for (const hit of result.allowed) out(`allowed by FY_HOME_CONTENT_OK: ${token(hit)}`);
   for (const entry of result.unusedAllowed)
-    out(`FY_HOME_CONTENT_OK entry ${entry.id}:${entry.path}:${entry.line} matched no line`);
+    out(`FY_HOME_CONTENT_OK entry ${entry.id}:${shown(entry.path)}:${entry.line} matched no line`);
   if (result.hits.length === 0) return 0;
-  for (const hit of result.hits) out(`❌ ${where(hit)} — this line stands in your own ${hit.label}`);
+  for (const hit of result.hits) out(`❌ ${where(hit)} — this line stands in your own ${shown(hit.label)}`);
   out(
     `${result.hits.length} line(s), message line(s) or ref name(s) copy your own files; the repo is public.\n` +
       "Go on: change the line. If it is really the repo's own text, the lead decides, and then\n" +
