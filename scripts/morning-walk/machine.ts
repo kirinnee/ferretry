@@ -626,13 +626,16 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         await dump(rig, desk, 'after the answer');
         api.picture(await rig.shot(desk, 'S4-agenda-sent'));
         // the lead's pane gets exactly that answer, once
+        // the answer reaches the ferret as a message; its turn (the shell sleeps ~75 s) must end first, so wait for it
+        const isAnswer = (t: string): boolean => /owner answered|chose\s+Blue/iu.test(t) && !/RUN: /u.test(t);
         const got = await rig.waitFor(
           'the lead to receive the answer',
-          () => userTurnsOf(m, asker).some(t => /Blue/u.test(t) && !/RUN: fy agenda add/u.test(t)),
-          90_000,
+          () => userTurnsOf(m, asker).some(isAnswer),
+          180_000,
           2000,
         );
-        const times = userTurnsOf(m, asker).filter(t => /Blue/u.test(t) && !/--option Blue/u.test(t)).length;
+        await sleep(5000);
+        const times = userTurnsOf(m, asker).filter(isAnswer).length;
         api.check(got && times === 1, `the lead's pane received the answer "Blue" exactly once (found ${times})`);
         // the item is settled
         await desk.page.goto(home, { waitUntil: 'domcontentloaded' });
