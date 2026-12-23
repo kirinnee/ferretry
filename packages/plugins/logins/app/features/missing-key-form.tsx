@@ -23,10 +23,21 @@ export interface MissingKeyFormsProps {
 type MissingKeyFormProps = Omit<MissingKeyFormsProps, 'environment'> & {
   readonly name: string;
   readonly label: string;
+  /** The login has a Test, and this is the last key it lacks. */
+  readonly testable: boolean;
   readonly onDone: (sentence: string) => void;
 };
 
-function MissingKeyForm({ name, label, client, machineName, authority, reload, onDone }: MissingKeyFormProps) {
+function MissingKeyForm({
+  name,
+  label,
+  testable,
+  client,
+  machineName,
+  authority,
+  reload,
+  onDone,
+}: MissingKeyFormProps) {
   const field = useSecretField(typed => typed.trim().length);
   const inputId = useId();
   /** Set synchronously the moment a submit starts: a second press in the same tick finds it taken. */
@@ -41,12 +52,20 @@ function MissingKeyForm({ name, label, client, machineName, authority, reload, o
     setRefusal(null);
     try {
       const held = (await heldSecretNames(client)).has(name);
-      if (!held) await saveSecret(client, name, field.read().trim());
+      const key = field.read().trim();
+      if (!held && key === '') {
+        // The page was hidden while this looked, and a hidden page keeps no key.
+        setRefusal('The box was emptied. Paste the key again.');
+        return;
+      }
+      if (!held) await saveSecret(client, name, key);
       field.clear();
       onDone(
         held
           ? `${name} was already in the secret store, so the key you typed was not saved.`
-          : 'Key saved. Press Test to check it with the provider.',
+          : testable
+            ? 'Key saved. Press Test to check it with the provider.'
+            : 'Key saved.',
       );
       await reload();
     } catch (error) {
@@ -97,6 +116,7 @@ export function MissingKeyForms({ environment, ...form }: MissingKeyFormsProps) 
           key={name}
           name={name}
           label={names.length === 1 ? label : `${label}: ${name}`}
+          testable={names.length === 1 && environment.test.available}
           onDone={setDone}
           {...form}
         />

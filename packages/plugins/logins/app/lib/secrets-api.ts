@@ -15,9 +15,13 @@ import type { LoginsClient } from './client.ts';
 const PUT_ROUTE = 'POST /v1/secrets' as const;
 const LIST_ROUTE = 'GET /v1/secrets' as const;
 
-/** The names of the secrets the Vault holds. Never a value. */
+/**
+ * The names of the MACHINE's secrets the Vault holds: the ones a login reads and {@link saveSecret} writes. One project's or
+ * one ferret's secret of the same name is another secret, and never counts. Never a value.
+ */
 export async function heldSecretNames(client: LoginsClient): Promise<ReadonlySet<string>> {
-  return new Set(SecretListSchema.parse(await client.call(LIST_ROUTE)).secrets.map(secret => secret.name));
+  const { secrets } = SecretListSchema.parse(await client.call(LIST_ROUTE));
+  return new Set(secrets.filter(secret => secret.scope === undefined).map(secret => secret.name));
 }
 
 /** Files `value` under `name` in the Vault, replacing one already filed there: callers ask the person first. */

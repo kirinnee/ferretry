@@ -125,6 +125,50 @@ describe('a login whose key is missing', () => {
     await view.unmount();
   });
 
+  it('saves a key whose name only one project holds: a login reads the machine’s own', async () => {
+    const calls: Call[] = [];
+    const [row] = held('GLM_WORK').secrets;
+    const { view, c, paste, button, save } = await page(
+      {
+        [LIST]: loginList(glm(['GLM_WORK'])),
+        [HELD]: { ...held(), secrets: [{ ...row, scope: 'project', scopeId: 'prj-1' }] },
+        [FILE]: { name: 'GLM_WORK' },
+      },
+      calls,
+    );
+    await paste(KEY);
+    await until(() => !button().disabled, 'Save key, ready');
+    await save();
+    await until(() => c.querySelector('[data-login-key-saved]') !== null, 'the answer');
+    expect(posts(calls).map(call => call.body)).toEqual([{ name: 'GLM_WORK', value: KEY }]);
+    await view.unmount();
+  });
+
+  it('asks again, and sends nothing, when the box was emptied while it looked', async () => {
+    const calls: Call[] = [];
+    let answer = (): void => undefined;
+    const looking = new Promise<void>(resolve => (answer = resolve));
+    const { view, c, paste, button, save } = await page(
+      {
+        [LIST]: loginList(glm(['GLM_WORK'])),
+        [HELD]: async () => {
+          await looking;
+          return held();
+        },
+      },
+      calls,
+    );
+    await paste(KEY);
+    await until(() => !button().disabled, 'Save key, ready');
+    await save();
+    await paste('');
+    answer();
+    await until(() => c.querySelector('[data-login-missing-key] [data-change-refusal]') !== null, 'the sentence');
+    expect(c.querySelector('[data-change-refusal]')?.textContent).toBe('The box was emptied. Paste the key again.');
+    expect(posts(calls)).toEqual([]);
+    await view.unmount();
+  });
+
   it('says a refusal, keeps the box, and sends one key for two presses', async () => {
     const calls: Call[] = [];
     let release = (): void => undefined;
