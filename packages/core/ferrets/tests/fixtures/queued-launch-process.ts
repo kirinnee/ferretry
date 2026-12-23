@@ -20,7 +20,9 @@ let decides = 0;
 let reads = 0;
 let refused = false;
 let checked: Pick<StartDecideInput, 'harness' | 'runtime' | 'login'> | undefined;
-const restoring = action === 'release' || action === 'refuse' || action === 'different-child';
+const restoring =
+  action === 'release' || action === 'refuse' || action === 'different-child' || action === 'rename-during-release';
+const rename = { from: 'work', to: 'renamed', fromWrapper: '/before', toWrapper: '/after' };
 if (scenario !== undefined) {
   f.ports.defaultRuntime = async () => (restoring ? 'new-default' : 'old-default');
   f.ports.runtimeStart = async runtime => ({
@@ -57,6 +59,8 @@ f.ports.decide = async (input: StartDecideInput) => {
   checked = { harness: input.harness, runtime: input.runtime, login: input.login };
   const decision = await gate.decide(input);
   if (!decision.allow) return decision;
+  if (action === 'rename-during-release' && (await f.service.repointRuntime(rename)) !== 1)
+    throw new Error('the queued record was not repointed');
   return startDecision(await packs.parent('fern', input.ferret), {
     maxDepth: 2,
     interactiveChildren: 1,
@@ -107,7 +111,9 @@ if (action === 'different-child') {
   f.registry.put({ ...parent, id: ferretId('another-child'), parent: parent.id, role: 'helper', state: 'starting' });
 }
 refused = action === 'refuse';
-const result = action === 'queue' ? undefined : await f.service.releaseQueued(id);
+if ((action === 'same-process-rename' || action === 'queue-rename') && (await f.service.repointRuntime(rename)) !== 1)
+  throw new Error('the queued record was not repointed');
+const result = action === 'queue' || action === 'queue-rename' ? undefined : await f.service.releaseQueued(id);
 console.log(
   JSON.stringify({
     pid: process.pid,

@@ -65,6 +65,49 @@ for (const scenario of ['default', 'alias']) {
   });
 }
 
+for (const action of ['same-process-rename', 'rename-during-release']) {
+  test(`${action}: a real runtime repoint refuses identity drift clearly before spending a different launch snapshot`, async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'fy-queued-repoint-'));
+    try {
+      if (action === 'rename-during-release') await step(directory, 'queue', 'claude-code');
+      const result = await step(directory, action, 'claude-code');
+      expect(result).toMatchObject({
+        decides: 1,
+        reads: 1,
+        starts: 0,
+        state: 'stopped',
+        queue: 0,
+        result: {
+          ok: false,
+          error: {
+            code: 'refused',
+            reason: 'its runtime, harness or login changed while it waited to start, so it did not start; ask again',
+          },
+        },
+      });
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+}
+
+test('a runtime repointed before a process restart is freshly checked and starts on its renamed identity', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'fy-queued-renamed-restart-'));
+  try {
+    expect(await step(directory, 'queue-rename', 'claude-code')).toMatchObject({ starts: 0, queue: 1 });
+    expect(await step(directory, 'release', 'claude-code')).toMatchObject({
+      decides: 1,
+      reads: 1,
+      starts: 1,
+      result: { ok: true },
+      checked: { runtime: 'renamed' },
+      identity: { runtime: 'renamed' },
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('a canonical runtime id that now resolves to a different identity is refused before launch', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'fy-queued-identity-refusal-'));
   try {
