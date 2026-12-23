@@ -99,7 +99,7 @@ export class LaunchGate {
       /** What a launch does about a runtime nothing is published for. Absent: it starts with no facts. */
       readonly unpublished?: {
         /** Whether this login sends Claude Code to another company, so that it must be told which model to ask for. */
-        needsItsModels(login: string): Promise<boolean>;
+        needsItsModels(login: string, kind: HarnessKind): Promise<boolean>;
         /** Asks for a publish and does not wait for it. */
         publishSoon(): void;
       };
@@ -160,9 +160,9 @@ export class LaunchGate {
   /** Whether a launch with nothing published would let Claude Code pick a model at another company. In doubt: yes. */
   async #wouldGuess(login: string | undefined): Promise<boolean> {
     const { unpublished } = this.deps;
-    return (
-      login !== undefined && unpublished !== undefined && (await unpublished.needsItsModels(login).catch(() => true))
-    );
+    const kind = kindOrUndefined(CLAUDE_CODE);
+    if (login === undefined || unpublished === undefined || kind === undefined) return false;
+    return await unpublished.needsItsModels(login, kind).catch(() => true);
   }
 
   /** The model variable of a resumed conversation that had moved to another of the runtime's models; nothing otherwise. */

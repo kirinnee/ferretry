@@ -16,7 +16,8 @@
  *
  * Pure.
  */
-import { signInCatalogOf } from './harness-kind.ts';
+import { type HarnessKind, signInCatalogOf } from './harness-kind.ts';
+import { loginModelCatalog, type ModelCatalogSources } from './models/catalog.ts';
 import type { EnvironmentLoginTemplate } from '@ferretry/plugin-logins/contract';
 import type { FleetManifestAccount } from './manifest.ts';
 import { CLAUDE_TIER_VARIABLES } from './models/schema.ts';
@@ -26,9 +27,20 @@ export const CLAUDE_MODEL = 'ANTHROPIC_MODEL';
 const ADDRESS = 'ANTHROPIC_BASE_URL';
 const TIERS: readonly string[] = Object.values(CLAUDE_TIER_VARIABLES);
 
-/** Whether a login, as its file has it, sends Claude Code to another address. Names alone are read, never a value. */
-export const sendsClaudeElsewhere = (login: EnvironmentLoginTemplate): boolean =>
-  login.kind === 'withheld' ? login.variables.includes(ADDRESS) : ADDRESS in { ...login.env, ...login.claude?.env };
+/**
+ * Whether a login's published row would hold model names for this harness (what {@link launchModelEnvironment} hands on): it sends
+ * Claude Code to an address, and its preset reads another company's catalog. Claude's own key at its own address does not, nor a
+ * login with no catalog. Only the names of its variables are read.
+ */
+export function carriesItsModels(
+  login: EnvironmentLoginTemplate,
+  kind: HarnessKind,
+  sources: ModelCatalogSources,
+): boolean {
+  if (login.kind !== 'templates' || !(ADDRESS in { ...login.env, ...login.claude?.env })) return false;
+  const { catalog } = loginModelCatalog({ store: 'environment', preset: login.preset } as never, kind, sources);
+  return catalog !== undefined && catalog.id !== signInCatalogOf(kind);
+}
 
 /** The model variables a Claude launch of this runtime carries; `undefined` when it needs none. */
 export function launchModelEnvironment(

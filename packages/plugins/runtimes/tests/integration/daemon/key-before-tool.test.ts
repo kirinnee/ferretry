@@ -75,11 +75,11 @@ async function emptyComputer() {
     const assembly = hostAssembly({ ...ctx, kernel: { ...ctx.kernel, roots: world.roots } } as never);
     const catalog = new Proxy(assembly.catalog, {
       get(target, property) {
-        if (property === 'publishFromFiles')
+        if (property === 'publishFromFiles' || property === 'publishMissing')
           return async () => {
             seen.publishes += 1;
             if (seen.broken !== undefined) throw seen.broken;
-            return await target.publishFromFiles?.();
+            return await target[property]?.();
           };
         const value: unknown = Reflect.get(target, property);
         return typeof value === 'function' ? value.bind(target) : value;
@@ -137,6 +137,8 @@ async function emptyComputer() {
     }
   };
   return {
+    logins,
+    manifest: async () => await readFile(join(world.fleet, 'manifest.json'), 'utf8'),
     soon,
     clock,
     executables,
@@ -168,6 +170,23 @@ async function emptyComputer() {
       ).json<{
         outcomes: { harness: string; outcome: string }[];
       }>().outcomes,
+    /** Every publish and event so far has ended. */
+    settled: async () => {
+      await host.settle();
+      await Bun.sleep(300);
+    },
+    /** The start's one question to the gate, with nothing asked before it. */
+    decide: async (runtime: string, login: string) =>
+      await (taken['start.decide'] as (input: unknown) => Promise<HookDecision>)({
+        ferret: 'f2',
+        harness: 'claude-code',
+        runtime,
+        login,
+        name: 'a',
+        role: 'lead',
+        folder: '/work/a',
+        by: 'owner',
+      }),
     /** One start, in the order Ferrets asks: which runtime, may it start, what is it launched with. */
     start: async (company: Company, mode: 'auto' | 'interactive' = 'interactive') => {
       const answer = await (taken['runtime.start:runtimes'] as RuntimeStartSource).resolve(company, undefined, mode);
@@ -236,6 +255,69 @@ test('installed by hand, then "Check again" on the setup page: the first start a
   await computer.soon(async () => (await computer.published()).includes('deepseek'));
 
   expect((await computer.start('deepseek')).env.ANTHROPIC_MODEL).toMatch(/^deepseek-/u);
+});
+
+test('with every runtime published, neither an install nor "Check again" writes a row again, whatever Logins answers', async () => {
+  const computer = await emptyComputer();
+  await computer.saveKey('deepseek');
+  await computer.clock.advance(17_000);
+  await computer.install();
+  const good = await computer.manifest();
+  // What makes a row worse: Logins has no catalogs to give just now, or other ones.
+  const answers = [
+    async () => {
+      throw new Error('Logins is busy');
+    },
+    async () => ModelCatalogSourcesSchema.parse({ catalogs: { zai: builtInModelCatalogs().zai }, presets: [] }),
+  ];
+
+  for (const modelSources of answers) {
+    Object.assign(computer.logins, { modelSources });
+    const before = computer.seen.publishes;
+    await computer.install();
+    await computer.checkAgain();
+    await computer.soon(async () => computer.seen.publishes >= before + 2);
+    await computer.settled();
+    expect(await computer.manifest()).toBe(good);
+  }
+  expect((await computer.start('deepseek')).env.ANTHROPIC_MODEL).toMatch(/^deepseek-/u);
+});
+
+test('a catalog that cannot be read publishes no row without its models: the start is refused until it can', async () => {
+  const computer = await emptyComputer();
+  await computer.saveKey('deepseek');
+  await computer.clock.advance(17_000);
+  const read = computer.logins.modelSources;
+  Object.assign(computer.logins, {
+    modelSources: async () => {
+      throw new Error('Logins is busy');
+    },
+  });
+
+  await computer.install();
+  expect(await computer.published()).toEqual([]);
+  expect((await computer.start('deepseek')).refused).toContain('was not started');
+
+  Object.assign(computer.logins, { modelSources: read });
+  await computer.settled();
+  await computer.start('deepseek');
+  await computer.soon(async () => (await computer.published()).includes('deepseek'));
+  expect((await computer.start('deepseek')).env.ANTHROPIC_MODEL).toMatch(/^deepseek-/u);
+});
+
+test('a sign-in with nothing published starts as before, also while Logins cannot read the keys', async () => {
+  const computer = await emptyComputer();
+  await computer.saveKey('deepseek');
+  computer.executables.push(CLAUDE);
+  await computer.clock.advance(17_000);
+  computer.logins.setLogins([sampleLogin('claude-you', { store: 'host' })]);
+  Object.assign(computer.logins, {
+    environmentTemplates: async () => {
+      throw new Error('a file is broken');
+    },
+  });
+
+  expect(await computer.decide('claude-you', 'claude-you')).toEqual({ allow: true });
 });
 
 test('a publish that fails after the install refuses the start until one succeeds', async () => {

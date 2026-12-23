@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { launchModelEnvironment, resumedModel, sendsClaudeElsewhere } from '../../../daemon/lib/launch-model.ts';
+import { carriesItsModels, launchModelEnvironment, resumedModel } from '../../../daemon/lib/launch-model.ts';
+import { builtInModelCatalogs, builtInPresets } from './fixtures/built-ins.ts';
 
 const DEEPSEEK = {
   kind: 'claude' as const,
@@ -79,21 +80,21 @@ describe('resumedModel', () => {
   });
 });
 
-describe('sendsClaudeElsewhere', () => {
-  const login = (more: object) => ({ kind: 'templates', id: 'a', harness: 'claude-code', ...more }) as never;
-  test('a login with another address, wherever its file has it, and one whose values are withheld', () => {
-    expect(sendsClaudeElsewhere(login({ env: { ANTHROPIC_BASE_URL: 'https://api.deepseek.com/anthropic' } }))).toBe(
-      true,
-    );
-    expect(sendsClaudeElsewhere(login({ claude: { env: { ANTHROPIC_BASE_URL: 'https://openrouter.ai/api' } } }))).toBe(
-      true,
-    );
-    expect(sendsClaudeElsewhere(login({ kind: 'withheld', variables: ['ANTHROPIC_BASE_URL'] }))).toBe(true);
+describe('carriesItsModels', () => {
+  const SOURCES = { catalogs: builtInModelCatalogs(), presets: builtInPresets() };
+  const carries = (more: object) =>
+    carriesItsModels({ kind: 'templates', id: 'a', harness: 'claude-code', ...more } as never, 'claude', SOURCES);
+  const at = (address: string) => ({ env: { ANTHROPIC_BASE_URL: address } });
+
+  test('a key of another company, wherever its file has the address', () => {
+    expect(carries({ preset: 'deepseek', ...at('https://api.deepseek.com/anthropic') })).toBe(true);
+    expect(carries({ preset: 'openrouter', claude: at('https://openrouter.ai/api') })).toBe(true);
   });
-  test('never a key of Claude’s own maker, a one-year token or a cloud', () => {
-    for (const name of ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK'])
-      expect(sendsClaudeElsewhere(login({ env: { [name]: 'x' } }))).toBe(false);
-    expect(sendsClaudeElsewhere(login({}))).toBe(false);
-    expect(sendsClaudeElsewhere(login({ kind: 'withheld', variables: ['ANTHROPIC_API_KEY'] }))).toBe(false);
+  test('never Claude’s own key, at its own address too, a one-year token, a cloud, or a login with no catalog', () => {
+    expect(carries({ preset: 'anthropic-api-key', ...at('https://api.anthropic.com') })).toBe(false);
+    expect(carries({ env: { CLAUDE_CODE_OAUTH_TOKEN: 'x' } })).toBe(false);
+    expect(carries({ preset: 'amazon-bedrock', env: { CLAUDE_CODE_USE_BEDROCK: '1' } })).toBe(false);
+    expect(carries(at('https://my.gateway.test'))).toBe(false);
+    expect(carries({ kind: 'withheld', variables: ['ANTHROPIC_BASE_URL'] })).toBe(false);
   });
 });

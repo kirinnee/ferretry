@@ -372,6 +372,17 @@ const holdsKey = (holds: BudgetHolds | undefined): string =>
 /** How many of these sessions are still running. */
 const countRunningSessions = (statuses: readonly SessionStatus[]): number => statuses.filter(sessionRunning).length;
 
+/** Whether every runtime of a plan is published already, by name. Nothing readable is published: no. */
+function publishesAll(
+  published: unknown,
+  planned: { readonly runtimes: readonly { readonly name: string }[] },
+): boolean {
+  const rows = (published as { readonly runtimes?: unknown } | null | undefined)?.runtimes;
+  if (!Array.isArray(rows)) return false;
+  const names = new Set(rows.map(row => (row as { readonly name?: unknown }).name));
+  return planned.runtimes.every(row => names.has(row.name));
+}
+
 /**
  * Whether a planned manifest says what the published one already says, the moment it was made
  * aside. Anything else that differs — a model, a default, a catalog — is worth publishing again.
@@ -606,11 +617,22 @@ export class FleetCatalogService {
     return await this.#exclusively(async () => await this.#republish(true));
   }
 
+  /**
+   * Publish the runtimes that are not published yet, and nothing else: a tool that has come since a login was saved gives that
+   * login a runtime while no file moved. With every runtime published it changes nothing, whatever else would read differently now,
+   * and it never publishes without the model catalogs: a row that is there is never written again with less in it.
+   */
+  async publishMissing(): Promise<'applied' | 'unchanged' | 'skipped'> {
+    return await this.#exclusively(async () => await this.#republish(true, true));
+  }
+
   /** {@link republish} for a caller that already holds the section (a login change republishes from inside its apply). */
-  async #republish(rebuild = false): Promise<'applied' | 'unchanged' | 'skipped'> {
+  async #republish(rebuild = false, onlyMissing = false): Promise<'applied' | 'unchanged' | 'skipped'> {
     const reading = await this.#read(true);
     const sources = await this.#modelCatalogs();
     if (reading.format === 'none' || (sources.modelCatalogs === undefined && !rebuild)) return 'skipped';
+    // Logins that could not be read answer NO catalogs at all (`adapters/model-sources.ts`); a machine always holds the built-in ones.
+    if (onlyMissing && Object.keys(sources.modelCatalogs?.catalogs ?? {}).length === 0) return 'skipped';
     // A reading that holds a stand-in is never published: it would replace what the homes hold with what stands in. This is
     // the guard every caller of a republish (a timer, a budget pause, a login change) passes through.
     if (reading.unreadable.length > 0)
@@ -638,10 +660,9 @@ export class FleetCatalogService {
     } catch (error) {
       throw new FleetCatalogRefusal('fleet_change_refused', errorMessage(error));
     }
-    if (
-      sameManifest(plan.manifest, await this.deps.publishedManifest?.()) &&
-      (await this.deps.wrappersCurrent?.(plan)) !== false
-    )
+    const published = await this.deps.publishedManifest?.();
+    if (onlyMissing && publishesAll(published, plan.manifest)) return 'unchanged';
+    if (sameManifest(plan.manifest, published) && (await this.deps.wrappersCurrent?.(plan)) !== false)
       return 'unchanged';
     try {
       await this.deps.provisioner.apply(plan, []);
