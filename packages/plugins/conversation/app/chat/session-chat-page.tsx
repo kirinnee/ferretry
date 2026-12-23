@@ -145,6 +145,8 @@ export interface SessionChatPageProps {
    * announcement for a refresh failure, and a second `role=status` here made assistive tech say it twice.
    */
   readonly refreshError?: string | null;
+  /** The ferret's FIRST read is still on its way: an unread ferret is being opened, and nothing says it could not be read. */
+  readonly opening?: boolean;
   /**
    * The daemon can prove no transcript is this ferret's own. Shown as its own notice with its remedies in place of the
    * one-line issue, because waiting never fixes it and re-sending makes it worse.
@@ -234,6 +236,7 @@ export function SessionChatPage({
   sends = NO_SENDS,
   canControl = true,
   refreshError = null,
+  opening = false,
   transcriptUnbound = false,
   readingPosition,
   history,
@@ -418,7 +421,11 @@ export function SessionChatPage({
   const composerShut = TERMINAL_STATUSES.has(session.state.status) || !canControl || isUnread(session);
   const onUsable = ask?.onUsable;
   const usable = showComposer && !composerShut;
-  useEffect(() => onUsable?.(usable), [onUsable, usable]);
+  // While the first read is on its way nobody knows yet: "no" would make the item page draw a second box for a moment.
+  const undecided = opening && isUnread(session);
+  useEffect(() => {
+    if (!undecided) onUsable?.(usable);
+  }, [onUsable, undecided, usable]);
   // The answer goes through the question form's own route reader; the chat re-reads once it lands.
   const questionApi = useMemo<QuestionAnswerApi>(() => {
     const api = questionAnswerApi(client);
@@ -620,7 +627,7 @@ export function SessionChatPage({
           ) : null}
           {showComposer ? (
             <>
-              {isUnread(session) ? (
+              {isUnread(session) && !opening ? (
                 <p className="m-0 px-3 py-1 text-meta text-warn" data-composer-unread="" role="status">
                   This ferret could not be read, so nothing can be sent to it until it can.
                 </p>
@@ -656,6 +663,8 @@ export function SessionChatPage({
                     : {})}
                   {...(ask?.restore === undefined ? {} : { restore: ask.restore })}
                   {...(ask?.onRestored === undefined ? {} : { onRestored: ask.onRestored })}
+                  // Said in the shut box itself, so nothing moves when the first read answers.
+                  {...(undecided ? { placeholder: 'Opening this ferret…' } : {})}
                   {...(askId === undefined ? {} : { onSending, onSendFailed })}
                   {...(ask?.onDraft === undefined ? {} : { onDraftChange: ask.onDraft })}
                   onSent={onSent}
