@@ -85,6 +85,11 @@ export type LeadCause =
       readonly diedAt?: string;
       /** Its cause record holds no stop for this death, so nobody asked for it: the Warden treats it as a crash (lifecycle case 15). */
       readonly unrecorded?: true;
+      /**
+       * What the Warden does NOT know about the start (kept apart from `outcome`, which is what is saved and keyed): `start_unknown` — it asked for a
+       * start and cannot say whether the ferret began; `not_told` — it runs, but the message that says why never reached it.
+       */
+      readonly doubt?: 'start_unknown' | 'not_told';
       readonly outcome: { readonly status: 'revived' } | { readonly status: 'left'; readonly why: LeftWhy };
     }
   | {
@@ -298,6 +303,30 @@ const MOVE_TO_ANOTHER_FOR = (ferret: LeadFerret): LeadOption => ({
 function diedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'died' }>): LeadReport {
   const at = when(cause.diedAt);
   const dying = `${cause.dying}${at === undefined ? '' : ` at ${at}`}${cause.unrecorded === true ? '. No stop was recorded for it, so nobody asked for this and the Warden treats it as a crash' : ''}`;
+  if (cause.outcome.status === 'revived' && cause.doubt === 'start_unknown')
+    return {
+      kind: 'died',
+      ferret,
+      ownerLine: 'It may still be stopped. Have a look at it.',
+      happened: `${ferret.name} ${dying}. The Warden tried to start it again; whether it runs is not known.`,
+      why: 'Auto-revive asked for the start, but Ferrets did not confirm that the ferret began.',
+      options: [
+        { label: 'Look at it, and leave it if it runs', commands: [] },
+        { label: 'Start it again yourself if it does not run', commands: [resume(ferret)] },
+      ],
+    };
+  if (cause.outcome.status === 'revived' && cause.doubt === 'not_told')
+    return {
+      kind: 'died',
+      ferret,
+      ownerLine: 'It runs again, but the Warden could not tell it why. Send it a message if needed.',
+      happened: `${ferret.name} ${dying}. The Warden has started it again, but could not confirm that it told it why.`,
+      why: 'Auto-revive started the ferret, but the message that says why it was started again could not be confirmed delivered.',
+      options: [
+        { label: 'Send it a message if it needs to know why', commands: [] },
+        { label: 'Stop it if it should not run', commands: [stop(ferret)] },
+      ],
+    };
   if (cause.outcome.status === 'revived')
     return {
       kind: 'died',
@@ -312,6 +341,20 @@ function diedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'died'
     };
   const { why } = cause.outcome;
   const until = why.code === 'breaker_open' ? when(why.until) : undefined;
+  const unknownStart = why.code === 'refused' && cause.doubt === 'start_unknown';
+  const ownerLine = unknownStart
+    ? 'It may still be stopped. Have a look at it.'
+    : why.code === 'stopped'
+      ? 'It was stopped on purpose. Nothing to do.'
+      : why.code === 'lease_held'
+        ? 'It is stopped. Start it again when the other writer is done.'
+        : why.code === 'hourly_cap'
+          ? 'It is stopped for now. Start it again if it is still stopped in an hour.'
+        : why.code === 'breaker_open'
+          ? until === undefined
+            ? 'It is stopped. Restarts are paused because ferrets kept dying.'
+            : `It is stopped. Start it again after ${until} if it is still stopped.`
+          : 'It is stopped. Start it again if you still need it.';
   const options: LeadOption[] =
     why.code === 'lease_held'
       ? [
@@ -332,9 +375,11 @@ function diedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'died'
   return {
     kind: 'died',
     ferret,
-    ownerLine: 'It is stopped. Start it again yourself.',
-    happened: `${ferret.name} ${dying}. The Warden did not start it again.`,
-    why: refusal(why),
+    ownerLine,
+    happened: unknownStart
+      ? `${ferret.name} ${dying}. The Warden does not know whether it started it again.`
+      : `${ferret.name} ${dying}. The Warden did not start it again.`,
+    why: unknownStart ? `${why.reason}.` : refusal(why),
     options,
   };
 }

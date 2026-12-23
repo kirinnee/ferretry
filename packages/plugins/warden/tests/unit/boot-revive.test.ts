@@ -454,6 +454,9 @@ test('a later failed launch cause cannot erase a starting uncertainty or an alre
     expect(JSON.stringify([...w.sends.values()])).toContain(
       phase === 'starting' ? 'cannot tell whether it did' : 'missing folder',
     );
+    expect(JSON.stringify([...w.sends.values()])).toContain(
+      phase === 'starting' ? 'does not know whether it started it again' : 'The Warden did not start it again',
+    );
     expect(await w.rows()).toEqual([]);
   }
 });

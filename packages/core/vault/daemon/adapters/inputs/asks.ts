@@ -16,7 +16,13 @@ import {
   type DesiredOneOff,
 } from '@ferretry/core-asks/contract/v2';
 import type { FerretId } from '@ferretry/kernel/contract';
-import type { InputAgendaPort, InputAgentNotifier, InputCard, InputCardResult } from '../../lib/inputs/ports.ts';
+import {
+  type InputAgendaPort,
+  type InputAgentNotifier,
+  type InputCard,
+  type InputCardResult,
+  PASTE_TITLE,
+} from '../../lib/inputs/ports.ts';
 import { type AgendaId, INPUT_PROMPT_MARKER } from '../../lib/inputs/wire.ts';
 
 /** Every raise key Vault makes starts here: its own namespace, so it only ever touches asks it raised. */
@@ -118,15 +124,23 @@ const titleOf = (title: string): string => {
 
 const wordsOf = (card: Pick<InputCard, 'title' | 'ask'>): { title: string; why: string; whole?: string } => {
   const ask = oneLine(card.ask);
-  // A paste says first what is pasted and where; its source, size and reference follow in the details.
-  const pasteEnd = ask.startsWith('Paste the secure copy ') ? ask.indexOf('. It is ') : -1;
-  const why = clipAtWord(pasteEnd < 0 ? ask : ask.slice(0, pasteEnd + 1), NOTICE_LINE_LENGTH);
+  // A paste says first what is pasted and where; its source, size and reference follow, one sentence to a line.
+  const pasteEnd = card.title === PASTE_TITLE ? ask.indexOf('. It is ') : -1;
+  const first = clipAtWord(pasteEnd < 0 ? ask : ask.slice(0, pasteEnd + 1), NOTICE_LINE_LENGTH);
+  const clipped = pasteEnd < 0 ? first !== ask : first !== ask.slice(0, pasteEnd + 1);
+  // The reason holds every fact of the ask: the ask page can show nothing else once the request is over.
+  const rest = clipped ? ask : pasteEnd < 0 ? '' : ask.slice(pasteEnd + 2);
+  const lines = clipped || pasteEnd < 0 ? [rest] : rest.split(/(?<=\.) (?=[A-Z])/u);
+  const why = first === '' ? '' : [first, ...lines.filter(line => line !== '')].join('\n');
   return {
     title: titleOf(card.title),
-    why: why || 'Input request',
-    ...(why === ask ? {} : { whole: clipAtWord(ask, 2_048) }),
+    why: clipAtWord(why, MAX_WHY_LENGTH) || 'Input request',
+    ...(first === ask ? {} : { whole: clipAtWord(ask, 2_048) }),
   };
 };
+
+/** The most the reason of an input card may hold (the ask's own limit). */
+const MAX_WHY_LENGTH = 2_048;
 
 const desiredOf = (sessionId: string, card: InputCard): DesiredOneOff => {
   const words = wordsOf(card);
@@ -137,12 +151,18 @@ const desiredOf = (sessionId: string, card: InputCard): DesiredOneOff => {
       title: words.title,
       why: words.why,
       context: contextOf(card, words.whole),
-      howToResolve: 'Open the input and type the value in its form. Nothing is sent until you press Send.',
+      howToResolve:
+        card.title === PASTE_TITLE
+          ? 'Open the request, then allow or cancel it. You type nothing.'
+          : 'Open the input and type the value in its form. Nothing is sent until you press Send.',
       about: { kind: 'ferret', ref: sessionId },
       urgency: card.blocking ? BLOCKING_URGENCY : 1,
       raisedBy: 'daemon',
     },
-    after: 'Nothing happens until you type the value in the input; Ferretry closes this when the request ends.',
+    after:
+      card.title === PASTE_TITLE
+        ? 'Nothing is pasted until you allow it; Ferretry closes this when the request ends.'
+        : 'Nothing happens until you type the value in the input; Ferretry closes this when the request ends.',
   };
 };
 
