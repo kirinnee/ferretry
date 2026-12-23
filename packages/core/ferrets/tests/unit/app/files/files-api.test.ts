@@ -42,6 +42,24 @@ describe('files API', () => {
     ]);
   });
 
+  it('says it can show an ignored Markdown file when it reads one, and only then', async () => {
+    const { calls, scope } = setup({ files: { 'a.md': { path: 'a.md' }, 'a.ts': { path: 'a.ts' } } });
+    await fsApi.file(scope, 'docs/A.md', undefined, undefined);
+    await fsApi.file(scope, 'a.mdx', undefined, undefined);
+    await fsApi.file(scope, 'a.ts', undefined, undefined);
+    await fsApi.file(scope, 'a.md', 'head', undefined);
+    await fsApi.follow(scope, 'a.md', 'a'.repeat(64), undefined);
+    await fsApi.follow(scope, 'a.ts', 'a'.repeat(64), undefined);
+    expect(calls.map(call => call.query)).toEqual([
+      { path: 'docs/A.md', ignored: 'markdown' },
+      { path: 'a.mdx', ignored: 'markdown' },
+      { path: 'a.ts' },
+      { rev: 'head', path: 'a.md' },
+      { known: 'a'.repeat(64), path: 'a.md', ignored: 'markdown' },
+      { known: 'a'.repeat(64), path: 'a.ts' },
+    ]);
+  });
+
   it('uses every filesystem endpoint, parses the answers, and reads an empty diff as an empty string', async () => {
     const { scope } = setup({
       files: { 'a.ts': { path: 'a.ts' } },
