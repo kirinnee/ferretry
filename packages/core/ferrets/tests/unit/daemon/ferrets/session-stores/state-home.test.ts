@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import type { FerretRecord } from '../../../../../contract/index.ts';
+import { err, ok } from '@ferretry/std';
 import { ferretId } from '../../../../../contract/testing/index.ts';
-import { HOME_UNNAMED, stateHomeGuard, stateHomeStore } from '../../../../../daemon/features/state-home.feature.ts';
-import { beforePane, LaunchStepRegistry, paneVariables } from '../../../../../daemon/lib/ferrets/launch-steps.ts';
+import { HOME_UNNAMED, stateHomeStore } from '../../../../../daemon/features/state-home.feature.ts';
+import { LaunchStepRegistry, paneVariables } from '../../../../../daemon/lib/ferrets/launch-steps.ts';
 
 describe('the home a ferret belongs to', () => {
   const store = (homeHolding: (path: string) => Promise<string | undefined>) =>
@@ -16,20 +16,14 @@ describe('the home a ferret belongs to', () => {
     });
     const registry = new LaunchStepRegistry();
     registry.paneVariable(held);
-    expect(await paneVariables(registry.stores(), ferretId('f1'))).toEqual({ FY_HOME: '/homes/five' });
+    expect(await paneVariables(registry.stores(), ferretId('f1'))).toEqual(ok({ FY_HOME: '/homes/five' }));
     expect(asked).toEqual(['/homes/five/state/sessions/f1/question-asked.json']);
   });
 
   test('a home that cannot be named refuses the start: the client in the pane would ask another daemon', async () => {
-    const guard = (homeHolding: (path: string) => Promise<string | undefined>) =>
-      beforePane([stateHomeGuard({ ownFile: ferret => `/homes/five/${ferret}`, homeHolding })], {
-        record: { id: ferretId('f1') } as FerretRecord,
-        conversation: undefined,
-      });
-    expect((await guard(async () => '/homes/five')).ok).toBe(true);
-    const refused = await guard(async () => {
+    const failing = store(async () => {
       throw new Error('FIXTURE_SECRET no fence');
     });
-    expect(refused).toEqual({ ok: false, error: { code: 'failed', reason: HOME_UNNAMED } });
+    expect(await paneVariables([failing], ferretId('f1'))).toEqual(err(HOME_UNNAMED));
   });
 });

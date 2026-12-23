@@ -1,5 +1,5 @@
 import type { FerretId } from '../../contract/index.ts';
-import type { LaunchGuard, SessionStore } from '../lib/ferrets/launch-steps.ts';
+import type { SessionStore } from '../lib/ferrets/launch-steps.ts';
 import { QUESTION_ASKED_FILE } from '../lib/ferrets/session-stores/pane-files.ts';
 import { parseSessionId } from '../lib/session-id.ts';
 import type { FerretsContext, FerretsFeature } from './types.ts';
@@ -24,21 +24,8 @@ export function stateHomeStore(ports: StateHomePorts): SessionStore {
     id: 'state-home',
     variable: STATE_HOME_VARIABLE,
     locate: async ferret => await ports.homeHolding(ports.ownFile(ferret)),
-  };
-}
-
-/** A launch goes on without the other pane variables; without this one the pane's client would ask another daemon, so it is refused. */
-export function stateHomeGuard(ports: StateHomePorts): LaunchGuard {
-  return {
-    id: 'state-home',
-    beforePane: async ({ record }) => {
-      try {
-        await ports.homeHolding(ports.ownFile(record.id));
-        return { allow: true };
-      } catch {
-        return { allow: false, code: 'failed', reason: HOME_UNNAMED };
-      }
-    },
+    // A launch goes on without the other pane variables. Without this one the pane's client would ask another daemon.
+    unlocated: HOME_UNNAMED,
   };
 }
 
@@ -53,7 +40,6 @@ function register(f: FerretsContext) {
     homeHolding: async path => await kernel.paths.stateHomeHolding(path),
   };
   launch.paneVariable(stateHomeStore(ports));
-  launch.guard(stateHomeGuard(ports));
   return undefined;
 }
 

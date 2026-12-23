@@ -3195,7 +3195,9 @@ export class FerretsService
     // Feature pane variables are last; refuse an incompletely registered launch.
     const steps = this.ports.launchSteps;
     if (steps !== undefined && !steps.sealed()) return err(LAUNCH_STEPS_UNSEALED);
-    Object.assign(env, await paneVariables(steps?.stores() ?? [], ferret));
+    const located = await paneVariables(steps?.stores() ?? [], ferret);
+    if (!located.ok) return located;
+    Object.assign(env, located.value);
     reserveForLogin(env, login, loginOwnedEnv); // the login's value or none, whoever wrote it above
     await this.ports.recordLaunchSecrets?.(ferret, secretReferencesIn(JSON.stringify([parts, env])));
     // THE PROGRAM THIS LAUNCH RUNS, told to the Vault so a secret a reference resolves to is asked its own program limit.
