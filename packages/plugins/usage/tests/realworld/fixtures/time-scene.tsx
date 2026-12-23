@@ -10,6 +10,7 @@ import { TimePanel } from '../../../app/features/time/time-panel.tsx';
 import type { UsageClient } from '../../../app/shell.ts';
 import { richAnalysis, richPack } from '../../unit/app/support/time-rich.ts';
 import { FERRET, timeAnalysis } from '../../unit/app/support/time-analysis.ts';
+import { timePackCalls } from '../../unit/app/support/time-pack-calls.ts';
 
 const params = new URLSearchParams(window.location.search);
 const root = document.documentElement;
@@ -29,6 +30,11 @@ const pack = richPack();
 const client = {
   call: async (route: string, init?: { query?: Record<string, string> }) => {
     const sum = init?.query?.breakdown === '1';
+    // the command tree over the pack: two of the six ferrets have no readings, so the line over it shows
+    if (route.endsWith('/time/pack/calls'))
+      return timePackCalls({
+        ferrets: { total: 6, shown: 6, read: 6, partial: 0, unread: 0, unreadable: 0, noReadings: 2 },
+      });
     if (route.endsWith('/time/pack'))
       return sum ? pack : { ...pack, lanes: pack.lanes.map(({ breakdown: _drop, ...lane }) => lane) };
     const answer = params.get('scene') === 'small' ? small : rich;
