@@ -30,7 +30,7 @@ const model = Bun.serve({
     const head = `event: message_start\ndata: ${JSON.stringify({ type: 'message_start', message: { ...message, content: [], stop_reason: null } })}\n\n`;
     const tail = [['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: REPLY } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 5 } }], ['message_stop', { type: 'message_stop' }]].map(([n, d]) => `event: ${n as string}\ndata: ${JSON.stringify(d)}\n\n`).join('');
     if (lastUser.includes('RUN-ASK') && !hasResult) {
-      const command = `${fyBin} agenda add -k yesno "Ferret question after the swap: may I continue?"`;
+      const command = `${fyBin} agenda add -k yesno --title "may I continue" "Ferret question after the swap: may I continue?"`;
       const ev = [['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_ask', name: 'Bash', input: {} } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ command, description: 'ask the owner' }) } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 5 } }], ['message_stop', { type: 'message_stop' }]].map(([n, d]) => `event: ${n as string}\ndata: ${JSON.stringify(d)}\n\n`).join('');
       return new Response(head + ev, { headers: { 'content-type': 'text/event-stream' } });
     }
@@ -46,7 +46,7 @@ chmodSync(join(BIN, 'claude'), 0o755);
 if (process.env.UT_CBIN !== undefined && !existsSync(join(BIN, 'fy'))) symlinkSync(fyBin, join(BIN, 'fy'));
 const one = (r: { code: number; out: string; err: string }, n = 380): string => `exit ${r.code}: ${(r.out + ' ' + r.err).replace(/\s+/g, ' ').trim().slice(0, n)}`;
 const snapshot = (): string => Bun.spawnSync(['sh', '-c', `cd ${HOME}/config && find . -type f -not -path './.schema/*' | sort | xargs sha256sum | awk '{print substr($1,1,10) " " $2}'`], { stdout: 'pipe' }).stdout.toString();
-const plugins = (): string => fy(tree, ['plugin', 'ls']).out.split('\n').filter(l => /board|agenda|work/iu.test(l)).map(l => l.replace(/\s+/g, ' ').trim().slice(0, 150)).join(' ¦ ');
+const plugins = (): string => fy(tree, ['plugin', 'ls']).out.split('\n').filter(l => /board|agenda|work|plugin/iu.test(l)).map(l => l.replace(/\s+/g, ' ').trim().slice(0, 150)).join(' ¦ ');
 const stateOf = async (id: string): Promise<string> => { const res = await call('GET', `/v1/ferrets/${id}`); const j = res.json as Record<string, unknown> | undefined; const o = (j?.ferret ?? j) as Record<string, unknown> | undefined; return res.status !== 200 ? `HTTP ${res.status}` : String(o?.status ?? o?.state ?? 'unknown'); };
 
 let up = await startDaemon('c1a', tree);
@@ -61,7 +61,7 @@ await stopDaemon('SIGTERM');
 up = await startDaemon('c1b', tree);
 say(`daemon restarted with Work off: ready=${up.ready}; plugins: ${plugins()}`);
 say(`fy board status with Work off -> ${one(fy(tree, ['board', 'status']), 200)}`);
-say(`fy agenda ls with Work off -> ${one(fy(tree, ['agenda', 'ls']), 200)}`);
+say(`fy agenda ls with Work off -> ${one(fy(tree, ["agenda", "ls", "--session", ids[0] as string]), 200)}`);
 // two real Claude Code ferrets; the second asks for a long call
 fy(tree, ['secret', 'set', 'C1_KEY'], `made-up-${crypto.randomUUID()}`);
 fy(tree, ['runtime', 'link', 'claude-code', '--yes', '--name', 'c1-host']);
@@ -92,24 +92,24 @@ const tReady = Date.now();
 say(`swap: new daemon ready=${up.ready} after ${up.ms} ms (total ${tReady - t0} ms)`);
 say(`plugins now: ${plugins()}`);
 const lines: string[] = [];
-for (const at of [0, 5, 15, 30, 60, 120]) {
+for (const at of [0, 5, 15, 30, 60, 120, 160]) {
   const w = tReady + at * 1000 - Date.now(); if (w > 0) await sleep(w);
   lines.push(`+${at}s ferret states ${(await Promise.all(ids.map(stateOf))).join(',')}`);
   say(lines[lines.length - 1] as string);
   if (at === 0) {
     say(`fy board status -> ${one(fy(tree, ['board', 'status']), 220)}`);
-    say(`fy agenda ls -> ${one(fy(tree, ['agenda', 'ls']), 220)}`);
+    say(`fy agenda ls -> ${one(fy(tree, ["agenda", "ls", "--session", ids[0] as string]), 220)}`);
     say(`fy terminal slots -> ${one(fy(tree, ["terminal", "slots"]), 220)}`);
-    say(`fy browser page ls -> ${one(fy(tree, ["browser", "page", "ls"]), 220)}`);
+    say(`fy browser status -> ${one(fy(tree, ["browser", "status"]), 220)}`);
     say(`fy terminal ls -> ${one(fy(tree, ["terminal", "slots", "--json"]), 160)}`);
-    say(`fy browser ls -> ${one(fy(tree, ["browser", "page", "ls", "--json"]), 160)}`);
+    say(`fy browser ls -> ${one(fy(tree, ["browser", "status", "--json"]), 160)}`);
   }
 }
 // a ferret's question now shows as an item
 fy(tree, ['send', ids[0] as string, 'RUN-ASK please']);
 for (let i = 0; i < 40 && toolResult === ''; i++) await sleep(1000);
 say(`the ferret's tool result: ${toolResult.slice(0, 400) || '(none in 40 s)'}`);
-const items = fy(tree, ['agenda', 'ls']);
+const items = fy(tree, ["agenda", "ls", "--session", ids[0] as string]);
 say(`fy agenda ls after the ferret asked -> ${one(items, 400)}`);
 const after = snapshot();
 const diff = Bun.spawnSync(['sh', '-c', `diff <(printf %s '${before.cfg}') <(printf %s '${after}') || true`], { stdout: 'pipe', shell: undefined as never }).stdout.toString();
