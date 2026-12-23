@@ -25,6 +25,8 @@ interface Scene {
   readonly unitPid?: number;
   /** The pid the answering daemon reports for itself; absent = nothing answers. */
   readonly serving?: number;
+  /** `/healthz` answers (the controller's read) while status's own probe (`/v1/health`) says down. */
+  readonly probeDown?: boolean;
   /**
    * The user unit the answering daemon really sits in, as the REAL running-unit finder reads it from faked proc and
    * systemctl output: its name, the `FY_HOME` it pins (none = unpinned) and its MainPID (default: the serving pid).
@@ -103,7 +105,7 @@ async function status(scene: Scene, ...flags: string[]) {
   } as unknown as DaemonControllerDeps);
   const made = fakeWorld({
     probe:
-      scene.serving === undefined
+      scene.serving === undefined || scene.probeDown === true
         ? { state: 'down', baseUrl: 'http://127.0.0.1:7431', why: 'connection refused' }
         : { state: 'up', baseUrl: 'http://127.0.0.1:7431', health: { protocol: PROTOCOL, version: '5.0.0' } },
   });
@@ -226,6 +228,21 @@ describe('fy daemon status: what supervises the daemon (Linux, systemd)', () => 
         '--json',
       );
       expect(json).toMatchObject({ orphan: false, supervisor: { manager: 'direct' } });
+    });
+
+    it('status’s own probe says down while /healthz answers: the finder is not asked, nothing is "wedged"', async () => {
+      const scene = { installed: true, unit: 'inactive', serving: 4321, probeDown: true } as const;
+      const without = await status(scene);
+      const held = await status({ ...scene, held: { unit: 'fy5.service' } });
+      expect(held.asked()).toBe(0);
+      expect(held.out).toBe(without.out);
+      expect(held.err).toBe(without.err);
+      expect(held.err).not.toContain('wedged');
+      const direct = { installed: false, serving: 4321, probeDown: true } as const;
+      expect((await status({ ...direct, held: { unit: 'fy5.service' } }, '--json')).out).toBe(
+        (await status(direct, '--json')).out,
+      );
+      expect((await status({ ...direct, held: { unit: 'fy5.service' } })).asked()).toBe(0);
     });
 
     it('a unit whose main process is another pid: today’s words', async () => {
