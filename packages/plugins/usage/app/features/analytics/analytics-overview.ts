@@ -137,6 +137,8 @@ export interface OverviewRow {
   readonly turns: number | null;
   readonly activeMs: number | null;
   readonly wallMs: number | null;
+  /** The ferret is still running: a row made when the question was asked, not final (an ended ferret's row is). */
+  readonly running: boolean;
 }
 
 /** The last path segment of a working directory: the project a person would name. */
@@ -182,6 +184,7 @@ export const overviewRow = (row: AnalyticsRawSession, machine: OverviewMachine):
   turns: row.turns,
   activeMs: row.activeDurationMs,
   wallMs: row.durationMs,
+  running: row.state === 'running',
 });
 
 /** Every figure for a set of sessions, each with the count of sessions it could not include. */
@@ -290,6 +293,8 @@ export interface OverviewBucket {
   /** The day, or the Monday that starts the week. */
   readonly key: string;
   readonly totals: OverviewTotals;
+  /** The part of `totals` that is still running: the same figures over the running rows only. */
+  readonly live: OverviewTotals;
   /** Some machine could list this bucket only in part, so its figures are a lower bound. */
   readonly partial: boolean;
   /** The daemon's own session count where a read was partial, which the listed rows fall short of. */
@@ -318,6 +323,8 @@ export interface OverviewTopSession {
 export interface AnalyticsOverview {
   readonly days: readonly OverviewBucket[];
   readonly totals: OverviewTotals;
+  /** The part of `totals` that is still running. */
+  readonly live: OverviewTotals;
   /** Days some machine listed in part. */
   readonly partialDays: number;
   readonly rows: readonly OverviewRow[];
@@ -356,6 +363,7 @@ export const analyticsOverview = (
     return {
       key: day,
       totals: overviewTotals(listed),
+      live: overviewTotals(listed.filter(row => row.running)),
       partial: counted.length > 0,
       countedSessions: listed.length + short,
     };
@@ -364,6 +372,7 @@ export const analyticsOverview = (
   return {
     days: buckets,
     totals: overviewTotals(inWindow),
+    live: overviewTotals(inWindow.filter(row => row.running)),
     partialDays: buckets.filter(bucket => bucket.partial).length,
     rows: inWindow,
     topSessions: overviewTopSessions(inWindow),
@@ -380,6 +389,7 @@ export const overviewWeeks = (
   return [...weeks.entries()].map(([key, members]) => ({
     key,
     totals: overviewTotals(rowsByWeek.get(key) ?? []),
+    live: overviewTotals((rowsByWeek.get(key) ?? []).filter(row => row.running)),
     partial: members.some(member => member.partial),
     countedSessions: members.reduce((sum, member) => sum + member.countedSessions, 0),
   }));

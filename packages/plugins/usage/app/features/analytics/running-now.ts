@@ -2,10 +2,13 @@
  * "RUNNING NOW" over the Insights numbers. Insights counts only ferrets that ENDED, so the ones still running are one honest line on
  * top, from `GET /v1/usage/cost` (the same figures Context prices), and they join the numbers below when they end.
  *
+ * When the answers of Insights themselves carried the running ferrets (`running=true`), the line says they ARE in the numbers below
+ * (striped), and a second line says how many could not be counted yet. The two never say the same ferrets are both in and out.
+ *
  * Pure and total. A figure that is not known is said, never shown as 0: a running ferret whose transcript has not been read has no
  * cost yet, a list that was cut may hold more running ferrets than it names, and a machine that did not answer is named.
  */
-import { figureKind, type LiveCost } from '../../../contract/index.ts';
+import { type AnalyticsRunning, figureKind, type LiveCost } from '../../../contract/index.ts';
 import { usdText } from '../context/format.ts';
 
 /** One machine's answer, or why there is none. */
@@ -58,8 +61,66 @@ export function runningNow(reads: readonly CostRead[]): RunningNow {
   return { ferrets, atLeastFerrets, usdMicros: known === 0 ? null : usd, atLeastCost, silent };
 }
 
-/** "Running now: 5 ferrets, ~$12.40 so far. They join the numbers below when they end." */
-export function runningNowLine(now: RunningNow, asked: number): string {
+/** What one machine's Insights answer said of its running ferrets: `undefined` when it was not asked or does not know the question. */
+export interface RunningReport {
+  readonly name: string;
+  readonly running: AnalyticsRunning | undefined;
+}
+
+/** What the answers of every machine that answered say of the running ferrets, added up. */
+export interface RunningCounts {
+  /** Machines whose numbers include their running ferrets. */
+  readonly counting: number;
+  /** Machines that answered without knowing the question: their running ferrets are not in the numbers. */
+  readonly plain: readonly string[];
+  readonly running: number;
+  readonly counted: number;
+  /** Not read yet or read in part: no figure of theirs is in the numbers, and none is shown as 0. */
+  readonly notCounted: number;
+  /** Ended a moment ago, not in the index yet: a row stands for each, its figures come with the index. */
+  readonly ending: number;
+}
+
+export function runningCounts(reports: readonly RunningReport[]): RunningCounts {
+  const plain: string[] = [];
+  let counting = 0;
+  let running = 0;
+  let counted = 0;
+  let notCounted = 0;
+  let ending = 0;
+  for (const report of reports) {
+    if (report.running === undefined) {
+      plain.push(report.name);
+      continue;
+    }
+    counting += 1;
+    running += report.running.running;
+    counted += report.running.counted;
+    notCounted += report.running.partlyRead + report.running.notCounted;
+    ending += report.running.ending;
+  }
+  return { counting, plain, running, counted, notCounted, ending };
+}
+
+const ferrets = (count: number): string => `${String(count)} ${count === 1 ? 'ferret' : 'ferrets'}`;
+
+/** "2 running ferrets not counted yet" and "1 just ended, its figures come with the index": the gaps, or `null` when there is none. */
+export function runningGapsLine(counts: RunningCounts): string | null {
+  const parts = [
+    ...(counts.notCounted > 0
+      ? [`${String(counts.notCounted)} running ${counts.notCounted === 1 ? 'ferret' : 'ferrets'} not counted yet`]
+      : []),
+    ...(counts.ending > 0
+      ? [
+          `${ferrets(counts.ending)} just ended, ${counts.ending === 1 ? 'its figures come' : 'their figures come'} with the next read`,
+        ]
+      : []),
+  ];
+  return parts.length === 0 ? null : `${parts.join(' · ')}.`;
+}
+
+/** "Running now: 5 ferrets, ~$12.40 so far. They are in the numbers below, striped." */
+export function runningNowLine(now: RunningNow, asked: number, counts?: RunningCounts): string {
   if (now.silent.length === asked) return 'Running now: not known, no machine answered.';
   const quiet =
     now.silent.length === 0 ? '' : ` ${now.silent.join(', ')} did not answer, so its ferrets are not counted.`;
@@ -69,5 +130,13 @@ export function runningNowLine(now: RunningNow, asked: number): string {
     now.usdMicros === null
       ? 'cost not known yet'
       : `${now.atLeastCost ? 'at least ' : ''}~${usdText(now.usdMicros)} so far`;
-  return `Running now: ${count}, ${cost}. ${now.ferrets === 1 ? 'It joins' : 'They join'} the numbers below when ${now.ferrets === 1 ? 'it ends' : 'they end'}.${quiet}`;
+  const one = now.ferrets === 1;
+  const when = `${one ? 'It joins' : 'They join'} the numbers below when ${one ? 'it ends' : 'they end'}.`;
+  const fate =
+    counts === undefined || counts.counting === 0
+      ? when
+      : counts.plain.length === 0
+        ? `${one ? 'It is' : 'They are'} in the numbers below, striped.`
+        : `${one ? 'It is' : 'They are'} in the numbers below, striped, except those on ${counts.plain.join(', ')}: they join when they end.`;
+  return `Running now: ${count}, ${cost}. ${fate}${quiet}`;
 }

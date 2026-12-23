@@ -7,6 +7,7 @@
 import { type AnalyticsResponse, AnalyticsResponseSchema } from '../../../contract/index.ts';
 import { normalizeAnalyticsResponse } from '../../../contract/analytics-token-schema.ts';
 import type { DaemonConnection, DaemonSessionScope, UsageClient } from '../../shell.ts';
+import type { AnalyticsAsk } from './analytics-custom-query.tsx';
 
 const INSIGHTS_ROUTE = 'GET /v1/usage/insights';
 
@@ -21,16 +22,18 @@ const insightsRead = async (client: UsageClient, query: Record<string, string>):
  * Reads one insights query from the daemon the client belongs to.
  *
  * `timeZone` is the IANA zone whose calendar the daemon counts `day` and `week` in; without it the answer
- * is UTC's.
+ * is UTC's. `ask.running` adds `running=true`: the ferrets running now come as rows too, and the answer says how many it could count.
  */
 export const fetchAnalytics = async (
   client: UsageClient,
   query?: string,
   timeZone?: string,
+  ask?: AnalyticsAsk,
 ): Promise<AnalyticsResponse> => {
   const search: Record<string, string> = {};
   if (query?.trim()) search.q = query.trim();
   if (timeZone) search.tz = timeZone;
+  if (ask?.running === true) search.running = 'true';
   return await insightsRead(client, search);
 };
 

@@ -15,7 +15,7 @@
  * Nothing here knows a daemon or a transport: the caller hands in a function that answers one query.
  */
 
-import type { AnalyticsRawSession, AnalyticsResponse } from '../../../contract/index.ts';
+import type { AnalyticsRawSession, AnalyticsResponse, AnalyticsRunning } from '../../../contract/index.ts';
 import { normalizeAnalyticsResponse } from '../../../contract/analytics-token-schema.ts';
 
 import {
@@ -31,6 +31,11 @@ export type AnalyticsQueryRead = (query: string) => Promise<AnalyticsResponse>;
 export interface AnalyticsWindowRead {
   readonly rows: readonly AnalyticsRawSession[];
   readonly partial: readonly AnalyticsPartialDay[];
+  /**
+   * How much of the running ferrets the answers could state, when the daemon was asked for them and knew how to answer. Every
+   * answer of one machine carries the same counts (they ignore the query), so the first is taken, never a sum.
+   */
+  readonly running?: AnalyticsRunning;
 }
 
 /** A raw matcher on the `day` label; `value` may be a month glob or one exact day. */
@@ -64,9 +69,15 @@ const readDay = async (read: AnalyticsQueryRead, day: string): Promise<Analytics
 
 /** Reads every session that started on one of `days`, narrowing a month to days only when it must. */
 export const readAnalyticsWindow = async (
-  read: AnalyticsQueryRead,
+  asked: AnalyticsQueryRead,
   days: readonly string[],
 ): Promise<AnalyticsWindowRead> => {
+  let running: AnalyticsRunning | undefined;
+  const read: AnalyticsQueryRead = async query => {
+    const response = await asked(query);
+    running ??= response.running;
+    return response;
+  };
   const parts = await Promise.all(
     analyticsMonthGlobs(days).map(async (glob): Promise<readonly AnalyticsWindowRead[]> => {
       const month = await readRaw(read, analyticsDayQuery(glob));
@@ -76,12 +87,18 @@ export const readAnalyticsWindow = async (
     }),
   );
   const reads = parts.flat();
-  return { rows: reads.flatMap(part => part.rows), partial: reads.flatMap(part => part.partial) };
+  return {
+    rows: reads.flatMap(part => part.rows),
+    partial: reads.flatMap(part => part.partial),
+    ...(running === undefined ? {} : { running }),
+  };
 };
 
 export interface MachineWindowRead {
   readonly rows: readonly OverviewRow[];
   readonly partial: readonly AnalyticsPartialDay[];
+  /** What this machine said of its running ferrets; absent when it was not asked or does not know the question. */
+  readonly running?: AnalyticsRunning;
 }
 
 /** One machine's window, every row and partial day tagged with the machine it came from. */
@@ -94,5 +111,6 @@ export const readMachineWindow = async (
   return {
     rows: window.rows.map(row => overviewRow(row, machine)),
     partial: window.partial.map(day => ({ ...day, daemonId: machine.daemonId })),
+    ...(window.running === undefined ? {} : { running: window.running }),
   };
 };

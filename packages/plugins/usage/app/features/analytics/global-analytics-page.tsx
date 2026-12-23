@@ -96,7 +96,7 @@ export function GlobalAnalyticsPage({
   // daemon groups and filters `day`/`week` on the same calendar the page draws.
   const { choice: zoneChoice, zone, setChoice: chooseZone } = useInsightsTimeZone();
   const requestAnalytics = useMemo<AnalyticsRequest>(
-    () => injected ?? ((_daemon, query) => fetchAnalytics(client, query, zone)),
+    () => injected ?? ((_daemon, query, ask) => fetchAnalytics(client, query, zone, ask)),
     [client, injected, zone],
   );
   const requestCommands = useMemo<CommandRequest>(

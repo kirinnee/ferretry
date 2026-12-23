@@ -46,6 +46,8 @@ export interface MetricChartSeries {
   readonly key: string;
   readonly label: string;
   readonly tone: MetricChartTone;
+  /** Drawn striped, in the legend and on the bars: a part that is not final (ferrets still running), told apart by its pattern and its label, not by colour. */
+  readonly striped?: boolean;
 }
 
 export interface MetricChartPoint {
@@ -101,6 +103,8 @@ export interface MetricChartProps {
 }
 
 const HATCH = 'repeating-linear-gradient(135deg, var(--warn) 0 2px, transparent 2px 4px)';
+/** The stripes of a part still running: the page's own colour over the series colour, so the series colour shows between them. */
+const STRIPES = 'repeating-linear-gradient(135deg, var(--bg) 0 2px, transparent 2px 5px)';
 
 /**
  * Which x labels to print: every `every`-th point counted back from the last, so the newest point is
@@ -179,7 +183,12 @@ export function AnalyticsMetricChart({
           {series.length > 1 &&
             series.map(entry => (
               <span key={entry.key} className="inline-flex items-center gap-xs" data-chart-legend={entry.key}>
-                <span aria-hidden="true" className={`inline-block size-2 rounded-xs ${TONE_CLASS[entry.tone]}`} />
+                <span
+                  aria-hidden="true"
+                  className={`inline-block size-2 rounded-xs ${TONE_CLASS[entry.tone]}`}
+                  data-chart-striped={entry.striped === true ? '' : undefined}
+                  style={entry.striped === true ? { backgroundImage: STRIPES } : undefined}
+                />
                 {entry.label}
               </span>
             ))}
@@ -249,7 +258,11 @@ export function AnalyticsMetricChart({
                         <span
                           key={entry.key}
                           className={`block w-full shrink-0 ${TONE_CLASS[entry.tone]}`}
-                          style={{ height: `${(100 * (point.values[index] ?? 0)) / pointSum}%` }}
+                          data-chart-striped={entry.striped === true ? '' : undefined}
+                          style={{
+                            height: `${(100 * (point.values[index] ?? 0)) / pointSum}%`,
+                            ...(entry.striped === true ? { backgroundImage: STRIPES } : {}),
+                          }}
                         />
                       ))}
                     </span>

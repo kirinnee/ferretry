@@ -16,7 +16,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useOptionalRouter } from '@ferretry/app';
 import { Fold, FoldControls, FoldPage, RouteLink, useDataView, useDocumentVisible } from '@ferretry/app/ui';
 import type { LiveCost } from '../../../contract/index.ts';
-import { type DaemonConnection, daemonFerretPath } from '../../shell.ts';
+import { callRefusal, type DaemonConnection, daemonFerretPath } from '../../shell.ts';
 import { Segmented } from '../../shell/segmented.tsx';
 import { MetricSplit } from './analytics-cost-rows.tsx';
 import { SplitDonut } from './analytics-cool.tsx';
@@ -84,7 +84,7 @@ import {
   topSessionsSummary,
   UNKNOWN_WORDS,
 } from './overview-words.ts';
-import { type CostRead, runningNow, runningNowLine } from './running-now.ts';
+import { type CostRead, runningCounts, runningGapsLine, runningNow, runningNowLine } from './running-now.ts';
 
 /** How many sessions the overview lists before "See all". */
 export const TOP_SESSIONS_SHOWN = 5;
@@ -112,19 +112,35 @@ const plural = (count: number, word: string): string => `${formatCount(count)} $
 const unknownCount = (bucket: OverviewBucket, metric: OverviewMetric): number =>
   metricReading(bucket.totals, metric).unknown;
 
-/** The chart's points for one measure: a value per bucket, stacked by token kind for tokens. */
+const RUNNING_SERIES: MetricChartSeries = { key: 'running', label: 'Still running', tone: 'accent', striped: true };
+
+/** Does any bucket hold a ferret that is still running? Then the chart draws that part apart, striped. */
+export const hasRunning = (buckets: readonly OverviewBucket[]): boolean =>
+  buckets.some(bucket => bucket.live.sessions > 0);
+
+/** The series of the over-time chart: the measure (or the token kinds), and a striped "Still running" last when some is. */
+export const overviewChartSeries = (metric: OverviewMetric, withRunning: boolean): readonly MetricChartSeries[] => [
+  ...(metric === 'tokens' ? TOKEN_SERIES : [{ key: metric, label: METRIC_TITLES[metric], tone: 'accent' as const }]),
+  ...(withRunning ? [RUNNING_SERIES] : []),
+];
+
+/** The chart's points for one measure: a value per bucket, stacked by token kind for tokens, and the running part on top. */
 export const overviewChartPoints = (
   buckets: readonly OverviewBucket[],
   metric: OverviewMetric,
   bucketing: AnalyticsBucketing,
-): readonly MetricChartPoint[] =>
-  buckets.map(bucket => {
+): readonly MetricChartPoint[] => {
+  const withRunning = hasRunning(buckets);
+  return buckets.map(bucket => {
     const unknown = unknownCount(bucket, metric);
     const label = bucketing === 'day' ? formatDay(bucket.key) : formatWeek(bucket.key);
-    const values =
+    const live = metricReading(bucket.live, metric).value;
+    // The ended part is what is left of the bucket's figure when the running rows' share is taken off: a sum of known values, so exact.
+    const ended =
       metric === 'tokens'
-        ? TOKEN_KINDS.map(kind => bucket.totals.tokens[kind])
-        : [metricReading(bucket.totals, metric).value];
+        ? TOKEN_KINDS.map(kind => bucket.totals.tokens[kind] - bucket.live.tokens[kind])
+        : [metricReading(bucket.totals, metric).value - live];
+    const values = withRunning ? [...ended, live] : ended;
     const total = values.reduce((sum, value) => sum + value, 0);
     return {
       key: bucket.key,
@@ -135,12 +151,16 @@ export const overviewChartPoints = (
       readout: [
         label,
         formatMetric(metric, total),
+        ...(bucket.live.sessions > 0
+          ? [`${formatMetric(metric, live)} still running (${plural(bucket.live.sessions, 'ferret')})`]
+          : []),
         plural(bucket.countedSessions, 'session'),
         ...(unknown > 0 ? [`${unknown} ${UNKNOWN_WORDS[metric]}`] : []),
         ...(bucket.partial ? ['only partly listed'] : []),
       ].join(' · '),
     };
   });
+};
 
 /** What a split shows, in either view: the same folded rows and the same words. */
 const splitProps = (rows: readonly OverviewRow[], split: OverviewSplit, metric: OverviewMetric) => ({
@@ -197,6 +217,23 @@ export function AnalyticsOverviewPage({
   loadedAt.current = loaded.at;
   const { reads, days } = loaded;
 
+  // Every read asks for the running ferrets too. A daemon that does not know the question refuses it once (400, unknown_parameter):
+  // it is then asked the old way, and remembered, so the page works as it always did.
+  const refused = useRef<Set<string>>(new Set());
+  const ask = useCallback(
+    async (connection: DaemonConnection, query: string) => {
+      if (!refused.current.has(connection.daemonId)) {
+        try {
+          return await requestAnalytics(connection, query, { running: true });
+        } catch (error) {
+          if (callRefusal(error)?.code !== 'unknown_parameter') throw error;
+          refused.current.add(connection.daemonId);
+        }
+      }
+      return await requestAnalytics(connection, query);
+    },
+    [requestAnalytics],
+  );
   const readWindow = useCallback(
     (window: readonly string[], onOutcome?: (outcome: MachineReads[number]) => void, beforeRequest?: () => void) =>
       readEveryMachine(
@@ -206,7 +243,7 @@ export function AnalyticsOverviewPage({
           return readMachineWindow(
             query => {
               beforeRequest?.();
-              return requestAnalytics(connection, query);
+              return ask(connection, query);
             },
             window,
             {
@@ -217,7 +254,7 @@ export function AnalyticsOverviewPage({
         },
         onOutcome,
       ),
-    [machines, requestAnalytics],
+    [ask, machines],
   );
   const readCosts = useCallback(async (): Promise<readonly CostRead[] | undefined> => {
     if (requestCost === undefined) return undefined;
@@ -324,7 +361,17 @@ export function AnalyticsOverviewPage({
   const pending = machines.length - reads.length;
   const summary = machinesSummary(reads, machines.length);
   const updated = answered.length === 0 ? undefined : updatedWords(loaded, timeZone ?? 'UTC');
-  const running = costs === undefined ? undefined : runningNowLine(runningNow(costs), costs.length);
+  const counts = useMemo(
+    () =>
+      runningCounts(
+        reads.flatMap(outcome =>
+          outcome.status === 'answered' ? [{ name: outcome.machine.name, running: outcome.value.running }] : [],
+        ),
+      ),
+    [reads],
+  );
+  const running = costs === undefined ? undefined : runningNowLine(runningNow(costs), costs.length, counts);
+  const gaps = runningGapsLine(counts);
 
   return (
     <div className="grid min-w-0 gap-5" data-analytics-overview="">
@@ -333,6 +380,11 @@ export function AnalyticsOverviewPage({
           {running === undefined ? null : (
             <p className="m-0 min-w-0 text-cell text-fg" data-analytics-running="">
               {running}
+            </p>
+          )}
+          {gaps === null ? null : (
+            <p className="m-0 min-w-0 text-meta text-warn" data-analytics-running-gaps="">
+              {gaps}
             </p>
           )}
           <p className="m-0 min-w-0 text-meta text-muted" data-analytics-status="">
@@ -496,6 +548,12 @@ function Figures({ overview }: { readonly overview: AnalyticsOverview }) {
           <dt>Sessions</dt>
           <dd className="m-0 tabular-nums text-fg">{formatCount(totals.sessions)}</dd>
         </div>
+        {overview.live.sessions > 0 && (
+          <div className="flex gap-xs" data-analytics-live="">
+            <dt>Still running</dt>
+            <dd className="m-0 tabular-nums text-fg">{formatCount(overview.live.sessions)}, in these figures so far</dd>
+          </div>
+        )}
         <div className="flex gap-xs">
           <dt>Wall time</dt>
           <dd className="m-0 tabular-nums text-fg">
@@ -567,9 +625,7 @@ function OverviewSections({
         <section aria-label="Over time" className="grid min-w-0 gap-sm pb-md">
           <AnalyticsMetricChart
             title={`${METRIC_TITLES[metric]} per ${bucketing}`}
-            series={
-              metric === 'tokens' ? TOKEN_SERIES : [{ key: metric, label: METRIC_TITLES[metric], tone: 'accent' }]
-            }
+            series={overviewChartSeries(metric, hasRunning(buckets))}
             points={points}
             format={value => formatMetric(metric, value)}
             formatAxis={

@@ -1,6 +1,11 @@
 /** Analytics row and response builders shared by the overview, page and session cost suites. */
 
-import type { AnalyticsMeasure, AnalyticsRawSession, AnalyticsResponse } from '../../../../contract/index.ts';
+import type {
+  AnalyticsMeasure,
+  AnalyticsRawSession,
+  AnalyticsResponse,
+  AnalyticsRunning,
+} from '../../../../contract/index.ts';
 
 const analyticsIndex = {
   schemaVersion: 6,
@@ -53,6 +58,7 @@ export const rawResponse = (
   rows: readonly AnalyticsRawSession[],
   query = '{}',
   truncated = false,
+  running?: AnalyticsRunning,
 ): AnalyticsResponse => ({
   kind: 'raw',
   query,
@@ -62,6 +68,7 @@ export const rawResponse = (
   limit: 100,
   truncated,
   results: [...rows],
+  ...(running === undefined ? {} : { running }),
 });
 
 const measure = (value: number | null, known = 1, total = 1): AnalyticsMeasure => ({ value, known, total });

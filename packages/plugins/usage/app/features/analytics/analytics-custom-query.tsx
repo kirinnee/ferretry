@@ -33,8 +33,17 @@ import {
 } from './analytics-query-text.ts';
 import { ANALYTICS_METRIC_LABELS } from './analytics-result-table.tsx';
 
+/** What a read may add to its question. `running` asks for the ferrets running now, as rows made when the question is asked. */
+export interface AnalyticsAsk {
+  readonly running?: true;
+}
+
 /** One analytics read against exactly the supplied daemon; the host decides how it travels. */
-export type AnalyticsRequest = (daemon: DaemonConnection, query?: string) => Promise<AnalyticsResponse>;
+export type AnalyticsRequest = (
+  daemon: DaemonConnection,
+  query?: string,
+  ask?: AnalyticsAsk,
+) => Promise<AnalyticsResponse>;
 
 /** The query the page opens with, and the box's placeholder. */
 export const ANALYTICS_QUERY_DEFAULT = 'sum(cost_usd) by (model) [7d]';
