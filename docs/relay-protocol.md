@@ -401,6 +401,10 @@ that record with generic teardown; it never echoes the inner code or reason into
 { "maxFrameBytes": 65536, "creditWindowFrames": 32, "maxSessions": 8, "heartbeatSeconds": 30 }
 ```
 
+`maxSessions` is the number of client sessions a rendezvous always carries, not where it must stop: the
+reference rendezvous admits **16** (§9) and still announces 8, because every installed app and daemon
+accepts exactly 8 here and closes on any other number.
+
 ---
 
 ## 6. The handshake (`kind = 0x02`)
@@ -735,8 +739,10 @@ The cost of a handover is what a dropped daemon already costs, and no more: its 
 reconnect. A socket that did not ask for the feature is still refused `4409` the moment it arrives,
 before it is challenged.
 
-**Many clients, each in its own session.** Up to `maxSessions` (8) clients may be connected at once —
-a phone and a laptop, say. There is no shared "the client" slot to be ambiguous about. Each session
+**Many clients, each in its own session.** At least `maxSessions` (8) client sessions may be connected at
+once, and the reference rendezvous admits 16 before it refuses `4429` — three devices on a chat, say, at
+five sessions each. The hosted relay counts the daemon's own socket towards its 16 connections per daemon
+(§13), so there the usable number is 15 and the next one is refused `4432`. There is no shared "the client" slot to be ambiguous about. Each session
 is an independent end-to-end conversation with its own keys, and one client can never address
 another's session.
 
