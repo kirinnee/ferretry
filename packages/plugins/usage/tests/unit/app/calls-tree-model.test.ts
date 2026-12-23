@@ -712,6 +712,9 @@ describe('the command tree over a pack', () => {
     expect(packTreeMissing({ ...whole, noReadings: 6 }, 'none-measured')).toBeUndefined();
     expect(packEmptyKind({ ...whole, noReadings: 6 }, off)).toBe('none-measured');
     expect(packEmptyKind(whole, { meter: { state: 'off' }, live: false })).toBe('meter');
+    // ferrets not read yet come before "no readings": the old ones were read first, the daemon says "off", and a tree can still come
+    expect(packEmptyKind({ ...whole, read: 4, unread: 2, noReadings: 4 }, off)).toBe('unread');
+    expect(packEmptyKind({ ...whole, read: 4, partial: 2, noReadings: 4 }, off)).toBe('unread');
     expect(packNothingText(whole, { meter: { state: 'off' }, live: false })).toBe(
       'The call meter is not running on this computer.',
     );

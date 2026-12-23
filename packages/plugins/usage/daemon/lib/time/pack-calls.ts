@@ -34,7 +34,7 @@ interface KeptSum {
   readonly bytes: number;
 }
 
-/** Memory only, least recently asked for first out, at most 4 MB (an estimate: a stack is a few hundred bytes). */
+/** Memory only, least recently asked for first out, at most 16 MB (an estimate: a stack is a few hundred bytes). */
 export const SUM_CACHE_LIMITS = { bytes: 16 * 1024 * 1024 } as const;
 const BASE_BYTES = 1_024;
 const STACK_BYTES = 220;
@@ -229,7 +229,8 @@ export class TimePackCallsAnalyzer {
       const identity = transcriptSourceIdentity(fold.file);
       const found = await readMeter(this.deps.meter(), member.id, identity, shellRuns);
       const sum = foldTree(fold.runs, found.readings);
-      const noReadings = found.meter.state === 'off' && shellRuns;
+      // "no readings" is the meter's own answer of none for this ferret; a meter that failed or is missing says so in its own words instead
+      const noReadings = found.meter.state === 'off' && found.meter.why === NO_READINGS && shellRuns;
       // A finished ferret is kept when it was read to its end, it stopped long enough ago that late readings are in, and the meter ANSWERED
       // (with rows, or with none for it). A meter that failed is not an answer: nothing is kept then.
       if (

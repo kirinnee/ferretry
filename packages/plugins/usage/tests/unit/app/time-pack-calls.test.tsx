@@ -131,6 +131,21 @@ describe('usage#0 Time: the command tree over the pack', () => {
     expect(section.querySelector('[data-tree-say]')?.textContent).toBe('Not read far enough yet to show any command.');
     expect(section.textContent).not.toContain('this ferret');
     await unread.view.unmount();
+    // old ones read first have no numbers (the daemon says "off") and newer ones are not read yet: the page does not say "nothing was measured"
+    const early = await packPage(() =>
+      timePackCalls({
+        tree: { groups: [], unmeasured: 0, leftOut: 0, noEnd: 0 },
+        ferrets: { total: 12, shown: 12, read: 4, partial: 0, unread: 8, unreadable: 0, noReadings: 4 },
+        meter: { state: 'off', why: 'No readings right now: the call meter has no numbers for this ferret yet.' },
+      }),
+    );
+    await openSection(early.view.container, 'pack-command-tree');
+    await pause(20);
+    section = sectionOf(early.view.container);
+    expect(section.querySelector('[data-tree-say]')?.textContent).toBe('Not read far enough yet to show any command.');
+    expect(section.querySelector('[data-pack-tree-missing]')?.textContent).toBe('4 ferrets have no readings.');
+    expect(section.textContent).not.toContain('Nothing was measured');
+    await early.view.unmount();
   });
 
   it('reads the pack tree again every 30 s, running ferrets or not, and not every 5 s', async () => {

@@ -187,8 +187,10 @@ export function nothingText(state: MeterState): string {
 export type PackEmpty = 'none-measured' | 'meter' | 'unread' | 'running' | 'stopped';
 
 export function packEmptyKind(ferrets: TimePackCalls['ferrets'], state: MeterState): PackEmpty {
-  if (state.meter.state === 'off') return ferrets.noReadings > 0 ? 'none-measured' : 'meter';
+  // ferrets not read yet come first: what the reads so far hold is not what the pack holds (the daemon sends "off" while only the old ones were read)
   if (ferrets.partial + ferrets.unread > 0) return 'unread';
+  if (ferrets.noReadings > 0) return 'none-measured';
+  if (state.meter.state === 'off') return 'meter';
   return state.live ? 'running' : 'stopped';
 }
 

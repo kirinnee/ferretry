@@ -10,6 +10,7 @@ import { FoldReads } from '../../../daemon/lib/context/fold-reads.ts';
 import { TimeAnalyzer } from '../../../daemon/lib/time/analyzer.ts';
 import { TimeFoldCache } from '../../../daemon/lib/time/cache.ts';
 import { emptyTreeSum, type TreeSum } from '../../../daemon/lib/time/calls-tree.ts';
+import { NO_READINGS } from '../../../daemon/lib/time/calls-analyzer.ts';
 import {
   SUM_CACHE_LIMITS,
   sumBytes,
@@ -365,7 +366,8 @@ describe('old ferrets with no readings, a meter that fails, and no meter at all'
     const { packCalls, stats } = rig(old(3), { failMeter: true });
     const first = await packCalls.analyze('lead' as FerretId, all);
     expect(first.meter.state).toBe('off');
-    expect(first.ferrets.noReadings).toBe(3);
+    expect(first.ferrets.noReadings).toBe(0); // the meter failed: that is not "no readings", and the page says the meter's own words
+    expect(first.meter.why).not.toBe(NO_READINGS);
     await packCalls.analyze('lead' as FerretId, all);
     expect(reads(stats)).toBe(6);
   });
