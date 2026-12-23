@@ -12,7 +12,7 @@ import { testHost } from '@ferretry/kernel/testing';
 import type { ContextEventPage } from '@ferretry/plugin-conversation/contract';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
-import { ok } from '@ferretry/std';
+import { err, ok } from '@ferretry/std';
 import { type AnalyticsResponse, LiveCostSchema } from '../../contract/index.ts';
 import usage from '../../daemon/index.ts';
 import { message, turn, usage as usageEvent } from '../support/context-fixtures.ts';
@@ -252,7 +252,7 @@ describe('the lineage rule on the real route', () => {
 
 describe('a running ferret whose tool reports its use', () => {
   test('has unknown turns through the real route, never the one turn a report is folded into', async () => {
-    // Arrange: the default Conversation fake has no transcript for it ('unsupported'), so its figures come from the tool's report.
+    // Arrange: Conversation has no transcript bytes for it ('unsupported', as for OpenCode), so its figures come from the tool's report.
     const ferrets = new FakeFerrets();
     ferrets.add({ id: ferretId('tool-1'), state: 'working', login: 'work' });
     ferrets.setTurnUsage(ferretId('tool-1'), [
@@ -263,7 +263,10 @@ describe('a running ferret whose tool reports its use', () => {
       plugins: [usage],
       fakes: {
         ferrets,
-        conversation: fakeConversation(),
+        conversation: {
+          ...fakeConversation(),
+          events: async () => err({ code: 'unsupported', message: 'the harness keeps no transcript bytes' }),
+        },
         logins: fakeLogins([sampleLogin('work')]),
         vault: new FakeVault(),
       },
