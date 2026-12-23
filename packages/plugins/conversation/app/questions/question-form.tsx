@@ -355,7 +355,9 @@ export function QuestionForm({
   ): void => {
     if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
     event.preventDefault();
-    if (locked) return;
+    // A HELD Enter never sends: the press that picked a choice (from the chat's card too) is still down when focus
+    // lands here, and its auto-repeat must not read as a second, deliberate Enter.
+    if (event.repeat || locked) return;
     if (!checked) {
       choose();
       return;
@@ -444,7 +446,7 @@ export function QuestionForm({
               onKeyDown={event => {
                 if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.nativeEvent.isComposing) return;
                 event.preventDefault();
-                if (locked || !answered(answers, index)) return;
+                if (event.repeat || locked || !answered(answers, index)) return;
                 if (stepped) goTo(index + 1);
                 else void submit();
               }}

@@ -124,8 +124,12 @@ export class QuestionAsks {
   /** The raises the board refused for now (it is full): said once, then asked again only when the board changes. */
   readonly #waiting = new Set<string>();
 
-  /** How many times each question's card was closed: a raise that waited for the name drops itself if a close came first. */
-  readonly #closes = new Map<QuestionEntry, number>();
+  /**
+   * The questions whose raise is reading the ferret's name right now. A close takes its question out, so the raise that
+   * was waiting finds itself gone and raises nothing; of two raises of one question at once, the first to finish takes it
+   * and the other drops. Nothing outlives the wait.
+   */
+  readonly #naming = new Set<QuestionEntry>();
 
   /**
    * `refused` hears a raise the board refused, once. `permanent`: the question itself is wrong, so it is dropped (the
@@ -163,14 +167,14 @@ export class QuestionAsks {
   async raise(ferret: string, question: Question): Promise<void> {
     const entry = questionEntry(ferret, question.toolUseId);
     const key = `raise:${entry}`;
-    const closesBefore = this.#closes.get(entry) ?? 0;
     try {
       // The stored file's proof of its transcript is the daemon's own; the card carries the question only.
       const { transcript: _proof, conversation: _conversation, ...shown } = question;
       const fields = questionFields(question);
+      this.#naming.add(entry);
       const name = await this.#name(ferret);
-      // Answered or withdrawn while the name was read: the question is over, so no card is raised for it.
-      if ((this.#closes.get(entry) ?? 0) !== closesBefore) return;
+      // Answered or withdrawn while the name was read (or another raise of it took the turn): no card is raised here.
+      if (!this.#naming.delete(entry)) return;
       const raise = {
         kind: fields === undefined ? ('reply' as const) : ('form' as const),
         ...(fields === undefined ? {} : { fields: [...fields] }),
@@ -216,7 +220,7 @@ export class QuestionAsks {
   }
 
   async #closeEntry(entry: QuestionEntry, reason: QuestionCloseReason): Promise<void> {
-    this.#closes.set(entry, (this.#closes.get(entry) ?? 0) + 1);
+    this.#naming.delete(entry);
     // Whatever was owed to raise for it is moot now.
     this.#owed.delete(`raise:${entry}`);
     this.#waiting.delete(`raise:${entry}`);

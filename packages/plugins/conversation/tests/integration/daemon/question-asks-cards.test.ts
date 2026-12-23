@@ -156,6 +156,20 @@ describe('a close that comes while the ferret’s name is being read', () => {
   });
 });
 
+describe('two raises of one question at once', () => {
+  test('raise one card between them while the name is read', async () => {
+    let release: (name: string) => void = () => undefined;
+    const hanging = new Promise<string | undefined>(resolve => {
+      release = resolve;
+    });
+    const { asks, raised } = board({}, {}, async () => await hanging);
+    const both = Promise.all([asks.raise('lead', question('call_1')), asks.raise('lead', question('call_1'))]);
+    release('derron');
+    await both;
+    expect(raised).toHaveLength(1);
+  });
+});
+
 describe('closing a question’s card', () => {
   test('closes every open card of that exact question as withdrawn, with a note when the owner answered in the chat', async () => {
     const { asks, closed } = board({ A5: 'conversation.question:lead:call_1' });

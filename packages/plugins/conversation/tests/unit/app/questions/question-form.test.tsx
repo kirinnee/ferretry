@@ -621,4 +621,41 @@ describe('QuestionForm, a choice pressed in the chat’s card', () => {
     expect(taken).toEqual([1, 2, 3, 4, 5, 6, 7]);
     expect(sent).toEqual([]);
   });
+
+  test('a held Enter on the picked choice never sends; a fresh Enter on it does', async () => {
+    const sent: unknown[][] = [];
+    const api = { answer: async (...args: unknown[]) => sent.push(args) as never };
+    const single = {
+      toolUseId: 'ask-2',
+      questions: [{ question: 'Ship it?', options: [{ label: 'Yes' }, { label: 'No' }] }],
+    };
+    const form = render(
+      <QuestionForm
+        api={api}
+        daemon={daemonA}
+        drafts={new QuestionDraftStore()}
+        ferretId="f"
+        pick={{ seq: 1, toolUseId: 'ask-2', index: 0, label: 'No' }}
+        question={single}
+      />,
+    );
+    const no = () => form.root.findAllByType('input')[1] as ReactTestInstance;
+    expect(no().props.checked).toBe(true);
+    const enter = (repeat: boolean) =>
+      no().props.onKeyDown({ key: 'Enter', repeat, nativeEvent: { isComposing: false }, preventDefault() {} });
+    await runUntil(
+      () => {
+        enter(true);
+        enter(true);
+      },
+      () => true,
+      'held Enter',
+    );
+    expect(sent).toEqual([]);
+    await runUntil(
+      () => enter(false),
+      () => sent.length === 1,
+      'a fresh Enter sends',
+    );
+  });
 });
