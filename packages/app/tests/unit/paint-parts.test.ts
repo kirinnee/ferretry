@@ -78,6 +78,15 @@ describe('Paint on the parts', () => {
     expect(primary).not.toContain('--pp-mottle');
   });
 
+  it('the dialog panel and the card lay the four strips before the paper (the whole brush shows inside the border it has today), never the full-screen dialog or the flat card', () => {
+    const rule =
+      /:is\(\.fy-dialog__panel, \.kt-groupcard:where\(:not\(\.kt-groupcard--flat\)\)\)[^{]*\{([^}]*)\}/u.exec(css);
+    expect(rule?.[0]).toContain('fullscreen');
+    const body = rule?.[1] ?? '';
+    expect(body.indexOf('var(--pp-br)')).toBeLessThan(body.indexOf('var(--pp-fill)'));
+    expect(body).not.toMatch(/border-width|padding:/u);
+  });
+
   it('holds no colour literal and no pseudo-element of its own', () => {
     expect(css).not.toMatch(/#[0-9a-f]{3,8}\b|\brgba?\(\s*[\d.]/iu);
     expect(css.replace(/\/\*[\s\S]*?\*\//gu, '')).not.toMatch(/\.(?:kt-|fy-)[a-z_-]+::(?:before|after)/u);
