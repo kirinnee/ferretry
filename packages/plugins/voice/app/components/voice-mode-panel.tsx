@@ -434,12 +434,26 @@ export function VoiceModeSession({
     let turnNumber = 0;
     const watchRefusal = createRefusalWatch(client, ferretId, store, () => disposed);
     let draftState: DraftState = NO_DRAFTS;
+    // When this screen first drew each turn: a message with the turn's words written after it is the turn's message, whatever
+    // send id it carries (`live-draft.tsx`). Stamped here because the reducer is pure and rebuilds its drafts; one stamped copy per
+    // reducer draft, so a draft keeps its identity between looks (the call bar's expired chips are remembered by it).
+    const firstSeen = new Map<number, number>();
+    const stamped = new WeakMap<LiveDraft, LiveDraft>();
+    const stamp = (draft: LiveDraft): LiveDraft => {
+      const known = stamped.get(draft);
+      if (known !== undefined) return known;
+      const seenAt = firstSeen.get(draft.turn) ?? Date.now();
+      firstSeen.set(draft.turn, seenAt);
+      const copy = { ...draft, seenAt };
+      stamped.set(draft, copy);
+      return copy;
+    };
     const showDrafts = (next: DraftState): void => {
       if (next === draftState) return;
       draftState = next;
       if (!disposed) {
         noteRejected(next.drafts);
-        setDrafts(next.drafts);
+        setDrafts(next.drafts.map(stamp));
       }
     };
     /** Whether the machine had a turn open and unanswered at its last snapshot: what a restart takes with it. */
