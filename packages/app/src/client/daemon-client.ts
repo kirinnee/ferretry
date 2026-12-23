@@ -26,7 +26,6 @@ import {
   inventoryFromAnswer,
   type Standing,
   standings,
-  saidNothing,
   unreadableBecause,
 } from './inventory.ts';
 import { isFerretryFour } from './sentences.ts';
@@ -1003,20 +1002,13 @@ export class DaemonClient {
     return this.standing(id).state === 'allowed';
   }
 
-  /**
-   * Waits for the inventory, then checks the caller and the owner. Throws `plugin_paused` without sending. A plugin's own
-   * call that INTRODUCES a carrier never waits: the inventory may be waiting for the carrier it opens.
-   */
-  async #admit(caller: string, owner: string, introduces = false): Promise<void> {
-    const listed = (): boolean => this.#inventory !== undefined && !this.#provisional;
-    // A list that could not be read says nothing either: its next read may need the same carrier.
-    const early = introduces && caller === owner && (!listed() || saidNothing(this.#inventory));
-    while (!early && !listed() && !this.#stopped) await this.#ready;
+  /** Waits for the inventory, then checks the caller and the owner. Throws `plugin_paused` without sending. */
+  async #admit(caller: string, owner: string): Promise<void> {
+    while ((this.#inventory === undefined || this.#provisional) && !this.#stopped) await this.#ready;
     // A stopped client admits nothing, whatever it remembers: a kept reference never reads from the cache alone.
     if (this.#stopped) throw stopped();
     // A machine that refused this device, or is not the one paired, is not asked again, whatever list was held.
     if (this.#refused) throw deviceRefused();
-    if (early) return;
     for (const id of new Set([caller, owner])) if (!this.#allowed(id)) throw paused(id, this.standing(id));
   }
 
@@ -1084,7 +1076,7 @@ export class DaemonClient {
   ): Promise<TransportAnswer> {
     const owner = this.#routeOwner.get(route);
     if (owner === undefined) throw new TypeError(`${caller} called ${route}, which no compiled manifest declares`);
-    await this.#admit(caller, owner, init.introduces);
+    await this.#admit(caller, owner);
     const { method, path } = parseRouteKey(route);
     const request = {
       method,
@@ -1122,14 +1114,13 @@ export class DaemonClient {
       origin,
       unasked && read && !exempt && this.#lockedAnswer !== undefined ? this.#lockedAnswer : await this.#sent(request),
       async () => {
-        await this.#admit(caller, owner, init.introduces);
+        await this.#admit(caller, owner);
         return await this.#sent(request);
       },
       init.signal,
       // Only a read can be quiet: a press asks for its step-up at once, whatever the caller said.
       init.quiet === true && requestOrigin(method) === 'background',
       unasked,
-      init.introduces,
     );
     if (key !== undefined) {
       if (answer.status >= 400 && this.#need(answer) !== undefined) this.#backoff.refused(key, answer);
@@ -1151,7 +1142,6 @@ export class DaemonClient {
     signal?: AbortSignal,
     quiet = false,
     unasked = false,
-    introduces = false,
   ): Promise<TransportAnswer> {
     const passkey = this.#passkey;
     // G95: a read is the page's own work, so its unlock waits for its machine to be on screen; a press asks at once.
@@ -1162,8 +1152,6 @@ export class DaemonClient {
       // Nobody caused this read: it waits for the unlock as every background read does, but its prompt never pops over
       // the page (the pair-success screen's unasked modal); the shell offers the press, and the read goes once confirmed.
       if (unasked) this.#setUnasked(need);
-      // The way to the machine never waits for the person: refused at once, the walk goes on to the next carrier.
-      if (unasked && introduces) return answer;
       if (!(await this.#confirm(need, unasked ? 'unasked' : origin, signal))) return answer;
       answer = await resend();
       if (answer.status < 400) return answer;
