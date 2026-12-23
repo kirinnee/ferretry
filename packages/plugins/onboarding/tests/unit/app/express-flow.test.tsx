@@ -117,6 +117,20 @@ describe('Express, as the person meets it', () => {
     expect([[...fake.logins], [...fake.secrets]]).toEqual([[], []]);
   });
 
+  it('Back from a first ferret that could not start takes the login and its key away', async () => {
+    const fake = expressMachine('ok');
+    fake.logins.add('deepseek');
+    fake.secrets.add('DEEPSEEK_API_KEY');
+    const at = { at: 'ready', have: 'deepseek', tool: 'claude-code', login: 'deepseek', secret: 'DEEPSEEK_API_KEY' };
+    sessionStorage.setItem('fy:onboarding:express:', JSON.stringify(at));
+    await draw(fake);
+    expect(text()).toContain('That did not work');
+    await press('[data-step-back]');
+    await turns();
+    expect(text()).toContain('What do you have?');
+    expect([[...fake.logins], [...fake.secrets]]).toEqual([[], []]);
+  });
+
   it('a key that plainly belongs to another company is asked there, and the page says so', async () => {
     const fake = expressMachine('ok');
     await draw(fake);

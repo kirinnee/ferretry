@@ -57,7 +57,6 @@ const RuntimesSchema = z.object({
       harness: z.string(),
       credential: z.object({ id: z.string() }),
       launch: z.object({ available: z.boolean() }),
-      models: z.object({ default: z.string().optional() }).optional(),
     }),
   ),
 });
@@ -147,10 +146,13 @@ export interface MadeByKey {
 }
 /** Takes a login and its key away again. What cannot be taken away is left: it is listed in Settings. */
 export async function takeBack(client: Client, made: MadeByKey): Promise<void> {
-  if (made.login !== undefined)
-    await changeLogin(client, { kind: 'login.remove', id: made.login }).catch(() => undefined);
-  if (made.secret !== undefined)
-    await client.call('DELETE /v1/secrets/:name', { params: { name: made.secret } }).catch(() => undefined);
+  try {
+    // The key goes only once its login is gone: a login left without its key could not even say why.
+    if (made.login !== undefined) await changeLogin(client, { kind: 'login.remove', id: made.login });
+    if (made.secret !== undefined) await client.call('DELETE /v1/secrets/:name', { params: { name: made.secret } });
+  } catch {
+    // Left as it is, whole.
+  }
 }
 
 /** Files the key, makes its login for one tool and asks the provider about it. Never throws; never says the key. */
@@ -419,8 +421,6 @@ export async function sayHello(
         folder,
         mode: 'interactive',
         prompt: HELLO,
-        // A start that names no model leaves the choice to the tool, which then asks this company for a model of its own maker.
-        ...(runtime.models?.default === undefined ? {} : { model: runtime.models.default }),
       },
       headers: { 'x-fy-request-id': requestId },
     }),
