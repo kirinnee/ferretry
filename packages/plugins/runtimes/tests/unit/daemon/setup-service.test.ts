@@ -28,6 +28,7 @@ import {
   ToolInstallResultSchema,
 } from '../../../contract/index.ts';
 import { type AccountModel, parseAccountModel } from '../../../daemon/lib/account/schema.ts';
+import { RuntimeIdsMovedAsideError } from '../../../daemon/lib/account/ids.ts';
 import { buildCloneBundle } from '../../../daemon/lib/account/clone.ts';
 import { CLONE_BASE_FILE, parseCloneBase, serializeCloneBase } from '../../../daemon/lib/account/clone-base.ts';
 import { EXPORT_KEYS_FILE, originKeyOfId, parseExportKeys } from '../../../daemon/lib/account/export-keys.ts';
@@ -694,6 +695,29 @@ describe('exportBundle', () => {
       { path: 'components/instructions/lost.md', reason: 'it could not be read' },
       { path: 'skills/review/logo.png', reason: 'it is not text' },
     ]);
+  });
+
+  it('should refuse to export in the one sentence while an interrupted apply left ids.json moved aside, and let any other failure through', async () => {
+    const aside = world({
+      catalog: {
+        ids: async () => {
+          throw new RuntimeIdsMovedAsideError('ids.json is missing (mv .fy-fleet-backup-x ids.json)');
+        },
+      },
+    });
+    aside.state.reading = configReading(SET_UP_MODEL(), 'r');
+    const refusal = await setupRefusal(aside.service.exportBundle(), 'fleet_setup_refused');
+    should(refusal.message).equal('ids.json is missing (mv .fy-fleet-backup-x ids.json)');
+
+    const broken = world({
+      catalog: {
+        ids: async () => {
+          throw new Error('the disk fell over');
+        },
+      },
+    });
+    broken.state.reading = configReading(SET_UP_MODEL(), 'r');
+    should(((await thrown(broken.service.exportBundle())) as Error).message).equal('the disk fell over');
   });
 
   it('BG-029 should refuse to export while a part of the machine stands in for a file that could not be read', async () => {
