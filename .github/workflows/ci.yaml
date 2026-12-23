@@ -314,7 +314,7 @@ jobs:
         run: ./scripts/ci/check-base.sh
       - name: Run the static parts
         env:
-          # Leg a (typecheck, build) runs one part at a time: with parts 3 and gates 2, typecheck's tsc was OOM-killed (exit 137)
+          # Leg a (typecheck, build, guards) runs one part at a time: with parts 3 and gates 2, typecheck's tsc was OOM-killed (exit 137)
           # on this 8x16 in 2 of 3 runs of train 16 (Dec 21), as with gates 4 on train 12; tsc never runs beside another heavy
           # part. Leg b has no tsc: its format (light) and gates run as a pool of 2 (the guards moved to leg a). Gates stay one
           # at a time inside the gates part.

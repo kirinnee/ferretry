@@ -2,6 +2,7 @@
 # (longest first to the lighter half) on these numbers; a file with no row weighs the mean row. Source: the "Run SIT" step of the job
 # "Compile Binaries + SIT" in GitHub's own logs, the time from one file's group line to the next, the mean of three green train rounds
 # (24d run 51266835036, 24e run 51282611629, 24f run 51291835901): about 228 s for the whole tier on a 2x4. Refresh from a round's SIT logs.
+# tools-hand-over (new in round two, lean version): 25.0 s, one round (run 51343932523, train 24h, "SIT (b)", group line to group line), not a mean.
 0.2	packages/cli/tests/sit/acp-refusals.sit.test.ts
 4.0	packages/cli/tests/sit/cli.sit.test.ts
 0.3	packages/cli/tests/sit/closed-output.sit.test.ts
@@ -15,6 +16,7 @@
 16.9	packages/core/ferrets/tests/sit/fence-move.sit.test.ts
 2.7	packages/core/ferrets/tests/sit/signal.sit.test.ts
 22.5	packages/core/ferrets/tests/sit/start-line.sit.test.ts
+25.0	packages/core/ferrets/tests/sit/tools-hand-over.sit.test.ts
 14.1	packages/core/ferrets/tests/sit/wait-restart.sit.test.ts
 4.0	packages/core/ferrets/tests/sit/wait-words.sit.test.ts
 0.0	packages/core/kernel/tests/sit/copilot-delivery.sit.test.ts
