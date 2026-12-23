@@ -1498,6 +1498,55 @@ describe('AnalyticsIngestionService documents of a stopped session', () => {
     should(test.service.read().rows[0]?.keepsOldPrice).be.undefined();
   });
 
+  it('should forget that a row keeps its old price once the price goes back and the row is no longer stale', async () => {
+    // Arrange: a proven row, a price edit, and a transcript that cannot be read: the row keeps its old figures and says so.
+    let nowMs = Date.parse('2026-08-02T00:00:00.000Z');
+    let evidence: TurnEvidence = readEvidence([usageEvent('claude-opus-5', 1_000, 500)]);
+    const test = harness([candidate({ id: 's1' })], async () => evidence, {
+      clock: { now: () => new Date(nowMs).toISOString() },
+    });
+    await test.service.ingest();
+    const [rate] = RATES as [AnalyticsPricingRate];
+    test.setPricing([
+      { ...rate, pricingKey: 'operator:claude-opus-5:edited', rates: { ...rate.rates, input: 1_000_000 } },
+    ]);
+    evidence = undefined;
+    await test.service.ingest();
+    should(test.service.read().rows[0]?.keepsOldPrice).equal(true);
+
+    // Act: the price goes back, so the stored row's signature is the current one again and nothing is read.
+    test.setPricing(RATES);
+    nowMs += REFUSAL_RETRY_MS;
+    await test.service.ingest();
+
+    // Assert: nothing is kept any more.
+    should(test.service.read().rows[0]?.keepsOldPrice).be.undefined();
+  });
+
+  it('should count the reads of a floor made at a record that was not whole, and stop counting when a read ends whole', async () => {
+    // Arrange: a fold that says "read it again" (the last line may arrive a moment later).
+    let pausing = true;
+    const test = harness(
+      [candidate({ id: 's1' })],
+      async () => readEvidence([usageEvent('claude-opus-5', 1_000, 500)]),
+      {
+        folds: {
+          foldFor: async (_id, aliasGroups) => {
+            const fold = foldAnalyticsTurns(readEvidence([usageEvent('claude-opus-5', 1_000, 500)]), aliasGroups);
+            return pausing && fold.kind === 'usage' ? { ...fold, again: true } : fold;
+          },
+        },
+      },
+    );
+
+    // Act and assert: the pass stores the floor; a later read that ends whole is stored as it is.
+    const first = await test.service.ingest();
+    should(first.ingested).equal(1);
+    pausing = false;
+    test.setPricing([...RATES]);
+    should(test.store.saved.get('s1')?.raw.tokens).equal(1_500);
+  });
+
   for (const catalog of ['unchanged', 'changed', 'missing'] as const) {
     // A carried row's old dollars were the price of its day (an edit must not rewrite last month). With the dollars and the tokens of ONE
     // reading (Context's fold prices every request at today's catalog in the same read), a re-fold that succeeds replaces both: keeping the

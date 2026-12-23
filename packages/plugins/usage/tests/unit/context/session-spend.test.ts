@@ -597,3 +597,70 @@ describe('session spend, peeked without a read', () => {
     expect(w.reader.busy).toBe(false);
   });
 });
+
+describe('session spend, read to its end for the Insights index', () => {
+  const foldAt = (offset: number, size: number): FerretFold => ({ ...emptyFold(), offset, size });
+  const readerOver = (read: () => unknown, otherwise = false) =>
+    new SessionSpendReader({
+      reads: { read: async () => read(), pricedOtherwise: async () => otherwise, forget: () => undefined } as never,
+      list: async () => [],
+      rates: async () => CATALOG,
+      nowMs: () => T0,
+      yieldToLoop: async () => undefined,
+    });
+
+  test('a whole transcript gives its figure, and the model it ran on is answered from memory', async () => {
+    const reader = readerOver(() => ({ status: 'read', fold: foldAt(10, 10), limited: false, stalled: false }));
+    expect(reader.modelOf('s')).toBeUndefined();
+    const whole = await reader.readWhole('s', CATALOG);
+    expect(whole.spend).toMatchObject({ status: 'read' });
+    expect(whole.toEnd).toBeUndefined();
+    expect(reader.modelOf('s')).toBeUndefined();
+    expect(reader.reachedEndOf('s')).toBe(true);
+  });
+
+  test('a floor read to the end of the transcript says so, and is not read again', async () => {
+    const reader = readerOver(() => ({ status: 'partial', fold: foldAt(10, 10), limited: false, stalled: false }));
+    const floor = await reader.readWhole('s', CATALOG);
+    expect(floor.spend).toMatchObject({ status: 'partial' });
+    expect(floor.toEnd).toBe(true);
+    expect(floor.again).toBeUndefined();
+  });
+
+  test('a pause at a record that is not whole is a floor to be read again', async () => {
+    const reader = readerOver(() => ({ status: 'partial', fold: foldAt(5, 10), limited: false, stalled: true }));
+    const paused = await reader.readWhole('s', CATALOG);
+    expect(paused).toMatchObject({ toEnd: true, again: true });
+    expect(paused.spend).toMatchObject({ status: 'partial' });
+  });
+
+  test('a read that makes no progress ends with what it has, and one that never ends gives up after a fixed number of bites', async () => {
+    const stuck = readerOver(() => ({ status: 'partial', fold: foldAt(5, 10), limited: true, stalled: false }));
+    const noProgress = await stuck.readWhole('s', CATALOG);
+    expect(noProgress.spend).toMatchObject({ status: 'partial' });
+    expect(noProgress.toEnd).toBeUndefined();
+    let offset = 0;
+    let bites = 0;
+    const slow = readerOver(() => {
+      bites += 1;
+      offset += 1;
+      return { status: 'partial', fold: foldAt(offset, 10_000), limited: true, stalled: false };
+    });
+    const endless = await slow.readWhole('s', CATALOG);
+    expect(endless.spend).toMatchObject({ status: 'partial' });
+    expect(bites).toBe(128);
+  });
+
+  test('a transcript that is changed while it is read, or a price list that changes under it, gives no figure', async () => {
+    const changed = readerOver(() => Promise.reject(new Error('rewritten')));
+    expect((await changed.readWhole('s', CATALOG)).spend).toMatchObject({ status: 'unreadable' });
+    const otherList = readerOver(
+      () => ({ status: 'read', fold: foldAt(10, 10), limited: false, stalled: false }),
+      true,
+    );
+    expect((await otherList.readWhole('s', CATALOG)).spend).toMatchObject({
+      status: 'unreadable',
+      note: 'The price list changed while it was read.',
+    });
+  });
+});
