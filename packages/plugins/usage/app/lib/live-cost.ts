@@ -10,6 +10,12 @@ import { usdText } from '../features/context/format.ts';
 import { feedConnected, listenFor, PacedLoop, readFailed, readOk, restingWait } from '../features/live/paced-loop.ts';
 import type { UsageClient } from '../shell.ts';
 
+/**
+ * What an answer SAYS, without the moment it was computed: `computedAt` differs on every read, so comparing whole answers called every
+ * read "changed" and no confirm read ever followed an event read that found the old number.
+ */
+export const costContent = (cost: LiveCost): string => JSON.stringify({ ...cost, computedAt: null });
+
 /** How often the figures are read again while the card is open and the event feed is not connected. */
 const LIVE_COST_POLL_MS = 10_000;
 
@@ -68,7 +74,7 @@ export function useLiveSpend(client: UsageClient, subject: string | undefined): 
           const cost = await fetchLiveCost(client, subject, signal);
           if (signal.aborted) return readOk(false, false);
           running = cost.sessions.some(session => session.state !== 'stopped');
-          const text = JSON.stringify(cost);
+          const text = costContent(cost);
           changed = text !== lastText;
           lastText = text;
           setSpend(previous =>

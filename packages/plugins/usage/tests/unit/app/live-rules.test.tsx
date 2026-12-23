@@ -147,6 +147,24 @@ describe('usage#0 pages keep today’s pace while a ferret runs, the event feed 
     expect(await reads('stopped', true)).toBe(3);
   });
 
+  it('the Info card: answers that differ ONLY by the moment they were computed are not a change, so the confirm read follows an event read (red before: computedAt made every read "changed")', async () => {
+    let calls = 0;
+    const feed = withFeed({
+      call: async () => {
+        calls += 1;
+        // A new computedAt on every read, as the daemon sends it; the figures stay the same.
+        return { ...cost('stopped'), computedAt: new Date(Date.UTC(2026, 11, 21, 10, 0, calls)).toISOString() };
+      },
+    });
+    const Card = () => <p>{useLiveSpend(feed.client, 'f1').kind}</p>;
+    const view = await mountOpened(<Card />);
+    feed.fire();
+    await page.wait(8_000);
+    await view.unmount();
+    // The first read, the one the event asked for, and the confirm read after it: three, the same as when the moment never changed.
+    expect(calls).toBe(3);
+  });
+
   it('the Info card on an OLDER daemon (the feed is live, no event ever comes): never slower than today, so an idle card still reads every 10 s', async () => {
     let calls = 0;
     const feed = withFeed({

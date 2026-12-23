@@ -88,10 +88,15 @@ import {
   UNKNOWN_WORDS,
 } from './overview-words.ts';
 import { addReports, atLeastLine, keepsOldPriceLine, notesSummary, recountLine } from './recount-words.ts';
+import { costContent } from '../../lib/live-cost.ts';
 import { type CostRead, runningCounts, runningEndingLine, runningNow, runningNowLine } from './running-now.ts';
 
 /** How many sessions the overview lists before "See all". */
 export const TOP_SESSIONS_SHOWN = 5;
+
+/** What the running reads say, without the moments they were computed (see `costContent`). */
+const costsContent = (read: readonly CostRead[] | undefined): string =>
+  JSON.stringify(read?.map(item => (item.status === 'answered' ? { ...item, cost: costContent(item.cost) } : item)));
 
 const ORDER_LABELS: Readonly<Record<TopSessionOrder, string>> = {
   tokens: 'Tokens',
@@ -378,7 +383,7 @@ export function AnalyticsOverviewPage({
     if (!visibleRef.current || refreshKeyRef.current !== key) return false;
     let changed = false;
     setCosts(previous => {
-      changed = JSON.stringify(previous) !== JSON.stringify(read);
+      changed = costsContent(previous) !== costsContent(read);
       return changed ? read : previous;
     });
     return changed;
