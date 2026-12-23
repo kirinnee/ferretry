@@ -1,7 +1,9 @@
 /**
- * One CONTACT SHEET per lane, made on the server (PULL-RULE: one JPEG, long side 1600, every picture named by step and width).
- *   bun scripts/morning-walk/sheet.ts <out dir of a lane, e.g. /home/kirin/mw-out/final-A> [more dirs...]  ->  <first dir>/sheet.jpg
- * Per step and width only the LAST picture is used (no repeats). Pictures of the pairing step are left out.
+ * CONTACT SHEETS per lane, made on the server (PULL-RULE 3 and 6, everlee): phones and wide pictures on SEPARATE sheets.
+ *   bun scripts/morning-walk/sheet.ts <lane out dir, e.g. /home/kirin/mw-out/final-A> [more dirs...]
+ * writes <first dir>/sheet-phones-<n>.jpg (four 390 pictures side by side, FULL size, 1560 wide),
+ *        <first dir>/sheet-wide-<n>.jpg   (two 1280 pictures per row, each 800 wide, two rows per sheet),
+ * and prints which picture stands where. Per step and width only the LAST picture is used. Pairing pictures are left out.
  */
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -9,70 +11,62 @@ import { chromium } from 'playwright-core';
 
 const dirs = process.argv.slice(2);
 if (dirs.length === 0) throw new Error('usage: sheet.ts <lane out dir> [more dirs]');
-const SIDE = 1600;
-const picks = new Map<string, { file: string; label: string }>();
+const picks = new Map<string, { file: string; width: number; label: string }>();
 for (const dir of dirs) {
   const pictures = join(dir, 'pictures');
   if (!existsSync(pictures)) continue;
   for (const name of readdirSync(pictures).sort()) {
     const m = /^\d+-[A-Za-z0-9]+-(\d+)-(.+)\.jpg$/u.exec(name);
     if (m === null || (m[2] ?? '').startsWith('pair-')) continue;
-    // the last picture per step and width wins
-    picks.set(`${m[1]}|${m[2]}`, { file: join(pictures, name), label: `${m[2]} @${m[1]}` });
+    picks.set(`${m[1]}|${m[2]}`, { file: join(pictures, name), width: Number(m[1]), label: `${m[2]} @${m[1]}` });
   }
 }
-const items = [...picks.values()].map(p => ({
+const all = [...picks.values()].map(p => ({
   ...p,
   src: `data:image/jpeg;base64,${readFileSync(p.file).toString('base64')}`,
 }));
+const phones = all.filter(p => p.width === 390);
+const wide = all.filter(p => p.width !== 390);
 const executablePath =
   Bun.which('google-chrome') ?? Bun.which('chromium') ?? Bun.which('chromium-browser') ?? undefined;
 if (executablePath === undefined) throw new Error('no Chrome on this server');
 const browser = await chromium.launch({ executablePath, headless: true });
-try {
-  const page = await browser.newPage({ viewport: { width: SIDE, height: SIDE } });
-  await page.setContent(
-    `<body style="margin:0;background:#fff;font:11px sans-serif"><div id="s" style="position:relative;width:${SIDE}px;height:${SIDE}px"></div>${items
-      .map((i, n) => `<img id="i${n}" src="${i.src}" style="display:none">`)
-      .join('')}</body>`,
-  );
+const LABEL = 16;
+const render = async (
+  name: string,
+  items: typeof all,
+  cell: { w: number; h: number },
+  cols: number,
+  rows: number,
+): Promise<void> => {
+  const W = cols * cell.w;
+  const H = rows * (cell.h + LABEL);
+  const page = await browser.newPage({ viewport: { width: W, height: H } });
+  const html = items
+    .map((it, n) => {
+      const x = (n % cols) * cell.w;
+      const y = Math.floor(n / cols) * (cell.h + LABEL);
+      return `<div style="position:absolute;left:${x}px;top:${y}px;width:${cell.w}px"><div style="height:${LABEL}px;font:12px sans-serif;white-space:nowrap;overflow:hidden">${it.label}</div><img src="${it.src}" style="width:${cell.w}px;height:${cell.h}px;display:block;object-fit:contain"></div>`;
+    })
+    .join('');
+  await page.setContent(`<body style="margin:0;background:#fff">${html}</body>`);
   await page.waitForFunction(() => Array.from(document.images).every(i => i.complete), undefined, { timeout: 60_000 });
-  const labels = items.map(i => i.label);
-  await page.evaluate(
-    ([side, texts]) => {
-      const imgs = Array.from(document.images);
-      const COLS = 6;
-      const ratio = imgs.map(i => i.naturalHeight / Math.max(1, i.naturalWidth));
-      let width = 400;
-      const labelH = 14;
-      const fits = (w: number): boolean => {
-        const heights = new Array<number>(COLS).fill(0);
-        for (const r of ratio) {
-          const c = heights.indexOf(Math.min(...heights));
-          heights[c] = (heights[c] ?? 0) + r * w + labelH + 3;
-        }
-        return Math.max(...heights) <= side && COLS * (w + 4) <= side;
-      };
-      while (width > 40 && !fits(width)) width -= 4;
-      const colH = new Array<number>(COLS).fill(0);
-      const root = document.getElementById('s') as HTMLElement;
-      imgs.forEach((img, n) => {
-        const c = colH.indexOf(Math.min(...colH));
-        const h = (ratio[n] ?? 1) * width;
-        const box = document.createElement('div');
-        box.style.cssText = `position:absolute;left:${c * (width + 4)}px;top:${colH[c] ?? 0}px;width:${width}px`;
-        box.innerHTML = `<div style="height:${labelH}px;overflow:hidden;white-space:nowrap">${texts[n]}</div><img src="${img.src}" style="width:${width}px;height:${h}px;display:block;border:1px solid #999;box-sizing:border-box">`;
-        root.appendChild(box);
-        colH[c] = (colH[c] ?? 0) + h + labelH + 3;
-      });
-    },
-    [SIDE, labels] as const,
-  );
-  const jpeg = await page.screenshot({ type: 'jpeg', quality: 80, clip: { x: 0, y: 0, width: SIDE, height: SIDE } });
-  const out = join(dirs[0] as string, 'sheet.jpg');
+  const jpeg = await page.screenshot({ type: 'jpeg', quality: 82, clip: { x: 0, y: 0, width: W, height: H } });
+  const out = join(dirs[0] as string, name);
   writeFileSync(out, jpeg);
-  console.log(`sheet ${out}: ${String(items.length)} pictures, ${String(jpeg.length)} bytes`);
-  for (const [n, i] of items.entries()) console.log(`${String(n + 1).padStart(2)} ${i.label}`);
+  console.log(
+    `${out}: ${String(W)}x${String(H)}, ${String(jpeg.length)} bytes: ${items.map(i => i.label).join(' | ')}`,
+  );
+  await page.close();
+};
+try {
+  for (let i = 0; i < phones.length; i += 4) {
+    await render(`sheet-phones-${String(i / 4 + 1)}.jpg`, phones.slice(i, i + 4), { w: 390, h: 844 }, 4, 1);
+  }
+  for (let i = 0; i < wide.length; i += 4) {
+    await render(`sheet-wide-${String(i / 4 + 1)}.jpg`, wide.slice(i, i + 4), { w: 800, h: 563 }, 2, 2);
+  }
+  console.log(`${String(phones.length)} phone pictures, ${String(wide.length)} wide pictures`);
 } finally {
   await browser.close();
 }
