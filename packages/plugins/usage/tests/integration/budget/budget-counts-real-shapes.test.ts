@@ -152,23 +152,48 @@ interface Spec {
   readonly state: 'working' | 'stopped';
   /** The login it runs on now (default `work`, the budgeted one). */
   readonly login?: string;
+  /** A transcript made on demand (a conversation too big for one bite of the reader), in place of `records`. */
+  readonly big?: { readonly size: number; readonly read: (offset: number, length: number) => Promise<Uint8Array> };
 }
 
 /** The daemon as wired, with the ferrets of `specs` on the login `work`, budgeted at $10 soft and $20 hard a day. */
 async function boot(specs: readonly Spec[]) {
   const fake = new FakeFerrets();
   const handles = new Map<FerretId, HarnessTranscriptBytes>();
+  const content = new Map<FerretId, { bytes: Uint8Array; mtimeMs: number }>();
   /** The transcript a ferret's harness hands out: `records` as one JSON object per line. */
   const transcriptOf = (spec: Spec, records: readonly object[], mtimeMs: number): HarnessTranscriptBytes => {
-    const bytes = new TextEncoder().encode(`${records.map(record => JSON.stringify(record)).join('\n')}\n`);
+    if (spec.big !== undefined) {
+      const { size, read } = spec.big;
+      return {
+        format: spec.format,
+        file: `invented-file-${spec.id}`,
+        size,
+        mtimeMs,
+        ownerCreatedAt: stamp(0),
+        read,
+        stat: async () => ({ size, mtimeMs }),
+        close: async () => undefined,
+      };
+    }
+    // ONE handle per ferret, as on disk: the reader keeps the handle it first found, so a rewrite changes what it holds.
+    content.set(ferretId(spec.id), {
+      bytes: new TextEncoder().encode(`${records.map(record => JSON.stringify(record)).join('\n')}\n`),
+      mtimeMs,
+    });
+    const now = () => content.get(ferretId(spec.id)) as { bytes: Uint8Array; mtimeMs: number };
     return {
       format: spec.format,
       file: `invented-file-${spec.id}`,
-      size: bytes.length,
-      mtimeMs,
+      get size() {
+        return now().bytes.length;
+      },
+      get mtimeMs() {
+        return now().mtimeMs;
+      },
       ownerCreatedAt: stamp(0),
-      read: async (offset, length) => bytes.slice(offset, offset + length),
-      stat: async () => ({ size: bytes.length, mtimeMs }),
+      read: async (offset, length) => now().bytes.slice(offset, offset + length),
+      stat: async () => ({ size: now().bytes.length, mtimeMs: now().mtimeMs }),
       close: async () => undefined,
     };
   };
@@ -225,11 +250,30 @@ async function boot(specs: readonly Spec[]) {
   /** Replace a ferret's transcript on disk (a cut, a shortened one, a new conversation). */
   const rewrite = (id: string, records: readonly object[]): void => {
     const spec = specs.find(candidate => candidate.id === id);
-    if (spec !== undefined) handles.set(ferretId(id), transcriptOf(spec, records, 2));
+    if (spec === undefined) return;
+    content.set(ferretId(id), {
+      bytes: new TextEncoder().encode(`${records.map(record => JSON.stringify(record)).join('\n')}\n`),
+      mtimeMs: 2,
+    });
   };
   const reached = () =>
     h.published.filter(entry => entry.event === 'usage.budget-reached').map(entry => entry.payload as { body: string });
-  return { h, fake, settle, standing, reached, rewrite };
+  /** The ferret stops at `seconds` (its state changes then), and the clock moves on by `ahead` ms. */
+  const stopAt = async (id: string, seconds: number, ahead: number): Promise<void> => {
+    const spec = specs.find(candidate => candidate.id === id);
+    if (spec === undefined) return;
+    fake.add({
+      id: ferretId(id),
+      name: id,
+      harness: spec.format === 'codex' ? 'codex' : 'claude-code',
+      state: 'stopped',
+      login: spec.login ?? 'work',
+      createdAt: stamp(0),
+      stateAt: stamp(seconds),
+    });
+    await h.clock.advance(ahead);
+  };
+  return { h, fake, settle, standing, reached, rewrite, stopAt };
 }
 
 test('Claude past its HARD limit: the running ferret is stopped, the finished one still counts', async () => {
@@ -491,6 +535,149 @@ test('a ferret that moved away from the budgeted login and is not read yet keeps
 
     // Assert
     expect(first?.budget.partial).toBe(true);
+  } finally {
+    await w.h.stop();
+  }
+});
+
+test('a ferret that spends most of its money in its last minute is counted to the end once it has stopped', async () => {
+  // Arrange: counted at $9.15 while it ran, under the $10 soft limit.
+  const w = await boot([{ id: 'late', format: 'claude', records: claudeFile(1), state: 'working' }]);
+  try {
+    const before = await w.settle();
+    expect(before?.budget.daily?.spentUsd).toBeCloseTo(CLAUDE_REQUEST_USD, 2);
+    expect(before?.budget.level).toBe('ok');
+
+    // Act: it wrote two more requests ($18.30 more) and stopped, 10 seconds after the reader last looked.
+    w.rewrite('late', claudeFile(3));
+    await w.stopAt('late', 110, 30_000);
+    let after = await w.standing();
+    for (let round = 0; round < 600 && after?.budget.level !== 'over_hard'; round += 1) {
+      await w.h.runJob('usage-budget');
+      after = await w.standing();
+      await new Promise<void>(resolve => setTimeout(resolve, 5));
+    }
+
+    // Assert: all three requests, the limit judged on them. (Settled on the read from before the stop it stayed at $9.15, 'whole'.)
+    expect(after?.budget.daily?.spentUsd).toBeCloseTo(3 * CLAUDE_REQUEST_USD, 2);
+    expect(after?.budget.level).toBe('over_hard');
+  } finally {
+    await w.h.stop();
+  }
+}, 60_000);
+
+test('a ferret that only ever ran on another login does not make this login partial, and is not read', async () => {
+  // Arrange: one finished ferret on `home` with a transcript; the budget is on `work`.
+  const w = await boot([
+    { id: 'elsewhere', format: 'claude', records: claudeFile(1), state: 'stopped', login: 'home' },
+  ]);
+  try {
+    // Act
+    await w.h.runJob('usage-budget');
+    const standing = await w.standing();
+
+    // Assert
+    expect(standing?.budget.measured).toBe(true);
+    expect(standing?.budget.partial).not.toBe(true);
+    expect(standing?.budget.daily?.spentUsd ?? 0).toBe(0);
+  } finally {
+    await w.h.stop();
+  }
+});
+
+/** One line of a Claude conversation with tiny usage, padded to `bytes`: two lines per request. */
+const paddedLine = (n: number, bytes: number): string => {
+  const make = (pad: string): string =>
+    JSON.stringify({
+      type: 'assistant',
+      uuid: `b-${String(n).padStart(8, '0')}`,
+      sessionId: 'invented-claude',
+      timestamp: stamp(1 + Math.floor(n / 1000)),
+      message: {
+        id: `r-${String(Math.floor(n / 2)).padStart(8, '0')}`,
+        model: 'claude-sonnet-5-5',
+        role: 'assistant',
+        type: 'message',
+        content: [{ type: 'text', text: pad }],
+        usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+      },
+    });
+  return `${make('x'.repeat(Math.max(0, bytes - 1 - make('').length)))}\n`;
+};
+
+test('a conversation the reader has only begun to read is counted as far as it was read and says PARTIAL, until it is whole', async () => {
+  // Arrange: 40 MiB of 32 KiB lines, past the 32 MiB one bite of the reader takes; what lies past 33 MiB waits at a gate.
+  const line = 32 * 1_024;
+  const lines = (40 * 1_024 * 1_024) / line;
+  let open: () => void = () => undefined;
+  const gate = new Promise<void>(resolve => {
+    open = resolve;
+  });
+  const w = await boot([
+    {
+      id: 'big',
+      format: 'claude',
+      records: [],
+      state: 'working',
+      big: {
+        size: lines * line,
+        read: async (offset, length) => {
+          if (offset >= 33 * 1_024 * 1_024) await gate;
+          const first = Math.floor(offset / line);
+          const last = Math.min(lines - 1, Math.floor((offset + length - 1) / line));
+          const text = new TextEncoder().encode(
+            Array.from({ length: last - first + 1 }, (_unused, index) => paddedLine(first + index, line)).join(''),
+          );
+          return text.subarray(offset - first * line, offset - first * line + length);
+        },
+      },
+    },
+  ]);
+  try {
+    // Act: tick until the first bite is in.
+    let seen = await w.standing();
+    const giveUp = Date.now() + 120_000;
+    while ((seen?.budget.requests ?? 0) === 0 && Date.now() < giveUp) {
+      await w.h.runJob('usage-budget');
+      seen = await w.standing();
+      await new Promise<void>(resolve => setTimeout(resolve, 50));
+    }
+
+    // Assert: what was read counts, and the login says it is a floor: the reader said PARTIAL, and nothing turns that into whole.
+    expect(seen?.budget.requests ?? 0).toBeGreaterThan(0);
+    expect(seen?.budget.partial).toBe(true);
+
+    // Once the rest is read it is whole, and every request is counted.
+    open();
+    const whole = await w.settle(6_000);
+    expect(whole?.budget.partial).not.toBe(true);
+    expect(whole?.budget.requests).toBe(lines / 2);
+  } finally {
+    open();
+    await w.h.stop();
+  }
+}, 300_000);
+
+test('a line dated far in the future does not make the ferret free: its true requests are counted, and the amount says at least', async () => {
+  // Arrange: two real requests ($18.30, past the $10 soft limit), then a line dated 2099 that the ferret wrote itself.
+  const future = { ...claudeRequest(9_000, 1)[0], timestamp: '2099-01-01T00:00:00.000Z' };
+  const w = await boot([
+    { id: 'liar', format: 'claude', records: [...claudeFile(2), future as object], state: 'working' },
+  ]);
+  try {
+    // Act
+    await w.h.runJob('usage-budget');
+    let standing = await w.standing();
+    for (let round = 0; round < 400 && (standing?.budget.requests ?? 0) === 0; round += 1) {
+      await w.h.runJob('usage-budget');
+      standing = await w.standing();
+      await new Promise<void>(resolve => setTimeout(resolve, 5));
+    }
+
+    // Assert: the true $18.30 is counted and judged; it is a floor, because a line from the future is not understood.
+    expect(standing?.budget.daily?.spentUsd).toBeCloseTo(2 * CLAUDE_REQUEST_USD, 2);
+    expect(standing?.budget.level).toBe('over_trigger');
+    expect(standing?.budget.partial).toBe(true);
   } finally {
     await w.h.stop();
   }
