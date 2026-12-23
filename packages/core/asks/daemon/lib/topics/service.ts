@@ -549,7 +549,11 @@ export class TopicsService {
       // reply's shape. (An expiry moves the etag, so a yes read before it is refused above as changed, never recorded after the default.)
       if (request !== undefined && ownerOnly(request, object.expired_at) && !isOwner(by))
         throw new AskForbiddenError(LEAD_CANNOT_ANSWER);
-      const problem = replyProblem((stored.rounds.at(-1) as AgendaRound).action, parsed.reply);
+      // Only the OWNER's Later fits every open round (2026-12-23). A lead keeps today's rule: its later must fit a round that asks for it.
+      const asked = (stored.rounds.at(-1) as AgendaRound).action;
+      if (parsed.reply.type === 'later' && asked.type !== 'later' && !isOwner(by))
+        throw new AskRefusedError(`this round asks for ${asked.type}; the reply is later`, 'invalid');
+      const problem = replyProblem(asked, parsed.reply);
       if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
       // A risky yes carries its match, checked on the round the answer applies to, before the raiser's `apply`.
       const unmatched = matchProblem(
