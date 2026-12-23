@@ -41,7 +41,7 @@ import {
   WEBRTC_CONNECT_DEADLINE_MS,
   WEBRTC_GATHER_CAP_MS,
 } from '../../contract/index.ts';
-import { type BrowserSocket, createBrowserRelayDial } from '../adapters/browser-relay-dial.ts';
+import { type BrowserSocket, createBrowserRelayDial, type RelayCarrierSocket } from '../adapters/browser-relay-dial.ts';
 import type { IntroducerRequest } from '../lib/introducers.ts';
 import { DIRECT_ACCEPT_CAP_MS, directAcceptDeadlineMs } from '../lib/keepalive-timing.ts';
 import type { ConnectionStatsLog } from '../lib/connection-stats.ts';
@@ -49,6 +49,7 @@ import type { MachineRtt } from '../lib/machine-rtt.ts';
 import { keptTunnel, type TunnelCarrier } from '../lib/tunnel-switch.ts';
 import type { WebRtcDialer } from '../lib/webrtc-carrier.ts';
 import { deferredSocket } from './deferred-socket.ts';
+import { type GateClose, type GateTurn, OutageGate, type WalkPurpose } from './outage-gate.ts';
 import type { CarrierDropLog } from '../lib/carrier-drops.ts';
 import {
   type CarriedChoice,
@@ -66,7 +67,7 @@ import {
   DEFAULT_ORDER,
   DEFAULT_CARRIER_PREFERENCE,
 } from '../lib/carrier-preference.ts';
-import type { CarrierOutage } from '../lib/connection-health.ts';
+import type { CarrierOutage, ConnectionHealth } from '../lib/connection-health.ts';
 import {
   carrierProbe,
   chooseConnection,
@@ -138,6 +139,30 @@ const NO_WEBRTC_INTRODUCER = 'no carrier can introduce WebRTC to this machine';
 
 const WEBRTC: ConnectionMethod = { kind: 'webrtc' };
 
+/**
+ * How long a relay's "no daemon here" (`4404`) is believed without asking again: long enough for the WebRTC offer and the
+ * relay leg of ONE walk to share one arrival, and shorter than the first retry of an outage, which must really dial.
+ */
+export const ABSENT_BELIEVED_MS = 200;
+
+const NO_DAEMON_HERE = 'no daemon holds this rendezvous';
+
+/** A leg that is known to be absent: it ends as the relay's own answer did, with nothing dialled. */
+const knownAbsent = (): RelayCarrierSocket => {
+  const socket: RelayCarrierSocket = {
+    onOpen: null,
+    onText: null,
+    onBinary: null,
+    onClose: null,
+    send: () => undefined,
+    sendText: () => undefined,
+    close: () => undefined,
+  };
+  // After the walk has installed its handlers.
+  queueMicrotask(() => socket.onClose?.(RELAY_CLOSE_CODES.daemonAbsent, NO_DAEMON_HERE));
+  return socket;
+};
+
 /** The connection model's half of the health reporter (`connection-health.ts`). */
 interface CarrierHealthReporter {
   answered(daemonId: string): void;
@@ -164,6 +189,8 @@ export interface CarrierRouterDependencies extends CarrierSocketDependencies {
   /** The hosted tunnel service's one read, awaited only when "Tunnel only" finds no tunnel, to say why. */
   readonly tunnelService?: () => Promise<TunnelServiceState>;
   readonly health?: CarrierHealthReporter;
+  /** The same model, read: while it says a machine is reconnecting, new walks wait their turn (`outage-gate.ts`). */
+  readonly outages?: Pick<ConnectionHealth, 'state' | 'subscribe'>;
   readonly drops?: Pick<CarrierDropLog, 'dropped' | 'reconnected'>;
   /** Told the round trip (ms) of every answered ping on any held session: the link-quality signal's one measurement. */
   readonly rtt?: (ms: number) => void;
@@ -308,9 +335,17 @@ interface WalkPlan {
   raceable?: boolean;
   /** The race this walk is running for its machine, until it commits or gives up. */
   leads?: RaceFlight;
+  /** This walk's place at the gate, and — when it waited there for nothing — the close it ends with. */
+  turn?: GateTurn | undefined;
+  waitedOut?: GateClose | undefined;
+  /** A link had no place left for this walk: true for whoever waits behind it as well. */
+  full?: GateClose;
   /** The current socket ended: it cannot lead a race. A replacement session re-arms the same walk. */
   over?: true;
 }
+
+const purposeOf = (events: Parameters<CarrierDial>[0]): WalkPurpose =>
+  events.stream === true ? 'stream' : events.act === true ? 'act' : 'read';
 
 /** One walk's race, which the walks that start behind it for the same machine wait on. */
 interface RaceFlight {
@@ -477,6 +512,9 @@ export class CarrierRouter {
   readonly #racing = new Map<string, RaceFlight>();
   readonly #listeners = new Set<() => void>();
   readonly #dial: (url: string) => ReturnType<ReturnType<typeof createBrowserRelayDial>>;
+  readonly #gate: OutageGate | undefined;
+  /** When each relay last said it holds no daemon for a session URL ({@link ABSENT_BELIEVED_MS}). */
+  readonly #absent = new Map<string, number>();
 
   /**
    * The hosted address once the directory answered, only to LABEL a published relay as Ferretry's. The wire names no
@@ -495,6 +533,7 @@ export class CarrierRouter {
 
   constructor(private readonly deps: CarrierRouterDependencies) {
     this.#dial = createBrowserRelayDial({ openSocket: deps.openSocket, after: deps.after });
+    this.#gate = deps.outages === undefined ? undefined : new OutageGate(deps.outages, deps.after, deps.now);
     this.#labelled = deps.hostedRelay().then(
       url => {
         this.#hostedLabel = url;
@@ -523,6 +562,11 @@ export class CarrierRouter {
    */
   checkLiveness(): void {
     for (const entry of this.#entries.values()) entry.generation.checkLiveness();
+  }
+
+  /** The browser says the link changed or the page is shown again: a walk stuck on the old link holds nobody back. */
+  dialAgain(daemonId: string): void {
+    this.#gate?.again(daemonId);
   }
 
   subscribe(listener: () => void): () => void {
@@ -588,11 +632,24 @@ export class CarrierRouter {
       const entry = this.#entry(daemon);
       return walkingDial(
         this.deps,
-        failures => this.#steps(daemon, plan, entry, failures),
+        failures => this.#gated(daemon, plan, entry, failures, purposeOf(events)),
         this.#observer(daemon, plan, true, entry),
         this.#scope(daemon.daemon, entry),
       )(events);
     };
+  }
+
+  /** The walk, once the machine is thought to be there or this walk is the one that asks for it ({@link OutageGate}). */
+  async *#gated(
+    daemon: PairedDaemon,
+    plan: WalkPlan,
+    entry: CarrierEntry,
+    failures: readonly LegFailure[],
+    purpose: WalkPurpose,
+  ): AsyncGenerator<WalkStep> {
+    plan.turn = this.#gate?.enter(daemon.daemon, purpose, entry.live.size > 0);
+    plan.waitedOut = await plan.turn?.admitted;
+    if (plan.waitedOut === undefined) yield* this.#steps(daemon, plan, entry, failures);
   }
 
   /** A dial for a carrier-control session: the introducers only, and no winner remembered (R634). */
@@ -724,6 +781,11 @@ export class CarrierRouter {
     };
   }
 
+  #saidAbsent(url: string): boolean {
+    const at = this.#absent.get(url);
+    return at !== undefined && this.deps.now() - at < ABSENT_BELIEVED_MS;
+  }
+
   #leg(daemon: PairedDaemon, method: ConnectionMethod): WalkStep {
     if (method.kind === 'webrtc') {
       const dialer = this.deps.webrtc;
@@ -735,7 +797,7 @@ export class CarrierRouter {
     if (url === null) return { kind: 'untried', method, detail: 'this daemon fingerprint cannot address a session' };
     const leg: WalkLeg = {
       method,
-      open: () => this.#dial(url),
+      open: () => (this.#saidAbsent(url) ? knownAbsent() : this.#dial(url)),
       // A tunnel is a remote carrier like the relay, not a LAN address: it gets the direct cap, never the 4 s direct floor.
       deadlineMs:
         method.kind === 'relay'
@@ -1079,6 +1141,12 @@ export class CarrierRouter {
       outraced: (method: ConnectionMethod, detail: string) =>
         probes.push({ method, reachable: false, detail, outraced: true }),
       failed: (failure: LegFailure) => {
+        if (failure.code === RELAY_CLOSE_CODES.rendezvousBusy)
+          plan.full = { code: failure.code, reason: failure.reason };
+        if (failure.method.kind === 'relay' && failure.code === RELAY_CLOSE_CODES.daemonAbsent) {
+          const url = carrierSocketUrl(failure.method, daemonId);
+          if (url !== null && !this.#saidAbsent(url)) this.#absent.set(url, this.deps.now());
+        }
         forget(this.#current(daemonId, walked), failure.method);
         // The page's winner failed: it is forgotten (the carrier that takes over is told why), and the next walk races.
         const sticky = this.#sticky.get(daemonId);
@@ -1150,13 +1218,19 @@ export class CarrierRouter {
       // The session ended without a decision (closed mid-race, its socket withdrawn, refused): the walks waiting on its
       // race go on at once rather than waiting out the cap. After a commit or exhaustion the flight is already settled.
       ended: () => {
+        if (plan.full !== undefined) plan.turn?.failed(plan.full);
+        plan.turn?.left();
         plan.over = true;
         plan.leads?.settle();
       },
       started: () => {
         delete plan.over;
+        delete plan.full;
+        plan.turn?.back();
       },
       exhausted: (failures: readonly LegFailure[]) => {
+        // It dialled nothing: the walk it waited on already said what was tried and why it failed.
+        if (plan.waitedOut !== undefined) return plan.waitedOut;
         plan.leads?.settle();
         if (!decides) {
           if (replacedProof(failures)) return REPLACED_CLOSE;
@@ -1179,7 +1253,9 @@ export class CarrierRouter {
         this.deps.health?.outage(daemonId, carrierOutage(failures));
         if (replacedProof(failures)) return REPLACED_CLOSE;
         const last = failures[failures.length - 1];
-        return { code: last?.code ?? RELAY_CLOSE_CODES.daemonAbsent, reason: chosen.reason };
+        const close = { code: last?.code ?? RELAY_CLOSE_CODES.daemonAbsent, reason: chosen.reason };
+        plan.turn?.failed(close);
+        return close;
       },
       // A request was lost with the carrier under an accepted session: it stopped carrying, so the winner it was is
       // forgotten and the change announced (today's request path). An idle drop never reaches here.

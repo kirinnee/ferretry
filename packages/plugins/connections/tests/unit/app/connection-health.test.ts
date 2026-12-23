@@ -7,12 +7,13 @@ import {
   type ConnectionHealthEnvironment,
   DaemonConnectionHealth,
   likelyCause,
-  RECONNECT_BASE_MS,
-  RECONNECT_CEILING_MS,
   type ReconnectAttempt,
   reconnectDelayMs,
 } from '../../../app/lib/connection-health.ts';
 type DaemonId = string;
+
+/** The longest wait before any automatic retry. */
+const LONGEST_WAIT_MS = 10_000;
 
 const laptop = 'daemon-laptop' as DaemonId;
 const workstation = 'daemon-workstation' as DaemonId;
@@ -105,28 +106,21 @@ const reconnectingOf = (health: DaemonConnectionHealth, daemonId: DaemonId) => {
 };
 
 describe('reconnectDelayMs', () => {
-  it('waits between half and all of the capped exponential delay (equal jitter)', () => {
-    expect(reconnectDelayMs(0, 0)).toBe(RECONNECT_BASE_MS / 2);
-    expect(reconnectDelayMs(0, 1)).toBe(RECONNECT_BASE_MS);
-    expect(reconnectDelayMs(0, 0.5)).toBe(RECONNECT_BASE_MS * 0.75);
+  it('waits three quarters of the step, and the last quarter at random', () => {
+    expect(reconnectDelayMs(0, 0)).toBe(225);
+    expect(reconnectDelayMs(0, 0.5)).toBe(262.5);
+    expect(reconnectDelayMs(0, 1)).toBe(300);
   });
 
-  it('R90 retries a drop inside 300 ms, then doubles per attempt from the 300 ms base', () => {
-    expect(reconnectDelayMs(0, 1)).toBeLessThanOrEqual(300);
-    expect(reconnectDelayMs(1, 0)).toBe(300);
-    expect(reconnectDelayMs(1, 1)).toBe(600);
-    expect(reconnectDelayMs(2, 1)).toBe(1_200);
-    expect(reconnectDelayMs(3, 1)).toBe(2_400);
-    expect(reconnectDelayMs(4, 1)).toBe(4_800);
-    expect(reconnectDelayMs(5, 1)).toBe(9_600);
+  it('R90 retries a drop inside 300 ms and again within about a second, then waits longer each time', () => {
+    expect([0, 1, 2, 3].map(attempt => reconnectDelayMs(attempt, 1))).toEqual([300, 1_000, 3_000, 10_000]);
+    expect(reconnectDelayMs(0, 1) + reconnectDelayMs(1, 1)).toBeLessThan(1_500);
   });
 
-  it('never exceeds the ten second ceiling, whatever the attempt number', () => {
-    expect(reconnectDelayMs(6, 0)).toBe(RECONNECT_CEILING_MS / 2);
-    expect(reconnectDelayMs(6, 1)).toBe(RECONNECT_CEILING_MS);
-    for (const attempt of [7, 29, 30, 31, 1_000, 1_000_000]) {
-      expect(reconnectDelayMs(attempt, 0)).toBe(RECONNECT_CEILING_MS / 2);
-      expect(reconnectDelayMs(attempt, 1)).toBe(RECONNECT_CEILING_MS);
+  it('never waits past ten seconds, whatever the attempt number', () => {
+    for (const attempt of [4, 29, 30, 31, 1_000, 1_000_000]) {
+      expect(reconnectDelayMs(attempt, 0)).toBe(7_500);
+      expect(reconnectDelayMs(attempt, 1)).toBe(LONGEST_WAIT_MS);
     }
   });
 });
@@ -197,9 +191,9 @@ describe('DaemonConnectionHealth state', () => {
     w.setRandom(1);
     const health = new DaemonConnectionHealth(w.environment, w.attempt);
     health.outage(laptop, outage());
-    expect(w.retryTimers().map(timer => timer.delayMs)).toEqual([RECONNECT_BASE_MS]);
+    expect(w.retryTimers().map(timer => timer.delayMs)).toEqual([reconnectDelayMs(0, 1)]);
     expect(w.stallTimers().map(timer => timer.delayMs)).toEqual([CONNECTION_STALL_MS]);
-    expect(reconnectingOf(health, laptop).nextAttemptAt).toBe(10_000 + RECONNECT_BASE_MS);
+    expect(reconnectingOf(health, laptop).nextAttemptAt).toBe(10_000 + reconnectDelayMs(0, 1));
   });
 
   it('keeps since and attempt when the same outage is measured again, but takes the new failures and cause', () => {
@@ -248,7 +242,7 @@ describe('DaemonConnectionHealth reconnect loop', () => {
       expect(others).toEqual([]);
       const scheduled = must(timer, `retry timer ${index}`);
       expect(scheduled.delayMs).toBe(reconnectDelayMs(index, 0));
-      expect(scheduled.delayMs).toBeLessThanOrEqual(RECONNECT_CEILING_MS);
+      expect(scheduled.delayMs).toBeLessThanOrEqual(LONGEST_WAIT_MS);
       expect(reconnectingOf(health, laptop).nextAttemptAt).toBe(w.now() + scheduled.delayMs);
       w.fire(scheduled);
       expect(w.calls).toHaveLength(index + 1);
@@ -854,18 +848,5 @@ describe('browserConnectionHealthEnvironment', () => {
     withNavigator({ onLine: true }, () => expect(environment.isOnline()).toBe(true));
     withNavigator({}, () => expect(environment.isOnline()).toBe(true));
     withNavigator(undefined, () => expect(environment.isOnline()).toBe(true));
-  });
-});
-
-describe('dialAllowed', () => {
-  it('allows a dial until the daemon is reconnecting, and again once it is answering', () => {
-    const w = world();
-    const health = new DaemonConnectionHealth(w.environment, w.attempt);
-    expect(health.dialAllowed(laptop)).toBe(true);
-    health.outage(laptop, outage());
-    expect(health.dialAllowed(laptop)).toBe(false);
-    expect(health.dialAllowed(workstation)).toBe(true);
-    health.answered(laptop);
-    expect(health.dialAllowed(laptop)).toBe(true);
   });
 });

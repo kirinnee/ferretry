@@ -63,7 +63,7 @@ export type ConnectionHealthState =
     };
 
 /** What every surface reads. Owned by the composition root (`store.connectionHealth`). */
-interface ConnectionHealth {
+export interface ConnectionHealth {
   state(daemonId: DaemonId): ConnectionHealthState;
   /** Called on every state change for that daemon (including `stalled` flipping). */
   subscribe(daemonId: DaemonId, listener: () => void): () => void;
@@ -76,27 +76,24 @@ interface ConnectionHealth {
 /* ---------- the implementation ---------------------------------------------- */
 
 /**
- * The first retry waits between half of this and this; each later one doubles it.
+ * The longest wait before each automatic retry of an outage; the last one stands for every retry after it.
  *
- * UNDER 300 MS, so a recoverable drop is back before anything says it left: the reconnecting line waits
- * {@link RECONNECTING_GRACE_MS}, and a carrier that answers at once (a tunnel, a relay that is still
- * there) is re-dialled and answering well inside it. The doubling still keeps a machine that is really
- * gone from being asked more than once every ten seconds.
+ * TWO LIMITS HOLD IT FROM BOTH SIDES. The first dial after the machine is back must not be late, so no wait passes ten
+ * seconds, and the first two retries come within 300 ms and about a second: a carrier that answers at once is back before
+ * {@link RECONNECTING_GRACE_MS} says it left. And the relay admits 30 dials a minute for one machine, counting those it
+ * answers "no daemon": a page asks nine or ten times in an outage's first minute and seven in each later one, so two pages
+ * leave room for the sessions they both open when the machine is back.
  */
-export const RECONNECT_BASE_MS = 300;
-
-/** No retry ever waits longer than this, however long the outage. */
-export const RECONNECT_CEILING_MS = 10_000;
+const RECONNECT_WAITS_MS: readonly number[] = [300, 1_000, 3_000, 10_000];
 
 /**
- * How long the `attempt`-th automatic retry waits (0-based), with EQUAL JITTER: half the capped
- * exponential delay is fixed and half is random. The fixed half keeps a phone from hammering a relay
- * that just came back; the random half keeps every tab of every device that lost the same relay
- * deploy from retrying in lockstep. `random` is `[0, 1)`.
+ * How long the `attempt`-th automatic retry waits (0-based): three quarters of its {@link RECONNECT_WAITS_MS} fixed, the
+ * last quarter random. The fixed part is what bounds the dials a minute; the random part keeps every page that lost the
+ * same relay deploy from retrying in lockstep. `random` is `[0, 1)`.
  */
 export const reconnectDelayMs = (attempt: number, random: number): number => {
-  const capped = Math.min(RECONNECT_CEILING_MS, RECONNECT_BASE_MS * 2 ** Math.min(attempt, 30));
-  return capped / 2 + random * (capped / 2);
+  const longest = RECONNECT_WAITS_MS[Math.min(attempt, RECONNECT_WAITS_MS.length - 1)] as number;
+  return longest * (0.75 + random * 0.25);
 };
 
 /**
@@ -129,13 +126,6 @@ interface ConnectionHealthReporter {
    * an outage: the screen that owns that refusal says it, and the loop stops.
    */
   settled(daemonId: DaemonId): void;
-  /**
-   * Whether the router may DIAL a new session for this daemon on a caller's behalf. `false` while it
-   * is reconnecting: then only the loop's own attempt dials, so every panel, stream and terminal
-   * retrying on its own schedule cannot turn one outage into a storm of rendezvous arrivals — the
-   * storm that used up a relay's per-rendezvous arrival budget and kept the daemon itself out.
-   */
-  dialAllowed(daemonId: DaemonId): boolean;
 }
 
 /** Everything the model reads from the world. Injected so no suite waits on a real clock. */
@@ -302,10 +292,6 @@ export class DaemonConnectionHealth implements ConnectionHealth, ConnectionHealt
     // A report that arrived from the loop's OWN attempt is followed by that attempt settling, which
     // schedules the next one; anything else starts the loop here.
     if (!health.inFlight) this.#scheduleNext(daemonId, health);
-  }
-
-  dialAllowed(daemonId: DaemonId): boolean {
-    return this.state(daemonId).kind !== 'reconnecting';
   }
 
   settled(daemonId: DaemonId): void {

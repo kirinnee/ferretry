@@ -813,7 +813,11 @@ redials immediately, then with equal-jitter exponential backoff (500 ms doubling
 configured `reconnectSeconds`, itself clamped to 1–10 s) for as long as it runs, and logs every
 disconnect, attempt and reconnection; the jitter keeps a fleet of daemons from arriving in the same
 millisecond, and a redial that meets the incumbent's not-yet-evicted socket (`4409`) simply backs off
-again. The reference browser does the same with a 10 s cap and retries at once on the triggers above.
+again. The reference browser waits up to 0.3, 1, 3 and then 10 s (the last quarter of each at random) and retries at
+once on the triggers above. While it is disconnected each retry lets one session dial, whichever asks first: streams wait
+for it and open together when it gets in, reads end with what the last dial heard, and only a request that changes
+something dials for itself (at most every 3 s). So a machine that is away costs its rendezvous about ten arrivals in the
+first minute and seven in each later one from one page, where every session retrying alone cost two hundred.
 What it re-requests is the application's business: reads are re-sent transparently on the new
 session, a live stream reopens from its own cursor, and a write whose session died after it left is
 never re-sent blind — the send ledger decides, from evidence, whether it arrived.
@@ -1085,7 +1089,7 @@ and the `relay-hosted.yaml` header). Publishing restarts the Worker and its Dura
 | Dropped                                                                    | Back by itself? | How fast (from the code)                                                                                                                                                                                                                                          |
 | -------------------------------------------------------------------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Each online daemon's **rendezvous claim** (one socket per daemon)          | yes             | `relayRedialDelayMs` (`daemon/src/lib/relay/carrier.ts`): the first redial is immediate; a `4409` from a not-yet-evicted incumbent becomes attempt 1, then 0.25–0.5 s, 0.5–1 s, 1–2 s, then 2.5–5 s (ceiling 1–10 s)                                              |
-| Every relayed **browser session** (end-to-end channel; new keys on return) | yes             | `reconnectDelayMs` (`pwa/src/lib/connection-health.ts`): 0.15–0.3 s, 0.3–0.6 s, 0.6–1.2 s, 1.2–2.4 s, 2.4–4.8 s, then 5–10 s forever; `online`/foreground/"Retry now" skip the wait                                                                               |
+| Every relayed **browser session** (end-to-end channel; new keys on return) | yes             | `reconnectDelayMs` (`plugins/connections/app/lib/connection-health.ts`): 0.23–0.3 s, 0.75–1 s, 2.25–3 s, then 7.5–10 s forever; `online`/foreground/"Retry now" skip the wait                                                                                     |
 | In-flight frames at that instant                                           | no (lost)       | §9: frames in flight are lost and known lost; the application may re-request: reads are re-sent on the new session, live streams reopen from their cursor, a write is never re-sent blind (the send ledger decides), and terminal input in flight is not replayed |
 
 **Not dropped:** tunnels (traffic goes straight to the host through Cloudflare, and the tunnel control
@@ -1096,8 +1100,7 @@ slot), and the link store (its own Worker).
 
 **Healthy-path expectation (unmeasured): about 1 to 3 seconds of reconnecting.** The new version is serving
 as soon as the old sockets end, so the daemon's immediate redial lands on it. A browser whose first retry
-beats its daemon's rendezvous gets `4404` and retries; its five doubling retries span about 9 seconds at their
-longest. The pill says "reconnecting" only after 1.5 s of outage (`RECONNECTING_GRACE_MS`), so a drop under
+beats its daemon's rendezvous gets `4404` and retries; its first three retries come within about four seconds. The pill says "reconnecting" only after 1.5 s of outage (`RECONNECTING_GRACE_MS`), so a drop under
 that is invisible; the screen keeps showing the last good content meanwhile.
 
 **There is no upper bound on the outage.** The 10 s figure caps _each_ browser retry delay, not the total:

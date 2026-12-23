@@ -83,9 +83,11 @@ function connectWith(
   const listeners: Array<(signal: ConnectionSignal) => void> = [];
   const caches: Array<{ clearDaemon(daemonId: string): void }> = [];
   const timers: Array<{ readonly delayMs: number; readonly run: () => void }> = [];
+  const opened: string[] = [];
   const ports = {
-    openSocket: () => {
-      throw new Error('nothing dials here');
+    openSocket: (url: string) => {
+      opened.push(url);
+      throw new Error('nothing answers here');
     },
     after: (delayMs: number, run: () => void) => void timers.push({ delayMs, run }),
     now: () => 0,
@@ -113,6 +115,8 @@ function connectWith(
     connect,
     timers,
     caches,
+    /** Every address dialled, in order. */
+    opened,
     signal: (signal: ConnectionSignal) => {
       for (const listener of listeners) listener(signal);
     },
@@ -504,6 +508,49 @@ describe('a reconnecting machine and its outage sheet', () => {
 
     expect(closed).toHaveLength(1);
     expect(wired.connect.health.state(DAEMON).kind).toBe('reconnecting');
+  });
+
+  test('while the machine is away a new walk waits for the loop, which “online” sets off', async () => {
+    const preferences = new CarrierPreferenceStore();
+    preferences.set(DAEMON, 'auto');
+    const list = storedList([DIRECT]);
+    const wired = connectWith(list, undefined, preferences);
+    const closed: number[] = [];
+    const dial = (): void =>
+      run(() => {
+        wired.connect.router.dial(list.get(DAEMON) as PairedDaemon)({
+          onBinary: () => undefined,
+          onText: () => undefined,
+          onClose: code => closed.push(code),
+        });
+      });
+    dial();
+    await settle();
+    expect([wired.opened.length, closed.length]).toEqual([1, 1]);
+
+    dial();
+    await settle();
+    expect([wired.opened.length, closed.length]).toEqual([1, 1]);
+
+    wired.signal('online');
+    await settle();
+    expect([wired.opened.length, closed.length]).toEqual([2, 2]);
+  });
+
+  test('a preference changed while the machine is away is tried at once, not at the next retry', async () => {
+    const preferences = new CarrierPreferenceStore();
+    preferences.reset(DAEMON);
+    const wired = connectWith(storedList([DIRECT]), undefined, preferences);
+    const { fake, unmount } = await held(wired, {});
+    wired.connect.health.outage(DAEMON, OUTAGE);
+    const before = carrierReads(fake.calls);
+
+    preferences.set(DAEMON, 'auto');
+    await settle();
+
+    expect(carrierReads(fake.calls)).toBe(before + 1);
+    expect(wired.connect.health.state(DAEMON)).toEqual({ kind: 'connected' });
+    unmount();
   });
 
   test('an unpaired machine is no longer reconnecting', async () => {

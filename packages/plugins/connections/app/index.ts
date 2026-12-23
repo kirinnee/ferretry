@@ -151,6 +151,7 @@ export function buildConnect(
   const stats = new ConnectionStatsLog({ now: ports.now, drops });
   const router = new CarrierRouter({
     health,
+    outages: health,
     drops,
     rtt: linkMode.rtt,
     stats,
@@ -183,15 +184,22 @@ export function buildConnect(
       return await tunnelService;
     },
   });
-  // A preference change forgets only that machine's winner; an unpair forgets the machine.
-  preferences.subscribe(daemonId => router.rewalk(daemonId));
+  // A preference change forgets only that machine's winner; an unpair forgets the machine. While the machine is away the
+  // new choice is tried now: the person just asked for it.
+  preferences.subscribe(daemonId => {
+    router.rewalk(daemonId);
+    health.retryNow(daemonId);
+  });
   // Back online, back in the foreground, a new network: prove every held session is still alive (4 s) rather than
   // waiting for its next ping. Document-lifetime, like the router (`registeredConnect` builds this once per document).
   // A reconnecting machine is retried at once rather than waiting out its backoff (R88). A new network also drops every
   // WebRTC path (R685: no ICE restart; the next dial negotiates afresh over the network the device is on now).
   watchConnectionSignals(signals, {
     reconnecting: () => health.reconnecting(),
-    retryNow: daemonId => health.retryNow(daemonId),
+    retryNow: daemonId => {
+      health.retryNow(daemonId);
+      router.dialAgain(daemonId);
+    },
     networkChanged: () => webrtc?.networkChanged(),
     checkLiveness: () => router.checkLiveness(),
   });
