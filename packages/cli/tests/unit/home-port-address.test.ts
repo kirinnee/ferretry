@@ -40,6 +40,22 @@ describe('an explicit FY_HOME with nothing to dial is refused, never sent to 745
   test('it names the command it was given, so a renamed binary is never told to run `fy`', () => {
     expect(new NoDaemonForHome(home.home, 'ferret daemon start').message).toContain('`ferret daemon start`');
   });
+  test('a ferret in its pane is told what is wrong and to tell someone, never to start a daemon or set FY_URL; the code is the same', () => {
+    const pane = { ...home, ferret: true };
+    let said: NoDaemonForHome | undefined;
+    try {
+      resolveDaemonUrl('', undefined, undefined, pane);
+    } catch (error) {
+      said = error as NoDaemonForHome;
+    }
+    expect(said).toBeInstanceOf(NoDaemonForHome);
+    expect(said?.message).toContain('/tmp/private-test-home');
+    expect(said?.message).toContain('still be starting');
+    expect(said?.message).toContain('Tell your lead or the owner.');
+    expect(said?.message).not.toContain('daemon start');
+    expect(said?.message).not.toContain('FY_URL');
+    expect(said?.code).toBe('NoDaemonForHome');
+  });
   test('FY_URL still wins outright', () => {
     expect(resolveDaemonUrl('http://127.0.0.1:1', undefined, undefined, home)).toBe('http://127.0.0.1:1');
   });
