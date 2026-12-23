@@ -1145,6 +1145,7 @@ const RECORDER = `(() => {
   const idOf = el => { if (!ids.has(el)) ids.set(el, next++); return ids.get(el); };
   const rec = (window.__rec = { frames: [], muts: [], t0: performance.now(), scroller: !!scroller });
   const textOf = el => (el.innerText || '').replace(/\\s+/g, ' ').trim();
+  const visLen = el => textOf(el).length - Array.from(el.querySelectorAll('.sr-only,[class*="sr-only"],[class*="visually-hidden"]')).reduce((n, x) => n + textOf(x).length, 0);
   new MutationObserver(list => {
     for (const m of list) {
       for (const n of m.removedNodes) if (n.nodeType === 1) rec.muts.push({ t: Math.round(performance.now() - rec.t0), kind: 'removed', text: textOf(n).slice(0, 60), len: textOf(n).length });
@@ -1153,7 +1154,7 @@ const RECORDER = `(() => {
   }).observe(root, { childList: true, subtree: true });
   const tick = () => {
     let list = root; while (list.children.length === 1) list = list.children[0];
-    const rows = Array.from(list.children).map(el => { const r = el.getBoundingClientRect(); return { id: idOf(el), top: Math.round(r.top), h: Math.round(r.height), len: textOf(el).length, head: textOf(el).slice(0, 24) }; });
+    const rows = Array.from(list.children).map(el => { const r = el.getBoundingClientRect(); return { id: idOf(el), top: Math.round(r.top), h: Math.round(r.height), len: visLen(el), head: textOf(el).slice(0, 24) }; });
     rec.frames.push({ t: Math.round(performance.now() - rec.t0), n: rows.length, st: scroller ? Math.round(scroller.scrollTop) : -1, sh: scroller ? scroller.scrollHeight : -1, rows });
     if (rec.frames.length < 6000) requestAnimationFrame(tick);
   };
@@ -1168,7 +1169,10 @@ interface Frame {
   sh: number;
   rows: { id: number; top: number; h: number; len: number; head: string }[];
 }
+/** The status row ("Writing · 20 s") comes and goes with the answer: it is not a flicker. */
+const STATUS_ROW = /^(Writing|Running|Working|Thinking)/u;
 interface Recording {
+  swaps?: number;
   frames: Frame[];
   muts: { t: number; kind: string; text: string; len: number }[];
   scroller: boolean;
@@ -1188,22 +1192,27 @@ function flickers(rec: Recording): string[] {
       const p = before.get(r.id);
       if (p === undefined) continue;
       if (r.h < p.h - 4) found.push(`a row got shorter (${p.h} -> ${r.h} px, "${r.head}") at ${b.t} ms`);
-      if (r.len < p.len - 3)
+      if (r.len < p.len - 3 && !STATUS_ROW.test(r.head))
         found.push(`the words of a row got fewer (${p.len} -> ${r.len}, "${r.head}") at ${b.t} ms`);
     }
     for (const p of a.rows)
-      if (!b.rows.some(r => r.id === p.id))
+      if (!STATUS_ROW.test(p.head) && !b.rows.some(r => r.id === p.id))
         found.push(`a row left the page (id ${p.id}, ${p.len} chars, "${p.head}") at ${b.t} ms`);
     if (Math.abs(b.st - a.st) > 300 && a.st >= 0) found.push(`the scroll jumped ${a.st} -> ${b.st} at ${b.t} ms`);
-    if (b.n < a.n) found.push(`the number of rows went down (${a.n} -> ${b.n}) at ${b.t} ms`);
+    if (b.n < a.n && !STATUS_ROW.test(a.rows.at(-1)?.head ?? ''))
+      found.push(`the number of rows went down (${a.n} -> ${b.n}) at ${b.t} ms`);
   }
   if (blank > 0) found.push(`${blank} frame(s) with no message at all`);
+  let swaps = 0;
   const removed = rec.muts.filter(m => m.kind === 'removed' && m.len > 8);
   for (const r of removed) {
     const back = rec.muts.find(m => m.kind === 'added' && m.text === r.text && m.t >= r.t && m.t - r.t < 3000);
-    if (back !== undefined)
+    // swapped inside one frame (16 ms) is not on screen; across frames it is
+    if (back !== undefined && back.t - r.t > 20)
       found.push(`a row was TAKEN OUT AND PUT BACK ("${r.text}", ${back.t - r.t} ms) at ${r.t} ms`);
+    else if (back !== undefined) swaps += 1;
   }
+  if (swaps > 0) rec.swaps = swaps;
   return Array.from(new Set(found));
 }
 
@@ -1251,6 +1260,10 @@ async function s18(rig: Rig, w: World): Promise<void> {
         api.check(maxRows >= 3, `[${p.tag}] the chat showed the answer while it was written (rows: ${maxRows})`);
         api.check(grew, `[${p.tag}] a long reply was on screen (some row over 200 characters)`);
         const faults = flickers(rec);
+        if (rec.swaps !== undefined)
+          api.seen(
+            `[${p.tag}] ${rec.swaps} element(s) swapped inside ONE frame (same words, not on screen for a frame): not counted as a fault`,
+          );
         if (faults.length === 0)
           api.seen(`[${p.tag}] no blank frame, no row taken out and put back, no shrinking row, no scroll jump`);
         else for (const x of faults.slice(0, 12)) api.broken(`[${p.tag}] ${x}`);
