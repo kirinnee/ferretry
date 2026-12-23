@@ -172,7 +172,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
   const later = arrivals(opened, rows);
   const typed = rows.filter(isTyped).length;
   const stay = rows.filter(row => skipped.has(row.id)).length;
-  const endTitle = stay === 0 ? 'All sorted' : 'That was the last one.';
+  const endTitle = stay === 0 ? 'All sorted.' : 'That was the last one.';
   const focusNext = useRef<HTMLDivElement | null>(null);
   const surface = useRef<HTMLElement | null>(null);
 
@@ -342,7 +342,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
     >
       <header className="fy-deck__bar">
         <p className="fy-deck__count" data-deck-count="" role="status">
-          {current === undefined ? endTitle : `${position} of ${opened.length}`}
+          {current === undefined ? null : `${position} of ${opened.length}`}
         </p>
         <Button
           aria-label={`Back to ${place}`}
@@ -421,11 +421,11 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
               {stay} stay{stay === 1 ? 's' : ''} open.
             </p>
           )}
-          <p>
-            {later.length === 0
-              ? 'Nothing else is open.'
-              : `${later.length} new ${later.length === 1 ? 'item' : 'items'} came in while you sorted.`}
-          </p>
+          {/* One heading and one line: what stays, or that nothing is open; a further line only when new items came meanwhile. */}
+          {stay === 0 && later.length === 0 ? <p>Nothing is open.</p> : null}
+          {later.length === 0 ? null : (
+            <p>{`${later.length} new ${later.length === 1 ? 'item' : 'items'} came in while you sorted.`}</p>
+          )}
           {typed === 0 ? null : (
             <p data-deck-typed="">
               {typed === 1 ? '1 item wants a typed value.' : `${typed} items want a typed value.`}{' '}

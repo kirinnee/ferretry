@@ -571,6 +571,10 @@ describe('the deck', () => {
     await click(root, '[data-answer="choice-0"]');
     await spin();
     expect(root.querySelector('[data-deck-done]')?.textContent).toContain('All sorted');
+    // One heading and one line: the end never says itself twice.
+    expect(root.textContent?.match(/All sorted/gu)).toHaveLength(1);
+    expect(root.querySelector('[data-deck-done]')?.textContent).toContain('Nothing is open.');
+    expect(root.textContent).not.toContain('Nothing else is open');
     expect([...root.querySelectorAll('button')].some(b => b.textContent === 'Back to Inbox')).toBe(true);
   });
 });
