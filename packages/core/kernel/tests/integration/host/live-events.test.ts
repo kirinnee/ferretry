@@ -8,29 +8,37 @@
  * timer shows it instead; the look ends 90 s after the last page read.
  */
 import { describe, expect, test } from 'bun:test';
-import type { FerretId, AccountingTranscriptBytes as HarnessTranscriptBytes } from '@ferretry/core-ferrets/contract';
-import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
-import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
-import { FakeMailbox } from '@ferretry/core-mailbox/contract/testing';
-import { FakeVault } from '@ferretry/core-vault/contract/testing';
-import { fixedClock, testHost } from '@ferretry/kernel/testing';
-import type { PluginConditionalAnswer, PluginConditionalInit } from '@ferretry/kernel/manifest';
-import conversation from '@ferretry/plugin-conversation/daemon';
-import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
-import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
+import type {
+  FerretId,
+  AccountingTranscriptBytes as HarnessTranscriptBytes,
+} from '../../../../ferrets/contract/index.ts';
+import { FakeFerrets, ferretId } from '../../../../ferrets/contract/testing/index.ts';
+import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
+import { FakeMailbox } from '../../../../mailbox/contract/testing/index.ts';
+import { FakeVault } from '../../../../vault/contract/testing/index.ts';
+import { fixedClock, testHost } from '../../../testing/index.ts';
+import type { PluginConditionalAnswer, PluginConditionalInit } from '../../../manifest/implement.ts';
+import { fakeLogins, sampleLogin } from '../../../../../plugins/logins/contract/testing/index.ts';
+import type { ModelPriceCatalog } from '../../../../../plugins/logins/contract/index.ts';
 import { instantFromEpochMs } from '@ferretry/std';
-import { FiguresChanged } from '../../contract/index.ts';
-import usage from '../../daemon/index.ts';
+import { daemonImplementations } from '../../../src/generated/plugins.ts';
+import { FiguresChanged } from '../../../../../plugins/usage/contract/index.ts';
 import {
   CONNECTED_FALLBACK_MS,
   type LoopClock,
   listenFor,
   PacedLoop,
   readOk,
-} from '../../app/features/live/paced-loop.ts';
-import { fetchContext } from '../../app/features/context/context-api.ts';
-import { fetchPack } from '../../app/features/time/time-api.ts';
-import { DaemonCallError, type UsageClient } from '../../app/shell.ts';
+} from '../../../../../plugins/usage/app/features/live/paced-loop.ts';
+import { fetchContext } from '../../../../../plugins/usage/app/features/context/context-api.ts';
+import { fetchPack } from '../../../../../plugins/usage/app/features/time/time-api.ts';
+import { DaemonCallError, type UsageClient } from '../../../../../plugins/usage/app/shell.ts';
+
+const real = (id: string) => {
+  const found = daemonImplementations.find(implementation => implementation.manifest.id === id);
+  if (found === undefined) throw new Error(`the generated registry has no ${id} half`);
+  return found;
+};
 
 const stamp = (n: number) => instantFromEpochMs(Date.UTC(2026, 11, 20, 9) + n * 1_000);
 
@@ -127,7 +135,7 @@ async function boot(runners = 1) {
     });
   fake.add({ id: ferretId('other'), harness: 'claude-code', state: 'stopped', login: 'work', createdAt: stamp(0) });
   const ferrets = Object.assign(fake, {
-    harness: async (_id: FerretId) =>
+    reading: async (_id: FerretId) =>
       ({
         transcriptBytes: async (): Promise<HarnessTranscriptBytes | undefined> => {
           // A handle on a FILE: what it reads and how big it is are the file's now, as a real one's are (the reader keeps a
@@ -151,7 +159,7 @@ async function boot(runners = 1) {
   logins.setModelPrices(CATALOGS);
   const clock = fixedClock(stamp(1_000));
   const h = await testHost({
-    plugins: [conversation, usage],
+    plugins: [real('conversation'), real('usage')],
     clock,
     fakes: { ferrets, logins, vault: new FakeVault(), asks: new StubAsksV2(), mailbox: new FakeMailbox() },
   });
