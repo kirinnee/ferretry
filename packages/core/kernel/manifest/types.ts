@@ -9,6 +9,7 @@ import type { SocketDescriptor } from '../contract/socket.ts';
 import type { InstructionWhen, Word } from '../contract/snapshot.ts';
 import type { PluginKind } from './kinds.ts';
 import type { SettingsGroupId } from './settings-groups.ts';
+import type { SettableDecl } from './settables.ts';
 import type { ReadOnlySpawnEntry } from './read-only-spawn.ts';
 import type { TailHalfDecl } from './tail.ts';
 import type { PluginJobDecl, PluginOsLimits } from './plugin-limits.ts';
@@ -561,6 +562,8 @@ export interface Manifest extends ManifestKernelFields {
     readonly screens?: readonly ScreenDecl[];
     readonly panels?: readonly PanelDecl[];
     readonly settings?: readonly SettingsTabDecl[];
+    /** Settings a person can ask a ferret for in the chat (`settables.ts`): one list, read by `fy setting` and the app. */
+    readonly settables?: readonly SettableDecl[];
     readonly renderers?: readonly RendererDecl[];
     readonly layouts?: readonly LayoutDecl[];
     readonly themes?: readonly LayoutDecl[];

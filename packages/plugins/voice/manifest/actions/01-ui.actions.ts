@@ -1,11 +1,11 @@
 /**
- * What Voice draws: its panels in other pages' slots (the composer, Conversation's transcript, Onboarding and Settings)
- * and its three settings tabs.
+ * What Voice draws: its panels in other pages' slots (the composer, Conversation's transcript, Onboarding and Settings),
+ * its settings tabs and the settings a person can ask for in the chat.
  *
  * One fragment, not one per feature: a panel's place in `ui.panels` is part of the built manifest and the order the
  * panels were first declared in is not grouped by feature, so splitting them would move an entry.
  */
-import { panel, settingsTab } from '@ferretry/kernel/manifest';
+import { panel, settable, settingsTab } from '@ferretry/kernel/manifest';
 import {
   CONVERSATION_ABOVE_COMPOSER_SLOT,
   CONVERSATION_COMPOSER_SLOT,
@@ -69,6 +69,17 @@ export default fragment({
         label: 'Keys on this machine',
         order: 71,
         scope: 'machine',
+      }),
+    ],
+    // What a person can change by asking a ferret (`fy setting`). The speed is this device's own voice only: the computer's
+    // voice has none yet, and the card says so (`app/lib/voice-chat/chat-settings.ts`).
+    settables: [
+      settable('voice.speed', {
+        where: 'device',
+        title: 'Reading speed',
+        says: ['voice', 'speech', 'reading', 'talk', 'fast', 'slow', 'speed', 'rate'],
+        value: { kind: 'number', min: 0.8, max: 2, step: 0.1, less: 'slower', more: 'faster', unit: 'x' },
+        page: { tab: 'voice-reply' },
       }),
     ],
   },
