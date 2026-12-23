@@ -1254,7 +1254,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
               /[^.]{0,80}(budget|spend limit)[^.]{0,200}\.[^.]{0,200}\./iu.exec(ag)?.[0] ??
               '(no budget notice in the agenda)';
             api.seen(
-              `the owner's notice in the agenda: ${flat(notice).slice(0, 360)} || agenda page text: ${flat(ag).slice(0, 700)}`,
+              `the owner's notice in the agenda: ${flat(notice).slice(0, 360)} || agenda page text: ${flat(ag).slice(200, 1900)}`,
             );
             for (const f of ['state/usage/pause-told.json', 'state/usage/pauses.json']) {
               try {
