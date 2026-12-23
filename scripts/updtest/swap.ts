@@ -5,7 +5,7 @@
  * then OLD: a start ('hi-A'). Daemon swapped to NEW. Then, per preset: a NEW START ('hi-B'), a RESUME of the OLD ferret (stop, resume, a message), and a
  * HELPER (a ferret asks its own Bash tool to run `fy new`, so the daemon sees a real lead -> helper start).
  */
-import { chmodSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BIN, PROJ, call, envFor, fy, prepWorld, say, sleep, startDaemon, stopDaemon } from './lib.ts';
 
@@ -15,12 +15,13 @@ const cbOld = process.env.UT_CBIN_OLD as string;
 const cbNew = process.env.UT_CBIN_NEW as string;
 const ccBin = process.env.UT_CC_BIN ?? '/home/kirin/updtest/cc/node_modules/.bin/claude';
 const PRESETS: Record<string, string> = { deepseek: 'DEEPSEEK_API_KEY', 'zai-glm': 'ZAI_API_KEY', minimax: 'MINIMAX_API_KEY', openrouter: 'OPENROUTER_API_KEY' };
+const HAND: Record<string, string> = { deepseek: 'deepseek-v4-pro', 'zai-glm': 'glm-5.4', minimax: 'MiniMax-M3.1', openrouter: '~anthropic/claude-haiku-latest' };
 const REPLY = 'SYNTHETIC-REPLY-SWAP';
 
 interface Seen { at: number; model: string; marks: string[]; big: boolean }
 const seen: Seen[] = [];
 let helperCommand = '';
-const MARKS = ['hi-A', 'hi-B', 'again-A', 'again-R', 'RUN-HELPER', 'helper-hi'];
+const MARKS = ['hi-C', 'hi-A', 'hi-B', 'again-A', 'again-R', 'RUN-HELPER', 'helper-hi'];
 const server = Bun.serve({
   hostname: '127.0.0.1',
   port: 0,
@@ -63,12 +64,27 @@ const server = Bun.serve({
 say(`made-up /v1/messages server on 127.0.0.1:${server.port}`);
 
 prepWorld();
+const envDump = join(process.env.UT_ROOT ?? '/tmp', 'launch-env.txt');
 rmSync(join(BIN, 'claude'), { force: true });
-symlinkSync(ccBin, join(BIN, 'claude'));
+writeFileSync(join(BIN, 'claude'), `#!/bin/sh
+{
+  echo "== launch ferret=\${FY_SESSION_ID:-?} at=$(date +%s%3N) args=$(echo "$*" | grep -o -- '--model[= ][^ ]*' | head -1)"
+  env | sort | grep -E '^(ANTHROPIC_(MODEL|SMALL_FAST_MODEL|DEFAULT_[A-Z_]*|BASE_URL)|CLAUDE_CODE_SUBAGENT_MODEL)=' | sed -E 's/^(ANTHROPIC_(AUTH_TOKEN|API_KEY))=.*/\\1=<hidden>/'
+} >> ${JSON.stringify(envDump)}
+exec ${ccBin} "$@"
+`);
 chmodSync(join(BIN, 'claude'), 0o755);
 rmSync(join(BIN, 'fy'), { force: true });
 symlinkSync(join(cbNew, 'fy'), join(BIN, 'fy'));
 
+const launchVars = (ferretId: string): string => {
+  try {
+    const text = readFileSync(envDump, 'utf8');
+    const blocks = text.split('== launch ').filter(b => b.includes(`ferret=${ferretId}`));
+    const last = blocks[blocks.length - 1];
+    return last === undefined ? '(no launch recorded)' : last.split('\n').slice(1).filter(l => l !== '').join(' ') || '(no model variable)';
+  } catch { return '(no dump)'; }
+};
 const tally = (from: number, marks: string[], onlyBig?: boolean): string => {
   const m = new Map<string, number>();
   for (const s of seen) if (s.at >= from && (marks.length === 0 || marks.some(k => s.marks.includes(k)))) m.set(s.model + (s.big ? '' : ' (small job)'), (m.get(s.model + (s.big ? '' : ' (small job)')) ?? 0) + 1);
@@ -116,7 +132,7 @@ for (const preset of Object.keys(PRESETS)) {
   const b = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: name, mode: 'auto', prompt: 'hi-B' });
   await waitFor(() => seen.some(x => x.at >= at && x.marks.includes('hi-B')), 40_000);
   await sleep(2500);
-  rows[preset].newStart = `${b.status}${b.status >= 300 ? ' ' + b.text.slice(0, 160) : ''} ${tally(at, ['hi-B'])}`;
+  rows[preset].newStart = `${b.status}${b.status >= 300 ? ' ' + b.text.slice(0, 160) : ''} asked: ${tally(at, ['hi-B'])} | launch variables: ${launchVars(String(b.json?.id ?? ''))}`;
   // 2. a RESUME of the ferret the OLD build started: stop it, resume it, send a message
   const a = ferretsA[preset] as string;
   at = Date.now();
@@ -127,7 +143,7 @@ for (const preset of Object.keys(PRESETS)) {
   const send = fy(NEW, ['send', a, 'again-A']);
   await waitFor(() => seen.some(x => x.at >= at && x.marks.includes('again-A')), 40_000);
   await sleep(2500);
-  rows[preset].resume = `stop ${stop.status}, resume ${resume.status}${resume.status >= 300 ? ' ' + resume.text.slice(0, 160) : ''}, send ${send.code}: all requests since the resume: ${tally(at + 2500, [])}`;
+  rows[preset].resume = `stop ${stop.status}, resume ${resume.status}${resume.status >= 300 ? ' ' + resume.text.slice(0, 160) : ''}, send ${send.code}: asked since the resume: ${tally(at + 2500, [])} | launch variables: ${launchVars(a)}`;
   // 2b. Restart CLI of the same ferret, then a message
   at = Date.now();
   const rs = await call('POST', '/v1/restarts', { scope: 'ids', ids: [a], when: 'now' });
@@ -135,18 +151,25 @@ for (const preset of Object.keys(PRESETS)) {
   const send2 = fy(NEW, ['send', a, 'again-R']);
   await waitFor(() => seen.some(x => x.at >= at && x.marks.includes('again-R')), 40_000);
   await sleep(2500);
-  rows[preset].restart = `restart ${rs.status}${rs.status >= 300 ? ' ' + rs.text.slice(0, 160) : ''}, send ${send2.code}: ${tally(at + 8000, ['again-R'])}`;
+  rows[preset].restart = `restart ${rs.status}${rs.status >= 300 ? ' ' + rs.text.slice(0, 160) : ''}, send ${send2.code}: asked: ${tally(at + 8000, ['again-R'])} | launch variables: ${launchVars(a)}`;
   // 3. a HELPER: the ferret runs `fy new` itself
   at = Date.now();
   const h = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: name, mode: 'auto', prompt: 'RUN-HELPER please' });
   await waitFor(() => seen.some(x => x.at >= at && x.marks.includes('helper-hi')), 60_000);
   await sleep(2500);
   rows[preset].helper = `lead start ${h.status}; lead's own requests ${tally(at, ['RUN-HELPER'])}; the helper's requests ${tally(at, ['helper-hi'])}`;
+  // 4. a start with a model chosen by hand: that choice must win
+  at = Date.now();
+  const chosen = HAND[preset] as string;
+  const c = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: name, mode: 'auto', prompt: 'hi-C', model: chosen });
+  await waitFor(() => seen.some(x => x.at >= at && x.marks.includes('hi-C')), 40_000);
+  await sleep(2500);
+  rows[preset].hand = `chose ${chosen}: HTTP ${c.status}${c.status >= 300 ? ' ' + c.text.slice(0, 160) : ''} asked: ${tally(at, ['hi-C'])} | launch variables: ${launchVars(String(c.json?.id ?? ''))}`;
   console.log(`[NEW ${NEW}] ${preset} done`);
 }
 console.log(`\nSWAP TABLE (old ${OLD} -> new ${NEW}; real Claude Code 2.1.353, made-up server, no model chosen by the person, every login Tested):`);
 for (const [preset, r] of Object.entries(rows)) {
-  console.log(`\n## ${preset}\n  runtime made by OLD: ${r.runtime}\n  runtime after swap: ${r.runtimeAfter}\n  OLD start (hi-A):  ${r.oldStart}\n  NEW start (hi-B):  ${r.newStart}\n  RESUME (old ferret, then a message): ${r.resume}\n  RESTART CLI (same ferret, then a message): ${r.restart}\n  HELPER: ${r.helper}`);
+  console.log(`\n## ${preset}\n  runtime made by OLD: ${r.runtime}\n  runtime after swap: ${r.runtimeAfter}\n  OLD start (hi-A):  ${r.oldStart}\n  NEW start (hi-B):  ${r.newStart}\n  RESUME (old ferret, then a message): ${r.resume}\n  RESTART CLI (same ferret, then a message): ${r.restart}\n  HELPER: ${r.helper}\n  HAND-CHOSEN: ${r.hand}`);
 }
 console.log(`\nhelper command the made-up model asked the ferret's Bash tool to run: ${helperCommand || '(never asked)'}`);
 console.log(`elapsed ${Math.round((Date.now() - t0) / 1000)} s`);
