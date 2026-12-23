@@ -10,7 +10,7 @@ import type { DraftSent } from '../../contract/index.ts';
 import type { ComposerApi } from './composer-api.ts';
 import type { DaemonDraftStore } from './drafts.ts';
 import { type DaemonFerretScope, daemonFerretKey } from './seam.ts';
-import { type OutboxFile, type SendOutbox } from './send-outbox.ts';
+import type { OutboxFile, SendOutbox } from './send-outbox.ts';
 
 /** A message that could wait for the connection only in this tab's memory: not sent, and still in the box. */
 const UNSTORED_SEND_COPY =
@@ -201,16 +201,52 @@ export const giveWordsBack = (store: HoldStore, scope: DaemonFerretScope, words:
   return text;
 };
 
+/** The longest a page waits for its outbox before held words come back anyway: words shown twice are better than none. */
+const OUTBOX_READ_MS = 2_000;
+
+/** The messages for this ferret that an earlier page left on this device, still to be sent. */
+export const waitingMessages = async (
+  outbox: Pick<SendOutbox, 'load' | 'entriesFor'> | null,
+  scope: DaemonFerretScope,
+): Promise<readonly string[]> => {
+  if (outbox === null || scope.item !== undefined) return [];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([outbox.load(), new Promise<void>(resolve => (timer = setTimeout(resolve, OUTBOX_READ_MS)))]);
+  clearTimeout(timer);
+  return outbox.entriesFor(scope.daemonId, scope.ferretId).map(entry => entry.message.trim());
+};
+
+/** Held words without the messages at their front that are still waiting to be sent: those are on screen already. */
+const withoutWaiting = (held: string, waiting: readonly string[]): string => {
+  let rest = held;
+  for (const message of waiting) {
+    if (rest.trim() === message) return '';
+    const front = `${message}\n\n`;
+    if (message !== '' && rest.trimStart().startsWith(front)) rest = rest.trimStart().slice(front.length);
+  }
+  return rest;
+};
+
 /**
  * Words a closed tab left held, put into the box's saved draft — which is written BEFORE the held copy goes, so a tab closed
- * again at once loses nothing. Returns the draft to show, or `null` when there is nothing to take (or this very tab still
- * has the send in flight, which is no leftover).
+ * again at once loses nothing. A tab closed after its message was safe on this device, but before the held copy went, left
+ * both: `waiting` names those messages, and their words do not come back beside them. Returns the draft to show, or `null`
+ * when there is nothing to take (or this very tab still has the send in flight, which is no leftover).
  */
-export const recoverHeldWords = (store: HoldStore, scope: DaemonFerretScope): string | null => {
+export const recoverHeldWords = (
+  store: HoldStore,
+  scope: DaemonFerretScope,
+  waiting: readonly string[],
+): string | null => {
   if ((holds.get(holdKey(scope))?.size ?? 0) > 0) return null;
-  const held = store.load(heldScope(scope));
-  if (held === '') return null;
-  const base = store.load(scope);
+  const all = store.load(heldScope(scope));
+  if (all === '') return null;
+  const held = withoutWaiting(all, waiting);
+  if (held === '') {
+    store.clear(heldScope(scope));
+    return null;
+  }
+  const base = boxes.get(holdKey(scope))?.read() ?? store.load(scope);
   const text = base.includes(held) ? base : base.trim() === '' ? held : `${held}\n${base}`;
   store.save(scope, text);
   store.clear(heldScope(scope));
