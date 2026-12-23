@@ -70,7 +70,7 @@ export interface RealSessionLayer {
   /** Pairs a device with the mode, then runs hs1 → hs2 and a signed `auth` record over `link`, as a browser would. */
   proveDevice(link: CarrierLink, sessionId: SessionId): Promise<void>;
   /** An `auth` record this daemon must refuse: signed with a key that is not the device's, or naming a device it no longer knows. */
-  failDevice(link: CarrierLink, sessionId: SessionId, how: 'wrong-key' | 'revoked'): Promise<void>;
+  failDevice(link: CarrierLink, sessionId: SessionId, how: 'wrong-key' | 'unknown-device'): Promise<void>;
   /** The same as {@link proveDevice} for a member: a signed `member` record, which a carrier cannot tell from a device's. */
   proveMember(link: CarrierLink, sessionId: SessionId): Promise<void>;
   /** Runs hs1 → hs2 and sends the sealed keyless `guest` claim for registry `public` over `link`, as a browser would. */
@@ -96,13 +96,14 @@ export async function realSessionLayer(): Promise<RealSessionLayer> {
     link: CarrierLink,
     sessionId: SessionId,
     kind: 'device' | 'member',
-    held: 'own-key' | 'wrong-key' | 'revoked',
+    held: 'own-key' | 'wrong-key' | 'unknown-device',
   ): Promise<void> => {
     devices += 1;
     const key = await sessionCrypto.generateDeviceKey();
     const deviceId = `fy_${kind}_id_${String(devices).padEnd(22, 'x')}`;
     const known = held === 'own-key' ? key : await sessionCrypto.generateDeviceKey();
-    if (held !== 'revoked') (kind === 'device' ? device : member).keys.set(deviceId, toBase64Url(known.publicKeySpki));
+    if (held !== 'unknown-device')
+      (kind === 'device' ? device : member).keys.set(deviceId, toBase64Url(known.publicKeySpki));
     const appSession = toBase64Url(sessionCrypto.randomBytes(16));
     const pending = await startClientHandshake(sessionCrypto, sessionId, identity.daemonId);
     link.inbound(
@@ -148,7 +149,7 @@ export async function realSessionLayer(): Promise<RealSessionLayer> {
   };
   const proveHolder = (link: CarrierLink, sessionId: SessionId, kind: 'device' | 'member') =>
     presentHolder(link, sessionId, kind, 'own-key');
-  const failDevice = (link: CarrierLink, sessionId: SessionId, how: 'wrong-key' | 'revoked') =>
+  const failDevice = (link: CarrierLink, sessionId: SessionId, how: 'wrong-key' | 'unknown-device') =>
     presentHolder(link, sessionId, 'device', how);
   const proveDevice = (link: CarrierLink, sessionId: SessionId) => proveHolder(link, sessionId, 'device');
   const proveMember = (link: CarrierLink, sessionId: SessionId) => proveHolder(link, sessionId, 'member');

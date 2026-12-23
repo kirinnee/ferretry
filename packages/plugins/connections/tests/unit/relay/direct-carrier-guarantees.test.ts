@@ -157,6 +157,16 @@ describe('direct carrier admission', () => {
     await expect(h.admit('192.0.2.7')).rejects.toMatchObject({ status: 429 });
   });
 
+  test('a proof that comes after its socket closed gives nothing back', async () => {
+    const h = harness();
+    for (let index = 0; index < DIRECT_UPGRADES_PER_PEER; index += 1) {
+      const { handler, proof } = await h.arrive('192.0.2.7');
+      handler.close();
+      proof();
+    }
+    await expect(h.admit('192.0.2.7')).rejects.toMatchObject({ status: 429 });
+  });
+
   test('a proof that comes after the window ended frees nothing in the next one', async () => {
     const h = harness();
     const late = await h.arrive('192.0.2.7');

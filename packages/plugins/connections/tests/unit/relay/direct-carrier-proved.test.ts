@@ -84,7 +84,7 @@ async function rig() {
   const visit = async (
     peer: string,
     carrier: string,
-    how: 'device' | 'member' | 'wrong-key' | 'revoked' | 'guest' | 'silent',
+    how: 'device' | 'member' | 'wrong-key' | 'unknown-device' | 'guest' | 'silent',
   ) => {
     const socket = await arrive(peer, carrier);
     if (how === 'device') await fx.proveDevice(socket.link(), socket.sessionId);
@@ -109,13 +109,13 @@ describe('a place of the upgrade window goes back only for a checked device sign
       route.stop();
     });
 
-    for (const how of ['wrong-key', 'revoked', 'silent', 'guest'] as const)
+    for (const how of ['wrong-key', 'unknown-device', 'silent', 'guest'] as const)
       test(`${carrier}: ${how} arrivals keep their places, also beside a busy owner at the same address`, async () => {
         const { route, visit, refusal } = await rig();
         for (let index = 0; index < DIRECT_UPGRADES_PER_PEER; index += 1) {
           const closed = await visit(HOME, carrier, how);
           // The kernel judged the credential and ended the session (its `4403` travels sealed, inside the session).
-          if (how === 'wrong-key' || how === 'revoked') {
+          if (how === 'wrong-key' || how === 'unknown-device') {
             expect(closed).toBeDefined();
             expect(refusal()).toBe('session 4403: unknown device credential');
           }

@@ -198,7 +198,7 @@ fingerprint"), holding no slot and naming nothing of this daemon's own identity 
 The client reads that as proof of a replaced daemon (§13, "A replaced daemon"). An upgrade is
 ADMITTED before any public-key work is done for it. At most 30 admitted upgrades a minute from one
 peer address (a refused upgrade spends none of them; a session that PROVED a device, a member or a linked machine hands its place back, and no
-upgrade is admitted from an address that proved 300 sessions in the minute, so only sockets still proving can pass that — an unproven, refused, revoked, guest or pairing session
+upgrade is admitted from an address that proved 300 sessions in the minute, so only sockets still proving can pass that — an unproven, refused, guest or pairing session
 keeps the place it spent) and at most 2 unproven sockets per remote
 address — the host's own loopback address is exempt, because every tab on it shares one — each answer
 `429`. At most 16 sockets may be unproven and 64 open in all; when either is full the OLDEST unproven
