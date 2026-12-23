@@ -89,6 +89,9 @@ export const wheelToEnd = async (tab: Page, options: { readonly patienceMs?: num
     position: async () => await position(tab),
     pause: async (ms: number) => await tab.waitForTimeout(ms),
   };
+  // Until a wheel has moved this page the first turn waits a second for it to answer at all; once one has, the wait is twice the longest answer seen
+  // (a page at its end, like a conversation, has nothing to give downwards and must not make every run pay a second).
+  const firstTurnMs = (): number => (slowest > 0 ? Math.min(FIRST_TURN_MS, Math.max(90, slowest * 2)) : FIRST_TURN_MS);
   /** Wheel one way over one spot until nothing moves; the distance it went. */
   const run = async (spot: { x: number; y: number }, step: number): Promise<number> => {
     await tab.mouse.move(spot.x, spot.y);
@@ -98,7 +101,7 @@ export const wheelToEnd = async (tab: Page, options: { readonly patienceMs?: num
       const sent = performance.now();
       await tab.mouse.wheel(0, step);
       // The first turn of a run waits for the page to answer at all (a slow page is not a page that does not scroll); the next ones follow it.
-      const now = await waitForMove(pageIo, at, turn === 0 ? FIRST_TURN_MS : 90);
+      const now = await waitForMove(pageIo, at, turn === 0 ? firstTurnMs() : 90);
       if (turn === 0 && now !== at) slowest = Math.max(slowest, Math.round(performance.now() - sent));
       still = now === at ? still + 1 : 0;
       at = now;

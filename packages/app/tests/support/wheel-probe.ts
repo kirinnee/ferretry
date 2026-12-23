@@ -11,6 +11,9 @@ export interface WheelIo {
   readonly now: () => number;
 }
 
+/** How long each way of the wheel gets before the other way is tried. */
+const FIRST_LOOK_MS = 200;
+
 /** The page's position once it has moved off `from`, or `from` itself after `limit` ms of looking every 40 ms. */
 export const waitForMove = async (
   io: Pick<WheelIo, 'position' | 'pause'>,
@@ -35,15 +38,17 @@ export const probeWheel = async (
   from: number,
   patience: number,
 ): Promise<{ readonly at: number; readonly tookMs: number | null }> => {
+  const sent = io.now();
   let at = from;
-  let tookMs: number | null = null;
+  // Both ways are tried after a short look each (a page at its end has nothing to give downwards and must not make the up wheel wait for the
+  // patience); only when neither has moved it does the probe go on looking for a late answer to either, up to the patience.
   for (const step of [120, -120]) {
     if (at !== from) break;
-    const sent = io.now();
     await io.wheel(step);
-    at = await waitForMove(io, from, patience);
-    if (at !== from) tookMs = Math.round(io.now() - sent);
+    at = await waitForMove(io, from, FIRST_LOOK_MS);
   }
+  if (at === from) at = await waitForMove(io, from, patience);
+  const tookMs = at === from ? null : Math.round(io.now() - sent);
   return { at, tookMs };
 };
 
