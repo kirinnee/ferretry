@@ -102,6 +102,12 @@ const statusOf = (failure: unknown): number | undefined => {
   return typeof status === 'number' ? status : undefined;
 };
 
+/** True when the daemon ANSWERED with a refusal (4xx): the write is known not to have happened. No answer or a 5xx is not known. */
+export const knownNotSent = (failure: unknown): boolean => {
+  const status = statusOf(failure);
+  return status !== undefined && status >= 400 && status < 500;
+};
+
 /**
  * A refusal or failure as ONE sentence for the card: the daemon's own words when it gave any, with who said no, never an
  * empty line and never a stack. A 403 is a refusal of this device, a 409 "already settled or changed", other statuses plain.
