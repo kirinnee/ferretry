@@ -10,7 +10,7 @@ import {
   CalendarClock,
   CircleAlert,
   CircleDashed,
-  CircleDot,
+  Circle,
   Cpu,
   File,
   FileArchive,
@@ -101,6 +101,11 @@ export const statusOf = (tab: PhoneTab): TabStatusKind =>
   tab.state === 'ended' ? 'ended' : (tab.status ?? (tab.inUse === true ? 'working' : 'idle'));
 
 /** A running activity is the shared spinner (its own turning arc, quiet under reduced motion), never a hand-turned icon. */
+/** A SOLID dot, the shape every "unread" mark has: the ring of `CircleDot` read as an empty circle at 12 px. */
+const NewDot: Icon = ({ size, className }) => (
+  <Circle aria-hidden="true" className={`${className ?? ''} fill-current`} {...(size === undefined ? {} : { size })} />
+);
+
 const Working: Icon = ({ size, className }) => (
   <Spinner {...(size === undefined ? {} : { size })} {...(className === undefined ? {} : { className })} />
 );
@@ -110,8 +115,8 @@ const STATUS: Readonly<
 > = {
   working: { Mark: Working, word: 'Working', tone: 'text-accent' },
   'needs-you': { Mark: CircleAlert, word: 'Needs you', tone: 'text-warn' },
-  // A page a ferret opened and nobody has looked at: a dot in the accent colour, and the words say who opened it.
-  new: { Mark: CircleDot, word: 'New: a ferret opened this page', tone: 'text-accent' },
+  // A page a ferret opened and nobody has looked at: a solid dot in the accent colour (every other mark is a line shape), and the words say who opened it.
+  new: { Mark: NewDot, word: 'New: a ferret opened this page', tone: 'text-accent' },
   error: { Mark: TriangleAlert, word: 'Error', tone: 'text-err' },
   ended: { Mark: CircleDashed, word: 'Ended', tone: 'text-muted' },
   // A pencil, not the spinner: nothing is running, a person's text is waiting for Save.
