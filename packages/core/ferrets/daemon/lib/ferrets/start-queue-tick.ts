@@ -25,6 +25,16 @@ export const LEAD_ENDED_GRACE_MS = 15_000;
 /** How long a lead that went down may be gone before its waiting helpers are cancelled (a reboot's auto-resume is minutes). */
 export const LEAD_DOWN_GRACE_MS = 10 * 60_000;
 
+/**
+ * When ONLY the machine's CPU holds starts (`MachineHold.cpuOnly`: load average or CPU stall, with memory, disk, the daemon's own
+ * memory and loop, the memory stall and the IO stall all open), a start that has waited this long goes anyway: the other
+ * projects on the machine may keep it busy for hours, and a helper that never starts is worse than one that starts late.
+ * Counted from the queue file's `since`, so a restart does not reset it.
+ */
+export const CPU_ONLY_AFTER_MS = 5 * 60_000;
+/** After such a start the next one waits this long, so a busy machine gets one helper at a time (and a restart is no burst). */
+export const CPU_ONLY_EVERY_MS = 2 * 60_000;
+
 /** What the tick stands on, each through its one owner. */
 export interface StartQueueTickPorts {
   readonly line: StartLine;
@@ -74,6 +84,8 @@ export function cancelledNotice(name: string, left: LeftLine, nowMs: number): st
  */
 export class StartQueueTick {
   private rebuilt = false;
+  /** When the last start through a CPU-only hold went (this daemon process; a restart forgets it and the first look rebuilds, so there is no burst). */
+  private lastCpuOnlyAt: number | undefined;
   /** When each lead was first seen not up (a lead that is up again is forgotten). */
   private readonly notUpSince = new Map<FerretId, number>();
 
@@ -90,11 +102,15 @@ export class StartQueueTick {
     await this.stopOrphans(signal);
     if (signal.aborted) return;
     const hold = this.ports.hold();
-    if (hold === undefined || hold.holdStarts) return;
+    if (hold === undefined) return;
     const next = this.ports.line
       .entries()
       .find(each => each.parent === undefined || this.ports.leadState(each.parent) === 'alive');
     if (next === undefined) return;
+    if (hold.holdStarts) {
+      if (!this.cpuOnlyMayStart(hold, next.since)) return;
+      this.lastCpuOnlyAt = this.ports.nowMs();
+    }
     const done = await this.ports.release(next.id).catch((): undefined => {
       this.ports.log.warn('a waiting start could not be released', { ferret: next.id });
       return undefined;
@@ -106,6 +122,15 @@ export class StartQueueTick {
       ? startedNotice(name, done.left, this.ports.nowMs())
       : failedNotice(name, done.left, this.ports.nowMs(), done.result.error.reason);
     await this.ports.tell(lead, next.id, text).catch(() => undefined);
+  }
+
+  /** Whether a start held ONLY by the CPU has waited long enough, and the last one through that hold went long enough ago. */
+  private cpuOnlyMayStart(hold: MachineHold, since: string): boolean {
+    if (hold.cpuOnly !== true) return false;
+    const now = this.ports.nowMs();
+    const waitedSince = Date.parse(since);
+    if (!Number.isFinite(waitedSince) || now - waitedSince < CPU_ONLY_AFTER_MS) return false;
+    return this.lastCpuOnlyAt === undefined || now - this.lastCpuOnlyAt >= CPU_ONLY_EVERY_MS;
   }
 
   /** The waiting helpers of a lead that is not up are cancelled once its end has stood long enough for what it was. */
