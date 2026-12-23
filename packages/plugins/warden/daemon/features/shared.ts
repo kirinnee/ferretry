@@ -139,7 +139,13 @@ export function createWardenShared(host: WardenHost) {
   const nowMs = (): number => kernel.clock.nowMs();
   const turns = new TurnOrdinals();
   const entries = new NoticeEntries();
-  const agenda = new AsksWardenAgenda(asks, entries);
+  // A board that cannot be read is said once per ferret and reason, not every sweep: the sweep reads the whole fleet.
+  const unreadableBoards = new Map<string, string>();
+  const agenda = new AsksWardenAgenda(asks, entries, (ferret, reason) => {
+    if (unreadableBoards.get(ferret) === reason) return;
+    unreadableBoards.set(ferret, reason);
+    kernel.log.warn('warden: agenda board unreadable', { ferret, reason });
+  });
   const machineNotices = agenda.machineNotices(new StateListedNotices(kernel.state));
   const machineReadingNotice = new MachineReadingNotice(machineNotices);
   const nowIso = (): string => new Date(kernel.clock.nowMs()).toISOString();
