@@ -9,6 +9,7 @@
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { startOnFreePort } from '../../../../core/kernel/testing/free-port.ts';
 import { testDaemon } from '../../../../core/kernel/testing/test-daemon.ts';
 
 const ROOT = path.resolve(import.meta.dir, '../../../../..');
@@ -16,9 +17,21 @@ const FAKE_CLAUDE = path.join(ROOT, 'packages/plugins/logins/tests/support/fake-
 /** Loaded before `fyd`: even a mistakenly enabled hosted relay cannot dial outside this machine. */
 const LOOPBACK_ONLY = path.join(ROOT, 'packages/plugins/relocate/tests/support/loopback-only.ts');
 
-/** The first free port of the range reserved for test daemons. */
+const FIRST_TEST_PORT = 7480;
+const TEST_PORTS = 20;
+
+/**
+ * A free port of the range reserved for test daemons, found by walking it from a RANDOM start.
+ *
+ * It is only a guess about the next bind: the port is released here and the daemon binds it seconds later, so another test
+ * process on the same machine (another lane, another train) can take it in between. `startFreshDaemon` therefore repeats the
+ * start on a fresh pick when the daemon dies on a taken port. The random start is what keeps two such processes from walking the
+ * same ports in the same order: a lowest-first walk sent every clash to the same few ports (7481, 7483).
+ */
 async function claimPort(): Promise<number> {
-  for (let candidate = 7480; candidate <= 7499; candidate++) {
+  const start = Math.floor(Math.random() * TEST_PORTS);
+  for (let step = 0; step < TEST_PORTS; step++) {
+    const candidate = FIRST_TEST_PORT + ((start + step) % TEST_PORTS);
     try {
       const probe = Bun.serve({ hostname: '127.0.0.1', port: candidate, fetch: () => new Response('') });
       await probe.stop(true);
@@ -58,6 +71,8 @@ export interface FreshDaemonOptions {
    * place the daemon trusts a client from (`bindProgram`). The built-in agent is launched through that client (`fy acp`).
    */
   readonly clientBesideDaemon?: string;
+  /** Where a port comes from; a test swaps it to hand out a port that is taken, to prove the start is repeated on a fresh one. */
+  readonly pick?: () => Promise<number> | number;
 }
 
 async function run(program: string, args: readonly string[], cwd: string): Promise<void> {
@@ -65,7 +80,15 @@ async function run(program: string, args: readonly string[], cwd: string): Promi
   if ((await child.exited) !== 0) throw new Error(`${program} ${args.join(' ')} failed`);
 }
 
+/**
+ * Starts the daemon on a port of the test range. A start whose daemon dies on a taken port ("Is port N in use?") leaves
+ * nothing behind (no home, no child) and is repeated on a fresh port, at most five tries in all.
+ */
 export async function startFreshDaemon(options: FreshDaemonOptions = {}): Promise<FreshDaemon> {
+  return await startOnFreePort(port => startOnPort(options, port), { pick: options.pick ?? claimPort });
+}
+
+async function startOnPort(options: FreshDaemonOptions, port: number): Promise<FreshDaemon> {
   const root = await mkdtemp(path.join(tmpdir(), 'fy-fresh-'));
   const home = path.join(root, 'fy-home');
   const userHome = path.join(root, 'user-home');
@@ -116,7 +139,6 @@ export async function startFreshDaemon(options: FreshDaemonOptions = {}): Promis
     );
   }
 
-  const port = await claimPort();
   const url = `http://127.0.0.1:${port}`;
   let logs = '';
   // Offline, and gone when this test process is, even if it is killed before its teardown.
