@@ -17,7 +17,7 @@ const RA = Number(process.env.UT_RA ?? 10);
 const RB = Number(process.env.UT_RB ?? 10);
 const WAIT = Number(process.env.UT_WAIT ?? 40);
 const ccBin = process.env.UT_CC_BIN ?? '/home/kirin/updtest/cc/node_modules/.bin/claude';
-const SESSIONS = join(HOME, 'state', 'sessions');
+const SESSIONS = join(HOME, 'state', 'ferrets', 'sessions');
 const P = (line: string): void => { appendFileSync(join(U, 'progress.txt'), `${new Date().toISOString().slice(11, 23)} ${line}\n`); };
 
 interface Seen { at: number; mark: string; tools: number }
@@ -79,7 +79,8 @@ console.log(`runtime used: ${rtName}`);
 const sessionIds = (): string[] => (existsSync(SESSIONS) ? readdirSync(SESSIONS) : []);
 const ledger = (id: string): string[] => { const d = join(SESSIONS, id, 'effects'); return existsSync(d) ? readdirSync(d) : []; };
 const ledgerText = (id: string): string => ledger(id).map(f => { try { return readFileSync(join(SESSIONS, id, 'effects', f), 'utf8'); } catch { return ''; } }).join('\n');
-const running = (id: string): boolean => { try { return readFileSync(join(SESSIONS, id, 'events.jsonl'), 'utf8').includes('session.running'); } catch { return false; } };
+// recorded WORKING with its pane handle (state/ferrets/<id>/ferret.json), the one launch of a new conversation
+const running = (id: string): boolean => { try { const j = JSON.parse(readFileSync(join(HOME, 'state', 'ferrets', id, 'ferret.json'), 'utf8')) as { state?: string; handle?: string; launchCount?: number }; return j.state === 'working' && typeof j.handle === 'string' && j.launchCount === 1; } catch { return false; } };
 const logLines = (since: number): string[] => { try { return readFileSync(up.log, 'utf8').split('\n').filter(l => /first task|first-task|recover/i.test(l)).slice(-4).map(l => l.slice(0, 220)); } catch { return []; } };
 
 interface Round { mode: string; n: number; killedAt: string; beforeKill: number; afterRestart: number; total: number; note: string; id: string }
@@ -100,7 +101,7 @@ const doRound = async (mode: 'A' | 'B', n: number): Promise<void> => {
     if (id === '') { id = sessionIds().find(s => !before.has(s)) ?? ''; if (id === '') { await sleep(3); continue; } }
     const led = ledger(id);
     if (mode === 'A' && running(id) && led.length === 0) { killedAt = `running, effects folder absent (${Date.now() - t0} ms after the request)`; break; }
-    if (mode === 'B' && led.length > 0 && /settled/.test(ledgerText(id))) { killedAt = `ledger settled (${Date.now() - t0} ms after the request)`; break; }
+    if (mode === 'B' && led.length > 0 && /"phase":"settled"/.test(ledgerText(id))) { killedAt = `ledger settled (${Date.now() - t0} ms after the request)`; break; }
     await sleep(3);
   }
   if (killedAt === 'never') { rounds.push({ mode, n, killedAt, beforeKill: 0, afterRestart: 0, total: 0, note: 'NEVER REACHED THE KILL POINT', id }); return; }
