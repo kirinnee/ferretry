@@ -102,5 +102,6 @@ fi
 # ---- signal working/waiting only: help (ends an auto ferret) and done (ends every ferret) are in ending.sh, one ferret each ----
 row CHANGES 'fy signal working'
 row CHANGES 'fy signal waiting'
+[ "$ROLE" = helper ] && row CHANGES 'fy signal done "x"'
 printf 'DONE\n' >>"$TXT"
 : >"$OUT/$ROLE.finished"
