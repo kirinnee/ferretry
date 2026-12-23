@@ -73,6 +73,12 @@ export async function writeConfigFile(
   return ConfigFilePutResultSchema.parse(await client.call('PUT /v1/config/file', { body: { path, text, etag } }));
 }
 
+/** Removes one file at the version just read; the daemon refuses one that moved since, and a removal that loosens is held. */
+export async function removeConfigFile(client: RuntimesClient, path: string): Promise<ConfigFilePutResult> {
+  const { etag } = await readConfigFile(client, path);
+  return ConfigFilePutResultSchema.parse(await client.call('DELETE /v1/config/file', { query: { path, etag } }));
+}
+
 /** What an error says, as one sentence — or that the machine did not answer. */
 export const reasonOf = (cause: unknown): string => {
   const message = cause instanceof Error ? cause.message.trim() : '';

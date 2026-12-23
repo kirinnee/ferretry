@@ -1,0 +1,271 @@
+/**
+ * Settings and Hooks under "Built from" (Profiles): what a person types there is SAVED, in the file of the tool's own plugin.
+ * Runtimes may not write that file through a change, so the page writes it through the kernel's config routes; the first
+ * case is the fault this suite exists for (Save answered "nothing was changed"). NO REAL CREDENTIAL APPEARS HERE.
+ */
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { ConfigFileEditor } from '../../../../../../app/features/fleet/profiles/config-file-editor.tsx';
+import { ProfilesTab } from '../../../../../../app/features/fleet/profiles/profiles-tab.tsx';
+import type { RuntimesClient } from '../../../../../../app/lib/client.ts';
+import { ComponentCatalogSchema } from '../../../../../../contract/index.ts';
+import type { Mounted } from '../../../../support/dom.ts';
+import { component, componentCatalog, studioCatalog } from '../components/catalog-fixture.ts';
+import {
+  choose,
+  click,
+  type Machine,
+  machineClient,
+  mountSettled,
+  scriptedMachine,
+  stagedChanges,
+  TAB_PATH,
+  tabProps,
+  text,
+  type,
+} from '../components/view-support.tsx';
+
+const GET = 'GET /v1/config/file';
+const PUT = 'PUT /v1/config/file';
+const DELETE = 'DELETE /v1/config/file';
+const HOOKS = 'hooks:\n  SessionStart: []\n';
+
+interface Files {
+  readonly client: RuntimesClient;
+  readonly asked: { route: string; body?: unknown; query?: unknown }[];
+}
+
+/** The machine with its config files: one that is not there reads empty, as the kernel answers it. */
+const withFiles = (
+  machine: Machine,
+  script: { put?: unknown; remove?: unknown; texts?: Record<string, string> } = {},
+): Files => {
+  const asked: Files['asked'] = [];
+  const base = machineClient(machine);
+  return {
+    asked,
+    client: {
+      ...base,
+      call: async <Answer,>(
+        route: string,
+        init?: { readonly query?: Readonly<Record<string, string>>; readonly body?: unknown },
+      ) => {
+        if (route !== GET && route !== PUT && route !== DELETE) return await base.call<Answer>(route, init);
+        asked.push({ route, body: init?.body, query: init?.query });
+        const path = String(init?.query?.path ?? (init?.body as { path?: string } | undefined)?.path);
+        const held = script.texts?.[path];
+        const answer =
+          route === GET
+            ? { path, exists: held !== undefined, text: held ?? '', etag: held === undefined ? 'absent' : 'e1' }
+            : route === PUT
+              ? (script.put ?? { path, etag: 'e2', outcome: 'applied' })
+              : (script.remove ?? { path, etag: 'absent', outcome: 'applied' });
+        if (answer instanceof Error) throw answer;
+        return answer as Answer;
+      },
+    },
+  };
+};
+
+const guard = (overrides = {}) =>
+  component({
+    reference: 'hooks/guard',
+    kind: 'hooks',
+    name: 'guard',
+    harness: 'claude-code',
+    scope: 'claude-code',
+    detail: { kind: 'hooks' },
+    usedBy: { profiles: [], runtimes: [] },
+    ...overrides,
+  });
+
+const withHooks = (...items: ReturnType<typeof component>[]) =>
+  studioCatalog({
+    components: ComponentCatalogSchema.parse({
+      format: 'present',
+      kinds: componentCatalog().kinds.map(group => (group.kind === 'hooks' ? { ...group, components: items } : group)),
+    }),
+  });
+
+let mounted: Mounted | undefined;
+beforeEach(() => window.history.replaceState(null, '', TAB_PATH));
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = undefined;
+  window.history.replaceState(null, '', '/');
+});
+
+const open = async (machine: Machine, files: Files, editable = true): Promise<HTMLElement> => {
+  mounted = await mountSettled(
+    <ProfilesTab
+      {...tabProps(machine, {
+        client: files.client,
+        ...(editable ? { renderFileEditor: editor => <ConfigFileEditor client={files.client} {...editor} /> } : {}),
+      })}
+    />,
+  );
+  return mounted.container;
+};
+
+const sent = (files: Files, route: string) => files.asked.filter(call => call.route === route);
+
+const writeNew = async (root: HTMLElement, name: string, body?: string) => {
+  await click(root, '[data-built-from="hooks"]');
+  await click(root, '[data-component-new="hooks"]');
+  await type(root, '[data-component-field="name"]', name);
+  await click(root, '[data-component-write]');
+  if (body !== undefined) await type(document, '[data-config-editor-text]', body);
+};
+
+describe('a tool’s own settings and hooks are saved in their own file', () => {
+  it('New hooks: the text a person types is written to the tool’s file, never staged as a change that is refused', async () => {
+    const machine = scriptedMachine({ catalog: withHooks() });
+    const files = withFiles(machine);
+    const root = await open(machine, files);
+    await writeNew(root, 'my-hooks', HOOKS);
+    machine.catalog = withHooks(guard({ reference: 'hooks/my-hooks', name: 'my-hooks' }));
+    await click(document, '[data-config-submit]');
+    expect(sent(files, PUT).map(call => call.body)).toEqual([
+      { path: 'claude-code/hooks/my-hooks.yaml', text: HOOKS, etag: 'absent' },
+    ]);
+    expect(stagedChanges(machine)).toEqual([]);
+    expect(text(document, '[data-config-save="applied"]')).toContain('In effect');
+    await click(document, '[data-config-cancel]');
+    expect(text(root, '[data-components-saved]')).toBe('Saved. Add it to a profile to use it.');
+    expect(text(root, 'h3')).toBe('my-hooks');
+  });
+
+  it('New settings for Codex go to Codex’s own folder, and the new file starts with text that is valid as it is', async () => {
+    const machine = scriptedMachine();
+    const files = withFiles(machine);
+    const root = await open(machine, files);
+    await click(root, '[data-built-from="settings"]');
+    await click(root, '[data-component-new="settings"]');
+    await type(root, '[data-component-field="name"]', 'fast');
+    await choose(root, '[data-component-field="harness"]', 'Codex');
+    await click(root, '[data-component-write]');
+    expect((document.querySelector('[data-config-editor-text]') as HTMLTextAreaElement).value).toContain(
+      'settings: {}',
+    );
+    await click(document, '[data-config-submit]');
+    expect(sent(files, PUT)[0]?.body).toMatchObject({ path: 'codex/settings/fast.yaml', etag: 'absent' });
+  });
+
+  it('a name that cannot be a file, or is taken, is said before anything is written', async () => {
+    const machine = scriptedMachine({ catalog: withHooks(guard()) });
+    const root = await open(machine, withFiles(machine));
+    await click(root, '[data-built-from="hooks"]');
+    await click(root, '[data-component-new="hooks"]');
+    for (const [name, words] of [
+      ['my hooks', 'Use letters and numbers, with single dashes between words.'],
+      ['guard', 'You already have one called guard.'],
+    ] as const) {
+      await type(root, '[data-component-field="name"]', name);
+      expect(text(root, '[data-component-problem]')).toBe(words);
+      expect(root.querySelector('[data-component-write]')?.hasAttribute('disabled')).toBe(true);
+    }
+  });
+
+  it('a save that is held says so, and closing without a save changes nothing', async () => {
+    const machine = scriptedMachine({ catalog: withHooks() });
+    const files = withFiles(machine, {
+      put: {
+        path: 'x',
+        etag: 'e2',
+        outcome: 'pending',
+        pending: { path: 'x', etag: 'e2', changes: ['it adds a hook'] },
+      },
+    });
+    const root = await open(machine, files);
+    await writeNew(root, 'my-hooks');
+    await click(document, '[data-config-cancel]');
+    expect(sent(files, PUT)).toEqual([]);
+    expect(text(root, 'h3')).toBe('New hooks');
+    await click(root, '[data-component-write]');
+    await click(document, '[data-config-submit]');
+    await click(document, '[data-config-cancel]');
+    expect(text(root, '[data-components-saved]')).toBe('Saved. It waits for your confirmation before it is in effect.');
+    expect(root.querySelector('[data-components-page="list"]')).not.toBeNull();
+  });
+
+  it('Edit opens the item’s own file with what it says now, and saves it against that version', async () => {
+    const machine = scriptedMachine({ catalog: withHooks(guard()) });
+    const files = withFiles(machine, { texts: { 'claude-code/hooks/guard.yaml': HOOKS } });
+    const root = await open(machine, files);
+    await click(root, '[data-built-from="hooks"]');
+    await click(root, '[data-component-row="hooks/guard"]');
+    await click(root, '[data-component-edit]');
+    expect((document.querySelector('[data-config-editor-text]') as HTMLTextAreaElement).value).toBe(HOOKS);
+    await click(document, '[data-config-submit]');
+    await click(document, '[data-config-cancel]');
+    expect(sent(files, PUT)[0]?.body).toEqual({ path: 'claude-code/hooks/guard.yaml', text: HOOKS, etag: 'e1' });
+    expect(text(root, '[data-components-saved]')).toBe('Saved. New sessions use the new version.');
+  });
+
+  it('Delete removes the file at the version just read; a refusal is said and nothing is gone', async () => {
+    const machine = scriptedMachine({ catalog: withHooks(guard()) });
+    const script: { remove?: unknown; texts: Record<string, string> } = {
+      remove: new Error('It changed since.'),
+      texts: { 'claude-code/hooks/guard.yaml': HOOKS },
+    };
+    const files = withFiles(machine, script);
+    const root = await open(machine, files);
+    await click(root, '[data-built-from="hooks"]');
+    await click(root, '[data-component-row="hooks/guard"]');
+    await click(root, '[data-component-delete]');
+    await click(root, '[data-component-delete-confirm]');
+    expect(text(root, '[data-component-delete-refused]')).toBe('Nothing was deleted. It changed since.');
+    script.remove = undefined;
+    await click(root, '[data-component-delete-confirm]');
+    expect(sent(files, DELETE).at(-1)?.query).toEqual({ path: 'claude-code/hooks/guard.yaml', etag: 'e1' });
+    expect(text(root, '[data-components-saved]')).toBe('Deleted guard.');
+    expect(stagedChanges(machine)).toEqual([]);
+  });
+
+  it('a delete that is held says that the item stays in effect until it is confirmed', async () => {
+    const path = 'claude-code/hooks/guard.yaml';
+    const machine = scriptedMachine({ catalog: withHooks(guard()) });
+    const files = withFiles(machine, {
+      texts: { [path]: HOOKS },
+      remove: { path, etag: 'e3', outcome: 'pending', pending: { path, etag: 'e3', changes: ['it drops a hook'] } },
+    });
+    const root = await open(machine, files);
+    await click(root, '[data-built-from="hooks"]');
+    await click(root, '[data-component-row="hooks/guard"]');
+    await click(root, '[data-component-delete]');
+    await click(root, '[data-component-delete-confirm]');
+    expect(text(root, '[data-components-saved]')).toBe(
+      'The delete waits for your confirmation. Until then the item stays in effect.',
+    );
+  });
+
+  it('an item a profile names is not deleted: the page names the profile to open', async () => {
+    const base = withHooks(guard({ usedBy: { profiles: ['Default'], runtimes: [] } }));
+    const [first, ...rest] = base.profiles.profiles;
+    if (first === undefined) throw new Error('the fixture has a profile');
+    const machine = scriptedMachine({
+      catalog: {
+        ...base,
+        profiles: { ...base.profiles, profiles: [{ ...first, layers: [...first.layers, 'hooks/guard'] }, ...rest] },
+      },
+    });
+    const files = withFiles(machine);
+    const root = await open(machine, files);
+    await click(root, '[data-built-from="hooks"]');
+    await click(root, '[data-component-row="hooks/guard"]');
+    await click(root, '[data-component-delete]');
+    expect(text(root, '[data-catalog-note="delete"]')).toContain('is in use, so it can’t be deleted');
+    expect(text(root, '[data-catalog-note="delete"]')).toContain(first.name);
+    await click(root, '[data-component-keep]');
+    expect(sent(files, DELETE)).toEqual([]);
+  });
+
+  it('where no file editor is drawn, no form is offered that could not save', async () => {
+    const machine = scriptedMachine({ catalog: withHooks(guard()) });
+    const root = await open(machine, withFiles(machine), false);
+    await click(root, '[data-built-from="hooks"]');
+    expect(root.querySelector('[data-component-new]')).toBeNull();
+    await click(root, '[data-component-row="hooks/guard"]');
+    expect(root.querySelector('[data-component-edit]')).toBeNull();
+    expect(root.querySelector('[data-component-delete]')).toBeNull();
+  });
+});

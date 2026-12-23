@@ -134,6 +134,8 @@ export function ConfigFileEditor({
   path,
   onClose,
   onChanged,
+  title = 'Edit as YAML',
+  starter = '',
 }: FileEditorProps & { readonly client: LiveRuntimesClient }) {
   const headingId = useId();
   const editorId = useId();
@@ -153,7 +155,7 @@ export function ConfigFileEditor({
       file => {
         if (!current) return;
         setLoad({ status: 'ready', file });
-        setDraft(file.text);
+        setDraft(file.exists ? file.text : starter);
         setEtag(file.etag);
         setSave({ status: 'idle' });
       },
@@ -191,7 +193,7 @@ export function ConfigFileEditor({
       result => {
         setEtag(result.etag);
         setSave(savedState(result));
-        onChanged();
+        onChanged(result.outcome === 'pending' ? 'held' : 'applied');
       },
       (cause: unknown) => setSave(refusedState(cause)),
     );
@@ -206,7 +208,7 @@ export function ConfigFileEditor({
       }
       setConfirm(IDLE);
       setSave({ status: 'applied' });
-      onChanged();
+      onChanged('applied');
     });
   };
 
@@ -229,7 +231,7 @@ export function ConfigFileEditor({
         <div className="mx-auto flex w-full max-w-3xl min-w-0 flex-col gap-1">
           <h2 id={headingId} className="m-0 flex items-center gap-2 font-display text-title font-semibold text-fg">
             <FileCode2 size={16} aria-hidden="true" className="shrink-0 text-accent" />
-            Edit as YAML
+            {title}
           </h2>
           <PanelPath
             value={load.status === 'ready' ? (load.file.absolutePath ?? path) : path}
