@@ -22,47 +22,62 @@ const MAX_PX = 1_900;
 const TALL = 2_400;
 const SCALE = { 390: 1, 1280: 1.5 } as const;
 
+/** The section as it is on the page, cut at 1,900 px, to `<dir>/<name>.png` (only when a directory was asked for). */
+const picture = async (page: Page, name: string, scale: number) => {
+  if (dir === undefined) return;
+  const rect = await page.locator(SECTION).evaluate(el => {
+    const box = el.getBoundingClientRect();
+    return { x: box.left + window.scrollX, y: box.top + window.scrollY, width: box.width, height: box.height };
+  });
+  const clip = { ...rect, width: Math.min(rect.width, MAX_PX / scale), height: Math.min(rect.height, MAX_PX / scale) };
+  await page.screenshot({ path: `${dir}/${name}.png`, clip, fullPage: true });
+};
+
 const sideways = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+const openTree = async (page: Page) => {
+  await page.getByRole('radio', { name: 'Pack' }).click();
+  await page.waitForSelector(SECTION);
+  await settled(page);
+  expect(await page.locator('[data-pack-tree]').count()).toBe(0); // closed: nothing is mounted
+  await page.locator(`${SECTION} [data-fold-toggle]`).click();
+  await page.waitForSelector('[data-command-tree]');
+  await settled(page);
+  expect(await sideways(page)).toBe(0);
+};
 
 for (const width of [390, 1280] as const)
   describe(`Command tree over the pack (${width})`, () => {
     const scale = SCALE[width];
     for (const look of LOOKS)
-      it(`closed reads nothing, open draws the tree and the line over it (${look.name})`, () =>
+      it(`closed reads nothing, open draws the tree (${look.name})`, () =>
         scene.open(
           { width, scheme: look.scheme, height: TALL },
           async (page, run) => {
             await run.goto(`/?${look.query}`);
             await page.waitForSelector('[data-fold="timeline"]');
-            await page.getByRole('radio', { name: 'Pack' }).click();
-            await page.waitForSelector(SECTION);
-            await settled(page);
-            expect(await page.locator('[data-pack-tree]').count()).toBe(0);
-            await page.locator(`${SECTION} [data-fold-toggle]`).click();
-            await page.waitForSelector('[data-command-tree]');
-            await settled(page);
-            expect(await sideways(page)).toBe(0);
-            expect(await page.locator('[data-pack-tree-missing]').textContent()).toBe('2 ferrets have no readings.');
-            if (dir !== undefined) {
-              const rect = await page.locator(SECTION).evaluate(el => {
-                const box = el.getBoundingClientRect();
-                return {
-                  x: box.left + window.scrollX,
-                  y: box.top + window.scrollY,
-                  width: box.width,
-                  height: box.height,
-                };
-              });
-              const clip = {
-                ...rect,
-                width: Math.min(rect.width, MAX_PX / scale),
-                height: Math.min(rect.height, MAX_PX / scale),
-              };
-              await page.screenshot({ path: `${dir}/${width}-${look.name}-open.png`, clip, fullPage: true });
-            }
+            await openTree(page);
+            expect(await page.locator('[data-pack-tree-missing]').count()).toBe(0); // everything was read: no line over the tree
+            await picture(page, `${width}-${look.name}-open`, scale);
             expect(run.errors).toEqual([]);
           },
           { context: { deviceScaleFactor: scale } },
         ));
   });
+
+describe('Command tree over the pack, with ferrets that have no readings', () => {
+  it('says so in one line over the tree', () =>
+    scene.open(
+      { width: 1_280, scheme: 'light', height: TALL },
+      async (page, run) => {
+        await run.goto('/?theme=studio-light&packtree=missing');
+        await page.waitForSelector('[data-fold="timeline"]');
+        await openTree(page);
+        expect(await page.locator('[data-pack-tree-missing]').textContent()).toBe('2 ferrets have no readings.');
+        await picture(page, '1280-studio-light-missing', SCALE[1_280]);
+        expect(run.errors).toEqual([]);
+      },
+      { context: { deviceScaleFactor: SCALE[1_280] } },
+    ));
+});
