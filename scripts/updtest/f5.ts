@@ -81,10 +81,8 @@ const snap = async (fyv: (a: string[], i?: string) => ReturnType<typeof fy>): Pr
   const fj = fl.json as unknown; const list = (Array.isArray(fj) ? fj : ((fj as { ferrets?: unknown[] } | undefined)?.ferrets ?? [])) as { id: string; state?: string; name?: string }[];
   s['ferrets'] = `${list.length}: ${list.map(f => `${f.name ?? f.id.slice(-6)}=${f.state ?? '?'}`).sort().join(' ')}`;
   for (const f of list) {
-    const dir = join(HOME, 'state', 'claude-code', 'agent-homes', f.id, 'projects');
-    let users = 0;
-    try { for (const proj of readdirSync(dir)) for (const t of readdirSync(join(dir, proj))) if (t.endsWith('.jsonl')) users += readFileSync(join(dir, proj, t), 'utf8').split('\n').filter(l => l.includes('"type":"user"')).length; } catch { /* none */ }
-    s[`chat:${f.name ?? f.id.slice(-6)}`] = `${users} user lines in its Claude transcript`;
+    const tr = fyv(["transcript", f.id, "--json", "--limit", "500"]).out;
+    s[`chat:${f.name ?? f.id.slice(-6)}`] = `transcript has first prompt: ${/hi-[12] hello|hi-after|F5-BUSY/.test(tr)}; second message: ${tr.includes("second message to")}; replies OK-F5: ${(tr.match(/OK-F5/g) ?? []).length}`;
   }
   const sec = fyv(['secret', 'ls']); s['secrets'] = show(sec).replace(/\s+/g, ' ').slice(0, 160);
   const les = fyv(['lesson', 'global']); s['lessons'] = show(les).slice(0, 140);
