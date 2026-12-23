@@ -1204,6 +1204,60 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
             stopped,
             'the ferret on the built-in agent was stopped past the hard limit (4481: counted, not $0.00)',
           );
+          // 4466: what the stopped ferret's page, a refused start and the owner's notice say (the browser's zone: --tz)
+          if (stopped) {
+            const zone = process.argv.includes('--tz')
+              ? process.argv[process.argv.indexOf('--tz') + 1]
+              : 'America/Los_Angeles';
+            for (const p of both) await openChat(rig, p, m, 'Own Agent');
+            await sleep(6000);
+            const text = await bodyText(desk);
+            const chip = /Stopped by [^.·]{0,60}/u.exec(text)?.[0] ?? '(no "Stopped by" chip)';
+            const panel =
+              /[^.]{0,40}hit its (daily|weekly) spend limit[^]{0,260}?(Held until[^.]*\.|Held[^.]*\.|\.\s)/u.exec(
+                text,
+              )?.[0] ?? '(no spend-limit panel)';
+            api.seen(
+              `zone ${zone}: chip: "${chip}" | panel: "${flat(panel).slice(0, 300)}" | ISO time on the page: ${/\d{4}-\d{2}-\d{2}T\d{2}:/u.test(text)}`,
+            );
+            rig.log(`stopped page text: ${text.slice(0, 1200)}`);
+            await dump(rig, desk, 'own agent stopped by budget');
+            await shotBoth(rig, api, both, 'S10C-stopped');
+            const refused = await rig.fy(m, [
+              'new',
+              '--runtime',
+              'own-agent',
+              '--cwd',
+              m.project,
+              '--name',
+              'Refused Start',
+              'hi',
+            ]);
+            api.seen(`a start while held: exit ${refused.code}: ${flat(refused.out + refused.err).slice(0, 360)}`);
+            await desk.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`, {
+              waitUntil: 'domcontentloaded',
+            });
+            await sleep(4000);
+            const ag = await bodyText(desk);
+            const notice =
+              /[^.]{0,80}(budget|spend limit)[^.]{0,200}\.[^.]{0,200}\./iu.exec(ag)?.[0] ??
+              '(no budget notice in the agenda)';
+            api.seen(`the owner's notice in the agenda: ${flat(notice).slice(0, 360)}`);
+            const raise = await rig.fy(m, ['login', 'budget', 'walk', '--clear']);
+            const st = await rig.api(m, 'GET', '/v1/config/status');
+            for (const held of (JSON.parse(st.text) as { pending?: { path: string; etag: string }[] }).pending ?? [])
+              await rig.api(m, 'POST', '/v1/config/confirm', { path: held.path, etag: held.etag });
+            rig.log(`budget cleared: exit ${raise.code}`);
+            await sleep(8000);
+            await openChat(rig, desk, m, 'Own Agent');
+            await sleep(5000);
+            const after = await bodyText(desk);
+            const held = /Held until|Held by|held/u.test(after);
+            api.seen(
+              `after the limit was raised the page says 'Held': ${held}; panel text now: ${(/[^.]{0,40}spend limit[^.]*\./u.exec(after)?.[0] ?? '(none)').slice(0, 200)}`,
+            );
+            api.picture(await rig.shot(desk, 'S10C-after-raise'));
+          }
           const spent = /"spent[A-Za-z]*":\s*([0-9.]+)/u.exec(meter.text)?.[1];
           api.seen(
             `the meter's spent figure: ${spent ?? '(not found)'}; budgets text: ${flat(meter.text).slice(0, 260)}`,

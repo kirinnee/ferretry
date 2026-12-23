@@ -662,7 +662,7 @@ export async function startRig(options: RigOptions): Promise<Rig> {
       });
       const env: Record<string, string> = {
         // the stand-in `claude` first; then the ordinary tools (tmux, sh, bun)
-        PATH: `${shimDir}:${build === 'preview' ? '' : `${paneBin}:`}${runBin}:${dirname(process.execPath)}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+        PATH: `${shimDir}:${build === 'preview' || process.argv.includes('--no-pane-bin') ? '' : `${paneBin}:`}${runBin}:${dirname(process.execPath)}:${process.env.PATH ?? '/usr/bin:/bin'}`,
         HOME: join(parent, 'user-home'),
         FY_HOME: home,
         // the preview build boots only on port 7457 with its marker (docs/grants.md: Test builds ask no passkey)
