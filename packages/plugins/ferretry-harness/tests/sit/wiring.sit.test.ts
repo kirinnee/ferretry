@@ -103,7 +103,7 @@ class Runner {
         },
         log: () => undefined,
       },
-      { mode, home, vars: { FY_AGENT_MODE: mode, FY_AGENT_HOME: home, ...vars } },
+      { mode, home, readable: [], vars: { FY_AGENT_MODE: mode, FY_AGENT_HOME: home, ...vars } },
     );
   }
 

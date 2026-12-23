@@ -410,7 +410,9 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
                 {...(question === undefined ? {} : { question })}
                 {...(readingPosition === undefined ? {} : { readingPosition })}
                 refreshError={issue}
-                sends={sends}
+                // The machine's sends as the chat draws them: the ledger JOINED with the queue, so a message only the queue holds (a dialog is open,
+                // the ferret is busy) is handed to the slot by id too, and a panel that waits for a send to land (Voice's grey line) sees it.
+                sends={machineSends}
                 session={drawn}
               />
             </ChatTurnContext.Provider>
