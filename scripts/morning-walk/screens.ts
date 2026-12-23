@@ -495,6 +495,29 @@ async function s5(rig: Rig, w: World): Promise<void> {
       );
       if (graphOn) {
         api.check(!helpers, `[${p.tag}] one page: there is no separate Helpers entry in "+"`);
+        // a narrow side column opens on List: switch to Graph, then give the panel the whole page if it can
+        const graphTab = p.page.locator('[data-pack-switch] button', { hasText: /^graph$/i }).first();
+        if (await graphTab.isVisible().catch(() => false)) {
+          await graphTab.click().catch(() => undefined);
+          await sleep(1500);
+        }
+        const headerButtons = await p.page
+          .locator('[data-panel$=".pack"]')
+          .first()
+          .locator('xpath=ancestor::*[1]/preceding-sibling::*//button | xpath=ancestor::*[2]//button[@aria-label]')
+          .evaluateAll(els => els.map(e => e.getAttribute('aria-label') ?? e.textContent?.trim() ?? '').filter(Boolean))
+          .catch(() => [] as string[]);
+        api.seen(`[${p.tag}] buttons around the Pack panel: ${headerButtons.slice(0, 14).join(' | ')}`);
+        const wide = p.page
+          .locator(
+            'button[aria-label*="xpand" i], button[aria-label*="ull" i], button[aria-label*="aximi" i], button[aria-label*="wider" i]',
+          )
+          .first();
+        if (await wide.isVisible().catch(() => false)) {
+          api.seen(`[${p.tag}] opened the Pack wide with: ${String(await wide.getAttribute('aria-label'))}`);
+          await wide.click().catch(() => undefined);
+          await sleep(2000);
+        }
         const folds = p.page.locator('[data-pack-fold]');
         const foldedAtFirst = await folds.evaluateAll(
           els => els.filter(e => e.getAttribute('aria-expanded') === 'false').length,
