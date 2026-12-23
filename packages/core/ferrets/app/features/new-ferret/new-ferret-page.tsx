@@ -372,11 +372,12 @@ export function NewFerretPage({
       };
       // The attempt is kept until a start succeeds: a resubmit of the same draft after a lost answer is the same
       // request (same id), so the daemon answers the ferret it already started instead of starting a second one.
-      attempt.current = startAttemptFor(sent, attempt.current);
+      const tried = startAttemptFor(sent, attempt.current);
+      attempt.current = tried;
       const { id, notice } = await startFerret(client, sent, attempt.current).catch(async (failure: unknown) => {
         // The daemon proved that id's ferret failed at its start and is over: the same words go once more, as a new start.
         if (!startIsOver(failure)) throw failure;
-        attempt.current = startAttemptFor(sent);
+        attempt.current = startAttemptFor(sent, attempt.current === tried ? undefined : attempt.current);
         return await startFerret(client, sent, attempt.current);
       });
       attempt.current = undefined;

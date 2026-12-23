@@ -541,6 +541,36 @@ describe('NewFerretPage', () => {
     expect(harness.navigated[0]).toContain('second-try');
   });
 
+  it('F13803 Start again pressed twice at once is one new start, with one id', async () => {
+    const failed = new Set<string>();
+    let works = false;
+    const harness = page({
+      start: (init?: { readonly headers?: Readonly<Record<string, string>> }) => {
+        const id = init?.headers?.['x-fy-request-id'] ?? '';
+        if (failed.has(id)) throw Object.assign(new Error('over'), { status: 503, code: 'start_never_ran' });
+        if (works) return { id: 'second-try' };
+        failed.add(id);
+        throw Object.assign(new Error('failed'), { status: 503, code: 'failed' });
+      },
+    });
+    fill(harness);
+    const press = async (times: number): Promise<void> => {
+      await runAsync(async () => {
+        const { onClick } = button(harness.view, 'Start ferret').props;
+        for (let time = 0; time < times; time += 1) onClick();
+        for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+      });
+    };
+    await press(1);
+    works = true;
+    await press(2);
+    const fresh = harness.calls
+      .filter(call => call.route === 'POST /v1/ferrets')
+      .map(call => call.headers?.['x-fy-request-id'] ?? '')
+      .filter(id => !failed.has(id));
+    expect(new Set(fresh).size).toBe(1);
+  });
+
   it('resubmits the SAME draft after a lost answer with the same request id, and a changed draft with a new one', async () => {
     const harness = page({ start: new TypeError('fetch failed') });
     fill(harness);

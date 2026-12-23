@@ -368,6 +368,28 @@ describe('a request id whose ferret is gone or never ran', () => {
     expect(w.spawned).toEqual([]);
   });
 
+  it('F13803 should not call a failed start over when its ferret may still run on a linked machine, or kept its pane', async () => {
+    for (const [requestId, kept] of [
+      ['linked', { machine: 'm-1' }],
+      ['pane', { handle: 'pane-1' }],
+    ] as const) {
+      const w = world();
+      const reserved = await w.gate.reserve(P, requestId, D1);
+      if (!reserved.ok) throw new Error('reserve failed');
+      w.records.set(reserved.value, {
+        id: reserved.value,
+        state: 'stopped',
+        cause: { kind: 'start_failed' },
+        ...kept,
+      } as unknown as FerretRecord);
+
+      const replay = await w.gate.start(REQUEST, ORIGIN, { principal: P, requestId, digest: D1 });
+
+      expect(replay.ok ? undefined : 'over' in replay.error).not.toBe(true);
+      expect(w.spawned).toEqual([]);
+    }
+  });
+
   it('should read a reservation without ever starting anything: reserved, launched, gone, or nothing', async () => {
     const w = world();
     expect(await w.gate.reservationOf(P, 'r9')).toBeUndefined();
