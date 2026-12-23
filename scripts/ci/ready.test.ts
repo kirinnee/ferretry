@@ -1,0 +1,143 @@
+import { describe, expect, test } from 'bun:test';
+import { mkdtempSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { hasRoom, judge, type Part, planParts, runParts, sitReason, stateOf } from './ready.ts';
+
+const sh = (script: string): readonly string[] => ['bash', '-c', script];
+const part = (id: string, script: string, over: Partial<Part> = {}): Part => ({
+  id,
+  title: id,
+  start: id === 'preflight' ? 'now' : 'beside',
+  command: sh(script),
+  ...over,
+});
+const rig = () => ({
+  root: mkdtempSync(join(tmpdir(), 'ready-test-')),
+  cores: 8,
+  load: () => 0,
+  lookMs: 20,
+  log: () => undefined,
+});
+const allGreen = (): Part[] => [
+  part('preflight', 'echo "✅ READY: ok"', { mustSay: /✅ READY/u }),
+  part('tsc', 'true'),
+  part('knip', 'true'),
+  part('sit', 'true', { start: 'beside' }),
+];
+
+describe('the parts of one run', () => {
+  test('come from the hook lists CI keeps, and SIT runs only when its files are in the diff', () => {
+    const base = { alone: ['typecheck'], full: ['a-deadcode', 'a-deadcode-production'], preflightArgs: [] };
+    const plain = planParts({ ...base, changed: ['packages/core/ferrets/daemon/index.ts'], forceSit: false });
+    expect(plain.map(p => p.id)).toEqual(['preflight', 'tsc', 'knip', 'sit']);
+    expect(plain.find(p => p.id === 'sit')?.command).toBeUndefined();
+    expect(plain.find(p => p.id === 'tsc')?.command?.slice(-1)).toEqual(['typecheck']);
+    expect(plain.find(p => p.id === 'knip')?.command?.slice(-2)).toEqual(['a-deadcode', 'a-deadcode-production']);
+    for (const file of [
+      'packages/cli/src/x.ts',
+      'packages/plugins/tidy/tests/sit/a.sit.test.ts',
+      'scripts/compile.sh',
+    ]) {
+      const asked = planParts({ ...base, changed: [file], forceSit: false }).find(p => p.id === 'sit');
+      expect(asked?.command).toEqual(['./scripts/ci/test.sh', 'sit']);
+      expect(asked?.note).toBe(`asked by ${file}`);
+    }
+    expect(planParts({ ...base, changed: [], forceSit: true }).find(p => p.id === 'sit')?.command).toBeDefined();
+    expect(sitReason(['docs/a.md'])).toBeUndefined();
+  });
+
+  test('start beside the groups only while the 1-minute load is below the cores', () => {
+    expect(hasRoom(3.9, 4)).toBe(true);
+    expect(hasRoom(4, 4)).toBe(false);
+  });
+});
+
+describe('the verdict', () => {
+  test('all parts green is READY: GREEN and exit 0', async () => {
+    const run = await runParts(allGreen(), rig());
+    expect(run.verdict.ok).toBe(true);
+    expect(run.verdict.last).toBe('READY: GREEN');
+  });
+
+  for (const id of ['preflight', 'tsc', 'knip', 'sit']) {
+    test(`a planted red in ${id} makes the whole run red and names it, and the others still ran`, async () => {
+      const parts = allGreen().map(p => (p.id === id ? { ...p, command: sh('echo broken; exit 3') } : p));
+      const run = await runParts(parts, rig());
+      expect(run.verdict.ok).toBe(false);
+      expect(run.verdict.last).toBe(`READY: RED (${id})`);
+      expect(run.verdict.table).toContain('exit 3');
+      for (const other of parts.filter(p => p.id !== id)) expect(readdirSync(run.dir)).toContain(`${other.id}.log`);
+    });
+  }
+
+  test('a part killed by a signal is KILLED and red', async () => {
+    const parts = allGreen().map(p => (p.id === 'tsc' ? { ...p, command: sh('kill -9 $$') } : p));
+    const run = await runParts(parts, rig());
+    expect(run.verdict.last).toBe('READY: RED (tsc)');
+    expect(run.verdict.table).toContain('KILLED');
+  });
+
+  test('a part that cannot start leaves no result: NOT RUN and red', async () => {
+    const parts = allGreen().map(p => (p.id === 'knip' ? { ...p, command: ['/no/such/binary-ready'] } : p));
+    const run = await runParts(parts, rig());
+    expect(run.verdict.last).toBe('READY: RED (knip)');
+    expect(run.verdict.table).toContain('NOT RUN');
+  });
+
+  test('a preflight that exits 0 without its READY line is red', async () => {
+    const parts = allGreen().map(p => (p.id === 'preflight' ? { ...p, command: sh('echo nothing to say') } : p));
+    const run = await runParts(parts, rig());
+    expect(run.verdict.last).toBe('READY: RED (preflight)');
+    expect(run.verdict.table).toContain('READY line is missing');
+  });
+
+  test('every part red at once: all are named and the run is red', async () => {
+    const parts = allGreen().map(p => ({ ...p, command: sh('exit 1') }));
+    const run = await runParts(parts, rig());
+    expect(run.verdict.last).toBe('READY: RED (preflight, tsc, knip, sit)');
+  });
+
+  test('a part with no result at all is red, a part not asked is only skipped', () => {
+    const parts: Part[] = [
+      { id: 'a', title: 'a', start: 'now', command: ['x'] },
+      { id: 'sit', title: 'SIT', start: 'beside', skipped: 'not asked' },
+    ];
+    expect(stateOf(parts[0] as Part, undefined)).toBe('not-run');
+    expect(stateOf(parts[1] as Part, undefined)).toBe('skipped');
+    expect(judge(parts, new Map()).last).toBe('READY: RED (a)');
+  });
+});
+
+describe('the order', () => {
+  test('a full server starts tsc only when the groups end, and the table says so', async () => {
+    const parts: Part[] = [
+      part('preflight', 'sleep 0.4; echo "✅ READY"', { mustSay: /✅ READY/u }),
+      part('tsc', 'true'),
+    ];
+    const run = await runParts(parts, { ...rig(), load: () => 99, lookMs: 50 });
+    expect(run.verdict.ok).toBe(true);
+    expect(run.verdict.table).toContain('server full');
+  });
+
+  test('a server with room starts them at once and says nothing about waiting', async () => {
+    const parts: Part[] = [
+      part('preflight', 'sleep 0.3; echo "✅ READY"', { mustSay: /✅ READY/u }),
+      part('tsc', 'true'),
+    ];
+    const run = await runParts(parts, rig());
+    expect(run.verdict.ok).toBe(true);
+    expect(run.verdict.table).not.toContain('server full');
+  });
+
+  test('two checks at once on one machine make their own log folders', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'ready-two-'));
+    const [a, b] = await Promise.all([
+      runParts(allGreen(), { ...rig(), root }),
+      runParts(allGreen(), { ...rig(), root }),
+    ]);
+    expect(a.dir).not.toBe(b.dir);
+    expect(readdirSync(root).length).toBe(2);
+    expect(a.verdict.ok && b.verdict.ok).toBe(true);
+  });
+});
