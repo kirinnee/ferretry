@@ -431,6 +431,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
   read(): AnalyticsIndexRead {
     const status = this.parts.store.status();
     const now = this.parts.clock.now();
+    this.notCounted ??= countOld(this.parts.store.ingested());
     return {
       now,
       rows: this.parts.store
@@ -448,7 +449,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         indexedTranscriptSources: status.tokenSessions,
         // A row whose fold was refused is PENDING, not indexed — the next pass re-attempts it.
         pendingTranscriptSources: status.refusedUsageSessions,
-        notCountedAgain: (this.notCounted ??= countOld(this.parts.store.ingested())),
+        notCountedAgain: this.notCounted,
         sourceErrors: this.pass?.sourceErrors ?? 0,
         refreshing: this.pending > 0,
         ...(status.lastIngestedAt === null ? {} : { lastTokenRefreshAt: status.lastIngestedAt }),
