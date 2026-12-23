@@ -615,7 +615,17 @@ if (process.stdin.isTTY) {
           onLine(line);
         }
       } else if (ch === '\x7f' || ch === '\b') typed = typed.slice(0, -1);
-      else if (ch === '\x15') typed = '';
+      else if (ch === '\x18' && text[i + 1] === '\x13') {
+        // Claude Code's own "send now" key (ctrl+x ctrl+s, chat:sendNow): the daemon presses it on a BUSY agent instead of Enter and the real
+        // program submits what stands in the box at once. The stand-in submits the box as one message; it cannot cut the running turn short
+        // (its turns are not interruptible), so the message is taken in right after the current one.
+        i += 1;
+        if (typed.trim() !== '') {
+          const line = typed;
+          typed = '';
+          onLine(line);
+        }
+      } else if (ch === '\x15') typed = '';
       else if (ch === '\x03') process.exit(0);
       else if (ch >= ' ') typed += ch;
     }
