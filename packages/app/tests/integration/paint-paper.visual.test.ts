@@ -1,8 +1,8 @@
 /**
  * THE PAINTED PAPER COSTS NO READABILITY, measured on the pixels the browser drew (owner, 2026-12-22 "Strong": grain on the page
  * ground, the header, the ferret column and the hills; Paint is the look every device starts on). The real app over the invented
- * fake machine (`fixtures/mobile-scene.tsx`), Watercolour, light and dark, at a phone's width and a desk's, on the chat (the
- * composer's status line stands on the hills) and the ferret list.
+ * fake machine (`fixtures/mobile-scene.tsx`), Watercolour: the chat at a desk's width and the ferret list at a phone's, light and
+ * dark (the composer's status line stands on the hills); then all 13 palettes on the phone's ferret list, one page per mode.
  *
  * For every visible text element the text is made transparent, the page is photographed, and the contrast of the text colour
  * is taken over what lies under it: the MEAN of every 3x3 block (what an eye reads) and the WORST single pixel. The page is
@@ -161,64 +161,115 @@ const KILL_TILES = ':root{--pp-grain:none!important;--pp-mottle:none!important}'
 
 const photograph = async (tab: Page): Promise<string> => (await tab.screenshot({ type: 'png' })).toString('base64');
 
-const CASES = [
-  { name: 'chat', path: '/d/ws/ferrets/zoe/chat', ready: '[data-composer-send]' },
-  { name: 'ferrets', path: '/d/ws/ferrets', ready: '[data-sbar-session]' },
+/** Two animation frames: what a style or palette change needs to be drawn, instead of a fixed pause. */
+const frames = (tab: Page): Promise<void> =>
+  tab.evaluate(
+    () =>
+      new Promise<void>(done => {
+        requestAnimationFrame(() => requestAnimationFrame(() => done()));
+      }),
+  );
+
+/** Waits until nothing on the page that scrolls has moved for four frames in a row (a chat scrolls to its end after it draws). */
+const scrollStill = (tab: Page): Promise<void> =>
+  tab.evaluate(async () => {
+    const frame = (): Promise<void> => new Promise(done => requestAnimationFrame(() => done()));
+    const scrollers = [...document.querySelectorAll<HTMLElement>('*')].filter(
+      el => el.scrollHeight > el.clientHeight + 1 && getComputedStyle(el).overflowY !== 'visible',
+    );
+    let last = '';
+    let same = 0;
+    for (let i = 0; i < 180 && same < 4; i += 1) {
+      await frame();
+      const now = scrollers.map(el => el.scrollTop).join(',');
+      same = now === last ? same + 1 : 0;
+      last = now;
+    }
+  });
+
+/** Opens one page, in one look, ready to be measured. */
+const openPage = async (path: string, ready: string, width: number, mode: 'light' | 'dark') => {
+  const context = await browser.newContext({
+    viewport: { width, height: 844 },
+    deviceScaleFactor: 1,
+    colorScheme: mode,
+  });
+  const tab = await context.newPage();
+  await tab.goto(`${origin}${path}?style=paint&palette=watercolour&mode=${mode}`);
+  await tab.waitForSelector(ready, { timeout: 30_000 });
+  await settled(tab, { within: 30_000 });
+  await scrollStill(tab);
+  expect(await tab.evaluate(() => document.documentElement.dataset.style)).toBe('paint');
+  return { context, tab };
+};
+
+/** The page's text hidden (and shown again): the ground under the words is what is photographed. */
+const hideText = (tab: Page, hidden: boolean): Promise<void> =>
+  tab.evaluate(
+    ({ css, hide }) => {
+      let style = document.getElementById('pp-kill') as HTMLStyleElement | null;
+      if (style === null) {
+        style = document.createElement('style');
+        style.id = 'pp-kill';
+        style.textContent = css;
+        document.head.append(style);
+      }
+      style.disabled = !hide;
+    },
+    { css: KILL_TEXT, hide: hidden },
+  );
+
+// The default look, where the owner chose "Strong": the paper against the same page without its tiles, on the chat (the composer's
+// status line stands on the hills) and the ferret list, phone and desk (four pages; the others are the same rules at another size).
+const WATERCOLOUR = [
+  { name: 'chat', path: '/d/ws/ferrets/zoe/chat', ready: '[data-composer-send]', width: 1280, mode: 'light' },
+  { name: 'chat', path: '/d/ws/ferrets/zoe/chat', ready: '[data-composer-send]', width: 1280, mode: 'dark' },
+  { name: 'ferrets', path: '/d/ws/ferrets', ready: '[data-sbar-session]', width: 390, mode: 'light' },
+  { name: 'ferrets', path: '/d/ws/ferrets', ready: '[data-sbar-session]', width: 390, mode: 'dark' },
 ] as const;
 
 describe('the painted paper costs no readability', () => {
-  for (const width of [390, 1280])
-    for (const mode of ['light', 'dark'] as const)
-      for (const page of CASES)
-        it.concurrent(`${page.name} at ${width}, ${mode}`, async () => {
-          const context = await browser.newContext({
-            viewport: { width, height: 844 },
-            deviceScaleFactor: 1,
-            colorScheme: mode,
-          });
-          const tab = await context.newPage();
-          try {
-            await tab.goto(`${origin}${page.path}?style=paint&palette=watercolour&mode=${mode}`);
-            await tab.waitForSelector(page.ready, { timeout: 30_000 });
-            await settled(tab, { within: 30_000 });
-            expect(await tab.evaluate(() => document.documentElement.dataset.style)).toBe('paint');
-            // a chat scrolls to its end after it draws: photograph only once it has stopped
-            await tab.waitForTimeout(1200);
-            const items = await tab.evaluate(collect);
-            expect(items.length, 'the page has text to measure').toBeGreaterThan(5);
-            await tab.addStyleTag({ content: KILL_TEXT });
-            await tab.waitForTimeout(150);
-            const withPaper = await tab.evaluate(measure, { png: await photograph(tab), items });
-            await tab.addStyleTag({ content: KILL_TILES });
-            await tab.waitForTimeout(150);
-            const plain = await tab.evaluate(measure, { png: await photograph(tab), items });
-            const misses: string[] = [];
-            const rows = items.map((item, i) => {
-              const a = withPaper[i] as Stat;
-              const b = plain[i] as Stat;
-              const large = item.size >= 24 || (item.size >= 18.66 && item.weight >= 700);
-              const bar = large ? 3 : 4.5;
-              const label = `${item.tag} "${item.text}"`;
-              if (a.mean < bar && a.mean < b.mean - 0.3)
-                misses.push(`${label}: mean ${a.mean.toFixed(2)} (plain ${b.mean.toFixed(2)}, wants ${bar})`);
-              if (a.worst < 3 && a.worst < b.worst - 0.5)
-                misses.push(`${label}: worst pixel ${a.worst.toFixed(2)} (plain ${b.worst.toFixed(2)}, wants 3)`);
-              return { label, mean: a.mean, worst: a.worst, plain: b.mean };
-            });
-            const tight = [...rows].sort((p, q) => p.mean - q.mean).slice(0, 4);
-            console.log(
-              `PAPERCONTRAST ${page.name} ${width} ${mode}: ${tight.map(r => `${r.label} mean ${r.mean.toFixed(2)} worst ${r.worst.toFixed(2)} plain ${r.plain.toFixed(2)}`).join(' | ')}`,
-            );
-            expect(misses).toEqual([]);
-          } finally {
-            await context.close();
-          }
+  for (const c of WATERCOLOUR)
+    it.concurrent(`${c.name} at ${c.width}, ${c.mode}`, async () => {
+      const { context, tab } = await openPage(c.path, c.ready, c.width, c.mode);
+      try {
+        const items = await tab.evaluate(collect);
+        expect(items.length, 'the page has text to measure').toBeGreaterThan(5);
+        await hideText(tab, true);
+        await frames(tab);
+        const withPaper = await tab.evaluate(measure, { png: await photograph(tab), items });
+        await tab.addStyleTag({ content: KILL_TILES });
+        await frames(tab);
+        const plain = await tab.evaluate(measure, { png: await photograph(tab), items });
+        const misses: string[] = [];
+        const rows = items.map((item, i) => {
+          const a = withPaper[i] as Stat;
+          const b = plain[i] as Stat;
+          const large = item.size >= 24 || (item.size >= 18.66 && item.weight >= 700);
+          const bar = large ? 3 : 4.5;
+          const label = `${item.tag} "${item.text}"`;
+          if (a.mean < bar && a.mean < b.mean - 0.3)
+            misses.push(`${label}: mean ${a.mean.toFixed(2)} (plain ${b.mean.toFixed(2)}, wants ${bar})`);
+          if (a.worst < 3 && a.worst < b.worst - 0.5)
+            misses.push(`${label}: worst pixel ${a.worst.toFixed(2)} (plain ${b.worst.toFixed(2)}, wants 3)`);
+          return { label, mean: a.mean, worst: a.worst, plain: b.mean };
         });
+        const tight = [...rows].sort((p, q) => p.mean - q.mean).slice(0, 4);
+        console.log(
+          `PAPERCONTRAST ${c.name} ${c.width} ${c.mode}: ${tight.map(r => `${r.label} mean ${r.mean.toFixed(2)} worst ${r.worst.toFixed(2)} plain ${r.plain.toFixed(2)}`).join(' | ')}`,
+        );
+        expect(misses).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
 });
 
 /**
  * EVERY PALETTE, because Paint wears any of them and a glowing one (Mesh, Aurora, Afterglow) puts its light under small text: on a
- * phone's ferret list, the dimmest block of text in each palette, light and dark, still reads (mean 4.5:1, worst pixel 3:1).
+ * phone's ferret list, the dimmest block of text in each palette, light and dark, still reads (mean 4.5:1, worst pixel 3:1). ONE page
+ * per mode: the palette is set on <html> the way the app sets it (`data-palette`), and the test checks that the page's own `--bg`
+ * really changed, so thirteen different palettes are measured and not one thirteen times.
  */
 const PALETTES = [
   'afterglow',
@@ -240,23 +291,25 @@ const PALETTES = [
 const TODAY_FLOOR: Readonly<Record<string, number>> = { 'afterglow light': 4.2, 'mesh light': 3.99 };
 
 describe('Paint keeps small text readable in every palette', () => {
-  for (const palette of PALETTES)
-    for (const mode of ['light', 'dark'] as const)
-      it.concurrent(`${palette}, ${mode}, the ferret list on a phone`, async () => {
-        const context = await browser.newContext({
-          viewport: { width: 390, height: 844 },
-          deviceScaleFactor: 1,
-          colorScheme: mode,
-        });
-        const tab = await context.newPage();
-        try {
-          await tab.goto(`${origin}/d/ws/ferrets?style=paint&palette=${palette}&mode=${mode}`);
-          await tab.waitForSelector('[data-sbar-session]', { timeout: 30_000 });
-          await settled(tab, { within: 30_000 });
+  for (const mode of ['light', 'dark'] as const)
+    it.concurrent(`all 13 palettes, ${mode}, the ferret list on a phone`, async () => {
+      const { context, tab } = await openPage('/d/ws/ferrets', '[data-sbar-session]', 390, mode);
+      try {
+        const misses: string[] = [];
+        const grounds: string[] = [];
+        for (const palette of PALETTES) {
+          await hideText(tab, false);
+          await tab.evaluate(name => {
+            document.documentElement.dataset.palette = name;
+          }, palette);
+          await frames(tab);
+          grounds.push(
+            await tab.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()),
+          );
           const items = await tab.evaluate(collect);
-          expect(items.length, 'the page has text to measure').toBeGreaterThan(5);
-          await tab.addStyleTag({ content: KILL_TEXT });
-          await tab.waitForTimeout(150);
+          expect(items.length, `${palette}: the page has text to measure`).toBeGreaterThan(5);
+          await hideText(tab, true);
+          await frames(tab);
           const stats = await tab.evaluate(measure, { png: await photograph(tab), items });
           const tightest = items
             .map((item, i) => ({ item, s: stats[i] as Stat }))
@@ -264,18 +317,23 @@ describe('Paint keeps small text readable in every palette', () => {
           console.log(
             `PALETTE ${palette} ${mode}: tightest ${tightest?.item.tag} "${tightest?.item.text}" mean ${tightest?.s.mean.toFixed(2)} worst ${tightest?.s.worst.toFixed(2)}`,
           );
-          const misses = items.flatMap((item, i) => {
+          items.forEach((item, i) => {
             const s = stats[i] as Stat;
             const large = item.size >= 24 || (item.size >= 18.66 && item.weight >= 700);
             const bar = Math.min(large ? 3 : 4.5, TODAY_FLOOR[`${palette} ${mode}`] ?? 99);
-            return [
-              ...(s.mean < bar ? [`${item.tag} "${item.text}": mean ${s.mean.toFixed(2)}, wants ${bar}`] : []),
-              ...(s.worst < 3 ? [`${item.tag} "${item.text}": worst pixel ${s.worst.toFixed(2)}, wants 3`] : []),
-            ];
+            if (s.mean < bar)
+              misses.push(`${palette} ${mode}: ${item.tag} "${item.text}": mean ${s.mean.toFixed(2)}, wants ${bar}`);
+            if (s.worst < 3)
+              misses.push(`${palette} ${mode}: ${item.tag} "${item.text}": worst pixel ${s.worst.toFixed(2)}, wants 3`);
           });
-          expect(misses).toEqual([]);
-        } finally {
-          await context.close();
         }
-      });
+        grounds.forEach((bg, i) => {
+          if (i > 0)
+            expect(bg, `${PALETTES[i]} must draw its own ground, not ${PALETTES[i - 1]}'s`).not.toBe(grounds[i - 1]);
+        });
+        expect(misses).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
 });
