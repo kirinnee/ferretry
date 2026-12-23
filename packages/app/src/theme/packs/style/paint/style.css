@@ -504,14 +504,14 @@
       color-mix(in srgb, var(--warn-bg) 28%, transparent) 100%
     );
   background-size:
-    5px 100%,
+    5px 80%,
     44% 2px,
     30% 1.5px,
     52% 2px,
     20% 1.5px,
     100% 80%;
   background-position:
-    0 0,
+    0 50%,
     9% 13%,
     40% 87%,
     3% 91%,
@@ -520,7 +520,7 @@
   background-repeat: no-repeat;
   border-radius: 20px 7px 6px 18px / 22px 9px 11px 16px;
 }
-/* in dark the row is the palette's warm dark (its warn background), not yellow mixed into a blue surface (that turns grey); the amber is the left edge and its glow, which stand clear of the words: the grey words on it need a ground darker than about 2% luminance for 4.5:1 */
+/* in dark the row is the palette's warm dark (its warn background), not yellow mixed into a blue surface (that turns grey); the amber is the left edge and its short glow, which end before the status mark and stand clear of the words: the grey words on it need a ground darker than about 2% luminance for 4.5:1 */
 [data-style='paint'][data-mode='dark']
 .fy-sbar__session[data-sbar-needs-you]:not([aria-current]):where(:not([data-swatch]:not([data-style='paint']) *)) {
   background-image:
@@ -528,8 +528,8 @@
       90deg,
       var(--warn) 0,
       var(--warn) 5px,
-      color-mix(in srgb, var(--warn) 40%, transparent) 12px,
-      transparent 26px
+      color-mix(in srgb, var(--warn) 30%, transparent) 8px,
+      transparent 12px
     ),
     radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 30%, transparent), transparent 72%),
     radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 30%, transparent), transparent 72%),
@@ -542,7 +542,7 @@
       color-mix(in srgb, var(--warn-bg) 45%, transparent) 100%
     );
   background-size:
-    26px 100%,
+    12px 80%,
     44% 2px,
     30% 1.5px,
     52% 2px,
