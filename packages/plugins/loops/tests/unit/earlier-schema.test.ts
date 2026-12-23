@@ -1,13 +1,16 @@
 /**
- * A `loops.sqlite` built BEFORE commit 09f64083d4 (round-run states without `'completed'`) is rebuilt in place by the kernel's
- * open (`LOOPS_EARLIER`), keeps every row, and then takes `'completed'`; a file built AFTER it (the current list) is opened
- * untouched; a file the new build made opens under the next build; a rebuild that fails leaves the old file whole.
+ * A `loops.sqlite` of the 5.0 build at 784048c8f9 (round-run states without `'completed'`, which came in 8fa129e0df) is rebuilt in
+ * place by the kernel's open (`LOOPS_EARLIER`), keeps every row, and then takes `'completed'`; a file built after it (a current
+ * prefix of the live list) opens untouched; a statement appended since is built by the tail, not lost; a rebuild that fails leaves
+ * the old file whole. A file of a build from before 784048c8f9 is not covered and stays damaged.
  */
 import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
 import { type SqliteHandle } from '@ferretry/kernel/contract';
-import { installSchema, openSchema, StoreDamagedError, schemaHash } from '@ferretry/kernel/worker-db';
+import { installSchema, openSchema, StoreDamagedError, schemaHash, takeServed } from '@ferretry/kernel/worker-db';
+import { createRequire } from 'node:module';
 import { LOOPS_EARLIER, LOOPS_SCHEMA } from '../../daemon/lib/schema.ts';
+import { LOOPS_SCHEMA_784048C8F9 } from '../../daemon/lib/schema-earlier.ts';
 
 /** `schemaHash` of the list in `git show 784048c8f9:packages/plugins/loops/daemon/lib/schema.ts` (the old 5.0 build), measured, not derived. */
 const OLD_BUILD_HASH = 'cc4489b3ea0ea7f4c56f1ac14da99dc1c0459cf06d8f56088409c1ee7e5f652d';
@@ -64,8 +67,16 @@ function fill(db: SqliteHandle): void {
     ...(['active', 'passed', 'tripped', 'stopped'] as const).map(
       (state, at) =>
         [
-          "INSERT INTO round_runs (task, project, lead, state, reason, config, started_at, ended_at, generation) VALUES (?, 'p', 'lead', ?, 'why', '{}', ?, NULL, ?)",
-          [`F${at + 10}`, state, at + 1, at + 2],
+          "INSERT INTO round_runs (task, project, lead, state, reason, config, started_at, ended_at, generation) VALUES (?, 'p', 'lead', ?, ?, ?, ?, ?, ?)",
+          [
+            `F${at + 10}`,
+            state,
+            state === 'active' ? null : `why ${state}`,
+            `{"at":${at}}`,
+            at + 1,
+            state === 'active' ? null : at + 100,
+            at + 2,
+          ],
         ] as const,
     ),
   ];
@@ -138,6 +149,16 @@ describe("a file built before 'completed' was a run state", () => {
     open(db);
     expect(hashOf(db)).toBe(schemaHash(LOOPS_SCHEMA));
     expect(counts(db)).toEqual(before);
+  });
+
+  test('a statement appended to the list after the earlier one was written is built by the tail, not lost', () => {
+    const db = oldFile();
+    const later = 'CREATE TABLE later_table (id INTEGER PRIMARY KEY)';
+    const grown = [...LOOPS_SCHEMA, later];
+    const opened = openSchema(db, grown, FILE, undefined, 'creates', LOOPS_EARLIER);
+    expect(opened.tail.steps).toEqual([{ sql: later, hash: schemaHash(grown) }]);
+    expect(hashOf(db)).toBe(schemaHash(LOOPS_SCHEMA));
+    expect(hashOf(db)).not.toBe(schemaHash(grown));
   });
 
   test('a rebuild that fails midway leaves the old file valid: old hash, old table, old rows', () => {

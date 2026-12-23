@@ -13,25 +13,23 @@ import {
   RUN_STATES,
   STEP_BACK_DECISIONS,
 } from '../../contract/index.ts';
+import { LOOPS_SCHEMA_784048C8F9 } from './schema-earlier.ts';
 
 const words = (list: readonly string[]): string => list.map(word => `'${word}'`).join(',');
 
-/**
- * `round_runs`' CREATE for a list of run states. The CURRENT one reads the contract's list; the earlier one is the list before
- * `'completed'` (commit 09f64083d4), because a file built then carries that CHECK and that schema hash (see `LOOPS_EARLIER`).
- */
-const roundRunsCreate = (states: readonly string[], table: string): string => `CREATE TABLE ${table} (
+/** `round_runs`' CREATE: the table's own name is a parameter only so the rebuild can build it beside the old one (`LOOPS_EARLIER`). */
+const roundRunsCreate = (table: string): string => `CREATE TABLE ${table} (
      task TEXT PRIMARY KEY,
      project TEXT NOT NULL,
      lead TEXT NOT NULL,
-     state TEXT NOT NULL CHECK (state IN (${words(states)})),
+     state TEXT NOT NULL CHECK (state IN (${words(ROUND_RUN_STATES)})),
      reason TEXT,
      config TEXT NOT NULL,
      started_at INTEGER NOT NULL,
      ended_at INTEGER,
      generation INTEGER NOT NULL DEFAULT 1) WITHOUT ROWID`;
 
-const ROUND_RUNS_CREATE = roundRunsCreate(ROUND_RUN_STATES, 'round_runs');
+const ROUND_RUNS_CREATE = roundRunsCreate('round_runs');
 
 export const LOOPS_SCHEMA: readonly string[] = [
   // `id` is generated from `seq`, so an id is allocated by the insert itself (`L12`, one machine counter) and never by a
@@ -323,20 +321,17 @@ export const LOOPS_SCHEMA: readonly string[] = [
 ];
 
 /**
- * The list before commit 09f64083d4 (Dec 22) added `'completed'` to `ROUND_RUN_STATES`: files built by the 5.0 builds before it carry
- * its hash and a `round_runs` CHECK without `'completed'`. SQLite cannot widen a CHECK, so the kernel's open rebuilds that one table
- * (create new, copy, drop old, rename, recreate its index) in ONE transaction with the new hash write. A file built after the commit
- * already has the current hash and never meets this. The four states are written out: they are what that release built.
+ * Files of the 5.0 build at 784048c8f9 carry the hash of `LOOPS_SCHEMA_784048C8F9` and a `round_runs` CHECK without `'completed'` (the
+ * state came with 8fa129e0df, train 18, Dec 21). SQLite cannot widen a CHECK, so the kernel's open rebuilds that one table (create new,
+ * copy, drop old, rename, recreate its index) in ONE transaction, stamps the hash of the first 56 statements of TODAY'S list (what
+ * the file now is) and builds every statement appended since in the normal tail. A file built after that commit already has a current
+ * prefix hash and never meets this. A file of an even older build (a list that differs elsewhere) is not covered: it stays `damaged`.
  */
 export const LOOPS_EARLIER: readonly { readonly list: readonly string[]; readonly rebuild: readonly string[] }[] = [
   {
-    list: LOOPS_SCHEMA.map(statement =>
-      statement === ROUND_RUNS_CREATE
-        ? roundRunsCreate(['active', 'passed', 'tripped', 'stopped'], 'round_runs')
-        : statement,
-    ),
+    list: LOOPS_SCHEMA_784048C8F9,
     rebuild: [
-      roundRunsCreate(ROUND_RUN_STATES, 'round_runs_new'),
+      roundRunsCreate('round_runs_new'),
       `INSERT INTO round_runs_new (task, project, lead, state, reason, config, started_at, ended_at, generation)
          SELECT task, project, lead, state, reason, config, started_at, ended_at, generation FROM round_runs`,
       'DROP TABLE round_runs',

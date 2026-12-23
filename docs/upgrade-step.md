@@ -59,17 +59,20 @@ file built before the edit `damaged`: its stored hash is the old list's. SQLite 
 DROP or RENAME, so the format step does not cover it. The one other door is `serveWorkerDb({ …, earlier })`:
 `earlier: [{ list, rebuild }]`.
 
-- `list` is the plugin list the earlier release built files with (written out, not derived from the live contract list:
-  that is what the release built). Its `schemaHash` is the hash such a file carries; pin that hash in the plugin's own test.
+- `list` is the plugin list the earlier release built files with, **written out** (a literal copy, never derived from the live
+  list: that grows). Its `schemaHash` is the hash such a file carries; pin that hash in the plugin's own test.
 - `rebuild` is the SQLite "create new, copy, drop old, rename, recreate indexes" recipe as statements. They run in ONE
-  transaction **together with the write of the current hash**: a crash leaves the old file whole with its old hash; a second
-  open finds the current hash and does nothing. A file built AFTER the edit already has the current hash and never meets it.
+  transaction **together with the write of the hash of the current list's first `list.length` statements** (what the file now is):
+  a crash leaves the old file whole with its old hash; a second open finds a current prefix hash and does nothing. Every
+  statement appended after `list` is built by the normal tail, so an append made after the rebuild was written is not lost.
+  A file built AFTER the edit already has a current prefix hash and never meets it.
 - It runs **inside the open** (10 s, main thread of the worker only): for a table that stays small (a row per task). A big
   table needs a format step and a backfill, not this.
-- Any other hash is `damaged` as before, never wiped.
+- Any other hash is `damaged` as before, never wiped. That includes a file of a build from before the earlier list (one whose
+  list differs in other ways): it is not covered and stays untouched.
 - The proof is the plugin's test: a file built from `list` with rows in every table opens, keeps every row and takes the new
   value; a failing `rebuild` leaves it whole; a file of the current list opens untouched. Example: Loops (`LOOPS_EARLIER`,
-  `round_runs` gained `'completed'`).
+  `round_runs` gained `'completed'` in 8fa129e0df; the earlier list is the build at 784048c8f9).
 
 ## What a step failing looks like
 

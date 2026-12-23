@@ -225,8 +225,10 @@ export type SchemaAppends = 'creates' | 'creates-and-columns';
  * A plugin list an EARLIER release built files with, and the SQL that brings such a file to the current list. It exists for
  * ONE case: a statement of the list was EDITED while the file's format stayed put (a CHECK list that grew), so files of both
  * shapes are in the wild. A file whose stored hash is the hash of `list` runs `rebuild` in ONE transaction together with the
- * write of the current hash (a crash leaves the old file whole and its old hash; a second open finds the current hash and
- * does nothing). A file at the current hash never meets it. Nothing else is accepted: any other hash is `damaged`.
+ * write of the hash of the FIRST `list.length` statements of the current list (what the file now is): every statement appended
+ * since is then built by the normal tail (a crash leaves the old file whole and its old hash; a second open finds a current
+ * prefix hash and builds only what is left). A file at a current prefix hash never meets it. `list` is WRITTEN OUT, never
+ * derived from the live list (that one grows). Nothing else is accepted: any other hash is `damaged`.
  * `rebuild` is the SQLite "create new, copy, drop old, rename, recreate indexes" recipe, and it runs INSIDE the open (10 s):
  * for a table that can be large, do not use it.
  */
@@ -338,7 +340,8 @@ export function openSchema(
 
 /**
  * A file whose hash is none of the current list's prefixes: when it is the hash of an {@link EarlierSchema}, its rebuild runs
- * with the hash of the full plugin list in ONE transaction and the new hash is answered; otherwise the hash comes back as it was.
+ * with the hash of the current list's first `list.length` statements in ONE transaction and that hash is answered (the tail then
+ * builds what was appended since); otherwise the hash comes back as it was.
  */
 function rebuilt(
   db: SqliteHandle,
@@ -349,7 +352,11 @@ function rebuilt(
 ): string {
   const match = earlier.find(entry => schemaHash(entry.list) === stored);
   if (match === undefined) return stored;
-  const now = hashes[plugin.length] as string;
+  if (match.list.length > plugin.length)
+    throw new Error(
+      `an earlier schema list (${match.list.length} statements) is longer than the current plugin list (${plugin.length}): a list is append-only`,
+    );
+  const now = hashes[match.list.length] as string;
   db.transaction(() => {
     for (const statement of match.rebuild) db.run(statement);
     db.run("UPDATE meta SET value = ? WHERE key = 'schema_hash'", [now]);
