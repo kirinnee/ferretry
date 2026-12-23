@@ -38,6 +38,7 @@ const server = Bun.serve({
     if (lastUser.includes('tool_result')) marks.push('tool-result');
     seen.push({ at: Date.now(), model: String(body.model ?? '(none)'), marks, big: text.length > 1500 });
     const hasToolResult = lastUser.includes('tool_result');
+    if (hasToolResult) console.log('TOOL RESULT the lead got: ' + lastUser.replace(/\\n/g, ' ').slice(0, 600));
     const wantsHelper = text.includes('RUN-HELPER') && !hasToolResult && marks.includes('RUN-HELPER');
     const message = { id: `msg_${seen.length}`, type: 'message', role: 'assistant', model: body.model ?? 'fake', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 5 } };
     if (body.stream !== true) return Response.json({ ...message, content: [{ type: 'text', text: REPLY }], stop_reason: 'end_turn' });

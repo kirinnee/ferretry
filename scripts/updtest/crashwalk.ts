@@ -1,0 +1,183 @@
+/**
+ * crashwalk.ts <tree> — CRASH WALK (shona's finding: a hard stop during a save leaves state/kernel/fence-departed.dirty and the daemon then refuses every
+ * fenced file read for good). COMPILED fyd/fy (UT_CBIN), every round its OWN throwaway home under UT_ROOT, never fy5.
+ *   A  an existing home: boot, (clean stop), boot again, kill -9 of exactly my own fyd 0..8 s after that boot started, boot again
+ *   B  a FRESH home (the first saves happen): boot, kill -9 0..8 s after the boot started, boot again
+ *   C  kill -9 while three ferrets work and files are being read through the app's route
+ *   D  SIGTERM as an update does, SIGKILL 1 s after it
+ * After each round: does it boot, any *.dirty file, does a file read through GET /v1/ferrets/:id/fs/file answer, are ferrets/secret there, `fy doctor` 0.
+ * UT_RA UT_RB UT_RC UT_RD = rounds of each (default 10). A line per round, a count per mode; no single yes.
+ */
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { BIN, PROJ, prepWorld, say, sleep } from './lib.ts';
+
+const tree = process.argv[2] ?? '';
+const CB = process.env.UT_CBIN as string;
+const ROOT = process.env.UT_ROOT as string;
+const N: Record<string, number> = { A: Number(process.env.UT_RA ?? 10), B: Number(process.env.UT_RB ?? 10), C: Number(process.env.UT_RC ?? 10), D: Number(process.env.UT_RD ?? 10) };
+prepWorld();
+const userHome = join(ROOT, 'userhome');
+let portCounter = Number(process.env.UT_BASEPORT ?? 7700);
+
+interface Round { mode: string; n: number; home: string; port: number }
+const envOf = (r: Round): Record<string, string> => ({
+  PATH: `${BIN}:/usr/bin:/bin`, HOME: userHome, FY_HOME: r.home, FY_PORT: String(r.port), FY_URL: `http://127.0.0.1:${r.port}`, LANG: 'C.UTF-8',
+  FY_MODEL_CATALOG: 'off', FY_LOCAL_MODELS: 'off', FY_RELAY_DIRECTORY_ORIGIN: 'off', FY_UPDATE_CHECK: 'off',
+});
+const fy = (r: Round, args: string[], input?: string) => {
+  const c = Bun.spawnSync([join(CB, 'fy'), ...args], { cwd: PROJ, env: envOf(r), stdin: input === undefined ? 'ignore' : new TextEncoder().encode(input), timeout: 60_000 });
+  return { code: c.exitCode ?? 99, out: c.stdout.toString(), err: c.stderr.toString() };
+};
+const call = async (r: Round, method: string, route: string, body?: unknown): Promise<{ status: number; text: string; json: any }> => {
+  try {
+    const token = readFileSync(join(r.home, 'state/gate/admin-token'), 'utf8').trim();
+    const response = await fetch(`http://127.0.0.1:${r.port}${route}`, { method, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'x-fy-request-id': crypto.randomUUID() }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(20_000) });
+    const text = await response.text();
+    let json: any; try { json = JSON.parse(text); } catch { json = undefined; }
+    return { status: response.status, text, json };
+  } catch (error) { return { status: 0, text: String(error), json: undefined }; }
+};
+interface Proc { pid: number; log: string; started: number }
+const boot = (r: Round, tag: string): Proc => {
+  mkdirSync(join(r.home, '..'), { recursive: true });
+  const log = join(ROOT, 'logs', `${r.mode}${r.n}-${tag}.log`);
+  mkdirSync(join(ROOT, 'logs'), { recursive: true });
+  writeFileSync(log, '');
+  const child = Bun.spawn(['setsid', join(CB, 'fyd')], { cwd: PROJ, env: envOf(r), stdin: 'ignore', stdout: Bun.file(log), stderr: Bun.file(log) });
+  child.unref();
+  return { pid: child.pid, log, started: Date.now() };
+};
+const cmd = (pid: number): string => { try { return readFileSync(`/proc/${pid}/cmdline`, 'utf8').replaceAll('\0', ' '); } catch { return ''; } };
+const isMine = (p: Proc): boolean => /\/fyd( |$)/u.test(cmd(p.pid));
+const alive = (pid: number): boolean => existsSync(`/proc/${pid}`) && !/^Z/u.test((readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1] ?? ''));
+const kill = (p: Proc, sig: 'SIGKILL' | 'SIGTERM'): boolean => { if (!isMine(p)) return false; process.kill(p.pid, sig); return true; };
+const ready = async (p: Proc, ms = 60_000): Promise<boolean> => {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    if (/\bfyd \S+ ready \(/u.test(existsSync(p.log) ? readFileSync(p.log, 'utf8') : '')) return true;
+    if (!alive(p.pid)) return false;
+    await sleep(150);
+  }
+  return false;
+};
+const gone = async (p: Proc, ms = 30_000): Promise<boolean> => { const until = Date.now() + ms; while (Date.now() < until) { if (!alive(p.pid)) return true; await sleep(100); } return !alive(p.pid); };
+const dirtyFiles = (home: string): string[] => {
+  const found: string[] = [];
+  const walk = (dir: string, depth: number): void => {
+    if (depth > 5) return;
+    let entries: string[] = []; try { entries = readdirSync(dir); } catch { return; }
+    for (const e of entries) { const f = join(dir, e); if (e.endsWith('.dirty')) found.push(f.replace(home, '~')); else { try { if (statSync(f).isDirectory()) walk(f, depth + 1); } catch { /* gone */ } } }
+  };
+  walk(join(home, 'state'), 0);
+  return found;
+};
+const endTmux = (r: Round): void => { const sock = join(r.home, 'state/terminals/tmux.sock'); if (existsSync(sock)) Bun.spawnSync(['tmux', '-S', sock, 'kill-server'], { stdout: 'ignore', stderr: 'ignore' }); };
+const seed = async (r: Round, ferrets: number): Promise<string[]> => {
+  fy(r, ['secret', 'set', 'CRASH_SECRET'], 'made-up-crash-secret');
+  fy(r, ['runtime', 'link', 'claude-code', '--yes', '--name', 'cw-host']);
+  const ids: string[] = [];
+  for (let i = 0; i < ferrets; i++) {
+    const s = await call(r, 'POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', mode: 'interactive', runtime: 'cw-host', name: `Crash${i}` });
+    if (s.json?.id) ids.push(String(s.json.id));
+  }
+  return ids;
+};
+const readOnce = async (r: Round, id: string): Promise<number> => (await call(r, 'GET', `/v1/ferrets/${id}/fs/file?path=README.md`)).status;
+
+interface Verdict { boots: boolean; dirty: string[]; read: string; ferrets: string; secret: string; doctor: string; log: string }
+const check = async (r: Round, p: Proc, expectFerrets: number, expectSecret: boolean): Promise<Verdict> => {
+  const v: Verdict = { boots: false, dirty: [], read: 'n/a', ferrets: 'n/a', secret: 'n/a', doctor: 'n/a', log: '' };
+  v.boots = await ready(p);
+  v.dirty = dirtyFiles(r.home);
+  const logText = existsSync(p.log) ? readFileSync(p.log, 'utf8') : '';
+  v.log = (logText.split('\n').find(l => /fence|FENCE|Unfinished save/u.test(l)) ?? '').slice(0, 200);
+  if (!v.boots) return v;
+  const list = await call(r, 'GET', '/v1/ferrets');
+  const ids = ((list.json?.ferrets ?? list.json ?? []) as { id: string }[]).map(f => f.id).filter(Boolean);
+  v.ferrets = `${ids.length}/${expectFerrets}`;
+  let target = ids[0];
+  if (target === undefined) {
+    fy(r, ['runtime', 'link', 'claude-code', '--yes', '--name', 'cw-host']);
+    const s = await call(r, 'POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', mode: 'interactive', runtime: 'cw-host', name: 'CrashProbe' });
+    target = s.json?.id ? String(s.json.id) : undefined;
+  }
+  if (target !== undefined) {
+    await sleep(1500);
+    const rd = await call(r, 'GET', `/v1/ferrets/${target}/fs/file?path=README.md`);
+    v.read = `${rd.status}${rd.status === 200 ? '' : ' ' + rd.text.slice(0, 120).replace(/\s+/g, ' ')}`;
+  } else v.read = 'no ferret to read through';
+  if (expectSecret) { const s = fy(r, ['secret', 'list']); v.secret = s.out.includes('CRASH_SECRET') ? 'there' : `MISSING (${s.code})`; }
+  const d = fy(r, ['doctor']); v.doctor = String(d.code);
+  return v;
+};
+const bad = (v: Verdict, expectFerrets: number, expectSecret: boolean): string[] => {
+  const why: string[] = [];
+  if (!v.boots) why.push('did not boot');
+  if (v.dirty.length > 0) why.push(`dirty file ${v.dirty.join(',')}`);
+  if (v.boots && !v.read.startsWith('200')) why.push(`file read ${v.read}`);
+  if (v.boots && expectFerrets > 0 && v.ferrets !== 'n/a' && Number(v.ferrets.split('/')[0]) < expectFerrets) why.push(`ferrets ${v.ferrets}`);
+  if (v.boots && expectSecret && v.secret !== 'there') why.push(`secret ${v.secret}`);
+  if (v.boots && v.doctor !== '0') why.push(`doctor ${v.doctor}`);
+  return why;
+};
+const counts: Record<string, { rounds: number; bad: number; reasons: string[] }> = {};
+for (const mode of ['A', 'B', 'C', 'D']) {
+  counts[mode] = { rounds: 0, bad: 0, reasons: [] };
+  for (let n = 1; n <= (N[mode] as number); n++) {
+    portCounter += 1;
+    const r: Round = { mode, n, home: join(ROOT, 'homes', `${mode}${n}`), port: portCounter };
+    mkdirSync(join(ROOT, 'homes'), { recursive: true });
+    let expectFerrets = 0, expectSecret = false, how = '';
+    let p = boot(r, 'b1');
+    if (mode === 'B') {
+      const at = Math.floor(Math.random() * 8000);
+      await sleep(at);
+      const ok = kill(p, 'SIGKILL'); how = `kill -9 at ${at} ms after the boot began (${ok ? 'killed' : 'NOT MY PID'})`;
+      await gone(p);
+    } else {
+      if (!(await ready(p))) { say(`${mode}${n}: first boot did not get ready`); }
+      const ids = await seed(r, mode === 'A' ? 1 : 3);
+      expectFerrets = ids.length; expectSecret = true;
+      if (mode === 'A') {
+        kill(p, 'SIGTERM'); await gone(p); endTmux(r);
+        p = boot(r, 'b2');
+        const at = Math.floor(Math.random() * 8000);
+        await sleep(at);
+        const ok = kill(p, 'SIGKILL'); how = `clean stop, then kill -9 at ${at} ms after the second boot began (${ok ? 'killed' : 'NOT MY PID'})`;
+        await gone(p);
+      } else if (mode === 'C') {
+        let stop = false;
+        const reader = (async () => { while (!stop) { for (const id of ids) void readOnce(r, id); await sleep(40); } })();
+        // saves while ferrets work: more writes, a few reads of the same route
+        for (const id of ids) void call(r, 'POST', `/v1/ferrets/${id}/stop`, {}).then(() => call(r, 'POST', `/v1/ferrets/${id}/resume`, {}));
+        const at = Math.floor(Math.random() * 4000);
+        await sleep(at);
+        const ok = kill(p, 'SIGKILL'); stop = true; await reader;
+        how = `kill -9 ${at} ms into three ferrets working + reads (${ok ? 'killed' : 'NOT MY PID'})`;
+        await gone(p);
+      } else {
+        for (const id of ids) void call(r, 'POST', `/v1/ferrets/${id}/stop`, {}).then(() => call(r, 'POST', `/v1/ferrets/${id}/resume`, {}));
+        await sleep(300);
+        const t = kill(p, 'SIGTERM');
+        await sleep(1000);
+        const k = alive(p.pid) ? kill(p, 'SIGKILL') : false;
+        how = `SIGTERM (${t ? 'sent' : 'NOT MY PID'}), SIGKILL 1 s later (${k ? 'daemon was still up: killed' : 'daemon had already exited'})`;
+        await gone(p);
+      }
+    }
+    endTmux(r);
+    const p2 = boot(r, 'final');
+    const v = await check(r, p2, expectFerrets, expectSecret);
+    const why = bad(v, expectFerrets, expectSecret);
+    counts[mode].rounds += 1;
+    if (why.length > 0) { counts[mode].bad += 1; counts[mode].reasons.push(`${mode}${n}: ${why.join('; ')}${v.log ? ` | ${v.log}` : ''}`); }
+    console.log(`${mode}${n} | ${how} | boots ${v.boots} | dirty ${v.dirty.length === 0 ? 'none' : v.dirty.join(',')} | file read ${v.read} | ferrets ${v.ferrets} | secret ${v.secret} | doctor ${v.doctor} | ${why.length === 0 ? 'OK' : 'RED: ' + why.join('; ')}`);
+    kill(p2, 'SIGTERM'); await gone(p2, 20_000); if (alive(p2.pid)) kill(p2, 'SIGKILL'); endTmux(r);
+  }
+}
+console.log('\nCRASH WALK COUNT (tree ' + tree + ', compiled, own throwaway homes):');
+for (const [m, c] of Object.entries(counts)) console.log(`  ${m}: ${c.rounds} rounds, ${c.bad} RED`);
+for (const [, c] of Object.entries(counts)) for (const line of c.reasons) console.log(`  RED ${line}`);
+console.log(`  device: not exercised (needs a browser's key); doctor 0 counted`);
+process.exit(0);
