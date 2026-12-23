@@ -206,9 +206,12 @@ describe('the stepper on a machine', () => {
     expect(again.container.querySelector('[data-first-run-stepper]')).toBeNull();
     await again.unmount();
 
-    // A project is gone: a step is open again, so the stepper has something to say.
-    const reopened = StepperHarness.answering({ project: false }, done.storage);
+    // A project is gone: a step is open again, so the stepper has something to say. A finished machine is not asked on opening
+    // (see stepper-quiet.test.tsx): the machine says so with its own `OnboardingChanged`, which always starts a batch.
+    const reopened = StepperHarness.answering({}, done.storage);
     const last = await mount(<reopened.Component />);
+    await reopened.settle();
+    reopened.change({ project: false });
     await reopened.settle();
     expect(last.container.querySelector('[data-first-run-stepper="open"]')).not.toBeNull();
     await last.unmount();
