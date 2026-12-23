@@ -31,8 +31,13 @@ describe('ConsoleIo', () => {
   }
 
   it('writes an answer to stdout and nothing else to stderr', () => {
-    const out = spyOn(process.stdout, 'write').mockImplementation(() => true);
-    const err = spyOn(process.stderr, 'write').mockImplementation(() => true);
+    // A real stream calls back when the write is done; the port counts its open writes by that callback.
+    const answered = ((_text: string, done?: () => void) => {
+      done?.();
+      return true;
+    }) as never;
+    const out = spyOn(process.stdout, 'write').mockImplementation(answered);
+    const err = spyOn(process.stderr, 'write').mockImplementation(answered);
     restores.push(
       () => out.mockRestore(),
       () => err.mockRestore(),
@@ -61,16 +66,20 @@ describe('ConsoleIo', () => {
     });
     await Bun.sleep(20);
     should(settled).be.false();
+    const startedAt = performance.now();
     callbacks[0]?.();
     callbacks[0]?.(); // a callback called twice counts once
     await waiting;
     should(settled).be.true();
+    should(performance.now() - startedAt).be.below(1_000); // ended by the callback, not by the limit
 
     out.mockImplementation(() => {
       throw failure('EPIPE');
     });
     new ConsoleIo().out('cut');
+    const before = performance.now();
     await whenWritten(5_000); // the write that threw is not waited for
+    should(performance.now() - before).be.below(1_000);
   });
 
   /** An error as the stream reports it: a message and a `code`. */
