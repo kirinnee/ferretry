@@ -12,7 +12,7 @@ import { Loading } from '@ferretry/app/ui';
 import { daemonOfClient, PanelSlot, useSlotHasUsablePanels } from '@ferretry/app';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useState } from 'react';
-import { keyRefused, LOGIN_METER_SLOT, type LoginView, WORKS_WITH_SLOT } from '../../contract/index.ts';
+import { keyRefused, LOGIN_METER_SLOT, LoginChanged, type LoginView, WORKS_WITH_SLOT } from '../../contract/index.ts';
 import { renewalWords } from '../../contract/renewal-words.ts';
 import { AccountStatus, ProviderQuota } from '../components/account-status.tsx';
 import { harnessName } from '../../contract/harness-words.ts';
@@ -34,6 +34,7 @@ import {
   type UsageBar,
   usageBars,
   usageBarText,
+  usageReadAgo,
 } from '../lib/logins-view.ts';
 import { Badge, Button, ChangeApplyPanel, cn, InlineCode } from '../ui.ts';
 import { useSignInsLogin } from '../lib/sign-ins-route.ts';
@@ -86,10 +87,13 @@ const METER_WORDS = 'fy-lg-meter__words min-w-0 flex-1 basis-0 text-right text-m
 
 function UsageBars({ login, now }: { readonly login: LoginView; readonly now: number }) {
   const bars = usageBars(login, now);
+  const readAgo = usageReadAgo(login.usage.at, now);
   if (bars === null)
     return (
       <p className="m-0 text-meta text-muted" data-login-usage="unknown">
-        Usage not measured yet
+        {login.store === 'host'
+          ? 'This sign-in is shared with your terminal, so what is left on it is not read here. To see it, add a login and sign in here.'
+          : 'Usage not measured yet'}
       </p>
     );
   return (
@@ -113,6 +117,11 @@ function UsageBars({ login, now }: { readonly login: LoginView; readonly now: nu
           </span>
         </div>
       ))}
+      {readAgo === null ? null : (
+        <p className="m-0 text-meta text-muted" data-login-usage-age="">
+          {readAgo}
+        </p>
+      )}
     </div>
   );
 }
@@ -680,6 +689,18 @@ function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browse
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  // A quota read right after a sign-in arrives when the list is already drawn. A read that fails keeps the list shown.
+  useEffect(
+    () =>
+      client.subscribe?.(LoginChanged, () => {
+        readLogins(client).then(
+          list => setState({ kind: 'ready', list }),
+          () => undefined,
+        );
+      }),
+    [client],
+  );
 
   if (state.kind === 'loading') return <Loading kind="page" label="Reading the logins on this machine…" />;
   if (state.kind === 'failed')
