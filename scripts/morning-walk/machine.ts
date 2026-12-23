@@ -234,6 +234,7 @@ const shotBoth = async (rig: Rig, api: StepApi, ps: readonly Phone[], name: stri
 /** A helper may wait in the start line on a busy machine: wait as long as the daemon says it waits (up to 12 min) and report how long. */
 const waitHelperUp = async (rig: Rig, m: Machine, id: string): Promise<{ up: boolean; seconds: number }> => {
   const t0 = Date.now();
+  if (process.argv.includes('--no-helper-wait')) return { up: false, seconds: 0 };
   const up = await rig.waitFor(
     `helper ${id} to leave the start line`,
     async () => {
