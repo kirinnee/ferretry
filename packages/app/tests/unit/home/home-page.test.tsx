@@ -5,6 +5,7 @@ import type { TransportRequest } from '../../../src/client/transport.ts';
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
 import { HomeCard, NeedLine } from '../../../src/home/home-parts.tsx';
 import { type NeedsAnswer, totalOf, useNeeds } from '../../../src/home/needs-board.tsx';
+import { SILENT_MS } from '../../../src/home/home-page.tsx';
 import { DeviceLayoutStore } from '../../../src/layout/device-layout.ts';
 import { ScrollMemory } from '../../../src/scroll/scroll-memory.ts';
 import { App } from '../../../src/shell/app.tsx';
@@ -75,7 +76,7 @@ const browser: ShellWindow = {
   document: { documentElement: document.documentElement },
 };
 
-const opened = async () => {
+const opened = async (connect: 'answers' | 'silent' = 'answers') => {
   window.history.replaceState({}, '', '/d/d1');
   const transport = new FakeTransport((request: TransportRequest) => {
     if (request.path === '/v1/plugins') return json(inventoryOf(surfaces, {}));
@@ -85,7 +86,12 @@ const opened = async () => {
   const memory = memoryStore();
   const daemons = new DaemonList({ storage: memory, now: () => 1 });
   daemons.add({ daemon: 'd1', machine: 'laptop', deviceId: 'dev', address: 'http://127.0.0.1:40245' });
-  const runtime = new ShellRuntime({ appVersion: '5.1.0', surfaces, daemons, connect: async () => transport });
+  const runtime = new ShellRuntime({
+    appVersion: '5.1.0',
+    surfaces,
+    daemons,
+    connect: () => (connect === 'answers' ? Promise.resolve(transport) : new Promise<never>(() => {})),
+  });
   const view = await mount(
     <App
       runtime={runtime}
@@ -129,6 +135,27 @@ describe('a computer’s first page', () => {
     expect(page().textContent).toContain('Could not check sign-ins just now.');
     expect(page().textContent).not.toContain('Nothing needs you');
     await view.unmount();
+  });
+
+  test('a computer that does not answer is said ONCE, with a way to try again, and never as "nothing needs you"', async () => {
+    const real = globalThis.setTimeout;
+    let ring: (() => void) | undefined;
+    globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => {
+      if (ms !== SILENT_MS) return real(run, ms, ...rest);
+      ring = run;
+      return 0;
+    }) as typeof setTimeout;
+    try {
+      const { view, page } = await opened('silent');
+      expect(page().textContent, 'a short wait is not said yet').not.toContain('does not answer');
+      await interact(() => ring?.());
+      expect(page().textContent).toContain('laptop does not answer');
+      expect(page().textContent).toContain('Try again');
+      expect(page().textContent).not.toContain('Nothing needs you');
+      await view.unmount();
+    } finally {
+      globalThis.setTimeout = real;
+    }
   });
 
   test('keeps a place for what any plugin still puts in `daemon.status`, and draws each home place once', async () => {
