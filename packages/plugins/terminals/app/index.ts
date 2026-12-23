@@ -9,6 +9,7 @@ import { ConsolePanel, ProcessesPanel, TerminalsPanel } from './features/workspa
 import { limitsCommands } from './features/settings/limits-command.ts';
 import { LimitsSurface } from './features/settings/limits-settings.tsx';
 import { TerminalSlotsSettings } from './features/settings/terminal-slots-settings.tsx';
+import { referenceProofHooks } from './reference-proof-hooks.ts';
 import { pluginTerminalDeckDependencies } from './lib/plugin-client.ts';
 import { daemonConnection } from './shell.ts';
 
@@ -72,5 +73,5 @@ export default provideToShell(
     },
   }),
   // The command bar finds Settings › Ferret limits by the words a person types when the machine is slow.
-  { commands: limitsCommands },
+  { commands: limitsCommands, hooks: referenceProofHooks },
 );

@@ -2,7 +2,13 @@
  * An invented Calls answer built from ONE list of runs, the way the daemon builds it: the slowest list, the heaviest list and the
  * table all come from the same runs, so one run's numbers are the same in each and the table's sums are the runs' sums.
  */
-import { type CallRow, type TimeCalls, TimeCallsSchema, type ToolRow } from '../../../../contract/index.ts';
+import {
+  type CallRow,
+  type CommandTree,
+  type TimeCalls,
+  TimeCallsSchema,
+  type ToolRow,
+} from '../../../../contract/index.ts';
 import { FERRET } from './time-analysis.ts';
 
 const min = (minutes: number): number => Math.round(minutes * 60_000);
@@ -23,6 +29,71 @@ const seen = (cpuMin: number, peak: number): CallRow['reading'] => ({
   why: null,
 });
 const shared = { how: 'shared', cpuMs: null, peakBytes: null, why: 'other' } as const;
+
+const sec = (seconds: number): number => seconds * 1_000;
+const node = (
+  words: CommandTree['groups'][number]['nodes'][number]['words'],
+  cpuS: number,
+  seenMin: number,
+  selfMin: number,
+  peak: number | null,
+  runs: number,
+) => ({
+  words,
+  cpuMs: sec(cpuS),
+  seenMs: min(seenMin),
+  selfMs: min(selfMin),
+  peakBytes: peak,
+  runs,
+});
+
+/** Invented: 12 type checks of 48 min under direnv > bash > nix > bun (nix and direnv wait and evaluate; bun works), and 5 test runs. Made up, never a machine's. */
+export const TREE: CommandTree = {
+  groups: [
+    {
+      group: 'typecheck',
+      runs: 12,
+      wallMs: min(48),
+      cpuMs: sec(1_460),
+      away: 12,
+      alone: [
+        { word: 'bun', ms: min(31) },
+        { word: 'nix', ms: min(8) },
+        { word: 'direnv', ms: min(4) },
+        { word: 'git', ms: min(2) },
+        { word: 'bash', ms: min(1) },
+      ],
+      nodes: [
+        node(['direnv'], 2, 47, 4, 40_000_000, 12),
+        node(['direnv', 'bash'], 1, 46, 1, 30_000_000, 12),
+        node(['direnv', 'bash', 'nix'], 38, 45, 8, 380_000_000, 12),
+        node(['direnv', 'bash', 'nix', 'bun'], 1_300, 33, 31, 1_800_000_000, 12),
+        node(['direnv', 'bash', 'nix', 'bun', 'short'], 90, 0, 0, null, 7),
+        node(['direnv', 'bash', 'nix', 'git'], 6, 2, 2, 90_000_000, 9),
+      ],
+    },
+    {
+      group: 'test',
+      runs: 5,
+      wallMs: min(21),
+      cpuMs: sec(2_400),
+      away: 0,
+      alone: [
+        { word: 'bun', ms: min(18) },
+        { word: 'bash', ms: min(1) },
+        { word: 'git', ms: min(1) },
+      ],
+      nodes: [
+        node(['bash'], 1, 20, 1, 20_000_000, 5),
+        node(['bash', 'bun'], 2_300, 19, 18, 2_400_000_000, 5),
+        node(['bash', 'bun', 'git'], 20, 1, 1, 60_000_000, 3),
+      ],
+    },
+  ],
+  unmeasured: 2,
+  leftOut: 0,
+  noEnd: 0,
+};
 
 export const RUNS: readonly Run[] = [
   { tool: 'Bash', group: 'test', at: min(10), ms: min(12), reading: seen(40, 1_200_000_000) },
@@ -86,6 +157,7 @@ export const timeCalls = (patch: Partial<TimeCalls> = {}, runs: readonly Run[] =
       .sort((a, b) => (b.reading?.cpuMs ?? 0) - (a.reading?.cpuMs ?? 0)),
     tools,
     toolsTotal: tools.length,
+    tree: { groups: [], unmeasured: 0, leftOut: 0, noEnd: 0 },
     callsTotal: runs.length,
     waited: 0,
     meter: { state: 'on' },

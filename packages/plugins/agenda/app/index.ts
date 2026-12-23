@@ -3,6 +3,7 @@ import type { AppComponent, PanelProps, PluginClient, ScreenProps, SettingsProps
 import { implementApp } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import { agendaCommands } from './command-bar.ts';
+import { referenceProofHooks } from './reference-proof-hooks.ts';
 import { lazyComponent } from './lazy.ts';
 import type { RuntimeClient } from './lib/agenda-runtime.ts';
 import { inboxBadgeOf } from './lib/agenda-nav-badge.ts';
@@ -142,6 +143,7 @@ export default provideToShell(half, {
   // Ferrets' list gathers the ferrets that wait on the owner (`ferrets.needs-you`); which they are is this half's fact.
   hooks: {
     'ferrets.needs-you': ({ client }) => needsYouOf(client),
+    ...referenceProofHooks,
   },
   // The count on the Agenda nav entry: this machine's share of the Inbox page's own number (`lib/inbox-count.ts`),
   // summed by the shell across every unlocked machine, over this machine's background client.

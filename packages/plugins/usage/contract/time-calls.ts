@@ -19,7 +19,7 @@ const Count = z.number().int().nonnegative();
 const Ms = z.number().int().nonnegative();
 
 /** The most calls and tools one answer lists. */
-export const TIME_CALLS_LIMITS = { calls: 50, tools: 60, heaviest: 50 } as const;
+export const TIME_CALLS_LIMITS = { calls: 50, tools: 60, heaviest: 50, treeNodes: 40 } as const;
 
 /** The call meter's word for one call (`how`) and the reason for no number (`why`), exactly as its port says them. */
 export const CallReadingSchema = z.strictObject({
@@ -72,6 +72,67 @@ export const ToolRowSchema = z.strictObject({
 });
 export type ToolRow = z.infer<typeof ToolRowSchema>;
 
+/**
+ * One STACK of the command tree: the programs from a command's first process down (`direnv > bash > bun`, the call meter's closed
+ * words, never a name) and what the processes at exactly that stack used, added up over the runs of one kind. Every number means
+ * AT LEAST (docs/call-meter.md, "The command tree").
+ */
+/**
+ * One of the call meter's closed words (docs/call-meter.md). The SHAPE alone already lets no path, argument or command line through:
+ * lower-case letters and dashes, at most 20 of them. (Usage's contract does not import Terminals' contract.)
+ */
+const ProgramWord = z.string().regex(/^[a-z][a-z-]{0,19}$/);
+
+export const TreeNodeSchema = z.strictObject({
+  words: z.array(ProgramWord).min(1).max(9).readonly(),
+  cpuMs: Count,
+  /** How long a process there was seen alive; it includes the time it waited for what it started. Added up over the runs. */
+  seenMs: Ms,
+  /** Of that, the time with nothing running under it. */
+  selfMs: Ms,
+  /** The largest single process seen there, over the runs; null when none was old enough to be measured. */
+  peakBytes: Count.nullable(),
+  /** In how many runs a process was seen at this stack. */
+  runs: Count,
+});
+export type TreeNode = z.infer<typeof TreeNodeSchema>;
+
+/** One kind of command (the Command cost groups): the stacks its measured runs showed, the largest first by time or CPU, at most {@link TIME_CALLS_LIMITS}.treeNodes (the rest is `other`). */
+export const TreeGroupSchema = z.strictObject({
+  group: z.enum(COMMAND_GROUPS),
+  /** Runs of this kind that have a tree. */
+  runs: Count,
+  /** Those runs' time, added up (call to result, or to the report that it ended): can be longer than the clock when runs overlap. */
+  wallMs: Ms,
+  /** Their CPU, added up, at least: what the stacks hold is never more; the rest is "not told apart". */
+  cpuMs: Count,
+  /** Of the runs, those that ran a program that may have worked elsewhere (nix, docker, ssh, aws): what it built there is NOT measured. */
+  away: Count,
+  /**
+   * For each program (the closed word), the time it ran with nothing running under it, NEVER MORE THAN THE RUN'S OWN TIME per run: stacks
+   * that ran side by side add up to no more than that. It is a limit, not exact (three of one program side by side for only the last
+   * 2 of 5 minutes still say 5). Added over the runs. A word with no such time is absent.
+   */
+  alone: z
+    .array(z.strictObject({ word: ProgramWord, ms: Ms }))
+    .max(64)
+    .readonly(),
+  nodes: z.array(TreeNodeSchema).max(TIME_CALLS_LIMITS.treeNodes).readonly(),
+});
+export type TreeGroup = z.infer<typeof TreeGroupSchema>;
+
+export const CommandTreeSchema = z.strictObject({
+  /** The kinds that have measured runs, most time first. */
+  groups: z.array(TreeGroupSchema).max(COMMAND_GROUPS.length).readonly(),
+  /** The kept shell runs (the ferret's 1,000 longest) that have no tree: not measured, too short, shared, or from before the meter followed the ferret. */
+  unmeasured: Count,
+  /** Timed shell runs that were not among the kept ones: not in any number above. */
+  leftOut: Count,
+  /** Shell runs whose end is not known: they are in no number of the tree. */
+  noEnd: Count,
+});
+export type CommandTree = z.infer<typeof CommandTreeSchema>;
+
 export const TimeCallsSchema = z.strictObject({
   v: z.literal(1),
   ferret: FerretIdSchema,
@@ -92,6 +153,8 @@ export const TimeCallsSchema = z.strictObject({
   /** By tool, most time first, at most {@link TIME_CALLS_LIMITS}.tools; `toolsTotal` counts all the ferret used. */
   tools: z.array(ToolRowSchema).max(TIME_CALLS_LIMITS.tools).readonly(),
   toolsTotal: Count,
+  /** What ran inside the commands, by kind: the call meter's tree added up over the kept shell runs. Empty when the meter gave none. */
+  tree: CommandTreeSchema,
   callsTotal: Count,
   /** Runs that only waited (CI, a sleep, another ferret): in no list, only counted, so a ferret that did nothing else can be told so. */
   waited: Count,
