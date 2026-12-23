@@ -42,7 +42,11 @@ export function verbContext(shell: CliContext<typeof manifest>): VerbContext {
   return {
     ...shell,
     api: new ClientSessionApi(shell.client),
-    environment: { cwd: shell.env?.PWD ?? process.cwd() },
+    // The ferret this process runs inside (`FY_SESSION_ID`): `signal` and `status --subtree` default to it, as their help says.
+    environment: {
+      cwd: shell.env?.PWD ?? process.cwd(),
+      ...(shell.env?.FY_SESSION_ID?.trim() ? { callerSessionId: shell.env.FY_SESSION_ID.trim() } : {}),
+    },
     verb,
     json: invocation => (on(invocation, 'json') ? { json: true } : {}),
     first: (invocation, what) => {

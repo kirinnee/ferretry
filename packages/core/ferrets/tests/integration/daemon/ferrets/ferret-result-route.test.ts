@@ -175,7 +175,8 @@ describe('what a finished ferret reported, through the route', () => {
     expect((await read(h, 'kid')).json<FerretResultRead>()).toMatchObject({ state: 'working', finished: false });
 
     await done(h, 'twin', 'first report');
-    await h.request('POST', '/v1/ferrets/twin/resume', { body: {} });
+    const resumed = await h.request('POST', '/v1/ferrets/twin/resume', { body: {} });
+    expect(resumed.status, resumed.body).toBe(200);
     await h.settle();
     const revived = (await read(h, 'twin')).json<FerretResultRead>();
     expect([revived.finished, revived.summary]).toEqual([false, undefined]);
