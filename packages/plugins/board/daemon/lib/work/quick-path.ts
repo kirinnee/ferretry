@@ -153,7 +153,8 @@ export const quickFinish = (
   const steps: QuickChange[] = [];
   let current = task;
   while (current.work.stage === 'work' || current.work.stage === 'built') {
-    const to = current.work.stage === 'work' ? 'built' : 'done';
+    // Built is a milestone of a `make` task alone: a quick task of another kind (his tiny find-out, act or watch) goes to done.
+    const to = current.work.stage === 'work' && current.work.kind === 'make' ? 'built' : 'done';
     const moved = stagedWork(current, { stage: to, reason: QUICK_FINISH_REASON }, now, waiting);
     if (!moved.ok) return steps.length === 0 ? null : steps;
     const step = changed(current, moved.value);

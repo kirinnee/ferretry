@@ -109,10 +109,11 @@ export const admitQuickStart = (
   task: Task,
   context: Pick<TaskContext, 'now' | 'index' | 'actor'>,
 ): QuickChange | null => {
-  if (triageFirstHold(task, context)) return null; // his own untriaged ask: triaged first (a ferret is refused, the owner's start waits)
   const waiting = blockedBy(task, context.index).map(ref => ({ ref }));
   const refused = quickStartRefusal(task, context.now, waiting);
   if (refused !== null) throw new BoardError(refused.code, refused.message);
+  // The dependency first, then the hold: his own untriaged ask is triaged first (a ferret is refused, the owner's start waits).
+  if (triageFirstHold(task, context)) return null;
   return quickStart(task, context.now, waiting);
 };
 

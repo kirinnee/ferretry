@@ -547,6 +547,10 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   };
 
   // ── a started ferret's task (Ferrets' `ferret.started`; today's SessionCards) ───────────────────────────────
+  // What the board says to a ferret about its own task (his untriaged ask stays in New): Conversation when it is on, held with a warning when off.
+  const tellFerret = async (ferret: string, message: string, key: string): Promise<void> => {
+    await messages.send(ferret, message, `board-${key}`);
+  };
   const ferretTasks = new FerretTasks({
     board: service,
     work,
@@ -564,8 +568,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     focus,
     diagnostics,
     bin: 'fy',
+    tell: tellFerret,
   });
-  const { ferretStarted, ferretDone } = ferretLife(ferretTasks, ferrets, kernel.log);
+  const { ferretStarted, ferretDone } = ferretLife(ferretTasks, ferrets, kernel.log, tellFerret);
 
   /**
    * Asks calls this BEFORE it records the answer: a refusal leaves the ask open and is the sentence the owner is told. A

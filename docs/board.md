@@ -318,23 +318,36 @@ is the one that skips the spec step).
 ### A task nobody triaged
 
 A helper's task is born in New and nobody writes its triage. So that it never sits in New for good, the Board gives it a **quick
-path** (below). **The owner's own ask is the exception: it is triaged first.** Whose ask it is is read on the **top** task of the tree
-(its stored `askedBy: person`), because a child made under it is the agent's by its own record and would go round the rule. While the
-top task is his and nobody triaged it, no ferret starts on it by the quick path:
+path** (below). **The owner's own ask is the exception: it is triaged first.** Whose ask it is is read on **the task and every task
+above it** (the stored `askedBy: person`): a child made under his ask is the agent's by its own record, and his ask can be put under
+an agent's task, so reading one task alone would let either go round the rule. While such a task stands in New with no triage, no
+ferret starts on it by the quick path:
 
-- a ferret that **hands it on** (`fy new --task`), **claims** it or starts under it is refused before anything is written, with one
-  sentence that names the command (`fy task triage <id> --kind … --size … --risk …`; a `--no <question>` answer needs
-  `--discovery`);
-- the owner's own **Start** (or a New session on it) goes on, and the task **stays in New**: the ferret is told to triage it first.
+- a ferret that **hands it on** (`fy new --task`), **claims** it, or runs a plain `fy new` while its own focus task is, or hangs
+  under, such an ask, is refused before anything is written or launched, with one sentence that names the command
+  (`fy task triage <id> --kind … --size … --risk …`; a `--no <question>` answer needs `--discovery`; a helper asks its lead to run
+  it). The plain `fy new` refusal also names the way for other work: name another task. The dependency is judged first, then this
+  hold, so a start of his ask that waits on another task is still refused `blocked-by`;
+- the owner's own **Start** (or a New session on it) goes on, and the task **stays in New**: the ferret is TOLD to triage it first
+  (a message to the ferret on a New session and on `fy start --task`; the first turn of the app's Start). **It is never silent
+  afterwards:** a `fy signal done` on it, or a merged PR on it, while it is still in New and untriaged, says so to the ferret (or its
+  lead) with the same sentence.
 
 After the triage the Board decides by what the record says. **Tiny, low risk, all clear, no risk tag, no emergency, no discovery, no
-blocking assumption** on his own top task: the Board itself marks it `quick` and moves it to work in the same write (reason "his ask,
-triaged tiny, low risk and clear: no spec step"); this keeps "direct and no-code work goes fast". Anything else takes the normal spec
-and his yes. Its intent stands on the topic as the task's own title, stage and lane (the topic's to-do list), as for every task.
+blocking assumption** on his own top task: the Board itself marks it `quick` and moves it to work in the same write, held by the ferret
+that triaged it (reason "his ask, triaged tiny, low risk and clear: no spec step"); this keeps "direct and no-code work goes fast". A
+quick task of any kind finishes by its done (a `make` task through built). A tiny ask that waits on another task is not moved: it
+takes a second triage or the spec. Anything else takes the normal spec and his yes. Its intent stands on the topic as the task's own
+**title**, stage and lane (the topic's to-do list), as for every task; the why and the done-when are not stored there.
 `TINY_ASK_PATH` (`daemon/lib/work/triage-first.ts`) is the one constant that turns the tiny path off: with `false` every ask of his
 gets a spec and his yes first. A task already at work before this rule keeps its mark and goes on to built and done as before.
-**Not built:** a Board notice that stops a quick task of his when it grows past tiny (a second child task, a new triage, a contract or
-money tag): left out of this first version (it needs a new stored fact); the owner's yes at the spec step is what bounds a bigger ask.
+
+**It stops when it grows past tiny**, in the two places the Board already sees: a **second started task** under his quick ask is
+refused (or, for the owner, left in New) with "this has grown: triage it again"; and a **new triage** of the quick ask (allowed while it
+stands at work) that no longer says tiny, low risk, all clear (a size above tiny, a risk, a tag such as `money` or `contract` in the
+record) takes the quick mark away and sends the task back to triage, to the normal spec and his yes. **Not covered:** a ferret that
+changes the work without a new triage; the children of a bigger ask before his yes (a triaged `medium` ask holds nothing under it,
+which needs a rule for find-out children first: Work 5).
 
 Every other task takes the quick path:
 

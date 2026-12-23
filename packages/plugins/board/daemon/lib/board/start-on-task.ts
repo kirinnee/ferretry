@@ -21,6 +21,7 @@
  *
  * Pure: the task, the lock, the roster and the start arrive through the ports; authority is the caller's.
  */
+import { topNeedsTriage, triageFirstSentence } from '../work/triage-first.ts';
 import {
   type TaskId,
   type TaskResponse,
@@ -174,7 +175,9 @@ export function startOnTaskBrief(
     focusTaskBrief(task),
     ...mergeTargetBrief(target.repos, target.stacked),
     '',
-    `The daemon assigned ${ref} to you and moved it into its working lane; \`${bin} task note\` adds progress.`,
+    task.parent === null && topNeedsTriage(task)
+      ? `The daemon assigned ${ref} to you; it stays in New until it is triaged. ${triageFirstSentence(task)} \`${bin} task note\` adds progress.`
+      : `The daemon assigned ${ref} to you and moved it into its working lane; \`${bin} task note\` adds progress.`,
   ].join('\n');
 }
 

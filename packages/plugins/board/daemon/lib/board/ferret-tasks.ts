@@ -90,6 +90,8 @@ export interface FerretTasksPorts {
   readonly diagnostics: BoardDiagnostics;
   /** The shipped command name, so every command a note prints exists after a rename. */
   readonly bin: string;
+  /** Says something to a ferret as the board (Conversation, when it is on); `key` makes a resend one message. Absent: it is only logged. */
+  readonly tell?: (ferret: string, message: string, key: string) => Promise<void>;
 }
 
 /** Where a delegated task's parent came from: the brief that names it, or the lead's explicit focus task. */
@@ -167,6 +169,8 @@ export interface OpenedTask {
   /** The board's name as the owner reads it. */
   readonly project?: string;
   readonly notes: readonly string[];
+  /** Said to the new ferret: its task is the owner's own ask and stays in New until it is triaged (the sentence names the command). */
+  readonly triage?: string;
 }
 
 /** A task's title: the session's name, else the brief's own, never its raw first words. */
@@ -266,9 +270,6 @@ export class FerretTasks {
         };
       }
       const { parent, from } = await this.parentFor(lead, request.brief);
-      // A helper under his own untriaged ask would go round the triage: the top task is triaged first (nothing is made or launched).
-      const top = parent === null ? undefined : await this.topOf(parent);
-      if (top !== undefined && topNeedsTriage(top)) return { refusal: triageFirstSentence(top), notes: [] };
       const childBoard =
         projectId ??
         (cwd === undefined
@@ -478,7 +479,13 @@ export class FerretTasks {
       }
       for (const note of placed.notes) this.ports.diagnostics.warn(`${formatTaskRef(task)}: ${note}`);
       const card = await this.workStarted(task, start.ferret);
-      return { card, project: placed.project, notes: [...placed.notes, ...this.triageNotes(card)] };
+      const triage = this.triageSaid(card);
+      return {
+        card,
+        project: placed.project,
+        notes: [...placed.notes, ...(triage === undefined ? [] : [triage])],
+        ...(triage === undefined ? {} : { triage }),
+      };
     } catch (error) {
       const note = `No task was made for ${start.ferret}: ${said(error)}`;
       this.ports.diagnostics.warn(note);
@@ -499,22 +506,53 @@ export class FerretTasks {
     }
   }
 
-  /** The top task of the tree the task `ref` hangs under; `undefined` when it cannot be read. */
-  private async topOf(ref: TaskRef): Promise<Task | undefined> {
+  /**
+   * Why a `fy new` by `lead` must wait: the task the lead is anchored on is, or hangs under, the owner's own ask that stands in New and
+   * nobody triaged. The sentence names the triage command and the way for other work. `undefined` when it may go on (no anchor, a
+   * triaged ask, an agent's task).
+   */
+  async newUnderRefusal(lead: string): Promise<string | undefined> {
+    const anchor = await this.ports.focus.anchorOf(lead);
+    const asked = anchor === null ? undefined : (await this.chainOfRef(anchor)).find(each => topNeedsTriage(each));
+    return asked === undefined
+      ? undefined
+      : `${triageFirstSentence(asked)} Work that is not part of it goes under another task of yours: name that task in the brief of \`${this.ports.bin} new\`.`;
+  }
+
+  /** The task `ref` and every task above it, the top task last; empty when it cannot be read. */
+  private async chainOfRef(ref: TaskRef): Promise<readonly Task[]> {
     const read = async (id: TaskId): Promise<Task | undefined> =>
       (await this.ports.board.snapshotOf([id])).cards.find(each => each.id === id);
-    let current = await read(ref.id);
-    for (let steps = 0; current !== undefined && current.parent !== null && steps < 64; steps += 1) {
-      const parent = await read(current.parent.id);
-      if (parent === undefined) break;
-      current = parent;
+    const chain: Task[] = [];
+    for (let current = await read(ref.id); current !== undefined && chain.length < 64; ) {
+      chain.push(current);
+      current = current.parent === null ? undefined : await read(current.parent.id);
     }
-    return current;
+    return chain;
   }
 
   /** What a start says of a task that stays in New: his own ask is triaged by the ferret before anything else. */
-  private triageNotes(card: Task): readonly string[] {
-    return card.parent === null && triageFirst(card, card) ? [triageFirstSentence(card)] : [];
+  private triageSaid(card: Task): string | undefined {
+    return card.parent === null && triageFirst(card, card) ? triageFirstSentence(card) : undefined;
+  }
+
+  /**
+   * A done on a task of his that is still in New and never triaged moves nothing: say so to the ferret that signalled it or, for a
+   * helper's task, to its owner, so it is never silent. Never rejects.
+   */
+  private async stillNew(ferret: string, task: Task): Promise<void> {
+    try {
+      const asked = (await this.chainOfRef(task)).find(each => topNeedsTriage(each));
+      if (asked === undefined || this.ports.tell === undefined) return;
+      const to = task.owner === ferret ? ferret : task.owner;
+      await this.ports.tell(
+        to,
+        `${formatTaskRef(task)} is still in New and was never triaged, so ${ferret}'s done moves nothing. ${triageFirstSentence(asked)}`,
+        `still-new-${task.id}`,
+      );
+    } catch (error) {
+      this.ports.diagnostics.warn(`could not say that ${formatTaskRef(task)} is still in New: ${said(error)}`);
+    }
   }
 
   /** Whether a lead's new task may go on `projectId`: its board is on, or the parent (already judged) is on it. */
@@ -540,7 +578,13 @@ export class FerretTasks {
       return undefined;
     });
     const card = await this.workStarted(task, ferret);
-    return { card, ...(project === undefined ? {} : { project }), notes: [...this.triageNotes(card)] };
+    const triage = this.triageSaid(card);
+    return {
+      card,
+      ...(project === undefined ? {} : { project }),
+      notes: triage === undefined ? [] : [triage],
+      ...(triage === undefined ? {} : { triage }),
+    };
   }
 
   /**
@@ -556,6 +600,7 @@ export class FerretTasks {
       this.ports.diagnostics.warn(`could not record ${ferret}'s done on its task: ${said(error)}`);
       return null;
     }
+    if (outcome !== null) await this.stillNew(ferret, outcome.task);
     return outcome;
   }
 

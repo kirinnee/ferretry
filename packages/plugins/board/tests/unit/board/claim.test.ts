@@ -22,6 +22,27 @@ const DIRECTORY = {
   addressOf: async (ferret: string) => (ferret === 'lead' ? 'lizzette' : ferret),
 };
 
+const triageRecord = () =>
+  ({
+    kind: 'make',
+    size: 'tiny',
+    clarity: {
+      answers: {
+        doneCheckable: true,
+        placeKnown: true,
+        approachKnown: true,
+        inputsReachable: true,
+        noBlockingUnknowns: true,
+        easyToUndo: true,
+      },
+      goalUnclear: false,
+    },
+    assumptions: [],
+    discovery: null,
+    risk: { level: 'low', tags: [] },
+    emergency: false,
+  }) as const;
+
 const treeWith = (...tasks: Parameters<typeof boardTask>[0][]) => {
   const ports = world({
     store: new MemoryBoardStore(tasks.map(overrides => boardTask({ ask: AGENT_ASK, ...overrides }))),
@@ -124,6 +145,32 @@ describe('claiming a card', () => {
     should(error.message).containEql('--discovery');
     should(ports.store.cards.get('F1')?.assignee).be.null();
     should(ports.store.cards.get('F1')?.work.stage).equal('triage');
+  });
+
+  it('should refuse the second task under the owner’s quick ask with "this has grown: triage it again", and allow the first', async () => {
+    // Arrange
+    const quickAsk = {
+      id: 'F1',
+      owner: 'lead',
+      assignee: 'lead',
+      ask: { text: 'build the board', source: 'owner' },
+      work: { kind: 'make', stage: 'work', triage: { ...triageRecord(), quick: true } },
+    } as const;
+    const { ports, service } = treeWith(
+      quickAsk as never,
+      { id: 'F2', owner: 'lead', parent: { id: 'F1' } },
+      { id: 'F3', owner: 'lead', parent: { id: 'F1' } },
+    );
+
+    // Act
+    await service.act('F2', claim, ferret('child'));
+    const error = await refusal(service.act('F3', claim, ferret('child')));
+
+    // Assert
+    should(ports.store.cards.get('F2')?.work.stage).equal('work');
+    should(error.message).containEql('this has grown: triage it again');
+    should(error.message).containEql('fy task triage &F1 --kind');
+    should(ports.store.cards.get('F3')?.assignee).be.null();
   });
 
   it('should take a card its grandparent holds', async () => {

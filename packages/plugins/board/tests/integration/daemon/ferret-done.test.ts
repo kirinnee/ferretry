@@ -71,8 +71,8 @@ const unusedVault = new Proxy(
   },
 );
 
-/** The owner gives `lead` a task nobody triaged; its helper `helper` claims it, which starts it on the quick path. */
-async function claimed(extra: unknown[] = []) {
+/** A host with two real ferrets planted: `lead` and its helper `helper`. */
+async function twoFerrets(extra: unknown[] = []) {
   const world = await boot({
     realFerrets: {
       plugins: [ferrets, harnessPlugin, runnerPlugin, ...extra] as never,
@@ -81,10 +81,36 @@ async function claimed(extra: unknown[] = []) {
   });
   for (const each of [record('lead'), record('helper', 'lead')])
     world.host.state('ferrets').plant(FerretFiles, JSON.stringify(each), each.id);
-  const host = await world.host.restart();
+  return await world.host.restart();
+}
+
+/**
+ * The owner's own ask, given to `lead`, that nobody triaged: its helper `helper` is refused its claim with the triage command
+ * (it would have been started on the quick path before), and nothing is written.
+ */
+async function hisAskClaimed(extra: unknown[] = []) {
+  const host = await twoFerrets(extra);
   const made = await host.request('POST', '/v1/board/tasks', {
     body: { ...NEW_TASK, assignee: 'lead' },
     headers: as('owner'),
+  });
+  const id = made.json<{ task: { id: string } }>().task.id;
+  const claim = await host.request('POST', `/v1/board/tasks/${id}`, {
+    body: { action: 'claim' },
+    headers: as('ferret:helper'),
+  });
+  const task = (await host.request('GET', `/v1/board/tasks/${id}`, { headers: as('owner') })).json<{
+    task: { assignee: string | null; work: { stage: string; triage?: unknown } };
+  }>().task;
+  return { host, id, claim, task };
+}
+
+/** A ferret gives `lead` a task nobody triaged (its own, not the owner's ask); its helper `helper` claims it, which starts it on the quick path. */
+async function claimed(extra: unknown[] = []) {
+  const host = await twoFerrets(extra);
+  const made = await host.request('POST', '/v1/board/tasks', {
+    body: { ...NEW_TASK, assignee: 'lead', ask: { text: 'Make the badge green.', source: 'session:lead' } },
+    headers: as('ferret:lead'),
   });
   expect(made.status === 200 ? 'ok' : made.body).toBe('ok');
   const id = made.json<{ task: { id: string } }>().task.id;
@@ -236,5 +262,55 @@ describe('a done while the task’s PR is still open', () => {
     expect(after.work.stage).toBe('work');
     expect(after.laneId).not.toBe('done');
     expect(after.work.doneSignalledAt).toBeDefined();
+  });
+});
+
+describe('the owner’s own ask is triaged before a helper claims it (real daemon)', () => {
+  test('a helper’s claim is refused with the one sentence that names the command, and the task is left as it was', async () => {
+    const { id, claim, task } = await hisAskClaimed();
+
+    expect(claim.status).not.toBe(200);
+    expect(claim.body).toContain(
+      `fy task triage &${id} --kind <find-out|make|act|watch> --size <tiny|small|medium|large> --risk <low|medium|high>`,
+    );
+    expect(claim.body).toContain('a `--no <question>` answer needs `--discovery <inquiry>`');
+    expect(task.work.stage).toBe('triage');
+    expect(task.work.triage).toBeUndefined();
+    expect(task.assignee).toBe('lead');
+  });
+
+  test('its triage as tiny, low risk and clear then puts it to work, marked quick', async () => {
+    const { host, id } = await hisAskClaimed();
+    const triaged = await host.request('POST', `/v1/board/tasks/${id}/triage`, {
+      body: {
+        triage: {
+          kind: 'make',
+          size: 'tiny',
+          clarity: {
+            answers: {
+              doneCheckable: true,
+              placeKnown: true,
+              approachKnown: true,
+              inputsReachable: true,
+              noBlockingUnknowns: true,
+              easyToUndo: true,
+            },
+            goalUnclear: false,
+          },
+          assumptions: [],
+          discovery: null,
+          risk: { level: 'low', tags: [] },
+          emergency: false,
+        },
+      },
+      headers: as('owner'),
+    });
+    expect(triaged.status === 200 ? 'ok' : triaged.body).toBe('ok');
+
+    const after = (await host.request('GET', `/v1/board/tasks/${id}`, { headers: as('owner') })).json<{
+      task: { laneId: string; work: { stage: string; triage?: { quick?: boolean } } };
+    }>().task;
+    expect(after.work.stage).toBe('work');
+    expect(after.work.triage?.quick).toBe(true);
   });
 });
