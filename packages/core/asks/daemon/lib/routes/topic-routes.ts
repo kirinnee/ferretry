@@ -14,6 +14,7 @@ import {
   AgendaReplaceSchema,
   AgendaReplyInputSchema,
   AskIdSchema,
+  AskRefusedError,
   ClosedCursorSchema,
   TopicCreateSchema,
   TopicReplaceSchema,
@@ -21,6 +22,7 @@ import {
   isOwner,
   requireOwner,
 } from '../../../contract/v2/index.ts';
+import { nearItem, nearSentence } from '../near.ts';
 import type { TopicsService } from '../topics/service.ts';
 import { parseBody } from './body.ts';
 import { actorId, refusal, requestIdOf } from './ask-routes.ts';
@@ -65,7 +67,18 @@ export function topicRoutes(
     'POST /v1/topics': guarded(async call => {
       const body = await parseBody(call.request, TopicCreateSchema);
       const by = actorId(call);
-      return jsonResponse(await service.createTopic('asks', body, { requestId: requestIdOf(call), by }));
+      // A ferret's topic that repeats one of its own open topics is refused with the command that rewrites it; `--new --reason` passes.
+      // The owner and the plugins (which never come through this route) are not compared.
+      if (!isOwner(by) && body.newItem === undefined) {
+        const verdict = nearItem(
+          { title: body.topic.title, ask: body.topic.premise, from: by, card: undefined },
+          await service.nearTopics(by),
+        );
+        if (verdict !== undefined)
+          throw new AskRefusedError(nearSentence(verdict, `^${verdict.item.id}`, 'fy', 'topic'), 'invalid');
+      }
+      const { newItem: _newItem, ...create } = body;
+      return jsonResponse(await service.createTopic('asks', create, { requestId: requestIdOf(call), by }));
     }),
     'GET /v1/topics': guarded(async call => {
       const state = queryValue(call.request, 'state');

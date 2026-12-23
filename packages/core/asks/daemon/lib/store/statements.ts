@@ -116,7 +116,14 @@ export const pruneVersions = (id: number): Statement => ({
 });
 
 /** One version row (the words as they stood) and the prune that keeps the last {@link MAX_VERSIONS}. */
-export const insertVersion = (id: number, version: number, at: string, input: RaiseParsed): Statement[] => [
+export const insertVersion = (
+  id: number,
+  version: number,
+  at: string,
+  input: RaiseParsed,
+  /** More keys of the row's JSON (the fact that an item is finished). A reader that does not know a key ignores it. */
+  extra: Record<string, unknown> = {},
+): Statement[] => [
   {
     sql: 'INSERT INTO ask_versions (ask_id, v, at, summary, content_json) VALUES (?, ?, ?, ?, ?)',
     params: [
@@ -133,6 +140,7 @@ export const insertVersion = (id: number, version: number, at: string, input: Ra
         options: input.options,
         urgency: input.urgency,
         tabs: input.tabs,
+        ...extra,
       }),
     ],
   },
@@ -157,6 +165,19 @@ export const replaceWording = (id: number, version: number, input: RaiseParsed):
     id,
     version,
   ],
+  expectChanges: 1,
+});
+
+/**
+ * The ferret finished an item: it becomes a notice (a Got it) carrying the result, open and waiting on the owner, quiet. His answer stays in
+ * the feed (`ask_acts`), the old words in the version row before this one. Only an open or answered row of a kind a ferret raises.
+ */
+export const finishAsk = (id: number, version: number, input: RaiseParsed): Statement => ({
+  sql: `UPDATE asks SET kind = 'notice', why = ?, recommendation = NULL, how_to_resolve = ?, context = NULL, options_json = NULL, fields_json = NULL,
+        state = 'open', waiting = 'owner', snoozed_until = NULL, closed_at = NULL, close_reason = NULL, answer_json = NULL, answered_by = NULL,
+        urgency = ?, summary = ?, wording = ?, version = version + 1
+        WHERE id = ? AND version = ? AND state IN ('open', 'answered') AND kind NOT IN ('topic', 'agenda', 'input', 'permission')`,
+  params: [input.why, input.howToResolve ?? null, input.urgency, summaryOf(input.why), wordingOf(input), id, version],
   expectChanges: 1,
 });
 

@@ -39,6 +39,7 @@ beforeAll(async () => {
         sessions: { has: async () => true },
         subFerrets: { ...NO_SUB_FERRETS, leadOf: async id => leads.get(id), addressOf: async id => `callsign-${id}` },
         focus: { focusOf: async () => null },
+        near: false,
         reach: {
           mayTouch: async (caller, target) => caller === target || leads.get(target) === caller,
           startedByWarden: async () => false,
