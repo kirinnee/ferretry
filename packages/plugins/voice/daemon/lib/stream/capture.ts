@@ -1,7 +1,7 @@
 import { ECHO_TAIL_MS, TURN_MAX_MS, UNIT_MS } from '../../../contract/index.ts';
 
 /** The echo tail in units: how long after the last heard unit the reply may still come back through the microphone. */
-export const ECHO_TAIL_UNITS = Math.ceil(ECHO_TAIL_MS / UNIT_MS);
+const ECHO_TAIL_UNITS = Math.ceil(ECHO_TAIL_MS / UNIT_MS);
 
 /** How far back a heard mark is kept, in units: a whole turn and its lead-in, so the onset of any open turn still has its mark. */
 const HEARD_KEPT_UNITS = Math.ceil((TURN_MAX_MS + 10_000) / UNIT_MS);

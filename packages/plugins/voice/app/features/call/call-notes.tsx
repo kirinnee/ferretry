@@ -21,7 +21,7 @@ import { Button } from '../../shell-voice.ts';
 import type { CallBoard, LiveCall } from './call-board.ts';
 
 /** How long the bar keeps a refused turn once it is on screen. */
-export const BAR_CHIP_MS = 6_000;
+const BAR_CHIP_MS = 6_000;
 
 /** The chips whose time ran out while the bar showed them: never drawn again. */
 const over = new WeakSet<LiveDraft>();
