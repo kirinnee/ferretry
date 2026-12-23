@@ -155,6 +155,17 @@ await sleep(12_000);
 for (const q of ['MK-q1', 'MK-q2', 'MK-q3']) { const s = fy(TREE, ['send', ferrets.m1 as string, `${q} queued while busy`]); out(`queued ${q}: send -> ${s.code} ${(s.out + s.err).replace(/\s+/g, ' ').slice(0, 80)}`); await sleep(500); }
 }
 
+// tmux servers of THIS run (command line names the run's socket); said at every phase so 'one tmux server over the update' is a count, not a guess
+const tmuxServers = (): string => {
+  const found: string[] = [];
+  for (const d of readdirSync('/proc')) {
+    if (!/^[0-9]+$/.test(d)) continue;
+    let cmd = '';
+    try { cmd = readFileSync('/proc/' + d + '/cmdline', 'utf8').replace(/\0/g, ' '); } catch { continue; }
+    if (cmd.startsWith('tmux ') && cmd.includes('-S ' + (process.env.UT_ROOT as string)) && cmd.includes('start-server')) found.push(d + '(' + readFileSync('/proc/' + d + '/stat', 'utf8').split(' ')[21] + ')');
+  }
+  return found.length + ' tmux server(s) of this run: ' + (found.join(' ') || '-') + ' [pid(start tick)]';
+};
 const dumpState = async (label: string): Promise<void> => {
   const names = (s: string): string => s.split('\n').map(l => l.trim().split(/\s+/)[0] ?? '').filter(x => x !== '' && !/^(ID|NAME|TEAMMATE)$/.test(x)).join(',');
   const files: string[] = [];
@@ -167,6 +178,7 @@ const dumpState = async (label: string): Promise<void> => {
   out('  topics (fy topic ls exit ' + tp.code + '): ' + (tp.out + tp.err).replace(/\s+/g, ' ').slice(0, 160));
   out('  ferrets (name state): ' + fy(TREE, ['ps']).out.split('\n').slice(1).map(l => l.trim().split(/\s+/)).filter(a => a.length > 2).map(a => (a[0] ?? '') + ':' + (a[2] ?? '')).join(' '));
   out('  agenda open: ' + fy(TREE, ['agenda', 'open']).out.replace(/\s+/g, ' ').slice(0, 140));
+  out('  ' + tmuxServers());
   for (const [nm, id] of Object.entries(ferrets)) {
     const r = await call('GET', '/v1/ferrets/' + id);
     const hits = (JSON.stringify(r.json ?? {}).match(/"[^"]*(restart|stale|contract|newer|older)[^"]*":("[^"]*"|true|false|\{[^}]*\})/gi) ?? []).slice(0, 4);
