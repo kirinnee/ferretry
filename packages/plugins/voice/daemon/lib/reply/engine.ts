@@ -353,8 +353,11 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
         throwIfCancelled(signal);
         await this.proveItSpeaks(kind);
       },
+      retrying: reason => this.parts.log.warn('voice.reply.native_retry', { reason }),
       dropNative: async () => {
         await this.unload();
+        // The files may be a working engine's from before: a cancelled Install never deletes them.
+        throwIfCancelled(signal);
         for (const file of this.nativeOnly) await files.remove(file);
       },
       dropWasm: async () => {

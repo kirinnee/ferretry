@@ -411,6 +411,125 @@ describe('deadlines', () => {
     await host.terminate();
   });
 
+  describe('a use while the host before is still ending', () => {
+    /** A host that went idle and was asked to end, but does not go until `release` (its SIGKILL is held too); every later host stops at once. */
+    const leaving = async (failNext = false) => {
+      const clock = fixedClock();
+      const started: number[] = [];
+      const kills: (() => void)[] = [];
+      let held = true;
+      const slow: typeof spawns = {
+        ...spawns,
+        start: (program, args, options) => {
+          if (failNext && started.length === 1) {
+            failNext = false;
+            throw new Error('spawn: no more processes');
+          }
+          const child = spawns.start(program, args, options);
+          started.push(child.pid);
+          const isFirst = started.length === 1;
+          return new Proxy(child, {
+            get: (target, key) => {
+              if (key === 'kill')
+                return (signal?: 'SIGTERM' | 'SIGKILL') => {
+                  if (isFirst && held) kills.push(() => target.kill(signal));
+                  else target.kill(signal);
+                };
+              const value = Reflect.get(target, key) as unknown;
+              return typeof value === 'function' ? (value as () => unknown).bind(target) : value;
+            },
+          }) as ChildHandle;
+        },
+      };
+      const host = hostOf({ clock, idleMs: 5_000, spawn: slow });
+      const first = open(host);
+      const { pid } = await first.call(speak('hi'));
+      await first.terminate();
+      await clock.advance(5_500);
+      expect(kills).toHaveLength(1);
+      expect(alive(pid)).toBe(true);
+      const release = (): void => {
+        held = false;
+        for (const kill of kills.splice(0)) kill();
+      };
+      return { host, clock, started, old: pid, release };
+    };
+    test('is taken, not told "it stopped", and runs on a new host started only when the old one is really gone', async () => {
+      const { host, clock, started, old, release } = await leaving();
+      const pending = open(host).call(speak('again'));
+      // Past the kill at the end of the grace: asked to die is not gone.
+      await clock.advance(3_000);
+      await Bun.sleep(100);
+      expect(started).toEqual([old]);
+      release();
+      const { pid } = await pending;
+      expect(alive(old)).toBe(false);
+      expect(started).toEqual([old, pid]);
+      await host.terminate();
+      expect(await gone(pid)).toBe(true);
+    });
+
+    test('bulk work waits the same way', async () => {
+      const { host, started, old, release } = await leaving();
+      const pending = failureOf(host.bulk.hash({ dir: '/x', name: 'y', bytes: 1, sha256: 'z' }));
+      await Bun.sleep(100);
+      expect(started).toEqual([old]);
+      release();
+      for (let tries = 0; tries < 100 && started.length < 2; tries += 1) await Bun.sleep(20);
+      expect(started).toHaveLength(2);
+      expect(alive(old)).toBe(false);
+      await host.terminate();
+      expect(await pending).toBeInstanceOf(ChildStopped);
+    });
+
+    test('is told after 10 s when the old one will not go; the next use waits for it again', async () => {
+      const { host, clock, started, old, release } = await leaving();
+      const pending = failureOf(open(host).call(speak('again')));
+      await clock.advance(10_500);
+      const failure = await pending;
+      expect(failure).toBeInstanceOf(ChildStopped);
+      const next = open(host).call(speak('later'));
+      await Bun.sleep(100);
+      expect(started).toEqual([old]);
+      release();
+      expect((await next).pid).not.toBe(old);
+      expect(started).toHaveLength(2);
+      await host.terminate();
+    });
+
+    test('is told when the new host cannot be started after the wait; the use after that starts one', async () => {
+      const { host, started, old, release } = await leaving(true);
+      const pending = failureOf(open(host).call(speak('again')));
+      release();
+      expect(await pending).toBeInstanceOf(ChildStopped);
+      expect(started).toEqual([old]);
+      const { pid } = await open(host).call(speak('later'));
+      expect(started).toEqual([old, pid]);
+      await host.terminate();
+    });
+
+    test('and a daemon that stops then waits for the old one, and starts no other', async () => {
+      const { host, started, old, release } = await leaving();
+      const pending = failureOf(open(host).call(speak('again')));
+      let ended = false;
+      const ending = host.terminate().then(() => {
+        ended = true;
+      });
+      expect(await pending).toBeInstanceOf(ChildStopped);
+      // Work that comes after the stop began (an install cleaning up behind itself) is told so, and starts nothing.
+      expect(() => open(host)).toThrow(ChildStopped);
+      const late = host.bulk.hash({ dir: '/x', name: 'y', bytes: 1, sha256: 'z' });
+      expect(await failureOf(late)).toBeInstanceOf(ChildStopped);
+      await Bun.sleep(100);
+      expect(ended).toBe(false);
+      release();
+      await ending;
+      await Bun.sleep(100);
+      expect(alive(old)).toBe(false);
+      expect(started).toEqual([old]);
+    });
+  });
+
   test('a use inside the idle time keeps the host, and the timer starts again when it is over', async () => {
     const clock = fixedClock();
     const host = hostOf({ clock, idleMs: 5_000 });
