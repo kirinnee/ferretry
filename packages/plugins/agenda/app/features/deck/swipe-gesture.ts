@@ -1,17 +1,14 @@
 /**
- * THE FINGER, apart from the card that draws it (ported from v4's `agenda-swipe-gesture.ts` and `swipeIntent`, without the compass).
+ * THE FINGER, apart from the card that draws it. A swipe never answers: left is Skip, right is Later.
  *
  * - TOUCH ONLY ({@link isTouch}): decided by the gesture's `pointerType`, never by width. A mouse uses the buttons.
  * - NEVER ON A CONTROL ({@link startsOnInteractive}) and never inside a field that is being typed in.
  * - THE DIRECTION LOCKS ONCE, after {@link LOCK_PX} ({@link lockOf}): mostly sideways is a swipe; up or down is the reader
- *   scrolling and is handed to the browser — except a pull DOWN from a body that is already at its top, which is Next,
- *   and anything from the card's head (it does not scroll).
+ *   scrolling and is handed to the browser. Nothing pulls down.
  * - A DRAG MUST TRAVEL {@link swipeThreshold} to commit: a clear distance, never a flick.
  */
 
-import type { AnswerDirection } from './swipe-rules.ts';
-
-export type Direction = AnswerDirection | 'down';
+export type Direction = 'left' | 'right';
 
 /** How far a touch travels before its direction is decided, and then kept. */
 const LOCK_PX = 10;
@@ -35,36 +32,22 @@ export const startsOnInteractive = (target: EventTarget | null): boolean =>
 export const ownsKeys = (target: EventTarget | null): boolean =>
   target instanceof HTMLElement &&
   (target.isContentEditable ||
-    target.closest('input, textarea, select, [contenteditable="true"], [role="menu"], [role="listbox"]') !== null);
-
-export type Lock = 'sideways' | 'vertical';
+    target.closest(
+      'input, textarea, select, [contenteditable="true"], [role="menu"], [role="menuitem"], [role="listbox"], [role="dialog"], [role="slider"]',
+    ) !== null);
 
 /** A drag within this slope of the horizontal is a swipe, not a scroll: a thumb never travels a straight line. */
 const SIDEWAYS_SLOPE = 0.75;
 
-/** Which way a touch that moved `(dx, dy)` is going: `null` while it is under {@link LOCK_PX}, and for a lean up or down until twice that. */
-export const lockOf = (dx: number, dy: number): Lock | null => {
-  const travel = Math.hypot(dx, dy);
-  if (travel < LOCK_PX) return null;
-  if (Math.abs(dx) > Math.abs(dy) * SIDEWAYS_SLOPE) return 'sideways';
-  return travel < LOCK_PX * 2 ? null : 'vertical';
+/** `'sideways'` once a touch that moved `(dx, dy)` is a swipe, `'scroll'` once it is the reader scrolling, `null` while it is too small. */
+export const lockOf = (dx: number, dy: number): 'sideways' | 'scroll' | null => {
+  if (Math.hypot(dx, dy) < LOCK_PX) return null;
+  return Math.abs(dx) > Math.abs(dy) * SIDEWAYS_SLOPE ? 'sideways' : 'scroll';
 };
 
-export interface Intent {
-  /** The direction the drag reads as, or `null` while it is too small. */
-  readonly direction: Direction | null;
-  /** 0 → 1 as the drag approaches the threshold. */
-  readonly progress: number;
-  /** True only past the threshold, toward a direction the card gives. */
-  readonly committed: boolean;
-}
+/** The arrow keys of a wide screen: ← Skip, → Later. */
+export const directionOfKey = (key: string): Direction | undefined =>
+  key === 'ArrowLeft' ? 'left' : key === 'ArrowRight' ? 'right' : undefined;
 
-/** Reads a drag of `(dx, dy)` on a card `width` wide against the directions the card gives (↓ always). */
-export const intentOf = (dx: number, dy: number, width: number, gives: ReadonlySet<Direction>): Intent => {
-  const horizontal = Math.abs(dx) >= Math.abs(dy);
-  const distance = horizontal ? Math.abs(dx) : Math.abs(dy);
-  if (distance < LOCK_PX) return { direction: null, progress: 0, committed: false };
-  const direction: Direction = horizontal ? (dx > 0 ? 'right' : 'left') : dy < 0 ? 'up' : 'down';
-  const progress = Math.min(1, distance / swipeThreshold(width));
-  return { direction, progress, committed: progress >= 1 && gives.has(direction) };
-};
+/** How far toward committing a sideways drag of `dx` is, 0 → 1. */
+export const progressOf = (dx: number, width: number): number => Math.min(1, Math.abs(dx) / swipeThreshold(width));

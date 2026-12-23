@@ -1,4 +1,4 @@
-/* SORT QUICKLY: the card deck over Inbox and Requests. Tokens and kt- classes only; the card itself is the ask page. */
+/* SORT QUICKLY: the deck over Inbox and Requests. Tokens and kt- classes only; the card itself is the ask page. */
 .fy-deck {
   display: flex;
   flex-direction: column;
@@ -8,14 +8,19 @@
 .fy-deck__bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--gap-sm);
   min-height: 2.75rem;
 }
 .fy-deck__count {
   margin: 0;
-  color: var(--fg-muted);
-  font-size: var(--text-sm);
+  margin-inline-end: auto;
+  color: var(--fg);
+  font-size: 1rem;
+  font-weight: 600;
+}
+.fy-deck__bar .kt-btn {
+  min-height: 2.75rem;
+  min-width: 2.75rem;
 }
 .fy-deck__undo {
   display: flex;
@@ -24,51 +29,50 @@
   margin: 0;
   font-size: var(--text-sm);
 }
+/* The stage holds the ground (what letting go does) and the card that slides over it. */
+.fy-deck__stage {
+  position: relative;
+  /* Sideways is ours; up and down are the page's own scrolling. */
+  touch-action: pan-y;
+}
 .fy-deck__card {
   position: relative;
-  /* Sideways is ours; up and down stay the page's own scrolling. */
-  touch-action: pan-y;
-  transform: translate(var(--deck-dx, 0), var(--deck-dy, 0)) rotate(calc(var(--deck-dx, 0px) / 40));
-}
-.fy-deck__card[data-gone] {
-  opacity: 0;
-  transition:
-    transform 180ms ease-in,
-    opacity 180ms ease-in;
-}
-.fy-deck__card[data-gone='left'] {
-  transform: translateX(-110%);
-}
-.fy-deck__card[data-gone='right'] {
-  transform: translateX(110%);
-}
-.fy-deck__card[data-gone='up'] {
-  transform: translateY(-60%);
-}
-.fy-deck__card[data-gone='down'] {
-  transform: translateY(60%);
-}
-.fy-deck__card .fy-ask-head {
-  /* The head does not scroll, so a pull on it is ours: up and down answer there, and the body keeps the finger's scrolling. */
-  touch-action: none;
-}
-.fy-deck__stamp {
-  position: absolute;
-  inset-inline: var(--gap-md);
-  top: var(--gap-md);
   z-index: 1;
+  transform: translate(var(--deck-dx, 0px), 0) rotate(var(--deck-tilt, 0deg));
+}
+.fy-deck__card .kt-btn.fy-ask-head__close {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+}
+/* The ground: tinted, no outline, never a button. It shows where the card has moved away; the middle of it stays under the card. */
+.fy-deck__ground {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: flex;
+  /* The card is taller than the screen: the words sit at its top, where the finger is. */
+  align-items: flex-start;
   margin: 0;
-  padding: var(--gap-xs) var(--gap-sm);
-  border: var(--stroke-control) solid var(--border-strong);
+  padding: calc(var(--gap-lg) * 2) var(--gap-md) var(--gap-md);
   border-radius: var(--radius-input);
-  background: var(--surface);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--fg);
+  font-size: 1.125rem;
   font-weight: 600;
-  text-align: center;
   pointer-events: none;
 }
-.fy-deck__stamp[data-committed] {
-  border-color: var(--accent);
+.fy-deck__ground[data-direction='left'] {
+  justify-content: flex-end;
+  text-align: end;
+  /* The words stay inside the strip the card has left bare (dx is negative here). */
+  padding-inline-start: calc(100% + var(--deck-dx, 0px));
+}
+.fy-deck__ground[data-direction='right'] {
+  justify-content: flex-start;
+  padding-inline-end: calc(100% - var(--deck-dx, 0px));
+}
+.fy-deck__ground[data-committed] {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
 }
 .fy-deck__hint {
   margin: 0;
@@ -92,19 +96,40 @@
   gap: var(--gap-sm);
   justify-content: center;
 }
+/* Answers in the deck: one under the other, full width, thumb-sized. */
+.fy-deck .fy-ask-page__answers[data-listed] .kt-btn.fy-ask-choice {
+  min-height: 2.75rem;
+}
+/* With motion off the card does not move: the ground (what letting go does) shows above it instead. */
+.fy-deck__stage[data-reduced] .fy-deck__ground {
+  position: static;
+  margin-bottom: var(--gap-xs);
+}
 @media (prefers-reduced-motion: reduce) {
-  .fy-deck__card,
-  .fy-deck__card[data-gone] {
+  .fy-deck__card {
     transform: none;
     transition: none;
   }
 }
-:root[data-motion='reduced'] .fy-deck__card,
-:root[data-motion='reduced'] .fy-deck__card[data-gone] {
+:root[data-motion='reduced'] .fy-deck__card {
   transform: none;
   transition: none;
 }
-.fy-ask-choice__arrow {
-  margin-inline-start: auto;
+
+/* The bar under the count: what just happened, and the two things the owner can still do about a Later. */
+.fy-deck__bar-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-xs);
+  margin: 0;
   color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+.fy-deck__change {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-xs);
+  margin: 0;
 }
