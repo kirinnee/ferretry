@@ -1,7 +1,6 @@
-import { clipAtWord, MAX_AGENDA_DETAIL_LENGTH } from './protocol.ts';
 import type { MachineAgendaPort, MachineMembersStore } from './machine-notices.ts';
 import { SerialQueue } from './serial-queue.ts';
-import { rowName, unsentRow } from './stuck-rows.ts';
+import { fitDetail, rowName, unsentRow } from './stuck-rows.ts';
 
 /** The ref of the one machine item every ferret stuck behind its own unsent message is listed on. */
 export const INPUT_STUCK_REF = 'warden:input-stuck';
@@ -76,7 +75,7 @@ export class StuckInputList {
             ? `${who} is idle with a message typed but not sent. Open it and press Enter.`
             : `${ids.length} ferrets are idle with a message typed but not sent. Open each and press Enter.`,
         premise: 'Read from the ferret’s state and its send ledger.',
-        context: clipAtWord(
+        context: fitDetail(
           [
             'Ferretry pressed Enter again and it did not send.',
             'Messages sent after it wait behind it.',
@@ -84,7 +83,6 @@ export class StuckInputList {
             ...rows,
             ...more,
           ].join('\n'),
-          MAX_AGENDA_DETAIL_LENGTH,
         ),
         howToResolve:
           'Open the ferret and press Enter on the message in its box (or the message’s ⋯ → Press Enter), or clear it and send it again.',

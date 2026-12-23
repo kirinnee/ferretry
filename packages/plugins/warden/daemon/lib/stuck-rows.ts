@@ -1,5 +1,6 @@
 import { ferretInTitle } from '@ferretry/core-asks/contract/v2';
 import { zonedWords } from '@ferretry/std';
+import { MAX_AGENDA_DETAIL_LENGTH } from './protocol.ts';
 
 /** The zone the owner reads times in where this plugin has no `reportedTimeZone()`. */
 const OWNER_ZONE = 'America/Los_Angeles';
@@ -43,4 +44,11 @@ export function waitingRow(title: string, line: string): string {
 /** A ferret id written in plain words is not the owner's: put it in backticks, where an id belongs. */
 function hideIds(text: string): string {
   return text.replaceAll(ID_IN_PARENS, '').replaceAll(/\b[a-z0-9]{8}-[0-9a-f]{8}\b/gu, id => `\`${id}\``);
+}
+
+/** The details as they are when they fit an item; else whole lines from the end are left off (never a line cut, never its line breaks lost). */
+export function fitDetail(text: string): string {
+  const lines = text.split('\n');
+  while (lines.length > 1 && lines.join('\n').length > MAX_AGENDA_DETAIL_LENGTH) lines.pop();
+  return lines.join('\n');
 }

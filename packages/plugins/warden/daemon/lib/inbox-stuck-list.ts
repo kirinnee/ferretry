@@ -1,7 +1,6 @@
-import { clipAtWord, MAX_AGENDA_DETAIL_LENGTH } from './protocol.ts';
 import type { MachineAgendaPort, MachineMembersStore } from './machine-notices.ts';
 import { SerialQueue } from './serial-queue.ts';
-import { rowName, waitingRow } from './stuck-rows.ts';
+import { fitDetail, rowName, waitingRow } from './stuck-rows.ts';
 
 /** The ref of the one machine item every ferret whose inbox is stuck is listed on. */
 export const INBOX_STUCK_REF = 'warden:inbox-stuck';
@@ -73,7 +72,7 @@ export class StuckInboxList {
             ? `Messages for ${who} were due long ago and have not arrived. Have a look at it.`
             : `Messages for ${ids.length} ferrets were due long ago and have not arrived. Have a look at each.`,
         premise: 'Read from each ferret’s message queue and its send ledger.',
-        context: clipAtWord(
+        context: fitDetail(
           [
             'Ferretry checked each one safely and the messages still did not move.',
             'Nothing is resent or deleted for you.',
@@ -82,7 +81,6 @@ export class StuckInboxList {
             ...rows,
             ...more,
           ].join('\n'),
-          MAX_AGENDA_DETAIL_LENGTH,
         ),
         howToResolve:
           'Open the ferret: a draft in its box that is a person’s can be sent or cleared there, a dialog needs answering, and a message held for a revive needs the ferret revived. Restarting Ferretry also checks every send again.',
