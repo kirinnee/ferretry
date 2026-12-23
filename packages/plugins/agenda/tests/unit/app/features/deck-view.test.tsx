@@ -5,11 +5,11 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, type Mounted } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import { Deck } from '../../../../app/features/deck/deck.tsx';
 import type { AskDeckSeam } from '../../../../app/features/deck/deck-seam.ts';
 import { swipeKind } from '../../../../app/features/deck/swipe-rules.ts';
-import type { HeldAnswer } from '../../../../app/features/deck/undo-hold.ts';
+import { createUndoHold, type HeldAnswer } from '../../../../app/features/deck/undo-hold.ts';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { keepText, peekText } from '../../../../app/hooks/use-kept.ts';
 import { askWorld, full, row } from '../../../support/app/ask-world.ts';
@@ -69,6 +69,31 @@ describe('an ask page that is a deck card', () => {
     // Sending is the deck's act, once the window ends: one answer, to the machine's answer route.
     await held[0]?.send();
     expect(posts(table)).toHaveLength(1);
+  });
+
+  it('takes two presses in the same frame as one answer, and Undo still sends none', async () => {
+    const table = worldOf(full(1, { type: 'task' }));
+    const window = createUndoHold();
+    const seam: AskDeckSeam = {
+      facts: () => undefined,
+      handle: { current: null },
+      where: 'Home server',
+      hold: (_id, answer) => window.hold(answer),
+      onSent: () => undefined,
+    };
+    mounted = await mountShell(<AskPage ask="A1" deck={seam} onBack={() => {}} runtime={table.runtime} />);
+    await spin();
+    const done = mounted.container.querySelector<HTMLElement>('[data-answer="done"]');
+    // Two presses before React draws again: the first holds, the second is nothing.
+    await interact(() => {
+      done?.click();
+      done?.click();
+    });
+    await spin();
+    expect(posts(table)).toHaveLength(0);
+    expect(window.undo()).toBe(true);
+    await spin();
+    expect(posts(table)).toHaveLength(0);
   });
 
   it('is never swipeable for a permission, however it was raised', async () => {
