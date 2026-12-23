@@ -54,6 +54,13 @@ const NESTED_NOT_IMPORTED: Readonly<Record<string, readonly string[]>> = {
   sandbox: ['bwrapPath', 'socatPath', 'ripgrep'],
 };
 
+/** The settings of this document that would run a command or load code, by name: said to the person before an import. */
+export const commandSettingsOf = (document: Readonly<Record<string, unknown>>): string[] =>
+  Object.keys(document).filter(
+    key =>
+      Object.hasOwn(NOT_IMPORTED, key) && (NOT_IMPORTED[key] === RUNS_A_COMMAND || NOT_IMPORTED[key] === LOADS_CODE),
+  );
+
 const notImported = (key: string, why: string): string => `Not imported: ${key} ${why}`;
 
 /** Removes the nested command keys of an object setting; names each one it removed. */

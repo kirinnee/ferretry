@@ -1,4 +1,12 @@
 import { isAbsolute, join } from 'node:path';
+import {
+  commandSettingsStay,
+  countedThing,
+  modeWord,
+  permissionStays,
+  staysIn,
+} from '@ferretry/plugin-runtimes/contract';
+import { commandSettingsOf } from '../../features/host-import/settings-item.ts';
 import type {
   KitHarvestInput,
   KitHarvestParts,
@@ -57,19 +65,38 @@ async function scanHost(input: KitHostScanInput): Promise<KitHostSetup> {
     };
   }
   const home = named === '' ? join(input.userHome, '.codex') : join(named);
-  const [instructions, settings, hooks, skills] = await Promise.all([
+  const [instructions, settings, hooks, skills, prompts] = await Promise.all([
     input.read(home, join(home, 'AGENTS.md')),
     input.read(home, join(home, 'config.toml')),
     input.read(home, join(home, 'hooks.json')),
     input.skills(home, join(home, 'skills')),
+    input.countMarkdown(home, join(home, 'prompts')),
   ]);
   const login = await input.login();
-  return { login, instructions, settings, hooks, skills: skills.found, problems: skills.problems };
+  return {
+    login,
+    instructions,
+    settings,
+    hooks,
+    skills: skills.found,
+    leftBehind:
+      prompts === 0 ? [] : [{ what: countedThing('Your own prompts', prompts), why: staysIn('.codex/prompts') }],
+    problems: skills.problems,
+  };
 }
 
 function harvest(input: KitHarvestInput): KitHarvestParts {
   const { rest } = input;
   const profiles = profileHints(rest);
+  // What a ferret does anyway (full access, never asking) is no loss, so only a tighter value is said.
+  const own = [
+    ...(rest.sandbox_mode === 'danger-full-access' ? [] : [modeWord(rest.sandbox_mode)]),
+    ...(rest.approval_policy === 'never' ? [] : [modeWord(rest.approval_policy)]),
+  ].filter(value => value !== undefined);
+  const leftBehind = [
+    ...commandSettingsStay(commandSettingsOf(rest)),
+    ...(own.length === 0 ? [] : [permissionStays('Your sandbox and approval settings', own)]),
+  ];
   delete rest.mcp_servers;
   for (const key of PLUMBING_KEYS) delete rest[key];
   let envImport: KitHarvestParts['envImport'];
@@ -91,7 +118,7 @@ function harvest(input: KitHarvestInput): KitHarvestParts {
           count: input.countHooks(isRecord(hooks.document.hooks) ? hooks.document.hooks : hooks.document),
         }
       : undefined;
-  return { hooks: counted, envImport, mcpSource: input.source, profileHints: profiles };
+  return { hooks: counted, leftBehind, envImport, mcpSource: input.source, profileHints: profiles };
 }
 
 function loginNote(login: KitHostLogin): string {

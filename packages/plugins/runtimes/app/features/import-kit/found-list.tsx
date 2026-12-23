@@ -12,7 +12,6 @@ import { becomes } from './mapping-words.ts';
 import {
   CONVERSATIONS_LINE,
   GITHUB_TOKEN_SENTENCE,
-  HOOKS_NOT_IMPORTED,
   plural,
   PROJECT_INSTRUCTIONS_STAY,
   SECRET_KEPT,
@@ -239,11 +238,11 @@ export function FoundList({
         </section>
       ))}
       <ul className="m-0 flex list-none flex-col gap-2 p-0" data-found-left-alone="">
-        {leftAlone.hooks > 0 ? (
-          <Fixed name="hooks" title={`Hooks (${String(leftAlone.hooks)})`}>
-            {HOOKS_NOT_IMPORTED}
+        {leftAlone.said.map(({ what, why }) => (
+          <Fixed key={what} name="left-behind" title={`Not brought over: ${what}`}>
+            {why}
           </Fixed>
-        ) : null}
+        ))}
         {leftAlone.projectFolders > 0 ? (
           <Fixed
             name="project-instructions"

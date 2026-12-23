@@ -51,6 +51,13 @@ const DROPPED_KEYS: Readonly<Record<string, string>> = {
   profile: 'selects a host profile that is not here; each chosen profile is its own item',
 };
 
+/** The settings of this document that would run a command or load code, by name: said to the person before an import. */
+export const commandSettingsOf = (document: Readonly<Record<string, unknown>>): string[] =>
+  Object.keys(document).filter(key => COMMAND_SETTINGS.has(key));
+
+/** `hooks` and `mcp_servers` are said on their own; `profile` only picks one of the profiles shown. */
+const COMMAND_SETTINGS: ReadonlySet<string> = new Set(['notify', 'plugins', 'marketplaces']);
+
 /** Nested command keys, as paths (`*` is any key of the table above it). */
 const DROPPED_PATHS: readonly (readonly string[])[] = [
   ['model_providers', '*', 'auth'],

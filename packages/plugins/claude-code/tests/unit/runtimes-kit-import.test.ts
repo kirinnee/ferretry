@@ -7,7 +7,7 @@ import type {
 } from '@ferretry/plugin-runtimes/contract';
 import { claudeImportKit } from '../../daemon/lib/runtimes-kit/import.ts';
 
-const world = (configuredHome?: string) => {
+const world = (configuredHome?: string, counts: Readonly<Record<string, number | undefined>> = {}) => {
   const reads: string[][] = [];
   const skills: string[][] = [];
   const projects: KitHostDocumentRead[] = [];
@@ -30,6 +30,7 @@ const world = (configuredHome?: string) => {
         problems: ['skill problem'],
       };
     },
+    countMarkdown: async (_home, directory) => (Object.hasOwn(counts, directory) ? counts[directory] : 0),
     login: async () => ({ state: 'unknown', reason: 'fixture status' }),
     projectInstructions: async mcp => {
       projects.push(mcp);
@@ -54,6 +55,19 @@ describe('Claude host scan kit', () => {
     expect(scan.projectInstructions).toEqual([{ path: '/fixture/project', file: 'CLAUDE.md', verified: false }]);
     expect(scan.problems).toEqual(['skill problem']);
     expect(scan.skills[0]?.item).toBe('review');
+  });
+
+  it('names and counts the commands and helper agents it leaves, says nothing of an empty folder, and gives no number it does not know', async () => {
+    const none = world();
+    expect((await claudeImportKit.scanHost!(none.input)).leftBehind).toEqual([]);
+    const some = world(undefined, {
+      '/fixture/home/.claude/commands': 3,
+      '/fixture/home/.claude/agents': undefined,
+    });
+    expect((await claudeImportKit.scanHost!(some.input)).leftBehind).toEqual([
+      { what: 'Your own commands (3)', why: 'Ferrets do not use them. They stay in .claude/commands.' },
+      { what: 'Helper agents', why: 'Ferrets do not use them. They stay in .claude/agents.' },
+    ]);
   });
 
   it('uses an absolute configured home and its own MCP document after trimming', async () => {
@@ -182,6 +196,41 @@ describe('Claude host login notes', () => {
       expect(claudeImportKit.loginNote!(login)).toBe(note);
     });
   }
+});
+
+describe('what Claude’s settings hold that an import leaves', () => {
+  const left = (rest: Record<string, unknown>) =>
+    claudeImportKit.harvest!({
+      rest,
+      source: '/fixture/settings.json',
+      skippedEnv: true,
+      skippedModelSet: true,
+      countHooks: () => 0,
+      importEnvironment: () => {
+        throw new Error('the environment was skipped');
+      },
+    }).leftBehind;
+
+  it('names the settings that run a command or load code, never what they hold', () => {
+    expect(
+      left({ statusLine: { type: 'command', command: 'private words' }, enabledPlugins: {}, model: 'opus' }),
+    ).toEqual([
+      {
+        what: 'Settings that run a command (statusLine, enabledPlugins)',
+        why: 'Ferretry never copies a command by itself.',
+      },
+    ]);
+  });
+
+  it('says that a permission mode set here does not count, and where the one that does is', () => {
+    const said = left({ permissions: { defaultMode: 'plan' } });
+    expect(said?.map(({ what }) => what)).toEqual(['Your permission mode (plan)']);
+    expect(said?.[0]?.why).toContain('“Let ferrets act without asking”');
+    expect(said?.[0]?.why).toContain('Settings, Agents');
+    expect(left({ permissions: { defaultMode: 'bypassPermissions' } })).toEqual([]);
+    expect(left({ permissions: { allow: ['Bash'] } })).toEqual([]);
+    expect(left({ permissions: { defaultMode: 'not a mode; <b>' } })).toEqual([]);
+  });
 });
 
 describe('Claude project folders and MCP document', () => {

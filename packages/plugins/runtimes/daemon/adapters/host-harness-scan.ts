@@ -125,6 +125,7 @@ export class HostHarnessScanner {
               read: (home, path) => this.#read(home, path),
               readUserMcp: () => this.#readUserClaudeJson(),
               skills: (home, directory) => this.#skills(ownedSkillEntriesOf(kit), home, directory),
+              countMarkdown: (home, directory) => this.#countMarkdown(home, directory),
               login: () => this.#login(harness),
               projectInstructions: mcp => this.#projectInstructions(kit, mcp),
             })),
@@ -295,6 +296,29 @@ export class HostHarnessScanner {
     const info = await this.deps.files.lstat(path);
     if (info?.kind === 'link') throw new Error(LINK_REFUSED);
     return info;
+  }
+
+  /**
+   * How many `.md` files lie in one folder of a harness home and its direct subfolders. NAMES ONLY: no file is opened, and a
+   * link that is the folder itself is not followed (`undefined`: it is there, and not looked into).
+   */
+  async #countMarkdown(home: string, directory: string): Promise<number | undefined> {
+    try {
+      if ((await this.#inspect(home, directory))?.kind !== 'directory') return 0;
+      let count = 0;
+      for (const name of (await this.deps.files.list(directory)) ?? []) {
+        if (name.endsWith('.md')) {
+          count += 1;
+          continue;
+        }
+        const inner = join(directory, name);
+        if ((await this.deps.files.lstat(inner))?.kind !== 'directory') continue;
+        count += ((await this.deps.files.list(inner)) ?? []).filter(each => each.endsWith('.md')).length;
+      }
+      return count;
+    } catch {
+      return undefined;
+    }
   }
 
   /** Every skill folder: one per item, each with a digest of its whole content. */

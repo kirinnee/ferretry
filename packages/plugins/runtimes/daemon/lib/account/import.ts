@@ -41,6 +41,7 @@ import {
   type KitImportedEnvironment as EnvImport,
   type RuntimesHarnessKit,
 } from '../../../contract/index.ts';
+import { countedThing, HOOKS_STAY, type LeftBehind } from '../../../contract/left-behind.ts';
 import { harnessNamed } from './import-scope.ts';
 import { isUsableSkillItemName } from '../assets.ts';
 import { RESERVED_ENV_NAMES } from '../config.ts';
@@ -56,18 +57,18 @@ import {
 } from '../settings.ts';
 import { modelHarness } from './layering.ts';
 import { secretNameAt } from './secret-names.ts';
-import {
-  type AccountModel,
-  type ComponentKind,
-  type Credential,
-  type InstructionsComponent,
-  type LayeredProfile,
-  type LayerReferenceText,
-  type McpComponent,
-  type ModelSetComponent,
-  type Runtime,
-  type SettingsComponent,
-  type SkillsComponent,
+import type {
+  AccountModel,
+  ComponentKind,
+  Credential,
+  InstructionsComponent,
+  LayeredProfile,
+  LayerReferenceText,
+  McpComponent,
+  ModelSetComponent,
+  Runtime,
+  SettingsComponent,
+  SkillsComponent,
 } from './schema.ts';
 
 // ── What the host scan hands in ──────────────────────────────────────────────────────────────────
@@ -134,6 +135,8 @@ export interface HostHarnessScan {
   /** Claude only: project folders the host keeps instructions for. Never read, see {@link ProjectInstructionHint}. */
   readonly projectInstructions?: readonly ProjectInstructionHint[];
   readonly skills: readonly HostSkill[];
+  /** What the harness keeps in its home that an import does not take: named and counted. */
+  readonly leftBehind?: readonly LeftBehind[];
   /** MCP commands that resolve to nothing on this machine (E8), by command name. */
   readonly missingCommands: readonly string[];
   /** Sentences for anything the scan could not read that is not one of the documents above. */
@@ -644,6 +647,8 @@ export interface HarnessHarvest {
   };
   /** The host's hooks: where and how many, for "found N, not imported". Never a component, never their content. */
   readonly hooks?: { readonly source: string; readonly count: number };
+  /** Everything an import does not take from this harness, in the order it is said. */
+  readonly leftBehind: readonly LeftBehind[];
   readonly codexProfiles: readonly CodexProfileHint[];
   readonly mcp: readonly {
     readonly name: string;
@@ -827,6 +832,11 @@ export function harvest(
     ...(instructions === undefined ? {} : { instructions }),
     ...(settings === undefined ? {} : { settings }),
     ...(hooks === undefined ? {} : { hooks }),
+    leftBehind: [
+      ...(hooks === undefined ? [] : [{ what: countedThing('Hooks', hooks.count), why: HOOKS_STAY }]),
+      ...(scan.leftBehind ?? []),
+      ...(taken.leftBehind ?? []),
+    ],
     codexProfiles: taken.profileHints ?? [],
     mcp,
     skills,

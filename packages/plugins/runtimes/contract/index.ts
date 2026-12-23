@@ -290,3 +290,14 @@ export const RUNTIMES_AUDIT = {
   installTool: 'fleet.configured:install-tool',
   forgetCloneSource: 'fleet.configured:forget-clone-source',
 } as const;
+
+// What an import leaves where it is: the sentences each harness's plugin says about its own setup.
+export {
+  commandSettingsStay,
+  countedThing,
+  type LeftBehind,
+  leftBehindText,
+  modeWord,
+  permissionStays,
+  staysIn,
+} from './left-behind.ts';

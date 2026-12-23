@@ -105,8 +105,12 @@ change, like every other. There are three ways to choose, and they ask the same 
 
 A `setup.import` may carry `skip`: item ids (`claude-code:mcp:notes`, `codex:skill:review`,
 `claude-code:instructions`, `:settings`, `:env`) for what the person chose not to bring in. A skipped item brings no
-component, no file and no secret. **Hooks are never imported**: the scan counts them ("found N, not imported") and
-nothing else. The scan also lists Claude's project folders and Codex's `[profiles.*]` (name, model, effort) as hints;
+component, no file and no secret. **Hooks are never imported** (they run commands): the scan counts them and
+says where to add one. **Nothing is left out in silence**: every thing an import does not take and that was really found is one line
+of the scan, on the page and in the terminal, before anything is imported — hooks, settings that run a command, the person's own
+commands and helper agents (Claude Code), their own prompts (Codex) with their count, and a permission mode, sandbox or approval
+that is tighter than Ferretry's own, which does not count for a ferret (Settings, Agents decides). The sentences are
+`packages/plugins/runtimes/contract/left-behind.ts`, carried as ordinary scan notes. No file is opened to count it. The scan also lists Claude's project folders and Codex's `[profiles.*]` (name, model, effort) as hints;
 project instructions stay in their projects and nothing inside a project folder is read.
 
 `fy daemon start` at a terminal on a machine that is not set up ends with one line naming the app and

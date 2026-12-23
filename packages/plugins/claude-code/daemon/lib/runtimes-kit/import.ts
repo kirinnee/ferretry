@@ -1,4 +1,12 @@
 import { isAbsolute, join } from 'node:path';
+import {
+  commandSettingsStay,
+  countedThing,
+  modeWord,
+  permissionStays,
+  staysIn,
+} from '@ferretry/plugin-runtimes/contract';
+import { commandSettingsOf } from '../../features/host-import/settings-document.ts';
 import type {
   KitHarvestInput,
   KitHarvestParts,
@@ -50,11 +58,13 @@ async function scanHost(input: KitHostScanInput): Promise<KitHostSetup> {
   const named = input.configuredHome?.trim() ?? '';
   const configured = named !== '' && isAbsolute(named) ? named : undefined;
   const home = configured ?? join(input.userHome, '.claude');
-  const [instructions, settings, mcp, skills] = await Promise.all([
+  const [instructions, settings, mcp, skills, commands, agents] = await Promise.all([
     input.read(home, join(home, 'CLAUDE.md')),
     input.read(home, join(home, 'settings.json')),
     configured === undefined ? input.readUserMcp() : input.read(home, join(home, '.claude.json')),
     input.skills(home, join(home, 'skills')),
+    input.countMarkdown(home, join(home, 'commands')),
+    input.countMarkdown(home, join(home, 'agents')),
   ]);
   const login = await input.login();
   const projectInstructions = await input.projectInstructions(mcp);
@@ -65,6 +75,12 @@ async function scanHost(input: KitHostScanInput): Promise<KitHostSetup> {
     mcp,
     projectInstructions,
     skills: skills.found,
+    leftBehind: [
+      ...(commands === 0
+        ? []
+        : [{ what: countedThing('Your own commands', commands), why: staysIn('.claude/commands') }]),
+      ...(agents === 0 ? [] : [{ what: countedThing('Helper agents', agents), why: staysIn('.claude/agents') }]),
+    ],
     problems: [
       ...(named !== '' && configured === undefined
         ? [`CLAUDE_CONFIG_DIR is the relative path "${named}", so ${home} was read instead.`]
@@ -82,10 +98,17 @@ function harvest(input: KitHarvestInput): KitHarvestParts {
       ? { source: input.source, count: input.countHooks(rest.hooks) }
       : undefined;
   delete rest.hooks;
+  const mode = modeWord(isRecord(rest.permissions) ? rest.permissions.defaultMode : undefined);
+  const leftBehind = [
+    ...commandSettingsStay(commandSettingsOf(rest)),
+    // `bypassPermissions` is what a ferret does anyway: nothing of the person's is lost.
+    ...(mode === undefined || mode === 'bypassPermissions' ? [] : [permissionStays('Your permission mode', [mode])]),
+  ];
   const claudeEnv = input.skippedEnv ? undefined : input.importEnvironment(rest.env, 'env.', importSetup.settingsFile);
   delete rest.env;
   return {
     hooks: counted,
+    leftBehind,
     envImport: claudeEnv,
     modelEnvironment:
       !input.skippedEnv && !input.skippedModelSet && isRecord(input.parsedEnv) ? input.parsedEnv : undefined,
