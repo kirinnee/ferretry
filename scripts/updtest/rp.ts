@@ -94,7 +94,6 @@ trust_level = "trusted"
 `);
 writeFileSync(join(codexHome, 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'synthetic-not-a-real-key' }), { mode: 0o600 });
 if (!existsSync(join(BIN, 'codex'))) symlinkSync(codexBinary, join(BIN, 'codex'));
-chmodSync(join(BIN, 'codex'), 0o755);
 const bash = Bun.which('bash');
 if (bash !== null && !existsSync(join(BIN, 'sh'))) symlinkSync(bash, join(BIN, 'sh'));
 
