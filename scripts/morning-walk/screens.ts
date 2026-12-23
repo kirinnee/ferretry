@@ -3476,6 +3476,15 @@ async function s31(rig: Rig, w: World): Promise<void> {
         if (b === null || b === undefined) return undefined;
         return { x: Math.max(0, b.x - 8), y: Math.max(0, b.y - 8), width: b.width + 16, height: b.height + 16 };
       };
+      // the list shows "Mine" by default: the ferret that NEEDS YOU is a helper (Agents), so the picture is taken with the "All" filter on
+      const showAll = async (pg: Phone): Promise<void> => {
+        await pg.page
+          .getByText(/^All\s*\d*$/u)
+          .first()
+          .click({ timeout: 3000 })
+          .catch(() => undefined);
+        await sleep(1000);
+      };
       for (const look of [null, LOOKS[0]] as const) {
         const mode = look === null ? 'light' : 'dark';
         for (const p of [w.phone, w.desk]) {
@@ -3490,9 +3499,11 @@ async function s31(rig: Rig, w: World): Promise<void> {
               `[${p.tag}] ${mode}: the page says data-mode=${String(dm)}`,
             );
             if (group === 'A') {
+              await showAll(p);
               if (p === w.phone) await shotAt(p, 'first-page-list', mode);
               await go(p, m, chatPath(lead), 5000);
               await dismissNotNow(p);
+              await showAll(p);
               await shotAt(p, p === w.desk ? 'first-page-with-chosen-row' : 'chat-box-at-rest', mode);
               if (p === w.desk) await shotAt(p, 'chat-box-at-rest', mode);
               const rc = await rowClip(p);
