@@ -284,6 +284,8 @@ export function VoiceModeSession({
 }: SessionProps) {
   const [state, setState] = useState<StreamState>('loading');
   const [outcome, setOutcome] = useState<string | null>(null);
+  /** The turn the outcome sentence is about: the call bar hides it when a chip for that turn says more. */
+  const outcomeTurn = useRef(0);
   // The page's echo canceller is this session's: its counts logged per reply, and all it learned forgotten when the session ends.
   useEffect(() => echoSession(counts => console.info('[voice-mode] echo', counts)), []);
   // The person's Mute is the shared session's, so a stream reopened under the same session keeps it.
@@ -579,7 +581,10 @@ export function VoiceModeSession({
             turnNumber = snapshot.turn;
             setOutcome(null);
           }
-          if (snapshot.last !== undefined) setOutcome(outcomeSentence(snapshot.last));
+          if (snapshot.last !== undefined) {
+            outcomeTurn.current = snapshot.last.turn;
+            setOutcome(outcomeSentence(snapshot.last));
+          }
           watchRefusal(snapshot.last);
         },
         // The live words fill the grey draft bubble (above the composer) until the chat has the real message.
@@ -609,7 +614,10 @@ export function VoiceModeSession({
               );
               return;
             }
-            if (lost) setOutcome(RESTART_SENTENCE);
+            if (lost) {
+              outcomeTurn.current = turnNumber;
+              setOutcome(RESTART_SENTENCE);
+            }
             setReconnecting(true);
             // The same session opens a new stream. First ask the machine whether it has speech at all: one that does not gets the
             // install offer, not a loop of refused streams.
@@ -762,12 +770,17 @@ export function VoiceModeSession({
 
   // The Talk button shows this; it is the whole of what voice mode draws.
   useEffect(() => {
-    store.setStatus(ferretId, { state: shownState, voice, sentence });
-  }, [store, ferretId, shownState, voice, sentence]);
+    store.setStatus(ferretId, {
+      state: shownState,
+      voice,
+      sentence,
+      outcome: outcome === null ? null : { turn: outcomeTurn.current, sentence: outcome },
+    });
+  }, [store, ferretId, shownState, voice, sentence, outcome]);
 
   // The slots are handed the state the Talk button shows, and the call that ends voice mode.
   const end = () => store.end(ferretId);
-  const slotProps = { ferretId, machine, state: working ? ('working' as const) : shown, stream, end };
+  const slotProps = { ferretId, machine, state: working ? ('working' as const) : shown, stream, end, store };
 
   return (
     <>

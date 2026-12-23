@@ -17,13 +17,14 @@ import type { LiveSink } from './live-lines.ts';
 import {
   OFF,
   STARTING_STATUS,
+  type KeptHeld,
   type SpeechOffer,
   type VoiceModeState,
   type VoiceModeStatus,
   type VoiceModeStore,
 } from './voice-mode-state.ts';
 
-export type { SpeechOffer, VoiceModeState, VoiceModeStatus, VoiceModeStore };
+export type { KeptHeld, SpeechOffer, VoiceModeState, VoiceModeStatus, VoiceModeStore };
 
 /** A fresh session name: URL-safe and inside the stream's limit for one. */
 const newVoiceSession = (): string => `vm-${globalThis.crypto.randomUUID()}`;
@@ -78,8 +79,23 @@ export function createVoiceModeStore(mint: () => string = newVoiceSession): Voic
       const current = states.get(ferretId);
       if (current === undefined || !current.active) return;
       const was = current.status;
-      if (was.state === status.state && was.voice === status.voice && was.sentence === status.sentence) return;
+      if (
+        was.state === status.state &&
+        was.voice === status.voice &&
+        was.sentence === status.sentence &&
+        was.outcome?.turn === status.outcome?.turn &&
+        was.outcome?.sentence === status.outcome?.sentence
+      )
+        return;
       set(ferretId, { ...current, status });
+    },
+    setKept: (ferretId, kept) => {
+      const current = states.get(ferretId);
+      if (current === undefined || !current.active) return;
+      const was = current.kept;
+      if (was?.streamId === kept?.streamId && was?.turn === kept?.turn && was?.words === kept?.words) return;
+      const { kept: _old, ...rest } = current;
+      set(ferretId, kept === null ? rest : { ...rest, kept });
     },
     setDrafts: (ferretId, drafts) => {
       const current = states.get(ferretId);

@@ -65,3 +65,45 @@
 .fy-call-ask > button {
   min-height: max(var(--target-floor, 0px), 44px);
 }
+/* What did not go (call-notes.tsx): a second row of the bar, one short line per thing, so a refused turn is seen wherever the person is. */
+.fy-call-bar {
+  flex-wrap: wrap;
+}
+.fy-call-bar__notes {
+  display: flex;
+  flex: 1 0 100%;
+  flex-direction: column;
+  gap: var(--gap-xs, 2px);
+  min-width: 0;
+}
+.fy-call-bar__notes:empty {
+  display: none;
+}
+.fy-call-bar__note {
+  align-items: center;
+  color: var(--muted);
+  display: flex;
+  font-size: var(--text-sm, 0.875rem);
+  gap: var(--gap-sm);
+  margin: 0;
+  min-width: 0;
+  padding-bottom: var(--gap-xs, 2px);
+}
+.fy-call-bar__words {
+  min-width: 2ch;
+  overflow: hidden;
+  text-decoration: line-through;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root .fy-call-bar__claim {
+  background: transparent;
+  border: 0;
+  color: var(--accent);
+  flex: none;
+  font: inherit;
+  font-weight: 600;
+  min-height: max(var(--target-floor, 0px), 44px);
+  min-width: 44px;
+  padding: 0 var(--gap-sm);
+}

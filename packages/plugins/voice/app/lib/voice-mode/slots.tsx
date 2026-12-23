@@ -70,6 +70,8 @@ export interface PanelSlotProps {
   readonly state: StreamState;
   readonly stream: VoiceStreamHandle | null;
   readonly end: () => void;
+  /** The call's shared state, when the runner hands it (the kept words are put in it for the call bar). */
+  readonly store?: VoiceModeStore;
 }
 
 /** The voice-mode runner's slots, drawn beside the composer (there is no panel): `banner` (a notice, drawn first) and `notices` (after it: the words the machine kept). Each draws nothing until something registers. */

@@ -9,6 +9,7 @@ import { AudioLines, Mic, MicOff, PhoneOff, X } from 'lucide-react';
 import { useReadAloudController } from '../../hooks/use-read-aloud.ts';
 import { useVoiceMode, type VoiceModeState } from '../../lib/voice-mode/voice-mode-store.ts';
 import { Button } from '../../shell-voice.ts';
+import { CallNotes } from './call-notes.tsx';
 import { useLockMark } from '../speaker-lock/lock-mark.tsx';
 import type { CallBoard, LiveCall } from './call-board.ts';
 import { useCall } from './use-call.ts';
@@ -75,6 +76,7 @@ export function CallBar({ board, call }: { readonly board: CallBoard; readonly c
       >
         <PhoneOff aria-hidden="true" size={18} />
       </Button>
+      <CallNotes board={board} call={call} />
     </section>
   );
 }
