@@ -852,6 +852,7 @@ Notable details:
   same download the smokes do) and runs `scripts/ci/test.sh sit <half>`, so it tests the very bytes that were uploaded and never a rebuild, which is what makes it a black-box test of the
   shipped thing. The halves are dealt by `scripts/ci/sit-halves.ts` (longest file first to the lighter half) on GitHub's own seconds of three green train rounds
   (`config/sit-seconds.tsv`); `scripts/ci/sit-halves.test.ts` proves the halves together are the whole SIT list, share no file, and that the list is what Bun collects with `bunfig.sit.toml`.
+  **Two files run in a second process** (`ISOLATED` in `sit-halves.ts`: `relocate/import` and `relocate/two-daemons`, which boot two compiled daemons each): the half's other files run first in one `bun test`, then the isolated ones in a second `swept.sh bun test`, so their children and their RAM-backed test homes (`/fyt` is a tmpfs) are gone when the two daemons start. Run 51437007957 and train 24l had `SIT (b)` killed (exit 137, 4 GB runner) at the start of `import.sit` after 22 files; no runner was added.
   History: SIT was a job of its own, then (2026-12) the last step of `compile` (it was ~1-2 min of tests behind a ~25-35 s download), and grew to ~230 s of one bun process on a 2x4
   after the upload, with `smoke` and `smoke-darwin` waiting behind it; it is a job again, as two halves. `compile` now ends ~110 s in and the smokes start beside SIT. A whole-tier
   run (`test.sh sit`, a local run) still runs every file in one process. The scripts restore the executable bit the artifact download drops.
