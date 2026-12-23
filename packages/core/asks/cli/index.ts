@@ -42,7 +42,9 @@ export default implementCli(manifest, {
           return 1;
         }
       };
-    const topics = sentence(() => new TopicsController(client as never, terminal, !ctx.env?.FY_SESSION_ID));
+    // Inside a ferret (`FY_SESSION_ID`) `topic ls` puts its own topics first; at the owner's terminal it prints the whole list.
+    const ferret = text(ctx.env?.FY_SESSION_ID);
+    const topics = sentence(() => new TopicsController(client as never, terminal, ferret === undefined, ferret));
     const requests = sentence(() => new RequestsController(client as never, terminal));
     const id = (invocation: VerbInvocation): string => invocation.args[0] as string;
     const word = (invocation: VerbInvocation, name: string): string | undefined => text(invocation.options[name]);
