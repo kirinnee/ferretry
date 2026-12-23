@@ -60,6 +60,7 @@ import { type FleetManifest, type HarnessKind, harnessKindOfKey } from './lib/ma
 import { claudeStatuslineFor } from './lib/account/statusline.ts';
 import { assembleServices, unavailableSetupDeps } from './lib/service/assembly.ts';
 import type { FleetCatalogServiceDeps } from './lib/service/catalog-service.ts';
+import { ApplyStop } from './lib/service/apply-stop.ts';
 import { FleetPublication } from './lib/service/publication.ts';
 import type { FleetSetupServiceDeps } from './lib/service/setup-service.ts';
 import { RuntimeSessionRecords, SESSION_STATUS_OF } from './adapters/runtime-session-records.ts';
@@ -341,6 +342,8 @@ export function fleetHost(
   commands: AdapterHost['commands'] = { which: () => undefined },
   /** Told once when a claim of a process that has ended is taken over (the daemon logs it as a warning). */
   claimTakenOver: (sentence: string) => void = () => undefined,
+  /** Sees every claim: a stop waits for the apply that holds one, and ends the waits for one. */
+  applyStop: ApplyStop = new ApplyStop(),
 ): {
   readonly host: AdapterHost;
   readonly directory: string;
@@ -368,9 +371,7 @@ export function fleetHost(
     ),
   );
   const sleep = async (ms: number): Promise<void> =>
-    await new Promise<void>(resolve => {
-      kernel.clock.after(milliseconds(ms), resolve);
-    });
+    await applyStop.sleep(ms, (wait, then) => kernel.clock.after(milliseconds(wait), then));
   return {
     directory,
     host: {
@@ -383,12 +384,14 @@ export function fleetHost(
       skillLinks,
       now: () => kernel.clock.nowMs(),
       claimFor: manifestPath =>
-        applyClaimFor(disk, manifestPath, {
-          now: () => kernel.clock.nowMs(),
-          sleep,
-          startedMs,
-          reaped: claimTakenOver,
-        }),
+        applyStop.watched(
+          applyClaimFor(disk, manifestPath, {
+            now: () => kernel.clock.nowMs(),
+            sleep,
+            startedMs,
+            reaped: claimTakenOver,
+          }),
+        ),
     },
   };
 }
@@ -456,7 +459,12 @@ export function fileAssembly(
     () => ctx.kernel.clock.nowMs(),
   );
   const installed = (): readonly HarnessKind[] => INSTALLABLE.filter(harness => commands.which(harness) !== undefined);
-  const { host, directory } = fleetHost(ctx.kernel, commands, sentence => ctx.kernel.log.warn(sentence));
+  const { host, directory } = fleetHost(
+    ctx.kernel,
+    commands,
+    sentence => ctx.kernel.log.warn(sentence),
+    publication.applyStop,
+  );
   const home = directory.slice(0, directory.lastIndexOf('/'));
   const configDirectory = configDirectoryOf(home);
   const primeCommands = async (model: AccountModel | undefined): Promise<void> => {

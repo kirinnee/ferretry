@@ -169,6 +169,8 @@ export interface RuntimesAssembly {
    * published again from the configuration (the manifest is derived data). Absent: nothing to repair.
    */
   readonly manifestUnreadable?: () => Promise<boolean>;
+  /** On stop: finishes the apply that is being written, and ends the wait of one that has not begun. */
+  readonly applyStop?: Pick<FleetPublication['applyStop'], 'heed' | 'end'>;
   /** Who owns the manifest repair across its running and backoff states; readers ask through it (see {@link RepairOwner}). */
   readonly repair?: RepairOwner;
 }
@@ -334,6 +336,7 @@ export const hostAssembly: RuntimesAssembler = ctx => {
     hostClaudeAccount: hostClaudeAccountText(ctx.kernel),
     hostMcp: hostMcpSource(ctx.kernel),
     checkEnvironment: checkEnvironmentSource(ctx.kernel, publication, repairRequester(ctx.kernel, repair)),
+    applyStop: publication.applyStop,
     manifestUnreadable: manifestUnreadableProbe(ctx.kernel, publication),
     repair,
     probe: () => {
@@ -535,8 +538,10 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           }
         }
       };
-      ctx.kernel.lifecycle.onStop(() => {
+      ctx.kernel.lifecycle.onStop(async () => {
         for (const stop of stopOwners.splice(0)) stop();
+        // An apply that is being written is finished: cut off, its claim holds the next daemon up.
+        await assembly.applyStop?.end();
       });
       const fromFiles = fleetFromFiles({
         republish: async () => {
@@ -574,7 +579,8 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
       ctx.kernel.jobs.add({
         id: MANIFEST_REPAIR_JOB,
         schedule: { onceAfterStart: true },
-        run: async () => {
+        run: async signal => {
+          assembly.applyStop?.heed(signal);
           // ONE owner across running and backoff: held from here until the manifest reads (a failure THROWS and stays
           // held, so the runner's retry is the only thing that runs the repair again while it is unreadable).
           assembly.repair?.begin();

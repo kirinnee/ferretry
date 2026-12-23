@@ -43,6 +43,7 @@
  */
 
 import type { RuntimeIds } from '../account/ids.ts';
+import { ApplyStop } from './apply-stop.ts';
 
 /**
  * The runtime names the fleet recorded in `ids.json`, read for the one thing a start needs from them.
@@ -59,6 +60,8 @@ export interface AccountInventoryPort<Account> {
 
 /** Applies exclusively, reads between applies. */
 export class FleetPublication {
+  /** The claims the applies are written under, for the daemon's stop. */
+  readonly applyStop = new ApplyStop();
   /** Applies queued or running. While any is, no new read is admitted. */
   #applies = 0;
   /** Reads admitted and not yet finished. An apply starts only once this is zero. */
