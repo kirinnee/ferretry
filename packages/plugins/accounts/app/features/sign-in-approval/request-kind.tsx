@@ -9,7 +9,7 @@
  *   the daemon told this app (an approval, an account list), never the ask's text. A fact that cannot be read now (the
  *   machine wants the owner's unlock) leaves its part out: the line still names the ferret, and the card inside says why.
  * - WITH AGENDA OFF there is no such list: phone approvals and device codes are read from Accounts' own routes (`without-agenda.tsx`).
- * - A PHONE APPROVAL is rank 0 (it expires in seconds, like a typed code); a recipe or a key can wait (rank 1).
+ * - A PHONE APPROVAL and A DEVICE CODE are rank 0 (they run out within minutes, like a typed code); a recipe or a key can wait (rank 1).
  *
  * The client is the shell's BACKGROUND client for this machine: it never raises a passkey prompt by itself. Task plans and
  * rule suggestions stay on the ask page; so does everything the Agenda answers alone.
@@ -24,12 +24,13 @@ import {
 } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { useMemo } from 'react';
-import type { AccountList } from '../../../contract/routes/index.ts';
+import type { AccountList, DeviceCode } from '../../../contract/routes/index.ts';
 import { bindPasskeys, type AccountsPasskeys } from '../../passkeys.ts';
 import { accountTitle } from '../../lib/accounts-screen.ts';
 import { recipeCardModel } from '../../lib/recipe-proposal-card.ts';
 import {
   accountsRows,
+  deviceCodeTitle,
   FERRETS_ROUTE,
   ferretLabel,
   ferretNames,
@@ -46,9 +47,10 @@ import {
   requestRank,
 } from '../../lib/sign-in-request.ts';
 import type { AccountsClient } from '../../shell.tsx';
-import { listPhoneApprovals, readAccounts, readSeedStage } from '../accounts/accounts-api.ts';
+import { listDeviceCodes, listPhoneApprovals, readAccounts, readSeedStage } from '../accounts/accounts-api.ts';
 import { TwoFactorSeedHost } from '../two-factor/two-factor-seed-host.tsx';
 import { CopySaveHost } from './copy-save-host.tsx';
+import { DeviceCodeHost } from './device-code-host.tsx';
 import { PhoneApprovalHost } from './phone-approval-host.tsx';
 import { RequestHeader } from './request-header.tsx';
 import { signInGrantKind } from './sign-in-grant-kind.tsx';
@@ -70,6 +72,8 @@ interface Listed {
 interface Found {
   readonly names: ReadonlyMap<string, string>;
   readonly approvals: readonly { readonly id: string; readonly facts: RequestFacts }[];
+  /** The device codes the daemon holds; absent when they could not be read. */
+  readonly codes: readonly DeviceCode[] | undefined;
   readonly accounts: AccountList | undefined;
 }
 
@@ -78,7 +82,8 @@ function factsOf({ row, ref }: Listed, found: Found, stage: { account: string } 
   const ferret = ferretLabel(found.names, row.from);
   if (ref.kind === 'phone-approval') return found.approvals.find(each => each.id === ref.id)?.facts ?? { ferret };
   const list = found.accounts;
-  if (list === undefined) return { ferret };
+  // A device code's own card says who asked, for which account and where.
+  if (list === undefined || ref.kind === 'device-code') return { ferret };
   if (ref.kind === 'recipe-proposal') {
     const model = recipeCardModel(list, ref.signIn, ref.proposal);
     return model.kind === 'ready' || model.kind === 'stale'
@@ -104,6 +109,8 @@ function draw(
       <RequestHeader facts={facts} />
       {ref.kind === 'phone-approval' ? (
         <PhoneApprovalHost approvalId={ref.id} client={client} ferret={ferret} onDone={hooks.onDone} />
+      ) : ref.kind === 'device-code' ? (
+        <DeviceCodeHost client={client} ferret={ferret} requestId={ref.id} />
       ) : ref.kind === 'recipe-proposal' ? (
         <RecipeProposalHost client={client} onDone={hooks.onDone} proposal={ref.proposal} signIn={ref.signIn} />
       ) : ref.kind === 'copy-save' ? (
@@ -149,7 +156,7 @@ export function signInRequestKind(client: KindClient, addKey?: AccountsPasskeys[
       if (listed.length === 0) return [];
       // Facts are read quietly, each on its own: one the machine refuses (an unlock it waits for) leaves only its parts out.
       const wants = (kind: RequestCardRef['kind']): boolean => listed.some(each => each.ref.kind === kind);
-      const [names, approvals, accounts] = await Promise.all([
+      const [names, approvals, codes, accounts] = await Promise.all([
         client.call(FERRETS_ROUTE, { quiet: true }).then(ferretNames, () => new Map<string, string>()),
         wants('phone-approval')
           ? listPhoneApprovals(client, { quiet: true }).then(
@@ -157,13 +164,25 @@ export function signInRequestKind(client: KindClient, addKey?: AccountsPasskeys[
               () => [],
             )
           : [],
+        wants('device-code')
+          ? listDeviceCodes(client, { quiet: true }).then(
+              list => list.requests,
+              () => undefined,
+            )
+          : [],
         wants('recipe-proposal') || wants('two-factor-seed')
           ? readAccounts(client, { quiet: true }).catch(() => undefined)
           : undefined,
       ]);
-      const found: Found = { names, approvals, accounts };
+      const found: Found = { names, approvals, codes, accounts };
+      const codeOf = (ref: RequestCardRef): DeviceCode | undefined =>
+        ref.kind === 'device-code' ? codes?.find(each => each.id === ref.id) : undefined;
+      // A code the daemon no longer holds has nothing to draw; one that could not be read is still said.
+      const drawn = listed.filter(
+        ({ ref }) => ref.kind !== 'device-code' || codes === undefined || codeOf(ref)?.state === 'waiting',
+      );
       return await Promise.all(
-        listed.map(async (each): Promise<RequestCard> => {
+        drawn.map(async (each): Promise<RequestCard> => {
           const stage =
             each.ref.kind === 'two-factor-seed'
               ? await readSeedStage(client, undefined, each.ref.stage, { quiet: true }).catch(() => undefined)
@@ -175,7 +194,7 @@ export function signInRequestKind(client: KindClient, addKey?: AccountsPasskeys[
             pending: true,
             rank: requestRank(each.ref.kind),
             raisedAt: each.row.at,
-            title: REQUEST_TITLE[each.ref.kind],
+            title: each.ref.kind === 'device-code' ? deviceCodeTitle(codeOf(each.ref)) : REQUEST_TITLE[each.ref.kind],
             render: ({ onDone }) => draw(client, each, facts, { onDone }, addKey),
           };
         }),

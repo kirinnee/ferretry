@@ -8,8 +8,7 @@
  */
 import { DaemonCallError, type RequestCard } from '@ferretry/app';
 import type { DeviceCode, PhoneApproval } from '../../../contract/routes/index.ts';
-import { deviceCodeCardModel } from '../../lib/device-code-card.ts';
-import { phoneFacts, REQUEST_TITLE, requestRank } from '../../lib/sign-in-request.ts';
+import { deviceCodeTitle, phoneFacts, REQUEST_TITLE, requestRank } from '../../lib/sign-in-request.ts';
 import type { AccountsClient } from '../../shell.tsx';
 import { listDeviceCodes, listPhoneApprovals } from '../accounts/accounts-api.ts';
 import { DeviceCodeHost } from './device-code-host.tsx';
@@ -39,10 +38,9 @@ const codeCard = (client: AccountsClient, request: DeviceCode): RequestCard => (
   key: request.id,
   ask: request.id,
   pending: true,
-  rank: requestRank('phone-approval'),
+  rank: requestRank('device-code'),
   raisedAt: request.raisedAt,
-  // The card itself is headed "GitHub sign-in"; the dialog around it says what is waiting.
-  title: `Code for ${deviceCodeCardModel(request).title}`,
+  title: deviceCodeTitle(request),
   render: () => (
     <div className="flex min-w-0 flex-col gap-3" data-request-card="device-code">
       <DeviceCodeHost client={client} ferret={request.ferret} requestId={request.id} />
