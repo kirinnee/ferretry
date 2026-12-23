@@ -3,6 +3,7 @@
  * made-up ferrets, chats, asks, panes and a drive hook (`window.__fy`) for the landing-page pictures. All content is invented.
  */
 import { createRoot } from 'react-dom/client';
+import { useState } from 'react';
 import '../../../src/styles/index.css';
 import '../../../src/ui/design-system.css';
 import type { TransportAnswer, TransportRequest } from '../../../src/client/transport.ts';
@@ -43,6 +44,19 @@ const unanswered: string[] = [];
 const AT = new Date().toISOString();
 
 /** The page's own scenario knobs: which ferret waits on a permission, which sends are held, whether the link is down. */
+/** SPEED SCRATCH: ?rows=N clones the six invented ferrets up to N distinct invented rows. */
+const WANT_ROWS = Number(params.get('rows') ?? '0');
+const manyFerrets = (): typeof FERRETS =>
+  WANT_ROWS <= FERRETS.length
+    ? FERRETS
+    : [
+        ...FERRETS,
+        ...Array.from({ length: WANT_ROWS - FERRETS.length }, (_, i) => {
+          const base = FERRETS[i % FERRETS.length] as (typeof FERRETS)[number];
+          const n = i + FERRETS.length + 1;
+          return { ...base, id: `${base.id}-${n}`, name: `${base.id}-${n}`, title: `${base.title} (${n})` };
+        }),
+      ];
 const scene = {
   permissionFor: params.get('permission') ?? '',
   idle: new Set((params.get('idle') ?? '').split(',').filter(Boolean)),
@@ -58,7 +72,9 @@ const transport: FakeTransport = new FakeTransport(
     const ferretId = /^\/v1\/ferrets\/([^/]+)\//u.exec(path)?.[1];
     const pane = paneRoute(ferretId ?? 'mika', request, params);
     if (pane !== undefined) return pane;
-    const live = FERRETS.map(f => (f.id === scene.permissionFor || scene.idle.has(f.id) ? { ...f, state: 'idle' } : f));
+    const live = manyFerrets().map(f =>
+      f.id === scene.permissionFor || scene.idle.has(f.id) ? { ...f, state: 'idle' } : f,
+    );
     if (path === '/v1/ferrets' && request.method === 'GET') return json(live);
     if (path === '/v1/registry-find' && request.method === 'GET') {
       const q = (request.query?.q ?? '').toLowerCase();
@@ -198,7 +214,25 @@ const runtime: ShellRuntime = new ShellRuntime({
   daemonless: { views: registeredDaemonless(surfaces, daemonlessPorts).views, location: () => window.location.href },
   address: window,
 });
-landingConversationSync(runtime, ROWS_BY_FERRET);
+/** SPEED SCRATCH: ?chat=long repeats mika's invented conversation 14 times (ids renamed) so the chat has something to scroll. */
+const LONG_CHAT = params.get('chat') === 'long';
+const rowsFor: Record<string, readonly object[]> = LONG_CHAT
+  ? {
+      ...ROWS_BY_FERRET,
+      mika: Array.from({ length: 14 }, (_, k) =>
+        (ROWS_BY_FERRET.mika ?? []).map((r, i) => {
+          const row = r as { id: string; tool?: { id: string } };
+          return {
+            ...row,
+            id: `${row.id}-${k}`,
+            version: { epoch: 1, seq: k * 100 + i + 1 },
+            ...(row.tool === undefined ? {} : { tool: { ...row.tool, id: `${row.tool.id}-${k}` } }),
+          };
+        }),
+      ).flat(),
+    }
+  : ROWS_BY_FERRET;
+landingConversationSync(runtime, rowsFor);
 
 const storage = memoryStore();
 if (params.get('style') !== null)
@@ -219,6 +253,7 @@ if (root !== null)
         browser={window}
         scroll={new ScrollMemory(null)}
       />
+      {params.get('dialogToggle') === '1' ? <ToggleDialog /> : null}
       {params.get('dialog') === '1' ? (
         <Dialog
           open
@@ -237,3 +272,33 @@ if (root !== null)
       ) : null}
     </>,
   );
+
+function ToggleDialog() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        data-speed-open
+        onClick={() => setOpen(true)}
+        style={{ position: 'fixed', right: 8, bottom: 8, zIndex: 5, padding: 12 }}
+        type="button"
+      >
+        Open dialog
+      </button>
+      <Dialog
+        open={open}
+        onClose={() => setOpen(false)}
+        title="Stop this ferret?"
+        closeLabel="Close"
+        footer={
+          <>
+            <Button variant="secondary">Keep working</Button>
+            <Button variant="primary">Stop it</Button>
+          </>
+        }
+      >
+        <p>Mika is part way through the rate limit work. Its notes stay, and you can wake it again later.</p>
+      </Dialog>
+    </>
+  );
+}
