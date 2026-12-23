@@ -62,7 +62,7 @@ const server = Bun.serve({
     if (want('hi-B')) { handedTool['hi-B'] = Date.now(); command = `echo SLOW-START; sleep ${SLOWSEC}; echo SLOW-DONE`; }
     else if (want('hi-D')) {
       handedTool['hi-D'] = Date.now();
-      command = `{ date +%T.%N; echo "FY_HOME=$FY_HOME"; if [ -n "\${FY_URL:-}" ]; then echo "FY_URL=$FY_URL"; else echo FY_URL=not-set; fi; if [ -n "\${FY_SESSION_TOKEN:-}" ]; then echo FY_SESSION_TOKEN=set; else echo FY_SESSION_TOKEN=not-set; fi; echo "COMMAND_V_FY=$(command -v fy)"; fy signal done "row 4 done" 2>&1; echo "SIGNAL_EXIT=$?"; echo "-- again with the address spelled out:"; FY_URL=http://127.0.0.1:${PORT} fy signal done "row 4 done, address given" 2>&1; echo "SIGNAL2_EXIT=$?"; date +%T.%N; } >> ${process.env.UT_ROOT}/row4-shell.txt 2>&1`;
+      command = `${MODE === 'v4' ? '' : '{ '}date +%T.%N; echo "FY_HOME=$FY_HOME"; if [ -n "\${FY_URL:-}" ]; then echo "FY_URL=$FY_URL"; else echo FY_URL=not-set; fi; if [ -n "\${FY_SESSION_TOKEN:-}" ]; then echo FY_SESSION_TOKEN=set; else echo FY_SESSION_TOKEN=not-set; fi; echo "COMMAND_V_FY=$(command -v fy)"; fy signal done "row 4 done" 2>&1; echo "SIGNAL_EXIT=$?"; echo "-- again with the address spelled out:"; FY_URL=http://127.0.0.1:${PORT} fy signal done "row 4 done, address given" 2>&1; echo "SIGNAL2_EXIT=$?"; date +%T.%N${MODE === 'v4' ? '' : ` ; } >> ${process.env.UT_ROOT}/row4-shell.txt 2>&1`}`;
     }
     if (command !== '') {
       ev.push(
@@ -142,7 +142,7 @@ const start = async (name: string, prompt: string): Promise<{ id: string; line: 
   return { id: String(r.json?.id ?? ''), line: `${r.status}: ${r.text.slice(0, 160)}` };
 };
 const stopF = async (id: string): Promise<string> => {
-  if (MODE === 'v4') { const r = F(['stop', 'orphan', id]); return `${r.code}: ${show(r)}`; }
+  if (MODE === 'v4') { const r = F(['stop', 'orphan', id, '--yes']); return `${r.code}: ${show(r)}`; }
   const r = await call('POST', `/v1/ferrets/${id}/stop`, {}); return `${r.status}`;
 };
 const resumeF = async (id: string, msg: string): Promise<string> => {
