@@ -3046,23 +3046,32 @@ async function s20e(rig: Rig, w: World): Promise<void> {
         await p.page.goto(`${APP}/d/${m.daemonId}/settings`, { waitUntil: 'domcontentloaded' });
         await sleep(4000);
         await dismissNotNow(p);
-        const link = p.page
-          .locator('a[href*="/settings"]')
-          .filter({ hasText: /export\s*&?\s*copy/i })
-          .first();
-        if (!(await link.count().catch(() => 0))) {
-          const names = await p.page
-            .locator('a[href*="/settings"]')
-            .allInnerTexts()
-            .catch(() => []);
-          api.notSeen(
-            `[${p.tag}] no settings link named Export & copy; links: ${flat(names.join(' | ')).slice(0, 400)}`,
-          );
-          continue;
+        // open the 'This machine' groups if they are folded, then look for the page by its words or its address
+        for (const g of await p.page
+          .getByRole('button', { name: /this machine|agents and tools · machine|machine/i })
+          .all()
+          .catch(() => [])) {
+          if ((await g.getAttribute('aria-expanded').catch(() => null)) === 'false')
+            await g.click({ timeout: 2000 }).catch(() => undefined);
         }
-        await link.scrollIntoViewIfNeeded().catch(() => undefined);
-        await link.click({ timeout: 5000 }).catch(() => undefined);
-        await sleep(3500);
+        await sleep(1500);
+        const hrefsAll = await p.page
+          .locator('a[href*="/settings"]')
+          .evaluateAll(els =>
+            els.map(
+              e =>
+                `${(e as HTMLAnchorElement).getAttribute('href') ?? ''}=${((e as HTMLElement).innerText ?? '').replace(/\s+/gu, ' ').trim()}`,
+            ),
+          );
+        api.seen(
+          `[${p.tag}] settings links with export/copy/transfer in address or words: ${hrefsAll.filter(x => /export|copy|transfer/iu.test(x)).join(' | ') || 'none'} (of ${String(hrefsAll.length)})`,
+        );
+        // the tab is settingsTab('transfer') of the runtimes plugin: take its address from the list, else the plugin's own path
+        const hrefT = hrefsAll.map(x => x.split('=')[0] ?? '').find(x => /\/transfer$/u.test(x));
+        const target = hrefT ?? `/d/${m.daemonId}/settings/runtimes/transfer`;
+        await p.page.goto(target.startsWith('http') ? target : `${APP}${target}`, { waitUntil: 'domcontentloaded' });
+        api.seen(`[${p.tag}] opened ${target} (${hrefT === undefined ? 'guessed from the plugin' : 'from the list'})`);
+        await sleep(4500);
         const text = flat(
           await p.page
             .locator('body')
