@@ -323,6 +323,28 @@ describe('an agenda round is open, answering, then answered (class A)', () => {
     const other = await answer(made.id, `${made.id}.v9`, { type: 'later' }, 'later-replay');
     expect(other.status).toBe(409);
   });
+
+  test('Later fits every open round (the owner said so on 2026-12-23): a choice, a got-it and a form park, and the same question comes back', async () => {
+    const topic = await makeTopic();
+    const FORM = {
+      action: { type: 'form', fields: [{ id: 'region', type: 'text', label: 'Where?' }] },
+      after: 'Back.',
+    };
+    for (const round of [{ action: CHOICE, after: 'Out.' }, GOT_IT, FORM]) {
+      const made = await makeAgenda(topic.id, [round]);
+      const parked = await answer(made.id, made.etag, { type: 'later' });
+      expect(parked.status).toBe(200);
+      expect((jsonBody(parked) as { until: string }).until).toMatch(/^20/u);
+      await rig
+        .service()
+        .view('asks')
+        .ownerAction({ action: 'unsnooze', ask: made.id as never }, { requestId: `unsnooze-${made.id}`, by: 'host' });
+      // It is not used up: the round is the one question it was, and it is still open to be answered.
+      const back = await readAgenda(made.id);
+      expect(back.state).toBe('open');
+      expect(JSON.stringify((back as { action?: unknown }).action)).toContain(round.action.type);
+    }
+  });
 });
 
 describe('archive is optimistic with one guarded check (class B)', () => {
