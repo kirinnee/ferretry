@@ -1,0 +1,145 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { ensureDom, mount, type Mounted } from '@ferretry/app/testing';
+import { heldAskKey } from '../../../contract/ask-keys.ts';
+import { loopsAskRenderer } from '../../../app/features/ask-cards/renderer.tsx';
+import { fakeClient, flush, heldTask, HOLD, press, refused, typeInto } from './ask-cards-rig.ts';
+
+ensureDom();
+let mounted: Mounted | null = null;
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+});
+
+const TASK = 'GET /v1/board/tasks/:taskId';
+const HOLD_ROUTE = 'POST /v1/board/tasks/:taskId/hold';
+
+const draw = async (client: ReturnType<typeof fakeClient>['client'], raiseKey = heldAskKey('F12', 1, 3)) => {
+  const Card = loopsAskRenderer(client);
+  mounted = await mount(<Card value={{ raiseKey, subject: 'A loop stopped', ask: 'A6' }} />);
+  await flush();
+  return mounted.container;
+};
+
+describe('the stopped-loop card of ask:loops', () => {
+  test('reads the task live and shows why it stopped, the round, and how to read it', async () => {
+    const { client, sent } = fakeClient({ [TASK]: () => ({ task: heldTask() }) });
+    const root = await draw(client);
+    expect(sent(TASK)[0]?.init?.params).toEqual({ taskId: 'F12' });
+    const text = root.textContent ?? '';
+    for (const part of ['after round 3', 'three rounds ended with the same open finding', 'fy round show F12'])
+      expect(text).toContain(part);
+  });
+
+  test('offers exactly three choices and no Split', async () => {
+    const { client } = fakeClient({ [TASK]: () => ({ task: heldTask() }) });
+    const root = await draw(client);
+    const choices = [...root.querySelectorAll('[data-held-choice]')].map(node => node.getAttribute('data-held-choice'));
+    expect(choices).toEqual(['more-rounds', 'new-spec', 'drop']);
+    expect(root.textContent).not.toMatch(/split/iu);
+  });
+
+  test('More rounds and New spec each call the hold route with the hold key, the choice and his words', async () => {
+    for (const [choice, label] of [
+      ['more-rounds', 'More rounds'],
+      ['new-spec', 'New spec'],
+    ] as const) {
+      const { client, sent } = fakeClient({ [TASK]: () => ({ task: heldTask() }), [HOLD_ROUTE]: () => ({}) });
+      const root = await draw(client);
+      expect(root.querySelector(`[data-held-choice="${choice}"]`)?.textContent).toContain(label);
+      await typeInto(root, '[data-held-words]', '  keep the pine ledger test  ');
+      await press(root, `[data-held-choice="${choice}"]`);
+      expect(sent(HOLD_ROUTE).map(call => call.init)).toEqual([
+        { params: { taskId: 'F12' }, body: { ask: HOLD, choice, words: 'keep the pine ledger test' } },
+      ]);
+      expect(root.querySelector('[data-answered]')?.getAttribute('data-answered')).toBe(choice);
+      await mounted?.unmount();
+      mounted = null;
+    }
+  });
+
+  test('sends no words key when the field is empty', async () => {
+    const { client, sent } = fakeClient({ [TASK]: () => ({ task: heldTask() }), [HOLD_ROUTE]: () => ({}) });
+    const root = await draw(client);
+    await press(root, '[data-held-choice="more-rounds"]');
+    expect(sent(HOLD_ROUTE)[0]?.init?.body).toEqual({ ask: HOLD, choice: 'more-rounds' });
+  });
+
+  test('Drop it needs a second tap: the first sends nothing and asks, Keep it backs out', async () => {
+    const { client, sent } = fakeClient({ [TASK]: () => ({ task: heldTask() }), [HOLD_ROUTE]: () => ({}) });
+    const root = await draw(client);
+    await press(root, '[data-held-choice="drop"]');
+    expect(sent(HOLD_ROUTE).length).toBe(0);
+    expect(root.querySelector('[data-confirm-drop]')).not.toBeNull();
+    await press(root, '[data-confirm-drop] [data-held-choice="drop-confirm"]');
+    expect(sent(HOLD_ROUTE).map(call => call.init?.body)).toEqual([{ ask: HOLD, choice: 'drop' }]);
+  });
+
+  test('backing out of Drop it sends nothing and shows the three choices again', async () => {
+    const { client, sent } = fakeClient({ [TASK]: () => ({ task: heldTask() }), [HOLD_ROUTE]: () => ({}) });
+    const root = await draw(client);
+    await press(root, '[data-held-choice="drop"]');
+    const keep = [...root.querySelectorAll('[data-confirm-drop] button')].find(node => node.textContent === 'Keep it');
+    await press(keep?.parentElement ?? root, 'button:last-child');
+    expect(sent(HOLD_ROUTE).length).toBe(0);
+    expect(root.querySelectorAll('[data-held-choice]').length).toBe(3);
+  });
+
+  test('a 409 is shown with its reason, the task is read again, and his words stay in the field', async () => {
+    const { client, sent } = fakeClient({
+      [TASK]: () => ({ task: heldTask() }),
+      [HOLD_ROUTE]: () => {
+        throw refused(409, 'two open waits must be settled first');
+      },
+    });
+    const root = await draw(client);
+    await typeInto(root, '[data-held-words]', 'please try once more');
+    await press(root, '[data-held-choice="more-rounds"]');
+    expect(root.querySelector('[data-refused]')?.textContent).toContain('two open waits must be settled first');
+    expect(sent(TASK).length).toBe(2);
+    expect((root.querySelector('[data-held-words]') as HTMLTextAreaElement).value).toBe('please try once more');
+    expect(root.querySelectorAll('[data-held-choice]').length).toBe(3);
+  });
+
+  test('when the hold moved under him the card says already answered, with no buttons, and keeps what he typed', async () => {
+    const { client } = fakeClient({
+      [TASK]: (_init, n) => ({ task: heldTask(n === 1 ? { ask: HOLD } : null) }),
+      [HOLD_ROUTE]: () => {
+        throw refused(409, 'already answered');
+      },
+    });
+    const root = await draw(client);
+    await typeInto(root, '[data-held-words]', 'my reasons in my words');
+    await press(root, '[data-held-choice]');
+    expect(root.textContent).toContain('Already answered');
+    expect(root.textContent).toContain('already answered');
+    expect(root.querySelector('button')).toBeNull();
+    expect(root.querySelector('[data-kept-words]')?.textContent).toContain('my reasons in my words');
+  });
+
+  test('a hold that differs from the item, or none, shows already answered and no buttons', async () => {
+    for (const hold of [{ ask: 'loops.trip:F12:g1:4' }, null]) {
+      const { client } = fakeClient({ [TASK]: () => ({ task: heldTask(hold) }) });
+      const root = await draw(client);
+      expect(root.textContent).toContain('Already answered');
+      expect(root.querySelector('button')).toBeNull();
+      await mounted?.unmount();
+      mounted = null;
+    }
+  });
+
+  test('a read that fails says so and shows the commands to type', async () => {
+    const { client } = fakeClient({
+      [TASK]: () => {
+        throw refused(500, 'the board is busy');
+      },
+    });
+    const root = await draw(client);
+    const card = root.querySelector('[data-held-state="unreadable"]');
+    expect(card?.textContent).toContain('could not be read');
+    expect(card?.textContent).toContain('the board is busy');
+    expect(card?.textContent).toContain('fy round show F12');
+    expect(card?.textContent).toContain('fy task stage F12 work');
+    expect(root.querySelector('button')).toBeNull();
+  });
+});

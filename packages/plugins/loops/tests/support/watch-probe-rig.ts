@@ -2,7 +2,7 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { Clock, FencedPath, RootHandle, SpawnPort } from '@ferretry/kernel/contract';
 import { err, ok } from '@ferretry/std';
 import type { WatchSpec } from '../../contract/index.ts';
-import { type ApprovedWatch, approvedWatch, specDigest } from '../../daemon/lib/watch/approval.ts';
+import { type ApprovedWatch, approvedWatch, bindingDigest } from '../../daemon/lib/watch/approval.ts';
 import { type GithubReader, ProbeRunner } from '../../daemon/lib/watch/probes.ts';
 import { spec as makeSpec, virtualClock } from './watch-rig.ts';
 
@@ -34,7 +34,9 @@ export const approve = (watch: WatchSpec): ApprovedWatch => {
     state: 'active',
     spec: watch,
     lead: LEAD,
-    approvedDigest: specDigest(watch),
+    folder: '/w',
+    startedAt: 1,
+    approvedDigest: bindingDigest({ spec: watch, lead: LEAD, folder: '/w', startedAt: 1 }),
   });
   if (approved === undefined) throw new Error('the test spec must be approvable');
   return approved;

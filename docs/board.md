@@ -1029,10 +1029,11 @@ Two writes give a task its Work shape and move it. Both call part A's rules and 
 (`daemon/lib/work/stage-rules.ts`), and both go through the board's one task write, so a retried request id answers the
 first write, the board's lane-move hook is asked of every lane change, and the change feed is told.
 
-| Write                   | CLI                                        | Route                                 |
-| ----------------------- | ------------------------------------------ | ------------------------------------- |
-| write the triage record | `fy task triage <id> --kind … \| --file f` | `POST /v1/board/tasks/:taskId/triage` |
-| move to another stage   | `fy task stage <id> <stage> [--reason]`    | `POST /v1/board/tasks/:taskId/stage`  |
+| Write                         | CLI                                        | Route                                 |
+| ----------------------------- | ------------------------------------------ | ------------------------------------- |
+| write the triage record       | `fy task triage <id> --kind … \| --file f` | `POST /v1/board/tasks/:taskId/triage` |
+| move to another stage         | `fy task stage <id> <stage> [--reason]`    | `POST /v1/board/tasks/:taskId/stage`  |
+| answer a stop the rounds made | (the Loops item's buttons)                 | `POST /v1/board/tasks/:taskId/hold`   |
 
 - **Who may.** The board's own `move` standings: the owner, the task's owner ferret, a lead above it, and the ferret holding
   it. A helper never triages (that is its lead's call); it moves only a task it holds.
@@ -1144,8 +1145,7 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   the scheduler never resumes a held task (it is read as kept, and a free slot is no disposition), a new round start is refused (the task is not at work), and a stage
   move out of `stalled` or `parked` into a phase is refused unless the OWNER makes it (a lead's move, or parking and resuming, does not get round it); a drop closes the task
   and the scheduler and the rounds ignore it. A trip for the deadline is the deadline sweep's to write (`failed`): the write answers it and writes
-  nothing. A pass is admitted by the stage service's own admission (the dependency section and the clash queue settled first), so it is refused like any move to built while a wait is owed. **A trip is idempotent by its own key** (`loops.trip:<task>:g<generation>:<round>`, kept on the task as `work.roundTrips`; its newest generation/round also rejects older keys after eviction): applying it twice is one effect, a replay after the owner's disposition changes nothing, and a task already stalled for capacity takes the owner hold for the current trip. A pass is idempotent by the task's own stage (`already`). **Declared GAP:** the owner's answer to the trip's Inbox question does not lift the hold by
-  itself (Asks lets only the raiser read its asks, and Loops registers no answer source yet): the owner's answer records the choice, and the owner frees the task with `fy task stage <id> work` before more rounds can start; the trip's Inbox item says so with the real task id.
+  nothing. A pass is admitted by the stage service's own admission (the dependency section and the clash queue settled first), so it is refused like any move to built while a wait is owed. **A trip is idempotent by its own key** (`loops.trip:<task>:g<generation>:<round>`, kept on the task as `work.roundTrips`; its newest generation/round also rejects older keys after eviction): applying it twice is one effect, a replay after the owner's disposition changes nothing, and a task already stalled for capacity takes the owner hold for the current trip. A pass is idempotent by the task's own stage (`already`). **The owner's disposition arrives through `POST /v1/board/tasks/:taskId/hold`**, from the buttons of the Loops item for the stop (body `{ask, choice, words?}`; `choice` is `more-rounds`, `new-spec` or `drop`; the owner's, `caller: 'person'`, `fleet.use` like `/stage`; split is not offered). It is ONE guarded write: it acts only while the task is `stalled` and `work.ownerHold.ask` equals the `ask` he saw, otherwise it is refused 409 "already answered" and writes nothing (a second device, an old item, a task with no hold, a task that failed on its deadline). The same request id replays the first answer; the answer is the `/stage` answer. `more-rounds` moves the task to `work` through the same admission as a person's `/stage` to work (open waits refuse it with their reason and the hold stays); `new-spec` parks it, his words and "new spec" in the history, so the lead's `fy task supersede` works; `drop` drops it. Each clears the hold in that same write. `fy task stage <id> work` by the owner still lifts a hold, as before.
   A run the Board's own Built ends from outside (a lead's move, the watcher) is `completed` in Loops, never `passed`: only the judge's recorded pass is
   proof for a merge (`judgePassed`).
 

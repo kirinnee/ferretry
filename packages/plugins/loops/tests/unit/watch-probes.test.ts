@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { ChildHandle, SpawnOptions, SpawnPort } from '@ferretry/kernel/contract';
 import { err, ok } from '@ferretry/std';
-import { approvedWatch, specDigest } from '../../daemon/lib/watch/approval.ts';
+import { approvedWatch, bindingDigest, specDigest } from '../../daemon/lib/watch/approval.ts';
 import { type GithubReader, httpArgv, lastNumber } from '../../daemon/lib/watch/probes.ts';
 import { clipTail } from '../../daemon/lib/watch/clip.ts';
 import { MAX_OBSERVATION_TEXT, WatchSpecSchema } from '../../contract/index.ts';
@@ -102,11 +102,19 @@ const signal = new AbortController().signal;
 describe('approval is the only door (rule 1)', () => {
   test('a row is approved only while active and only for the digest it holds now', () => {
     const watch = spec();
-    const row = { task: 'F1', state: 'active', spec: watch, lead: LEAD, approvedDigest: specDigest(watch) };
+    const binding = { spec: watch, lead: LEAD, folder: '/w', startedAt: 1 };
+    const row = { task: 'F1', state: 'active', ...binding, approvedDigest: bindingDigest(binding) };
     expect(approvedWatch(row)).toBeDefined();
     expect(approvedWatch({ ...row, approvedDigest: null })).toBeUndefined();
     expect(approvedWatch({ ...row, state: 'stopped' })).toBeUndefined();
     expect(approvedWatch({ ...row, spec: spec({ everySec: 90 }) })).toBeUndefined();
+    // The same command under another lead, another folder or another start is another thing to approve.
+    expect(approvedWatch({ ...row, lead: 'another-lead' })).toBeUndefined();
+    expect(approvedWatch({ ...row, folder: '/elsewhere' })).toBeUndefined();
+    expect(approvedWatch({ ...row, folder: undefined })).toBeUndefined();
+    expect(approvedWatch({ ...row, startedAt: 2 })).toBeUndefined();
+    // An approval stored before the binding digest existed (the spec alone) stands until its watch stops.
+    expect(approvedWatch({ ...row, approvedDigest: specDigest(watch) })).toBeDefined();
   });
 });
 

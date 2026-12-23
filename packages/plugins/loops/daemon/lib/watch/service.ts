@@ -22,12 +22,14 @@ import {
   windowState,
 } from '../../../contract/index.ts';
 import { callerKey, type LoopCaller } from '../caller.ts';
-import { type Asker, mayApprove, specDigest } from './approval.ts';
+import { type Asker, approvalHolds, bindingDigest, mayApprove } from './approval.ts';
 import type { GithubReader } from './probes.ts';
 import { endFacts } from './window-end.ts';
 import type { WatchRecord, WatchStore } from './store.ts';
 
 const RECENT = 20;
+/** The most active watches one pass of the owner's items reads. */
+const RECENT_WATCHES = 200;
 
 export interface WatchServiceDeps {
   readonly store: WatchStore;
@@ -41,10 +43,14 @@ export interface WatchServiceDeps {
     | { readonly kind: 'ambiguous'; readonly message: string }
     | { readonly kind: 'unknown' }
   >;
+  /** The folder a lead's probes run in, or `undefined` when it cannot be read: part of what an approval is bound to. */
+  readonly folderOf: (lead: FerretId) => string | undefined;
   /** Kills the probe in flight for a stopped watch. */
   readonly abort: (task: string) => void;
   /** Told once a watch was stored as started (never for a refused or replayed start). */
   readonly started: (task: string) => void;
+  /** Told after a watch was approved or stopped by a request: the owner's item for it is looked at now, not at the next pass. */
+  readonly changed?: (task: string) => void;
 }
 
 export class WatchService {
@@ -66,18 +72,22 @@ export class WatchService {
     if (lead.kind === 'unknown') throw new ApiError(404, `no ferret answers to "${spec.wake}"`, 'not-found');
     const now = this.deps.clock.now();
     const approving = mayApprove(asker, spec).allowed;
+    const startedAt = this.deps.clock.nowMs();
     const placed = await this.deps.store.start(callerKey(caller), requestId, {
       task,
       spec,
       stats: emptyStats(now),
       lead: lead.id,
       creator: callerKey(caller),
-      approvedDigest: approving ? specDigest(spec) : null,
+      approvedDigest: approving
+        ? bindingDigest({ spec, lead: lead.id, folder: this.deps.folderOf(lead.id), startedAt })
+        : null,
       approvedBy: approving ? 'owner' : null,
-      startedAt: this.deps.clock.nowMs(),
+      startedAt,
     });
     if (placed === 'exists') throw new ApiError(409, `${task} is already watched: stop that watch first`, 'exists');
     this.deps.started(task);
+    this.deps.changed?.(task);
     return await this.read(task);
   }
 
@@ -86,10 +96,12 @@ export class WatchService {
     const approval = mayApprove(asker, row.spec);
     if (!approval.allowed) throw new ApiError(403, approval.why, 'forbidden');
     if (row.state !== 'active') throw new ApiError(409, `${task}'s watch is not running`, 'stale');
-    if (specDigest(row.spec) !== request.digest)
+    // The digest binds the command, the lead, the lead's folder and this start: anything that moved since the owner read it is a new thing to approve.
+    if (this.digestOf(row) !== request.digest)
       throw new ApiError(409, 'the watch changed since you read it: read it again and approve that', 'stale');
-    if ((await this.deps.store.approve('owner', requestId, task, request.digest)) === 'stale')
+    if ((await this.deps.store.approve('owner', requestId, task, request.digest, row.generation)) === 'stale')
       throw new ApiError(409, `${task}'s watch is not running`, 'stale');
+    this.deps.changed?.(task);
     return await this.read(task);
   }
 
@@ -113,6 +125,7 @@ export class WatchService {
       this.deps.abort(task);
       if (done === 'done') break;
     }
+    this.deps.changed?.(task);
     return await this.read(task);
   }
 
@@ -126,14 +139,60 @@ export class WatchService {
     return row;
   }
 
-  private async read(task: string): Promise<WatchRow> {
-    const row = await this.must(task);
-    const digest = specDigest(row.spec);
+  /** What the owner's items need of a watch (no checks read): its state, whether its approval stands, the digest to approve. */
+  private factsOf(row: WatchRecord) {
+    const binding = this.bindingOf(row);
     return {
       task: row.task,
       state: row.state,
-      approval: row.approvedDigest === digest ? 'approved' : 'pending',
+      approval: approvalHolds({ ...binding, task: row.task, state: row.state, approvedDigest: row.approvedDigest })
+        ? ('approved' as const)
+        : ('pending' as const),
+      digest: bindingDigest(binding),
+      lead: row.lead,
+      creator: row.creator,
+    };
+  }
+
+  /** Every ACTIVE watch whose approval does not stand now: what the owner is asked about. */
+  async waiting() {
+    return (await this.deps.store.active(RECENT_WATCHES))
+      .map(row => this.factsOf(row))
+      .filter(facts => facts.approval === 'pending');
+  }
+
+  /** One watch for the owner's items, or `undefined` when the task has none. */
+  async facts(task: string) {
+    const row = await this.deps.store.get(task);
+    return row === undefined ? undefined : this.factsOf(row);
+  }
+
+  /** The digest of what this watch is NOW: its command, lead, the lead's folder and its start. */
+  private digestOf(row: WatchRecord): string {
+    return bindingDigest(this.bindingOf(row));
+  }
+
+  private bindingOf(row: WatchRecord) {
+    return {
+      spec: row.spec,
+      lead: row.lead,
+      folder: this.deps.folderOf(row.lead as FerretId),
+      startedAt: row.startedAt,
+    };
+  }
+
+  private async read(task: string): Promise<WatchRow> {
+    const row = await this.must(task);
+    const binding = this.bindingOf(row);
+    const digest = bindingDigest(binding);
+    return {
+      task: row.task,
+      state: row.state,
+      approval: approvalHolds({ ...binding, task: row.task, state: row.state, approvedDigest: row.approvedDigest })
+        ? 'approved'
+        : 'pending',
       digest,
+      folder: binding.folder,
       lead: row.lead,
       creator: row.creator,
       spec: row.spec,

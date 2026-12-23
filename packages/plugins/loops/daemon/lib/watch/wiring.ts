@@ -40,6 +40,8 @@ export function buildWatches(input: {
   readonly placement: () => PlacementApi | undefined;
   /** A watch was stored as started on this task (published as `loops.v1.watch-started`). */
   readonly started: (task: string) => void;
+  /** A watch was started, approved or stopped by a request: the owner's items are looked at now. */
+  readonly changed: (task: string) => void;
   readonly decisions: () => WatchDecisionApi | undefined;
   /** The Board (E14): told how a window ended, it finishes the watch task and may prove its parent. */
   readonly board: () => BoardApi | undefined;
@@ -64,6 +66,10 @@ export function buildWatches(input: {
     work: ferret => kernel.roots.root('work', { ferret }),
     github: undefined,
   });
+  const folderOf = (lead: FerretId): string | undefined => {
+    const folder = kernel.roots.root('work', { ferret: lead }).resolve('');
+    return folder.ok ? folder.value : undefined;
+  };
   const ends = new WindowEnds({
     store: new WindowEndStore(input.db),
     board: windowBoard(input.board),
@@ -77,6 +83,7 @@ export function buildWatches(input: {
     clock: kernel.clock,
     wake,
     ends,
+    folderOf,
     leadExists: async lead => (await ferrets.get(lead as FerretId)) !== undefined,
     settings,
     filters: new WatchFilters(input.decisions, (what, detail) => kernel.log.warn(`loops: ${what}`, detail)),
@@ -87,8 +94,10 @@ export function buildWatches(input: {
     clock: kernel.clock,
     github: undefined,
     resolveFerret: reference => ferrets.resolve(reference),
+    folderOf,
     abort: task => timer.abort(task),
     started: input.started,
+    changed: input.changed,
   });
   kernel.jobs.add({
     id: 'loops-watch',

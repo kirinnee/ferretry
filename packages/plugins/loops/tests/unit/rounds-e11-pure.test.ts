@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
 import {
   type BreakerTrip,
@@ -8,8 +7,8 @@ import {
   RoundRuntimesSchema,
   RuleRequestSchema,
 } from '../../contract/index.ts';
-import { boardAdapter, inboxAdapter } from '../../daemon/lib/rounds/adapters.ts';
-import { CHOICE_WORDS, tripAsk, tripOutcome } from '../../daemon/lib/rounds/breaker.ts';
+import { boardAdapter } from '../../daemon/lib/rounds/adapters.ts';
+import { CHOICE_WORDS, OFFERED_CHOICES, tripAsk, tripOutcome } from '../../daemon/lib/rounds/breaker.ts';
 import type { Checkpoint } from '../../daemon/lib/rounds/checkpoint.ts';
 import type { StartIntent } from '../../daemon/lib/rounds/ledger.ts';
 import { quickFixDue, quickFixPrompt, quickFixTools } from '../../daemon/lib/rounds/quick-fix.ts';
@@ -162,7 +161,7 @@ describe('what a trip does (pure)', () => {
     expect(failed.text.match(/deadline-passed/gu)).toHaveLength(1);
   });
 
-  test('the Inbox item offers the four choices, once per task, run and round', () => {
+  test('the owner’s item offers the three choices, under the held key of the task, run and round', () => {
     const outcome = tripOutcome(trip(['round-cap']));
     const ask = tripAsk({
       task: 'F12',
@@ -172,15 +171,16 @@ describe('what a trip does (pure)', () => {
       choices: OWNER_CHOICES,
       board: { moved: true },
     });
-    expect(ask.key).toBe('loops.trip:F12:g2:5');
+    expect(ask.key).toBe('loops.held:F12:g2:5');
     expect(ask.task).toBe('F12');
-    expect(ask.options.map(option => option.choice)).toEqual([...OWNER_CHOICES]);
+    expect(ask.options.map(option => option.choice)).toEqual(['more-rounds', 'change-spec', 'drop']);
+    expect(ask.options.map(option => option.label)).toEqual(['More rounds', 'New spec', 'Drop it']);
     expect(ask.options[0]).toEqual({ choice: 'more-rounds', ...CHOICE_WORDS['more-rounds'] });
     expect(ask.title).toContain('stopped after round 5');
     expect(ask.context).toContain('fy round show F12');
   });
 
-  test('a stalled trip tells the owner how to lift the hold, with the real task id', () => {
+  test('the item names the buttons and the real stage command, and no longer carries the old lift-the-hold words', () => {
     const ask = tripAsk({
       task: 'F12',
       generation: 2,
@@ -189,19 +189,18 @@ describe('what a trip does (pure)', () => {
       choices: OWNER_CHOICES,
       board: { moved: true },
     });
-    expect(ask.why).toContain(
-      'Your answer records your choice; to free the task for more rounds run `fy task stage F12 work` first',
-    );
+    expect(ask.why).toContain('Use the buttons on the item (More rounds, New spec, Drop it)');
+    expect(ask.why).toContain('fy task stage F12 work');
+    expect(ask.why).not.toContain('Your answer records your choice');
     expect(ask.why).not.toContain('--stage');
-    const failed = tripAsk({
-      task: 'F12',
-      generation: 2,
-      round: 0,
-      outcome: tripOutcome(trip(['deadline-passed'])),
-      choices: OWNER_CHOICES,
-      board: { moved: true },
-    });
-    expect(failed.why).not.toContain('fy task stage');
+    expect(JSON.stringify(ask)).not.toContain('Split it');
+    expect(JSON.stringify(ask)).not.toContain('Change the spec');
+  });
+
+  test('Split is stored but never offered: the offered choices are the three, in order', () => {
+    expect([...OFFERED_CHOICES]).toEqual(['more-rounds', 'change-spec', 'drop']);
+    expect(OWNER_CHOICES).toContain('split');
+    expect(CHOICE_WORDS['change-spec'].label).toBe('New spec');
   });
 });
 
@@ -264,33 +263,22 @@ describe('adapters', () => {
     await expect(board.built('F12', sha, 'not-a-digest')).rejects.toThrow('names no spec version');
   });
 
-  test('the Inbox item is a choice ask the daemon raises about the task, under the trip’s key', async () => {
-    const raised: { input: unknown; meta: unknown }[] = [];
-    const asks = {
-      raise: async (input: unknown, meta: unknown) => void raised.push({ input, meta }),
-    } as unknown as AsksApiV2;
-    const ask = tripAsk({
-      task: 'F12',
-      generation: 1,
-      round: 3,
-      outcome: tripOutcome(trip(['round-cap'])),
-      choices: OWNER_CHOICES,
-      board: { moved: true },
+  test('the Board’s hold of a task is read from its card: stage, the hold’s key and words; a missing task is undefined; a Board that is off throws', async () => {
+    const cards = new Map<string, unknown>([
+      [
+        'F12',
+        { work: { stage: 'stalled', ownerHold: { ask: 'loops.trip:F12:g1:3', words: 'Same needs stayed open.' } } },
+      ],
+      ['F13', { work: { stage: 'work' } }],
+    ]);
+    const board = boardAdapter(() => ({ card: async (task: string) => cards.get(task) }) as never);
+    expect(await board.hold('F12')).toEqual({
+      stage: 'stalled',
+      hold: { ask: 'loops.trip:F12:g1:3', words: 'Same needs stayed open.' },
     });
-    await inboxAdapter(() => asks).raise(ask);
-    expect(raised[0]?.input).toMatchObject({
-      kind: 'choice',
-      about: { kind: 'task', ref: 'F12' },
-      raisedBy: 'daemon',
-      options: [{ label: 'More rounds' }, { label: 'Split it' }, { label: 'Change the spec' }, { label: 'Drop it' }],
-    });
-    expect(raised[0]?.meta).toMatchObject({ raiseKey: 'loops.trip:F12:g1:3' });
-    await inboxAdapter(() => undefined)
-      .raise(ask)
-      .then(
-        () => expect('raised').toBe('refused'),
-        error => expect(String(error)).toContain('Asks is not running'),
-      );
+    expect(await board.hold('F13')).toEqual({ stage: 'work', hold: undefined });
+    expect(await board.hold('F99')).toBeUndefined();
+    await expect(boardAdapter(() => undefined).hold('F12')).rejects.toThrow('not running');
   });
 });
 

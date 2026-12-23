@@ -37,6 +37,8 @@ export interface TimerDeps {
   readonly ends: Pick<WindowEnds, 'deliver'>;
   /** The decision API and the cheap model (E13): asked only when the fixed rules leave a doubt. */
   readonly filters: Pick<WatchFilters, 'ask'>;
+  /** The folder a lead's probes run in (`undefined`: unreadable): an approval is bound to it, so a lead whose folder moved is asked about again. */
+  readonly folderOf: (lead: FerretId) => string | undefined;
   /** Whether the lead ferret still exists. */
   readonly leadExists: (lead: FerretId) => Promise<boolean>;
   /** The settings in effect now (`config/watch.yaml`). */
@@ -73,7 +75,7 @@ export class WatchTimer {
       }
       if (step.kind !== 'run') continue;
       // Rule 1, read again from the row: no approval for THIS spec, no probe.
-      const approved = approvedWatch({ ...row, approvedDigest: row.approvedDigest });
+      const approved = this.approvedNow(row);
       if (approved === undefined) continue;
       if (this.#flying.size >= this.deps.settings().maxProbes) break;
       const control = new AbortController();
@@ -86,6 +88,19 @@ export class WatchTimer {
         });
       this.#settling.add(work);
     }
+  }
+
+  /** Rule 1 on the row as it stands NOW: the approval must still be of this command, this lead, this lead's folder and this start. */
+  private approvedNow(row: WatchRecord): ReturnType<typeof approvedWatch> {
+    return approvedWatch({
+      task: row.task,
+      state: row.state,
+      spec: row.spec,
+      lead: row.lead,
+      folder: this.deps.folderOf(row.lead as FerretId),
+      startedAt: row.startedAt,
+      approvedDigest: row.approvedDigest,
+    });
   }
 
   /** Waits for every probe started so far. */
@@ -122,7 +137,7 @@ export class WatchTimer {
   }
 
   private async check(row: WatchRecord, tick: Instant, control: AbortController): Promise<void> {
-    const approved = approvedWatch(row);
+    const approved = this.approvedNow(row);
     if (approved === undefined) return;
     if (!(await this.deps.leadExists(approved.lead))) {
       // Nobody to wake: the watch cannot do its one job. It stops, with the stop recorded (Part D's `stopWatch`).

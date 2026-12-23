@@ -19,7 +19,7 @@ const detailOf = (r: Rig) =>
     watch: async () => {
       throw new ApiError(404, 'no watch', 'not-found');
     },
-    ask: async key => (r.fakes.asked.has(key) ? '!17' : null),
+    ask: async key => (key.startsWith('loops.held:F12:g1:') ? '!17' : null),
   }).show('F12');
 
 test('E17f the judge outcome of a round that sent the task on is recorded and shown while round two waits', async () => {
@@ -63,9 +63,9 @@ test('E17f the breaker choices and Inbox link are found after 500 older outbox e
     r.fakes.task = facts({ deadlineMs: r.fakes.now });
     await r.ticks(15);
     expect((await r.run())?.state).toBe('tripped');
-    const actual = [...r.fakes.asked.keys()][0];
-    expect(actual).toBeDefined();
-    expect((await detailOf(r)).breaker).toMatchObject({ askKey: actual, askId: '!17' });
+    const breaker = (await detailOf(r)).breaker;
+    expect(breaker?.askKey).toMatch(/^loops\.held:F12:g1:\d+$/u);
+    expect(breaker).toMatchObject({ askId: '!17' });
     expect((await r.ledger.decisionOf('F12', run.generation))?.kind).toBe('trip');
     expect(await r.ledger.decisionOf('F12', run.generation + 1)).toBeUndefined();
   } finally {

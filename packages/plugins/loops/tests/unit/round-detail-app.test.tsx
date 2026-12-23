@@ -62,13 +62,14 @@ describe('the loops-owned rounds panel', () => {
       'Recorded judge outcome',
       'stop',
       'More rounds',
-      'Split it',
-      'Change the spec',
+      'New spec',
       'Drop it',
       '^A12',
       'waiting for the spec to be approved: no probe has run',
     ])
       expect(root.textContent).toContain(text);
+    expect(root.textContent).not.toContain('Split it');
+    expect(root.textContent).not.toContain('Change the spec');
     expect(root.querySelectorAll('.kt-badge').length).toBeGreaterThan(4);
     // Under a machine the link carries its place (`/d/<daemon>`): another suite may have noted one for the process.
     expect(root.querySelector('a')?.getAttribute('href')).toMatch(/\/agenda\?ask=A12$/u);
@@ -120,12 +121,13 @@ describe('the loops-owned rounds panel', () => {
     }
   });
 
-  test('a stalled trip shows the sentence that frees the held task, with the real task id', async () => {
+  test('a stalled trip no longer draws the lift-the-hold sentence', async () => {
     const detail = projectRoundDetail(
       detailFacts({ run: { ...RUN, state: 'tripped', reason: 'same needs' }, decision: STALLED_TRIP, askId: '^A12' }),
     );
     mounted = await mount(<RoundDetailSections detail={detail} now={10} />);
-    expect(mounted.container.querySelector('[data-hold]')?.textContent).toContain('fy task stage F12 work');
+    expect(mounted.container.querySelector('[data-hold]')).toBeNull();
+    expect(mounted.container.textContent).not.toContain('fy task stage F12 work');
   });
 
   test('watch-only and current judge gaps, waiting reads and missing Inbox decisions stay visible', async () => {

@@ -96,8 +96,10 @@ export const WatchRowSchema = z.strictObject({
   state: z.enum(WATCH_STATES),
   /** `approved` is the only state a probe runs in. */
   approval: z.enum(['approved', 'pending']),
-  /** The sha-256 of the stored spec: what `approve` must name. */
+  /** The sha-256 binding the spec, the lead, the lead's folder and this start of the watch: what `approve` must name. */
   digest: z.string().regex(/^[0-9a-f]{64}$/u),
+  /** The folder the lead's probes run in, which the approval is bound to; absent when it cannot be read. */
+  folder: z.string().optional(),
   lead: z.string().min(1),
   creator: z.string().min(1),
   spec: WatchSpecSchema,

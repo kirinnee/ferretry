@@ -171,10 +171,10 @@ describe('the read-only detail service', () => {
     r.fakes.task = facts({ deadlineMs: 5 });
     const picture = await r.service.show('F12');
     expect(picture.judge?.outcome).toBe('stop');
-    expect(picture.breaker?.choices).toHaveLength(4);
+    expect(picture.breaker?.choices).toHaveLength(3);
     expect(picture.breaker?.askId).toBe('^A12');
     expect(r.fakes.started).toEqual([]);
-    expect(r.fakes.asked.size).toBe(0);
+    expect(r.fakes.staged).toEqual([]);
     expect(r.fakes.ran).toEqual([]);
   });
 
@@ -313,7 +313,7 @@ test('the composed detail resolves the actual breaker Inbox reference, missing i
       const answer = await w.call('GET', '/v1/rounds/F12/detail');
       expect(answer).toMatchObject({ status: 200 });
       expect(answer.json).toMatchObject({ breaker: { askId: kind === 'found' ? '^A71' : null } });
-      if (kind !== 'off') expect(keys).toEqual(['loops.trip:F12:g1:7']);
+      if (kind !== 'off') expect(keys).toEqual(['loops.held:F12:g1:7']);
     } finally {
       await w.host.stop();
     }

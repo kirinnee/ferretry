@@ -69,7 +69,7 @@ import {
   unsettledChecks,
 } from './assess.ts';
 import { type Checkpoint, CheckpointSchema, runCheckpoint } from './checkpoint.ts';
-import { stoppedWhen, tripAsk, tripKey, tripOutcome } from './breaker.ts';
+import { stoppedWhen, tripKey, tripOutcome } from './breaker.ts';
 import { passPull, runPullUrl } from './pull.ts';
 import { QUICK_FIX_SLOT, quickFixDue, quickFixPrompt, quickFixTools } from './quick-fix.ts';
 import { pendingName, verifierPrompt, verifyQueue, verifySlot } from './verify.ts';
@@ -80,7 +80,6 @@ import type {
   RoundCommands,
   RoundFerrets,
   RoundGit,
-  RoundInbox,
   RoundLimits,
   RoundWake,
   TaskFacts,
@@ -106,7 +105,6 @@ export interface RunnerDeps {
   readonly git: RoundGit;
   readonly ci: RoundCi;
   readonly commands: RoundCommands;
-  readonly inbox: RoundInbox;
   readonly wake: RoundWake;
   readonly limits: RoundLimits;
   readonly nowMs: () => number;
@@ -488,10 +486,10 @@ export class RoundRunner {
       text = this.passText(entry, JSON.parse(built) as { moved: boolean; reason?: string }, message);
     }
     if (message.type === 'trip') {
-      // The Board moves first, and what it answered is KEPT at once (its own part of the row, apart from the Inbox): a retry then
-      // never asks the Board again, so it can neither lose the hold nor put it back after the owner's disposition. The owner's item
-      // follows, raised once (its key names the task, run and round: the Inbox answers a repeat with the item it holds). A refusal
-      // throws and the row is tried again from where it stopped.
+      // The Board moves first, and what it answered is KEPT at once (its own part of the row): a retry then never asks the Board
+      // again, so it can neither lose the hold nor put it back after the owner's disposition. The OWNER'S ITEM is not raised here: the
+      // owner-items reconcile raises it while the Board's hold stands (the task is the truth, the item its picture), so this row only
+      // moves the task and tells the lead. A refusal throws and the row is tried again from where it stopped.
       const key = tripKey(entry.task, entry.generation, entry.round);
       let built = entry.built;
       if (built === null) {
@@ -500,15 +498,6 @@ export class RoundRunner {
         await ledger.progress(entry, { built });
         current = { ...entry, built };
       }
-      const ask = tripAsk({
-        task: entry.task,
-        generation: entry.generation,
-        round: entry.round,
-        outcome: { stage: message.stage, reasons: message.reasons, text: message.text },
-        choices: message.choices,
-        board: JSON.parse(built) as { moved: boolean; reason?: string },
-      });
-      await this.deps.inbox.raise(ask);
       text = this.tripText(entry, JSON.parse(built) as { moved: boolean; reason?: string }, message);
     }
     if ((message.type !== 'text' || message.note) && !entry.noted) {
@@ -531,7 +520,7 @@ export class RoundRunner {
     const board = moved.moved
       ? `${entry.task} is now ${message.stage}${message.stage === 'stalled' ? ', held for the owner: only the owner sends it back to work' : ''}.`
       : `${entry.task} was NOT moved to ${message.stage} (${moved.reason ?? 'the Board said no'}): move it yourself.`;
-    return `Rounds stopped ${stoppedWhen(entry.round)}: ${message.text} ${board} The owner has one Inbox item with the choices (${message.choices.join(' | ')}); do not start the rounds again until they answer.`;
+    return `Rounds stopped ${stoppedWhen(entry.round)}: ${message.text} ${board} The owner has one item on his agenda with three choices (More rounds | New spec | Drop it); do not start the rounds again until he answers, and you are told what he chose.`;
   }
 
   private passText(

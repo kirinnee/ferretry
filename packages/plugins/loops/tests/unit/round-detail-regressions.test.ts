@@ -126,9 +126,8 @@ test('a deadline trip before the restarted generation opens its first round link
     r.fakes.task = facts({ deadlineMs: r.fakes.now });
     await r.ticks(2);
     expect((await r.run())?.state).toBe('tripped');
-    const actual = [...r.fakes.asked.keys()][0];
     const detail = await service(r).show('F12');
-    expect(detail.breaker?.askKey).toBe(actual);
+    expect(detail.breaker?.askKey).toMatch(/^loops\.held:F12:g1:\d+$/u);
   } finally {
     await r.w.host.stop();
   }
@@ -189,7 +188,7 @@ test('lifecycle: active, waiting, passed, tripped, stopped, a moved head and an 
   } finally {
     await passed.w.host.stop();
   }
-  // Tripped: the recorded decision and its four choices, with the persisted ask key.
+  // Tripped: the recorded decision and its three offered choices, with the persisted ask key.
   const tripped = await rig();
   try {
     await tripped.ticks(1);
@@ -198,8 +197,8 @@ test('lifecycle: active, waiting, passed, tripped, stopped, a moved head and an 
     const stopped = await service(tripped).show('F12');
     expect(stopped.run?.state).toBe('tripped');
     expect(stopped.judge?.outcome).toBe('stop');
-    expect(stopped.breaker?.choices).toHaveLength(4);
-    expect(stopped.breaker?.askKey).toBe([...tripped.fakes.asked.keys()][0]);
+    expect(stopped.breaker?.choices).toHaveLength(3);
+    expect(stopped.breaker?.askKey).toMatch(/^loops\.held:F12:g1:\d+$/u);
   } finally {
     await tripped.w.host.stop();
   }

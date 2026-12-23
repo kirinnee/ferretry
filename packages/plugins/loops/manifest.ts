@@ -8,7 +8,7 @@ import { AgendaPort } from '@ferretry/plugin-agenda/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 import { PlacementPort } from '@ferretry/plugin-terminals/contract';
 import { TopicActivity } from '@ferretry/core-asks/contract/v2';
-import { definePlugin, panel, route, verb } from '@ferretry/kernel/manifest';
+import { definePlugin, panel, renderer, route, verb } from '@ferretry/kernel/manifest';
 import {
   DecisionPort,
   LOOP_CEILING_CONFIG,
@@ -572,6 +572,7 @@ export default definePlugin({
       panel('card.detail', { id: 'rounds', order: 20 }),
       panel('card.detail', { id: 'ask-to-merged', order: 30 }),
     ],
+    renderers: [renderer('ask', { source: 'loops' })],
   },
 
   data: {
