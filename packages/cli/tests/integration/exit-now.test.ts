@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 // The exit path itself, in a real process: a line of 1.5 MB written to standard output straight before `exitNow` (the test
 // child does not wait for the write, as the successor does not when it leaves) must arrive whole, and the code must be kept.
 const EXIT_NOW = resolve(import.meta.dir, '../../src/adapters/terminal/exit-now.ts');
+const CONSOLE_IO = resolve(import.meta.dir, '../../src/adapters/terminal/console-io.ts');
 let scratch: string;
 beforeEach(async () => {
   scratch = await mkdtemp(join(tmpdir(), 'fy-exit-now-'));
@@ -17,9 +18,11 @@ afterEach(async () => {
 test('a big answer written just before the process ends is delivered whole, and the exit code is kept', async () => {
   await writeFile(
     join(scratch, 'child.ts'),
-    `import { exitNow } from ${JSON.stringify(EXIT_NOW)};
-process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { picture: 'x'.repeat(1_500_000) } }) + '\\n');
-process.stderr.write('handed back\\n');
+    `import { ConsoleIo } from ${JSON.stringify(CONSOLE_IO)};
+import { exitNow } from ${JSON.stringify(EXIT_NOW)};
+const io = new ConsoleIo();
+io.out(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { picture: 'x'.repeat(1_500_000) } }) + '\\n');
+io.err('handed back\\n');
 await exitNow(76);
 `,
   );
