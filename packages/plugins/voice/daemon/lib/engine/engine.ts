@@ -765,8 +765,8 @@ export class SpeechEngine implements VoiceEngineApi {
     } catch (thrown) {
       // Asked first: a cancelled Install never deletes an engine, whatever failed in the same moment.
       throwIfCancelled(signal);
-      // The process holds every engine: one that brings it down as it is first installed is given up, its library included, whichever step
-      // met the dead process. An engine that was ready before is not blamed: another engine may have ended the process.
+      // The voice host holds every engine: one that brings it down as it is first installed is given up, its library included, whichever
+      // step met the dead host. An engine that was ready before is not blamed: another engine may have ended the host.
       const stopped = !this.carrying && !(thrown instanceof NativeUnavailable) && wasStopped(thrown);
       const error = stopped ? new NativeUnavailable(reasonOf(thrown), { cause: thrown }) : thrown;
       // The person's Cancel is not Google failing: it ends the whole Install.
