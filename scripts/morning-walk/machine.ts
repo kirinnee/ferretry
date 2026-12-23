@@ -1062,6 +1062,145 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
       },
     );
 
+  // ── S10c: budgets count Ferretry's OWN agent (4481): a scripted model that reports tokens and has a price ────────────────────────
+  if (wanted('S10C'))
+    await rig.step(
+      'S10C',
+      `BUDGET ON FERRETRY'S OWN AGENT: a scripted model reports tokens; is the spend counted and the ferret stopped (${STANDIN})`,
+      async api => {
+        let requests = 0;
+        const usage = {
+          input_tokens: 2000,
+          cache_creation_input_tokens: 0,
+          cache_read_input_tokens: 0,
+          output_tokens: 400,
+        };
+        const model = Bun.serve({
+          hostname: '127.0.0.1',
+          port: 0,
+          idleTimeout: 120,
+          async fetch(request) {
+            const url = new URL(request.url);
+            if (request.method !== 'POST') return Response.json({ data: [], has_more: false });
+            const body = (await request.json().catch(() => ({}))) as { stream?: boolean; model?: string };
+            if (url.pathname.endsWith('/count_tokens')) return Response.json({ input_tokens: 2000 });
+            requests += 1;
+            const message = {
+              id: `msg_${crypto.randomUUID()}`,
+              type: 'message',
+              role: 'assistant',
+              model: body.model ?? 'claude-sonnet-5-5',
+              content: [{ type: 'text', text: `SYNTHETIC-${requests}` }],
+              stop_reason: 'end_turn',
+              stop_sequence: null,
+              usage,
+            };
+            if (body.stream !== true) return Response.json(message);
+            const ev: [string, unknown][] = [
+              [
+                'message_start',
+                {
+                  type: 'message_start',
+                  message: { ...message, content: [], stop_reason: null, usage: { ...usage, output_tokens: 1 } },
+                },
+              ],
+              [
+                'content_block_start',
+                { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+              ],
+              [
+                'content_block_delta',
+                { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: `SYNTHETIC-${requests}` } },
+              ],
+              ['content_block_stop', { type: 'content_block_stop', index: 0 }],
+              [
+                'message_delta',
+                { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage },
+              ],
+              ['message_stop', { type: 'message_stop' }],
+            ];
+            return new Response(ev.map(([k, d]) => `event: ${k}\ndata: ${JSON.stringify(d)}\n\n`).join(''), {
+              headers: { 'content-type': 'text/event-stream' },
+            });
+          },
+        });
+        try {
+          rig.log(`scripted model on 127.0.0.1:${model.port}`);
+          // the login gets the model's address (a plain value, no secret)
+          const cur = await rig.api(m, 'GET', '/v1/config/file?path=logins/walk.yaml');
+          const etag = (JSON.parse(cur.text) as { etag?: string }).etag ?? '';
+          const put = await rig.api(m, 'PUT', '/v1/config/file', {
+            path: 'logins/walk.yaml',
+            text: `harness: claude-code\nstore: environment\nenv:\n  ANTHROPIC_AUTH_TOKEN: \${secret:WALK_STANDIN_TOKEN}\n  ANTHROPIC_BASE_URL: http://127.0.0.1:${model.port}\n`,
+            etag,
+          });
+          rig.log(`login walk now names the scripted model: ${put.status} ${put.text.slice(0, 120)}`);
+          const status = await rig.api(m, 'GET', '/v1/config/status');
+          for (const held of (JSON.parse(status.text) as { pending?: { path: string; etag: string }[] }).pending ??
+            []) {
+            const c = await rig.api(m, 'POST', '/v1/config/confirm', { path: held.path, etag: held.etag });
+            rig.log(`confirm ${held.path}: ${c.status}`);
+          }
+          const add = await rig.fy(m, [
+            'runtime',
+            'add',
+            'own-agent',
+            '--login',
+            'walk',
+            '--harness',
+            'ferretry-free',
+            '--model',
+            'claude-sonnet-5-5',
+          ]);
+          rig.log(`runtime add own-agent: exit ${add.code} ${flat(add.out + add.err).slice(0, 300)}`);
+          api.check(add.code === 0, 'a runtime on the built-in agent (ferretry-free) exists');
+          const set = await rig.fy(m, [
+            'login',
+            'budget',
+            'walk',
+            '--daily-trigger',
+            '0.0001',
+            '--daily-hard',
+            '0.0002',
+          ]);
+          rig.log(`budget set: exit ${set.code} ${flat(set.out + set.err).slice(0, 200)}`);
+          const id = await rig.startFerret(m, {
+            name: 'Own Agent',
+            brief: 'Say hello.',
+            runtime: 'own-agent',
+          } as never);
+          const up = await waitReady(rig, m, id, 120_000);
+          api.check(up, `the ferret ${id} on the built-in agent is up`);
+          await sleep(20_000);
+          rig.log(`scripted model requests so far: ${requests}`);
+          api.check(requests > 0, `the built-in agent called the scripted model (${requests} requests)`);
+          const t0 = Date.now();
+          const stopped = await rig.waitFor(
+            'the ferret to be stopped by its budget',
+            async () => !alive((await rig.ferrets(m)).find(f => f.id === id)?.state),
+            420_000,
+            5000,
+          );
+          const meter = await rig.api(m, 'GET', '/v1/usage/budgets');
+          rig.log(`meter: ${flat(meter.text).slice(0, 900)}`);
+          const row = (await rig.ferrets(m)).find(f => f.id === id);
+          api.seen(
+            `after ${Math.round((Date.now() - t0) / 1000)} s of waiting the ferret is: ${row?.state}; requests the model saw: ${requests}`,
+          );
+          api.check(
+            stopped,
+            'the ferret on the built-in agent was stopped past the hard limit (4481: counted, not $0.00)',
+          );
+          const spent = /"spent[A-Za-z]*":\s*([0-9.]+)/u.exec(meter.text)?.[1];
+          api.seen(
+            `the meter's spent figure: ${spent ?? '(not found)'}; budgets text: ${flat(meter.text).slice(0, 260)}`,
+          );
+        } finally {
+          model.stop(true);
+        }
+      },
+    );
+
   // ── S12 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
   if (wanted('S12'))
     await rig.step(
