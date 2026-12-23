@@ -110,6 +110,9 @@ async function boot() {
   const lines: object[] = [...RECORDS];
   const encode = () => new TextEncoder().encode(`${lines.map(r => JSON.stringify(r)).join('\n')}\n`);
   fake.add({ id, harness: 'claude-code', state: 'stopped', login: 'work', createdAt: stamp(0) });
+  // Another ferret that runs (Insights and the cost card look at the running ones) and one that is nobody's business to the lead.
+  fake.add({ id: ferretId('runner'), harness: 'claude-code', state: 'working', login: 'work', createdAt: stamp(0) });
+  fake.add({ id: ferretId('other'), harness: 'claude-code', state: 'stopped', login: 'work', createdAt: stamp(0) });
   const ferrets = Object.assign(fake, {
     harness: async (_id: FerretId) =>
       ({
@@ -310,6 +313,35 @@ describe('the usage figures event over the real daemon half', () => {
       else expect(seenAt ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(6_000);
       stopListening();
       page.stop();
+      await h.stop();
+    }
+  });
+
+  test('interest is kept only after the read was allowed and the ferret was found: a made-up id and a refused ferret leave nobody watching', async () => {
+    const { h, clock } = await boot();
+    expect((await h.request('GET', '/v1/ferrets/no-such-ferret/context')).status).toBe(404);
+    expect((await h.request('GET', '/v1/ferrets/lead/context', { as: { ferret: 'other' } } as never)).status).toBe(403);
+    expect((await h.request('GET', '/v1/ferrets/lead/time/pack', { as: { ferret: 'other' } } as never)).status).toBe(
+      403,
+    );
+    for (let pass = 0; pass < 3; pass += 1) {
+      await h.runJob('usage-live');
+      await clock.advance(2_600);
+    }
+    // Nothing was looked at, so nothing was said (and the working ferret's endless "moving" would have been).
+    expect(said(h)).toHaveLength(0);
+    await h.stop();
+  });
+
+  test('any read of Insights, and of the cost card with no ferret named, is interest in every running ferret', async () => {
+    for (const path of ['/v1/usage/insights', '/v1/usage/cost']) {
+      const { h, clock } = await boot();
+      expect((await h.request('GET', path)).status).toBe(200);
+      await h.runJob('usage-live');
+      await clock.advance(2_600);
+      await h.runJob('usage-live');
+      // The running ferret is moving (no fold at rest), so a page that looks at all of them is told.
+      expect(said(h).length).toBeGreaterThan(0);
       await h.stop();
     }
   });

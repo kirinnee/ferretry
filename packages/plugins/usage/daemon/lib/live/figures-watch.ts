@@ -18,6 +18,10 @@ export const INTEREST_MS = 90_000;
 export const ANNOUNCE_GAP_MS = 2_500;
 /** The most ferrets looked at in one pass: a machine with more is looked at in its first this many. */
 export const WATCH_LIMIT = 80;
+/** A ferret no longer watched is looked at this many more passes, and counted as moved: its last line may come after its state. */
+export const SETTLE_PASSES = 2;
+/** The most ferrets a page's interest is kept for: a read of a made-up or refused id never gets here, and a flood is bounded anyway. */
+export const MAX_ROOTS = 200;
 
 export interface FiguresWatchDeps {
   readonly nowMs: () => number;
@@ -32,6 +36,9 @@ export class FiguresWatch {
   readonly #roots = new Map<string, number>();
   #allAt = Number.NEGATIVE_INFINITY;
   readonly #last = new Map<string, string | undefined>();
+  readonly #states = new Map<string, string>();
+  /** Ferrets that stopped being looked at (a turn ended, the page moved on), looked at this many more passes and said to have moved. */
+  readonly #settling = new Map<string, number>();
   #dirty = false;
   #announcedAt = Number.NEGATIVE_INFINITY;
   #passing = false;
@@ -40,7 +47,25 @@ export class FiguresWatch {
 
   /** A page read this ferret (and so its helpers). */
   touch(ferret: string): void {
-    this.#roots.set(ferret, this.deps.nowMs());
+    const now = this.deps.nowMs();
+    this.#roots.delete(ferret);
+    // The oldest interest goes first when the list is full (a map keeps the order things were put in).
+    if (this.#roots.size >= MAX_ROOTS)
+      for (const oldest of this.#roots.keys()) {
+        this.#roots.delete(oldest);
+        break;
+      }
+    this.#roots.set(ferret, now);
+  }
+
+  /** How many ferrets are held as read by a page (the list is capped). */
+  get roots(): readonly string[] {
+    return [...this.#roots.keys()];
+  }
+
+  /** Something the pages show moved without a ferret's file moving (a session newly in the index). Said only while someone looks. */
+  noteMoved(): void {
+    if (this.watching) this.#dirty = true;
   }
 
   /** A page read what every running ferret adds to (Insights with its running ferrets, Usage). */
@@ -63,6 +88,8 @@ export class FiguresWatch {
     for (const [ferret, at] of this.#roots) if (now - at >= INTEREST_MS) this.#roots.delete(ferret);
     if (!this.watching) {
       this.#last.clear();
+      this.#states.clear();
+      this.#settling.clear();
       this.#dirty = false;
       return;
     }
@@ -81,17 +108,40 @@ export class FiguresWatch {
         for (const member of packOf(summary, all)) watched.set(member.id, member);
       }
       const ids = [...watched.keys()].slice(0, WATCH_LIMIT);
-      for (const id of [...this.#last.keys()]) if (!watched.has(id)) this.#last.delete(id);
-      for (const id of ids) {
+      const kept = new Set(ids);
+      // A ferret that was looked at and no longer is (it left 'working', or the page moved on) was moving a moment ago: it is said
+      // to have moved now, and looked at once more after it settled, because the last line of a turn may come after the state.
+      for (const id of this.#last.keys())
+        if (!kept.has(id) && !this.#settling.has(id)) this.#settling.set(id, SETTLE_PASSES);
+      for (const id of this.#settling.keys()) if (kept.has(id)) this.#settling.delete(id);
+      const looked = [...ids, ...this.#settling.keys()];
+      for (const id of looked) {
         const stamp = await this.deps.stamp(id as FerretId).catch(() => undefined);
-        // A ferret that is working and not at rest is moving; one at rest is moving only when its stamp is not the one before
-        // (the first look at a ferret is not a move: the page that asked for it already has its figures).
+        const state = byId.get(id)?.state ?? 'gone';
+        const seen = this.#last.has(id);
+        const before = this.#last.get(id);
+        const left = this.#settling.has(id);
+        // Moved: it was seen before and then (a) its state changed, or (b) it is working and not at rest, or (c) it is at rest on a
+        // different fold than before, or (d) it was at rest and no longer is (the file grew past the fold: lines nobody read yet),
+        // or (e) it is settling after it was watched. A ferret first seen is not a move (the page that asked has its figures); one
+        // that is idle and has been past its fold since the last pass is not a NEW move.
         const moved =
-          stamp === undefined
-            ? watched.get(id)?.state === 'working'
-            : this.#last.has(id) && this.#last.get(id) !== stamp;
-        this.#last.set(id, stamp);
+          left ||
+          (seen &&
+            (this.#states.get(id) !== state ||
+              (stamp === undefined ? state === 'working' || before !== undefined : stamp !== before)));
+        if (!left) {
+          this.#last.set(id, stamp);
+          this.#states.set(id, state);
+        }
         if (moved) this.#dirty = true;
+      }
+      for (const [id, passes] of this.#settling) {
+        if (passes <= 1) {
+          this.#settling.delete(id);
+          this.#last.delete(id);
+          this.#states.delete(id);
+        } else this.#settling.set(id, passes - 1);
       }
       if (this.#dirty && this.deps.nowMs() - this.#announcedAt >= ANNOUNCE_GAP_MS) {
         this.#dirty = false;

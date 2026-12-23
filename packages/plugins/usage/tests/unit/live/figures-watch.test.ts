@@ -146,4 +146,71 @@ describe('usage#0 the figures watch', () => {
     await r.watch.tick();
     expect(r.looked).toHaveLength(WATCH_LIMIT);
   });
+
+  test('the last line of a turn: a ferret at rest whose file then grows past its fold is a move, and a steady unread tail is said once', async () => {
+    const r = rig([{ id: 'a' }]);
+    r.watch.touch('a');
+    r.stamps.set('a', 's1');
+    await r.watch.tick();
+    r.stamps.set('a', undefined);
+    await r.watch.tick();
+    expect(r.told()).toBe(1);
+    r.advance(ANNOUNCE_GAP_MS);
+    await r.watch.tick();
+    r.advance(ANNOUNCE_GAP_MS);
+    await r.watch.tick();
+    expect(r.told()).toBe(1);
+  });
+
+  test('a ferret that leaves working inside one pass is a move, even when its state and its last line change together', async () => {
+    const rows = [{ id: 'w', state: 'working' }];
+    const r = rig(rows);
+    r.watch.touch('w');
+    r.stamps.set('w', undefined);
+    await r.watch.tick();
+    r.advance(ANNOUNCE_GAP_MS);
+    // The turn ends: state idle and the file still ahead of the fold (no stamp), all inside one pass.
+    rows[0] = { id: 'w', state: 'idle' };
+    await r.watch.tick();
+    expect(r.told()).toBe(2);
+  });
+
+  test('a ferret that stops being watched when it leaves working is said to have moved and is looked at once more after it settled', async () => {
+    const rows = [{ id: 'w', state: 'working' }];
+    const r = rig(rows);
+    r.watch.touchAll();
+    r.stamps.set('w', 's1');
+    await r.watch.tick();
+    expect(r.told()).toBe(0);
+    rows[0] = { id: 'w', state: 'idle' };
+    r.advance(ANNOUNCE_GAP_MS);
+    await r.watch.tick();
+    expect(r.told()).toBe(1);
+    // The next passes still look at it (it is not in the working list any more), then it is let go.
+    r.looked.length = 0;
+    r.advance(ANNOUNCE_GAP_MS);
+    r.watch.touchAll();
+    await r.watch.tick();
+    expect(r.looked).toEqual(['w']);
+    expect(r.told()).toBe(2);
+    expect(SETTLE_PASSES).toBe(2);
+    r.looked.length = 0;
+    r.advance(ANNOUNCE_GAP_MS);
+    r.watch.touchAll();
+    await r.watch.tick();
+    expect(r.looked).toEqual([]);
+    expect(r.told()).toBe(2);
+  });
+
+  test('a state change alone is a move', async () => {
+    const rows = [{ id: 'a', state: 'idle' }];
+    const r = rig(rows);
+    r.watch.touch('a');
+    r.stamps.set('a', 's1');
+    await r.watch.tick();
+    r.advance(ANNOUNCE_GAP_MS);
+    rows[0] = { id: 'a', state: 'blocked' };
+    await r.watch.tick();
+    expect(r.told()).toBe(1);
+  });
 });

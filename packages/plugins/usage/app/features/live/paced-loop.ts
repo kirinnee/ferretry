@@ -16,6 +16,8 @@ export const EVENT_GAP_MS = 2_500;
 export const QUIET_GAP_MS = 5_000;
 /** The fallback read while events arrive. */
 export const CONNECTED_FALLBACK_MS = 60_000;
+/** The same, for a card (Info › Usage) that is not a page. */
+export const LIVE_FALLBACK_MS = CONNECTED_FALLBACK_MS;
 /** A read may take at most this part of the time: 1 / 50 = 2 %. */
 export const COST_FACTOR = 50;
 

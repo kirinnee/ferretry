@@ -6,6 +6,7 @@ import {
   decodeParameter,
   errorResponse,
   jsonResponse,
+  queryValue,
   type RouteHandler,
   textResponse,
 } from '@ferretry/kernel/contract';
@@ -527,8 +528,10 @@ export default implementDaemon(manifest, {
       id: 'usage-ingest',
       schedule: { every: INGEST_BACKSTOP },
       run: async () => {
-        await ingestion.ingest();
+        const pass = await ingestion.ingest();
         kernel.events.publish(InsightsChanged, {});
+        // A session newly in the index changes what Insights adds up: that is a move for every page that looks.
+        if (pass.ingested > 0) figuresWatch.noteMoved();
         // What a session's commands cost is read once it is in the index: the sessions this pass wrote are due now.
         kernel.jobs.kick(COMMAND_COSTS_JOB);
       },
@@ -559,11 +562,14 @@ export default implementDaemon(manifest, {
     const watchingPages =
       (handler: RouteHandler): RouteHandler =>
       async call => {
-        const named = decodeParameter(call.params.get('ferretId') ?? '');
-        if (named !== undefined && named !== '') figuresWatch.touch(named);
         pagesReading += 1;
         try {
-          return await handler(call);
+          const answer = await handler(call);
+          // Interest is kept only AFTER the read was allowed and the ferret was found: a refused or made-up id throws before here.
+          const named = decodeParameter(call.params.get('ferretId') ?? '');
+          if (named !== undefined && named !== '' && answer.status >= 200 && answer.status < 300)
+            figuresWatch.touch(named);
+          return answer;
         } finally {
           pagesReading -= 1;
           pageReadAt = nowMs();
@@ -603,7 +609,18 @@ export default implementDaemon(manifest, {
         'GET /v1/ferrets/:ferretId/time/pack': watchingPages(time.pack),
         'GET /v1/ferrets/:ferretId/time/calls': watchingPages(time.calls),
         'GET /v1/ferrets/:ferretId/time/pack/calls': watchingPages(time.packCalls),
-        'GET /v1/usage/cost': context.cost,
+        'GET /v1/usage/cost': async call => {
+          const answer = await context.cost(call);
+          // Interest only after the read was allowed: the Info card reads this for one ferret (and what runs under it), and a read
+          // of nobody in particular is the machine's running ferrets.
+          if (answer.status >= 200 && answer.status < 300) {
+            const reference = queryValue(call.request, 'under');
+            const address = reference === undefined ? undefined : await needs.ferrets.resolve(reference);
+            if (address === undefined) figuresWatch.touchAll();
+            else if (address.kind === 'session') figuresWatch.touch(address.id);
+          }
+          return answer;
+        },
         'GET /v1/usage/system': systemHandler({
           nowMs,
           loop: kernel.loop,
@@ -636,7 +653,6 @@ export default implementDaemon(manifest, {
         // same `mayTouch` rule Ferrets applies to every other per-ferret read). The caller is the standing Gate admitted,
         // never a header or a query value.
         'GET /v1/usage/insights': async call => {
-          if (wantsRunning(call.request)) figuresWatch.touchAll();
           const caller = ferretOf(call);
           const lineage =
             caller === undefined
@@ -655,13 +671,17 @@ export default implementDaemon(manifest, {
                 lineage?.mayRead ?? (() => true),
               )
             : undefined;
-          return insightsAnswer(
+          const answer = insightsAnswer(
             { index: () => ingestion.read() },
             call.request,
             (await needs.logins.list().catch(() => undefined))?.machine ?? null,
             lineage,
             live,
           );
+          // Any read of Insights, running ferrets asked for or not, is interest in every running ferret: what they spend moves the
+          // figures. Only an answer that was allowed (no refusal threw before here).
+          figuresWatch.touchAll();
+          return answer;
         },
         'PATCH /v1/usage/budget': async call => await budgetSaveRoute(call.request),
         // The same sessions, days and reach as the overview above, and what each kind of command cost over them.

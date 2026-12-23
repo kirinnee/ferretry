@@ -7,9 +7,10 @@
 import { useEffect, useState } from 'react';
 import { type CostFigure, type CostSession, costWords, type LiveCost, LiveCostSchema } from '../../contract/index.ts';
 import { usdText } from '../features/context/format.ts';
+import { LIVE_FALLBACK_MS, listenFor, PacedLoop, feedConnected } from '../features/live/paced-loop.ts';
 import type { UsageClient } from '../shell.ts';
 
-/** How often the figures are read again while the card is open. */
+/** How often the figures are read again while the card is open and the event feed is not connected. */
 const LIVE_COST_POLL_MS = 10_000;
 
 export type LiveSpend =
@@ -42,24 +43,32 @@ export function useLiveSpend(client: UsageClient, subject: string | undefined): 
   const [spend, setSpend] = useState<LiveSpend>({ kind: 'loading' });
   useEffect(() => {
     if (subject === undefined) return;
-    const abort = new AbortController();
-    const read = (): void => {
-      fetchLiveCost(client, subject, abort.signal).then(
-        cost => {
-          if (!abort.signal.aborted)
-            setSpend({ kind: 'read', cost, own: cost.sessions.find(session => String(session.id) === subject) });
-        },
-        () => {
-          if (!abort.signal.aborted) setSpend({ kind: 'unavailable' });
-        },
-      );
-    };
     setSpend({ kind: 'loading' });
-    read();
-    const timer = setInterval(read, LIVE_COST_POLL_MS);
+    // One loop reads for this card: the daemon's "something moved" event asks for the next read (at most one per 2.5 s, and never
+    // over 2 % of the time spent reading), and the timer is only the fallback: 60 s while events arrive, 10 s while not.
+    const loop = new PacedLoop({
+      costly: true,
+      fallbackMs: () => (feedConnected(client) ? LIVE_FALLBACK_MS : LIVE_COST_POLL_MS),
+      read: async signal => {
+        try {
+          const cost = await fetchLiveCost(client, subject, signal);
+          if (signal.aborted) return { changed: false };
+          setSpend(previous =>
+            previous.kind === 'read' && JSON.stringify(previous.cost) === JSON.stringify(cost)
+              ? previous
+              : { kind: 'read', cost, own: cost.sessions.find(session => String(session.id) === subject) },
+          );
+        } catch {
+          if (!signal.aborted) setSpend({ kind: 'unavailable' });
+        }
+        return { changed: true };
+      },
+    });
+    loop.start();
+    const stop = listenFor(client, loop);
     return () => {
-      abort.abort();
-      clearInterval(timer);
+      stop();
+      loop.stop();
     };
   }, [client, subject]);
   return spend;
