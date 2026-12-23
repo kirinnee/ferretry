@@ -1763,13 +1763,30 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
             await sleep(2500);
             api.seen(`[${ph.tag}] right after Allow: ${flat(await bodyText(ph)).slice(0, 700)}`);
             api.picture(await rig.shot(ph, 'S51-after-allow'));
+            const usePk = ph.page.getByRole('button', { name: /Use passkey/u }).first();
+            const win = await usePk.isVisible().catch(() => false);
+            api.seen(`[${ph.tag}] a passkey window with 'Use passkey' is open after Allow: ${win}`);
+            if (win) {
+              await usePk.click({ timeout: 5000 }).catch(e => rig.log(`use passkey click: ${String(e).slice(0, 80)}`));
+              await sleep(4000);
+              api.seen(`[${ph.tag}] after Use passkey: ${flat(await bodyText(ph)).slice(0, 500)}`);
+              api.picture(await rig.shot(ph, 'S51-after-passkey'));
+            }
             await sleep(6000);
             break;
           }
         }
       }
       const st1 = await rig.api(m, 'GET', '/v1/config/status');
-      api.seen(`held after Allow: ${flat(st1.text).slice(0, 260)}`);
+      api.seen(
+        `held after Allow: ${
+          /held|pending/iu.test(st1.text)
+            ? flat(st1.text)
+                .replace(/.*?("held"|pending)/u, '$1')
+                .slice(0, 200)
+            : 'nothing held'
+        }`,
+      );
       const bud = await rig.api(m, 'GET', '/v1/usage/budgets');
       api.seen(`budget in effect after Allow: ${flat(bud.text).slice(0, 300)}`);
     });
