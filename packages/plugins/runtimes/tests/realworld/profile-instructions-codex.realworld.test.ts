@@ -12,7 +12,7 @@
  * The run lives in `$HOME/proofs/<run>` (Codex 0.170+ refuses helper binaries under /tmp). Only the processes this run
  * started are stopped, by PID and by this run's own folder.
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test } from 'bun:test';
 import {
@@ -34,6 +34,16 @@ const LAST = 'PERSON-RULE Never skip the tests. END-OF-RULES';
 const seen = (word: string): string => JSON.stringify(word).slice(1, -1);
 const count = (text: string, word: string): number => text.split(seen(word)).length - 1;
 
+/** Codex's `projects={...}`: the work folder and the folders above it, each trusted or untrusted. Any other word in it is a text. */
+const isFolderTrust = (arg: string, project: string): boolean => {
+  const entry = /"(\/[^"\\]*)"=\{trust_level="(?:un)?trusted"\}/gu;
+  const folders = [...arg.matchAll(entry)].map(match => match[1] ?? '');
+  const inside = (folder: string): boolean =>
+    [project, realpathSync(project)].some(at => `${at}/`.startsWith(folder === '/' ? '/' : `${folder}/`));
+  const rest = `projects={${','.repeat(Math.max(0, folders.length - 1))}}`;
+  return folders.length > 0 && arg.replace(entry, '') === rest && folders.every(inside);
+};
+
 test.skipIf(binary === undefined || !existsSync(binary ?? ''))(
   'a real Codex ferret holds the profile rules in its first request, after a resume, and after a Restart CLI',
   async () => {
@@ -42,7 +52,8 @@ test.skipIf(binary === undefined || !existsSync(binary ?? ''))(
     const USER = join(ROOT, 'user');
     const HOME = join(USER, '.ferretry');
     const BIN = join(ROOT, 'bin');
-    const PROJ = join(ROOT, 'project');
+    // Deep on purpose: the folder trust on the command line names every folder above, so it passes 400 characters here.
+    const PROJ = join(ROOT, 'a/deep/work/folder/as/people/have', 'project');
     for (const dir of [ROOT, USER, BIN, PROJ, join(USER, '.codex'), HOME]) mkdirSync(dir, { recursive: true });
     const PORT = 7600 + (process.pid % 300);
     const URL = `http://127.0.0.1:${String(PORT)}`;
@@ -255,16 +266,17 @@ test.skipIf(binary === undefined || !existsSync(binary ?? ''))(
       expect(argv.length, 'the shim saw the launches').toBeGreaterThan(0);
       for (const words of [...own, STYLE, LAST, AGENDA_INSTRUCTION('fy')])
         expect(argv, words.slice(0, 40)).not.toContain(words.slice(0, 48));
-      // No other text of ours either: a long argument is a text, and there is ONE known exception, Codex's compaction prompt
-      // (`-c compact_prompt=...`, plugins/codex/daemon/lib/launch.ts), which another piece moves into a file. This turns RED when the
-      // exception is gone and still named here, as well as when a new long text appears.
-      const long = argv.split('\0').filter(arg => arg.length > 400);
+      // No other text of ours either: a long argument is a text, and no launch has one. The folder trust alone may be long.
+      const texts = (): string[] =>
+        readFileSync(ARGV, 'utf8')
+          .split('\0')
+          .filter(arg => arg.length > 400 && !isFolderTrust(arg, PROJ))
+          .map(arg => arg.slice(0, 60));
       expect(
-        long.length,
-        'the compaction prompt is the one known long argument: remove the exception when it moves to a file',
-      ).toBeGreaterThan(0);
-      for (const arg of long)
-        expect(arg.slice(0, 15), 'only the compaction prompt may be long').toBe('compact_prompt=');
+        argv.split('\0').some(arg => arg.length > 400 && isFolderTrust(arg, PROJ)),
+        'the deep work folder makes the folder trust long',
+      ).toBe(true);
+      expect(texts(), 'a text stands in the command line of the start').toEqual([]);
       console.log(`own rules: ${String(own.length)} sections in the first request, once each`);
       // The ferret's own `fy` runs, though the person's interactive file puts another one first (the PATH pin): the answer to the
       // command the model asked for comes back in the second request.
@@ -307,6 +319,7 @@ test.skipIf(binary === undefined || !existsSync(binary ?? ''))(
       expect(home).not.toContain(STYLE);
       // The replayed history holds the first copy of the person's last word and the new file the second: at least the new one is there.
       expect(count(last, LAST)).toBeGreaterThanOrEqual(1);
+      expect(texts(), 'a text stands in the command line of the resume or the restart').toEqual([]);
       console.log(`restart: edited words present, old words gone, ${String(requests.length)} requests in all`);
     } finally {
       try {
