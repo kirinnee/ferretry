@@ -569,3 +569,19 @@ first-run Voice step. What is still open:
   `VoiceEngineChoice` and saves the choice as `voice.yaml`'s `defaultEngine`; a device that has not picked an
   engine dictates with it until it picks its own. Settings › Dictation still shows the device's own choice
   (none) rather than the machine default it is using.
+
+### The call bar says what did not go (refused turns, "Not sent", a dropped connection)
+
+Wherever the person is after a move, the call bar (`features/call/call-notes.tsx`) shows, as well as the call's own chat:
+
+- **a refused turn** (another voice, too short, or the reply's own words with `claimable`): the words, why ("not sent, another
+  voice" / "not sent, too short" / "not sent, sounded like the reply") and **That was me**, which sends them to the **call's**
+  ferret, never the one on screen. Its 6 s start when it can be seen (a visible page, not hovered or focused); the chat's chip
+  counts from the same rule. A turn that was claimed and sent stays sent (the machine shows a claim's result for 2 s only);
+  a late or failed claim says so in the bar. A refusal that has a chip never also says "No words that time."
+- **how the last turn ended** (a failed or cancelled turn) with a dismiss; a dismissal is forgotten when the outcome goes.
+- **the machine's kept words ("Not sent")** with Send and Drop, shared with the chat through the voice-mode store.
+- **a dropped connection**: the bar says "Reconnecting" (status `reconnecting`), not "Listening". A close with a turn open
+  says what was lost: `4408` (the page went silent) and `1008` (audio faster than real time) say "The connection dropped.
+  Please say that again." (`DROPPED_SENTENCE`; `lostATurn` now counts both); the abrupt closes (no code, `1006`, `1012`) keep
+  `RESTART_SENTENCE` ("that turn may not have been sent ...").

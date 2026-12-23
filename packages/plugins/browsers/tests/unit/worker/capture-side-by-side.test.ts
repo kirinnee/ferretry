@@ -290,6 +290,56 @@ describe('no picture leaves without a scan done after the page last changed', ()
     });
 });
 
+describe('what a picture stopped and could not set going again', () => {
+  const picture = async (on: ReturnType<typeof browser>, tab: number) =>
+    await on.capture.frame(on.at(tab), 'native-pixels').then(
+      () => 'sent',
+      (error: unknown) => String(error),
+    );
+  /** The first picture of tab 0 can not be followed by `command` on that tab, until `lets` is called. */
+  const refusing = async (command: string, reason: string) => {
+    const on = browser(2);
+    on.shows(0, { field: FIELD });
+    await on.capture.inspect([on.at(0)]);
+    let refuses = true;
+    on.before((tab, method) => {
+      if (refuses && tab === 0 && on.pictures.length > 0 && method === command) throw new Error(reason);
+    });
+    return {
+      on,
+      lets: () => {
+        refuses = false;
+      },
+    };
+  };
+  for (const command of ['Animation.setPlaybackRate', 'Animation.disable', 'Page.setWebLifecycleState']) {
+    it(`owes nothing to a page or frame that went away: ${command}`, async () => {
+      const { on, lets } = await refusing(command, 'Target page, context or browser has been closed');
+      expect(await picture(on, 0)).toContain('the page changed during capture');
+      lets();
+      expect(await picture(on, 0)).toBe('sent');
+    });
+  }
+  for (const [command, reason] of [
+    ['Animation.setPlaybackRate', 'Internal error'],
+    ['Animation.setPlaybackRate', 'Protocol error: Inspected target navigated or closed'],
+    ['Animation.disable', 'Target crashed'],
+    ['Page.setWebLifecycleState', 'the page did not answer in time'],
+  ] as const) {
+    it(`withholds the pictures of the page that lives and refuses, and of no other, until it answers: ${command}, ${reason}`, async () => {
+      const { on, lets } = await refusing(command, reason);
+      expect(await picture(on, 0)).toContain('did not answer when it was set going again');
+      const taken = on.pictures.length;
+      expect(await picture(on, 0)).toContain('did not answer when it was set going again');
+      expect(on.pictures.length).toBe(taken);
+      if (command !== 'Page.setWebLifecycleState') expect(await picture(on, 1)).toBe('sent');
+      lets();
+      expect(await picture(on, 0)).toBe('sent');
+      expect(await picture(on, 1)).toBe('sent');
+    });
+  }
+});
+
 describe('an answer with page content', () => {
   const order = async (method: string, failing?: number) => {
     const done: string[] = [];

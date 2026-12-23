@@ -430,6 +430,8 @@ describe('connections: judged before a byte is read, one time limit, a few at on
     const stop = idleDocker(r.channel);
     await raw(r.channel, undefined, 0);
     await raw(r.channel, 'x'.repeat(5000), 0);
+    // `raw` returns when the peer has been let go; the channel reports each refusal a turn later.
+    await eventually(() => r.refused.length >= 2);
     stop();
     expect(r.refused).toEqual(['parent', 'parent']);
     expect(r.answered).toEqual([]);
@@ -823,8 +825,10 @@ describe('the socket', () => {
     await r.channel.close();
     await r.channel.close();
     expect(existsSync(r.channel.path)).toBe(false);
-    const short = await rig({ deadlineMs: 50 });
-    await Bun.sleep(300);
+    // The deadline starts when the channel opens, and opening takes as long as the machine takes: a 50 ms deadline could
+    // pass before the rig was even returned. Give it room, then wait for the socket to be gone, not for a fixed time.
+    const short = await rig({ deadlineMs: 1_000 });
+    for (let waited = 0; existsSync(short.channel.path) && waited < 30_000; waited += 20) await Bun.sleep(20);
     expect(existsSync(short.channel.path)).toBe(false);
     expect(await sibling(short, `get ${SERVER}`)).toBe('');
   });

@@ -93,6 +93,14 @@ export type SpeakerSnapshot = z.infer<typeof SpeakerSnapshotSchema>;
 export const SPEAKER_DROP_CODES = { other: 'other_speaker', unsure: 'speaker_unsure' } as const;
 export type SpeakerDropCode = (typeof SPEAKER_DROP_CODES)[keyof typeof SPEAKER_DROP_CODES];
 
+/**
+ * The reply's own words heard back (`TurnOutcome.code` of a `dropped` turn). It is silent unless the outcome says `claimable`: the
+ * machine kept the turn's words, so the person may send them with one press. A turn the lock heard only another voice say stays silent.
+ */
+export const ECHO_DROP_CODE = 'echo';
+/** Every reason a turn can show as a chip with "That was me". */
+export type NotSentCode = SpeakerDropCode | typeof ECHO_DROP_CODE;
+
 /** What the machine asks (shown, and spoken when the reply voice is the machine's) once someone new has talked for a while. */
 export const SPEAKER_ASK_SENTENCE = 'Someone else is talking. Is that you?';
 

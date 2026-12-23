@@ -11,11 +11,11 @@ import type { FerretsClient } from '../../lib/client.ts';
 import { requestFileOpen } from './open-request.ts';
 
 export const createFileOpen = (client: FerretsClient): FerretsFileOpen => ({
-  open: (ferretId, path) => {
+  open: (ferretId, path, selection) => {
     // No `cwd`: an absolute path names nothing here, and a `..`, a backslash or a control character is not openable.
     const relative = ferretId === '' ? null : codeReferenceRelativePath(path);
     if (relative === null) return false;
-    requestFileOpen({ client, ferretId }, relative);
+    requestFileOpen({ client, ferretId }, relative, selection);
     return true;
   },
 });

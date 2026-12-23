@@ -15,7 +15,7 @@
 import { type SqliteHandle, type StateFileDef, stepOf } from '../contract/index.ts';
 import { isProbeStart, workerState } from '../worker.ts';
 import { answerRequest, failureOf } from './answer.ts';
-import { openSchema, type TailRun, tailPending, type UpgradeRun, upgradeProgress } from './ops.ts';
+import { type EarlierSchema, openSchema, type TailRun, tailPending, type UpgradeRun, upgradeProgress } from './ops.ts';
 import { type WireReply, type WireRequest, sharedClockMs } from './protocol.ts';
 
 export interface ServeOptions {
@@ -29,6 +29,8 @@ export interface ServeOptions {
    * daemon's main thread; an edit or a reorder is `damaged`.
    */
   readonly schema?: readonly string[];
+  /** Earlier lists of `schema` (a statement was edited, the format stayed): a file built from one is rebuilt at open. See `EarlierSchema`. */
+  readonly earlier?: readonly EarlierSchema[];
 }
 
 /** Where the messages come and go: the worker thread's own global, or the test host's stand-in for it. */
@@ -103,6 +105,8 @@ export function serveOn(scope: DbScope, data: unknown, options: ServeOptions): (
       options.schema ?? [],
       options.def.path,
       step !== undefined && 'add' in step ? step : undefined,
+      'creates',
+      options.earlier,
     );
     upgrade = opened.run;
     tail = opened.tail;

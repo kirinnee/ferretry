@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, setSystemTime } from 'bun:test';
 import { FERRETS_PROVIDED_APP_HOOKS, FERRETS_FILE_OPEN_HOOK, isFerretsFileOpen } from '../../../../contract/index.ts';
 import { createFileOpen } from '../../../../app/features/files/file-open-hook.ts';
 import { useFileOpenRequest } from '../../../../app/features/files/open-request.ts';
@@ -11,6 +11,13 @@ const client: FerretsClient = { call: async () => undefined as never };
 function Listener({ ferretId }: { readonly ferretId: string }) {
   const request = useFileOpenRequest({ client, ferretId });
   return <p>{request === null ? 'none' : request.reference.path}</p>;
+}
+
+/** Shows the lines of the newest request, as `line-end`, or `-` for none. */
+function LineListener({ ferretId }: { readonly ferretId: string }) {
+  const request = useFileOpenRequest({ client, ferretId });
+  const { line, endLine } = request?.reference ?? {};
+  return <p>{line === undefined ? '-' : `${String(line)}${endLine === undefined ? '' : `-${String(endLine)}`}`}</p>;
 }
 
 const shown = (renderer: ReturnType<typeof render>): string => {
@@ -29,6 +36,52 @@ describe('ferrets.file-open', () => {
     expect(shown(renderer)).toBe('src/a.ts');
   });
 
+  it('should carry the line and the range of a reference to the Files panel, and nothing for a caller that sent none', () => {
+    const renderer = render(<LineListener ferretId="f1" />);
+    const opener = createFileOpen(client);
+    run(() => {
+      opener.open('f1', 'src/a.ts', { line: 40, endLine: 60 });
+    });
+    expect(shown(renderer)).toBe('40-60');
+    run(() => {
+      opener.open('f1', 'src/a.ts', { line: 7 });
+    });
+    expect(shown(renderer)).toBe('7');
+    run(() => {
+      opener.open('f1', 'src/b.ts');
+    });
+    expect(shown(renderer)).toBe('-');
+  });
+
+  it('should still refuse a path before any request when a line comes with it', () => {
+    const renderer = render(<LineListener ferretId="f1" />);
+    let answer = true;
+    run(() => {
+      answer = createFileOpen(client).open('f1', '../x.ts', { line: 3 });
+    });
+    expect(answer).toBeFalse();
+    expect(shown(renderer)).toBe('-');
+  });
+
+  it('should be heard by a panel that mounts because of the click, and not by one that mounts long after', () => {
+    // A Files pane that was never shown is mounted BY the click that asks for the file: its first render comes after the request.
+    run(() => {
+      createFileOpen(client).open('f9', 'src/late.ts', { line: 3 });
+    });
+    const soon = render(<Listener ferretId="f9" />);
+    expect(shown(soon)).toBe('src/late.ts');
+    run(() => {
+      soon.unmount();
+    });
+    setSystemTime(new Date(Date.now() + 10_000));
+    try {
+      const later = render(<Listener ferretId="f9" />);
+      expect(shown(later)).toBe('none');
+    } finally {
+      setSystemTime();
+    }
+  });
+
   it('should drop a leading ./ and never ask another ferret panel', () => {
     const renderer = render(<Listener ferretId="f2" />);
     run(() => {
@@ -37,13 +90,14 @@ describe('ferrets.file-open', () => {
     expect(shown(renderer)).toBe('none');
   });
 
+  // A ferret nobody asked for: a panel that mounts right after another test's request for the same id would (rightly) hear it.
   it('should refuse an absolute path, a climb, a backslash, a NUL or no ferret before requesting anything', () => {
-    const renderer = render(<Listener ferretId="f1" />);
+    const renderer = render(<Listener ferretId="f3" />);
     const opener = createFileOpen(client);
     const answers: boolean[] = [];
     run(() => {
       for (const path of ['/etc/passwd', '../x', 'a/../../x', 'a\\b', 'a\u0000b', ''])
-        answers.push(opener.open('f1', path));
+        answers.push(opener.open('f3', path));
       answers.push(opener.open('', 'src/a.ts'));
     });
     expect(answers.every(answer => !answer)).toBeTrue();

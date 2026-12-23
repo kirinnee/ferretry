@@ -244,3 +244,21 @@ sherpa-onnx with several threads is the next step **only if** the first-audio ta
 Proof: `packages/plugins/voice/tests/realworld/speech-engine.realworld.test.ts` runs the engine's own entry (install →
 load → decode) against the real files, first with one flipped bit (refused) and then the pinned bytes
 (`FY_VOICE_ENGINE_FILES` names a folder holding the files by role; without it the test skips).
+
+### A refused turn the person can claim (echo), and near-the-reply from the page's marks
+
+- **Echo is a claimable refusal.** A turn dropped as the reply's own words ends `dropped`, code `echo`, as before. The daemon now
+  also **keeps its words in memory** (`SpeakerGate.keepEchoed`, the same `DroppedTurns` the lock's drops use, so "That was me"
+  sends them once under the turn's usual send id) and the outcome says `claimable: true` (`TurnOutcome.claimable`, optional).
+  **Not kept, and no `claimable`, when the lock heard only another voice** (at least one window and every one labelled `other`):
+  that is a television, not the person. A short answer the lock calls `unsure`, and a lock that is off, are kept. A kept echo
+  teaches the voiceprint nothing (its windows are not stored). A page sees the chip only when `claimable` is set; an `echo`
+  without it stays silent, as before.
+- **"Near the reply" is read from the page's own `heard` marks** on a page that sent `timeline: 1` (`CaptureClock.heardNear`:
+  a heard unit, or one within `ECHO_TAIL_MS` (2 s) after a run of them). The echo guard and the speaker lock both read it, so
+  sound the phone lost while the reply played cannot shift it. A page without `timeline: 1` keeps the daemon's own projection.
+- **Log numbers (never a word).** `voice.stream.echo_dropped` and `voice.stream.dropped` carry: `sinceReplyEndMs` (from the marks
+  when the page has them; 0 or less means during the reply), `over` and `near` (began over the reply, or only near it; echo line
+  only), `lock` (`off`, `learning`, `locked`), `windows`, `me`, `other`, `unsure`, `best`, and `onlyCaller` (only while locked:
+  true when there is at least one window and every one is `me`). They are cleared at the start of every turn's end, so a held or
+  no-words turn never carries the last turn's numbers.

@@ -81,6 +81,7 @@ import {
   PaneDeliveryError,
   type PaneNotReadyCause,
   PaneNotReadyError,
+  STARTING_MOVED_LOOKS,
   blockedByDialog,
   PaneStrandedError,
   TmuxPaneDelivery,
@@ -105,7 +106,7 @@ interface WriteRecord {
   readonly typings: number;
   /** The closed code of the first write this binding's act refused, if any. */
   readonly refused: RefusalCode | undefined;
-  /** The first write the binding itself refused because the pane changed, if any. */
+  /** The last write the binding itself refused because the pane changed, if any (a redrawing pane is written to again). */
   readonly blocked: BindingBlock | undefined;
 }
 
@@ -636,7 +637,8 @@ export class TmuxRunner implements Runner {
     const pane = await this.guardedPane(handle, ferret);
     // In particular, ComposerUnconfirmedError and PaneStrandedError propagate without a retry: typed is not lost.
     try {
-      return await new TmuxPaneDelivery(this.controller(pane.port, handle), pane.sleep).deliver(
+      const movedLooks = delivery.starting === true ? STARTING_MOVED_LOOKS : 0;
+      return await new TmuxPaneDelivery(this.controller(pane.port, handle), pane.sleep, { movedLooks }).deliver(
         pane.session,
         delivery.text,
         { resumeMenuChoice: delivery.resumeMenuChoice, harness: this.#launches.get(handle)?.key ?? '' },
@@ -1156,7 +1158,7 @@ export class TmuxRunner implements Runner {
           if (!writing && !wrote && current !== undefined && launchStep(current, binding, chain)) binding = current;
           if (writing) wrote = true;
           if (current === undefined || !sameBinding(current, binding)) {
-            if (writing) blocked ??= 'gone';
+            if (writing) blocked = 'gone';
             return { code: 1, stdout: '', stderr: 'the ferret pane is no longer live' };
           }
           if (args[0] === 'has-session') return { code: 0, stdout: '', stderr: '' };
@@ -1193,8 +1195,13 @@ export class TmuxRunner implements Runner {
           }
           const result = await this.options.tmux.execute(guarded);
           if (result.stdout.includes(GUARD_REFUSED)) {
-            blocked ??= await whyRefused();
-            return { code: 1, stdout: '', stderr: 'the ferret pane binding changed' };
+            blocked = await whyRefused();
+            return {
+              code: 1,
+              stdout: '',
+              stderr: 'the ferret pane binding changed',
+              ...(blocked === 'moved' ? { moved: true } : {}),
+            };
           }
           if (result.code === 0 && (args[0] === 'paste-buffer' || (args[0] === 'send-keys' && args.includes('-l'))))
             typings++;

@@ -8,7 +8,7 @@ describe('layoutTree on a pack of 361', () => {
   it('lays every member out in under a second', () => {
     const tree = treeOf(membersOf(bigPack(60, 300)));
     const started = performance.now();
-    const laid = layoutTree(tree.root, tree.nodes);
+    const laid = layoutTree(tree.root, tree.nodes, new Set(tree.nodes.keys()));
     expect(laid.nodes).toHaveLength(361);
     expect(performance.now() - started).toBeLessThan(1_000);
   });

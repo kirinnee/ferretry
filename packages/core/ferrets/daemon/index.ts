@@ -793,6 +793,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     },
     // A harness's `login-ended` dialog, passed to the kind that holds the login (`LoginKind.hintEnded`): Logins reads its file
     // soon and only that read decides. Nothing awaited, nothing quoted; a kind with no entry ignores it.
+    untyped: fields => log.warn('a first turn did not get into its pane', fields),
     loginHint: login => {
       const kind = loginKindOf(login);
       if (!kind.ok) return;
@@ -1298,7 +1299,8 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         }),
         ingestEvidence: ingestEvidenceOf,
         // The archive as the lineage index holds it, in memory; unknown (not empty) until the index was read.
-        archivedFerrets: () => (hydrated && lineageRead ? registry.lineage.archivedIdsNewestFirst() : undefined),
+        archivedFerrets: sinceMs =>
+          hydrated && lineageRead ? registry.lineage.archivedIdsNewestFirst(sinceMs) : undefined,
         // Purged for good, or never held on this machine (no index row and no record on disk); anything unreadable is kept.
         foldersGone: async ferrets => {
           if (!(hydrated && lineageRead)) return undefined;
