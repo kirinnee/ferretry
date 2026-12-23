@@ -80,7 +80,8 @@ intact() {
     [ -f "${dest}/${file}" ] && cmp -s "${file}" "${dest}/${file}" || return 1
     if [ -x "${file}" ]; then [ -x "${dest}/${file}" ] || return 1; else [ ! -x "${dest}/${file}" ] || return 1; fi
   done
-  [ "$(find "${dest}" -type f | wc -l | tr -d ' ')" = "${#files[@]}" ]
+  # A `.new.*` folder directly inside ${dest} is another checkout's rename that landed on top of ours (see below): not content.
+  [ "$(find "${dest}" -path "${dest}/.new.*" -prune -o -type f -print | wc -l | tr -d ' ')" = "${#files[@]}" ]
 }
 
 if ! intact; then
@@ -97,6 +98,8 @@ if ! intact; then
   # Rename into place. Another checkout may have published the same folder in the meantime: then ours is dropped.
   [ -e "${dest}" ] || mv "${tmp}" "${dest}" 2>/dev/null || true
   [ ! -d "${tmp}" ] || rm -rf -- "${tmp:?}"
+  # Two renames racing for a missing ${dest}: the first makes it, the second then moves its folder INTO it. Take ours out again.
+  [ ! -d "${dest}/${tmp##*/}" ] || rm -rf -- "${dest:?}/${tmp##*/}"
   intact || {
     echo "devshell-source: could not publish ${dest}" >&2
     exit 1
