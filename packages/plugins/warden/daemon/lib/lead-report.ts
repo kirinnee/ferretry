@@ -18,6 +18,7 @@
  * Pure: no IO, no clock, no globals.
  */
 
+import { ferretInTitle } from '@ferretry/core-asks/contract/v2';
 import { fitOwnerNotice, type OwnerNoticeText } from './owner-notice.ts';
 import { instantMs, pacificOf } from './time.ts';
 
@@ -742,12 +743,37 @@ export const NO_LEAD_TAIL =
 export const UNREAD_TAIL =
   'Nothing to answer: the lead did not read its notice in 30 minutes, so the Warden is telling you.';
 
-/** The same report as a quiet notice for the owner, when nobody leads the ferret: one line, and the rest as the reason. */
+/** What went wrong, as a title predicate after the ferret's name (at most 27 characters, so the title fits in 50). */
+const OWNER_PREDICATE: Readonly<Record<Exclude<LeadCauseKind, 'ci_wait' | 'spend_cap'>, string>> = {
+  tool_loop: 'seems stuck in a loop',
+  died: 'died',
+  move_rejected: 'was not moved',
+  cannot_move: 'could not be moved',
+  unanswered: 'did not answer a nudge',
+  finished: 'looked done and stopped',
+  prompt_stuck: 'is waiting for permission',
+  stop_unfinished: 'was stopped but still runs',
+  slow_start: 'is slow to start',
+};
+
+/** The owner's title for a report: the ferret by callsign and what went wrong, never its id; a report about a login or a check names neither. */
+function leadOwnerTitle(report: LeadReport): string {
+  if (report.kind === 'ci_wait') return 'A check looks stuck';
+  if (report.kind === 'spend_cap') return 'A login hit its spend limit';
+  return `${ferretInTitle(report.ferret.name)} ${OWNER_PREDICATE[report.kind]}`;
+}
+
+/**
+ * The same report as a quiet notice for the owner, when nobody leads the ferret: a short title, then what happened as the first line
+ * of the reason (the card cuts it at a word) and the rest, one point per line, after it.
+ */
 export function leadOwnerNotice(report: LeadReport): OwnerNoticeText {
-  if (report.kind === 'tool_loop') return fitOwnerNotice({ subject: report.happened, why: report.happened });
+  const subject = leadOwnerTitle(report);
+  if (report.kind === 'tool_loop') return fitOwnerNotice({ subject, why: report.happened });
   return fitOwnerNotice({
-    subject: report.happened,
+    subject,
     why: [
+      report.happened,
       report.why,
       'You can:',
       ...report.options.map((option, index) => optionLine(option, index + 1)),

@@ -17,6 +17,7 @@
  * It never throws at the caller: telling is a courtesy that must not stop a revive or a move.
  */
 
+import { ferretInTitle } from '@ferretry/core-asks/contract/v2';
 import { createHash } from 'node:crypto';
 import { OfflineRefusedError } from './offline-guard.ts';
 import { isTerminalStatus } from './types.ts';
@@ -53,6 +54,9 @@ const LEAD_ONLY_KINDS: ReadonlySet<string> = new Set([
   'lead_spend_cap',
   'lead_stop_unfinished',
   'lead_slow_start',
+  // A move that did not happen is the mover's own notice to tell; it never becomes a second card per ferret.
+  'lead_cannot_move',
+  'lead_move_rejected',
 ]);
 const LEAD_ONLY_RETRY_MS = 5 * 60_000;
 const LEAD_ONLY_TRIES = 6;
@@ -400,7 +404,13 @@ export class WardenLeadTeller {
         { id: request.sessionId, name: byId.get(request.sessionId)?.config.teammate ?? request.sessionId },
         cause,
       );
-      const notice = leadOwnerNotice(report);
+      // The owner reads the ferret by callsign (`A ferret` when it has none), never by its id: the lead's own report keeps the id.
+      const notice = leadOwnerNotice(
+        buildLeadReport(
+          { id: request.sessionId, name: ferretInTitle(byId.get(request.sessionId)?.config.teammate) },
+          cause,
+        ),
+      );
       payload = {
         sessionId: request.sessionId,
         message: await this.ports.mask(leadMessage(report)),

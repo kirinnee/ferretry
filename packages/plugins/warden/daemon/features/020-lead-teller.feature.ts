@@ -1,8 +1,9 @@
-import { RaiseKeySchema } from '@ferretry/core-asks/contract/v2';
+import { NOTICE_LINE_LENGTH, RaiseKeySchema } from '@ferretry/core-asks/contract/v2';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { StateLeadTold } from '../adapters/index.ts';
 import { stillFailingOnBase } from '../ci-waits.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
+import { clipAtWord } from '../lib/protocol.ts';
 import { loginSignedIn } from '../lib/login-signed-in.ts';
 import { WardenLeadTeller, isFerretLeadStill } from '../lib/lead-teller.ts';
 import { startsOnItsOwn } from '../lib/start-check.ts';
@@ -64,12 +65,19 @@ function register({
     noteOwner: async notice => {
       const why = await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(notice.why));
       if ((await late.outage?.offlineNow().catch(() => false)) === true) return 'offline';
+      // The reason's first line is the sentence the card shows (cut at a word); the whole of it, and the rest, are the details.
+      const [first = '', ...rest] = why.split('\n');
+      const line = clipAtWord(first, NOTICE_LINE_LENGTH);
       return (
         await agenda.noticeOutcome(notice.sessionId, {
           sourceRef: notice.sourceRef,
           subject: notice.subject,
-          why,
-          context: 'Warden could not deliver this notice to a live autonomous lead.',
+          why: line,
+          context: [
+            ...(line === first ? [] : [first]),
+            ...rest,
+            'Warden could not deliver this notice to a live autonomous lead.',
+          ].join('\n'),
           howToResolve: 'Nothing to answer. Read the notice before deciding whether to act on it.',
         })
       ).write;
