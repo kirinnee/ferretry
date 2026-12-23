@@ -9,6 +9,8 @@ export interface MicUnit {
   readonly packet: Uint8Array;
   /** Only while the microphone is LOCAL ONLY: what it really heard. `samples` and `packet` are then silence, and this never leaves the page. */
   readonly local?: Int16Array;
+  /** Made of silence by Mute (or by the block that straddles an Unmute): it holds nothing the person said. */
+  readonly silent?: true;
   /** The page's reply was heard when this unit was CAPTURED (before any encoding), by the {@link MicSource.markHeard} probe. */
   readonly heard?: boolean;
   /** A kept unit `release` sends now, on top of real time: the machine does not count it against its real-time budget. */
@@ -26,6 +28,15 @@ export interface MicUnit {
  * while the stream stays open. `failure` is why a reopen did not work, in a sentence for the person.
  */
 export type MicState = { readonly paused: false } | { readonly paused: true; readonly failure?: string };
+
+/**
+ * WHETHER THE PERSON CAN BE HEARD on this stream, told from the units that LEFT the page, never from the machine's state (the machine is
+ * ready before the microphone is, and nothing said in between is kept):
+ *  - `starting`: no unit has left yet (permission, the sound route, the encoder);
+ *  - `muted`: the newest unit was silence made by Mute; it stays so after Unmute until real sound leaves;
+ *  - `open`: real sound leaves the page (under the phone's own voice the page itself hears it, which counts).
+ */
+export type MicHearing = 'starting' | 'muted' | 'open';
 
 /** The microphone as 640-sample units, one every 40 ms for as long as it is open, each already encoded. */
 export interface MicSource {

@@ -297,15 +297,26 @@ export function browserMic(
             if (wanted !== generation) return;
             // `heard` is what it was at CAPTURE, carried through the encode (and the keep below), never read again here.
             const stamp = place === undefined ? {} : { place };
-            if (muted) onUnit({ samples: new Int16Array(UNIT_SAMPLES), packet: silence, heard, ...stamp });
+            if (muted)
+              onUnit({ samples: new Int16Array(UNIT_SAMPLES), packet: silence, silent: true, heard, ...stamp });
             else if (localOnly) {
               // The page hears the real sound; the machine is sent silence, and the real unit is kept for a barge-in.
               if (!mutedAtCapture) {
                 kept.push({ samples, packet, heard, echo, ...stamp, ...(raw === undefined ? {} : { raw }) });
                 if (kept.length > PRE_ROLL_UNITS) kept.shift();
               }
-              onUnit({ samples: new Int16Array(UNIT_SAMPLES), packet: silence, local: samples, heard, echo, ...stamp });
-            } else onUnit({ samples, packet, heard, echo, ...stamp, ...(raw === undefined ? {} : { raw }) });
+              const kind = mutedAtCapture ? { silent: true as const } : {};
+              onUnit({
+                samples: new Int16Array(UNIT_SAMPLES),
+                packet: silence,
+                local: samples,
+                heard,
+                echo,
+                ...stamp,
+                ...kind,
+              });
+            } else if (mutedAtCapture) onUnit({ samples, packet, silent: true, heard, echo, ...stamp });
+            else onUnit({ samples, packet, heard, echo, ...stamp, ...(raw === undefined ? {} : { raw }) });
           })
           .catch((cause: unknown) => {
             if (wanted === generation) onFailed(cause);

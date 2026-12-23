@@ -33,9 +33,9 @@ import {
 } from '../../../contract/index.ts';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { replyHeard, replyPlace, type ReplyRoute, whenRouteReady } from './pausable-player.ts';
-import type { MicSource, MicState, MicUnit } from './mic-types.ts';
+import type { MicHearing, MicSource, MicState, MicUnit } from './mic-types.ts';
 
-export type { MicSource, MicState, MicUnit };
+export type { MicHearing, MicSource, MicState, MicUnit };
 
 export const VOICE_STREAM_ROUTE = 'GET /v1/voice/stream';
 
@@ -148,6 +148,8 @@ export interface VoiceStreamHandle {
   onSnapshot(listener: (snapshot: StreamSnapshot) => void): Unlisten;
   /** The machine's state for the turn changed: called with the snapshot's turn and its new state (the first snapshot included). */
   onTurnState(listener: (turn: number, state: StreamState) => void): Unlisten;
+  /** Whether the person can be heard ({@link MicHearing}): called now with what it is, and each time it changes. */
+  onHearing(listener: (hearing: MicHearing) => void): Unlisten;
   /** The first sound of a reply line reached this device: called once per line with the machine's id for it. */
   onFirstLine(listener: (lineId: number) => void): Unlisten;
   /**
@@ -257,6 +259,13 @@ export function openVoiceStream(
   const turnStateListeners = new Set<(turn: number, state: StreamState) => void>();
   const firstLineListeners = new Set<(lineId: number) => void>();
   const lineSentListeners = new Set<(lineId: number) => void>();
+  const hearingListeners = new Set<(hearing: MicHearing) => void>();
+  let hearing: MicHearing = 'starting';
+  const hears = (next: MicHearing): void => {
+    if (next === hearing) return;
+    hearing = next;
+    notify(hearingListeners, next);
+  };
   let ended = false;
   let sentence: string | undefined;
 
@@ -375,6 +384,7 @@ export function openVoiceStream(
                 return;
               }
               unitsSent += 1;
+              hears(unit.silent === true ? 'muted' : 'open');
               options.onMicUnit?.(unit.samples, unit.local, unit.heard, unit.echo, unit.raw, unit.place);
               // A control rides ONE unit; the next is plain audio again.
               if (control === 'unmuted' || control === 'muted') control = 'none';
@@ -446,6 +456,10 @@ export function openVoiceStream(
     onTurnState: listener => listen(turnStateListeners, listener),
     onFirstLine: listener => listen(firstLineListeners, listener),
     onLineSent: listener => listen(lineSentListeners, listener),
+    onHearing: listener => {
+      listener(hearing);
+      return listen(hearingListeners, listener);
+    },
     bytesSent: () => sentBytes,
     bytesReceived: () => receivedBytes,
     speak: text => {
@@ -512,6 +526,8 @@ export function openVoiceStream(
     setMuted: next => {
       control = next ? 'muted' : 'unmuted';
       mic.setMuted(next);
+      // From here nothing real leaves; after Unmute it stays "muted" until real sound does.
+      if (next && hearing === 'open') hears('muted');
     },
     setLocalOnly: on => mic.setLocalOnly?.(on),
     release: () => mic.release?.(),
