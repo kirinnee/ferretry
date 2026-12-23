@@ -162,8 +162,8 @@ export const carriesWords = (body: AnswerBody): boolean =>
   (body.action === 'resolve' && (body.note !== undefined || body.response !== undefined)) ||
   (body.action === 'dismiss' && body.note !== undefined);
 
-/** Skip: close it unanswered. */
-export const skipBody = (source: AnswerSource, text = ''): AnswerBody => ({
+/** Not needed: close it unanswered. (Skip sends nothing: the item stays open.) */
+export const notNeededBody = (source: AnswerSource, text = ''): AnswerBody => ({
   action: 'dismiss',
   id: source.id,
   ...note(text),
