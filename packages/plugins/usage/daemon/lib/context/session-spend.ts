@@ -21,6 +21,8 @@ export const SPEND_LIMITS = {
   passMs: 3_000,
   /** How long before a ferret that is running is looked at again for growth, in ms. */
   recheckRunningMs: 10_000,
+  /** A ferret the figures watch says moved is read again after this long at the soonest (the daemon says so at most every 2.5 s), in ms. */
+  movedRecheckMs: 2_500,
   /** How long before a stopped ferret is looked at again, in ms (it may have been resumed). */
   recheckStoppedMs: 5 * 60_000,
   /** How long a ferret whose transcript could not be read is left alone, in ms. */
@@ -242,6 +244,17 @@ export class SessionSpendReader {
     }
     const entry = this.#entries.get(session);
     return { spend: entry?.spend ?? { status: 'unreadable', note: 'Not read to its end.' }, model: undefined };
+  }
+
+  /**
+   * A page was told this ferret MOVED (its transcript grew, or its state changed): the figure held for it is older than the news, so
+   * the next ask reads it again once 2.5 s have passed since the last read (one read per ferret per 2.5 s at most, however
+   * many pages ask), not after the running ferret's own re-check time. Nothing is read here.
+   */
+  stale(session: string): void {
+    const entry = this.#entries.get(session);
+    if (entry !== undefined)
+      this.#entries.set(session, { ...entry, recheckMs: Math.min(entry.recheckMs, SPEND_LIMITS.movedRecheckMs) });
   }
 
   /** When the read the cells of a session come from BEGAN (epoch ms); `undefined` when it has not been read. */

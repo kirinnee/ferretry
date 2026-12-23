@@ -33,6 +33,8 @@ export function wireLive(deps: {
   readonly ferrets: Pick<FerretsApi, 'list' | 'resolve'>;
   /** Where a ferret's transcript is (file name and size), from one look at it. */
   readonly mark: (ferret: FerretId) => Promise<string | undefined>;
+  /** A ferret moved: the figure held for it is stale. */
+  readonly moved?: (ferret: FerretId) => void;
 }): LiveWiring {
   const { kernel, ferrets } = deps;
   const watch = new FiguresWatch({
@@ -40,6 +42,7 @@ export function wireLive(deps: {
     ferrets: async () => await ferrets.list(),
     mark: deps.mark,
     announce: () => kernel.events.publish(FiguresChanged, {}),
+    ...(deps.moved === undefined ? {} : { moved: deps.moved }),
   });
   kernel.jobs.add({ id: 'usage-live', schedule: { every: LIVE_TICK }, run: async () => await watch.tick() });
   return {
