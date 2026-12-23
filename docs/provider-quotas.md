@@ -36,7 +36,10 @@ Only when somebody is watching, and never inference:
 - **Not watchers**: the daemon's unattended usage refresh timer, `GET /usage` and `GET /metrics` (both opt-in, `publicUsageFeed`;
   scraped on someone else's timer). They read the cached readings and ask no provider anything
   (`WatchedUsageFeed.unattended`).
-- There is **no idle timer**. A daemon nobody looks at reads no quota.
+- **A login that was just added, signed in or given another key** (`logins.changed`, and the end of a sign-in): that one login
+  is read once, at once, so what is left is known before anybody looks or works. A Claude or Codex sign-in gets its one free
+  usage read then. A sign-in shared with the person's terminal (`store: host`) is never used for one, and its row says so.
+- There is **no idle timer**. A daemon nobody looks at reads no quota, so an old number says its age (`Read 3 days ago`).
 - A quota, balance or key-info endpoint answers about the account. Nothing here sends a prompt.
 
 ## In which order
