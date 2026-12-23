@@ -20,6 +20,7 @@ import {
   documentHash,
   judge,
   load,
+  namedIn,
   parseRecord,
   renderRecord,
 } from './store-schemas.ts';
@@ -279,12 +280,26 @@ describe('sqlite: covered means the kernel opens the old file (probed with its o
       expect(said(found)[0]).toContain('The kernel refuses to open the old file');
     }
   });
-  test('sqlite `none` is refused: it has no wipe path', () => {
+  test('N3: the SAME hash with the format moved is judged too: sqlite none / no upgrade are refused', () => {
     const none = sqliteStore(LIST, { format: 2, upgrade: { none: 'drop it' } });
-    // the list is unchanged, so the hash is too: nothing to refuse until the schema moves with it
-    expect(run([none], [row(none, 'initial')], base).refusals).toEqual([]);
+    expect(said(run([none], [row(none)], base).refusals)[0]).toContain('no wipe path');
+    const bare = sqliteStore(LIST, { format: 2 });
+    expect(said(run([bare], [row(bare)], base).refusals)[0]).toContain('no \`upgrade');
     const moved = sqliteStore([...LIST, 'CREATE TABLE n (a)'], { format: 2, upgrade: { none: 'drop it' } });
     expect(said(run([moved], [row(moved)], base).refusals)[0]).toContain('no wipe path');
+  });
+  test('N3: a document with the same schema and the format moved needs its step too', () => {
+    const v1 = docStore(STATES_V1);
+    const bare = docStore(STATES_V1, { format: 2 });
+    expect(said(run([bare], [row(bare)], [row(v1)]).refusals)[0]).toContain('no \`upgrade\`');
+    const stepped = docStore(STATES_V1, { format: 2, upgrade: { from: 1, run: (old: unknown) => old } });
+    expect(run([stepped], [row(stepped, 'step 1→2')], [row(v1)]).findings).toEqual([]);
+  });
+  test('a store with an empty list (receipts, reservations) may append its first table', () => {
+    const empty = sqliteStore([]);
+    expect(empty.statements).toBe(0);
+    const appended = sqliteStore(['CREATE TABLE n (a)']);
+    expect(run([appended], [row(appended, 'tail')], [row(empty)]).findings).toEqual([]);
   });
   test('a file with no format (tail host) is covered by append alone, columns included', () => {
     const zero = (list: readonly string[]): Computed => ({
@@ -347,6 +362,36 @@ describe('sqlite `earlier`: the old list alone, a rebuild that is not empty, a t
     expect(edited.earlier?.[0]?.hash).toBe(schemaHash(LIST));
     expect(edited.earlier?.[0]?.hash).not.toBe(schemaHash([...LIST, ...add]));
   });
+  test('N1: a rebuild that recreates the table with the OLD CHECK (or SELECT 1) is refused: the CREATE text is compared', () => {
+    const oldCheck: Kernel = {
+      ...kernel,
+      openSchema: (db, plugin, file, step, appends) => {
+        const opened = kernel.openSchema(db, LIST, file, step, appends);
+        for (const statement of [
+          "CREATE TABLE runs_new (id TEXT PRIMARY KEY, state TEXT CHECK (state IN ('active','passed')))",
+          'INSERT INTO runs_new SELECT id, state FROM runs',
+          'DROP TABLE runs',
+          'ALTER TABLE runs_new RENAME TO runs',
+          'CREATE INDEX runs_state ON runs (state)',
+        ])
+          db.run(statement);
+        db.run("UPDATE meta SET value = ? WHERE key = 'schema_hash'", [schemaHash(plugin)]);
+        return opened;
+      },
+    };
+    const nothing: Kernel = {
+      ...kernel,
+      openSchema: (db, plugin, file, step, appends) => {
+        const opened = kernel.openSchema(db, LIST, file, step, appends);
+        db.run('SELECT 1');
+        db.run("UPDATE meta SET value = ? WHERE key = 'schema_hash'", [schemaHash(plugin)]);
+        return opened;
+      },
+    };
+    const edited = sqliteStore(EDITED, {}, [{ list: LIST, rebuild: ['SELECT 1'] }]);
+    for (const bad of [oldCheck, nothing])
+      expect(said(run([edited], [row(edited)], base, [], bad).refusals)[0]).toContain('CREATE text differs');
+  });
   test('a rebuild that leaves another shape than a fresh file is refused', () => {
     const wrong = {
       ...withEarlier,
@@ -358,6 +403,38 @@ describe('sqlite `earlier`: the old list alone, a rebuild that is not empty, a t
     } as Kernel;
     const edited = sqliteStore(EDITED, {}, [{ list: LIST, rebuild: REBUILD }]);
     expect(said(run([edited], [row(edited)], base, [], wrong).refusals)[0]).toContain('does not leave the tables');
+  });
+});
+
+describe('N2: a store cannot leave the record by vanishing from the code', () => {
+  const store = docStore(STATES_V1);
+  const gone = { ...row(store), id: 'demo:gone.json' };
+  test('a base row whose store no def declares is a refusal until a deleted row says why', () => {
+    const found = run([store], [row(store)], [row(store), gone]);
+    expect(said(found.refusals)[0]).toContain('demo:gone.json was a stored file on the base');
+    expect(said(found.refusals)[0]).toContain("--deleted 'demo:gone.json=");
+    const deleted: Row = { ...gone, kind: 'deleted', format: 0, statements: 0, hash: '-', covered: 'removed in 5.1' };
+    const ok = run([store], [row(store), deleted], [row(store), gone]);
+    expect(ok.findings).toEqual([]);
+    expect(ok.rows.map(item => item.id)).toContain('demo:gone.json');
+  });
+  test('a deleted row for a store that is declared is red', () => {
+    const deleted: Row = { ...row(store), kind: 'deleted', hash: '-', covered: 'x' };
+    expect(said(run([store], [deleted]).findings).join()).toContain('recorded as deleted but a def declares it');
+  });
+  test('a sqlite def that turned into a cache leaves the gate: refused (the opener would WIPE the file)', () => {
+    const was = sqliteStore(LIST);
+    const cache = compute([declare({ path: 'demo.sqlite', store: 'sqlite-cache' })], new Map(), kernel);
+    expect(said(run(cache.stores, [], [row(was)]).refusals)[0]).toContain('became a cache');
+  });
+  test('a defineState whose name the scan cannot read is named, not skipped', () => {
+    const source =
+      "const NAME = 'x'; defineState({ name: NAME, path: 'x.json', store: 'json', format: 1 }); defineState({ name: compute(), path: 'y.json' }); defineState({ name: 'z', path: 'z.json' })";
+    expect(namedIn(source)).toEqual([
+      { name: 'x', path: 'x.json' },
+      { name: undefined, path: 'y.json' },
+      { name: 'z', path: 'z.json' },
+    ]);
   });
 });
 

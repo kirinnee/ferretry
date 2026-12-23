@@ -188,6 +188,7 @@ vault:input-answers-cursor.json	json	1	0	daaa2d040b1ccdd4064f458a007a8aed5e1453b
 vault:input-requests/*.json	json	1	0	f33096476d94a3053e3d56924ec65ea5273553ff1c00cd7c965b71a9b815d418	initial
 vault:mints.json	json	1	0	c037274a2e07c0fabd742382ad7e3c5ea98400ff97f251125d19d5026d380ef0	initial
 vault:script-record.json	json	1	0	2819f4bd2f0e95aeb8b6714c4ae7a8ccfa8959cc2d132b029b4bf175a9d4fa42	initial
+vault:unnamed@packages/core/vault/contract/sealed.ts#1	uncovered	0	0	-	a defineState whose name the scan cannot read as a literal or a same-file constant
 voice:reply-spend.json	json	1	0	9b8d33669899d83bb69f3666db338397b2a6db2063fce42c78e5acc22b66c776	initial
 voice:speedup-tests.json	json	1	0	4a4d72791778b39b69f1eaadbd32f15a06f91ae0db8c615a3b7b649d8847ff9f	initial
 voice:verified.json	json	1	0	1af677744ed9a7e8adc85bf2d2f644f14d384547a2768daf709b78e7f77f76d0	initial

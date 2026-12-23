@@ -48,6 +48,7 @@ export const RECORD = 'config/store-schemas.tsv';
 const POINTER = 'docs/upgrade-step.md';
 const HEADER = ['id', 'kind', 'format', 'statements', 'hash', 'covered'] as const;
 const UNCOVERED = 'uncovered';
+const DELETED = 'deleted';
 
 /** The kernel functions this check runs (the real ones; a test hands the same). */
 export interface Kernel {
@@ -337,13 +338,18 @@ export function memory(): Handle {
 
 /** Tables, columns and indexes of a database, so two builds of "the same schema" can be compared. */
 function shapeOf(db: Handle): string {
-  const objects = db.query<{ type: string; name: string; tbl_name: string }>(
-    "SELECT type, name, tbl_name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name",
+  const objects = db.query<{ type: string; name: string; tbl_name: string; sql: string | null }>(
+    "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name",
   );
+  // The CREATE text is part of the shape (a CHECK lives only there); a rename quotes names and a rebuild may re-space.
+  const text = (sql: string | null): string => (sql ?? '').replace(/["`\s]/gu, '').toLowerCase();
   const columns = objects
     .filter(object => object.type === 'table')
     .map(object => `${object.name}: ${canonical(db.query(`PRAGMA table_info("${object.name}")`))}`);
-  return [...objects.map(object => `${object.type} ${object.name} on ${object.tbl_name}`), ...columns].join('\n');
+  return [
+    ...objects.map(object => `${object.type} ${object.name} on ${object.tbl_name}: ${text(object.sql)}`),
+    ...columns,
+  ].join('\n');
 }
 
 /**
@@ -375,7 +381,7 @@ export function kernelRefusal(
       try {
         kernel.installSchema(fresh, now.list ?? [], now.id);
         if (shapeOf(db) !== shapeOf(fresh))
-          return 'the `earlier` rebuild does not leave the tables, columns and indexes a fresh file of the current list has';
+          return 'the `earlier` rebuild does not leave the tables, columns, CHECKs and indexes a fresh file of the current list has (its CREATE text differs)';
       } finally {
         fresh.close();
       }
@@ -396,7 +402,7 @@ export function coverage(
   now: Computed,
   kernel: Kernel,
 ): { readonly covered: string } | { readonly refusal: string } {
-  if (before.hash === now.hash) return { covered: before.covered };
+  if (before.hash === now.hash && before.format === now.format) return { covered: before.covered };
   const where = `${now.id} (${now.where})`;
   const sayings = `${where}: the stored schema changed (${short(before.hash)} → ${short(now.hash)}, format ${before.format} → ${now.format})`;
   const refuse = (text: string): { refusal: string } => ({ refusal: `${sayings}. ${text} (see ${POINTER}).` });
@@ -405,7 +411,7 @@ export function coverage(
   if (now.kind === 'sqlite') {
     const list = now.list ?? [];
     const n = before.statements;
-    const prefix = n > 0 && list.length >= n && kernel.schemaHash(list.slice(0, n)) === before.hash;
+    const prefix = list.length >= n && kernel.schemaHash(list.slice(0, n)) === before.hash;
     const early = now.earlier?.find(entry => entry.hash === before.hash);
     if (!prefix && early === undefined)
       return refuse(
@@ -548,17 +554,32 @@ export function judge(options: {
       say(RECORD, `${gap.id}: the recorded reason is "${row.covered}", it is now "${gap.why}": run --write.`);
   }
   const known = new Set([...stores.map(store => store.id), ...gapOf.keys()]);
-  for (const row of record)
-    if (!known.has(row.id))
+  for (const row of record) {
+    if (row.kind === DELETED) {
+      if (known.has(row.id))
+        say(RECORD, `${row.id} is recorded as deleted but a def declares it: remove the deleted row.`);
+      else rows.push(row);
+    } else if (!known.has(row.id))
       say(
         RECORD,
-        `${row.id} is recorded but no def declares it any more: remove its row (its files stay on the owner's disk, so only do it for a store that was really deleted).`,
+        `${row.id} is recorded but no def declares it any more: its files stay on the owner's disk. If the store was really deleted, record it: \`bun scripts/validate/store-schemas.ts --write --deleted '${row.id}=<why>'\`.`,
       );
-  // A row the base recorded that this change drops while the def is still in the code is a hole, not a deletion.
+  }
+  // A store the base recorded that no def declares now is NOT a deletion until a row says so: a def turned into a cache
+  // (the opener then WIPES the file), a changed path or a def the scan can no longer name would otherwise leave quietly.
   if (base !== undefined)
-    for (const row of base)
-      if (!recorded.has(row.id) && known.has(row.id))
-        say(RECORD, `${row.id}: its row was removed from ${RECORD} while the store is still declared.`);
+    for (const row of base) {
+      if (row.kind === DELETED) continue;
+      if (known.has(row.id)) {
+        if (!recorded.has(row.id))
+          say(RECORD, `${row.id}: its row was removed from ${RECORD} while the store is still declared.`);
+      } else if (recorded.get(row.id)?.kind !== DELETED)
+        refusals.push({
+          check: CHECK,
+          where: RECORD,
+          message: `${row.id} was a stored file on the base and no def declares it now (it became a cache or an opaque file, its path or package moved, or its def can no longer be read by the scan). Its files stay on the owner's disk and a \`sqlite-cache\` is WIPED on a format change. If it was really deleted, record that with a reason: \`bun scripts/validate/store-schemas.ts --write --deleted '${row.id}=<why>'\` (see ${POINTER}).`,
+        });
+    }
   return { refusals, stale, findings: [...refusals, ...stale], rows };
 }
 
@@ -627,13 +648,19 @@ function testFiles(folder: string): string[] {
 }
 
 /** The text of `defineState({ … })` calls in a source: each one's name and path, read as written. */
-function namedIn(source: string): { name: string; path: string | undefined }[] {
-  const found: { name: string; path: string | undefined }[] = [];
+export function namedIn(source: string): { name: string | undefined; path: string | undefined }[] {
+  const found: { name: string | undefined; path: string | undefined }[] = [];
+  const constant = (word: string): string | undefined =>
+    new RegExp(`\\bconst\\s+${word}\\s*=\\s*['"]([^'"]+)['"]`, 'u').exec(source)?.[1];
+  const read = (body: string, key: string): string | undefined => {
+    const literal = new RegExp(`\\b${key}:\\s*['"]([^'"]+)['"]`, 'u').exec(body)?.[1];
+    if (literal !== undefined) return literal;
+    const word = new RegExp(`\\b${key}:\\s*([A-Za-z_][\\w]*)\\s*[,}]`, 'u').exec(body)?.[1];
+    return word === undefined ? undefined : constant(word);
+  };
   for (const match of source.matchAll(/defineState\(\s*\{/gu)) {
     const body = source.slice((match.index ?? 0) + match[0].length, (match.index ?? 0) + match[0].length + 700);
-    const name = /\bname:\s*['"]([^'"]+)['"]/u.exec(body)?.[1];
-    const path = /\bpath:\s*['"]([^'"]+)['"]/u.exec(body)?.[1];
-    if (name !== undefined) found.push({ name, path });
+    found.push({ name: read(body, 'name'), path: read(body, 'path') });
   }
   return found;
 }
@@ -666,14 +693,23 @@ export async function load(root: string): Promise<Loaded> {
       const where = posix(relative(root, file));
       if (source.includes('defineState(')) {
         const named = namedIn(source);
-        const own = new Set(named.map(entry => entry.name));
+        const own = new Set(named.flatMap(entry => (entry.name === undefined ? [] : [entry.name])));
+        // A call the text cannot name (a computed or imported name) is a gap, never a store the check forgets.
+        named.forEach((entry, at) => {
+          if (entry.name === undefined)
+            gaps.push({
+              id: `${idOf(pkg)}:unnamed@${where}#${at + 1}`,
+              where,
+              why: 'a defineState whose name the scan cannot read as a literal or a same-file constant',
+            });
+        });
         let module: Record<string, unknown>;
         try {
           module = (await import(file)) as Record<string, unknown>;
         } catch (error) {
           for (const entry of named)
             gaps.push({
-              id: `${idOf(pkg)}:${entry.path ?? entry.name}`,
+              id: `${idOf(pkg)}:${entry.path ?? entry.name ?? 'unnamed'}`,
               where,
               why: `its module does not import here (${(error as Error).message})`,
             });
@@ -684,7 +720,7 @@ export async function load(root: string): Promise<Loaded> {
           for (const def of defsIn(value)) if (own.has(def.name)) found.add(def);
         for (const def of found) declared.push({ def, where, pkg: idOf(pkg) });
         for (const entry of named)
-          if (![...found].some(def => def.name === entry.name))
+          if (entry.name !== undefined && ![...found].some(def => def.name === entry.name))
             gaps.push({
               id: `${idOf(pkg)}:${entry.path ?? entry.name}`,
               where,
@@ -792,7 +828,10 @@ export const check: Check = {
 async function main(argv: readonly string[]): Promise<never> {
   const write = argv.includes('--write');
   const list = argv.includes('--list');
-  const rest = argv.filter(arg => arg !== '--write' && arg !== '--list');
+  const deleted = argv.flatMap((arg, at) => (argv[at - 1] === '--deleted' ? [arg] : []));
+  const rest = argv.filter(
+    (arg, at) => arg !== '--write' && arg !== '--list' && arg !== '--deleted' && argv[at - 1] !== '--deleted',
+  );
   if (!write && !list) return runMain(check, rest);
   const root = rest.includes('--root')
     ? (rest[rest.indexOf('--root') + 1] as string)
@@ -808,7 +847,14 @@ async function main(argv: readonly string[]): Promise<never> {
     process.exit(0);
   }
   // With no base record yet (the change that introduces the file) the committed record is what the change starts from.
-  const { refusals, rows } = judge({ ...loaded, record, base: base ?? record });
+  const marked: Row[] = deleted.map(entry => {
+    const at = entry.indexOf('=');
+    const reason = at < 0 ? '' : entry.slice(at + 1).trim();
+    if (reason === '') throw new Error(`--deleted takes <id>=<reason>, and the reason is not empty: "${entry}"`);
+    return { id: entry.slice(0, at), kind: DELETED, format: 0, statements: 0, hash: '-', covered: reason };
+  });
+  const withDeleted = [...record.filter(row => !marked.some(other => other.id === row.id)), ...marked];
+  const { refusals, rows } = judge({ ...loaded, record: withDeleted, base: base ?? record });
   // The writer refuses a change the check would refuse (rule 2); a stale or missing row is what it is here to write.
   if (refusals.length > 0) {
     for (const finding of refusals) console.error(`❌ ${finding.check} · ${finding.where}: ${finding.message}`);

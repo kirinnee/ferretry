@@ -135,3 +135,18 @@ Way forward only: old data read by new code. Nothing checks that an old release 
 support that. The two sqlite files the Tail host keeps (`tails.sqlite`, `launches.sqlite`) are declared in the check itself because
 no `defineState` names them; they have no `format`, so only appending (columns included, as the host opens them) is covered.
 A step upgrades from `format - 1` only: a record at format 1 and code at 3 is refused (`too_old`), unless the def says `{ none }`.
+
+**A store cannot leave the record by vanishing from the code.** A row the base recorded whose store no def declares now (a `sqlite`
+def turned into a `sqlite-cache`, whose opener WIPES the file on a format change; a path or package that moved; a def the scan can
+no longer name) is red until the record says it was deleted and why:
+`bun scripts/validate/store-schemas.ts --write --deleted '<id>=<reason>'` (a `deleted` row stays in the record). A `defineState`
+whose name is not a literal or a same-file constant is itself a recorded gap (`<package>:unnamed@<file>#<n>`); the sealed-document
+factory in the Vault is one, and holds only `secret` files.
+The same hash with the format moved is judged like any other change: a sqlite file needs `upgrade: { from, add }`, a document its
+`upgrade`; `{ none }` on a sqlite file is refused.
+
+**Declared limits.** (1) A base commit that holds no record (a pull request into a branch before this file existed, or the
+`check-base.sh` ANCHOR fallback) compares nothing: only rule 1 runs there. (2) The probe file is empty, so a `UNIQUE` index added
+over rows that already hold duplicates passes the check and fails on the owner's file; a new `UNIQUE` index needs a reviewer's
+eye. (3) The `earlier` check proves the rebuild's SQL runs and leaves the same tables, columns, CHECKs and indexes as a fresh file;
+it does not copy rows, which is what the test the row requires is for.
