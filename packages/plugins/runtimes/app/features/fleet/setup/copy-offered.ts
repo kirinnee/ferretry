@@ -8,4 +8,4 @@
 export const COPY_OFFERED: boolean = false;
 
 /** What stands in its place until then. */
-export const COPY_LATER = 'Copying a setup from another computer comes later. Sign in here.';
+export const COPY_LATER = 'Copying a setup from another computer comes later. Sign in on this computer instead.';

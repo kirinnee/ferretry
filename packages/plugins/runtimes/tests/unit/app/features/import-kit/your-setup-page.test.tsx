@@ -175,9 +175,12 @@ describe('when the page is shown', () => {
     expect(
       withRuntimes.root.querySelector('[data-your-setup]')?.firstElementChild?.hasAttribute('data-your-setup-copy'),
     ).toBe(true);
-    const empty = await open(routes(scanOf({ claude: CLAUDE_FULL })), { reaches: [reachOf('desk-pc', false)] });
+    const empty = await open(routes(scanOf({ claude: CLAUDE_FULL })), {
+      reaches: [reachOf('desk-pc', false)],
+      offerCopy: true,
+    });
     expect(empty.root.querySelector('[data-your-setup-copy]')).toBeNull();
-    const alone = await open(routes(scanOf({ claude: CLAUDE_FULL })));
+    const alone = await open(routes(scanOf({ claude: CLAUDE_FULL })), { offerCopy: true });
     expect(alone.root.querySelector('[data-your-setup-copy]')).toBeNull();
   });
 
@@ -186,10 +189,18 @@ describe('when the page is shown', () => {
     expect(root.querySelector('[data-your-setup-copy]')).toBeNull();
     expect(root.textContent).not.toContain('Copy from');
     expect(root.querySelector('[data-your-setup-copy-later]')?.textContent).toBe(
-      'Copying a setup from another computer comes later. Sign in here.',
+      'Copying a setup from another computer comes later. Sign in on this computer instead.',
     );
     const alone = await open(routes(scanOf({ claude: CLAUDE_FULL })));
     expect(alone.root.querySelector('[data-your-setup-copy-later]')).toBeNull();
+  });
+
+  it('passes itself over when another machine has runtimes but nothing was found and no copy is offered', async () => {
+    const { harness, root } = await open(routes(scanOf({ claude: { instructions: undefined, settings: undefined } })), {
+      reaches: [reachOf('desk-pc', true)],
+    });
+    expect(harness.decision).toBe('passed-over');
+    expect(root.querySelector('[data-your-setup]')).toBeNull();
   });
 
   it('is shown for a machine to copy from even when the scan found nothing', async () => {

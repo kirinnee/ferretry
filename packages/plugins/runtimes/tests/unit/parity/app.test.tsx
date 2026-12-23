@@ -752,7 +752,9 @@ describe('the machine-setup views the half builds (the first run’s steps and E
       r => r.querySelector('[data-copy-settings]') !== null,
       'the Export & copy tab drew its Copy part',
     );
-    expect(text(root, '[data-copy-later]')).toBe('Copying a setup from another computer comes later. Sign in here.');
+    expect(text(root, '[data-copy-later]')).toBe(
+      'Copying a setup from another computer comes later. Sign in on this computer instead.',
+    );
     expect(root.querySelector('[data-copy-source]')).toBeNull();
     expect(root.querySelector('[data-copy-settings] button')).toBeNull();
   });

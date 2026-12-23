@@ -1056,7 +1056,7 @@ with a degraded banner when a board, the reports or the sweep could not be read.
 Because the files are the settings, moving settings between machines is moving files — minus secrets, which
 no file holds and no route returns.
 
-- **Not offered at the moment (2026-12-23):** the app shows "Copying a setup from another computer comes later. Sign in here."
+- **Not offered at the moment (2026-12-23):** the app shows "Copying a setup from another computer comes later. Sign in on this computer instead."
   in both places, because a copy is refused for every setup (`copy-offered.ts`, `COPY_OFFERED`). What follows describes
   the flow as it returns.
 - **Copy settings from another machine** (Settings › a machine › Runtimes › Export & copy, and New machine setup's

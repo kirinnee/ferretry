@@ -8,7 +8,8 @@
  *   - Nothing is written on a pick. Next runs the imports through the ordinary change path (`step.commit`, rule 8), once per
  *     tool (a tool already brought in is not sent again when a later tool's import is retried).
  *   - "Copy from <machine>" is the first row, only when a paired machine has runtimes; the copy is its own reviewed change.
- *     While no copy is offered (`copy-offered.ts`) one line stands there instead.
+ *     While no copy is offered (`copy-offered.ts`) one line stands there instead, and another machine alone is no reason to
+ *     show the page.
  */
 import { ChoiceList, type ChoiceListOption, daemonOfClient, type DaemonReach, useEveryDaemon } from '@ferretry/app';
 import { useBusyAction } from '@ferretry/app/ui';
@@ -183,11 +184,11 @@ export function YourSetup({ client, machineName, hasSetup, step, reaches, offerC
   useEffect(() => {
     if (decided.current || step === undefined || reading || copySources === null) return;
     decided.current = true;
-    if (read.kind === 'ready' && asked.length === 0 && copySources.length === 0) {
+    if (read.kind === 'ready' && asked.length === 0 && (!offerCopy || copySources.length === 0)) {
       setPassedOver(true);
       step.notNeeded();
     } else step.ready();
-  }, [reading, read.kind, asked.length, copySources, step]);
+  }, [reading, read.kind, asked.length, copySources, offerCopy, step]);
 
   // Next runs the imports (rule 8). Registered again whenever a pick changes; Back and Later never run it.
   useEffect(() => {
