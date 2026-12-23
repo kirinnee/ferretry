@@ -182,7 +182,7 @@ export interface AsksApiV2 {
     revision: number,
     input: CloseInput,
     meta: RequestMeta,
-  ): Promise<{ readonly consumed: boolean }>;
+  ): Promise<{ readonly consumed: boolean; readonly landed?: boolean }>;
   /** Snooze until a future instant; `until: null` brings it back. The owner's, or a lead's over its sub-ferret's ask. */
   snooze(ref: AskRef, input: SnoozeInput, meta: RequestMeta): Promise<void>;
   /** One page of summary rows. `key` finds the ask a raise key made. */
