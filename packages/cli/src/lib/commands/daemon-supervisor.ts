@@ -63,9 +63,37 @@ export async function readSupervisor(ctx: ShellContext): Promise<SupervisorRead>
       resetInventory: { count: async () => undefined },
       turns: { midTurn: async () => 0 },
     });
-    return await built.controller.supervision();
+    return await heldByAnotherUnit(ctx, await built.controller.supervision());
   } catch (error) {
     return { kind: 'failed', why: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
+ * The controller judges only the unit THIS fy installed (`fyd.service`), so a daemon held by a hand-written unit of this
+ * same home reads as an orphan, or, where no `fyd.service` is installed, as "not managed by a service manager". Before
+ * saying either, while a daemon answers, ask the one finder `daemon restart` already uses which user unit really
+ * holds the answering daemon (read-only: its pid, its cgroup, one `systemctl --user show`, and only a unit that pins no
+ * other `FY_HOME`). A named unit is the supervisor: the report, `liveness` and `reachability` then speak of
+ * that unit (running, alive, serving), so no line contradicts another and the orphan words and restart advice do not apply.
+ * A `fyd.service` that really runs the daemon is never second-guessed: the finder is not asked. Every miss (a unit of another home, no unit, a finder that cannot read, launchd) leaves the
+ * read exactly as the controller made it, so a real orphan is still called one.
+ */
+async function heldByAnotherUnit(ctx: ShellContext, read: DaemonSupervision): Promise<SupervisorRead> {
+  if (read.kind !== 'read' || read.pid === undefined) return read;
+  const { manager } = read.report;
+  // An orphan of systemd, or a host with no systemd unit of ours at all (direct); never launchd, never a healthy fyd.service.
+  if (!(manager === 'direct' || (manager === 'systemd' && read.orphan))) return read;
+  try {
+    const found = await ctx.world.runningUnit?.();
+    if (found === undefined) return read;
+    return {
+      ...read,
+      orphan: false,
+      report: { manager: 'systemd', state: 'running', pid: read.pid, detail: found.unit },
+    };
+  } catch {
+    return read;
   }
 }
 

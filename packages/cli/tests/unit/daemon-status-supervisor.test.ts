@@ -106,7 +106,9 @@ async function status(scene: Scene, ...flags: string[]) {
         : { state: 'up', baseUrl: 'http://127.0.0.1:7431', health: { protocol: PROTOCOL, version: '5.0.0' } },
   });
   const held = scene.held;
+  let asked = 0;
   const runningUnit = async () => {
+    asked += 1;
     if (held === 'throws') throw new Error('systemctl vanished');
     if (held === undefined) return undefined;
     const pid = scene.serving ?? 0;
@@ -133,6 +135,8 @@ async function status(scene: Scene, ...flags: string[]) {
     out,
     err: made.io.stderr(),
     ran,
+    /** How many times status asked the running-unit finder. */
+    asked: () => asked,
     json: flags.includes('--json') ? (JSON.parse(out) as Record<string, unknown>) : undefined,
   };
 }
@@ -213,6 +217,70 @@ describe('fy daemon status: what supervises the daemon (Linux, systemd)', () => 
     it('a unit whose main process is another pid: today’s words', async () => {
       const result = await status({ ...base, held: { unit: 'fy5.service', mainPid: 9999 } });
       expect(result.out).toContain('OUTSIDE systemd');
+    });
+
+    it('no line contradicts another: liveness, reachability and --json all follow the real unit', async () => {
+      const held = { unit: 'fy5.service' };
+      for (const unit of ['inactive', 'failed', 'not-found'] as const) {
+        const result = await status({ installed: true, unit, serving: 4321, held });
+        expect(result.out).toContain('Liveness: alive');
+        expect(result.out).toContain('not reported in 5.0: tunnel, firewall');
+        const { json } = await status({ installed: true, unit, serving: 4321, held }, '--json');
+        expect(json).toMatchObject({ reachability: 'serving', orphan: false, liveness: 'alive' });
+        expect(json).toMatchObject({ supervisor: { state: 'running', detail: 'fy5.service' } });
+      }
+    });
+
+    it('with no fyd.service at all: the unit is named, not "not managed by a service manager"', async () => {
+      const held = { unit: 'fy5.service' };
+      const result = await status({ installed: false, serving: 4321, held });
+      expect(result.out).toContain('  systemd: running (fy5.service)');
+      expect(result.out).not.toContain('not managed by a service manager');
+      expect(result.out).toContain('Liveness: alive');
+      expect(result.err).toBe('');
+      const { json } = await status({ installed: false, serving: 4321, held }, '--json');
+      expect(json).toMatchObject({
+        orphan: false,
+        reachability: 'serving',
+        liveness: 'alive',
+        supervisor: { manager: 'systemd', state: 'running', pid: 4321, detail: 'fy5.service' },
+      });
+    });
+
+    it('with no fyd.service and a unit of another home or none: today’s words', async () => {
+      for (const held of [
+        { unit: 'other.service', pinnedHome: '/fake/user/elsewhere' },
+        'throws',
+        undefined,
+      ] as const) {
+        const result = await status({ installed: false, serving: 4321, held });
+        expect(result.out).toContain('  not managed by a service manager');
+        expect(result.out).not.toContain('OUTSIDE');
+        expect(result.err).toBe('');
+      }
+    });
+
+    it('nothing answering: the finder is not asked and the words are today’s', async () => {
+      const result = await status({ installed: false, held: { unit: 'fy5.service' } });
+      expect(result.asked()).toBe(0);
+      expect(result.code).toBe(1);
+    });
+
+    it('fyd.service of this home running the daemon: today’s output to the byte, the finder never asked', async () => {
+      const plain = await status({ installed: true, unit: 'active', unitPid: 4321, serving: 4321 });
+      const withUnit = await status({
+        installed: true,
+        unit: 'active',
+        unitPid: 4321,
+        serving: 4321,
+        held: { unit: 'fy5.service' },
+      });
+      expect(withUnit.asked()).toBe(0);
+      expect(withUnit.out).toBe(plain.out);
+      expect(withUnit.err).toBe(plain.err);
+      const json = (held?: { unit: string }) =>
+        status({ installed: true, unit: 'active', unitPid: 4321, serving: 4321, held }, '--json').then(r => r.out);
+      expect(await json({ unit: 'fy5.service' })).toBe(await json());
     });
 
     it('a finder that cannot read, or no unit at all: today’s words', async () => {
