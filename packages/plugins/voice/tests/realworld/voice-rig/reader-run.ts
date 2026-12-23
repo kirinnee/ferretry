@@ -74,6 +74,8 @@ export function selfCheck(): void {
 export async function main(): Promise<void> {
   if (process.argv.includes('--self-check')) return selfCheck();
   const tries = Number(process.env.FY_VOICE_RIG_TRIES ?? '10');
+  /** `FY_VOICE_RIG_CPU=4`: the page's processor slowed 4 times, as a mid-range Android phone's is (the browser's own throttle). */
+  const cpuSlowdown = process.env.FY_VOICE_RIG_CPU === undefined ? undefined : Number(process.env.FY_VOICE_RIG_CPU);
   const out =
     process.env.FY_VOICE_RIG_OUT ?? `${tmpdir()}/voice-rig-reader/${new Date().toISOString().replaceAll(':', '-')}`;
   await mkdir(out, { recursive: true });
@@ -120,6 +122,7 @@ export async function main(): Promise<void> {
               wavPath: await writeMic(work, wav),
               seconds: 13,
               reader,
+              ...(cpuSlowdown === undefined ? {} : { cpuSlowdown }),
               ...(row.hold === undefined ? {} : { hold: row.hold }),
               onMicOpen: () => undefined,
               onConsole: text => {

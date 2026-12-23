@@ -365,6 +365,8 @@ export async function runPage(options: {
   readonly reader?: 'script' | 'worklet';
   /** Hold the page's main thread `ms` long, every `everyMs`, from the first unit it sends (a busy page). */
   readonly hold?: { readonly ms: number; readonly everyMs: number };
+  /** The page's processor slowed this many times (a phone's, by the browser's own throttle); unset = not slowed. */
+  readonly cpuSlowdown?: number;
   /** Told every console line the page writes. */
   readonly onConsole?: (text: string) => void;
 }): Promise<RigLog> {
@@ -388,6 +390,10 @@ export async function runPage(options: {
   });
   try {
     const tab = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+    if (options.cpuSlowdown !== undefined) {
+      const session = await tab.context().newCDPSession(tab);
+      await session.send('Emulation.setCPUThrottlingRate', { rate: options.cpuSlowdown });
+    }
     tab.on('console', message => options.onConsole?.(message.text()));
     tab.on('pageerror', error => options.onConsole?.(`pageerror: ${error.message}`));
     tab.on('websocket', socket => {
