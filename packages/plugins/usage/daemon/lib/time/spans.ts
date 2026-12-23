@@ -234,8 +234,16 @@ export const newestOf = (spans: readonly Span[]) => ({ length: spans.length, bef
 
 /**
  * The same lane folded again, when its spans are those it was folded from except that the newest one grew (`now`: how many there
- * are, the one before the newest, and the newest): its rounds are
- * replayed ({@link replayEnd}) instead of folding every span. `undefined` when that is not provably the same fold (fold again).
+ * are, the one before the newest, and the newest). `undefined` when that is not provably the same: then fold every span again.
+ *
+ * WHY THE BYTES ARE THE SAME. A round joins neighbours cheapest first (sort every pair by its key, take pairs from the front, skip
+ * one that touches a pair already taken). Only ONE pair holds the newest span, so when that span grows only that pair's key moves;
+ * every other key, and so every choice that does not depend on that pair, stays. The recorded round says which two pairs sat just
+ * before and after it in the sorted order: while its new key still falls between the same two, the sorted list is the same list
+ * with that one pair a little different, so the same pairs are taken in the same order and the same spans are joined. The only
+ * spans that differ are the ones that contain the newest span, and those are made again here with the same `joined` (the longer
+ * kind wins, so the kind can change: it is read again from the new widths, and the replay says no if it flips a pair between
+ * candidate and not). Anything else (a new place in the order, a flipped kind, other spans before it) is not guessed: fold again.
  */
 export function refoldLane(
   from: LaneFold,
