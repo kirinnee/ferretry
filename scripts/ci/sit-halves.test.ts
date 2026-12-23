@@ -211,12 +211,16 @@ test('the memory-heavy files are dealt 3 and 3 (never more than half of them in 
   expect(problems(piled, whole, heavy).join('\n')).toContain('memory-heavy files');
 });
 
-test('every SIT file has a row in the seconds table, and every heavy row names a SIT file', () => {
+test('every SIT file has a row in the seconds table, and every heavy row names a SIT file; each red says what to do', () => {
   expect(missingRows(whole, seconds)).toEqual([]);
-  expect(missingRows([...whole, 'packages/plugins/new/tests/sit/new.sit.test.ts'], seconds)).toEqual([
-    `${TABLE} has no row for packages/plugins/new/tests/sit/new.sit.test.ts`,
-  ]);
-  expect(problems(deal(whole, seconds, heavy), whole, [...heavy, 'packages/gone/tests/sit/gone.sit.test.ts'])).toEqual([
-    `${HEAVY_TABLE} names packages/gone/tests/sit/gone.sit.test.ts, which is not a SIT file`,
-  ]);
+  const lines = missingRows([...whole, 'packages/plugins/new/tests/sit/new.sit.test.ts'], seconds);
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toContain(`${TABLE} has no row for packages/plugins/new/tests/sit/new.sit.test.ts`);
+  expect(lines[0], 'it says what to add and how to measure').toContain('WHAT TO DO: add one line');
+  expect(lines[0]).toContain('compile.sh');
+  expect(lines[0]).toContain(HEAVY_TABLE);
+  const stale = problems(deal(whole, seconds, heavy), whole, [...heavy, 'packages/gone/tests/sit/gone.sit.test.ts']);
+  expect(stale).toHaveLength(1);
+  expect(stale[0]).toContain(`${HEAVY_TABLE} names packages/gone/tests/sit/gone.sit.test.ts, which is not a SIT file`);
+  expect(stale[0]).toContain('WHAT TO DO');
 });

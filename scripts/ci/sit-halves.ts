@@ -105,7 +105,14 @@ export const deal = (
 
 /** Every SIT file needs a row in `config/sit-seconds.tsv`: a file without one weighed the table's mean (tools-hand-over, 25 s, weighed 6 s) and was dealt as a light one. */
 export const missingRows = (whole: readonly string[], seconds: ReadonlyMap<string, number>): string[] =>
-  whole.filter(file => !seconds.has(file)).map(file => `${TABLE} has no row for ${file}`);
+  whole
+    .filter(file => !seconds.has(file))
+    .map(
+      file =>
+        `${TABLE} has no row for ${file}. WHAT TO DO: add one line "<seconds><TAB>${file}" with the seconds the file really takes, ` +
+        `from a GitHub round's SIT log (the time from this file's group line to the next one) or, until there is one, the sum of its cases from \`SIT_DRIVER=binary ./scripts/test/swept.sh bun test --config=bunfig.sit.toml ./${file}\` after \`COMPILE_TARGETS=linux-x64-baseline ./scripts/release/compile.sh\`. ` +
+        `If the file starts real Codex/Claude/daemon children (a pile of processes alive until the run ends), also name it in ${HEAVY_TABLE}.`,
+    );
 
 /** What is wrong with a deal against the whole list (empty = right): a file in no half, in two, or a half that is empty. */
 export const problems = (
@@ -126,11 +133,16 @@ export const problems = (
   for (const file of whole) if (!seen.has(file)) out.push(`${file} is in no half`);
   for (const file of seen.keys()) if (!whole.includes(file)) out.push(`${file} is dealt but is not a SIT file`);
   for (const file of heavy)
-    if (!whole.includes(file)) out.push(`${HEAVY_TABLE} names ${file}, which is not a SIT file`);
+    if (!whole.includes(file))
+      out.push(
+        `${HEAVY_TABLE} names ${file}, which is not a SIT file. WHAT TO DO: the file was renamed or deleted: rename or delete its line in ${HEAVY_TABLE} (and in ${TABLE}) too`,
+      );
   for (const half of HALVES) {
     const held = halves[half].filter(file => heavy.includes(file)).length;
     if (held > Math.ceil(heavy.length / 2))
-      out.push(`half ${half} holds ${held} of the ${heavy.length} memory-heavy files (${HEAVY_TABLE})`);
+      out.push(
+        `half ${half} holds ${held} of the ${heavy.length} memory-heavy files (${HEAVY_TABLE}); no half may hold more than ${Math.ceil(heavy.length / 2)}. WHAT TO DO: the deal in sit-halves.ts gives them out alternately, so this means the deal or the table was changed by hand: restore the deal, or fix ${HEAVY_TABLE}. A 4 GB runner was killed with all of them in one process`,
+      );
   }
   return out;
 };
