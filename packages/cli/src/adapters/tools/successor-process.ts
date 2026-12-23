@@ -102,13 +102,13 @@ export function startSuccessor({ command, rest, environment }: SuccessorOptions)
   })();
   return {
     write: line => {
-      try {
-        // Either may be a promise under backpressure, and a rejection (the child ended mid-line) must not end this process.
-        void Promise.resolve(child.stdin.write(`${line}\n`)).catch(() => undefined);
-        void Promise.resolve(child.stdin.flush()).catch(() => undefined);
-      } catch {
-        // it already ended: its end is reported through `exited`, and what it held is answered then
-      }
+      // A throw, or a promise that rejects under backpressure (the child ended mid-line), must not end this process: the
+      // child's end is reported through `exited`, and what it held is answered then.
+      const send = async (): Promise<void> => {
+        // Both are asked now, in this order; either may be a promise, and both are waited for so neither rejects unheard.
+        await Promise.all([child.stdin.write(`${line}\n`), child.stdin.flush()]);
+      };
+      void send().catch(() => undefined);
     },
     closeInput: () => {
       void Promise.resolve(child.stdin.end()).catch(() => undefined);
