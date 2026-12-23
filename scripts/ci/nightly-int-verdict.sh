@@ -70,17 +70,20 @@ emit_output() {
 # What a run's integration part is, from GitHub: the integration set is a matrix of `Integration Shards (<part>)` jobs and one judge
 # job named `${job_name}` that needs them. Prints `success` when the judge ended green, `active` while any of it is not over (a shard
 # going, the judge not listed or not started yet), the conclusion of the first part or judge that ended NOT green (a shard that failed
-# or timed out is red at once, even while the judge still runs; so is a nightly `Performance Tests` job that did not end green, which a green judge
-# does not cover), and `none` when the run has none of these jobs (never reached them,
+# or timed out is red at once, even while the judge still runs; so is a nightly `Performance Tests (<part>)` job (the perf tier is a matrix of parts, int-after.yaml `perf`)
+# that did not end green, which a green judge does not cover; a part ABSENT from the list - fewer `Performance Tests (i/n)` jobs than the n in their names - prints `perf-incomplete`), and `none` when the run has none of these jobs (never reached them,
 # or the gate skipped them: a skipped judge also prints `skipped`).
 int_state() {
   gh api "repos/${GITHUB_REPOSITORY:-}/actions/runs/$1/jobs" --jq "
     ([.jobs[] | select(.name == \"${job_name}\") | (.conclusion // \"active\")] | first) as \$judge
     | [.jobs[] | select(.name | startswith(\"Integration Shards\")) | (.conclusion // \"active\")] as \$shards
     | ([\$shards[] | select(. != \"active\" and . != \"success\")] | first) as \$bad
-    | ([.jobs[] | select(.name == \"Performance Tests\") | (.conclusion // \"active\")] | first) as \$perf
+    | ([.jobs[] | select(.name | startswith(\"Performance Tests\"))] | map(.name)) as \$perfnames
+    | ([\$perfnames[] | capture(\"\\\\([0-9]+/(?<n>[0-9]+)\\\\)\")? | .n | tonumber] | max // 0) as \$perfwant
+    | ([.jobs[] | select(.name | startswith(\"Performance Tests\")) | (.conclusion // \"active\")] | map(select(. != \"success\" and . != \"skipped\")) | first) as \$perf
     | if \$bad != null then \$bad
-      elif \$judge == \"success\" and \$perf != null and \$perf != \"success\" and \$perf != \"skipped\" then \$perf
+      elif \$judge == \"success\" and \$perf != null then \$perf
+      elif \$judge == \"success\" and (\$perfnames | length) < \$perfwant then \"perf-incomplete\"
       elif \$judge != null and \$judge != \"active\" then \$judge
       elif \$judge == null and (\$shards | length) == 0 then \"none\"
       else \"active\" end"
@@ -289,7 +292,7 @@ verdict() {
   if [[ -n ${perf_result} && ${perf_result} != "success" && ${perf_result} != "skipped" ]]; then
     red=1
     echo "❌ performance tests: ${perf_result}" >&2
-    echo "Performance tests: **${perf_result}** (the \`perf-results\` artifact of ${run_url}).  " >>"${report}"
+    echo "Performance tests: **${perf_result}** (the \`perf-results-<part>\` artifacts of ${run_url}, one per part).  " >>"${report}"
   fi
   # The FULL COUNTS (int-after.yaml's `full-counts` job: the tests that run FY_TEST_FULL=1 versions, config/full-tests.txt) are judged the same way.
   local full_result="${FY_NIGHTLY_FULL_RESULT:-}"

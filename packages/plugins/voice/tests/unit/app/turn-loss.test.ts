@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import {
   RESTART_SENTENCE,
+  DROPPED_SENTENCE,
   lostATurn,
+  lostSentence,
   reconnectDelayMs,
   reconnectFailedSentence,
   shouldReconnect,
@@ -32,7 +34,15 @@ describe('turn-loss', () => {
     expect(lostATurn({ code: 1006, sentence: 'The machine is busy.' }, true)).toBe(false);
     expect(lostATurn({ code: 1000 }, true)).toBe(false);
     expect(lostATurn({ code: 4403 }, true)).toBe(false);
-    expect(lostATurn({ code: 4408 }, true)).toBe(false);
+    // A silent page (4408) and audio faster than real time (1008) lose the open turn too, and say so in their own words.
+    expect(lostATurn({ code: 4408 }, true)).toBe(true);
+    expect(lostATurn({ code: 1008 }, true)).toBe(true);
+    expect(lostATurn({ code: 1008, sentence: 'x' }, true)).toBe(true);
+    expect(lostATurn({ code: 4429 }, true)).toBe(false);
+    expect(lostATurn({ code: 4450 }, true)).toBe(false);
+    expect(lostSentence(4408)).toBe(DROPPED_SENTENCE);
+    expect(lostSentence(1008)).toBe(DROPPED_SENTENCE);
+    expect(lostSentence(1006)).toBe(RESTART_SENTENCE);
   });
 
   test('the restart note follows the text only when a turn was lost', () => {
