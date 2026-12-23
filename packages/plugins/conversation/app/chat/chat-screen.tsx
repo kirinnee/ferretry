@@ -21,7 +21,7 @@
  */
 
 import { isCarrierOutage, useChatScrollSlot, useDaemonControls, useDeviceSync, useOptionalRouter } from '@ferretry/app';
-import { StaleMark, useLayoutMode } from '@ferretry/app/ui';
+import { cn, StaleMark, useLayoutMode } from '@ferretry/app/ui';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import type { PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -381,7 +381,11 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
 
   return (
     <ConversationBodyContext.Provider value={log.bodies}>
-      <div className="h-full min-h-0 w-full" data-daemon={daemonId} data-session={ferretId}>
+      <div
+        className={cn('min-h-0 w-full', ask === undefined && 'h-full')}
+        data-daemon={daemonId}
+        data-session={ferretId}
+      >
         {/* These live regions outlive every loading/error/content swap. */}
         <p aria-live="polite" className="sr-only" data-session-state={chatState} role="status">
           {CHAT_STATE_MESSAGE[chatState]}

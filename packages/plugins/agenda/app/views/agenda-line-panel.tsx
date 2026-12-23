@@ -65,7 +65,7 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
       className="fy-agenda-line"
       data-agenda-line=""
       onNavigate={to => navigate(to)}
-      to={links.ask(daemon, ferret, waiting?.first ?? rows[0]?.id ?? '')}
+      to={links.askInChat(daemon, ferret, waiting?.first ?? rows[0]?.id ?? '')}
     >
       Agenda ·{' '}
       {waiting === undefined ? `${open} open` : `${waiting.count} ${waiting.count === 1 ? 'needs' : 'need'} you`}

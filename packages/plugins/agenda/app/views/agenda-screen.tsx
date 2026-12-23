@@ -60,7 +60,7 @@ export function createAgendaScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) 
             runtime={runtime}
           />
         ) : (
-          <AskPage ask={asked} onBack={back} runtime={runtime} />
+          <AskPage ask={asked} key={asked} onBack={back} runtime={runtime} />
         )}
       </AgendaClientContext.Provider>
     );
