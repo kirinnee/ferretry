@@ -39,6 +39,11 @@ import {
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
+if (params.get('look') === 'paint') {
+  document.documentElement.dataset.style = 'paint';
+  document.documentElement.dataset.palette = 'watercolour';
+  document.documentElement.dataset.mode = (params.get('theme') ?? '').endsWith('dark') ? 'dark' : 'light';
+}
 const stage = params.get('stage') ?? 'flow';
 const view = params.get('view');
 if (view === 'card' || view === 'list') explorerViewPreference.write(view);
