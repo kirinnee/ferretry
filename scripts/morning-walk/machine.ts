@@ -1428,6 +1428,47 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
       },
     );
 
+  // ── S26: the four ways a ferret ends itself (brent's ending.sh), ONE fresh ferret each ─────────────────────────────────────
+  if (wanted('S26'))
+    await rig.step(
+      'S26',
+      `HOW A FERRET ENDS: done alone, stop children then done, help, two helpers then done (${STANDIN})`,
+      async api => {
+        const script = join(import.meta.dir, 'ending.sh');
+        const out = join(rig.work, 'ending');
+        mkdirSync(out, { recursive: true });
+        for (const sc of ['a', 'b', 'c', 'd']) {
+          const id = await rig.startFerret(m, { name: `End ${sc}`, brief: 'Wait for instructions.' });
+          api.check(await waitReady(rig, m, id), `ferret ${id} (ending ${sc}) is up`);
+          await sleep(6000);
+          const before = (await rig.ferrets(m)).find(f => f.id === id)?.state ?? '?';
+          await rig.sayAs(
+            m,
+            id,
+            `RUN: sh -c 'sh ${script} ${out} ${sc} claude-default > ${out}/end-${sc}.run 2>&1 \&'`,
+          );
+          const fin = await rig.waitFor(
+            `ending ${sc} to finish`,
+            () => existsSync(join(out, `end-${sc}.finished`)),
+            150_000,
+            2000,
+          );
+          await sleep(20_000);
+          const after = (await rig.ferrets(m)).find(f => f.id === id);
+          const kids = (await rig.ferrets(m)).filter(f => f.parent === id).map(f => `${f.id}/${f.state}`);
+          const text = existsSync(join(out, `end-${sc}.txt`))
+            ? readFileSync(join(out, `end-${sc}.txt`), 'utf8')
+            : 'no output';
+          for (const l of text.split('\n')) if (l.trim() !== '') rig.log(`ENDING ${sc}: ${l.slice(0, 230)}`);
+          api.check(fin, `ending ${sc}: the script ran to its end`);
+          api.seen(
+            `ending ${sc}: ferret state before ${before}, 20 s after the last command: ${after?.state ?? 'gone from the live list'}; helpers: ${kids.join(', ') || 'none'}`,
+          );
+          api.seen(`ending ${sc}: ${flat(text).slice(0, 330)}`);
+        }
+      },
+    );
+
   // ── S19 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
   if (wanted('S19'))
     await rig.step(
