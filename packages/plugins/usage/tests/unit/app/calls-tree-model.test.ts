@@ -18,6 +18,8 @@ import {
   notTold,
   numbersLine,
   programMatch,
+  packTreeMissing,
+  packTreeSummary,
   programTable,
   toggleKind,
   type TreeFilter,
@@ -651,6 +653,59 @@ describe('"other programs" has a measured time, only "too quick to see" has none
       sharePct: '–',
       ownFrac: 0,
     });
+  });
+});
+
+describe('the command tree over a pack', () => {
+  it('says what it holds in the closed line without reading it, and says what is missing in one line only when something is', () => {
+    expect(packTreeSummary(6)).toBe('What ran inside the commands of 6 ferrets');
+    expect(packTreeSummary(1)).toBe('What ran inside the commands of 1 ferret');
+    const whole = { total: 6, shown: 6, read: 6, partial: 0, unread: 0, unreadable: 0, noReadings: 0 };
+    expect(packTreeMissing(whole)).toBeUndefined();
+    expect(packTreeMissing({ ...whole, read: 4, partial: 1, unread: 1 })).toBe('Read so far: 4 of 6 ferrets.');
+    expect(packTreeMissing({ ...whole, read: 4, noReadings: 2 })).toBe('2 ferrets have no readings.');
+    expect(packTreeMissing({ ...whole, noReadings: 1 })).toBe('1 ferret has no readings.');
+    expect(packTreeMissing({ ...whole, read: 5, unreadable: 1 })).toBe('1 ferret could not be read.');
+    expect(packTreeMissing({ ...whole, total: 55, shown: 40, read: 40 })).toBe('Showing 40 of 55 ferrets.');
+  });
+
+  // a pack has far more than 40 stacks: a program whose stack was folded into "other" still has its time alone, which is never cut
+  const folded = treeOf(
+    group([node(['bash'], { selfMs: 1_000, seenMs: 10_000, cpuMs: 100 })], {
+      alone: [
+        { word: 'nix', ms: 6_000 },
+        { word: 'bash', ms: 1_000 },
+        { word: 'git', ms: 3_000 },
+      ],
+      cpuMs: 100,
+    }),
+  );
+
+  it('by program, by time: a program with time alone and no stack of its own still has its row, with a dash for what is not known', () => {
+    const rows = programTable(folded, 'time', new Set());
+    expect(ids(rows).slice(0, 3)).toEqual(['word:nix', 'word:git', 'word:bash']);
+    expect(row(rows, 'word:nix')).toMatchObject({ cpu: '–', memory: '–', runs: '–', sharePct: '60%', ownFrac: 0.6 });
+    expect(nbsp(row(rows, 'word:nix').own)).toBe('6 s');
+    expect(row(rows, 'word:bash').runs).toBe('1'); // one with a stack of its own keeps all its numbers
+    expect(
+      rows
+        .filter(each => each.kind === 'program')
+        .reduce((total, each) => total + Number.parseInt(each.sharePct, 10), 0),
+    ).toBe(100);
+    const opened = programTable(folded, 'time', open('word:nix'));
+    expect(row(opened, 'word:nix|build')).toMatchObject({ cpu: '–', runs: '–', sharePct: '60%' });
+  });
+
+  it('by processor: the program with no stack has no share and no bar, never 0%', () => {
+    const rows = programTable(folded, 'cpu', open('word:nix'));
+    expect(row(rows, 'word:nix')).toMatchObject({ sharePct: '–', ownFrac: 0, cpu: '–' });
+    expect(row(rows, 'word:nix|build')).toMatchObject({ sharePct: '–', ownFrac: 0 });
+    expect(row(rows, 'word:bash').sharePct).not.toBe('–');
+  });
+
+  it('a program typed finds the one that has no stack as well', () => {
+    const rows = programTable(folded, 'time', new Set(), false, programMatch(filter({ program: 'nix' })));
+    expect(ids(rows)).toEqual(['word:nix']);
   });
 });
 

@@ -189,6 +189,14 @@ caller's reach is checked before the call meter is asked**: the meter's port doe
   ITSELF, and "itself" (the time with nothing running under it). A program's time with nothing under it is never more than the run's own time (`alone`, built in `daemon/lib/time/calls-tree.ts`), so
   three `tsc` side by side in a 5-minute run say at most 5 minutes (a limit, not exact: three side by side for only the last 2 minutes still say 5); two different programs side by side each keep their minutes. Runs with no tree, no known end or left out
   are counted (`unmeasured`, `noEnd`, `leftOut`), never added to a number. Work done outside the ferret (nix, docker, ssh, aws) is not measured, and the page says so.
+- **The command tree over a pack** (`GET /v1/ferrets/:ferretId/time/pack/calls`, contract `usage/contract/time-pack-calls.ts`, the "Command tree" section of the pack page, closed
+  and unread until opened): the same tree added up over a lead and everything under it, with the pack's own reach and limits (40 ferrets, one budget, the lead first).
+  It is ONE exact sum: each ferret is folded into a sum that is never cut (`foldTree`), the sums are merged (`mergeTrees`, a new sum, in any order) and only then is it cut to
+  40 stacks a kind (`finishTree`): a tree that was already cut is never merged. A finished ferret's sum is kept in memory (4 MB, least used out) when it was read to its end,
+  it stopped over a minute ago and the meter ANSWERED (with rows, or with none for it: then only the meter is asked again on the next read, and a ferret the meter now has rows
+  for is read again); a meter that failed is not an answer and keeps nothing. A daemon with no meter answers at once with the reason and reads no transcript. What the pack's
+  limits left out is counted (`ferrets`: read, partial, unread, unreadable, no readings) and said over the tree, never guessed. By program, a program's time alone comes from
+  `alone`, which is never cut, so a program whose stack was folded into "other" still has its row with its time (its processor, memory and runs are dashes). No new stored data.
 - **Typical (median) time** comes from fixed buckets, each 1.2 times as wide as the one below, answered by the bucket's middle: the
   error is under 10% (9.1% at most), and never above the slowest.
 - **CPU and memory** come from the call meter (`docs/call-meter.md`), joined by (ferret, transcript file, byte offset), and mean
