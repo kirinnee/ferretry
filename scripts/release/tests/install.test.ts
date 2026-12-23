@@ -39,6 +39,7 @@ const REAL_TOOLS = [
   'cat',
   'id',
   'head',
+  'tail',
   'sleep',
   'chmod',
   'sha256sum',
@@ -158,7 +159,8 @@ const run = async (spec: Case = {}): Promise<Outcome> => {
   const ttyFile = join(root, 'tty');
   if (spec.answers !== undefined) writeFileSync(ttyFile, spec.answers);
   const command = spec.realPty
-    ? [Bun.which('script') ?? 'script', '-qec', `${shell} ${SCRIPT}`, '/dev/null']
+    ? // The script comes through a pipe and the answers through the pty, as in `curl … | sh` typed at a terminal.
+      [Bun.which('script') ?? 'script', '-qec', `${Bun.which('cat') ?? 'cat'} ${SCRIPT} | ${shell}`, '/dev/null']
     : spec.stdoutIsTerminal
       ? // `script` gives the child a pseudo-terminal for stdout; used only by the case that needs one.
         [Bun.which('script') ?? 'script', '-qec', `${shell} ${SCRIPT}`, '/dev/null']
@@ -682,6 +684,7 @@ describe('install.sh installs a missing tmux and git after one question', () => 
       realPty: true,
       answers: 'y\n',
     });
+    expect(result.code).toBe(0);
     expect(result.out).toContain('Install git and tmux now?');
     expect(result.calls).toContain('apt-get install -y git tmux');
   });
@@ -884,5 +887,124 @@ describe('install.sh does nothing on a cut stream, installing or not', () => {
     expect(result.code).toBe(0);
     expect(result.calls.indexOf('apt-get install -y git tmux')).toBeGreaterThanOrEqual(0);
     expect(readFileSync(join(result.home, '.zshrc'), 'utf8')).toContain('export PATH=');
+  });
+});
+
+describe('install.sh PATH line, review round 1', () => {
+  const rcOf = (result: Outcome, name: string): string => readFileSync(join(result.home, name), 'utf8');
+  const OH_MY_ZSH = [
+    '# If you come from bash you might have to change your $PATH.',
+    '# export PATH=$HOME/bin:$HOME/.local/bin:/usr/local/bin:$PATH',
+    'export ZSH="$HOME/.oh-my-zsh"',
+    '',
+  ].join('\n');
+
+  test('a commented-out PATH line is not "already there": the question is asked and the line is added', async () => {
+    const result = await run({ answers: 'y\n', homeFiles: { '.zshrc': OH_MY_ZSH } });
+    expect(result.out).toContain('Add it to ~/.zshrc now? [Y/n]');
+    expect(result.out).not.toContain('already puts it on your PATH');
+    expect(rcOf(result, '.zshrc')).toContain(`export PATH="${result.binDir}:$PATH"`);
+  });
+
+  test('only a whole PATH entry counts: ~/.local/bin-old and ~/.local/binary are not ~/.local/bin', async () => {
+    for (const other of ['export PATH="$HOME/.local/bin-old:$PATH"', 'export PATH=$HOME/.local/binary:$PATH']) {
+      const result = await run({ answers: 'y\n', homeFiles: { '.zshrc': `${other}\n` } });
+      expect(result.out).toContain('Add it to ~/.zshrc now? [Y/n]');
+    }
+    const real = await run({ answers: 'y\n', homeFiles: { '.zshrc': '  export PATH="$HOME/.local/bin:$PATH"\n' } });
+    expect(real.out).toContain('already puts it on your PATH');
+  });
+
+  test('a startup file with no final newline keeps its last line intact', async () => {
+    const result = await run({ answers: 'y\n', homeFiles: { '.zshrc': 'export EDITOR=vim' } });
+    const rc = rcOf(result, '.zshrc');
+    expect(rc.startsWith('export EDITOR=vim\nexport PATH=')).toBe(true);
+    expect(rc.endsWith('\n')).toBe(true);
+    const commentLast = await run({ answers: 'y\n', homeFiles: { '.zshrc': '# my notes' } });
+    expect(rcOf(commentLast, '.zshrc').split('\n')[0]).toBe('# my notes');
+  });
+
+  test('a Mac with bash and only ~/.profile gets the line in ~/.profile, not a new ~/.bash_profile', async () => {
+    const result = await run({
+      os: 'Darwin',
+      arch: 'arm64',
+      answers: 'y\n',
+      env: { SHELL: '/bin/bash' },
+      homeFiles: { '.profile': 'export A=1\n' },
+    });
+    expect(existsSync(join(result.home, '.bash_profile'))).toBe(false);
+    expect(rcOf(result, '.profile')).toContain('export PATH=');
+    const login = await run({
+      os: 'Darwin',
+      arch: 'arm64',
+      answers: 'y\n',
+      env: { SHELL: '/bin/bash' },
+      homeFiles: { '.bash_login': '# x\n', '.profile': 'export A=1\n' },
+    });
+    expect(rcOf(login, '.bash_login')).toContain('export PATH=');
+    expect(rcOf(login, '.profile')).not.toContain('export PATH=');
+  });
+
+  test('a BIN_DIR that is not a plain absolute path is printed, never written into a startup file', async () => {
+    for (const bad of ['relative/bin', '/tmp/x$(touch pwned)', '/tmp/a"b', '/tmp/a`b', '/tmp/a\\b', '/tmp/a$HOME']) {
+      const result = await run({ answers: 'y\n', env: { BIN_DIR: bad } });
+      expect([bad, existsSync(join(result.home, '.zshrc'))]).toEqual([bad, false]);
+      expect(result.out).toContain('is not on your PATH');
+    }
+  });
+});
+
+describe('install.sh package manager, review round 1', () => {
+  const missing = { tmux: null, git: null };
+
+  test('a manager that exits non-zero but left both tools in place does not stop the install', async () => {
+    const result = await run({
+      stubs: { ...missing, ...manager('apt-get', ['tmux', 'git'], 100), sudo: SUDO, id: USER_ID },
+      answers: 'y\n',
+    });
+    expect(result.code).toBe(0);
+    expect(result.err).not.toContain('was not installed');
+    expect(result.out).toContain('✅ tmux and git are present');
+    expect(existsSync(join(result.binDir, 'fy'))).toBe(true);
+  });
+
+  test('only the tool still missing is named after a partial failure', async () => {
+    const result = await run({
+      stubs: { ...missing, ...manager('apt-get', ['git'], 100), sudo: SUDO, id: USER_ID },
+      answers: 'y\n',
+    });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('tmux was not installed');
+    expect(result.err).not.toContain('git and tmux was not installed');
+    expect(result.err).toContain('sudo apt install tmux');
+  });
+
+  test('a failed apt-get update does not stop the install itself', async () => {
+    const result = await run({
+      stubs: {
+        ...missing,
+        'apt-get': `echo "apt-get $*" >>"$LOG"\ncase "$1" in update) exit 100 ;; esac\nfor t in tmux git; do printf '#!/bin/sh\\nexit 0\\n' >"\${0%/*}/$t"; chmod +x "\${0%/*}/$t"; done`,
+        sudo: SUDO,
+        id: USER_ID,
+      },
+      answers: 'y\n',
+    });
+    expect(result.code).toBe(0);
+    expect(result.calls).toContain('apt-get install -y git tmux');
+  });
+
+  test('a tmux this run just installed and that is too old says where to go next', async () => {
+    const result = await run({
+      stubs: {
+        ...missing,
+        'apt-get': `echo "apt-get $*" >>"$LOG"\ncase "$1" in install) printf '#!/bin/sh\\necho tmux 3.0a\\n' >"\${0%/*}/tmux"; printf '#!/bin/sh\\nexit 0\\n' >"\${0%/*}/git"; chmod +x "\${0%/*}/tmux" "\${0%/*}/git" ;; esac`,
+        sudo: SUDO,
+        id: USER_ID,
+      },
+      answers: 'y\n',
+    });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('too old');
+    expect(result.err).toContain("distribution's tmux package");
   });
 });

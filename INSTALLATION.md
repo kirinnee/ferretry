@@ -326,7 +326,7 @@ What it may change on your machine, and only after a yes:
   Open a new terminal afterwards.
 - `FY_INSTALL_YES=1` answers both questions yes, for a run with no one at the keyboard (`curl … | FY_INSTALL_YES=1 sh`).
   With no terminal and no `FY_INSTALL_YES=1`, nothing is installed or edited.
-- It refuses a tmux older than 3.2 (see [First run](#first-run)).
+- It refuses a tmux older than 3.2 (see [First run](#first-run)), including the one it has just installed from an old distribution release: then it says so and asks for a newer tmux.
 
 Or grab a specific archive manually from the
 [releases page](https://github.com/kirinnee/ferretry/releases) — `fy_<os>_<arch>.tar.gz` —

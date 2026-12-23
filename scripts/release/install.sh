@@ -237,7 +237,8 @@ install_missing() {
   # shellcheck disable=SC2086 # pkgs is a short list of fixed names that must split into words
   case "${pm}" in
   apt-get)
-    visible apt-get update || return 1
+    # A stale repository fails the update and says nothing about the install, so try the install anyway.
+    visible apt-get update || echo "ℹ️  apt-get update failed; trying the install anyway."
     visible apt-get install -y ${pkgs} || return 1
     ;;
   dnf | yum) visible "${pm}" install -y ${pkgs} || return 1 ;;
@@ -258,7 +259,10 @@ check_tmux_release() {
   tmux_minor="${tmux_numbers#* }"
   if [ "${tmux_major}" -lt 3 ] || { [ "${tmux_major}" -eq 3 ] && [ "${tmux_minor}" -lt 2 ]; }; then
     echo "❌ ${tmux_label} is too old: ${BINARY} needs tmux 3.2 or newer, and 3.7 or newer is best." >&2
-    echo "   Install a newer tmux, then run this installer again. (To install only the programs, set FY_INSTALL_SKIP_PREFLIGHT=1.)" >&2
+    if [ "${installed_now}" = 1 ]; then
+      echo "   This is your distribution's tmux package (the one just installed), and it is too old for this release of your system." >&2
+    fi
+    echo "   Install a newer tmux (a newer release of your system, or one built from source), then run this installer again. (To install only the programs, set FY_INSTALL_SKIP_PREFLIGHT=1.)" >&2
     exit 1
   fi
   if [ "${tmux_major}" -eq 3 ] && [ "${tmux_minor}" -lt 7 ]; then
@@ -277,16 +281,22 @@ preflight() {
     fi
     wanted="${missing_names}"
     confirm "Install ${wanted} now?" || stop_with_lines
-    install_missing || {
-      find_missing
-      echo "❌ ${wanted} was not installed." >&2
-      stop_with_lines
-    }
+    install_failed=0
+    install_missing || install_failed=1
+    # Look again whatever the manager said: it can report an unrelated error and still have installed both.
     find_missing
     if [ -n "${missing_names}" ]; then
-      echo "❌ the install finished, but ${missing_names} still cannot be found." >&2
+      if [ "${install_failed}" = 1 ]; then
+        echo "❌ ${missing_names} was not installed." >&2
+      else
+        echo "❌ the install finished, but ${missing_names} still cannot be found." >&2
+      fi
       stop_with_lines
     fi
+    if [ "${install_failed}" = 1 ]; then
+      echo "ℹ️  the package manager reported an error, but ${wanted} is here, so the install goes on."
+    fi
+    installed_now=1
     echo "✅ installed what was missing"
   fi
   check_tmux_release
@@ -315,19 +325,44 @@ verify_file() {
   )
 }
 
-# True when the shell startup file $1 already puts BIN_DIR on PATH: our own line, or any PATH line that names BIN_DIR
-# (also as $HOME/… or ~/…). Appending again would only stack a second copy.
+# True when the shell startup file $1 already puts BIN_DIR on PATH: a line that is not a comment, names PATH, and holds BIN_DIR
+# (also as $HOME/… or ~/…) as a WHOLE entry, so ~/.local/bin-old is not ~/.local/bin. Appending again would only stack a copy.
 rc_has_bin_dir() {
   [ -f "$1" ] || return 1
   rel=""
   case "${BIN_DIR}" in
   "${HOME}"/*) rel="${BIN_DIR#"${HOME}"}" ;;
   esac
-  if [ -n "${rel}" ]; then
-    grep -F -e "${BIN_DIR}" -e "\$HOME${rel}" -e "\${HOME}${rel}" -e "~${rel}" "$1" 2>/dev/null | grep -q PATH
-  else
-    grep -F -e "${BIN_DIR}" "$1" 2>/dev/null | grep -q PATH
-  fi
+  awk -v a="${BIN_DIR}" -v b="${rel:+\$HOME${rel}}" -v c="${rel:+\$\{HOME\}${rel}}" -v d="${rel:+~${rel}}" '
+    function entry(line, f,   s, i, off, pre, post) {
+      if (f == "") return 0
+      s = line
+      off = 0
+      while ((i = index(s, f)) > 0) {
+        pre = (off + i > 1) ? substr(line, off + i - 1, 1) : ""
+        post = substr(line, off + i + length(f), 1)
+        if (pre !~ /[A-Za-z0-9_.\/-]/ && post !~ /[A-Za-z0-9_.\/-]/) return 1
+        off += i
+        s = substr(line, off + 1)
+      }
+      return 0
+    }
+    /^[ \t]*#/ { next }
+    /PATH/ { if (entry($0, a) || entry($0, b) || entry($0, c) || entry($0, d)) found = 1 }
+    END { exit found ? 0 : 1 }
+  ' "$1" 2>/dev/null
+}
+
+# A BIN_DIR that is safe to write inside double quotes in a startup file: absolute, and none of  " $ ` \
+bin_dir_is_plain() {
+  case "${BIN_DIR}" in
+  /*) ;;
+  *) return 1 ;;
+  esac
+  case "${BIN_DIR}" in
+  *'"'* | *'$'* | *'`'* | *\\*) return 1 ;;
+  esac
+  return 0
 }
 
 # The command a person runs themselves to put BIN_DIR on PATH, for the shell they have.
@@ -352,7 +387,18 @@ path_hint() {
   */fish) hint_fish=1 ;;
   */zsh) hint_rc='.zshrc' ;;
   */bash)
-    if [ "${os}" = "darwin" ]; then hint_rc='.bash_profile'; else hint_rc='.bashrc'; fi
+    if [ "${os}" = "darwin" ]; then
+      # bash reads the FIRST of these and no later one, so a new ~/.bash_profile would hide an existing ~/.profile.
+      hint_rc='.bash_profile'
+      for candidate in .bash_profile .bash_login .profile; do
+        if [ -f "${HOME}/${candidate}" ]; then
+          hint_rc="${candidate}"
+          break
+        fi
+      done
+    else
+      hint_rc='.bashrc'
+    fi
     ;;
   *) hint_rc='.profile' ;;
   esac
@@ -362,6 +408,11 @@ path_hint() {
     return 0
   fi
   echo "📝 ${BIN_DIR} is not on your PATH."
+  if ! bin_dir_is_plain; then
+    echo "   It is not a plain absolute path, so it is not written into a startup file for you. Run this once, then open a new terminal:"
+    print_path_command
+    return 0
+  fi
   if [ "${hint_fish}" = 1 ]; then
     if ! command -v fish >/dev/null 2>&1; then
       echo "   Run this in fish once, then open a new terminal:"
@@ -386,7 +437,11 @@ path_hint() {
   fi
   if confirm "Add it to ~/${hint_rc} now?"; then
     # shellcheck disable=SC2016 # the $PATH written to the file must stay literal
-    if { printf 'export PATH="%s:$PATH"\n' "${BIN_DIR}" >>"${HOME}/${hint_rc}"; } 2>/dev/null; then
+    # A file that does not end in a newline would take our line onto its last one, so end that line first.
+    if {
+      if [ -s "${HOME}/${hint_rc}" ] && [ -n "$(tail -c 1 "${HOME}/${hint_rc}")" ]; then echo >>"${HOME}/${hint_rc}"; fi
+      printf 'export PATH="%s:$PATH"\n' "${BIN_DIR}" >>"${HOME}/${hint_rc}"
+    } 2>/dev/null; then
       echo "✅ added the line to ~/${hint_rc}. Open a new terminal to use it."
       return 0
     fi
@@ -434,6 +489,7 @@ main() {
   # nothing is installed or edited and the lines are only printed.
   ASSUME_YES="${FY_INSTALL_YES:-0}"
   tty_open=0
+  installed_now=0
 
   # Where the release files come from. Only a test changes this.
   RELEASES_URL="${FY_INSTALL_RELEASES_URL:-https://github.com/${REPO}/releases}"
