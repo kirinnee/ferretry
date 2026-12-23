@@ -81,7 +81,8 @@ import {
 import { AskSearch, FindReader } from '../find/index.ts';
 import { patchedWords, readDocument } from './document.ts';
 import { decidedLine, finishedOf, finishedWords } from './finished.ts';
-import type { NearCandidate } from './near.ts';
+import { KeyedQueue } from './keyed-queue.ts';
+import { type NearCandidate, nearItem, nearSentence } from './near.ts';
 import { changedAnything, comparedOfDocument, stillTrueProblem, unchangedFields } from './unchanged.ts';
 import type { FerretReach } from './routes/visibility.ts';
 import { type AsksStorePort, unwrap } from './store/ports.ts';
@@ -110,6 +111,7 @@ import {
   repointKey,
   replaceWording,
   deleteTabs,
+  backfillVersionShape,
   finishAsk,
   wordingOf,
 } from './store/statements.ts';
@@ -256,6 +258,7 @@ export class AsksService {
   readonly #sources = new Map<string, AskSourceV2>();
   /** The tail of each ask's queue of acts in this process (see {@link AsksService.#single}). */
   readonly #flights = new Map<number, Promise<unknown>>();
+  readonly #raises = new KeyedQueue();
   /** The answers already warned about (M6); an entry goes when its apply settles, so the set holds only what is stuck now. */
   readonly #warned = new Set<string>();
   /**
@@ -347,17 +350,32 @@ export class AsksService {
 
   // ─── writes ───────────────────────────────────────────────────────────────────────────────────────────────────
 
-  async raise(caller: string, input: RaiseInput, meta: RaiseMeta): Promise<AskRef> {
+  /**
+   * `near` (a ferret's question or update): refuse it when it repeats an open item (its own, or any ferret's on the same card) unless it
+   * names a `reason`, which is then stored as the item's first message in the SAME transaction and is part of the request's digest.
+   * The check runs after a replay of the same request id and one ferret's raises go one at a time, so a lost response is replayed and two
+   * at once cannot both pass.
+   */
+  async raise(
+    caller: string,
+    input: RaiseInput,
+    meta: RaiseMeta,
+    near?: { readonly card: string | undefined; readonly reason?: string | undefined },
+  ): Promise<AskRef> {
     const parsed = RaiseInputSchema.parse(input);
     const { requestId, raiseKey, mode } = RaiseMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'raise');
     checkRaiseAuthority(parsed, by, caller);
     if (mode === 'standing' && parsed.kind !== 'notice' && parsed.kind !== 'task')
       throw new AskRefusedError('a standing ask is a notice or a task', 'invalid');
-    const digest = digestOf('raise', [parsed, raiseKey ?? null, mode ?? null]);
-    return (await this.#once(by, requestId, digest, () =>
-      this.#raise(by, requestId, digest, parsed, raiseKey, mode),
-    )) as AskRef;
+    if (near?.reason !== undefined && !storableText(near.reason))
+      throw new AskRefusedError(UNSTORABLE_TEXT_MESSAGE, 'invalid');
+    const digest = digestOf('raise', [parsed, raiseKey ?? null, mode ?? null, near?.reason ?? null]);
+    const run = async (): Promise<AskRef> =>
+      (await this.#once(by, requestId, digest, () =>
+        this.#raise(by, requestId, digest, parsed, raiseKey, mode, near),
+      )) as AskRef;
+    return near === undefined ? await run() : await this.#raises.run(by, run);
   }
 
   notify(caller: string, input: NoticeInput, meta: RaiseMeta): Promise<AskRef> {
@@ -371,10 +389,18 @@ export class AsksService {
     parsed: RaiseParsed,
     raiseKey: string | undefined,
     mode: 'standing' | undefined,
+    near?: { readonly card: string | undefined; readonly reason?: string | undefined },
   ): Promise<AskRef> {
     const { store, clock } = this.#deps;
     const replay = await this.#replayed(by, requestId, digest);
     if (replay !== undefined) return (replay as { ask: AskRef }).ask;
+    if (near !== undefined && near.reason === undefined) {
+      const verdict = nearItem(
+        { title: parsed.title, ask: parsed.why, from: by, card: near.card },
+        await this.nearOpen(by, near.card),
+      );
+      if (verdict !== undefined) throw new AskRefusedError(nearSentence(verdict, `^${verdict.item.id}`), 'invalid');
+    }
     const stamp = (ask: AskRef) => ({ caller: by, requestId, digest, result: JSON.stringify({ ask }) });
     for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
       const known = raiseKey === undefined ? undefined : await store.keyed(by, raiseKey);
@@ -415,6 +441,9 @@ export class AsksService {
           : [known === undefined ? insertKey(by, raiseKey, id) : repointKey(by, raiseKey, known.id, id)]),
         ...insertTabs(id, parsed),
         ...insertVersion(id, 1, at, parsed),
+        ...(near?.reason === undefined
+          ? []
+          : [insertMessage(id, by, clipText(`Why this is a new item: ${near.reason}`, MAX_MESSAGE), at)]),
       ];
       const done = await store.commit({ request: stamp(ref), statements, changes: [mark(id)] });
       if (!done.ok && done.error.kind === 'stale') {
@@ -594,6 +623,11 @@ export class AsksService {
         )
           return { statements: [settleAnswered(row.id, row.version, closing.reason)], changes: [mark(row.id)] };
         if (row.state !== 'open') return { statements: [] };
+        // A finished item waits for the owner's Got it: the ferret's own withdraw (a retry of done, a stale Tidy plan) never removes it.
+        if (closing.reason === 'withdrawn' && row.kind === 'notice') {
+          const last = await this.#deps.store.rows<{ content_json: string }>(planLastVersion(row.id));
+          if (finishedOf(last[0]?.content_json) !== undefined) return { statements: [] };
+        }
         if (only !== undefined && row.version !== only.revision) return { statements: [] };
         if (only !== undefined) only.state.consumed = true;
         const at = this.#deps.clock.now();
@@ -702,9 +736,16 @@ export class AsksService {
         if (wordingOf(words) === row.wording && !moved) {
           // Nothing rewritten, every field named as still true: the answer alone is written (no new version).
           if (options.ferret === true && document.answer !== undefined) {
+            // The file's etag must be the item's current one: an old file must not answer a question asked since. The version moves
+            // with the message, so a concurrent answer to the old turn loses.
+            if (document.etag !== etagOf(idText(row.id), row.version))
+              throw new AskRefusedError('the item changed since you read it: show it again, then put', 'stale');
             changed = true;
             return {
-              statements: [insertMessage(row.id, by, clipText(document.answer, MAX_MESSAGE), this.#deps.clock.now())],
+              statements: [
+                moveAsk(row.id, row.version, { waiting: 'owner' }),
+                insertMessage(row.id, by, clipText(document.answer, MAX_MESSAGE), this.#deps.clock.now()),
+              ],
               changes: [mark(row.id)],
             };
           }
@@ -716,7 +757,7 @@ export class AsksService {
         const at = this.#deps.clock.now();
         return {
           statements: [
-            replaceWording(row.id, row.version, words),
+            replaceWording(row.id, row.version, words, document.answer !== undefined),
             deleteTabs(row.id),
             ...insertTabs(row.id, words),
             ...insertVersion(row.id, row.version + 1, at, words),
@@ -805,17 +846,24 @@ export class AsksService {
         if (row.kind === 'agenda' || row.kind === 'topic')
           throw new AskRefusedError(`${ref} is a ${row.kind}: finish it with fy topic put`, 'invalid');
         if (row.state !== 'open' && row.state !== 'answered') return { statements: [] };
+        // An update the owner already acknowledged is never opened again.
+        if (row.kind === 'notice' && row.state !== 'open') return { statements: [] };
         const marked = await this.#deps.store.rows<{ content_json: string }>(planLastVersion(row.id));
         if (finishedOf(marked[0]?.content_json) !== undefined) return { statements: [] };
-        const answered = row.state === 'answered' || row.answer_json !== null;
+        // An update (a notice) has no question: its result says Finished and never claims he left something unanswered.
+        const answered = row.kind === 'notice' || row.state === 'answered' || row.answer_json !== null;
         const options = row.options_json === null ? [] : (JSON.parse(row.options_json) as { label: string }[]);
+        const formFields =
+          row.fields_json === null ? [] : (JSON.parse(row.fields_json) as { id: string; label: string }[]);
         const decided = decidedLine(
-          row.answer_json === null
-            ? undefined
-            : (JSON.parse(row.answer_json) as { effect: string; choice?: string; text?: string }),
+          row.answer_json === null ? undefined : (JSON.parse(row.answer_json) as AnswerInput),
           choice => options.find(option => option.label === choice)?.label ?? choice,
+          id => formFields.find(field => field.id === id)?.label ?? id,
         );
-        const why = finishedWords({ result: text, question: row.title, decided, answered });
+        // The question the owner saw: the title, and the real ask sentence when a short title was given beside it.
+        const sentence = (row.how_to_resolve ?? '').split(/\n\s*\n/u)[0]?.trim() ?? '';
+        const question = sentence === '' || sentence === row.title ? row.title : `${row.title}: ${sentence}`;
+        const why = finishedWords({ result: text, question: clipText(question, 400), decided, answered });
         const words = documentWords(
           { etag: etagOf(idText(row.id), row.version), kind: 'notice', title: row.title, why, tabs: [] },
           {
@@ -829,6 +877,7 @@ export class AsksService {
         const at = this.#deps.clock.now();
         return {
           statements: [
+            backfillVersionShape(row.id, row.kind, row.fields_json),
             finishAsk(row.id, row.version, words),
             deleteTabs(row.id),
             ...insertVersion(row.id, row.version + 1, at, words, { finished: { answered } }),
@@ -838,28 +887,6 @@ export class AsksService {
       },
     });
     return { finished };
-  }
-
-  /**
-   * The reason a ferret gave for raising an item the near check would have refused (`--new --reason`): one message, the first on it,
-   * from the ferret that raised it. Nothing about the ask moves (no version).
-   */
-  async noteAsk(ref: AskRef, text: string, meta: RequestMeta & { readonly by: string }): Promise<void> {
-    if (!storableText(text)) throw new AskRefusedError(UNSTORABLE_TEXT_MESSAGE, 'invalid');
-    const { requestId } = RequestMetaSchema.parse(meta);
-    const by = meta.by;
-    await this.#act(by, requestId, 'note', ref, text, {
-      authorize: row => {
-        if (row.raised_by !== 'agent' || row.from_ferret !== by)
-          throw new AskForbiddenError(`only the ferret that raised an ask may give its reason; "${by}" did not`);
-      },
-      decide: row => ({
-        statements: [
-          insertMessage(row.id, by, clipText(`Why this is a new item: ${text}`, MAX_MESSAGE), this.#deps.clock.now()),
-        ],
-        changes: [mark(row.id)],
-      }),
-    });
   }
 
   /**
@@ -1556,7 +1583,12 @@ export class AsksService {
     const parsed = AskIdSchema.safeParse(ref);
     if (!parsed.success) return undefined;
     const row = await this.#deps.store.ask(idNumber(parsed.data));
-    return row === undefined ? undefined : toFull(row, this.#deps.clock.now());
+    if (row === undefined) return undefined;
+    const full = toFull(row, this.#deps.clock.now());
+    if (row.kind !== 'notice' || row.state !== 'open') return full;
+    const last = await this.#deps.store.rows<{ content_json: string }>(planLastVersion(row.id));
+    const mark = finishedOf(last[0]?.content_json);
+    return mark === undefined ? full : { ...full, finished: mark };
   }
 
   /**

@@ -201,7 +201,7 @@ export default implementDaemon(manifest, {
           { sessions: context.sessions, subFerrets: context.subFerrets, focus: context.focus, reach: context.reach },
           { now },
         ),
-        ...topicRoutes(topics, (caller, body, meta) => requests.create(caller, body, meta)),
+        ...topicRoutes(topics, (caller, body, meta, near) => requests.create(caller, body, meta, undefined, { near })),
         ...requestRoutes(requests),
       },
       provides: {

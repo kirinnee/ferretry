@@ -214,6 +214,7 @@ describe('who may do what', () => {
     const answered = await send(FERRET, agentIn(FERRET), {
       action: 'resolve',
       id: ownId,
+      note: 'not needed any more',
       response: { kind: 'multiple-choice', choice: 'Yes' },
     });
     // A ferret "resolving" its own ask withdraws it: it never records an owner answer.
