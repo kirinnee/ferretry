@@ -359,6 +359,7 @@ test('a home file over the size limit is not compared; a binary repo file is nev
   expect(run.code).toBe(0);
   expect(run.out).toContain('not compared: ~/.bashrc (too large)');
   expect(run.out).toContain('not compared: blob.bin (binary)');
+  expect(run.out).toContain('not compared: a picture or other binary file is not read');
 });
 
 test('a merge counts only lines no parent has; a line a conflict resolution writes anew is counted', () => {
@@ -702,4 +703,60 @@ test('a home folder that cannot be read is said; a ref to a plain file object is
   expect(guard(w, ['--message-file', file]).code).toBe(0);
   put(file, `${COPIED}\n\n# ------------------------ >8 ------------------------\n`);
   expect(guard(w, ['--message-file', file]).code).toBe(1);
+});
+
+test('the names of logins and runtimes warn (never red) and are never printed; ordinary words, short names, longer words and credential files do not', () => {
+  const w = world();
+  homeFile(w, '.ferretry5/config/logins/zebrafish.yaml', 'name: zebrafish-main\nnote: a line that is not read\n');
+  homeFile(w, '.ferretry5/config/runtimes/orchid-rt.yaml', 'model: x\n');
+  homeFile(w, '.ferretry/config/logins/mm.yaml', 'name: mm\n');
+  homeFile(w, '.ferretry/config/logins/sunflower-token.yaml', 'name: sunflowerkey\n');
+  homeFile(w, '.ferretry/config/runtimes/claude.yaml', 'name: claude\n');
+  commit(w, { 'README.md': 'we write about claude here, and about nothing else of note\n' });
+  put(
+    join(w.repo, 'tests/fixture.ts'),
+    [
+      'login: zebrafish-main',
+      'runtime = "orchid-rt";',
+      'zebrafishing is a longer word',
+      'mm and sunflowerkey and claude',
+      '',
+    ].join('\n'),
+  );
+  put(join(w.repo, 'scenes/orchid-rt.json'), '{}\n');
+  git(w, 'add', '-A');
+  const run = guard(w, ['--staged']);
+  expect(run.code).toBe(0); // a warning, never red
+  expect(run.out).toContain('tests/fixture.ts:1');
+  expect(run.out).toContain('tests/fixture.ts:2');
+  expect(run.out).not.toContain('tests/fixture.ts:3');
+  expect(run.out).not.toContain('tests/fixture.ts:4');
+  expect(run.out).toContain('a file name');
+  expect(run.out).toContain('holds the name of one of your logins or runtimes: is it a made-up one?');
+  for (const secret of ['zebrafish', 'sunflower']) expect(run.out).not.toContain(secret);
+  expect(run.out).not.toContain('orchid-rt.json');
+  // a message holds one too
+  const said = commit(
+    w,
+    { 'b.md': 'another ordinary file with entirely harmless words\n' },
+    'subject\n\nthe login zebrafish-main again',
+  );
+  const message = guard(w, ['--unpushed', 'origin', said]);
+  expect(message.code).toBe(0);
+  expect(message.out).toContain(`commit-message:3 (${said.slice(0, 10)}) holds the name`);
+  expect(message.out).not.toContain('zebrafish');
+});
+
+test('a name that stands in the base tree is an ordinary word and does not warn; no names and no home files stays silent', () => {
+  const w = world();
+  homeFile(w, '.ferretry5/config/runtimes/orchid-rt.yaml', 'model: x\n');
+  commit(w, { 'docs.md': 'the orchid-rt runtime is described here for everyone\n' });
+  put(join(w.repo, 'new.md'), 'a new line that mentions orchid-rt again\n');
+  git(w, 'add', '-A');
+  expect(guard(w, ['--staged'])).toEqual({ code: 0, out: '' });
+  const bare = world();
+  commit(bare, { 'a.md': 'hello\n' });
+  put(join(bare.repo, 'b.md'), 'a new line that mentions orchid-rt again\n');
+  git(bare, 'add', '-A');
+  expect(guard(bare, ['--staged'])).toEqual({ code: 0, out: '' });
 });

@@ -503,6 +503,7 @@ pre-commit-lib.run {
       enable = true;
       name = "No line of a person's own files in the repo";
       entry = validator "scripts/validate/no-home-content.sh --staged";
+      verbose = true; # a warning (a login or runtime name) is shown even when the hook passes
       always_run = true;
       pass_filenames = false;
       language = "system";
@@ -513,6 +514,7 @@ pre-commit-lib.run {
       enable = true;
       name = "No line of a person's own files in a commit message";
       entry = validator "scripts/validate/no-home-content.sh --message-file";
+      verbose = true;
       stages = [ "commit-msg" ];
       pass_filenames = true;
       language = "system";
@@ -522,6 +524,7 @@ pre-commit-lib.run {
       enable = true;
       name = "No line of a person's own files in a pushed commit";
       entry = validator "scripts/validate/no-home-content.sh --pre-push-env";
+      verbose = true;
       stages = [ "pre-push" ];
       always_run = true;
       pass_filenames = false;
