@@ -1374,6 +1374,86 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
       },
     );
 
+  // ── S25: brent's command list run INSIDE a lead's own pane and inside a helper's (nothing set by the rig) ──────────────────
+  if (wanted('S25'))
+    await rig.step(
+      'S25',
+      `COMMANDS INSIDE A FERRET: run-inside.sh in a lead and in a helper, the pane gets only what the daemon gives it (${STANDIN})`,
+      async api => {
+        const script = join(import.meta.dir, 'run-inside.sh');
+        const out = join(rig.work, 'inside');
+        mkdirSync(out, { recursive: true });
+        const lead = await rig.startFerret(m, {
+          name: 'Inside Lead',
+          brief: 'You are the lead. Wait for instructions.',
+        });
+        api.check(await waitReady(rig, m, lead), `the lead ${lead} is up`);
+        await sleep(8000);
+        await rig.sayAs(m, lead, `RUN: sh -c 'sh ${script} ${out} lead claude-default > ${out}/lead.run 2>&1 \&'`);
+        const gotId = await rig.waitFor('lead.id', () => existsSync(join(out, 'lead.id')), 240_000, 2000);
+        api.check(gotId, 'the lead pane ran the list (lead.id written)');
+        // a helper of the lead, started by the lead's own pane
+        await rig.sayAs(
+          m,
+          lead,
+          `RUN: fy new --runtime claude-default --cwd ${m.project} --name "Row Helper" "Wait for instructions."`,
+        );
+        const hid = await (async () => {
+          let id = '';
+          await rig.waitFor(
+            'the row helper',
+            async () => {
+              id =
+                (await rig.ferrets(m)).find(
+                  f =>
+                    f.parent === lead &&
+                    f.name !== undefined &&
+                    f.id !== '' &&
+                    !existsSync(join(out, 'helper.finished')) &&
+                    f.state !== 'stopped' &&
+                    /Row Helper|helper/iu.test(f.role ?? 'helper'),
+                )?.id ?? '';
+              return id !== '';
+            },
+            120_000,
+            2000,
+          );
+          return id;
+        })();
+        if (hid !== '') {
+          api.check(await waitReady(rig, m, hid), `the helper ${hid} is up`);
+          await sleep(5000);
+          await rig.sayAs(m, hid, `RUN: sh -c 'sh ${script} ${out} helper claude-default > ${out}/helper.run 2>&1 \&'`);
+        }
+        const doneHelper = await rig.waitFor(
+          'helper.finished',
+          () => existsSync(join(out, 'helper.finished')),
+          240_000,
+          3000,
+        );
+        const doneLead = await rig.waitFor(
+          'lead.finished',
+          () => existsSync(join(out, 'lead.finished')),
+          420_000,
+          3000,
+        );
+        api.check(doneHelper, 'the helper pane finished the list');
+        api.check(doneLead, 'the lead pane finished the list');
+        for (const role of ['lead', 'helper']) {
+          const f = join(out, `${role}.txt`);
+          const text = existsSync(f) ? readFileSync(f, 'utf8') : 'no output';
+          for (const line of text.split('\n')) if (line.trim() !== '') rig.log(`INSIDE ${role}: ${line.slice(0, 240)}`);
+          const bad = text.split('\n').filter(l => /rc=(1|2|3|4|5|6|7|8|9)\d*\b/u.test(l) && !/rc=0\b/u.test(l));
+          api.seen(
+            `${role}: ${text.split('\n').filter(l => /rc=/u.test(l)).length} commands ran, ${bad.length} with a non-zero exit`,
+          );
+          for (const l of bad.slice(0, 12)) api.seen(`${role} NON-ZERO: ${l.trim().slice(0, 200)}`);
+          const head = text.split('\n')[0] ?? '';
+          api.seen(`${role} header: ${head.slice(0, 200)}`);
+        }
+      },
+    );
+
   // ── S19 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
   if (wanted('S19'))
     await rig.step(
