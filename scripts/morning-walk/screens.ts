@@ -1446,7 +1446,12 @@ async function s18(rig: Rig, w: World): Promise<void> {
       const { m } = w;
       const streamer = await newFerret(rig, m, 'Streamer', 'Hello. You write long answers.');
       await sleep(8000);
-      const looks: ((typeof LOOKS)[number] | null)[] = process.env.MW_S18_LOOKS === 'light' ? [null] : [null, ...LOOKS];
+      const looks: ((typeof LOOKS)[number] | null)[] =
+        process.env.MW_S18_LOOKS === 'light'
+          ? [null]
+          : process.env.MW_S18_LOOKS === 'paint'
+            ? [null, LOOKS[0]]
+            : [null, ...LOOKS];
       // the counted runs, then one EXTRA with the old one-line tool heading (never seen from Claude): reported, not counted
       const runs: [(typeof LOOKS)[number] | null, string, boolean][] = [
         ...looks.map(l => [l, 'STREAM: 24', true] as [(typeof LOOKS)[number] | null, string, boolean]),
