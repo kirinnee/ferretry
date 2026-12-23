@@ -31,6 +31,7 @@ const server = Bun.serve({
     const lastUser = JSON.stringify([...(body.messages ?? [])].reverse().find(m => (m as { role?: string }).role === 'user') ?? '');
     const marks = MARKS.filter(m => lastUser.includes(m));
     seen.push({ at: Date.now(), marks, text: lastUser.length > 400 ? '' : lastUser });
+    if (lastUser.includes('tool_result')) console.log(`[lead tool result] ${lastUser.replace(/\\n/g, ' ').replace(/"cache_control":\{[^}]*\}/g, '').slice(0, 900)}`);
     if (marks.includes('started after waiting')) console.log(`[lead heard] +${Math.round((Date.now() - restartAt) / 1000)} s after the restart: ${lastUser.replace(/\\n/g, ' ').slice(0, 300)}`);
     const wants = lastUser.includes('RUN-HELPER') && !lastUser.includes('tool_result') && askedAt === 0 && body.stream === true;
     const message = { id: `msg_${seen.length}`, type: 'message', role: 'assistant', model: body.model ?? 'fake', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 5 } };
@@ -84,7 +85,7 @@ await sleep(10_000);
 
 // busy machine: two hogs per core, each its own child process of this script
 const nproc = Number(Bun.spawnSync(['nproc']).stdout.toString().trim() || '4');
-const hogs = Array.from({ length: nproc * 2 }, () => Bun.spawn(['sh', '-c', 'while :; do :; done'], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }));
+const hogs = Array.from({ length: nproc * 4 }, () => Bun.spawn(['sh', '-c', 'while :; do :; done'], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }));
 console.log(`${hogs.length} CPU hogs started; load: ${(await Bun.file('/proc/loadavg').text()).trim()}; cpu pressure: ${(await Bun.file('/proc/pressure/cpu').text()).trim().split('\n')[0]}`);
 const endHogs = () => { for (const h of hogs) { try { h.kill(); } catch { /* gone */ } } };
 process.on('exit', endHogs);
@@ -94,21 +95,24 @@ console.log(`cpu pressure after 25 s: ${(await Bun.file('/proc/pressure/cpu').te
 const ask = fy(TREE, ['send', leadId, 'RUN-HELPER please']);
 console.log(`asked the lead for two helpers: send ${ask.code}`);
 const t0 = Date.now();
+const order: Record<string, string> = {};
 const list = async (): Promise<Record<string, { id: string; state: string; raw: string }>> => {
   const r = await call('GET', '/v1/ferrets');
   const out: Record<string, { id: string; state: string; raw: string }> = {};
-  for (const f of (r.json?.ferrets ?? r.json ?? []) as Record<string, unknown>[]) {
-    const nm = String(f.name ?? f.callsign ?? '');
-    out[nm] = { id: String(f.id ?? ''), state: String(f.state ?? f.status ?? '?'), raw: JSON.stringify(f).slice(0, 600) };
+  const kids = ((r.json?.ferrets ?? r.json ?? []) as Record<string, unknown>[]).filter(f => String(f.id ?? '') !== leadId && Object.entries(f).some(([k, v]) => /parent|lead/i.test(k) && v === leadId));
+  for (const f of kids) {
+    const id = String(f.id ?? '');
+    if (!(id in order)) order[id] = `h${Object.keys(order).length + 1}`;
+    out[order[id] as string] = { id, state: String(f.state ?? f.status ?? '?'), raw: JSON.stringify(f).slice(0, 600) };
   }
   return out;
 };
 const stamp = () => `+${Math.round((Date.now() - t0) / 1000)} s`;
 let before: Record<string, { id: string; state: string; raw: string }> = {};
-for (let i = 0; i < 60; i++) { before = await list(); if (before.q1 !== undefined && before.q2 !== undefined) break; await sleep(2000); }
-console.log(`${stamp()} before the restart: q1=${before.q1?.state ?? '(none)'} q2=${before.q2?.state ?? '(none)'}`);
-console.log(`q1 raw: ${before.q1?.raw ?? ''}`);
-console.log(`q2 raw: ${before.q2?.raw ?? ''}`);
+for (let i = 0; i < 60; i++) { before = await list(); if (before.h1 !== undefined && before.h2 !== undefined) break; await sleep(2000); }
+console.log(`${stamp()} before the restart: h1=${before.h1?.state ?? '(none)'} h2=${before.h2?.state ?? '(none)'}`);
+console.log(`h1 raw: ${before.h1?.raw ?? ''}`);
+console.log(`h2 raw: ${before.h2?.raw ?? ''}`);
 console.log(`fy daemon status (start line words): ${(fy(TREE, ['daemon', 'status']).out + '').split('\n').filter(l => /start line|waiting/i.test(l)).join(' | ').slice(0, 300)}`);
 await sleep(4000);
 
@@ -124,16 +128,16 @@ const startedAt: Record<string, number> = {};
 const endAt = Date.now() + WAIT_MS;
 while (Date.now() < endAt) {
   const now = await list().catch(() => ({}) as Record<string, { id: string; state: string; raw: string }>);
-  for (const n of ['q1', 'q2']) {
+  for (const n of ['h1', 'h2']) {
     const s = now[n]?.state ?? '(none)';
     if (last[n] !== s) { last[n] = s; timeline.push(`+${Math.round((Date.now() - restartAt) / 1000)} s ${n}: ${s}`); console.log(`[after restart] +${Math.round((Date.now() - restartAt) / 1000)} s ${n}: ${s}  ${now[n]?.raw.slice(0, 260) ?? ''}`); if (/working|idle|running/i.test(s) && startedAt[n] === undefined) startedAt[n] = Date.now(); }
   }
-  if (['q1', 'q2'].every(n => /working|idle|stopped|failed|ended|done/i.test(last[n] ?? ''))) { await sleep(8000); break; }
+  if (['h1', 'h2'].every(n => /working|idle|stopped|failed|ended|done/i.test(last[n] ?? ''))) { await sleep(8000); break; }
   await sleep(3000);
 }
 endHogs();
-const gap = startedAt.q1 !== undefined && startedAt.q2 !== undefined ? Math.round(Math.abs(startedAt.q2 - startedAt.q1) / 1000) : -1;
-console.log(`\nQUEUE RESULT on ${TREE}: q1 ${last.q1 ?? '(none)'}, q2 ${last.q2 ?? '(none)'}; q1 started +${startedAt.q1 === undefined ? 'never' : Math.round((startedAt.q1 - restartAt) / 1000) + ' s'} after the restart, q2 +${startedAt.q2 === undefined ? 'never' : Math.round((startedAt.q2 - restartAt) / 1000) + ' s'}; gap between the two starts ${gap < 0 ? 'n/a' : gap + ' s'}`);
+const gap = startedAt.h1 !== undefined && startedAt.h2 !== undefined ? Math.round(Math.abs(startedAt.h2 - startedAt.h1) / 1000) : -1;
+console.log(`\nQUEUE RESULT on ${TREE}: h1 ${last.h1 ?? '(none)'}, h2 ${last.h2 ?? '(none)'}; h1 started +${startedAt.h1 === undefined ? 'never' : Math.round((startedAt.h1 - restartAt) / 1000) + ' s'} after the restart, h2 +${startedAt.h2 === undefined ? 'never' : Math.round((startedAt.h2 - restartAt) / 1000) + ' s'}; gap between the two starts ${gap < 0 ? 'n/a' : gap + ' s'}`);
 console.log(`lead heard 'started after waiting': ${seen.filter(s => s.marks.includes('started after waiting')).length} message(s)`);
 console.log(`timeline: ${timeline.join(' | ')}`);
 console.log(`daemon log lines about the line: ${(await Bun.$`grep -a -i "start line\|start-queue\|queued\|cpu-only\|exception" ${up2.log}`.nothrow().text()).split('\n').slice(0, 12).join(' || ').slice(0, 1200)}`);
