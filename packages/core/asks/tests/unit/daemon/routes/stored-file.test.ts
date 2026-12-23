@@ -176,5 +176,24 @@ describe('a file written by the program of today', () => {
     });
     expect(stale.status).toBe(400);
     expect(JSON.stringify(stale.body)).toContain('--still-true');
+    // Naming what it kept lets the rewrite through, and the stored object really changes.
+    const written = await topics({
+      method: 'PUT',
+      path: '/v1/agendas/A10',
+      query: [],
+      headers: agentIn(F) as never,
+      body: JSON.stringify({
+        etag: agenda.etag,
+        agenda: body,
+        stillTrue: ['context', 'whereWeAre', 'options', 'recommendation', 'fields'].filter(
+          name => name === 'context' || name === 'whereWeAre',
+        ),
+      }),
+    });
+    expect([written.status, written.status === 200 ? '' : JSON.stringify(written.body)].join(' ')).toMatch(/^200 /u);
+    const after = jsonBody(await topics({ method: 'GET', path: '/v1/agendas/A10', query: [], headers: human })) as {
+      agenda: { premise: string };
+    };
+    expect(after.agenda.premise).toBe('The seeds are still here.');
   });
 });
