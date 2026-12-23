@@ -26,7 +26,10 @@ export interface PhoneApprovalTerminalPort {
 export interface PhoneApprovalCard {
   readonly approvalId: string;
   readonly title: string;
-  readonly subject: string;
+  /** What the ferret wants, to follow its name in the ask's title. */
+  readonly ferretDoes: string;
+  /** The ferret's name, as the approval holds it: the title names it. */
+  readonly agentName: string;
   readonly why: string;
   readonly context: string;
   readonly howToResolve: string;

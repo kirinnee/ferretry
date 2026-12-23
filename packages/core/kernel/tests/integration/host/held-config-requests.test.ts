@@ -127,7 +127,7 @@ describe('a held edit asks the owner', () => {
     const etag = await putHeld(host);
     await settle();
     expect(asks.raised).toHaveLength(1);
-    expect(asks.raised[0]?.input.title).toBe('Held change to plugins.yaml');
+    expect(asks.raised[0]?.input.title).toBe('Allow a change to plugins.yaml?');
     expect(asks.raised[0]?.input.context).toContain('Made by your own save.');
     expect(asks.raised[0]?.input.context).toContain('turns work on');
 
