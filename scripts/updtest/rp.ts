@@ -155,27 +155,28 @@ if (ROWS.includes('r1')) {
   out(`  first ferret ${id}: 10 s after the start the pane ${/Hooks? need(s)? review|need review|review hooks/i.test(p10) ? 'SHOWS a hooks review question' : 'shows NO "Hooks need review"'}; ${homeInPane(id)}`);
   out(`  pane (last 14 lines): ${p10.split('\n').slice(-14).join(' | ').replace(/\s+/g, ' ').slice(0, 500)}`);
   for (let i = 0; i < 40 && !transcript(id).includes('SYNTHETIC-REPLY'); i++) await sleep(1000);
-  await sleep(2000);
+  await sleep(7000);
   out(`  S1 one turn: reply in the chat: ${transcript(id).includes('SYNTHETIC-REPLY')}; reports that reached the daemon: ${JSON.stringify(await arrived(id))}`);
   out(`  tools the model was offered: ${[...toolNames].join(', ').slice(0, 200)}`);
   // permission question
   const id2 = await startCodex('R1-perm', 'PERM please');
-  await sleep(18_000);
+  await sleep(26_000);
   const pp = paneText();
-  out(`  S2 permission: pane ${/approve|Allow|permission|Would you like|escalat|Yes, proceed|\(y\/n\)/i.test(pp) ? 'shows a question' : 'shows NO question'}; ${homeInPane(id2)}; reports that reached the daemon: ${JSON.stringify(await arrived(id2))}`);
+  out(`  S2 model calls that asked for a permission: ${modelLog.filter(m => m.kind === 'perm').length}`);
+  out(`  S2 permission: pane ${/Would you like to run|Yes, proceed|approve|Allow/i.test(pp) ? 'shows a question' : 'shows NO question'}; ${homeInPane(id2)}; reports that reached the daemon: ${JSON.stringify(await arrived(id2))}`);
   out(`  pane (last 12 lines): ${pp.split('\n').slice(-12).join(' | ').replace(/\s+/g, ' ').slice(0, 500)}`);
   // compaction
   const id3 = await startCodex('R1-compact', 'hi');
   for (let i = 0; i < 40 && !transcript(id3).includes('SYNTHETIC-REPLY'); i++) await sleep(1000);
-  await sleep(1500);
+  await sleep(7000);
   const before = await arrived(id3);
   // the probe above spent the window's budget: a fresh ferret for the compaction count
   const id4 = await startCodex('R1-compact2', 'hi');
   for (let i = 0; i < 40 && !transcript(id4).includes('SYNTHETIC-REPLY'); i++) await sleep(1000);
-  await sleep(1500);
+  await sleep(7000);
   const s = fy(TREE, ['send', id4, '/compact']);
   out(`  S3 compaction: sent /compact -> ${s.code}`);
-  await sleep(14_000);
+  await sleep(16_000);
   out(`  S3 compaction: model asked ${modelLog.filter(m => m.kind === 'compact').length} compaction summaries; reports that reached the daemon (turn + compaction start + end expected 3): ${JSON.stringify(await arrived(id4))}; one-turn ferret read before: ${JSON.stringify(before)}`);
   out(`  pane (last 10 lines): ${paneText().split('\n').slice(-10).join(' | ').replace(/\s+/g, ' ').slice(0, 400)}`);
 }
