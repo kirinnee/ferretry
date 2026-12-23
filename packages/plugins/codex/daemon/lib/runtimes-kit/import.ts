@@ -1,11 +1,5 @@
 import { isAbsolute, join } from 'node:path';
-import {
-  commandSettingsStay,
-  countedThing,
-  modeWord,
-  permissionStays,
-  staysIn,
-} from '@ferretry/plugin-runtimes/contract';
+import { commandSettingsStay, filesStay, permissionStays } from '@ferretry/plugin-runtimes/contract';
 import { commandSettingsOf } from '../../features/host-import/settings-item.ts';
 import type {
   KitHarvestInput,
@@ -49,6 +43,15 @@ function profileHints(settings: Readonly<Record<string, unknown>>): NonNullable<
   });
 }
 
+/**
+ * Codex's own spellings that allow less, or ask more, than what every ferret runs in (full access that never asks for `skip`;
+ * the workspace, asking on request, for `auto`). A value that is none of Codex's is never repeated.
+ */
+const TIGHTER_THAN = {
+  skip: { sandbox: ['read-only', 'workspace-write'], approval: ['untrusted', 'on-failure', 'on-request'] },
+  auto: { sandbox: ['read-only'], approval: ['untrusted'] },
+} as const;
+
 async function scanHost(input: KitHostScanInput): Promise<KitHostSetup> {
   const named = input.configuredHome?.trim() ?? '';
   if (named !== '' && !isAbsolute(named)) {
@@ -79,8 +82,7 @@ async function scanHost(input: KitHostScanInput): Promise<KitHostSetup> {
     settings,
     hooks,
     skills: skills.found,
-    leftBehind:
-      prompts === 0 ? [] : [{ what: countedThing('Your own prompts', prompts), why: staysIn('.codex/prompts') }],
+    leftBehind: filesStay('Your own prompts', prompts, 'Codex', 'prompts'),
     problems: skills.problems,
   };
 }
@@ -88,14 +90,16 @@ async function scanHost(input: KitHostScanInput): Promise<KitHostSetup> {
 function harvest(input: KitHarvestInput): KitHarvestParts {
   const { rest } = input;
   const profiles = profileHints(rest);
-  // What a ferret does anyway (full access, never asking) is no loss, so only a tighter value is said.
+  const tighter = TIGHTER_THAN[input.permissionMode];
   const own = [
-    ...(rest.sandbox_mode === 'danger-full-access' ? [] : [modeWord(rest.sandbox_mode)]),
-    ...(rest.approval_policy === 'never' ? [] : [modeWord(rest.approval_policy)]),
-  ].filter(value => value !== undefined);
+    ...tighter.sandbox.filter(mode => mode === rest.sandbox_mode),
+    ...tighter.approval.filter(policy => policy === rest.approval_policy),
+    // The structured policy is said by its name alone; what it allows is the person's own.
+    ...(isRecord(rest.approval_policy) && isRecord(rest.approval_policy.granular) ? ['granular approval'] : []),
+  ];
   const leftBehind = [
     ...commandSettingsStay(commandSettingsOf(rest)),
-    ...(own.length === 0 ? [] : [permissionStays('Your sandbox and approval settings', own)]),
+    ...(own.length === 0 ? [] : [permissionStays('Your sandbox and approval settings', own, input.permissionMode)]),
   ];
   delete rest.mcp_servers;
   for (const key of PLUMBING_KEYS) delete rest[key];
@@ -109,15 +113,24 @@ function harvest(input: KitHarvestInput): KitHarvestParts {
     if (Object.keys(kept).length === 0) delete rest.shell_environment_policy;
     else rest.shell_environment_policy = kept;
   }
-  const { hooks } = input;
-  // Hooks are counted so the screen can say "found N, not imported", and dropped: Ferretry runs none of the host's.
+  // Hooks are counted so the screen can say "found N, not imported", and dropped: Ferretry runs none of the host's. Codex
+  // reads them from `hooks.json` and from the `hooks` table of `config.toml`.
+  const file = input.hooks?.document;
+  const inFile =
+    file === undefined || Object.keys(file).length === 0 ? undefined : isRecord(file.hooks) ? file.hooks : file;
+  // The table also holds Codex's own notes about hooks (which it trusts), so only a table with a hook in it counts.
+  const inSettings = isRecord(rest.hooks) && input.countHooks(rest.hooks) > 0 ? rest.hooks : undefined;
+  delete rest.hooks;
   const counted =
-    hooks !== undefined && Object.keys(hooks.document).length > 0
-      ? {
-          source: hooks.source,
-          count: input.countHooks(isRecord(hooks.document.hooks) ? hooks.document.hooks : hooks.document),
-        }
-      : undefined;
+    inFile === undefined && inSettings === undefined
+      ? undefined
+      : {
+          source: inFile === undefined ? input.source : (input.hooks?.source ?? input.source),
+          count: [inFile, inSettings].reduce(
+            (sum, block) => sum + (block === undefined ? 0 : input.countHooks(block)),
+            0,
+          ),
+        };
   return { hooks: counted, leftBehind, envImport, mcpSource: input.source, profileHints: profiles };
 }
 

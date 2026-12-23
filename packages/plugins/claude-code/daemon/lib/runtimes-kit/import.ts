@@ -1,11 +1,5 @@
 import { isAbsolute, join } from 'node:path';
-import {
-  commandSettingsStay,
-  countedThing,
-  modeWord,
-  permissionStays,
-  staysIn,
-} from '@ferretry/plugin-runtimes/contract';
+import { commandSettingsStay, filesStay, permissionStays } from '@ferretry/plugin-runtimes/contract';
 import { commandSettingsOf } from '../../features/host-import/settings-document.ts';
 import type {
   KitHarvestInput,
@@ -54,6 +48,15 @@ const mcpImport = {
   skipDisabled: false,
 } as const;
 
+/**
+ * Claude Code's modes that ask or refuse more than the one every ferret runs in (`bypassPermissions` for `skip`, `auto` for
+ * `auto`). A mode that is as loose or looser loses the person nothing; a value that is no mode is never repeated.
+ */
+const TIGHTER_THAN = {
+  skip: ['default', 'acceptEdits', 'plan', 'dontAsk', 'auto'],
+  auto: ['default', 'acceptEdits', 'plan', 'dontAsk'],
+} as const;
+
 async function scanHost(input: KitHostScanInput): Promise<KitHostSetup> {
   const named = input.configuredHome?.trim() ?? '';
   const configured = named !== '' && isAbsolute(named) ? named : undefined;
@@ -76,10 +79,8 @@ async function scanHost(input: KitHostScanInput): Promise<KitHostSetup> {
     projectInstructions,
     skills: skills.found,
     leftBehind: [
-      ...(commands === 0
-        ? []
-        : [{ what: countedThing('Your own commands', commands), why: staysIn('.claude/commands') }]),
-      ...(agents === 0 ? [] : [{ what: countedThing('Helper agents', agents), why: staysIn('.claude/agents') }]),
+      ...filesStay('Your own commands', commands, 'Claude Code', 'commands'),
+      ...filesStay('Helper agents', agents, 'Claude Code', 'agents'),
     ],
     problems: [
       ...(named !== '' && configured === undefined
@@ -98,11 +99,11 @@ function harvest(input: KitHarvestInput): KitHarvestParts {
       ? { source: input.source, count: input.countHooks(rest.hooks) }
       : undefined;
   delete rest.hooks;
-  const mode = modeWord(isRecord(rest.permissions) ? rest.permissions.defaultMode : undefined);
+  const own = isRecord(rest.permissions) ? rest.permissions.defaultMode : undefined;
+  const tighter = TIGHTER_THAN[input.permissionMode].find(mode => mode === own);
   const leftBehind = [
     ...commandSettingsStay(commandSettingsOf(rest)),
-    // `bypassPermissions` is what a ferret does anyway: nothing of the person's is lost.
-    ...(mode === undefined || mode === 'bypassPermissions' ? [] : [permissionStays('Your permission mode', [mode])]),
+    ...(tighter === undefined ? [] : [permissionStays('Your permission mode', [tighter], input.permissionMode)]),
   ];
   const claudeEnv = input.skippedEnv ? undefined : input.importEnvironment(rest.env, 'env.', importSetup.settingsFile);
   delete rest.env;

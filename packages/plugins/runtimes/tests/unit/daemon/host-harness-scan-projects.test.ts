@@ -103,6 +103,28 @@ describe('files an import leaves in the home', () => {
     return { left: (await scanner.scan())[0]?.leftBehind?.map(({ what }) => what), opened };
   };
 
+  it('counts files at any depth, and neither a folder nor a link that only looks like one', async () => {
+    const { left } = await scan(
+      {
+        '/home/.claude/commands': ['a', 'folder.md', 'linked.md', 'ship.md'],
+        '/home/.claude/commands/a': ['b'],
+        '/home/.claude/commands/a/b': ['deep.md'],
+        '/home/.claude/commands/folder.md': [],
+        '/home/.claude/agents': [],
+      },
+      ['/home/.claude/commands/linked.md'],
+    );
+    expect(left).toEqual(['Your own commands (2)']);
+  });
+
+  it('gives a huge folder no number instead of holding up the scan', async () => {
+    const { left } = await scan({
+      '/home/.claude/commands': Array.from({ length: 2_001 }, (_, index) => `c${String(index)}.md`),
+      '/home/.claude/agents': [],
+    });
+    expect(left).toEqual(['Your own commands']);
+  });
+
   it('counts the .md files of the folder and its subfolders by name, and opens none', async () => {
     const { left, opened } = await scan({
       '/home/.claude/commands': ['ship.md', 'notes.txt', 'git'],

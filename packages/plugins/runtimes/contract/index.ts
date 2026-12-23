@@ -295,9 +295,8 @@ export const RUNTIMES_AUDIT = {
 export {
   commandSettingsStay,
   countedThing,
+  filesStay,
   type LeftBehind,
   leftBehindText,
-  modeWord,
   permissionStays,
-  staysIn,
 } from './left-behind.ts';

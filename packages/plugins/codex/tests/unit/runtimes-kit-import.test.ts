@@ -53,7 +53,7 @@ describe('Codex host scan kit', () => {
   it('names and counts the prompts it leaves, and says nothing when there are none', async () => {
     expect((await codexImportKit.scanHost!(world().input)).leftBehind).toEqual([]);
     expect((await codexImportKit.scanHost!(world(undefined, 2).input)).leftBehind).toEqual([
-      { what: 'Your own prompts (2)', why: 'Ferrets do not use them. They stay in .codex/prompts.' },
+      { what: 'Your own prompts (2)', why: 'Ferrets do not use them. They stay in Codex’s “prompts” folder.' },
     ]);
   });
 
@@ -87,7 +87,7 @@ describe('Codex host harvest kit', () => {
   const imported = { env: { FIXTURE: 'x' }, secretKeys: [], dropped: [], gated: [], plain: [], minted: [] };
   const harvestWorld = (
     rest: Record<string, unknown>,
-    options: { skippedEnv?: boolean; hooks?: KitHarvestInput['hooks'] } = {},
+    options: Partial<Pick<KitHarvestInput, 'skippedEnv' | 'hooks' | 'permissionMode' | 'countHooks'>> = {},
   ) => {
     const calls: unknown[][] = [];
     const input: KitHarvestInput = {
@@ -96,11 +96,14 @@ describe('Codex host harvest kit', () => {
       mcpSource: '/ignored/.claude.json',
       skippedEnv: options.skippedEnv ?? false,
       skippedModelSet: false,
+      permissionMode: options.permissionMode ?? 'skip',
       ...(options.hooks === undefined ? {} : { hooks: options.hooks }),
-      countHooks: block => {
-        calls.push(['hooks', block]);
-        return 3;
-      },
+      countHooks:
+        options.countHooks ??
+        (block => {
+          calls.push(['hooks', block]);
+          return 3;
+        }),
       importEnvironment: (...args) => {
         calls.push(['env', ...args]);
         return imported;
@@ -197,8 +200,44 @@ describe('Codex host harvest kit', () => {
       'Your sandbox and approval settings (read-only, on-request)',
     ]);
     expect(left({ sandbox_mode: 'danger-full-access', approval_policy: 'never' })).toEqual([]);
-    // A value that is no plain mode name is never shown.
-    expect(left({ approval_policy: { granular: true } })).toEqual([]);
+    // A value that is none of Codex's own is never repeated.
+    expect(left({ approval_policy: 'my-private-words', sandbox_mode: 'other' })).toEqual([]);
+    expect(left({ approval_policy: { granular: { rules: true } } })).toEqual([
+      'Your sandbox and approval settings (granular approval)',
+    ]);
+  });
+
+  it('compares with the mode this machine runs ferrets in now', () => {
+    const left = (rest: Record<string, unknown>) =>
+      codexImportKit.harvest!(harvestWorld(rest, { permissionMode: 'auto' }).input).leftBehind;
+    expect(left({ sandbox_mode: 'workspace-write', approval_policy: 'on-request' })).toEqual([]);
+    const tighter = left({ sandbox_mode: 'read-only', approval_policy: 'untrusted' });
+    expect(tighter?.map(({ what }) => what)).toEqual(['Your sandbox and approval settings (read-only, untrusted)']);
+    expect(tighter?.[0]?.why).toContain('“Ask me before risky actions”');
+  });
+
+  it('names the nested settings that run a command by the rule, never by the name a person gave a provider', () => {
+    const rest = {
+      model_providers: { 'private-name': { auth: { command: 'x' }, base_url: 'https://example.invalid' } },
+      desktop: { custom_file_handlers: ['x'] },
+    };
+    expect(codexImportKit.harvest!(harvestWorld(rest).input).leftBehind?.map(({ what }) => what)).toEqual([
+      'Settings that run a command (model_providers.*.auth, desktop.custom_file_handlers)',
+    ]);
+  });
+
+  it('counts the hooks in config.toml too, together with hooks.json, and not a table with no hook in it', () => {
+    const block = { Stop: [{ hooks: [{ command: 'never executed' }] }] };
+    const rest: Record<string, unknown> = { hooks: block, model: 'm' };
+    expect(codexImportKit.harvest!(harvestWorld(rest).input).hooks).toEqual({
+      source: '/fixture/config.toml',
+      count: 3,
+    });
+    expect(rest).toEqual({ model: 'm' });
+    const both = harvestWorld({ hooks: block }, { hooks: { source: '/fixture/hooks.json', document: block } });
+    expect(codexImportKit.harvest!(both.input).hooks).toEqual({ source: '/fixture/hooks.json', count: 6 });
+    const notes = harvestWorld({ hooks: { state: {} } }, { countHooks: () => 0 });
+    expect(codexImportKit.harvest!(notes.input).hooks).toBeUndefined();
   });
 
   it('counts the hooks block of a hooks document, or the whole document when it has none, and ignores an empty one', () => {

@@ -56,10 +56,13 @@ const NESTED_NOT_IMPORTED: Readonly<Record<string, readonly string[]>> = {
 
 /** The settings of this document that would run a command or load code, by name: said to the person before an import. */
 export const commandSettingsOf = (document: Readonly<Record<string, unknown>>): string[] =>
-  Object.keys(document).filter(
-    key =>
-      Object.hasOwn(NOT_IMPORTED, key) && (NOT_IMPORTED[key] === RUNS_A_COMMAND || NOT_IMPORTED[key] === LOADS_CODE),
-  );
+  Object.entries(document).flatMap(([key, value]) => {
+    if (Object.hasOwn(NOT_IMPORTED, key))
+      return NOT_IMPORTED[key] === RUNS_A_COMMAND || NOT_IMPORTED[key] === LOADS_CODE ? [key] : [];
+    const nested = Object.hasOwn(NESTED_NOT_IMPORTED, key) ? (NESTED_NOT_IMPORTED[key] ?? []) : [];
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return [];
+    return nested.filter(inner => Object.hasOwn(value, inner)).map(inner => `${key}.${inner}`);
+  });
 
 const notImported = (key: string, why: string): string => `Not imported: ${key} ${why}`;
 

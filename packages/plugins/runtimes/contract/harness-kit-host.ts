@@ -60,7 +60,7 @@ export interface KitHostScanInput {
     home: string,
     directory: string,
   ): Promise<{ readonly found: readonly KitHostSkill[]; readonly problems: readonly string[] }>;
-  /** How many `.md` files a folder of the home holds (its own subfolders too), or `undefined` when it may not be looked into. */
+  /** How many `.md` files a folder of the home holds, at any depth; `undefined` when that could not be established (a link, no access, too much to look through). */
   countMarkdown(home: string, directory: string): Promise<number | undefined>;
   login(): Promise<KitHostLogin>;
   projectInstructions(mcp: KitHostDocumentRead): Promise<readonly KitProjectInstructionHint[]>;
@@ -93,6 +93,8 @@ export interface KitHarvestInput {
   readonly hooks?: { readonly source: string; readonly document: KitSettingsObject };
   readonly skippedEnv: boolean;
   readonly skippedModelSet: boolean;
+  /** The mode every ferret of this harness runs in now: a host setting is said only when it is tighter than this one. */
+  readonly permissionMode: 'auto' | 'skip';
   countHooks(block: KitSettingsObject): number;
   importEnvironment(value: unknown, prefix: string, source: string): KitImportedEnvironment;
 }

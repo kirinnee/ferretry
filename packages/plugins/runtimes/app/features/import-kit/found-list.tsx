@@ -125,6 +125,15 @@ function Fixed({
   );
 }
 
+/** What an import does not bring, each with its reason: in the checklist, and beside the choice that brings everything. */
+export function LeftBehindList({ said }: { readonly said: LeftAlone['said'] }) {
+  return said.map(({ what, why }) => (
+    <Fixed key={what} name="left-behind" title={`Not brought over: ${what}`}>
+      {why}
+    </Fixed>
+  ));
+}
+
 export interface FoundListProps {
   readonly harness: string;
   readonly groups: readonly FoundGroup[];
@@ -238,11 +247,7 @@ export function FoundList({
         </section>
       ))}
       <ul className="m-0 flex list-none flex-col gap-2 p-0" data-found-left-alone="">
-        {leftAlone.said.map(({ what, why }) => (
-          <Fixed key={what} name="left-behind" title={`Not brought over: ${what}`}>
-            {why}
-          </Fixed>
-        ))}
+        <LeftBehindList said={leftAlone.said} />
         {leftAlone.projectFolders > 0 ? (
           <Fixed
             name="project-instructions"

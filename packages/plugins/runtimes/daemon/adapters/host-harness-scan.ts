@@ -82,6 +82,9 @@ class NotASkill extends Error {
 
 const DEFAULT_MAX_SKILL_FILES = 2_000;
 
+/** How many entries one count looks through before it gives up: far above any real commands or agents folder. */
+const COUNTED_ENTRIES_LIMIT = 2_000;
+
 /** The largest skill file a scan or an import reads whole; a larger one is told apart by a marker and skipped by the import. */
 export const MAX_SKILL_FILE_BYTES = 256 * 1024;
 /** The most bytes one skill's digest reads in all; the files after it are hashed by name only. */
@@ -299,21 +302,26 @@ export class HostHarnessScanner {
   }
 
   /**
-   * How many `.md` files lie in one folder of a harness home and its direct subfolders. NAMES ONLY: no file is opened, and a
-   * link that is the folder itself is not followed (`undefined`: it is there, and not looked into).
+   * How many `.md` files lie in one folder of a harness home, at any depth. NAMES AND KINDS ONLY: no file is opened and no link
+   * is followed or counted. `undefined` when the number could not be established: the folder may not be looked into, or it
+   * holds more than {@link COUNTED_ENTRIES_LIMIT} entries, so a huge folder never holds up the scan.
    */
   async #countMarkdown(home: string, directory: string): Promise<number | undefined> {
     try {
       if ((await this.#inspect(home, directory))?.kind !== 'directory') return 0;
       let count = 0;
-      for (const name of (await this.deps.files.list(directory)) ?? []) {
-        if (name.endsWith('.md')) {
-          count += 1;
-          continue;
+      let looked = 0;
+      const folders = [directory];
+      for (let folder = folders.pop(); folder !== undefined; folder = folders.pop()) {
+        const names = (await this.deps.files.list(folder)) ?? [];
+        looked += names.length;
+        if (looked > COUNTED_ENTRIES_LIMIT) return undefined;
+        for (const name of names) {
+          const path = join(folder, name);
+          const kind = (await this.deps.files.lstat(path))?.kind;
+          if (kind === 'directory') folders.push(path);
+          else if (kind === 'file' && name.endsWith('.md')) count += 1;
         }
-        const inner = join(directory, name);
-        if ((await this.deps.files.lstat(inner))?.kind !== 'directory') continue;
-        count += ((await this.deps.files.list(inner)) ?? []).filter(each => each.endsWith('.md')).length;
       }
       return count;
     } catch {

@@ -65,8 +65,11 @@ describe('Claude host scan kit', () => {
       '/fixture/home/.claude/agents': undefined,
     });
     expect((await claudeImportKit.scanHost!(some.input)).leftBehind).toEqual([
-      { what: 'Your own commands (3)', why: 'Ferrets do not use them. They stay in .claude/commands.' },
-      { what: 'Helper agents', why: 'Ferrets do not use them. They stay in .claude/agents.' },
+      { what: 'Your own commands (3)', why: 'Ferrets do not use them. They stay in Claude Code’s “commands” folder.' },
+      {
+        what: 'Helper agents',
+        why: 'Ferretry could not count them. Any there are stay in Claude Code’s “agents” folder, and ferrets do not use them.',
+      },
     ]);
   });
 
@@ -117,6 +120,7 @@ describe('Claude host harvest kit', () => {
       parsedEnv: env,
       skippedEnv,
       skippedModelSet,
+      permissionMode: 'skip',
       countHooks: block => {
         calls.push(['hooks', block]);
         return 1;
@@ -199,9 +203,10 @@ describe('Claude host login notes', () => {
 });
 
 describe('what Claude’s settings hold that an import leaves', () => {
-  const left = (rest: Record<string, unknown>) =>
+  const left = (rest: Record<string, unknown>, permissionMode: 'auto' | 'skip' = 'skip') =>
     claudeImportKit.harvest!({
       rest,
+      permissionMode,
       source: '/fixture/settings.json',
       skippedEnv: true,
       skippedModelSet: true,
@@ -217,9 +222,25 @@ describe('what Claude’s settings hold that an import leaves', () => {
     ).toEqual([
       {
         what: 'Settings that run a command (statusLine, enabledPlugins)',
-        why: 'Ferretry never copies a command by itself.',
+        why: 'Ferretry never copies a setting like that by itself.',
       },
     ]);
+  });
+
+  it('names a command inside an object setting by its path', () => {
+    expect(left({ sandbox: { enabled: true, ripgrep: { command: 'x' } } })?.map(({ what }) => what)).toEqual([
+      'Settings that run a command (sandbox.ripgrep)',
+    ]);
+    expect(left({ sandbox: { enabled: true } })).toEqual([]);
+    expect(left({ sandbox: 'on' })).toEqual([]);
+  });
+
+  it('compares with the mode this machine runs ferrets in now', () => {
+    expect(left({ permissions: { defaultMode: 'auto' } }, 'skip')?.map(({ what }) => what)).toEqual([
+      'Your permission mode (auto)',
+    ]);
+    expect(left({ permissions: { defaultMode: 'auto' } }, 'auto')).toEqual([]);
+    expect(left({ permissions: { defaultMode: 'plan' } }, 'auto')?.[0]?.why).toContain('“Ask me before risky actions”');
   });
 
   it('says that a permission mode set here does not count, and where the one that does is', () => {
@@ -229,7 +250,7 @@ describe('what Claude’s settings hold that an import leaves', () => {
     expect(said?.[0]?.why).toContain('Settings, Agents');
     expect(left({ permissions: { defaultMode: 'bypassPermissions' } })).toEqual([]);
     expect(left({ permissions: { allow: ['Bash'] } })).toEqual([]);
-    expect(left({ permissions: { defaultMode: 'not a mode; <b>' } })).toEqual([]);
+    expect(left({ permissions: { defaultMode: 'my-private-words' } })).toEqual([]);
   });
 });
 

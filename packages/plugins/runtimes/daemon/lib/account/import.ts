@@ -55,6 +55,7 @@ import {
   type SettingsObject,
   serializeSettings,
 } from '../settings.ts';
+import { permissionModeOf } from './fixed-layer.ts';
 import { modelHarness } from './layering.ts';
 import { secretNameAt } from './secret-names.ts';
 import type {
@@ -726,6 +727,7 @@ export function harvest(
       : { hooks: { source: scan.hooks.source, document: hooksDocument } }),
     skippedEnv: skipped('env'),
     skippedModelSet: skipped('model-set'),
+    permissionMode: permissionModeOf(kit),
     countHooks,
     importEnvironment: (value, prefix, source) => importEnv(value, prefix, source, names, secrets, ticked),
   });
@@ -833,7 +835,9 @@ export function harvest(
     ...(settings === undefined ? {} : { settings }),
     ...(hooks === undefined ? {} : { hooks }),
     leftBehind: [
-      ...(hooks === undefined ? [] : [{ what: countedThing('Hooks', hooks.count), why: HOOKS_STAY }]),
+      ...(hooks === undefined || hooks.count === 0
+        ? []
+        : [{ what: countedThing('Hooks', hooks.count), why: HOOKS_STAY }]),
       ...(scan.leftBehind ?? []),
       ...(taken.leftBehind ?? []),
     ],

@@ -10,6 +10,12 @@ export interface LeftBehind {
   readonly why: string;
 }
 
+/** The two permission modes a machine can be in, in the words of Settings, Agents. */
+export const PERMISSION_MODE_TITLES = {
+  auto: 'Ask me before risky actions',
+  skip: 'Let ferrets act without asking',
+} as const;
+
 const PREFIX = 'Not brought over: ';
 
 export const leftBehindText = ({ what, why }: LeftBehind): string => `${PREFIX}${what}. ${why}`;
@@ -22,7 +28,7 @@ export function leftBehindOf(text: string): LeftBehind | undefined {
   return end === -1 ? { what: rest, why: '' } : { what: rest.slice(0, end), why: rest.slice(end + 2) };
 }
 
-/** `Hooks (2)`; without a count (a folder that could not be looked into), just the thing. */
+/** `Hooks (2)`; without a count (it could not be established), just the thing. */
 export const countedThing = (thing: string, count: number | undefined): string =>
   count === undefined ? thing : `${thing} (${String(count)})`;
 
@@ -30,21 +36,40 @@ export const countedThing = (thing: string, count: number | undefined): string =
 export const HOOKS_STAY =
   'They run commands, so Ferretry never copies them by itself. To use them, add a Hooks item: Settings, Profiles, Hooks.';
 
-/** Why files the tool reads from its own folder stay there. */
-export const staysIn = (folder: string): string => `Ferrets do not use them. They stay in ${folder}.`;
+/**
+ * The files a tool reads from a folder of its own (`folder` in `tool`'s home), or nothing when there are none. `count` is
+ * `undefined` when it could not be established; then the line does not claim that there are any.
+ */
+export const filesStay = (what: string, count: number | undefined, tool: string, folder: string): LeftBehind[] =>
+  count === 0
+    ? []
+    : [
+        {
+          what: countedThing(what, count),
+          why:
+            count === undefined
+              ? `Ferretry could not count them. Any there are stay in ${tool}’s “${folder}” folder, and ferrets do not use them.`
+              : `Ferrets do not use them. They stay in ${tool}’s “${folder}” folder.`,
+        },
+      ];
 
 /** The person's own permission settings do not count here (the machine's permission mode does, for every ferret). */
-export const permissionStays = (what: string, values: readonly string[]): LeftBehind => ({
+export const permissionStays = (
+  what: string,
+  values: readonly string[],
+  mode: keyof typeof PERMISSION_MODE_TITLES,
+): LeftBehind => ({
   what: `${what} (${values.join(', ')})`,
-  why: 'Ferretry’s own setting decides for every ferret, and it starts as “Let ferrets act without asking”. Change it in Settings, Agents.',
+  why: `Ferretry’s own setting decides for every ferret. Now it is “${PERMISSION_MODE_TITLES[mode]}”. Change it in Settings, Agents.`,
 });
 
 /** Settings that would run a program, by name. */
 export const commandSettingsStay = (keys: readonly string[]): LeftBehind[] =>
   keys.length === 0
     ? []
-    : [{ what: `Settings that run a command (${keys.join(', ')})`, why: 'Ferretry never copies a command by itself.' }];
-
-/** A setting's value as a word that may be shown: a plain mode name, never free text. */
-export const modeWord = (value: unknown): string | undefined =>
-  typeof value === 'string' && /^[A-Za-z][A-Za-z-]{0,39}$/u.test(value) ? value : undefined;
+    : [
+        {
+          what: `Settings that run a command (${keys.join(', ')})`,
+          why: 'Ferretry never copies a setting like that by itself.',
+        },
+      ];
