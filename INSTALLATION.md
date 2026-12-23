@@ -268,7 +268,9 @@ answering for the state home that the service manager did not start — typicall
 spawned before the first `fy daemon install` — holds the state home's lock, so the manager's own
 daemon exits at once (systemd marks the unit `failed`, status 78) while the stray serves unsupervised.
 
-`fy daemon status` reports that as serving **outside** systemd or launchd and names the remedy.
+`fy daemon status` reports that as serving **outside** systemd or launchd and names the remedy. A daemon that
+another systemd user unit of this same home holds (one you wrote yourself) is named with that unit and is not
+reported as outside.
 `install`, `start`, `restart` and `stop` hand it over: they stop the stray the way a direct child is
 stopped (only once it is proved to hold this state home's lock) and then let the manager own the
 daemon. On systemd, `fy daemon restart` is one `systemctl --user restart` after rewriting the unit.
