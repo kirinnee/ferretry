@@ -842,6 +842,8 @@ export class SpeechEngine implements VoiceEngineApi {
     }).catch((error: unknown) => {
       // An engine that worked stays given up only when it was at fault itself; a Cancel, or anything else, leaves it to be tried at its next use.
       if (worked === 'native') this.nativeFailure = signal.aborted ? undefined : this.nativeUnavailable;
+      // Given up for its own fault, it no longer carries speech: the engine beside it is ready only once it has loaded.
+      if (worked === 'native' && this.nativeFailure !== undefined) this.carrying = false;
       throw error;
     });
     if (result.kept !== undefined) {
