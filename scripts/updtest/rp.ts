@@ -526,7 +526,7 @@ if (ROWS.includes('r4')) {
   };
   const n4 = Number(process.env.UT_N4 ?? '10');
   for (let k = 1; k <= n4; k++) await oneStart('quiet', k);
-  for (let i = 0; i < 4; i++) burners.push(Bun.spawn(['sh', '-c', 'while :; do :; done'], { stdout: 'ignore', stderr: 'ignore' }));
+  for (let i = 0; i < 4; i++) burners.push(Bun.spawn(['nice', '-n', '19', 'sh', '-c', 'while :; do :; done'], { stdout: 'ignore', stderr: 'ignore' }));
   await startCodex('slow', 'SLOW40 hi');
   for (let k = 1; k <= n4; k++) await oneStart('busy', k);
   for (const b of burners) b.kill();
@@ -609,7 +609,7 @@ if (ROWS.includes('xl')) {
   out('\n=== ROW XL: daemon start under load (my own CPU burners), then a Codex ferret after 14 s: hooks overlay and reports');
   const nb = Number(process.env.UT_BURN ?? '8');
   const burners: ReturnType<typeof Bun.spawn>[] = [];
-  for (let i = 0; i < nb; i++) burners.push(Bun.spawn(['sh', '-c', 'while :; do :; done'], { stdout: 'ignore', stderr: 'ignore' }));
+  for (let i = 0; i < nb; i++) burners.push(Bun.spawn(['nice', '-n', '19', 'sh', '-c', 'while :; do :; done'], { stdout: 'ignore', stderr: 'ignore' }));
   out(`  ${nb} CPU burners of my own running; server load now ${readFileSync('/proc/loadavg', 'utf8').split(' ').slice(0, 3).join(' ')}; cores ${Bun.spawnSync(['nproc'], { stdout: 'pipe' }).stdout.toString().trim()}`);
   for (let k = 1; k <= Number(process.env.UT_XLN ?? '4'); k++) {
     await stopDaemon('SIGTERM');
