@@ -44,3 +44,25 @@ no known red is said to be "not proven" in the table, never made red by bending 
 
 Every step's row carries the machine's load average at its start and end and its CPU count. A time on a loaded server is not a
 quiet-server time.
+
+## Short form and full form
+
+`--short` is the form to run before every round: 5 quiet and 5 busy first messages and 3 kills (`--n` and `HM_KILLS` change
+that), and step 2 stops at the THIRD miss (`HM_MAX_MISSES`) with RED and the count so far. The full form (`--n 20`, 10 kills)
+is for the night. A short form that misses a known fault is worth nothing, so it was checked against the faults the full form
+found: Codex first messages lost (quiet 3 of 5 missed) and Claude Code / Codex first task lost after `kill -9` (0 of 3).
+
+## RIG, red, not run
+
+- **green** — the facts say the product behaved.
+- **red** — the product answered wrongly: the press happened and the answer was wrong.
+- **RIG** — the test rig failed (a world that did not come up, a page that did not load before a press, a missing site build):
+  the step names why and exits 4. A RIG is never counted as red.
+- **not run, because …** — the step cannot run on this build or program, and says why.
+
+## Step 1c, the real click
+
+`steps/s1-click.ts` drives the real signed app (built by `click/build-site.sh` from the daemon's own sha; `click/ensure-sites.sh`
+builds the sites) in a headless real Chrome with a virtual passkey: "+ New ferret", project, runtime, task, Start. A Start that
+fails is pressed again. Chrome is started under `timeout -k 5 600` so it has an end time; the step closes it and ends only the
+pids it started. Normal build kind only. `click/repeat.sh` runs the step N times in a row against one build.

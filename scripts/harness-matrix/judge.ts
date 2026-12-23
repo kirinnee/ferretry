@@ -24,7 +24,7 @@ const judges: Record<string, (facts: Facts) => Verdict> = {
       if (rows.length === 0) problems.push(`${name}: no start was made`);
       else if (good !== rows.length)
         problems.push(
-          `${name}: ${String(rows.length - good)} of ${String(rows.length)} first messages missed or doubled`,
+          `${name}: ${String(rows.length - good)} of ${String(rows.length)} first messages missed or doubled${rows.length < Number(facts.n) ? ` (stopped at the miss limit after ${String(rows.length)} of ${String(facts.n)} rounds)` : ''}`,
         );
       return `${name} ${String(good)}/${String(rows.length)}`;
     };
@@ -42,7 +42,13 @@ const judges: Record<string, (facts: Facts) => Verdict> = {
       problems.push(
         `kill -9: the first task was typed once and answered in ${String(killGood)} of ${String(kills.length)} rounds`,
       );
-    parts.push(`kill -9 ${String(killGood)}/${String(kills.length)}`);
+    const slowest = Math.max(
+      0,
+      ...kills.filter(r => r.typedOnce === 1 && r.answered).map(r => (r as { restartMs?: number }).restartMs ?? 0),
+    );
+    parts.push(
+      `kill -9 ${String(killGood)}/${String(kills.length)}${slowest > 0 ? ` (slowest restart to answer ${String(Math.round(slowest / 100) / 10)} s)` : ''}`,
+    );
     const seen = parts.join(', ');
     return { pass: problems.length === 0, problems, seen };
   },
@@ -281,3 +287,29 @@ judges['1'] = facts => {
 };
 
 /** Step 1c, the real click: the app was driven in Chrome; a refused start is shown and a second press starts a ferret. */
+judges['1c'] = facts => {
+  if (typeof facts.notRun === 'string') return { pass: false, problems: [], seen: '', notRun: facts.notRun };
+  const problems: string[] = [];
+  const first = rec(facts.first);
+  const second = rec(facts.second);
+  if (first.left === true)
+    problems.push('the first Start (program refusing) was not refused: the page went on to a ferret');
+  else if (String(first.alert) === '') problems.push('the first Start (program refusing) showed no failure in the app');
+  if (second.skipped !== undefined) problems.push(String(second.skipped));
+  else if (second.left !== true)
+    problems.push(
+      `the second Start was refused again: ${String(second.alert).slice(0, 200) || 'no words, page stayed on the form'}`,
+    );
+  if (second.left === true) {
+    if (String(facts.ferretId) === '')
+      problems.push(`the app left the form (${String(second.url)}) but no ferret is listed`);
+    else if (facts.modelAnswered !== true)
+      problems.push('the second Start made a ferret but the made-up model never answered the first task');
+    else if (facts.taskTyped !== 1)
+      problems.push(`the first task reached the model ${String(facts.taskTyped)}x (once wanted)`);
+    else if (facts.turnFileHasTask !== true)
+      problems.push('the file the model was pointed at does not hold the task typed in the app');
+  }
+  const seen = `press 1: "${String(first.alert).slice(0, 90)}"; press 2: ${second.left === true ? `ferret ${String(facts.ferretId)} at ${String(second.url)} ("${String(second.title)}"), task typed ${String(facts.taskTyped)}x, answered ${String(facts.modelAnswered)}` : `"${String(second.alert).slice(0, 90)}"`}`;
+  return { pass: problems.length === 0, problems, seen };
+};

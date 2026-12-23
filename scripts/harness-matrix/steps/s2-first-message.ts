@@ -30,9 +30,17 @@ interface Row {
   readonly note: string;
 }
 
+/** A known fault shows at once: after this many misses a round stops and the step is RED with the count so far (HM_MAX_MISSES, default 3). */
+const MAX_MISSES = Number(process.env.HM_MAX_MISSES ?? 3);
+
+/** How long a kill round waits for the first answer after the restart; the slowest green restart measured is in the table next to it. */
+const KILL_WAIT_MS = Number(process.env.HM_KILL_WAIT_MS ?? 60_000);
+
 const round = async (ctx: Ctx, label: string): Promise<Row[]> => {
   const rows: Row[] = [];
+  let misses = 0;
   for (let i = 1; i <= ctx.n; i++) {
+    if (misses >= MAX_MISSES) break;
     const t0 = Date.now();
     const s = await startFerret(ctx, { name: `${label}${String(i)}`, prompt: 'hi' });
     let ok = false;
@@ -46,6 +54,7 @@ const round = async (ctx: Ctx, label: string): Promise<Row[]> => {
       ms: Date.now() - t0,
       note: s.status < 300 ? '' : `HTTP ${String(s.status)} ${s.text.slice(0, 120)}`,
     });
+    if (!(ok && typedOnce === 1)) misses += 1;
     ctx.log(
       `${label} ${String(i)}/${String(ctx.n)}: ${ok && typedOnce === 1 ? 'ok' : `MISS (typed ${String(typedOnce)}x, answered ${String(ok)})`} ${String(Date.now() - t0)} ms`,
     );
@@ -64,6 +73,8 @@ interface KillRow {
   readonly typedOnce: number;
   readonly answered: boolean;
   readonly note: string;
+  /** From the daemon killed to the first answer after its restart, ms (the slowest green one tells how long a kill round may wait). */
+  readonly restartMs: number;
 }
 
 /** The ferret ids the daemon has made so far (one folder each under state/ferrets/sessions). */
@@ -92,7 +103,9 @@ const readyToKill = (ctx: Ctx, id: string): boolean => {
 
 const killRound = async (ctx: Ctx, rounds: number): Promise<KillRow[]> => {
   const rows: KillRow[] = [];
+  let misses = 0;
   for (let i = 1; i <= rounds; i++) {
+    if (misses >= MAX_MISSES) break;
     const before = new Set(sessionIds(ctx));
     // the start is sent and NOT waited for: it comes back only once the first task was typed, or fails when the daemon is killed
     void startFerret(ctx, { name: `K${String(i)}`, prompt: 'hi' }).catch(() => undefined);
@@ -105,25 +118,35 @@ const killRound = async (ctx: Ctx, rounds: number): Promise<KillRow[]> => {
       else await sleep(3);
     }
     if (!ready) {
-      rows.push({ i, late: false, typedOnce: 0, answered: false, note: 'the kill moment was never reached' });
+      rows.push({
+        i,
+        late: false,
+        typedOnce: 0,
+        answered: false,
+        restartMs: 0,
+        note: 'the kill moment was never reached',
+      });
       ctx.log(`kill -9 ${String(i)}/${String(rounds)}: never reached the moment before the first task is typed`);
       if (id !== '') await ctx.world.api('POST', `/v1/ferrets/${id}/stop`, {}).catch(() => undefined);
       continue;
     }
     const late = ctx.model.of(id).length > 0;
+    const killedAt = Date.now();
     const stopped = await ctx.world.stopDaemon('SIGKILL');
     await sleep(500);
     const up = await ctx.world.startDaemon(`k${String(i)}`);
     let ok = false;
-    if (up.ready) ok = await waitFor('answered after restart', () => answered(ctx, id, 1), 90_000, 300);
+    if (up.ready) ok = await waitFor('answered after restart', () => answered(ctx, id, 1), KILL_WAIT_MS, 300);
     const typedOnce = pointerCount(ctx, id, 1);
     rows.push({
       i,
       late,
       typedOnce,
       answered: ok,
+      restartMs: Date.now() - killedAt,
       note: `${stopped ? '' : 'daemon did not end; '}${up.ready ? '' : 'daemon did not come back'}`,
     });
+    if (!late && !(ok && typedOnce === 1)) misses += 1;
     ctx.log(
       `kill -9 ${String(i)}/${String(rounds)}: ${late ? 'too late (program already told)' : ok && typedOnce === 1 ? 'ok' : `MISS (typed ${String(typedOnce)}x, answered ${String(ok)})`}`,
     );
@@ -148,6 +171,6 @@ export const s2: StepDef = {
       stop();
     }
     const killed = await killRound(ctx, Number(process.env.HM_KILLS ?? Math.min(ctx.n, 10)));
-    return { n: ctx.n, hogs, quiet, busy, killed };
+    return { n: ctx.n, maxMisses: MAX_MISSES, hogs, quiet, busy, killed };
   },
 };

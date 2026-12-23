@@ -25,6 +25,7 @@ import { s11 } from './steps/s11-profile-reaches-program.ts';
 import { x1 } from './steps/x1-fy-probe.ts';
 import { x2 } from './steps/x2-profile-probe.ts';
 import { s1 } from './steps/s1-start.ts';
+import { s1c } from './steps/s1-click.ts';
 import { s2 } from './steps/s2-first-message.ts';
 import { s3 } from './steps/s3-early-messages.ts';
 import { s6 } from './steps/s6-stop-resume.ts';
@@ -32,7 +33,7 @@ import { s9 } from './steps/s9-update-mid-turn.ts';
 import { makeWorld } from './world.ts';
 
 const PROGRAMS: Record<string, Program> = { 'claude-code': claude, claude, codex };
-const STEPS: readonly StepDef[] = [s1, s2, s3, s6, s9, s10, s11, x1, x2];
+const STEPS: readonly StepDef[] = [s1, s1c, s2, s3, s6, s9, s10, s11, x1, x2];
 
 const flag = (name: string): string | undefined => {
   const at = process.argv.indexOf(`--${name}`);
@@ -66,7 +67,10 @@ const checked = {
   ...(after === build ? {} : { after: checkBuild('after', after, flag('after-sha') ?? '') }),
 };
 const wanted = (flag('steps') ?? STEPS.map(s => s.id).join(',')).split(',').map(s => s.trim());
-const n = Number(flag('n') ?? process.env.HM_N ?? '20');
+// --short: the short form, 5 quiet + 5 busy first messages and 3 kills (a known fault still stops it at the third miss)
+const short = process.argv.includes('--short');
+const n = Number(flag('n') ?? process.env.HM_N ?? (short ? '5' : '20'));
+if (short && process.env.HM_KILLS === undefined) process.env.HM_KILLS = '3';
 const out = resolve(
   flag('out') ??
     join(
