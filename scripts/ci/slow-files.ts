@@ -7,14 +7,23 @@
  *
  *   check              the table vs the list. FAILS (names the file) when a file is over 30 s and not listed, or a listed file
  *                      grew past its cap. A listed file now under 30 s, or deleted, is a warning: delete its line.
- *   junit <xml...>     the same rule over a real run's JUnit reports (so a new file the table has never seen is caught on its
- *                      first slow run). `quick.sh --judge`, `integration.sh` (the judge) and `preflight.ts` run it over the reports.
- *                      A file OVER ITS LINE in that run is run ONCE MORE ALONE (nothing else of the caller's is running by then:
- *                      the judge runs after every test) and only that second number judges it: still over = red with both
- *                      numbers; under = a warning with both numbers (and a line in the step summary), never silent. The second
- *                      run itself red, killed or without a report is red. More than MAX_RERUNS files over in one run is red
- *                      with no second run (that is no accident). The second run writes no coverage and no report where a
+ *   junit [--recorded] [--alone=<file>]... <xml...>
+ *                      the same rule over a real run's JUnit reports (so a new file the table has never seen is caught on its
+ *                      first slow run). A file OVER ITS LINE is looked at once more ALONE, and only that second number judges it:
+ *                      still over = red with both numbers; under = a warning with both numbers (and a line in the step summary),
+ *                      never silent. The second run red, killed, hung, without a report, or SKIPPING tests the first run ran (a
+ *                      skipped test takes 0 s, so its seconds say nothing) is red. More than MAX_RERUNS files over in one job is
+ *                      red with no second run (that is no accident). The second run writes no coverage and no report where a
  *                      ledger or the guarantee proof reads, and counts for neither.
+ *                      WHERE the second run happens: at the END OF EACH TEST JOB (`record`), on the machine and in the setup that
+ *                      ran the file; a JUDGE job (`--recorded`: `quick.sh --judge`, `integration.sh ledger`) never runs a test, it
+ *                      reads the records the jobs uploaded (`--alone=<file>`), and a file over its line with no record is red.
+ *                      Anywhere else (`preflight.ts`, a local `quick.sh`) this machine ran the tests, so the second run happens in
+ *                      `junit` itself, after them. Inside `ready.sh`/preflight "alone" can still have tsc, knip or SIT running beside
+ *                      it: that can only turn a pass red too often, never a red green.
+ *   record --out=<file> <xml...>
+ *                      the end of a test job: run each file over its line again alone and write what it said (one row per file)
+ *                      into the folder the job uploads. Always exits 0 unless it cannot write: the verdict is the judge's.
  *   prune              delete the lines whose file is gone or now measures 30 s or less (what the warnings ask for).
  *   init               rewrite config/slow-files.txt from the table (one-time; a cut shrinks it by deleting lines by hand).
  */
@@ -101,58 +110,132 @@ export const judge = (
   return { failures, warnings, over };
 };
 
-/** What a second run alone said: its seconds, or why it cannot judge. */
-export type Alone = { readonly seconds: number } | { readonly failed: string };
+/**
+ * What ONE second run alone said: its seconds and how many of its tests really RAN (a skipped test takes 0 s, so a second run
+ * that skips would look fast: the count is what tells), or why it cannot judge, or that the job had too many files to try.
+ */
+export type Alone =
+  | { readonly seconds: number; readonly ran: number }
+  | { readonly failed: string }
+  | { readonly tooMany: number };
 
 /**
- * The same verdict, with a file that is over its line looked at once more ALONE: `rerun` runs it again by itself and the second
- * number is the only one that judges it. `beside` is the first (shared) number. The warning for a file the second run cleared names
- * both numbers; it is also returned in `summary` for the step summary (a gate that stayed quiet about a slow file would hide the next one).
+ * The second looks of the files over their line in ONE run: each file run again alone, once. More than MAX_RERUNS files over in one
+ * run is no slow runner (it is the tests), so none is run again and each is marked.
  */
-export const judgeAlone = async (
+export const secondLooks = async (
+  over: readonly string[],
+  run: (file: string) => Promise<Alone>,
+): Promise<Map<string, Alone>> => {
+  const out = new Map<string, Alone>();
+  if (over.length > MAX_RERUNS) {
+    for (const file of over) out.set(file, { tooMany: over.length });
+    return out;
+  }
+  for (const file of over) out.set(file, await run(file));
+  return out;
+};
+
+/**
+ * The same verdict, with each file that is over its line judged by its SECOND look alone: only that number counts. `ranFirst` is how
+ * many of the file's tests ran in the judged run. A file over its line with no second look recorded is red (a job that was cut, or
+ * lost, left none). A second look that ran fewer tests than the first is red ("skipped N tests": it measured nothing).
+ * The warning of a file the second look cleared names both numbers; it is also in `summary` for the step summary.
+ */
+export const judgeAlone = (
   measured: ReadonlyMap<string, number>,
   allow: ReadonlyMap<string, number>,
-  rerun: (file: string) => Promise<Alone>,
+  looks: ReadonlyMap<string, Alone>,
+  ranFirst: ReadonlyMap<string, number>,
   exists: (file: string) => boolean = () => true,
-): Promise<Verdict & { readonly summary: string[] }> => {
+): Verdict & { readonly summary: string[] } => {
   const first = judge(measured, allow, exists);
-  if (first.over.length === 0) return { ...first, summary: [] };
-  if (first.over.length > MAX_RERUNS)
-    return {
-      ...first,
-      failures: [
-        ...first.failures,
-        `${first.over.length} test files are over their line in this one run (${first.over.join(', ')}): more than ${MAX_RERUNS} is no slow runner, so none of them is run again alone`,
-      ],
-      summary: [],
-    };
   const failures: string[] = [];
   const warnings = [...first.warnings];
   const summary: string[] = [];
-  const kept = new Set(first.over);
-  // The other files' lines stay exactly as the first look judged them (a failure that is not about an `over` file cannot exist today).
-  for (const line of first.failures) if (![...kept].some(file => line.startsWith(file))) failures.push(line);
+  const over = new Set(first.over);
+  // A failure that is not about an `over` file cannot exist today; whatever the first look said about another file stays as it was.
+  for (const line of first.failures) if (![...over].some(file => line.startsWith(file))) failures.push(line);
   for (const file of first.over) {
     const beside = measured.get(file) ?? 0;
-    const alone = await rerun(file);
-    if ('failed' in alone) {
+    const look = looks.get(file);
+    if (look === undefined) {
       failures.push(
-        `${file} took ${Math.round(beside)} s beside others, and its second run alone could not judge it: ${alone.failed}`,
+        `${file} takes ${Math.round(beside)} s beside others and no second run alone was recorded for it: its test job ends with one, so a job that was cut or lost leaves none, and that is red`,
       );
       continue;
     }
-    const again = judge(new Map([[file, alone.seconds]]), allow, exists);
+    if ('tooMany' in look) {
+      failures.push(
+        `${file}: ${look.tooMany} test files were over their line in this one job (more than ${MAX_RERUNS}), which is no slow runner: none was run again alone`,
+      );
+      continue;
+    }
+    if ('failed' in look) {
+      failures.push(
+        `${file} took ${Math.round(beside)} s beside others, and its second run alone could not judge it: ${look.failed}`,
+      );
+      continue;
+    }
+    const before = ranFirst.get(file) ?? 0;
+    if (look.ran === 0 || look.ran < before) {
+      failures.push(
+        `${file} took ${Math.round(beside)} s beside others and ${Math.round(look.seconds)} s alone, but the second run skipped ${Math.max(before - look.ran, 1)} tests (${look.ran} of ${before} ran): a skipped test takes no time, so those seconds say nothing`,
+      );
+      continue;
+    }
+    const again = judge(new Map([[file, look.seconds]]), allow, exists);
     if (again.over.length > 0)
       failures.push(
-        `${file} takes ${Math.round(beside)} s beside others and ${Math.round(alone.seconds)} s alone, over the ${SLOW_FILE_SECONDS} s a test file may take (or the cap ${ALLOW_PATH} gives it): split it, give it a fake clock, or cut it`,
+        `${file} takes ${Math.round(beside)} s beside others and ${Math.round(look.seconds)} s alone, over the ${SLOW_FILE_SECONDS} s a test file may take (or the cap ${ALLOW_PATH} gives it): split it, give it a fake clock, or cut it`,
       );
     else {
-      const line = `${file}: ${Math.round(beside)} s beside others, ${Math.round(alone.seconds)} s alone (under the line alone, so only the runner was slow)`;
+      const line = `${file}: ${Math.round(beside)} s beside others, ${Math.round(look.seconds)} s alone (under the line alone, so only the runner was slow)`;
       warnings.push(line);
       summary.push(line);
     }
   }
   return { failures, warnings, over: first.over, summary };
+};
+
+/** The records a test job leaves for the judge: `file<TAB>status<TAB>seconds<TAB>ran<TAB>detail`, status ok | failed | toomany. */
+export const formatLooks = (looks: ReadonlyMap<string, Alone>): string =>
+  [...looks]
+    .map(([file, look]) => {
+      const detail = (text: string): string => text.replaceAll(/[\t\r\n]+/gu, ' ');
+      if ('tooMany' in look) return `${file}\ttoomany\t0\t0\t${look.tooMany}`;
+      if ('failed' in look) return `${file}\tfailed\t0\t0\t${detail(look.failed)}`;
+      return `${file}\tok\t${look.seconds}\t${look.ran}\t`;
+    })
+    .join('\n')
+    .concat(looks.size > 0 ? '\n' : '');
+
+/** Reads the records back; a bad row throws (a damaged record must not be taken for "nothing over"). */
+export const parseLooks = (text: string, into: Map<string, Alone> = new Map()): Map<string, Alone> => {
+  for (const [index, line] of text.split('\n').entries()) {
+    if (line.trim() === '') continue;
+    const [file, status, seconds, ran, detail = ''] = line.split('\t');
+    if (!file || !status) throw new Error(`slow-alone record line ${index + 1}: expected 5 columns, got "${line}"`);
+    if (status === 'toomany') into.set(file, { tooMany: Number(detail) || MAX_RERUNS + 1 });
+    else if (status === 'failed') into.set(file, { failed: detail || 'the second run failed' });
+    else if (status === 'ok' && Number.isFinite(Number(seconds)) && Number.isFinite(Number(ran)))
+      into.set(file, { seconds: Number(seconds), ran: Number(ran) });
+    else throw new Error(`slow-alone record line ${index + 1}: bad status or number in "${line}"`);
+  }
+  return into;
+};
+
+/** How many of each file's tests really RAN in a JUnit report: a test with a `<skipped>` child did not run (and took 0 s). */
+export const junitRan = (xml: string, cwd = process.cwd()): Map<string, number> => {
+  const out = new Map<string, number>();
+  for (const match of xml.matchAll(/<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/gu)) {
+    const file = /\bfile="([^"]*)"/u.exec(match[1] ?? '')?.[1];
+    if (!file) continue;
+    const name = normalize(file, cwd);
+    if (/<skipped\b/u.test(match[2] ?? '')) out.set(name, out.get(name) ?? 0);
+    else out.set(name, (out.get(name) ?? 0) + 1);
+  }
+  return out;
 };
 
 /** Which test tier a file belongs to, from its path (the same split the groups use); undefined when it is none of them. */
@@ -163,10 +246,14 @@ export const tierOf = (file: string): 'unit' | 'int' | 'scripts' | undefined => 
   return undefined;
 };
 
+/** How long a second run may print nothing before `stall-watch.ts` ends it (and its whole tree) loudly. */
+export const RERUN_STALL_SECONDS = 120;
+
 /**
- * The command that runs ONE file again, the way its group runs it (scripts/ci/test.sh): the same sealed `swept.sh`, the tier's own
- * bunfig and timeout, no `--coverage`, and its JUnit report in `dir` (a folder of its own under the temporary directory, never under
- * `coverage/`, where a ledger or the guarantee proof would read it).
+ * The command that runs ONE file again, the way its group runs it (scripts/ci/test.sh): the same sealed `swept.sh`, `stall-watch.ts`
+ * (a file that hangs is ended, not waited on: a TERM to swept.sh alone would wait for its child), the tier's own bunfig and timeout, no
+ * `--coverage`, and its JUnit report in `dir` (a folder of its own under the temporary directory, never under `coverage/`, where a
+ * ledger or the guarantee proof would read it).
  */
 export const rerunPlan = (
   file: string,
@@ -181,6 +268,10 @@ export const rerunPlan = (
     argv: [
       './scripts/test/swept.sh',
       'bun',
+      'scripts/test/stall-watch.ts',
+      String(RERUN_STALL_SECONDS),
+      '--',
+      'bun',
       'test',
       `./${file}`,
       ...config,
@@ -189,7 +280,14 @@ export const rerunPlan = (
       `--reporter-outfile=${report}`,
     ],
     report,
-    env: { FY_MODEL_CATALOG: 'off', FY_LOCAL_MODELS: 'off', FY_RELAY_DIRECTORY_ORIGIN: 'off', FY_UPDATE_CHECK: 'off' },
+    env: {
+      FY_MODEL_CATALOG: 'off',
+      FY_LOCAL_MODELS: 'off',
+      FY_RELAY_DIRECTORY_ORIGIN: 'off',
+      FY_UPDATE_CHECK: 'off',
+      // One file may not run longer than the generous cap whatever it prints (stall-watch.ts's own per-file limit).
+      FY_TEST_FILE_SECONDS: String(RERUN_TIMEOUT_MS / 1000),
+    },
   };
 };
 
@@ -216,7 +314,7 @@ export const runAlone = async (file: string): Promise<Alone> => {
       env: { ...process.env, ...plan.env, PATH: path, ...(tierOf(file) === 'int' ? { FY_CI_CHROME_WARM: '1' } : {}) },
       stdout: 'pipe',
       stderr: 'pipe',
-      timeout: RERUN_TIMEOUT_MS,
+      timeout: RERUN_TIMEOUT_MS + 30_000,
     });
     if (child.exitCode !== 0) {
       const tail = child.stderr.toString().trim().split('\n').slice(-3).join(' | ');
@@ -224,10 +322,12 @@ export const runAlone = async (file: string): Promise<Alone> => {
       return { failed: `the second run ${how}${tail ? `: ${tail}` : ''}` };
     }
     if (!existsSync(plan.report)) return { failed: 'the second run left no report' };
-    const seconds = [...junitSeconds(readFileSync(plan.report, 'utf8'))]
+    const xml = readFileSync(plan.report, 'utf8');
+    const seconds = [...junitSeconds(xml)]
       .filter(([name]) => normalize(name) === file)
       .reduce((sum, [, value]) => sum + value, 0);
-    return seconds > 0 ? { seconds } : { failed: "the second run's report holds no test of this file" };
+    const ran = junitRan(xml).get(file) ?? 0;
+    return ran > 0 ? { seconds, ran } : { failed: "the second run's report holds no test of this file that ran" };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -259,8 +359,15 @@ const main = async (): Promise<number> => {
   const allow = existsSync(ALLOW_PATH) ? parseAllow(readFileSync(ALLOW_PATH, 'utf8')) : new Map<string, number>();
   if (command === 'check') return report(judge(tableSeconds(), allow, existsSync));
   if (command === 'junit' && args.length > 0) {
+    const recorded = args.includes('--recorded');
+    const alone = args.filter(arg => arg.startsWith('--alone=')).map(arg => arg.slice('--alone='.length));
+    const reports = args.filter(arg => !arg.startsWith('--'));
+    if (reports.length === 0) {
+      console.error('usage: slow-files.ts junit [--recorded] [--alone=<file>]... <xml...>');
+      return 2;
+    }
     const measured = new Map<string, number>();
-    for (const xml of args)
+    for (const xml of reports)
       for (const [file, seconds] of junitSeconds(readFileSync(xml, 'utf8')))
         measured.set(normalize(file), (measured.get(normalize(file)) ?? 0) + seconds);
     // a run only measures the files it ran: a listed file it did not run is not stale
@@ -268,8 +375,38 @@ const main = async (): Promise<number> => {
     const ran = new Map(
       [...allow].filter(([file]) => measured.has(file)).map(([file, cap]) => [file, cap * RUN_HEADROOM] as const),
     );
-    const verdict = await judgeAlone(measured, ran, runAlone, existsSync);
+    const ranFirst = new Map<string, number>();
+    for (const xml of reports)
+      for (const [file, count] of junitRan(readFileSync(xml, 'utf8')))
+        ranFirst.set(file, (ranFirst.get(file) ?? 0) + count);
+    // A JUDGE JOB (--recorded) never runs a test: the second looks were made at the end of the job that ran each file (same machine,
+    // same setup) and ride in the uploaded folder (--alone=<file>). Anywhere else (preflight, a local run) the machine that ran the
+    // tests is this one, and the second run happens here, now.
+    const looks = recorded
+      ? alone.reduce((all, path) => parseLooks(readFileSync(path, 'utf8'), all), new Map<string, Alone>())
+      : await secondLooks(judge(measured, ran, existsSync).over, runAlone);
+    const verdict = judgeAlone(measured, ran, looks, ranFirst, existsSync);
     return report(verdict, verdict.summary);
+  }
+  if (command === 'record') {
+    // The end of a TEST job: run each file over its line again alone and leave the answer where the judge will download it.
+    const out = args.find(arg => arg.startsWith('--out='))?.slice('--out='.length);
+    const reports = args.filter(arg => !arg.startsWith('--'));
+    if (out === undefined || reports.length === 0) {
+      console.error('usage: slow-files.ts record --out=<file> <xml...>');
+      return 2;
+    }
+    const measured = new Map<string, number>();
+    for (const xml of reports)
+      for (const [file, seconds] of junitSeconds(readFileSync(xml, 'utf8')))
+        measured.set(normalize(file), (measured.get(normalize(file)) ?? 0) + seconds);
+    const ran = new Map(
+      [...allow].filter(([file]) => measured.has(file)).map(([file, cap]) => [file, cap * RUN_HEADROOM] as const),
+    );
+    const looks = await secondLooks(judge(measured, ran, existsSync).over, runAlone);
+    writeFileSync(out, formatLooks(looks));
+    console.log(`slow files: ${looks.size} over their line in this job; second looks written to ${out}`);
+    return 0;
   }
   if (command === 'prune') {
     const result = prune(readFileSync(ALLOW_PATH, 'utf8'), tableSeconds(), existsSync);
@@ -289,7 +426,9 @@ const main = async (): Promise<number> => {
     console.log(`${ALLOW_PATH}: ${rows.length} files`);
     return 0;
   }
-  console.error('usage: slow-files.ts check | junit <xml...> | prune | init');
+  console.error(
+    'usage: slow-files.ts check | junit [--recorded] [--alone=<file>]... <xml...> | record --out=<file> <xml...> | prune | init',
+  );
   return 2;
 };
 
