@@ -236,7 +236,7 @@ describe('a ferret proposing steps', () => {
 
     should(terminal.calls.cards[0]?.howToResolve).containEql(`on the account's sudo@kirin-box › Recipe`);
     should(matchOnly.calls.cards[0]?.howToResolve).containEql(`on the account's app.vercel.com › Recipe`);
-    should(matchOnly.calls.cards[0]?.subject).equal('Recipe change for app.vercel.com');
+    should(matchOnly.calls.cards[0]?.why).containEql('for app.vercel.com');
   });
 
   it('should still answer pending when Asks refuses the card, and when the card cannot be linked to the proposal', async () => {

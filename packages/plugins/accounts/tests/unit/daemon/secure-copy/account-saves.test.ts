@@ -57,7 +57,7 @@ function world(options: Options = {}) {
     clock: { now: () => '2026-12-20T09:00:00.000Z' as never },
   });
   const state = { value: VALUE as string | undefined, capturedAt: CAPTURED, now: Date.parse(CAPTURED), uses: 0 };
-  const raised: { ferret: string; raise: { key: string; subject: string; context: string } }[] = [];
+  const raised: { ferret: string; raise: { key: string; ferretDoes: string; why: string; context: string } }[] = [];
   const closed: { id: string; reason: string }[] = [];
   const audits: AuditEntry[] = [];
   const from = 'from' in options ? options.from : 'https://dashboard.stripe.com/apikeys';
