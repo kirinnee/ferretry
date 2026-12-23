@@ -94,7 +94,17 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
   const desk = await rig.openApp(m, 'desktop');
   const both = [phone, desk];
   rig.log(`NOTE every ferret here runs the ${STANDIN}`);
-  for (const verb of [['--help'], ['new', '--help'], ['send', '--help'], ['ask', '--help'], ['ferret', '--help']]) {
+  for (const verb of [
+    ['--help'],
+    ['new', '--help'],
+    ['send', '--help'],
+    ['ask', '--help'],
+    ['ferret', '--help'],
+    ['terminal', '--help'],
+    ['doctor', '--help'],
+    ['daemon', '--help'],
+    ['archive', '--help'],
+  ]) {
     const r = await rig.fy(m, verb);
     rig.log(`fy ${verb.join(' ')}: exit ${r.code} ${flat(r.out + r.err).slice(0, 700)}`);
   }
