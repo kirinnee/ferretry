@@ -262,7 +262,7 @@ index and never cached. The same query language filters and groups them; the `st
 `known` (sessions that stated the figure) and `total` (sessions in the group), and its `value` is
 stated **only when every session stated one** (`known === total`). A partial sum would read as a
 smaller total. `count` gives the session count (`sessions`) and no measure values. Each group also
-carries `rates` (stall, failure, completion, as percentages of its sessions). Groups are sorted label by
+carries `rates` (stall, failure, completion, as percentages of its ENDED sessions: a running ferret is in no divisor, and a group of only running ferrets has `null` rates, never 0) and, when some of its sessions are running, `runningSessions`. Groups are sorted label by
 label, nulls last.
 
 A query with no aggregation is **raw**: up to 100 session rows, newest first, or ranked by the metric
@@ -405,7 +405,7 @@ commutative, associative):
   row that has sessions is an older daemon's defaulted `activeDurationMs`. It merges as unknown for
   those sessions (`{ value: null, known: 0, total: sessions }`), so the fleet figure turns unknown
   instead of silently describing only the machines that sent it;
-- rates are weighted by sessions; `scope` counts add; `scope.window` spans the earliest `from` to the
+- rates are weighted by ended sessions (`sessions` minus `runningSessions`), a side with none has no rate, `runningSessions` add; `scope` counts add; `scope.window` spans the earliest `from` to the
   latest `to`; the index account adds, `schemaVersion` is the **oldest** in the fleet, and `refreshing`
   is true if any machine is (a machine that omits `pendingTranscriptSources`, `sourceErrors` or `refreshing` leaves the merged
   figure absent: an unknown part is never a low sum);
