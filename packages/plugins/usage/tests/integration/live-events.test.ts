@@ -291,7 +291,7 @@ describe('the usage figures event over the real daemon half', () => {
           );
           reads.push(clock.nowMs());
           shown.push({ analysis: value });
-          return readOk(!unchanged);
+          return readOk(!unchanged, false);
         },
       });
       // Real I/O (the route) answers on real turns of the loop while the clocks here are the test's: let a read finish before time moves.

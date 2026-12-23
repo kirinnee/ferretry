@@ -6,7 +6,6 @@
  */
 import { describe, expect, it } from 'bun:test';
 import { interact } from '@ferretry/app/testing';
-import { mount } from '@ferretry/app/testing';
 import { ContextPanel } from '../../../app/features/context/context-panel.tsx';
 import { GlobalAnalyticsPage } from '../../../app/features/analytics/global-analytics-page.tsx';
 import { PackView } from '../../../app/features/time/pack-view.tsx';
@@ -104,19 +103,25 @@ describe('usage#0 pages keep today’s pace while a ferret runs, the event feed 
     expect(daemon.called.length - before).toBeGreaterThanOrEqual(9);
   });
 
-  it('Context: an answer that is only part of the picture is read on after 5 s', async () => {
-    const partial = {
-      ...contextAnalysis('pack'),
-      partial: { why: 'Only some ferrets were read.', readFerrets: 1, ofFerrets: 3 },
+  it('Context keeps today’s 5 s with the feed connected, partial answer or whole', async () => {
+    const reads = async (partial: boolean): Promise<number> => {
+      const answer = {
+        ...contextAnalysis('pack'),
+        partial: partial ? { why: 'Only some ferrets were read.', readFerrets: 1, ofFerrets: 3 } : null,
+      };
+      const daemon = heldDaemon(() => answer);
+      const feed = withFeed(daemon);
+      const view = await mountOpened(<ContextPanel client={feed.client} subject={IDS.mara} initialScope="pack" />);
+      await page.wait(10_000);
+      const before = daemon.asked.length + daemon.called.length;
+      await page.wait(12_000);
+      await view.unmount();
+      return daemon.asked.length + daemon.called.length - before;
     };
-    const daemon = heldDaemon(() => partial);
-    const feed = withFeed(daemon);
-    const view = await mountOpened(<ContextPanel client={feed.client} subject={IDS.mara} initialScope="pack" />);
-    await page.wait(50);
-    const before = daemon.asked.length + daemon.called.length;
-    await page.wait(5_400);
-    await view.unmount();
-    expect(daemon.asked.length + daemon.called.length - before).toBeGreaterThanOrEqual(1);
+    // Past the first reads: two more in 12 s. Context has no way to tell that a ferret runs, so its timer is always 5 s, and the
+    // partial flag is still told to the loop (a minute there would be the break).
+    expect(await reads(true)).toBeGreaterThanOrEqual(2);
+    expect(await reads(false)).toBeGreaterThanOrEqual(2);
   });
 
   it('the Info card: a running ferret keeps its 10 s, and a card where nothing runs waits the minute', async () => {
@@ -173,7 +178,7 @@ describe('usage#0 the Insights overview', () => {
     const feed = withFeed(client);
     const view = await mountOpened(
       <GlobalAnalyticsPage
-        connection={daemonConnection('daemon-a')}
+        connection={daemonConnection({ daemonId: 'daemon-a' })}
         client={feed.client}
         onNavigate={() => undefined}
         now={() => new Date('2026-12-21T10:00:00.000Z')}

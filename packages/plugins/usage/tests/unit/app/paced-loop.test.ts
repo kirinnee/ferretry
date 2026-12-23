@@ -68,7 +68,7 @@ function reads(m: ReturnType<typeof manual>, took = 0, answers: boolean[] = []) 
     most = Math.max(most, open);
     if (took > 0) await new Promise<void>(resolve => m.clock.setTimer(resolve, took));
     open -= 1;
-    return readOk(answers.shift() ?? true);
+    return readOk(answers.shift() ?? true, false);
   };
   return { read, starts, most: () => most };
 }
@@ -210,14 +210,14 @@ describe('usage#0 the paced loop', () => {
     const starts: number[] = [];
     const answers = [
       { took: 30_000, outcome: readFailed },
-      { took: 0, outcome: readOk(true) },
+      { took: 0, outcome: readOk(true, false) },
     ];
     const l = new PacedLoop({
       costly: true,
       fallbackMs: () => CONNECTED_FALLBACK_MS,
       read: async () => {
         starts.push(m.now());
-        const next = answers.shift() ?? { took: 0, outcome: readOk(true) };
+        const next = answers.shift() ?? { took: 0, outcome: readOk(true, false) };
         if (next.took > 0) await new Promise<void>(resolve => m.clock.setTimer(resolve, next.took));
         return next.outcome;
       },
@@ -272,12 +272,12 @@ describe('usage#0 the paced loop', () => {
   it('a PARTIAL answer is read on after 5 s, with the feed connected', async () => {
     const m = manual();
     const starts: number[] = [];
-    const answers = [readOk(true, true), readOk(true)];
+    const answers = [readOk(true, true), readOk(true, false)];
     const l = new PacedLoop({
       fallbackMs: () => CONNECTED_FALLBACK_MS,
       read: async () => {
         starts.push(m.now());
-        return answers.shift() ?? readOk(true);
+        return answers.shift() ?? readOk(true, false);
       },
       clock: m.clock,
     });
@@ -345,7 +345,7 @@ describe('usage#0 the paced loop', () => {
       fallbackMs: () => undefined,
       read: async () => {
         starts.push(m.now());
-        return { ...readOk(true), bytes: BYTES };
+        return { ...readOk(true, false), bytes: BYTES };
       },
       clock: m.clock,
     });
