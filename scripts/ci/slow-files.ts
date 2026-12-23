@@ -8,17 +8,29 @@
  *   check              the table vs the list. FAILS (names the file) when a file is over 30 s and not listed, or a listed file
  *                      grew past its cap. A listed file now under 30 s, or deleted, is a warning: delete its line.
  *   junit <xml...>     the same rule over a real run's JUnit reports (so a new file the table has never seen is caught on its
- *                      first slow run). `quick.sh --judge` runs it over the unit and scripts reports.
+ *                      first slow run). `quick.sh --judge`, `integration.sh` (the judge) and `preflight.ts` run it over the reports.
+ *                      A file OVER ITS LINE in that run is run ONCE MORE ALONE (nothing else of the caller's is running by then:
+ *                      the judge runs after every test) and only that second number judges it: still over = red with both
+ *                      numbers; under = a warning with both numbers (and a line in the step summary), never silent. The second
+ *                      run itself red, killed or without a report is red. More than MAX_RERUNS files over in one run is red
+ *                      with no second run (that is no accident). The second run writes no coverage and no report where a
+ *                      ledger or the guarantee proof reads, and counts for neither.
  *   prune              delete the lines whose file is gone or now measures 30 s or less (what the warnings ask for).
  *   init               rewrite config/slow-files.txt from the table (one-time; a cut shrinks it by deleting lines by hand).
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { junitSeconds, normalize, parseTable, TABLE_PATH } from './test-seconds.ts';
 
 export const SLOW_FILE_SECONDS = 30;
 /** A shared runner's noise: a listed file fails a real run only past this multiple of its cap (the table gate is exact). */
 export const RUN_HEADROOM = 1.5;
 export const ALLOW_PATH = 'config/slow-files.txt';
+/** More files than this over their line in ONE run is red without a second look: that is a slow runner no more, it is the tests. */
+export const MAX_RERUNS = 3;
+/** The longest a second run alone may take before it is killed and counts as red (the file is over 30 s, so this is generous). */
+export const RERUN_TIMEOUT_MS = 300_000;
 
 /** file -> the most seconds it may take; a bad row throws. */
 export const parseAllow = (text: string): Map<string, number> => {
@@ -54,6 +66,8 @@ export const prune = (
 export interface Verdict {
   readonly failures: string[];
   readonly warnings: string[];
+  /** The files that are over their line (each also has a failure line); the ones a second run alone may clear. */
+  readonly over: string[];
 }
 
 /** `measured`: file -> seconds from a table or a run. `exists` says whether a file is still in the tree. */
@@ -64,9 +78,11 @@ export const judge = (
 ): Verdict => {
   const failures: string[] = [];
   const warnings: string[] = [];
+  const over: string[] = [];
   for (const [file, seconds] of [...measured].sort((a, b) => b[1] - a[1])) {
     if (seconds <= SLOW_FILE_SECONDS || !exists(file)) continue;
     const cap = allow.get(file);
+    if (cap === undefined || seconds > cap) over.push(file);
     if (cap === undefined)
       failures.push(
         `${file} takes ${Math.round(seconds)} s, over the ${SLOW_FILE_SECONDS} s a test file may take: split it, give it a fake clock, or cut it (no sleeps where a condition can be waited for)`,
@@ -82,7 +98,133 @@ export const judge = (
     else if (seconds !== undefined && seconds <= SLOW_FILE_SECONDS)
       warnings.push(`${file} is now ${Math.round(seconds)} s: delete its line from ${ALLOW_PATH}`);
   }
-  return { failures, warnings };
+  return { failures, warnings, over };
+};
+
+/** What a second run alone said: its seconds, or why it cannot judge. */
+export type Alone = { readonly seconds: number } | { readonly failed: string };
+
+/**
+ * The same verdict, with a file that is over its line looked at once more ALONE: `rerun` runs it again by itself and the second
+ * number is the only one that judges it. `beside` is the first (shared) number. The warning for a file the second run cleared names
+ * both numbers; it is also returned in `summary` for the step summary (a gate that stayed quiet about a slow file would hide the next one).
+ */
+export const judgeAlone = async (
+  measured: ReadonlyMap<string, number>,
+  allow: ReadonlyMap<string, number>,
+  rerun: (file: string) => Promise<Alone>,
+  exists: (file: string) => boolean = () => true,
+): Promise<Verdict & { readonly summary: string[] }> => {
+  const first = judge(measured, allow, exists);
+  if (first.over.length === 0) return { ...first, summary: [] };
+  if (first.over.length > MAX_RERUNS)
+    return {
+      ...first,
+      failures: [
+        ...first.failures,
+        `${first.over.length} test files are over their line in this one run (${first.over.join(', ')}): more than ${MAX_RERUNS} is no slow runner, so none of them is run again alone`,
+      ],
+      summary: [],
+    };
+  const failures: string[] = [];
+  const warnings = [...first.warnings];
+  const summary: string[] = [];
+  const kept = new Set(first.over);
+  // The other files' lines stay exactly as the first look judged them (a failure that is not about an `over` file cannot exist today).
+  for (const line of first.failures) if (![...kept].some(file => line.startsWith(file))) failures.push(line);
+  for (const file of first.over) {
+    const beside = measured.get(file) ?? 0;
+    const alone = await rerun(file);
+    if ('failed' in alone) {
+      failures.push(
+        `${file} took ${Math.round(beside)} s beside others, and its second run alone could not judge it: ${alone.failed}`,
+      );
+      continue;
+    }
+    const again = judge(new Map([[file, alone.seconds]]), allow, exists);
+    if (again.over.length > 0)
+      failures.push(
+        `${file} takes ${Math.round(beside)} s beside others and ${Math.round(alone.seconds)} s alone, over the ${SLOW_FILE_SECONDS} s a test file may take (or the cap ${ALLOW_PATH} gives it): split it, give it a fake clock, or cut it`,
+      );
+    else {
+      const line = `${file}: ${Math.round(beside)} s beside others, ${Math.round(alone.seconds)} s alone (under the line alone, so only the runner was slow)`;
+      warnings.push(line);
+      summary.push(line);
+    }
+  }
+  return { failures, warnings, over: first.over, summary };
+};
+
+/** Which test tier a file belongs to, from its path (the same split the groups use); undefined when it is none of them. */
+export const tierOf = (file: string): 'unit' | 'int' | 'scripts' | undefined => {
+  if (/\/tests\/unit\//u.test(file)) return 'unit';
+  if (/\/tests\/integration\//u.test(file)) return 'int';
+  if (file.startsWith('scripts/')) return 'scripts';
+  return undefined;
+};
+
+/**
+ * The command that runs ONE file again, the way its group runs it (scripts/ci/test.sh): the same sealed `swept.sh`, the tier's own
+ * bunfig and timeout, no `--coverage`, and its JUnit report in `dir` (a folder of its own under the temporary directory, never under
+ * `coverage/`, where a ledger or the guarantee proof would read it).
+ */
+export const rerunPlan = (
+  file: string,
+  dir: string,
+): { readonly argv: string[]; readonly report: string; readonly env: Record<string, string> } | undefined => {
+  const tier = tierOf(file);
+  if (tier === undefined) return undefined;
+  const report = join(dir, 'junit.xml');
+  const config = tier === 'scripts' ? [] : [`--config=bunfig.${tier}.toml`];
+  const timeout = tier === 'int' ? ['--timeout', '120000'] : [];
+  return {
+    argv: [
+      './scripts/test/swept.sh',
+      'bun',
+      'test',
+      `./${file}`,
+      ...config,
+      ...timeout,
+      '--reporter=junit',
+      `--reporter-outfile=${report}`,
+    ],
+    report,
+    env: { FY_MODEL_CATALOG: 'off', FY_LOCAL_MODELS: 'off', FY_RELAY_DIRECTORY_ORIGIN: 'off', FY_UPDATE_CHECK: 'off' },
+  };
+};
+
+/** Runs one file alone for real. Everything that goes wrong is a `failed` answer, never a thrown error and never a pass. */
+export const runAlone = async (file: string): Promise<Alone> => {
+  const dir = mkdtempSync(join(tmpdir(), 'fy-slow-alone-'));
+  try {
+    const plan = rerunPlan(file, dir);
+    if (plan === undefined) return { failed: `no test tier is known for ${file}` };
+    let path = process.env.PATH ?? '';
+    // An integration file may need the pinned Chrome the shards put first on PATH (scripts/ci/integration.sh).
+    if (tierOf(file) === 'int') {
+      const pinned = Bun.spawnSync(['bun', 'scripts/ci/pin-chrome.ts'], { stdout: 'pipe', stderr: 'ignore' });
+      const dirOfChrome = pinned.exitCode === 0 ? pinned.stdout.toString().trim() : '';
+      if (dirOfChrome !== '') path = `${dirOfChrome}:${path}`;
+    }
+    const child = Bun.spawnSync(plan.argv, {
+      env: { ...process.env, ...plan.env, PATH: path },
+      stdout: 'pipe',
+      stderr: 'pipe',
+      timeout: RERUN_TIMEOUT_MS,
+    });
+    if (child.exitCode !== 0) {
+      const tail = child.stderr.toString().trim().split('\n').slice(-3).join(' | ');
+      const how = child.signalCode ? `was killed (${child.signalCode})` : `ended red (exit ${child.exitCode})`;
+      return { failed: `the second run ${how}${tail ? `: ${tail}` : ''}` };
+    }
+    if (!existsSync(plan.report)) return { failed: 'the second run left no report' };
+    const seconds = [...junitSeconds(readFileSync(plan.report, 'utf8'))]
+      .filter(([name]) => normalize(name) === file)
+      .reduce((sum, [, value]) => sum + value, 0);
+    return seconds > 0 ? { seconds } : { failed: "the second run's report holds no test of this file" };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 };
 
 const tableSeconds = (): Map<string, number> => {
@@ -92,7 +234,13 @@ const tableSeconds = (): Map<string, number> => {
   return out;
 };
 
-const report = (verdict: Verdict): number => {
+const report = (verdict: Verdict, summary: readonly string[] = []): number => {
+  const out = process.env.GITHUB_STEP_SUMMARY;
+  if (out && summary.length > 0)
+    appendFileSync(
+      out,
+      `\n**Slow files cleared by a second run alone** (the runner was slow, not the file):\n${summary.map(line => `- ${line}`).join('\n')}\n`,
+    );
   for (const warning of verdict.warnings) console.warn(`⚠️  ${warning}`);
   for (const failure of verdict.failures) console.error(`❌ ${failure}`);
   if (verdict.failures.length === 0)
@@ -100,7 +248,7 @@ const report = (verdict: Verdict): number => {
   return verdict.failures.length === 0 ? 0 : 1;
 };
 
-const main = (): number => {
+const main = async (): Promise<number> => {
   const [command, ...args] = process.argv.slice(2);
   const allow = existsSync(ALLOW_PATH) ? parseAllow(readFileSync(ALLOW_PATH, 'utf8')) : new Map<string, number>();
   if (command === 'check') return report(judge(tableSeconds(), allow, existsSync));
@@ -114,7 +262,8 @@ const main = (): number => {
     const ran = new Map(
       [...allow].filter(([file]) => measured.has(file)).map(([file, cap]) => [file, cap * RUN_HEADROOM] as const),
     );
-    return report(judge(measured, ran, existsSync));
+    const verdict = await judgeAlone(measured, ran, runAlone, existsSync);
+    return report(verdict, verdict.summary);
   }
   if (command === 'prune') {
     const result = prune(readFileSync(ALLOW_PATH, 'utf8'), tableSeconds(), existsSync);
@@ -138,4 +287,4 @@ const main = (): number => {
   return 2;
 };
 
-if (import.meta.main) process.exit(main());
+if (import.meta.main) process.exit(await main());

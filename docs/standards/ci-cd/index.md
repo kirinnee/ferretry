@@ -269,7 +269,12 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   (1) **no test file over 30 s** (`scripts/ci/slow-files.ts`): a file measured over 30 s must be split, given a fake clock, or cut. The files that were
   already over when the gate landed are in `config/slow-files.txt`, each with a cap it may not grow past; the list is a ratchet (a cut deletes a line,
   nothing is added, a file that got fast or was deleted is a warning naming its line). `quick.sh --judge` runs the same rule over the run's own JUnit
-  reports, with 1.5x headroom for a listed file, so a NEW slow file the table never measured fails on its first run. (2) **no group over 780 s**
+  reports, with 1.5x headroom for a listed file, so a NEW slow file the table never measured fails on its first run. **A slow runner does not turn a round red
+  (2026-12-22, `stuck-ladder.test.ts` took 33 s beside others):** a file over its line in a real run is run ONCE MORE ALONE by `slow-files.ts junit` itself (the same sealed
+  command as its group, its tier's config, no `--coverage`, its report under the temporary directory, never where a ledger or the guarantee proof reads), after
+  every other test of that caller has ended, and only that number judges it: still over = red with both numbers; under = a warning with both numbers and a line
+  in the step summary; a second run that is red, killed or leaves no report = red; more than 3 files over their line in one run = red with no second run. The 30 s,
+  the list and the 1.5x headroom are unchanged, and `slow-files.ts check` (the table) stays exact. (2) **no group over 780 s**
   (`group-files.sh`, `test-seconds.ts budget <tier>`). (3) **no segment over its minutes** (`scripts/ci/segment-budget.ts`, budgets in `config/ci-budget.json`):
   a segment's predicted time is its slowest job (the job's groups fitted longest-first onto the runner's slots, plus the setup seconds); the total is the slowest
   segment plus the judge. `minutes` is the ratchet that FAILS Static (lowered with every cut that lands, never raised without a stated reason);
