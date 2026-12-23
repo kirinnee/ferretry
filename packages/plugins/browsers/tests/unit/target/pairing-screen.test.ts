@@ -92,7 +92,9 @@ describe('the worker’s look for the pairing-screen marker', () => {
 
   test('it asks the count before the marker, in that order', async () => {
     const asked: string[] = [];
-    await readPairingScreen(sessionOf({ [MARKER]: [], [SEEN]: [] }, { onSearch: list => asked.splice(0, 9, ...list) }).session);
+    await readPairingScreen(
+      sessionOf({ [MARKER]: [], [SEEN]: [] }, { onSearch: list => asked.splice(0, 9, ...list) }).session,
+    );
     expect(asked).toEqual([SEEN, MARKER]);
   });
 

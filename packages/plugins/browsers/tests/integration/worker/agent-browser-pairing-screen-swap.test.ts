@@ -1,0 +1,40 @@
+import { describe, it } from 'bun:test';
+import { PAIRING_SCREEN_REFUSAL } from '@ferretry/std/pairing-screen';
+import should from 'should';
+import { base, FAKE_CODE, pairingScreenWorld } from '../../support/pairing-screen-world.ts';
+
+/**
+ * A PAGE SHOWING A LIVE PAIRING CODE, IN A REAL HEADLESS CHROME (docs/pairing.md, "Never show it to an agent"), PART FOUR:
+ * a document that comes AND goes between the two looks of a call. No code of this daemon is ever live here: the case is a code
+ * that ANOTHER machine minted and the app shows, which the daemon's own record cannot say. Part three is
+ * `agent-browser-pairing-screen-between.test.ts`; the world is `support/pairing-screen-world.ts`.
+ */
+const { call, open } = pairingScreenWorld();
+
+/** How long the swapped-frame page is read: the file stays inside the 30 s a test file may take. */
+const SWAP_BUDGET_MS = 20_000;
+
+describe('the agent browser, in a real Chrome, on a page whose frame comes and goes between the looks', () => {
+  it('should hand over no answer that holds the code when a frame swaps between a plain page and the pair screen every 60 ms', async () => {
+    // Arrange
+    await open('swap', `${base}/swap`);
+    const held: string[] = [];
+    let refused = 0;
+    let answered = 0;
+    const until = Date.now() + SWAP_BUDGET_MS;
+
+    // Act — a code that comes and goes between a read's two looks takes its marker and its count with it. A read of a page
+    // that reloads a frame every 60 ms takes about a second, so the loop is bounded by time, not by a count.
+    while (Date.now() < until) {
+      const answer = await call({ tool: 'browser.read', name: 'swap', mode: 'snapshot' });
+      if (answer.error === PAIRING_SCREEN_REFUSAL) refused += 1;
+      else if (answer.error === undefined) answered += 1;
+      if ((answer.text ?? '').includes(FAKE_CODE)) held.push(answer.text ?? '');
+    }
+
+    // Assert
+    should(held).eql([]);
+    should(refused + answered).be.above(10);
+    should(refused).be.above(0);
+  }, 60_000);
+});
