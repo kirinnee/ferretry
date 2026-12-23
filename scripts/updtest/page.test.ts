@@ -113,18 +113,26 @@ await page.locator('[data-paired-toast]').waitFor({ timeout: 60_000 });
 await page.getByRole('button', { name: 'Not now' }).first().click({ timeout: 3000 }).catch(() => undefined);
 say(`paired; url ${page.url().replace(/#.*/, '')}`);
 const base = `${siteOrigin}/d/${encodeURIComponent(identity.daemonId)}`;
-await page.goto(`${base}/agenda`);
-await sleep(6000);
-console.log(`\n== BEFORE the update (page of the OLD build, OLD daemon)\n  agenda page says: ${await text()}`);
-await shot('1-before-agenda');
+const anchors = async (): Promise<string[]> => page.evaluate(() => [...document.querySelectorAll('a[href]')].map(a => (a as HTMLAnchorElement).getAttribute('href') ?? '').filter(h => h.startsWith('/d/')).slice(0, 40));
+await page.goto(base);
+await sleep(7000);
+console.log(`\n== BEFORE the update (page of the OLD build, OLD daemon)\n  machine home says: ${await text()}`);
+console.log(`  in-app links: ${(await anchors()).join(' ')}`);
+await shot('1-before-home');
 await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active != null, null, { timeout: 120_000, polling: 500 }).catch(() => undefined);
-const links = await page.evaluate(() => [...document.querySelectorAll('a[href]')].map(a => (a as HTMLAnchorElement).getAttribute('href')).filter(h => h && h.startsWith('/d/')).slice(0, 25));
-console.log(`  links on the page: ${links.join(' ')}`);
-const chatHref = `${base}/ferrets/${ferretId}`;
-await page.goto(chatHref).catch(() => undefined);
-await sleep(6000);
-console.log(`  ferret chat page (${chatHref.replace(siteOrigin, '')}) says: ${await text()}`);
+// in-app navigation to a list of ferrets and the ferret's chat (clicks, no address change)
+const clickHref = async (re: RegExp): Promise<string | null> => page.evaluate((src) => { const r = new RegExp(src, 'i'); const a = [...document.querySelectorAll('a[href^="/d/"]')].find(x => r.test((x as HTMLAnchorElement).getAttribute('href') ?? '')) as HTMLAnchorElement | undefined; if (a) { a.click(); return a.getAttribute('href'); } return null; }, re.source);
+const l1 = await clickHref(/ferrets?(\/?$|\?)|agents|chats/);
+await sleep(4000);
+console.log(`  clicked ${l1}: the list page says: ${await text()}`);
+await shot('1b-before-list');
+const l2 = await clickHref(new RegExp(ferretId.slice(0, 12)));
+await sleep(5000);
+console.log(`  clicked ${l2}: the ferret's chat says: ${await text()}`);
+console.log(`  in-app links now: ${(await anchors()).join(' ')}`);
 await shot('2-before-chat');
+const agendaLink = (await anchors()).find(h => /agenda/.test(h));
+const chatUrl = page.url().replace(/#.*/, '');
 
 // ── the update: OLD daemon stopped, NEW started on the same folder and port; the page is NOT reloaded
 console.log('\n== THE UPDATE: the OLD daemon is stopped and the NEW one started on the same folder and port; the page is not reloaded');
@@ -142,13 +150,14 @@ for (const wait of [5, 15, 60]) {
   await shot(`4-after-${wait}s-chat`);
 }
 // a click inside the page (SPA navigation), no reload
-const nav = await page.evaluate(() => { const a = [...document.querySelectorAll('a[href^="/d/"]')].find(x => /agenda/i.test((x as HTMLAnchorElement).getAttribute('href') ?? '')) as HTMLAnchorElement | undefined; if (a) { a.click(); return a.getAttribute('href'); } return null; });
+const nav = agendaLink === undefined ? null : await clickHref(/agenda/);
 await sleep(5000);
 console.log(`  clicked in-page link ${nav}: the page says: ${await text()}`);
 await shot('5-after-click-agenda');
 // a new message typed in the chat
 await page.evaluate(() => { history.back(); });
-await sleep(4000);
+await sleep(3000);
+await sleep(1000);
 const box = page.locator('textarea, [contenteditable="true"], input[type="text"]').first();
 const typed = await box.count() > 0;
 if (typed) {
