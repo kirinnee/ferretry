@@ -5994,14 +5994,15 @@ int	5.9	packages/app/tests/integration/ferret-page-reveal.visual.test.ts
 int	0.3	packages/app/tests/integration/fullscreen-dialog.visual.test.ts
 int	0.8	packages/app/tests/integration/home-hooks-app.visual.test.ts
 int	0.7	packages/app/tests/integration/machine-stop.visual.test.ts
-int	29.0	packages/app/tests/integration/mobile-pages.visual.test.ts
+int	4.5	packages/app/tests/integration/mobile-pages.visual.test.ts
 int	4.2	packages/app/tests/integration/notification-open.test.ts
-int	8.3	packages/app/tests/integration/onboarding-e2e-pair-end.visual.test.ts
-int	23.2	packages/app/tests/integration/onboarding-e2e.visual.test.ts
+int	8.6	packages/app/tests/integration/onboarding-e2e-pair-end.visual.test.ts
+int	21.0	packages/app/tests/integration/onboarding-e2e.visual.test.ts
+int	12.1	packages/app/tests/integration/phone-list-scroll.visual.test.ts
 int	3.1	packages/app/tests/integration/pairing-code-leak.visual.test.ts
 int	11.7	packages/app/tests/integration/plugin-frame.security.test.ts
 int	0.4	packages/app/tests/integration/plugin-panel.visual.test.ts
-int	21.2	packages/app/tests/integration/project-setup-resume.visual.test.ts
+int	12.7	packages/app/tests/integration/project-setup-resume.visual.test.ts
 int	1.4	packages/app/tests/integration/real-registry/app-session-teardown.test.ts
 int	0.9	packages/app/tests/integration/real-registry/device-refused-page.test.tsx
 int	0.8	packages/app/tests/integration/real-registry/ferret-page-opens.test.tsx
@@ -6677,7 +6678,7 @@ int	1.1	packages/plugins/browsers/tests/integration/app/browser-show-page.visual
 int	6.6	packages/plugins/browsers/tests/integration/cli/browser-verbs.test.ts
 int	0	packages/plugins/browsers/tests/integration/cli/firewall-files.test.ts
 int	0	packages/plugins/browsers/tests/integration/cli/picture-file.test.ts
-int	24.2	packages/plugins/browsers/tests/integration/host/favicon-real-chrome.test.ts
+int	17.1	packages/plugins/browsers/tests/integration/host/favicon-real-chrome.test.ts
 int	0	packages/plugins/browsers/tests/integration/host/stealth-switch.test.ts
 int	0	packages/plugins/browsers/tests/integration/host/worker-program.test.ts
 int	0	packages/plugins/browsers/tests/integration/proxy/credentialed-launch.test.ts
@@ -6700,7 +6701,7 @@ int	1.3	packages/plugins/browsers/tests/integration/worker/agent-browser-window.
 int	14	packages/plugins/browsers/tests/integration/worker/captcha-solver-chrome.test.ts
 int	7.2	packages/plugins/browsers/tests/integration/worker/capture-context-chrome.test.ts
 int	1.1	packages/plugins/browsers/tests/integration/worker/capture-frame-time-chrome.test.ts
-int	34.0	packages/plugins/browsers/tests/integration/worker/capture-secrets-chrome.test.ts
+int	23.7	packages/plugins/browsers/tests/integration/worker/capture-secrets-chrome.test.ts
 int	3.2	packages/plugins/browsers/tests/integration/worker/client.test.ts
 int	0	packages/plugins/browsers/tests/integration/worker/control/listener-prover.test.ts
 int	0.6	packages/plugins/browsers/tests/integration/worker/control/login-runtime.test.ts
@@ -6714,7 +6715,7 @@ int	0	packages/plugins/browsers/tests/integration/worker/favicon-draw.test.ts
 int	0.1	packages/plugins/browsers/tests/integration/worker/favicon-seen.test.ts
 int	0	packages/plugins/browsers/tests/integration/worker/favicon-watch.test.ts
 int	2.6	packages/plugins/browsers/tests/integration/worker/first-frame-chrome.test.ts
-int	22.7	packages/plugins/browsers/tests/integration/worker/frozen-flip-leak-chrome.test.ts
+int	9.2	packages/plugins/browsers/tests/integration/worker/frozen-flip-leak-chrome.test.ts
 int	4.7	packages/plugins/browsers/tests/integration/worker/host-main.test.ts
 int	20.2	packages/plugins/browsers/tests/integration/worker/identities-parallel-chrome.test.ts
 int	0.2	packages/plugins/browsers/tests/integration/worker/input-locator-chrome.test.ts

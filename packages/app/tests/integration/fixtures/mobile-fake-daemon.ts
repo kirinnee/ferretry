@@ -42,6 +42,8 @@ const ferret = (id: string, title: string, state: string, minutes: number, folde
   effort: 'high',
   ...extra,
 });
+/** `?crowd=<n>`: that many more fake ferrets, so the list is longer than a phone's screen. */
+const CROWD = Number(new URLSearchParams(globalThis.location?.search ?? '').get('crowd') ?? 0);
 const FERRETS = [
   ferret('zoe', 'Fix the login redirect loop on the settings page', 'working', 2, '/work/fixture'),
   ferret('kai', 'Release train for the 5.0 preview', 'idle', 25, '/work/release'),
@@ -49,6 +51,15 @@ const FERRETS = [
   ferret('piper', 'Ledger rewrite', 'stopped', 1_900, '/work/ledger', { mode: 'auto' }),
   // A stopped ferret with a long task title: its header's name must give way to Resume, not the other way round.
   ferret('quill', 'Ferretry session turn-001: rebuild the ledger export', 'stopped', 2_000, '/work/ledger'),
+  ...Array.from({ length: CROWD }, (_, at) =>
+    ferret(
+      `fx${at + 1}`,
+      `Fake ferret number ${at + 1}`,
+      at % 3 === 0 ? 'working' : 'idle',
+      30 + at * 7,
+      '/work/crowd',
+    ),
+  ),
 ];
 const summaryOf = (id: string) => ({
   ...(FERRETS.find(entry => entry.id === id) ?? FERRETS[0]),

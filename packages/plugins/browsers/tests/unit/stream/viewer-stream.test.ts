@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { assembleBrowserStream, EMPTY_BROWSER_STREAM_ASSEMBLY } from '../../../contract/wire/stream.ts';
+import { readPictureLayout } from '../../../contract/wire/picture-layout.ts';
 import type { BrowserInputEvent, BrowserScreencastFrame } from '../../../contract/wire/browser.ts';
 import { BrowserViewerStream } from '../../../daemon/stream/viewer-stream.ts';
 import type {
@@ -109,6 +110,8 @@ class FakeHost implements BrowserViewerHost {
   readonly dispatchedAs: string[] = [];
   /** The page each input claimed to be for (`undefined` for the stream's own held-key releases). */
   readonly dispatchedFor: (string | undefined)[] = [];
+  /** The size of the picture each input said it was made over (`undefined` when it named none). */
+  readonly dispatchedLayout: ({ readonly width: number; readonly height: number } | undefined)[] = [];
 
   attachViewer(
     _sessionId: string,
@@ -130,9 +133,16 @@ class FakeHost implements BrowserViewerHost {
     });
   }
 
-  dispatchHumanInput(_sessionId: string, input: BrowserInputEvent, viewerId: string, page?: string): Promise<void> {
+  dispatchHumanInput(
+    _sessionId: string,
+    input: BrowserInputEvent,
+    viewerId: string,
+    page?: string,
+    layout?: { readonly width: number; readonly height: number },
+  ): Promise<void> {
     this.dispatchedAs.push(viewerId);
     this.dispatchedFor.push(page);
+    this.dispatchedLayout.push(layout);
     if (this.failNextDispatch) {
       this.failNextDispatch = false;
       return Promise.reject(new Error('page detached'));
@@ -177,6 +187,19 @@ describe('browser viewer stream — downstream frames', () => {
     const decoded = decodeFrameEnvelope(envelopesIn(downstream.sent)[0] as Uint8Array);
     should(decoded.ok && decoded.value.pageId).equal('page-1');
     should(decoded.ok && new TextDecoder().decode(decoded.value.jpegBytes)).equal('jpeg-bytes');
+  });
+
+  it('should say the layout size of each picture, taken from the frame, inside the picture', async () => {
+    // Arrange
+    const { host, downstream } = await connect();
+    const jpeg = Uint8Array.of(0xff, 0xd8, 0xff, 0xd9);
+
+    // Act
+    host.onFrame?.(frame({ dataBase64: btoa(String.fromCharCode(...jpeg)), width: 390, height: 844 }));
+
+    // Assert
+    const decoded = decodeFrameEnvelope(envelopesIn(downstream.sent)[0] as Uint8Array);
+    should(decoded.ok && readPictureLayout(decoded.value.jpegBytes)).deepEqual({ width: 390, height: 844 });
   });
 
   it('should replay a frame that arrived during the attach round trip', async () => {
@@ -495,6 +518,23 @@ describe('browser viewer stream — upstream input', () => {
     should(host.dispatched).have.length(2);
     should(stream.finished).be.false();
     should(downstream.closes).deepEqual([]);
+  });
+
+  it('should hand the host the size of the picture a pointer input was made over, and nothing when it names none or nonsense', async () => {
+    // Arrange
+    const { host, stream } = await connect();
+    const over = (layout: unknown) => message({ ...mouseMove, layout });
+
+    // Act
+    stream.fromClient(over({ width: 390, height: 844 }));
+    stream.fromClient(message(mouseMove));
+    stream.fromClient(over({ width: '390', height: 844 }));
+    stream.fromClient(over({ width: 0, height: 844 }));
+    await stream.settled;
+
+    // Assert
+    should(host.dispatchedLayout).deepEqual([{ width: 390, height: 844 }, undefined, undefined, undefined]);
+    should(host.dispatched).have.length(4);
   });
 
   it('B1 should be the viewer the host minted on attach, and type as that viewer alone', async () => {
