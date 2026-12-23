@@ -505,13 +505,9 @@ const turn = async (message: string): Promise<void> => {
   }
   if (signal !== undefined) {
     sayBlock(messageId, `I am ${MODEL} (a stand-in for the morning walk, not a real model).`, 'tool_use');
-    // `fy signal` wants the ferret's own id: the pane's FY_SESSION_ID when it has one, else the id in the brief's path
-    const own = process.env.FY_SESSION_ID ?? /sessions\/([a-z0-9]+-[a-f0-9]+)\/turns\//u.exec(message)?.[1];
-    await bash(
-      messageId,
-      own !== undefined && !signal.includes('--session') ? `${signal} --session ${own}` : signal,
-      'Signal done',
-    );
+    // exactly what a real ferret does: the plain command in its own pane. A stand-in never repairs what the daemon owes (the pane's
+    // FY_SESSION_ID): if the command fails, its text is shown in the chat as the tool's error result.
+    await bash(messageId, signal, 'Signal done');
     status = '';
     paint();
     return;
