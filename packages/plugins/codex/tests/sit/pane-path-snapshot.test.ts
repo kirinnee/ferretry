@@ -9,7 +9,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   APPLY_PATCH_SHIMS,
@@ -31,7 +31,7 @@ const COMMANDS = [
   PATCH_ARG,
   'apply_patch nonsense; echo "rc=$?"',
   // What Codex itself keeps in its own arg0 folder, next to the first of its names (only the plain run reads it as Codex made it).
-  'ls "$(dirname "$(command -v apply_patch)")"',
+  'own=$(command -v apply_patch) && ls "$(dirname "$own")" || echo "Codex made no folder of its own names"',
 ];
 
 type Mode = 'plain' | 'pinned' | 'pinned-nix' | 'pinned-npm' | 'bare';
@@ -100,6 +100,8 @@ describe.skipIf(skipSit)('the ferret PATH pin on the pinned Codex, over a snapsh
     const codexHome = join(home, 'codex-home');
     mkdirSync(join(home, 'work'), { recursive: true });
     mkdirSync(codexHome, { recursive: true });
+    const temp = join(home, 'tmp');
+    mkdirSync(temp);
     const own = join(home, 'ownbin');
     const other = join(home, 'otherbin');
     mkdirSync(own);
@@ -155,7 +157,9 @@ describe.skipIf(skipSit)('the ferret PATH pin on the pinned Codex, over a snapsh
         FAKE_KEY: 'x',
         OTEL_SDK_DISABLED: 'true',
         PATH: `${own}:/usr/bin:/bin`,
-        ...(process.env.TMPDIR === undefined ? {} : { TMPDIR: process.env.TMPDIR }),
+        // Codex refuses to make its own alias folder in a CODEX_HOME that lies under the temp folder, and a CI run (scripts/test/swept.sh)
+        // has its home there. So this Codex gets a temp folder beside its home, never above it.
+        TMPDIR: temp,
       },
       stdout: 'ignore',
       stderr: 'pipe',
@@ -170,9 +174,7 @@ describe.skipIf(skipSit)('the ferret PATH pin on the pinned Codex, over a snapsh
   };
 
   beforeAll(async () => {
-    // Not under /tmp: Codex refuses to make its own alias folder there, so the check of its three names could never pass.
-    mkdirSync(join(homedir(), '.cache'), { recursive: true });
-    root = mkdtempSync(join(homedir(), '.cache', 'fy-pane-path-sit-'));
+    root = mkdtempSync(join(tmpdir(), 'fy-pane-path-sit-'));
     for (const mode of ['plain', 'pinned', 'pinned-nix', 'pinned-npm', 'bare'] as const) await runCodex(mode);
   }, 600_000);
   afterAll(() => rmSync(root, { recursive: true, force: true }));
