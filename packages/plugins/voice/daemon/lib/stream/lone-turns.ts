@@ -10,7 +10,7 @@ export interface ShortWordsPart {
 
 /**
  * What happens to a lone noise: `send` it at once, `hold` it for the words that follow (none come: it stays unsent, one press
- * sends it), or `drop` it (unsent at once, joined to nothing). `undefined`: it is not one, or it goes the ordinary way.
+ * sends it), or `drop` it (unsent at once, joined to nothing). `undefined`: it is not one, and goes the ordinary way.
  */
 type LoneVerdict = 'send' | 'hold' | 'drop' | undefined;
 
@@ -34,24 +34,38 @@ export class LoneTurns {
 
   constructor(private readonly host: Host) {}
 
-  async judge({ turn, text, joined }: LoneTurn): Promise<LoneVerdict> {
+  /** Answers at once, except for a nod or a letter: those wait for what the ferret is doing. */
+  judge({ turn, text, joined }: LoneTurn): LoneVerdict | Promise<LoneVerdict> {
     const { part } = this.host;
     const ferretId = this.host.ferretId();
-    const letter = loneWords(text) === 'letter';
-    const kind = letter ? 'letter' : loneWords(joined);
+    // A letter is judged by this turn alone (it joins nothing it does not answer); a nod and a noise with the noise held before them.
+    const own = loneWords(text);
+    const kind = own === 'letter' || own === 'a' ? own : loneWords(joined);
     if (part === undefined || ferretId === undefined || kind === undefined || part.sendAll()) return undefined;
-    if (kind === 'a') return 'send';
-    const ferret = kind === 'noise' ? undefined : await part.ferret(ferretId);
-    const verdict = kind === 'noise' ? 'hold' : ferret !== 'works' ? undefined : letter ? 'drop' : 'hold';
-    if (verdict !== undefined) this.acted += 1;
+    if (kind === 'a') return this.said(turn, kind, 'send');
+    if (kind === 'noise') return this.said(turn, kind, 'hold');
+    return part
+      .ferret(ferretId)
+      .then(ferret =>
+        this.said(turn, kind, ferret !== 'works' ? 'send' : kind === 'letter' ? 'drop' : 'hold', { ferret }),
+      );
+  }
+
+  private said(
+    turn: number,
+    kind: string,
+    did: Exclude<LoneVerdict, undefined>,
+    facts: { readonly ferret?: FerretNow } = {},
+  ): LoneVerdict {
+    if (did !== 'send') this.acted += 1;
     this.host.log.info('voice.stream.lone', {
       stream: this.host.streamId,
       turn,
       kind,
-      did: verdict ?? 'send',
+      did,
       acted: this.acted,
-      ...(ferret === undefined ? {} : { ferret }),
+      ...facts,
     });
-    return verdict;
+    return did;
   }
 }

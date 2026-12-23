@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { encodeClaimFrame } from '../../../contract/index.ts';
 import type { FerretNow } from '../../../daemon/lib/stream/ferret-now.ts';
 import { chat, rig } from '../../support/daemon/speaker-rig.ts';
+import { uplink } from '../../support/daemon/stream-codec.ts';
 
 /**
  * A TURN THAT IS ONLY A NOISE, SAID IN SILENCE. "Um" and a nod to a ferret that works used to be sent as messages. Now they wait for the
@@ -108,6 +109,43 @@ describe('a turn that is only a noise, said in silence', () => {
     c.r.stream.fromClient(encodeClaimFrame({ t: 'claim', turn: last?.turn ?? -1 }));
     await c.r.talk(400);
     expect(c.sent()).toEqual(['fix the login', 'S.']);
+  });
+
+  test('an answer goes at once whatever is written after it, and takes a noise held before it along', async () => {
+    const c = await call('waits');
+    await c.say('Okay,');
+    expect(c.sent()).toEqual(['Okay,']);
+    await c.say('Um.');
+    await c.say('A.');
+    await c.say('Um.');
+    await c.say('B.');
+    expect(c.sent()).toEqual(['Okay,', 'Um. A.', 'Um. B.']);
+  });
+
+  test('noises that never end are not collected without a limit, and are never sent for being long', async () => {
+    const c = await call('works');
+    const long = 'um '.repeat(700).trim(); // two of them are more than what may be kept
+    await c.say(long);
+    expect(c.r.snapshot().last?.outcome).not.toBe('dropped');
+    await c.say(long);
+    const last = c.r.snapshot().last;
+    expect(last).toMatchObject({ ...UNSENT, turn: 2 }); // at once, not after the wait
+    expect(c.sent()).toEqual([]);
+    c.r.stream.fromClient(encodeClaimFrame({ t: 'claim', turn: 2 }));
+    await c.r.talk(400);
+    expect(c.sent()).toHaveLength(1);
+    await c.say('Oh.'); // a new chain begins, and waits
+    expect(c.r.snapshot().last?.outcome).not.toBe('dropped');
+  });
+
+  test('a nod the person mutes after waits for nothing: unsent at once', async () => {
+    const c = await call('works');
+    await c.say('Okay.');
+    await c.r.clock.advance(40);
+    c.r.stream.fromClient(uplink('clean', { control: 'muted' }));
+    await c.r.talk(400);
+    expect(c.r.snapshot().last).toMatchObject(UNSENT);
+    expect(c.sent()).toEqual([]);
   });
 
   test('a noise that carries on an unfinished sentence belongs to it', async () => {
