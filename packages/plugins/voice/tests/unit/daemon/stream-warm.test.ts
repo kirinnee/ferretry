@@ -26,10 +26,12 @@ const rig = (
   const deps = {
     engine: {
       view: async () => ({ state: options.speech ?? 'ready' }),
-      detectSpeech: async (samples: Float32Array) =>
-        await run(samples.every(value => value === 0) ? 'speech' : 'sound'),
+      warm: async () => void (await run('speech')),
     },
-    reply: { view: async () => ({ state: options.reply ?? 'ready' }), warm: async () => void (await run('reply')) },
+    reply: {
+      view: async () => ({ state: options.reply ?? 'ready' }),
+      warm: async (when?: { early: true }) => void (await run(when?.early === true ? 'reply' : 'late')),
+    },
     log: { info: (message: string, fields: unknown) => logged.push([message, fields]) },
   } as unknown as WarmDeps;
   const route = warmRoutes(deps)['POST /v1/voice/warm'];

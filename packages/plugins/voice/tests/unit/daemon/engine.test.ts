@@ -325,6 +325,31 @@ describe('the speech engine: use', () => {
     expect(threads).toHaveLength(1); // the install's own proof
   });
 
+  test('an Install that began after the route read "ready": the early load is not let in, and the Install proves its own', async () => {
+    const { engine, files, threads } = await ready();
+    let letGo = (): void => undefined;
+    const held = new Promise<void>(resolve => {
+      letGo = resolve;
+    });
+    const verify = files.verify.bind(files);
+    files.verify = async wanted => {
+      await held;
+      return await verify(wanted);
+    };
+    const loadsBefore = threads.length;
+    await engine.install();
+    await expect(engine.warm()).rejects.toMatchObject({ code: 'not_ready' });
+    expect(threads).toHaveLength(loadsBefore);
+    letGo();
+    await engine.settled();
+    expect(await engine.view()).toMatchObject({ state: 'ready' });
+    // Once it is over the next call's early load is let in.
+    const after = threads.length;
+    await engine.warm();
+    expect(threads).toHaveLength(after + 1);
+    expect((await engine.view()).loaded).toBe(true);
+  });
+
   test('every use re-arms the idle timer, so a busy engine is never unloaded', async () => {
     const { engine, timers } = await ready();
     await engine.transcribe(new Float32Array(16_000));

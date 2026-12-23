@@ -298,7 +298,7 @@ describe('the reply voice: use', () => {
     const { engine, timers, threads } = await ready();
     const loadsBefore = threads.length;
     const press = warmRoutes({
-      engine: { view: async () => ({ state: 'ready' }) as never, detectSpeech: async () => [] },
+      engine: { view: async () => ({ state: 'ready' }) as never, warm: async () => undefined },
       reply: engine,
       log: { info: () => undefined },
     })['POST /v1/voice/warm'];
@@ -331,7 +331,7 @@ describe('the reply voice: use', () => {
     const removing = engine.remove();
     const logged: unknown[] = [];
     await warmRoutes({
-      engine: { view: async () => ({ state: 'ready' }) as never, detectSpeech: async () => [] },
+      engine: { view: async () => ({ state: 'ready' }) as never, warm: async () => undefined },
       reply: engine,
       log: { info: (_message, fields) => void logged.push(fields) },
     })['POST /v1/voice/warm']();
@@ -341,6 +341,31 @@ describe('the reply voice: use', () => {
     expect(threads).toHaveLength(loadsBefore);
     expect(logged).toHaveLength(1);
     expect((await engine.view()).loaded).toBe(false);
+  });
+
+  test('an Install that began after the route read "ready": the early load is not let in, and the Install proves its own', async () => {
+    const { engine, files, threads } = await ready();
+    let letGo = (): void => undefined;
+    const held = new Promise<void>(resolve => {
+      letGo = resolve;
+    });
+    const verify = files.verify.bind(files);
+    files.verify = async wanted => {
+      await held;
+      return await verify(wanted);
+    };
+    const loadsBefore = threads.length;
+    await engine.install();
+    await expect(engine.warm({ early: true })).rejects.toMatchObject({ code: 'not_ready' });
+    expect(threads).toHaveLength(loadsBefore);
+    letGo();
+    await engine.settled();
+    expect(await engine.view()).toMatchObject({ state: 'ready' });
+    // Once it is over the next call's early load is let in.
+    const after = threads.length;
+    await engine.warm({ early: true });
+    expect(threads).toHaveLength(after + 1);
+    expect((await engine.view()).loaded).toBe(true);
   });
 
   test('an open voice stream keeps the voice loaded: no idle timer runs while it holds, and the ten minutes start when it lets go', async () => {
