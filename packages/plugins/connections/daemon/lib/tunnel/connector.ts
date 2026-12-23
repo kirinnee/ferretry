@@ -13,6 +13,8 @@
  * token could be put into.
  */
 
+import { TUNNEL_PROGRAM_MISSING } from '../../../contract/index.ts';
+
 /** The operator's explicit path to the binary. It wins over the search, and does not fall back. */
 export const CLOUDFLARED_OVERRIDE_VARIABLE = 'FY_CLOUDFLARED';
 
@@ -56,7 +58,7 @@ export function cloudflaredOverrideRefusal(path: string): CloudflaredLocation {
 /** The sentence for a search that found nothing. */
 export const CLOUDFLARED_NOT_ON_PATH: CloudflaredLocation = Object.freeze({
   kind: 'absent' as const,
-  reason: 'cloudflared is not on this daemon’s PATH',
+  reason: TUNNEL_PROGRAM_MISSING,
 });
 
 /**
