@@ -54,8 +54,9 @@ for (let i = 0; i < 40 && (await stateOf(id)) !== 'working'; i++) await sleep(50
 say(`helper state before the waits: ${await stateOf(id)}`);
 const t0 = Date.now();
 const waits: { name: string; out: string; err: string; code: number | null; endedAt: number }[] = [];
+const clientEnv = (): Record<string, string> => { const e = envFor(); if (process.env.UT_NOURL === '1') delete (e as Record<string, string | undefined>).FY_URL; return e; };
 const open = (name: string, fyBin: string): Promise<void> => {
-  const child = Bun.spawn([fyBin, 'wait', id], { cwd: PROJ, env: envFor(), stdout: 'pipe', stderr: 'pipe' });
+  const child = Bun.spawn([fyBin, 'wait', id], { cwd: PROJ, env: clientEnv(), stdout: 'pipe', stderr: 'pipe' });
   return (async () => { const [out, err] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]); const code = await child.exited; waits.push({ name, out, err, code, endedAt: Date.now() - t0 }); })();
 };
 const wOld = open('wait with the OLD fy', join(cbOld, 'fy'));
