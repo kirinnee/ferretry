@@ -202,3 +202,53 @@ describe('fy watch show, stop: the rest of the verbs', () => {
     expect(r.err.join('')).toContain('name the task');
   });
 });
+
+describe('fy watch show says only what is true for whoever reads it, a lead included', () => {
+  const base = {
+    task: 'F1',
+    state: 'active',
+    digest: 'a'.repeat(64),
+    lead: 'fy-lead',
+    creator: 'fy-lead',
+    spec: {
+      probe: { kind: 'command', target: 'sort pine-ledger', timeoutSec: 10 },
+      everySec: 60,
+      window: 'forever',
+      rules: [],
+      wake: ':maple',
+      decisionApi: false,
+      modelFilter: false,
+    },
+    stats: { checks: 0, wakes: 0, quietRun: 0, failuresInARow: 0, startedAt: '2027-01-01T17:00:00.000Z' },
+    brokenReported: false,
+    window: { state: 'running', canProve: false },
+    recent: [],
+  };
+  const show = async (extra: Record<string, unknown>) => {
+    const r = rig({ ...base, ...extra });
+    await r.run('watch show', ['F1']);
+    return r.out.join('');
+  };
+
+  test('waiting with a readable folder: only the owner approves, on his agenda or by typing it himself; never "for him"', async () => {
+    const text = await show({ approval: 'pending', folder: '/srv/example/pine' });
+    expect(text).toContain('only he approves this, on its agenda item or by typing fy watch approve F1 --digest');
+    expect(text).toContain('himself');
+    expect(text).not.toContain('for him');
+    expect(text).toContain('started: ');
+    expect(text).toContain('Pacific');
+    expect(text).toContain('runs as fy-lead in /srv/example/pine');
+  });
+
+  test('waiting with a folder that cannot be read: it cannot be approved now, and no command is named', async () => {
+    const text = await show({ approval: 'pending', folder: undefined });
+    expect(text).toContain('it cannot be approved now');
+    expect(text).not.toContain('fy watch approve');
+  });
+
+  test('approved with a folder that cannot be read: approved, nothing runs until it can', async () => {
+    const text = await show({ approval: 'approved', folder: undefined });
+    expect(text).toContain('approved, but the folder cannot be read now: nothing runs until it can');
+    expect(text).not.toContain('WAITING');
+  });
+});

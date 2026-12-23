@@ -119,6 +119,7 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
         hold: held === undefined ? undefined : { ask: held.ask, words: held.words },
         lastReason: moved !== undefined && 'reason' in moved ? (moved.reason ?? undefined) : undefined,
         lastBy: moved?.actor,
+        owner: view.owner === 'owner' ? undefined : (view.owner as string | undefined),
       };
     },
     note: async (task, by, text) => {
@@ -155,7 +156,6 @@ export function ferretsAdapter(ferrets: FerretsApi): RoundFerrets {
     stop: async (ferret, reason) => {
       await ferrets.stop(ferret as FerretId, 'polite', reason);
     },
-    leadExists: async lead => (await ferrets.get(lead as FerretId)) !== undefined,
     leadStanding: lead => leadStandingOf(ferrets, lead),
   };
 }
