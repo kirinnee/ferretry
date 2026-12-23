@@ -82,6 +82,18 @@ describe('ConsoleIo', () => {
     should(performance.now() - before).be.below(1_000);
   });
 
+  it('does not wait for a stderr write that threw, and lets the failure through', async () => {
+    const err = spyOn(process.stderr, 'write').mockImplementation(() => {
+      throw new Error('stderr is closed');
+    });
+    restores.push(() => err.mockRestore());
+
+    should(() => new ConsoleIo().err('note\n')).throw('stderr is closed');
+    const before = performance.now();
+    await whenWritten(5_000);
+    should(performance.now() - before).be.below(1_000);
+  });
+
   /** An error as the stream reports it: a message and a `code`. */
   const failure = (code: string) => Object.assign(new Error(code), { code });
 

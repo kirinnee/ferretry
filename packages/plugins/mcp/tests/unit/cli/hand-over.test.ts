@@ -8,6 +8,7 @@ import {
   HAND_OVER_COOL_MS,
   type HandOver,
   type HandOverShell,
+  methodOf,
   REPLAY_ID,
   type SuccessorProcess,
 } from '../../../cli/lib/serve/hand-over.ts';
@@ -46,10 +47,15 @@ class FakeSuccessor implements SuccessorProcess {
     const message = JSON.parse(line) as { id?: unknown; method?: string };
     this.written.push(message);
     // A working server answers a request at once.
-    if (message.id === REPLAY_ID || (message.method !== undefined && message.id !== undefined && this.answers))
+    if (
+      (message.id === REPLAY_ID && this.replies) ||
+      (message.id !== REPLAY_ID && message.method !== undefined && message.id !== undefined && this.answers)
+    )
       this.say({ jsonrpc: '2.0', id: message.id, result: { from: 'successor' } });
   }
   answers = true;
+  /** Whether the answer to the replayed handshake is given at all. */
+  replies = true;
   closeInput() {
     this.closed = true;
     this.#end(0);
@@ -67,6 +73,9 @@ class FakeSuccessor implements SuccessorProcess {
   say(message: unknown) {
     for (const listener of this.#lines) listener(JSON.stringify(message));
   }
+  sayRaw(line: string) {
+    for (const listener of this.#lines) listener(line);
+  }
   note(line: string) {
     for (const listener of this.#notes) listener(line);
   }
@@ -75,7 +84,7 @@ class FakeSuccessor implements SuccessorProcess {
   }
 }
 
-function rig(options: { failStart?: boolean } = {}) {
+function rig(options: { failStart?: boolean; deaf?: boolean; timeout?: boolean } = {}) {
   const successors: FakeSuccessor[] = [];
   const said: string[] = [];
   const notes: string[] = [];
@@ -86,6 +95,7 @@ function rig(options: { failStart?: boolean } = {}) {
     start: async () => {
       if (options.failStart === true) throw new Error('`fy` is not on this PATH');
       const successor = new FakeSuccessor();
+      if (options.deaf === true) successor.replies = false;
       successors.push(successor);
       return successor;
     },
@@ -93,7 +103,7 @@ function rig(options: { failStart?: boolean } = {}) {
     plain: PLAIN,
     unknown: UNKNOWN,
     note: message => void notes.push(message),
-    sleep: async () => await new Promise<void>(() => undefined),
+    sleep: async () => (options.timeout === true ? undefined : await new Promise<void>(() => undefined)),
     now: () => clock,
   };
   const relay = new Relay(shell, line => void said.push(line), { initialize: INITIALIZE, initialized: INITIALIZED });
@@ -337,5 +347,103 @@ describe('the relay when a successor spells a response its own way', () => {
     await settle();
 
     should(answers().filter(answer => answer.id === 2)).have.length(1);
+  });
+});
+
+describe('a fresh server that never answers the handshake', () => {
+  it('is ended after the wait, answers what was queued for it plainly (a request that is not a tool call with an error), and is not tried again at once', async () => {
+    const { relay, successors, said, notes } = rig({ deaf: true, timeout: true });
+    const asked = relay.pass(CALL(1));
+    // Lines the harness sends while the fresh server starts wait for it; none was sent when it never became ready.
+    should(relay.divert(JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'tools/list' }))).equal(true);
+    should(await asked).equal(PLAIN);
+
+    should(successors[0]?.killed).equal(true);
+    should(notes).containEql('the fresh tools server did not answer the handshake');
+    const answered = said.map(line => JSON.parse(line) as { id: number; error?: { message: string } });
+    should(answered).match([{ id: 9, error: { message: PLAIN } }]);
+    should(await relay.pass(CALL(2))).equal(PLAIN);
+    should(successors).have.length(1);
+  });
+});
+
+describe('what a fresh server says that is not an answer', () => {
+  it('passes a line it cannot read on unchanged, and keeps its other notes and a hand-back it cannot read from hurting anything', async () => {
+    const { relay, successors, said, notes } = rig();
+    await relay.pass(CALL(1));
+    const [fresh] = successors;
+    fresh?.sayRaw(`not json at all ${REPLAY_ID}`);
+    fresh?.note('the daemon is slow');
+    fresh?.note(`${HAND_BACK_PREFIX}not json`);
+    should(said.at(-1)).equal(`not json at all ${REPLAY_ID}\n`);
+    should(notes).containEql('the daemon is slow');
+    should(relay.divert(JSON.stringify(CALL(2)))).equal(true);
+  });
+});
+
+describe('the method of a message', () => {
+  it('is the method text of an object, and nothing for anything else', () => {
+    should(methodOf({ method: 'initialize' })).equal('initialize');
+    should(methodOf({ method: 5 })).be.undefined();
+    should(methodOf(null)).be.undefined();
+    should(methodOf('initialize')).be.undefined();
+  });
+});
+
+describe('a refused tools list', () => {
+  const refusal = Object.assign(new Error('another build'), { build: true });
+  const listing = (taken: boolean) => {
+    const passed: unknown[] = [];
+    const handOver: HandOver = {
+      noted: () => undefined,
+      wants: error => (error as { build?: boolean }).build === true,
+      pass: async (_error, message) => {
+        passed.push(message);
+        return taken ? true : PLAIN;
+      },
+      divert: () => false,
+      close: async () => undefined,
+    };
+    const server = new McpServer(
+      { call: async () => await Promise.resolve({ text: '' }), isOn: async () => await Promise.reject(refusal) },
+      { name: 'ferretry', version: '1' },
+      () => undefined,
+      handOver,
+    );
+    return { passed, server };
+  };
+  const LIST = { jsonrpc: '2.0', id: 3, method: 'tools/list' };
+
+  it('is passed to a fresh server, which lists its own tools', async () => {
+    const { passed, server } = listing(true);
+    should(await server.handle(LIST)).be.undefined();
+    should(passed).eql([LIST]);
+  });
+
+  it('lists every tool when nothing could be handed over, as when the inventory cannot be read', async () => {
+    const { passed, server } = listing(false);
+    const answer = (await server.handle(LIST)) as { result: { tools: unknown[] } };
+    should(answer.result.tools.length).be.above(0);
+    should(passed).eql([LIST]);
+  });
+});
+
+describe('the channel pump when a claim is refused for another build', () => {
+  it('ends for good when the line was handed over, and writes nothing', async () => {
+    const written: string[] = [];
+    let polls = 0;
+    const pump = new ChannelPump(
+      {
+        poll: async () => {
+          polls += 1;
+          return [{ sendId: 's1', text: 'hello' }];
+        },
+        claim: async () => await Promise.reject(Object.assign(new Error('another build'), { build: true })),
+      },
+      line => void written.push(line),
+      { generation: 'g', sleep: async () => undefined, handedOver: async () => true },
+    );
+    should(await pump.start()).equal('stopped');
+    should([polls, written]).eql([1, []]);
   });
 });
