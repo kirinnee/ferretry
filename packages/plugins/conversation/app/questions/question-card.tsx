@@ -90,7 +90,7 @@ export function QuestionCard({ questions, toolUseId }: QuestionCardProps) {
           )}
         </div>
       ))}
-      {stuck ? <p className="fy-question-card-hint">Waiting for your answer. Use Answer below.</p> : null}
+      {stuck ? <p className="fy-question-card-hint">Use Answer below.</p> : null}
     </section>
   );
 }

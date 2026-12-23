@@ -606,15 +606,19 @@ describe('QuestionForm, a choice pressed in the chat’s card', () => {
     expect(checked(form)).toEqual([true, false, false]);
     run(() => form.update(view({ seq: 2, toolUseId: 'ask-1', index: 0, label: 'B' })));
     expect(checked(form)).toEqual([true, true, false]);
+    // A press only ever picks: a choice already picked stays picked, however many times it is pressed.
+    run(() => form.update(view({ seq: 3, toolUseId: 'ask-1', index: 0, label: 'A' })));
+    expect(checked(form)).toEqual([true, true, false]);
     // A press for another question (or a choice this question does not hold) changes nothing, and is still taken.
-    run(() => form.update(view({ seq: 3, toolUseId: 'ask-0', index: 0, label: 'A' })));
-    run(() => form.update(view({ seq: 4, toolUseId: 'ask-1', index: 0, label: 'Z' })));
+    run(() => form.update(view({ seq: 4, toolUseId: 'ask-0', index: 0, label: 'A' })));
+    run(() => form.update(view({ seq: 5, toolUseId: 'ask-1', index: 0, label: 'Z' })));
     expect(checked(form)).toEqual([true, true, false]);
     // A press on the second question steps to it.
-    run(() => form.update(view({ seq: 5, toolUseId: 'ask-1', index: 1, label: 'No' })));
+    run(() => form.update(view({ seq: 6, toolUseId: 'ask-1', index: 1, label: 'No' })));
+    run(() => form.update(view({ seq: 7, toolUseId: 'ask-1', index: 1, label: 'No' })));
     expect(form.root.findByProps({ className: 'fy-eyebrow' }).children.join('')).toBe('Question 2 of 2');
     expect(checked(form)).toEqual([false, true, false]);
-    expect(taken).toEqual([1, 2, 3, 4, 5]);
+    expect(taken).toEqual([1, 2, 3, 4, 5, 6, 7]);
     expect(sent).toEqual([]);
   });
 });

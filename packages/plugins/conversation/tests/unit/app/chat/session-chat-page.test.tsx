@@ -821,9 +821,7 @@ describe('a choice pressed in the chat’s question card', () => {
     // The pending question's id, but not its words: never picked for a question it cannot name; the card says where to answer.
     const reworded = draw({ ...waiting, entries: [asked('ask-1', 'Ship it today?')] });
     expect(choices(reworded)).toHaveLength(0);
-    expect(textOf(reworded.root.findByProps({ className: 'fy-question-card-hint' }))).toBe(
-      'Waiting for your answer. Use Answer below.',
-    );
+    expect(textOf(reworded.root.findByProps({ className: 'fy-question-card-hint' }))).toBe('Use Answer below.');
   });
 
   test('an answered card, or one with no question pending, is a plain list', () => {

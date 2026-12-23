@@ -273,9 +273,13 @@ export function QuestionForm({
     const holds = item !== undefined && (item.options ?? []).some(option => option.label === pick.label);
     if (pick.toolUseId === question.toolUseId && holds && !submitting && alreadyAnswered === null) {
       focusOption.current = `${pick.index}\u0000${pick.label}`;
+      // A press only ever PICKS: a choice already picked (a kept draft, a second press) stays picked.
       setView(current => ({
         ...current,
-        answers: toggleOption(current.answers, pick.index, pick.label, item.multiSelect === true),
+        answers:
+          !current.answers.otherSelected[pick.index] && (current.answers.picks[pick.index] ?? []).includes(pick.label)
+            ? current.answers
+            : toggleOption(current.answers, pick.index, pick.label, item.multiSelect === true),
         step: stepped ? pick.index : 0,
       }));
     }

@@ -141,6 +141,21 @@ describe('who the card says is waiting', () => {
   });
 });
 
+describe('a close that comes while the ferret’s name is being read', () => {
+  test('is not undone by the raise that was waiting for the name: no card is raised', async () => {
+    let release: (name: string) => void = () => undefined;
+    const hanging = new Promise<string | undefined>(resolve => {
+      release = resolve;
+    });
+    const { asks, raised } = board({}, {}, async () => await hanging);
+    const raising = asks.raise('lead', question('call_1'));
+    await asks.close('lead', 'call_1', 'answered');
+    release('derron');
+    await raising;
+    expect(raised).toEqual([]);
+  });
+});
+
 describe('closing a question’s card', () => {
   test('closes every open card of that exact question as withdrawn, with a note when the owner answered in the chat', async () => {
     const { asks, closed } = board({ A5: 'conversation.question:lead:call_1' });
