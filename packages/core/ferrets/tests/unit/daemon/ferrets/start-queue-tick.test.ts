@@ -409,6 +409,27 @@ describe('a start that waited while only the CPU is busy', () => {
     expect(f.released).toEqual(['a', 'b']);
   });
 
+  test.each([
+    [115_000, 110_000],
+    [600_000, 300_000],
+  ] as const)('a rollback from +%i to +%i above the spacing anchor starts a new window', async (before, after) => {
+    const f = await cpuLine();
+    await looks(f, 24);
+    const anchor = f.state.now;
+    f.state.hold = HELD;
+    await looks(f, 12, 0);
+    f.state.now = anchor + before;
+    await f.tick.run(signal);
+    f.state.now = anchor + after;
+    f.state.hold = CPU_ONLY;
+    await f.tick.run(signal);
+    expect(f.released).toEqual(['a']);
+    await looks(f, 23);
+    expect(f.released).toEqual(['a']);
+    await looks(f, 1);
+    expect(f.released).toEqual(['a', 'b']);
+  });
+
   test.each(['success', 'failure', 'throw'] as const)(
     'spacing starts again at release completion (%s)',
     async outcome => {

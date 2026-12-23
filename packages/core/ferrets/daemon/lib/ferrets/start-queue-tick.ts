@@ -86,6 +86,8 @@ export class StartQueueTick {
   private rebuilt = false;
   /** Spacing starts at rebuild and again at dispatch AND completion, including failures; a restart waits the full interval. */
   private lastCpuOnlyAt: number | undefined;
+  /** Latest wall sample, including completion, so a rollback above the spacing anchor is still seen. */
+  private lastObservedAt: number | undefined;
   /** The clock port is wall time: require twelve five-second looks too, so a forward step cannot release on the next look. */
   private cpuOnlyLooks = 0;
   /** When each lead was first seen not up (a lead that is up again is forgotten). */
@@ -105,7 +107,9 @@ export class StartQueueTick {
     await this.stopOrphans(signal);
     if (signal.aborted) return;
     // A backward wall-clock step starts a fresh spacing window, rather than waiting for the old clock to catch up.
-    if (this.lastCpuOnlyAt !== undefined && this.ports.nowMs() < this.lastCpuOnlyAt) this.spaceCpuOnly();
+    const now = this.ports.nowMs();
+    if (this.lastObservedAt !== undefined && now < this.lastObservedAt) this.spaceCpuOnly();
+    this.lastObservedAt = now;
     this.cpuOnlyLooks = Math.min(12, this.cpuOnlyLooks + 1);
     const hold = this.ports.hold();
     if (hold === undefined) return;
@@ -133,6 +137,7 @@ export class StartQueueTick {
 
   private spaceCpuOnly(): void {
     this.lastCpuOnlyAt = this.ports.nowMs();
+    this.lastObservedAt = this.lastCpuOnlyAt;
     this.cpuOnlyLooks = 0;
   }
 
