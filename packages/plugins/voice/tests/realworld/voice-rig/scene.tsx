@@ -145,6 +145,7 @@ const client = {
       const frame = new Uint8Array(event.data as ArrayBuffer);
       try {
         const { snapshot, packets } = decodeDownlinkUnit(RIG_CLASS, frame);
+        if (snapshot.words !== undefined) ((globalThis as unknown as { __heard: string[] }).__heard ??= []).push(JSON.stringify(snapshot.words));
         const firstNonZero = packets.length === 0 ? -1 : 0;
         log.frames.push({
           at: now(),

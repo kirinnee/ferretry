@@ -311,6 +311,12 @@ async function loadedPage(shared: Shared, cell: Cell, tag: string, withReply: bo
       .locator('[data-voice-mode-start]')
       .click({ timeout: 5_000 })
       .catch(() => undefined);
+    if (cell.words !== undefined && nominalAt !== undefined) {
+      const heard = await tab.evaluate(() => (globalThis as unknown as { __heard?: string[] }).__heard ?? []);
+      const texts = [...new Set(heard.map(line => { const w = JSON.parse(line) as { text?: string; final?: boolean }; return `${w.text ?? '?'}${w.final === true ? ' (final)' : ''}`; }))];
+      const cut = (page.cuts as { at: number }[]).find(c => c.at > (nominalAt as number));
+      console.log(`STOPTRY|${cell.id}|${tag}|cut: ${cut === undefined ? 'NO' : `${Math.round(cut.at - nominalAt)} ms`}|heard: ${texts.join(' > ').slice(0, 160) || '(nothing)'}|sent on: ${stamps.sent.filter(x => x.at > (nominalAt as number)).map(x => x.message).join(' / ').slice(0, 80)}|load ${(await Bun.file('/proc/loadavg').text()).split(' ')[0]}`);
+    }
     const recording = await recorder.stop();
     const monitor = {
       startAt: recording.startedAt,
