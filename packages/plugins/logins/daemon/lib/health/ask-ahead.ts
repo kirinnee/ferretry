@@ -8,7 +8,7 @@
  * 2. {@link planAsk}: the ones inside 30 minutes, in order (agent logins, tools, MCP servers); a lapsed one asks nothing
  *    (the Warden's, as today). Related sign-ins are not yet grouped by their root.
  * 3. Keeps each Claude login's own sign-in READY: the machine starts it (the harness's own flow, `startForLaunch`) and, when its
- *    prompt times out, reopens it silently. The owner opens Settings › Sign-ins, which picks the running flow up, and the code goes
+ *    prompt times out, reopens it silently. The owner opens Settings › Logins, which picks the running flow up, and the code goes
  *    straight into it: no code, URL or answer ever passes through the Request or Asks (the Request carries names and times only).
  * 4. ONE Request for the whole list (`signin:renewals:machine`). When the list changes the old Request is ended and a new one made.
  *    The first notice is silent; one push is asked for ({@link ASK_BUZZ}) when an item has 10 minutes left, once per item on that Request.
@@ -24,13 +24,14 @@
 import {
   type AsksApiV2,
   type AskRef,
-  clipText,
+  clipAtWord,
+  clipLines,
   type EndReason,
   type RequestMeta,
   signInProblemKey,
 } from '@ferretry/core-asks/contract/v2';
 import type { Clock } from '@ferretry/kernel/contract';
-import { instantFromEpochMs, milliseconds } from '@ferretry/std';
+import { instantFromEpochMs, milliseconds, zonedWords } from '@ferretry/std';
 import { ReminderOutcomeSchema } from '../../../contract/index.ts';
 import type { ExpiringLogin, RenewalGroup } from './health.ts';
 import { type AskItem, askWords, buzzKey, planAsk } from './ask-ahead-plan.ts';
@@ -125,11 +126,8 @@ export interface AskAheadPorts {
   warn(message: string, fields?: Record<string, string | number>): void;
 }
 
-/** Pacific time for the owner: `3:05 PM`. */
-const pacific = (ms: number): string =>
-  new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' }).format(
-    new Date(ms),
-  );
+/** The owner's time, with the day: `Wed, Dec 23, 3:05 PM PST`. */
+const pacific = (ms: number): string => zonedWords(ms, 'America/Los_Angeles', true);
 
 const GROUP_WORDS = { agent: 'Sign in again', tool: 'Sign in again from its own page', mcp: 'Sign in again' } as const;
 
@@ -242,25 +240,25 @@ export class AskAhead implements RenewalGroup {
   /** Makes the one Request say the plan: the old one (another list) ends first, so the owner never holds two. */
   async #replace(asks: AskAheadAsks, plan: ReturnType<typeof planAsk>, now: number): Promise<void> {
     if (this.#open !== undefined && !(await this.#endOpen(asks, 'cleared'))) return;
-    const words = askWords(plan.items);
+    const words = askWords(plan.items, pacific(plan.expiresAt as number));
     const machine = encodeURIComponent(this.ports.daemonId);
     const lines = plan.items.map(item => {
       const action =
         item.loginId === undefined
           ? GROUP_WORDS[item.group]
           : `[Open this sign-in](/d/${machine}/settings/logins/logins#machines/${machine}/sign-ins/${encodeURIComponent(item.loginId)})`;
-      return `- ${item.label}: ends about ${pacific(item.expiresAt)} Pacific. ${action}.`;
+      return `- ${item.label}: ends about ${pacific(item.expiresAt)}. ${action}.`;
     });
     const context = [
       ...lines,
       '',
-      'Open Settings › Sign-ins. A Claude sign-in is already started for you: sign in there and paste the code it asks for.',
+      'Open Settings › Logins. A Claude sign-in is already started for you: sign in there and paste the code it asks for.',
     ].join('\n');
     try {
       const raised = await asks.raiseRequest(
         {
-          title: clipText(words.title, 240),
-          premise: clipText(words.premise, 2_048),
+          title: clipAtWord(words.title, 240),
+          premise: clipLines(words.premise, 2_048),
           context,
           round: {
             action: { type: 'got-it' },

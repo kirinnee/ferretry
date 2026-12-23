@@ -130,10 +130,17 @@ const IN_PLACE: Readonly<Partial<Record<AskRow['type'], string>>> = {
   task: 'Done',
 };
 
+/**
+ * An open approval that must be SEEN before it is approved: MCP's, of a repository's hooks and servers. Its page shows every command
+ * and has the only Approve that approves; a generic one approves nothing. Its row says Review and opens the page.
+ */
+export const opensForReview = (row: AskRow): boolean =>
+  row.state === 'open' && row.type === 'permission' && row.raiser === 'mcp';
+
 /** The one answer a row offers on its face, or `undefined` when it needs the owner's words or its own page. */
 export const inPlaceAnswer = (row: AskRow): AskAnswer | undefined => {
   const label = IN_PLACE[row.type];
-  if (label === undefined || row.state !== 'open') return undefined;
+  if (label === undefined || row.state !== 'open' || opensForReview(row)) return undefined;
   const primary = askAnswers(row).find(answer => answer.primary);
   return primary === undefined || primary.needsText ? undefined : { ...primary, label };
 };

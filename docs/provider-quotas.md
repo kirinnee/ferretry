@@ -46,11 +46,20 @@ Only when somebody is watching, and never inference:
 2. **Transcript × pricing** — the analytics index's equivalent cost of the sessions on the login's runtimes
    since the start of this UTC month. A session with no price is counted as unpriced, so the amount is a
    floor when any were.
-3. **Usage unknown**, with the reason: no endpoint and nothing priced, the key refused, the key not in the
-   store, or the endpoint not answering.
+3. **Usage unknown**, with the reason: no endpoint and nothing priced, the key refused, the login not allowed
+   to read its usage, the key not in the store, a key changed since the last refusal, or the endpoint not answering.
 
 A blip (a timeout, a 5xx, an unreadable reply) keeps the last endpoint reading, with its own `at`; a
-refused key replaces it.
+refused key, a 403 or a missing key replaces it.
+
+**Refused** is a 401, or the provider's own code for a bad key. The app then says "Key refused" and offers to change
+the key. A 403 is not a refusal: the key may be good but not allowed to read usage, or a wall in front of the
+provider answered, so it only gets its own quiet reason.
+
+**After a key changes.** When a secret or a login changes, a login that failed for want of a good key is asked again
+at the next look, before its 60 seconds or its longer wait after failures are over: at most once in ten seconds for one
+login, however many secrets change. Until the provider answers, an older refusal no longer counts as one. A refusal
+saved before a restart is treated the same.
 
 **Declared gap — passive headers.** Rate-limit headers on the requests a ferret makes would sit between 1
 and 2, but the CLI talks to its provider directly, so the daemon never sees them. There is no proxy.

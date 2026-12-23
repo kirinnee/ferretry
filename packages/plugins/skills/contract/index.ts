@@ -58,6 +58,7 @@ export const SKILLS_CONFIG = configDef(
     schema: SkillsItemSchema,
     axis: 'configure',
     loosens: neverLoosens,
+    originKey: true,
   }),
 );
 
