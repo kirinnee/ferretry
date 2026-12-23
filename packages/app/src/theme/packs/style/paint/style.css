@@ -401,7 +401,7 @@
 }
 
 /* THE MAIN BUTTON: abhinav's one filled button (feat/paint-parts, "4. THE ONE FILLED BUTTON"), word for word, scoped to the step pages' foot. One look in
-   the app, not two: when the parts slice lands, this copy goes. No grain under the words, and NO box-shadow of its own: the ring of a keyboard focus and the pressed shadow are the base button's box-shadow, so the inner shade is one more gradient in the background. A disabled or busy one is untouched. */
+   the app, not two: when the parts slice lands, this copy goes. No grain under the words; a disabled or busy one is untouched. */
 [data-style='paint']
   .fy-spf__footer
   .kt-btn[data-variant='primary']:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']):where(
@@ -418,24 +418,30 @@
       color-mix(in srgb, var(--surface) 9%, transparent),
       transparent 55%,
       color-mix(in srgb, var(--fg) 17%, transparent)
-    ),
-    radial-gradient(ellipse at center, transparent 58%, color-mix(in srgb, var(--fg) 24%, transparent) 100%);
+    );
   background-size:
     44% 2px,
     30% 1.5px,
     52% 2px,
     20% 1.5px,
-    auto,
     auto;
   background-position:
     9% 13%,
     40% 87%,
     3% 91%,
     62% 9%,
-    0 0,
     0 0;
   background-repeat: no-repeat;
 }
+/* The inner shade is the button's own shadow; a keyboard focus and a press have their own (the surface band inside the ring, the pressed shadow), so it stays out of their way. */
+[data-style='paint']
+  .fy-spf__footer
+  .kt-btn[data-variant='primary']:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']):not(
+    :focus-visible
+  ):not(:active):where(:not([data-swatch]:not([data-style='paint']) *)) {
+  box-shadow: inset 0 0 8px color-mix(in srgb, var(--fg) 24%, transparent);
+}
+
 /* THE PROGRESS BAR: the filled steps carry the grain (they hold no words); the unfilled ones stay the plain hairline colour. */
 [data-style='paint']
 .fy-sp-progress__segment:is([data-state='done'], [data-state='current']):where(
