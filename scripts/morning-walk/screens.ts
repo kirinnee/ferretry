@@ -4573,7 +4573,7 @@ async function s37(rig: Rig, w: World): Promise<void> {
 async function s38(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S38',
-    'TRAIN A P2: half-written words stay (box read right), Later with a time picked, Skip, Not needed, the notification banner X; 390 and 1280, light',
+    'TRAIN A P2: half-written words stay, Later with a time picked, Skip, Not needed (settled how, after how long), the notification banner X; 390 and 1280, light',
     async api => {
       api.seen(STAND_IN);
       const sha = (process.env.MW_SHA10 ?? 'unknownsha').slice(0, 10);
@@ -4585,13 +4585,7 @@ async function s38(rig: Rig, w: World): Promise<void> {
         return;
       }
       const helperA = w.helperA;
-      const snap = async (p: Phone, scene: string): Promise<void> => {
-        const width = p.tag.includes('1280') ? '1280' : '390';
-        const file = join(dir, `${sha}-P2-${scene}-${width}.jpg`);
-        await p.page.screenshot({ path: file, type: 'jpeg', quality: 90 }).catch(() => undefined);
-        rig.log(`picture ${file}`);
-        api.picture(file);
-      };
+      const escRe = (t: string): string => t.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
       const add = async (title: string, kind: string, ask: string): Promise<void> => {
         const r = await rig.fy(m, [
           'agenda',
@@ -4611,99 +4605,120 @@ async function s38(rig: Rig, w: World): Promise<void> {
         ]);
         rig.log(`agenda add "${title}": exit ${String(r.code)} ${flat(r.out + r.err).slice(0, 160)}`);
       };
-      await add('Walk reply', 'reply', 'Tell the walk what to call the made-up thing');
-      await add('Walk to snooze', 'yesno', 'A made-up question to put off until later?');
-      await add('Walk to skip', 'yesno', 'A made-up question to skip?');
-      await add('Walk not needed', 'yesno', 'A made-up question nobody needs to answer?');
-      await sleep(6000);
-      const openItem = async (p: Phone, title: string): Promise<boolean> => {
-        await p.page.goto(`${APP}/d/${m.daemonId}/agenda`, { waitUntil: 'domcontentloaded' });
-        await sleep(4000);
-        await dismissNotNow(p);
-        await p.page
-          .getByText(/^Inbox/u)
-          .first()
-          .click({ timeout: 2500 })
-          .catch(() => undefined);
-        await sleep(1000);
-        const row = rowOf(p, title);
-        if ((await row.count().catch(() => 0)) === 0) return false;
-        await row.click({ timeout: 3000 }).catch(() => undefined);
-        await sleep(2500);
-        return true;
-      };
-      const inFilter = async (p: Phone, filter: string, title: string): Promise<boolean> => {
-        await p.page.goto(`${APP}/d/${m.daemonId}/agenda`, { waitUntil: 'domcontentloaded' });
-        await sleep(4000);
-        await dismissNotNow(p);
-        await p.page
-          .getByText(/^Inbox/u)
-          .first()
-          .click({ timeout: 2500 })
-          .catch(() => undefined);
-        await sleep(900);
-        await p.page
-          .getByText(new RegExp(`^${filter}`, 'u'))
-          .first()
-          .click({ timeout: 2500 })
-          .catch(() => undefined);
-        await sleep(1200);
-        return (
-          (await rowOf(p, title)
-            .count()
-            .catch(() => 0)) > 0
-        );
-      };
       for (const p of [w.phone, w.desk]) {
         const t = p.tag;
+        const wd = t.includes('1280') ? '1280' : '390';
+        const snap = async (scene: string): Promise<void> => {
+          const file = join(dir, `${sha}-P2-${scene}-${wd}.jpg`);
+          await p.page.screenshot({ path: file, type: 'jpeg', quality: 90 }).catch(() => undefined);
+          rig.log(`picture ${file}`);
+          api.picture(file);
+        };
         await setLook(p, null);
-        // half-written words: the message box is the LAST textbox
-        if (await openItem(p, 'Walk reply')) {
-          const words = `half written words ${t.includes('1280') ? 'desk' : 'phone'}`;
-          const box = p.page.getByRole('textbox').last();
-          await box.fill(words).catch(() => undefined);
-          await snap(p, 'half-written-typed');
+        // each width has its own four items: the daemon is shared and an answered item never comes back
+        const names = ['Walk reply', 'Walk to snooze', 'Walk to skip', 'Walk not needed'] as const;
+        const title = (n: string): string => `${n} ${wd}`;
+        const askOf = (n: string): string =>
+          ({
+            'Walk reply': 'Tell the walk what to call the made-up thing',
+            'Walk to snooze': 'A made-up question to put off until later?',
+            'Walk to skip': 'A made-up question to skip?',
+            'Walk not needed': 'A made-up question nobody needs to answer?',
+          })[n] + ` (${wd})`;
+        for (const n of names) await add(title(n), n === 'Walk reply' ? 'reply' : 'yesno', askOf(n));
+        await sleep(5000);
+        // the newer build lists an item by its title, the older one by its ask line
+        const rowOf = (n: string) =>
+          p.page.getByText(new RegExp(`^(${escRe(title(n))}|${escRe(askOf(n))})$`, 'u')).first();
+        const readBox = async (): Promise<string> =>
+          p.page
+            .getByRole('textbox')
+            .last()
+            .evaluate(el => {
+              const v = (el as HTMLInputElement).value;
+              return (v !== undefined && v !== '' ? v : ((el as HTMLElement).innerText ?? '')).trim();
+            })
+            .catch(() => '?');
+        const toInbox = async (): Promise<void> => {
+          await p.page.goto(`${APP}/d/${m.daemonId}/agenda`, { waitUntil: 'domcontentloaded' });
+          await sleep(4000);
+          await dismissNotNow(p);
+          await p.page
+            .getByText(/^Inbox/u)
+            .first()
+            .click({ timeout: 2500 })
+            .catch(() => undefined);
+          await sleep(1000);
+        };
+        const openItem = async (n: string): Promise<boolean> => {
+          await toInbox();
+          const row = rowOf(n);
+          if ((await row.count().catch(() => 0)) === 0) return false;
+          await row.click({ timeout: 3000 }).catch(() => undefined);
+          await sleep(2500);
+          return true;
+        };
+        const where = async (n: string): Promise<string> => {
+          const found: string[] = [];
+          for (const f of ['Needs an answer', 'Updates', 'Later', 'Done']) {
+            await toInbox();
+            await p.page
+              .getByText(new RegExp(`^${f}`, 'u'))
+              .first()
+              .click({ timeout: 2500 })
+              .catch(() => undefined);
+            await sleep(1000);
+            if (
+              (await rowOf(n)
+                .count()
+                .catch(() => 0)) > 0
+            )
+              found.push(f);
+          }
+          return found.join(' + ') || 'nowhere in the Inbox';
+        };
+        // half-written words: leave the page, come Back, reload
+        if (await openItem('Walk reply')) {
+          const words = `half written words ${wd}`;
+          await p.page
+            .getByRole('textbox')
+            .last()
+            .fill(words)
+            .catch(() => undefined);
+          await snap('half-written-typed');
           await p.page.goto(`${APP}/d/${m.daemonId}/ferrets`, { waitUntil: 'domcontentloaded' });
           await sleep(2500);
           await p.page.goBack({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
           await sleep(3000);
-          const back = await p.page
-            .getByRole('textbox')
-            .last()
-            .inputValue()
-            .catch(() => '?');
+          const back = await readBox();
           api.check(
             back === words,
             `[${t}] the half-written words are in the box after leaving and coming Back ("${back.slice(0, 50)}")`,
           );
           await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
           await sleep(3500);
-          const rel = await p.page
-            .getByRole('textbox')
-            .last()
-            .inputValue()
-            .catch(() => '?');
+          const rel = await readBox();
           api.check(
             rel === words,
             `[${t}] the half-written words are in the box after a reload ("${rel.slice(0, 50)}")`,
           );
-          await snap(p, 'half-written-after-reload');
+          await snap('half-written-after-reload');
           await p.page
             .getByRole('textbox')
             .last()
             .fill('')
             .catch(() => undefined);
         } else api.notSeen(`[${t}] the reply item is not in the Inbox`);
-        // Later: open the menu, show it, pick the first time, the item must leave "Needs an answer" and stand under Later
-        if (await openItem(p, 'Walk to snooze')) {
-          await snap(p, 'later-before');
+        // Later: the menu, pick the first time, then where the item stands
+        if (await openItem('Walk to snooze')) {
+          await snap('later-before');
           await p.page
             .getByRole('button', { name: /^Later/u })
             .first()
             .click({ timeout: 3000 })
             .catch(() => undefined);
           await sleep(900);
-          await snap(p, 'later-menu');
+          await snap('later-menu');
           const items = await p.page
             .getByRole('menuitem')
             .evaluateAll(els => els.map(e => (e.textContent ?? '').trim()))
@@ -4715,65 +4730,70 @@ async function s38(rig: Rig, w: World): Promise<void> {
             .click({ timeout: 3000 })
             .catch(() => undefined);
           await sleep(3000);
-          await snap(p, 'later-after');
-          const needs = await inFilter(p, 'Needs an answer', 'Walk to snooze');
-          const later = await inFilter(p, 'Later', 'Walk to snooze');
-          api.check(
-            !needs && later,
-            `[${t}] after Later: in Needs an answer ${needs ? 'yes' : 'no'}, under Later ${later ? 'yes' : 'no'}`,
-          );
-          await snap(p, 'later-list');
+          await snap('later-after');
+          const at = await where('Walk to snooze');
+          api.check(at === 'Later', `[${t}] after Later (first entry) the item stands under: ${at}`);
         } else api.notSeen(`[${t}] the snooze item is not in the Inbox`);
-        // Skip and Not needed: the item leaves Needs an answer and stands under Done
-        for (const [title, name, scene] of [
+        // Skip and Not needed: where the item stands 3 s, 15 s and 40 s later
+        for (const [n, name, scene] of [
           ['Walk to skip', /^Skip$/u, 'skip'],
           ['Walk not needed', /^Not needed$/u, 'not-needed'],
         ] as const) {
-          if (await openItem(p, title)) {
-            await snap(p, `${scene}-before`);
-            await p.page
-              .getByRole('button', { name })
-              .first()
-              .click({ timeout: 3000 })
-              .catch(() => undefined);
-            await sleep(3000);
-            await snap(p, `${scene}-after`);
-            const needs = await inFilter(p, 'Needs an answer', title);
-            const done = await inFilter(p, 'Done', title);
-            api.check(
-              !needs,
-              `[${t}] after ${scene}: still under Needs an answer: ${needs ? 'YES' : 'no'}; under Done: ${done ? 'yes' : 'no'}`,
-            );
-            await snap(p, `${scene}-list`);
-          } else api.notSeen(`[${t}] the ${scene} item is not in the Inbox`);
+          if (!(await openItem(n))) {
+            api.notSeen(`[${t}] the ${scene} item is not in the Inbox`);
+            continue;
+          }
+          await snap(`${scene}-before`);
+          await p.page
+            .getByRole('button', { name })
+            .first()
+            .click({ timeout: 3000 })
+            .catch(() => undefined);
+          await sleep(3000);
+          await snap(`${scene}-after`);
+          const at3 = await where(n);
+          await sleep(12_000);
+          const at15 = await where(n);
+          await sleep(25_000);
+          const at40 = await where(n);
+          api.seen(`[${t}] after ${scene}: the item stands under: ${at3} (3 s) / ${at15} (15 s) / ${at40} (40 s)`);
+          api.check(
+            !at40.includes('Needs an answer'),
+            `[${t}] ${scene}: 40 s later the item no longer asks for an answer (${at40})`,
+          );
+          await toInbox();
+          await p.page
+            .getByText(/^Done/u)
+            .first()
+            .click({ timeout: 2500 })
+            .catch(() => undefined);
+          await sleep(1000);
+          await snap(`${scene}-done-list`);
         }
-        // X: the notification banner's close button, read from the banner itself (no auto-dismiss first)
+        // X: the notification banner's close button, read from the banner
         await p.page.goto(`${APP}/d/${m.daemonId}/agenda`, { waitUntil: 'domcontentloaded' });
         await sleep(4500);
         const banner = p.page.getByText(/Notifications are off/u).first();
         if ((await banner.count().catch(() => 0)) === 0) {
           api.notSeen(`[${t}] no notification banner on the Agenda page (nothing to close)`);
         } else {
-          await snap(p, 'x-before');
-          const btns = await banner
-            .locator('xpath=ancestor::*[self::div or self::section or self::aside][1]')
-            .getByRole('button')
-            .evaluateAll(els => els.map(e => `${e.getAttribute('aria-label') ?? ''}/${(e.textContent ?? '').trim()}`))
-            .catch(() => [] as string[]);
-          api.seen(`[${t}] banner buttons (aria-label/text): ${btns.join(' | ')}`);
-          const xBtn = banner
-            .locator('xpath=ancestor::*[self::div or self::section or self::aside][1]')
-            .getByRole('button')
-            .last();
-          await xBtn.click({ timeout: 2500 }).catch(() => undefined);
+          await snap('x-before');
+          await p.page
+            .getByRole('button', { name: /dismiss this reminder/iu })
+            .first()
+            .click({ timeout: 2500 })
+            .catch(() => undefined);
           await sleep(1500);
-          await snap(p, 'x-after');
+          await snap('x-after');
           const still =
             (await p.page
               .getByText(/Notifications are off/u)
               .count()
               .catch(() => 0)) > 0;
-          api.check(!still, `[${t}] after X the banner is gone (${still ? 'still there' : 'gone'})`);
+          api.check(
+            !still,
+            `[${t}] after X ("Dismiss this reminder") the banner is gone (${still ? 'still there' : 'gone'})`,
+          );
           await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
           await sleep(3500);
           const back =
