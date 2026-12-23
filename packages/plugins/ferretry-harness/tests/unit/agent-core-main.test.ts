@@ -20,6 +20,7 @@ const plan = { wire: 'anthropic-messages', keyVar: 'ANTHROPIC_API_KEY' };
 const launch = (home: string, vars: Record<string, string> = {}) => ({
   mode: 'strict' as const,
   home,
+  readable: [],
   vars: { FY_AGENT_MODE: 'strict', FY_AGENT_HOME: home, ...vars },
 });
 
@@ -74,6 +75,7 @@ describe('what the prompt says about a work folder', () => {
       { name: 'review', description: 'Reviews a diff', path: join(home, 'skills', 'review', 'SKILL.md') },
     ]);
     should(facts.readableRoots).containEql(home);
+    should(workFacts(home, cwd, ['/s/turns']).readableRoots).containEql('/s/turns');
     const files = readInstructionFiles(home, cwd);
     should(files.map(file => file.scope)).eql(['user', 'project']);
     should(files[1]?.text.length).equal(40_000);

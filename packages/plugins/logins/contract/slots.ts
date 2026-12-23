@@ -37,6 +37,29 @@ export interface LoginMeterSlotProps {
 }
 
 /**
+ * THE SLOT LOGINS OFFERS ON A SIGN-IN WHOSE TOOL IS NOT ON THE MACHINE: the panel that installs it. The install is Runtimes'
+ * (its plan, its route, its step-up), and Logins cannot import Runtimes, so the ended sign-in OFFERS this slot and mounts
+ * whatever is contributed; with none, "Look again" stands alone. The props are plain data and one callback.
+ */
+export const MISSING_TOOL_SLOT = 'logins.missing-tool' as const;
+
+/** What the missing-tool slot hands its panels. */
+export interface MissingToolSlotProps {
+  /** The tool's key (`claude-code`, `codex`). */
+  readonly harness: string;
+  /** Its name for a person. */
+  readonly label: string;
+  /** Told, carrying nothing, once the tool is on the machine: the sign-in starts again by itself. */
+  readonly onInstalled: () => void;
+}
+
+export function isMissingToolSlotProps(props: unknown): props is MissingToolSlotProps {
+  if (typeof props !== 'object' || props === null) return false;
+  const { harness, label, onInstalled } = props as Record<string, unknown>;
+  return typeof harness === 'string' && typeof label === 'string' && typeof onInstalled === 'function';
+}
+
+/**
  * THE TWO SLOTS LOGINS FILLS IN A HARNESS'S FIRST-RUN SEGMENT (r10 O7/O10).
  *
  * One per tool that has an own sign-in flow (`claude-code.sign-in`, `codex.sign-in`), mounted inline by Onboarding's

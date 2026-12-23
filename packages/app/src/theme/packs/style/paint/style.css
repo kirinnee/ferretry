@@ -41,7 +41,17 @@
    cannot read a mask by its lightness would paint a flat band, so it gets no hills. */
 @supports (mask-mode: luminance) {
   :root[data-style='paint']::after {
-    background: linear-gradient(180deg, var(--hill-far) 18%, var(--hill-mid) 55%, var(--hill-near) 100%);
+    background:
+      linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--hill-far) 69%, transparent) 18%,
+        color-mix(in srgb, var(--hill-mid) 69%, transparent) 55%,
+        color-mix(in srgb, var(--hill-near) 69%, transparent) 100%
+      ),
+      var(--pp-grain) 0 0 / var(--pp-grain-size),
+      var(--pp-mottle) 0 0 / 512px,
+      linear-gradient(180deg, var(--hill-far) 18%, var(--hill-mid) 55%, var(--hill-near) 100%);
+    background-blend-mode: normal, overlay, overlay, normal;
     content: '';
     height: clamp(120px, 24vh, 300px);
     inset: auto 0 0;
@@ -55,6 +65,26 @@
 @media (prefers-reduced-transparency: reduce) {
   :root[data-style='paint']::after {
     display: none;
+  }
+}
+@supports (mask-mode: luminance) {
+  :root[data-style='paint'][data-mode='dark']::after {
+    background:
+      linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--hill-far) 69%, transparent) 18%,
+        color-mix(in srgb, var(--hill-mid) 69%, transparent) 55%,
+        color-mix(in srgb, var(--hill-near) 69%, transparent) 100%
+      ),
+      var(--pp-grain) 0 0 / var(--pp-grain-size),
+      var(--pp-mottle) 0 0 / 512px,
+      linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--accent) 16%, transparent),
+        color-mix(in srgb, var(--accent) 6%, transparent)
+      ),
+      linear-gradient(180deg, var(--hill-far) 18%, var(--hill-mid) 55%, var(--hill-near) 100%);
+    background-blend-mode: normal, soft-light, soft-light, normal, normal;
   }
 }
 
@@ -108,5 +138,336 @@
     --text-lg: 19px;
     --text-display: 1.45rem;
     --label-size: 12.5px;
+  }
+}
+
+/* ============================================================================
+   PAINT, THE PAPER (owner, 2026-12-22: "make it more grainy, and apply to UI components too, like the composer, ferrets and all that").
+   One strength: the painting's own paper on the ground, the ferret column, the header and the hills; calm paper behind chat text.
+   THE PAPER is two small grey tiles (a fine tooth, a slow mottle) laid with 'overlay', so the colour under them stays and only light and
+   dark move: peach stays peach, blue stays blue. Each is a still layer on an element that paints once; nothing moves, no filter, no
+   backdrop-filter, no blend on a row that scrolls. A tile that does not load leaves the plain colour (the layer draws nothing).
+   Long text, code and terminals sit on paper-white fills (cards, code box) or on the calm chat ground; the brush edge lies INSIDE the box
+   (a transparent border), so it asks for no outer room. Plain edges and no tiles under reduced transparency, more contrast and forced colours.
+   ============================================================================ */
+:root[data-style='paint'],
+[data-swatch][data-style='paint'] {
+  --pp-grain: url('./grain-light.webp');
+  --pp-mottle: url('./mottle-light.webp');
+  --pp-ink: color-mix(in srgb, var(--accent) 60%, var(--accent-border));
+  --pp-cut: 13px 17px 11px 19px / 17px 11px 19px 13px;
+  --pp-cut-lg: 20px 15px 22px 13px / 15px 21px 13px 19px;
+  --pp-stroke: 26px 9px 28px 12px / 22px 14px 24px 10px;
+  --pp-ew: 3px;
+  /* the grain is as coarse on every screen: one tile pixel is about two device pixels (a 3x phone shows it smaller, not as blocks) */
+  --pp-grain-size: 256px;
+  /* the brush: heavy where it was set down, dry where it lifts, every end runs out over about 56px */
+  --pp-bt: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--pp-ink) 92%, transparent) 0,
+    color-mix(in srgb, var(--pp-ink) 92%, transparent) calc(16% - 28px),
+    color-mix(in srgb, var(--pp-ink) 55%, transparent) calc(16% + 28px),
+    color-mix(in srgb, var(--pp-ink) 55%, transparent) calc(31% - 28px),
+    color-mix(in srgb, var(--pp-ink) 14%, transparent) calc(31% + 28px),
+    color-mix(in srgb, var(--pp-ink) 14%, transparent) calc(44% - 28px),
+    color-mix(in srgb, var(--pp-ink) 50%, transparent) calc(44% + 28px),
+    color-mix(in srgb, var(--pp-ink) 50%, transparent) calc(60% - 28px),
+    color-mix(in srgb, var(--pp-ink) 95%, transparent) calc(60% + 28px),
+    color-mix(in srgb, var(--pp-ink) 95%, transparent) calc(82% - 28px),
+    color-mix(in srgb, var(--pp-ink) 80%, transparent) calc(82% + 28px),
+    color-mix(in srgb, var(--pp-ink) 80%, transparent) calc(94% - 28px),
+    color-mix(in srgb, var(--pp-ink) 32%, transparent) calc(94% + 28px),
+    color-mix(in srgb, var(--pp-ink) 32%, transparent) 100%
+  );
+  --pp-br: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--pp-ink) 30%, transparent) 0,
+    color-mix(in srgb, var(--pp-ink) 30%, transparent) calc(14% - 28px),
+    color-mix(in srgb, var(--pp-ink) 75%, transparent) calc(14% + 28px),
+    color-mix(in srgb, var(--pp-ink) 75%, transparent) calc(40% - 28px),
+    color-mix(in srgb, var(--pp-ink) 96%, transparent) calc(40% + 28px),
+    color-mix(in srgb, var(--pp-ink) 96%, transparent) calc(62% - 28px),
+    color-mix(in srgb, var(--pp-ink) 50%, transparent) calc(62% + 28px),
+    color-mix(in srgb, var(--pp-ink) 50%, transparent) calc(80% - 28px),
+    color-mix(in srgb, var(--pp-ink) 12%, transparent) calc(80% + 28px),
+    color-mix(in srgb, var(--pp-ink) 12%, transparent) calc(90% - 28px),
+    color-mix(in srgb, var(--pp-ink) 45%, transparent) calc(90% + 28px),
+    color-mix(in srgb, var(--pp-ink) 45%, transparent) 100%
+  );
+  --pp-bb: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--pp-ink) 55%, transparent) 0,
+    color-mix(in srgb, var(--pp-ink) 55%, transparent) calc(18% - 28px),
+    color-mix(in srgb, var(--pp-ink) 92%, transparent) calc(18% + 28px),
+    color-mix(in srgb, var(--pp-ink) 92%, transparent) calc(44% - 28px),
+    color-mix(in srgb, var(--pp-ink) 80%, transparent) calc(44% + 28px),
+    color-mix(in srgb, var(--pp-ink) 80%, transparent) calc(60% - 28px),
+    color-mix(in srgb, var(--pp-ink) 30%, transparent) calc(60% + 28px),
+    color-mix(in srgb, var(--pp-ink) 30%, transparent) calc(74% - 28px),
+    color-mix(in srgb, var(--pp-ink) 10%, transparent) calc(74% + 28px),
+    color-mix(in srgb, var(--pp-ink) 10%, transparent) calc(88% - 28px),
+    color-mix(in srgb, var(--pp-ink) 60%, transparent) calc(88% + 28px),
+    color-mix(in srgb, var(--pp-ink) 60%, transparent) calc(95% - 28px),
+    color-mix(in srgb, var(--pp-ink) 92%, transparent) calc(95% + 28px),
+    color-mix(in srgb, var(--pp-ink) 92%, transparent) 100%
+  );
+  --pp-bl: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--pp-ink) 88%, transparent) 0,
+    color-mix(in srgb, var(--pp-ink) 88%, transparent) calc(20% - 28px),
+    color-mix(in srgb, var(--pp-ink) 40%, transparent) calc(20% + 28px),
+    color-mix(in srgb, var(--pp-ink) 40%, transparent) calc(40% - 28px),
+    color-mix(in srgb, var(--pp-ink) 12%, transparent) calc(40% + 28px),
+    color-mix(in srgb, var(--pp-ink) 12%, transparent) calc(56% - 28px),
+    color-mix(in srgb, var(--pp-ink) 50%, transparent) calc(56% + 28px),
+    color-mix(in srgb, var(--pp-ink) 50%, transparent) calc(72% - 28px),
+    color-mix(in srgb, var(--pp-ink) 95%, transparent) calc(72% + 28px),
+    color-mix(in srgb, var(--pp-ink) 95%, transparent) calc(90% - 28px),
+    color-mix(in srgb, var(--pp-ink) 72%, transparent) calc(90% + 28px),
+    color-mix(in srgb, var(--pp-ink) 72%, transparent) 100%
+  );
+}
+@media (min-resolution: 2.5dppx) {
+  :root[data-style='paint'],
+  [data-swatch][data-style='paint'] {
+    --pp-grain-size: 170px;
+  }
+}
+:root[data-style='paint'][data-mode='dark'],
+[data-swatch][data-style='paint'][data-mode='dark'] {
+  --pp-grain: url('./grain-dark.webp');
+  --pp-mottle: url('./mottle-dark.webp');
+}
+
+/* 1. THE GROUND: the page's sky (palette) with the paper laid on it. */
+:root[data-style='paint'] body {
+  background-image:
+    var(--pp-grain), var(--pp-mottle),
+    radial-gradient(58% 34% at 12% 22%, color-mix(in srgb, var(--accent) 9%, transparent), transparent),
+    radial-gradient(52% 30% at 88% 46%, color-mix(in srgb, var(--hill-mid, var(--accent)) 9%, transparent), transparent),
+    var(--body-wash), var(--surface-mesh);
+  background-size:
+    var(--pp-grain-size) var(--pp-grain-size),
+    512px 512px,
+    auto,
+    auto,
+    auto,
+    auto,
+    auto,
+    auto,
+    auto,
+    auto,
+    auto,
+    auto;
+  background-repeat:
+    repeat, repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat,
+    no-repeat;
+  background-blend-mode:
+    overlay, overlay, normal, normal, normal, normal, normal, normal, normal, normal, normal, normal;
+}
+/* the header and the phone's drawer lie on the same paper. The ferret column on a wide screen keeps the app's own ground, exactly as without Paint: 200 rows scrolling over a blended layer cost +1.0 to +1.4 ms of processor time a frame (measured), and the paper there bought nothing. */
+[data-style='paint'] .fy-phone-title:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  background-color: var(--surface);
+  background-image: var(--pp-grain), var(--pp-mottle);
+  background-size: var(--pp-grain-size), 512px;
+  background-blend-mode: overlay, overlay;
+}
+[data-style='paint'] .fy-drawer--overlay:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  background-color: var(--surface);
+  background-image:
+    var(--pp-grain), var(--pp-mottle),
+    linear-gradient(
+      184deg,
+      color-mix(in srgb, var(--accent) 10%, transparent),
+      color-mix(in srgb, var(--warn-bg) 44%, transparent) 55%,
+      color-mix(in srgb, var(--hill-mid, var(--accent)) 31%, transparent)
+    );
+  background-size: var(--pp-grain-size), 1024px, auto;
+  background-position:
+    0 0,
+    137px 211px,
+    0 0;
+  background-blend-mode: overlay, overlay, normal;
+}
+[data-style='paint'][data-mode='dark'] .fy-drawer--overlay:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  background-color: var(--bg);
+}
+/* THE TEXT VEIL: the palette says how much of the page colour covers its own light behind small text (`--veil`): none for Watercolour, whose sky is calm, a good half
+   for the glowing palettes (Mesh, Aurora, Afterglow), 40% for the rest. A flat veil to the foot of the page, the chat included (the chat's soft paper below adds to it). */
+[data-style='paint'] .fy-frame .fy-main:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  background-image: linear-gradient(var(--veil), var(--veil));
+}
+/* the soft paper: behind the chat's own text the ground is veiled, so the grain there is half as loud */
+[data-style='paint'] .fy-frame[data-chat-chrome] .fy-main:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  background-color: color-mix(in srgb, var(--bg) 42%, transparent);
+}
+
+/* THE EDGE, for any box: `class="pp-edge"` (`--pp-fill`, the paper colour, is a token with its own default in base-style.css: set it from any rule of your own). The edge lies INSIDE the box (a transparent
+   border of the box's own width, strips drawn from the border-box edge), so nothing moves and no outer room is needed. The paper covers the padding box and lies over the strokes, so of the 3px stroke only the width of the box's own border shows (1px today). The edge sets no box-shadow: a control's focus ring is one. */
+[data-style='paint'] .pp-edge:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  border-color: transparent;
+  border-radius: var(--pp-cut-lg);
+  background:
+    var(--pp-fill) padding-box,
+    linear-gradient(
+      color-mix(in srgb, var(--pp-ink) 30%, transparent),
+      color-mix(in srgb, var(--pp-ink) 30%, transparent)
+    )
+    border-box,
+    var(--pp-bt) 0 0 / 100% var(--pp-ew) no-repeat border-box,
+    var(--pp-bb) 0 100% / 100% var(--pp-ew) no-repeat border-box,
+    var(--pp-bl) 0 0 / var(--pp-ew) 100% no-repeat border-box,
+    var(--pp-br) 100% 0 / var(--pp-ew) 100% no-repeat border-box;
+}
+
+/* PLAIN WHERE ASKED: less transparency, more contrast, forced colours. No tiles, plain edges. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  :root[data-style='paint'] body {
+    background-image: none, var(--body-wash), var(--surface-mesh);
+    background-blend-mode: normal;
+    background-size: auto;
+    background-repeat: no-repeat;
+  }
+  [data-style='paint']
+    :is(.fy-phone-title, .fy-drawer--overlay):where(:not([data-swatch]:not([data-style='paint']) *)) {
+    background-image: none;
+    background-blend-mode: normal;
+  }
+  :root[data-style='paint']::after,
+  :root[data-style='paint'][data-mode='dark']::after {
+    background: linear-gradient(180deg, var(--hill-far) 18%, var(--hill-mid) 55%, var(--hill-near) 100%);
+    background-blend-mode: normal;
+  }
+  [data-style='paint'] .pp-edge:where(:not([data-swatch]:not([data-style='paint']) *)) {
+    border: 1px solid var(--border-strong);
+    background: var(--pp-fill);
+  }
+}
+
+/* ============================================================================
+   PAINT, THE FIRST RUN (owner, 2026-12-23: "make sure the onboarding has the ferret and is the painted grainy feel too").
+   The step pages' own parts wear the paper: the choice cards and lists, the main button, the progress bar. The rules are the paper's:
+   - every edge lies INSIDE its box (a transparent border of the box's own width, the brush drawn from the border-box edge), so nothing
+     moves by a pixel and no outer room is asked for;
+   - under words the fill is calm: no tile, only the colour the part has today; the main button is the one filled brush-stroke button of the parts slice, and the grain is on the bar;
+   - the plain control edge is the floor under the brush, which keeps the edge at about 3:1 or more in every palette (uriel measured 2.9 to 3.3 in three light ones);
+   - CHOSEN stays recognisable with no colour: the fill, the heavier ink and the tick (a filled circle with a check) all stay;
+   - a disabled part, a pill, a field and the focus ring are left exactly as they are.
+   ========================================================================== */
+[data-style='paint']
+:is(.fy-cc__card, .fy-cl__list):not([aria-disabled='true']):where(:not([data-swatch]:not([data-style='paint']) *)) {
+  --pp-fill: linear-gradient(var(--surface-2), var(--surface-2));
+  background:
+    var(--pp-fill) padding-box,
+    var(--pp-bt) 0 0 / 100% var(--pp-ew) no-repeat border-box,
+    var(--pp-bb) 0 100% / 100% var(--pp-ew) no-repeat border-box,
+    var(--pp-bl) 0 0 / var(--pp-ew) 100% no-repeat border-box,
+    var(--pp-br) 100% 0 / var(--pp-ew) 100% no-repeat border-box,
+    linear-gradient(var(--border-strong), var(--border-strong)) border-box;
+  background-blend-mode: normal;
+  border-color: transparent;
+  border-radius: var(--pp-cut-lg);
+}
+[data-style='paint']
+  .fy-cc__card:not([aria-disabled='true']):hover:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  --pp-fill: linear-gradient(var(--surface-3), var(--surface-3));
+}
+[data-style='paint']
+  .fy-cc__card[data-selected='true']:not([aria-disabled='true']):where(
+    :not([data-swatch]:not([data-style='paint']) *)
+  ) {
+  --pp-fill: linear-gradient(var(--accent-soft), var(--accent-soft));
+  background:
+    var(--pp-fill) padding-box,
+    var(--pp-bt) 0 0 / 100% var(--pp-ew) no-repeat border-box,
+    var(--pp-bb) 0 100% / 100% var(--pp-ew) no-repeat border-box,
+    var(--pp-bl) 0 0 / var(--pp-ew) 100% no-repeat border-box,
+    var(--pp-br) 100% 0 / var(--pp-ew) 100% no-repeat border-box,
+    linear-gradient(var(--accent), var(--accent)) border-box;
+  background-blend-mode: normal;
+}
+
+/* THE MAIN BUTTON: abhinav's one filled button (feat/paint-parts, "4. THE ONE FILLED BUTTON"), word for word, scoped to the step pages' foot. One look in
+   the app, not two: when the parts slice lands, this copy goes. No grain under the words; a disabled or busy one is untouched. */
+[data-style='paint']
+  .fy-spf__footer
+  .kt-btn[data-variant='primary']:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']):where(
+    :not([data-swatch]:not([data-style='paint']) *)
+  ) {
+  border-radius: var(--pp-stroke);
+  background-image:
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 20%, transparent), transparent 72%),
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 20%, transparent), transparent 72%),
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 20%, transparent), transparent 72%),
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 20%, transparent), transparent 72%),
+    linear-gradient(
+      172deg,
+      color-mix(in srgb, var(--surface) 9%, transparent),
+      transparent 55%,
+      color-mix(in srgb, var(--fg) 17%, transparent)
+    );
+  background-size:
+    44% 2px,
+    30% 1.5px,
+    52% 2px,
+    20% 1.5px,
+    auto;
+  background-position:
+    9% 13%,
+    40% 87%,
+    3% 91%,
+    62% 9%,
+    0 0;
+  background-repeat: no-repeat;
+}
+/* The inner shade is the button's own shadow; a keyboard focus and a press have their own (the surface band inside the ring, the pressed shadow), so it stays out of their way. */
+[data-style='paint']
+  .fy-spf__footer
+  .kt-btn[data-variant='primary']:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']):not(
+    :focus-visible
+  ):not(:active):where(:not([data-swatch]:not([data-style='paint']) *)) {
+  box-shadow: inset 0 0 8px color-mix(in srgb, var(--fg) 24%, transparent);
+}
+
+/* THE PROGRESS BAR: the filled steps carry the grain (they hold no words); the unfilled ones stay the plain hairline colour. */
+[data-style='paint']
+.fy-sp-progress__segment:is([data-state='done'], [data-state='current']):where(
+  :not([data-swatch]:not([data-style='paint']) *)
+) {
+  background-image: var(--pp-grain);
+  background-size: var(--pp-grain-size);
+  background-blend-mode: overlay;
+}
+
+/* PLAIN WHERE ASKED: less transparency, more contrast, forced colours. The plain edge and fill, no tiles. Last in the file on purpose:
+   a rule above this line cannot win over it by position. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  [data-style='paint']
+    :is(.fy-cc__card, .fy-cl__list):not([aria-disabled='true']):where(:not([data-swatch]:not([data-style='paint']) *)) {
+    background: var(--surface-2);
+    background-image: none;
+    border-color: var(--border-strong);
+  }
+  [data-style='paint']
+    .fy-cc__card:not([aria-disabled='true']):hover:where(:not([data-swatch]:not([data-style='paint']) *)) {
+    background: var(--surface-3);
+    border-color: var(--muted);
+  }
+  [data-style='paint']
+    .fy-cc__card[data-selected='true']:not([aria-disabled='true']):where(
+      :not([data-swatch]:not([data-style='paint']) *)
+    ) {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+  }
+  [data-style='paint']
+    .fy-spf__footer
+    .kt-btn[data-variant='primary']:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']):where(
+      :not([data-swatch]:not([data-style='paint']) *)
+    ) {
+    background-image: none;
+  }
+  [data-style='paint'] .fy-sp-progress__segment:where(:not([data-swatch]:not([data-style='paint']) *)) {
+    background-image: none;
   }
 }

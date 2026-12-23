@@ -12,7 +12,7 @@ import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-sto
 import { forgetVoiceOutput, unlockVoiceOutput } from '../../../app/lib/stream/media-output.ts';
 import { daemonConnection } from '../../../app/shell-voice.ts';
 import { outputRig } from '../../support/app/output-env.ts';
-import { PANEL_CLASS, downUnit } from '../../support/app/stream-wire.ts';
+import { PANEL_CLASS, downUnit, micUnit } from '../../support/app/stream-wire.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 
 /** V-4's Sounds row (this device's switch, on by default) and the listener it hangs on the voice-mode panel. */
@@ -138,5 +138,75 @@ describe('the panel listener', () => {
       r.listeners().onFrame(downUnit({ nonce: 'aaaaaaaaaaaaaaaa', state: 'working', turn: 1 }, [], PANEL_CLASS)),
     );
     expect(out.log.connected).toContain(out.node);
+  });
+
+  test('"you can talk": once in 10 s however often the call reopens, again after 10 s, and at once in a new call', async () => {
+    const out = outputRig();
+    forgetVoiceOutput();
+    unlockVoiceOutput(out.environment);
+    const r = rig();
+    let at = 1_000;
+    let hear: (() => void) | undefined;
+    const createMic = (): MicSource => ({
+      start: async onUnit => {
+        hear = () => onUnit(micUnit(900));
+      },
+      setMuted: () => undefined,
+      stop: () => undefined,
+    });
+    undo.push(
+      registerEarcons(r.store, () => at),
+      forgetVoiceOutput,
+    );
+    mounted = await mount(
+      <LiveVoiceSettingsProvider store={new LiveVoiceSettingsStore(memory())}>
+        <ReadAloudProvider controller={r.reader}>
+          <VoiceModeSlot
+            client={r.client}
+            createMic={createMic}
+            createPlayer={() => {
+              throw new Error('no reply voice here');
+            }}
+            fallback={<i />}
+            ferretId="f1"
+            reconnectMs={() => 5}
+            store={r.store}
+            turn={undefined}
+          />
+        </ReadAloudProvider>
+      </LiveVoiceSettingsProvider>,
+    );
+    const ticks = () => out.log.connected.filter(node => node === out.node).length;
+    /** The newest stream is up, the machine listens and the first real sound leaves. */
+    const heard = async (): Promise<void> => {
+      await interact(() => r.listeners().onOpen?.());
+      await interact(() =>
+        r.listeners().onFrame(downUnit({ nonce: 'aaaaaaaaaaaaaaaa', state: 'listening' }, [], PANEL_CLASS)),
+      );
+      await interact(() => hear?.());
+    };
+    const drop = async (): Promise<void> => {
+      await interact(() => r.listeners().onClose('gone', 1011));
+      await settle();
+    };
+    await interact(() => r.store.start('f1', 'desk'));
+    const before = ticks();
+    await heard();
+    const one = ticks() - before;
+    expect(one).toBeGreaterThan(0);
+    for (const later of [3_000, 6_000]) {
+      at = 1_000 + later;
+      await drop();
+      await heard();
+    }
+    expect(ticks() - before).toBe(one);
+    at = 11_000;
+    await drop();
+    await heard();
+    expect(ticks() - before).toBe(one * 2);
+    await interact(() => r.store.end('f1'));
+    await interact(() => r.store.start('f1', 'desk'));
+    await heard();
+    expect(ticks() - before).toBe(one * 3);
   });
 });

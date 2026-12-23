@@ -3,6 +3,7 @@ import { interact, mount, must, type Mounted } from '@ferretry/app/testing';
 import { JsonValueSchema } from '@ferretry/std';
 import { ConversationHistory } from '../../../../app/chat/conversation-history.ts';
 import { ChatLogRowSchema, conversationEntries } from '../../../../app/chat/conversation-rows.ts';
+import { harnessNote } from '../../../../app/chat/harness-note.ts';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
 import { ConversationBodyContext } from '../../../../app/chat/conversation-rest.tsx';
 
@@ -28,6 +29,15 @@ const cases = [
   },
 ];
 const views: Mounted[] = [];
+test('a one-line note of the runner is its own label; a longer or unknown one stays behind the disclosure', () => {
+  for (const line of [
+    'Asked to allow: bash: ls',
+    'Chose “Reject” for: bash: rm x',
+    'Context compacted (auto): 9 tokens before, 4 tokens after',
+  ])
+    expect(harnessNote(line).label).toBe(line);
+  expect(harnessNote(`Asked to allow: ls\n${hidden}`).label).toBe('Harness note');
+});
 afterEach(async () => {
   for (const view of views.splice(0)) await view.unmount();
 });
