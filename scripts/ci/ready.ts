@@ -414,6 +414,9 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
         ...part.env,
       };
       for (const name of part.dropEnv ?? []) delete env[name];
+      // The old way has nothing beside the preflight: even a variable this process itself inherited (a check run inside a check, a test of this
+      // file inside the preflight of another) must not tell it to wait for a quiet that no one writes.
+      if (options.serial === true) delete env.FY_READY_QUIET_DIR;
       child = Bun.spawn([...part.command], {
         env,
         stdout: fd,
