@@ -10,7 +10,7 @@
  *   SLOW n    n x `sleep 4`, then a text reply
  *   anything else: a text reply `REPLY(MK-xxx)` naming the marker MK-xxx of the prompt.
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startProxy, tokHash } from './rp-proxy.ts';
 import { BIN, HOME, PROJ, U, USER_HOME, call, fy, prepWorld, say, sleep, startDaemon, stopDaemon } from './lib.ts';
@@ -346,6 +346,134 @@ if (ROWS.includes('r11')) {
   out(`  ${send(id, 'MK-R4 four')}; reply: ${await waitReply(id, 'MK-R4', 60)}`);
   await snap(id, 'step 7: prompt after Restart CLI', all);
   out(`  model-side view of each prompt: ${reqs.filter(r => /MK-R\d/.test(r.prompt)).map(r => `${/MK-R\d/.exec(r.prompt)?.[0]}: ${r.n} messages, conversation starts "${r.first.slice(0, 20)}"`).join(' | ')}`);
+}
+
+
+// ================= F rows: /clear is followed ONLY when the new file says where it came from (a derived-from line). A real logged-in Claude writes it; this rig has no login, so a watcher adds ONE line, appended once.
+import { appendFileSync, readdirSync as readdirSync2 } from 'node:fs';
+import { dirname } from 'node:path';
+const recConv = async (id: string): Promise<string> => { const r = await call('GET', '/v1/ferrets/' + id); return String(r.json?.harnessConversation ?? ''); };
+const fdFlags = (path: string): string => {
+  const res: string[] = [];
+  for (const pid of readdirSync('/proc').filter(n => /^\d+$/.test(n))) {
+    try {
+      const cmd = readFileSync('/proc/' + pid + '/cmdline', 'utf8'); if (!/claude/.test(cmd)) continue;
+      for (const fd of readdirSync('/proc/' + pid + '/fd')) { try { if (readlinkSync('/proc/' + pid + '/fd/' + fd) === path) { const fl = /flags:\s+(\d+)/.exec(readFileSync('/proc/' + pid + '/fdinfo/' + fd, 'utf8'))?.[1] ?? '?'; res.push('pid ' + pid + ' fd ' + fd + ' flags 0' + fl + (/^\d+$/.test(fl) && (parseInt(fl, 8) & 0o2000) !== 0 ? ' (O_APPEND)' : ' (not O_APPEND)')); } } catch { /* gone */ } }
+    } catch { /* gone */ }
+  }
+  return res.join('; ') || 'no claude pid holds it open';
+};
+/** the lineage helper of the rig: when a NEW <id>.jsonl appears beside the ferret's own, append ONE derived-from line in the real shape. UT_LINEAGE: clear (default) | none | stranger | other (another ferret's conversation: pass otherConv) | branch. */
+const startLineage = (id: string, o: { mode?: string; otherConv?: () => string; vias?: string[]; chain?: string[] } = {}): { stop(): void; notes: string[] } => {
+  let stopped = false; const notes: string[] = []; const chain = o.chain ?? [];
+  void (async () => {
+    const mode = o.mode ?? process.env.UT_LINEAGE ?? 'clear';
+    let dir: string | undefined; let known = new Set<string>();
+    while (!stopped) {
+      if (dir === undefined) {
+        const conv = await recConv(id);
+        const hit = conv === '' ? undefined : jsonls().find(j => j.path.endsWith(conv + '.jsonl'));
+        if (hit !== undefined) { dir = dirname(hit.path); known = new Set(readdirSync2(dir)); }
+        await sleep(50); continue;
+      }
+      for (const file of readdirSync2(dir).filter(x => x.endsWith('.jsonl') && !known.has(x))) {
+        known.add(file); const newId = file.slice(0, -6); const t = Date.now(); const path = dir + '/' + file;
+        const recId = await recConv(id);
+        if (mode === 'none') { notes.push('new file ' + newId.slice(0, 8) + ' appeared; mode none: NO line written'); continue; }
+        const via = mode === 'branch' ? 'branch' : 'clear';
+        const strangerId = mode === 'stranger' ? (process.env.UT_STRANGER ?? crypto.randomUUID()) : mode === 'other' ? (o.otherConv?.() ?? '') : '';
+        const earlier = [...chain, recId].filter(x => x !== '');
+        const sessions = strangerId !== '' ? [{ type: 'claude_code_session', id: strangerId, via }] : earlier.map((x, i) => ({ type: 'claude_code_session', id: x, via: o.vias?.[i] ?? via }));
+        const line = JSON.stringify({ type: 'derived-from', v: 1, sessionId: newId, sessions });
+        appendFileSync(path, line + '\n');
+        if (strangerId === '' && !chain.includes(recId)) chain.push(recId);
+        notes.push('LINE added by the rig, appended after the file appeared (a real Claude writes it near the top): new ' + newId.slice(0, 8) + ' names ' + sessions.map(x => x.id.slice(0, 8) + ':' + x.via).join(',') + ' (' + mode + '), written ' + (Date.now() - t) + ' ms after it was seen; ' + fdFlags(path));
+        out('  [rig] ' + notes[notes.length - 1]);
+      }
+      await sleep(50);
+    }
+  })();
+  return { stop: () => { stopped = true; }, notes };
+};
+const journalOf = (id: string): string => {
+  const dir = join(HOME, 'state/ferrets', id); const lines: string[] = [];
+  try { for (const name of readdirSync(dir)) if (/history/.test(name)) for (const l of readFileSync(join(dir, name), 'utf8').split('\n')) if (/conversation_/.test(l)) lines.push(l.replace(/^.*?(conversation_\w+)/, '$1').slice(0, 200)); } catch { /* none */ }
+  return lines.length === 0 ? '(no conversation_ line in the journal)' : lines.join(' || ');
+};
+const derivedCount = (): string => jsonls().map(j => j.short + ':' + (j.text.split('"type":"derived-from"').length - 1)).join(' ');
+const FALL = ['MK-F1', 'MK-F2', 'MK-F3', 'MK-F4', 'MK-F5', 'MK-F6', 'MK-F7'];
+const fsnap = async (id: string, label: string, mks: string[]): Promise<void> => { await snap(id, label, mks); out('  [' + label + '] journal: ' + journalOf(id) + '; derived-from lines per file: ' + derivedCount()); };
+const clearFlow = async (name: string, after: string, lin: { mode?: string; other?: () => string } = {}): Promise<string> => {
+  const m = (n: number): string => 'MK-' + name + n;
+  const all = [1, 2, 3, 4, 5, 6].map(m);
+  const id = await startCC(name, m(1) + ' first');
+  const lineage = startLineage(id, { ...(lin.mode === undefined ? {} : { mode: lin.mode }), ...(lin.other === undefined ? {} : { otherConv: lin.other }) });
+  out('  [' + name + '] ferret ' + id + '; reply 1: ' + await waitReply(id, m(1), 60));
+  out('  ' + send(id, m(2) + ' second') + '; reply 2: ' + await waitReply(id, m(2), 60));
+  await fsnap(id, name + ' step 2 before /clear', all);
+  const t0 = Date.now(); out('  typed /clear: ' + await typePane(id, '/clear'));
+  for (let i = 0; i < 8; i++) { await sleep(2000); out('  [' + name + '] +' + Math.round((Date.now() - t0) / 1000) + 's after /clear: record conversation ' + (await recConv(id)).slice(0, 8)); }
+  await fsnap(id, name + ' step 3 after /clear', all);
+  out('  ' + send(id, m(3) + ' third') + '; reply 3: ' + await waitReply(id, m(3), 60));
+  await fsnap(id, name + ' step 4 prompt after /clear', all);
+  out('  typed /compact: ' + await typePane(id, '/compact')); await sleep(20000);
+  await fsnap(id, name + ' step 5 after /compact', all);
+  out('  ' + send(id, m(4) + ' fourth') + '; reply 4: ' + await waitReply(id, m(4), 60));
+  await fsnap(id, name + ' step 6 prompt after compaction', all);
+  if (after === 'restart') { const r = fy(TREE, ['restart', id]); out('  Restart CLI -> ' + r.code + ' ' + (r.out + r.err).replace(/\s+/g, ' ').slice(0, 120)); await sleep(20000); await fsnap(id, name + ' step 7 after Restart CLI', all); out('  ' + send(id, m(5) + ' fifth') + '; reply 5: ' + await waitReply(id, m(5), 60)); await fsnap(id, name + ' step 8 prompt after Restart CLI', all); }
+  if (after === 'move') { const r = fy(TREE, ['ferret', 'move', id, '-a', 'cc-env2']); out('  Copy and continue (fy ferret move -a cc-env2) -> ' + r.code + ' ' + (r.out + r.err).replace(/\s+/g, ' ').slice(0, 160)); await sleep(20000); await fsnap(id, name + ' step 7 after the move', all); out('  ' + send(id, m(5) + ' fifth') + '; reply 5: ' + await waitReply(id, m(5), 60)); await fsnap(id, name + ' step 8 prompt after the move', all); }
+  if (after === 'resume') { const old = jsonls().find(j => j.text.includes(m(1))); const oldId = (old?.path.split('/').pop() ?? '').replace('.jsonl', ''); out('  typed /resume of the OLD conversation ' + oldId.slice(0, 8) + ': ' + await typePane(id, '/resume ' + oldId)); await sleep(10000); await fsnap(id, name + ' step 7 after /resume old', all); out('  ' + send(id, m(5) + ' fifth') + '; reply 5: ' + await waitReply(id, m(5), 60)); await fsnap(id, name + ' step 8 prompt after /resume', all); const r = fy(TREE, ['restart', id]); out('  Restart CLI -> ' + r.code); await sleep(20000); await fsnap(id, name + ' step 9 after Restart CLI', all); out('  ' + send(id, m(6) + ' sixth') + '; reply 6: ' + await waitReply(id, m(6), 60)); await fsnap(id, name + ' step 10 prompt after Restart CLI', all); }
+  lineage.stop();
+  return id;
+};
+for (const row of ROWS.filter(r => /^f/.test(r))) {
+  out('\n=== ROW ' + row.toUpperCase() + ' (line added by the rig, appended after the file appeared; a real Claude writes it near the top)');
+  if (proxy === undefined) await settle();
+  if (row === 'f1') await clearFlow('F1', 'none');
+  if (row === 'f2r') await clearFlow('F2R', 'restart');
+  if (row === 'f2m') await clearFlow('F2M', 'move');
+  if (row === 'f4') await clearFlow('F4', 'resume');
+  if (row === 'f5s') { out('  F5: the line names a made-up STRANGER id'); await clearFlow('F5S', 'none', { mode: 'stranger' }); }
+  if (row === 'f5o') {
+    out('  F5: the line names ANOTHER ferret\'s conversation');
+    const other = await startCC('F5O-other', 'MK-OTH1 other'); await waitReply(other, 'MK-OTH1', 60);
+    const oc = await recConv(other); out('  other ferret ' + other + ' conversation ' + oc.slice(0, 8));
+    await clearFlow('F5O', 'none', { mode: 'other', other: () => oc });
+    out('  the other ferret afterwards: record ' + (await recConv(other)).slice(0, 8) + ' (was ' + oc.slice(0, 8) + ')');
+  }
+  if (row === 'f6') {
+    const m = (n: string): string => 'MK-F6' + n;
+    const id = await startCC('F6', m('a') + ' first'); const lineage = startLineage(id);
+    out('  ferret ' + id + '; reply a: ' + await waitReply(id, m('a'), 60));
+    out('  just before: ' + send(id, m('b') + ' before'));
+    await sleep(300); out('  typed /clear: ' + await typePane(id, '/clear'));
+    out('  during: ' + send(id, m('c') + ' during'));
+    await sleep(1000); out('  1 s after: ' + send(id, m('d') + ' after'));
+    for (const k of ['b', 'c', 'd']) out('  reply ' + k + ': ' + await waitReply(id, m(k), 70));
+    await sleep(15000);
+    const all = ['a', 'b', 'c', 'd'].map(m);
+    await fsnap(id, 'F6 after the three sends', all);
+    out('  model asked for each marker (new-prompt requests, k=0): ' + all.map(x => x + ' x' + reqs.filter(r => r.k === 0 && r.kind === 'plain' && r.prompt.includes(x)).length).join(', ') + '; replies in all conversation files: ' + all.map(x => x + ' x' + jsonls().reduce((a, j) => a + countIn(j.text, 'REPLY(' + x + ')'), 0)).join(', '));
+    lineage.stop();
+  }
+  if (row === 'f7') {
+    const m = (n: number): string => 'MK-F7' + n;
+    const all = [1, 2, 3, 4].map(m);
+    const id = await startCC('F7', m(1) + ' first'); const lineage = startLineage(id);
+    out('  ferret ' + id + '; reply 1: ' + await waitReply(id, m(1), 60));
+    out('  ' + send(id, m(2) + ' second') + '; reply 2: ' + await waitReply(id, m(2), 60));
+    out('  typed /clear: ' + await typePane(id, '/clear'));
+    for (let i = 0; i < 400 && lineage.notes.length === 0; i++) await sleep(50);
+    proxyOff(); const k9 = await stopDaemon('SIGKILL'); out('  daemon pid ' + k9.pid + ' killed -9 right after the line was written (exited=' + k9.exited + ')');
+    await sleep(5000);
+    const upk = await startDaemon('rpf7', TREE); proxyOn(); out('  daemon started again (ready=' + upk.ready + ' in ' + upk.ms + ' ms); the pane kept running: ' + (paneOf(id) !== undefined));
+    await sleep(10000);
+    await fsnap(id, 'F7 10 s after the daemon is back', all);
+    out('  ' + send(id, m(3) + ' third') + '; reply 3: ' + await waitReply(id, m(3), 60));
+    await fsnap(id, 'F7 prompt after the restart', all);
+    await sleep(8000); await fsnap(id, 'F7 8 s later', all);
+    lineage.stop();
+  }
 }
 
 out('\nRP-CC DONE');
