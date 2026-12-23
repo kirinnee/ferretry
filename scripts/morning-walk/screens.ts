@@ -3460,6 +3460,36 @@ async function s27(rig: Rig, w: World): Promise<void> {
             api.seen(
               `[${p.tag}] ${label}: position check: bubble ${bubble === null ? 'not measured' : 'measured'}, ferret card ${peer === null ? 'not on the page (its words are behind Show more in the first card)' : 'measured'}`,
             );
+          // (4483) each ferret message its own card, with the RIGHT name: the three texts, who sent them
+          const names = new Map((await rig.ferrets(w.m)).map(x => [x.id, x.name ?? '']));
+          const nameA = names.get(helperA) ?? '?';
+          const nameB = names.get(helperB) ?? '?';
+          const wanted: [string, string][] = [
+            ['S27 first from helper-a', nameA],
+            ['S27 second from helper-b', nameB],
+            ['S27 third from helper-a', nameA],
+          ];
+          const rowTexts = await p.page
+            .locator('[data-transcript-kind]')
+            .evaluateAll(els => els.map(e => ((e as HTMLElement).innerText ?? '').replace(/\s+/gu, ' ').trim()));
+          for (const [needle, who] of wanted) {
+            const holding = rowTexts.filter(t => t.includes(needle));
+            const several = holding.filter(t => wanted.filter(([n]) => t.includes(n)).length > 1).length;
+            const named = holding.length === 1 && holding[0]?.toLowerCase().includes(who.toLowerCase());
+            api.check(
+              holding.length === 1 && several === 0,
+              `[${p.tag}] ${label}: "${needle}" stands in a card of its own (cards holding it: ${String(holding.length)}, cards holding it with another message: ${String(several)})`,
+            );
+            api.check(
+              named === true,
+              `[${p.tag}] ${label}: the card of "${needle}" names :${who} (card text: "${(holding[0] ?? '').slice(0, 110)}")`,
+            );
+          }
+          const mixed = rowTexts.filter(t => t.includes(mark) && wanted.some(([n]) => t.includes(n))).length;
+          api.check(
+            mixed === 0,
+            `[${p.tag}] ${label}: the owner's words are in no card of a ferret (${String(mixed)} cards mix them)`,
+          );
         };
         await go(p, w.m, chatPath(lead), 5000);
         const before = await p.page.evaluate(() => performance.timeOrigin).catch(() => 0);
