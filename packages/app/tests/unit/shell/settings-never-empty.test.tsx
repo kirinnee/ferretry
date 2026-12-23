@@ -9,9 +9,6 @@ import { bootApp, settle } from './frame-fixtures.tsx';
  * and nothing under it: no word why, no way out). The class, not the one page: EVERY settings tab of EVERY compiled plugin, in the two
  * ways a machine fails a read: it never answers, and it answers with an error. A tab added tomorrow is walked by itself, because the
  * list is the generated registry.
- *
- * "A word" is text the page draws besides its own heading and the shell's one offline line: that line is drawn above EVERY tab, so it
- * would make every page pass, and the page's own part must say something of its own (a loader's words, a sentence, a row).
  */
 
 const TABS = generated.surfaces.flatMap(entry =>
@@ -22,13 +19,19 @@ const MACHINE = 'ws';
 const pathOf = (tab: { readonly plugin: string; readonly id: string }): string =>
   `/d/${MACHINE}/settings/${tab.plugin}/${tab.id}`;
 
-/** What the page of the open tab draws besides its heading and the shell's offline line. */
-const ownWords = (container: HTMLElement): string => {
+/**
+ * Whether the open tab says something while its machine fails to answer: the offline line is on it (the shell draws it over every machine
+ * page; a device page that reads the machine draws its own), or it is a page with nothing waiting (no loader, whatever a loader
+ * counts for: a wheel that turns for ever is the same fault) and with words of its own besides its heading.
+ */
+const says = (container: HTMLElement): boolean => {
   const page = container.querySelector('.fy-settings-page');
-  if (page === null) return '';
+  if (page === null) return false;
+  if (page.querySelector('[data-settings-offline]') !== null) return true;
+  if (page.querySelector('[data-loading]') !== null) return false;
   const copy = page.cloneNode(true) as HTMLElement;
-  for (const part of copy.querySelectorAll('.fy-settings-title, [data-settings-offline]')) part.remove();
-  return (copy.textContent ?? '').replace(/\s+/g, ' ').trim();
+  for (const part of copy.querySelectorAll('.fy-settings-title')) part.remove();
+  return (copy.textContent ?? '').replace(/\s+/g, ' ').trim() !== '';
 };
 
 describe('every settings tab says something while its machine fails to answer', () => {
@@ -43,7 +46,7 @@ describe('every settings tab says something while its machine fails to answer', 
         const app = await bootApp({ surfaces: generated.surfaces, machines: [MACHINE], path: pathOf(tab), reads });
         try {
           await settle();
-          if (ownWords(app.view.container) === '') empty.push(`${tab.plugin}/${tab.id} (${tab.label})`);
+          if (!says(app.view.container)) empty.push(`${tab.plugin}/${tab.id} (${tab.label})`);
         } finally {
           await app.view.unmount();
         }

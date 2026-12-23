@@ -8,6 +8,8 @@
  * It names what leaves the browser (nothing now: Install only asks the machine to download public files) and what it
  * costs the machine (disk while installed, memory only while in use), because the person decides that.
  */
+import { MachineOfflineLine } from '@ferretry/app';
+import { Loading } from '@ferretry/app/ui';
 import { AlertTriangle, Check, Download, Trash2, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { VoiceEngineView, VoiceGoogleChoice } from '../../../contract/index.ts';
@@ -255,6 +257,10 @@ function VoiceModePanel({
 
 const reason = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
 
+/** How long the machine has to answer the first read before the page stops waiting and says so. */
+export const VOICE_READ_WAIT_MS = 8_000;
+export const NO_ANSWER_WORDS = 'The machine did not answer, so its speech engine cannot be read now.';
+
 export type VoiceEngineClientFactory = (connection: DaemonConnection) => Promise<VoiceEngineClient>;
 
 /** The connected panel: reads the machine's state, and again every second for as long as it is installing. */
@@ -263,8 +269,11 @@ export function VoiceModeSettings({
   createClient: injected,
   talk,
   hear,
+  readWaitMs = VOICE_READ_WAIT_MS,
 }: {
   readonly connection: DaemonConnection;
+  /** How long the first read may take before the page says the machine did not answer (a suite shortens it). */
+  readonly readWaitMs?: number | undefined;
   readonly createClient?: VoiceEngineClientFactory | undefined;
   /** A suite's own socket and microphone for Talk to test; the page uses the shell's client and the real microphone. */
   readonly talk?: Pick<TalkToTestProps, 'client' | 'createMic' | 'limitMs'> | undefined;
@@ -277,6 +286,7 @@ export function VoiceModeSettings({
   const [view, setView] = useState<VoiceEngineView | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const reply = useReplyVoice(client);
   const source = useReplyVoiceSource(client);
 
@@ -284,20 +294,30 @@ export function VoiceModeSettings({
     let current = true;
     setClient(null);
     setView(null);
+    setError(null);
+    // A machine that is away never answers: the wait ends in a sentence and a way to ask again, never in a wheel that turns for ever.
+    const giveUp = setTimeout(() => {
+      if (current) setError(NO_ANSWER_WORDS);
+    }, readWaitMs);
     void createClient(connection)
       .then(async next => {
         const read = await readVoiceEngine(next);
         if (!current) return;
+        clearTimeout(giveUp);
         setClient(next);
         setView(read);
+        setError(now => (now === NO_ANSWER_WORDS ? null : now));
       })
       .catch(cause => {
-        if (current) setError(`This browser could not read the speech engine: ${reason(cause)}`);
+        if (!current) return;
+        clearTimeout(giveUp);
+        setError(`This browser could not read the speech engine: ${reason(cause)}`);
       });
     return () => {
       current = false;
+      clearTimeout(giveUp);
     };
-  }, [connection, createClient]);
+  }, [connection, createClient, attempt, readWaitMs]);
 
   // Talk's "Open voice settings" lands here with the row's id in the address: the row is drawn once the machine answered, then focused.
   const drawn = view !== null || error !== null;
@@ -342,18 +362,32 @@ export function VoiceModeSettings({
     [client],
   );
 
+  // Rows that need no machine stand here whatever the machine does; the rest waits behind the one loader, and a wait that
+  // fails or runs out ends in the machine's sentence with a way to ask again.
   if (view === null)
-    return error === null ? null : (
+    return (
+      <>
+      <MachineOfflineLine daemon={connection.daemonId} />
       <SettingGroup label="Voice mode">
         <TalkPointer />
         <li className="fy-vs-body">
-          <p role="alert" className="fy-vs-note" data-tone="warn">
-            {error}
-          </p>
+          {error === null ? (
+            <Loading kind="panel" label="Reading the speech engine…" />
+          ) : (
+            <>
+              <p role="alert" className="fy-vs-note" data-tone="warn">
+                {error}
+              </p>
+              <button type="button" className="kt-btn" data-voice-engine-retry="" onClick={() => setAttempt(n => n + 1)}>
+                Try again
+              </button>
+            </>
+          )}
         </li>
         <PauseRow />
         <SlotOutlet props={{}} registry={voiceModeSettingsRows} />
       </SettingGroup>
+      </>
     );
   return (
     <VoiceModePanel
