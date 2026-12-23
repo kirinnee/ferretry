@@ -69,8 +69,10 @@ export function SignedOutPanel({ client }: { readonly client: PluginClient }) {
             if (refused(reason)) return [];
             throw reason;
           });
+        // Only an answer that is kept counts as read: this place may have been switched off while the read was out.
+        if (!live) return;
         okAt.current = Date.now();
-        if (live) setRead({ accounts, okAt: okAt.current, failed: false });
+        setRead({ accounts, okAt: okAt.current, failed: false });
       } catch {
         if (live) setRead(before => ({ ...before, failed: true }));
       }

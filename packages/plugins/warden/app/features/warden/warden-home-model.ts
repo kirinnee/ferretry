@@ -26,7 +26,7 @@ export type WardenHomeNeed =
       readonly why: string;
     }
   | {
-      /** A notice about a ferret: it opens that ferret, and "Got it" closes the notice (nothing else may, with Agenda off). */
+      /** A notice about a ferret: it opens that ferret, and "Dismiss" closes the notice (nothing else may, with Agenda off). */
       readonly kind: 'ferret-notice';
       readonly key: string;
       readonly ferret: string;
@@ -139,9 +139,10 @@ export const wardenHomeNeeds = (status: WardenStatusView, now: number = Date.now
   }
   // One line per ferret: a notice about a ferret that already has its line above is not a second one.
   const said = new Set(wardenNeedsYouFerrets(status));
+  const about: WardenHomeNeed[] = [];
   for (const notice of status.ferretNotices ?? [])
     if (!said.has(notice.ferret))
-      items.push({
+      about.push({
         kind: 'ferret-notice',
         key: `ferret-notice:${notice.id}`,
         ferret: notice.ferret,
@@ -162,6 +163,8 @@ export const wardenHomeNeeds = (status: WardenStatusView, now: number = Date.now
   const rest = items.length - shown.length;
   const self = selfTrouble(status);
   return [
+    // Never cut: the Warden page does not list these, and the page itself folds a long list.
+    ...about,
     ...shown,
     ...(rest > 0
       ? [

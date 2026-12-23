@@ -3,6 +3,7 @@
  * (with it on, Agenda draws the notice), and the answer the page gets: reading, none, some, could not check, refused.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
+import { useState } from 'react';
 import { DaemonCallError, NeedsBoard, useNeedsTotal } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, WithAppHooks } from '@ferretry/app/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
@@ -74,5 +75,37 @@ describe('GitHub accounts on the first page', () => {
   it('says it could not check, never none, when the read broke', async () => {
     const broke = new DaemonCallError(500, 'internal', 'it broke');
     expect((await draw(async () => await Promise.reject(broke))).total).toBe('0|read|GitHub accounts');
+  });
+});
+
+describe('Agenda going on and off while the page is open', () => {
+  it('reads again when Agenda goes off, though the read before it ended while Agenda was on', async () => {
+    const waiting: ((answer: unknown) => void)[] = [];
+    const client = { call: () => new Promise(resolve => void waiting.push(resolve)) } as never as PluginClient;
+    let setOn: (on: boolean) => void = () => undefined;
+    const Page = () => {
+      const [on, set] = useState(false);
+      setOn = set;
+      return (
+        <WithAppHooks provided={on ? { 'ferrets.needs-you': {} } : {}}>
+          <NeedsBoard>
+            <Total />
+            <SignedOutPanel client={client} />
+          </NeedsBoard>
+        </WithAppHooks>
+      );
+    };
+    mounted = await mount(<Page />);
+    const settle = async () => {
+      for (let turn = 0; turn < 5; turn += 1)
+        await interact(async () => void (await new Promise(resolve => setImmediate(resolve))));
+    };
+    await interact(async () => setOn(true));
+    await interact(async () => waiting.shift()?.([]));
+    await interact(async () => setOn(false));
+    await settle();
+    waiting.shift()?.([]);
+    await settle();
+    expect(mounted.container.querySelector('[data-total]')?.getAttribute('data-total')).toBe('0|read|');
   });
 });

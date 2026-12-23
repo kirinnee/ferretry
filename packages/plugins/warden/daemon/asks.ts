@@ -105,8 +105,18 @@ export interface OpenFerretNotice {
   readonly since: Instant;
 }
 
-/** How the raise key of a notice about one ferret begins: `f.<ferret>.…`, or `w-…` when that did not fit a key ({@link NoticeEntries}). */
-const FERRET_KEYS = [RaiseKeySchema.parse('f.'), RaiseKeySchema.parse('w-')] as const;
+/**
+ * How the raise key of a notice that sits on a ferret begins: `f.<ferret>.…`, `w-…` when that did not fit a key ({@link NoticeEntries}), or
+ * the escalation about several ferrets, which sits on one of them.
+ */
+const FERRET_KEYS = [
+  RaiseKeySchema.parse('f.'),
+  RaiseKeySchema.parse('w-'),
+  RaiseKeySchema.parse('warden:ask:fleet:'),
+] as const;
+
+/** The most ferret notices the status carries: the newest. As he closes them the older ones come up, so none is lost and the read stays small. */
+export const FERRET_NOTICES_MAX = 20;
 
 /** The urgency of a notice that does not ask for the phone: one below the line Access buzzes from. */
 const QUIET_NOTICE_URGENCY = NOTICE_BUZZ_URGENCY - 1;
@@ -569,26 +579,32 @@ export class AsksWardenAgenda implements WardenAgendaPort {
   }
 
   /**
-   * The Warden's own open notices about ONE ferret each, read from Asks now. An escalation restates a flag, so one whose ferret is in
-   * `flagged` is left out: the status says that flag itself. THROWS when Asks cannot be read, as {@link openMachineNotices} does.
+   * The Warden's own open notices that sit on a ferret, read from Asks now, newest first ({@link FERRET_NOTICES_MAX}). EVERY one, an
+   * escalation too: a flag in the status is no proof that a page says it (one that is queued or left alone is not drawn), and a sweep closes
+   * an escalation by itself once its flag is cleared, left alone or looked into, so an open one is the owner's. The page leaves out a notice
+   * about a ferret it already has a line for. THROWS when Asks cannot be read, as {@link openMachineNotices} does.
    */
-  async openFerretNotices(flagged: ReadonlySet<string>): Promise<readonly OpenFerretNotice[]> {
+  async openFerretNotices(): Promise<readonly OpenFerretNotice[]> {
     const rows = (
       await Promise.all(FERRET_KEYS.map(async keyPrefix => await findAll(this.asks, { keyPrefix, state: ['open'] })))
-    ).flat();
-    const found = await Promise.all(
-      rows.map(async (row): Promise<readonly OpenFerretNotice[]> => {
-        if (row.type !== 'notice' || row.about.kind !== 'ferret' || row.about.ref === undefined) return [];
+    )
+      .flat()
+      .filter(row => row.type === 'notice' && row.about.kind === 'ferret' && row.about.ref !== undefined)
+      .sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id))
+      .slice(0, FERRET_NOTICES_MAX);
+    return await Promise.all(
+      rows.map(async (row): Promise<OpenFerretNotice> => {
         const full = await this.asks.show(row.id);
         if (full === undefined) throw new Error('an open notice could not be read back');
-        const ref = this.entries.refOf(full.raiseKey ?? '');
-        if (parseWardenEscalationSourceRef(ref) !== undefined && flagged.has(row.about.ref)) return [];
-        return [
-          { id: row.id, ferret: row.about.ref, title: row.title, why: full.why, since: InstantSchema.parse(row.at) },
-        ];
+        return {
+          id: row.id,
+          ferret: row.about.ref ?? '',
+          title: row.title,
+          why: full.why,
+          since: InstantSchema.parse(row.at),
+        };
       }),
     );
-    return found.flat();
   }
 
   /**

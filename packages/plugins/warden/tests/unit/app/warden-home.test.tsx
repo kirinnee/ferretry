@@ -233,19 +233,20 @@ function Count() {
   return <p data-count>{`${reading ? 'reading' : String(count)}|${failed.join(',')}`}</p>;
 }
 
+const draw = async (client: PluginClient) => {
+  const Needs = createWardenNeedsPanel(client);
+  const Foot = createWardenFootPanel(client);
+  const view = await mount(
+    <NeedsBoard>
+      <Count />
+      <Needs />
+      <Foot />
+    </NeedsBoard>,
+  );
+  return view;
+};
+
 describe('the first page places', () => {
-  const draw = async (client: PluginClient) => {
-    const Needs = createWardenNeedsPanel(client);
-    const Foot = createWardenFootPanel(client);
-    const view = await mount(
-      <NeedsBoard>
-        <Count />
-        <Needs />
-        <Foot />
-      </NeedsBoard>,
-    );
-    return view;
-  };
   const count = (view: Awaited<ReturnType<typeof mount>>): string | null | undefined =>
     view.container.querySelector('[data-count]')?.textContent;
 
@@ -294,6 +295,70 @@ describe('the first page places', () => {
       await settle();
       expect(count(view)).toBe('0|ferret checks');
       expect(view.container.querySelector('.fy-quiet')).toBeNull();
+    } finally {
+      await view.unmount();
+    }
+  });
+});
+
+describe('a notice about a ferret on the first page', () => {
+  const notice = {
+    id: 'A7',
+    ferret: 'zoe',
+    title: 'Zoe is waiting on a trust prompt',
+    why: 'Open its terminal and choose.',
+    since: '2026-07-31T10:00:00.000Z',
+  };
+
+  it('is said though its ferret has a flag that gets no line, because it waits in the queue', () => {
+    const status = wardenStatus({
+      flags: [wardenFlag({ ferret: 'zoe' })],
+      investigations: [{ id: 'queued:zoe', state: 'queued', target: 'zoe' }],
+      ferretNotices: [notice],
+    } as never);
+    expect(wardenHomeNeeds(status).map(line => line.title)).toEqual(['Zoe is waiting on a trust prompt']);
+  });
+
+  it('is never cut: the Warden page does not list these', () => {
+    const ferretNotices = Array.from({ length: 9 }, (_, at) => ({
+      ...notice,
+      id: `A${String(at)}`,
+      ferret: `f${String(at)}`,
+    }));
+    const lines = wardenHomeNeeds(wardenStatus({ ferretNotices } as never));
+    expect(lines).toHaveLength(9);
+    expect(lines.some(line => line.kind === 'more')).toBe(false);
+  });
+
+  it('is closed by Dismiss, which then reads the status again; a refusal offers another try', async () => {
+    const sent: { route: string; init: unknown }[] = [];
+    let open = true;
+    let refuse = true;
+    const client = {
+      call: async (route: string, init: unknown) => {
+        sent.push({ route, init });
+        if (route === 'GET /v1/warden/status') return wardenStatus({ ferretNotices: open ? [notice] : [] } as never);
+        if (refuse) throw new Error('no');
+        open = false;
+        return {};
+      },
+    } as never;
+    const view = await draw(client);
+    const button = () => [...view.container.querySelectorAll('button')].at(-1);
+    try {
+      await settle();
+      expect(button()?.textContent).toBe('Dismiss');
+      await interact(async () => button()?.click());
+      await settle();
+      expect(button()?.textContent).toBe('Try again');
+      refuse = false;
+      await interact(async () => button()?.click());
+      await settle();
+      expect(sent.find(each => each.route === 'POST /v1/ferrets/:ferretId/agenda')?.init).toMatchObject({
+        params: { ferretId: 'zoe' },
+        body: { action: 'resolve', id: 'A7' },
+      });
+      expect(view.container.querySelector('.fy-need')).toBeNull();
     } finally {
       await view.unmount();
     }

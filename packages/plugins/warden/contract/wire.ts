@@ -683,7 +683,7 @@ export const WardenOpenNoticeSchema = z.strictObject({
 });
 export type WardenOpenNotice = z.infer<typeof WardenOpenNoticeSchema>;
 
-/** One of the Warden's own open notices about ONE FERRET that none of the status's flags says already ("Zoe is waiting on a trust prompt"). */
+/** One of the Warden's own open notices about ONE FERRET that sits on one ferret ("Zoe is waiting on a trust prompt"). */
 export const WardenFerretNoticeSchema = z.object({
   id: z.string().min(1),
   ferret: FerretIdSchema,
@@ -729,7 +729,7 @@ export const WardenStatusViewSchema = z.looseObject({
    */
   notices: z.array(WardenOpenNoticeSchema).optional(),
   /**
-   * The Warden's own OPEN notices about ferrets (owner view only), without the ones a flag above already says. Absent means "not read", as
+   * The Warden's own OPEN notices about ferrets (owner view only), the newest 20, a flag above or not. Absent means "not read", as
    * for `notices`. Every reader of this answer reads it loosely, so an app from before this field passes it over.
    */
   ferretNotices: z.array(WardenFerretNoticeSchema).optional(),

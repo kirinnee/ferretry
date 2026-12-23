@@ -49,8 +49,8 @@ export function wardenNeedsAnswer(read: WardenHomeRead, drawn: number): NeedsAns
   };
 }
 
-/** Closes one notice about a ferret, as Agenda's "Got it" does, and reads the status again. A refusal stays on the button, never silent. */
-function GotIt({ client, ferret, notice }: { client: PluginClient; ferret: string; notice: string }) {
+/** Closes one notice about a ferret, as Agenda's "Got it" does (here "Got it" would sound as if the prompt were answered), and reads the status again. A refusal stays on the button, never silent. */
+function Dismiss({ client, ferret, notice }: { client: PluginClient; ferret: string; notice: string }) {
   const [state, setState] = useState<'idle' | 'busy' | 'failed'>('idle');
   const press = async (): Promise<void> => {
     setState('busy');
@@ -67,7 +67,7 @@ function GotIt({ client, ferret, notice }: { client: PluginClient; ferret: strin
   };
   return (
     <Button busy={state === 'busy'} busyLabel="Closing…" onClick={() => void press()} variant="quiet">
-      {state === 'failed' ? 'Try again' : 'Got it'}
+      {state === 'failed' ? 'Try again' : 'Dismiss'}
     </Button>
   );
 }
@@ -106,7 +106,7 @@ export function createWardenNeedsPanel(client: PluginClient) {
             >
               <Button onClick={() => router?.navigate(to)}>Look</Button>
               {need.kind === 'ferret-notice' ? (
-                <GotIt client={client} ferret={need.ferret} notice={need.notice} />
+                <Dismiss client={client} ferret={need.ferret} notice={need.notice} />
               ) : null}
             </NeedLine>
           );

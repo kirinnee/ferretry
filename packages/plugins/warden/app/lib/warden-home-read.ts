@@ -109,7 +109,9 @@ export function createWardenHomeStore(
         const cancel = every(() => void poll(), pollMs);
         // No poll is made while the tab is hidden, so the moment it is shown again is when the next one is due.
         const offShown = whenShown(() => {
-          if (answeredNow(lastOkAt, Date.now())) return;
+          // A poll that was due while the tab was hidden was skipped, so an answer in doubt is read again however new it is.
+          const inDoubt = held.kind === 'ok' && held.checking === true;
+          if (answeredNow(lastOkAt, Date.now()) && !inDoubt) return;
           if (held.kind === 'ok') set({ ...held, checking: true });
           void poll();
         });

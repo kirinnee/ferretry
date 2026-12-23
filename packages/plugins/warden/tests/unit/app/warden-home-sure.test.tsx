@@ -260,8 +260,8 @@ describe('the Warden’s notices about ferrets', () => {
       ferretNotices: [notice('a', 'Ada is waiting on a trust prompt'), notice('b', 'Zoe is waiting on a trust prompt')],
     } as never);
     const lines = wardenHomeNeeds(status, Date.parse(SWEPT));
-    expect(lines.map(line => line.kind)).toEqual(['ferret', 'ferret-notice']);
-    expect(lines[1]).toMatchObject({ ferret: 'b', notice: 'A-b', title: 'Zoe is waiting on a trust prompt' });
+    expect(lines.map(line => line.kind)).toEqual(['ferret-notice', 'ferret']);
+    expect(lines[0]).toMatchObject({ ferret: 'b', notice: 'A-b', title: 'Zoe is waiting on a trust prompt' });
   });
 
   it('are "could not check", never none, when the machine could not read them', () => {

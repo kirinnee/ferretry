@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { AsksWardenAgenda, NoticeEntries } from '../../daemon/asks.ts';
+import { AsksWardenAgenda, FERRET_NOTICES_MAX, NoticeEntries } from '../../daemon/asks.ts';
 import { wardenEscalationSourceRef } from '../../daemon/lib/escalation.ts';
 import { WardenStatusViewSchema } from '../../contract/wire.ts';
 import { refusingFinds, wardenAsks } from '../support/asks.ts';
@@ -18,35 +18,56 @@ const flag = wardenEscalationSourceRef('dead_monitor');
 describe('the open notices about ferrets', () => {
   test('should name the ferret and hold only what is open', async () => {
     const { agenda } = rig();
-    expect(await agenda.openFerretNotices(new Set())).toEqual([]);
+    expect(await agenda.openFerretNotices()).toEqual([]);
     await agenda.notice('zoe', {
       sourceRef: 'warden-dialog:d1',
       subject: 'Zoe is waiting on a trust prompt',
       ...words,
     });
-    const open = await agenda.openFerretNotices(new Set());
+    const open = await agenda.openFerretNotices();
     expect(open).toMatchObject([{ ferret: 'zoe', title: 'Zoe is waiting on a trust prompt', why: words.why }]);
     await agenda.closeNotice('zoe', 'warden-dialog:d1');
-    expect(await agenda.openFerretNotices(new Set())).toEqual([]);
+    expect(await agenda.openFerretNotices()).toEqual([]);
   });
 
   test('should find one whose reference did not fit a key', async () => {
     const { agenda } = rig();
     await agenda.notice('zoe', { sourceRef: `warden-dialog:${'x'.repeat(300)}`, subject: 'A long one', ...words });
-    expect((await agenda.openFerretNotices(new Set())).map(each => each.title)).toEqual(['A long one']);
+    expect((await agenda.openFerretNotices()).map(each => each.title)).toEqual(['A long one']);
   });
 
-  test('should leave out an escalation only while the status holds that ferret’s flag', async () => {
+  test('should hold an escalation too, and one about several ferrets: a flag is no proof a page says it', async () => {
     const { agenda } = rig();
     await agenda.notice('zoe', { sourceRef: flag, subject: 'Zoe looks stuck', ...words });
-    expect(await agenda.openFerretNotices(new Set(['zoe']))).toEqual([]);
-    expect(await agenda.openFerretNotices(new Set(['ada']))).toHaveLength(1);
+    await agenda.notice('ada', {
+      sourceRef: 'warden:ask:fleet:provider_unavailable:claude',
+      subject: '3 ferrets wait for the same service',
+      ...words,
+    });
+    expect((await agenda.openFerretNotices()).map(each => each.title).sort()).toEqual([
+      '3 ferrets wait for the same service',
+      'Zoe looks stuck',
+    ]);
+  });
+
+  test('should carry the newest twenty, and the older ones as those are closed', async () => {
+    const { agenda } = rig();
+    for (let n = 0; n < FERRET_NOTICES_MAX + 2; n += 1)
+      await agenda.notice(`f${String(n)}`, {
+        sourceRef: 'warden-revive-cap',
+        subject: `Notice ${String(n)}`,
+        ...words,
+      });
+    const open = await agenda.openFerretNotices();
+    expect(open).toHaveLength(FERRET_NOTICES_MAX);
+    for (const each of open) await agenda.closeNotice(each.ferret, 'warden-revive-cap');
+    expect(await agenda.openFerretNotices()).toHaveLength(2);
   });
 
   test('should throw, never say none, when Asks cannot be read', async () => {
     const { asks } = rig();
     const agenda = new AsksWardenAgenda(refusingFinds(asks), new NoticeEntries());
-    await expect(agenda.openFerretNotices(new Set())).rejects.toThrow('down');
+    await expect(agenda.openFerretNotices()).rejects.toThrow('down');
   });
 
   test('should be optional in the status, so "not read" is told from "none"', () => {

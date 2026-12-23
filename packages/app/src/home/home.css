@@ -475,12 +475,12 @@
   }
 }
 
-/* A narrow card (a closed fold, the side column of an open one) has no room for name, refill time and number on one line: the time goes
+/* A narrow card (a phone, a closed fold, the side column of an open one) has no room for name, refill time and number on one line: the time goes
    under the bar's name line, so the name, which says WHICH login is low, is never the part that is cut. */
 .fy-home .fy-login-usage {
   container: fy-login / inline-size;
 }
-@container fy-login (max-width: 310px) {
+@container fy-login (max-width: 340px) {
   .fy-home .fy-login-usage__head {
     flex-wrap: wrap;
     row-gap: 0;

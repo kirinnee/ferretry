@@ -84,8 +84,8 @@ draws its own line (its `signed-out` panel placed and allowed here), and kept wh
 about to end) always stay: nobody else says them.
 
 Warden's open notices about ONE ferret (a trust prompt, a ferret left dead at the revive cap) are Warden's own lines, with Agenda on or
-off: its status carries them (`ferretNotices`), without the ones a flag in the same status says already. "Got it" closes one. A ferret has
-one line of Warden's, never two. Agenda draws Warden's notices only where Warden's panel cannot run.
+off: its status carries the newest 20 (`ferretNotices`), a flag or not, because a flag that is queued or left alone is not drawn. "Dismiss"
+closes one. A ferret has one line of Warden's, never two. Agenda draws Warden's notices only where Warden's panel cannot run.
 
 With Agenda off, a GitHub account that GitHub no longer accepts is Git accounts' line (`signed-out`); with Agenda on, Agenda draws its notice
 and Git accounts reads nothing. A phone approval or a sign-in code that waits is a line both ways: Agenda's when it is on, a card of the
