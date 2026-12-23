@@ -1914,9 +1914,13 @@ async function s21(rig: Rig, w: World): Promise<void> {
       }[] = [];
       // every sentence stays on record with its milliseconds, the console and network lines around it
       const SENTENCE = /can.t read what .* offers|session on it failed|plugin list could not be read/iu;
+      // MW_S21=desk: the NO GO count: 1280 ONLY, reload and a closed tab opened again, alternately (MW_S21_N opens, default 30); red = any error page or a first page later than 5 s
+      const DESK = process.env.MW_S21 === 'desk';
       const openOnce = async (n: number, load: boolean): Promise<void> => {
-        const p = n % 2 === 0 ? w.phone : w.desk;
-        const mode = modes[Math.floor(n / 2) % modes.length] as (typeof modes)[number];
+        const p = DESK || n % 2 !== 0 ? w.desk : w.phone;
+        const mode = DESK
+          ? (['reload', 'reopen'] as const)[n % 2]
+          : (modes[Math.floor(n / 2) % modes.length] as (typeof modes)[number]);
         let page = p.page;
         let extra: typeof page | undefined;
         try {
@@ -2012,9 +2016,17 @@ async function s21(rig: Rig, w: World): Promise<void> {
           page.off('requestfailed', onFailed);
           page.off('response', onResponse);
           page.off('websocket', onSocket);
-          if (errMs > 0 || ended !== 'drawn')
+          rig.log(
+            `S21 open ${String(n)} ${p.tag} ${mode}: first page after ${String(drawnMs)} ms, error page stood ${String(errMs)} ms, ${ended}${errMs > 0 || (drawnMs ?? 99_999) > 5000 ? ' <== RED' : ''}`,
+          );
+          if (errMs > 0 || ended !== 'drawn') {
+            rig.log(`S21 open ${String(n)} lines: ${lines.slice(0, 14).join(' | ')}`);
             api.broken(
               `open ${String(n)} ${p.tag} ${mode}${load ? ' (under load)' : ''}: ${sentences.join('; ')}; ${ended}; console/network around it: ${lines.slice(0, 14).join(' | ')}`,
+            );
+          } else if ((drawnMs ?? 99_999) > 5000)
+            api.broken(
+              `open ${String(n)} ${p.tag} ${mode}: the first page came after ${String(drawnMs)} ms (more than 5 s)`,
             );
         } finally {
           if (extra !== undefined) await extra.close().catch(() => undefined);
@@ -2025,7 +2037,8 @@ async function s21(rig: Rig, w: World): Promise<void> {
           await sleep(2500);
         }
       };
-      for (let n = 0; n < 40; n += 1) await openOnce(n, false);
+      const total = DESK ? Number(process.env.MW_S21_N ?? 30) : 40;
+      for (let n = 0; n < total; n += 1) await openOnce(n, false);
       // under load: busy loops on half of the cores, niced, ended by their own PIDs
       const cores = Math.max(2, Math.floor((await import('node:os')).cpus().length / 2));
       const busy = Array.from({ length: cores }, () =>
@@ -2033,13 +2046,13 @@ async function s21(rig: Rig, w: World): Promise<void> {
       );
       try {
         await sleep(3000);
-        for (let n = 0; n < 20; n += 1) await openOnce(n, true);
+        if (!DESK) for (let n = 0; n < 20; n += 1) await openOnce(n, true);
       } finally {
         for (const b of busy) b.kill();
       }
-      for (const load of [false, true]) {
+      for (const load of DESK ? [false] : [false, true]) {
         const part = results.filter(r => r.load === load);
-        const bad = part.filter(r => r.errMs > 0 || r.ended !== 'drawn');
+        const bad = part.filter(r => r.errMs > 0 || r.ended !== 'drawn' || (r.drawnMs ?? 99_999) > 5000);
         const drawn = part
           .map(r => r.drawnMs)
           .filter((x): x is number => x !== null)
