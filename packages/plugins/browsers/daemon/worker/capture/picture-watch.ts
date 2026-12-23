@@ -1,5 +1,5 @@
 import type { CDPSession } from 'playwright-core';
-import { InsertedBlocks, type InsertedNode, secretAttribute } from './inserted-blocks.ts';
+import { InsertedBlocks, type InsertedNode, nodeGone, secretAttribute } from './inserted-blocks.ts';
 
 /** One session's events: from the first picture on they are heard, and only judged while a picture is taken. */
 interface Heard {
@@ -76,6 +76,27 @@ export class PictureWatch {
     for (const child of [...(node.children ?? []), ...(node.shadowRoots ?? [])]) this.texts(child);
   };
 
+  /**
+   * Chrome announces a new element without what is in it, and tells nothing that changes in there until somebody asked for it. The parts of a
+   * built-in control are a tree of their own, asked for by their own id. Known rest: what comes and goes before this question arrives.
+   */
+  private follow(session: CDPSession, node: InsertedNode): void {
+    if (!this.taking || node.nodeId === undefined || node.nodeType === 3 || node.nodeType === 8) return;
+    const read = session
+      .send('DOM.requestChildNodes', { nodeId: node.nodeId, depth: -1, pierce: true })
+      .then(
+        () => undefined,
+        (error: unknown) => {
+          // What was in a block that is gone again is read by its own name (InsertedBlocks).
+          if (!nodeGone(error)) this.refuse();
+        },
+      )
+      .finally(() => this.reads.delete(read));
+    this.reads.add(read);
+    for (const part of node.shadowRoots ?? []) this.follow(session, part);
+    if (node.contentDocument !== undefined) this.follow(session, node.contentDocument);
+  }
+
   private async listen(session: CDPSession): Promise<void> {
     let heard = this.heard.get(session);
     if (heard === undefined) {
@@ -94,6 +115,7 @@ export class PictureWatch {
         if (node.nodeType !== 3 && node.nodeType !== 8) own.told = undefined;
         this.texts(node);
         blocks.added(node);
+        this.follow(session, node);
       };
       session.on('DOM.documentUpdated', () => {
         own.told = undefined;
@@ -102,11 +124,15 @@ export class PictureWatch {
       session.on('DOM.childNodeInserted', ({ node }) => came(node));
       session.on('DOM.shadowRootPushed', ({ root }) => came(root));
       session.on('DOM.setChildNodes', ({ nodes }) => {
-        for (const node of nodes) blocks.added(node);
+        for (const node of nodes) {
+          this.texts(node);
+          blocks.added(node);
+        }
       });
       session.on('DOM.childNodeCountUpdated', ({ nodeId, childNodeCount }) => {
         own.told = undefined;
         blocks.grew(nodeId, childNodeCount);
+        this.follow(session, { nodeId });
       });
       session.on('DOM.childNodeRemoved', ({ nodeId }) => blocks.removed(nodeId));
       session.on('DOM.characterDataModified', ({ characterData }) => this.text(characterData));

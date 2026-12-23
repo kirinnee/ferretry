@@ -133,6 +133,39 @@ describe('what comes into a page while its picture is taken', () => {
     expect(await before.clean()).toBe(false);
   });
 
+  it('asks at once for what is in a new element and in its own shadow tree, and judges the answer', async () => {
+    const { sent, tells, clean } = await watching();
+    tells('DOM.childNodeInserted', {
+      node: {
+        nodeType: 1,
+        nodeId: 9,
+        shadowRoots: [{ nodeType: 11, nodeId: 10 }],
+        contentDocument: { nodeType: 9, nodeId: 11 },
+      },
+    });
+    tells('DOM.childNodeInserted', { node: { nodeType: 3, nodeId: 12, nodeValue: 'hi' } });
+    expect(sent.filter(method => method === 'DOM.requestChildNodes').length).toBe(3);
+    expect(await clean()).toBe(true);
+    tells('DOM.setChildNodes', { nodes: [{ nodeType: 3, nodeValue: VALUE }] });
+    expect(await clean()).toBe(false);
+  });
+
+  it('counts an element it could not follow as a field, unless the element is gone', async () => {
+    for (const [reason, allowed] of [
+      ['Could not find node with given id', true],
+      ['Internal error', false],
+    ] as const) {
+      const page = await watching();
+      const send = page.session.send.bind(page.session) as (method: string) => Promise<unknown>;
+      page.session.send = (async (method: string) => {
+        if (method === 'DOM.requestChildNodes') throw new Error(reason);
+        return await send(method);
+      }) as never;
+      page.tells('DOM.childNodeInserted', { node: { nodeType: 1, nodeId: 9 } });
+      expect(await page.clean(), reason).toBe(allowed);
+    }
+  });
+
   it('refuses more text than it can judge', async () => {
     const { tells, clean } = await watching();
     for (let at = 0; at < 5; at += 1)

@@ -73,6 +73,18 @@ export const DURING: Readonly<Record<string, Case>> = {
     back: 'p.parentNode.remove()',
     sent: false,
   },
+  'a new field comes and shows the value for a moment': {
+    body: CODE.replace('#f0f', '#fff'),
+    go: `(async()=>{window.n=document.createElement('input');n.style.cssText='position:absolute;top:200px;width:300px;${INK}';document.body.append(n);await new Promise(r=>setTimeout(r,20));n.value='${VALUE}'})()`,
+    back: "n.value='';n.remove()",
+    sent: false,
+  },
+  'a new block comes and shows the value for a moment': {
+    body: CODE.replace('#f0f', '#fff'),
+    go: `(async()=>{window.n=document.createElement('div');n.innerHTML='<p style="position:absolute;top:200px;${INK}"><b></b></p>';document.body.append(n);await new Promise(r=>setTimeout(r,20));n.querySelector('b').textContent='${VALUE}'})()`,
+    back: "n.querySelector('b').textContent='';n.remove()",
+    sent: false,
+  },
   'a container scrolls': {
     body: `<div id="s" style="height:500px;overflow:auto;position:relative"><div style="height:2000px"></div><div style="position:absolute;top:0">${CODE}</div></div>`,
     go: 's.scrollTop=30',

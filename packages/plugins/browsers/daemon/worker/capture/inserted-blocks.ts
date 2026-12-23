@@ -34,7 +34,7 @@ const saysLess = (node: InsertedNode): boolean =>
   ((node.childNodeCount ?? 0) > 0 && node.children === undefined) || partsOf(node).some(saysLess);
 
 /** The page went away, or Chrome has already freed the removed node. Neither is a sign of a field, and neither clears one. */
-const nodeGone = (error: unknown): boolean =>
+export const nodeGone = (error: unknown): boolean =>
   /closed|navigated|detached|crashed|no node|could not find node/iu.test(String(error));
 
 export interface InsertedBlocksPorts {
