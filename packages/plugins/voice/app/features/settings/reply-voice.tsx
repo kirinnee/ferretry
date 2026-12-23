@@ -29,6 +29,7 @@ import {
   removeReplyVoice,
   type VoiceEngineClient,
 } from './voice-engine-api.ts';
+import { TechnicalDetail } from './small-print.tsx';
 import { useInstallPoll } from './use-install-poll.ts';
 
 const megabytes = (bytes: number): string => `${Math.round(bytes / 1_000_000).toLocaleString('en-US')} MB`;
@@ -435,6 +436,13 @@ export function ReplyVoiceRow({ state, speechReady, hear, provider = 'kokoro' }:
             Without it, this device&apos;s own voice reads the replies. Installing downloads {megabytes(view.sizeBytes)}{' '}
             once; it uses up to about 0.8 GB of memory only while it is speaking.
           </p>
+          {view.selfTest === undefined ? null : (
+            <p className="m-0" data-voice-reply-selftest="">
+              On its last test it spoke {seconds(view.selfTest.audioMs)} of speech in {seconds(view.selfTest.speakMs)} (
+              {view.selfTest.realTimeFactor.toFixed(1)}× the time it lasts).
+            </p>
+          )}
+          <TechnicalDetail detail={view.failure?.detail ?? view.runtime?.detail} />
         </div>
       }
     >
@@ -466,20 +474,11 @@ export function ReplyVoiceRow({ state, speechReady, hear, provider = 'kokoro' }:
         )}
         {view.state === 'ready' && (
           <p className="fy-vs-note" data-tone="ok" role="status" data-voice-reply-ready="">
-            {view.selfTest === undefined
-              ? `Installed on ${view.machine}.`
-              : `Installed on ${view.machine}. On its last test it spoke ${seconds(view.selfTest.audioMs)} of speech in ${seconds(view.selfTest.speakMs)} (${view.selfTest.realTimeFactor.toFixed(1)}× the time it lasts).`}
+            Installed on {view.machine}.
           </p>
         )}
         {view.state === 'ready' && view.runtime !== undefined && (
-          <p
-            className="fy-vs-note"
-            data-tone={view.runtime.kind === 'native' ? 'ok' : undefined}
-            data-voice-runtime={view.runtime.kind}
-          >
-            {view.runtime.kind === 'native' && (
-              <Zap size={14} aria-hidden="true" className="mr-1 inline align-text-bottom" />
-            )}
+          <p className="fy-vs-note" data-voice-runtime={view.runtime.kind}>
             {view.runtime.sentence}
           </p>
         )}

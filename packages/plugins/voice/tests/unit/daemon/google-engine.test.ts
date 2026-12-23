@@ -194,7 +194,15 @@ class FakeVoice implements SpeechThread {
   async terminate() {
     this.terminated = true;
   }
-  onEnd() {}
+  private readonly ended: ((stopped?: string) => void)[] = [];
+  onEnd(listener: (stopped?: string) => void) {
+    this.ended.push(listener);
+  }
+  /** The thread ends on its own: a native host that crashed. */
+  crash(sentence: string) {
+    this.terminated = true;
+    for (const listener of this.ended) listener(sentence);
+  }
 }
 
 function rig(
@@ -373,12 +381,17 @@ describe('Google first', () => {
   });
 });
 
+/** Everything the page can show about what runs: the quiet line and, behind the (i), the reasons. */
+const said = (runtime: { sentence: string; detail?: string | undefined } | undefined): string =>
+  `${runtime?.sentence ?? ''} ${runtime?.detail ?? ''}`;
+
 describe("Google cannot run here: today's engine runs, and the reason is said once", () => {
   test('an Intel Mac (no wheel for it): nothing of Google is fetched, and the sentence says why', async () => {
     const { engine, requested, logged } = rig({ google: { target: undefined, platform: 'darwin-x64' } });
     const view = await install(engine);
     expect(view.runtime).toMatchObject({ kind: 'wasm' });
-    expect(view.runtime?.sentence).toContain('There is no Google speech engine for darwin-x64');
+    expect(view.runtime?.sentence).toBe('Speech works on Studio Mac, with the built-in engine.');
+    expect(view.runtime?.detail).toContain('There is no Google speech engine for darwin-x64');
     expect(requested).not.toContain(LIBRARY.wheel.url);
     expect(requested).not.toContain(MODEL.url);
     expect(logged).not.toContain('voice.engine.google_unavailable');
@@ -391,7 +404,10 @@ describe("Google cannot run here: today's engine runs, and the reason is said on
     const view = await install(engine);
     expect(view.state).toBe('ready');
     expect(view.runtime).toMatchObject({ kind: 'wasm' });
-    expect(view.runtime?.sentence).toContain(
+    // ONE quiet line: no library name, no path. The raw reason waits behind the (i).
+    expect(view.runtime?.sentence).toBe('Speech works on Studio Mac, with the built-in engine.');
+    expect(view.runtime?.sentence).not.toMatch(/libEGL|Google|could not start/u);
+    expect(view.runtime?.detail).toContain(
       "Google's speech engine could not start on Studio Mac (libEGL.so.1: cannot open shared object file)",
     );
     expect(requested).toContain(LIBRARY.wheel.url);
@@ -420,7 +436,8 @@ describe("Google cannot run here: today's engine runs, and the reason is said on
     const { engine, files } = rig({ script: { loadFails: 'the model is not a litertlm file' } });
     const view = await install(engine);
     expect(view.runtime).toMatchObject({ kind: 'wasm' });
-    expect(view.runtime?.sentence).toContain('the model is not a litertlm file');
+    expect(view.runtime?.sentence).not.toContain('litertlm');
+    expect(view.runtime?.detail).toContain('the model is not a litertlm file');
     expect(files.has(GOOGLE_MODEL_ROLE)).toBe(false);
     expect(files.has('encoder')).toBe(true);
   });
@@ -443,7 +460,8 @@ describe("Google cannot run here: today's engine runs, and the reason is said on
     expect((await engine.detectSpeech(new Float32Array(16_000))).length).toBe(1);
     const after = await engine.view();
     expect(after.runtime).toMatchObject({ kind: 'wasm' });
-    expect(after.runtime?.sentence).toContain('its saved files were not the pinned ones, so they were deleted');
+    expect(after.runtime?.sentence).not.toContain('pinned');
+    expect(after.runtime?.detail).toContain('its saved files were not the pinned ones, so they were deleted');
     expect(files.has(GOOGLE_LIB_ROLE)).toBe(false);
     expect(logged).toContain('voice.engine.google_failed');
   });
@@ -461,7 +479,8 @@ describe("Google cannot run here: today's engine runs, and the reason is said on
       expect((await engine.detectSpeech(new Float32Array(16_000))).length).toBe(1); // today's engine carries on
       const after = await engine.view();
       expect(after.runtime).toMatchObject({ kind: 'wasm' });
-      expect(after.runtime?.sentence).toContain('its saved files were not the pinned ones, so they were deleted');
+      expect(after.runtime?.sentence).not.toContain('pinned');
+      expect(after.runtime?.detail).toContain('its saved files were not the pinned ones, so they were deleted');
       expect(files.has(role)).toBe(false);
     },
   );
@@ -477,8 +496,9 @@ describe("Google cannot run here: today's engine runs, and the reason is said on
     await expect(engine.openTurn()).rejects.toThrow();
     const view = await engine.view();
     expect(view.state).toBe('failed');
-    expect(view.failure?.sentence).toContain("Google's speech engine could not start on Studio Mac");
-    expect(view.failure?.sentence).toContain('Install again');
+    expect(view.failure?.sentence).toBe('Speech could not start on Studio Mac. Try again.');
+    expect(view.failure?.sentence).toContain('Try again');
+    expect(view.failure?.detail).toContain("Google's speech engine could not start on Studio Mac");
     // Install is also the remedy: the swapped library was deleted when it failed its hash, so Install fetches it again and Google runs.
     expect((await install(engine)).runtime?.kind).toBe('google');
   });
@@ -542,8 +562,34 @@ describe('a fault in the library ends the child, never the daemon', () => {
     }
     const view = await engine.view();
     expect(view.runtime).toMatchObject({ kind: 'wasm' });
-    expect(view.runtime?.sentence).toContain('it stopped 3 times in a row');
+    expect(view.runtime?.sentence).not.toContain('SIGSEGV');
+    expect(view.runtime?.detail).toContain('it stopped 3 times in a row');
     expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
+  });
+
+  test('the stop COUNT is shared, as it always was: Google given up after three stops leaves the next engine ONE stop from being given up too', async () => {
+    const files = new Files();
+    await install(rig({ files, google: 'none' }).engine); // today's engine on disk
+    files.held.set(NATIVE_ADDON.role, body(NATIVE_ADDON.text)); // and the native addon beside it
+    const { engine, hosts, voices } = rig({ files, native: true });
+    await install(engine); // Google installs and runs
+    for (let stop = 0; stop < 3; stop += 1) {
+      const turn = await engine.openTurn();
+      (hosts.at(-1) as FakeGoogle).crash('it crashed (SIGSEGV)');
+      await turn.push(new Float32Array(10)).catch(() => undefined);
+    }
+    // Google is given up; the fast native engine takes over, and its line does not blame it for Google's stops.
+    const open = await engine.openTurn(); // loads the native engine; no call has been answered yet, so nothing has cleared the count
+    const native = await engine.view();
+    expect(native.runtime).toMatchObject({ kind: 'native' });
+    expect(native.runtime?.sentence).not.toContain('stopped');
+    // ONE native stop gives it up as well (the count was not reset when Google was given up): the built-in engine runs.
+    for (const voice of voices) if (!voice.terminated) voice.crash('it crashed (SIGBUS)');
+    const after = await engine.view();
+    expect(after.runtime).toMatchObject({ kind: 'wasm' });
+    expect(after.runtime?.sentence).not.toContain('stopped');
+    expect(after.runtime?.detail).toContain('it crashed (SIGBUS)');
+    open.cancel();
   });
 
   test('V-B38 RED→GREEN: a stuck turn that is cancelled ends its child at once, and the next turn is served by a new one with no wait', async () => {
@@ -603,8 +649,9 @@ describe('what the engine says and does at the edges', () => {
     await turn.push(new Float32Array(10)).catch(() => undefined);
     const view = await engine.view();
     expect(view.runtime?.kind).toBe('google');
-    expect(view.runtime?.sentence).toContain('stopped on Studio Mac: it crashed (SIGSEGV)');
+    expect(view.runtime?.sentence).not.toContain('SIGSEGV');
     expect(view.runtime?.sentence).toContain('starts again the next time');
+    expect(view.runtime?.detail).toContain('it crashed (SIGSEGV)');
   });
 
   test('a library saved at its size but changed since is not even probed: it is deleted and Install says it is not the pinned file', async () => {
@@ -697,13 +744,14 @@ describe('six faults of the first review, each stays inside its own turn, engine
     }
     const stranded = VoiceEngineViewSchema.parse(await engine.view());
     expect(stranded.state).toBe('failed');
-    expect(stranded.failure?.sentence).toContain('it stopped 3 times in a row');
-    expect(stranded.failure?.sentence).toContain('Install again');
+    expect(stranded.failure?.sentence).not.toContain('SIGSEGV');
+    expect(stranded.failure?.sentence).toContain('Try again');
+    expect(stranded.failure?.detail).toContain('it stopped 3 times in a row');
     const started = hosts.length;
     const view = await install(engine);
     expect(view.state).toBe('ready');
     expect(view.runtime).toMatchObject({ kind: 'wasm' });
-    expect(view.runtime?.sentence).toContain('it stopped 3 times in a row');
+    expect(view.runtime?.detail).toContain('it stopped 3 times in a row');
     expect(hosts).toHaveLength(started); // Google was not started again
     expect(requested.some(url => url.includes('encoder'))).toBe(true);
     expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
@@ -729,7 +777,7 @@ describe('six faults of the first review, each stays inside its own turn, engine
     expect(view.state).toBe('ready');
     expect(view.failure).toBeUndefined();
     expect(view.runtime).toMatchObject({ kind: 'wasm' });
-    expect(view.runtime?.sentence).toContain('is not the file this version expects');
+    expect(said(view.runtime)).toContain('is not the file this version expects');
     expect(files.has(GOOGLE_LIB_ROLE)).toBe(false);
     expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
   });
@@ -744,7 +792,7 @@ describe('six faults of the first review, each stays inside its own turn, engine
     expect(view.failure).toBeUndefined();
     expect(view.state).toBe('ready');
     expect(view.runtime).toMatchObject({ kind: 'wasm' });
-    expect(view.runtime?.sentence).toContain('is not the file this version expects');
+    expect(said(view.runtime)).toContain('is not the file this version expects');
     expect(requested.some(url => url === NATIVE_ADDON.url)).toBe(false); // nothing more was fetched
     expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
   });
@@ -757,7 +805,7 @@ describe('six faults of the first review, each stays inside its own turn, engine
     expect((await engine.detectSpeech(new Float32Array(16_000))).length).toBe(1); // today's engine carries on
     expect(hosts).toHaveLength(0);
     expect(voices[0]?.terminated).toBe(true); // the one started for Google's attempt
-    expect((await engine.view()).runtime?.sentence).toContain('spawn failed');
+    expect((await engine.view()).runtime?.detail).toContain('spawn failed');
   });
 });
 
@@ -776,7 +824,7 @@ describe('V-U2-r3 RED→GREEN: the engine that works stays ready, with the Googl
     expect(view.failure).toBeUndefined();
     expect(view.state).toBe('ready');
     expect(view.runtime).toMatchObject({ kind: 'wasm' });
-    expect(view.runtime?.sentence).toContain('libEGL.so.1: cannot open shared object file');
+    expect(view.runtime?.detail).toContain('libEGL.so.1: cannot open shared object file');
     expect(requested).not.toContain(NATIVE_ADDON.url);
     expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
   });
@@ -836,7 +884,7 @@ describe('V-U2-r4 RED→GREEN: the advertised native upgrade fetches native, not
     expect(second.state).toBe('ready');
     expect(second.failure).toBeUndefined();
     expect(second.runtime).toMatchObject({ kind: 'wasm' }); // the scripted native engine does not start: WebAssembly is kept
-    expect(second.runtime?.sentence).toContain('The fast native engine could not start');
+    expect(second.runtime?.detail).toContain('The fast native engine could not start');
     expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
   });
 });
@@ -879,7 +927,7 @@ describe('V-U2-r6 RED→GREEN: an Install that fails while an installed engine s
     expect(second.failure).toBeUndefined();
     expect(second.state).toBe('ready');
     expect(second.runtime).toMatchObject({ kind: 'wasm' });
-    expect(second.runtime?.sentence).toContain('libEGL.so.1: cannot open shared object file');
+    expect(second.runtime?.detail).toContain('libEGL.so.1: cannot open shared object file');
     expect(second.runtime?.sentence).toContain('The last Install did not finish');
     expect(await admits(engine)).toBe(true);
     expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
@@ -944,8 +992,7 @@ describe('V-U2-r6 RED→GREEN: an Install that fails while an installed engine s
         expect(view.failure).toBeUndefined();
         expect(view.state).toBe('ready');
         expect(await admits(engine)).toBe(true);
-        const sentence = (view.runtime?.sentence ?? '').toLowerCase();
-        expect(sentence).toContain(point.shown.toLowerCase());
+        expect(said(view.runtime).toLowerCase()).toContain(point.shown.toLowerCase());
       }
       expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
     },
@@ -963,6 +1010,10 @@ describe('V-U2-r7 RED→GREEN: saved files are not a working engine, so a failed
         expect(files.has(SPEECH[0]?.role ?? '')).toBe(true); // every file is saved, which is exactly what must not read as a working engine
         expect(view.state).toBe('failed');
         expect(view.failure?.code).toBe(code);
+        // The line says what to do; what the engine itself said waits behind the (i).
+        expect(view.failure?.sentence).toContain('Try again');
+        expect(view.failure?.sentence).not.toContain('worker would not start');
+        expect(view.failure?.detail).toContain('worker would not start');
         expect(view.runtime).toBeUndefined();
         expect(await admits(engine)).toBe(false);
       }
@@ -1149,7 +1200,12 @@ describe('V-U2-r8 RED→GREEN: an Install ends ready only on an engine that load
     const files = new Files();
     const options: Opts = { files, script: { probeFails: 'no libEGL' }, wasmLoadFails: WORKER_FAILS };
     const { engine } = rig(options);
-    expect((await install(engine)).state).toBe('failed');
+    const first = await install(engine);
+    expect(first.state).toBe('failed');
+    // Nothing works: every reason is kept behind the (i), Google's and the built-in engine's own.
+    expect(first.failure?.detail).toContain('no libEGL');
+    expect(first.failure?.detail).toContain(WORKER_FAILS);
+    expect(first.failure?.sentence).not.toContain('libEGL');
     options.wasmLoadFails = undefined;
     options.script = undefined;
     options.notFound = 'mediapipe.whl';
@@ -1187,8 +1243,12 @@ describe('U3 Google, small: a second pinned model on the same engine, picked by 
     expect(ENGINE_HOSTS).toContain('github.com');
     expect(ENGINE_HOSTS).toContain('release-assets.githubusercontent.com');
     expect(GOOGLE_CHOICES['google-small'].description).toContain('116 MB');
-    expect(GOOGLE_CHOICES['google-small'].description).toContain('measured on this box');
-    expect(GOOGLE_CHOICES.google.description).toContain('measured on this box');
+    // To choose by: words only. The measured numbers (and where) are behind the (i), still complete.
+    for (const choice of Object.values(GOOGLE_CHOICES))
+      expect(choice.description).not.toMatch(/\d+(\.\d+)?% |measured|MiB/u);
+    expect(GOOGLE_CHOICES.google.measured).toContain('12.6% word errors');
+    expect(GOOGLE_CHOICES['google-small'].measured).toContain('27.9% word errors');
+    expect(GOOGLE_CHOICES['google-small'].measured).toContain('440 MiB');
     // The CC-BY-4.0 credit travels with each option; the small one says it is an unofficial build.
     for (const choice of Object.values(GOOGLE_CHOICES)) expect(choice.credit).toMatch(/NVIDIA.*CC-BY-4\.0/u);
     expect(GOOGLE_CHOICES['google-small'].credit).toContain('unofficial build: not from Google or NVIDIA');
@@ -1241,7 +1301,6 @@ describe('U3 Google, small: a second pinned model on the same engine, picked by 
     expect(files.has(GOOGLE_MODEL_ROLE)).toBe(false);
     expect(loadsOf(googleCalls)).toEqual([SMALL_PATH]);
     expect(view.runtime).toMatchObject({ kind: 'google' });
-    expect(view.runtime?.sentence).toContain('small model');
     expect(view.label).toContain('110M');
     expect(view.sizeBytes).toBe(view.doneBytes);
     expect(hosts.length).toBeGreaterThan(0);
@@ -1382,7 +1441,10 @@ describe('U3 Google, small: a second pinned model on the same engine, picked by 
     const view = VoiceEngineViewSchema.parse(await engine.view());
     expect(view.choice?.options.map(option => option.id)).toEqual(['google', 'google-small']);
     expect(view.choice?.options.map(option => option.sizeBytes)).toEqual([MODEL.bytes, SMALL.bytes]);
-    for (const option of view.choice?.options ?? []) expect(option.description).toContain('measured on this box');
+    for (const option of view.choice?.options ?? []) {
+      expect(option.description).not.toContain('measured');
+      expect(option.measured).toContain('measured on the build machine');
+    }
     const none = rig({ small: true, google: { target: undefined } });
     expect((await none.engine.view()).choice).toBeUndefined();
   });

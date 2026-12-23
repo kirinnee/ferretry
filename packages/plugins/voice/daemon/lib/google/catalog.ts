@@ -136,24 +136,27 @@ export const GOOGLE_SMALL_MODEL: EngineFile = {
 };
 
 /**
- * The one line each choice shows in Settings. Every number is one measured on the build box (the release notes, same 30-clip bench):
- * the downloads are the pinned sizes; the word errors on technical speech are 27.9% for the small model and 12.6% for the larger one.
+ * The one line each choice shows in Settings to choose by (`description`: the download and how accurate, in words), the numbers behind it
+ * (`measured`, behind the (i)) and the credit the licence asks for (`credit`, behind the (i) in full). Every number is one measured on the
+ * build box (the release notes, same 30-clip bench): the downloads are the pinned sizes; the word errors on technical speech are 27.9% for
+ * the small model and 12.6% for the larger one.
  */
 export const GOOGLE_CHOICES: Record<
   GoogleChoice,
-  { readonly label: string; readonly description: string; readonly credit: string }
+  { readonly label: string; readonly description: string; readonly measured: string; readonly credit: string }
 > = {
   google: {
     label: 'Google',
-    description:
-      'The larger model, 615 MB to download: the most accurate (12.6% word errors on technical speech, measured on this box).',
+    description: 'The larger model, 615 MB to download: the most accurate.',
+    measured: '12.6% word errors on technical speech, measured on the build machine.',
     credit:
       "Parakeet TDT 0.6B v3 by NVIDIA (CC-BY-4.0), in the form Google AI Edge publishes for Google's speech engine.",
   },
   'google-small': {
     label: 'Google, small',
-    description:
-      'Smaller download (116 MB) and less memory (its transcriber alone measured about 440 MiB, voice detection not counted), but a bit less accurate (27.9% word errors on technical speech against 12.6%; measured on this box).',
+    description: 'Smaller download (116 MB) and less memory, but a bit less accurate.',
+    measured:
+      'Its transcriber alone measured about 440 MiB of memory, voice detection not counted. 27.9% word errors on technical speech, against 12.6% for the larger model; measured on the build machine.',
     credit:
       'Parakeet TDT-CTC 110M by NVIDIA (CC-BY-4.0), converted to the LiteRT-LM format (int8, encoder output padded) by an unofficial build: not from Google or NVIDIA, and not endorsed by either.',
   },

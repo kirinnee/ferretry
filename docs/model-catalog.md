@@ -98,6 +98,11 @@ manifest, the wrapper and the runtime list can never disagree:
   picks the change up — except for a variable the login's preset declares as the person's to fill in
   (Microsoft Foundry's deployment names), which stands. A profile's own settings environment still wins
   over both.
+- **The launch** hands these names on for Claude Code on another company's key (`packages/plugins/runtimes/daemon/lib/launch-model.ts`):
+  every start, helper, copy, resume and restart carries the runtime's own model as `ANTHROPIC_MODEL` and the tier pins above, as
+  variables, never in the ferret's record. A model the ferret names (`--model`) wins, and so does `ANTHROPIC_MODEL` on the login
+  or in the profile. A resumed conversation stays on the listed model it was switched to. A sign-in, a key of Claude's own
+  maker and Claude on a cloud (Bedrock, Vertex, Foundry) are left to Claude Code.
 - **The efforts** a picker offers follow the model in force: its `efforts`, or none at all for a model
   that has none. A Warden investigation offers the Warden's levels (`low`, `medium`, `high`) that the
   model takes. A login with no catalog keeps Claude Code's own levels.

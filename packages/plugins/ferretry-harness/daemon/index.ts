@@ -20,7 +20,7 @@ export default implementDaemon(manifest, {
     const config = () => HarnessConfigSchema.parse(kernel.config.file(FERRETRY_HARNESS_CONFIG) ?? {});
     /** The real Logins port, typed as it is: a plan that changes shape there fails to compile here. */
     const logins = (): LoginsApi | undefined => ctx.uses.logins.current();
-    const plan = async (login: string): Promise<PlanAnswer> => {
+    const answeredPlan = async (login: string): Promise<PlanAnswer> => {
       const source = logins();
       if (source === undefined)
         return { ok: false, reason: 'The Ferretry harness cannot read this login’s provider yet' };
@@ -35,6 +35,17 @@ export default implementDaemon(manifest, {
       } catch (error) {
         return { ok: false, reason: error instanceof Error ? error.message : 'This login cannot be used here' };
       }
+    };
+    const modelIds = async (login: string) => {
+      const answered = await answeredPlan(login);
+      return await loginModelIds(logins(), login, answered.ok ? answered.plan : undefined);
+    };
+    /** The plan with the model the login runs on when nobody names one, so the agent never asks for a nameless model. */
+    const plan = async (login: string): Promise<PlanAnswer> => {
+      const answered = await answeredPlan(login);
+      if (!answered.ok || answered.plan.defaultModel !== undefined) return answered;
+      const { defaultModel } = await loginModelIds(logins(), login, answered.plan);
+      return defaultModel === undefined ? answered : { ok: true, plan: { ...answered.plan, defaultModel } };
     };
     const fy = async (): Promise<string | undefined> => {
       const found = await kernel.paths.which(kernel.identity.binaries.client);
@@ -54,10 +65,7 @@ export default implementDaemon(manifest, {
         mode,
         acp: () => ctx.uses.acp.current(),
         plan,
-        modelIds: async login => {
-          const answered = await plan(login);
-          return await loginModelIds(logins(), login, answered.ok ? answered.plan : undefined);
-        },
+        modelIds,
         fy,
         version,
         permissions: () => {
