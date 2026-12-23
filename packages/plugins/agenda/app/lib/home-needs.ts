@@ -92,10 +92,12 @@ const ferretLines = (
 /** The raiser of a ferret's sign-in that waits for the person: its two notices (approve on your phone, a sign-in code) run out in minutes. */
 const ACCOUNTS_RAISER = 'accounts';
 
+const isSignIn = (row: AskRow): boolean => row.raiser === ACCOUNTS_RAISER && row.type === 'notice';
+
 /** Every sign-in that waits, newest first. They are notices a FERRET's work raised, so neither the ferrets' lines nor the machine's hold them. */
 const signInLines = (rows: readonly AskRow[]): readonly HomeNeedLine[] =>
   rows
-    .filter(row => row.raiser === ACCOUNTS_RAISER && row.type === 'notice' && row.state === 'open')
+    .filter(row => isSignIn(row) && row.state === 'open')
     .sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id))
     .map(row => {
       const ferret = row.from ?? (row.about.kind === 'ferret' ? row.about.ref : undefined);
@@ -138,8 +140,34 @@ const approvalLines = (rows: readonly AskRow[]): readonly HomeNeedLine[] => {
       ];
 };
 
+/**
+ * The small agendas that only repeat a request drawn as a row of its own. A code to type or a sign-in to approve is raised with a small
+ * agenda beside it, by the same raiser under the same title; the request is the line. An agenda whose request is no longer open (the
+ * owner put the notice away while the code still waits) repeats nothing: it is the only word of it left, so it is drawn.
+ * So is one whose request is no line here (a plain notice of a ferret, or one the owner snoozed). Two requests with one title hide two
+ * agendas, never three.
+ */
+const repeatedAgendas = (rows: readonly AskRow[]): ReadonlySet<string> => {
+  const keyOf = (row: AskRow): string => JSON.stringify([row.raiser, row.title]);
+  const isLine = (row: AskRow): boolean =>
+    row.type === 'notice' ? row.from === undefined || isSignIn(row) : groupOf(row) === 'needs-you';
+  const requests = new Map<string, number>();
+  const open = rows.filter(row => row.state === 'open' && row.raiser !== undefined);
+  for (const row of open)
+    if (row.type !== 'agenda' && isLine(row)) requests.set(keyOf(row), (requests.get(keyOf(row)) ?? 0) + 1);
+  const repeated = new Set<string>();
+  for (const row of open) {
+    const left = requests.get(keyOf(row)) ?? 0;
+    if (row.type !== 'agenda' || row.from !== undefined || left === 0) continue;
+    requests.set(keyOf(row), left - 1);
+    repeated.add(row.id);
+  }
+  return repeated;
+};
+
 /** The machine's own waiting notices (no ferret raised them; not Warden's), newest first. */
 const machineLines = (rows: readonly AskRow[], options: HomeNeedOptions): readonly HomeNeedLine[] => {
+  const repeated = repeatedAgendas(rows);
   const own = rows
     .filter(
       row =>
@@ -147,7 +175,8 @@ const machineLines = (rows: readonly AskRow[], options: HomeNeedOptions): readon
         row.state === 'open' &&
         !(options.wardenDraws && row.raiser === WARDEN_RAISER) &&
         !isWardenApproval(row) &&
-        row.raiser !== ACCOUNTS_RAISER &&
+        !isSignIn(row) &&
+        !repeated.has(row.id) &&
         !(options.loginsDraws && isEndedLogin(row)) &&
         (row.type === 'notice' || groupOf(row) === 'needs-you'),
     )

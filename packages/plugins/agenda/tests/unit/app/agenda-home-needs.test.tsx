@@ -159,6 +159,17 @@ describe('a ferret’s sign-in that waits for the person', () => {
       ...over,
     });
 
+  /** The small agenda a one-off request is raised with: the same raiser and title, from no ferret. */
+  const small = (n: number, over = {}) =>
+    row(n, {
+      title: 'GitHub sign-in',
+      from: undefined,
+      type: 'agenda',
+      raiser: 'accounts',
+      about: { kind: 'machine' },
+      ...over,
+    });
+
   it('is one line each, with the way to it, though it was raised as a notice', async () => {
     const view = await draw([signIn(1), signIn(2, { title: 'GitHub sign-in' })]);
     await settle();
@@ -171,16 +182,28 @@ describe('a ferret’s sign-in that waits for the person', () => {
   });
 
   it('is one line though the request also has its own small agenda that needs an answer', () => {
-    const agenda = row(2, {
-      title: 'GitHub sign-in',
-      from: undefined,
-      type: 'agenda',
-      raiser: 'accounts',
-      about: { kind: 'machine' },
-    });
-    expect(homeNeedLines([signIn(1, { title: 'GitHub sign-in' }), agenda], name).map(line => line.key)).toEqual([
+    expect(homeNeedLines([signIn(1, { title: 'GitHub sign-in' }), small(2)], name).map(line => line.key)).toEqual([
       'sign-in:A1',
     ]);
+    // A code to type is an ask no ferret raised: the ask is the line, its small agenda is not a second one.
+    const typed = [
+      row(3, { title: 'Type the code', from: undefined, type: 'input', raiser: 'vault', about: { kind: 'machine' } }),
+      small(4, { title: 'Type the code', raiser: 'vault' }),
+    ];
+    expect(homeNeedLines(typed, name).map(line => line.key)).toEqual(['machine:A3']);
+  });
+
+  it('is still said after the notice was put away while the code waits, by its small agenda', () => {
+    expect(homeNeedLines([small(2)], name).map(line => [line.key, line.title])).toEqual([
+      ['machine:A2', 'GitHub sign-in'],
+    ]);
+    // Another sign-in under the same words explains only its own agenda.
+    const two = homeNeedLines([signIn(1, { title: 'GitHub sign-in' }), small(2), small(3)], name);
+    expect(two).toHaveLength(2);
+    // A request that is no line here (a ferret's plain notice) explains nothing either, nor does one that ended.
+    const plain = [signIn(1, { title: 'GitHub sign-in', raiser: 'board' }), small(2, { raiser: 'board' })];
+    expect(homeNeedLines(plain, name).map(line => line.key)).toEqual(['machine:A2']);
+    expect(homeNeedLines([signIn(1, { title: 'GitHub sign-in', state: 'dismissed' }), small(2)], name)).toHaveLength(1);
   });
 
   it('is said once when no ferret raised it, and a plain notice of a ferret still is not a line', () => {

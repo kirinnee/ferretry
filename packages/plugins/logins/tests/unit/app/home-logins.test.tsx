@@ -275,10 +275,10 @@ describe('Signed out (home.needs)', () => {
   });
 
   it('asks for the key of a login that is a key, with Add key and no Sign in', async () => {
-    const client = scripted({ 'GET /v1/logins': loginList(keyless('GLM'), used('ok', 5)) }) as never;
+    const client = scripted({ 'GET /v1/logins': loginList(keyless('glm'), used('ok', 5)) }) as never;
     const view = await mount(withBoard(client, new HomeLogins(client, env, undefined)));
     await settle();
-    expect(view.container.textContent).toContain('GLM needs a key');
+    expect(view.container.textContent).toContain('glm needs a key');
     expect(view.container.querySelector('.fy-need button')?.textContent).toBe('Add key');
     expect(view.container.textContent).not.toContain('signed out');
     expect(view.container.querySelector('[data-count]')?.textContent).toBe('1|done|');

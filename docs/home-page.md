@@ -85,6 +85,9 @@ nothing to draw and more pages behind it is not an all-clear: the panel walks on
 draws its own line (its `signed-out` panel placed and allowed here), and kept where it cannot. Its reminders (a token or a subscription
 about to end) always stay: nobody else says them.
 
+A code to type or a sign-in to approve is raised with a small agenda beside it, under the same title. The request is the line; its agenda
+is a line only when the request itself is no longer open (the notice was put away while the code still waits).
+
 Warden's open notices about ONE ferret (a trust prompt, a ferret left dead at the revive cap) are Warden's own lines, with Agenda on or
 off: its status carries the newest 20 (`ferretNotices`), a flag or not, because a flag that is queued or left alone is not drawn. "Dismiss"
 closes one. A ferret has one line of Warden's, never two. It is headed by the title the ferret list shows, with Warden's sentence and the
@@ -94,7 +97,8 @@ With Agenda off, a GitHub account that GitHub no longer accepts is Git accounts'
 and Git accounts reads nothing. A phone approval or a sign-in code that waits is a line both ways: Agenda's when it is on, one of the
 Requests modal when it is off.
 
-Known limit with Agenda off: a notice nobody above draws (a token or a subscription about to end, a budget told once) is not on this page.
+Known limit with Agenda off: a notice nobody above draws (a token or a subscription about to end, a budget told once) is not on this
+page. So after a spend limit resets, nothing here says that the ferrets it stopped stay stopped until someone resumes them.
 
 With Agenda off, Accounts' phone approvals and device codes are read from its own routes (`without-agenda.tsx`): both are notices, which
 the machine's count of what waits leaves out, and both run out within minutes.
