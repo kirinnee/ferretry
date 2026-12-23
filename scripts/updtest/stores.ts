@@ -81,6 +81,16 @@ if (args[0] === '--compare') {
   const A = new Map(read(args[1] ?? '').map(r => [r.store, r]));
   const B = new Map(read(args[2] ?? '').map(r => [r.store, r]));
   console.log('store | kind | before | after | verdict');
+  const tally = { same: 0, changed: 0, added: 0, gone: 0 };
+  for (const key of [...new Set([...A.keys(), ...B.keys()])].sort()) {
+    const x = A.get(key);
+    const y = B.get(key);
+    if (x === undefined) tally.added += 1;
+    else if (y === undefined) tally.gone += 1;
+    else if (x.format === y.format && x.meta === y.meta) tally.same += 1;
+    else tally.changed += 1;
+  }
+  console.log(`TOTAL ${A.size} stores before, ${B.size} after: ${tally.same} same format/schema, ${tally.changed} CHANGED, ${tally.added} new, ${tally.gone} gone`);
   for (const key of [...new Set([...A.keys(), ...B.keys()])].sort()) {
     const a = A.get(key);
     const b = B.get(key);

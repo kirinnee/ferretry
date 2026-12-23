@@ -10,6 +10,7 @@ export UT_TREES=${UT_TREES:-/home/kirin/updtest}
 export UT_ROOT=$UT_TREES/runs/$NAME UT_FAKE_FROM=$NEW
 [ -e "$UT_ROOT" ] && { echo "run folder exists: $UT_ROOT (pick another name)"; exit 2; }
 mkdir -p "$UT_ROOT"
+exec > >(tee "$UT_ROOT/report.txt") 2>&1   # the whole report is also kept in the run folder
 T0=$(date +%s)
 ut() { (cd "$UT_TREES/wt-$NEW" && direnv exec . bun "$HERE/ut.ts" "$@") 2>&1 | grep -av '^.\[0mdirenv\|^direnv' | cut -c1-420; }
 dev() { (cd "$UT_TREES/wt-$NEW" && direnv exec . bun "$HERE/device.ts" "$@") 2>&1 | grep -av 'direnv' | cut -c1-300; }
