@@ -224,7 +224,7 @@ export default implementDaemon(manifest, {
       ferrets: async sinceMs => await sessions.metered(sinceMs),
       read: async ferrets => await readSpendCells(ferrets),
       history: async ferret => await sessions.history(ferret),
-      archived: sinceMs => sessions.archived(sinceMs),
+      archived: () => [], // MUTATION: archive not wired
     });
     let published: Readonly<Record<string, Pause>> = {};
     let pauseRecordDamaged = false;
