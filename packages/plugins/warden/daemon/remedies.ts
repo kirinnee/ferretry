@@ -345,13 +345,19 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
         await authorize(ferret);
         asked = true;
         const unsent = await resumeOrThrow(ferret, message, 'revive', origin);
-        return unsent === undefined ? { ok: true } : { ok: true, caveat: `It could not be told why: ${unsent}.` };
+        return unsent === undefined
+          ? { ok: true }
+          : { ok: true, caveat: `It could not be told why: ${unsent}.`, doubt: 'not_told' as const };
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
         // The internet was down: nothing was asked of Ferrets, so nothing is counted as a revive and nothing is marked used.
         if (error instanceof OfflineRefusedError) return { ok: false, reason, offline: true };
         if (asked && !(error instanceof ResumeRefused) && !nothingStarted(error))
-          return { ok: true, caveat: `Whether it started is not known (${reason}), so this counts as a revive.` };
+          return {
+            ok: true,
+            caveat: `Whether it started is not known (${reason}), so this counts as a revive.`,
+            doubt: 'start_unknown' as const,
+          };
         return { ok: false, reason };
       }
     },
