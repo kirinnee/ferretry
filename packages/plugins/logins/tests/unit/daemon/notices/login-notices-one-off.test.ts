@@ -9,6 +9,10 @@ import { StubAsksV2Store, withOneOff } from '@ferretry/core-asks/contract/v2/tes
 import type { Instant } from '@ferretry/std';
 import type { NoticesState } from '../../../../contract/index.ts';
 import { type LoginNoticeRow, LoginNotices, endedEntry } from '../../../../daemon/lib/notices/index.ts';
+import type { LoginNotices as NoticesService } from '../../../../daemon/lib/notices/service.ts';
+
+/** The raiser these tests run through the checker (`StubAsksV2` checks every daemon raise). */
+export type Raiser = NoticesService;
 
 const T0 = Date.parse('2026-12-08T17:14:00.000Z');
 const iso = (ms: number): Instant => new Date(ms).toISOString() as Instant;
@@ -234,6 +238,21 @@ describe('a login label cut for the title never splits a character or a word', (
       expect(shown?.title.isWellFormed()).toBe(true);
       expect(w.made[0]?.title.isWellFormed()).toBe(true);
       expect(await w.open(oneOffKey(key))).toBeDefined();
+      // The one-off's own details hold the whole label too (StubAsksV2 has checked every word of the raise by now).
+      expect(w.made[0]?.context).toContain(`Sign-in: ${label}`);
     });
   }
+
+  it('says the notice of a very long label and of a login with no label within the rules (the checker runs on every raise)', async () => {
+    const w = world();
+    const longest = 'Work Claude on the shared team subscription for the night builds '.repeat(8).trim();
+    w.set([
+      { ...dead(3, 'claude-4'), label: longest },
+      { ...dead(1, 'x'.repeat(60)) },
+    ]);
+    await w.notices.reconcile();
+    expect(w.warnings).toEqual([]);
+    expect(await w.open(endedEntry('claude-4', 3))).toBeDefined();
+    expect(w.made[0]?.context).toContain(longest);
+  });
 });

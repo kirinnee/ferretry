@@ -232,7 +232,7 @@ export class CopyAccountSaves {
       kind: 'permission',
       ferretDoes: 'asks to save a copy',
       // The account a copy lands on is the one thing the owner must be sure of: whole in the first detail, cut at a word here.
-      why: `Save the copied text as ${field} on ${clipAtWord(place, 70)}? Nothing is saved until you tap Save.`,
+      why: `Save the copied text as ${clipAtWord(field, 40)} on ${clipAtWord(place, 70)}? Nothing is saved until you tap Save.`,
       context: [
         `Account: ${place}`,
         `Field: ${field}`,

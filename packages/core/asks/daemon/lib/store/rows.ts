@@ -59,7 +59,14 @@ export const idText = (id: number): AskId => `A${id}` as AskId;
 export const idNumber = (id: string): number => Number(id.slice(1));
 
 /** What the summary column holds: the first words of `why`, one line, cut at a word and then ending in `…`. */
-export const summaryOf = (why: string): string => clipAtWord(why, NOTICE_LINE_LENGTH);
+export const summaryOf = (why: string): string => {
+  const [first = '', ...rest] = why.trim().split(/\r?\n/u);
+  // Several lines whose first one is a whole sentence: that sentence alone is the summary, never the points under it.
+  const sentence = first.trim();
+  return rest.some(line => line.trim() !== '') && /[.!?]$/u.test(sentence)
+    ? clipAtWord(sentence, NOTICE_LINE_LENGTH)
+    : clipAtWord(why, NOTICE_LINE_LENGTH);
+};
 
 const aboutOf = (kind: AskAbout['kind'], ref: string | null): AskAbout =>
   (kind === 'machine' ? { kind } : { kind, ref: ref ?? '' }) as AskAbout;

@@ -1,3 +1,4 @@
+import { AGENDA_PUSH_BODY_LENGTH, clipAtWord } from '@ferretry/core-asks/contract/v2';
 import type { OwnerValueTarget } from '@ferretry/core-gate/contract';
 import { auditShortId } from '@ferretry/core-gate/contract';
 import type { AccessApi } from '../../../contract/index.ts';
@@ -11,10 +12,12 @@ export async function ownerValueAlert(
   const named = (await access.devices()).find(each => each.id === device);
   const who = named?.name ?? `A device without a name (${auditShortId(device)})`;
   if (target.kind === 'export') {
+    const shown = target.accounts.slice(0, 3).map(account => clipAtWord(account, 30));
+    const more = target.accounts.length > shown.length ? ' and other selected accounts' : '';
     await access.buzz({
       tag: 'owner-export',
       title: 'Accounts were exported',
-      body: `${who} exported ${target.accounts.slice(0, 3).join(', ')}${target.accounts.length > 3 ? ' and other selected accounts' : ''}`,
+      body: clipAtWord(`${clipAtWord(who, 40)} exported ${shown.join(', ')}${more}`, AGENDA_PUSH_BODY_LENGTH),
       url: '/',
       exceptDevice: device,
     });
@@ -27,7 +30,7 @@ export async function ownerValueAlert(
   await access.buzz({
     tag: 'owner-reveal',
     title: 'A value was revealed',
-    body: `${who} revealed ${field}`,
+    body: clipAtWord(`${clipAtWord(who, 40)} revealed ${field}`, AGENDA_PUSH_BODY_LENGTH),
     url: '/',
     exceptDevice: device,
   });
