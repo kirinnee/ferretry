@@ -69,7 +69,7 @@ export interface RealSessionLayer {
   readonly daemonId: string;
   /** Pairs a device with the mode, then runs hs1 → hs2 and a signed `auth` record over `link`, as a browser would. */
   proveDevice(link: CarrierLink, sessionId: SessionId): Promise<void>;
-  /** An `auth` record this daemon must refuse: signed with a key that is not the device's, or naming a device it no longer knows. */
+  /** An `auth` record this daemon must refuse: signed with a key that is not the device's, or naming a device it never knew. */
   failDevice(link: CarrierLink, sessionId: SessionId, how: 'wrong-key' | 'unknown-device'): Promise<void>;
   /** The same as {@link proveDevice} for a member: a signed `member` record, which a carrier cannot tell from a device's. */
   proveMember(link: CarrierLink, sessionId: SessionId): Promise<void>;

@@ -90,7 +90,12 @@ async function rig() {
     if (how === 'device') await fx.proveDevice(socket.link(), socket.sessionId);
     else if (how === 'member') await fx.proveMember(socket.link(), socket.sessionId);
     else if (how === 'guest') await fx.claimGuest(socket.link(), socket.sessionId);
-    else if (how !== 'silent') await fx.failDevice(socket.link(), socket.sessionId, how);
+    else if (how !== 'silent') {
+      await fx.failDevice(socket.link(), socket.sessionId, how);
+      // The refusal is sealed with real crypto before the socket is closed: wait for the close, not for a number of turns.
+      for (let turn = 0; turn < 2_000 && socket.closed === undefined; turn += 1)
+        await new Promise(resolve => setTimeout(resolve, 5));
+    }
     const closed = socket.closed;
     socket.handler?.close();
     return closed;
