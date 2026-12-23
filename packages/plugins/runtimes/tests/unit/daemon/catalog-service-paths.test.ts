@@ -418,7 +418,7 @@ describe('staging a change', () => {
     const movedAside = `ids.json is missing; an original sits beside it (mv .fy-fleet-backup-x ids.json)`;
     const { service } = world({
       overrides: {
-        modelCatalogs: sources,
+        modelCatalogs: async () => ({ catalogs: {}, presets: [] }),
         ids: async () => {
           throw new RuntimeIdsMovedAsideError(movedAside);
         },
