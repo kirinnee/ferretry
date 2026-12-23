@@ -23,7 +23,7 @@
  */
 import { instantFromEpochMs } from '@ferretry/std';
 import type { AuthorizedOutcome, CredentialPlacement, OutboundHttpRequest } from '@ferretry/core-vault/contract';
-import { QUOTA_NO_NUMBERS_NOTES } from '@ferretry/plugin-logins/contract';
+import { QUOTA_KEY_REFUSED_NOTE, QUOTA_NO_NUMBERS_NOTES } from '@ferretry/plugin-logins/contract';
 import type { ProviderQuotaReading, ProviderQuotaSpend, QuotaFile } from '../../../../contract/index.ts';
 import type { ParsedProviderQuota, ProviderQuotaParse } from './parse.ts';
 import { hasQuotaEndpoint, type ProviderQuotaLogin, planProviderQuota } from './plan.ts';
@@ -86,7 +86,7 @@ interface CacheEntry {
 /** The fixed sentence for each way an endpoint read can fail to produce a quota. */
 export const PROVIDER_QUOTA_NOTES = {
   ...QUOTA_NO_NUMBERS_NOTES,
-  rejected: 'The provider refused this login’s key, so its quota could not be read.',
+  rejected: QUOTA_KEY_REFUSED_NOTE,
   missing: 'A secret this login needs is not in the secret store, so its quota could not be read.',
   unanswered: 'The provider’s quota endpoint did not answer, so its quota could not be read.',
   unreadable: 'The provider answered its quota endpoint with something Ferretry cannot read.',
@@ -175,6 +175,15 @@ export class ProviderQuotaService {
    */
   async watch(): Promise<void> {
     await this.#watch(undefined, PROVIDER_QUOTA_MIN_INTERVAL_MS);
+  }
+
+  /** A secret changed: a reading that failed for want of a good key is due now, not after its wait. */
+  secretsChanged(): void {
+    for (const [id, entry] of this.#cache) {
+      const { note } = entry.reading;
+      if (note === PROVIDER_QUOTA_NOTES.rejected || note === PROVIDER_QUOTA_NOTES.missing)
+        this.#cache.set(id, { ...entry, attemptedAt: 0, failures: 0, retryMs: 0 });
+    }
   }
 
   /** One login due in Usage's steady-read job; the shared cache and in-flight read still apply. */

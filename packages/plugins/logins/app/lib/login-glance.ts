@@ -14,7 +14,7 @@
  */
 
 import { harnessWords } from '../../contract/harness-words.ts';
-import type { LoginView } from '../../contract/index.ts';
+import { keyRefused, type LoginView } from '../../contract/index.ts';
 import { quotaMoneyText, quotaResetsIn } from './quota-text.ts';
 
 /** What the usage of one login measured. Every field is present only when something measured it. */
@@ -90,6 +90,12 @@ export function loginGlance(login: LoginView, now: number): Glance {
       text: 'needs a key',
       tone: 'err',
       detail: 'Add its key: Settings › Logins says which one. No usage is reported until then.',
+    };
+  if (keyRefused(login))
+    return {
+      text: 'key refused',
+      tone: 'err',
+      detail: 'The provider refused its key. Change it under Settings › Logins.',
     };
   if (word === 'needs_sign_in')
     return {

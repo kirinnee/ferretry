@@ -6,6 +6,7 @@ import {
   FerretsPort,
   StartDecide,
 } from '@ferretry/core-ferrets/contract';
+import { SecretsChanged } from '@ferretry/core-vault/contract';
 import { definePlugin, panel, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { audit, cap } from '@ferretry/core-gate/contract';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
@@ -357,7 +358,8 @@ export default definePlugin({
     publishes: [LoginPaused, LoginResumed, InsightsChanged, BudgetReached],
     // A login added, removed, signed in or out, or switched: the feed's next read probes again rather than serving the old accounts (J-0028).
     // `ferrets.changed`: a ferret that stopped is owed an index pass within the settle time, whatever it was doing when it stopped.
-    subscribes: [LoginChanged, FerretsChanged],
+    // `vault.secrets-changed`: a login's key may be a new one, so a refusal of the old one is asked again at once.
+    subscribes: [LoginChanged, FerretsChanged, SecretsChanged],
   },
 
   // `ferrets.compaction-history` is the one taker: Usage keeps how long compactions take (F-0130) and fills the hook.

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import type { LoginEnvironment } from '../../../contract/index.ts';
+import { type LoginEnvironment, QUOTA_KEY_REFUSED_NOTE } from '../../../contract/index.ts';
 import { SignInsTab } from '../../../app/features/sign-ins-tab.tsx';
 import { login, loginList } from '../cli/fakes.ts';
 import { interact, mount, must } from '../support/dom.ts';
@@ -48,6 +48,28 @@ const glm = (missing: string[], preset = true) =>
         }),
   });
 
+/** The key is stored, and what its provider answered when its usage was asked. */
+const answered = (note: string) => {
+  const base = glm([]);
+  return {
+    ...base,
+    status: { ...base.status, word: 'ready' as const, label: 'Ready' },
+    usage: {
+      fiveHour: {},
+      weekly: {},
+      provider: {
+        source: 'zai-coding-plan' as const,
+        via: 'unknown' as const,
+        windows: [],
+        exhausted: false,
+        unverified: false,
+        note,
+        at: '2026-10-13T07:59:00.000Z' as never,
+      },
+    },
+  };
+};
+
 const until = async (shown: () => boolean, what: string): Promise<void> => {
   for (let elapsed = 0; elapsed < 2_000 && !shown(); elapsed += 10)
     await interact(() => new Promise(resolve => setTimeout(resolve, 10)));
@@ -71,6 +93,60 @@ const posts = (calls: Call[]) => calls.filter(call => call.route === FILE);
 
 beforeEach(() => window.history.pushState({}, '', '/'));
 afterEach(() => window.history.pushState({}, '', '/'));
+
+describe('a login whose key the provider refused', () => {
+  it('says Key refused, takes a new key in its place at once, and is ready after', async () => {
+    const calls: Call[] = [];
+    let list = loginList(answered(QUOTA_KEY_REFUSED_NOTE));
+    const { view, c, paste, button, save } = await page(
+      {
+        [LIST]: () => list,
+        [FILE]: () => {
+          list = loginList(answered('A local model has no quota and no bill.'));
+          return {};
+        },
+      },
+      calls,
+    );
+    const status = () => c.querySelector('[data-login-status]')?.textContent ?? '';
+    expect(status()).toContain('Key refused');
+    expect(status()).toContain('The provider refused the key stored here. Paste a new one.');
+    expect(status()).toContain('New GLM / Z.ai key');
+    await paste(KEY);
+    await until(() => !button().disabled, 'Save key, ready');
+    await save();
+    await until(() => c.querySelector('[data-login-key-saved]') !== null, 'the answer');
+    await until(() => c.querySelector('[data-login-missing-key]') === null, 'the box, gone');
+
+    expect(posts(calls).map(call => call.body)).toEqual([{ name: 'GLM_WORK', value: KEY }]);
+    expect(status()).toContain('Ready');
+    expect(status()).not.toContain('Key refused');
+    await view.unmount();
+  });
+
+  it('stands on the list with Change key, which opens the box', async () => {
+    const view = await mount(
+      <SignInsTab client={scripted({ [LIST]: loginList(answered(QUOTA_KEY_REFUSED_NOTE)) })} now={() => NOW} />,
+    );
+    const c = view.container;
+    await until(() => c.querySelector('[data-login-row="glm-env"]') !== null, 'the row');
+    expect(c.querySelector('[data-login-row="glm-env"]')?.textContent).toContain('Key refused');
+    const change = must(c.querySelector<HTMLButtonElement>('[data-login-card-add-key="glm-env"]'), 'Change key');
+    expect(change.textContent).toBe('Change key');
+    await interact(() => change.click());
+    expect(c.querySelector('[data-login-missing-key="GLM_WORK"]')).not.toBeNull();
+    await view.unmount();
+  });
+
+  it('stays Ready when the provider only did not answer', async () => {
+    const { view, c } = await page({
+      [LIST]: loginList(answered('The provider’s quota endpoint did not answer, so its quota could not be read.')),
+    });
+    expect(c.querySelector('[data-login-status]')?.textContent).toContain('Ready');
+    expect(c.querySelector('[data-login-missing-key]')).toBeNull();
+    await view.unmount();
+  });
+});
 
 describe('a login whose key is missing', () => {
   it('asks for the key by the name the login uses, files it in the Vault alone, and is ready after', async () => {

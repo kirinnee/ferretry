@@ -14,7 +14,15 @@
 
 import type { HarnessKey } from '@ferretry/core-ferrets/contract';
 import { harnessCommandWord, harnessName, harnessWords, supportedHarnessKeys } from '../../contract/harness-words.ts';
-import { chipNames, type LoginList, type LoginUsageWindow, type LoginView } from '../../contract/index.ts';
+import {
+  chipNames,
+  keyRefused,
+  type LoginEnvironment,
+  type LoginList,
+  type LoginStatusWord,
+  type LoginUsageWindow,
+  type LoginView,
+} from '../../contract/index.ts';
 import { timeUntil } from './harness-login-model.ts';
 
 export type HarnessKind = HarnessKey;
@@ -101,11 +109,23 @@ export const terminalBadge = (login: LoginView): string | null =>
 export const slotBadge = (login: LoginView): string | null =>
   login.clonedFrom === undefined ? null : `Copied slot from ${login.clonedFrom}`;
 
+/** The mark and word a login is drawn with: its status, or "Key refused" when its provider said no to the stored key. */
+export const shownStatus = (login: LoginView): { readonly word: LoginStatusWord; readonly label: string } =>
+  keyRefused(login)
+    ? { word: 'needs_sign_in', label: 'Key refused' }
+    : { word: login.status.word, label: login.status.label };
+
+/** The secrets a login's key is made of, by name, each once. */
+export const keyNames = (environment: LoginEnvironment): readonly string[] => [
+  ...new Set(environment.variables.flatMap(variable => (variable.kind === 'secret' ? variable.secrets : []))),
+];
+
 /** The sentence under the status on a login's page. */
 export const loginExplanation = (login: LoginView): string => {
   const missing = login.environment?.missingSecrets.length ?? 0;
   if (missing > 0)
     return missing === 1 ? 'Its key is not on this machine yet.' : 'Its keys are not on this machine yet.';
+  if (keyRefused(login)) return 'The provider refused the key stored here. Paste a new one.';
   if (login.status.word === 'needs_sign_in' && login.clonedFrom !== undefined)
     return `Empty slot. It was copied from ${login.clonedFrom} without the login itself. Sign in once and every runtime that uses it can launch.`;
   return login.status.explanation;
@@ -163,7 +183,8 @@ export interface LoginGroup {
 }
 
 /** A login waiting for the person: signed out, and not one they switched off themselves. */
-const waits = (login: LoginView): boolean => login.status.word === 'needs_sign_in' && login.disabled === undefined;
+const waits = (login: LoginView): boolean =>
+  (login.status.word === 'needs_sign_in' || keyRefused(login)) && login.disabled === undefined;
 
 /** A login that is a key: what it waits for is the key, there is nothing to sign in to. */
 const isKey = (login: LoginView): boolean => login.store === 'environment';

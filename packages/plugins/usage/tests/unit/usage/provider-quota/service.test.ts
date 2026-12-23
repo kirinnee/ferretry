@@ -302,6 +302,43 @@ describe('ProviderQuotaService — in which order', () => {
     should(service.peek('glm')).containDeep({ via: 'unknown', note: PROVIDER_QUOTA_NOTES.rejected });
   });
 
+  it('should ask again at once when a secret changed after the provider refused the key', async () => {
+    // Arrange
+    let outcome: AuthorizedOutcome = { kind: 'status', status: 401 };
+    const { service } = harness([GLM], new ScriptedAuthorizer(() => outcome));
+    await service.watch();
+    outcome = { kind: 'completion', payload: ZAI_QUOTA };
+    await service.watch();
+    should(service.peek('glm')?.note).equal(PROVIDER_QUOTA_NOTES.rejected);
+
+    // Act
+    service.secretsChanged();
+    await service.watch();
+
+    // Assert
+    should(service.peek('glm')?.via).equal('endpoint');
+  });
+
+  it('should not ask again early for a changed secret when nothing was refused', async () => {
+    // Arrange
+    let asked = 0;
+    const { service } = harness(
+      [GLM],
+      new ScriptedAuthorizer(() => {
+        asked += 1;
+        return { kind: 'status', status: 503 };
+      }),
+    );
+    await service.watch();
+
+    // Act
+    service.secretsChanged();
+    await service.watch();
+
+    // Assert
+    should(asked).equal(1);
+  });
+
   it('should treat an authorizer that throws as a provider that did not answer', async () => {
     // Arrange
     const { service } = harness(

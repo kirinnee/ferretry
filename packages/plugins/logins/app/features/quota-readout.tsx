@@ -14,6 +14,7 @@ import { AccountStatus } from '../components/account-status.tsx';
 import type { LoginsClient } from '../lib/client.ts';
 import { attentionRank, chipNames, fitCount, type GlanceTone, loginGlance } from '../lib/login-glance.ts';
 import { readLogins } from '../lib/logins-api.ts';
+import { shownStatus } from '../lib/logins-view.ts';
 import { cn } from '../ui.ts';
 
 /** The gap between chips, in px: the same number logins.css draws. */
@@ -42,7 +43,7 @@ const entriesOf = (logins: readonly LoginView[], now: number): readonly Entry[] 
 };
 
 /** A login that needs the person to sign it in: its chip leads to that machine's Settings › Logins (a title tooltip never shows on a phone). */
-const needsSignIn = (entry: Entry): boolean => entry.login.status.word === 'needs_sign_in';
+const needsSignIn = (entry: Entry): boolean => shownStatus(entry.login).word === 'needs_sign_in';
 
 function Chip({
   entry,
@@ -57,7 +58,7 @@ function Chip({
   const to = needsSignIn(entry) && daemon !== undefined ? daemonSettingsHref(daemon, 'logins', 'logins') : undefined;
   const body = (
     <>
-      <AccountStatus word={entry.login.status.word} label={entry.login.status.label} />
+      <AccountStatus {...shownStatus(entry.login)} />
       <span className="fy-login-chip__name">{entry.name}</span>
       <span className="fy-login-chip__text">{entry.text}</span>
     </>
