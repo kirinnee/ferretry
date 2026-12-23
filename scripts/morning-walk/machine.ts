@@ -283,7 +283,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           await rig.sayAs(
             m,
             lead,
-            `RUN: fy new --runtime claude-default --name "${name}" "Help the lead. Say hello when asked."`,
+            `RUN: fy new --runtime claude-default --cwd ${m.project} --name "${name}" "Help the lead. Say hello when asked."`,
           );
           const got = await rig.waitFor(
             `${name} in the list`,

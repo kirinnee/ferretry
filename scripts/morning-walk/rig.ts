@@ -64,6 +64,8 @@ export interface Machine {
   daemonId: string;
   child: ChildProcess;
   readonly logFile: string;
+  /** A real git project folder the ferrets work in (a ferret never starts in a temporary folder). */
+  readonly project: string;
   /** Environment of the daemon, kept for a restart. */
   readonly env: Record<string, string>;
 }
@@ -498,8 +500,6 @@ export async function startRig(options: RigOptions): Promise<Rig> {
       'logins/walk.yaml',
       'harness: claude-code\nstore: environment\nenv:\n  ANTHROPIC_AUTH_TOKEN: ${secret:WALK_STANDIN_TOKEN}\n',
     );
-    put('profiles/plain.yaml', 'contents: []\n');
-    put('runtimes/claude-default.yaml', 'login: walk\nprofile: plain\n');
     put('runtimes.yaml', 'defaultRuntime: claude-default\nautoResume: false\n');
     for (const [path, text] of Object.entries(extra)) put(path, text);
   };
@@ -510,12 +510,39 @@ export async function startRig(options: RigOptions): Promise<Rig> {
     SENSITIVE.push(secret);
     const stored = await api(machine, 'POST', '/v1/secrets', { name: 'WALK_STANDIN_TOKEN', value: secret });
     if (stored.status >= 300) throw new Error(`storing the stand-in secret answered ${stored.status}`);
-    const status = await api(machine, 'GET', '/v1/config/status');
-    const pending = (JSON.parse(status.text) as { pending?: { path: string; etag: string }[] }).pending ?? [];
-    for (const held of pending) {
-      const confirmed = await api(machine, 'POST', '/v1/config/confirm', { path: held.path, etag: held.etag });
-      log(`confirm held ${held.path}: ${confirmed.status}`);
+    const confirmPending = async (): Promise<void> => {
+      const status = await api(machine, 'GET', '/v1/config/status');
+      const pending = (JSON.parse(status.text) as { pending?: { path: string; etag: string }[] }).pending ?? [];
+      for (const held of pending) {
+        const confirmed = await api(machine, 'POST', '/v1/config/confirm', { path: held.path, etag: held.etag });
+        log(`confirm held ${held.path}: ${confirmed.status}`);
+      }
+    };
+    await confirmPending();
+    // A runtime that can start needs a profile with at least one layer ("This profile has no layers yet" otherwise): the normal verbs,
+    // the way a person does it (the same recipe as scripts/updtest/ut.ts, tree/23/update-test).
+    const cur = await api(machine, 'GET', '/v1/config/file?path=instructions/walk-main.yaml');
+    const etag = (() => {
+      try {
+        return (JSON.parse(cur.text) as { etag?: string }).etag ?? '';
+      } catch {
+        return '';
+      }
+    })();
+    const wrote = await api(machine, 'PUT', '/v1/config/file', {
+      path: 'instructions/walk-main.yaml',
+      text: 'text: |\n  Morning-walk instructions. Be brief.\n',
+      etag,
+    });
+    log(`instructions write: ${wrote.status}`);
+    for (const args of [
+      ['profile', 'build', 'walk-plain', '--layer', 'instructions/walk-main', '--yes'],
+      ['runtime', 'add', 'claude-default', '--login', 'walk', '--profile', 'walk-plain', '--yes'],
+    ]) {
+      const done = await fy(machine, args);
+      log(`fy ${args.slice(0, 2).join(' ')}: exit ${done.code} ${flat(done.out + done.err).slice(0, 260)}`);
     }
+    await confirmPending();
     // the confirm starts a fleet apply: wait until the runtime is listed (never restart before then)
     const listed = await rig.waitFor(
       'the runtime claude-default to be listed',
@@ -578,6 +605,7 @@ export async function startRig(options: RigOptions): Promise<Rig> {
         daemonId: '',
         child: undefined as never,
         logFile: join(parent, 'daemon-stdio.log'),
+        project: join(parent, 'project'),
         env,
       };
       writeFileSync(machine.logFile, '');
@@ -597,6 +625,17 @@ export async function startRig(options: RigOptions): Promise<Rig> {
       await configureHarness(machine);
       // plugins are read at boot: the confirmed plugins.yaml (work: on = Board and Agenda) counts after one clean restart
       await rig.restartMachine(machine);
+      // a project: a git folder, added through the normal verb (the way a person does it)
+      mkdirSync(machine.project, { recursive: true });
+      writeFileSync(join(machine.project, 'README.md'), '# Walk project\n\nMade up for the morning walk.\n');
+      for (const args of [
+        ['init', '-q'],
+        ['add', '.'],
+        ['-c', 'user.name=Walk', '-c', 'user.email=walk@example.test', 'commit', '-q', '-m', 'first'],
+      ])
+        spawnSync('git', args, { cwd: machine.project, stdio: 'ignore' });
+      const added = await fy(machine, ['project', 'add', machine.project, '--name', 'Walk Project']);
+      log(`project add: exit ${added.code} ${flat(added.out + added.err).slice(0, 200)}`);
       front(machine);
       machines.push(machine);
       log(
@@ -719,7 +758,7 @@ export async function startRig(options: RigOptions): Promise<Rig> {
     },
 
     async startFerret(machine, o) {
-      const args = ['new', '--runtime', 'claude-default', '--name', o.name, o.brief];
+      const args = ['new', '--runtime', 'claude-default', '--cwd', machine.project, '--name', o.name, o.brief];
       const r = await fy(machine, args, o.sessionToken === undefined ? undefined : { sessionToken: o.sessionToken });
       log(`fy new "${o.name}": exit ${r.code} ${flat(r.out).slice(0, 160)} ${flat(r.err).slice(0, 160)}`);
       if (r.code !== 0) throw new Error(`fy new failed: ${flat(r.out + r.err).slice(0, 300)}`);
