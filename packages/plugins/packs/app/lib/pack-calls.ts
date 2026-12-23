@@ -8,14 +8,16 @@
  * "Sent to".
  *
  * WHAT IS READ. The command's own words (the runtime, model, effort and brief it asked for) and the CLI's
- * answer: the `--json` payload when the command asked for one (`PackNewOutcomeSchema`,
- * `PackRecommendationSchema`), else the human lines the CLI half's `cli/lib/render.ts` prints.
+ * answer: the `--json` payload when the command asked for one (a started ferret's own summary,
+ * `PackRecommendationSchema`; `PackNewOutcomeSchema` for an older conversation), else the lines printed — for
+ * a start, the ferret's headline from `@ferretry/core-ferrets/contract`, which owns that line and its reader.
  *
  * DEGRADE DIRECTION. A command that is not one of these stays an ordinary tool call. One that is, but
  * whose answer this reader cannot make out, is still a task — it says what was ASKED and that the answer
  * was not recognised, never an outcome it did not see; "Show command" has the raw output.
  */
 
+import { type FerretSummary, FerretSummarySchema, readFerretHeadline } from '@ferretry/core-ferrets/contract';
 import {
   type PackAttempt,
   type PackNewOutcome,
@@ -43,11 +45,12 @@ export type PackStartOutcome =
       readonly id: string;
       /** Its name, when it has one. */
       readonly name?: string;
-      readonly runtime: string;
+      /** Its runtime; absent when only an id was printed (a `| tail -1`). */
+      readonly runtime?: string;
       readonly model?: string;
       readonly effort?: string;
-      /** Who picked the model, in the CLI's words: `you`, `the routing prompt` or `jev`. */
-      readonly decidedBy: string;
+      /** Who picked the model (`you`, `the routing prompt` or `jev`); only an older conversation says. */
+      readonly decidedBy?: string;
       readonly note?: string;
       readonly attempts: readonly PackTry[];
     }
@@ -286,78 +289,70 @@ const fromOutcome = (outcome: PackNewOutcome): PackStartOutcome => {
   };
 };
 
-/** `  started <runtime> [<model>] [(probe OK 640 ms|probe OK, cached|probe OK)][, harness ready in 1.2 s|, harness not ready after 31.4 s]` */
-const STARTED_TRY =
-  /^ {2}started (\S+)(?: ([^\s(]\S*))?(?: \(probe ([^)]*)\))?(?:, harness (?:ready in|not ready after) \d+(?:\.\d+)? s)?$/u;
-/** `  refused <runtime> [<model>] [(probe failed 3436 ms|probe failed, shared)] — <code>: <message>` */
-const REFUSED_TRY = /^ {2}refused (\S+)(?: ([^\s(]\S*))?(?: \(probe ([^)]*)\))? — ([a-z_]+): ?(.*)$/u;
-/** `Started <name> (<id>) on <runtime>, <model> — decided by <you|the routing prompt|jev>.` */
-const STARTED = /^Started (.+?) on (\S+?)(?:, (\S+))? — decided by (.+)\.$/u;
+/** `  model <model>[ (effort <effort>[, fast])]`: the line `fy new` prints under the headline (display.ts `detailLines`). */
+const MODEL_LINE = /^ {2}model (\S+)(?: \((.*)\))?$/u;
+/** `queued <name> (<id>): <condition>.`, the note a start in line prints. */
+const QUEUED = /^queued (.+?) \(([A-Za-z0-9][A-Za-z0-9_-]*)\): /u;
+/** `note: <id> is still starting — watch it with …`, the note a start that outran its request prints. */
+const STILL_STARTING = /^note: ([A-Za-z0-9][A-Za-z0-9_-]*) is still starting /u;
+/** A line of the queued note that names the id for sure: `<client> wait <id>   returns its result once it has run`, or `… stop <id>   cancels it; nothing has started`. */
+const QUEUED_HINT =
+  /^ {2}\S+ (?:wait|stop) ([A-Za-z0-9][A-Za-z0-9_-]*) {3}(?:returns its result once it has run|cancels it; nothing has started)$/u;
 
-/** The milliseconds a probe took or `cached`; nothing when the line gave neither ("probe OK", "failed, shared"). */
-const probeOf = (words: string | undefined): PackTry['probe'] => {
-  const ms = /(\d+) ?ms/u.exec(words ?? '')?.[1];
-  if (ms !== undefined) return Number(ms);
-  return /cached/u.test(words ?? '') ? 'cached' : undefined;
-};
-/** `[fy new: ]refused (<code>): <message>` */
-const REFUSED = /^(?:\S+ new: )?refused \(([a-z_]+)\): (.*)$/u;
-
-const tryOf = (line: string): PackTry | undefined => {
-  const started = STARTED_TRY.exec(line);
-  const refused = started === null ? REFUSED_TRY.exec(line) : null;
-  const match = started ?? refused;
-  if (match === null) return undefined;
-  const [, runtime, model, probeWords] = match;
-  const probe = probeOf(probeWords);
-  return {
-    runtime: runtime as string,
-    ...(model === undefined ? {} : { model }),
-    outcome: started === null ? 'refused' : 'started',
-    ...(probe === undefined ? {} : { probe }),
-    ...(refused === null ? {} : { code: refused[4] as string, message: refused[5] as string }),
-  };
-};
-
-/** `new`'s human lines (render.ts `renderPackNewOutcome`). */
+/**
+ * What `new` printed (`start-controller.ts`): the ferret's headline wherever it stands among the notes that share its
+ * stream, the model line under it, else — when a `| tail -1` left one line — the one note that names the id for sure.
+ * Never a guess: any other text is `undefined`, and the card says it was not recognised.
+ */
 const readStartLines = (output: string): PackStartOutcome | undefined => {
   const lines = output.split('\n');
-  const attempts = lines.map(tryOf).filter((attempt): attempt is PackTry => attempt !== undefined);
-  const at = lines.findIndex(line => STARTED.test(line) || REFUSED.test(line));
-  const head = lines[at];
-  if (head === undefined) return undefined;
-  const refused = REFUSED.exec(head);
-  if (refused !== null) {
-    const remedy = lines[at + 1]?.trim();
+  for (const line of lines) {
+    const head = readFerretHeadline(line);
+    if (head === undefined) continue;
+    const model = lines.map(text => MODEL_LINE.exec(text)).find(match => match !== null);
+    const effort = /(?:^|, )effort (\S+?)(?:,|$)/u.exec(model?.[2] ?? '')?.[1];
     return {
-      outcome: 'refused',
-      code: refused[1] as string,
-      message: refused[2] as string,
-      ...(remedy === undefined || remedy === '' || remedy === 'Tried:' ? {} : { remedy }),
-      attempts,
+      outcome: 'started',
+      id: head.id,
+      name: head.name,
+      runtime: head.runtime ?? head.harness,
+      ...(model?.[1] === undefined ? {} : { model: model[1] }),
+      ...(effort === undefined ? {} : { effort }),
+      attempts: [],
     };
   }
-  const [, who, runtime, model, decidedBy] = STARTED.exec(head) as RegExpExecArray;
-  const named = /^(.+) \((\S+)\)$/u.exec(who as string);
-  const note = lines[at + 1];
+  for (const line of lines) {
+    const queued = QUEUED.exec(line);
+    if (queued !== null)
+      return { outcome: 'started', id: queued[2] as string, name: queued[1] as string, attempts: [] };
+    const id = (STILL_STARTING.exec(line) ?? QUEUED_HINT.exec(line))?.[1];
+    if (id !== undefined) return { outcome: 'started', id, attempts: [] };
+  }
+  return undefined;
+};
+
+/** `--json` of `new` is the ferret's own summary (`FerretSummarySchema`). */
+const fromSummary = (ferret: FerretSummary): PackStartOutcome => {
+  const model = ferret.observedModel ?? ferret.model;
   return {
     outcome: 'started',
-    id: named === null ? (who as string) : (named[2] as string),
-    ...(named === null ? {} : { name: named[1] as string }),
-    runtime: runtime as string,
+    id: ferret.id,
+    name: ferret.name,
+    runtime: ferret.runtime ?? ferret.harness,
     ...(model === undefined ? {} : { model }),
-    decidedBy: decidedBy as string,
-    ...(note === undefined || note.trim() === '' || tryOf(note) !== undefined || note.startsWith('Wait for its result')
-      ? {}
-      : { note: note.trim() }),
-    attempts,
+    ...(ferret.effort === undefined ? {} : { effort: ferret.effort }),
+    attempts: [],
   };
 };
 
 const readStart = (output: string, json: boolean): PackStartOutcome | undefined => {
   if (json) {
-    const parsed = PackNewOutcomeSchema.safeParse(jsonIn(output));
-    if (parsed.success) return fromOutcome(parsed.data);
+    const value = jsonIn(output);
+    // An older conversation holds the outcome the Pack mode's own `new` answered; it costs one parse to keep reading it.
+    const older = PackNewOutcomeSchema.safeParse(value);
+    if (older.success) return fromOutcome(older.data);
+    const summary = FerretSummarySchema.safeParse(value);
+    if (summary.success) return fromSummary(summary.data);
   }
   return readStartLines(output);
 };
@@ -558,7 +553,7 @@ const waitsFor = (call: PackStartCall, id: string): boolean =>
  *
  * A `wait` for a ferret a task in this transcript started is folded INTO that task ("Result
  * collected") instead of standing alone, and its call joins the task's, so "Show command" still has it.
- * A refused start followed by another start is marked `retried`. Rows keep their ids: the first piece
+ * A start that was refused (an older answer) or failed with its message, followed by another start, is marked `retried`. Rows keep their ids: the first piece
  * of a split group keeps the group's.
  */
 export const projectPackCalls = (
@@ -600,8 +595,8 @@ export const projectPackCalls = (
         const row = out[earlier];
         if (
           row?.pack?.kind === 'new' &&
-          row.pack.progress.state === 'done' &&
-          row.pack.progress.value.outcome === 'refused'
+          (row.pack.progress.state === 'failed' ||
+            (row.pack.progress.state === 'done' && row.pack.progress.value.outcome === 'refused'))
         )
           out[earlier] = { ...row, pack: { ...row.pack, retried: true } };
       }
