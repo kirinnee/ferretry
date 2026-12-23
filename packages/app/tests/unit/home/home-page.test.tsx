@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { implementApp, type Manifest } from '@ferretry/kernel/manifest';
-import { useState } from 'react';
+import { lazy, useState } from 'react';
 import type { TransportRequest } from '../../../src/client/transport.ts';
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
 import { HomeCard, NeedLine } from '../../../src/home/home-parts.tsx';
@@ -19,6 +19,15 @@ import { CORE, FakeTransport, inventoryOf, json } from '../client/fixtures.ts';
 
 /** A plugin that needs the person, one that rests, and one that answers late: the page's three kinds of guest. */
 let later: ((answer: NeedsAnswer) => void) | undefined;
+/** How the late plugin arrives: drawn at once, its code still loading, or broken. */
+let arrives: 'at once' | 'loading' | 'broken' = 'at once';
+let loaded: (() => void) | undefined;
+function Late() {
+  const [answer, setAnswer] = useState<NeedsAnswer>(undefined);
+  later = setAnswer;
+  useNeeds('guest.late', answer);
+  return null;
+}
 const manifest = {
   id: 'guest',
   title: 'Guest',
@@ -35,6 +44,12 @@ const manifest = {
     ],
   },
 } as unknown as Manifest;
+const Slow = lazy(
+  () =>
+    new Promise<{ default: typeof Late }>(resolve => {
+      loaded = () => resolve({ default: Late });
+    }),
+);
 const app = implementApp(manifest, {
   build: () => ({
     screens: {},
@@ -50,11 +65,9 @@ const app = implementApp(manifest, {
           </NeedLine>
         ) : null;
       },
-      late: function Late() {
-        const [answer, setAnswer] = useState<NeedsAnswer>(undefined);
-        later = setAnswer;
-        useNeeds('guest.late', answer);
-        return null;
+      late: function LateOnItsWay() {
+        if (arrives === 'broken') throw new Error('broken');
+        return arrives === 'loading' ? <Slow /> : <Late />;
       },
       left: () => <HomeCard title="What is left">bars</HomeCard>,
       other: () => <p data-testid="other">another plugin</p>,
@@ -108,7 +121,10 @@ const opened = async (connect: 'answers' | 'silent' = 'answers') => {
   const page = () => view.container.querySelector('.fy-home') as HTMLElement;
   return { view, settle, page };
 };
-afterEach(() => window.history.replaceState({}, '', '/'));
+afterEach(() => {
+  window.history.replaceState({}, '', '/');
+  arrives = 'at once';
+});
 
 describe('a computer’s first page', () => {
   test('names what needs the person with its own button, and closes over it once it is settled', async () => {
@@ -133,6 +149,37 @@ describe('a computer’s first page', () => {
     await interact(() => later?.({ failed: 'sign-ins' }));
     await settle();
     expect(page().textContent).toContain('Could not check sign-ins just now.');
+    expect(page().textContent).not.toContain('Nothing needs you');
+    await view.unmount();
+  });
+
+  test('a computer that has not answered yet is "checking", never "nothing"', async () => {
+    const { view, page } = await opened('silent');
+    expect(page().textContent).toContain('Checking what needs you…');
+    expect(page().textContent).not.toContain('Nothing needs you');
+    await view.unmount();
+  });
+
+  test('a panel whose code still loads holds the all-clear back', async () => {
+    arrives = 'loading';
+    const { view, settle, page } = await opened();
+    expect(page().textContent).toContain('Checking what needs you…');
+    expect(page().textContent).not.toContain('Nothing needs you');
+    loaded?.();
+    await settle();
+    await interact(() => (page().querySelector('[data-needs] button') as HTMLElement).click());
+    await interact(() => later?.(0));
+    expect(page().textContent).toContain('Nothing needs you right now.');
+    await view.unmount();
+  });
+
+  test('a panel that breaks is "could not check", for good, and never an all-clear', async () => {
+    arrives = 'broken';
+    const { view, settle, page } = await opened();
+    await interact(() => (page().querySelector('[data-needs] button') as HTMLElement).click());
+    await settle();
+    expect((page().querySelector('[data-needs]') as HTMLElement).hidden).toBe(false);
+    expect(page().textContent).toContain('Could not check Guest just now.');
     expect(page().textContent).not.toContain('Nothing needs you');
     await view.unmount();
   });
@@ -180,5 +227,22 @@ describe('the count of what needs the person', () => {
         ]),
       ),
     ).toEqual({ count: 3, reading: true, failed: ['sign-ins'] });
+  });
+
+  test('one that should speak and has not is never "none", and its own word wins', () => {
+    const expected = new Map<string, NeedsAnswer>([
+      ['a', undefined],
+      ['b', { failed: 'Logins' }],
+    ]);
+    expect(totalOf(new Map(), expected)).toEqual({ count: 0, reading: true, failed: ['Logins'] });
+    expect(
+      totalOf(
+        new Map<string, NeedsAnswer>([
+          ['a', 0],
+          ['b', 2],
+        ]),
+        expected,
+      ),
+    ).toEqual({ count: 2, reading: false, failed: [] });
   });
 });

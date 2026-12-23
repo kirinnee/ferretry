@@ -66,23 +66,38 @@ export interface NeedsTotal {
 
 type Say = (id: string, answer: NeedsAnswer | null) => void;
 
+const NOBODY: ReadonlyMap<string, NeedsAnswer> = new Map();
 const NOTHING: NeedsTotal = { count: 0, reading: false, failed: [] };
 const SayContext = createContext<Say | undefined>(undefined);
 const TotalContext = createContext<NeedsTotal>(NOTHING);
 
-export function totalOf(answers: ReadonlyMap<string, NeedsAnswer>): NeedsTotal {
+/**
+ * The sum of what was said. `expected` is who SHOULD speak (the panels the page places, by `<plugin>.<panel>`): one that has said
+ * nothing counts as what the page knows about it, still reading or not drawable, so silence is never read as "nothing".
+ */
+export function totalOf(
+  answers: ReadonlyMap<string, NeedsAnswer>,
+  expected: ReadonlyMap<string, NeedsAnswer> = NOBODY,
+): NeedsTotal {
   let count = 0;
   let reading = false;
   const failed: string[] = [];
-  for (const answer of answers.values()) {
+  for (const answer of new Map([...expected, ...answers]).values()) {
     if (answer === undefined) reading = true;
     else if (typeof answer === 'number') count += answer;
-    else failed.push(answer.failed);
+    else if (!failed.includes(answer.failed)) failed.push(answer.failed);
   }
   return { count, reading, failed };
 }
 
-export function NeedsBoard({ children }: { readonly children: ReactNode }) {
+export function NeedsBoard({
+  expected = NOBODY,
+  children,
+}: {
+  /** Who should speak here; the page knows it from its own places. */
+  readonly expected?: ReadonlyMap<string, NeedsAnswer>;
+  readonly children: ReactNode;
+}) {
   const [answers, setAnswers] = useState<ReadonlyMap<string, NeedsAnswer>>(() => new Map());
   const say = useMemo<Say>(
     () => (id, answer) =>
@@ -94,7 +109,7 @@ export function NeedsBoard({ children }: { readonly children: ReactNode }) {
       }),
     [],
   );
-  const total = useMemo(() => totalOf(answers), [answers]);
+  const total = useMemo(() => totalOf(answers, expected), [answers, expected]);
   const [lines, setLines] = useState<readonly DrawnLine[]>([]);
   const [open, setOpen] = useState(false);
   const draw = useMemo<Fold['draw']>(

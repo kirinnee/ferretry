@@ -320,6 +320,7 @@ export function PanelSlot({
   props,
   phone,
   include,
+  onPanelFailed,
 }: {
   readonly daemon: string;
   readonly slot: string;
@@ -327,6 +328,8 @@ export function PanelSlot({
   readonly props?: Readonly<Record<string, unknown>>;
   /** Draws only the panels this accepts: a host that splits one slot across two places (the composer's row and its status line). */
   readonly include?: (panel: PanelRef) => boolean;
+  /** Told `<plugin>.<id>` of a panel that cannot be drawn (it threw, its half did not start, it is blocked). Keep it stable. */
+  readonly onPanelFailed?: (panel: string) => void;
   /**
    * On a phone the slot shows ONE panel at a time, full width (`ferret-workspace.tsx`). `active` is the panel on show
    * (`<plugin>.<id>`), or none while another tab (the chat) is; every panel stays mounted, only the active one is drawn,
@@ -376,6 +379,9 @@ export function PanelSlot({
                 id={panel.id}
                 props={subject === undefined ? { ...props } : { ...props, subject }}
                 shared
+                {...(onPanelFailed === undefined
+                  ? {}
+                  : { onUnavailable: () => onPanelFailed(`${panel.plugin}.${panel.id}`) })}
               />
             )}
           </div>

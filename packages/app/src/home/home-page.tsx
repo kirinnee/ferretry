@@ -12,6 +12,7 @@ import { PanelSlot } from '../shell/views.tsx';
 import { useRuntimeVersion, useShell } from '../shell/context.tsx';
 import { HomeCard, NeedLine } from './home-parts.tsx';
 import { HOME_SLOTS } from './home-slots.ts';
+import { useExpectedNeeds } from './needs-expected.ts';
 import { NeedsBoard, useNeedsFold, useNeedsTotal } from './needs-board.tsx';
 
 /** How long a computer may stay silent before the page says so: a slow link answers well inside it. */
@@ -73,13 +74,19 @@ function Standing() {
 }
 
 /** The lines are always mounted, because they count themselves; the card shows once one of them has something to say. */
-function NeedsYou({ daemon }: { readonly daemon: string }) {
+function NeedsYou({
+  daemon,
+  onPanelFailed,
+}: {
+  readonly daemon: string;
+  readonly onPanelFailed: (panel: string) => void;
+}) {
   const { count, failed } = useNeedsTotal();
   const fold = useNeedsFold();
   return (
     <div className="fy-needs" data-needs="" hidden={count === 0 && failed.length === 0}>
       <HomeCard title="Needs you" count={count}>
-        <PanelSlot daemon={daemon} slot={HOME_SLOTS.needs} />
+        <PanelSlot daemon={daemon} slot={HOME_SLOTS.needs} onPanelFailed={onPanelFailed} />
         {fold === undefined ? null : (
           <div className="fy-hm__more">
             <Button aria-expanded={fold.open} onClick={fold.toggle} variant="quiet">
@@ -89,7 +96,7 @@ function NeedsYou({ daemon }: { readonly daemon: string }) {
         )}
         {failed.length === 0 ? null : (
           <p className="fy-hm__note" role="status">
-            Could not check {failed.join(' or ')} just now.
+            Could not check {failed.length > 3 ? 'everything' : failed.join(' or ')} just now.
           </p>
         )}
       </HomeCard>
@@ -112,9 +119,10 @@ export function HomePage({
 }) {
   const silent = useSilent(daemon);
   const open = holder === undefined;
+  const { expected, onPanelFailed } = useExpectedNeeds(daemon);
   // One tree for held and open, so the panel that lets the page go stays mounted while the rest arrives around it.
   return (
-    <NeedsBoard>
+    <NeedsBoard expected={expected}>
       <div className="fy-home" data-held={open ? undefined : ''} data-silent={silent ? '' : undefined}>
         <div className="fy-home__head">
           <h1 title={title}>{title}</h1>
@@ -132,7 +140,7 @@ export function HomePage({
             {open ? (
               <>
                 <Area area="needs">
-                  <NeedsYou daemon={daemon} />
+                  <NeedsYou daemon={daemon} onPanelFailed={onPanelFailed} />
                 </Area>
                 <Area area="ferrets">
                   <PanelSlot daemon={daemon} slot={HOME_SLOTS.ferrets} />

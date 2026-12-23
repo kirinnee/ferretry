@@ -86,7 +86,9 @@
 .fy-home[data-held] .fy-home__columns {
   grid-template-columns: minmax(0, 1fr);
 }
-/* The page says ONCE that the computer does not answer (`NotAnswering`), not once per plugin. */
+/* The page says ONCE that the computer does not answer (`NotAnswering`), not once per plugin; and "Needs you" says itself, in one
+   line, what it could not check. */
+.fy-needs .fy-panel > .fy-shell-line,
 .fy-home[data-silent] .fy-panel > .fy-shell-line {
   display: none;
 }
