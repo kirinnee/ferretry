@@ -256,6 +256,7 @@ describe('a fresh server refused for another build as well', () => {
     const out: string[] = [];
     const notes: string[] = [];
     const left: number[] = [];
+    let clock = 0;
     let release: () => void = () => undefined;
     const slow = new Promise<void>(resolve => {
       release = resolve;
@@ -281,7 +282,7 @@ describe('a fresh server refused for another build as well', () => {
       unknown: UNKNOWN,
       note: message => void notes.push(message),
       sleep: async ms => await new Promise<void>(resolve => setTimeout(resolve, ms)),
-      now: () => performance.now(),
+      now: () => (clock += 1),
     };
     async function* input() {
       yield encoded([
