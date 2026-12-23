@@ -208,9 +208,8 @@ export async function startRig(options: RigOptions): Promise<Rig> {
   // 1. the compiled binaries (scripts/release/compile.sh, only this host's target; cached per sha)
   const suffix = hostSuffix();
   const bin = options.bin ?? join(cache, 'bin');
-  const fyBin = join(bin, `fy-${suffix}`);
-  const fydBin = join(bin, `fyd-${suffix}`);
-  if (!existsSync(fyBin) || !existsSync(fydBin)) {
+  const built = (name: string): string => join(bin, `${name}-${suffix}`);
+  if (!existsSync(built('fy')) || !existsSync(built('fyd'))) {
     log(`compiling fy and fyd for ${suffix} (compile.sh) into ${bin}`);
     const t0 = Date.now();
     const compiled = spawnSync('bash', ['./scripts/release/compile.sh'], {
@@ -224,10 +223,23 @@ export async function startRig(options: RigOptions): Promise<Rig> {
       encoding: 'utf8',
       maxBuffer: 64 * 1024 * 1024,
     });
-    if (compiled.status !== 0 || !existsSync(fyBin) || !existsSync(fydBin))
+    if (compiled.status !== 0 || !existsSync(built('fy')) || !existsSync(built('fyd')))
       throw new Error(`compile.sh failed (${compiled.status}): ${(compiled.stdout + compiled.stderr).slice(-1500)}`);
     log(`compiled in ${Math.round((Date.now() - t0) / 1000)} s`);
   } else log(`compiled binaries reused from ${bin}`);
+  // An installed set: the executables side by side under their product names (the daemon finds its `fy` beside itself; with the
+  // release's own file names it cannot, and git-accounts then refuses every ferret launch). A copy per run, so a binary swap (S12) never
+  // touches the cache.
+  const runBin = join(work, 'bin');
+  mkdirSync(runBin, { recursive: true });
+  for (const name of ['fy', 'fyd', 'fyd-browser-worker', 'fyw']) {
+    if (existsSync(built(name))) {
+      copyFileSync(built(name), join(runBin, name));
+      chmodSync(join(runBin, name), 0o755);
+    }
+  }
+  const fyBin = join(runBin, 'fy');
+  const fydBin = join(runBin, 'fyd');
 
   // 2. the stand-in `claude` shim (first on the daemon's PATH)
   const shimDir = join(work, 'shim');
@@ -235,10 +247,6 @@ export async function startRig(options: RigOptions): Promise<Rig> {
   const shim = join(shimDir, 'claude');
   writeFileSync(shim, `#!/bin/sh\nexec '${process.execPath}' '${join(HERE, 'standin.ts')}' "$@"\n`);
   chmodSync(shim, 0o755);
-  // the harness `fy` for a stand-in pane: the compiled binary under its product name
-  const fyLink = join(shimDir, 'fy');
-  writeFileSync(fyLink, `#!/bin/sh\nexec '${fyBin}' "$@"\n`);
-  chmodSync(fyLink, 0o755);
 
   // 3. the signed app, then a TLS front under the production origin's name
   const t1 = Date.now();
@@ -470,10 +478,7 @@ export async function startRig(options: RigOptions): Promise<Rig> {
       mkdirSync(dirname(join(home, 'config', path)), { recursive: true, mode: 0o700 });
       writeFileSync(join(home, 'config', path), text, { mode: 0o600 });
     };
-    put(
-      'plugins.yaml',
-      'work: on\nplugins:\n  git-accounts: off\n  pulls: off\n  shells: off\n  ferretry-harness: off\n',
-    );
+    put('plugins.yaml', 'work: on\n');
     put('harness-claude-code.yaml', 'permissionMode: auto\nchannels: false\n');
     put(
       'logins/walk.yaml',
@@ -528,7 +533,7 @@ export async function startRig(options: RigOptions): Promise<Rig> {
       mkdirSync(join(parent, 'user-home'), { recursive: true });
       const env: Record<string, string> = {
         // the stand-in `claude` first; then the ordinary tools (tmux, sh, bun)
-        PATH: `${shimDir}:${dirname(process.execPath)}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+        PATH: `${shimDir}:${runBin}:${dirname(process.execPath)}:${process.env.PATH ?? '/usr/bin:/bin'}`,
         HOME: join(parent, 'user-home'),
         FY_HOME: home,
         // the preview build boots only on port 7457 with its marker (docs/grants.md: Test builds ask no passkey)
