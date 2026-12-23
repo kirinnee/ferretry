@@ -371,3 +371,25 @@ test('a look that first asks for its store during the shutdown gets one that sav
   openPrivateSaves(w.fs, () => undefined);
   await forgetPrivateRemoved(w.fs, real, w.id);
 });
+
+test('a home an older build broke in its first save keeps the newest file under a reused number, also after a plain restart', async () => {
+  const w = await world();
+  const older: IndexedPlace = { ...w.row, birthNs: 10n };
+  const newer: IndexedPlace = { ...w.row, birthNs: 11n };
+  // The older build: killed in its first save (a marker, no ledger yet), then a start that refuses and keeps a side file.
+  const blind: HostFs = {
+    ...w.fs,
+    identity: async path => {
+      if (path === w.marker) throw Object.assign(new Error('FAKE-lookup'), { code: 'EACCES' });
+      return await w.fs.identity(path);
+    },
+  };
+  await expect(departedStore(blind, w.home).hold([older], declarations)).rejects.toThrow();
+  await writeFile(w.marker, '{"format":1}', { mode: 0o600 });
+  expect(await w.fs.identity(`${w.home}/state/kernel/fence-departed.json`)).toBeUndefined();
+  // This build finishes it; the private file was written anew meanwhile and got the same number.
+  await departedStore(w.fs, w.home).hold([newer], declarations);
+  await rename(w.file, `${w.home}/moved`);
+  for (let at = 0; at < 2; at += 1)
+    expect((await departedStore(w.fs, w.home).hold([], declarations)).departed.get(w.row.key)?.birthNs).toBe(11n);
+});

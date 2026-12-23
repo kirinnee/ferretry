@@ -412,7 +412,8 @@ export function departedStore(fs: HostFs, home: string, tell: PrivateRecoveryLog
           // Bootstrap once in one bounded checkpoint; subsequent observations write only changed shards.
           const first = [...(known?.values() ?? [])];
           const text = first.length <= checkpointLimit ? checkpoint(first) : '';
-          if (corrupt.size === 0 && text !== '' && Buffer.byteLength(text) <= maxBytes) {
+          // Only while no shard says anything: a shard overrides the checkpoint, so an older row there would win at the next start.
+          if (corrupt.size === 0 && pages.size === 0 && text !== '' && Buffer.byteLength(text) <= maxBytes) {
             await write(path, text);
             for (const place of first) checkpointKeys.add(place.key);
             await parent.sync();
