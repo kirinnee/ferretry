@@ -30,6 +30,7 @@ describe('the scene cache key', () => {
     ],
     ['a plugin integration fixture', 'packages/plugins/projects/tests/integration/app/fixtures/start-here.ts'],
     ['a scene of a hand-run picture test', 'packages/plugins/usage/tests/realworld/fixtures/tree-scene.tsx'],
+    ['a scene of a speed test', 'packages/plugins/conversation/tests/perf/fixtures/chat-log-render.tsx'],
   ])('changes when %s is edited', async (_name, path) => {
     // Arrange
     const workspace = await workspaceWith({ [path]: 'export const before = 1;' });
