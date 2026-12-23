@@ -75,6 +75,22 @@ describe('the one notice of ferrets that wait for a login', () => {
     should(request.context).containEql('No other login is set up.');
   });
 
+  it('should say when it goes on once, in the first line, and keep only the cause in the points', async () => {
+    const { failures, raised } = list({
+      s1: { agent: 'claude-a', name: 'a-ferret-with-a-very-long-callsign-of-many-words' },
+    });
+
+    await failures.note('s1', 'detail', false, waiting({ looked: NO_OTHER_LOGIN }));
+
+    const request = raised.at(-1)!.request;
+    should(request.why).equal('Nothing to do. It goes on Thu, Dec 24, 10:00 AM PST.');
+    should(request.context).not.containEql('goes on');
+    should(request.context).not.containEql('10:00');
+    should(request.context).containEql('its login hit its usage limit and no other login is free.');
+    const sentences = `${request.why}\n${request.context}`.split(/(?<=\.)\s+/u).map(each => each.trim());
+    should(new Set(sentences).size).equal(sentences.length);
+  });
+
   it('should say to start it again after the time when it does not go on by itself', async () => {
     const { failures, raised } = list({ s1: { agent: 'claude-a', name: 'willow' } });
 
