@@ -371,7 +371,7 @@ export class GenericRuntimes {
     const reason = activeOff
       ? `${name} is switched off`
       : login?.status.word === 'needs_sign_in'
-        ? `Login ${file.login} needs sign-in`
+        ? `Login ${file.login} needs ${login.store === 'environment' ? 'a key' : 'sign-in'}`
         : models.choices.length === 0
           ? `${registered.label} has no models available`
           : !installed.found

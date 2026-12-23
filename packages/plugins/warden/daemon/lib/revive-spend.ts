@@ -26,5 +26,5 @@ export function spendHeldReason(facts: PackFleetFacts, login: string): string | 
     .map(name => ({ name, view: budget[name] }))
     .find(entry => entry.view !== undefined && entry.view.level === budget.level);
   const resets = period?.view?.resetsAt;
-  return `its login ${runtime.credential.id} is over its ${period?.name ?? 'spend'} budget${resets === undefined ? '' : `, which resets at ${zonedWords(Date.parse(resets), budget.timeZone ?? 'UTC', period?.name === 'weekly')}`}`;
+  return `its login ${runtime.credential.id} is over its ${period?.name ?? 'spend'} budget${resets === undefined ? '' : `, which resets at ${zonedWords(Date.parse(resets), facts.reportedZone ?? budget.timeZone ?? 'UTC', period?.name === 'weekly')}`}`;
 }

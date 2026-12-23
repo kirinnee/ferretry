@@ -42,6 +42,29 @@ describe('spend cap first', () => {
     );
   });
 
+  it('should say the end in the owner’s reported zone, else the budget’s zone, else UTC (named)', () => {
+    // Arrange: a daily budget counted in Los Angeles, over its trigger, resetting 2026-12-20 08:00 UTC.
+    const held = facts({
+      level: 'over_trigger',
+      timeZone: 'America/Los_Angeles',
+      daily: { level: 'over_trigger', resetsAt: '2026-12-20T08:00:00.000Z' },
+    });
+    const noZone = facts({
+      level: 'over_trigger',
+      daily: { level: 'over_trigger', resetsAt: '2026-12-20T08:00:00.000Z' },
+    });
+
+    // Act / Assert
+    should(spendHeldReason({ ...held, reportedZone: 'Asia/Singapore' }, 'work')).equal(
+      'its login cred-1 is over its daily budget, which resets at Sun 4:00 PM GMT+8',
+    );
+    should(spendHeldReason(held, 'work')).endWith('which resets at Sun 12:00 AM PST');
+    should(spendHeldReason(noZone, 'work')).endWith('which resets at Sun 8:00 AM UTC');
+    should(spendHeldReason({ ...noZone, reportedZone: 'Asia/Singapore' }, 'work')).endWith(
+      'which resets at Sun 4:00 PM GMT+8',
+    );
+  });
+
   it('should still hold when no period can be named', () => {
     // Act / Assert
     should(spendHeldReason(facts({ level: 'over_trigger' }), 'work')).equal(

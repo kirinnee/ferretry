@@ -217,6 +217,8 @@ export default implementDaemon(manifest, {
     const compactionHistory = new StateCompactionHistory(kernel.state);
     const pauses = new PausesStore(kernel.state);
     const reminderZone = new StateReminderZone(kernel.state, hostTimeZone);
+    // Read as Usage starts, not waited for: `reportedTimeZone()` answers from memory, so no tick or notice has to fill it.
+    void reminderZone.reported().catch(() => undefined);
     const told = new ToldStore(kernel.state);
     // The budget counts what Context's fold counts, read by the same background reader (built just below): one number everywhere.
     let readSpendCells: SpendMeterPorts['read'] = async () => new Map();
@@ -230,9 +232,6 @@ export default implementDaemon(manifest, {
     let pauseRecordDamaged = false;
     const budget = new BudgetService({
       config: async () => {
-        // The zone the owner's device reported is read here, on the first tick, so the sentences built without waiting (a pause, a
-        // refused start) can word an end in it. Display only: no budget boundary reads it.
-        await reminderZone.reported();
         const file = kernel.config.file(USAGE_CONFIG);
         return {
           ...(file?.timeZone === undefined ? {} : { timeZone: file.timeZone }),
@@ -692,6 +691,7 @@ export default implementDaemon(manifest, {
       provides: {
         usage: {
           reminderTimeZone: () => reminderZone.current(),
+          reportedTimeZone: () => reminderZone.reportedNow(),
           headroomPercent: async login => headroomOf((await feedView(feed)).accounts.find(row => row.agent === login)),
           feed: async read => await feedView(read.watched ? feed : scraped),
           paneLimits,
