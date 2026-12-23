@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { PERSON_ORIGIN, type FerretId, type FerretRecord } from '../../../../contract/index.ts';
 import { T0 } from '../../../../contract/testing/index.ts';
 import type { SessionEffectAdmission } from '../../../../daemon/lib/session/effects/types.ts';
+import { logFirstTaskRecovery } from '../../../../daemon/lib/ferrets/first-task-recovery-log.ts';
 import { promptOfAssignedTask } from '../../../../daemon/lib/protocol/turn-handoff.ts';
 import { parseSessionId } from '../../../../daemon/lib/session-id.ts';
 import { started, turnFile, world, type World } from '../../../support/daemon/deliver-turns-world.ts';
@@ -92,14 +93,14 @@ describe('recoverFirstTurn: the service decides, the ledger admits', () => {
     const id = await working(w);
     const typed = w.runner.deliveries.length;
     answering(w, undefined);
-    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('skipped');
+    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('unreadable');
     (w.ports as { session: unknown }).session = {
       ...w.ports.session,
       firstTurnRecovery: async () => {
         throw new Error('the ledger is unreadable');
       },
     };
-    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('skipped');
+    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('unreadable');
     answering(w, { standing: 'unclaimed', prompt: 'Build the thing.', instruction: POINTER }, 'perform');
     expect(await w.service.recoverFirstTurn('mw7bp88g-0000ffff' as FerretId, w.runner)).toBe('skipped');
     await w.service.stop(id, 'now');
@@ -185,5 +186,37 @@ describe('firstTurnRecovery: only the start’s own assigned task counts', () =>
     expect(promptOfAssignedTask('Just a message.\n')).toBeUndefined();
     expect(promptOfAssignedTask('# Assigned task\n\nno newline')).toBeUndefined();
     expect(promptOfAssignedTask('# Assigned task\n\nBuild.\n')).toBe('Build.');
+  });
+});
+
+describe('the line a restart says about a lost first task', () => {
+  test('says each reason in fixed words with the ferret and the reason, and says nothing for the ordinary cases', () => {
+    const said: { level: string; message: string; fields: unknown }[] = [];
+    const log = {
+      info: (message: string, fields?: unknown) => void said.push({ level: 'info', message, fields }),
+      warn: (message: string, fields?: unknown) => void said.push({ level: 'warn', message, fields }),
+    };
+    const id = 'mw7bp88g-00000001' as FerretId;
+    for (const outcome of [
+      'typed',
+      'failed',
+      'begun',
+      'too-old',
+      'not-first',
+      'unreadable',
+      'settled',
+      'skipped',
+    ] as const)
+      logFirstTaskRecovery(log, id, outcome);
+    expect(said.map(line => line.level + ':' + (line.fields as { recovered: string }).recovered)).toEqual([
+      'info:typed',
+      'warn:failed',
+      'warn:begun',
+      'info:too-old',
+      'info:not-first',
+      'warn:unreadable',
+    ]);
+    expect(said.every(line => (line.fields as { ferret: string }).ferret === id)).toBe(true);
+    expect(new Set(said.map(line => line.message)).size).toBe(6);
   });
 });

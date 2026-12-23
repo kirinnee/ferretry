@@ -75,6 +75,7 @@ import manifest from '../manifest.ts';
 import { harnessFrom, harnessKeysFrom } from './lib/harnesses.ts';
 import { archivedNameClaims } from './lib/names/session-names.ts';
 import { ferretsPort } from './lib/ferrets/port.ts';
+import { logFirstTaskRecovery } from './lib/ferrets/first-task-recovery-log.ts';
 import { turnWatchFailureFields } from './modules/turn-watch.ts';
 import { outdatedMark } from './lib/fleet-list/outdated-mark.ts';
 import { deadlineOn, startModelRefusal } from './lib/ferrets/model-refusal.ts';
@@ -315,6 +316,10 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     schedule: { onceAfterStart: true },
     run: async () => {
       await ready();
+      // The panes that attached: each is given its lost first task (if it lost one) AFTER the whole loop, on its own, so a pane
+      // that is not ready (its readiness wait is bounded by the harness, about 27 s, and a parked Codex waits longer) never holds
+      // another ferret's re-attach, nor this job.
+      const attachedPanes: [FerretId, Runner][] = [];
       for (const [ferret, found] of persistedPanes) {
         const record = registry.get(ferret);
         if (record === undefined) continue;
@@ -337,12 +342,18 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
             log.warn('a persisted pane could not be attached', { ferret, reason: attached.error });
             return;
           }
-          // A daemon that died between the `working` write and the first task leaves a ferret idle at its prompt: finish it once.
-          const recovered = await service.recoverFirstTurn(ferret, runner).catch(() => 'failed' as const);
-          if (recovered === 'typed' || recovered === 'failed' || recovered === 'begun')
-            log.warn('a ferret restarted before its first task was settled', { ferret, recovered });
+          attachedPanes.push([ferret, runner]);
         });
       }
+      // A daemon that died between the `working` write and the first task leaves a ferret idle at its prompt: finish it once.
+      // Each recovery is its own detached run in the ferret's own lifecycle lane; a failure is caught and said, per ferret.
+      for (const [ferret, runner] of attachedPanes)
+        void sessionFiles.serial
+          .run(ferret, async () => await service.recoverFirstTurn(ferret, runner))
+          .then(
+            recovered => logFirstTaskRecovery(log, ferret, recovered),
+            () => logFirstTaskRecovery(log, ferret, 'failed'),
+          );
     },
   });
   // Until loading settles, Gate answers a ferret bearer retryable 503; afterwards an unknown digest is a stranger's.

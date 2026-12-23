@@ -619,6 +619,22 @@ type PendingTurn =
   | { readonly kind: 'first'; readonly prompt: string; readonly instruction: string }
   | { readonly kind: 'revive'; readonly turn: ReviveTurn };
 
+/**
+ * What a restart did about one ferret's possibly lost first task: `typed` it, `failed` to (the admission or the pane refused),
+ * found it `settled` already, `begun` and never settled (never typed again), `too-old`, `not-first` (a resume, revive or
+ * fork), `unreadable` (the task or its provenance could not be read or is not the start's own), or `skipped` (not a working
+ * ferret with a pane, or no recovery port bound).
+ */
+export type FirstTaskRecovery =
+  | 'typed'
+  | 'failed'
+  | 'settled'
+  | 'begun'
+  | 'too-old'
+  | 'not-first'
+  | 'unreadable'
+  | 'skipped';
+
 /** How long after the `working` write a restart may still finish a first turn the ledger never began (the harness start-up is seconds; a crash and a restart are minutes). */
 const FIRST_TURN_RECOVERY_WINDOW_MS = 15 * 60_000;
 
@@ -2869,10 +2885,7 @@ export class FerretsService
    * settled may have been typed: it is never typed again. Runs inside the ferret's own lifecycle section (the caller holds it).
    * Answers what it did, for the log.
    */
-  async recoverFirstTurn(
-    ferret: FerretId,
-    runner: Runner,
-  ): Promise<'typed' | 'failed' | 'settled' | 'begun' | 'too-old' | 'not-first' | 'skipped'> {
+  async recoverFirstTurn(ferret: FerretId, runner: Runner): Promise<FirstTaskRecovery> {
     const record = this.registry.get(ferret);
     const recovery = this.ports.session?.firstTurnRecovery;
     if (record === undefined || record.state !== 'working' || record.handle === undefined || recovery === undefined)
@@ -2882,7 +2895,7 @@ export class FerretsService
     // inherited turn one. Neither may be handed a first task by inference.
     if (record.launchCount !== 1 || record.launches?.[0]?.fresh !== true) return 'not-first';
     const found = await recovery.call(this.ports.session, ferret).catch(() => undefined);
-    if (found === undefined) return 'skipped';
+    if (found === undefined) return 'unreadable';
     if (found.standing === 'settled') return 'settled';
     if (found.standing !== 'unclaimed') return 'begun';
     const since = Date.parse(record.stateAt);

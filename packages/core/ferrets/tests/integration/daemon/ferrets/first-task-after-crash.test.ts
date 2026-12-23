@@ -10,10 +10,10 @@ import { FakeHarness, FakeRunner } from '../../../../contract/testing/index.ts';
 import ferrets from '../../../../daemon/index.ts';
 
 /**
- * RED ON PURPOSE (a plan's test, not yet run, not for the train): a daemon that dies AFTER it wrote the ferret `working`
- * and BEFORE it admitted and typed the first task leaves a ferret idle at its prompt with its task file written and no
- * pointer typed, and nothing types it after the restart. Expected once fixed: the boot pass types that pointer once.
- * See the plan in the PR/branch description (maite, Dec 22). Fixture values only.
+ * A daemon that dies AFTER it wrote a ferret `working` and BEFORE it admitted and typed the first task leaves that ferret idle at
+ * its prompt with its task file written and no pointer typed. After the restart the boot pass types that pointer once: only for
+ * the ferret's first launch whose first-turn effect was never begun, never again when it BEGAN or settled, and never held up by
+ * another ferret's pane that is not ready. Fixture values only.
  */
 
 /** A runner whose first delivery never comes back: the daemon is killed while the pane is still starting up. */
@@ -23,10 +23,20 @@ class HangingRunner extends FakeRunner {
   entered = false;
   /** Begin the first-turn effect (the ledger admits it) and THEN hang: the pointer may have been typed, nobody knows. */
   begin = false;
+  /** After the restart, the first ferret asked to type never answers (its pane is not ready); the others are typed. */
+  stickFirst = false;
+  stuck: string | undefined;
+  /** How many first deliveries were entered (and hung) so far. */
+  count = 0;
   override async deliver(handle: RunnerHandle, delivery: RunnerDelivery, ferret?: string) {
+    if (this.stickFirst) {
+      this.stuck ??= ferret;
+      if (ferret === this.stuck) return await new Promise<never>(() => undefined);
+    }
     if (this.hang) {
       if (this.begin) await delivery.beforeWrite?.();
       this.entered = true;
+      this.count += 1;
       return await new Promise<never>(() => undefined);
     }
     return await super.deliver(handle, delivery, ferret as never);
@@ -89,7 +99,6 @@ describe('a daemon killed between the `working` write and the first task', () =>
     await second.settle();
     for (const job of second.jobIds()) await second.runJob(job);
 
-    // Today nothing types it: the ferret sits at an idle prompt with its task file written (this is the red).
     expect(runner.deliveries).toHaveLength(1);
     expect(runner.deliveries[0]?.delivery.text).toContain('turn-001');
   });
@@ -136,6 +145,39 @@ describe('a daemon killed between the `working` write and the first task', () =>
     for (const job of second.jobIds()) await second.runJob(job);
 
     expect(runner.deliveries).toHaveLength(0);
+  });
+
+  test('one pane that is not ready does not hold the other ferrets: they are typed at once', async () => {
+    const runner = new HangingRunner();
+    const first = await boot(runner);
+    for (const folder of ['/work/a', '/work/b', '/work/c'])
+      void first.request('POST', '/v1/ferrets', {
+        headers: { 'x-fy-request-id': randomUUID() },
+        body: { folder, prompt: 'Work.' },
+      });
+    for (let turn = 0; turn < 600 && runner.count < 3; turn += 1) {
+      await first.clock.advance(50);
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    expect(runner.count).toBe(3);
+
+    runner.hang = false;
+    runner.stickFirst = true;
+    const second = await first.restart();
+    await second.settle();
+    // The attach job is never awaited here: a recovery that held it would never come back.
+    for (const job of second.jobIds()) {
+      if (job === 'ferrets.reattach-panes') void second.runJob(job);
+      else await second.runJob(job);
+    }
+    for (let turn = 0; turn < 600 && runner.deliveries.length < 2; turn += 1) {
+      await second.clock.advance(50);
+      await new Promise(resolve => setImmediate(resolve));
+    }
+
+    expect(runner.deliveries).toHaveLength(2);
+    expect(runner.deliveries.every(typed => typed.delivery.text.includes('turn-001'))).toBe(true);
+    expect(runner.stuck).toBeDefined();
   });
 
   test('does not type it again when it was typed and settled (control: passes today)', async () => {
