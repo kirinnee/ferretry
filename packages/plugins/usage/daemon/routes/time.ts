@@ -2,6 +2,7 @@ import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import { ferretOf } from '@ferretry/core-gate/contract';
 import {
   ApiError,
+  conditionalTag,
   decodeParameter,
   jsonResponse,
   type KernelPorts,
@@ -73,12 +74,23 @@ export function timeHandler(
  * Time: every ferret of the answer passes the caller's `mayTouch`, so a ferret never sees its lead, a sibling or a count of them.
  */
 export function timePackHandler(
-  analyzer: Pick<TimePackAnalyzer, 'analyze'>,
+  analyzer: Pick<TimePackAnalyzer, 'analyze'> & Partial<Pick<TimePackAnalyzer, 'tag' | 'whole'>>,
   ferrets: Pick<FerretsApi, 'mayTouch'>,
 ): RouteHandler {
   return async call => {
     const { id, mayRead } = askedFor(call, ferrets);
-    return jsonResponse(await analyzer.analyze(id, mayRead, { breakdown: wanted(call) }));
+    const options = { breakdown: wanted(call) };
+    // The reach was checked above, before any tag is compared. The tag is made before the answer is, and rides only a whole one.
+    const tag = await analyzer.tag?.(id, mayRead, options);
+    const named = tag === undefined ? undefined : conditionalTag(call.request, tag);
+    if (named?.held === true) return { status: 304, headers: new Map([['etag', named.etag]]), body: '' };
+    const answer = await analyzer.analyze(id, mayRead, options);
+    // Only an answer whose every lane and cost was read to its end carries the tag: a cost that could not be read is said, not tagged.
+    return jsonResponse(
+      answer,
+      200,
+      named === undefined || analyzer.whole?.(answer) !== true ? {} : { etag: named.etag },
+    );
   };
 }
 

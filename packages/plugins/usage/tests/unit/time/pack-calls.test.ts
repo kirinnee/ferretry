@@ -3,6 +3,9 @@ import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
 import type { ContextEvent, ContextEventPage } from '@ferretry/plugin-conversation/contract';
 import type { CallMeterApi, CallMeterRow, CallTreeStack, CallWord } from '@ferretry/plugin-terminals/contract';
 import { ApiError } from '@ferretry/kernel/contract';
+import { recordRun } from '../../../daemon/lib/time/calls.ts';
+import { emptyTime, foldTime } from '../../../daemon/lib/time/fold.ts';
+import { message, turn, usage } from '../../support/context-fixtures.ts';
 import { err, ok } from '@ferretry/std';
 import { TimePackCallsSchema } from '../../../contract/index.ts';
 import { MemoryFoldCache } from '../../../daemon/lib/context/fold-cache.ts';
@@ -466,5 +469,34 @@ describe('the memory of finished ferrets', () => {
     // replacing a ferret's entry gives its bytes back
     for (let at = 0; at < 200; at += 1) keep(cache, 'same', each);
     expect(cache.get('f0', 'k')).toBeDefined();
+  });
+});
+
+describe('a run that ends while the meter is asked', () => {
+  test('is not counted in the answer being given (the fold is shared with the next ask)', async () => {
+    const fold = emptyTime();
+    foldTime(fold, [turn(0, 'started'), message(1, 'user', 50), usage(3)]);
+    fold.file = 'a1b2c3d4e5f60718293a4b';
+    const gate = Promise.withResolvers<void>();
+    const listed = [summaryOf({ id: 'a', born: 0, done: 800 })];
+    const packCalls = new TimePackCallsAnalyzer({
+      analyzer: {
+        gated: async work => await work(),
+        advance: async () => ({ fold, status: 'read', note: undefined }),
+        fileState: async () => undefined,
+      } as never,
+      get: async id => listed.find(each => each.id === id),
+      list: async () => listed,
+      meter: () => ({ rows: async () => await gate.promise.then(() => []) }) as never,
+      nowMs: () => NOW,
+      yieldToLoop: async () => undefined,
+    });
+    const asked = packCalls.analyze('a' as FerretId, () => true);
+    await new Promise(resolve => setImmediate(resolve));
+    recordRun(fold.runs, { tool: 'Bash', group: 'tool', from: 0, ms: 50, failed: false, offset: 0, waiting: false });
+    gate.resolve();
+    const answer = await asked;
+    expect(answer.tree.groups).toEqual([]);
+    expect(answer.tree.unmeasured).toBe(0);
   });
 });

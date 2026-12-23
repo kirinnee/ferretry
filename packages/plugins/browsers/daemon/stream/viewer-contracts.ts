@@ -1,4 +1,5 @@
 import type { BrowserInputEvent, BrowserScreencastFrame } from '../../contract/wire/browser.ts';
+import type { PictureLayout } from '../../contract/wire/picture-layout.ts';
 
 /** A viewer's socket, seen from the domain: binary frame chunks and the few text frames out, a close code at the end. */
 export interface ViewerDownstream {
@@ -45,9 +46,16 @@ export interface BrowserViewerHost {
   ): Promise<ViewerAttachment>;
   /**
    * Input for the display `viewerId` (the attachment's own): it lands on the page that display is showing. `page` is the page
-   * the screen says it was painting when the person acted: input meant for any other page is dropped, never redirected.
+   * the screen says it was painting when the person acted: input meant for any other page is dropped, never redirected. `layout` is
+   * the size of the picture a pointer input was made over: one that is not the page's size now is dropped, never moved.
    */
-  dispatchHumanInput(sessionId: string, input: BrowserInputEvent, viewerId: string, page?: string): Promise<void>;
+  dispatchHumanInput(
+    sessionId: string,
+    input: BrowserInputEvent,
+    viewerId: string,
+    page?: string,
+    layout?: PictureLayout,
+  ): Promise<void>;
 }
 
 /**

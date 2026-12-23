@@ -5,6 +5,7 @@ import { TIME_PACK_LIMITS, type TimeCalls, type TimePackCalls } from '../../../c
 import { CONTEXT_LIMITS, packOf } from '../context/analyzer.ts';
 import type { Budget } from '../context/fold-reads.ts';
 import type { TimeAnalyzer } from './analyzer.ts';
+import { copyRuns } from './calls.ts';
 import { NO_METER, NO_READINGS, readMeter } from './calls-analyzer.ts';
 import { emptyTreeSum, finishTree, foldTree, mergeTrees, type TreeSum } from './calls-tree.ts';
 import { finishedTime } from './fold.ts';
@@ -225,10 +226,12 @@ export class TimePackCallsAnalyzer {
       if (advanced.fold.startedAt === undefined)
         return { status: whole ? 'read' : 'partial', live, sum: undefined, meter: undefined, noReadings: false };
       const fold = finishedTime(advanced.fold, undefined, false);
-      const shellRuns = fold.runs.long.length > 0;
+      // The runs are the fold's own while the meter is asked: a run that ends meanwhile must not be counted without a reading.
+      const runs = copyRuns(fold.runs);
+      const shellRuns = runs.long.length > 0;
       const identity = transcriptSourceIdentity(fold.file);
       const found = await readMeter(this.deps.meter(), member.id, identity, shellRuns);
-      const sum = foldTree(fold.runs, found.readings);
+      const sum = foldTree(runs, found.readings);
       // "no readings" is the meter's own answer of none for this ferret; a meter that failed or is missing says so in its own words instead
       const noReadings = found.meter.state === 'off' && found.meter.why === NO_READINGS && shellRuns;
       // A finished ferret is kept when it was read to its end, it stopped long enough ago that late readings are in, and the meter ANSWERED
