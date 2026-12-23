@@ -71,6 +71,10 @@ const ADD_OPTIONS: readonly VerbOptionDecl[] = [
   { flag: '--reason <why>', help: 'with --new: why it is a different question; shown on the item' },
   { flag: '--stage <stage>', help: 'what it needs from the owner now: explainer, question, plan, tracker or test' },
   { flag: '--json-file <path>', help: 'read these fields as JSON from a file, or - for stdin' },
+  {
+    flag: '-f, --file <path>',
+    help: 'the whole item as one file (type: todo, choice, form, long-form or got-it; topic: A12 or newTopic: "<title>"), or - for stdin. Say every part every time (about, where, need, tabs): 1 to 3 sentences, or the word not-needed. The first sentence of need is always in view: keep it under 45 characters',
+  },
 ];
 
 export default manifestFragment({
