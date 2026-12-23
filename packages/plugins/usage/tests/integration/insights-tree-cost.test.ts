@@ -27,7 +27,7 @@ const PAGE: ContextEventPage = {
 };
 
 describe('the cost of tree in one Insights read', () => {
-  test('reads 60 running ferrets and 3,000 ended rows in packs of four inside a ceiling, and prints the median', async () => {
+  test('reads 60 running ferrets and 3,000 ended rows in packs of four, three kinds of question, inside a ceiling, and prints the medians', async () => {
     const ferrets = new FakeFerrets();
     for (let n = 0; n < 3_000; n += 1)
       ferrets.add({
@@ -54,22 +54,31 @@ describe('the cost of tree in one Insights read', () => {
       },
     });
     await h.runJob('usage-ingest');
-    const read = async (): Promise<number> => {
+    const read = async (q: string, running: boolean): Promise<number> => {
       const started = performance.now();
-      const answer = await h.request('GET', '/v1/usage/insights', { query: { q: 'sum(tokens)', running: 'true' } });
+      const answer = await h.request('GET', '/v1/usage/insights', {
+        query: { q, ...(running ? { running: 'true' } : {}) },
+      });
       expect(answer.status).toBe(200);
       return performance.now() - started;
     };
-    await read();
-
-    const times: number[] = [];
-    for (let n = 0; n < 7; n += 1) times.push(await read());
-
-    const median = [...times].sort((a, b) => a - b)[3] ?? Number.NaN;
-    console.log(
-      `INSIGHTS READ with 60 running and 3000 ended rows: median ${median.toFixed(0)} ms of ${times.map(t => t.toFixed(0)).join(', ')}`,
-    );
-    expect(median).toBeLessThan(5_000);
+    // The three kinds of question, each with the running ferrets joined and without.
+    const KINDS = [
+      ['sum, no tree', 'sum(tokens)'],
+      ['sum by (tree)', 'sum(tokens) by (tree)'],
+      ['raw rows', 'tokens'],
+    ] as const;
+    for (const running of [true, false])
+      for (const [name, q] of KINDS) {
+        await read(q, running);
+        const times: number[] = [];
+        for (let n = 0; n < 7; n += 1) times.push(await read(q, running));
+        const median = [...times].sort((x, y) => x - y)[3] ?? Number.NaN;
+        console.log(
+          `INSIGHTS READ ${name}${running ? ' + running' : ''}, 60 running and 3000 ended rows: median ${median.toFixed(0)} ms of ${times.map(x => x.toFixed(0)).join(', ')}`,
+        );
+        expect(median).toBeLessThan(5_000);
+      }
     await h.stop();
   }, 300_000);
 });

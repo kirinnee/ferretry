@@ -56,29 +56,39 @@ export function treeReader(members: Iterable<TreeMember>, options: TreeOptions =
     const parent = member.parent;
     parents.set(member.id, parent === null || parent === undefined || parent === '' ? undefined : parent);
   }
+  // The chain of every ferret whose walk finished, and the ferrets that stand for themselves because the walk met a cycle or ran past
+  // the limit. A walk stops at the first ferret whose answer is known and joins it, so a pack of 3,000 rows costs about one step each.
   const chains = new Map<string, readonly string[]>();
-  const walk = (id: string): readonly string[] => {
-    const chain = [id];
+  const stuck = new Set<string>();
+  const walk = (id: string): readonly string[] | undefined => {
+    const path = [id];
     const seen = new Set<string>([id]);
     let at = parents.get(id);
     while (at !== undefined) {
-      // A cycle or a runaway chain: no throw and no hang, the ferret stands for itself.
-      if (seen.has(at) || chain.length >= MAX_TREE_DEPTH) return [id];
+      if (stuck.has(at)) return undefined;
+      const known = chains.get(at);
+      if (known !== undefined) return path.length + known.length > MAX_TREE_DEPTH ? undefined : [...path, ...known];
+      if (seen.has(at) || path.length >= MAX_TREE_DEPTH) return undefined;
       if (!parents.has(at)) {
         // A parent in no row and no list ends the chain as the root, when the reader may name it.
-        if (options.canSee === undefined || options.canSee(at)) chain.push(at);
+        if (options.canSee === undefined || options.canSee(at)) path.push(at);
         break;
       }
       seen.add(at);
-      chain.push(at);
+      path.push(at);
       at = parents.get(at);
     }
-    return chain;
+    return path;
   };
   const chainOf = (id: string): readonly string[] => {
     const found = chains.get(id);
     if (found !== undefined) return found;
+    if (stuck.has(id)) return [id];
     const made = walk(id);
+    if (made === undefined) {
+      stuck.add(id);
+      return [id];
+    }
     chains.set(id, made);
     return made;
   };

@@ -1,7 +1,7 @@
 /** `tree` in an answer: the VALUE is the root of the pack, the MATCHER keeps a ferret and everything below it. */
 import { describe, expect, it } from 'bun:test';
 import type { AnalyticsIndexStatus, AnalyticsRawSession } from '../../../contract/index.ts';
-import { queryAnalyticsRecords } from '../../../daemon/lib/analytics/results.ts';
+import { analyticsQueryUsesTree, queryAnalyticsRecords } from '../../../daemon/lib/analytics/results.ts';
 import { treeReader } from '../../../daemon/lib/analytics/tree.ts';
 
 const index: AnalyticsIndexStatus = {
@@ -116,5 +116,31 @@ describe('queryAnalyticsRecords with a tree reader', () => {
     const result = answer('tokens {tree=="lead"}', false);
 
     expect(result.kind === 'raw' ? result.results : []).toEqual([]);
+  });
+
+  it('says which questions need the packs: a filter on tree, a group by tree, or a list of rows', () => {
+    expect(analyticsQueryUsesTree('sum(tokens)')).toBe(false);
+    expect(analyticsQueryUsesTree('count by (model) {day=="2026-12-01"}')).toBe(false);
+    expect(analyticsQueryUsesTree('sum(tokens) by (tree)')).toBe(true);
+    expect(analyticsQueryUsesTree('sum(tokens) {tree=="lead"}')).toBe(true);
+    expect(analyticsQueryUsesTree('tokens {day=="2026-12-01"}')).toBe(true);
+    expect(analyticsQueryUsesTree('sum(')).toBe(true);
+  });
+
+  it('asks for no root when the question neither groups nor filters by tree and lists no rows', () => {
+    const rows = [row('lead', null, 1), row('kid', 'lead', 2)];
+    let asked = 0;
+    const real = treeReader(rows);
+    const spy = {
+      ...real,
+      rootOf: (id: string) => {
+        asked += 1;
+        return real.rootOf(id);
+      },
+    };
+    queryAnalyticsRecords(rows, 'sum(tokens)', { index, tree: spy });
+    expect(asked).toBe(0);
+    queryAnalyticsRecords(rows, 'sum(tokens) by (tree)', { index, tree: spy });
+    expect(asked).toBe(2);
   });
 });

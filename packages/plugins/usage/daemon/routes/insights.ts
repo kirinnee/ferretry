@@ -6,7 +6,7 @@ import {
 } from '../../contract/index.ts';
 import type { AnalyticsIndexRead } from '../lib/analytics/ingestion.ts';
 import { AnalyticsQueryError, parseAnalyticsQuery, scopeAnalyticsQuery } from '../lib/analytics/query.ts';
-import { queryAnalyticsRecords } from '../lib/analytics/results.ts';
+import { analyticsQueryUsesTree, queryAnalyticsRecords } from '../lib/analytics/results.ts';
 import { type JoinRunningInput, joinRunning } from '../lib/analytics/running.ts';
 import { isTimeZone } from '../lib/analytics/time-zone.ts';
 import { type TreeMember, type TreeOptions, treeReader } from '../lib/analytics/tree.ts';
@@ -98,6 +98,9 @@ export interface InsightsTree extends TreeOptions {
   readonly members: readonly TreeMember[];
 }
 
+/** Whether this question needs the packs read (see `analyticsQueryUsesTree`): when not, the registry's list is not even asked for. */
+export const insightsUsesTree = (request: ApiRequest): boolean => analyticsQueryUsesTree(queryText(request));
+
 /** What the running ferrets are joined from: everything in {@link JoinRunningInput} but the index's own rows and clock. */
 export type InsightsLive = Omit<JoinRunningInput, 'rows' | 'now'>;
 
@@ -170,7 +173,7 @@ export function insightsAnswer(
   machine: string | null,
   lineage?: InsightsLineage,
   live?: InsightsLive,
-  registry: InsightsTree = { members: [] },
+  registry?: InsightsTree,
 ): ApiResponse {
   const source = queryText(request);
   const timeZone = timeZoneOf(request);
@@ -188,7 +191,7 @@ export function insightsAnswer(
       index: read.status,
       now: read.now,
       machine,
-      tree: treeReader([...registry.members, ...rows], registry),
+      ...(registry === undefined ? {} : { tree: treeReader([...registry.members, ...rows], registry) }),
       ...(timeZone === undefined ? {} : { timeZone }),
       ...(joined === undefined ? {} : { running: joined.running }),
     });

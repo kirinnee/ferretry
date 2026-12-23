@@ -118,6 +118,24 @@ describe('treeReader', () => {
     expect(tree.chainOf('f10')).toHaveLength(11);
   });
 
+  it('gives the same chains whichever ferret of a long pack is asked first (the walk joins what is known)', () => {
+    const members = Array.from({ length: 150 }, (_, n) => ({
+      id: `c${String(n)}`,
+      parent: n === 0 ? null : `c${String(n - 1)}`,
+    }));
+    const leafFirst = treeReader(members);
+    const rootFirst = treeReader(members);
+    leafFirst.rootOf('c149');
+    for (let n = 0; n < 150; n += 1) rootFirst.rootOf(`c${String(n)}`);
+
+    for (let n = 0; n < 150; n += 1) {
+      const id = `c${String(n)}`;
+      expect(leafFirst.chainOf(id)).toEqual(rootFirst.chainOf(id));
+      expect(leafFirst.rootOf(id)).toBe('c0');
+      expect(leafFirst.chainOf(id)).toHaveLength(n + 1);
+    }
+  });
+
   it('reads 3,060 ferrets in packs of four well inside a request', () => {
     const members = Array.from({ length: 3_060 }, (_, n) => ({
       id: `s${String(n)}`,

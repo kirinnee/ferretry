@@ -34,10 +34,13 @@ class ArchivingFerrets extends FakeFerrets {
   readonly #archived = new Set<string>();
   /** When set, the registry cannot list: an Insights read must then answer from the index's rows alone. */
   listFails = false;
+  /** How many times the live list was asked for. */
+  listCalls = 0;
   archive(...ids: string[]): void {
     for (const id of ids) this.#archived.add(id);
   }
   override async list(filter?: Parameters<FakeFerrets['list']>[0]): Promise<readonly FerretSummary[]> {
+    this.listCalls += 1;
     if (this.listFails) throw new Error('the registry cannot list now');
     return (await super.list(filter)).filter(ferret => !this.#archived.has(ferret.id));
   }
@@ -178,6 +181,20 @@ describe('GET /v1/usage/insights, tree, over a real registry with parents and ch
     expect(idsOf(await w.ask('tokens {tree=="lead3"}'))).toEqual(['kid', 'lead3']);
     // The value of tree is the highest ancestor the rows and the list could reach: the missing ferret.
     expect(lines(await w.ask('sum(tokens) by (tree) {tree=="kid"}'))).toEqual([['gone', 1]]);
+    await w.h.stop();
+  });
+
+  test('asks the registry for no list when the question neither groups nor filters by tree and lists no rows', async () => {
+    const w = await boot();
+
+    const before = w.ferrets.listCalls;
+    await w.ask('sum(tokens)');
+    await w.ask('count by (model)');
+    expect(w.ferrets.listCalls).toBe(before);
+    await w.ask('sum(tokens) by (tree)');
+    expect(w.ferrets.listCalls).toBe(before + 1);
+    await w.ask('tokens');
+    expect(w.ferrets.listCalls).toBe(before + 2);
     await w.h.stop();
   });
 
