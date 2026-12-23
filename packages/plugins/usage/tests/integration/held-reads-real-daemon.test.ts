@@ -113,16 +113,18 @@ async function boot() {
     harness: async (_id: FerretId) =>
       ({
         transcriptBytes: async (): Promise<HarnessTranscriptBytes | undefined> => {
-          const bytes = encode();
+          // A handle on a FILE: what it reads and how big it is are the file's now, as a real one's are (the reader keeps a
+          // handle it has opened, so a handle that froze its bytes would show a transcript that never grows).
+          const now = () => encode();
           return {
             format: 'claude',
             file: 'invented-file-lead',
-            size: bytes.length,
-            mtimeMs: bytes.length,
+            size: now().length,
+            mtimeMs: 1,
             ownerCreatedAt: stamp(0),
             spendFromOffset: 0,
-            read: async (offset: number, length: number) => bytes.slice(offset, offset + length),
-            stat: async () => ({ size: bytes.length, mtimeMs: bytes.length }),
+            read: async (offset: number, length: number) => now().slice(offset, offset + length),
+            stat: async () => ({ size: now().length, mtimeMs: now().length }),
             close: async () => undefined,
           };
         },
