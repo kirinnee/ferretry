@@ -1849,6 +1849,19 @@ describe('a report that falls back to the owner keeps the reason and the way out
     should(h.notes.at(-1)?.sourceRef).startWith('warden-stopped.cannot_move.');
   });
 
+  it('should keep a move report pending when the list fails or cannot tell', async () => {
+    for (const answer of [
+      async (): Promise<boolean> => Promise.reject(new Error('the list could not be written')),
+      async (): Promise<boolean | undefined> => undefined,
+    ]) {
+      const h = harness([view({ id: 'child', status: 'stopped' })]);
+      h.ports.noteMove = answer;
+      should(await h.tell(request({ cause: REFUSED, causeKey: 'refused' }))).equal('unsent');
+      should(Object.values(h.stored())[0]?.pending).equal(true);
+      should(h.notes).have.length(0);
+    }
+  });
+
   it('should keep a move report pending while the roster is not complete, and call the ferret gone only when it is', async () => {
     const unsure = harness([]);
     unsure.ports.noteMove = async () => false;
@@ -1871,6 +1884,25 @@ describe('a report that falls back to the owner keeps the reason and the way out
     running.ports.noteMove = async () => false;
     should(await running.tell(request({ cause: REFUSED, causeKey: 'refused' }))).equal('unsent');
     should(running.notes).have.length(0);
+  });
+
+  it('should tell the owner to open the ferret when a stored report names nothing they can do', async () => {
+    const stored = {
+      sessionId: 'child',
+      message: 'Warden notice',
+      subject: 'A ferret could not switch logins',
+      why: 'It could not be started again.',
+      sourceRef: 'warden-lead-report.cannot_move.abc',
+      anomalyKind: 'lead_cannot_move',
+      unresolved: true,
+    };
+    const h = harness([view({ id: 'child', status: 'failed' })], {
+      memory: { 'child:cannot_move:abc': { at: '2026-12-18T17:00:00.000Z', to: 'owner', pending: true, payload: stored } },
+    });
+    h.ports.noteMove = async () => false;
+    await h.teller.reconcile();
+    should(h.notes).have.length(1);
+    should(h.notes[0]?.why).equal('Open it and decide what to do.\nWhy: It could not be started again.');
   });
 
   it('should put a report saved before the update into the new words when it is delivered, and change nothing stored', async () => {

@@ -160,6 +160,10 @@ interface Recorded {
 
 function subject(
   options: {
+    /** Masks what the owner reads; a throw is text that cannot be masked. Left out: nothing masks. */
+    readonly mask?: (text: string) => Promise<string>;
+    /** Collects the logins each notice says were looked at. */
+    readonly looked?: (string | undefined)[];
     readonly hold?: string;
     /** A hold read afresh each time, for a card that opens while the mover awaits. */
     readonly holdNow?: () => string | undefined;
@@ -223,6 +227,7 @@ function subject(
       recorded.leads.push(request);
       return options.leadOutcome?.(request) ?? 'pending';
     },
+    ...(options.mask === undefined ? {} : { mask: options.mask }),
     facts: options.facts ?? (async () => fleetFacts),
     launchOf: options.launchOf ?? (async () => ({ model: 'exact-model' })),
     ownerHold: async () => options.holdNow?.() ?? options.hold,
@@ -274,6 +279,7 @@ function subject(
     },
     notifyOwner: async notice => {
       await options.notify?.();
+      options.looked?.push(notice.facts.looked);
       // A keyed notice is ONE raise per key, as Asks' keyed raise makes it (even a dismissed one is not raised again).
       if (notice.key !== undefined) {
         if (raisedKeys.has(notice.key)) return;
@@ -321,6 +327,45 @@ function subject(
   const nextTarget = () => asked;
   return { service, recorded, ledger, sweep, sweepAt, approve, nextTarget };
 }
+
+describe('what the one list of waiting ferrets may promise and show', () => {
+  it('should say a ferret is resumed by itself only when it is automatic, resuming is allowed and nothing holds it', async () => {
+    const allowed: WardenConfig = { ...config(), mayActAlone: { ...config().mayActAlone, resume: true } };
+    const refused: WardenConfig = { ...config(), mayActAlone: { ...config().mayActAlone, resume: false } };
+    should(await subject().service.resumesItself('s1', 'auto', allowed)).equal(true);
+    should(await subject().service.resumesItself('s1', 'interactive', allowed)).equal(false);
+    should(await subject().service.resumesItself('s1', 'auto', refused)).equal(false);
+    should(await subject({ hold: 'a question' }).service.resumesItself('s1', 'auto', allowed)).equal(false);
+  });
+
+  it('should mask the logins that were looked at, and leave them out when they cannot be masked', async () => {
+    const none = async () =>
+      facts({
+        runtimes: [runtime('claude-a'), runtime('claude-b', { disabled: { source: 'runtime' } })],
+        credentials: [credential('claude-a-login'), credential('claude-b-login')],
+        tools: [tool('claude', true)],
+      });
+    const shown: (string | undefined)[] = [];
+    await subject({
+      facts: none,
+      looked: shown,
+      mask: async text => text.replaceAll('claude-b', '[masked]'),
+    }).sweep();
+    should(shown).have.length(1);
+    should(shown[0]).containEql('[masked]');
+    should(shown[0]).not.containEql('claude-b');
+
+    // The detail is masked, the list of logins is not maskable: it is dropped, never shown raw.
+    let calls = 0;
+    const dropped: (string | undefined)[] = [];
+    await subject({
+      facts: none,
+      looked: dropped,
+      mask: async text => (calls++ === 0 ? text : Promise.reject(new Error('no mask'))),
+    }).sweep();
+    should(dropped).eql([undefined]);
+  });
+});
 
 describe('WardenAutoMoveService.run', () => {
   it('should do nothing while moving is off', async () => {
@@ -897,6 +942,18 @@ describe('WardenAutoMoveService when a provider is down', () => {
     should(third.actions.map(action => action.outcome)).deepEqual(['held']);
     should(recorded.proposed).have.length(1);
     should(recorded.moves).deepEqual([]);
+  });
+
+  it('should hold the ferret all the same when the list of waiting ferrets cannot take it', async () => {
+    const { sweep } = subject({
+      facts: async () => {
+        throw new FactsUnavailableError('the logins could not be read, so no login can be chosen');
+      },
+      failed: () => {
+        throw new Error('the list could not be written');
+      },
+    });
+    should((await sweep()).actions.map(action => action.outcome)).deepEqual(['held']);
   });
 });
 
