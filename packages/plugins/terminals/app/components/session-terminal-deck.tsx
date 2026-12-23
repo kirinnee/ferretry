@@ -140,6 +140,15 @@ export interface TerminalDeckDependencies {
     scope: DaemonSessionScope,
     listener: (terminalId: string) => void,
   ): () => void;
+  /**
+   * "A shell of this session opened" (the daemon's `TerminalChanged` event, change `opened`); returns how to stop. The deck lists it at
+   * once instead of on its next 5 s poll, so a tab a chat link or a ferret reveals is there when asked for. Absent: the poll.
+   */
+  onTerminalOpened?(
+    daemon: DaemonConnection,
+    scope: DaemonSessionScope,
+    listener: (terminalId: string) => void,
+  ): () => void;
 }
 
 /** The parts of a deck's dependencies that are this browser's, not the daemon's: emulator, theme, dialogs, clipboard. */
@@ -754,6 +763,17 @@ export function SessionTerminalDeck({
     });
   }, [connection, onTerminalEnded, scope]);
 
+  const listRef = useRef(list);
+  listRef.current = list;
+  const onTerminalOpened = dependencies.onTerminalOpened;
+  useEffect(() => {
+    if (onTerminalOpened === undefined) return;
+    // A shell the deck already lists needs nothing: only an id it has not seen asks the daemon for the listing.
+    return onTerminalOpened(connection, scope, id => {
+      if (!listRef.current?.terminals.some(terminal => terminal.id === id)) void refresh();
+    });
+  }, [connection, onTerminalOpened, scope, refresh]);
+
   const live = list?.terminals ?? [];
   const listed = [...live, ...Object.values(endedTerminals).filter(gone => !live.some(item => item.id === gone.id))];
   // An ended shell is ended whichever way it was learnt (its own stream, or the daemon's event while its canvas was detached).
@@ -803,15 +823,19 @@ export function SessionTerminalDeck({
     setError(null);
     try {
       const terminal = await dependencies.create(connection, scope);
-      setList(current =>
-        current === null
-          ? current
-          : {
-              ...current,
-              terminals: [...current.terminals, terminal],
-              limits: { ...current.limits, runningGlobal: current.limits.runningGlobal + 1 },
-            },
-      );
+      setList(current => {
+        if (current === null) return current;
+        // The daemon's `opened` event may have had the listing in before this create answered: the shell is then replaced, not
+        // appended a second time, and the global count already has it.
+        const known = current.terminals.some(item => item.id === terminal.id);
+        return {
+          ...current,
+          terminals: known
+            ? current.terminals.map(item => (item.id === terminal.id ? terminal : item))
+            : [...current.terminals, terminal],
+          limits: known ? current.limits : { ...current.limits, runningGlobal: current.limits.runningGlobal + 1 },
+        };
+      });
       setActiveId(terminal.id);
     } catch (caught) {
       setError(failure(caught));
