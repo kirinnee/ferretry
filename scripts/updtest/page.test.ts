@@ -131,6 +131,27 @@ await sleep(7000);
 console.log(`\n== BEFORE the update (page of the OLD build, OLD daemon)\n  machine home says: ${await text()}`);
 console.log(`  in-app links: ${(await anchors()).join(' ')}`);
 console.log(`  clickable things: ${await clickables()}`);
+await page.getByRole('button', { name: 'Skip for now' }).first().click({ timeout: 3000 }).catch(() => undefined);
+await sleep(3000);
+console.log(`  after 'Skip for now': ${await text()}\n  clickable things: ${await clickables()}`);
+await shot('1a-before-after-skip');
+// try to reach a ferret chat by clicking things that look like it (a nav link or button), no address change
+const openChat = async (): Promise<string> => page.evaluate((fid) => {
+  const els = [...document.querySelectorAll('a[href], button, [role=button], [role=link], [role=tab]')] as HTMLElement[];
+  const byId = els.find(e => (e.getAttribute('href') ?? '').includes(fid.slice(0, 12)) || (e.textContent ?? '').includes(fid.slice(0, 12)));
+  const byWord = els.find(e => /ferret|chat|agent|session|conversation|inbox/i.test((e.textContent ?? '') + ' ' + (e.getAttribute('href') ?? '') + ' ' + (e.getAttribute('aria-label') ?? '')));
+  const t = byId ?? byWord;
+  if (t === undefined) return 'nothing that looks like a ferret or chat link';
+  t.click();
+  return `clicked ${t.tagName.toLowerCase()} "${(t.textContent ?? '').trim().slice(0, 30)}" ${t.getAttribute('href') ?? ''}`;
+}, ferretId);
+console.log(`  hunt for a chat: ${await openChat()}`);
+await sleep(4000);
+console.log(`  page now says: ${await text()}\n  clickable things: ${await clickables()}`);
+console.log(`  hunt 2: ${await openChat()}`);
+await sleep(4000);
+console.log(`  page now says: ${await text()}`);
+await shot('1c-before-chat-hunt');
 await shot('1-before-home');
 await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active != null, null, { timeout: 120_000, polling: 500 }).catch(() => undefined);
 // in-app navigation to a list of ferrets and the ferret's chat (clicks, no address change)
