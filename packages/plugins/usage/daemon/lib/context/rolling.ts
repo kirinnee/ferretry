@@ -27,7 +27,7 @@ export interface Rolled {
 }
 
 /** One cell of a fold's windows, its key taken apart: `<bucket start ms>|<login>|<model>` (a login holds no bar). */
-function cellOf(key: string): { bucket: number; login: string; model: string } {
+export function cellOf(key: string): { bucket: number; login: string; model: string } {
   const first = key.indexOf('|');
   const second = key.indexOf('|', first + 1);
   return { bucket: Number(key.slice(0, first)), login: key.slice(first + 1, second), model: key.slice(second + 1) };
