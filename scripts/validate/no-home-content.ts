@@ -183,7 +183,7 @@ export const loadHome = (home: string): HomeLines => {
 export const MIN_NAME = 4;
 
 /** The name field of a login or runtime file: the first `name:` line only; the rest of the text is dropped at once. */
-const nameField = (text: string): string | undefined => /^name:[ \t]*["']?([^"'#\s]+)/mu.exec(text)?.[1];
+const nameField = (text: string): string | undefined => /^name:[ \t]*["']?([^"'#\n\r]*[^"'#\s])/mu.exec(text)?.[1];
 
 /** Where the logins and runtimes of both homes (version 4 and 5) keep one file each. */
 const NAME_FOLDERS = [
@@ -201,8 +201,8 @@ export const loadNames = (home: string): string[] => {
   const names = new Set<string>();
   const add = (raw: string | undefined): void => {
     if (raw === undefined || raw.length < MIN_NAME) return;
-    if (!/^[\p{L}\p{N}][\p{L}\p{N}_.-]*[\p{L}\p{N}]$/u.test(raw) || /^\d+$/u.test(raw)) return;
-    names.add(raw.toLowerCase());
+    if (!/^[\p{L}\p{N}](?:[\p{L}\p{N}_. -]*[\p{L}\p{N}])?$/u.test(raw) || /^\d+$/u.test(raw)) return;
+    names.add(raw.toLowerCase().replace(/ +/gu, ' '));
   };
   for (const folder of NAME_FOLDERS) {
     let entries: string[];
@@ -233,10 +233,17 @@ export const nameRegex = (names: readonly string[]): RegExp | undefined =>
     : new RegExp(
         `(?<![\\p{L}\\p{N}])(?:${[...names]
           .sort((a, b) => b.length - a.length)
-          .map(name => name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'))
+          .map(name => name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&').replace(/ /gu, '[ \\t]+'))
           .join('|')})(?![\\p{L}\\p{N}])`,
         'iu',
       );
+
+/** Every different name a line holds, lower case (the line is never kept). */
+export const namesIn = (text: string, names: RegExp): string[] => [
+  ...new Set(
+    [...text.matchAll(new RegExp(names.source, 'giu'))].map(found => found[0].toLowerCase().replace(/\s+/gu, ' ')),
+  ),
+];
 
 export interface Warning {
   readonly commit: string;
@@ -294,8 +301,8 @@ export const createScanner = (home: ReadonlyMap<string, string>, names?: RegExp)
   const hits: Hit[] = [];
   const warnings: Warning[] = [];
   const warn = (path: string, line: number, text: string): void => {
-    const name = names?.exec(text)?.[0];
-    if (name !== undefined) warnings.push({ commit, path, line, name: name.toLowerCase() });
+    if (names === undefined) return;
+    for (const name of namesIn(text, names)) warnings.push({ commit, path, line, name });
   };
   const skipped = new Map<string, NotCompared>();
   const skip = (path: string, why: string): void => {
@@ -420,8 +427,7 @@ export const scanMessageNames = (
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index] ?? '';
     if ((skipComments && row.startsWith('#')) || row.length > MAX_LINE) continue;
-    const name = names.exec(row)?.[0];
-    if (name !== undefined) warnings.push({ commit, path, line: index + 1, name: name.toLowerCase() });
+    for (const name of namesIn(row, names)) warnings.push({ commit, path, line: index + 1, name });
   }
   return warnings;
 };
@@ -790,10 +796,15 @@ const out = (text: string): void => {
   process.stderr.write(`${text}\n`);
 };
 
-const where = (hit: Hit): string =>
-  `${hit.path}${hit.path === REF_NAME ? ` ${hit.line}` : `:${hit.line}`}${hit.commit === '' ? '' : ` (${hit.commit.slice(0, 10)})`}`;
+/** The path of a file whose name holds one of the person's names: said as this, in every line of output. */
+const HIDDEN = 'a file whose name holds one of your logins or runtimes';
+let hideIn: RegExp | undefined;
+const shown = (path: string): string => (hideIn?.test(path) ? HIDDEN : path);
 
-const token = (hit: Hit): string => `${hit.commit.slice(0, 12)}:${hit.path}:${hit.line}`;
+const where = (hit: Hit): string =>
+  `${shown(hit.path)}${hit.path === REF_NAME ? ` ${hit.line}` : `:${hit.line}`}${hit.commit === '' ? '' : ` (${hit.commit.slice(0, 10)})`}`;
+
+const token = (hit: Hit): string => `${hit.commit.slice(0, 12)}:${shown(hit.path)}:${hit.line}`;
 
 /**
  * What pre-commit hands a pre-push hook: ONE ref, in PRE_COMMIT_*. It sets no TO_REF for a commit without a parent or a push by address, so
@@ -867,6 +878,7 @@ const report = async (sources: Sources): Promise<number> => {
   const homePath = process.env.HOME ?? homedir();
   const home = loadHome(homePath);
   const names = loadNames(homePath);
+  hideIn = nameRegex(names);
   for (const skipped of home.notCompared) out(`not compared: ${skipped.label} (${skipped.why})`);
   if (home.existing === 0 && names.length === 0) return 0; // another person's computer, CI, a server: nothing to compare with
   if (home.existing > 0 && home.read === 0) {
@@ -883,17 +895,25 @@ const report = async (sources: Sources): Promise<number> => {
     return 2;
   }
   const SHOWN = 30;
-  for (const skipped of result.notCompared.slice(0, SHOWN)) out(`not compared: ${skipped.path} (${skipped.why})`);
+  for (const skipped of result.notCompared.slice(0, SHOWN))
+    out(`not compared: ${shown(skipped.path)} (${skipped.why})`);
   if (result.notCompared.length > SHOWN) out(`not compared: ${result.notCompared.length - SHOWN} more file(s)`);
   if (result.notCompared.some(skipped => skipped.why === 'binary'))
     out(
       "not compared: a picture or other binary file is not read. For a picture the text that was drawn counts, so look at the scene's data it was drawn from.",
     );
-  for (const warning of result.warnings.slice(0, SHOWN))
+  const seenPlaces = new Set<string>();
+  const places = result.warnings.filter(warning => {
+    const place = `${warning.commit}\0${warning.path}\0${warning.line}`;
+    if (seenPlaces.has(place)) return false;
+    seenPlaces.add(place);
+    return true;
+  });
+  for (const warning of places.slice(0, SHOWN))
     out(
-      `⚠️  ${warning.line > 0 ? `${warning.path}:${warning.line}` : 'a file name'}${warning.commit === '' ? '' : ` (${warning.commit.slice(0, 10)})`} holds the name of one of your logins or runtimes: is it a made-up one?`,
+      `⚠️  ${warning.line > 0 ? `${shown(warning.path)}:${warning.line}` : 'a file name'}${warning.commit === '' ? '' : ` (${warning.commit.slice(0, 10)})`} holds the name of one of your logins or runtimes: is it a made-up one?`,
     );
-  if (result.warnings.length > SHOWN) out(`⚠️  ${result.warnings.length - SHOWN} more place(s) hold such a name`);
+  if (places.length > SHOWN) out(`⚠️  ${places.length - SHOWN} more place(s) hold such a name`);
   for (const hit of result.allowed) out(`allowed by FY_HOME_CONTENT_OK: ${token(hit)}`);
   for (const entry of result.unusedAllowed)
     out(`FY_HOME_CONTENT_OK entry ${entry.id}:${entry.path}:${entry.line} matched no line`);

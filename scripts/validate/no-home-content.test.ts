@@ -11,7 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { forms, parseAllowed, scanDiff, withoutBase } from './no-home-content.ts';
+import { forms, nameRegex, namesIn, parseAllowed, scanDiff, withoutBase } from './no-home-content.ts';
 
 // The home folder here is MADE UP: nothing of anybody's real files is read, printed or kept. The guard runs as a child process with
 // its own HOME, in throwaway git repositories, exactly the way a hook runs it.
@@ -563,6 +563,7 @@ const realPush = (w: World): void => {
       `        entry: ${process.execPath} ${SCRIPT} --pre-push-env`,
       '        language: system',
       '        stages: [pre-push]',
+      '        verbose: true',
       '        always_run: true',
       '        pass_filenames: false',
       '',
@@ -759,4 +760,69 @@ test('a name that stands in the base tree is an ordinary word and does not warn;
   put(join(bare.repo, 'b.md'), 'a new line that mentions orchid-rt again\n');
   git(bare, 'add', '-A');
   expect(guard(bare, ['--staged'])).toEqual({ code: 0, out: '' });
+});
+
+// ---- the names piece through a REAL git push ----
+
+const namesWorld = (): World => {
+  const w = world();
+  homeFile(w, '.ferretry5/config/logins/zebrafish.yaml', 'name: zebrafish-main\n');
+  homeFile(w, '.ferretry5/config/logins/blue-heron.yaml', 'name: Blue Heron # the second login\n');
+  homeFile(w, '.ferretry/config/runtimes/claude.yaml', 'name: claude\n');
+  commit(w, { 'README.md': 'we write about claude here, and about nothing else of note\n' });
+  realPush(w);
+  git(w, 'add', '-A');
+  git(w, 'commit', '-q', '-m', 'the hook config');
+  expect(push(w, '-q', 'origin', 'main').code).toBe(0);
+  return w;
+};
+
+test('REAL push: a file named after a login says "a file whose name holds one", never the name, in every line of the output', () => {
+  const w = namesWorld();
+  commit(w, { 'scenes/zebrafish-main.json': '{"login": "zebrafish-main"}\n' }, 'add a scene');
+  const run = push(w, 'origin', 'HEAD:refs/heads/tmp/scene');
+  expect(run.code).toBe(0); // a warning, never red
+  expect(run.out).toContain('a file whose name holds one of your logins or runtimes:1');
+  expect(run.out.toLowerCase()).not.toContain('zebrafish');
+  // a picture cannot be read: it is said, and still without the name
+  commit(
+    w,
+    { 'scenes/zebrafish-main.png': new Uint8Array([137, 80, 78, 71, 0, 1, 2, 3, 0, 0, 255, 0]) },
+    'add a picture',
+  );
+  const second = push(w, 'origin', 'HEAD:refs/heads/tmp/scene2');
+  expect(second.out).toContain('not compared: a file whose name holds one of your logins or runtimes (binary)');
+  expect(second.out.toLowerCase()).not.toContain('zebrafish');
+});
+
+test('REAL push: every name on a line counts, not only the first (a name that is in the base is dropped alone)', () => {
+  const w = namesWorld();
+  commit(w, { 'tests/scene.ts': 'const line = "runtime claude on login zebrafish-main";\n' }, 'add a test');
+  const run = push(w, 'origin', 'HEAD:refs/heads/tmp/names');
+  expect(run.code).toBe(0);
+  expect(run.out).toContain('tests/scene.ts:1');
+  expect(run.out.toLowerCase()).not.toContain('zebrafish');
+  // one line, two names: one warning for the line, not two
+  commit(w, { 'tests/scene2.ts': 'const line = "zebrafish-main and blue heron";\n' }, 'add another test');
+  const two = push(w, 'origin', 'HEAD:refs/heads/tmp/names2');
+  expect(two.out.match(/tests\/scene2\.ts:1/gu)?.length).toBe(1);
+});
+
+test('a name with spaces is looked for as a whole, with a comment after it dropped', () => {
+  const w = namesWorld();
+  put(join(w.repo, 'docs/note.md'), 'the Blue Heron login is mine\nthe blue sky and the heron\n');
+  git(w, 'add', '-A');
+  const run = guard(w, ['--staged']);
+  expect(run.out).toContain('docs/note.md:1');
+  expect(run.out).not.toContain('docs/note.md:2');
+  expect(run.out.toLowerCase()).not.toContain('heron');
+});
+
+test('the pure part: namesIn gives every different name once, a name with spaces as a whole', () => {
+  const re = nameRegex(['claude', 'blue heron', 'zebrafish']);
+  expect(re).toBeDefined();
+  if (re === undefined) return;
+  expect(namesIn('runtime claude on login zebrafish and Claude again', re).sort()).toEqual(['claude', 'zebrafish']);
+  expect(namesIn('the Blue   Heron login', re)).toEqual(['blue heron']);
+  expect(namesIn('a blue sky and a heron', re)).toEqual([]);
 });
