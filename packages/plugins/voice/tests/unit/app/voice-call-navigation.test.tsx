@@ -167,6 +167,14 @@ const rig = () => {
     app,
     board,
     ferrets,
+    /** How many listeners are following a ferret's changes now. */
+    following: () => changes.size,
+    /** The machine cannot read the ferret just now, and says it changed. */
+    unreadable: (ferret: string) =>
+      interact(() => {
+        ferrets.delete(ferret);
+        for (const handler of [...changes]) handler({ ferret, generation: 3 });
+      }),
     /** The machine says the ferret changed (a rename), with its new facts. */
     changed: (ferret: string, facts: Record<string, unknown>) =>
       interact(() => {
@@ -886,7 +894,13 @@ describe('the call names the ferret, not its id', () => {
 
   test('a rename moves the bar, and the lock-screen words, to the new name', async () => {
     const shown: unknown[] = [];
-    const session = { metadata: null as unknown, playbackState: 'none', setActionHandler: () => undefined };
+    const cleared: string[] = [];
+    const session = {
+      metadata: null as unknown,
+      playbackState: 'none',
+      setActionHandler: (action: string, handler: unknown) =>
+        void (handler === null ? cleared.push(action) : undefined),
+    };
     Object.defineProperty(session, 'metadata', {
       get: () => shown.at(-1) ?? null,
       set: (value: unknown) => void shown.push(value),
@@ -907,6 +921,8 @@ describe('the call names the ferret, not its id', () => {
       await settle();
       expect(q('.fy-call-bar__name')?.textContent).toBe('Sora');
       expect(artists().at(-1)).toBe('Sora');
+      // Only the words moved: the controls were never let go, so the sound they hold was not either.
+      expect(cleared).toEqual([]);
     } finally {
       Reflect.deleteProperty(navigator, 'mediaSession');
       Reflect.deleteProperty(globalThis, 'MediaMetadata');
@@ -950,5 +966,44 @@ describe('End call in the call bar', () => {
     expect(variant('[data-call-bar-end]')).toBe('destructive');
     expect(q('[data-call-bar-end]')?.getAttribute('aria-label')).toBe('End call');
     expect(q('[data-call-bar-end]')?.getAttribute('aria-pressed')).toBeNull();
+  });
+});
+
+describe('the call keeps its name current', () => {
+  const REAL = 'mwbn0003-5e55c4ee';
+  const JAYDIN = { name: 'jaydin', title: 'Fix the call bar', state: 'working' };
+
+  test('the question before a second call follows a rename while it is open', async () => {
+    const r = await onCall(REAL, JAYDIN);
+    await mounted?.render(r.app(B));
+    await settle();
+    await click('[data-voice-mode-start]');
+    expect(document.querySelector('[data-call-ask]')?.textContent).toContain('Jaydin');
+    await r.changed(REAL, { ...JAYDIN, name: 'sora' });
+    await settle();
+    expect(document.querySelector('[data-call-ask]')?.textContent).toContain('You are on a call with Sora.');
+    await click('[data-call-ask-cancel]');
+  });
+
+  test('a refresh that fails keeps the name, and the next poll mends it', async () => {
+    const r = await onCall(REAL, JAYDIN);
+    await mounted?.render(r.app(null));
+    await settle();
+    await r.unreadable(REAL);
+    await settle();
+    expect(q('.fy-call-bar__name')?.textContent).toBe('Jaydin');
+    // It was renamed while the machine could not be read, and no event followed.
+    r.ferrets.set(REAL, { ...JAYDIN, name: 'sora' });
+    await clockWait(30_000);
+    await settle();
+    expect(q('.fy-call-bar__name')?.textContent).toBe('Sora');
+  });
+
+  test('stops following when the call ends', async () => {
+    const r = await onCall(REAL, JAYDIN);
+    expect(r.following()).toBe(1);
+    await interact(() => r.store.end(REAL));
+    await settle();
+    expect(r.following()).toBe(0);
   });
 });

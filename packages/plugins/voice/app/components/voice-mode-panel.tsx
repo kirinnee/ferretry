@@ -241,6 +241,13 @@ function OwnCall({ call, ...session }: SessionProps & { readonly call: VoiceMode
   const { active } = useVoiceMode(store, ferretId);
   const name = useCallName(call?.board, ferretId);
   useBackgroundVoice(store, ferretId, name);
+  // With no host to follow it, this composer keeps the name current for as long as its call is on.
+  const board = call?.board;
+  const { client } = session;
+  useEffect(
+    () => (active && board !== undefined ? board.followName(ferretId, client) : undefined),
+    [active, board, ferretId, client],
+  );
   useEffect(
     () => () => {
       // A host that has since arrived has taken the call over: leaving this composer is not leaving the call.

@@ -67,6 +67,9 @@ export interface CallBoard {
   readonly followName: (ferretId: string, client: CallClient) => () => void;
 }
 
+/** How often a followed name is read again, whether or not an event came: a refresh that failed, or an event that never arrived, is mended within this. */
+const NAME_POLL_MS = 30_000;
+
 export function createCallBoard(voiceMode: VoiceModeStore): CallBoard {
   const seats = new Map<string, CallSeat>();
   const views = new Map<string, CallView>();
@@ -166,11 +169,15 @@ export function createCallBoard(voiceMode: VoiceModeStore): CallBoard {
     name: ferretId => names.get(ferretId) ?? ferretId,
     followName: (ferretId, client) => {
       void readName(ferretId, client);
-      return (
-        client.subscribe?.(FerretsChanged, change => {
-          if (change.ferret === ferretId) void readName(ferretId, client);
-        }) ?? (() => undefined)
-      );
+      const unsubscribe = client.subscribe?.(FerretsChanged, change => {
+        if (change.ferret === ferretId) void readName(ferretId, client);
+      });
+      // A name already known stays until a later read says otherwise; the poll is what mends a failed read.
+      const poll = setInterval(() => void readName(ferretId, client), NAME_POLL_MS);
+      return () => {
+        clearInterval(poll);
+        unsubscribe?.();
+      };
     },
   };
 }
