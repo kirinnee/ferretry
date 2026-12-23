@@ -85,7 +85,14 @@ interface SelectDoubleProps {
   readonly disabled?: boolean | undefined;
 }
 
+/** The last call of useBackDismiss: a test says "the back gesture" by calling its `dismiss` while it is `active`. */
+export const backGesture: { active: boolean; dismiss: () => void } = { active: false, dismiss: () => {} };
+
 export const uiDoubles = {
+  useBackDismiss: (active: boolean, dismiss: () => void): void => {
+    backGesture.active = active;
+    backGesture.dismiss = dismiss;
+  },
   Loading: ({ label }: { label?: string }): ReactNode => <p role="status">{label}</p>,
   BottomSheet: ({ open, ariaLabel, closeLabel, onClose, children }: Props): ReactNode =>
     open === true ? (

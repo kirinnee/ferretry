@@ -1,4 +1,5 @@
 import { useDocumentVisible } from '@ferretry/app/ui';
+import { isGrantRefusal } from '@ferretry/kernel/manifest';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TimeAnalysis, TimeCalls, TimePack } from '../../../contract/index.ts';
 import { callRefusal, type UsageClient } from '../../shell.ts';
@@ -35,7 +36,7 @@ const WINDOW_SETTLE_MS = 350;
  */
 function useLiveRead<T>(
   key: string,
-  load: (signal: AbortSignal) => Promise<T>,
+  load: (signal: AbortSignal, press: boolean) => Promise<T>,
   isLive: (answer: T) => boolean,
   shown: boolean,
   pollMs: number | undefined = undefined,
@@ -45,6 +46,8 @@ function useLiveRead<T>(
   const [round, setRound] = useState(0);
   // Which round the last read was made for: "Try again" starts a new one, and the effect below is re-run by it.
   const readRound = useRef(0);
+  // The round whose first read was made: Try again is a read the person asked for, and is whole, once; polls are not.
+  const pressedRound = useRef(0);
   const visible = useDocumentVisible() && shown;
   useEffect(() => {
     if (!visible || key === '') return;
@@ -54,7 +57,9 @@ function useLiveRead<T>(
     setRead({ kind: 'loading', previous: latest.current?.key === key ? latest.current.analysis : undefined });
     const run = (): void => {
       let next = pollMs ?? LIVE_POLL_MS;
-      load(controller.signal)
+      const press = round !== pressedRound.current;
+      pressedRound.current = round;
+      load(controller.signal, press)
         .then(
           analysis => {
             if (controller.signal.aborted) return;
@@ -65,6 +70,13 @@ function useLiveRead<T>(
           (error: unknown) => {
             if (controller.signal.aborted) return;
             const refusal = timeRefusal(error);
+            // A right TAKEN AWAY (the grant) means what was read may not stay on screen: the sentence replaces it. A failure of any
+            // other kind, an unlock that ran out included, keeps the page and says since when.
+            if (isGrantRefusal(error)) {
+              latest.current = undefined;
+              setRead({ kind: 'refused', ...refusal });
+              return;
+            }
             const page = latest.current?.key === key ? latest.current : undefined;
             // A busy daemon is asked again; the page it had stays up meanwhile, unmarked: it is a moment, not a fault.
             if (refusal.busy && page !== undefined) return;
@@ -124,7 +136,7 @@ export function usePackAnalysis(
   breakdown = false,
 ) {
   const load = useCallback(
-    async (signal: AbortSignal) => await fetchPack(client, ferret, signal, breakdown),
+    async (signal: AbortSignal, press: boolean) => await fetchPack(client, ferret, signal, press, breakdown),
     [client, ferret, breakdown],
   );
   return useLiveRead(ferret, load, packLive, shown, pollMs);
