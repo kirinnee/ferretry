@@ -22,6 +22,7 @@ import {
   wholeRoles,
 } from '../engine/installer.ts';
 import { detailOf } from '../engine/detail.ts';
+import { FAST_VOICE, slowVoice } from '../engine/voice-words.ts';
 import type { EnginePathsPort, HttpPort, ReplyThread } from '../engine/ports.ts';
 import { NATIVE_ADDON_ROLE, type NativeParts } from '../native/catalog.ts';
 import { asUnavailable, installNativeFirst, NativeUnavailable, reasonOf, type RuntimeKind } from '../native/install.ts';
@@ -100,6 +101,10 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
   private installing: Promise<void> | undefined;
   /** Removes running now: their files are going away, so no load starts. */
   private removals = 0;
+  /** The Removes running now, over when their files are gone: an Install pressed meanwhile begins after them. */
+  private removing: Promise<unknown> | undefined;
+  /** A voice that is still freeing its model, or a cut-off load that has not landed: the next load and a Remove wait for it. */
+  private retiring: Promise<void> | undefined;
   /** Stops the running Install (the person's Cancel): its downloads end, and what it added is deleted. */
   private installAbort: AbortController | undefined;
   /** Said beside a working voice after an Install of it was cancelled (cleared by the next Install). */
@@ -115,7 +120,20 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
   /** Bumped by every {@link unload}: a load that began before it is superseded and ends its own thread. */
   private generation = 0;
   /** Why the native library is not what runs, once this process saw it fail; forgotten at a restart (the files are then gone or tried again). */
-  private nativeFailure: string | undefined;
+  private get nativeFailure(): string | undefined {
+    return this.nativeReason;
+  }
+  /** A new reason is a start that failed until its site says otherwise (`nativeCause`, set right after). */
+  private set nativeFailure(reason: string | undefined) {
+    this.nativeReason = reason;
+    this.nativeCause = 'start';
+  }
+  private nativeReason: string | undefined;
+  private nativeCause: 'start' | 'stopped' = 'start';
+  /** Why the fast engine would not start during the Install that is running now: only the failure detail of THAT Install reads it. */
+  private nativeUnavailable: string | undefined;
+  /** Which engine the last self-test proved: a measurement of another engine is never shown beside the one that runs now. */
+  private selfTestKind: RuntimeKind | undefined;
   /** The native host's stops since a call last succeeded: a few in a row give the voice up for the WebAssembly one. */
   private readonly stops = new StopLedger();
   /** What an install in flight is fetching, so the progress bar's total follows a fall to WebAssembly. */
@@ -174,9 +192,8 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
 
   /** Why the fast native engine is not the one that runs, when it was tried and failed here. */
   private nativeWhy(): string | undefined {
-    return this.nativeFailure === undefined
-      ? undefined
-      : `The fast native engine could not start on ${this.parts.machine()} (${this.nativeFailure})`;
+    const why = this.nativeFailure ?? this.nativeUnavailable;
+    return why === undefined ? undefined : `The fast native engine could not start on ${this.parts.machine()} (${why})`;
   }
 
   /** What runs, as ONE quiet sentence with no engine failure text in it; the raw reason is `detail` (behind the (i)) and in the log. */
@@ -191,7 +208,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
         sentence:
           stopped !== undefined
             ? `The voice stopped on ${machine} for a moment. It starts again the next time it is needed.`
-            : `The voice works on ${machine}, with the fast engine.`,
+            : FAST_VOICE,
         ...detailOf([
           stopped === undefined ? undefined : `The fast native engine stopped: ${stopped}`,
           `The fast native engine runs on up to ${threads} ${threads === 1 ? 'thread' : 'threads'}.`,
@@ -205,11 +222,14 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
         : native.target === undefined
           ? `There is no native engine for ${native.platform}`
           : this.nativeWhy();
-    const offer = upgradeBytes === undefined ? '' : ' A faster engine can be installed.';
     return {
       kind,
       threads: 1,
-      sentence: `The voice works on ${machine}, with the built-in engine.${offer}`,
+      sentence: slowVoice({
+        gaveUp: this.nativeFailure === undefined ? undefined : this.nativeCause,
+        installable: upgradeBytes !== undefined,
+        nothingHere: native === undefined || native.target === undefined,
+      }),
       ...detailOf([reason]),
       ...(upgradeBytes === undefined ? {} : { upgradeBytes }),
     };
@@ -226,10 +246,19 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     );
     const sizeBytes = plan.reduce((sum, file) => sum + file.bytes, 0);
     const present = await this.bytesPresent(plan);
+    // The fast voice stopped (or would not start) and the built-in one is not there either: a voice that needs attention, not "Not installed".
+    const failure =
+      this.failure ??
+      (this.installing === undefined &&
+      installed === undefined &&
+      this.nativeFailure !== undefined &&
+      (await this.has(this.nativeSet))
+        ? this.strandedFailure()
+        : undefined);
     const state =
       this.installing !== undefined
         ? 'installing'
-        : this.failure !== undefined
+        : failure !== undefined
           ? 'failed'
           : kind !== undefined
             ? 'ready'
@@ -245,9 +274,20 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
       sizeBytes,
       doneBytes: state === 'installing' ? Math.max(this.doneBytes, present) : present,
       loaded: this.loaded !== undefined && this.loading === undefined,
-      ...(this.failure !== undefined && state === 'failed' ? { failure: this.failure } : {}),
-      ...(this.selfTest !== undefined && state === 'ready' ? { selfTest: this.selfTest } : {}),
+      ...(failure !== undefined && state === 'failed' ? { failure } : {}),
+      ...(this.selfTest !== undefined && state === 'ready' && this.selfTestKind === kind
+        ? { selfTest: this.selfTest }
+        : {}),
       ...(kind !== undefined && state === 'ready' ? { runtime: this.noted(this.runtimeOf(kind, upgradable)) } : {}),
+    };
+  }
+
+  /** What Settings says when the fast voice was given up on and the built-in one is not installed to take over. */
+  private strandedFailure(): VoiceFailure {
+    return {
+      code: 'load_failed',
+      sentence: `The reply voice could not start on ${this.parts.machine()}. Try again.`,
+      ...detailOf([this.nativeWhy()]),
     };
   }
 
@@ -288,6 +328,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
           this.parts.log.warn('voice.reply.install_failed', { code });
         })
         .finally(() => {
+          this.nativeUnavailable = undefined;
           this.installing = undefined;
           this.installKind = undefined;
           this.installAbort = undefined;
@@ -320,6 +361,8 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
   }
 
   private async runInstall(signal: AbortSignal, before: { whole?: ReadonlySet<string> }): Promise<void> {
+    if (this.removing !== undefined) await this.removing;
+    throwIfCancelled(signal);
     before.whole = await wholeRoles(this.parts.files, [...new Set([...this.catalog, ...this.nativeOnly])]);
     throwIfCancelled(signal);
     const { files, http } = this.parts;
@@ -365,6 +408,12 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
         await this.proveItSpeaks(kind);
       },
       retrying: reason => this.parts.log.warn('voice.reply.native_retry', { reason }),
+      unavailable: reason => {
+        // Kept NOW, before the built-in voice is fetched: a download that then fails must still carry why the fast one is not running. It is not
+        // the engine's failure yet: a Cancel after this leaves the fast engine exactly as it was.
+        this.nativeUnavailable = reason;
+        this.parts.log.warn('voice.reply.native_unavailable', { reason });
+      },
       dropNative: async () => {
         await this.unload();
         // The files may be a working engine's from before: a cancelled Install never deletes them.
@@ -375,10 +424,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
         for (const file of this.wasmOnly) await files.remove(file);
       },
     });
-    if (result.reason !== undefined) {
-      this.nativeFailure = result.reason;
-      this.parts.log.warn('voice.reply.native_unavailable', { reason: result.reason });
-    }
+    if (result.reason !== undefined) this.nativeFailure = result.reason;
   }
 
   /** Resolves when the running install has ended (a test and the route's own follow-up wait on it). */
@@ -428,6 +474,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
         realTimeFactor: audioMs === 0 ? 0 : spoken.speakMs / audioMs,
         memoryMb: loaded.memoryMb,
       };
+      this.selfTestKind = loaded.kind;
       this.parts.log.info('voice.reply.ready', { ...this.selfTest, engine: loaded.kind });
     } catch (error) {
       if (kind === 'native') asUnavailable(error);
@@ -440,12 +487,18 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
   async remove(): Promise<ReplyVoiceView> {
     if (this.installing !== undefined) throw new VoiceEngineError('not_ready', 'Wait for the install to finish first.');
     this.removals += 1;
-    try {
-      await this.unload();
-      for (const file of new Set([...this.catalog, ...this.nativeOnly])) await this.parts.files.remove(file);
-    } finally {
-      this.removals -= 1;
-    }
+    const gone = (async (): Promise<void> => {
+      try {
+        await this.unload();
+        // A voice that was still loading ends itself once it lands: its files are not pulled away from under it.
+        await this.retiring;
+        for (const file of new Set([...this.catalog, ...this.nativeOnly])) await this.parts.files.remove(file);
+      } finally {
+        this.removals -= 1;
+      }
+    })();
+    this.removing = Promise.allSettled([this.removing, gone]);
+    await gone;
     this.selfTest = undefined;
     this.failure = undefined;
     this.nativeFailure = undefined;
@@ -460,7 +513,14 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
   async speak(text: string): Promise<ReplySpeech> {
     const loaded = await this.ensureLoaded();
     try {
-      return await this.speakOn(loaded, text);
+      const spoken = await this.speakOn(loaded, text);
+      // Which voice spoke and for how many seconds, numbers only: what was said never reaches a log.
+      this.parts.log.info('voice.reply.spoke', {
+        engine: loaded.kind,
+        seconds: Math.round(spoken.speakMs / 10) / 100,
+        audioSeconds: Math.round((spoken.samples.length / 16_000) * 100) / 100,
+      });
+      return spoken;
     } finally {
       this.touch();
     }
@@ -485,21 +545,41 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     this.cancelIdle?.();
     this.cancelIdle = undefined;
     const loaded = this.loaded;
+    const landing = this.loading;
     this.loaded = undefined;
     this.loading = undefined;
-    // A native engine is asked to free its models first: a thread that is only ended keeps them (see `collectNative`).
-    if (loaded?.kind === 'native') await this.release(loaded.thread);
-    await loaded?.thread.terminate();
+    const ending = (async (): Promise<void> => {
+      // A native engine is asked to free its models first: a thread that is only ended keeps them (see `collectNative`).
+      if (loaded?.kind === 'native') await this.release(loaded.thread);
+      await loaded?.thread.terminate();
+    })();
+    if (loaded?.kind === 'native') this.retire(ending);
+    // A load that is still under way cannot be ended here: the next one waits until it has landed and ended itself.
+    if (landing !== undefined) this.retire(this.atMost(landing));
+    await ending;
+  }
+
+  /** Holds the next load (and a Remove) back until `ending` is through: two models are never held at once. */
+  private retire(ending: Promise<void>): void {
+    const all: Promise<void> = Promise.allSettled([this.retiring, ending]).then(() => {
+      if (this.retiring === all) this.retiring = undefined;
+    });
+    this.retiring = all;
   }
 
   /** Asks the thread to let go of the native handles, and waits for that (or the clock) before the thread is ended. */
   private async release(thread: ReplyThread): Promise<void> {
+    await this.atMost(thread.call({ kind: 'release' }));
+  }
+
+  /** Waits for `work`, however it ends, {@link RELEASE_WAIT} at most. */
+  private async atMost(work: Promise<unknown>): Promise<void> {
     let cancel: (() => void) | undefined;
     const late = new Promise<void>(resolve => {
       cancel = this.parts.clock.after(RELEASE_WAIT, resolve);
     });
     await Promise.race([
-      thread.call({ kind: 'release' }).then(
+      work.then(
         () => undefined,
         () => undefined,
       ),
@@ -513,6 +593,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     this.parts.log.warn('voice.reply.native_stopped', { reason });
     if (this.stops.note(reason)) {
       this.nativeFailure = `it stopped ${MAX_CONSECUTIVE_STOPS} times in a row; the last time ${reason}`;
+      this.nativeCause = 'stopped';
       this.parts.log.warn('voice.reply.native_given_up', { reason: this.nativeFailure });
     }
   }
@@ -546,6 +627,8 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
   }
 
   private async ensureLoaded(early = false): Promise<Loaded> {
+    // What is still ending is waited for first, so that nothing is awaited between the question below and the load it lets in.
+    while (this.retiring !== undefined) await this.retiring;
     if (this.removals > 0 || (early && this.installing !== undefined))
       throw new VoiceEngineError('not_ready', 'The reply voice is being installed or removed on this machine.');
     if (this.loaded !== undefined) {
@@ -652,6 +735,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
       const reply = await thread.call(...call);
       if (reply.kind !== 'load') throw new Error('unexpected reply');
       if (generation !== this.generation) {
+        if (kind === 'native') await this.release(thread);
         await thread.terminate();
         throw new VoiceEngineError('not_ready', SUPERSEDED);
       }

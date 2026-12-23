@@ -571,17 +571,86 @@ describe('the reply voice: a load that is overtaken', () => {
     expect(built.threads).toHaveLength(1);
   });
 
-  test('a call made after the unload starts ONE fresh load; the overtaken one cannot replace it', async () => {
+  test('a call made after the unload starts ONE fresh load, once the overtaken one has ended: never two at once', async () => {
     const { engine, threads, hold } = await held();
     const first = engine.speak('One.').catch((error: unknown) => error);
     await flush();
     await engine.unload();
     const second = engine.speak('Two.');
     await flush();
-    expect(threads).toHaveLength(3);
+    expect(threads).toHaveLength(2); // the overtaken worker still holds its model
     hold.release?.();
     expect(await first).toMatchObject({ code: 'not_ready' });
     expect((await second).samples).toHaveLength(16_000);
     expect(threads.map(thread => thread.terminated)).toEqual([true, true, false]);
+  });
+
+  test('an overtaken load that never lands holds the next one only until its limit', async () => {
+    const { engine, threads, hold, timers } = await held();
+    void engine.speak('One.').catch(() => undefined);
+    await flush();
+    await engine.unload();
+    const limit = timers.filter(timer => !timer.cancelled).at(-1);
+    expect(limit?.delay).toBeLessThan(REPLY_IDLE_UNLOAD);
+    delete hold.gate;
+    const second = engine.speak('Two.');
+    await flush();
+    expect(threads).toHaveLength(2);
+    limit?.fn();
+    expect((await second).samples).toHaveLength(16_000);
+    expect(threads).toHaveLength(3);
+  });
+
+  test('an Install pressed while an early load waits for an overtaken one keeps that early load out', async () => {
+    const { engine, threads, hold } = await held();
+    void engine.speak('One.').catch(() => undefined);
+    await flush();
+    await engine.unload();
+    const early = engine.warm({ early: true }).then(
+      () => 'loaded',
+      (error: VoiceEngineError) => error.code,
+    );
+    await flush();
+    await engine.install();
+    delete hold.gate;
+    hold.release?.();
+    expect(await early).toBe('not_ready');
+    await engine.settled();
+    expect(await engine.view()).toMatchObject({ state: 'ready', loaded: false });
+    // The first proof, the overtaken load and this Install's own proof: the early load started no worker.
+    expect(threads).toHaveLength(3);
+  });
+
+  test('a second unload while a load waits is waited for as well: the load that follows is alone', async () => {
+    const { engine, threads, hold } = await held();
+    void engine.speak('One.').catch(() => undefined);
+    await flush();
+    await engine.unload();
+    const waiting = engine.warm();
+    await engine.unload();
+    await flush();
+    expect(threads).toHaveLength(2);
+    hold.release?.();
+    await waiting;
+    expect(threads.map(thread => thread.terminated)).toEqual([true, true, false]);
+  });
+
+  test('Remove leaves the files of a load that is still landing until it has ended, and an Install pressed meanwhile begins after it', async () => {
+    const { engine, files, threads, hold } = await held();
+    void engine.speak('One.').catch(() => undefined);
+    await flush();
+    const removing = engine.remove();
+    await flush();
+    expect(files.held.size).toBe(CATALOG.length);
+    await engine.install();
+    await flush();
+    delete hold.gate;
+    hold.release?.();
+    await removing;
+    await engine.settled();
+    // Every file is there again: the Install did not take the old ones for its own and then lose them to the Remove.
+    expect(files.held.size).toBe(CATALOG.length);
+    expect(await engine.view()).toMatchObject({ state: 'ready' });
+    expect(threads[1]?.terminated).toBe(true);
   });
 });

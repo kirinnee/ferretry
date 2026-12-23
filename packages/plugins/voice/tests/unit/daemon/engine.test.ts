@@ -448,27 +448,46 @@ describe('the speech engine: a load that is overtaken', () => {
     const call = engine.transcribe(new Float32Array(16_000)).catch((error: unknown) => error);
     await flush();
     expect(threads).toHaveLength(2);
-    await engine.remove();
+    const removing = engine.remove();
+    await flush();
+    expect(files.held.size).toBe(CATALOG.length); // not pulled away from under a worker that is still reading them
     hold.release?.();
+    await removing;
     await call;
     expect(threads.every(thread => thread.terminated)).toBe(true);
     expect(files.held.size).toBe(0);
     expect((await engine.view()).loaded).toBe(false);
   });
 
-  test('a call made after the unload starts ONE fresh load; the overtaken one cannot hide or replace it', async () => {
+  test('a call made after the unload starts ONE fresh load, once the overtaken one has ended: never two at once', async () => {
     const { engine, threads, hold } = await held();
     const first = engine.transcribe(new Float32Array(16_000)).catch((error: unknown) => error);
     await flush();
     await engine.unload();
     const second = engine.transcribe(new Float32Array(16_000));
     await flush();
-    expect(threads).toHaveLength(3);
+    expect(threads).toHaveLength(2);
     hold.release?.();
     expect(await first).toMatchObject({ code: 'not_ready' });
     expect((await second).text).toBe('hello there');
     expect(threads.map(thread => thread.terminated)).toEqual([true, true, false]);
     expect((await engine.view()).loaded).toBe(true);
+  });
+
+  test('an overtaken load that never lands holds the next one only until its limit', async () => {
+    const { engine, threads, hold, timers } = await held();
+    void engine.transcribe(new Float32Array(16_000)).catch(() => undefined);
+    await flush();
+    await engine.unload();
+    const limit = timers.filter(timer => !timer.cancelled).at(-1);
+    expect(limit?.delay).toBeLessThan(IDLE_UNLOAD);
+    delete hold.gate;
+    const second = engine.transcribe(new Float32Array(16_000));
+    await flush();
+    expect(threads).toHaveLength(2);
+    limit?.fn();
+    expect((await second).text).toBe('hello there');
+    expect(threads).toHaveLength(3);
   });
 });
 
