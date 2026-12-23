@@ -17,7 +17,7 @@ import { harnessInstalled } from './runtimes-model.ts';
 
 /** What a runtime is missing: `help` is the one button that is offered for it. */
 export interface MissingThing {
-  readonly help: 'sign-in' | 'install' | 'look';
+  readonly help: 'sign-in' | 'key' | 'install' | 'look';
   readonly sentence: string;
 }
 
@@ -29,7 +29,11 @@ export const missingThing = (runtime: RuntimeView, machine: MachineView | null):
     !harnessInstalled(machine, runtime.harness)
   )
     return { help: 'install', sentence: 'Not installed' };
-  if (runtime.credential.status === 'needs_sign_in') return { help: 'sign-in', sentence: 'Signed out' };
+  // A login that is a key has nothing to sign in to.
+  if (runtime.credential.status === 'needs_sign_in')
+    return runtime.credential.store === 'environment'
+      ? { help: 'key', sentence: 'Needs a key' }
+      : { help: 'sign-in', sentence: 'Signed out' };
   const reason = runtimeUnavailableReason(runtime);
   return reason === null ? null : { help: 'look', sentence: reason };
 };

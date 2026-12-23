@@ -124,14 +124,16 @@ const readInstalled = async (client: PluginClient): Promise<readonly Harness[]> 
  * What the covered tools' files say NOW, for the closing page's row of a step left for later. A list or a file that cannot be read says
  * so: no answer is never shown as an answer.
  */
-async function readStandingNow(client: PluginClient): Promise<StandingRow> {
+async function readStandingNow(client: PluginClient, only?: readonly string[]): Promise<StandingRow> {
   let installed: readonly Harness[];
   try {
     installed = await readInstalled(client);
   } catch {
     return UNREADABLE;
   }
-  const tools = coveredBy(installed.map(harness => harness.key));
+  const tools = coveredBy(
+    installed.map(harness => harness.key).filter(key => only === undefined || only.includes(key)),
+  );
   if (tools.length === 0) return UNREADABLE;
   const files = filesOf(client);
   return rowOf(
@@ -148,19 +150,24 @@ async function readStandingNow(client: PluginClient): Promise<StandingRow> {
 }
 
 /** The same read, but a daemon that never answers is said after `ms`: the row never waits for ever. */
-export const readStandingWithin = (client: PluginClient, ms: number): Promise<StandingRow> =>
+export const readStandingWithin = (client: PluginClient, ms: number, only?: readonly string[]): Promise<StandingRow> =>
   new Promise(resolve => {
     const timer = setTimeout(() => resolve(UNREADABLE), ms);
-    void readStandingNow(client).then(row => {
+    void readStandingNow(client, only).then(row => {
       clearTimeout(timer);
       resolve(row);
     });
   });
 
 /** The row, after every write this client has sent has ended (landed or failed): nothing is said about a file a write is still changing. */
-export const readStandingAfterWrites = async (client: PluginClient, ms: number): Promise<StandingRow> => {
+export const readStandingAfterWrites = async (
+  client: PluginClient,
+  ms: number,
+  /** Only these tools: Express never names one the person was not told about. */
+  only?: readonly string[],
+): Promise<StandingRow> => {
   await endedFor(client);
-  return readStandingWithin(client, ms);
+  return readStandingWithin(client, ms, only);
 };
 
 type Installed = readonly Harness[] | 'failed' | null;

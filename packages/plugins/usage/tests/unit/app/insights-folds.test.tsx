@@ -24,6 +24,8 @@ interface Page {
     dollars?: number;
     fail?: boolean;
     cost?: LiveCost | 'fail';
+    /** Ended helpers of a lead that has no row of its own in the answer. */
+    helpersOf?: string;
     hold?: boolean;
     truncate?: boolean;
   }) => void;
@@ -54,6 +56,7 @@ const open = async (startAt = START): Promise<Page> => {
   let dollars = 12;
   let fail = false;
   let cost: LiveCost | 'fail' = sessionsCost(5, 12_400_000);
+  let helpersOf: string | undefined;
   let reads = 0;
   let costReads = 0;
   const view = await mount(
@@ -66,7 +69,12 @@ const open = async (startAt = START): Promise<Page> => {
         if (fail) throw new Error('the machine did not answer');
         // A truncated month is read again one day at a time, as a busy machine's is.
         return rawResponse(
-          [rawRow({ id: 'a', day: '2026-12-21', equivalentApiCostUsdMicros: dollars * 1_000_000 })],
+          [
+            rawRow({ id: 'a', day: '2026-12-21', equivalentApiCostUsdMicros: dollars * 1_000_000 }),
+            ...(helpersOf === undefined
+              ? []
+              : [rawRow({ id: 'h1', day: '2026-12-21', tree: helpersOf, parent: helpersOf, label: 'A helper name' })]),
+          ],
           query,
           truncate && (query ?? '').includes('*'),
         );
@@ -92,6 +100,7 @@ const open = async (startAt = START): Promise<Page> => {
       if (next.dollars !== undefined) dollars = next.dollars;
       if (next.fail !== undefined) fail = next.fail;
       if (next.cost !== undefined) cost = next.cost;
+      if (next.helpersOf !== undefined) helpersOf = next.helpersOf;
       if (next.truncate !== undefined) truncate = next.truncate;
       if (next.hold === true && hold === null)
         hold = new Promise<void>(resolve => {
@@ -163,6 +172,25 @@ describe('usage#0 Insights overview: sections that fold, and a page that keeps i
     expect(isOpen(page, 'top-sessions')).toBe(true);
     expect(isOpen(page, 'over-time')).toBe(false);
     expect(q(page, '[data-analytics-overview]')?.textContent).toContain('$20.00');
+    await page.view.unmount();
+  });
+
+  it('names a lead that has no row from the running list the page already holds, never from its helper', async () => {
+    const page = await open();
+    const running = sessionsCost(1, 1_000_000);
+    page.answer({
+      helpersOf: 'lead-9',
+      cost: {
+        ...running,
+        sessions: [{ ...running.sessions[0], id: 'lead-9', name: 'Release train', lead: 'lead-9' }],
+      } as never,
+    });
+    await page.wait(OVERVIEW_REFRESH_MS + 500);
+    await openSection(page.view.container, 'top-sessions');
+    const line = q(page, '[data-top-session="lead-9"]');
+    expect(line?.textContent).toContain('Release train');
+    expect(line?.textContent).not.toContain('A helper name');
+    expect(line?.textContent).toContain('its own cost is not counted here');
     await page.view.unmount();
   });
 

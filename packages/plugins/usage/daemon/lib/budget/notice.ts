@@ -22,8 +22,11 @@ export interface BudgetNoticeText {
   readonly resets: string;
 }
 
-/** The notice for `notice`, in the words of `cli` (the binary's name) on `machine`. */
-export function budgetNoticeText(notice: BudgetNotice, cli: string, machine: string): BudgetNoticeText {
+/**
+ * The notice for `notice`, in the words of `cli` (the binary's name) on `machine`. The reset is worded in `zone` (the zone the owner's
+ * device last reported); absent, in the budget's own zone. Display only: the period is already decided.
+ */
+export function budgetNoticeText(notice: BudgetNotice, cli: string, machine: string, zone?: string): BudgetNoticeText {
   const span = notice.period === 'daily' ? 'today' : 'this week';
   const floor = budgetIsFloor(notice);
   const lateWords = floor ? ' Some use is not counted, so the hard limit may have acted late.' : '';
@@ -44,7 +47,7 @@ export function budgetNoticeText(notice: BudgetNotice, cli: string, machine: str
       : [
           `Could not stop yet (tried again every minute): ${notice.failed.map(session => `:${session.name}`).join(', ')}.`,
         ];
-  const reset = budgetResetWords(notice.resetsAtMs, notice.timeZone);
+  const reset = budgetResetWords(notice.resetsAtMs, zone ?? notice.timeZone, notice.period);
   const next =
     notice.stopped.length + notice.failed.length === 0
       ? `Start new work on another login, such as ${notice.alternative ?? 'one within its budget'}.`

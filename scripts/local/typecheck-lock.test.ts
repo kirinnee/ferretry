@@ -150,3 +150,28 @@ test('a lock path that is a symlink is refused with a warning and the run goes u
   expect(result.stderr).toContain('cannot open the typecheck lock');
   expect(result.stdout).toContain('slot=none');
 });
+
+test('READY_VERBOSE=1 says how long a waiter waited for its slot; an ordinary run says nothing new', async () => {
+  const dir = scratch();
+  const waitFor = async (verbose: string): Promise<string> => {
+    const release = await holder(join(dir, 'fy-typecheck.lock'));
+    const waiter = spawn(
+      'bash',
+      [
+        '-c',
+        `source "${LIB}"; READY_VERBOSE=${verbose} typecheck_take_slot "${dir}" fy 1 30; echo "slot=$TYPECHECK_SLOT"`,
+      ],
+      { stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    let said = '';
+    waiter.stderr.on('data', chunk => (said += String(chunk)));
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    release();
+    await new Promise<void>(resolve => waiter.once('exit', () => resolve()));
+    return said;
+  };
+  expect(await waitFor('1')).toMatch(/typecheck slot taken after [1-9]\d* s/u);
+  const quiet = await waitFor('');
+  expect(quiet).toContain('waiting for another typecheck');
+  expect(quiet).not.toContain('slot taken');
+});

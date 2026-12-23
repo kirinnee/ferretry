@@ -13,3 +13,28 @@ export function useChatScrollSlot(key: string): ChatScrollSlot | undefined {
   const memory = shell?.scroll;
   return useMemo(() => (memory === undefined ? undefined : chatScrollSlot(memory, key)), [memory, key]);
 }
+
+/** The phone's ferret list place for one machine: the number it was left at, and the conversation the reader was last in. */
+export interface ListPlaceSlot {
+  read(): { readonly top: number; readonly lastChat: string | null } | null;
+  write(top: number): void;
+}
+
+/** The slot for one machine's list; `undefined` outside a shell (a harness, a test), which then remembers nothing. */
+export function useListPlaceSlot(machine: string | undefined): ListPlaceSlot | undefined {
+  const shell = useOptionalShell();
+  const memory = shell?.scroll;
+  return useMemo(
+    () =>
+      memory === undefined || machine === undefined
+        ? undefined
+        : {
+            read: () => {
+              const top = memory.list(machine);
+              return top === null ? null : { top, lastChat: memory.chatAfterList(machine) };
+            },
+            write: (top: number) => memory.rememberList(machine, top),
+          },
+    [memory, machine],
+  );
+}

@@ -48,7 +48,7 @@ function world(
   const probe = new Scripted(outcome);
   const service = new ProviderProbeService({
     probe,
-    clock: { monotonicMs: () => 0, now: () => '2026-11-23T00:00:00.000Z' as Instant },
+    clock: { monotonicMs: () => 0, now: () => '2026-11-23T00:00:00.000Z' as Instant, pause: async () => {} },
     modelListRecorder: id => async payload => {
       await (
         onModelList ??

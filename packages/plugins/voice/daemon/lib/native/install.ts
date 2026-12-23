@@ -53,6 +53,11 @@ export interface NativeInstallSteps {
   readonly prove: (kind: RuntimeKind) => Promise<void>;
   /** The voice process stopped under the probe or the proof, and the step is tried once more: said in the log. */
   readonly retrying: (reason: string) => void;
+  /**
+   * The native engine did not start, said BEFORE anything is fetched in its place: a download of the built-in engine that then fails must
+   * still carry why the fast one is not running.
+   */
+  readonly unavailable?: (reason: string) => void;
   /** The native engine did not start: its files are deleted, so a restart does not try them again. */
   readonly dropNative: () => Promise<void>;
   /** The native engine runs: the WebAssembly engine's own files are dead weight and are deleted. */
@@ -95,6 +100,7 @@ export async function installNativeFirst(steps: NativeInstallSteps): Promise<Nat
     await survivingOneStop(async () => await steps.prove('native'));
   } catch (error) {
     if (!(error instanceof NativeUnavailable)) throw error;
+    steps.unavailable?.(error.reason);
     await steps.dropNative();
     await steps.fetchRest('wasm');
     await steps.prove('wasm');

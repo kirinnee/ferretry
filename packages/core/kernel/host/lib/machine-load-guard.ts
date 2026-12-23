@@ -32,6 +32,8 @@ export class MachineLoadGuard {
   private slowSince: number | undefined;
   private lastAt: number | undefined;
   private reading: MachinePressure | undefined;
+  /** Local diagnostic only, never part of a machine hold, strain or daemon answer. */
+  private cpuOnlyBlockedBy: string | undefined;
   private held: MachineStrain = Object.freeze({});
   private current: MachineHold = Object.freeze({
     shedOptional: false,
@@ -74,6 +76,7 @@ export class MachineLoadGuard {
     ) {
       this.slowSince = undefined;
       this.reading = undefined;
+      this.cpuOnlyBlockedBy = 'unread reading';
       this.stalling(undefined);
       this.held = Object.freeze({ ...diskStrain, ...diskNote });
       this.current = Object.freeze({
@@ -101,17 +104,18 @@ export class MachineLoadGuard {
     const holdStarts = daemonMemory || memory || load || disk || lagMs > this.limits.holdLagMs;
     // Only the CPU holds: every other signal is READABLE and open (an unread one is no proof), the loop is prompt and the
     // memory and IO stalls are open. The load average or the CPU stall is what holds.
-    const cpuOnly =
-      load &&
-      !daemonMemory &&
-      !memory &&
-      !disk &&
-      !diskUnread &&
-      pressure.freeMemoryRatio !== undefined &&
-      lagMs <= this.limits.holdLagMs &&
-      !this.stalled.memory &&
-      !this.stalled.io;
     const slowLong = this.slowSince !== undefined && atMs - this.slowSince >= this.limits.shedAfterMs;
+    const blockers = [
+      ...(memory ? ['memory'] : []),
+      ...(disk ? ['disk'] : []),
+      ...(daemonMemory ? ['daemon memory'] : []),
+      ...(lagMs > this.limits.holdLagMs || slowLong ? ['lag'] : []),
+      ...(this.stalled.memory ? ['memory stall'] : []),
+      ...(this.stalled.io ? ['IO stall'] : []),
+      ...(diskUnread || pressure.freeMemoryRatio === undefined ? ['unread reading'] : []),
+    ];
+    const cpuOnly = load && blockers.length === 0;
+    this.cpuOnlyBlockedBy = load && blockers.length > 0 ? blockers.join(', ') : undefined;
     const shedOptional = holdStarts || slowLong;
     const delayed = lagMs > this.limits.holdLagMs || slowLong;
     this.held = Object.freeze({
@@ -125,7 +129,7 @@ export class MachineLoadGuard {
     this.current = Object.freeze({
       shedOptional,
       holdStarts,
-      ...(cpuOnly && !slowLong ? { cpuOnly: true as const } : {}),
+      ...(cpuOnly ? { cpuOnly: true as const } : {}),
       reason: daemonMemory
         ? 'daemon-memory'
         : memory
@@ -139,6 +143,11 @@ export class MachineLoadGuard {
                 : 'healthy',
     });
     return this.current;
+  }
+
+  /** Why a CPU-only exception is withheld, for transition logging inside the guard's arm. */
+  cpuOnlyWithheld(): string | undefined {
+    return this.cpuOnlyBlockedBy;
   }
 
   /** Which pressures the last sample stands on, with how full each is (the winning reason of {@link view} hides the others). */

@@ -56,7 +56,7 @@ export interface RemoteFrameRect {
 export type RemoteHumanActivity = 'pointer' | 'keyboard' | 'paste';
 
 /** What the display is doing right now; the host maps it onto its own chrome. */
-export type RemoteBrowserDisplayState = 'idle' | 'connecting' | 'live' | 'stalled' | 'stopped' | 'disconnected';
+export type RemoteBrowserDisplayState = 'idle' | 'connecting' | 'live' | 'stopped' | 'disconnected';
 
 /**
  * The narrow imperative seam a host needs to type into the page from OUTSIDE
@@ -88,7 +88,6 @@ export interface RemoteBrowserViewerProps {
   readonly fit?: boolean;
   /** Standalone viewers label themselves; composed panes can use their own status bar. */
   readonly showHeader?: boolean;
-  readonly stallAfterMs?: number;
   readonly reconnectAfterMs?: number;
   /** The display's transport; the carrier router's stream session unless a host substitutes one. */
   readonly socketFactory?: RemoteBrowserSocketFactory;
@@ -204,7 +203,6 @@ export function RemoteBrowserViewer({
   interactive = false,
   fit = true,
   showHeader = true,
-  stallAfterMs = 4_000,
   reconnectAfterMs = 1_200,
   socketFactory: injectedSocketFactory,
   createObjectUrl = defaultCreateObjectUrl,
@@ -241,7 +239,6 @@ export function RemoteBrowserViewer({
   /** Shows the early picture if it is the active page's (and gives it up either way); set by the attached stream, which owns the lane. */
   const showEarlyRef = useRef<(() => void) | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [frameRevision, setFrameRevision] = useState(0);
   const [retry, setRetry] = useState(0);
   const [confirmable, setConfirmable] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -307,7 +304,6 @@ export function RemoteBrowserViewer({
     setRenderedIdentity(transportIdentity);
     setRenderedPageId(currentPageId);
     setFrameUrl(null);
-    setFrameRevision(0);
     setDisplayState('idle');
     setError(null);
     setConfirmable(false);
@@ -320,7 +316,6 @@ export function RemoteBrowserViewer({
     // even one commit while the one session socket remains attached.
     setRenderedPageId(currentPageId);
     setFrameUrl(null);
-    setFrameRevision(0);
     paintedPageRef.current = undefined;
     paintedLayoutRef.current = undefined;
     screenRef.current += 1;
@@ -332,8 +327,7 @@ export function RemoteBrowserViewer({
   activePageRef.current = currentPageId;
 
   // The stream is up while its picture is not: said for the page on screen only, and a lost stream has its own words.
-  const pictureStopped =
-    stopped !== null && stopped.pageId === currentPageId && (streamState === 'live' || streamState === 'stalled');
+  const pictureStopped = stopped !== null && stopped.pageId === currentPageId && streamState === 'live';
   const displayState: RemoteBrowserDisplayState = pictureStopped ? 'stopped' : streamState;
 
   const viewport = status?.viewport;
@@ -561,7 +555,6 @@ export function RemoteBrowserViewer({
           arrivedFramesRef.current.delete(previousUrl);
           revokeObjectUrl(previousUrl);
         }
-        setFrameRevision(value => value + 1);
         setDisplayState('live');
         setStopped(current => (current?.pageId === picture.pageId ? null : current));
         setError(null);
@@ -685,12 +678,6 @@ export function RemoteBrowserViewer({
     // freeze a stream that is still attached but no longer speaks for this pane.
     transportIdentity,
   ]);
-
-  useEffect(() => {
-    if (streamState !== 'live' || frameRevision === 0) return;
-    const timer = setTimeout(() => setDisplayState('stalled'), stallAfterMs);
-    return () => clearTimeout(timer);
-  }, [streamState, frameRevision, stallAfterMs]);
 
   /** One ask at a time: the button comes back with the word that the picture stopped again, or when the ask did not get there. */
   const reloadPicture = async (): Promise<void> => {
@@ -845,15 +832,13 @@ export function RemoteBrowserViewer({
       ? 'Live display'
       : displayState === 'connecting'
         ? 'Connecting display…'
-        : displayState === 'stalled'
-          ? 'Display stalled — waiting for a fresh frame…'
-          : displayState === 'stopped'
-            ? 'The live picture stopped.'
-            : displayState === 'disconnected'
-              ? 'Display disconnected — reconnecting…'
-              : running
-                ? 'Display idle'
-                : 'Browser is not running';
+        : displayState === 'stopped'
+          ? 'The live picture stopped.'
+          : displayState === 'disconnected'
+            ? 'Display disconnected — reconnecting…'
+            : running
+              ? 'Display idle'
+              : 'Browser is not running';
 
   return (
     <section
@@ -978,9 +963,6 @@ export function RemoteBrowserViewer({
               onContextMenu={event => event.preventDefault()}
             />
           </>
-        )}
-        {displayState === 'stalled' && (
-          <p className="fy-remote-browser-stalled">The last frame is shown while the stream recovers.</p>
         )}
       </div>
       {pictureStopped && (

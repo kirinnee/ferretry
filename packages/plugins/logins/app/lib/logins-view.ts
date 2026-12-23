@@ -65,7 +65,10 @@ export const loginName = (login: LoginView): string => {
 
 /** One runtime a login is used by; `note` is " (made automatically)" on a runtime Runtimes made from the login itself. */
 export interface UsedByName {
+  /** Its stored name, which its page is found by. */
   readonly name: string;
+  /** What a person calls it, where that is another word. */
+  readonly shown?: string;
   readonly note?: string;
 }
 
@@ -74,7 +77,11 @@ export interface UsedByName {
  * "Used by 2 runtimes:". `names` is empty when no runtime was made automatically (the line is then only a count, its names
  * one hover away), since a hand-made runtime is the person's own and needs no explaining.
  */
-export const loginUsedBy = (login: LoginView): { readonly lead: string; readonly names: readonly UsedByName[] } => {
+export const loginUsedBy = (
+  login: LoginView,
+  /** What the login's card is called: the runtime made from the login itself has that name everywhere else too. */
+  title?: string,
+): { readonly lead: string; readonly names: readonly UsedByName[] } => {
   const count = plural(login.usedBy.length, 'runtime');
   const auto = new Set(login.usedByDerived ?? []);
   const made = login.usedBy.filter(name => auto.has(name));
@@ -82,15 +89,21 @@ export const loginUsedBy = (login: LoginView): { readonly lead: string; readonly
   const all = made.length === login.usedBy.length;
   return {
     lead: `Used by ${count}${all ? ' (made automatically):' : ':'}`,
-    names: login.usedBy.map(name => ({ name, ...(!all && auto.has(name) ? { note: ' (made automatically)' } : {}) })),
+    names: login.usedBy.map(name => ({
+      name,
+      ...(title !== undefined && name === login.id && auto.has(name) ? { shown: title } : {}),
+      ...(!all && auto.has(name) ? { note: ' (made automatically)' } : {}),
+    })),
   };
 };
 
 /** "Used by 3 runtimes", "Used by 1 runtime (made automatically): ds", or "Not used yet". */
-export const loginUse = (login: LoginView): string => {
+export const loginUse = (login: LoginView, title?: string): string => {
   if (login.usedBy.length === 0) return 'Not used yet';
-  const { lead, names } = loginUsedBy(login);
-  return names.length === 0 ? lead : `${lead} ${names.map(entry => `${entry.name}${entry.note ?? ''}`).join(', ')}`;
+  const { lead, names } = loginUsedBy(login, title);
+  return names.length === 0
+    ? lead
+    : `${lead} ${names.map(entry => `${entry.shown ?? entry.name}${entry.note ?? ''}`).join(', ')}`;
 };
 
 /** "Shared with the claude command" for a login kept in the person's own store. */
@@ -154,26 +167,37 @@ export const usageBarText = (usage: UsageBar): string =>
 
 /** One group of the Sign-ins tab: the logins of one CLI, or the ones that drive both. */
 export interface LoginGroup {
-  readonly scope: LoginScope | 'needs-sign-in';
+  readonly scope: LoginScope | 'needs-sign-in' | 'needs-key';
   readonly title: string;
   readonly logins: readonly LoginView[];
 }
 
 /** A login waiting for the person: signed out, and not one they switched off themselves. */
-const waitsForSignIn = (login: LoginView): boolean =>
-  login.status.word === 'needs_sign_in' && login.disabled === undefined;
+const waits = (login: LoginView): boolean => login.status.word === 'needs_sign_in' && login.disabled === undefined;
+
+/** A login that is a key: what it waits for is the key, there is nothing to sign in to. */
+const isKey = (login: LoginView): boolean => login.store === 'environment';
 
 /**
- * The Sign-ins tab's groups, each login listed ONCE: first the ones that need a sign-in, then Claude Code, Codex, and
+ * The Sign-ins tab's groups, each login listed ONCE: first the ones that need a sign-in, then those that need a key, then Claude Code, Codex, and
  * "Works with both" for the logins that drive both. An empty group is left out.
  */
 export const loginGroups = (list: LoginList): readonly LoginGroup[] =>
   [
-    { scope: 'needs-sign-in' as const, title: 'Needs sign-in', logins: list.logins.filter(waitsForSignIn) },
+    {
+      scope: 'needs-sign-in' as const,
+      title: 'Needs sign-in',
+      logins: list.logins.filter(login => waits(login) && !isKey(login)),
+    },
+    {
+      scope: 'needs-key' as const,
+      title: 'Needs a key',
+      logins: list.logins.filter(login => waits(login) && isKey(login)),
+    },
     ...([...HARNESSES, 'both'] as readonly LoginScope[]).map(scope => ({
       scope,
       title: scope === 'both' ? 'Works with both' : harnessName(scope),
-      logins: list.logins.filter(login => !waitsForSignIn(login) && scopeOfHarnesses(loginHarnesses(login)) === scope),
+      logins: list.logins.filter(login => !waits(login) && scopeOfHarnesses(loginHarnesses(login)) === scope),
     })),
   ].filter(group => group.logins.length > 0);
 

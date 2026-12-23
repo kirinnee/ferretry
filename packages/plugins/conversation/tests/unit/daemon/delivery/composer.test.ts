@@ -10,6 +10,9 @@ describe('the composer action (G33, design D2 #7: Conversation owns it, with Ter
   // proved against the harness seam in harness-seam.test.ts ("G33 …").
   test('a Ferrets that offers no terminal seam refuses plugin_unavailable, and writes no ledger row', async () => {
     const ferrets = new FakeFerrets();
+    // An own property shadows the member, so this Ferrets reads as one without the harness seam (the fake now offers one).
+    (ferrets as { harness?: unknown; reading?: unknown }).harness = undefined;
+    (ferrets as { reading?: unknown }).reading = undefined;
     ferrets.add({ id: ferretId('f1') });
     const host = await testHost({
       plugins: [mailboxDaemon, daemon],
