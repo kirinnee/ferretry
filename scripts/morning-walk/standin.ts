@@ -498,7 +498,7 @@ const turn = async (message: string): Promise<void> => {
         /#(\S+)/u.exec(body)?.[1] ?? '',
       );
     } else if (kind === 'SAY') {
-      said = body;
+      said = body.replaceAll('\\n', '\n');
     } else if (kind === 'ASK') {
       question = body;
     }

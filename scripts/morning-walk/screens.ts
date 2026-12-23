@@ -3373,6 +3373,14 @@ async function s31(rig: Rig, w: World): Promise<void> {
       await rig.sayAs(m, helperB, 'ASK: Which colour should the walk use for the button?');
       const names = new Map((await rig.ferrets(m)).map(f => [f.id, f.name ?? '']));
       const leadName = names.get(lead) ?? '';
+      if (group === 'C') {
+        await rig.sayAs(
+          m,
+          helperA,
+          'SAY: Here is the command:\\n```bash\\nfy status --all\\nbun test --config=bunfig.unit.toml\\n```\\nThat is all.',
+        );
+        await sleep(25_000);
+      }
       if (group === 'B') {
         for (const n of ['one', 'two']) {
           await rig.fy(m, [
@@ -3498,6 +3506,37 @@ async function s31(rig: Rig, w: World): Promise<void> {
               dm === (look === null ? 'light' : 'dark'),
               `[${p.tag}] ${mode}: the page says data-mode=${String(dm)}`,
             );
+            if (group === 'C') {
+              // a chat with a CODE BLOCK, and a real dialog with a filled button (opened, never pressed)
+              await go(p, m, chatPath(helperA), 5000);
+              await dismissNotNow(p);
+              const code = await p.page
+                .locator('pre, [data-code-block]')
+                .count()
+                .catch(() => 0);
+              api.seen(`[${p.tag}] ${mode}: code blocks on the chat page: ${String(code)}`);
+              await shotAt(p, 'chat-code-block', mode);
+              await p.page.goto(`${APP}/d/${m.daemonId}/agenda`, { waitUntil: 'domcontentloaded' });
+              await sleep(4500);
+              await dismissNotNow(p);
+              await p.page
+                .getByRole('button', { name: /clear all from agent ferrets/i })
+                .first()
+                .click({ timeout: 5000 })
+                .catch(() => undefined);
+              await sleep(1500);
+              const dlg = await p.page
+                .locator('[role="dialog"], [role="alertdialog"], dialog[open]')
+                .count()
+                .catch(() => 0);
+              api.seen(
+                `[${p.tag}] ${mode}: dialogs open after pressing "Clear all from agent ferrets": ${String(dlg)}`,
+              );
+              if (dlg > 0) await shotAt(p, 'dialog-filled-button', mode);
+              else api.notSeen(`[${p.tag}] ${mode}: no dialog opened by "Clear all from agent ferrets"`);
+              await p.page.keyboard.press('Escape').catch(() => undefined);
+              continue;
+            }
             if (group === 'A') {
               await showAll(p);
               if (p === w.phone) await shotAt(p, 'first-page-list', mode);
