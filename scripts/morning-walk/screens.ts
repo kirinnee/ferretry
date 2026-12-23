@@ -2256,6 +2256,46 @@ async function s27(rig: Rig, w: World): Promise<void> {
             `stand-in chunk log (${String(lines.length)} chunks in all); chunks with a paste or in the minute of the typing: ${around.slice(-24).join(' // ')}`,
           );
         } else api.seen('stand-in chunk log: no file (the stand-in did not log)');
+        // the send's own record: fate and submit nudges
+        const sendRows = readFileSync(file, 'utf8')
+          .split('\n')
+          .filter(l => l.includes(mark))
+          .map(l => {
+            try {
+              const j = JSON.parse(l) as Record<string, unknown>;
+              return {
+                sendId: j.sendId,
+                fate: j.fate,
+                submitNudges: j.submitNudges,
+                state: j.state,
+                at: j.at ?? j.acceptedAt,
+                keys: Object.keys(j).join(','),
+              };
+            } catch {
+              return null;
+            }
+          })
+          .filter(x => x !== null);
+        api.seen(
+          `the send record(s) with the owner words (all states, in order): ${JSON.stringify(sendRows).slice(0, 900)}`,
+        );
+        // ONE more message typed in the app: does it free the stuck delivery, or wait behind it?
+        const typer2 = w.desk;
+        await go(typer2, m, chatPath(lead), 3500);
+        const box2 = typer2.page.getByRole('textbox').last();
+        await box2.click({ timeout: 5000 }).catch(() => undefined);
+        await box2.fill('RUN: echo S27nudge one more message typed in the app').catch(() => undefined);
+        await typer2.page.keyboard.press('Enter');
+        await sleep(25_000);
+        const after = await rig.fy(m, ['queue', lead]);
+        const pane2 = await typer2.page
+          .locator('body')
+          .innerText()
+          .catch(() => '');
+        api.seen(
+          `after ONE more message typed in the app (25 s later): fy queue: ${flat(after.out + after.err).slice(0, 500)}; on the page: "Not sure it arrived" rows: ${String((pane2.match(/Not sure it arrived/gu) ?? []).length)}; the lead answered S27nudge: ${String(pane2.includes('S27nudge') && /Done\. You said: "RUN: echo S27nudge/u.test(pane2))}`,
+        );
+        api.picture(await rig.shot(typer2, 'S27-after-nudge'));
       } catch (error) {
         api.seen(`diagnosis failed: ${String(error).slice(0, 160)}`);
       }
