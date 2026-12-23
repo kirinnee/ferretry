@@ -45,7 +45,7 @@ import type { FerretLaunchLeases } from './launch-leases.ts';
 import { type FollowedRecordChange, withFollowedConversation } from './followed-record.ts';
 import { withLaunch } from './launch-evidence.ts';
 import { beforePane, type LaunchGuard, type LaunchSteps, paneOpened, paneVariables, released } from './launch-steps.ts';
-import { paneEnvironment } from './pane-env.ts';
+import { paneEnvironment, partEnvironment } from './pane-env.ts';
 import type { SessionCutOffMark } from '../tokens/cut-off-mark.ts';
 import { type BoundRemote, type MachineSeat, resumeOnMachine, startOnMachine, stopOnMachine } from '../remote/index.ts';
 import { ambiguousAgentAddressMessage, resolveAgentAddress } from '../../../contract/agent-address.ts';
@@ -3166,7 +3166,7 @@ export class FerretsService
     >
   > {
     const env: Record<string, string> = { ...login, ...modeSwitchDefaults(mode) };
-    for (const part of parts) if (part.kind === 'env' || part.kind === 'shell') Object.assign(env, part.env);
+    for (const part of parts) Object.assign(env, partEnvironment(part));
     // What a plugin gives THIS pane (the Git account's ssh-agent and git settings): judged by name, refused naming the plugin.
     // A `pathPrepend` goes in front of the PATH this pane ALREADY has (a login's, or a shell part's: the devshell's tools), and only
     // when it has none, in front of the daemon's own.

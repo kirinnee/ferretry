@@ -7,7 +7,7 @@
  * pane it opens (the conversation lease is the built-in innermost one; see `conversation-lease-guard.ts`).
  */
 import { err, ok, type Result } from '@ferretry/std';
-import type { FencedPath, FerretId, FerretRecord, StartFailure } from '../../../contract/index.ts';
+import type { FerretId, FerretRecord, StartFailure } from '../../../contract/index.ts';
 
 /** A guard's answer. It can never invent another failure code (no `harness_unavailable`, `login_unavailable`...). */
 export type GuardVerdict =
@@ -55,10 +55,10 @@ export interface SessionStore {
   /** The ONE variable the pane is handed. `FY_*`, distinct from every other store's, never one of {@link RESERVED_PANE_VARIABLES}. */
   readonly variable: `FY_${string}`;
   /**
-   * Where the pane's file or folder is, made if missing. A throw or `undefined`: the variable is not set and the launch
+   * Where the pane's file or folder is (or the home it belongs to), made if missing. A throw or `undefined`: the variable is not set and the launch
    * goes on, because a ferret without one of these is still a ferret (never a refusal).
    */
-  readonly locate: (ferret: FerretId) => Promise<FencedPath | undefined>;
+  readonly locate: (ferret: FerretId) => Promise<string | undefined>;
 }
 
 /** What the service reads: the lists a launch asks, and whether the features have finished adding to them. */
