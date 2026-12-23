@@ -67,6 +67,30 @@ for (const width of [390, 1280] as const)
   });
 
 describe('Command tree over the pack, with ferrets that have no readings', () => {
+  for (const width of [390, 1280] as const)
+    it(`an older pack with no numbers says it once, in the pack's words (${width})`, () =>
+      scene.open(
+        { width, scheme: 'light', height: TALL },
+        async (page, run) => {
+          await run.goto('/?theme=studio-light&packtree=none');
+          await page.waitForSelector('[data-fold="timeline"]');
+          await page.getByRole('radio', { name: 'Pack' }).click();
+          await page.waitForSelector(SECTION);
+          await page.locator(`${SECTION} [data-fold-toggle]`).click();
+          await page.waitForSelector('[data-tree-say]');
+          await settled(page);
+          expect(await sideways(page)).toBe(0);
+          expect(await page.locator('[data-tree-say]').textContent()).toBe(
+            'Nothing was measured for these ferrets. Commands are measured while they run, so older ones have no numbers.',
+          );
+          expect(await page.locator('[data-pack-tree-missing]').count()).toBe(0);
+          expect(await page.locator(SECTION).textContent()).not.toContain('this ferret');
+          await picture(page, `${width}-studio-light-none`, SCALE[width]);
+          expect(run.errors).toEqual([]);
+        },
+        { context: { deviceScaleFactor: SCALE[width] } },
+      ));
+
   it('says so in one line over the tree', () =>
     scene.open(
       { width: 1_280, scheme: 'light', height: TALL },

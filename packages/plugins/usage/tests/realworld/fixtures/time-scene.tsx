@@ -4,6 +4,7 @@
  *   ?theme=<palette>-<mode>            or ?look=<style>-<palette>-<mode> (the Paint style with Watercolour colours: paint-watercolour-light)
  *   &pane=<px>                         the width of the pane the panel sits in
  *   &scene=rich | small                the busy ferret, or the small one the unit tests use
+ *   &packtree=none                     the pack's command tree when no ferret has readings (older pack)
  *   &packtree=missing                  the pack's command tree with two ferrets that have no readings
  */
 import { createRoot } from 'react-dom/client';
@@ -34,9 +35,15 @@ const client = {
     // the command tree over the pack: whole, or with two of the six ferrets that have no readings (`packtree=missing`): then a line shows over it
     if (route.endsWith('/time/pack/calls'))
       return timePackCalls(
-        params.get('packtree') === 'missing'
-          ? { ferrets: { total: 6, shown: 6, read: 6, partial: 0, unread: 0, unreadable: 0, noReadings: 2 } }
-          : {},
+        params.get('packtree') === 'none'
+          ? {
+              tree: { groups: [], unmeasured: 0, leftOut: 0, noEnd: 0 },
+              ferrets: { total: 6, shown: 6, read: 6, partial: 0, unread: 0, unreadable: 0, noReadings: 6 },
+              meter: { state: 'off', why: 'No readings right now: the call meter has no numbers for this ferret yet.' },
+            }
+          : params.get('packtree') === 'missing'
+            ? { ferrets: { total: 6, shown: 6, read: 6, partial: 0, unread: 0, unreadable: 0, noReadings: 2 } }
+            : {},
       );
     if (route.endsWith('/time/pack'))
       return sum ? pack : { ...pack, lanes: pack.lanes.map(({ breakdown: _drop, ...lane }) => lane) };
