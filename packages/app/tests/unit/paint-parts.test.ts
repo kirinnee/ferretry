@@ -49,15 +49,8 @@ describe('Paint on the parts', () => {
       expect(head).toContain(part);
     // only the message box takes the edge's width as its border (and gives the same width back from its padding), so the whole brush shows
     const widths = css.match(/[^}]*border(-width)?:\s*var\(--pp-ew\)[^}]*\}/gu) ?? [];
-    expect(widths.length).toBe(2);
-    expect(widths.join('\n')).toContain('.fy-composer-row');
-    expect(widths.join('\n')).toContain('.code-block');
-    // the code box gives the same width back from the code's padding and the language label's place, and the plain look restores all three
-    expect(css).toMatch(
-      /\.code-block \.ch-pre:where[^{]*\{\s*padding:\s*calc\(14px - \(var\(--pp-ew\) - var\(--hm-stroke, 1px\)\)\)/u,
-    );
-    expect(css).toMatch(/\.code-block \.code-lang:where[^{]*\{\s*right:\s*calc\(10px/u);
-    expect(css.lastIndexOf('padding: 14px 16px')).toBeGreaterThan(css.indexOf('border-width: var(--pp-ew)'));
+    expect(widths.length).toBe(1);
+    expect(widths[0]).toContain('.fy-composer-row');
     // today's plain edge stays under the brush as ONE 1px outline (it follows the rounded corners) while nothing inside has focus ...
     const line = /\.fy-composer-row:not\(:focus-within\):where\([^{]*\{([^}]*)\}/u.exec(css)?.[1] ?? '';
     expect(line).toMatch(/outline:\s*1px solid var\(--border-strong\)/u);
@@ -78,9 +71,11 @@ describe('Paint on the parts', () => {
     expect(primary).not.toContain('--pp-mottle');
   });
 
-  it('the dialog panel and the card lay the four strips before the paper (the whole brush shows inside the border it has today), never the full-screen dialog or the flat card', () => {
+  it('the dialog panel, the card and the code box lay the four strips before the paper (the whole brush shows inside the border it has today), never the full-screen dialog or the flat card', () => {
     const rule =
-      /:is\(\.fy-dialog__panel, \.kt-groupcard:where\(:not\(\.kt-groupcard--flat\)\)\)[^{]*\{([^}]*)\}/u.exec(css);
+      /:is\(\.fy-dialog__panel, \.kt-groupcard:where\(:not\(\.kt-groupcard--flat\)\), \.code-block\)[^{]*\{([^}]*)\}/u.exec(
+        css,
+      );
     expect(rule?.[0]).toContain('fullscreen');
     const body = rule?.[1] ?? '';
     expect(body.indexOf('var(--pp-br)')).toBeLessThan(body.indexOf('var(--pp-fill)'));
