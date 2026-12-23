@@ -33,6 +33,8 @@ export interface HeldDraft {
   readonly ended?: true;
   /** When the chat heard it end (ms). */
   readonly endedAt?: number;
+  /** The stream dropped while it grew: the words stay, and whether they still grow is not known until the new stream says. */
+  readonly dropped?: true;
 }
 
 /** An ended draft the transcript never covered (an interrupted turn) goes this long after it ended. */
@@ -96,7 +98,7 @@ interface DraftNote {
   readonly before: ReadonlySet<string>;
   /** The row that covered this draft. Once set it is never replaced, and no other draft may take that row. */
   readonly covering?: string;
-  /** The row ids the chat held when it first drew the draft ended: a turn-opening row beyond them means the turn moved on. */
+  /** The row ids the chat held when it first drew the draft ended, or dropped: a turn-opening row beyond them means the turn moved on. */
   readonly rowsAtEnd?: ReadonlySet<string>;
   /** The draft proves THIS held send was taken up, even before the independent fate poll arrives. */
   readonly sendId?: string;
@@ -127,22 +129,11 @@ const waitingBlocks = (
     note.covering === undefined &&
     note.text !== undefined &&
     note.leftAt !== undefined &&
+    note.after !== undefined &&
     note.turn !== undefined &&
     note.turn === draft.turn &&
-    drawable(
-      entries,
-      {
-        id,
-        text: note.text,
-        ended: true,
-        endedAt: note.leftAt,
-        ...(note.after === undefined ? {} : { after: note.after }),
-      },
-      note,
-      taken,
-      now,
-    )
-      ? [{ id: draftRowId(id), kind: 'assistant' as const, text: note.text }]
+    drawable(entries, { id, text: note.text, ended: true, endedAt: note.leftAt, after: note.after }, note, taken, now)
+      ? [{ id: draftRowId(id), kind: 'assistant' as const, text: note.text, awaitsMessage: true as const }]
       : [],
   );
 
@@ -244,7 +235,11 @@ const drawable = (
   const atEnd = note.rowsAtEnd;
   return (
     atEnd === undefined ||
-    !entries.some(entry => (entry.kind === 'user' || entry.kind === 'ledger') && !atEnd.has(entry.id))
+    !entries.some(
+      entry =>
+        // A message sent while the stream is away opens no turn until the transcript holds it.
+        (entry.kind === 'user' || (entry.kind === 'ledger' && draft.dropped !== true)) && !atEnd.has(entry.id),
+    )
   );
 };
 
@@ -254,16 +249,20 @@ export interface DrawnRows {
 }
 
 /**
- * The index to put the draft at: after the last row that is not an undelivered send's ledger row — and after the SPOKEN
+ * The index to put the draft at: after the last row that is not an undelivered send's ledger row, after the send this draft
+ * answers (`sendId`) — and after the SPOKEN
  * turns the ferret is taking up (`isSpokenInPlace`) that follow it, which are part of the conversation: the reply to
  * one is always below it, a draft included. A spoken turn the harness HOLDS is a trailing send like a typed one, and the
  * walk stops at the first trailing send, so no turn sent after an earlier typed one is drawn above it.
  */
 const draftSlot = (entries: readonly TranscriptEntry[], sendId?: string): number => {
-  let slot = entries.findLastIndex(entry => entry.kind !== 'ledger') + 1;
+  let slot =
+    entries.findLastIndex(
+      entry => entry.kind !== 'ledger' || (sendId !== undefined && entry.ledger?.sendId === sendId),
+    ) + 1;
   while (slot < entries.length) {
     const { ledger } = entries[slot] ?? {};
-    if (ledger === undefined || (ledger.sendId !== sendId && !isSpokenInPlace(ledger))) break;
+    if (ledger === undefined || !isSpokenInPlace(ledger)) break;
     slot += 1;
   }
   return slot;
@@ -327,8 +326,8 @@ export const withDraft = (
           draft.turn === undefined || (heldInTurn !== undefined && heldInTurn !== null && heldInTurn !== draft.turn)
         );
       };
-      const lastTurn = [...remembered.values()].at(-1)?.turn;
-      const sameTurn = draft.turn !== undefined && lastTurn === draft.turn;
+      const previous = [...remembered.values()].at(-1);
+      const sameTurn = draft.turn !== undefined && previous?.turn === draft.turn;
       const earlierOpen = [...remembered.values()].some(
         old => old.covering === undefined && old.rowsAtEnd === undefined,
       );
@@ -365,16 +364,17 @@ export const withDraft = (
         ...(draft.ended === true ? {} : { seen: idsOf(entries) }),
         ...(draft.after === undefined ? {} : { after: draft.after }),
         ...(held?.ledger === undefined
-          ? {}
+          ? // The next block of a turn answers the same message as the block before it.
+            sameTurn && previous?.sendId !== undefined && previous.takenAfter !== undefined
+            ? { sendId: previous.sendId, takenAfter: previous.takenAfter }
+            : {}
           : {
               sendId: held.ledger.sendId,
               takenAfter:
                 anchors.get(held.ledger.sendId) ??
-                new Set(
-                  (held === active ? entries.slice(0, entries.indexOf(held)) : entries)
-                    .filter(entry => entry.kind !== 'ledger')
-                    .map(entry => entry.id),
-                ),
+                (held === active
+                  ? idsOf(entries.slice(0, entries.indexOf(held)))
+                  : idsOf(entries.filter(entry => entry.kind !== 'ledger'))),
             }),
       };
     }
@@ -398,7 +398,8 @@ export const withDraft = (
       ...(known.sendId === undefined ? {} : { sendId: known.sendId }),
       ...(known.takenAfter === undefined ? {} : { takenAfter: known.takenAfter }),
       ...(coveringId === undefined ? {} : { covering: coveringId }),
-      ...(draft.ended === true ? { rowsAtEnd: known.rowsAtEnd ?? idsOf(entries) } : {}),
+      ...(draft.ended === true || draft.dropped === true ? { rowsAtEnd: known.rowsAtEnd ?? idsOf(entries) } : {}),
+      ...(draft.endedAt === undefined ? {} : { leftAt: draft.endedAt }),
     };
     remembered.delete(draft.id);
     remembered.set(draft.id, note);

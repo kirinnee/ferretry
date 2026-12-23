@@ -18,6 +18,9 @@ describe('normalizeForCover and draftIsCovered', () => {
       'seetheguideandamap',
     );
     expect(normalizeForCover('```sh\nls -la\n```\nDone')).toBe('lsladone');
+    // A draft can stop inside an address; a fence on one line is code in a sentence.
+    expect(normalizeForCover('See [the guide](https://exa')).toBe('seetheguide');
+    expect(normalizeForCover('```npm i``` first')).toBe('npmifirst');
     expect(normalizeForCover('an [open bracket (and words)')).toBe('anopenbracketandwords');
     expect(draftIsCovered('See the guide.', 'See [the guide](https://example.com/a).')).toBe(true);
   });

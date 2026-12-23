@@ -1,8 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { InstantSchema } from '@ferretry/std';
+import { createReader } from '../../../../../voice/contract/index.ts';
+import { splitVoice } from '../../../../contract/index.ts';
 import { drawConversation, emptyDrawMemory } from '../../../../app/chat/conversation-draw.ts';
 import { type ChatLogRow, conversationEntries } from '../../../../app/chat/conversation-rows.ts';
 import { DRAFT_LINGER_MS, type HeldDraft } from '../../../../app/chat/reply-draft.ts';
+import { rowSlotEntry } from '../../../../app/chat/row-slots.tsx';
 import type { LedgerSendRecord } from '../../../../app/chat/send-ledger.ts';
 
 /**
@@ -87,17 +90,113 @@ test("an ended draft stays while the only newer reply is an earlier block's", ()
   );
 });
 
+test('an earlier block that already left does not come back when the next block starts', () => {
+  const draw = reader();
+  const blockA: HeldDraft = { id: 't:0', turn: 't', text: first, after: v(1) };
+  draw([question], blockA);
+  const over: HeldDraft = { ...blockA, ended: true, endedAt: T0 + 100 };
+  draw([question], over, T0 + 100);
+  const later = T0 + 100 + DRAFT_LINGER_MS;
+  expect(draw([question], over, later)).toEqual(['user: Look at the workspace']);
+  expect(draw([question], { id: 't:1', turn: 't', text: 'The folder', after: v(1) }, later + 500)).toEqual([
+    'user: Look at the workspace',
+    'assistant: The folder',
+  ]);
+});
+
+test('words kept through a dropped stream leave when the transcript brings the next message, not when one is only sent', () => {
+  const draw = reader();
+  const cut: HeldDraft = { id: 't:0', turn: 't', text: 'The folder', after: v(1), dropped: true };
+  draw([question], { id: 't:0', turn: 't', text: 'The folder', after: v(1) });
+  expect(draw([question], cut, T0 + 100)).toEqual(['user: Look at the workspace', 'assistant: The folder']);
+  const next = typed('s9', { message: 'Stop there' });
+  expect(draw([question], cut, T0 + 200, [next])).toEqual([
+    'user: Look at the workspace',
+    'assistant: The folder',
+    'user: Stop there',
+  ]);
+  const landed: ChatLogRow = { id: 'u5', version: v(5), kind: 'user', text: 'Stop there', at };
+  expect(draw([question, landed], cut, T0 + 300, [])).toEqual(['user: Look at the workspace', 'user: Stop there']);
+});
+
+describe('a voice line in a block whose own message is late', () => {
+  const whole = '<voice>I will check the logs of the daemon now, then report back.</voice>';
+  /** What the daemon can show of it: a draft never carries its last characters. */
+  const partial = whole.slice(0, -11);
+
+  test('is spoken once and whole, never cut off where the draft stopped', () => {
+    let memory = emptyDrawMemory();
+    const voice = createReader((text, final) =>
+      splitVoice(text, { final }).flatMap(part => (part.kind === 'voice' && part.open !== true ? [part.text] : [])),
+    );
+    const spoken: string[] = [];
+    const look = (rows: readonly ChatLogRow[], draft: HeldDraft | null): void => {
+      const drawn = drawConversation(conversationEntries(rows), [], draft, memory, T0);
+      memory = drawn.memory;
+      const offered = drawn.entries.flatMap(entry => {
+        const row = rowSlotEntry(entry);
+        return row === null ? [] : [row.id.startsWith('draft:') ? row : { ...row, landed: true as const }];
+      });
+      for (const line of voice.observe(offered, { live: true, visible: true, ended: false }).lines) {
+        spoken.push(line.text);
+        voice.accepted(line.id)('played');
+      }
+    };
+    const blockB: HeldDraft = { id: 't:1', turn: 't', text: 'The logs', after: v(1) };
+    look([question], null);
+    look([question], { id: 't:0', turn: 't', text: partial, after: v(1) });
+    look([question], blockB);
+    expect(spoken).toEqual([]);
+    look([question, said(2, whole)], blockB);
+    expect(spoken).toEqual(['I will check the logs of the daemon now, then report back.']);
+  });
+});
+
+/** A send of the person's own, typed and handed straight to an idle ferret. */
+const typed = (sendId: string, overrides: Partial<LedgerSendRecord> = {}): LedgerSendRecord => ({
+  sendId,
+  acceptedAt: at,
+  message: 'Look at the workspace',
+  attachmentIds: [],
+  fate: 'accepted',
+  path: 'direct',
+  ...overrides,
+});
+const proven = (record: LedgerSendRecord): LedgerSendRecord => ({
+  ...record,
+  fate: 'delivered',
+  fateAt: at,
+  evidence: { key: record.sendId, observedAt: at },
+});
+
+test('a second block that starts before the message row stays under the message too, with the first', () => {
+  const draw = reader();
+  const s1 = typed('s1');
+  draw([], null, T0, [s1]);
+  draw([], null, T0 + 300, [proven(s1)]);
+  draw([], { id: 't:0', turn: 't', text: first, after: v(0) }, T0 + 1_000, [proven(s1)]);
+  const both = ['user: Look at the workspace', `assistant: ${first}`, 'assistant: The folder'];
+  const blockB: HeldDraft = { id: 't:1', turn: 't', text: 'The folder', after: v(0) };
+  expect(draw([], blockB, T0 + 3_000, [proven(s1)])).toEqual(both);
+  expect(draw([question, said(2, first)], blockB, T0 + 5_000, [proven(s1)])).toEqual(both);
+});
+
+test('two messages proved before either row came keep their order, and the reply is under both', () => {
+  const draw = reader();
+  const s1 = typed('s1');
+  const s2 = typed('s2', { message: 'And the logs', acceptedAt: InstantSchema.parse('2026-12-22T18:00:01.000Z') });
+  draw([], null, T0, [s1]);
+  draw([], null, T0 + 1_000, [s2, s1]);
+  const line: HeldDraft = { id: 't:0', turn: 't', text: 'I will read' };
+  const under = ['user: Look at the workspace', 'user: And the logs', 'assistant: I will read'];
+  expect(draw([], line, T0 + 2_000, [proven(s2), proven(s1)])).toEqual(under);
+  expect(draw([], { ...line, text: 'I will read' }, T0 + 2_100, [proven(s2), proven(s1)])).toEqual(under);
+});
+
 test("the first live line of a turn is drawn under the person's own message, before the transcript holds it", () => {
   const draw = reader();
-  const sent: LedgerSendRecord = {
-    sendId: 's1',
-    acceptedAt: at,
-    message: 'Look at the workspace',
-    attachmentIds: [],
-    fate: 'accepted',
-    path: 'direct',
-  };
-  const proved: LedgerSendRecord = { ...sent, fate: 'delivered', fateAt: at, evidence: { key: 'k', observedAt: at } };
+  const sent = typed('s1');
+  const proved = proven(sent);
   const line: HeldDraft = { id: 't:0', turn: 't', text: 'I will read' };
   expect(draw([], null, T0, [sent])).toEqual(['user: Look at the workspace']);
   expect(draw([], null, T0 + 300, [proved])).toEqual(['user: Look at the workspace']);

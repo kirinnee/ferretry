@@ -231,11 +231,14 @@ draft's or was already on screen when the chat first held this one.
 **Words once shown stay until their message replaces them, in the same place:**
 
 - **The next block starts first.** When the stream goes on to the next block of the same turn before the transcript brings the
-  message of the one before it, the earlier draft stays above the new one, by the same rules as an ended draft.
+  message of the one before it, the earlier draft stays above the new one, by the same rules as an ended draft. Such a row is
+  drawn and not offered to other plugins: it can lack its last characters, and Voice would take it for finished. Its message,
+  when it comes, is what Voice reads.
 - **The person's own message is late.** A message the daemon has proved delivered, but whose transcript row this device does
-  not have yet, is what the next draft answers, typed or spoken: the draft is drawn below it.
+  not have yet, is what the next draft answers, typed or spoken: that draft, and the turn's later blocks, are drawn below it.
 - **The stream drops.** The draft stays on screen. The reopened stream names it again from its start (`from: 0`), or says nothing
-  about it for 2 s after its first frame, and then it ended while the stream was away. Only a refusal clears it at once.
+  about it for 2 s after its first frame, and then it ended while the stream was away. The person's next message in the
+  transcript also ends it. Only a refusal clears it at once.
 
 ## Voice
 

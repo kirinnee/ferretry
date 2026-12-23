@@ -67,7 +67,12 @@ describe('the live text through a dropped stream', () => {
     opened[1]?.onFrame(idle);
     opened[1]?.onFrame(frame({ from: 0, text: 'The folder holds nine repos.' }));
     expect(fire(2_000)).toBe(false);
-    expect(heard.map(draft => draft?.text)).toEqual(['The folder holds', 'The folder holds nine repos.']);
+    // Grew, dropped (the same words, marked), grew on.
+    expect(heard.map(draft => [draft?.text, draft?.dropped])).toEqual([
+      ['The folder holds', undefined],
+      ['The folder holds', true],
+      ['The folder holds nine repos.', undefined],
+    ]);
     expect(heard.every(draft => draft?.ended === undefined)).toBe(true);
   });
 
@@ -79,8 +84,9 @@ describe('the live text through a dropped stream', () => {
     expect(fire(2_000)).toBe(false);
     opened[1]?.onFrame(idle);
     expect(fire(2_000)).toBe(true);
-    expect(heard).toHaveLength(2);
-    expect(heard[1]).toMatchObject({ id: 't:0', text: 'The folder holds', ended: true });
+    expect(heard).toHaveLength(3);
+    expect(heard[2]).toMatchObject({ id: 't:0', text: 'The folder holds', ended: true });
+    expect(heard[2]?.dropped).toBeUndefined();
   });
 
   test('a second drop before the new stream spoke keeps it too, and closing the chat leaves no timer', () => {
@@ -95,7 +101,7 @@ describe('the live text through a dropped stream', () => {
     opened[2]?.onFrame(idle);
     close();
     expect(timers.some(timer => timer.live)).toBe(false);
-    expect(heard).toHaveLength(1);
+    expect(heard.every(draft => draft?.text === 'The folder holds' && draft.ended === undefined)).toBe(true);
   });
 
   test('a refusal takes it away at once', () => {

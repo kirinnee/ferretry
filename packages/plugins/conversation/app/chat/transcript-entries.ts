@@ -101,6 +101,11 @@ export interface TranscriptEntry {
    * covered a draft, so Voice reads the draft and this message as ONE reply and speaks nothing twice.
    */
   readonly speechId?: string;
+  /**
+   * A live-draft row whose reply went on to its next block before its own message came (`reply-draft.ts`). It is drawn and never
+   * offered to a slot: its text can lack its last characters, and what follows it would make a reader take it for finished.
+   */
+  readonly awaitsMessage?: true;
 }
 
 /**
