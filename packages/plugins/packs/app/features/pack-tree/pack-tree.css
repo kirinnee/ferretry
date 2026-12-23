@@ -357,7 +357,13 @@
 .fy-pk-card {
   position: absolute;
   /* A card the Tab key brings into view is not left under the sticky button line. */
-  scroll-margin-bottom: 48px;
+  /* Over the sticky button line: one row on a wide screen (about 46 px with its air), two on a phone (about 90). */
+  scroll-margin-bottom: 64px;
+}
+@media (max-width: 640px) {
+  .fy-pk-card {
+    scroll-margin-bottom: 104px;
+  }
 }
 .fy-pk-card:focus-visible {
   border-radius: var(--radius-panel);
@@ -426,8 +432,9 @@
   border-color: var(--warn);
   box-shadow: 0 0 0 2px var(--warn);
 }
-/* On a touch screen the button is still drawn 24 px; the 44 px is its PRESS area: 10 px to each side and over it, but not further under it
-   than the card below begins (28 px under a card with ferrets under it), so it never steals a tap from that card. */
+/* On a touch screen the button is still drawn 24 px; its PRESS area is 44 wide and 28 high: 10 px to each side, from the card's foot
+   down to where the card below begins (28 px under a card with ferrets under it). It reaches over neither card, so a tap on the
+   lowest line of either still opens that card. */
 /* (`.fy-pk-card .fy-pk-fold` is one class more than the design system's `:root button` 44 px floor, which would otherwise win.) */
 @media (pointer: coarse) {
   .fy-pk-card .fy-pk-fold {
@@ -437,7 +444,7 @@
   }
   .fy-pk-card .fy-pk-fold::before {
     content: '';
-    inset: -10px -10px -2px;
+    inset: -2px -10px -2px;
     position: absolute;
   }
 }
