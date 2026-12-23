@@ -15,15 +15,13 @@ export interface KeywordResultJson {
   readonly timestamps?: readonly number[];
 }
 
-/** Seconds from the word's start to its last token, at the smallest measured value per word. A word without a number takes {@link OTHER_DELAY_S}. */
+/** Seconds from the word's start to its last token, at the smallest measured value per word. A word without a number gives no hit. */
 const DELAY_S: Readonly<Record<string, number>> = { STOP: 0.6, HOLD_ON: 0.32 };
 
-/** The smallest delay measured on any word. */
-const OTHER_DELAY_S = 0.32;
-
-export function keywordAgoS(result: KeywordResultJson, fedS: number): number {
+export function keywordAgoS(result: KeywordResultJson, fedS: number): number | undefined {
   const times = result.timestamps ?? [];
   const span = times.length > 1 ? Math.max(0, (times.at(-1) ?? 0) - (times[0] ?? 0)) : 0;
-  const delay = DELAY_S[(result.keyword ?? '').replace(/ /gu, '_')] ?? OTHER_DELAY_S;
+  const delay = DELAY_S[(result.keyword ?? '').replace(/ /gu, '_')];
+  if (delay === undefined) return undefined;
   return Math.max(0, Math.min(fedS, span + delay));
 }

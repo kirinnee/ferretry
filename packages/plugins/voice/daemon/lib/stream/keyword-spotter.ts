@@ -8,7 +8,7 @@ import { SECOND } from './samples.ts';
 
 /**
  * THE KEYWORD SPOTTER OF A PLAYING REPLY: while the reply plays, a small streaming model (the machine's keyword engine, in the
- * voice host: `../engine/keyword-engine.ts`) hears every uplink sample for "stop", "hold on", "pause", "cancel" and "no" ("wait" is left to the engine: its hit came too unevenly to place),
+ * voice host: `../engine/keyword-engine.ts`) hears every uplink sample for "stop" and "hold on" (every other word, "wait", "pause", "cancel" and "no", is left to the speech engine as before: no measured delay, no hit),
  * independent of the turn machine, so a word the speech detector never opened a turn for still cuts the reply. The spotter only
  * PROPOSES words: the page still decides whether they cut (its echo-word rule runs on them like on any words), and with no spotter
  * (the setting off, the model not installed, the host down) the stream runs today's path alone.
@@ -44,9 +44,6 @@ export interface KeywordPort {
 const KEYWORDS: readonly (readonly [pieces: string, label: string, words: string])[] = [
   ['▁ST O P', 'STOP', 'Stop.'],
   ['▁HO L D ▁ON', 'HOLD_ON', 'Hold on.'],
-  ['▁PA U SE', 'PAUSE', 'Pause.'],
-  ['▁CAN C EL', 'CANCEL', 'Cancel.'],
-  ['▁NO', 'NO', 'No.'],
 ];
 
 /** The lines a stream is given: `<pieces> @<label>`, one per line. */

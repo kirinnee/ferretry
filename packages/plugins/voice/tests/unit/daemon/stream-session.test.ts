@@ -1940,11 +1940,11 @@ describe('the keyword spotter never worsens what a person says over the reply', 
     await r.talk(1_000);
     expect(r.snapshot().last).toMatchObject({ outcome: 'failed', code: 'engine_behind' });
     expect(hits).toHaveLength(1);
-    hits[0]?.({ keyword: 'WAIT', agoS: 0.1 });
+    hits[0]?.({ keyword: 'HOLD_ON', agoS: 0.1 });
     await r.talk(200);
     expect(r.snapshot().last).toMatchObject({ outcome: 'failed', code: 'engine_behind' });
     expect(r.snapshots().some(snapshot => snapshot.last?.code === 'stop_word')).toBe(false);
-    expect(r.snapshots().some(snapshot => snapshot.words?.text.toLowerCase().includes('wait') === true)).toBe(false);
+    expect(r.snapshots().some(snapshot => snapshot.words?.text.toLowerCase().includes('hold on') === true)).toBe(false);
     expect(r.sent).toEqual([]);
   });
 

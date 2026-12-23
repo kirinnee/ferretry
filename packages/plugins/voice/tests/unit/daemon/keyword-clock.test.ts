@@ -13,7 +13,7 @@ import { keywordAgoS } from '../../../daemon/worker/keyword-clock.ts';
  *
  * The estimate: how long before the end of the audio the keyword began = its own token span (last - first, exact: both on the library's
  * clock) + a delay per word, set at that word's MEASURED MINIMUM so an error falls LATE (inside the word), never before the turn.
- * A word without a number takes the smallest, 0.32 s.
+ * A word without a number gives no hit.
  */
 
 /** The 30 measured hits of the two words that stay (a third word, "wait", left the model: its delay spread is 380 ms and it was heard 9 times of 16): the word, the audio fed to the stream, the first and last token time, and the TRUE seconds from the word's start to the end of the fed audio. */
@@ -67,14 +67,14 @@ describe('where the keyword spotter says a keyword began', () => {
 
   test('on all 30 measured hits the estimate is never earlier than the word and never later by more than that word spread', () => {
     for (const hit of HITS) {
-      const ago = keywordAgoS(result(hit.keyword, hit.first, hit.last), hit.fedS);
+      const ago = keywordAgoS(result(hit.keyword, hit.first, hit.last), hit.fedS) ?? Number.NaN;
       // The estimate is the stream's end minus `ago`: a smaller `ago` is a LATER start (inside the word), a larger one is earlier than the word.
       expect(ago).toBeLessThanOrEqual(hit.trueAgoS + 0.01);
       expect(hit.trueAgoS - ago).toBeLessThanOrEqual(SPREAD_S[hit.keyword] ?? 0.22);
     }
   });
 
-  test('a word without a measured number takes the smallest delay, 0.32 s', () => {
-    expect(keywordAgoS(result('CANCEL', 2, 2.2), 6)).toBeCloseTo(0.2 + 0.32, 2);
+  test('a word without a measured number gives no hit', () => {
+    for (const word of ['WAIT', 'PAUSE', 'CANCEL', 'NO']) expect(keywordAgoS(result(word, 2, 2.2), 6)).toBeUndefined();
   });
 });

@@ -156,9 +156,9 @@ describe('what a hit becomes', () => {
 
   test('inside a turn that is finishing too', async () => {
     const { port, hear, heard } = await rig({ phase: 'working' });
-    port.next = { keyword: 'PAUSE', agoS: 0.1 };
+    port.next = { keyword: 'HOLD_ON', agoS: 0.1 };
     await hear(LOUD);
-    expect(heard.map(item => item.words)).toEqual(['Pause.']);
+    expect(heard.map(item => item.words)).toEqual(['Hold on.']);
   });
 
   test('with no turn open: a turn of its own, placed where the keyword began', async () => {
@@ -573,24 +573,6 @@ describe('the final words of a turn the spotter heard a keyword in', () => {
     expect(keywords.withKeyword('Stop it please.')).toBe('Stop it please.');
   });
 
-  test('a keyword is never a message: the FINAL words take a stop-class keyword only, never a "no" the recogniser did not write', async () => {
-    const { port, hear, keywords } = await rig({ phase: 'hearing' });
-    port.next = { keyword: 'NO', agoS: 0.1 };
-    await hear(LOUD);
-    // The words the page cuts on may show it; what is SENT never does.
-    expect(keywords.withKeyword('.')).toBe('No.');
-    for (const nothing of ['', '.', 'S.', 'Mm-hm.']) expect(keywords.withKeyword(nothing, true)).toBe(nothing);
-  });
-
-  test('a person’s sentence is never replaced: "I know, just use the other file." with a NO heard in it stays', async () => {
-    const { port, hear, keywords } = await rig({ phase: 'hearing' });
-    port.next = { keyword: 'NO', agoS: 0.2 };
-    await hear(LOUD);
-    expect(keywords.withKeyword('I know, just use the other file.')).toBe('I know, just use the other file.');
-    expect(keywords.withKeyword('Use the other file.')).toBe('Use the other file.');
-    expect(keywords.withKeyword('Mm-hm.')).toBe('No.');
-  });
-
   test('with no hit the recogniser’s words are always returned as they are', async () => {
     const { keywords } = await rig({ phase: 'hearing' });
     for (const text of ['', '.', 'S.', 'I know, just use the other file.'])
@@ -625,18 +607,24 @@ describe('opening', () => {
     expect(port.closed).toBe(true);
   });
 
-  test('"wait" is not a keyword: its hit came too unevenly to place (the engine hears it as before)', () => {
-    expect(KEYWORD_LINES).not.toMatch(/WAIT/u);
+  test('only "stop" and "hold on" are keywords: "wait", "pause", "cancel" and "no" are the speech engine\'s words as before', async () => {
+    expect(KEYWORD_LINES).not.toMatch(/WAIT|PAUSE|CANCEL|@NO/u);
+    for (const keyword of ['WAIT', 'PAUSE', 'CANCEL', 'NO']) {
+      const open = await rig({ phase: 'hearing' });
+      open.port.next = { keyword, agoS: 0.1 };
+      await open.hear(LOUD);
+      expect(open.heard).toHaveLength(0);
+      expect(open.keywords.withKeyword('.')).toBe('.');
+      const idle = await rig({ phase: 'idle' });
+      await idle.hear(LOUD);
+      idle.port.next = { keyword, agoS: 0.1 };
+      await idle.hear(LOUD);
+      expect(idle.heard).toHaveLength(0);
+    }
   });
 
   test('the lines are one per keyword, each with its label', () => {
-    expect(KEYWORD_LINES.trim().split('\n')).toEqual([
-      '▁ST O P @STOP',
-      '▁HO L D ▁ON @HOLD_ON',
-      '▁PA U SE @PAUSE',
-      '▁CAN C EL @CANCEL',
-      '▁NO @NO',
-    ]);
+    expect(KEYWORD_LINES.trim().split('\n')).toEqual(['▁ST O P @STOP', '▁HO L D ▁ON @HOLD_ON']);
   });
 });
 

@@ -241,7 +241,8 @@ function hearKeyword(key: number, samples: Float32Array): { keyword: string; ago
     };
     if (result.keyword !== undefined && result.keyword !== '') {
       keywordStreams.delete(key);
-      return { keyword: result.keyword, agoS: keywordAgoS(result, stream.fed / SPEECH_SAMPLE_RATE) };
+      const agoS = keywordAgoS(result, stream.fed / SPEECH_SAMPLE_RATE);
+      return agoS === undefined ? undefined : { keyword: result.keyword, agoS };
     }
   }
   return undefined;

@@ -102,19 +102,19 @@ describe('speaker lock: a spotter-only stop is not the caller’s', () => {
     return { r, fake, port };
   };
 
-  test('another voice over the reply with a WAIT heard just after its turn opens cuts nothing: no stop word reaches the snapshot', async () => {
+  test('another voice over the reply with a HOLD ON heard just after its turn opens cuts nothing: no stop word reaches the snapshot', async () => {
     const { r, fake, port } = await lockedWithSpotter('the weight will change tomorrow');
     fake.voice = OTHER;
     const from = r.snapshots().length;
     await r.talk(200, true);
-    port.hit = { keyword: 'WAIT', agoS: 0.1 };
+    port.hit = { keyword: 'HOLD_ON', agoS: 0.1 };
     await r.talk(2_000, true);
     await r.talk(3_000);
     const words = r
       .snapshots()
       .slice(from)
       .map(snapshot => snapshot.words?.text ?? '');
-    expect(words.some(text => /wait/iu.test(text))).toBe(false);
+    expect(words.some(text => /hold on/iu.test(text))).toBe(false);
     expect(r.snapshot().last?.code).not.toBe('stop_word');
   });
 
