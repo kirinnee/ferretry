@@ -15,6 +15,7 @@ export function routeReplyVoice(parts: {
   return {
     view: async () => await chosen().view(),
     warm: async when => await chosen().warm(when),
+    freed: async () => await chosen().freed?.(),
     hold: () => chosen().hold?.() ?? (() => undefined),
     speak: async text => await chosen().speak(text),
   };

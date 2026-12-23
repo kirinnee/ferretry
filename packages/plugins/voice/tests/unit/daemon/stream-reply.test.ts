@@ -43,6 +43,8 @@ interface Fake {
   warmFails: boolean;
   /** The voice never finishes loading. */
   warmHangs?: boolean;
+  /** A voice still ending from before: its end (default: none). */
+  freed?: Promise<void>;
   spoken: string[];
   /** How many times the stream asked the voice to stay loaded, and how many times it let go. */
   held: number;
@@ -99,6 +101,7 @@ async function rig(
       ? undefined
       : {
           view: async () => ({ state: fake.state }) as Awaited<ReturnType<NonNullable<StreamParts['reply']>['view']>>,
+          freed: async () => await fake.freed,
           warm: async () => {
             if (fake.warmHangs === true) await new Promise<never>(() => undefined);
             if (fake.warmFails) throw new VoiceEngineError('no_memory', 'no memory');
@@ -970,6 +973,34 @@ describe('V-2: the reply audio is Opus, sized to the unit', () => {
     r.speak(1, 'Second.');
     await r.run(400);
     expect(r.audio().at(-1)?.snapshot.audio).toMatchObject({ id: 1, failed: 'reply_voice_absent' });
+  });
+
+  test('a voice still ending from before is waited for on its own clock: 23 s of it do not cost the load its 20', async () => {
+    const freed = Promise.withResolvers<void>();
+    const r = await rig({ fake: { freed: freed.promise } });
+    r.speak(0, 'First.');
+    await r.run(23_000);
+    expect(r.units().at(-1)?.snapshot.reply).toBe('loading');
+    freed.resolve();
+    await r.run(400);
+    expect(r.units().at(-1)?.snapshot.reply).toBe('ready');
+    expect(r.fake.spoken).toEqual(['First.']);
+  });
+
+  test('one that never ends is given up on at 25 s, and a load after it still at 20 s', async () => {
+    const r = await rig({ fake: { freed: new Promise<void>(() => undefined) } });
+    await r.run(24_000);
+    expect(r.units().at(-1)?.snapshot.reply).toBe('loading');
+    await r.run(2_000);
+    expect(r.units().at(-1)?.snapshot.reply).toBe('absent');
+    const freed = Promise.withResolvers<void>();
+    const slow = await rig({ fake: { freed: freed.promise, warmHangs: true } });
+    await slow.run(10_000);
+    freed.resolve();
+    await slow.run(19_000);
+    expect(slow.units().at(-1)?.snapshot.reply).toBe('loading');
+    await slow.run(2_000);
+    expect(slow.units().at(-1)?.snapshot.reply).toBe('absent');
   });
 
   test('a voice that fails to load logs why (it used to be silent)', async () => {
