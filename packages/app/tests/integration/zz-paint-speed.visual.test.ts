@@ -127,8 +127,37 @@ const scrollTop = (page: Page) =>
   });
 
 /** Wheel steps down then up (the way a thumb or a mouse wheel scrolls). `flip` changes the viewport height mid-scroll. */
-const scrollList = async (page: Page, flip?: { readonly low: number; readonly high: number; readonly width: number }) => {
+const scrollList = async (
+  page: Page,
+  cdp: CDPSession,
+  flip?: { readonly low: number; readonly high: number; readonly width: number },
+) => {
   const info = await findScroller(page);
+  if (page.viewportSize() !== null && (page.viewportSize() as { width: number }).width <= 480) {
+    const speed = Math.max(500, Math.round(info.max / 2));
+    const leg = async (dist: number) => {
+      const g = cdp.send('Input.synthesizeScrollGesture', {
+        x: info.cx,
+        y: info.cy,
+        yDistance: dist,
+        speed,
+        gestureSourceType: 'touch',
+        preventFling: true,
+      } as never);
+      if (flip !== undefined) {
+        await page.waitForTimeout(500);
+        await page.setViewportSize({ width: flip.width, height: flip.low });
+        await page.waitForTimeout(700);
+        await page.setViewportSize({ width: flip.width, height: flip.high });
+      }
+      await g;
+    };
+    await leg(-(info.max + 200));
+    const reachDown = await scrollTop(page);
+    await leg(info.max + 200);
+    await page.waitForTimeout(300);
+    return { ...info, mode: 'touch-gesture', delta: speed, reachDown, end: await scrollTop(page) };
+  }
   const delta = Math.max(40, Math.round(info.max / STEPS));
   await page.mouse.move(info.cx, info.cy);
   let mode: 'wheel' | 'scrollBy' = 'wheel';
@@ -206,7 +235,10 @@ const analyseTrace = (buf: Buffer, vw: number, vh: number) => {
   }
   const top = Object.entries(byNode)
     .sort((a, b) => b[1] - a[1])
-    .slice(0, 8);
+    .slice(0, 12);
+  const ground = Object.entries(byNode)
+    .filter(([k]) => /^(#document|HTML|BODY)/u.test(k))
+    .reduce((a, [, v]) => a + v, 0);
   const roundMs = Object.fromEntries(Object.entries(ms).map(([k, v]) => [k, r2(v)]));
   return {
     events: events.length,
@@ -217,6 +249,7 @@ const analyseTrace = (buf: Buffer, vw: number, vh: number) => {
     paintNodes: nodes.size,
     paintFullViewport: full,
     paintAreaViewports: r2(area / (vw * vh)),
+    paintGround: ground,
     paintByNode: top,
   };
 };
@@ -264,7 +297,7 @@ for (const width of WIDTHS)
         cell,
         async page => {
           if (sc === 'A' || sc === 'Atrace' || sc === 'Afold') {
-            const cdp = await ready(page, `/d/ws/ferrets?rows=200&${LOOK}`, '[data-sbar-session]');
+            const cdp = await ready(page, `/d/ws/ferrets?rows=240&${LOOK}`, '[data-sbar-session]');
             const flip = sc === 'Afold' ? { low: 700, high: 800, width } : undefined;
             if (sc === 'Atrace') {
               const browser = await sharedChromium();
@@ -280,12 +313,12 @@ for (const width of WIDTHS)
                   'blink',
                 ],
               });
-              const info = await scrollList(page);
+              const info = await scrollList(page, cdp);
               const buf = await browser.stopTracing();
               emit({ ...base, scroll: info, ...trace(analyseTrace(buf, width, height)) });
             } else {
               await startFrames(page);
-              const info = await scrollList(page, flip);
+              const info = await scrollList(page, cdp, flip);
               const { stamps, ev } = await stopFrames(page);
               emit({ ...base, scroll: info, frames: frameStats(stamps), evSlow: ev.length });
             }
@@ -294,7 +327,7 @@ for (const width of WIDTHS)
             const cdp = await ready(page, `/d/ws/ferrets/mika/chat?${LOOK}`, '[data-composer-send]');
             const box = page
               .locator('.fy-composer-row')
-              .locator('textarea, [contenteditable="true"], [role="textbox"], input')
+              .locator('textarea, [contenteditable="true"], [role="textbox"], input:not([type="file"])')
               .first();
             await box.click();
             await page.waitForTimeout(300);
