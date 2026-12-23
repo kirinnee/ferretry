@@ -3263,6 +3263,83 @@ async function s29(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S30 INSIGHTS > TOP SESSIONS: A PACK IS ONE LINE (4487): a lead with two helpers, each with a few requests; the base shows three lines, the head ONE ────────
+async function s30(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S30',
+    "INSIGHTS > Top sessions: a lead with two helpers is ONE line named after the lead ('+2 children'), its value is the three together",
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      if (!(await pack(rig, w)) || w.lead === undefined || w.helperA === undefined || w.helperB === undefined) {
+        api.notSeen('NOT TESTED: no lead with two helpers');
+        return;
+      }
+      const { lead, helperA, helperB } = { lead: w.lead, helperA: w.helperA, helperB: w.helperB };
+      // a few requests each, so every one of the three has tokens
+      for (const id of [helperA, helperB, lead]) {
+        await rig.sayAs(m, id, 'SAY: S30 one || SLEEP: 3');
+        await sleep(2500);
+        await rig.sayAs(m, id, 'SAY: S30 two || SLEEP: 3');
+        await sleep(2500);
+      }
+      await sleep(30_000); // the usage index reads the transcripts
+      const names = new Map((await rig.ferrets(m)).map(f => [f.id, f.name ?? '']));
+      const leadName = names.get(lead) ?? '';
+      for (const p of [w.phone, w.desk]) {
+        await p.page.goto(`${APP}/d/${m.daemonId}/insights`, { waitUntil: 'domcontentloaded' });
+        await sleep(6000);
+        await dismissNotNow(p);
+        const toggle = p.page.locator('[data-fold="top-sessions"] [data-fold-toggle]').first();
+        if (await toggle.isVisible().catch(() => false)) {
+          const open = await p.page
+            .locator('[data-fold="top-sessions"][data-open]')
+            .count()
+            .catch(() => 0);
+          if (open === 0) await toggle.click().catch(() => undefined);
+        }
+        await sleep(2500);
+        const rows = await p.page.locator('[data-top-session]').evaluateAll(els =>
+          els.map(e => ({
+            id: e.getAttribute('data-top-session') ?? '',
+            text: ((e as HTMLElement).innerText ?? '').replace(/\s+/gu, ' ').trim(),
+          })),
+        );
+        api.seen(
+          `[${p.tag}] Top sessions lines (${String(rows.length)}): ${
+            rows
+              .map(r => r.text)
+              .join(' || ')
+              .slice(0, 600) || 'none'
+          }`,
+        );
+        const ours = rows.filter(r => [lead, helperA, helperB].includes(r.id));
+        api.check(
+          ours.length === 1,
+          `[${p.tag}] the pack is ONE line (${String(ours.length)} of this pack's three ferrets have a line of their own)`,
+        );
+        const line = ours[0];
+        if (line !== undefined) {
+          api.check(line.id === lead, `[${p.tag}] that line is the lead's (named ${leadName})`);
+          api.check(
+            /\+2 children/iu.test(line.text),
+            `[${p.tag}] it says "+2 children" ("${line.text.slice(0, 120)}")`,
+          );
+        }
+        const summary = flat(
+          await p.page
+            .locator('[data-fold="top-sessions"]')
+            .first()
+            .innerText()
+            .catch(() => ''),
+        ).slice(0, 260);
+        api.seen(`[${p.tag}] the Top sessions fold says: ${summary}`);
+        api.picture(await rig.shot(p, 'S30-top-sessions-pack'));
+      }
+    },
+  );
+}
+
 async function s27(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S27',
@@ -3676,6 +3753,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S5c')) await s5c(rig, w);
     if (only?.includes('S6b')) await s6b(rig, w);
     if (only?.includes('S29')) await s29(rig, w);
+    if (only?.includes('S30')) await s30(rig, w);
     if (only?.includes('S20b')) await s20b(rig, w);
     if (only?.includes('S20e')) await s20e(rig, w);
     if (only?.includes('S28')) await s28(rig, w);
@@ -3700,6 +3778,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S5c')) await s5c(rig, w);
     if (only?.includes('S6b')) await s6b(rig, w);
     if (only?.includes('S29')) await s29(rig, w);
+    if (only?.includes('S30')) await s30(rig, w);
     if (only?.includes('S20b')) await s20b(rig, w);
     if (only?.includes('S20e')) await s20e(rig, w);
     if (only?.includes('S28')) await s28(rig, w);
