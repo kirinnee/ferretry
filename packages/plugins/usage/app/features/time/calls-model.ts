@@ -28,7 +28,7 @@ const ONE_OF: Readonly<Record<CommandGroup, string>> = {
 };
 
 /** "1.2 GB": decimal units, one decimal under ten. */
-function bytesText(bytes: number): string {
+export function bytesText(bytes: number): string {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'] as const;
   let value = bytes;
   let at = 0;

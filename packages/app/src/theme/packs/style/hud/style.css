@@ -13,6 +13,16 @@
    ============================================================================ */
 :root[data-style='hud'],
 [data-swatch][data-style='hud'] {
+  /* OUTER ROOM: how far this style paints beyond a box, per side, from its shadows and focus ring (soft shadows by half their blur).
+     A box that cuts gives it back inside itself (`.fy-outer-room`); `theme-outer-room.test.ts` fails when these are smaller than what is drawn. */
+  --room-control-top: 6px;
+  --room-control-right: 6px;
+  --room-control-bottom: 6px;
+  --room-control-left: 6px;
+  --room-panel-top: 7px;
+  --room-panel-right: 7px;
+  --room-panel-bottom: 7px;
+  --room-panel-left: 7px;
   /* ═══ structural token layer ═══ */
   --font-display: 'Orbitron', 'Public Sans', system-ui, sans-serif;
   --font-body: 'Public Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
