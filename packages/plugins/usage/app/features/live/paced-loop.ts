@@ -23,8 +23,6 @@ export const EVENT_GAP_MS = 2_500;
 export const QUIET_GAP_MS = 5_000;
 /** The fallback read while events arrive. */
 export const CONNECTED_FALLBACK_MS = 60_000;
-/** The same, for a card (Info › Usage) that is not a page. */
-export const LIVE_FALLBACK_MS = CONNECTED_FALLBACK_MS;
 /** A read may take at most this part of the time: 1 / 50 = 2 %. */
 export const COST_FACTOR = 50;
 /** Whatever a read took, the wait for the next one never passes this: a page is never frozen by one slow read (or a prompt). */
@@ -64,7 +62,7 @@ export interface Visibility {
   readonly onChange: (listener: () => void) => () => void;
 }
 
-export const documentVisibility: Visibility = {
+const documentVisibility: Visibility = {
   hidden: () => typeof document !== 'undefined' && document.visibilityState === 'hidden',
   onChange: listener => {
     if (typeof document === 'undefined') return () => undefined;
@@ -74,7 +72,7 @@ export const documentVisibility: Visibility = {
 };
 
 /** What one read says of itself. A page names all three: none is optional. */
-export interface ReadOutcome {
+interface ReadOutcome {
   /** False when the page already had this answer (a 304, or the same answer). */
   readonly changed: boolean;
   /** The read failed or the daemon was busy: asked again in 5 s whatever the feed does. */
@@ -91,7 +89,7 @@ export interface ReadOutcome {
 export const readOk = (changed: boolean, partial: boolean): ReadOutcome => ({ changed, failed: false, partial });
 export const readFailed: ReadOutcome = { changed: true, failed: true, partial: false };
 
-export interface PacedLoopOptions {
+interface PacedLoopOptions {
   /** One read. Rejections count as failed. */
   readonly read: (signal: AbortSignal) => Promise<ReadOutcome>;
   /** The wait after a read when no event comes: today's rhythm, or the slow fallback while the feed is connected. `undefined`: no timer at all (a loop that only follows events). */

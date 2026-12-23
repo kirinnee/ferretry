@@ -23,7 +23,7 @@ export const SETTLE_PASSES = 2;
 /** The most ferrets a page's interest is kept for: a read of a made-up or refused id never gets here, and a flood is bounded anyway. */
 export const MAX_ROOTS = 200;
 
-export interface FiguresWatchDeps {
+interface FiguresWatchDeps {
   readonly nowMs: () => number;
   readonly ferrets: () => Promise<readonly FerretSummary[]>;
   /** Where one ferret's transcript is (its file's name and size): `undefined` when it cannot be read. No fold is needed. */
