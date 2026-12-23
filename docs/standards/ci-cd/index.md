@@ -281,7 +281,7 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   `config/test-groups.json` are never touched); run it BY HAND (nothing calls it yet: it must first run the gates itself and write nothing when one is red, a follow-up) after a landing and whenever `segment-budget.ts` says the
   newest round is older than 7 days (said out loud, never red). Why: on 2026-12-23 a stale table predicted int job a at 7.7 min while GitHub measured 4.9 to 5.4;
   141 of the 152 s gap was one group's stale rows. Every round now prints **predicted beside real** at its judges (`segment-budget.ts report <segment>`, the step
-  "Predicted against real"), and a unit test holds the prediction within half a minute of the recorded rounds' median.
+  "Predicted against real"), and a unit test holds the prediction within half a minute of the recorded rounds' median. **A file with `.concurrent` counts the time the FILE took** (bun's own file-level suite time in the JUnit, never more than the sum of its cases), not its longest case: the longest case dropped every serial case of a file that mixes both, and 10.2 s of the browser gate's 446 were hidden that way, in 6 of its 94 files, until 2026-12-23 (`junitSeconds` in `scripts/ci/test-seconds.ts`).
 - **`tsc` runs alone in Static (2026-12-22).** `Static Checks` died twice (trains 16 and 17) with `tsc` "Killed", exit 137: `tsc` over this workspace
   peaks at 10-11 GB cold (3-6 GB incremental), and `quick.sh --static` ran it as one of the parallel `gates` hooks beside the format and build parts.
   The `typecheck` hook is now its own static part (`scripts/ci/gate-hooks.ts alone`, `pre-commit.sh typecheck`), run after the pool has finished and before
@@ -294,7 +294,7 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
 - **Why Quick is two jobs, and no group is over 780 s.** The unit groups and the scripts parts add up to ~2,850 s of test time; one 8x16 ran them three at a
   time for 17.4 min. `quick-shards` (a, b) now runs a balanced half each (~1,430 s over three slots, ~9 min on a loaded server), and the judge `Quick Checks` merges
   both reports (ledger, guarantees, parity ticks) in ~2 min. The scripts tests are dealt by `scripts/ci/test-seconds.ts partition` (longest first, the lightest part next)
-  into `scripts-1` .. `scripts-3`, so no config lists their files; `release-guards.test.ts` (288 s) stays one file in `scripts-1`.
+  into `scripts-1` .. `scripts-3`, so no config lists their files; `release-guards.test.ts` was one file (288 s of cases, 48 s as a file) until PR 4583 split it into `release-guards.test.ts`, `release-guards-pwa-deploy.test.ts` and `release-guards-hosted.test.ts` (about 10, 19 and 20 s), so `partition` deals the parts like any other file.
 - **Why `Integration Shards (b)` was red so often (measured 2026-12-17 from every `integration-parts-b` artifact GitHub kept:
   300 runs, 2026-12-14 13:49 → 2026-12-17 09:00 PT, PRs and `int-after`).** 63 of 300 runs had a failing test; no shard hit
   its ceiling and `oom_kill` was 0 in every `memory-b.log`. **39** of the 63 were one test: `layout-shift.visual.test.ts`,
