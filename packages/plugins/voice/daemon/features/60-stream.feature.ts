@@ -2,6 +2,7 @@ import { DEFAULT_VOICE_CONFIG, VOICE_CONFIG } from '../../contract/index.ts';
 import { codecOverThread, type CodecPort, type OpusThread } from '../lib/stream/opus.ts';
 import { type VoiceStreamDeps, voiceStreamAccept } from '../lib/stream/accept.ts';
 import { ContextFeed, recentMessages } from '../lib/stream/context-feed.ts';
+import { ferretNow } from '../lib/stream/ferret-now.ts';
 import { conversationSend } from '../lib/stream/conversation-send.ts';
 import { StreamRegistry } from '../lib/stream/registry.ts';
 import { warmRoutes } from '../lib/stream/warm.ts';
@@ -61,6 +62,18 @@ export default {
           registry,
           send,
           terms: ferretId => contextFeed.terms(ferretId),
+          shortWords: {
+            sendAll: () => (kernel.config.file(VOICE_CONFIG) ?? DEFAULT_VOICE_CONFIG).sendShortWords,
+            ferret: async ferretId =>
+              await ferretNow(
+                {
+                  prompt: async id => await ferrets.prompt?.(id as Parameters<NonNullable<typeof ferrets.prompt>>[0]),
+                  conversation: () => f.daemon.uses.conversation.current(),
+                  clock: kernel.clock,
+                },
+                ferretId,
+              ),
+          },
           resolveFerret,
           fleetUseGranted,
           audit: async draft => await gate.audit(draft),
