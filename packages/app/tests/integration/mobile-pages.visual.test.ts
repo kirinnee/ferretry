@@ -19,6 +19,7 @@ import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import type { Browser } from 'playwright-core';
 import { watchPageProblems } from '../support/browser/page-problems.ts';
 import { settled, sharedChromium, visualScene } from '../support/browser/index.ts';
+import { wheelProblem, wheelToEnd } from '../support/browser/wheel-to-end.ts';
 
 // The twelve cases overlap, so each spans the whole load (17-21 s on a server): a slow runner needs room.
 setDefaultTimeout(120_000);
@@ -39,16 +40,24 @@ beforeAll(async () => {
 /** Every page a phone reaches: where it is, and what proves it has drawn (not the loading line, not an error). The ferret list opens on the look a fresh browser gets (`?look=default`: Paint with Watercolour); the other scenes start on Studio. */
 const PAGES = [
   { name: 'chat', path: '/d/ws/ferrets/zoe/chat', ready: '[data-composer-send]' },
-  { name: 'ferrets', path: '/d/ws/ferrets?look=default', ready: '[data-sbar-session]' },
-  { name: 'agenda', path: '/d/ws/agenda', ready: '.fy-main' },
-  { name: 'board', path: '/d/ws/board', ready: '.fy-main' },
-  { name: 'projects', path: '/d/ws/projects', ready: '.fy-main' },
-  { name: 'insights', path: '/d/ws/insights', ready: '.fy-main' },
+  // Forty more invented ferrets (`?crowd=40`), so the phone's ferret list is longer than the window.
+  { name: 'ferrets', path: '/d/ws/ferrets?look=default&crowd=40', ready: '[data-sbar-session]' },
+  // A case waits for something only the real page has, never for the shell alone: an error line would draw `.fy-main` too.
+  { name: 'agenda', path: '/d/ws/agenda', ready: 'text=Invented question number 1?' },
+  { name: 'board', path: '/d/ws/board', ready: 'text=Invented card number 1' },
+  { name: 'projects', path: '/d/ws/projects', ready: '#projects-heading' },
+  { name: 'insights', path: '/d/ws/insights', ready: '[data-analytics-chart]' },
+  { name: 'insights-system', path: '/d/ws/insights/system', ready: '[data-tile="memory"]' },
+  { name: 'insights-query', path: '/d/ws/insights/query', ready: 'main[aria-label="Insights query"]' },
+  { name: 'warden', path: '/d/ws/warden', ready: '[data-warden-page]' },
   { name: 'settings', path: '/d/ws/settings', ready: '.fy-page' },
   { name: 'look-and-feel', path: '/d/ws/settings/appearance', ready: '[data-palette-chips]' },
   { name: 'this-device', path: '/d/ws/settings/device', ready: '[data-setting-row="Cached data"]' },
-  { name: 'pair', path: '/pair', ready: '.fy-main' },
-] as const;
+  { name: 'pair', path: '/pair', ready: 'text=Your daemons' },
+] as readonly { readonly name: string; readonly path: string; readonly ready: string; readonly wheel?: boolean }[];
+
+/** The window the wheel check runs in: low, so that every page has something to scroll (a page that fits fails the check). */
+const LOW_WINDOW = 420;
 
 /** The one phone cell (390, light): the row the cases below run at. */
 const PHONE = { width: 390, scheme: 'light' as const };
@@ -91,6 +100,11 @@ describe('no page scrolls sideways at a phone width', () => {
           expect(sizes.page[0], 'the page is no wider than the screen').toBeLessThanOrEqual(sizes.page[1] ?? 0);
           expect(sizes.body[0], 'the body is no wider than the screen').toBeLessThanOrEqual(sizes.body[1] ?? 0);
           expect(problems, 'the page threw or logged an error').toEqual([]);
+          // A real wheel, in a window low enough that every page is longer than it: the page must scroll, and its end must be its content.
+          if (page.wheel !== false) {
+            await tab.setViewportSize({ width, height: LOW_WINDOW });
+            expect(wheelProblem(await wheelToEnd(tab), page.name)).toBeNull();
+          }
         } finally {
           await close();
         }
