@@ -286,3 +286,11 @@
   min-width: 0;
   padding-block-start: 2px;
 }
+
+/* A page whose cards ARE the answer has no button to press, so no empty bar stands over its last card. */
+.fy-spf__page:has(.fy-ex-choices) .fy-spf__footer {
+  display: none;
+}
+.fy-ex-choices {
+  padding-block-end: calc(16px + env(safe-area-inset-bottom, 0px));
+}
