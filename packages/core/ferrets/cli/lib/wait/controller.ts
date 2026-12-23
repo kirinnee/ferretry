@@ -1,7 +1,10 @@
-import type { FerretSummary, FyEvent } from '../../../contract/index.ts';
+import type { FerretResultRead, FerretSummary, FyEvent } from '../../../contract/index.ts';
 import { SessionCommandError } from '../session/errors.ts';
 import {
   decideWait,
+  doneBeingWritten,
+  GAP_BOUND_MS,
+  GAP_LOOK_MS,
   type EndedWait,
   helpRequest,
   renderWaitOutcome,
@@ -25,6 +28,11 @@ export interface WaitPorts {
   startDeadline(milliseconds: number): WaitDeadline;
   /** The ferret's journal events after sequence `after`: how a request for a person reaches a wait. */
   events(reference: string, after: number, signal?: AbortSignal): Promise<readonly FyEvent[]>;
+  /**
+   * What the ferret reported with `signal done`, masked and bounded by the daemon. Read ONCE, when a wait ends settled:
+   * it rejects when the daemon cannot say (an older daemon has no such route), and the wait still ends as it did.
+   */
+  result(reference: string, signal?: AbortSignal): Promise<FerretResultRead>;
   /** Whether the deliverable named by `--until-marker` exists yet. */
   markerExists(path: string): Promise<boolean>;
   nowMs(): number;
@@ -73,12 +81,50 @@ export class WaitController {
     private readonly binaryName: string,
   ) {}
 
-  private finish(reference: string, options: WaitOptions, ferret: FerretSummary | undefined, outcome: EndedWait): void {
-    if (ferret !== undefined)
-      this.out.success(options.json === true ? JSON.stringify(ferret) : `${reference} is ${ferret.state}`);
+  /**
+   * The ending: the state line on stdout, then, for a wait that settled on a finished ferret, an empty line and its words.
+   * `--json` is the ferret summary plus `result` (the words). The words are read ONCE, here, never on a poll; a read that
+   * fails costs one line on stderr and nothing else — the state and the exit code are what they would have been. Nothing is
+   * printed of a half-read result: the daemon hands back the whole of it or none.
+   */
+  private async finish(
+    reference: string,
+    options: WaitOptions,
+    ferret: FerretSummary | undefined,
+    outcome: EndedWait,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (ferret !== undefined) {
+      const words =
+        outcome.kind === 'settled' && ferret.state === 'stopped' ? await this.#words(ferret.id, signal) : undefined;
+      if (options.json === true)
+        this.out.success(JSON.stringify(words === undefined ? ferret : { ...ferret, result: words }));
+      else
+        this.out.success(
+          words === undefined ? `${reference} is ${ferret.state}` : `${reference} is ${ferret.state}\n\n${words}`,
+        );
+    }
     const explanation = renderWaitOutcome(outcome);
     if (explanation !== undefined) this.out.error(`${this.binaryName} wait: ${explanation}`);
     this.out.setExitCode(waitExitCode(outcome));
+  }
+
+  /**
+   * The ferret's words, or `undefined` with one line on stderr saying why there are none. It asks by the ferret's ID, not
+   * by the word typed: a name can pass to a new ferret between the last look and this read, and then the state would be one
+   * ferret's and the words another's. An answer about any other ferret than the one that settled is no answer.
+   */
+  async #words(id: string, signal?: AbortSignal): Promise<string | undefined> {
+    try {
+      const read = await this.ports.result(id, signal);
+      if (read.id !== id) throw new Error('the answer is about another ferret');
+      if (read.finished && read.summary === undefined)
+        this.out.error(`${this.binaryName} wait: the ferret said done without a message, so it reported no result`);
+      return read.summary;
+    } catch {
+      this.out.error(`${this.binaryName} wait: the ferret’s result could not be read; ask it, or read its chat`);
+      return undefined;
+    }
   }
 
   async wait(reference: string, options: WaitOptions): Promise<void> {
@@ -107,6 +153,8 @@ export class WaitController {
     let rung = 0;
     let notices: WaitNotices = { missingMarker: false, declaredWait: false, idle: false };
     let last: FerretSummary | undefined;
+    // When the wait first saw the gap between a done's stop and its finishedAt (`doneBeingWritten`); `undefined` outside it.
+    let gapSince: number | undefined;
     // The journal sequence this wait has read to, taken at invocation BEFORE the first summary read: a request raised
     // before the wait began was seen by whoever started it, and one raised after is never skipped. `undefined` only
     // when the journal could not be read then; the first read that succeeds takes the baseline instead.
@@ -116,7 +164,7 @@ export class WaitController {
       .catch(() => undefined);
     for (;;) {
       if (passed()) {
-        this.finish(reference, options, last, {
+        await this.finish(reference, options, last, {
           kind: 'timed-out',
           ...(last === undefined ? {} : { state: last.state }),
         });
@@ -127,7 +175,7 @@ export class WaitController {
         ferret = await this.ports.get(reference, deadline?.signal);
       } catch (error) {
         if (passed()) {
-          this.finish(reference, options, last, {
+          await this.finish(reference, options, last, {
             kind: 'timed-out',
             ...(last === undefined ? {} : { state: last.state }),
           });
@@ -135,7 +183,7 @@ export class WaitController {
         }
         const failure = this.ports.transport(error);
         if (failure === undefined) throw error;
-        this.finish(reference, options, last, {
+        await this.finish(reference, options, last, {
           kind: 'daemon-unavailable',
           failure,
           detail: error instanceof Error ? error.message : String(error),
@@ -143,6 +191,9 @@ export class WaitController {
         return;
       }
       if (last !== undefined && moved(last, ferret)) rung = 0;
+      const inGap = doneBeingWritten(ferret);
+      gapSince = inGap ? (gapSince ?? this.ports.nowMs()) : undefined;
+      const gapOver = gapSince !== undefined && this.ports.nowMs() - gapSince >= GAP_BOUND_MS;
       last = ferret;
       let request: string | undefined;
       if (ferret.state !== 'stopped') {
@@ -162,17 +213,19 @@ export class WaitController {
             ? {}
             : { marker: { path: options.untilMarker, present: await this.ports.markerExists(options.untilMarker) } }),
           expired: passed(),
+          ...(gapOver ? { gapOver: true } : {}),
         },
         notices,
       );
       notices = decision.notices;
       if (decision.outcome.kind !== 'keep-waiting') {
-        this.finish(reference, options, ferret, decision.outcome);
+        await this.finish(reference, options, ferret, decision.outcome, deadline?.signal);
         return;
       }
       if (decision.outcome.note !== undefined) this.out.error(`${this.binaryName} wait: ${decision.outcome.note}`);
-      const intervalMs = fixedMs ?? pollDelayMs(rung);
-      rung += 1;
+      // In the gap the next look is soon, whatever the ladder or `--interval` say: the done is being written right now.
+      const intervalMs = inGap ? GAP_LOOK_MS : (fixedMs ?? pollDelayMs(rung));
+      if (!inGap) rung += 1;
       await this.ports.sleep(
         Math.min(intervalMs, deadlineMs === undefined ? intervalMs : Math.max(0, deadlineMs - this.ports.nowMs())),
       );

@@ -1224,7 +1224,10 @@ export class GenericRuntimes {
   ): Promise<ToolInstallResult> {
     let began = false;
     try {
-      return await base.setup.installTools(request, governance, step => {
+      // Their installer knows its own tools only, and the page sends the command of every row it drew.
+      const shown = request.shown?.filter(entry => supportedKindOfKey(entry.harness) !== undefined);
+      const own = { harnesses: request.harnesses, ...(shown === undefined ? {} : { shown }) };
+      return await base.setup.installTools(own, governance, step => {
         if (step.stage === 'waiting') {
           if (!began) this.#progress.begin([]);
           began = true;

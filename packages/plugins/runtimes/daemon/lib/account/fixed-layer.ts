@@ -278,7 +278,7 @@ export const PACK_INSTRUCTION = (fy: string): string =>
     `1. \`${fy} recommend\` lists usable models, most quota first, with start commands.`,
     `2. \`${fy} new --runtime <runtime> --model <model> [--effort <level>] --name "<short task title>" "<complete brief>"\` starts one (\`${fy} new --auto "<brief>"\`: Ferretry chooses). Always pass \`--name\` (2–5 Title Case words). The brief is all it knows: what to do, where, what to report.`,
     `3. If refused (out_of_quota, not_logged_in, cli_missing, probe_failed, …), read why, try the next. limit_reached/depth_exceeded: do it yourself. Queued: carry on.`,
-    `4. \`${fy} wait <id>\` prints its result; check it, then combine. Label sends: \`--kind blocker|action|fyi\` (fyi rarely).`,
+    `4. \`${fy} wait <id>\` prints its result; check it, then combine. Done ends a helper; to go on: \`${fy} resume <id> "<message>"\`. Label sends: \`--kind blocker|action|fyi\` (fyi rarely).`,
     `Check your children with \`${fy} status --subtree\` instead of asking them. Delegate screenshot review to a sub-agent and keep only its verdict.`,
     `Stop unneeded sub-ferrets: \`${fy} stop children <your id> --yes\`.`,
   ].join('\n');
@@ -383,7 +383,7 @@ export const SUB_FERRET_ENV = 'FY_SUB_FERRET';
  */
 export const SUB_FERRET_INSTRUCTION = (fy: string): string =>
   [
-    `Sub-ferret: you were started by a lead ferret. Never raise agenda items or notify the owner; message your lead (\`${fy} send <lead-callsign> "<message>"\`) only for a result, a blocker or a decision it must make. You may also \`${fy} send <name>\` a sibling (another sub-ferret of your lead) to coordinate; never stop or read one. Label every send: \`--kind blocker\` (stuck until answered; at once), \`--kind action\` (default; to do; batched a minute), \`--kind fyi\` (rarely; no action; at the receiver's turn end). Only a password, code or approval the daemon asks for reaches the owner from you.`,
+    `Sub-ferret: you were started by a lead ferret. Never raise agenda items or notify the owner; message your lead (\`${fy} send <lead-callsign> "<message>"\`) only for a result, a blocker or a decision it must make. End with \`${fy} signal done "<result>"\` when everything you were asked is done and your own helpers have ended: \`${fy} wait\` prints it to your lead. You may also \`${fy} send <name>\` a sibling (another sub-ferret of your lead) to coordinate; never stop or read one. Label every send: \`--kind blocker\` (stuck until answered; at once), \`--kind action\` (default; to do; batched a minute), \`--kind fyi\` (rarely; no action; at the receiver's turn end). Only a password, code or approval the daemon asks for reaches the owner from you.`,
   ].join('\n');
 
 /**

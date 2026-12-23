@@ -206,8 +206,8 @@ interface Wearing {
   readonly inside: ReadonlySet<string>;
   /** A worn row that is SEVERAL of the owner's messages sent as one turn, cut back into one bubble per message. */
   readonly turns: ReadonlyMap<number, readonly TurnPart[]>;
-  /** The owner's own messages that rode in a turn the row could not be cut into: each keeps a bubble of its own. */
-  readonly kept: ReadonlySet<string>;
+  /** The owner's own messages that rode in a turn the row could not be cut into: each keeps a bubble of its own, under that row. */
+  readonly kept: ReadonlyMap<number, readonly LedgerSendRecord[]>;
 }
 
 /** One message of a turn the owner's burst was sent as, and the words it said. */
@@ -283,14 +283,19 @@ const wearSends = (entries: readonly TranscriptEntry[], records: readonly Ledger
   const wornSends = new Set([...worn.values()].map(record => record.sendId));
   // The owner's own messages never vanish into a turn: cut it into their bubbles, or keep each one drawn as it was.
   const turns = new Map<number, readonly TurnPart[]>();
-  const kept = new Set<string>();
+  const kept = new Map<number, readonly LedgerSendRecord[]>();
   for (const [index, lead] of worn) {
     const riders = records
       .filter(record => isOwnerRider(record) && record.queue?.deliveredAs === lead.sendId && !placed.has(record.sendId))
       .toSorted((left, right) => (instant(left.acceptedAt) ?? 0) - (instant(right.acceptedAt) ?? 0));
     if (riders.length === 0) continue;
     const parts = cutTurn(entries[index]?.text ?? '', lead, riders);
-    if (parts === undefined) for (const rider of riders) kept.add(rider.sendId);
+    // One that is given up on keeps its note, at the time it was sent.
+    if (parts === undefined)
+      kept.set(
+        index,
+        riders.filter(rider => !isSettledUndelivered(rider)),
+      );
     else turns.set(index, parts);
   }
   for (const record of candidates) {
@@ -377,6 +382,15 @@ const stillLanding = (
   );
 };
 
+/** A send drawn as a bubble of its own. */
+const ownBubble = (record: LedgerSendRecord): TranscriptEntry => ({
+  id: sendRowId(record.sendId),
+  kind: 'ledger',
+  text: record.message,
+  ledger: record,
+  placement: 'chronological',
+});
+
 /**
  * Puts the send ledger INTO the conversation, and draws every message the reader sent exactly ONCE.
  *
@@ -428,6 +442,7 @@ export const placeLedgerRows = (
   const shown = new Set([
     ...[...worn.values()].map(record => record.sendId),
     ...[...turns.values()].flatMap(parts => parts.map(part => part.record.sendId)),
+    ...[...kept.values()].flatMap(riders => riders.map(rider => rider.sendId)),
   ]);
   const unplaced = folded.filter(
     record =>
@@ -441,16 +456,25 @@ export const placeLedgerRows = (
   const travelling = unplaced
     .filter(
       record =>
-        !isSettledUndelivered(record) &&
-        (keepsItsRow(record, nowMs) || kept.has(record.sendId) || stillLanding(record, entries, worn, nowMs)),
+        !isSettledUndelivered(record) && (keepsItsRow(record, nowMs) || stillLanding(record, entries, worn, nowMs)),
     )
     .reverse();
   const conversation = entries.flatMap((entry, index): TranscriptEntry[] => {
     const parts = turns.get(index);
-    if (parts !== undefined)
-      return parts.map(part => ({ ...entry, id: sendRowId(part.record.sendId), text: part.text, send: part.record }));
+    if (parts !== undefined) {
+      // The row can be a ferret's message with the owner's after it: only the lead's part is that ferret's.
+      const { peer, ...own } = entry;
+      return parts.map((part, at) => ({
+        ...(at === 0 && peer !== undefined ? { ...own, peer } : own),
+        id: sendRowId(part.record.sendId),
+        text: part.text,
+        send: part.record,
+      }));
+    }
     const send = worn.get(index);
-    return send === undefined ? [entry] : [{ ...entry, id: sendRowId(send.sendId), send }];
+    if (send === undefined) return [entry];
+    // What could not be cut out was still read here: above the answer to it, never at the end of the conversation.
+    return [{ ...entry, id: sendRowId(send.sendId), send }, ...(kept.get(index) ?? []).map(ownBubble)];
   });
   const aliases = new Map(
     [...worn].flatMap(([index, send]) => {
@@ -462,18 +486,7 @@ export const placeLedgerRows = (
     (rows, record) => withSettledNote(rows, record, settledForm(record, nowMs, view.expanded)),
     conversation,
   );
-  const rows = [
-    ...timeline,
-    ...travelling.map(
-      (record): TranscriptEntry => ({
-        id: sendRowId(record.sendId),
-        kind: 'ledger',
-        text: record.message,
-        ledger: record,
-        placement: 'chronological',
-      }),
-    ),
-  ];
+  const rows = [...timeline, ...travelling.map(ownBubble)];
   // Each taken send owns its boundary. An unrelated pending row cannot push it below its reply.
   return markReplies(
     travelling.reduceRight(

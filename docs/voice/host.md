@@ -27,7 +27,10 @@ Voice › **Voice mode** installs, shows the state, removes, and offers **Talk t
   give the native engine up for WebAssembly. A call that misses its deadline fails that call and ends **its channel only** (the engine starts a new one at its next use);
   **three such misses in a row, across engines, restart the whole host** (an answered call in between starts the count
   again). The host is sealed (environment `{}`), ends when its stdin closes (so it cannot outlive the daemon) and ends by itself after 30 s with
-  no engine open and no bulk work. `fyd --check` starts it too. The files are hashed immediately before each load, but a
+  no engine open and no bulk work (a use while it is still ending waits for a new host). **Two hosts never run at once**: however one ends, the next starts only when it has
+  really exited, because it may still hold its models' memory; what is asked meanwhile waits, 10 s at most. **An Install that loses the host once is not a machine
+  that cannot run the library**: the probe or the proof is tried once more on a new host (after a call that only missed its deadline: a new channel, on the same host unless it was the third miss in a row); a second stop in that Install, or a library that will
+  not load, ends on WebAssembly with the reason (`lib/native/install.ts`). `fyd --check` starts it too. The files are hashed immediately before each load, but a
   program of the same user could still swap one between that check and the load (such a program can already read the vault,
   `docs/secrets.md`): the WebAssembly engine closes that gap, because its worker hashes the very bytes it loads.
 - **Two lanes inside the host.** The **real-time lane** is the host's main thread (it only relays frames) plus one worker
