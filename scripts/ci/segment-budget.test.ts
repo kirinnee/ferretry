@@ -74,11 +74,19 @@ test('a group gets its own extra only from at least 4 recorded rounds, and a gro
     ['int:shard-2', { seconds: 40, rounds: 3 }],
   ]);
   const { groups, unmeasured } = groupsOf('int', sums, extras);
+  // shard-2 has 3 rounds only: it is named, and takes the tier's median extra of the groups that are measured (11), not 0 and not its own 40
   expect(groups).toEqual([
     { job: 'a', seconds: 111 },
-    { job: 'a', seconds: 50 },
+    { job: 'a', seconds: 61 },
   ]);
   expect(unmeasured).toEqual(['int:shard-2']);
+  // a new group no round has seen takes the median of the measured ones (five of them: 4, 8, 11, 20, 68 -> 11)
+  const many = new Map(
+    [4, 8, 11, 20, 68].map((seconds, i) => [`int:shard-${i + 10}`, { seconds, rounds: 6 }] as const),
+  );
+  const fresh = groupsOf('int', new Map([['int', new Map([['shard-new', { seconds: 100, job: 'b' }]])]]), many);
+  expect(fresh.groups).toEqual([{ job: 'b', seconds: 111 }]);
+  expect(fresh.unmeasured).toEqual(['int:shard-new']);
 });
 
 // THE PREDICTION AGAINST THE RECORDED REAL TIMES (no network, no live table): the model, fed the newest recorded round's own files

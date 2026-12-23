@@ -1,5 +1,14 @@
 import { expect, test } from 'bun:test';
-import { BROWSER_SECONDS, capSeconds, isBrowserFile, judge, missingRows, parseCap, testsIn } from './browser-tests.ts';
+import {
+  BROWSER_SECONDS,
+  capSeconds,
+  isBrowserFile,
+  judge,
+  missingRows,
+  parseCap,
+  secondsColumn,
+  testsIn,
+} from './browser-tests.ts';
 
 test('a file that imports playwright or the browser test kit is a browser file; a name or a folder is not what decides', () => {
   expect(isBrowserFile("import type { Browser } from 'playwright-core';")).toBe(true);
@@ -78,4 +87,19 @@ test('a cap with its own end holds the higher number until its instant, says how
   // a plain row never ends, and a bad schedule is refused with the row
   expect(capSeconds(parseCap('2026-12-23\t93\t291\t438\treason'), theDay + 1e12)).toBe(438);
   expect(() => parseCap('2026-12-23\t93\t291\t438/413@not-a-day\treason')).toThrow('the last row must be');
+});
+
+// `update` appends a plain row, and only the LAST row counts: it must carry a pending end over (daven, PR 4563), and let a passed one go.
+test('update carries a pending end over to the new row and drops it once its instant has passed', () => {
+  const cap = parseCap('2026-12-23\t93\t291\t447/413@2026-12-30T08:00:00Z\tonce, owner order');
+  const before = Date.parse('2026-12-30T07:59:59Z');
+  const theDay = Date.parse('2026-12-30T08:00:00Z');
+  expect(secondsColumn(440, cap, before)).toBe('440/413@2026-12-30T08:00:00Z');
+  expect(secondsColumn(440, cap, theDay)).toBe('440');
+  expect(secondsColumn(440, undefined, before)).toBe('440');
+  expect(secondsColumn(440, parseCap('2026-12-23\t93\t291\t447\treason'), before)).toBe('440');
+  // the row it writes reads back with the same end, and the cap on Dec 31 is the lower number
+  const next = parseCap(`2026-12-24\t92\t289\t${secondsColumn(440, cap, before)}\treason`);
+  expect(capSeconds(next, Date.parse('2026-12-31T00:00:00Z'))).toBe(413);
+  expect(capSeconds(next, before)).toBe(440);
 });

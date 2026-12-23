@@ -278,7 +278,7 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   is the owner's number. **Every time in the model comes from `config/ci-real-times.tsv`** (the run ids, GitHub's job and step times, each group's real wall and
   its files' own JUnit seconds, over the newest 6 green first-attempt `train/*` rounds), and a per-group extra needs a median over at least 4 rounds:
   `bun scripts/ci/real-times.ts refresh` is the ONE command that re-measures it and rewrites `config/test-seconds.tsv` (the median per file; the by-hand pins in
-  `config/test-groups.json` are never touched); run it after a landing (the join script or `landed.sh` may call it) and whenever `segment-budget.ts` says the
+  `config/test-groups.json` are never touched); run it BY HAND (nothing calls it yet: it must first run the gates itself and write nothing when one is red, a follow-up) after a landing and whenever `segment-budget.ts` says the
   newest round is older than 7 days (said out loud, never red). Why: on 2026-12-23 a stale table predicted int job a at 7.7 min while GitHub measured 4.9 to 5.4;
   141 of the 152 s gap was one group's stale rows. Every round now prints **predicted beside real** at its judges (`segment-budget.ts report <segment>`, the step
   "Predicted against real"), and a unit test holds the prediction within half a minute of the recorded rounds' median.

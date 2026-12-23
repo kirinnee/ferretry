@@ -234,6 +234,7 @@ jobs:
       - name: Predicted against real (quick)
         if: ${{ !cancelled() }}
         continue-on-error: true
+        timeout-minutes: 1
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./scripts/ci/in-devshell.sh bun scripts/ci/segment-budget.ts report quick
@@ -782,6 +783,7 @@ jobs:
       - name: Predicted against real (int)
         if: ${{ !cancelled() }}
         continue-on-error: true
+        timeout-minutes: 1
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./scripts/ci/in-devshell.sh bun scripts/ci/segment-budget.ts report int

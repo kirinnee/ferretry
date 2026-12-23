@@ -14,10 +14,12 @@
  *                                    the seconds of its files' own JUnit): the numbers the prediction and its test read, no network
  *         config/test-seconds.tsv    every file the rounds ran gets the MEDIAN of its seconds over the rounds; a file they did not run, and
  *                                    the header, stay. config/test-groups.json (the by-hand pins) is never touched.
- *       `landed.sh` or the join script may call it after a landing; the age of the newest round is said out loud by `segment-budget.ts`.
+ *       BY HAND ONLY, and run the gates afterwards (`bun scripts/ci/segment-budget.ts`, `bun scripts/ci/browser-tests.ts check`,
+ *       `bun scripts/ci/slow-files.ts check`): the rows it writes can turn those red (the browser files sum 436 to 452 s from round to round
+ *       against a cap with 1 s of room), so nothing may call it regularly until it runs them itself and writes nothing when one is red
+ *       (a follow-up of PR 4563). The age of the newest round is said out loud by `segment-budget.ts`.
  *
- *   bun scripts/ci/real-times.ts report <segment>
- *       At a judge: prints, per job of the segment in THIS run (GITHUB_RUN_ID), predicted beside real. Always exits 0.
+ *   (the per-round "predicted against real" lines at the judges are `bun scripts/ci/segment-budget.ts report <segment>`, not a command here.)
  *
  * THE FILE: tab separated, `#` lines are comments.
  *   run    <id> <iso time the run ended> <head sha>
@@ -343,6 +345,9 @@ const collect = (run: RunRow, work: string): Round => {
 };
 
 const refresh = (rounds: number): number => {
+  console.log(
+    'refresh: BY HAND ONLY. Run the gates afterwards (segment-budget.ts, browser-tests.ts check, slow-files.ts check): the new rows can turn them red.',
+  );
   const listed = gh([
     'api',
     'repos/{owner}/{repo}/actions/workflows/ci.yaml/runs?status=success&event=pull_request&per_page=100',

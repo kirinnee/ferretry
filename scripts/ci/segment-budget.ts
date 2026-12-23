@@ -23,6 +23,7 @@ import {
   type Measured,
   MIN_ROUNDS,
   measuredFor,
+  median,
   parseReal,
   REAL_PATH,
   type Real,
@@ -147,7 +148,8 @@ export interface PredictedGroup {
 
 /**
  * A segment's groups with their predicted seconds: the files' rows (`tierSums`) plus the group's own extra from the recorded rounds. A
- * group with fewer than MIN_ROUNDS recorded rounds gets no extra and is named in `unmeasured`: its prediction may be low.
+ * A group with fewer than MIN_ROUNDS recorded rounds (a new or renamed one) gets the MEDIAN extra of the groups of its tier that have enough
+ * (real extras run up to 68 s, and 0 would be the lowest guess), and is named in `unmeasured`: its prediction is a guess.
  */
 export const groupsOf = (
   segment: string,
@@ -157,13 +159,15 @@ export const groupsOf = (
   const groups: PredictedGroup[] = [];
   const unmeasured: string[] = [];
   for (const tier of SEGMENT_TIERS[segment] ?? []) {
+    const measured = [...extras]
+      .filter(([key, extra]) => key.startsWith(`${tier}:`) && extra.rounds >= MIN_ROUNDS)
+      .map(([, extra]) => extra.seconds);
+    const guess = measured.length > 0 ? median(measured) : 0;
     for (const [name, row] of sums.get(tier) ?? []) {
       const extra = extras.get(`${tier}:${name}`);
-      if (extra === undefined || extra.rounds < MIN_ROUNDS) unmeasured.push(`${tier}:${name}`);
-      groups.push({
-        job: row.job,
-        seconds: row.seconds + (extra !== undefined && extra.rounds >= MIN_ROUNDS ? extra.seconds : 0),
-      });
+      const known = extra !== undefined && extra.rounds >= MIN_ROUNDS;
+      if (!known) unmeasured.push(`${tier}:${name}`);
+      groups.push({ job: row.job, seconds: row.seconds + (known ? extra.seconds : guess) });
     }
   }
   return { groups, unmeasured };
@@ -208,7 +212,7 @@ const main = (): number => {
       console.log(`  ${segment.padEnd(5)} job ${job}: ${(seconds / 60).toFixed(1)} min (${Math.round(seconds)} s)`);
     if (unmeasured.length > 0)
       console.warn(
-        `⚠️  ${segment}: ${unmeasured.length} group(s) have no extra from ${MIN_ROUNDS}+ recorded rounds (${unmeasured.slice(0, 4).join(', ')}): their prediction may be low; bun scripts/ci/real-times.ts refresh`,
+        `⚠️  ${segment}: ${unmeasured.length} group(s) have no extra from ${MIN_ROUNDS}+ recorded rounds (${unmeasured.slice(0, 4).join(', ')}): they take the tier's median extra, a guess; bun scripts/ci/real-times.ts refresh`,
       );
   }
   const stale = staleNote(real, Date.now());

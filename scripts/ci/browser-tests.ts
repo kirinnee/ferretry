@@ -10,7 +10,8 @@
  *                (config/test-seconds.tsv) add up to more than the cap's seconds; above BROWSER_SECONDS (180) that is a warning that
  *                names the gap to the target.
  *   list         the browser test files, one per line (for a measuring run of just the browser group).
- *   update <reason>   append a row with today's counts and the reason: the only way the cap moves, up or down.
+ *   update <reason>   append a row with today's counts and the reason: the only way the cap moves, up or down. A pending scheduled end
+ *                (`447/413@<instant>`) is carried over to the new row until its instant has come.
  *
  * A BROWSER TEST FILE is an integration test file that imports `playwright-core` or the browser test kit (`/support/browser`, or the app's `@ferretry/app/testing/browser`): the
  * import is what launches Chrome, so no name or folder convention can hide one. A TEST is a line that opens an `it(` or `test(` (also
@@ -42,6 +43,16 @@ export interface Cap {
 /** The seconds the gate holds at `nowMs`: the row's own, or its scheduled lower number once its day has come. */
 export const capSeconds = (cap: Cap, nowMs: number): number =>
   cap.then !== undefined && nowMs >= cap.then.from ? cap.then.seconds : cap.seconds;
+
+/**
+ * The seconds column of the row `update` appends. While the last row's scheduled end is still ahead (`nowMs` before it), the new row
+ * CARRIES it over: `<new seconds>/<its lower number>@<its instant>`. Only the last row counts, so a plain row would delete the end
+ * (daven, PR 4563: after `update` the cap stayed 447 on Dec 31 too). Once the end has passed it is gone for good.
+ */
+export const secondsColumn = (seconds: number, previous: Cap | undefined, nowMs: number): string =>
+  previous?.then !== undefined && nowMs < previous.then.from
+    ? `${seconds}/${previous.then.seconds}@${new Date(previous.then.from).toISOString().replace(/\.\d+Z$/u, 'Z')}`
+    : String(seconds);
 
 /**
  * The cap is the LAST row: `date<TAB>files<TAB>tests<TAB>seconds<TAB>reason`; a row without a reason is refused. The seconds column is
@@ -148,11 +159,13 @@ const main = (): number => {
     }
     const table = loadTable();
     const seconds = Math.ceil(files.reduce((sum, file) => sum + weightOf(table, 'int', file), 0));
+    const previous = existsSync(CAP_PATH) ? parseCap(readFileSync(CAP_PATH, 'utf8')) : undefined;
+    const column = secondsColumn(seconds, previous, Date.now());
     appendFileSync(
       CAP_PATH,
-      `${new Date().toISOString().slice(0, 10)}\t${files.length}\t${tests}\t${seconds}\t${reason}\n`,
+      `${new Date().toISOString().slice(0, 10)}\t${files.length}\t${tests}\t${column}\t${reason}\n`,
     );
-    console.log(`${CAP_PATH}: ${files.length} files / ${tests} tests / ${seconds} s`);
+    console.log(`${CAP_PATH}: ${files.length} files / ${tests} tests / ${column} s`);
     return 0;
   }
   if (command !== 'check') {
