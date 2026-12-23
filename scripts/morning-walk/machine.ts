@@ -620,7 +620,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           { sessionToken: undefined },
         );
         rig.log(`terminal open: exit ${term.code} ${flat(term.out + term.err).slice(0, 200)}`);
-        await rig.sayAs(m, midId, 'SLEEP: 150');
+        await rig.sayAs(m, midId, 'SLEEP: 100');
         await sleep(6000);
         // the app is open on the idle ferret's chat, with a marker that a reload would erase
         await openChat(rig, desk, m, 'Upd Idle');
@@ -639,10 +639,10 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         );
         const midBefore = (await rig.ferrets(m)).find(f => f.id === midId)?.state;
         const inFlight =
-          /sleep 150/u.test(transcriptOf(m, midId)) && !toolResultsOf(transcriptOf(m, midId)).includes('working\ndone');
+          /sleep 100/u.test(transcriptOf(m, midId)) && !toolResultsOf(transcriptOf(m, midId)).includes('working\ndone');
         api.check(
           inFlight,
-          `the mid-turn ferret is inside a 150 s tool call when the daemon is stopped (state ${midBefore}; its transcript has the call and no result yet)`,
+          `the mid-turn ferret is inside a 100 s tool call when the daemon is stopped (state ${midBefore}; its transcript has the call and no result yet)`,
         );
         const t0 = Date.now();
         const restartedAt = new Date().toISOString();
@@ -651,7 +651,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         const snap = async (label: string): Promise<void> => {
           const l = await rig.ferrets(m);
           const midInFlight =
-            /sleep 150/u.test(transcriptOf(m, midId)) &&
+            /sleep 100/u.test(transcriptOf(m, midId)) &&
             !toolResultsOf(transcriptOf(m, midId)).includes('working\ndone');
           api.seen(
             `state ${label}: ${ids.map((id, k) => `${names[k]}=${l.find(x => x.id === id)?.state}`).join(', ')}; mid-turn call still running: ${midInFlight}`,
@@ -829,6 +829,16 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
       'S17b',
       `seven-runtimes.sh: two stand-in runtimes answer, one unknown name says why (${STANDIN})`,
       async api => {
+        // a second runtime needs its own profile (the same login and profile twice asks "Add another anyway?")
+        const prof = await rig.fy(m, [
+          'profile',
+          'build',
+          'walk-plain-2',
+          '--layer',
+          'instructions/walk-main',
+          '--yes',
+        ]);
+        rig.log(`profile build walk-plain-2: exit ${prof.code} ${flat(prof.out + prof.err).slice(0, 160)}`);
         const add = await rig.fy(m, [
           'runtime',
           'add',
@@ -836,7 +846,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           '--login',
           'walk',
           '--profile',
-          'walk-plain',
+          'walk-plain-2',
           '--yes',
         ]);
         rig.log(`runtime add claude-b: exit ${add.code} ${flat(add.out + add.err).slice(0, 200)}`);
