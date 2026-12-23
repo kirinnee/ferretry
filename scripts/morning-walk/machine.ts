@@ -125,6 +125,52 @@ const openChat = async (rig: Rig, p: Phone, m: Machine, title: string): Promise<
   rig.log(`[${p.tag}] chat "${title}" is at ${p.page.url().replace(m.daemonId, '<daemon>')}`);
 };
 
+/**
+ * Did the ferret's pane really get this text? The daemon's send ledger says the send was delivered AND the pane's own transcript
+ * holds it: either the text itself (a short message is typed) or a "Read the file <path>.md" line whose file holds it (a long one).
+ */
+const receivedText = (m: Machine, id: string, text: string): boolean => {
+  let delivered = false;
+  try {
+    for (const line of readFileSync(join(m.home, 'state', 'conversation', id, 'sends.jsonl'), 'utf8').split('\n'))
+      if (line.includes(text) && line.includes('"fate":"delivered"')) delivered = true;
+  } catch {
+    return false;
+  }
+  const transcript = transcriptOf(m, id);
+  if (transcript.includes(text)) return delivered;
+  for (const found of transcript.matchAll(/Read the file (\S+?\.md)/gu)) {
+    try {
+      if (readFileSync(found[1] as string, 'utf8').includes(text)) return delivered;
+    } catch {
+      /* gone */
+    }
+  }
+  return false;
+};
+
+/** The result of the ferret's AskUserQuestion call, once it has one (the person's answer, as the pane received it). */
+const askAnswerOf = (transcript: string): string | undefined => {
+  let id = '';
+  for (const line of transcript.split('\n')) {
+    try {
+      const rec = JSON.parse(line) as {
+        message?: {
+          content?: { type?: string; id?: string; name?: string; tool_use_id?: string; content?: unknown }[];
+        };
+      };
+      for (const c of rec.message?.content ?? []) {
+        if (c.type === 'tool_use' && c.name === 'AskUserQuestion') id = c.id ?? '';
+        if (c.type === 'tool_result' && id !== '' && c.tool_use_id === id)
+          return typeof c.content === 'string' ? c.content : JSON.stringify(c.content);
+      }
+    } catch {
+      /* not a record */
+    }
+  }
+  return undefined;
+};
+
 const shotBoth = async (rig: Rig, api: StepApi, ps: readonly Phone[], name: string): Promise<void> => {
   for (const p of ps) api.picture(await rig.shot(p, name));
 };
@@ -360,12 +406,12 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           await rig.sayAs(m, helpers[0], `RUN: fy send ${lead} "hello lead from your helper"`);
           await sleep(15_000);
           api.check(
-            /hello helper from your lead/u.test(transcriptOf(m, helpers[0])),
-            'helper One received the lead message (in its transcript)',
+            receivedText(m, helpers[0], 'hello helper from your lead'),
+            'helper One received the lead message (delivered in the daemon ledger and read by its pane)',
           );
           api.check(
-            /hello lead from your helper/u.test(transcriptOf(m, lead)),
-            'the lead received the helper message (in its transcript)',
+            receivedText(m, lead, 'hello lead from your helper'),
+            'the lead received the helper message (delivered in the daemon ledger and read by its pane)',
           );
           const pt = transcriptOf(m, helpers[0]);
           api.seen(`helper One transcript is ${pt.length} bytes`);
@@ -406,18 +452,55 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           /Which colour should the badge be/u.test(await bodyText(desk)),
           'the question shows in the ferret chat',
         );
+        // The agenda shows it as one item BEFORE the answer; then I answer in the chat by clicking.
         await desk.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`, {
           waitUntil: 'domcontentloaded',
         });
-        await sleep(5000);
-        await dump(rig, desk, 'agenda');
+        await sleep(4000);
+        api.check(
+          /Which colour should the badge be/u.test(await bodyText(desk)),
+          'the question is one agenda item (before the answer)',
+        );
         api.picture(await rig.shot(desk, 'S4-agenda'));
-        api.check(/Which colour should the badge be/u.test(await bodyText(desk)), 'the question is one agenda item');
         await phone.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`, {
           waitUntil: 'domcontentloaded',
         });
-        await sleep(4000);
+        await sleep(3000);
         api.picture(await rig.shot(phone, 'S4-agenda'));
+        await openChat(rig, desk, m, 'Helper One');
+        await sleep(2000);
+        await desk.page
+          .getByText('Yes', { exact: true })
+          .first()
+          .click({ timeout: 10_000 })
+          .catch(e => rig.log(`answer click: ${String(e).slice(0, 140)}`));
+        await sleep(5000);
+        api.picture(await rig.shot(desk, 'S4-answered'));
+        const got = await rig.waitFor(
+          'the ferret to receive the answer',
+          () => askAnswerOf(transcriptOf(m, asker)) !== undefined,
+          60_000,
+          1500,
+        );
+        api.check(
+          got,
+          `the ferret received the answer (its AskUserQuestion has a result: ${askAnswerOf(transcriptOf(m, asker))?.slice(0, 80)})`,
+        );
+        await desk.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`, {
+          waitUntil: 'domcontentloaded',
+        });
+        await sleep(4000);
+        const after = await bodyText(desk);
+        api.check(
+          !/Needs an answer\s*1\b/u.test(after),
+          'the agenda item is settled (no longer under "Needs an answer")',
+        );
+        api.picture(await rig.shot(desk, 'S4-agenda-after'));
+        await phone.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`, {
+          waitUntil: 'domcontentloaded',
+        });
+        await sleep(3000);
+        api.picture(await rig.shot(phone, 'S4-agenda-after'));
       },
     );
 
