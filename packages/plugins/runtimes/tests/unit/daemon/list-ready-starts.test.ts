@@ -233,6 +233,17 @@ test('a default the person saved stays, and a key with no chosen tool still has 
   expect(await defaults(await world())).toEqual({ started: 'claude-default', shown: 'claude-default' });
 });
 
+test('a saved default that is gone counts as none: the chosen tool, and claude-default on whatever tool it runs in', async () => {
+  const gone = await world(['ferretry-strict'], true, 'no-longer-here');
+  expect(await defaults(gone)).toEqual({ started: 'on-ferretry-strict', shown: 'on-ferretry-strict' });
+  gone.host.setConfig('runtimes', {
+    'claude-default': { harness: 'ferretry-strict', login: keyOf('ferretry-strict'), profile: 'plain' },
+  });
+  expect(await defaults(gone)).toEqual({ started: 'claude-default', shown: 'claude-default' });
+  gone.host.setConfig('runtimes.yaml', {});
+  expect(await defaults(gone)).toEqual({ started: 'claude-default', shown: 'claude-default' });
+});
+
 test('a login that went away since the last read is not listed ready, and every ready runtime still starts', async () => {
   const { host, source, logins } = await world();
   expect((await listed(host)).some(entry => entry.name === 'claude-two' && entry.launch.available)).toBe(true);

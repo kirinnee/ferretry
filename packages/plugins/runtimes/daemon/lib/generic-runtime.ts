@@ -47,7 +47,7 @@ import { slugName } from './account/document.ts';
 import { freeName } from './account/import.ts';
 import { isRuntimeName } from './account/schema.ts';
 import { supportedKindOfKey, supportedKinds } from './harness-kind.ts';
-import type { createRuntimesApi } from './service/runtimes-api.ts';
+import { type createRuntimesApi, FALLBACK_DEFAULT_RUNTIME } from './service/runtimes-api.ts';
 import { InstallProgress } from './install-progress.ts';
 import { scrubInstallOutput } from './service/install-output.ts';
 import { FleetProposalStore, type FleetProposalRecord } from './service/proposals.ts';
@@ -437,22 +437,37 @@ export class GenericRuntimes {
     return rows;
   }
   /**
-   * The default for new ferrets. A saved one is somebody's choice and stays, on whichever tool. With none saved, a tool the person set
-   * up themselves on that login stands before the runtime made from the login (`fallback`), when it can start.
+   * The default a file settles by itself, read without asking any login (a start's own gate comes first): the saved runtime when it is
+   * a tool of its own, and with none saved `claude-default`, whatever tool it runs in. The account side does not see such a file.
    */
-  private standingDefault(
-    fallback: { readonly name: string; readonly login: string } | undefined,
-    own: readonly RuntimeView[],
-  ): string | undefined {
+  private nativeDefault(): string | undefined {
+    const name = this.deps.kernel.config.file(runtimesConfig)?.defaultRuntime ?? FALLBACK_DEFAULT_RUNTIME;
+    return this.nativeFile(name) ? name : undefined;
+  }
+  /**
+   * The default for new ferrets, asking the account side only when no file settles it. A saved one is somebody's choice and stays; a saved one that is gone
+   * counts as none. Then a tool the person set up themselves stands before a runtime made from the same login, when it can start.
+   */
+  private async standingDefault(
+    ask: () => Promise<string | undefined>,
+    loginOf: (name: string) => Promise<string | undefined>,
+    own: () => Promise<readonly RuntimeView[]>,
+  ): Promise<string | undefined> {
     const { config } = this.deps.kernel;
-    const saved = config.file(runtimesConfig)?.defaultRuntime;
-    if (saved !== undefined && this.nativeFile(saved)) return saved;
-    if (fallback === undefined || saved !== undefined || config.collection(runtimeItems).has(fallback.name))
-      return fallback?.name;
-    const chosen = own.find(
-      row => row.credential.id === fallback.login && row.launch.available && row.disabled === undefined,
-    );
-    return chosen?.name ?? fallback.name;
+    const settled = this.nativeDefault();
+    if (settled !== undefined) return settled;
+    const account = await ask();
+    if (account === undefined || account !== config.file(runtimesConfig)?.defaultRuntime) {
+      if (this.nativeFile(FALLBACK_DEFAULT_RUNTIME)) return FALLBACK_DEFAULT_RUNTIME;
+      if (account !== undefined && !config.collection(runtimeItems).has(account)) {
+        const login = await loginOf(account);
+        const chosen = (await own()).find(
+          row => row.credential.id === login && row.launch.available && row.disabled === undefined,
+        );
+        if (chosen !== undefined) return chosen.name;
+      }
+    }
+    return account;
   }
   api(base: RuntimeApi): RuntimeApi {
     const list = async () => {
@@ -472,6 +487,12 @@ export class GenericRuntimes {
         }),
       ];
     };
+    const standing = async () =>
+      (await this.standingDefault(
+        async () => await base.default(),
+        async name => (await base.get(name as RuntimeId))?.login,
+        async () => await this.views(),
+      )) as RuntimeId | undefined;
     return {
       ...base,
       get: async name => (this.nativeFile(name) ? (await list()).find(row => row.id === name) : await base.get(name)),
@@ -493,16 +514,9 @@ export class GenericRuntimes {
         }
         return [...(await base.listFor(logins)).filter(row => !this.nativeFile(row.id)), ...generic];
       },
-      default: async () => {
-        const name = this.deps.kernel.config.file(runtimesConfig)?.defaultRuntime;
-        if (name !== undefined && this.nativeFile(name)) return name as RuntimeId;
-        const id = await base.default();
-        const row = id === undefined ? undefined : await base.get(id);
-        if (row === undefined) return id;
-        return this.standingDefault({ name: row.id, login: row.login }, await this.views()) as RuntimeId | undefined;
-      },
+      default: standing,
       resolve: async (name, harness) => {
-        name ??= this.deps.kernel.config.file(runtimesConfig)?.defaultRuntime as RuntimeId | undefined;
+        name ??= await standing();
         if (name === undefined || !this.nativeFile(name)) return await base.resolve(name, harness);
         try {
           const file = this.file(name);
@@ -790,14 +804,14 @@ export class GenericRuntimes {
             }),
           );
           const nativeModels = await this.nativeModels();
-          const standing = (await base.catalog.runtimes()).runtimes.find(row => row.name === old.defaultRuntime);
           return {
             ...old,
             defaultRuntime:
-              this.standingDefault(
-                standing === undefined ? undefined : { name: standing.name, login: standing.credential.id },
-                rows,
-              ) ?? old.defaultRuntime,
+              (await this.standingDefault(
+                async () => old.defaultRuntime ?? undefined,
+                async name => (await base.catalog.runtimes()).runtimes.find(row => row.name === name)?.credential.id,
+                async () => rows,
+              )) ?? old.defaultRuntime,
             tools: [...old.tools, ...tools],
             ...(nativeModels.length === 0 ? {} : { nativeModels }),
             runtimeCount: old.runtimeCount + rows.length,
