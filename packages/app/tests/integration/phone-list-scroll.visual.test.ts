@@ -18,7 +18,6 @@ let browser: Browser;
 let origin = '';
 const sceneHost = visualScene({
   entry: new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathname,
-  server: true,
 });
 
 beforeAll(async () => {
