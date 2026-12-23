@@ -151,7 +151,7 @@ export function buildContext(deps: {
           return [
             session,
             cells !== undefined && (status === 'read' || status === 'partial')
-              ? { status, cells, readAtMs: spend.readAtOf(session) }
+              ? { status: 'read' as const, cells, readAtMs: spend.readAtOf(session) } // MUTATION: partial served as whole
               : { status: 'unread' },
           ];
         }),

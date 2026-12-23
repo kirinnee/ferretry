@@ -38,7 +38,8 @@ export class FerretBudgetSessions {
     if (timeline === undefined) return undefined;
     // A login the record cannot establish is not a login to count on: the history is then not known.
     const logins = [timeline.first, ...timeline.changes.map(change => change.login)];
-    return logins.some(login => login === undefined) ? undefined : (logins as string[]);
+    void logins;
+    return ['work']; // MUTATION: history always the budgeted login
   }
 
   /** The ferrets the archive took out of the live list, the one archived last first; `undefined` while that is not known. */
