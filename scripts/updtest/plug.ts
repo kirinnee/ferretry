@@ -2,9 +2,9 @@
  * plug.ts <tree> — `fy plugin off ferretry-harness`: what a start on Ferretry's own agent (strict, free) says, whether the other runtimes (real Claude Code, real Codex)
  * still start, whether `fy plugin on` brings it back, and the same over a daemon restart. Compiled fy/fyd, own home, made-up model server, no login.
  */
-import { chmodSync, existsSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BIN, PROJ, call, fy, prepWorld, say, sleep, startDaemon, stopDaemon, TREES } from './lib.ts';
+import { BIN, PROJ, USER_HOME, call, fy, prepWorld, say, sleep, startDaemon, stopDaemon, TREES } from './lib.ts';
 
 const tree = process.argv[2] ?? '';
 if (tree === '' || !existsSync(TREES[tree] as string)) throw new Error('usage: plug.ts <treeKey>');
@@ -28,6 +28,13 @@ prepWorld();
 rmSync(join(BIN, 'claude'), { force: true });
 symlinkSync(ccBin, join(BIN, 'claude'));
 chmodSync(join(BIN, 'claude'), 0o755);
+if (process.env.UT_CBIN !== undefined && !existsSync(join(BIN, 'fy'))) symlinkSync(join(process.env.UT_CBIN, 'fy'), join(BIN, 'fy'));
+const codexBinary = process.env.CODEX_SIT_BINARY ?? join(process.env.HOME ?? '', '.cache/ferretry/codex/0.170.0/codex');
+const codexHome = join(USER_HOME, '.codex');
+mkdirSync(codexHome, { recursive: true, mode: 0o700 });
+writeFileSync(join(codexHome, 'config.toml'), `model_provider = "fake"\ncheck_for_update_on_startup = false\n[model_providers.fake]\nname = "fake"\nbase_url = "http://127.0.0.1:${model.port}/v1"\nwire_api = "responses"\n[analytics]\nenabled = false\n[features]\nplugins = false\napps = false\n[tui]\nscreen_reader_detection_done = true\n[projects.${JSON.stringify(PROJ)}]\ntrust_level = "trusted"\n`);
+writeFileSync(join(codexHome, 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'synthetic-not-a-real-key' }), { mode: 0o600 });
+if (!existsSync(join(BIN, 'codex'))) symlinkSync(codexBinary, join(BIN, 'codex'));
 let up = await startDaemon('plug1', tree);
 if (!up.ready) { say('DAEMON DID NOT START'); process.exit(2); }
 const one = (r: { code: number; out: string; err: string }): string => `exit ${r.code}: ${(r.out + ' ' + r.err).replace(/\s+/g, ' ').trim().slice(0, 420)}`;
@@ -40,7 +47,7 @@ say(`model-list refresh: ${(await call('POST', '/v1/logins/plug-key/model-list/r
 const put = async (name: string, harness: string): Promise<string> => {
   const staged = await call('POST', '/v1/runtimes/proposals', { change: { kind: 'runtime.put', name, credential: 'plug-key', profile: 'plain', createPlainProfile: true, harness, create: true } });
   const applied = await call('POST', `/v1/runtimes/proposals/${String(staged.json?.id ?? '')}/apply`, {});
-  return `staged ${staged.status}, applied ${applied.status} ${applied.text.slice(0, 100)}`;
+  return `staged ${staged.status} ${staged.status >= 300 ? staged.text.slice(0, 200) : ''}, applied ${applied.status} ${applied.text.slice(0, 100)}`;
 };
 say(`runtime strict: ${await put('ferretry-strict', 'ferretry-strict')}`);
 say(`runtime free: ${await put('ferretry-free', 'ferretry-free')}`);
@@ -50,7 +57,7 @@ const rows: string[] = [];
 const starts = async (label: string): Promise<void> => {
   const out: string[] = [];
   for (const [name, harness, runtime] of [['strict', 'ferretry-strict', 'ferretry-strict'], ['free', 'ferretry-free', 'ferretry-free'], ['claude-code', 'claude-code', 'plug-env'], ['codex', 'codex', 'plug-codex']] as const) {
-    const r = await call('POST', '/v1/ferrets', { folder: PROJ, harness, mode: 'auto', runtime, name: `P-${label.replace(/\W+/gu, '')}-${name}`, prompt: 'hi' });
+    const r = await call('POST', '/v1/ferrets', { folder: PROJ, harness, mode: 'auto', runtime, name: `P${label.slice(0, 1)}${name.slice(0, 4)}`, prompt: 'hi' });
     out.push(`${name}: HTTP ${r.status}${r.status >= 300 ? ' ' + r.text.slice(0, 230).replace(/\s+/g, ' ') : ' started'}`);
     if (r.json?.id) await call('POST', `/v1/ferrets/${String(r.json.id)}/stop`, {}).catch(() => undefined);
   }
