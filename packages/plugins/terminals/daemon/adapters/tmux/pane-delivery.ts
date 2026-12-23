@@ -27,6 +27,7 @@ import {
   frameCursor,
   type InjectionOutcome,
   nextReadinessStep,
+  PaneMovedError,
   paneBlockingDialog,
   paneBlockingPermission,
   paneBlockingPrompt,
@@ -61,6 +62,12 @@ export interface PaneDeliveryOptions {
   readonly stalledWindowMs?: number;
   /** How long past the pane's first repaint a fill keeps looking. */
   readonly settleMs?: number;
+  /**
+   * Times a key refused because the screen was redrawn under it (`PaneMovedError`: nothing reached the pane) is decided
+   * again, from the start, on a fresh frame. None unless asked for: the moved cursor row is also how a prompt no reading
+   * knows is caught in front of a running harness, and there the refusal is the answer.
+   */
+  readonly movedLooks?: number;
   /** Times Enter may be pressed for one proven payload. */
   readonly submitAttempts?: number;
   /** Frames to look at after each Enter. */
@@ -84,11 +91,18 @@ const DEFAULTS = {
   windowMs: 6_000,
   stalledWindowMs: 12_000,
   settleMs: 2_000,
+  movedLooks: 0,
   submitAttempts: 3,
   submitPolls: 12,
   pollMs: 250,
   startupSettleMs: 30_000,
 } as const;
+
+/**
+ * The looks a harness that is still starting gets: five seconds of redraws at the default poll. It draws its prompt, then
+ * draws it again a row lower when a startup line comes in (Codex 0.170: about 0.3 s after launch).
+ */
+export const STARTING_MOVED_LOOKS = 20;
 
 /** A payload could not be delivered, and the message says which half failed. */
 export class PaneDeliveryError extends Error {
@@ -245,9 +259,24 @@ export class TmuxPaneDelivery {
     options: StartupDialogOptions = {},
     beforeWrite?: () => Promise<void>,
   ): Promise<InjectionOutcome> {
-    await this.waitReady(session, options);
-    const landing = await this.fill(session, text, beforeWrite);
-    return await this.submit(session, text, landing);
+    let looks = this.settings.movedLooks;
+    let admitted = false;
+    const admitOnce = async (): Promise<void> => {
+      if (!admitted) await beforeWrite?.();
+      admitted = true;
+    };
+    for (;;) {
+      await this.waitReady(session, options);
+      try {
+        const landing = await this.fill(session, text, admitOnce);
+        return await this.submit(session, text, landing, looks);
+      } catch (error) {
+        // Only a fill rejects with this (`submit` answers its own): nothing was typed, so the pane is proven ready again.
+        if (!(error instanceof PaneMovedError) || looks === 0) throw error;
+        looks -= 1;
+        await this.sleep(this.settings.pollMs);
+      }
+    }
   }
 
   /**
@@ -356,10 +385,16 @@ export class TmuxPaneDelivery {
    * window before the next Enter, which would otherwise only queue behind the first and spend the
    * bounded attempts on a pane that was always going to submit.
    */
-  private async submit(session: string, text: string, landing: ComposerLanding): Promise<InjectionOutcome> {
+  private async submit(
+    session: string,
+    text: string,
+    landing: ComposerLanding,
+    movedLooks: number,
+  ): Promise<InjectionOutcome> {
     // &B153: a countless chip (`[Pasted text #30]`) is pressed only when it carries the counter the fill read off the
     // very frame that proved its own paste landed: a person who cleared ours and pasted their own line draws a new one.
     const { evidence, chip: ownChip } = landing;
+    let looks = movedLooks;
     for (let attempt = 0; attempt < this.settings.submitAttempts; attempt++) {
       const before = await captureFrame(this.tmux, session);
       // &B153: a prompt, permission request or dialog that came up after the fill takes Enter as its answer — a
@@ -388,7 +423,21 @@ export class TmuxPaneDelivery {
             1,
           );
       }
-      await this.tmux.sendKey(session, 'Enter');
+      try {
+        await this.tmux.sendKey(session, 'Enter');
+      } catch (error) {
+        if (!(error instanceof PaneMovedError)) throw error;
+        if (looks === 0)
+          throw new ComposerUnconfirmedError(
+            `the turn was typed into tmux session ${session}, whose screen kept moving; Enter was not pressed`,
+            1,
+          );
+        // No Enter reached the pane, so none is spent: the next one is decided on a fresh frame, by every check above.
+        looks -= 1;
+        attempt -= 1;
+        await this.sleep(this.settings.pollMs);
+        continue;
+      }
       // Polls counted from the pane's first repaint after this Enter; until then, time against the ceiling.
       let sinceResponse: number | undefined;
       for (

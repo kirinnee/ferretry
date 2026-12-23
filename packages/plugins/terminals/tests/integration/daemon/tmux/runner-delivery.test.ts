@@ -70,6 +70,114 @@ describe('tmux runner message delivery', () => {
     });
   }
 
+  // A harness that is still starting draws its prompt and then redraws it a row lower (Codex 0.170 does, when its warning
+  // line appears). The guard refuses the write made between the two frames, and one refusal used to fail the whole start.
+  for (const stage of ['literal', 'buffer', 'paste', 'Enter'] as const) {
+    const text = stage === 'buffer' || stage === 'paste' ? 'first line\nsecond line' : 'one send';
+    const isStage = (write: readonly string[]) =>
+      stage === 'literal'
+        ? write.includes('-l')
+        : stage === 'buffer'
+          ? write[0] === 'set-buffer'
+          : stage === 'paste'
+            ? write[0] === 'paste-buffer'
+            : write.at(-1) === 'Enter';
+    const typed = (world: ReturnType<typeof subject>) =>
+      world.server.calls.filter(call => call.includes('-l') || call[0] === 'paste-buffer');
+
+    it(`F13803 a prompt redrawn a row lower right before ${stage} is looked at again, and the turn is sent once`, async () => {
+      const world = subject();
+      let redraws = 0;
+      let admitted = 0;
+      world.beforeGuard(write => {
+        if (!isStage(write) || redraws === 2) return;
+        redraws += 1;
+        world.server.transcript = `${world.server.transcript}\none more startup line`;
+      });
+
+      const outcome = await world.runner.deliver(world.handle, {
+        text,
+        starting: true,
+        beforeWrite: async () => {
+          admitted += 1;
+        },
+      });
+
+      expect(outcome).toBe('turn-started');
+      expect(redraws).toBe(2);
+      expect(admitted).toBe(1);
+      expect(world.server.submitted).toEqual([text]);
+      expect(typed(world)).toHaveLength(1);
+      expect(world.server.heldBuffers()).toEqual([]);
+    });
+
+    it(`F13803 a pane that never stops redrawing before ${stage} is given up on, with nothing sent`, async () => {
+      const world = subject();
+      world.beforeGuard(write => {
+        if (isStage(write)) world.server.transcript = `${world.server.transcript}\nmore output`;
+      });
+
+      const error = await world.runner.deliver(world.handle, { text, starting: true }).then(
+        () => undefined,
+        (caught: unknown) => caught,
+      );
+      expect(runnerDeliveryFailure(error)).toEqual(
+        stage === 'Enter' ? { kind: 'unconfirmed', stranded: false } : { kind: 'not_ready', why: 'busy' },
+      );
+      expect(world.server.submitted).toEqual([]);
+      expect(typed(world)).toHaveLength(stage === 'Enter' ? 1 : 0);
+    });
+  }
+
+  for (const stage of ['literal', 'Enter'] as const) {
+    it(`F13803 a dialog that comes up right before ${stage} of a first turn gets none of its keys`, async () => {
+      const world = subject();
+      world.beforeGuard(write => {
+        if (stage === 'literal' ? write.includes('-l') : write.at(-1) === 'Enter')
+          world.server.modal = 'Do you trust the files in this folder?\n> No, exit\n  Yes';
+      });
+
+      const error = await world.runner.deliver(world.handle, { text: 'one send', starting: true }).then(
+        () => undefined,
+        (caught: unknown) => caught,
+      );
+      expect(runnerDeliveryFailure(error)?.kind).toBe(stage === 'Enter' ? 'unconfirmed' : 'not_ready');
+      expect(world.server.submitted).toEqual([]);
+      expect(world.server.composer).toBe(stage === 'Enter' ? 'one send' : '');
+    });
+  }
+
+  it('F13803 a message to a running ferret is not tried again over a redraw', async () => {
+    const world = subject();
+    world.beforeGuard(() => {
+      world.server.transcript = `${world.server.transcript}\nmore output`;
+    });
+
+    const error = await world.runner.deliver(world.handle, { text: 'one send' }).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    expect(runnerDeliveryFailure(error)).toEqual({ kind: 'not_ready', why: 'busy' });
+    expect(world.guards).toHaveLength(1);
+  });
+
+  it('F13803 a person who types while the prompt redraws keeps their words: the turn is not typed onto them', async () => {
+    const world = subject();
+    world.beforeGuard(write => {
+      if (!write.includes('-l')) return;
+      world.server.transcript = `${world.server.transcript}\none more startup line`;
+      world.server.composer = 'my own words';
+    });
+
+    const error = await world.runner.deliver(world.handle, { text: 'one send', starting: true }).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    expect(runnerDeliveryFailure(error)).toEqual({ kind: 'composer_occupied', draft: 'my own words' });
+    expect(world.server.composer).toBe('my own words');
+    expect(world.server.submitted).toEqual([]);
+  });
+
   it('delivers one multiline turn by guarded paste to the exact pane handle', async () => {
     const { runner, server, acts, handle } = subject();
     let before = 0;
