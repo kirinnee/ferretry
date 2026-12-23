@@ -9,7 +9,8 @@
  * Plain words: no kernel vocabulary reaches this panel. The daemon writes the sentences; this draws them.
  */
 
-import { SettingGroup, useRead } from '@ferretry/app';
+import { SettingGroup, useMachineOnline, useRead } from '@ferretry/app';
+import { Loading } from '@ferretry/app/ui';
 import { CircleAlert, Gauge, ShieldCheck } from 'lucide-react';
 import type { LimitsPanelView } from '../../../contract/index.ts';
 import type { TerminalsApi } from '../../lib/plugin-client.ts';
@@ -88,10 +89,18 @@ function LimitsCard({ view }: { readonly view: LimitsPanelView }) {
   );
 }
 
-export function LimitsSurface({ api }: { readonly api: Pick<TerminalsApi, 'limits'> }) {
-  const { value: view, error } = useRead(call => api.limits(call), [api]);
+export function LimitsSurface({
+  api,
+  daemon = '',
+}: {
+  readonly api: Pick<TerminalsApi, 'limits'>;
+  /** The machine this page reads: while it is known to be away the shell's line says so and no loader turns under it. */
+  readonly daemon?: string;
+}) {
+  const online = useMachineOnline(daemon);
+  const { value: view, error } = useRead(call => api.limits(call), [api, online]);
   if (view !== undefined) return <LimitsCard view={view} />;
-  if (error === undefined) return null;
+  if (error === undefined) return online ? <Loading kind="panel" label="Reading ferret limits…" /> : null;
   return (
     <section aria-label="Ferret limits unavailable" className="kt-panel p-panel" role="status">
       <h3 className="m-0 text-row font-semibold text-fg">Ferret limits unavailable</h3>
