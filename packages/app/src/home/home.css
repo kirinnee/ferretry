@@ -33,6 +33,7 @@
 /* A place with nothing in it, and a panel that drew nothing, take no room and leave no gap. */
 .fy-home__area:empty,
 .fy-home__area:has(> [hidden]),
+.fy-home__area[data-area='more']:not(:has(.fy-panel:not(:empty))),
 .fy-home__area .fy-panel:empty {
   display: none;
 }
