@@ -7,8 +7,12 @@ import {
   type AskRow,
   type CloseInput,
   agendaFormProblems,
+  clipAtWord,
+  clipLines,
+  ferretInTitle,
+  NOTICE_LINE_LENGTH,
+  NOTICE_TITLE_LENGTH,
 } from '@ferretry/core-asks/contract/v2';
-import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import type { Clock } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import { ZodError } from 'zod';
@@ -43,11 +47,25 @@ const requestIdOf = (verb: string, ...parts: readonly unknown[]): string =>
 /** The longest the ferret's name is waited for: a raise is never held up, or failed, by a name that is slow to read. */
 const NAME_WAIT_MS = 1_500;
 
-/** Who the card says is waiting: the ferret's name as a person reads it, else no name (never the ferret's id). */
-const waitingWords = (name: string | undefined): string =>
-  `${displayCallsign(name?.trim()) || 'This ferret'} is waiting on your answer.`;
+/**
+ * The card's title is the TOPIC: the question itself, cut at a word to a title's length. When the harness gave the question a short
+ * header that the question's words do not already hold, the header leads ("Mode: Which one do you want?").
+ */
+const titleOf = (question: Pick<Question, 'text' | 'header'>): string => {
+  const text = clipAtWord(question.text, NOTICE_TITLE_LENGTH);
+  const header = clipAtWord(question.header ?? '', 20);
+  const adds = header !== '' && !question.text.toLowerCase().includes(header.toLowerCase());
+  return adds
+    ? clipAtWord(`${header}: ${question.text}`, NOTICE_TITLE_LENGTH)
+    : text === ''
+      ? 'A question for you'
+      : text;
+};
 
-const MAX_SUBJECT = 240;
+/** What the owner reads first under the title: who asks and what, cut at a word. The whole question is the card's context. */
+const leadOf = (name: string | undefined, text: string): string =>
+  clipAtWord(`${ferretInTitle(name)} asks: ${text.trim() === '' ? 'it needs your answer.' : text}`, NOTICE_LINE_LENGTH);
+
 const MAX_CONTEXT = 8_000;
 /** The most pages of open asks a reconcile reads: the owner's open question cards are far fewer. */
 const MAX_RECONCILE_PAGES = 50;
@@ -62,13 +80,6 @@ export function questionEntry(ferret: string, toolUseId: string): QuestionEntry 
   const digest = createHash('sha256').update(ferret).update('\0').update(toolUseId).digest('hex').slice(0, 40);
   return `q:${digest}` as QuestionEntry;
 }
-
-/** One line, bounded: the question's words as the agenda card's subject. */
-const subjectOf = (text: string): string => {
-  const line = text.replace(/\s+/gu, ' ').trim();
-  const words = line === '' ? 'A question for you' : line;
-  return words.length <= MAX_SUBJECT ? words : `${words.slice(0, MAX_SUBJECT - 1)}…`;
-};
 
 /**
  * The form a question is on the card: one field per question it asks (the first, then each of `more`), a pick-one or
@@ -183,10 +194,10 @@ export class QuestionAsks {
       const raise = {
         kind: fields === undefined ? ('reply' as const) : ('form' as const),
         ...(fields === undefined ? {} : { fields: [...fields] }),
-        title: subjectOf(shown.text),
-        why: waitingWords(name),
+        title: titleOf(shown),
+        why: leadOf(name, shown.text),
         howToResolve: 'Answer the question here or in the ferret’s chat; the answer is typed into its own form.',
-        ...(shown.text.trim() === '' ? {} : { context: shown.text.slice(0, MAX_CONTEXT) }),
+        ...(shown.text.trim() === '' ? {} : { context: clipLines(shown.text, MAX_CONTEXT) }),
         urgency: 2,
         about: { kind: 'ferret' as const, ref: ferret },
         from: ferret,

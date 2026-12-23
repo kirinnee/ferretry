@@ -138,8 +138,8 @@ describe('a ferret parked on a prompt', () => {
     expect(asks.open()).toHaveLength(1);
     expect(asks.raises[0]).toMatchObject({
       kind: 'task',
-      subject: 'A ferret is waiting on a permission prompt',
-      why: 'Answer it in its console window.',
+      subject: 'A ferret is waiting for permission',
+      why: 'Answer it in its terminal. Then this closes by itself.',
       context: 'Permission: Bash ls. Do you want to proceed?',
       ferret: 'f1',
       urgency: 2,
@@ -166,8 +166,8 @@ describe('a ferret parked on a prompt', () => {
 
     expect(asks.raises).toHaveLength(1);
     expect(asks.raises[0]).toMatchObject({
-      subject: 'Zelda is waiting on a dialog',
-      why: 'Answer it in its console window.',
+      subject: 'Zelda is waiting for your choice',
+      why: 'Answer it in its terminal. Then this closes by itself.',
       howToResolve: 'Nothing to answer here; it closes by itself when the wait ends.',
       context: 'Dialog: Hooks need review',
       ferret: id,
@@ -200,7 +200,7 @@ describe('a ferret parked on a prompt', () => {
 
     await prompts.sweep([{ id: 'mxkpfrbl-1dcb94eb', name: 'derron', state: 'idle' }]);
 
-    expect(asks.raises[0]?.subject).toBe('Derron is waiting on a permission prompt');
+    expect(asks.raises[0]?.subject).toBe('Derron is waiting for permission');
   });
 
   test('a ferret with no callsign and no usable title (its name is its id) is "A ferret", never the id', async () => {
@@ -209,7 +209,7 @@ describe('a ferret parked on a prompt', () => {
 
     await prompts.sweep([{ id, name: id, unnamed: true, state: 'idle' }]);
 
-    expect(asks.raises[0]?.subject).toBe('A ferret is waiting on a permission prompt');
+    expect(asks.raises[0]?.subject).toBe('A ferret is waiting for permission');
     expect(JSON.stringify(asks.raises[0]?.subject)).not.toContain(id);
   });
 
@@ -220,7 +220,7 @@ describe('a ferret parked on a prompt', () => {
 
       await prompts.sweep([{ id, name: id.slice(0, 64), unnamed: true, state: 'idle' }]);
 
-      expect(asks.raises[0]?.subject).toBe('A ferret is waiting on a permission prompt');
+      expect(asks.raises[0]?.subject).toBe('A ferret is waiting for permission');
     }
   });
 
@@ -229,7 +229,7 @@ describe('a ferret parked on a prompt', () => {
 
     await prompts.sweep([{ id: 'mxkpfrbl-1dcb94eb', name: 'Fix Dialog', state: 'idle' }]);
 
-    expect(asks.raises[0]?.subject).toBe('Fix Dialog is waiting on a permission prompt');
+    expect(asks.raises[0]?.subject).toBe('Fix Dialog is waiting for permission');
   });
 
   test('falls back to "A ferret" when the roster carries no name, never the id', async () => {
@@ -237,7 +237,7 @@ describe('a ferret parked on a prompt', () => {
 
     await prompts.sweep([{ id: 'mxkpfrbl-1dcb94eb', state: 'idle' }]);
 
-    expect(asks.raises[0]?.subject).toBe('A ferret is waiting on a permission prompt');
+    expect(asks.raises[0]?.subject).toBe('A ferret is waiting for permission');
   });
 
   test('the same prompt again after a working turn is a new open card', async () => {

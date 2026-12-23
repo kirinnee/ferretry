@@ -19,6 +19,7 @@
  * WHAT IS KEPT is a digest and, per entry, its place and a fingerprint: never a command, a value or a rule's text. WHAT IS SHOWN
  * (the read, the refusal, the ask) passes the Vault's redactor first, every field of it.
  */
+import { clipAtWord, NOTICE_LINE_LENGTH } from '@ferretry/core-asks/contract/v2';
 import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
 import {
   type McpCatalogStateFile,
@@ -175,6 +176,15 @@ function mainCheckout(facts: RepoFacts): string | undefined {
   const common = facts.common.replace(/\/+$/u, '');
   return common.endsWith('/.git') ? common.slice(0, -'/.git'.length) : undefined;
 }
+
+/** The title and the first line of the ask for a repository's files: the repository's folder and the read's own sentence, each cut at a word. */
+export const repoFilesAskWords = (
+  where: string,
+  line: string | undefined,
+): { readonly title: string; readonly why: string } => ({
+  title: `Approve the commands of ${clipAtWord(where, 24)}`,
+  why: clipAtWord(line ?? 'A repository file would run or allow commands.', NOTICE_LINE_LENGTH),
+});
 
 export class RepoFiles {
   constructor(private readonly deps: RepoFilesDeps) {}
@@ -495,8 +505,7 @@ export class RepoFiles {
       .raise({
         key: `${key}\n${read.digest}`,
         ferret: subject.id,
-        title: `Approve the harness files of ${where}`,
-        why: read.line ?? 'A repository file would run or allow commands.',
+        ...repoFilesAskWords(where, read.line),
         context,
         howToResolve:
           "Open the ferret's MCP panel and approve exactly what is listed. The ferret starts by itself, and so does every other ferret waiting for the same files.",

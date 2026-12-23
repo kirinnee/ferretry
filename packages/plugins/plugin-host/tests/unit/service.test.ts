@@ -271,7 +271,7 @@ describe('a save', () => {
     w.host.noteWriter('standup', 'ferret-9');
     w.folders.save('standup', { ...DAEMON, 'daemon/index.ts': 'y' });
     await w.host.scan();
-    expect(w.asks.raised[1]!.input.context).toContain('the ferret ferret-9');
+    expect(w.asks.raised[1]!.input.context).toContain('the ferret `ferret-9`');
     expect((await waiting())?.changedBy).toBe('ferret-9');
     w.host.noteWriter('standup', undefined);
   });
@@ -354,7 +354,7 @@ describe('the owner approves', () => {
     expect(next.approved?.hash).toBe(view.approved?.hash);
     expect(w.launcher.started).toHaveLength(1);
     const ask = w.asks.raised.at(-1)!.input;
-    expect(ask.title).toContain('(replaces 1.0.0)');
+    expect(ask.context).toContain('replaces 1.0.0');
     expect(ask.context).toContain('Added a thing.');
   });
 
