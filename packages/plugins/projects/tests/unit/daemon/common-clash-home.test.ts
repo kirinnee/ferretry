@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Instant } from '@ferretry/std';
-import { type ProjectId, type ProjectInfo } from '../../../contract/index.ts';
+import type { ProjectId, ProjectInfo } from '../../../contract/index.ts';
 import { commonClash, folderClash } from '../../../daemon/features/repos/common-clash.ts';
 
 const HOME = '/work/home';

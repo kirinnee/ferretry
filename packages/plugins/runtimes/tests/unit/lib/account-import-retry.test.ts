@@ -2,7 +2,7 @@ import { claudeRuntimesKit } from '../../../../claude-code/daemon/lib/runtimes-k
 import { codexRuntimesKit } from '../../../../codex/daemon/lib/runtimes-kit/index.ts';
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { type HostDocumentRead, type HostHarnessScan, type ImportOptions } from '../../../daemon/lib/account/import.ts';
+import type { HostDocumentRead, HostHarnessScan, ImportOptions } from '../../../daemon/lib/account/import.ts';
 import { mergeImport, mergeImportRecord, planImport } from '../../../daemon/lib/account/import-plan.ts';
 
 const IMPORT_KITS = new Map([

@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { type Task, type TaskId, type WindowEnd, type WorkBlock, type WorkKind } from '../../../contract/index.ts';
+import type { Task, TaskId, WindowEnd, WorkBlock, WorkKind } from '../../../contract/index.ts';
 import { BoardError } from '../../../daemon/lib/board/index.ts';
 import { proofVerdict } from '../../../daemon/lib/work/prove-rules.ts';
 import { boardTask } from '../../support/board.ts';

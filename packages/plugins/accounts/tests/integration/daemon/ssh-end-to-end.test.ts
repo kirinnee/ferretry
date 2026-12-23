@@ -321,7 +321,7 @@ describe.skipIf(!runnable)('a ferret’s ssh to a real server, with a key it can
     await files.write('accounts', def, undefined, 'switches:\n  DEPLOY: ask-first\n');
     const prepare = GrantAgents.prototype.prepareAccountEnd;
     const retiring = Promise.withResolvers<void>();
-    const stop = spyOn(GrantAgents.prototype, 'prepareAccountEnd').mockImplementation(function (id) {
+    const stop = spyOn(GrantAgents.prototype, 'prepareAccountEnd').mockImplementation(id => {
       const pending = prepare.call(w.agents, id);
       retiring.resolve();
       return pending;

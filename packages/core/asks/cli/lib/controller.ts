@@ -9,7 +9,7 @@ import {
 } from '@ferretry/core-asks/contract';
 import { documentYaml, readConfigText } from '@ferretry/std/yaml';
 import { parseAnswer } from './answer.ts';
-import { type BriefFile, composeAddRequest, composeEditRequest, linkFlagNotices, parseBriefFile } from './brief.ts';
+import { type BriefFile, composeAddRequest, linkFlagNotices, parseBriefFile } from './brief.ts';
 import { resolveCardFlag } from './card-flag.ts';
 import type { IAgendaBriefInput, IAgendaGateway, IAgendaOutput } from './ports.ts';
 import { agendaReference, parseAgendaReference } from './reference.ts';
@@ -21,7 +21,13 @@ import {
   wasWithdrawn,
 } from './item-render.ts';
 import { newItemTabs, tabFieldsOf, tabText } from './tab-flags.ts';
-import type { AgendaAddOptions, AgendaCommandOptions, AgendaResolveOptions, AgendaSnoozeOptions } from './options.ts';
+import type {
+  AgendaAddOptions,
+  AgendaCommandOptions,
+  AgendaPutOptions,
+  AgendaResolveOptions,
+  AgendaSnoozeOptions,
+} from './options.ts';
 import { twoDecisionsWarning } from './two-decisions.ts';
 import { parseNeededBy } from './when.ts';
 
@@ -87,7 +93,7 @@ export class AsksController {
     );
   }
 
-  /** `show --yaml`: the item as the one document its raiser edits, then `patch --file` writes it back. */
+  /** `show --yaml`: the item as the one document its raiser edits, then `put --file` writes it back. */
   async #showDocument(reference: string, options: AgendaCommandOptions & { readonly tab?: string }): Promise<void> {
     if (options.json === true || options.tab !== undefined)
       throw new Error('--yaml prints the whole item as a file to edit: it cannot go with --json or --tab');
@@ -95,7 +101,9 @@ export class AsksController {
     const { document } = await this.gateway.readDocument(this.#target(options), id);
     this.out.success(
       documentYaml({ ...document }, [
-        `${agendaReference(id)} as one document: edit it, then \`fy agenda patch ${id} --file <this file>\`.`,
+        `${agendaReference(id)} as one document: edit it, then \`fy agenda put ${id} --file <this file>\`.`,
+        'Rewrite every field for now. A field left word for word as it was is named back: rewrite it, or list it that still holds: --still-true premise,context.',
+        'To answer the owner\'s question, add a line  answer: "<text>"  in the same file.',
         'Change any words, options, tabs (add, remove, reorder, rename). `etag` and `kind` are the read-before-write token and what it is: leave them.',
         'A key that is not here is refused, so nothing is silently ignored.',
       ]),
@@ -103,14 +111,14 @@ export class AsksController {
   }
 
   /**
-   * `patch <id> --file f`: replaces the item with the document in `f` (what `show --yaml` printed, edited). Read against the
+   * `put <id> --file f`: replaces the item with the document in `f` (what `show --yaml` printed, edited). Read against the
    * etag it carries: an item that moved since is refused and nothing is written; a file that says what the item already says is
    * "no change".
    */
-  async patch(reference: string, options: AgendaCommandOptions & { readonly file?: string }): Promise<void> {
+  async put(reference: string, options: AgendaPutOptions): Promise<void> {
     const id = parseAgendaReference(reference);
     const path = text(options.file);
-    if (path === undefined) throw new Error(`say which file: \`agenda patch ${id} --file <path | ->\``);
+    if (path === undefined) throw new Error(`say which file: \`agenda put ${id} --file <path | ->\``);
     const written = await this.#read(path);
     if (Buffer.byteLength(written) > MAX_DOCUMENT_FILE_BYTES)
       throw new Error(
@@ -126,13 +134,21 @@ export class AsksController {
       throw new Error(
         `${path} is not an item document — ${parsed.error.issues.map(issue => `${issue.path.join('.') || 'file'}: ${issue.message}`).join('; ')}`,
       );
-    const result = await this.gateway.putDocument(this.#target(options), id, parsed.data);
+    const named = (text(options.stillTrue) ?? '')
+      .split(',')
+      .map(each => each.trim())
+      .filter(each => each !== '');
+    const stillTrue = [...(parsed.data.stillTrue ?? []), ...named];
+    const result = await this.gateway.putDocument(this.#target(options), id, {
+      ...parsed.data,
+      ...(stillTrue.length === 0 ? {} : { stillTrue }),
+    });
     for (const warning of result.warnings ?? []) this.out.diagnostic(warning);
     this.out.success(
       options.json === true
         ? JSON.stringify(result, null, 2)
         : result.changed
-          ? `agenda ${agendaReference(id)} patched (${result.etag})`
+          ? `agenda ${agendaReference(id)} written (${result.etag})`
           : `agenda ${agendaReference(id)}: no change`,
     );
   }
@@ -179,21 +195,6 @@ export class AsksController {
     const raised = onlyNewId(before, after);
     const verb = raised === undefined ? 'agenda item recorded' : `agenda ${agendaReference(raised)} recorded`;
     this.#report(after, options, () => renderAgendaMutation(verb, undefined, after, raised));
-  }
-
-  /**
-   * The ferret's ANSWER on an item (docs/agenda.md § States): shown above its ask, and an item resting on the
-   * owner's reply goes back to their list in its old place. `edit --question-answer` sends the same request.
-   */
-  async answer(reference: string, words: readonly string[], options: AgendaCommandOptions): Promise<void> {
-    const id = parseAgendaReference(reference);
-    const said = text(words.join(' '));
-    if (said === undefined) throw new Error(`say the answer: \`agenda answer ${id} "<text>"\``);
-    const snapshot = await this.gateway.apply(
-      this.#target(options),
-      composeEditRequest(id, { questionAnswer: said }, undefined),
-    );
-    this.#report(snapshot, options, () => renderAgendaMutation('answered', agendaReference(id), snapshot, id));
   }
 
   async resolve(reference: string, options: AgendaResolveOptions): Promise<void> {

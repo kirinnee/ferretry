@@ -3,7 +3,7 @@ import { implementApp } from '@ferretry/kernel/manifest';
 import { provideToShell } from '../../../src/connect/provides.ts';
 import type { Route } from '../../../src/router/routes.ts';
 import { phoneTitleOf } from '../../../src/shell/phone-title-bar.tsx';
-import { type Mounted } from '../../support/dom.ts';
+import type { Mounted } from '../../support/dom.ts';
 import { bootApp, entryOf, manifestOf } from './frame-fixtures.tsx';
 
 /**
