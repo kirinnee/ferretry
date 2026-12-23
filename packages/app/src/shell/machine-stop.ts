@@ -38,7 +38,7 @@ export type StopKind =
   | 'not-paired';
 
 /** What the page's one main button does. */
-type StopAction = 'pair-again' | 'reload' | 'pair-new';
+type StopAction = 'pair-again' | 'reload' | 'look' | 'pair-new';
 
 export interface StopFacts {
   readonly kind: StopKind;
@@ -58,8 +58,8 @@ export interface StopFacts {
   readonly sameVersion?: string;
   /** For `needs-reload`: both sides are ONE build (equal stamps) yet disagree on a contract: a bug, not fixed by reload or update. */
   readonly sameBuild?: true;
-  /** For `needs-reload`: this site was asked and still has the app this page runs, so a reload brings the same one. */
-  readonly appNotOutYet?: true;
+  /** For `needs-reload`: this site was asked and still has the app this page runs (`newer-app.ts`): a reload brings the same one. */
+  readonly newerApp?: 'not-yet' | 'still-not-yet';
 }
 
 export interface MachineStop {
@@ -189,19 +189,19 @@ export function describeStop(facts: StopFacts): MachineStop {
           primary: { action: 'reload', label: 'Reload' },
           reference: buildReference(facts.detail),
         };
-      if (facts.appNotOutYet === true)
+      if (facts.newerApp !== undefined)
         return {
           kind: 'needs-reload',
-          headline: 'The new app is on its way',
-          why: `${name} is already newer than the app on this site, so a reload would bring this same app again. The new one usually follows within 15 minutes.`,
-          next: 'You can leave this page open: it looks again by itself and opens the new app when it is there.',
-          primary: { action: 'reload', label: 'Look now' },
+          headline: 'The new app is not here yet',
+          why: `${name} is already newer than the app on this site, so a reload would bring this same app again.`,
+          next: `${facts.newerApp === 'still-not-yet' ? 'Looked just now: still not here. ' : ''}This page keeps looking and opens the new app when it is there. If that takes longer than half an hour, ${name} may run a build that this site does not have.`,
+          primary: { action: 'look', label: 'Look now' },
           reference: buildReference(facts.detail),
         };
       return {
         kind: 'needs-reload',
         headline: `This app needs a reload to use ${name}`,
-        why: 'That machine is newer than this app. Reloading gets the new one.',
+        why: 'That machine is newer than this app. A reload gets the new app as soon as this site has it.',
         primary: { action: 'reload', label: 'Reload' },
         reference: buildReference(facts.detail),
       };

@@ -80,9 +80,9 @@ const STATES = [
     other: false,
   },
   {
-    state: 'app-on-its-way',
+    state: 'app-not-here-yet',
     kind: 'needs-reload',
-    headline: 'The new app is on its way',
+    headline: 'The new app is not here yet',
     main: 'Look now',
     other: false,
   },

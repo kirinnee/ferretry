@@ -6,7 +6,7 @@ import { useRuntimeVersion, useShell } from './context.tsx';
 import { PAIR_SCREEN } from './first-run.ts';
 import { Link } from './link.tsx';
 import { describeStop, STOP_SETTINGS_HREF, type StopFacts, waitsForNewerApp } from './machine-stop.ts';
-import { type AppSite, browserAppSite, watchForNewerApp } from './newer-app.ts';
+import { type AppSite, browserAppSite, type NewerApp, type NewerAppWatch, watchForNewerApp } from './newer-app.ts';
 import './machine-stop-page.css';
 
 /**
@@ -32,11 +32,17 @@ export function MachineStopPage({
   const { navigate } = useRouter();
   const headline = useRef<HTMLHeadingElement>(null);
   const waits = waitsForNewerApp(facts);
-  const [notOutYet, setNotOutYet] = useState(false);
-  useEffect(() => (waits ? watchForNewerApp(site, setNotOutYet) : undefined), [waits, site]);
-  const stop = describeStop(waits && notOutYet ? { ...facts, appNotOutYet: true } : facts);
+  const [newerApp, setNewerApp] = useState<NewerApp>('unknown');
+  const watch = useRef<NewerAppWatch>(undefined);
+  useEffect(() => {
+    if (!waits) return;
+    const watching = watchForNewerApp(site, setNewerApp);
+    watch.current = watching;
+    return () => watching.stop();
+  }, [waits, site]);
+  const stop = describeStop(waits && newerApp !== 'unknown' ? { ...facts, newerApp } : facts);
   // Focus follows the headline, not every render: a machine that moves from one stop to another is a new page, and so is
-  // "needs a reload" that turns into "on its way" once the site has answered.
+  // "needs a reload" that turns into "not here yet" once the site has answered.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `stop.headline` IS the trigger.
   useEffect(() => {
     headline.current?.focus({ preventScroll: true });
@@ -47,6 +53,9 @@ export function MachineStopPage({
     switch (stop.primary.action) {
       case 'pair-again':
         if (daemon !== undefined) navigate(pairAgainHref(daemon, stop.kind === 'replaced' ? 'replaced' : 'refused'));
+        return;
+      case 'look':
+        watch.current?.lookNow();
         return;
       case 'reload':
         window.location.reload();

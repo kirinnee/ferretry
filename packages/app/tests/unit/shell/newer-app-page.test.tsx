@@ -81,14 +81,18 @@ async function page(options: { readonly daemonBuild: number; readonly siteHas: s
   return { view, looks: () => looks };
 }
 
-test('the site still has this app: the page says the new one is on its way, not that a reload gets it', async () => {
+test('the site still has this app: the page says so, and its button looks instead of reloading', async () => {
   const { view, looks } = await page({ daemonBuild: 9, siteHas: 'assets/app-old.js' });
-  expect(view.container.querySelector('h1')?.textContent).toBe('The new app is on its way');
-  expect(view.container.textContent).toContain('looks again by itself');
-  expect(view.container.textContent).not.toContain('Reloading gets the new one');
+  expect(view.container.querySelector('h1')?.textContent).toBe('The new app is not here yet');
+  expect(view.container.textContent).toContain('keeps looking and opens the new app');
+  expect(view.container.textContent).not.toContain('A reload gets');
   expect(view.container.querySelector('.fy-stop__main')?.textContent).toBe('Look now');
   expect(document.activeElement?.tagName).toBe('H1');
   expect(looks()).toBe(1);
+  await interact(async () => (view.container.querySelector('.fy-stop__main') as HTMLButtonElement).click());
+  await settle();
+  expect(looks()).toBe(2);
+  expect(view.container.textContent).toContain('Looked just now: still not here.');
   await view.unmount();
 });
 

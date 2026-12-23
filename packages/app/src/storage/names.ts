@@ -52,7 +52,7 @@ export const APP_STORAGE = {
   trail: 'fy:app:trail',
   /** sessionStorage: remembered scroll positions per history entry. */
   scroll: 'fy:app:scroll',
-  /** sessionStorage: the commit of the release this tab last reloaded itself for, so it never does so twice. */
+  /** sessionStorage: the commits of the releases this tab reloaded itself for, so it never does so twice for one. */
   reloadedFor: 'fy:app:reloaded-for',
   /** localStorage: this device's theme (a device setting, §5.2). */
   theme: localKey(APP_OWNER, 'theme'),
