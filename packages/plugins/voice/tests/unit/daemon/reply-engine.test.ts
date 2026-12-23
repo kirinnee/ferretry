@@ -721,11 +721,17 @@ describe('the reply voice: a load that is overtaken', () => {
     const again = engine.unload().then(() => {
       gone = true;
     });
+    let free = false;
+    const freed = engine.freed().then(() => {
+      free = true;
+    });
     await flush();
     expect(threads).toHaveLength(2);
     expect(gone).toBe(false); // its caller may delete files the ending voice still has open
+    expect(free).toBe(false); // a call that wants to load is told only when nothing is ending any more
     hold.release?.();
     await again;
+    await freed;
     await waiting;
     expect(threads.map(thread => thread.terminated)).toEqual([true, true, false]);
   });
