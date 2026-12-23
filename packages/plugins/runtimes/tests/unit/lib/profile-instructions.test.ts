@@ -119,6 +119,44 @@ describe('profile instruction parts', () => {
     expect(texts(parts)).toEqual(['A']);
   });
 
+  it('give nothing for an unknown runtime whose current name is unknown, the same, or unreadable', async () => {
+    const make = (currentName: (runtime: string) => Promise<string | undefined>) =>
+      profileInstructionParts({
+        layers: async () => undefined,
+        currentName,
+        items: () => new Map(),
+        warn: () => {},
+      });
+    const spec = { harness: 'claude-code', runtime: 'work' } as unknown as Spec;
+
+    expect(await make(async () => undefined).parts(spec)).toEqual([]);
+    expect(await make(async runtime => runtime).parts(spec)).toEqual([]);
+    expect(
+      await make(async () => {
+        throw new Error('down');
+      }).parts(spec),
+    ).toEqual([]);
+  });
+
+  it("say the profile could not be read when the renamed runtime's own profile is broken", async () => {
+    const warned: string[] = [];
+    const source = profileInstructionParts({
+      layers: async runtime => {
+        if (runtime === 'play') throw new Error('broken');
+        return undefined;
+      },
+      currentName: async () => 'play',
+      items: () => new Map(),
+      warn: line => warned.push(line),
+    });
+
+    const parts = await source.parts({ harness: 'claude-code', runtime: 'work' } as unknown as Spec);
+
+    expect(parts.map(part => (part.kind === 'instruction' ? part.id : part.kind))).toEqual(['profile:rules-missing']);
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toContain('play');
+  });
+
   it('say that the whole profile could not be read when its stack is broken', async () => {
     const { ask, warned } = sourceOf('broken', {});
 
