@@ -14,9 +14,17 @@ set -euo pipefail
 #       Which build goes with an app: prints `sha=`, `run=` and `artifact=` (for GITHUB_OUTPUT) of the build made from the code of
 #       <app-commit>, or fails. The app's commit is the kit's own merge, so the build's commit is that commit or its first parent:
 #       the one with the SAME TREE that is on rebuild/5.0-after. The artifact counts only from int-after.yaml's own run, on that
-#       branch, of that commit, of THIS repository, whose build job was green (it starts only after int, verdict and guard): an
-#       artifact of the same name from a pull request, a fork or another workflow is never taken. A run still going is waited for
-#       (PREVIEW_WAIT_SECONDS). It writes nothing. Needs `actions: read`.
+#       branch, of that commit, of THIS repository, and only when it was made DURING that run's green build job (which starts after
+#       int, verdict and guard): one of the same name from a pull request, a fork, another workflow or another job is never taken, and
+#       two in that time are refused, never chosen between. A run still going is waited for (PREVIEW_WAIT_SECONDS). Writes nothing.
+#
+#   preview.sh check <out-dir> <sha> <run-id>
+#       Whether <out-dir> is a whole build of <sha> by that run: exactly the release's files, every checksum right. It runs BEFORE the
+#       app is deployed, so a build that cannot be published is found while the old pair is still live.
+#
+#   preview.sh live <app-commit>
+#       Whether the app that is live NOW is <app-commit>, from the site's own signed record. It runs right before every publish: a late
+#       re-run for an app that was replaced meanwhile must not put its build beside the newer app.
 #
 #   preview.sh publish <out-dir> <sha>
 #       Replaces the release's files with <out-dir>'s. Needs `gh` and GH_TOKEN with `contents: write` (GITHUB_REPOSITORY
@@ -148,11 +156,15 @@ find_build() {
     while read -r id status; do
       [[ -n ${id} ]] || continue
       [[ ${status} == completed ]] || going="${id}"
-      built="$(gh api --paginate "repos/${repo}/actions/runs/${id}/jobs?per_page=100" --jq ".jobs[] | select(.name == \"${BUILD_JOB}\") | .conclusion")" ||
+      # The green build job's own time (a re-run of other jobs keeps it): what it uploaded was made in it.
+      built="$(gh api --paginate "repos/${repo}/actions/runs/${id}/jobs?per_page=100" --jq ".jobs[] | select(.name == \"${BUILD_JOB}\" and .conclusion == \"success\") | \"\(.started_at) \(.completed_at)\"")" ||
         fail "could not read the jobs of run ${id}"
-      [[ ${built} == success ]] || continue
-      artifact="$(gh api "repos/${repo}/actions/runs/${id}/artifacts?name=${BUILD_ARTIFACT}" --jq '[.artifacts[] | select(.expired | not) | .id] | max // empty')" ||
+      [[ -n ${built} ]] || continue
+      [[ ${built} =~ ^[0-9TZ:-]{20}\ [0-9TZ:-]{20}$ ]] || fail "run ${id} does not name one green build job"
+      artifact="$(gh api "repos/${repo}/actions/runs/${id}/artifacts?name=${BUILD_ARTIFACT}&per_page=100" --jq \
+        "[.artifacts[] | select(.created_at >= \"${built% *}\" and .created_at <= \"${built#* }\")] | if length > 1 then \"several\" elif length == 1 and (.[0].expired | not) then .[0].id else \"none\" end")" ||
         fail "could not read the artifacts of run ${id}"
+      [[ ${artifact} != several ]] || fail "run ${id} made more than one ${BUILD_ARTIFACT} during its build job; refusing to choose"
       [[ ${artifact} =~ ^[0-9]+$ ]] || continue
       echo "✅ the build of ${sha} is artifact ${artifact} of run ${id}" >&2
       printf 'sha=%s\nrun=%s\nartifact=%s\n' "${sha}" "${id}" "${artifact}"
@@ -163,6 +175,49 @@ find_build() {
     echo "waiting for the build of ${sha} (run ${going})" >&2
     sleep "${poll}"
   done
+}
+
+check_build() {
+  [[ $# -eq 3 ]] || fail "usage: preview.sh check <out-dir> <sha> <run-id>"
+  local out="$1" sha="$2" run="$3" expected
+  require_sha "${sha}"
+  expected="$(printf '%s\n' "${ARCHIVES[@]}" checksums.txt install.sh preview.txt | LC_ALL=C sort)"
+  [[ "$(find "${out}" -mindepth 1 -printf '%P\n' | LC_ALL=C sort)" == "${expected}" && -z "$(find "${out}" -mindepth 1 \( ! -type f -o -empty \))" ]] ||
+    fail "${out} does not hold exactly the release's files"
+  [[ "$(awk '{ print $2 }' "${out}/checksums.txt" | LC_ALL=C sort)" == "$(printf '%s\n' "${ARCHIVES[@]}" preview.txt | LC_ALL=C sort)" ]] ||
+    fail "checksums.txt does not name exactly the archives and preview.txt"
+  (cd "${out}" && sha256sum --check --strict --quiet checksums.txt) || fail "a file of the build of ${sha} does not match its checksum"
+  cmp -s "${out}/install.sh" scripts/release/install.sh || fail "the build's install.sh is not the one of this code"
+  if ! grep -qx "commit=${sha}" "${out}/preview.txt" || ! grep -qxE "run=https://[^ ]+/actions/runs/${run}" "${out}/preview.txt"; then
+    fail "preview.txt does not name ${sha} and run ${run}"
+  fi
+  echo "✅ a whole build of ${sha}, made by run ${run}"
+}
+
+live_app() {
+  [[ $# -eq 1 ]] || fail "usage: preview.sh live <app-commit>"
+  local app="$1" origin dir file live='' attempt
+  require_sha "${app}"
+  origin="$(./scripts/ci/hosted-app-origin.sh)"
+  # A deploy of seconds ago may not be at every edge yet: look again for a minute before saying no.
+  for attempt in 1 2 3 4 5 6; do
+    ((attempt == 1)) || sleep "${PREVIEW_POLL_SECONDS:-12}"
+    dir="$(mktemp -d)"
+    for file in release-manifest.json release-manifest.sig; do
+      curl --fail --silent --show-error --max-time 30 --header 'Cache-Control: no-cache' --output "${dir}/${file}" \
+        "${origin}/${file}?publish=${GITHUB_RUN_ID:-0}-${attempt}-$(date +%s%N)" || break
+    done
+    live=''
+    if [[ -s ${dir}/release-manifest.sig ]] && ./scripts/ci/verify-pwa-release.sh "${dir}" >/dev/null; then
+      live="$(jq -r '.commit | strings' "${dir}/release-manifest.json")"
+    fi
+    rm -rf "${dir}"
+    [[ ${live} != "${app}" ]] || {
+      echo "✅ ${origin} serves ${app}"
+      return 0
+    }
+  done
+  fail "${origin} serves '${live:-nothing it signed}', not ${app}: this build stays private (a newer app publishes its own)"
 }
 
 # Decides, from GitHub's own answers and nothing cached, whether <sha> may replace what the release holds. Prints `proceed` or
@@ -282,6 +337,14 @@ find)
   shift
   find_build "$@"
   ;;
+check)
+  shift
+  check_build "$@"
+  ;;
+live)
+  shift
+  live_app "$@"
+  ;;
 assemble)
   shift
   assemble "$@"
@@ -290,5 +353,5 @@ publish)
   shift
   publish "$@"
   ;;
-*) fail "usage: preview.sh assemble|find|publish ..." ;;
+*) fail "usage: preview.sh assemble|find|check|live|publish ..." ;;
 esac

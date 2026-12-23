@@ -6,7 +6,8 @@
   ".github/workflows/pwa-pages-v5.yaml": {
     "sign": "e1788e3fd272869fa29c8822765e0c47f5fae59ad0ca32a52c62672165ee486e",
     "project": "386c1eacff4724e2fea0ceb49225720df4b3812cc84e8f9e6ea786cb52eb5d3c",
-    "deploy": "c12d41c49891e92a2bc758218d088200ac357c059cee40333589b59389c831a4"
+    "deploy": "c12d41c49891e92a2bc758218d088200ac357c059cee40333589b59389c831a4",
+    "publish-build": "5eea98a8197ceecdd6daf7483ce5ac2dca3928d5a90cdf5029882e49f4bfbf1e"
   },
   ".github/workflows/relay-hosted.yaml": {
     "deploy": "cce954cae9a3ba4e8a86e9f4d07305db89ba99387e3ebe645d852b4bd1c00ed7",

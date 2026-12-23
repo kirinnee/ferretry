@@ -78,17 +78,33 @@ describe.concurrent('the rolling preview (rolling-preview.yaml, called by int-af
       ['    name: Deploy PWA\n', '    name: Deploy PWA\n    continue-on-error: true\n'],
       // An app deployed without its build.
       ['needs: [gate, build, sign, project, verify, public-build]', 'needs: [gate, build, sign, project, verify]'],
-      // More rights than it needs, a secret, an environment, another artifact, another command.
-      ['      contents: write\n      actions: read\n', '      contents: write\n      actions: write\n'],
+      // More rights than it needs, a secret, an environment, another artifact.
+      ['      contents: write\n', '      contents: write\n      actions: write\n'],
       ['BUILD_SHA: ${{ needs.public-build.outputs.sha }}', 'BUILD_SHA: ${{ secrets.SOMETHING }}'],
       [`${needs}\n`, `${needs}\n    environment: pwa-deploy-v5\n`],
-      ['artifact-ids: ${{ needs.public-build.outputs.artifact }}', 'name: rolling-preview'],
-      [
-        '      # Safe to repeat: at the same commit',
-        '      - run: ./scripts/anything.sh\n      # Safe to repeat: at the same commit',
-      ],
+      ['artifact-ids: ${{ needs.public-build.outputs.checked }}', 'name: public-build-1'],
+      ['checked: ${{ steps.checked.outputs.artifact-id }}', 'checked: ${{ steps.find.outputs.artifact }}'],
     ] as const)
       await refused(directory => edit(directory, app, from, to), message);
+  });
+
+  test('any other edit of the writer is refused until it is reviewed and pinned again', async () => {
+    const message = 'token job publish-build has an unreviewed execution surface';
+    await refused(
+      directory =>
+        edit(
+          directory,
+          app,
+          '      # Safe to repeat: at the same commit',
+          '      - run: ./scripts/anything.sh\n      # Safe to repeat: at the same commit',
+        ),
+      message,
+    );
+    // Without the look at the live app a late re-run would put an older build beside a newer app.
+    await refused(
+      directory => edit(directory, app, './scripts/release/preview.sh live "${GITHUB_SHA}" || exit 1', 'true'),
+      message,
+    );
   });
 
   test('another job of the app workflow that can write is refused', async () => {

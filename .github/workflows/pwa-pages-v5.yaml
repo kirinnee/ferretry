@@ -85,9 +85,10 @@ env:
 #
 # THE APP AND THE PUBLIC TEST BUILD MOVE TOGETHER (docs/standards/ci-cd, "Rolling preview"). A new machine installs the
 # `v5-preview` release and then opens this app, and the app refuses a machine of other code, so:
-#   public-build   (read only) finds the finished build of the SAME code BEFORE anything is deployed. No build, no deploy.
+#   public-build   (read only) finds the finished build of the SAME code BEFORE anything is deployed, checks every file of it and keeps
+#           a copy in this run. No whole build, no deploy.
 #   publish-build  replaces the release's files, only after `Deploy PWA` succeeded. It is the ONE job of these workflows that can write
-#           (`contents: write`, the job's own token), and it holds no secret and no environment, installs nothing and runs one
+#           (`contents: write`, the job's own token), and it asks the site again which app is live, holds no secret and no environment, installs nothing and runs one
 #           script. A failed deploy never reaches it: the old build stays public beside the old app.
 # When only `publish-build` failed, the app is live and its build is not public: the run is red. Re-run that one job.
 #
@@ -538,20 +539,40 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.find.outputs.sha }}
-      run: ${{ steps.find.outputs.run }}
-      artifact: ${{ steps.find.outputs.artifact }}
+      # The copy THIS job checked and uploaded: an id nothing else can make it say (a name could be uploaded by another job).
+      checked: ${{ steps.checked.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
           # This commit and its parent: the build is found by the parent whose code this commit is.
           fetch-depth: 2
-      # The artifact is handed on by its ID, which nothing can take over; a name could be uploaded again by another job.
       - name: Find the finished build of the same code
         id: find
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./scripts/release/preview.sh find "${GITHUB_SHA}" >>"${GITHUB_OUTPUT}"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ steps.find.outputs.artifact }}
+          run-id: ${{ steps.find.outputs.run }}
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: preview-out
+      - name: Refuse a build that is not whole
+        env:
+          BUILD_SHA: ${{ steps.find.outputs.sha }}
+          BUILD_RUN: ${{ steps.find.outputs.run }}
+        run: ./scripts/release/preview.sh check preview-out "${BUILD_SHA}" "${BUILD_RUN}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        id: checked
+        with:
+          name: public-build-${{ github.run_attempt }}
+          path: preview-out/
+          # As long as a failed publish may be re-run; already packed, so not packed again.
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
 
   deploy:
     timeout-minutes: 10
@@ -641,7 +662,6 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write
-      actions: read
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -649,9 +669,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          artifact-ids: ${{ needs.public-build.outputs.artifact }}
-          run-id: ${{ needs.public-build.outputs.run }}
-          github-token: ${{ github.token }}
+          artifact-ids: ${{ needs.public-build.outputs.checked }}
           merge-multiple: true
           path: preview-out
       # Safe to repeat: at the same commit it repairs what a broken upload left (scripts/release/preview.sh), so GitHub gets three tries.
@@ -661,6 +679,8 @@ jobs:
           BUILD_SHA: ${{ needs.public-build.outputs.sha }}
         run: |
           for attempt in 1 2 3; do
+            # Every time, a re-run of this job alone included: only beside its own app.
+            ./scripts/release/preview.sh live "${GITHUB_SHA}" || exit 1
             ./scripts/release/preview.sh publish preview-out "${BUILD_SHA}" && exit 0
             echo "attempt ${attempt} failed" >&2
             sleep 20

@@ -66,9 +66,9 @@ set -euo pipefail
 #      the files and can write nothing: no job of either file may write, use an environment or read a secret; it has no push, tag or schedule
 #      trigger; `preview` opens on the one ref `rebuild/5.0-after` and needs a green executed run (`int`, `verdict` AND `guard` all success), or a
 #      sealed train proof (`gate` said `proved` and `int` was skipped, with `verdict` and `guard` success). The files become public in
-#      ONE place, `pwa-pages-v5.yaml`'s `publish-build`, the only job of these files that can write: exactly `contents: write` and
-#      `actions: read`, no environment, no secret, no status function in its `if`, after `deploy` succeeded, running preview.sh and nothing else;
-#      and `deploy` waits for `public-build` (read only), so an app without its build is not deployed.
+#      ONE place, `pwa-pages-v5.yaml`'s `publish-build`, the only job of these files that can write: exactly `contents: write`,
+#      no environment, no secret, no status function in its `if`, after `deploy` succeeded, its whole execution surface pinned like a token
+#      job's (token-jobs.sh); and `deploy` waits for `public-build` (read only), so an app without a whole build is not deployed.
 #      `scripts/release/preview.sh` names only the tag `v5-preview`, marks the release a pre-release and never latest, and never
 #      pushes, creates or moves a ref or tag itself (the release creates it once, on the default branch: no `git/refs` call).
 #      `v5-preview` does not match cd.yaml's `v*.*.*`.
@@ -321,14 +321,13 @@ if [[ -f ${preview} ]]; then
       and ($find | tostring | test("secrets\\.|\"environment\"") | not)
       and (.jobs.deploy.needs | index("public-build") != null)
       and ([.jobs[] | has("continue-on-error")] | any | not)
-      and ($publish.permissions == {contents: "write", actions: "read"})
+      and ($publish.permissions == {contents: "write"})
       and ($publish | tostring | test("secrets\\.|\"environment\"") | not)
       and ($publish.needs | index("public-build") != null and index("deploy") != null)
       and ($publish.if | tostring | test("always|failure|cancelled") | not)
-      and ([$publish.steps[] | .uses // empty | split("@")[0]] == ["actions/checkout", "actions/download-artifact"])
-      and ([$publish.steps[] | select(.uses // "" | startswith("actions/download-artifact")) | .with["artifact-ids"]] == ["${{ needs.public-build.outputs.artifact }}"])
-      and ([$publish.steps[] | .run // empty] | length == 1 and all(contains("./scripts/release/preview.sh publish preview-out")))' >/dev/null ||
-    fail "${preview}: publish-build must be the one writer (contents: write and actions: read, no secret, no environment), run only preview.sh publish on the artifact public-build found, and only after deploy succeeded; deploy must need public-build"
+      and ($find.outputs.checked == "${{ steps.checked.outputs.artifact-id }}")
+      and ([$publish.steps[] | select(.uses // "" | startswith("actions/download-artifact")) | .with["artifact-ids"]] == ["${{ needs.public-build.outputs.checked }}"])' >/dev/null ||
+    fail "${preview}: publish-build must be the one writer (contents: write alone, no secret, no environment), on the copy public-build checked and only after deploy succeeded; deploy must need public-build"
   # The deploy holds a Pages-only token of its own, in its own environment: never the repository-level production token.
   if rg -q 'secrets\.CLOUDFLARE_API_TOKEN|secrets\.CLOUDFLARE_ACCOUNT_ID' "${preview}"; then
     fail "${preview} must not read the repository-level CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID; use the CLOUDFLARE_PAGES_V5_* secrets of pwa-deploy-v5"

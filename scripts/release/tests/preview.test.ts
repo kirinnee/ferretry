@@ -361,7 +361,13 @@ describe('preview.sh publish', () => {
 describe('preview.sh find', () => {
   const RUN_OK = { id: 7, status: 'completed', event: 'push', head_branch: 'rebuild/5.0-after' };
   type Run = Partial<typeof RUN_OK> & { readonly fork?: true; readonly otherCommit?: true };
-  const BUILT = { name: 'Rolling preview / Build the preview', conclusion: 'success' };
+  const BUILT = {
+    name: 'Rolling preview / Build the preview',
+    conclusion: 'success',
+    started_at: '2026-12-23T06:42:42Z',
+    completed_at: '2026-12-23T06:45:41Z',
+  };
+  const ARTIFACT = { id: 41, expired: false, created_at: '2026-12-23T06:45:39Z' };
 
   /**
    * GitHub's answers as files and a `gh` that runs the script's own `--jq` over them, so every condition in it is judged for real.
@@ -403,7 +409,7 @@ describe('preview.sh find', () => {
       })),
     });
     answer('jobs', { jobs: options.jobs ?? [{ name: 'Guard', conclusion: 'success' }, BUILT] });
-    answer('artifacts', { artifacts: options.artifacts ?? [{ id: 41, expired: false }] });
+    answer('artifacts', { artifacts: options.artifacts ?? [ARTIFACT] });
     writeFileSync(
       join(dir, 'bin', 'gh'),
       `#!/usr/bin/env bash
@@ -416,7 +422,7 @@ repos/o/r/compare/${next}...rebuild/5.0-after) name=compare; body='{"status":"${
 repos/o/r/compare/*) name=compare; body='{"status":"diverged"}' ;;
 "repos/o/r/actions/workflows/int-after.yaml/runs?branch=rebuild/5.0-after&head_sha=${next}&per_page=100") name=runs ;;
 "repos/o/r/actions/runs/"*"/jobs?per_page=100") name=jobs ;;
-"repos/o/r/actions/runs/"*"/artifacts?name=rolling-preview") name=artifacts ;;
+"repos/o/r/actions/runs/"*"/artifacts?name=rolling-preview&per_page=100") name=artifacts ;;
 *) echo "unexpected call: $1" >&2; exit 9 ;;
 esac
 [[ $name != '${options.unreadable ?? 'none'}' ]] || { echo 'gh: HTTP 503' >&2; exit 1; }
@@ -469,23 +475,24 @@ if [[ -n \${body:-} ]]; then jq -r "$3" <<<"$body"; else jq -r "$3" '${state}/'"
       { jobs: [{ ...BUILT, conclusion: 'failure' }] },
       { jobs: [{ ...BUILT, conclusion: 'skipped' }] },
       { jobs: [{ name: 'Guard', conclusion: 'success' }] },
-      { artifacts: [{ id: 41, expired: true }] },
+      { artifacts: [{ ...ARTIFACT, expired: true }] },
       { artifacts: [] },
       { runs: [] },
     ])
       expect(scene(options).find()).toMatchObject({ code: 1, out: '' });
   });
 
-  test('a red run beside a green one, and the newest of two artifacts', () => {
-    const { find, next } = scene({
-      runs: [{ id: 7 }, { id: 8, event: 'workflow_dispatch' }],
-      artifacts: [
-        { id: 41, expired: false },
-        { id: 43, expired: false },
-        { id: 44, expired: true },
-      ],
-    });
-    expect(find().out).toBe(`sha=${next}\nrun=7\nartifact=43\n`);
+  test('only what the green build job made itself counts, and two of them are refused, never chosen between', () => {
+    const early = { ...ARTIFACT, id: 40, created_at: '2026-12-23T06:42:41Z' };
+    const late = { ...ARTIFACT, id: 99, created_at: '2026-12-23T06:45:42Z' };
+    const { find, next } = scene({ artifacts: [early, ARTIFACT, late] });
+    expect(find().out).toBe(`sha=${next}\nrun=7\nartifact=41\n`);
+    expect(scene({ artifacts: [early, late] }).find()).toMatchObject({ code: 1, out: '' });
+    for (const twin of [{ id: 43 }, { id: 43, expired: true }]) {
+      const done = scene({ artifacts: [ARTIFACT, { ...ARTIFACT, ...twin }] }).find();
+      expect(done).toMatchObject({ code: 1, out: '' });
+      expect(done.err).toContain('refusing to choose');
+    }
   });
 
   test('a run still going is waited for, and not for ever', () => {
@@ -519,6 +526,84 @@ if [[ -n \${body:-} ]]; then jq -r "$3" <<<"$body"; else jq -r "$3" '${state}/'"
     const callee = /\n {2}build:\n {4}name: (.+)\n/u.exec(rolling)?.[1];
     expect(script).toContain(`\nBUILD_JOB='${caller} / ${callee}'\n`);
     expect(script).toContain(`\nBUILD_ARTIFACT='${/ name: (rolling-\S+)\n/u.exec(rolling)?.[1]}'\n`);
+  });
+});
+
+describe('preview.sh check', () => {
+  const sha = 'a'.repeat(40);
+  /** A whole build as `assemble` makes it, then `damage`d; checked as the deploy checks it. */
+  const checked = (damage: (out: string) => void = () => {}, run = '1') => {
+    const { dir } = repository();
+    const out = join(dir, 'out');
+    expect(bash(dir, ['assemble', dist(dir), sha, '5.0.0', RUN, out]).code).toBe(0);
+    damage(out);
+    return bash(dir, ['check', out, sha, run]);
+  };
+  const archive = 'fy_linux_arm64.tar.gz';
+
+  test('what assemble makes is whole', () => {
+    expect(checked()).toMatchObject({ code: 0 });
+  });
+
+  test('a missing, empty, extra or changed file, another run, another commit or another installer is refused', () => {
+    for (const [damage, words] of [
+      [(out: string) => rmSync(join(out, archive)), "exactly the release's files"],
+      [(out: string) => writeFileSync(join(out, archive), ''), "exactly the release's files"],
+      [(out: string) => writeFileSync(join(out, 'more'), 'x'), "exactly the release's files"],
+      [(out: string) => writeFileSync(join(out, archive), 'cut'), 'does not match its checksum'],
+      [(out: string) => writeFileSync(join(out, 'preview.txt'), `commit=${sha}\n`), 'does not match its checksum'],
+      [(out: string) => writeFileSync(join(out, 'install.sh'), 'exit 0'), 'install.sh is not the one of this code'],
+      [
+        (out: string) => {
+          const lines = readFileSync(join(out, 'checksums.txt'), 'utf8').split('\n');
+          writeFileSync(join(out, 'checksums.txt'), lines.filter(line => !line.includes(archive)).join('\n'));
+        },
+        'checksums.txt does not name exactly',
+      ],
+    ] as const) {
+      const done = checked(damage);
+      expect(done.code).toBe(1);
+      expect(done.err).toContain(words);
+    }
+    expect(checked(() => {}, '2').err).toContain('preview.txt does not name');
+  });
+});
+
+describe('preview.sh live', () => {
+  const app = 'b'.repeat(40);
+  /** The site's signed record, with the deploy's own verifier replaced by its answer. */
+  const live = (commits: readonly string[], signed = true) => {
+    const dir = sandbox();
+    mkdirSync(join(dir, 'scripts', 'ci'), { recursive: true });
+    mkdirSync(join(dir, 'bin'));
+    writeFileSync(join(dir, 'answers'), commits.map(commit => `${JSON.stringify({ commit })}\n`).join(''));
+    const program = (path: string, body: string): void => {
+      writeFileSync(join(dir, path), `#!/usr/bin/env bash\n${body}\n`);
+      chmodSync(join(dir, path), 0o755);
+    };
+    program('scripts/ci/hosted-app-origin.sh', 'echo https://app.example');
+    program('scripts/ci/verify-pwa-release.sh', signed ? 'exit 0' : 'exit 1');
+    // One answer per look; the last one stays.
+    program(
+      'bin/curl',
+      `while (($# > 1)); do [[ $1 != --output ]] || out=$2; shift; done
+[[ $1 == https://app.example/release-manifest.* ]] || exit 9
+[[ $1 != *.sig* ]] || { echo signature >"$out"; exit 0; }
+[[ -s answers ]] || exit 22
+head -n 1 answers >"$out"
+[[ $(wc -l <answers) == 1 ]] || sed -i 1d answers`,
+    );
+    return bash(dir, ['live', app], { PREVIEW_POLL_SECONDS: '0' });
+  };
+
+  test('the app is live, at once or after the edges have caught up', () => {
+    expect(live([app])).toMatchObject({ code: 0 });
+    expect(live(['c'.repeat(40), 'c'.repeat(40), app])).toMatchObject({ code: 0 });
+  });
+
+  test('another app is live, the record is not signed, or the site does not answer: refused', () => {
+    expect(live(['c'.repeat(40)]).err).toContain(`serves '${'c'.repeat(40)}', not ${app}`);
+    for (const done of [live(['c'.repeat(40)]), live([app], false), live([])]) expect(done.code).toBe(1);
   });
 });
 
