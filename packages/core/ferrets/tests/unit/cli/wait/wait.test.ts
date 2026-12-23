@@ -166,8 +166,9 @@ function world(
       time += ms;
     },
     transport: error => {
-      const fields = error as { lost?: boolean; away?: boolean; updated?: boolean };
+      const fields = error as { lost?: boolean; away?: boolean; updated?: boolean; slow?: boolean };
       if (fields.updated === true) return 'updated';
+      if (fields.slow === true) return 'unresponsive';
       if (fields.away === true) return 'away';
       return fields.lost === true ? 'unavailable' : undefined;
     },
@@ -410,6 +411,13 @@ describe('a daemon that goes away after the ferret was read', () => {
     await w.controller.wait('lead', {});
     expect([w.code(), w.out, w.slept.length]).toEqual([69, ['lead is working'], 1]);
     expect(w.err.join()).toContain('wait again: fy wait lead');
+  });
+
+  test('V-wait a daemon that answers too slowly after the ferret was read ends 69 as an unresponsive daemon, as before', async () => {
+    const w = world([working, Object.assign(new Error('timed out'), { slow: true })]);
+    await w.controller.wait('lead', {});
+    expect([w.code(), w.out, w.slept.length]).toEqual([69, ['lead is working'], 1]);
+    expect(w.err.join()).toContain('the daemon became unresponsive');
   });
 
   test('V-wait waiting again repeats the options that matter: the file a lead waits for is not forgotten', async () => {

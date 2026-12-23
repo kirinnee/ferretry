@@ -91,6 +91,8 @@ export function parseDaemonRun(documentText: string | undefined): DaemonRun | un
 export interface NamedHome {
   readonly home: string;
   readonly startCommand: string;
+  /** Present, and true, in a ferret's own pane: it is never told to start a daemon or to name another address. */
+  readonly ferret?: true;
 }
 
 /**
@@ -100,13 +102,19 @@ export interface NamedHome {
 export class NoDaemonForHome extends ShellError {
   /** Read by the restart wait through the kernel's `classifyUnreachable`: a home with no recorded address is a daemon that is away, so it is waited for. */
   readonly code = NO_DAEMON_FOR_HOME_CODE;
-  /** `startCommand` is the real verb (`fy daemon start`, the binary taken from identity), never a spelling of ours. */
+  /**
+   * `startCommand` is the real verb (`fy daemon start`, the binary taken from identity), never a spelling of ours. A
+   * ferret (`ferret`) is told only what is wrong and to tell its lead or the owner: the daemon is not its to start.
+   */
   constructor(
     readonly home: string,
     startCommand: string,
+    ferret = false,
   ) {
     super(
-      `no daemon running for ${home}: it has not recorded an address (it may still be starting), and its configuration names no port; start this home's daemon with \`${startCommand}\`, or set FY_URL to name one`,
+      ferret
+        ? `no address is recorded for ${home}: its daemon may still be starting; try again in a moment. Tell your lead or the owner.`
+        : `no daemon running for ${home}: it has not recorded an address (it may still be starting), and its configuration names no port; start this home's daemon with \`${startCommand}\`, or set FY_URL to name one`,
     );
     this.name = 'NoDaemonForHome';
   }
@@ -133,7 +141,8 @@ export function resolveDaemonUrl(
   // A configured 0 asks the OS for a port: there is nothing to dial until the daemon records the one it got. Dial the
   // port that cannot answer, never 7457, which is another home's daemon.
   if (homePort !== undefined) return recordedBindAddress({ host: LOOPBACK, port: homePort });
-  if (explicitHome !== undefined) throw new NoDaemonForHome(explicitHome.home, explicitHome.startCommand);
+  if (explicitHome !== undefined)
+    throw new NoDaemonForHome(explicitHome.home, explicitHome.startCommand, explicitHome.ferret === true);
   return DEFAULT_DAEMON_URL;
 }
 

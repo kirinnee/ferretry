@@ -83,8 +83,8 @@ afterEach(async () => {
   await rm(scratch, { recursive: true, force: true });
 });
 
-/** A real `fy wait kid-1 --until-marker <marker>` as the lead ferret, with what it has said on stderr so far. */
-function lead(marker: string) {
+/** A real `fy wait kid-1 --until-marker <marker>` as the lead ferret (or the person at the machine), with what it has said on stderr so far. */
+function lead(marker: string, asPerson = false) {
   const child = Bun.spawn(
     [process.execPath, join(ROOT, 'packages/cli/bin/fy.ts'), 'wait', 'kid-1', '--until-marker', marker],
     {
@@ -94,8 +94,8 @@ function lead(marker: string) {
         FY_HOME: daemon.home,
         FY_URL: '',
         FY_TOKEN: '',
-        FY_SESSION_ID: 'lead-1',
-        FY_SESSION_TOKEN: LEAD_TOKEN,
+        FY_SESSION_ID: asPerson ? '' : 'lead-1',
+        FY_SESSION_TOKEN: asPerson ? '' : LEAD_TOKEN,
       },
       stdout: 'pipe',
       stderr: 'pipe',
@@ -162,4 +162,18 @@ test('the machine comes back on another build: exit 69 and one plain sentence sa
   expect(ended.err).toContain('wait again');
   expect(ended.err).toContain('kid-1');
   expect(ended.err).not.toContain('fy daemon restart');
+}, 180_000);
+
+test('a person’s shell, which waits out no restart itself, looks while no address is recorded and goes on when the daemon is back', async () => {
+  const marker = join(scratch, 'deliverable');
+  const wait = lead(marker, true);
+  await wait.hasSaid('still waiting for it');
+
+  // A person's look prints no notice when it meets the gap, so the daemon stays away longer than the longest pause between
+  // two looks of a wait this young; what proves the wait went on is that it ends normally below, not this pause.
+  daemon = await daemon.restart(undefined, async () => await Bun.sleep(4_000));
+  await writeFile(marker, 'here');
+
+  const ended = await wait.ended();
+  expect([ended.code, ended.out], ended.err + daemon.diagnose()).toEqual([0, 'kid-1 is stopped\n']);
 }, 180_000);
