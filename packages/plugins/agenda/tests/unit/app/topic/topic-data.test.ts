@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'bun:test';
 import { cellPieces } from '../../../../app/lib/topic-cell-text.ts';
 import { DATA_LIMITS, isDate, parseDataPage } from '../../../../app/lib/topic-data.ts';
+import { wrapWords, spreadLabels } from '../../../../app/features/agenda/topic-chart.tsx';
 import { boardOf, chartOf, niceTop, timelineOf } from '../../../../app/lib/topic-data-models.ts';
 
 const SPEED = `| Build | Go | Rust | Stage | Start | End |
@@ -320,5 +321,111 @@ describe('the words in a cell', () => {
     ]);
     expect(cellPieces('2 * 3 * 4')).toEqual([{ kind: 'text', text: '2 * 3 * 4' }]);
     expect(cellPieces('')).toEqual([]);
+  });
+});
+
+describe('a column nobody has filled yet (read 1, must-fix 3)', () => {
+  const PLAN =
+    '| Task | Start | End | Before | After |\n| --- | --- | --- | --- | --- |\n| a | 2026-12-01 |  | 9 |  |\n| b | 2026-12-03 |  | 7 |  |\n';
+  const views = (block: string) => `${PLAN}\n\`\`\`views\n${block}\n\`\`\`\n`;
+
+  it('is an empty column, accepted as a date or a number column', () => {
+    expect(ok(PLAN).table.columns.map(column => column.kind)).toEqual(['text', 'date', 'empty', 'number', 'empty']);
+    expect(ok(views('- id: t\n  as: timeline\n  from: Start\n  to: End')).views[0]).toMatchObject({ to: 2 });
+    expect(ok(views('- id: c\n  as: chart\n  columns: [Before, After]')).views[0]).toMatchObject({ series: [3, 4] });
+  });
+
+  it('accepts a timeline and a chart over 0 rows', () => {
+    const empty = '| Task | Start | End | N |\n| --- | --- | --- | --- |\n';
+    const both = `${empty}\n\`\`\`views\n- id: t\n  as: timeline\n  from: Start\n  to: End\n- id: c\n  as: chart\n\`\`\`\n`;
+    const read = ok(both);
+    expect(read.views.map(view => view.as)).toEqual(['timeline', 'chart']);
+    expect(read.views[1]).toMatchObject({ series: [1, 2, 3] });
+  });
+
+  it('still refuses a column of words as dates or numbers', () => {
+    expect(sentence(views('- id: t\n  as: timeline\n  from: Task'))).toContain('not a column of dates');
+    expect(sentence(views('- id: c\n  as: chart\n  columns: [Task]'))).toContain('not a column of numbers');
+  });
+});
+
+describe('a line chart (read 1, must-fix 2)', () => {
+  const chart = (rows: string, label = 0) => {
+    const read = ok(
+      `| Day | N |\n| --- | --- |\n${rows}\n\`\`\`views\n- id: c\n  as: chart\n  label: ${label === 0 ? 'Day' : 'N'}\n\`\`\`\n`,
+    );
+    return chartOf(read.table, read.views[0] as Extract<(typeof read.views)[number], { as: 'chart' }>);
+  };
+
+  it('leaves off a row with no date, in whatever place it stands, and counts it', () => {
+    const model = chart('| 2026-12-05 | 5 |\n|  | 4 |\n| 2026-12-01 | 1 |\n| 2026-12-03 | 3 |\n');
+    expect(model.series[0]?.points.map(point => point.label)).toEqual(['2026-12-01', '2026-12-03', '2026-12-05']);
+    expect(model.left).toBe(1);
+  });
+
+  it('places the points by the value of the date, not by their number', () => {
+    const model = chart('| 2026-12-01 | 1 |\n| 2026-12-02 | 2 |\n| 2026-12-23 | 3 |\n');
+    const at = model.series[0]?.points.map(point => point.at) ?? [];
+    expect(at[0]).toBe(0);
+    expect(at[1]).toBeCloseTo(1 / 22, 6);
+    expect(at[2]).toBe(1);
+    expect([model.first, model.last]).toEqual(['2026-12-01', '2026-12-23']);
+  });
+
+  it('places numbers by value too, and a lone point in the middle; words stay evenly spaced', () => {
+    expect(chart('| 1 | 1 |\n| 2 | 2 |\n| 10 | 3 |\n', 0).series[0]?.points.map(point => point.at)).toEqual([
+      0,
+      1 / 9,
+      1,
+    ]);
+    expect(chart('| 2026-12-01 | 1 |\n').series[0]?.points[0]?.at).toBe(0.5);
+    const words = ok(
+      '| W | N |\n| --- | --- |\n| a | 1 |\n| b | 2 |\n| c | 3 |\n\n```views\n- id: c\n  as: chart\n```\n',
+    );
+    const bars = chartOf(words.table, words.views[0] as Extract<(typeof words.views)[number], { as: 'chart' }>);
+    expect(bars.series[0]?.points.map(point => point.at)).toEqual([0, 0.5, 1]);
+  });
+
+  it('writes a middle number with no floating-point tail', () => {
+    const model = chart('| 2026-12-01 | -3.3 |\n| 2026-12-02 | 4 |\n');
+    expect(model.ticks.map(tick => tick.text)).toEqual(['-3.3', '0.85', '5']);
+  });
+});
+
+describe('the plain words people write in a views block, and a line that is too long (read 1, must-fix 7; the time is in tests/perf)', () => {
+  const page = (block: string) => `${SPEED}\n\`\`\`views\n${block}\n\`\`\`\n`;
+  it('refuses a views line over 1,000 characters', () => {
+    expect(sentence(page(`- id: a\n  as: table\n  title: ${'x'.repeat(1001)}`))).toContain('longer than 1000');
+  });
+
+  it('reads a unit of %, and an apostrophe inside a word', () => {
+    expect(ok(page('- id: c\n  as: chart\n  columns: [Go]\n  unit: %')).views[0]).toMatchObject({ unit: '%' });
+    const table = "| Owner's | B |\n| --- | --- |\n| a | 1 |\n";
+    const read = ok(`${table}\n\`\`\`views\n- id: t\n  as: table\n  columns: [Owner's, B]\n\`\`\`\n`);
+    expect(read.views[0]).toMatchObject({ columns: [0, 1] });
+  });
+
+  it('draws a column named twice once', () => {
+    expect(ok(page('- id: t\n  as: table\n  columns: [Go, Go, Rust]')).views[0]).toMatchObject({ columns: [1, 2] });
+  });
+
+  it('still takes a comment after a plain word', () => {
+    expect(ok(page('- id: t # the id\n  as: table')).views[0]).toMatchObject({ id: 't' });
+  });
+});
+
+describe('the words under a chart (read 1, must-fix 1)', () => {
+  it('wraps words onto lines and cuts a word longer than a line, losing nothing', () => {
+    expect(wrapWords('Interactive start of the app', 12)).toEqual(['Interactive', 'start of the', 'app']);
+    expect(wrapWords('abcdefghijklmnopqrstuvwxyz', 10)).toEqual(['abcdefghij', 'klmnopqrst', 'uvwxyz']);
+    expect(wrapWords('', 10)).toEqual(['']);
+    expect(wrapWords('a b', 10).join(' ')).toBe('a b');
+  });
+
+  it('keeps end labels at least a line apart, in the order of the lines, inside the drawing', () => {
+    expect(spreadLabels([100, 101, 102], 14, 10, 200)).toEqual([100, 114, 128]);
+    expect(spreadLabels([198, 199], 14, 10, 200)).toEqual([186, 200]);
+    expect(spreadLabels([50, 20], 14, 10, 200)).toEqual([50, 20]);
+    expect(spreadLabels([], 14, 10, 200)).toEqual([]);
   });
 });

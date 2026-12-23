@@ -23,7 +23,8 @@ const NO_VALUE_LANE = 'No value';
 interface BoardCard {
   readonly row: number;
   readonly title: string;
-  readonly lines: readonly string[];
+  /** The other cells a card shows, each with its column (two columns may hold the same words). */
+  readonly lines: readonly { readonly column: number; readonly text: string }[];
 }
 interface BoardLane {
   readonly name: string;
@@ -43,8 +44,8 @@ export const boardOf = (table: DataTable, view: Of<'board'>): BoardModel => {
       title: row[view.label] as string,
       lines: view.columns
         .filter(at => at !== view.label && at !== view.by)
-        .map(at => row[at] as string)
-        .filter(cell => cell !== ''),
+        .map(at => ({ column: at, text: row[at] as string }))
+        .filter(line => line.text !== ''),
     };
     lanes.set(value, [...(lanes.get(value) ?? []), card]);
   });
@@ -116,6 +117,8 @@ export const timelineOf = (table: DataTable, view: Of<'timeline'>): TimelineMode
 interface ChartPoint {
   readonly row: number;
   readonly label: string;
+  /** Where the point stands along the x axis, 0 to 1: by the VALUE of a date or a number label, evenly for words. */
+  readonly at: number;
   /** The value, or undefined for an empty cell (a gap, never a zero). */
   readonly value: number | undefined;
 }
@@ -123,14 +126,23 @@ interface ChartSeries {
   readonly name: string;
   readonly points: readonly ChartPoint[];
 }
+interface ChartTick {
+  readonly value: number;
+  readonly text: string;
+}
 export interface ChartModel {
   readonly shape: 'bars' | 'line';
   readonly series: readonly ChartSeries[];
   /** The scale: 0 (or the lowest value when it is negative) to a round top. */
   readonly min: number;
   readonly max: number;
-  readonly ticks: readonly number[];
+  readonly ticks: readonly ChartTick[];
   readonly unit: string;
+  /** Rows with no usable date or number to place them by: left off a line, and said under it. */
+  readonly left: number;
+  /** The first and the last label along the x axis. */
+  readonly first: string;
+  readonly last: string;
 }
 
 /** A round top for the scale: 1, 2, 2.5, 5 or 10 times a power of ten, the first at or above `value`. */
@@ -141,21 +153,40 @@ export const niceTop = (value: number): number => {
   return step * power;
 };
 
+/** A number as a short label: six significant digits at most, so a sum such as 0.8500000000000005 reads 0.85. */
+const tickText = (value: number): string => String(Number(value.toPrecision(6)));
+
 export const chartOf = (table: DataTable, view: Of<'chart'>): ChartModel => {
   const labelKind = (table.columns[view.label] as { kind: string }).kind;
   const shape = labelKind === 'date' || labelKind === 'number' ? 'line' : 'bars';
-  const order = table.rows.map((_, row) => row);
-  // A line runs left to right in the order of its x, whatever order the rows were written in.
-  if (shape === 'line') {
-    const key = (row: number): number =>
-      labelKind === 'date' ? dayOf(table.rows[row]?.[view.label] as string) : Number(table.rows[row]?.[view.label]);
-    order.sort((a, b) => key(a) - key(b));
-  }
+  const position = (row: number): number | undefined => {
+    const text = table.rows[row]?.[view.label] as string;
+    if (text === '') return undefined;
+    if (labelKind === 'date') return dayOf(text);
+    const value = Number(text);
+    return Number.isFinite(value) ? value : undefined;
+  };
+  // A line runs left to right in the order of its x, whatever order the rows were written in; a row with no x cannot be placed and is left off.
+  const rows = table.rows.map((_, row) => row);
+  const placed = shape === 'line' ? rows.filter(row => position(row) !== undefined) : rows;
+  if (shape === 'line') placed.sort((a, b) => (position(a) as number) - (position(b) as number));
+  const lo = shape === 'line' && placed.length > 0 ? (position(placed[0] as number) as number) : 0;
+  const hi = shape === 'line' && placed.length > 0 ? (position(placed.at(-1) as number) as number) : 1;
+  const span = hi - lo;
+  const at = (row: number, index: number): number =>
+    shape === 'line'
+      ? span === 0
+        ? 0.5
+        : ((position(row) as number) - lo) / span
+      : placed.length < 2
+        ? 0.5
+        : index / (placed.length - 1);
   const series = view.series.map(column => ({
     name: (table.columns[column] as { name: string }).name,
-    points: order.map(row => ({
+    points: placed.map((row, index) => ({
       row,
       label: table.rows[row]?.[view.label] as string,
+      at: at(row, index),
       value: numberAt(table, row, column),
     })),
   }));
@@ -163,10 +194,23 @@ export const chartOf = (table: DataTable, view: Of<'chart'>): ChartModel => {
   const min = Math.min(0, ...values);
   const top = niceTop(Math.max(0, ...values));
   const max = min < 0 ? Math.max(top, 0) : top;
-  const ticks = [min, min + (max - min) / 2, max];
-  return { shape, series, min, max, ticks, unit: view.unit };
+  const middle = min + (max - min) / 2;
+  const ticks = [min, middle, max].map(value => ({ value, text: tickText(value) }));
+  const firstRow = placed[0];
+  const lastRow = placed.at(-1);
+  return {
+    shape,
+    series,
+    min,
+    max,
+    ticks,
+    unit: view.unit,
+    left: rows.length - placed.length,
+    first: firstRow === undefined ? '' : (table.rows[firstRow]?.[view.label] as string),
+    last: lastRow === undefined ? '' : (table.rows[lastRow]?.[view.label] as string),
+  };
 };
 
 /** A value with its unit, as every label of a chart says it: `9.4 ms`, `3`. */
 export const withUnit = (value: number, unit: string): string =>
-  unit === '' ? String(value) : `${String(value)} ${unit}`;
+  unit === '' ? tickText(value) : `${tickText(value)} ${unit}`;

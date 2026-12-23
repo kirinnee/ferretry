@@ -78,3 +78,53 @@ describe('Back and Forward on the same mount (Work E16 fix 1)', () => {
     expect(root.querySelector('[data-tab="decisions"]')?.getAttribute('aria-selected')).toBe('true');
   });
 });
+
+describe('the history of the pages (topic pages, plan 2)', () => {
+  const entries = (): number => globalThis.history.length;
+  const noBack = async (press: () => Promise<void>): Promise<number> => {
+    let backs = 0;
+    const original = globalThis.history.back.bind(globalThis.history);
+    globalThis.history.back = () => {
+      backs += 1;
+    };
+    try {
+      await press();
+    } finally {
+      globalThis.history.back = original;
+    }
+    return backs;
+  };
+
+  it('opening a page from the list adds ONE entry, and "All pages" goes back to it instead of adding another', async () => {
+    goTo('/d/x/topic/A1?tab=pages');
+    const root = await draw('A1');
+    const before = entries();
+    await click(root, '[data-open-page="status"]');
+    expect(here()).toContain('tab=page%3Astatus');
+    expect(entries()).toBe(before + 1);
+    expect(await noBack(() => click(root, { text: 'All pages' }))).toBe(1);
+    expect(entries()).toBe(before + 1);
+  });
+
+  it('moving from one tab to another replaces the entry, the pages included', async () => {
+    goTo('/d/x/topic/A1?tab=page%3Astatus');
+    const root = await draw('A1');
+    const before = entries();
+    await click(root, '[data-tab="log"]');
+    expect(here()).toContain('tab=log');
+    expect(entries()).toBe(before);
+    await click(root, '[data-page-tab="status"]');
+    expect(here()).toContain('tab=page%3Astatus');
+    expect(entries()).toBe(before);
+  });
+
+  it('a page opened straight by a link has no list behind it: "All pages" shows the list in its place', async () => {
+    goTo('/d/x/topic/A1?tab=page%3Astatus');
+    const root = await draw('A1');
+    const before = entries();
+    expect(await noBack(() => click(root, { text: 'All pages' }))).toBe(0);
+    expect(here()).toContain('tab=pages');
+    expect(entries()).toBe(before);
+    expect(root.querySelector('[data-page-list]')).not.toBeNull();
+  });
+});

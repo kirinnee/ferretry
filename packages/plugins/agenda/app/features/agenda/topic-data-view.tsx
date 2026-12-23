@@ -111,8 +111,8 @@ function Board({ table, view }: { readonly table: DataTable; readonly view: Extr
             <div className="fy-data__card" key={card.row}>
               <Cell text={card.title} />
               {card.lines.map(line => (
-                <small key={line}>
-                  <Cell text={line} />
+                <small key={line.column}>
+                  <Cell text={line.text} />
                 </small>
               ))}
             </div>
@@ -273,6 +273,11 @@ export function TopicDataView({
     return (
       <p className="fy-data__note" data-view-missing={view} role="status">
         {view === '' ? 'A :::view line needs the id of a view.' : `There is no view called "${view}" in this topic.`}
+        {found.broken.map(page => (
+          <span
+            key={page.title}
+          >{` The page "${page.title}" cannot be read as data, so the view may be in it: ${page.sentence}`}</span>
+        ))}
       </p>
     );
   if (found.kind === 'ambiguous')

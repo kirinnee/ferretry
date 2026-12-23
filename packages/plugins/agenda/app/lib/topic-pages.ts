@@ -51,7 +51,9 @@ export type PagePiece =
   | { readonly kind: 'view'; readonly id: string; readonly line: number };
 
 const DIRECTIVE = /^:::view(?:[ \t]+(\S+(?:[ \t]+\S+)*))?[ \t]*$/u;
-const FENCE = /^ {0,3}(`{3,}|~{3,})/u;
+/** A line that opens a code block: three or more ` or ~, after an optional list marker. A ` fence has no ` in its info string (so ```npm test``` on one line opens nothing). */
+const OPEN_FENCE = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(`{3,}|~{3,})([^\n]*)$/u;
+const CLOSE_FENCE = /^[ \t]*(`{3,}|~{3,})[ \t]*$/u;
 
 /**
  * Cuts a page's text at its `:::view <id>` lines. A directive is a line of its own and never inside a code block (a fenced block is
@@ -69,18 +71,18 @@ export const splitViews = (text: string): readonly PagePiece[] => {
     pending = [];
   };
   lines.forEach((line, index) => {
-    const opening = FENCE.exec(line);
-    if (fence === undefined && opening !== null)
-      fence = { char: (opening[1] as string)[0] as string, size: (opening[1] as string).length };
-    else if (
-      fence !== undefined &&
-      opening !== null &&
-      (opening[1] as string)[0] === fence.char &&
-      (opening[1] as string).length >= fence.size &&
-      line.trim() === (opening[1] as string)
-    )
-      fence = undefined;
-    const directive = fence === undefined && opening === null ? DIRECTIVE.exec(line) : null;
+    let directive: RegExpExecArray | null = null;
+    if (fence === undefined) {
+      const opening = OPEN_FENCE.exec(line);
+      const marks = opening?.[1] ?? '';
+      if (opening !== null && !(marks.startsWith('`') && (opening[2] ?? '').includes('`')))
+        fence = { char: marks.charAt(0), size: marks.length };
+      else directive = DIRECTIVE.exec(line);
+    } else {
+      const closing = CLOSE_FENCE.exec(line);
+      const marks = closing?.[1] ?? '';
+      if (closing !== null && marks.charAt(0) === fence.char && marks.length >= fence.size) fence = undefined;
+    }
     if (directive === null) {
       if (pending.length === 0) pendingFrom = index + 1;
       pending.push(line);
@@ -118,20 +120,24 @@ export type ViewFound =
       readonly read: Extract<DataPageRead, { ok: true }>;
       readonly index: number;
     }
-  | { readonly kind: 'unknown' }
+  | { readonly kind: 'unknown'; readonly broken: readonly { readonly title: string; readonly sentence: string }[] }
   | { readonly kind: 'ambiguous'; readonly pages: readonly string[] };
 
-/** The data page that declares view `id` in this topic. Two pages that declare it make it ambiguous: nothing is guessed. A page that cannot be read declares nothing. */
+/** The data page that declares view `id` in this topic. Two pages that declare it make it ambiguous: nothing is guessed. A page that cannot be read declares nothing, and is named when the view is not found (it may be the one that holds it). */
 export const findView = (tabs: readonly PageTab[], id: string): ViewFound => {
   const holders: Extract<ViewFound, { kind: 'found' }>[] = [];
+  const broken: { title: string; sentence: string }[] = [];
   for (const tab of tabs) {
     if (!isDataTab(tab)) continue;
     const read = readDataPage(tab.body);
-    if (!read.ok) continue;
+    if (!read.ok) {
+      broken.push({ title: tab.title, sentence: read.sentence });
+      continue;
+    }
     const index = read.views.findIndex(view => view.id === id);
     if (index !== -1) holders.push({ kind: 'found', tab, read, index });
   }
-  if (holders.length === 0) return { kind: 'unknown' };
+  if (holders.length === 0) return { kind: 'unknown', broken };
   if (holders.length > 1) return { kind: 'ambiguous', pages: holders.map(holder => holder.tab.title) };
   return holders[0] as Extract<ViewFound, { kind: 'found' }>;
 };

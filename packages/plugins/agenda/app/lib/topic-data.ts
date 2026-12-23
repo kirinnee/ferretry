@@ -19,11 +19,11 @@ export const DATA_TAB_TYPE = 'data';
 
 export const DATA_LIMITS = { bytes: 102_400, rows: 500, columns: 20, views: 8 } as const;
 
-type CellKind = 'text' | 'number' | 'date';
+type CellKind = 'text' | 'number' | 'date' | 'empty';
 
 export interface DataColumn {
   readonly name: string;
-  /** `number` or `date` only when EVERY filled cell of the column is one (an empty cell is no value, not a text). */
+  /** `number` or `date` only when EVERY filled cell of the column is one (an empty cell is no value, not a text). `empty`: no cell is filled yet (a plan nobody has finished): it may be drawn as a date or a number column. */
   readonly kind: CellKind;
 }
 
@@ -111,7 +111,7 @@ const SEPARATOR_CELL = /^:?-+:?$/u;
 
 const kindOf = (cells: readonly string[]): CellKind => {
   const filled = cells.filter(cell => cell !== '');
-  if (filled.length === 0) return 'text';
+  if (filled.length === 0) return 'empty';
   if (filled.every(isNumber)) return 'number';
   if (filled.every(isDate)) return 'date';
   return 'text';
@@ -179,6 +179,8 @@ const VIEW_SETTINGS: Readonly<Record<ViewKind, readonly string[]>> = {
   timeline: ['id', 'as', 'title', 'from', 'to', 'label'],
   chart: ['id', 'as', 'title', 'label', 'columns', 'unit'],
 };
+/** The longest line of a views block: a view is a few short words, and a long line is not read. */
+const MAX_VIEWS_LINE = 1000;
 const ALL_SETTINGS = ['id', 'as', 'title', 'by', 'from', 'to', 'label', 'columns', 'unit'] as const;
 type Setting = (typeof ALL_SETTINGS)[number];
 const isSetting = (word: string): word is Setting => (ALL_SETTINGS as readonly string[]).includes(word);
@@ -204,7 +206,7 @@ const splitTop = (text: string, separator: string): string[] => {
     if (quote !== '') {
       if (char === quote) quote = '';
       current += char;
-    } else if (char === '"' || char === "'") {
+    } else if ((char === '"' || char === "'") && current.trim() === '') {
       quote = char;
       current += char;
     } else if (char === '[' || char === '{') {
@@ -230,10 +232,11 @@ const scalar = (raw: string, line: number): string => {
     const inner = text.slice(1, -1);
     return first === '"' ? inner.replace(/\\(["\\])/gu, '$1') : inner.replace(/''/gu, "'");
   }
-  if (/^[&*!|>%@`]/u.test(text))
-    return bad(line, `"${text.slice(0, 20)}" is YAML this page does not read; write plain words.`);
-  // A comment after a plain word.
-  return text.replace(/\s+#.*$/u, '').trim();
+  if (/^[&*!|>@`]/u.test(text))
+    return bad(line, `"${text.slice(0, 20)}" is YAML this page does not read; write plain words, or put it in quotes.`);
+  // A comment after a plain word: found by a scan, never by a pattern that backtracks.
+  const hash = text.search(/\s#/u);
+  return (hash === -1 ? text : text.slice(0, hash)).trim();
 };
 
 const listOf = (raw: string, line: number): readonly string[] => {
@@ -291,9 +294,15 @@ const readViewsBlock = (lines: readonly string[], firstLine: number): readonly R
   const eat = (text: string, line: number): void => {
     const body = text.trim();
     if (body === '' || body.startsWith('#')) return;
+    if (text.length > MAX_VIEWS_LINE) bad(line, `this line is longer than ${String(MAX_VIEWS_LINE)} characters.`);
     if (text.includes('\t')) bad(line, 'use spaces, not tabs.');
     const indent = text.length - text.trimStart().length;
-    const dash = /^-(?:\s+(.*))?$/u.exec(body);
+    const dash =
+      body === '-'
+        ? ['-', '']
+        : body.startsWith('-') && /^\s/u.test(body.charAt(1))
+          ? ['-', body.slice(1).trim()]
+          : null;
     if (dash !== null && (dashIndent === -1 || indent <= dashIndent)) {
       if (dashIndent !== -1 && indent !== dashIndent) bad(line, 'every view starts with a dash in the same place.');
       dashIndent = indent;
@@ -365,7 +374,7 @@ const resolveViews = (raws: readonly RawView[], table: DataTable): readonly View
       const found = raw.values.get(key);
       if (found === undefined) return undefined;
       const wanted = typeof found.value === 'string' ? [found.value] : found.value;
-      return wanted.map(name => {
+      const columns = wanted.map(name => {
         const at = names.findIndex(each => each.toLowerCase() === name.toLowerCase());
         return at === -1
           ? bad(
@@ -374,6 +383,8 @@ const resolveViews = (raws: readonly RawView[], table: DataTable): readonly View
             )
           : at;
       });
+      // a column named twice is drawn once
+      return [...new Set(columns)];
     };
     const id = text('id');
     if (id === undefined || id === '')
@@ -427,7 +438,7 @@ const resolveViews = (raws: readonly RawView[], table: DataTable): readonly View
           ['to', to],
         ] as const) {
           const kind = at === undefined ? 'date' : (table.columns[at] as DataColumn).kind;
-          if (kind !== 'date')
+          if (kind !== 'date' && kind !== 'empty')
             return bad(
               raw.values.get(key)?.line ?? raw.line,
               `"${(table.columns[at as number] as DataColumn).name}" is not a column of dates (write them 2026-12-31).`,
@@ -439,14 +450,16 @@ const resolveViews = (raws: readonly RawView[], table: DataTable): readonly View
         const label = column('label', 0) as number;
         const listed =
           columnList('columns') ??
-          table.columns.flatMap((each, at) => (each.kind === 'number' && at !== label ? [at] : []));
+          table.columns.flatMap((each, at) =>
+            at !== label && (each.kind === 'number' || (table.rows.length === 0 && each.kind === 'empty')) ? [at] : [],
+          );
         const line = raw.values.get('columns')?.line ?? raw.line;
         if (listed.length === 0)
           return bad(line, `the chart "${id}" has no column of numbers to draw (name them:  columns: [A, B]).`);
         if (listed.length > MAX_SERIES)
           return bad(line, `a chart draws at most ${String(MAX_SERIES)} columns of numbers.`);
         for (const at of listed)
-          if ((table.columns[at] as DataColumn).kind !== 'number')
+          if ((table.columns[at] as DataColumn).kind !== 'number' && (table.columns[at] as DataColumn).kind !== 'empty')
             return bad(
               line,
               `"${(table.columns[at] as DataColumn).name}" is not a column of numbers, so a chart cannot draw it.`,

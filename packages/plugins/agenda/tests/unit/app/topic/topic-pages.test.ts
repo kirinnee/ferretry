@@ -75,3 +75,28 @@ describe('which page holds a view', () => {
     expect(found).toEqual({ kind: 'ambiguous', pages: ['A', 'B'] });
   });
 });
+
+describe('the fences that must not swallow a view (read 1)', () => {
+  const views = (text: string) => splitViews(text).filter(piece => piece.kind === 'view');
+  it('a code block opened on a list line does not hide the views after it', () => {
+    expect(views('- ```sh\n  npm test\n  ```\n:::view a')).toEqual([{ kind: 'view', id: 'a', line: 4 }]);
+    expect(views('1. ~~~\n   x\n   ~~~\n:::view a')).toHaveLength(1);
+  });
+  it('a one-line ```npm test``` opens nothing', () => {
+    expect(views('see ```npm test```\n:::view a')).toHaveLength(1);
+    expect(views('```npm test```\n:::view a')).toHaveLength(1);
+  });
+  it('a real block still hides its lines, and a longer fence needs a longer close', () => {
+    expect(views('```\n:::view a\n```')).toHaveLength(0);
+    expect(views('````\n```\n:::view a\n````\n:::view b')).toEqual([{ kind: 'view', id: 'b', line: 5 }]);
+  });
+});
+
+describe('a view that is not found because its page is broken (read 1, must-fix 8)', () => {
+  it('names the page that cannot be read, with its sentence, instead of saying only that nothing exists', () => {
+    const found = findView([tab('cost', 'a | b\n--- |\n', 'data'), tab('fine', 'words')], 'cost');
+    expect(found.kind).toBe('unknown');
+    expect(found.kind === 'unknown' && found.broken.map(page => page.title)).toEqual(['COST']);
+    expect(found.kind === 'unknown' && found.broken[0]?.sentence).toContain('Line 2');
+  });
+});
