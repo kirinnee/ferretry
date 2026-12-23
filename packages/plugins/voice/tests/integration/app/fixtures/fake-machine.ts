@@ -27,6 +27,8 @@ export interface FakeLog {
   hearStarts: number;
 }
 
+const RAW = 'Google\'s speech engine could not start on ubuntu (Failed to open library "/home/erng/.ferretry/state/voice/models/parakeet-tdt-0.6b-v3/libmediapipe": libEGL.so.1: cannot open shared object file: No such file or directory). The fast native engine runs on up to 4 threads.';
+const NOTICE = "Speaker recognition uses TitaNet-small by NVIDIA (NeMo), licensed under the NeMo Toolkit licence (Apache-2.0, https://github.com/NVIDIA/NeMo/blob/main/LICENSE) and under CC-BY-4.0 (https://creativecommons.org/licenses/by/4.0/), as the ONNX export published by the sherpa-onnx project (https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models); converted from NeMo to ONNX by that project. Weights: https://huggingface.co/csukuangfj/speaker-embedding-models (nemo_en_titanet_small.onnx). Model page: https://catalog.ngc.nvidia.com/orgs/nvidia/teams/nemo/models/titanet_small. Not endorsed by NVIDIA.";
 const ENGINE_BYTES = 698_905_830;
 const REPLY_BYTES = 164_022_376;
 
@@ -68,6 +70,39 @@ export function machine(params: URLSearchParams) {
         }
       : {}),
     ...(engine === 'ready' ? { selfTest: { loadMs: 1865, decodeMs: 650, memoryMb: 819 } } : {}),
+    ...(params.get('runtime') === 'quiet' && engine === 'ready'
+      ? {
+          runtime: {
+            kind: 'native',
+            threads: 4,
+            sentence: 'Speech works on ubuntu, with the fast engine.',
+            detail: RAW,
+          },
+        }
+      : {}),
+    ...(params.get('strand') === '1' && engine === 'failed'
+      ? {
+          failure: {
+            code: 'load_failed',
+            sentence: 'Speech could not start on ubuntu. Try again to fetch the built-in engine.',
+            detail: RAW,
+          },
+        }
+      : {}),
+    ...(params.get('speaker') === '1'
+      ? { speaker: { label: 'TitaNet-small', sizeBytes: 40_000_000, notice: NOTICE } }
+      : {}),
+    ...(params.get('choice') === '1'
+      ? {
+          choice: {
+            selected: 'google',
+            options: [
+              { id: 'google', label: 'Google', description: 'The larger model, 615 MB to download: the most accurate.', measured: '12.6% word errors on technical speech, measured on the build machine.', credit: "Parakeet TDT 0.6B v3 by NVIDIA (CC-BY-4.0), in the form Google AI Edge publishes for Google's speech engine.", sizeBytes: 614_588_752 },
+              { id: 'google-small', label: 'Google, small', description: 'Smaller download (116 MB) and less memory, but a bit less accurate.', measured: 'Its transcriber alone measured about 440 MiB of memory, voice detection not counted. 27.9% word errors on technical speech, against 12.6% for the larger model; measured on the build machine.', credit: 'Parakeet TDT-CTC 110M by NVIDIA (CC-BY-4.0), converted to the LiteRT-LM format (int8, encoder output padded) by an unofficial build: not from Google or NVIDIA, and not endorsed by either.', sizeBytes: 116_006_768 },
+            ],
+          },
+        }
+      : {}),
   });
   const replyView = () => ({
     state: reply,

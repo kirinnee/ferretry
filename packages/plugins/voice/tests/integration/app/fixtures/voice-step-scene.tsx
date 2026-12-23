@@ -52,6 +52,12 @@ import { DEFAULT_STT_SETTINGS, type SttSettings, type SttSettingsPatch } from '.
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
+{
+  const [palette, mode] = (params.get('theme') ?? 'studio-light').split('-');
+  document.documentElement.dataset.style = params.get('style') ?? 'studio';
+  document.documentElement.dataset.palette = palette;
+  document.documentElement.dataset.mode = mode;
+}
 const view = params.get('view') ?? 'voice';
 const saved = params.get('saved') ?? 'none';
 let refuse = params.get('save') === 'fail';
