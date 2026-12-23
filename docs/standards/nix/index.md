@@ -336,16 +336,39 @@ path.
 
 **Purpose**: load the default dev shell automatically and reload it when the nix files change.
 
+**Purpose**: load the default dev shell automatically and reload it when its input files change.
+
 ```bash
-watch_file "./nix/bun.nix" "./nix/env.nix" "./nix/ferretry.nix" "./nix/fmt.nix" "./nix/git-hooks.nix" "./nix/git-hooks/install.sh" "./nix/packages.nix" "./nix/shells.nix" "./nix/pre-commit.nix" "./flake.nix"
-use flake
+if devshell_files="$(./scripts/local/devshell-source.sh --list)" && devshell_src="$(./scripts/local/devshell-source.sh)"; then
+  watch_file ${devshell_files}
+  use flake "path:${devshell_src}"
+else
+  log_error "devshell-source.sh failed: using plain 'use flake', which copies this whole checkout into /nix/store"
+  watch_file flake.nix flake.lock nix/*.nix nix/git-hooks/*
+  use flake
+fi
 ```
 
-1. `watch_file` — every nix module plus `flake.nix`, so editing any of them triggers a reload.
-   `nix/git-hooks/install.sh` is listed too: it reaches the store through the flake, so an edit
-   is invisible to the running shell until a reload copies it there.
-2. `use flake` — loads the default shell.
-3. Optional `PATH_add` — for repo-local paths only (see below).
+1. **Why not plain `use flake`**: nix-direnv runs `nix flake archive` on the checkout to root it, so every
+   new worktree copied the whole repository (about 170 MB) into `/nix/store`, rooted by that worktree's
+   `.direnv/flake-inputs`, and nothing collected it (954 copies on one machine, 3,357 on a test server).
+   The shell derivation does not contain the repository, so it is built from a small folder instead.
+2. `scripts/local/devshell-source.sh` is the **one owner of the input list** (`flake.nix`, `flake.lock`
+   and the tracked files under `nix/`; `--list` prints it). It copies those files from the working tree
+   (a dirty edit counts) into `~/.cache/ferretry/devshell-src/<hash of their content and exec bits>/`
+   and prints that path. A changed input names a **new** folder, hence a new profile and a new shell; an
+   unchanged input in another checkout finds the same folder and adds **nothing** to `/nix/store`.
+   A folder is written beside its place and renamed into it, and an existing one is compared with the
+   working tree before every use, so a half-written or edited folder is never used. Folders unused for
+   7 days go by themselves, but the newest 20 and every folder a live worktree points to
+   (`.direnv/devshell-source`) always stay; removing one is harmless, the next load writes it again.
+3. `watch_file` — the same list, so editing any input (`install.sh` included: it reaches the store
+   through the flake) re-runs this file and picks the new folder.
+4. **Completeness is a gate, not a promise**: `a-devshell-inputs` (`scripts/validate/devshell-inputs.sh`)
+   evaluates the shell from the small folder and from the whole repository and fails unless the
+   derivation is the same, so a nix file that starts reading anything outside the list is red.
+5. If the script fails, the `else` branch is plain `use flake` (with the reason said) — never no shell.
+6. Optional `PATH_add` — for repo-local paths only (see below).
 
 **PATH_add rules**: you may add `PATH_add` entries for paths whose existence is **declared by
 a file checked into the repository**. The path need not be inside the repo, but the reason it
