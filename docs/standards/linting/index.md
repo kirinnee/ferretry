@@ -293,7 +293,7 @@ public by accident. It runs in four places, because a commit made by plumbing (`
 1. **pre-commit** (`a-no-home-content`): the staged change.
 2. **pre-push** (`a-no-home-content-push`): every commit about to leave, each commit's own added lines, so a line added and
    taken out again is still found. A merge counts only lines no parent has.
-3. **`server-commit.sh`**: before anything leaves the computer. It runs where the files are; a test server has none.
+3. **`server-commit.sh`**: before anything leaves the computer. It runs where the files are; a test server has none. It runs a COPY of the checker kept beside it (`no-home-content.ts` in the heavy folder; its first line names the repo sha it comes from) over the carrier commit and every unpushed commit; a missing, unreadable or broken copy refuses, never skips. `FY_HOME_CONTENT_OK` is not honoured there.
 4. **The round tool** (`speed/rounds/README.md` step 4): before a `tmp/` or `train/` branch is pushed.
 
 - **Files looked at** (at run time, missing ones skipped): `~/.claude/CLAUDE.md`, `~/.claude/settings*.json`,
