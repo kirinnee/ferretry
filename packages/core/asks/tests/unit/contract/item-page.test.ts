@@ -163,6 +163,8 @@ describe('an item projects to the plain version of the build before it', () => {
       const frozen = FrozenAgendaBodySchema.safeParse(body);
       if (!frozen.success)
         throw new Error(`seed ${seed}: the old build would refuse it: ${JSON.stringify(frozen.error.issues[0])}`);
+      // the old build gives back EXACTLY the plain version it was handed: same words, same options, same keys
+      expect(frozen.data).toEqual(JSON.parse(JSON.stringify(body)));
       expect(projection.context.length).toBeLessThanOrEqual(64_000);
       // every nested form field is optional to him, written out, because the old build reads a missing key as required
       for (const round of projection.rounds)
@@ -394,9 +396,21 @@ describe('ticks across a rewrite: a tick never moves and is never lost without a
     expect(merged.problems).toEqual([]);
     expect(merged.hadTicked).toEqual([]);
   });
-  test('none for a new round, or for a first write', () => {
-    expect(merge(was, 3).ticks).toEqual({ round: 3, done: {} });
+  test('a new round carries a tick for the same id and words; every other tick is named', () => {
+    const carried = merge(was, 3);
+    expect(carried.ticks).toEqual({ round: 3, at: AT, done: { a: AT } } as never);
+    expect(carried.problems).toEqual([]);
+    expect(carried.hadTicked).toEqual([]);
+    const reworded = merge([{ id: 'a', text: 'Reboot the laptop' }, was[1] as never], 3);
+    expect(reworded.problems).toEqual([]);
+    expect(reworded.ticks.done).toEqual({});
+    expect(reworded.hadTicked).toEqual(['Restart the laptop']);
     expect(mergeTicks(undefined, undefined, 1, was).ticks).toEqual({ round: 1, done: {} });
+  });
+  test('a ticked step whose detail changed keeps its tick and is named', () => {
+    const merged = merge([{ id: 'a', text: 'Restart the laptop', detail: 'hold the key' }, was[1] as never]);
+    expect(merged.ticks.done).toEqual({ a: AT } as never);
+    expect(merged.detailChanged).toEqual(['Restart the laptop']);
   });
   test('the words of a step under another id are refused, both ids named (renumbering)', () => {
     const merged = merge([
