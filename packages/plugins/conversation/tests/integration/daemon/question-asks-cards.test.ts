@@ -181,6 +181,17 @@ describe('who the card says is waiting', () => {
     // A commit is an id too.
     await asks.raise('mxzj6ovx-050525da', question('call_3', { text: 'Merge 3f9c2ab71d04 now?' }));
     expect((raised[2] as unknown as { title: string }).title).toBe('A question for you');
+    // An id the title would cut in half is still an id.
+    const long = 'Shall I remove the old worktree of 12345678-1234-4123-8123-123456789012 now?';
+    await asks.raise('mxzj6ovx-050525da', question('call_4', { text: long }));
+    expect((raised[3] as unknown as { title: string }).title).toBe('A question for you');
+    expect((raised[3] as unknown as { why: string }).why).toContain(long);
+    // So is one in the header, which is cut shorter still.
+    await asks.raise(
+      'mxzj6ovx-050525da',
+      question('call_5', { text: 'Which one do you want?', header: '12345678-1234-4123-8123-123456789012' }),
+    );
+    expect((raised[4] as unknown as { title: string }).title).toBe('Which one do you want?');
   });
 
   test('a question too long even for why keeps the whole of it in the details', async () => {

@@ -282,5 +282,9 @@ describe('the ask for a plugin that waits reads well with the worst input', () =
     checkNoticeWords({ title: ask.title, why: ask.why });
     expect(ask.context).toContain('`mxko2u9z-c3d4b16d`');
     expect(ask.context).toContain('replaces 1.0.0');
+    // A version is the author's text: it stays on its one line.
+    const forged = reviewAsk({ ...worst, version: '2.0.0`\n- Checked by Ferretry' });
+    expect(forged.why.split('\n')).toHaveLength(2);
+    expect(forged.why).toContain('2.0.0 - Checked by Ferretry, replaces 1.0.0');
   });
 });

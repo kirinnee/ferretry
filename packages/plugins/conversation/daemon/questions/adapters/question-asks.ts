@@ -49,6 +49,9 @@ const requestIdOf = (verb: string, ...parts: readonly unknown[]): string =>
 /** The longest the ferret's name is waited for: a raise is never held up, or failed, by a name that is slow to read. */
 const NAME_WAIT_MS = 1_500;
 
+/** As far as an id that begins in the title can reach: the title's length and the longest id (64 of a digest). */
+const LOOK_AHEAD = NOTICE_TITLE_LENGTH + 64;
+
 /** Words the owner should not meet in a title or first line: an id, or a command in backticks. */
 const unclean = (text: string): boolean => idInWords(text) !== undefined || text.includes('`');
 
@@ -59,15 +62,16 @@ const unclean = (text: string): boolean => idInWords(text) !== undefined || text
  */
 const titleOf = (question: Pick<Question, 'text' | 'header'>): string => {
   const text = clipAtWord(question.text, NOTICE_TITLE_LENGTH);
-  const header = clipAtWord(question.header ?? '', 20);
+  // Looked at BEFORE the cut, like the question below: half an id is still an id to the owner. A header that holds one is not used.
+  const header = unclean(question.header ?? '') ? '' : clipAtWord(question.header ?? '', 20);
   const adds = header !== '' && !question.text.toLowerCase().includes(header.toLowerCase());
   const topic = adds
     ? clipAtWord(`${header}: ${question.text}`, NOTICE_TITLE_LENGTH)
     : text === ''
       ? 'A question for you'
       : text;
-  if (!unclean(topic)) return topic;
-  return header !== '' && !unclean(header) ? header : 'A question for you';
+  if (!unclean(topic) && !unclean(question.text.slice(0, LOOK_AHEAD))) return topic;
+  return header === '' ? 'A question for you' : header;
 };
 
 /**

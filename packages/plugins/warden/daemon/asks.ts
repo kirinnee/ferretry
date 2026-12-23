@@ -420,6 +420,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
       raiseOrUpdate: async (ref: string, request: MachineRaise, members: readonly string[] = []) => {
         const key = RaiseKeySchema.parse(ref);
         const before = await listed.read(ref);
+        // NOT migrated, on purpose: the per-ferret dismissals of the old build. The worst case is ONE quiet notice, once, after the update.
         // A member is news only when its ferret was not listed before in ANY spelling: a bare id (an older build) turning into
         // `id#episode` is the same matter, and so is the other way round; a NEW episode of the same ferret is news.
         const ferretOf = (member: string): string => member.split('#')[0] ?? member;
