@@ -503,7 +503,9 @@ const ferretsManifest = manifestOf('ferrets', {
     ],
   },
 });
-const agendaManifest = stub('agenda', [{ id: 'agenda', path: 'agenda', label: 'Agenda', icon: 'inbox', order: 1 }]);
+const agendaManifest = stub('agenda', [
+  { id: 'agenda', path: 'agenda', label: 'Agenda', icon: 'clipboard-list', order: 1 },
+]);
 const boardManifest = stub('board', [
   { id: 'board', path: 'board/:project?', label: 'Board', icon: 'columns', order: 2 },
 ]);
