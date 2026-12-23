@@ -142,8 +142,9 @@ describe('usage#0 pages keep today’s pace while a ferret runs, the event feed 
       return calls;
     };
     expect(await reads('working', true)).toBeGreaterThanOrEqual(2);
-    // The first read and the one the event asked for (2.5 s later); then the minute.
-    expect(await reads('stopped', true)).toBe(2);
+    // The first read, the one the event asked for (2.5 s later) and, because that one found nothing new, the confirm read 3 s after it
+    // (the daemon may not have re-read the file yet); then the minute.
+    expect(await reads('stopped', true)).toBe(3);
   });
 
   it('the Info card on an OLDER daemon (the feed is live, no event ever comes): never slower than today, so an idle card still reads every 10 s', async () => {
