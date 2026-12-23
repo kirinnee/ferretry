@@ -28,6 +28,7 @@ const binary = process.env.CODEX_SIT_BINARY;
 const REPO = resolve(import.meta.dir, '../../../../..');
 
 const STYLE = 'PERSON-RULE Always answer in rhymes.';
+const EDITED = 'PERSON-RULE Edited style words.';
 const CODEX_ONLY = 'PERSON-RULE Codex only words.';
 const CLAUDE_ONLY = 'PERSON-RULE Claude only words.';
 const LAST = 'PERSON-RULE Never skip the tests. END-OF-RULES';
@@ -261,22 +262,19 @@ test.skipIf(binary === undefined || !existsSync(binary ?? ''))(
       for (const section of FERRET_SECTIONS('fy'))
         if (NOT_SAID_AT_LAUNCH.includes(section.id)) expect(count(first, section.text), section.id).toBe(0);
       expect(count(first, AGENDA_INSTRUCTION('fy'))).toBe(0);
-      // No rule text stands in a command line: rules reach Codex by AGENTS.md only.
-      const argv = existsSync(ARGV) ? readFileSync(ARGV, 'utf8') : '';
-      expect(argv.length, 'the shim saw the launches').toBeGreaterThan(0);
-      for (const words of [...own, STYLE, LAST, AGENDA_INSTRUCTION('fy')])
-        expect(argv, words.slice(0, 40)).not.toContain(words.slice(0, 48));
-      // No other text of ours either: a long argument is a text, and no launch has one. The folder trust alone may be long.
-      const texts = (): string[] =>
-        readFileSync(ARGV, 'utf8')
-          .split('\0')
-          .filter(arg => arg.length > 400 && !isFolderTrust(arg, PROJ))
-          .map(arg => arg.slice(0, 60));
-      expect(
-        argv.split('\0').some(arg => arg.length > 400 && isFolderTrust(arg, PROJ)),
-        'the deep work folder makes the folder trust long',
-      ).toBe(true);
-      expect(texts(), 'a text stands in the command line of the start').toEqual([]);
+      // No rule text stands in a command line: rules reach Codex by AGENTS.md only. No other text of ours either: a long argument is
+      // a text, and only the folder trust may be long.
+      const noTextInArgv = (label: string): readonly string[] => {
+        const log = readFileSync(ARGV, 'utf8');
+        for (const words of [...own, STYLE, EDITED, CODEX_ONLY, LAST, AGENDA_INSTRUCTION('fy')])
+          expect(log, `${label}: ${words.slice(0, 40)}`).not.toContain(words.slice(0, 48));
+        const long = log.split('\0').filter(arg => arg.length > 400);
+        const texts = long.filter(arg => !isFolderTrust(arg, PROJ)).map(arg => arg.slice(0, 60));
+        expect(texts, `a text stands in the command line of ${label}`).toEqual([]);
+        expect(long.length, 'the deep work folder makes the folder trust long').toBeGreaterThan(0);
+        return log.split('\0');
+      };
+      noTextInArgv('the start');
       console.log(`own rules: ${String(own.length)} sections in the first request, once each`);
       // The ferret's own `fy` runs, though the person's interactive file puts another one first (the PATH pin): the answer to the
       // command the model asked for comes back in the second request.
@@ -302,7 +300,7 @@ test.skipIf(binary === undefined || !existsSync(binary ?? ''))(
       check(requests.slice(before).join('\n'), 'resume');
 
       // 3. A Restart CLI after an edit: the edited words arrive, the old ones are gone.
-      await writeConfig('instructions/person-style.yaml', 'text: "PERSON-RULE Edited style words."\n');
+      await writeConfig('instructions/person-style.yaml', `text: ${JSON.stringify(EDITED)}\n`);
       await sleep(2000);
       const restarted = await api('POST', '/v1/restarts', { scope: 'ids', ids: [ferret], when: 'now' });
       expect(restarted.status, restarted.text).toBe(200);
@@ -319,7 +317,9 @@ test.skipIf(binary === undefined || !existsSync(binary ?? ''))(
       expect(home).not.toContain(STYLE);
       // The replayed history holds the first copy of the person's last word and the new file the second: at least the new one is there.
       expect(count(last, LAST)).toBeGreaterThanOrEqual(1);
-      expect(texts(), 'a text stands in the command line of the resume or the restart').toEqual([]);
+      // The log grows with every launch: a start, a resume and a restart are in it now, and the last two resume the conversation.
+      const resumes = noTextInArgv('the resume or the restart').filter(arg => arg === 'resume').length;
+      expect(resumes, 'the resume and the restart are in the log').toBeGreaterThanOrEqual(2);
       console.log(`restart: edited words present, old words gone, ${String(requests.length)} requests in all`);
     } finally {
       try {
