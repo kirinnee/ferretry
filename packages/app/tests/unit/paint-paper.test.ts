@@ -94,12 +94,11 @@ describe('Paint, the paper', () => {
     const button = rules(/fy-spf__footer\s+\.kt-btn\[data-variant='primary'\]/u)[0] ?? '';
     expect(button).toContain('border-radius: var(--pp-stroke)');
     expect(button).not.toContain('--pp-grain');
-    // the keyboard ring's surface band and the pressed shadow are the button's own box-shadow: the brush shade never overrides them
+    // the ring of a keyboard focus and the pressed shadow are the base button's box-shadow: no first-run rule sets a box-shadow of its own
+    // (the inner shade is one more background layer)
+    const firstRun = css.slice(css.indexOf('PAINT, THE FIRST RUN')).replace(/\/\*[\s\S]*?\*\//gu, '');
+    expect(firstRun).not.toMatch(/box-shadow\s*:/u);
     const flat = css.replace(/\s+/gu, ' ').replace(/\( /gu, '(').replace(/ \)/gu, ')');
-    expect(flat).toMatch(
-      /\.kt-btn\[data-variant='primary'\][^{]*:not\(:focus-visible\):not\(:active\)[^{]*\{ box-shadow: inset/u,
-    );
-    expect(flat).not.toMatch(/\.fy-spf__footer \.kt-btn[^{]*\{[^}]*box-shadow: none/u);
     expect(flat).toMatch(
       /\.kt-btn\[data-variant='primary'\]:not\(:disabled\):not\(\[aria-disabled='true'\]\):not\(\[aria-busy='true'\]\)/u,
     );
