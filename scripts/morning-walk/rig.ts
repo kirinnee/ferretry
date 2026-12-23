@@ -28,6 +28,7 @@ import {
   linkSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   renameSync,
   rmSync,
   unlinkSync,
@@ -1062,6 +1063,50 @@ export async function startRig(options: RigOptions): Promise<Rig> {
   return rig;
 }
 
+/**
+ * ONE small set of contact sheets per run, made here on the server (JPEG, long side 1600, every tile named by its step and width), so a pull
+ * carries a few files instead of every picture (PULL-RULE.md). 390 views: 4 x 2 per sheet; 1280 views: 2 x 2 per sheet.
+ */
+async function makeSheets(rig: Rig): Promise<void> {
+  const files = readdirSync(rig.pictures)
+    .filter(f => f.endsWith('.jpg') && !f.startsWith('sheet-'))
+    .sort();
+  const phone = files.filter(f => /-390-/u.test(f));
+  const desk = files.filter(f => /-1280-/u.test(f));
+  const executablePath =
+    Bun.which('google-chrome') ?? Bun.which('chromium') ?? Bun.which('chromium-browser') ?? undefined;
+  if (executablePath === undefined) return;
+  const browser = await chromium
+    .launch({ executablePath, headless: true, args: ['--no-sandbox'] })
+    .catch(() => undefined);
+  if (browser === undefined) return;
+  const page = await browser.newPage({ viewport: { width: 1600, height: 1600 } });
+  let n = 0;
+  const sheet = async (list: string[], cols: number, rows: number, tileW: number, tag: string): Promise<void> => {
+    for (let i = 0; i < list.length; i += cols * rows) {
+      const group = list.slice(i, i + cols * rows);
+      const tiles = group
+        .map(
+          f =>
+            `<figure style="margin:0;width:${tileW}px"><img src="file://${join(rig.pictures, f)}" style="width:${tileW}px;display:block"><figcaption style="font:12px monospace;color:#000">${f.replace(/^\d+-Walk-/u, '').replace('.jpg', '')}</figcaption></figure>`,
+        )
+        .join('');
+      const html = join(rig.pictures, 'sheet.html');
+      writeFileSync(
+        html,
+        `<body style="margin:0;background:#fff"><div style="display:flex;flex-wrap:wrap;gap:6px;padding:4px;width:1590px">${tiles}</div></body>`,
+      );
+      await page.goto(`file://${html}`);
+      await page.waitForTimeout(400);
+      const out = join(rig.pictures, `sheet-${tag}-${String(++n).padStart(2, '0')}.jpg`);
+      await page.screenshot({ path: out, type: 'jpeg', quality: 72, fullPage: true, clip: undefined });
+    }
+  };
+  await sheet(phone, 4, 2, 388, '390');
+  await sheet(desk, 2, 2, 780, '1280');
+  await browser.close();
+}
+
 /** Runs `main` and ends everything by its own PIDs whatever happens; exit code 1 when any step is BROKEN. */
 export async function runWalk(options: RigOptions, main: (rig: Rig) => Promise<void>): Promise<void> {
   let rig: Rig | undefined;
@@ -1073,6 +1118,7 @@ export async function runWalk(options: RigOptions, main: (rig: Rig) => Promise<v
     process.exitCode = 1;
   } finally {
     if (rig !== undefined) {
+      await makeSheets(rig).catch(e => console.log(`contact sheets: ${String(e).slice(0, 160)}`));
       console.log(rig.report());
       // one short line per note: the server's log tail cuts a long line, and the table row is one long line
       for (const s of rig.results) {
