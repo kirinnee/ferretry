@@ -1400,7 +1400,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
             api.picture(await rig.shot(desk, 'S40-switch-question'));
             api.seen(`the account question as the owner sees it: ${flat(await bodyText(desk)).slice(-700)}`);
             await desk.page
-              .getByRole('button', { name: /^(yes|allow|ok)/iu })
+              .getByRole('button', { name: /^(yes|allow|ok)|yes lets/iu })
               .first()
               .click({ timeout: 8000 })
               .catch(e => rig.log(`yes button: ${String(e).slice(0, 100)}`));
