@@ -586,6 +586,15 @@ if (process.stdin.isTTY) {
   let pasting = false;
   process.stdin.on('data', (chunk: Buffer) => {
     const text = chunk.toString('utf8');
+    // DIAGNOSIS (dominik's order): every chunk the stand-in reads, with its length, whether it holds paste markers and Enter, and the time
+    try {
+      appendFileSync(
+        '/tmp/mw-standin-chunks.log',
+        `${new Date().toISOString()} pid ${String(process.pid)} len ${String(text.length)} paste-start ${String(text.includes('\x1b[200~'))} paste-end ${String(text.includes('\x1b[201~'))} enter ${String(/[\r\n]/u.test(text))} pasting-before ${String(pasting)} typed-before ${String(typed.length)} busy-queue ${String(queued.length)} head ${JSON.stringify(text.slice(0, 50))} tail ${JSON.stringify(text.slice(-30))}\n`,
+      );
+    } catch {
+      // logging must never change what the stand-in does
+    }
     for (let i = 0; i < text.length; i += 1) {
       if (text.startsWith('\x1b[200~', i)) {
         pasting = true;

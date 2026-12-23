@@ -2246,6 +2246,16 @@ async function s27(rig: Rig, w: World): Promise<void> {
         }
         const q = await rig.fy(m, ['queue', lead]);
         api.seen(`fy queue of the lead: ${flat(q.out + q.err).slice(0, 500)}`);
+        const chunkLog = '/tmp/mw-standin-chunks.log';
+        if (existsSync(chunkLog)) {
+          const lines = readFileSync(chunkLog, 'utf8')
+            .split('\n')
+            .filter(l => l !== '');
+          const around = lines.filter(l => l.includes(typedAt.slice(0, 16)) || l.includes('paste-start true'));
+          api.seen(
+            `stand-in chunk log (${String(lines.length)} chunks in all); chunks with a paste or in the minute of the typing: ${around.slice(-24).join(' // ')}`,
+          );
+        } else api.seen('stand-in chunk log: no file (the stand-in did not log)');
       } catch (error) {
         api.seen(`diagnosis failed: ${String(error).slice(0, 160)}`);
       }
