@@ -64,11 +64,16 @@ const wNew = open('wait with the NEW fy', join(cbNew, 'fy'));
 await sleep(5000);
 say(`both waits open; helper ${await stateOf(id)}`);
 // the swap
+if (process.env.UT_RESTARTCMD === '1') {
+  const r = Bun.spawnSync([join(cbNew, 'fy'), 'daemon', 'restart'], { cwd: PROJ, env: clientEnv(), stdout: 'pipe', stderr: 'pipe', timeout: 120_000 });
+  say(`fy daemon restart (NEW fy) -> exit ${r.exitCode}: ${(r.stdout.toString() + r.stderr.toString()).replace(/\s+/g, ' ').slice(0, 300)} at +${Date.now() - t0} ms`);
+} else {
 const stopped = await stopDaemon('SIGTERM');
 say(`swap: old daemon stopped (exited=${stopped.exited}, ${stopped.ms} ms) at +${Date.now() - t0} ms`);
 process.env.UT_CBIN = cbNew;
 const upNew = await startDaemon('ws-new', NEW);
 say(`swap: new daemon ready=${upNew.ready} (${upNew.ms} ms) at +${Date.now() - t0} ms`);
+}
 await Promise.race([Promise.all([wOld, wNew]), sleep(LONGMS + 90_000)]);
 say(`helper after the call: ${await stateOf(id)}`);
 console.log('\nFY WAIT OVER A SWAP RESULT');
