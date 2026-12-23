@@ -54,13 +54,33 @@ export const PackChip = memo(
   (a, b) => stampOf(a.member) === stampOf(b.member),
 );
 
+/** "3.77M" -> "3.8M", "81%" stays: the short words of a narrow card's last line. */
+const roundFigure = (value: string): string => {
+  const match = /^(\d+(?:\.\d+)?)([kMG]?)$/.exec(value);
+  return match === null ? value : `${Math.round(Number(match[1]) * 10) / 10}${match[2]}`;
+};
+
 export const PackCard = memo(
-  function PackCard({ member, here }: { readonly member: Member; readonly here: boolean }) {
+  function PackCard({
+    member,
+    here,
+    narrow,
+  }: {
+    readonly member: Member;
+    readonly here: boolean;
+    /** Drawn under 240 px (a child stepped in below level 1): the last line says "9 turns · 3.8M · 81%". */
+    readonly narrow: boolean;
+  }) {
     const [turns, tokens, context, cost] = factsOf(member).facts;
     const figures = [
       turns?.missing === false ? `${turns.value} ${turns.value === '1' ? 'turn' : 'turns'}` : undefined,
       tokens?.missing === false ? `${tokens.value} tokens` : undefined,
       context?.missing === false ? `${context.value} context` : undefined,
+    ].filter((part): part is string => part !== undefined);
+    const short = [
+      turns?.missing === false ? `${turns.value} ${turns.value === '1' ? 'turn' : 'turns'}` : undefined,
+      tokens?.missing === false ? roundFigure(tokens.value) : undefined,
+      context?.missing === false ? context.value : undefined,
     ].filter((part): part is string => part !== undefined);
     const said = member.last?.text;
     const actions = useActions();
@@ -91,11 +111,18 @@ export const PackCard = memo(
         </div>
         {figures.length === 0 ? null : (
           <div className="fy-tc-l4" data-pack-figures="">
-            {figures.join(' · ')}
+            {narrow ? (
+              <>
+                <span aria-hidden="true">{short.join(' · ')}</span>
+                <span className="fy-tc-sr">{figures.join(' · ')}</span>
+              </>
+            ) : (
+              figures.join(' · ')
+            )}
           </div>
         )}
       </div>
     );
   },
-  (a, b) => a.here === b.here && stampOf(a.member) === stampOf(b.member),
+  (a, b) => a.here === b.here && a.narrow === b.narrow && stampOf(a.member) === stampOf(b.member),
 );

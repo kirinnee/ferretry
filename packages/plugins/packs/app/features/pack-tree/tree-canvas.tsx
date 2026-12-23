@@ -70,6 +70,8 @@ export interface CardInfo {
   readonly chip: boolean;
   /** This node folds a long row of waiting ferrets into one chip ('+6 waiting'): the whole node is the control; a press calls `onToggle`. */
   readonly more: { readonly count: number; readonly word: string; readonly open: boolean } | undefined;
+  /** The card is drawn narrower than 240 px (a child stepped in below level 1): its last line may be the short one. */
+  readonly narrow: boolean;
 }
 
 export function TreeCanvas({
@@ -455,6 +457,7 @@ export function TreeCanvas({
                 needsYou: more === undefined && info.needsYou,
                 isOpen: more === undefined && isOpen,
                 chip: node.chip,
+                narrow: !node.chip && !node.more && node.w < 240,
                 more: more === undefined ? undefined : { count: more.count, word: more.word, open: more.open === true },
               })}
               {by === undefined ? null : <span className="fy-pk-sr">started by {by}</span>}

@@ -325,7 +325,7 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
                               return info.chip ? (
                                 <PackChip member={node.member} />
                               ) : (
-                                <PackCard here={id === tree.here} member={node.member} />
+                                <PackCard here={id === tree.here} narrow={info.narrow} member={node.member} />
                               );
                             }}
                             root={tree.root}
