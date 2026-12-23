@@ -4,7 +4,7 @@
  * opened on a question of Codex's ("Hooks need review") with nobody there to answer it. No login, a loopback model.
  */
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LaunchSpec, Runner, RunSpec } from '@ferretry/core-ferrets/contract';
@@ -74,21 +74,34 @@ responses_websockets_v2 = false
 screen_reader_detection_done = true
 `;
 
-for (const channel of ['typed', 'protocol'] as const)
+/** The daemon's `sh` is its PATH's: dash on Debian and Ubuntu, bash in this repository's shell. The live pane is a script, so both. */
+const LAUNCHES = [
+  { channel: 'typed', shell: '/bin/bash' },
+  { channel: 'protocol', shell: '/bin/bash' },
+  { channel: 'protocol', shell: '/bin/dash' },
+] as const;
+
+for (const { channel, shell } of LAUNCHES.filter(each => existsSync(each.shell)))
   test.skipIf(skipSit)(
-    `a ${channel} start, then its resume, takes its first words with no question of Codex's in the way`,
+    `a ${channel} start under ${shell}, then its resume, takes its first words with no question of Codex's in the way`,
     async () => {
       if (binary === undefined) throw new Error('CODEX_SIT_BINARY must name the pinned release');
       const version = Bun.spawnSync([binary, '--version']).stdout.toString().trim().replace('codex-cli ', '');
       const root = mkdtempSync(join(tmpdir(), 'fy-first-'));
       const home = join(root, 'home');
       const work = join(root, 'work');
-      const socket = `first-${String(process.pid)}-${channel}`;
+      // One tmux server per launch, its socket in the test's own folder: a server still going down never meets the next one.
+      let launches = 0;
       mkdirSync(home, { mode: 0o700 });
       mkdirSync(work);
+      mkdirSync(join(root, 'bin'));
+      symlinkSync(shell, join(root, 'bin', 'sh'));
       const { asked, server } = loopbackModel();
       writeFileSync(join(home, 'config.toml'), config(server.port ?? 0));
-      const tmux = (...args: string[]) => Bun.spawnSync(['tmux', '-L', socket, '-f', '/dev/null', ...args]);
+      // tmux hands a new pane the PATH of the client that asked for it, over any `-e PATH`.
+      const env = { ...process.env, PATH: `${join(root, 'bin')}:${process.env.PATH ?? ''}` };
+      const tmux = (...args: string[]) =>
+        Bun.spawnSync(['tmux', '-S', join(root, `tmux-${String(launches)}`), '-f', '/dev/null', ...args], { env });
       const pane = (): string => tmux('capture-pane', '-p', '-t', 'first').stdout.toString();
 
       const folder = {
@@ -129,6 +142,7 @@ for (const channel of ['typed', 'protocol'] as const)
         channel: async () => channel,
       });
       const open = async (spec: RunSpec) => {
+        launches += 1;
         const made = tmux(
           ...['new-session', '-d', '-s', 'first', '-x', '180', '-y', '50', '-c', work],
           ...['-e', 'FAKE_KEY=x', '-e', 'OTEL_SDK_DISABLED=true', '-e', 'DO_NOT_TRACK=1'],
@@ -169,7 +183,7 @@ for (const channel of ['typed', 'protocol'] as const)
         await takesWords(WORDS);
         const id = conversation();
         if (id === undefined) throw new Error('Codex wrote no rollout for the first turn');
-        tmux('kill-session', '-t', 'first');
+        tmux('kill-server');
         expect((await harness.resume(spec, runner, {} as never, id)).ok).toBe(true);
         await takesWords(`${WORDS}_AGAIN`);
       } finally {

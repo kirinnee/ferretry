@@ -958,7 +958,7 @@ describe('the Codex harness: the channel a launch runs on', () => {
         return;
       }
       const script = scriptOf(run.seen[0]?.spec.command ?? []);
-      const tui = script.split('\n').find(line => line.endsWith(' <&0 &')) ?? '';
+      const tui = script.split('\n').find(line => line.endsWith(' <&3 3<&- &')) ?? '';
       should(tui).not.containEql('--add-dir');
       should(tui).not.containEql('writable_roots');
       should(tui).containEql('-cmodel_catalog_json');
@@ -1025,8 +1025,8 @@ describe('the Codex harness: the channel a launch runs on', () => {
       should(command.slice(3, 5)).eql(['sh', '-c']);
       should(command).have.length(6);
       // The TUI is the typed argv with --remote after the resume pair; every other word is the typed launch's.
-      const tui = (script.split('\n').find(line => line.endsWith(' <&0 &')) ?? '')
-        .slice(0, -7)
+      const tui = (script.split('\n').find(line => line.endsWith(' <&3 3<&- &')) ?? '')
+        .slice(0, -"' <&3 3<&- &".length)
         .split("' '")
         .map(word => word.replace(/^'|'$/gu, '').replaceAll("'\\''", "'"));
       const withoutRemote = tui.filter((word, at) => !(word === '--remote' || tui[at - 1] === '--remote'));
