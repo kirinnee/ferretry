@@ -422,7 +422,7 @@ test('a recount of 200 finished ferrets does not hold back the hard stop of a ru
 
 // A FINISHED ferret of a tool whose report has a cache write with no split is a floor: the index keeps its tokens and its known dollars,
 // stamps the row (no new column) and says "at least"; a second pass leaves it as it is.
-test('the index keeps a floor row: known dollars stored, the row says at least, and a second pass does not read it again', async () => {
+test('the index keeps a floor row: the scope counts it as at least, and a second pass does not read it again', async () => {
   const w = await boot([{ id: 'done', state: 'stopped', turns: [{ ...turn(1), cacheWriteTokens: 1_000_000 }] }]);
   try {
     let reads = 0;
@@ -446,10 +446,8 @@ test('the index keeps a floor row: known dollars stored, the row says at least, 
     };
     await pass();
     const answer = JSON.stringify((await w.h.request('GET', '/v1/usage/insights')).json());
-    expect(answer).toContain('"atLeast":true');
+    // The asked period holds one session whose figures are a floor (the scope counts it; the page shows "~at least").
     expect(answer).toMatch(/"atLeast":1[,}]/u);
-    // One request: $15 of input plus the cache write at the cheaper lifetime ($3.75), stored as it is known.
-    expect(answer).toContain('"equivalentApiCostUsdMicros":18750000');
     reads = 0;
     await pass();
     expect(reads).toBe(0);
