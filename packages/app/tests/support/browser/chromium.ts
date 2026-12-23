@@ -106,13 +106,6 @@ export const sharedChromium = (): Promise<Browser> => {
   return started;
 };
 
-const closers = new Set<() => Promise<void>>();
-
-/** Run `close` in the one global teardown below, after the shared Browser is closed: for a process every file shares. */
-export const closeAfterLastFile = (close: () => Promise<void>): void => {
-  closers.add(close);
-};
-
 /**
  * ONE GLOBAL TEARDOWN, registered because `bunfig.int.toml` preloads this module.
  *
@@ -138,9 +131,5 @@ const closeBrowser = async (): Promise<void> => {
 };
 
 afterAll(async () => {
-  try {
-    await closeBrowser();
-  } finally {
-    await Promise.all([...closers].map(async close => await close()));
-  }
+  await closeBrowser();
 });
