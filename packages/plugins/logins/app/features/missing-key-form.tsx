@@ -2,16 +2,14 @@
  * The box a missing key is pasted into, on the login's own page: where "Add key" ends. One field for each secret the login names and
  * the Vault does not hold, its NAME already filled in. The key follows the one-click provider form's contract (`quick-key-form.tsx`):
  * typed into a hidden, uncontrolled field, read from it on submit, emptied as it is sent once to `POST /v1/secrets`, never put anywhere else.
- * A name the Vault turns out to hold after all is left as it is: this form adds a missing key. The write itself is
- * "only if there is none", checked inside the daemon; the look before it, after the passkey question (`passkey-first.ts`), only
- * saves sending a key that would be refused.
+ * A name the Vault turns out to hold after all is left as it is: this form adds a missing key. The look only saves
+ * sending a key that would be refused; what holds is the write, "only if there is none", which the daemon checks and does in one step.
  */
 
 import { useId, useRef, useState } from 'react';
 import type { LoginEnvironment } from '../../contract/index.ts';
 import { type LoginsClient, refusalSentence } from '../lib/client.ts';
 import type { LoginChanges } from '../lib/login-changes.ts';
-import type { PasskeyFirst } from '../lib/passkey-first.ts';
 import { heldSecretNames, saveSecret } from '../lib/secrets-api.ts';
 import { ChangeApplyPanel, SecretInput, useSecretField } from '../ui.ts';
 
@@ -20,7 +18,6 @@ export interface MissingKeyFormsProps {
   readonly client: LoginsClient;
   readonly machineName: string;
   readonly authority: LoginChanges['authority'];
-  readonly passkeyFirst: PasskeyFirst;
   readonly reload: () => Promise<void>;
 }
 
@@ -39,7 +36,6 @@ function MissingKeyForm({
   client,
   machineName,
   authority,
-  passkeyFirst,
   reload,
   onDone,
 }: MissingKeyFormProps) {
@@ -58,15 +54,6 @@ function MissingKeyForm({
     let sent = false;
     try {
       let held = (await heldSecretNames(client)).has(name);
-      if (!held) {
-        const passkey = await passkeyFirst();
-        if (passkey === 'dismissed') {
-          setRefusal('Not saved: it was not confirmed with your passkey.');
-          return;
-        }
-        // Looked at again: the person may have taken a minute, and another device may have saved the name in it.
-        if (passkey === 'confirmed') held = (await heldSecretNames(client)).has(name);
-      }
       const key = field.read().trim();
       if (!held && key === '') {
         // The page was hidden while this looked, and a hidden page keeps no key.

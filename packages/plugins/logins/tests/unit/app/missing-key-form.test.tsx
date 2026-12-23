@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import type { LoginEnvironment } from '../../../contract/index.ts';
-import { MissingKeyForms } from '../../../app/features/missing-key-form.tsx';
 import { SignInsTab } from '../../../app/features/sign-ins-tab.tsx';
 import { login, loginList } from '../cli/fakes.ts';
 import { interact, mount, must } from '../support/dom.ts';
@@ -245,65 +244,6 @@ describe('a login whose key is missing', () => {
     expect(c.querySelector('[data-login-key-saved]')).toBeNull();
     expect(c.innerHTML).not.toContain(KEY);
     await view.unmount();
-  });
-
-  it('looks again after the passkey question, and leaves a key saved in the meantime alone', async () => {
-    const run = async (answer: 'confirmed' | 'dismissed', savedMeanwhile: boolean) => {
-      const calls: Call[] = [];
-      const order: string[] = [];
-      let there = false;
-      const client = scripted(
-        {
-          [HELD]: () => {
-            order.push('look');
-            return there ? held('GLM_WORK') : held();
-          },
-          [FILE]: () => {
-            order.push('write');
-            return { name: 'GLM_WORK' };
-          },
-        },
-        calls,
-      );
-      const view = await mount(
-        <MissingKeyForms
-          environment={environment(['GLM_WORK'])}
-          client={client}
-          machineName="studio"
-          authority={{ kind: 'step-up' }}
-          passkeyFirst={async () => {
-            order.push('passkey');
-            there = savedMeanwhile;
-            return answer;
-          }}
-          reload={async () => undefined}
-        />,
-      );
-      const c = view.container;
-      await typeInto(must(c.querySelector<HTMLInputElement>('[data-login-missing-key] input'), 'the box'), KEY);
-      await interact(() => must(c.querySelector<HTMLButtonElement>('[data-change-submit]'), 'Save key').click());
-      const said = () => c.querySelector('[data-login-key-saved], [data-change-refusal]')?.textContent;
-      await until(() => said() !== undefined, 'the answer');
-      const result = { order, said: said(), posts: posts(calls).length };
-      await view.unmount();
-      return result;
-    };
-
-    expect(await run('confirmed', false)).toEqual({
-      order: ['look', 'passkey', 'look', 'write'],
-      said: 'Key saved. Press Test to check it with the provider.',
-      posts: 1,
-    });
-    expect(await run('confirmed', true)).toEqual({
-      order: ['look', 'passkey', 'look'],
-      said: 'GLM_WORK was already in the secret store, so the key you typed was not saved.',
-      posts: 0,
-    });
-    expect(await run('dismissed', false)).toEqual({
-      order: ['look', 'passkey'],
-      said: 'Not saved: it was not confirmed with your passkey.',
-      posts: 0,
-    });
   });
 
   it('asks for each missing key by name, and for none when all are there', async () => {
