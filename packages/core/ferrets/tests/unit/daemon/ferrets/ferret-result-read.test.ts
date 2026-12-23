@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { type FerretSummary, RESULT_READ_LIMIT } from '../../../../contract/index.ts';
 import { ferretId } from '../../../../contract/testing/index.ts';
-import { readResult } from '../../../../daemon/lib/ferrets/result-read.ts';
+import { readResult } from '../../../../daemon/lib/ferrets/read-result.ts';
 import { DEFAULT_COMPLETION_SUMMARY } from '../../../../daemon/lib/session/signal/policy.ts';
 
 const FINISHED = '2026-11-06T09:00:00.000Z';
@@ -40,7 +40,14 @@ test('words are cut at the bound without splitting a character, and the cut says
   expect(cut?.cut).toBe(true);
   expect(cut?.summary?.startsWith('a'.repeat(RESULT_READ_LIMIT - 1))).toBe(true);
   expect(cut?.summary).not.toContain('\ud83d');
-  expect(cut?.summary).toContain('the whole text is the ferret');
+  expect(cut?.summary).toContain('[cut: 15 more characters; ask the ferret for the rest]');
   const whole = await readResult(world(summary('stopped', FINISHED), 'short\n').deps, ferretId('kid'));
   expect([whole?.summary, whole?.cut]).toEqual(['short', undefined]);
+});
+
+test('a finished ferret whose summary.md is missing or cannot be read is a failed read (503), never "nothing to say"', async () => {
+  const missing = world(summary('stopped', FINISHED), undefined);
+  await expect(readResult(missing.deps, ferretId('kid'))).rejects.toMatchObject({ status: 503 });
+  const broken = { ...missing.deps, summary: async () => Promise.reject(new Error('EIO')) };
+  await expect(readResult(broken, ferretId('kid'))).rejects.toMatchObject({ status: 503 });
 });

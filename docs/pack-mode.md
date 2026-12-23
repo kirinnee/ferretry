@@ -455,14 +455,26 @@ failed, stalled or stopped. A plain `fy start` refused here answers `409 limit_r
 ## Parent and child
 
 - A sub-ferret records `parent` (the session document's existing field) and inherits its parent's folder.
-- `fy wait <id>` blocks until it settles and reports its lifecycle state (`--json` prints the ferret summary).
-  Pack mode reads `signal done` summaries internally through `PacksApi.result`.
+- `fy wait <id>` blocks until it settles and **prints its result**. A ferret that finished with `signal done` answers
+  `<id> is stopped`, an empty line, then the words it signalled, on stdout. `--json` prints the ferret summary with the words added
+  as `result`. A ferret that ended without done, a wait that timed out, a ferret that needs a person and a lost daemon print the
+  state as before and no result. A done with no message prints the state and says so in one line on stderr
+  (`the ferret said done without a message, so it reported no result`).
+- The words come from `GET /v1/ferrets/:ferretId/result`, read **once, at the end** of the wait, never on a poll. A daemon
+  without the route, or a read that fails, costs one line on stderr (`the ferret’s result could not be read; ask it, or read its chat`); the state and
+  the exit code are what they would have been, and nothing of a half-read result is printed. The route belongs to Ferrets:
+  a person needs `fleet.use`, a ferret may read only its own result and its helpers’ (the `mayTouch` rule), and one that is
+  not its to read answers exactly as one that is not there. The text is masked **whole** inside one redaction read before it
+  is cut (a masking that fails is a 503 and no text), cut to **65,536 characters** with a last line that says how many more there were and to ask the ferret,
+  never cached, and a read changes nothing: it brings no archived ferret back. A ferret revived after it said done, or
+  stopped by its owner, has no result, whatever `summary.md` still holds. Pack mode's own `PacksApi.result` stays for Clean up.
 - A wait keeps going through a ferret that is merely idle between turns. It ends early, **exit 3**, when the ferret
   asks for a person (`fy signal help`: the question is printed on stderr and journaled as `interaction.help`);
   a question journaled before the wait began is not re-raised. The other exits: 0 finished, 1 ended without done,
   69 daemon lost, 124 `--timeout`.
-- A sub-ferret that signals done is stopped by that signal. One a wait settles on that is still running
-  (a `--until-marker` wait) is stopped once its result is collected, unless the caller passes `--keep`.
+- A sub-ferret that signals done is stopped by that signal. A wait settled by `--until-marker` on a ferret that is
+  still running stops nothing in 5.0, and `--keep` is accepted but nothing reads it: a lead stops such a helper
+  itself (`fy stop <id>`).
 
 ## Checking on your sub-ferrets
 

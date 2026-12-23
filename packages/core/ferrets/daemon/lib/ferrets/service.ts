@@ -878,6 +878,14 @@ export class FerretsService
    * one that has not finished — a revived ferret's previous `summary.md` is not its report while it works on.
    */
   async summary(ferret: FerretId): Promise<string | undefined> {
+    return await this.finishedSummary(ferret).catch(() => undefined);
+  }
+
+  /**
+   * `summary`, except that a `summary.md` that is there and cannot be read REJECTS instead of reading as none: a reader
+   * that tells a person "it reported nothing" must not say so about a file it could not open.
+   */
+  async finishedSummary(ferret: FerretId): Promise<string | undefined> {
     await this.ports.ready?.();
     // An archived ferret left memory but is stopped by definition: its record on disk says so, and a read brings nothing back.
     const state = this.registry.get(ferret)?.state ?? (await this.ports.archived?.(ferret))?.state;

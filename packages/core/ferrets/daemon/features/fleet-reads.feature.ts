@@ -16,7 +16,7 @@ import { SubtreeService } from '../lib/session/pack/subtree.ts';
 import { hiddenFromLiveList } from '../modules/archive.ts';
 import { chainMarks } from '../lib/remote/index.ts';
 import { callerFerret, NOT_OWN_FERRET_CODE } from './caller.ts';
-import { readResult } from '../lib/ferrets/result-read.ts';
+import { readResult } from '../lib/ferrets/read-result.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
 /** The longest the live list waits for the records and the archive to load: well inside Bun's socket idle timeout. */
@@ -136,7 +136,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         const read = await readResult(
           {
             ferret: async ferret => await service.get(ferret),
-            summary: async ferret => await service.summary(ferret),
+            summary: async ferret => await service.finishedSummary(ferret),
             redaction: kernel.redaction,
           },
           id,

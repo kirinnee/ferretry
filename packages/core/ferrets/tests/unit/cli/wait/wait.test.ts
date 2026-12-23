@@ -252,6 +252,14 @@ describe('what a finished ferret reported (fy wait prints its result)', () => {
     expect(w.err).toEqual(['fy wait: the ferret said done without a message, so it reported no result']);
   });
 
+  test('V-wait the words are asked for by the settled ferret’s id, and an answer about another ferret is no answer', async () => {
+    const w = world([done], false, [], { ...reported('Not its words.'), id: 'someone-else' as never });
+    await w.controller.wait('nadia', {});
+    expect(w.resultReads).toEqual(['lead']);
+    expect(w.out).toEqual(['nadia is stopped']);
+    expect(w.err).toEqual(['fy wait: the ferret’s result could not be read; ask it, or read its chat']);
+  });
+
   test('V-wait a daemon that cannot answer the read costs one line on stderr and changes nothing else', async () => {
     const w = world([done], false, [], new Error('no route'));
     await w.controller.wait('lead', { json: true });
@@ -259,7 +267,7 @@ describe('what a finished ferret reported (fy wait prints its result)', () => {
     expect(JSON.parse(w.out[0] as string).result).toBeUndefined();
     expect([w.code(), w.err]).toEqual([
       0,
-      ['fy wait: the ferret’s result could not be read; the state and exit code are unchanged'],
+      ['fy wait: the ferret’s result could not be read; ask it, or read its chat'],
     ]);
   });
 });

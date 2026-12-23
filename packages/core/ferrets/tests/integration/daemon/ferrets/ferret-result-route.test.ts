@@ -199,7 +199,7 @@ describe('what a finished ferret reported, through the route', () => {
     const body = (await read(h, 'kid')).json<FerretResultRead>();
     expect(body.cut).toBe(true);
     expect(body.summary?.startsWith('x'.repeat(RESULT_READ_LIMIT))).toBe(true);
-    expect(body.summary).toContain(`longer than ${RESULT_READ_LIMIT} characters`);
+    expect(body.summary).toContain('[cut: 500 more characters; ask the ferret for the rest]');
     expect(body.summary?.length).toBeLessThan(RESULT_READ_LIMIT + 200);
   });
 

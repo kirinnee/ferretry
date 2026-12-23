@@ -92,7 +92,7 @@ export class WaitController {
     signal?: AbortSignal,
   ): Promise<void> {
     if (ferret !== undefined) {
-      const words = outcome.kind === 'settled' ? await this.#words(reference, signal) : undefined;
+      const words = outcome.kind === 'settled' ? await this.#words(ferret.id, signal) : undefined;
       if (options.json === true)
         this.out.success(JSON.stringify(words === undefined ? ferret : { ...ferret, result: words }));
       else
@@ -105,17 +105,20 @@ export class WaitController {
     this.out.setExitCode(waitExitCode(outcome));
   }
 
-  /** The ferret's words, or `undefined` with one line on stderr saying why there are none. */
-  async #words(reference: string, signal?: AbortSignal): Promise<string | undefined> {
+  /**
+   * The ferret's words, or `undefined` with one line on stderr saying why there are none. It asks by the ferret's ID, not
+   * by the word typed: a name can pass to a new ferret between the last look and this read, and then the state would be one
+   * ferret's and the words another's. An answer about any other ferret than the one that settled is no answer.
+   */
+  async #words(id: string, signal?: AbortSignal): Promise<string | undefined> {
     try {
-      const read = await this.ports.result(reference, signal);
+      const read = await this.ports.result(id, signal);
+      if (read.id !== id) throw new Error('the answer is about another ferret');
       if (read.finished && read.summary === undefined)
         this.out.error(`${this.binaryName} wait: the ferret said done without a message, so it reported no result`);
       return read.summary;
     } catch {
-      this.out.error(
-        `${this.binaryName} wait: the ferret’s result could not be read; the state and exit code are unchanged`,
-      );
+      this.out.error(`${this.binaryName} wait: the ferret’s result could not be read; ask it, or read its chat`);
       return undefined;
     }
   }
