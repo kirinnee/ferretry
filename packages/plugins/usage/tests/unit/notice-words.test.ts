@@ -24,9 +24,13 @@ test('a body of one short line has no details, and a body of one long word is cu
 });
 
 test('a title that fits stays; the longest login name is cut and the title still says what happened', () => {
+<<<<<<< HEAD
   expect(limitTitle('work hit its $60.00 daily spend limit', 'work', 'daily')).toBe(
     'work hit its $60.00 daily spend limit',
   );
+=======
+  expect(limitTitle('work hit its $60.00 daily spend limit', 'work', 'daily')).toBe('work hit its $60.00 daily spend limit');
+>>>>>>> origin/fix/notice-words-A4
   for (const period of ['daily', 'weekly'] as const) {
     const login = 'a-login-with-a-very-long-name-'.padEnd(64, 'x');
     const title = limitTitle(`${login} hit its $60.00 ${period} spend limit`, login, period);

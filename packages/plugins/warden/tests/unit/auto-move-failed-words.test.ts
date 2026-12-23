@@ -261,3 +261,63 @@ describe('a ferret that cannot be read stays on the list, and the answer says wh
     should(context).containEql('fy move f1 -a claude-b');
   });
 });
+
+describe('a command in the details stays exact', () => {
+  it('should put the name for an id in the words, never inside a code span', async () => {
+    const id = 'mxko2u9z-c3d4b16d';
+    const { failures, raised } = list({ [id]: { agent: 'claude-a', name: 'Willow' } });
+    await failures.note(id, `Not moved: ${id} has a job running; resume it with \`fy resume ${id}\` first.`, false, {
+      kind: 'failed',
+    });
+    const context = raised.at(-1)!.request.context!;
+    should(context).containEql(`\`fy resume ${id}\``);
+    should(context).containEql('Willow has a job running');
+  });
+});
+
+describe('the words promise only what is true when they are written', () => {
+  const build = (resumes: () => Promise<boolean | undefined>, candidate?: string) => {
+    const raised: { request: MachineRaise }[] = [];
+    const machine: MachineAgendaPort = {
+      raiseOrUpdate: async (_ref, request) => void raised.push({ request }),
+      resolve: async () => undefined,
+    };
+    const failures = new AutoMoveFailures(
+      new Members(),
+      machine,
+      {
+        current: async () => ({ agent: 'claude-a', name: 'Willow' }),
+        candidate: async () => candidate,
+        resumes,
+      },
+      () => NOW,
+    );
+    return { failures, raised };
+  };
+
+  it('should stop saying "nothing to do" when a hold appears between two looks', async () => {
+    // Arrange: the ferret is resumed by itself at first
+    let resumed: boolean | undefined = true;
+    const { failures, raised } = build(async () => resumed);
+    await failures.note('f1', 'waits', false, waiting());
+    should(raised.at(-1)!.request.why).startWith('Nothing to do. It goes on ');
+
+    // Act: a hold appears; then the fact cannot be read
+    resumed = false;
+    await failures.reconcile();
+    should(raised.at(-1)!.request.why).startWith('Start it again after ');
+    resumed = undefined;
+    await failures.reconcile();
+    should(raised.at(-1)!.request.why).startWith('Its login resets ');
+    should(raised.at(-1)!.request.why).not.containEql('Nothing to do');
+  });
+
+  it('should leave "Then it can switch" and "No other login is set up" out when they are not true', async () => {
+    const turn = build(async () => false);
+    await turn.failures.note('f1', 'Not moved: a job is in the way', false, { kind: 'failed' });
+    should(turn.raised.at(-1)!.request.why).not.containEql('Then it can switch');
+    const known = build(async () => false, 'claude-b');
+    await known.failures.note('f1', 'waits', false, waiting({ looked: NO_OTHER_LOGIN }));
+    should(known.raised.at(-1)!.request.context).not.containEql('No other login is set up');
+  });
+});

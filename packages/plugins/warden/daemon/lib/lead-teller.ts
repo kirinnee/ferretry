@@ -17,7 +17,7 @@
  * It never throws at the caller: telling is a courtesy that must not stop a revive or a move.
  */
 
-import { NOTICE_LINE_LENGTH, NOTICE_TITLE_LENGTH, ferretInTitle } from '@ferretry/core-asks/contract/v2';
+import { NOTICE_LINE_LENGTH, NOTICE_TITLE_LENGTH, ferretInTitle, idInWords } from '@ferretry/core-asks/contract/v2';
 import { createHash } from 'node:crypto';
 import { OfflineRefusedError } from './offline-guard.ts';
 import { isTerminalStatus } from './types.ts';
@@ -250,10 +250,11 @@ export interface WardenLeadTellerPorts {
   ownerItemExists?(key: string): Promise<boolean>;
   /**
    * Puts a ferret on the ONE notice of ferrets that could not be moved, with this sentence. Absent: a move report falls back to `noteOwner`.
-   * It answers whether the ferret is ON the list now: `false` is a ferret that is stopped, gone or was not written. An answer that is
-   * not `false` (an older list answers nothing) counts as on the list.
+   * It answers whether the ferret is ON the list now: `true` it is; `false` it is stopped or gone (read); `undefined` it could not be read.
    */
   noteMove?(sessionId: string, sentence: string): Promise<boolean | undefined>;
+  /** Whether Ferrets says the roster is the whole roster: only then is a ferret missing from it gone. Absent or unread: not complete. */
+  rosterComplete?(): Promise<boolean>;
   /** A quiet notice for the owner. `rejected`: it was refused. Total. */
   noteOwner(notice: LeadOwnerNotice): Promise<'created' | 'unchanged' | 'refreshed' | 'rejected' | 'offline'>;
   /** What was told, kept in the Warden's state. */
@@ -346,11 +347,9 @@ function moveSentence(why: string): string {
   return sentence;
 }
 
-/** The shape of a ferret's id (`mxko2u9z-c3d4b16d`). */
-const FERRET_ID_SHAPE = /\b[a-z0-9]{8}-[0-9a-f]{8}\b/u;
-
 /** A report stored before the words were shortened: its title is long or holds an id. */
-const hasOldWords = (subject: string): boolean => subject.length > NOTICE_TITLE_LENGTH || FERRET_ID_SHAPE.test(subject);
+const hasOldWords = (subject: string): boolean =>
+  subject.length > NOTICE_TITLE_LENGTH || idInWords(subject) !== undefined;
 
 /**
  * The owner's words for a stored report, when it is DELIVERED. A new report is as stored. An old one (a long title with an id) gets a
@@ -376,7 +375,7 @@ function ownerWordsOf(
 function stoppedNotice(
   payload: { readonly why: string; readonly sourceRef: string },
   name: string | undefined,
-): { readonly subject: string; readonly why: string } {
+): { readonly subject: string; readonly why: string; readonly sourceRef: string } {
   const { cause, options } = readOwnerReason(payload.why);
   const label = options[0]?.replace(/ \(no command: just wait\)\.?$/u, '');
   const first =
@@ -385,6 +384,8 @@ function stoppedNotice(
       : label.slice(0, label.includes(': `') ? label.indexOf(': `') : undefined).replace(/[.\s]+$/u, '');
   const todo = first === undefined ? 'Open it and decide what to do.' : `${first}.`;
   return {
+    // Its OWN key: the clean-up closes an old move card once the ferret is stopped, but this notice is over only when it runs again.
+    sourceRef: payload.sourceRef.replace(/^warden-lead-report\./u, 'warden-stopped.'),
     subject: `${ferretInTitle(name)} is stopped and needs you`,
     why: [
       clipAtWord(todo, NOTICE_LINE_LENGTH),
@@ -698,15 +699,20 @@ export class WardenLeadTeller {
     } catch {
       return 'rejected';
     }
-    if (listed !== false) return 'created';
+    // On the list: delivered. Not read: nothing is known, so it stays pending. Stopped or gone (read): the cases below.
+    if (listed === true) return 'created';
+    if (listed === undefined) return 'rejected';
     const found = fleet.find(session => session.config.id === payload.sessionId);
-    if (found === undefined || payload.unresolved === false) return 'unchanged';
+    // Missing from the fleet is "gone" only when the roster is complete; else the report stays pending and is tried again.
+    if (found === undefined)
+      return (await this.ports.rosterComplete?.().catch(() => false)) === true ? 'unchanged' : 'rejected';
+    if (payload.unresolved === false) return 'unchanged';
     if (found.state.status !== 'stopped') return isTerminalStatus(found.state.status) ? 'unchanged' : 'rejected';
     const words = stoppedNotice(payload, name);
     return await this.ports
       .noteOwner({
         sessionId: payload.sessionId,
-        sourceRef: payload.sourceRef,
+        sourceRef: words.sourceRef,
         subject: await this.ports.mask(words.subject),
         why: await this.ports.mask(words.why),
       })
@@ -882,6 +888,9 @@ export class WardenLeadTeller {
       anomalyKind: payload.anomalyKind,
       ...(written === 'rejected' ? { why: 'owner_notice' } : {}),
     });
+    // A move report whose list write or own notice was refused stays PENDING (the record written before the attempt) and is tried
+    // again at the next sweep, never given up as sent; one attempt per sweep.
+    if (written === 'rejected' && MOVE_KINDS.has(payload.anomalyKind)) return 'unsent';
     await remember({ at, to, ...unread, payload });
     return to === 'owner' && unreadBy !== undefined ? 'unread' : to;
   }

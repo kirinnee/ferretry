@@ -157,7 +157,7 @@ describe('old notices close themselves', () => {
     const closed = await closeOldNotices(portsOf(agenda, { live: undefined }));
 
     // Assert: only the two old auto-move notices; "Gone one is stuck" stays because nobody could say it is gone.
-    should(closed).equal(2);
+    should(closed).equal(0);
     should(await openTitles(asks)).containEql('Gone one is stuck');
   });
 
@@ -417,5 +417,90 @@ describe('the one notice does not come back for a matter the owner closed', () =
     await dismiss();
     await port.raiseOrUpdate(ref, request('Willow is waiting for a login'), ['s3']);
     should(await open()).have.length(0);
+  });
+});
+
+describe('an old move card ends only when THIS ferret is shown, and the stopped notice only when it runs', () => {
+  const real = ['mxko2u9z-c3d4b16d', 'nbyp3v0a-d4e5c27e'] as const;
+  const list = (title: string) => ({
+    title,
+    subject: title,
+    why: 'Nothing to do.',
+    howToResolve: 'Nothing to answer.',
+    context: '',
+    notice: true as const,
+  });
+  const seed = async () => {
+    const { asks, store } = wardenAsks();
+    store.clock = 5 * 24 * 60 * 60;
+    const agenda = new AsksWardenAgenda(asks, new NoticeEntries());
+    // The old build's words (an id in the title) are a record: the stub refuses them, so they are seeded as old words.
+    store.anyWords = true;
+    for (const id of real)
+      await agenda.notice(id, {
+        sourceRef: 'warden-auto-move',
+        subject: `${id} could not be moved: its login hit its limit`,
+        ...words,
+      });
+    store.anyWords = false;
+    // The one list notice stands open.
+    await agenda
+      .machineNotices(new Listed())
+      .raiseOrUpdate('warden:auto-move-failed', list('Willow is waiting for a login'), [real[0]]);
+    return { asks, agenda };
+  };
+  const pass = async (agenda: AsksWardenAgenda, facts: Partial<OldNoticeFacts>) =>
+    await closeOldNotices({
+      ...portsOf(agenda),
+      liveFerrets: async () => new Set(real),
+      rules: oldNoticeRules(factsOf({ waitsForLogin: async () => true, ...facts })),
+    });
+
+  it('should close the card of the ferret the list SHOWED and keep the card of one that is new in the members only', async () => {
+    const { asks, agenda } = await seed();
+    // A is in the receipt; B was written to the members store but the re-word was refused, so it is not in the receipt.
+    const closed = await pass(agenda, { listedForMove: async () => new Set([real[0]]) });
+    should(closed).equal(1);
+    const titles = await openTitles(asks);
+    should(titles.some(title => title.startsWith(real[1]))).equal(true);
+    should(titles.some(title => title.startsWith(real[0]))).equal(false);
+  });
+
+  it('should keep a stopped ferret’s own notice through every pass until the ferret runs again', async () => {
+    const { asks, agenda } = await seed();
+    await agenda.notice(real[1], {
+      sourceRef: 'warden-stopped.cannot_move.abc',
+      subject: 'Nora is stopped and needs you',
+      ...words,
+    });
+    const stopped = { ferretRuns: async () => false, listedForMove: async () => new Set<string>() };
+    // The old move cards stay too (not listed, still waiting): two passes close nothing.
+    should(await pass(agenda, stopped)).equal(0);
+    should(await pass(agenda, stopped)).equal(0);
+    should(await openTitles(asks)).containEql('Nora is stopped and needs you');
+    // The ferret runs again: its own notice is over (its old move card is over too: it no longer waits).
+    should(
+      await pass(agenda, {
+        ferretRuns: async () => true,
+        listedForMove: async () => new Set<string>(),
+        waitsForLogin: async () => false,
+      }),
+    ).equal(3);
+    should(await openTitles(asks)).not.containEql('Nora is stopped and needs you');
+  });
+
+  it('should keep the stopped notice when the ferret cannot be read', async () => {
+    const { asks, agenda } = await seed();
+    await agenda.notice(real[1], {
+      sourceRef: 'warden-stopped.cannot_move.abc',
+      subject: 'Nora is stopped and needs you',
+      ...words,
+    });
+    await pass(agenda, {
+      ferretRuns: async () => undefined,
+      listedForMove: async () => undefined,
+      waitsForLogin: async () => undefined,
+    });
+    should(await openTitles(asks)).containEql('Nora is stopped and needs you');
   });
 });

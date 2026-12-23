@@ -1,10 +1,10 @@
 import { milliseconds, minutes } from '@ferretry/std';
 import { closeOldNotices } from '../lib/old-notices.ts';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
-import { StateMachineMembers, StateWardenStateStore } from '../adapters/index.ts';
+import { StateListedNotices, StateWardenStateStore } from '../adapters/index.ts';
 import { AUTO_MOVE_FAILED_REF } from '../lib/auto-move-failures.ts';
 import { oldNoticeRules } from '../lib/old-notice-rules.ts';
-import { parseWardenRuntimeState } from '../lib/state.ts';
+import { ReviveStateSchema } from '../lib/state.ts';
 import { instantMs } from '../lib/time.ts';
 import type { WardenFeature } from './types.ts';
 
@@ -18,39 +18,46 @@ const FIRST_LOOK_MS = 20_000;
  */
 export default {
   id: 'old-notices',
-  register: ({ kernel, ferrets, agenda, late }) => {
+  register: ({ kernel, ferrets, agenda }) => {
     let running: Promise<void> | undefined;
     const memory = new StateWardenStateStore(kernel.state);
-    const listed = new StateMachineMembers(kernel.state, AUTO_MOVE_FAILED_REF);
+    const receipt = new StateListedNotices(kernel.state);
     const rules = oldNoticeRules({
-      // The ferrets on the ONE list of ferrets that wait for a login; an unreadable list says nothing.
+      // The ferrets the ONE list of ferrets that wait for a login SHOWED when its raise last succeeded (the receipt, not the members
+      // written before the raise); an unreadable receipt says nothing.
       listedForMove: async () => {
         try {
-          return new Set(Object.keys(await listed.read()));
+          // A member is `id` or `id#episode`: the ferret is what counts.
+          return new Set([...(await receipt.read(AUTO_MOVE_FAILED_REF))].map(member => member.split('#')[0] ?? member));
         } catch {
           return undefined;
         }
       },
-      // Whether the ferret still sits on a usage limit, read the way the sweep reads it. A ferret that cannot be read, or limits
-      // that cannot be read, is `undefined`: its notice stays.
+      // Whether the ferret still sits on a usage limit. `false` only on a POSITIVE read of THIS ferret: it is stopped, it is working
+      // now, or its own prompt read says there is no limit. A missing pane-limit row proves nothing (an unread state and an elapsed
+      // reset of a ferret still parked are both left out of it), so everything else is `undefined` and the notice stays.
       waitsForLogin: async ferret => {
         const view = await ferrets.get(ferret as FerretId).catch(() => undefined);
         if (view === undefined) return undefined;
-        if (view.state === 'stopped') return false;
-        if (ferrets.paneLimits === undefined) return undefined;
+        if (view.state === 'stopped' || view.state === 'working') return false;
         try {
-          const limits = await ferrets.paneLimits();
+          const limits = (await ferrets.paneLimits?.()) ?? [];
           if (limits.some(limit => limit.ferret === ferret)) return true;
-          if (!(await late.waitingForReset()).includes(ferret)) return false;
           const prompt = await ferrets.prompt?.(ferret as FerretId);
           return prompt === undefined ? undefined : prompt.limit !== undefined;
         } catch {
           return undefined;
         }
       },
-      // The pause auto-revive stored in the Warden's own memory; unreadable memory throws, so its notice stays.
+      // The pause auto-revive stored in the Warden's own memory. Unreadable memory THROWS, and so does a revive section that is
+      // there but does not parse (the tolerant reader would drop it and read "no pause"): the notice stays. Only a section that is
+      // absent, or valid without a pause, is `null`.
       breakerUntilMs: async () => {
-        const until = parseWardenRuntimeState(await memory.read()).revive?.breaker?.until;
+        const raw = ((await memory.read()) as Record<string, unknown> | undefined)?.revive;
+        if (raw === undefined) return null;
+        const parsed = ReviveStateSchema.safeParse(raw);
+        if (!parsed.success) throw new Error('the stored revive section cannot be read');
+        const until = parsed.data.breaker?.until;
         return until === undefined ? null : (instantMs(until) ?? Number.POSITIVE_INFINITY);
       },
       ferretRuns: async ferret => {
