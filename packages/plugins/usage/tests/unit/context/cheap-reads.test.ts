@@ -427,7 +427,12 @@ test('equal times keep their order in the newest 400 turns, and equal costs thei
   const same = Array.from({ length: 250 }, (_, at) => draft(at + 1, T0));
   const turns = answerOf({ a: same, b: same.map(item => ({ ...item })) }).turns;
   expect(turns).toHaveLength(400);
-  expect([turns[0]?.ferret, turns[0]?.n, turns[399]?.ferret, turns[399]?.n]).toEqual(['a', 51, 'b', 250]);
+  expect([turns[0]?.ferret, turns[0]?.n, turns[399]?.ferret, turns[399]?.n]).toEqual([
+    'a' as FerretId,
+    51,
+    'b' as FerretId,
+    250,
+  ]);
   const costly = Array.from({ length: 30 }, (_, at) => draft(at + 1, T0 + (30 - at) * 1_000));
   const unpriced = draft(31, T0, { unpricedCalls: 1, costMicros: 999 });
   const ranked = answerOf({ a: [...costly, unpriced] }).costliest.map(row => row.n);

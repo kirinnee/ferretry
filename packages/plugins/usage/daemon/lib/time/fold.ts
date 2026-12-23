@@ -663,22 +663,24 @@ export function finishedTime(fold: TimeFold, now: number | undefined, working: b
     closedBeside: [...fold.closedBeside],
     runs: fold.calls.length > 0 || fold.openBeside.size > 0 ? copyRuns(fold.runs) : fold.runs,
   };
-  const lastEvent = copy.clock;
+  // The original is known to have a clock and a cursor (checked above); the copy's types do not say so.
+  const lastEvent = fold.clock;
+  const start = fold.cursor;
   const end = now === undefined ? lastEvent : Math.max(lastEvent, now);
   const head = copy.calls[0];
-  if (end > copy.cursor) {
-    if (head !== undefined) put(copy, callSpan(head, copy.cursor, end));
+  if (end > start) {
+    if (head !== undefined) put(copy, callSpan(head, start, end));
     else if (copy.request !== undefined && working && now !== undefined)
       put(copy, {
         kind: 'model',
         waiting: false,
-        from: copy.cursor,
+        from: start,
         to: end,
         id: `m:${String(copy.seams)}`,
         turn: copy.turn,
       });
     // A live ferret that is not working has finished its turn: the time since is spent waiting for you.
-    else put(copy, gap(now !== undefined && (!working || !copy.open) ? 'idle' : 'none', copy.cursor, end, copy.seams));
+    else put(copy, gap(now !== undefined && (!working || !copy.open) ? 'idle' : 'none', start, end, copy.seams));
     copy.cursor = end;
   }
   for (const row of new Set([...copy.openBeside.values()]))
