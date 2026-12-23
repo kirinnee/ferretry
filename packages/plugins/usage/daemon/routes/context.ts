@@ -235,7 +235,13 @@ export function buildContext(deps: {
   return {
     handler: contextHandler(analyzer, ferrets),
     cost: costHandler(ferrets, spend, nowMs, generationOf),
-    live: wireLive({ kernel: deps.kernel, nowMs, ferrets, mark: ferret => reads.mark(ferret) }),
+    live: wireLive({
+      kernel: deps.kernel,
+      nowMs,
+      ferrets,
+      mark: ferret => reads.mark(ferret),
+      moved: ferret => spend.stale(ferret),
+    }),
     reads,
     readsOver: readerOver,
     sessionSpend: async sessions => spend.spend(sessions, await generationsOf(sessions, generationOf)),
