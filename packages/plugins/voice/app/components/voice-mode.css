@@ -227,6 +227,13 @@
 .fy-voice-draft[data-live-draft-final='true'] {
   color: var(--fg);
 }
+/* A sent line whose message has not shown up in the chat: it stays, with one small line saying so. */
+.fy-voice-draft__late {
+  color: var(--muted);
+  display: block;
+  font-size: var(--text-xs, 0.75rem);
+  margin-block-start: var(--gap-xs, 2px);
+}
 /* Words the machine holds for more speech: ONE message that has not been sent. It reads like a message (full text colour, the
    chat's own bubble radius) with a dashed edge and a "Not sent yet" badge, so it is never mistaken for a sent one. */
 .fy-voice-draft.fy-voice-draft--held {
