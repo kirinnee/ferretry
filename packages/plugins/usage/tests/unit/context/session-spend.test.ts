@@ -301,6 +301,34 @@ describe('session spend, answered from memory', () => {
     expect(w.log.filter(line => line.startsWith('read:'))[0]).toBe('read:a:4194304');
   });
 
+  test('a ferret an event says moved is read again after 2.5 s, not after its own re-check time, and only once per 2.5 s', async () => {
+    const w = new World();
+    w.sizes.set('a', 4 * MiB);
+    w.reader.spend(['a']);
+    await w.settle();
+    w.sizes.set('a', 8 * MiB);
+    w.log.length = 0;
+
+    // Said moved: still not read at once (nothing is read at the event), and not before 2.5 s have passed since the last read.
+    w.reader.stale('a');
+    w.reader.spend(['a']);
+    expect(w.reader.busy).toBe(false);
+    w.now += SPEND_LIMITS.movedRecheckMs;
+    w.reader.spend(['a']);
+    expect(w.reader.busy).toBe(true);
+    await w.settle();
+    expect(w.spendOf('a')).toMatchObject({ status: 'read', calls: 2 });
+
+    // Said moved again at once: the read before just ended, so it waits 2.5 s again (never a read per event).
+    w.sizes.set('a', 12 * MiB);
+    w.reader.stale('a');
+    w.reader.spend(['a']);
+    expect(w.reader.busy).toBe(false);
+    // A ferret nobody has read is not made stale (nothing to shorten).
+    w.reader.stale('never-read');
+    expect(w.reader.busy).toBe(false);
+  });
+
   test('looks at a stopped ferret less often than a running one', async () => {
     const w = new World();
     w.states.set('done', 'stopped');
