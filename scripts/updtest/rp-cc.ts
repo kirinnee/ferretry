@@ -133,7 +133,7 @@ const tokCache = new Map<string, string>();
 const mine = (id: string): { kind: string; status: number | undefined; at: number }[] => { const live = envOfFerret(id)?.FY_SESSION_TOKEN; if (live !== undefined) tokCache.set(id, live); const t = live ?? tokCache.get(id); return t === undefined ? [] : (proxy?.seen ?? []).filter(s => s.tok === tokHash(t)).map(s => ({ kind: s.kind, status: s.status, at: s.at })); };
 const kinds = (id: string): string => { const m = mine(id); const c: Record<string, number> = {}; for (const r of m) { const key = `${r.kind}:${r.status ?? 'none'}`; c[key] = (c[key] ?? 0) + 1; } return `${m.length} report(s) ${JSON.stringify(c)}`; };
 const startCC = async (name: string, prompt: string, runtime = 'cc-env'): Promise<string> => {
-  for (let i = 0; i < 4; i++) { const r = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', mode: 'auto', runtime, name, prompt }); if (r.status < 300) return String(r.json?.id ?? ''); await sleep(6000); }
+  for (let i = 0; i < 4; i++) { const r = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', mode: process.env.UT_MODE ?? 'auto', runtime, name, prompt }); if (r.status < 300) return String(r.json?.id ?? ''); await sleep(6000); }
   return '';
 };
 const record = async (id: string): Promise<{ state: string; fields: string }> => {
@@ -143,6 +143,7 @@ const record = async (id: string): Promise<{ state: string; fields: string }> =>
   walk(j, '', 0);
   return { state: String(j.state ?? `HTTP ${r.status}`), fields: flat.join(' ') };
 };
+const viewOf = async (id: string): Promise<string> => { const r = await call('GET', '/v1/ferrets'); const arr = (Array.isArray(r.json) ? r.json : (r.json?.ferrets ?? r.json?.sessions ?? [])) as Record<string, unknown>[]; const v = arr.find(x => x.id === id); if (v === undefined) return `view: not in the list (HTTP ${r.status}, ${arr.length} rows)`; return `turnState=${String(v.turnState ?? '-')} permissionPrompt=${JSON.stringify(v.permissionPrompt ?? null).slice(0, 120)} screen=${JSON.stringify(v.screenAsk ?? v.asking ?? null).slice(0, 60)}`; };
 const jsonls = (): { path: string; short: string; lines: number; text: string }[] => {
   const files = Bun.spawnSync(['find', U, '-maxdepth', '12', '-name', '*.jsonl', '-path', '*projects*'], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => l !== '');
   return files.map(path => { const text = readFileSync(path, 'utf8'); return { path, short: (path.split('/').pop() ?? '').slice(0, 8), lines: text.split('\n').filter(l => l !== '').length, text, m: statSync(path).mtimeMs }; }).sort((a, b) => a.m - b.m).map(({ path, short, lines, text }) => ({ path, short, lines, text }));
@@ -263,6 +264,7 @@ if (ROWS.includes('r2')) {
   out('\n=== ROW 2: turn done, waiting (a permission question) and compaction reach the daemon');
   if (proxy === undefined) await settle();
   // usual new-ferret mode, Warden ON
+  if (process.env.UT_USUAL !== '0') {
   out('  --- A: usual mode (permissionMode skip), Warden ON');
   await setHarness('skip');
   const a = await startCC('R2-usual', 'MK-B1 hello');
@@ -273,31 +275,41 @@ if (ROWS.includes('r2')) {
   const mk0 = join(process.env.UT_ROOT ?? '.', 'marker-u1');
   out(`  ${send(a, 'PERM u1 MK-B2')}`); await sleep(15000);
   out(`  usual mode PERM u1: command ran ${existsSync(mk0) ? readFileSync(mk0, 'utf8').split('\n').filter(l => l !== '').length : 0} time(s); state=${(await record(a)).state}; pane tail: ${shot(paneOf(a)).split('\n').slice(-6).join(' / ').replace(/\s+/g, ' ').slice(0, 260)}`);
-  // asking mode, Warden OFF
-  out('  --- B: a mode that asks (permissionMode auto), Warden OFF');
-  await setWarden(false);
+  }
+  // asking mode: UT_R2 = a (interactive, Warden ON, 60 s, no answer), b (auto, Warden ON), c (interactive, Warden OFF: No then Yes)
+  const mode = process.env.UT_MODE ?? 'auto';
+  const wardenOn = process.env.UT_WARDEN !== 'off';
+  out(`  --- B: a permission mode that asks (permissionMode auto); ferret mode ${mode}; Warden ${wardenOn ? 'ON' : 'OFF'}`);
+  await setWarden(wardenOn);
   await setHarness('auto');
-  const scenario = async (tag: string, answer: 'yes' | 'no'): Promise<void> => {
+  const DECLINE = /Warden|declin|denied|not allowed/i;
+  const scenario = async (tag: string, answer: 'yes' | 'no' | 'none', holdS: number): Promise<void> => {
     const marker = join(process.env.UT_ROOT ?? '.', `marker-${tag}`);
+    const runs = (): number => (existsSync(marker) ? readFileSync(marker, 'utf8').split('\n').filter(l => l !== '').length : 0);
     const id = await startCC(`R2-${tag}`, `PERM ${tag} MK-${tag}`);
     const t0 = Date.now();
-    let questionAt = -1;
-    for (let t = 0; t <= (answer === 'no' ? 60 : 20); t += 2) {
+    let questionAt = -1; let declinedAt = -1; let escSeen = false;
+    for (let t = 0; t <= holdS; t += 2) {
       while (Date.now() - t0 < t * 1000) await sleep(100);
       const s = shot(paneOf(id));
       const q = /Do you want to|proceed\?|1\. Yes|Yes, and/i.test(s);
       if (q && questionAt < 0) questionAt = t;
+      const dec = DECLINE.test(s.split('\n').slice(-25).join('\n').replace(/Warden OFF/g, ''));
+      if (dec && declinedAt < 0) declinedAt = t;
       const r = await record(id);
-      if (t % 4 === 0 || t < 12) out(`  [${tag}] t+${String(t).padStart(2)}s state=${r.state.padEnd(10)} question in pane=${q} command ran=${existsSync(marker) ? readFileSync(marker, 'utf8').split('\n').filter(l => l !== '').length : 0} reports=${kinds(id)} | ${r.fields.slice(0, 200)}`);
+      out(`  [${tag}] t+${String(t).padStart(2)}s state=${r.state.padEnd(8)} ${await viewOf(id)} question in pane=${q} decline text=${dec} command ran=${runs()} reports=${mine(id).map(m => m.kind).join(',') || '-'}`);
+      void escSeen; escSeen = false;
+      if (declinedAt >= 0 && t >= declinedAt + 6 && answer === 'none') break;
     }
-    out(`  [${tag}] the question stood from t+${questionAt}s (-1 = never seen); pane: ${shot(paneOf(id)).split('\n').slice(-12).join(' / ').replace(/\s+/g, ' ').slice(0, 420)}`);
-    if (answer === 'no') keyPane(id, 'Escape'); else keyPane(id, 'Enter');
-    await sleep(12000);
-    const r = await record(id);
-    out(`  [${tag}] after answering ${answer.toUpperCase()}: command ran ${existsSync(marker) ? readFileSync(marker, 'utf8').split('\n').filter(l => l !== '').length : 0} time(s) (expect ${answer === 'yes' ? 1 : 0}); state=${r.state}; reports ${kinds(id)}; reports (kind): ${mine(id).map(m => m.kind).join(', ')}; pane tail: ${shot(paneOf(id)).split('\n').slice(-6).join(' / ').replace(/\s+/g, ' ').slice(0, 260)}`);
+    out(`  [${tag}] question first seen at t+${questionAt}s (-1 never); decline text first seen at t+${declinedAt}s (-1 never); pane: ${shot(paneOf(id)).split('\n').slice(-14).join(' / ').replace(/\s+/g, ' ').slice(0, 520)}`);
+    if (answer !== 'none') { keyPane(id, answer === 'no' ? 'Escape' : 'Enter'); await sleep(12000); out(`  [${tag}] after answering ${answer.toUpperCase()}: command ran ${runs()} time(s) (expect ${answer === 'yes' ? 1 : 0}); state=${(await record(id)).state}; ${await viewOf(id)}; reports ${kinds(id)}; pane tail: ${shot(paneOf(id)).split('\n').slice(-6).join(' / ').replace(/\s+/g, ' ').slice(0, 240)}`); }
+    else out(`  [${tag}] no answer given; command ran ${runs()} time(s); ${await viewOf(id)}; reports ${kinds(id)}`);
   };
-  await scenario('askNo', 'no');
-  await scenario('askYes', 'yes');
+  for (const part of (process.env.UT_R2 ?? 'a').split(',')) {
+    if (part === 'a') await scenario('askA', 'none', 60);
+    if (part === 'b') await scenario('askB', 'none', 60);
+    if (part === 'c') { await scenario('askNo', 'no', 24); await scenario('askYes', 'yes', 20); }
+  }
   await setHarness('skip');
   await setWarden(true);
   proxyOff();
