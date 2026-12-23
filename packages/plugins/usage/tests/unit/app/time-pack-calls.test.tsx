@@ -5,6 +5,7 @@ import { TimePanel } from '../../../app/features/time/time-panel.tsx';
 import { DaemonCallError } from '../../../app/shell.ts';
 import { fakeClient } from './support/client.ts';
 import { openSection, startClosed } from './support/folds.ts';
+import { pageClock } from './support/page-clock.ts';
 import { FERRET, timeAnalysis } from './support/time-analysis.ts';
 import { timePack } from './support/time-pack.ts';
 import { TREE } from './support/time-calls.ts';
@@ -15,7 +16,8 @@ beforeEach(() => {
   timeHow.write('order');
   packHow.write('lanes');
 });
-const pause = (ms: number) => interact(() => new Promise(resolve => setTimeout(resolve, ms)));
+const clock = pageClock();
+const pause = (ms: number) => clock.wait(ms);
 const sectionOf = (container: HTMLElement) => container.querySelector('[data-fold="pack-command-tree"]') as HTMLElement;
 
 /** The pack page of a ferret with helpers, its command tree section still closed. */

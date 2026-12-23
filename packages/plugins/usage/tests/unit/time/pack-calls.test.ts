@@ -436,7 +436,15 @@ describe('the memory of finished ferrets', () => {
     };
   };
   const keep = (cache: TreeSumCache, ferret: string, sum: TreeSum): void =>
-    cache.set(ferret, { key: 'k', sum, file: 'f', size: 1, checkpoint: undefined });
+    cache.set(ferret, {
+      key: 'k',
+      sum,
+      file: 'f',
+      size: 1,
+      checkpoint: undefined,
+      noReadings: false,
+      identity: undefined,
+    });
 
   test('holds at most 16 MB, the least recently asked for goes first, and one that alone would not fit is never kept', () => {
     const cache = new TreeSumCache();
@@ -450,7 +458,7 @@ describe('the memory of finished ferrets', () => {
     expect(cache.get('f0', 'k')).toBeDefined();
     expect(cache.get('extra', 'k')).toBeDefined();
     expect(cache.get('extra', 'other key')).toBeUndefined(); // a key that changed finds nothing
-    keep(cache, 'huge', sumWith(30_000));
+    keep(cache, 'huge', sumWith(Math.ceil(SUM_CACHE_LIMITS.bytes / 100))); // more than the limit whatever the limit is
     expect(cache.get('huge', 'k')).toBeUndefined();
     cache.delete('extra');
     cache.delete('nobody');

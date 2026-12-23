@@ -27,7 +27,7 @@ function timeRefusal(error: unknown): { why: string; busy: boolean } {
 const LIVE_POLL_MS = 5_000;
 const IDLE_POLL_MS = 30_000;
 /** The command tree over a pack is no live clock: it adds up every ferret's commands, so it is read again this often, running ferrets or not. */
-export const PACK_CALLS_POLL_MS = 30_000;
+const PACK_CALLS_POLL_MS = 30_000;
 /** A window the person is still moving is not asked for until it has been still this long. */
 const WINDOW_SETTLE_MS = 350;
 
