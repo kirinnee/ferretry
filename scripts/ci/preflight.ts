@@ -162,7 +162,9 @@ export const plan = (
   // Files the test-tiers gate (always run now) judges COMPLETELY (a table or budget it checks end to end): not "not judged". test-groups.json (the
   // ledger's one-group rule) and test-quarantine.json are read by it but judged by other things, so they stay named.
   const tiersRead = (f: string): boolean =>
-    /^config\/(test-seconds\.tsv|ci-budget\.json|browser-tests\.tsv|slow-files\.txt|full-tests\.txt)$/u.test(f);
+    /^config\/(test-seconds\.tsv|ci-budget\.json|ci-real-times\.tsv|browser-tests\.tsv|slow-files\.txt|full-tests\.txt)$/u.test(
+      f,
+    );
   const pickedFiles = new Set(picks.map(pick => pick.file));
   const testGroups = new Map<Tier, Map<string, string[]>>();
   const addGroup = (tier: Tier, owner: string, why: string): void => {
