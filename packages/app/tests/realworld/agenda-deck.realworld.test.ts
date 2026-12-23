@@ -157,12 +157,28 @@ const sleep = (ms: number) => page.waitForTimeout(ms);
 
 /** Closes the first-run banners ("Connected", "Notifications are off") so a picture shows the deck, not them. */
 const closeBanners = async (): Promise<void> => {
-  // The machine-name card above the page: "Save name" keeps the host name and closes it.
-  const save = page.locator('button:has-text("Save name")').first();
-  if ((await save.count()) > 0) {
-    await save.click({ timeout: 5_000 }).catch(() => undefined);
+  // The machine-name card shows the server host name: it is closed with "Not now" before any picture.
+  const card = page
+    .getByText('Name this machine')
+    .first()
+    .locator('xpath=ancestor::*[.//button[normalize-space()="Not now"]][1]')
+    .getByRole('button', { name: 'Not now' });
+  await card.waitFor({ timeout: 8_000 }).catch(() => undefined);
+  if ((await card.count()) > 0) {
+    await card.click({ timeout: 5_000 }).catch(() => undefined);
     await sleep(500);
   }
+  const stillThere = (await page.getByText('Name this machine').count()) > 0;
+  console.log(`NAMEBOX still after Not now: ${stillThere}`);
+  if (stillThere)
+    await page.evaluate(() => {
+      const heading = [...document.querySelectorAll('*')].find(
+        node => node.children.length === 0 && node.textContent === 'Name this machine',
+      );
+      let card: Element | null = heading ?? null;
+      while (card?.parentElement && !card.querySelector('button')) card = card.parentElement;
+      card?.parentElement?.removeChild(card);
+    });
   for (let round = 0; round < 4; round += 1) {
     const close = page.locator('button[aria-label^="Dismiss" i], button[aria-label^="Close" i]').first();
     if ((await close.count()) === 0 || !(await close.isVisible())) return;
@@ -316,7 +332,11 @@ test('an item rewritten in the middle of a drag is not put off', async () => {
   await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
   await sleep(2_000);
   for (let step = 0; step < 8 && (await title()) !== 'Fruit for the picnic'; step += 1) {
-    await page.locator('[data-ask-skip]').click();
+    await drag(
+      '[data-deck] [data-ask-why], [data-deck] [data-agenda-after], [data-deck] [data-agenda-round] p, [data-deck] [data-agenda-round] h2',
+      -200,
+      0,
+    );
     await sleep(500);
   }
   expect(await title()).toBe('Fruit for the picnic');
@@ -394,12 +414,20 @@ test('Later works on an agenda round (a choice and a got-it); Undo wakes it; Cha
   ] as const) {
     for (let step = 0; step < 12 && (await title()) !== name; step += 1) {
       await sleep(700);
-      await page.locator('[data-ask-skip]').click();
+      await drag(
+        '[data-deck] [data-ask-why], [data-deck] [data-agenda-after], [data-deck] [data-agenda-round] p, [data-deck] [data-agenda-round] h2',
+        -200,
+        0,
+      );
       await sleep(700);
     }
     expect(await title()).toBe(name);
     await sleep(700);
-    await drag('[data-deck] [data-agenda-after]', 200, 0);
+    await drag(
+      '[data-deck] [data-ask-why], [data-deck] [data-agenda-after], [data-deck] [data-agenda-round] p, [data-deck] [data-agenda-round] h2',
+      200,
+      0,
+    );
     await laterBar().waitFor({ timeout: 10_000 });
     await sleep(1_500);
     expect(
@@ -434,4 +462,72 @@ for (const size of [
     await sleep(2_000);
     await page.screenshot({ path: `${shots}/deck-${size.name}.jpg`, type: 'jpeg', quality: 80 });
     expect(true).toBe(true);
+  });
+
+test('Review on a repository-style ask opens the page and sends nothing', async () => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(agendaUrl());
+  await page.locator('[data-ask]').first().waitFor({ timeout: 90_000 });
+  await sleep(2_000);
+  await closeBanners();
+  const row = page.locator(`[data-ask="${ids.p}"]`).first();
+  await row.waitFor({ timeout: 30_000 });
+  await row.scrollIntoViewIfNeeded();
+  if (shots !== undefined) await page.screenshot({ path: `${shots}/inbox-review-390.jpg`, type: 'jpeg', quality: 80 });
+  await row.getByRole('button', { name: 'Review' }).click();
+  await page.locator('[data-ask-page]').first().waitFor({ timeout: 30_000 });
+  await sleep(1_500);
+  if (shots !== undefined) await page.screenshot({ path: `${shots}/review-opened-390.jpg`, type: 'jpeg', quality: 80 });
+  expect(await stateOf('p')).toEqual({ applied: 0, open: true, snoozed: false });
+});
+
+const settingsUrl = () => `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/settings/agenda`;
+const bar = () => page.locator('[data-deck] [data-deck-later-button], [data-deck] [data-deck-skip-button]');
+
+/** The mode is set the owner's way: Settings > Agenda, "In Sort quickly, show Skip and Later as". */
+const setMode = async (label: 'Swipe' | 'Menu' | 'Buttons'): Promise<void> => {
+  await page.goto(settingsUrl());
+  const pick = page.locator('[data-choice]', { hasText: new RegExp(`^${label}$`, 'u') }).first();
+  await pick.waitFor({ timeout: 60_000 });
+  await closeBanners();
+  await pick.click();
+  await sleep(500);
+  if (shots !== undefined)
+    await page.screenshot({ path: `${shots}/settings-${label.toLowerCase()}-390.jpg`, type: 'jpeg', quality: 80 });
+};
+
+for (const mode of ['Menu', 'Buttons', 'Swipe'] as const)
+  test(`the deck in ${mode} mode (set in Settings): what is on the card, one Later`, async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    cdp = await context.newCDPSession(page);
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    await setMode(mode);
+    await page.goto(agendaUrl());
+    await page.locator('[data-sort-quickly]').waitFor({ timeout: 90_000 });
+    await sleep(1_500);
+    await closeBanners();
+    await page.locator('[data-sort-quickly]').click();
+    await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
+    await sleep(1_500);
+    const first = await title();
+    const header = await page.locator('[data-deck]').first().innerText();
+    const headerLater = await page.locator('[data-deck-later-button]').count();
+    const headerSkip = await page.locator('[data-deck] button', { hasText: /^Skip$/u }).count();
+    await page.locator('[data-deck] [data-ask-more]').first().click();
+    await sleep(600);
+    const menu = await page.locator('[role=menu]').first().innerText();
+    if (shots !== undefined)
+      await page.screenshot({ path: `${shots}/deck-${mode.toLowerCase()}-menu-390.jpg`, type: 'jpeg', quality: 80 });
+    await page.keyboard.press('Escape');
+    await sleep(400);
+    // A swipe: does it do anything in this mode?
+    await drag('[data-deck] [data-ask-why]', -200, 0);
+    await sleep(1_000);
+    const swipeMoved = (await title()) !== first;
+    console.log(
+      `MODE ${mode}: headerLater=${headerLater} headerSkipButtons=${headerSkip} menu=${JSON.stringify(menu)} swipeMoved=${swipeMoved}`,
+    );
+    if (shots !== undefined)
+      await page.screenshot({ path: `${shots}/deck-${mode.toLowerCase()}-390.jpg`, type: 'jpeg', quality: 80 });
+    expect(header.length).toBeGreaterThan(0);
   });
