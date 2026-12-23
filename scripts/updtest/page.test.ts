@@ -83,8 +83,9 @@ const minted = await call('POST', '/v1/pair/code', {});
 const body = JSON.parse(minted.text) as { code: string; pairUrl?: string };
 const frag = new URL(body.pairUrl as string).hash.slice(1);
 const fp = new Map(frag.split(';').slice(1).map(p => [p.slice(0, p.indexOf('=')), p.slice(p.indexOf('=') + 1)])).get('fp') ?? '';
+const VW = Number(process.env.UT_VW ?? 390);
 const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true });
-const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, serviceWorkers: 'allow' });
+const context = await browser.newContext({ viewport: { width: VW, height: VW < 600 ? 844 : 800 }, deviceScaleFactor: VW < 600 ? 2 : 1, isMobile: VW < 600, hasTouch: VW < 600, serviceWorkers: 'allow' });
 const page = await context.newPage();
 const logs: string[] = [];
 page.on('console', m => { if (['error', 'warning'].includes(m.type())) logs.push(`[${m.type()}] ${m.text().slice(0, 220)}`); });
@@ -92,6 +93,17 @@ page.on('requestfailed', r => logs.push(`[requestfailed] ${r.method()} ${r.url()
 page.on('response', r => { if (r.url().includes(`:${PORT}`)) logs.push(`[daemon ${r.status()}] ${r.request().method()} ${new URL(r.url()).pathname}`); });
 page.on('pageerror', e => logs.push(`[pageerror] ${String(e).slice(0, 220)}`));
 const text = async (): Promise<string> => (await Promise.race([page.evaluate(() => (document.body?.innerText ?? '').replace(/\s+/g, ' ').trim()).catch(() => 'the page could not be read'), sleep(4000).then(() => 'the page did not answer')])).slice(0, 700) || 'a blank page';
+/** Layout facts of the open page: horizontal overflow, and whether the Reload button is visible and fully inside the viewport. */
+const layout = async (): Promise<string> => page.evaluate(() => {
+  const doc = document.documentElement;
+  const btn = [...document.querySelectorAll('button, a, [role=button]')].find(b => /^reload$/i.test((b.textContent ?? '').trim())) as HTMLElement | undefined;
+  const r = btn?.getBoundingClientRect();
+  const vis = r !== undefined && r.width > 0 && r.height > 0;
+  const inside = vis && r.left >= 0 && r.right <= window.innerWidth && r.top >= 0 && r.bottom <= window.innerHeight;
+  const small = vis && (r.width < 44 || r.height < 44);
+  return `viewport ${window.innerWidth}px; scrollWidth ${doc.scrollWidth}px (${doc.scrollWidth > window.innerWidth ? 'HORIZONTAL OVERFLOW' : 'no horizontal overflow'}); Reload button ${btn === undefined ? 'NOT FOUND' : vis ? (inside ? 'visible and inside the viewport' : 'visible but PARTLY OUTSIDE the viewport') + ` (${Math.round(r.width)}x${Math.round(r.height)}px${small ? ', smaller than 44 px' : ''}, at x ${Math.round(r.left)}-${Math.round(r.right)}, y ${Math.round(r.top)}-${Math.round(r.bottom)})` : 'present but not visible'}`;
+}).catch(() => 'layout could not be read');
+const clickables = async (): Promise<string> => page.evaluate(() => [...document.querySelectorAll('a[href], button, [role=button], [role=link]')].map(e => `${e.tagName.toLowerCase()}:${(e.getAttribute('href') ?? '')}:${(e.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 30)}`).slice(0, 45).join(' | ')).catch(() => '');
 const shot = async (name: string): Promise<void> => { await page.screenshot({ path: join(out, `${name}.png`) }).catch(() => undefined); };
 await page.goto(`${siteOrigin}/pair`);
 await page.evaluate(f => { window.location.hash = f; }, `v1;url=${encodeURIComponent(daemonOrigin)};code=${body.code};fp=${fp}`);
@@ -118,6 +130,7 @@ await page.goto(base);
 await sleep(7000);
 console.log(`\n== BEFORE the update (page of the OLD build, OLD daemon)\n  machine home says: ${await text()}`);
 console.log(`  in-app links: ${(await anchors()).join(' ')}`);
+console.log(`  clickable things: ${await clickables()}`);
 await shot('1-before-home');
 await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active != null, null, { timeout: 120_000, polling: 500 }).catch(() => undefined);
 // in-app navigation to a list of ferrets and the ferret's chat (clicks, no address change)
@@ -146,7 +159,7 @@ const upNew = await startDaemon('page-new', NEW);
 console.log(`  new daemon ready: ${upNew.ready} after ${upNew.ms} ms (old stopped in ${stopped.ms} ms)`);
 for (const wait of [5, 15, 60]) {
   await sleep(wait === 5 ? 5000 : wait === 15 ? 10_000 : 45_000);
-  console.log(`  ${Math.round((Date.now() - tStop) / 1000)} s after the old daemon stopped, the chat page says: ${await text()}`);
+  console.log(`  ${Math.round((Date.now() - tStop) / 1000)} s after the old daemon stopped, the chat page says: ${await text()}\n    LAYOUT: ${await layout()}`);
   await shot(`4-after-${wait}s-chat`);
 }
 // a click inside the page (SPA navigation), no reload
