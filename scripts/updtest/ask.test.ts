@@ -33,13 +33,13 @@ const model = Bun.serve({
     const body = (() => { try { return JSON.parse(text) as { stream?: boolean; model?: string; messages?: { role?: string; content?: unknown }[] }; } catch { return {}; } })() as { stream?: boolean; model?: string; messages?: { role?: string; content?: unknown }[] };
     const lastUser = JSON.stringify([...(body.messages ?? [])].reverse().find(m => m.role === 'user')?.content ?? '');
     const hasResult = lastUser.includes('tool_result');
-    if (hasResult) console.log('  [model] tool result the ferret got: ' + lastUser.replace(/\\n/g, ' ').slice(0, 300));
+    if (hasResult) console.log('  [model] tool result the ferret got: ' + lastUser.replace(/\\n/g, ' ').slice(0, 1200));
     const message = { id: 'msg_ask', type: 'message', role: 'assistant', model: body.model ?? 'fake', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 5 } };
     if (body.stream !== true) return Response.json({ ...message, content: [{ type: 'text', text: REPLY }], stop_reason: 'end_turn' });
     const asks = lastUser.includes('RUN-ASK') && !hasResult;
     const ev: [string, unknown][] = [['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }]];
     if (asks) {
-      const command = `${fyAbs} agenda add -k yesno --title "Should I go on" --premise "A ferret needs a yes or no" --context "It wants to continue with the plan after the swap" "May I continue with the plan?"`;
+      const command = `for v in FY_SESSION_TOKEN FY_HOME FY_URL FY_TOKEN FY_PORT FY_SESSION_BOARD_CAPABILITY; do eval "x=\\\${$v-}"; if [ -n "$x" ]; then echo "$v set"; else echo "$v not set"; fi; done; echo "which fy: $(command -v fy)"; ${fyAbs} agenda add -k yesno --title "Should I go on" --premise "A ferret needs a yes or no" --context "It wants to continue with the plan after the swap" "May I continue with the plan?" 2>&1; echo "agenda add exit code: $?"; ${fyAbs} ask ls 2>&1 | head -3`;
       ev.push(['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_ask', name: 'Bash', input: {} } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ command, description: 'ask the owner' }) } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 5 } }]);
     } else {
       ev.push(['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: REPLY } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 5 } }]);
