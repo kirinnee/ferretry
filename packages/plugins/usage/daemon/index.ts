@@ -520,7 +520,7 @@ export default implementDaemon(manifest, {
       id: 'usage-ingest',
       schedule: { every: INGEST_BACKSTOP },
       run: async () => {
-        await ingestion.ingest();
+        context.live.afterIngest(await ingestion.ingest()); // a session newly in the index moves what Insights adds up
         kernel.events.publish(InsightsChanged, {});
         // What a session's commands cost is read once it is in the index: the sessions this pass wrote are due now.
         kernel.jobs.kick(COMMAND_COSTS_JOB);
@@ -581,12 +581,12 @@ export default implementDaemon(manifest, {
 
     return {
       routes: {
-        'GET /v1/ferrets/:ferretId/context': watchingPages(context.handler),
-        'GET /v1/ferrets/:ferretId/time': watchingPages(time.time),
-        'GET /v1/ferrets/:ferretId/time/pack': watchingPages(time.pack),
-        'GET /v1/ferrets/:ferretId/time/calls': watchingPages(time.calls),
-        'GET /v1/ferrets/:ferretId/time/pack/calls': watchingPages(time.packCalls),
-        'GET /v1/usage/cost': context.cost,
+        'GET /v1/ferrets/:ferretId/context': watchingPages(context.live.follow(context.handler)),
+        'GET /v1/ferrets/:ferretId/time': watchingPages(context.live.follow(time.time)),
+        'GET /v1/ferrets/:ferretId/time/pack': watchingPages(context.live.follow(time.pack)),
+        'GET /v1/ferrets/:ferretId/time/calls': watchingPages(context.live.follow(time.calls)),
+        'GET /v1/ferrets/:ferretId/time/pack/calls': watchingPages(context.live.follow(time.packCalls)),
+        'GET /v1/usage/cost': context.live.followCost(context.cost),
         'GET /v1/usage/system': systemHandler({
           nowMs,
           loop: kernel.loop,
@@ -618,7 +618,7 @@ export default implementDaemon(manifest, {
         // The owner and a person read the whole fleet; a FERRET reads its own lineage only (itself and its helpers, the
         // same `mayTouch` rule Ferrets applies to every other per-ferret read). The caller is the standing Gate admitted,
         // never a header or a query value.
-        'GET /v1/usage/insights': async call => {
+        'GET /v1/usage/insights': context.live.followAll(async call => {
           const caller = ferretOf(call);
           const lineage =
             caller === undefined
@@ -665,7 +665,7 @@ export default implementDaemon(manifest, {
                     needs.ferrets.mayTouch(ancestor as FerretId, ferret as FerretId),
                 },
           );
-        },
+        }),
         'PATCH /v1/usage/budget': async call => await budgetSaveRoute(call.request),
         // The same sessions, days and reach as the overview above, and what each kind of command cost over them.
         'GET /v1/usage/insights/commands': async call => {
