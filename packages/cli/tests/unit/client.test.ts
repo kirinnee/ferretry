@@ -559,6 +559,20 @@ describe('the guard keeps up with the daemon (§9.6)', () => {
       should((fresh as { exitCode?: number }).exitCode).equal(1);
     });
 
+    it('should not call a core piece that is turned off an update: that is not a build', async () => {
+      let inventory = healthy;
+      const { deps } = depsOf(registry, () => inventory);
+      const client = pluginClient(deps, 'board');
+      await client.call('GET /v1/cards/:id', { params: { id: 'a' } });
+      inventory = inventoryOf({ id: 'gate', on: false, contract: 'h-gate' }, { id: 'board', contract: 'h-board' });
+      deps.inventory.invalidate();
+      const error = await client
+        .call('GET /v1/cards/:id', { params: { id: 'b' } })
+        .catch((failure: unknown) => failure);
+      should(error).be.instanceOf(PluginPausedError);
+      should((error as { code?: string }).code).equal('plugin_paused');
+    });
+
     it('should keep a plugin that was turned off, and the first check of a command, as they were', async () => {
       // Off after a match: the owner's choice, not a build.
       let board = healthy;
