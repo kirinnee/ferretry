@@ -35,6 +35,36 @@ if [ "${UT_PREOFF:-}" = 1 ]; then
   ut up "$OLD" 05-work-off | head -1
   cfy $OLDFY board status
 fi
+if [ "${UT_VOICE:-}" = 1 ]; then
+  echo "## VOICE: a voice.yaml with EVERY field set, written while the OLD daemon is stopped, then OLD started on it"
+  ut down term
+  cat > "$UT_ROOT/home/config/voice.yaml" <<'VY'
+replyVoice:
+  provider: elevenlabs
+  elevenlabs:
+    voiceId: Ut1234567890abc
+    voiceName: Made Up Voice
+    model: eleven_flash_v2_5
+    dailyChars: 12345
+defaultEngine: browser
+machineEngine: google-small
+keywordSpotter: false
+contextTerms: false
+postProcessing:
+  provider: login
+  login: ut-env
+  model: made-up-model
+  style: polish
+  prompts:
+    fix: Made up fix prompt for the update test.
+    polish: Made up polish prompt for the update test.
+  useConversation: true
+  conversationMessages: 5
+VY
+  cp "$UT_ROOT/home/config/voice.yaml" "$UT_ROOT/voice.before.yaml"
+  ut up "$OLD" 06-voice | head -1
+  echo "OLD daemon on that voice.yaml: config check ->"; cfy $OLDFY config check | tail -4
+fi
 if [ -n "${UT_PRESTEP:-}" ]; then
   echo "## PRE-STEP (OLD daemon running, only FY_HOME, no FY_URL): fy $UT_PRESTEP"
   cfy $OLDFY $UT_PRESTEP
@@ -42,6 +72,12 @@ fi
 echo "## UPDATE: stop OLD (SIGTERM), cp -a backup, fyd --check of NEW, start NEW"
 ut cycle "$NEW" 10-new 00-old term before-update
 if [ -n "${UT_PRESTEP:-}" ]; then echo "## AFTER THE SWAP (NEW daemon): Work/Agenda"; cfy $NEWFY board status; cfy $NEWFY agenda ls; cfy $NEWFY terminal slots; fi
+if [ "${UT_VOICE:-}" = 1 ]; then
+  echo "## VOICE AFTER THE SWAP (NEW daemon running)"
+  if cmp -s "$UT_ROOT/voice.before.yaml" "$UT_ROOT/home/config/voice.yaml"; then echo "voice.yaml: byte for byte the same as before the update"; else echo "voice.yaml CHANGED by the update:"; diff "$UT_ROOT/voice.before.yaml" "$UT_ROOT/home/config/voice.yaml" | head -30; fi
+  cfy $NEWFY config check | tail -6
+  echo "boot log lines naming voice (NEW):"; grep -ai "voice" "$UT_ROOT"/logs/*10-new* 2>/dev/null | head -8 | cut -c1-300
+fi
 echo "## DEVICE"; dev check "$NEW" | tail -4; dev check "$OLD" | tail -2
 ut down term
 ut report "$UT_ROOT/backup-before-update" "${START}Z"
