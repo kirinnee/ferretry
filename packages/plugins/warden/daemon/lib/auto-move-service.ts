@@ -1388,7 +1388,7 @@ export class WardenAutoMoveService {
         title,
         detail,
         `exhausted|${episode}`,
-        failedMove ? { kind: 'failed', episode } : { ...this.limitFacts(subject, config, cause), episode },
+        failedMove ? { kind: 'failed', episode } : { ...(await this.limitFacts(subject, config, cause)), episode },
       );
     else if (failedMove) await this.listFailed(subject.id, detail);
     if (this.ports.lead === undefined) return next;
@@ -1601,15 +1601,29 @@ export class WardenAutoMoveService {
    * The facts of a ferret that waits for a login: when its limit resets (a reading's own time), whether the Warden resumes it by
    * itself then, and which other logins were looked at (none when there was no other login set up).
    */
-  private limitFacts(subject: AutoMoveSubject, config: WardenConfig, cause: LeadCause): FailedFacts {
+  private async limitFacts(subject: AutoMoveSubject, config: WardenConfig, cause: LeadCause): Promise<FailedFacts> {
     const tried = cause.kind === 'cannot_move' && cause.why.code === 'no_login' ? cause.why.tried : undefined;
     const reset = subject.resetAt !== undefined && subject.resetAt > 0 ? subject.resetAt : undefined;
     return {
       kind: 'waiting',
       ...(reset === undefined ? {} : { resetAtMs: reset }),
-      ...(reset !== undefined && subject.mode === 'auto' && config.mayActAlone.resume ? { resumesItself: true } : {}),
+      // Only while resuming is allowed now and nobody holds the ferret: a held ferret is not resumed by itself.
+      ...(reset !== undefined &&
+      subject.mode === 'auto' &&
+      config.mayActAlone.resume &&
+      (await this.holdNow(subject.id).catch(() => 'unread')) === undefined
+        ? { resumesItself: true }
+        : {}),
       ...(tried === undefined ? {} : { looked: tried === NO_OTHER_LOGINS ? NO_OTHER_LOGIN : tried }),
     };
+  }
+
+  /** The facts with the text they carry masked the way the detail is; text that cannot be masked is dropped, never shown raw. */
+  private async maskedFacts(facts: FailedFacts): Promise<FailedFacts> {
+    if (facts.looked === undefined || facts.looked === '' || this.ports.mask === undefined) return facts;
+    const looked = await this.ports.mask(facts.looked).catch(() => undefined);
+    const { looked: _raw, ...rest } = facts;
+    return looked === undefined ? rest : { ...rest, looked };
   }
 
   /**
@@ -1630,7 +1644,7 @@ export class WardenAutoMoveService {
         sessionId: subject.id,
         trigger: subject.trigger,
         title,
-        facts: { ...facts, trigger: subject.trigger },
+        facts: await this.maskedFacts({ ...facts, trigger: subject.trigger }),
         ...(key === undefined ? {} : { key }),
         ...fitOwnerNotice({
           subject: safeDetail,

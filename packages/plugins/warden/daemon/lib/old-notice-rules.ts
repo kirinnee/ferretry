@@ -1,3 +1,4 @@
+import { AUTO_MOVE_FAILED_REF } from './auto-move-failures.ts';
 import type { OldNotice, OldNoticeContext, OldNoticeRule } from './old-notices.ts';
 
 /**
@@ -40,6 +41,16 @@ const RULES_BY_DAY: readonly OldNoticeRule[] = [DAILY_LINE, HOOKS_TRUST];
 /** What the rules that read a fact beyond the notices themselves need. */
 export interface OldNoticeFacts {
   /**
+   * The ferrets that are on the ONE machine notice of ferrets that wait for a login or could not be moved now, or `undefined` when
+   * that list cannot be read.
+   */
+  listedForMove(): Promise<ReadonlySet<string> | undefined>;
+  /**
+   * Whether the ferret still waits for a login: it is running and sits on a usage limit. `false` once it works again or is stopped
+   * (a stopped ferret needs no move); `undefined` when the ferret or its limit cannot be read.
+   */
+  waitsForLogin(ferret: string): Promise<boolean | undefined>;
+  /**
    * When the auto-revive pause the Warden stored ends, in epoch milliseconds; `null` when it stored none (none open, or it lapsed);
    * THROWS when the Warden's memory cannot be read.
    */
@@ -58,6 +69,8 @@ const REVIVE_CAP = /^f\.[A-Za-z0-9_-]+\.warden-revive-cap$/u;
 const reviveRules = (facts: OldNoticeFacts): readonly OldNoticeRule[] => [
   {
     matches: notice => REVIVE_BREAKER.test(notice.key),
+    // The pause is the machine's, not the ferret's that tripped it: it ends by its time, never because that ferret is gone.
+    ignoresGone: true,
     isOver: async (_notice, context) => {
       const until = await facts.breakerUntilMs();
       return until === null || until <= context.nowMs;
@@ -69,8 +82,40 @@ const reviveRules = (facts: OldNoticeFacts): readonly OldNoticeRule[] => [
   },
 ];
 
+/** A ferret's own notice that an older build raised for a ferret waiting for a login: the one machine notice replaces it. */
+const AUTO_MOVE_KEY = /^f\.[A-Za-z0-9_-]+\.warden-auto-move(?::|$)/u;
+/** The same notice when its key was hashed (an episode's `|` is not a key character): only its old title says what it was. */
+const AUTO_MOVE_TITLE = /^(?:\S+ could not be moved|Moving \S+ failed): /u;
+const HASHED_KEY = /^w-[0-9a-f]{40}$/u;
+/** The lead-fallback card of a move that did not happen (`cannot_move`, `move_rejected`): the same matter, the same proof. */
+const LEAD_MOVE_KEY = /^f\.[A-Za-z0-9_-]+\.warden-lead-report\.(?:cannot_move|move_rejected)\./u;
+
+/**
+ * An older build's per-ferret notice of a ferret that waited for a login or could not be moved ends only on a fact that was READ:
+ * the ferret is on the ONE list now, or it no longer waits (it works again, or is stopped). A ferret that still waits and is not
+ * listed yet keeps its notice until the sweep lists it; an unreadable list or ferret leaves it too. (A ferret that is gone ends
+ * every notice about it, before any rule.)
+ */
+const movedRule = (facts: OldNoticeFacts): OldNoticeRule => ({
+  matches: notice =>
+    notice.ferret !== undefined &&
+    (AUTO_MOVE_KEY.test(notice.key) ||
+      LEAD_MOVE_KEY.test(notice.key) ||
+      (HASHED_KEY.test(notice.key) && AUTO_MOVE_TITLE.test(notice.title))),
+  isOver: async (notice, context) => {
+    if (notice.ferret === undefined) return undefined;
+    const listed = await facts.listedForMove();
+    // On the one list AND its notice stands open (the raise that put it there succeeded): the matter is represented.
+    if (listed?.has(notice.ferret) === true && context.open.some(other => other.key === AUTO_MOVE_FAILED_REF))
+      return true;
+    const waits = await facts.waitsForLogin(notice.ferret);
+    return waits === undefined ? undefined : !waits;
+  },
+});
+
 /** Every rule the clean-up knows. */
 export const oldNoticeRules = (facts: OldNoticeFacts): readonly OldNoticeRule[] => [
+  movedRule(facts),
   ...RULES_BY_DAY,
   ...reviveRules(facts),
 ];

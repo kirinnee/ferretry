@@ -47,7 +47,7 @@ describe('the auto-move failures item', () => {
     should(last.request.title).equal('2 ferrets could not switch logins');
     should(last.request.context).containEql('A ferret (`a`) on `claude-1`: No login could take it.');
     should(last.request.context).not.containEql('fy move');
-    should(last.request.why).equal('They stay where they are until a login is free.');
+    should(last.request.why).equal('They stay where they are. The reasons are below.');
   });
 
   it('should keep every ferret when notes and reconciles run at the same time', async () => {

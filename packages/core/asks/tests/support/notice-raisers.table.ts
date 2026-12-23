@@ -104,9 +104,22 @@ export const COVERED: Readonly<Record<string, Covered>> = {
   'packages/plugins/accounts/daemon/lib/ssh-keys/grants.ts': {
     tests: ['packages/plugins/accounts/tests/integration/daemon/ssh-end-to-end.test.ts'],
   },
+  'packages/plugins/warden/daemon/asks.ts': { tests: ['packages/plugins/warden/tests/unit/dialog-watch.test.ts'] },
+  'packages/plugins/warden/daemon/lib/dialog-watch.ts': {
+    tests: ['packages/plugins/warden/tests/unit/dialog-watch.test.ts'],
+    via: 'dialogNotice',
+  },
 };
 
 export const DELEGATES: Readonly<Record<string, Delegates>> = {
+  'packages/plugins/warden/daemon/lib/agenda.ts': {
+    to: 'packages/plugins/warden/daemon/asks.ts',
+    reason: 'the Warden’s agenda port and its types: the card is made by AsksWardenAgenda (asks.ts)',
+  },
+  'packages/plugins/warden/daemon/lib/sweep.ts': {
+    to: 'packages/plugins/warden/daemon/asks.ts',
+    reason: 'hands each escalation to the attention port; AsksWardenAgenda (asks.ts) makes the card the owner reads',
+  },
   [`${P}plugins/browsers/daemon/target/tools/index.ts`]: {
     to: `${P}core/vault/daemon/adapters/inputs/asks.ts`,
     reason: 'raises a Vault input request: the card the owner reads is drawn by the Vault from the request',
@@ -183,10 +196,6 @@ export const PENDING: Readonly<Record<string, string>> = {
   'packages/plugins/logins/daemon/lib/notices/service.ts': 'builder B or the lead (accounts, access, logins, vault)',
   'packages/plugins/pulls/daemon/features/watch/service.ts': 'nobody yet (the pull request push)',
   'packages/plugins/pulls/daemon/index.ts': 'nobody yet (the pull request push)',
-  'packages/plugins/warden/daemon/asks.ts': 'builder A (Warden)',
-  'packages/plugins/warden/daemon/lib/agenda.ts': 'builder A (Warden)',
-  'packages/plugins/warden/daemon/lib/dialog-watch.ts': 'builder A (Warden)',
-  'packages/plugins/warden/daemon/lib/sweep.ts': 'builder A (Warden)',
 };
 
 /**

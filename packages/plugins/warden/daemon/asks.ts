@@ -420,8 +420,20 @@ export class AsksWardenAgenda implements WardenAgendaPort {
       raiseOrUpdate: async (ref: string, request: MachineRaise, members: readonly string[] = []) => {
         const key = RaiseKeySchema.parse(ref);
         const before = await listed.read(ref);
-        const announce = members.some(member => !before.has(member));
-        if (!announce && (await this.openByKey(key)).length === 0) return;
+        // A member is news only when its ferret was not listed before in ANY spelling: a bare id (an older build) turning into
+        // `id#episode` is the same matter, and so is the other way round; a NEW episode of the same ferret is news.
+        const ferretOf = (member: string): string => member.split('#')[0] ?? member;
+        const listedBefore = (member: string): boolean =>
+          before.has(member) ||
+          before.has(ferretOf(member)) ||
+          (!member.includes('#') && [...before].some(held => ferretOf(held) === member));
+        const announce = members.some(member => !listedBefore(member));
+        if (!announce && (await this.openByKey(key)).length === 0) {
+          // Nothing to raise (the owner closed it for these members), but the members as they are now are recorded, so the NEXT
+          // real episode of any of them is told.
+          await listed.write(ref, members);
+          return;
+        }
         await this.raiseStanding(key, this.machineInput(request));
         await listed.write(ref, members);
       },

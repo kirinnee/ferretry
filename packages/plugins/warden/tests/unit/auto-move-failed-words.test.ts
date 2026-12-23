@@ -162,7 +162,7 @@ describe('the one notice of ferrets that wait for a login', () => {
   it('should drop a ferret whose limit is over and that runs again, and close when none is left', async () => {
     const { failures, resolved, ferrets, raised } = list({ s1: { agent: 'claude-a', name: 'willow' } });
     await failures.note('s1', 'x', false, waiting({ resetAtMs: Date.parse(NOW) - 60_000 }));
-    should(raised.at(-1)!.request.why).equal('Nothing to do. It goes on now that its login has reset.');
+    should(raised.at(-1)!.request.why).equal('Its reset time has passed. Start it again if it has not gone on.');
 
     ferrets.s1!.midTurn = true;
     await failures.reconcile();
@@ -190,10 +190,74 @@ describe('the one notice of ferrets that wait for a login', () => {
     should(raised.at(-1)!.request.title).equal('Willow could not switch logins');
     should(raised.at(-1)!.request.context).containEql('Its background jobs are still running.');
 
-    // The new entry, read by the OLD reading rules: element 0 is the login, element 1 the sentence, anything after is ignored.
+    // The new entry, read by the OLD reading rules (the file adapter `StateMachineMembers` has not changed since 0cea98bb65, so only the
+    // old refresh's own reading is copied: it used `entry[0]` for the login and `entry[1]` for the sentence): element 0 is the login, element 1 the sentence, anything after is ignored.
     const entry = entryOf('claude-a', 'a sentence', waiting({ looked: 'x', episode: 'e' }));
     const oldRead = (held: readonly string[]) => ({ agent: held[0], detail: held[1] });
     should(oldRead(entry)).eql({ agent: 'claude-a', detail: 'a sentence' });
     should(entry.every(element => typeof element === 'string')).equal(true);
+  });
+});
+
+describe('a move that failed keeps what the held entry of the same login already knows', () => {
+  it('should keep the episode, the reset time and the trigger when the note names none, and take a new login as it comes', async () => {
+    // Arrange: Willow waits on an episode
+    const { failures, store } = list({ f1: { agent: 'claude-a', name: 'Willow' } });
+    await failures.note('f1', 'waits', false, waiting({ episode: 'e1' }));
+
+    // Act: a move then fails, naming no episode
+    await failures.note('f1', 'Not moved: a job is in the way', false, { kind: 'failed' });
+
+    // Assert
+    const held = store.value.f1!;
+    should(held[2]).equal('failed');
+    should(held[3]).equal(String(RESET));
+    should(held[5]).equal('e1');
+    should(held[6]).equal('rate_limited');
+  });
+
+  it('should keep nothing of an entry that is on another login', async () => {
+    const { failures, store, ferrets } = list({ f1: { agent: 'claude-a' } });
+    await failures.note('f1', 'waits', false, waiting({ episode: 'e1' }));
+    ferrets.f1 = { agent: 'claude-b' };
+    await failures.note('f1', 'Not moved', false, { kind: 'failed' });
+    should(store.value.f1![5]).equal('');
+  });
+});
+
+describe('a ferret that cannot be read stays on the list, and the answer says whether it is listed', () => {
+  it('should answer true when the ferret is on the list, false when it is stopped or gone', async () => {
+    const { failures } = list({ f1: { agent: 'claude-a', name: 'Willow' } });
+    should(await failures.note('f1', 'waits', false, waiting())).equal(true);
+    should(await failures.note('f2', 'waits', false, waiting())).equal(false);
+  });
+
+  it('should keep an unread member and not rewrite the stored list without it', async () => {
+    // Arrange: two listed ferrets; the second one cannot be read this time
+    const { failures, store, ferrets, raised } = list({ f1: { agent: 'claude-a' }, f2: { agent: 'claude-a' } });
+    await failures.note('f1', 'waits', false, waiting());
+    await failures.note('f2', 'waits', false, waiting());
+    const before = { ...store.value };
+    Object.defineProperty(ferrets, 'f2', {
+      get: () => {
+        throw new Error('the roster could not be read');
+      },
+    });
+
+    // Act
+    await failures.reconcile();
+
+    // Assert
+    should(store.value).eql(before);
+    should(raised.at(-1)!.members).eql(['f1', 'f2']);
+  });
+
+  it('should say the login is the matter, not that none is free, when one can take the ferret now', async () => {
+    const { failures, raised } = list({ f1: { agent: 'claude-a', name: 'Willow' } }, { f1: 'claude-b' });
+    await failures.note('f1', 'waits', false, waiting());
+    const context = raised.at(-1)!.request.context!;
+    should(context).containEql('its login hit its usage limit.');
+    should(context).not.containEql('no other login is free');
+    should(context).containEql('fy move f1 -a claude-b');
   });
 });

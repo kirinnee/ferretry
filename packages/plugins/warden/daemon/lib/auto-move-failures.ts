@@ -12,7 +12,10 @@ import { dayTimeOf, OWNER_ZONE } from './time.ts';
 /** The ref of the one machine item every ferret that waits for a login, or could not be moved, is listed on. */
 export const AUTO_MOVE_FAILED_REF = 'warden:auto-move-failed';
 
-/** Where a ferret is now, or `undefined` when it is stopped or gone: either one needs no move. */
+/**
+ * Where a ferret is now, or `undefined` when it is stopped or gone: either one needs no move. THROWS when it cannot be read (an
+ * incomplete roster, a failed read): an unread ferret is neither listed nor dropped, and the stored list is not rewritten without it.
+ */
 export interface AutoMoveFacts {
   current(
     sessionId: string,
@@ -72,6 +75,8 @@ interface FailedRow {
   readonly looked: string;
   readonly midTurn: boolean;
   readonly candidate?: string;
+  /** The ferret could not be read this time: it is shown as it was stored. */
+  readonly unread?: boolean;
 }
 
 const listedOf = (id: string, entry: readonly string[]): Omit<FailedRow, 'name' | 'midTurn' | 'candidate'> => {
@@ -89,6 +94,14 @@ const listedOf = (id: string, entry: readonly string[]): Omit<FailedRow, 'name' 
     looked: entry[7] ?? '',
   };
 };
+
+/** A note that names no episode is the same matter as the held one of the same login: it keeps that episode, reset time and trigger. */
+const keepOf = (held: ReturnType<typeof listedOf>, facts: FailedFacts): FailedFacts => ({
+  ...facts,
+  ...(held.episode === '' ? {} : { episode: held.episode }),
+  ...(facts.resetAtMs === undefined && held.resetAtMs !== undefined ? { resetAtMs: held.resetAtMs } : {}),
+  ...(facts.trigger === undefined && held.trigger !== '' ? { trigger: held.trigger as WardenAutoMoveTrigger } : {}),
+});
 
 /** The ferret's reason in a sentence: the Warden's "Not moved although X:" lead-in dropped. */
 const reasonOf = (detail: string): string => {
@@ -108,10 +121,10 @@ export const NO_OTHER_LOGIN = 'none';
 const REASON_LENGTH = 240;
 
 /** What a ferret is waiting on, in the owner's words. */
-const waitingOn = (trigger: string): string =>
+const waitingOn = (trigger: string, switchable: boolean): string =>
   trigger === 'budget_exceeded'
-    ? 'its login passed its spend budget and no other login is free.'
-    : 'its login hit its usage limit and no other login is free.';
+    ? `its login passed its spend budget${switchable ? '.' : ' and no other login is free.'}`
+    : `its login hit its usage limit${switchable ? '.' : ' and no other login is free.'}`;
 
 /** The same member for the same ferret and the same limit; a new limit of the same ferret is a new member. */
 const memberOf = (row: Pick<FailedRow, 'id' | 'episode'>): string =>
@@ -140,6 +153,7 @@ function autoMoveFailedWords(
         : `${count} ferrets are waiting for a login`;
   const ahead = (row: FailedRow): number | undefined =>
     row.resetAtMs !== undefined && row.resetAtMs > nowMs ? row.resetAtMs : undefined;
+  const passed = (row: FailedRow): boolean => row.resetAtMs !== undefined && row.resetAtMs <= nowMs;
   const timed = (row: FailedRow): string => dayTimeOf(row.resetAtMs ?? nowMs, zone);
   let why: string;
   if (failed) {
@@ -151,12 +165,20 @@ function autoMoveFailedWords(
           ? 'It stays where it is until its turn ends. Then it can switch.'
           : switchable
             ? 'It stays where it is. Switch it with the command below, or wait.'
-            : 'It stays where it is until a login is free.'
+            : 'It stays where it is. The reason is below.'
         : switchable
           ? 'They stay where they are. Switch any of them with the command below, or wait.'
-          : 'They stay where they are until a login is free.';
+          : 'They stay where they are. The reasons are below.';
   } else if (rows.some(row => row.kind === 'failed')) {
     why = 'Some wait for their login and some could not switch. Each is described below.';
+  } else if (rows.every(passed)) {
+    // A time that passed is no proof that the ferret went on: say what to do, not that it did.
+    why =
+      count === 1
+        ? 'Its reset time has passed. Start it again if it has not gone on.'
+        : 'Their reset times have passed. Start them again if they have not gone on.';
+  } else if (rows.some(passed)) {
+    why = 'Some reset times have passed. Each ferret is described below.';
   } else {
     const itself = rows.filter(row => row.resumesItself);
     if (itself.length === count) {
@@ -164,7 +186,7 @@ function autoMoveFailedWords(
       const [one] = [...times];
       if (times.size === 1 && one !== undefined)
         why = `Nothing to do. ${count === 1 ? 'It goes' : 'They go'} on ${dayTimeOf(one, zone)}.`;
-      else if (count === 1) why = 'Nothing to do. It goes on now that its login has reset.';
+      else if (count === 1) why = 'Nothing to do. It goes on when its login resets.';
       else why = 'Nothing to do. They go on when their login resets.';
     } else if (itself.length === 0) {
       const times = new Set(rows.map(row => ahead(row)));
@@ -186,12 +208,14 @@ function autoMoveFailedWords(
       const when =
         row.resumesItself && ahead(row) !== undefined
           ? `It goes on ${timed(row)}.`
-          : row.resumesItself
-            ? 'It goes on now that its limit has reset.'
+          : passed(row)
+            ? 'Its reset time has passed. Start it again if it has not gone on.'
             : ahead(row) !== undefined
               ? `Start it again after ${timed(row)}.`
-              : 'Start it again when its limit resets.';
-      lines.push(`${lead} ${waitingOn(row.trigger)} ${when}`);
+              : row.resumesItself
+                ? 'It goes on when its limit resets.'
+                : 'Start it again when its limit resets.';
+      lines.push(`${lead} ${waitingOn(row.trigger, row.candidate !== undefined)} ${when}`);
       if (row.looked === NO_OTHER_LOGIN) lines.push('No other login is set up.');
       else if (row.looked !== '') lines.push(`Looked at: ${clipAtWord(row.looked, REASON_LENGTH)}`);
     } else {
@@ -237,13 +261,20 @@ export class AutoMoveFailures {
   ) {}
 
   /** The Warden could not move `sessionId`, or it waits for a login; `detail` says why. `quiet` raises without a push (the boot folding). */
-  note(sessionId: string, detail: string, quiet = false, facts?: FailedFacts): Promise<void> {
+  note(sessionId: string, detail: string, quiet = false, facts?: FailedFacts): Promise<boolean> {
     return this.queue.run(async () => {
-      const now = await this.facts.current(sessionId);
-      if (now === undefined) return;
+      // `true` only when the ferret is on the list now; stopped, gone or unread: `false` and nothing is written.
+      const now = await this.facts.current(sessionId).catch(() => undefined);
+      if (now === undefined) return false;
       const held = await this.store.read();
-      await this.store.write({ ...held, [sessionId]: entryOf(now.agent, detail, facts) });
+      const before = held[sessionId];
+      const kept =
+        facts !== undefined && facts.episode === undefined && before !== undefined && before[0] === now.agent
+          ? keepOf(listedOf(sessionId, before), facts)
+          : facts;
+      await this.store.write({ ...held, [sessionId]: entryOf(now.agent, detail, kept) });
       await this.refresh(quiet);
+      return sessionId in (await this.store.read());
     });
   }
 
@@ -269,7 +300,15 @@ export class AutoMoveFailures {
     const kept: Record<string, readonly string[]> = {};
     const rows: FailedRow[] = [];
     for (const [id, entry] of Object.entries(held)) {
-      const now = await this.facts.current(id);
+      let now: Awaited<ReturnType<AutoMoveFacts['current']>>;
+      try {
+        now = await this.facts.current(id);
+      } catch {
+        // Not read: the ferret stays on the list as it was stored, and the stored list is not rewritten without it.
+        kept[id] = entry;
+        rows.push({ ...listedOf(id, entry), midTurn: false, unread: true });
+        continue;
+      }
       if (now === undefined || now.agent !== entry[0]) continue;
       const listed = listedOf(id, entry);
       // Its limit is over and it runs again: nothing is waiting any more.
@@ -290,7 +329,7 @@ export class AutoMoveFailures {
     const shown: FailedRow[] = [];
     for (const row of rows) {
       // A command is offered only for a ferret that can switch now.
-      const candidate = row.midTurn ? undefined : await this.facts.candidate(row.id);
+      const candidate = row.midTurn || row.unread === true ? undefined : await this.facts.candidate(row.id);
       shown.push(candidate === undefined ? row : { ...row, candidate });
     }
     const words = autoMoveFailedWords(shown, Number.isFinite(nowMs) ? nowMs : 0, this.zone() ?? OWNER_ZONE);

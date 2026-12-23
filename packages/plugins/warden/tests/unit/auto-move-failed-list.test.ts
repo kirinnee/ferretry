@@ -86,10 +86,14 @@ function wired(options: { moveFails: boolean }) {
       },
     },
     // The feature's own wiring: a ferret that waits or could not move goes on the one list.
-    notifyOwner: async notice => await failures.note(notice.sessionId, notice.subject, false, notice.facts),
+    notifyOwner: async notice => {
+      await failures.note(notice.sessionId, notice.subject, false, notice.facts);
+    },
     emit: async () => undefined,
     journal: { record: () => undefined },
-    failed: async (sessionId, detail, quiet) => await failures.note(sessionId, detail, quiet),
+    failed: async (sessionId, detail, quiet) => {
+      await failures.note(sessionId, detail, quiet);
+    },
     settled: async () => await failures.reconcile(),
   });
   /** The owner approves what the Warden asked last: the move is made now, and a move that does not take is what gets listed. */

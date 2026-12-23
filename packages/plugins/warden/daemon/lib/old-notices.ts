@@ -31,6 +31,8 @@ export interface OldNoticeContext {
  */
 export interface OldNoticeRule {
   readonly matches: (notice: OldNotice) => boolean;
+  /** The notice is about the machine though it names a ferret (a pause for every ferret): a gone ferret does not end it. */
+  readonly ignoresGone?: true;
   readonly isOver: (notice: OldNotice, context: OldNoticeContext) => Promise<boolean | undefined>;
 }
 
@@ -46,19 +48,8 @@ export interface OldNoticePorts {
   readonly rules: readonly OldNoticeRule[];
 }
 
-/** A ferret's own notice that an older build raised for a ferret waiting for a login: the one machine notice replaces it. */
-const AUTO_MOVE_KEY = /^f\.[A-Za-z0-9_-]+\.warden-auto-move(?::|$)/u;
-/** The same notice when its key was hashed (an episode's `|` is not a key character): only its old title says what it was. */
-const AUTO_MOVE_TITLE = /^(?:\S+ could not be moved|Moving \S+ failed): /u;
-const HASHED_KEY = /^w-[0-9a-f]{40}$/u;
-
 /** At most this many notices are closed by one pass: a pile is cleared over a few passes, never in one long loop. */
 const OLD_NOTICE_BATCH = 100;
-
-/** Whether the notice is an old build's per-ferret notice of a ferret that waited for a login or could not be moved. */
-const isOldAutoMove = (notice: OldNotice): boolean =>
-  notice.ferret !== undefined &&
-  (AUTO_MOVE_KEY.test(notice.key) || (HASHED_KEY.test(notice.key) && AUTO_MOVE_TITLE.test(notice.title)));
 
 /**
  * One pass. Returns how many notices it closed. Idempotent: a second pass finds them closed and does nothing. Throws only when the
@@ -72,20 +63,14 @@ export async function closeOldNotices(ports: OldNoticePorts): Promise<number> {
   const over: string[] = [];
   for (const notice of open) {
     if (over.length >= OLD_NOTICE_BATCH) break;
-    if (isOldAutoMove(notice)) {
-      over.push(notice.id);
-      continue;
-    }
+    const rule = ports.rules.find(candidate => candidate.matches(notice));
     // A ferret that is no longer in the live list is removed or archived; an unreadable or empty list proves nothing.
-    if (notice.ferret !== undefined && live !== undefined && !live.has(notice.ferret)) {
+    if (rule?.ignoresGone !== true && notice.ferret !== undefined && live !== undefined && !live.has(notice.ferret)) {
       over.push(notice.id);
       continue;
     }
-    for (const rule of ports.rules) {
-      if (!rule.matches(notice)) continue;
-      if ((await rule.isOver(notice, context).catch(() => undefined)) === true) over.push(notice.id);
-      break;
-    }
+    if (rule !== undefined && (await rule.isOver(notice, context).catch(() => undefined)) === true)
+      over.push(notice.id);
   }
   if (over.length > 0) await ports.close(over);
   return over.length;

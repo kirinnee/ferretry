@@ -4,7 +4,7 @@ import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { AsksWardenAgenda, NoticeEntries } from '../../daemon/asks.ts';
 import { findAll } from '../../daemon/ask-reads.ts';
 import { closeOldNotices, type OldNoticePorts, type OldNoticeRule } from '../../daemon/lib/old-notices.ts';
-import { oldNoticeRules } from '../../daemon/lib/old-notice-rules.ts';
+import { type OldNoticeFacts, oldNoticeRules } from '../../daemon/lib/old-notice-rules.ts';
 import { proposalWords } from '../../daemon/lib/move-proposal.ts';
 import type { ListedNoticesStore } from '../../daemon/lib/machine-notices.ts';
 import { wardenAsks } from '../support/asks.ts';
@@ -27,13 +27,19 @@ const words = { why: 'Nothing to do.', howToResolve: 'Nothing to answer.', conte
 /** A machine the old build left behind: a mix of notices that are over, and notices that are not. */
 async function oldMachine() {
   const { asks, store } = wardenAsks();
+  // The old build raised these ten days before the clean-up's clock (2026-12-23): the stub stamps from 2026-12-08.
+  store.clock = 5 * 24 * 60 * 60;
   const agenda = new AsksWardenAgenda(asks, new NoticeEntries());
   // Over: an older build's per-ferret notice of a ferret that waited for a login, under its plain key.
-  await agenda.notice('s1', { sourceRef: 'warden-auto-move', subject: 'S1 could not be moved: waits', ...words });
+  await agenda.notice('s1', {
+    sourceRef: 'warden-auto-move',
+    subject: 's1 could not be moved: its login hit its limit',
+    ...words,
+  });
   // Over: the same, an episode's notice, whose key had a `|` and so was hashed (only its old title says what it was).
   await agenda.notice('s2', {
     sourceRef: 'warden-auto-move:exhausted|2026-12-13',
-    subject: 'S2 could not be moved: waits',
+    subject: 'Moving s2 failed: no other login can take it',
     ...words,
   });
   // Over: a notice about a ferret that is gone.
@@ -75,6 +81,15 @@ async function oldMachine() {
 const openTitles = async (asks: AsksApiV2): Promise<readonly string[]> =>
   (await findAll(asks, { state: ['open'] })).map(row => row.title).sort((a, b) => a.localeCompare(b));
 
+/** What the clean-up reads besides the notices: both ferrets are on the one list and nothing waits, unless a test says otherwise. */
+const factsOf = (facts: Partial<OldNoticeFacts> = {}): OldNoticeFacts => ({
+  listedForMove: async () => new Set(['s1', 's2', 's3']),
+  waitsForLogin: async () => false,
+  breakerUntilMs: async () => null,
+  ferretRuns: async () => undefined,
+  ...facts,
+});
+
 const portsOf = (
   agenda: AsksWardenAgenda,
   options: { readonly live?: ReadonlySet<string> | undefined; readonly rules?: readonly OldNoticeRule[] } = {},
@@ -83,7 +98,7 @@ const portsOf = (
   liveFerrets: async () => ('live' in options ? options.live : new Set(['s1', 's2', 's3'])),
   close: async ids => await agenda.closeOldNotices(ids),
   nowMs: () => Date.parse('2026-12-23T18:00:00.000Z'),
-  rules: options.rules ?? [],
+  rules: options.rules ?? oldNoticeRules(factsOf()),
 });
 
 describe('old notices close themselves', () => {
@@ -184,7 +199,7 @@ describe('old notices close themselves', () => {
     ];
 
     // Act
-    const closed = await closeOldNotices(portsOf(agenda, { rules }));
+    const closed = await closeOldNotices(portsOf(agenda, { rules: [...rules, ...oldNoticeRules(factsOf())] }));
 
     // Assert: the unreadable and the unknown both stay
     should(closed).equal(3);
@@ -222,7 +237,7 @@ describe('old piles by day close themselves', () => {
     // Act
     const closed = await closeOldNotices(
       portsOf(agenda, {
-        rules: oldNoticeRules({ breakerUntilMs: async () => null, ferretRuns: async () => undefined }),
+        rules: oldNoticeRules(factsOf()),
       }),
     );
 
@@ -264,7 +279,7 @@ describe('auto-revive notices end by a fact that was read', () => {
     await closeOldNotices({
       ...portsOf(agenda),
       nowMs: () => NOW,
-      rules: oldNoticeRules({ breakerUntilMs: facts.until, ferretRuns: facts.runs }),
+      rules: oldNoticeRules(factsOf({ breakerUntilMs: facts.until, ferretRuns: facts.runs })),
     });
 
   it('should close the pause once its stored time has passed (or none is stored), and the stopped notice once the ferret runs again', async () => {
@@ -273,6 +288,18 @@ describe('auto-revive notices end by a fact that was read', () => {
     should(await openTitles(asks)).have.length(2);
     should(await pass(agenda, { until: async () => NOW - 1, runs: async () => true })).equal(2);
     should(await openTitles(asks)).have.length(0);
+  });
+
+  it('should keep the machine-wide pause although the ferret that tripped it is gone, and close the stopped notice of a gone ferret', async () => {
+    const { asks, agenda } = await raiseBoth();
+    const closed = await closeOldNotices({
+      ...portsOf(agenda),
+      liveFerrets: async () => new Set(['s9']),
+      nowMs: () => NOW,
+      rules: oldNoticeRules(factsOf({ breakerUntilMs: async () => NOW + 60_000, ferretRuns: async () => false })),
+    });
+    should(closed).equal(1);
+    should(await openTitles(asks)).eql(['Auto-revive is paused']);
   });
 
   it('should keep both when the stored time or the ferret cannot be read', async () => {
@@ -285,5 +312,110 @@ describe('auto-revive notices end by a fact that was read', () => {
     });
     should(closed).equal(0);
     should(await openTitles(asks)).have.length(2);
+  });
+});
+
+describe('an old move notice ends only on a fact that was read', () => {
+  const MOVE_NOTICES = [
+    's1 could not be moved: its login hit its limit',
+    'Moving s2 failed: no other login can take it',
+  ];
+  const run = async (facts: Partial<OldNoticeFacts>) => {
+    const { asks, agenda } = await oldMachine();
+    const closed = await closeOldNotices(portsOf(agenda, { rules: oldNoticeRules(factsOf(facts)) }));
+    return { closed, titles: await openTitles(asks) };
+  };
+
+  it('should keep the notice of a ferret that still waits and is not on the one list yet', async () => {
+    // Act: only the notice about the gone ferret closes
+    const { closed, titles } = await run({
+      listedForMove: async () => new Set(['s3']),
+      waitsForLogin: async () => true,
+    });
+
+    // Assert
+    should(closed).equal(1);
+    for (const title of MOVE_NOTICES) should(titles).containEql(title);
+    should(titles).have.length(6);
+  });
+
+  it('should close it once the ferret is on the one list', async () => {
+    const { closed, titles } = await run({
+      listedForMove: async () => new Set(['s1', 's2']),
+      waitsForLogin: async () => true,
+    });
+    should(closed).equal(3);
+    for (const title of MOVE_NOTICES) should(titles).not.containEql(title);
+  });
+
+  it('should close it when the ferret works again (or is stopped), listed or not', async () => {
+    const { closed, titles } = await run({ listedForMove: async () => new Set(), waitsForLogin: async () => false });
+    should(closed).equal(3);
+    for (const title of MOVE_NOTICES) should(titles).not.containEql(title);
+  });
+
+  it('should keep every old move notice when the list, the ferret or its limit cannot be read', async () => {
+    const unread = async (): Promise<never> => {
+      throw new Error('unreadable');
+    };
+    for (const facts of [
+      { listedForMove: async () => undefined, waitsForLogin: async () => undefined },
+      { listedForMove: unread, waitsForLogin: unread },
+      { listedForMove: async () => new Set<string>(), waitsForLogin: async () => undefined },
+    ] as Partial<OldNoticeFacts>[]) {
+      // Act
+      const { closed, titles } = await run(facts);
+
+      // Assert: only the notice about the gone ferret closes, count before = 7, after = 6
+      should(closed).equal(1);
+      for (const title of MOVE_NOTICES) should(titles).containEql(title);
+    }
+  });
+});
+
+describe('the one notice does not come back for a matter the owner closed', () => {
+  const ref = 'warden:auto-move-failed';
+  const request = (title: string) => ({
+    title,
+    subject: title,
+    why: 'Nothing to do.',
+    howToResolve: 'Nothing to answer.',
+    context: '',
+  });
+  const setup = async () => {
+    const { asks, store } = wardenAsks();
+    const agenda = new AsksWardenAgenda(asks, new NoticeEntries());
+    const listed = new Listed();
+    const port = agenda.machineNotices(listed);
+    const open = async () => (await findAll(asks, { state: ['open'] })).filter(row => row.title.startsWith('Willow'));
+    const dismiss = async () => {
+      const [row] = await open();
+      await store.view('agenda').close(row!.id as never, { reason: 'dismissed' }, { requestId: 'owner', by: 'host' });
+    };
+    return { port, open, dismiss, listed };
+  };
+
+  it('should stay dismissed when a bare id of an older build is listed again with its episode, and come back for a NEW episode', async () => {
+    // Arrange: an older build listed the bare id; the owner dismissed the notice
+    const { port, open, dismiss } = await setup();
+    await port.raiseOrUpdate(ref, request('Willow is waiting for a login'), ['s3']);
+    await dismiss();
+    should(await open()).have.length(0);
+
+    // Act + Assert: the same ferret, now with an episode, is not news
+    await port.raiseOrUpdate(ref, request('Willow is waiting for a login'), ['s3#e1']);
+    should(await open()).have.length(0);
+
+    // A second, new episode of that ferret IS news
+    await port.raiseOrUpdate(ref, request('Willow is waiting for a login'), ['s3#e2']);
+    should(await open()).have.length(1);
+  });
+
+  it('should treat an episode member turning into the bare id of the same ferret as nothing new', async () => {
+    const { port, open, dismiss } = await setup();
+    await port.raiseOrUpdate(ref, request('Willow is waiting for a login'), ['s3#e1']);
+    await dismiss();
+    await port.raiseOrUpdate(ref, request('Willow is waiting for a login'), ['s3']);
+    should(await open()).have.length(0);
   });
 });

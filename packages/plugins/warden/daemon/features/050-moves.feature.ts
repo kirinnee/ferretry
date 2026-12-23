@@ -5,7 +5,7 @@ import { proposalOfKey, proposalWords } from '../lib/move-proposal.ts';
 import { StateMachineMembers, StateAutoMoveLedger } from '../adapters/index.ts';
 import { WardenFleetFacts } from '../adapters/fleet-facts.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
-import { AUTO_MOVE_FAILED_REF, AutoMoveFailures } from '../lib/auto-move-failures.ts';
+import { AUTO_MOVE_FAILED_REF, AutoMoveFailures, type FailedFacts } from '../lib/auto-move-failures.ts';
 import { WARDEN_SWEEP_ORIGIN } from '../lib/remedy.ts';
 import { EMPTY_AUTO_MOVE_MEMORY, parseAutoMoveMemory, waitingFerrets } from '../lib/auto-move.ts';
 import { WardenAutoMoveService } from '../lib/auto-move-service.ts';
@@ -78,7 +78,11 @@ function register({
     {
       // A stopped or gone ferret needs no move: `undefined`.
       current: async sessionId => {
-        const ferret = await ferrets.get(sessionId as FerretId).catch(() => undefined);
+        // THREE answers: there, stopped or gone, and not read (it throws). A thrown read, or a roster Ferrets does not say is
+        // complete, is never "gone".
+        const ferret = await ferrets.get(sessionId as FerretId);
+        if (ferret === undefined && (await ferrets.rosterComplete?.()) !== true)
+          throw new Error('the roster is not complete');
         if (ferret === undefined || ferret.state === 'stopped') return undefined;
         return {
           agent: ferret.runtime ?? ferret.harness,
@@ -111,15 +115,15 @@ function register({
     nowIso,
     () => host.usage()?.reportedTimeZone?.(),
   );
+  const maskText = async (text: string): Promise<string> =>
+    await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text));
+  const maskedFacts = async (facts: FailedFacts | undefined): Promise<FailedFacts | undefined> =>
+    facts?.looked === undefined || facts.looked === '' ? facts : { ...facts, looked: await maskText(facts.looked) };
   const autoMove = new WardenAutoMoveService({
     mask: async text => await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text)),
-    failed: async (sessionId, detail, quiet, facts) =>
-      await autoMoveFailures.note(
-        sessionId,
-        await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(detail)),
-        quiet,
-        facts,
-      ),
+    failed: async (sessionId, detail, quiet, facts) => {
+      await autoMoveFailures.note(sessionId, await maskText(detail), quiet, await maskedFacts(facts));
+    },
     settled: async () => await autoMoveFailures.reconcile(),
     proposed: async sessionId => await autoMoveFailures.forget(sessionId),
     lead: async request => await late.leadTeller.tell(request),
@@ -191,7 +195,7 @@ function register({
     // of its own. A refusal (Asks said no: a full board) is thrown, so the Warden knows the owner was NOT told and tries again;
     // a notice the owner closed is raised again only for a ferret or an episode it did not list.
     notifyOwner: async notice => {
-      await autoMoveFailures.note(notice.sessionId, notice.subject, false, notice.facts);
+      await autoMoveFailures.note(notice.sessionId, notice.subject, false, await maskedFacts(notice.facts));
     },
     emit: async (sessionId, type, data) => kernel.log.info(type, { ferret: sessionId, ...scalars(data) }),
     journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },
