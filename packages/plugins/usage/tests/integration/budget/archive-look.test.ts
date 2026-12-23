@@ -142,18 +142,6 @@ const archivedCount = async (h: TestHost): Promise<number> =>
 const liveIds = async (h: TestHost): Promise<string[]> =>
   (await h.request('GET', '/v1/ferrets')).json<{ id: string }[]>().map(each => each.id);
 
-/** Five ferrets that each ran one request, ended, and were archived 73 h later. */
-const archivedFive = async (h: TestHost): Promise<FerretId[]> => {
-  const ids: FerretId[] = [];
-  for (let each = 0; each < 5; each += 1) ids.push(await endedFerret(h, `five${String(each)}`));
-  for (const id of ids) HARNESS.bytes.set(id, bytesOf(requestLine(1, h.clock.nowMs())));
-  await h.clock.advance(73 * HOUR_MS);
-  await archiveOlderThan(h, 72);
-  expect(await archivedCount(h)).toBe(5);
-  expect(await liveIds(h)).toEqual([]);
-  return ids;
-};
-
 const nothingBack = { archived: 5, live: [] };
 
 const driveJob = async (h: TestHost, job: string): Promise<void> => {
@@ -168,6 +156,18 @@ const driveJob = async (h: TestHost, job: string): Promise<void> => {
   await run;
 };
 
+/** Five ferrets on the budgeted login that each ran one request, ended, and were archived 73 h later: the request is dated then, inside the week. */
+const archivedFiveThisWeek = async (h: TestHost): Promise<FerretId[]> => {
+  const ids: FerretId[] = [];
+  for (let each = 0; each < 5; each += 1) ids.push(await endedFerret(h, `five${String(each)}`));
+  await h.clock.advance(73 * HOUR_MS);
+  for (const id of ids) HARNESS.bytes.set(id, bytesOf(requestLine(1, h.clock.nowMs())));
+  await archiveOlderThan(h, 72);
+  expect(await archivedCount(h)).toBe(5);
+  expect(await liveIds(h)).toEqual([]);
+  return ids;
+};
+
 type BudgetView = { partial?: true; measured: boolean; requests?: number };
 const budgetOf = async (h: TestHost): Promise<BudgetView | undefined> =>
   (await h.request('GET', '/v1/usage/budgets')).json<{ budgets: { budget: BudgetView }[] }>().budgets[0]?.budget;
@@ -176,7 +176,7 @@ describe('the budget looks through the archive after a restart', () => {
   test('five archived ferrets of this week: still archived AND counted (not brought back to the live list)', async () => {
     let h = await world();
     try {
-      await archivedFive(h);
+      await archivedFiveThisWeek(h);
       // The restart empties the meter: the past is read again, the archived ferrets of the week too.
       h = await h.restart();
       await settle(h);
