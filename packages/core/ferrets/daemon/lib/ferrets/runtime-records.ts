@@ -74,13 +74,14 @@ export function accountOf<Failure>(
   answer: Extract<RuntimeStartResolution, { ok: true }>,
   stored: string | undefined,
   refuse: (reason: string) => Result<never, Failure>,
-): Result<Pick<Extract<RuntimeStartResolution, { ok: true }>, 'harness' | 'login' | 'model'>, Failure> {
+): Result<Pick<Extract<RuntimeStartResolution, { ok: true }>, 'harness' | 'login' | 'model' | 'runtime'>, Failure> {
   if (answer.derived === true && stored !== undefined && stored !== answer.login)
     return refuse(loginGoneSentence(stored));
   return ok({
     harness: answer.harness,
     login: answer.login,
     ...(answer.model === undefined ? {} : { model: answer.model }),
+    ...(answer.runtime === undefined ? {} : { runtime: answer.runtime }),
   });
 }
 

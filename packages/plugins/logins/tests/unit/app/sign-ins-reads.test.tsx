@@ -154,7 +154,7 @@ describe('the Sign-ins list', () => {
     await view.unmount();
   });
 
-  it('lists a login that drives both CLIs once, in its own group, with its Claude + Codex chip and page', async () => {
+  it('lists a login that drives both CLIs once, in its own group, with the tools it works with on its page', async () => {
     const dual = login({ id: 'deepseek', store: 'environment', email: undefined, harnesses: ['claude-code', 'codex'] });
     const view = await open([login({ id: 'claude' }), dual]);
     const c = view.container;
@@ -162,12 +162,12 @@ describe('the Sign-ins list', () => {
       Array.from(c.querySelectorAll('[data-logins-group]')).map(group => group.getAttribute('data-logins-group')),
     ).toEqual(['claude-code', 'both']);
     const both = must(c.querySelector('[data-logins-group="both"]'), 'the both group');
-    expect(both.querySelector('h4')?.textContent).toBe('Claude Code + Codex');
+    expect(both.querySelector('h4')?.textContent).toBe('Works with both');
     expect(c.querySelectorAll('[data-login-row="deepseek"]')).toHaveLength(1);
-    expect(both.querySelector('[data-login-scope]')).toBeNull();
     await click(c.querySelector('[data-login-row="deepseek"]'), 'the row');
     expect(text(c, 'h3')).toBe('Claude · API key');
-    expect(text(c, '[data-login-page] [data-login-badges]')).toBe('Claude + Codex');
+    await until(() => c.querySelector('[data-login-works-with]') !== null, 'the works-with line');
+    expect(text(c, '[data-login-works-with]')).toBe('Works with: Claude Code and Codex');
     await view.unmount();
   });
 
@@ -217,7 +217,7 @@ describe('a login’s page', () => {
     expect(text(c, 'h3')).toBe('you@example.com (personal)');
     // The stored id has its own small line, and nowhere else on the page reads as a name.
     expect(text(c, '[data-login-id]')).toBe('id claude-personal');
-    expect(text(c, '[data-login-page] [data-login-badges]')).toBe('Claude onlyShared with the claude command');
+    expect(text(c, '[data-login-page] [data-login-badges]')).toBe('Shared with the claude command');
     expect(c.querySelector('[data-login-status]')?.getAttribute('data-login-status')).toBe('ready');
     expect(c.querySelectorAll('[data-login-status] [role="img"]')).toHaveLength(2);
     // A count a person reads; the runtimes' stored names are one hover away.

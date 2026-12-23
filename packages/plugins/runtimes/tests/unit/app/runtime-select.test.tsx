@@ -77,7 +77,7 @@ describe('RuntimeSelect', () => {
     const store = storeOf('claude-a', 'codex-b');
     const view = await mount(host(store, state));
     await settle();
-    await choose(view.container, 'codex-b');
+    await choose(view.container, 'codex-b (Codex)');
     expect(state.value).toBe('codex-b');
     await view.render(host(store, state));
     await settle();
@@ -264,6 +264,7 @@ describe('RuntimeSelect words (O12 S2)', () => {
     const note = must(view.container.querySelector('[data-runtime-blocked]'), 'the reason');
     expect(note.textContent).toContain('codex-b: Codex is not installed');
     expect(note.querySelector('a')?.getAttribute('href')).toBe('/d/box/settings/runtimes/runtimes');
+    expect(note.querySelector('a')?.textContent).toBe('Fix it in Settings');
     window.history.pushState({}, '', '/');
     await view.unmount();
   });

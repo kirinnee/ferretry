@@ -14,6 +14,8 @@ export interface Machine {
   catalog: AccountCatalog;
   /** Fails every catalogue read while set. */
   readFails?: Error;
+  /** What the machine's logins read as (`GET /v1/logins`); absent: that read fails, and a runtime is named from what it says itself. */
+  logins?: unknown;
   /** Answers the draft preview; absent fails it. */
   preview?: unknown;
   /** Answers the staging of a change; default is the staged change. */
@@ -42,6 +44,7 @@ export const machineClient = (machine: Machine): RuntimesClient => {
       'GET /v1/runtimes/components': catalog(() => machine.catalog.components),
       'GET /v1/runtimes/profiles': catalog(() => machine.catalog.profiles),
       'GET /v1/runtimes': catalog(() => machine.catalog.runtimes),
+      ...(machine.logins === undefined ? {} : { 'GET /v1/logins': () => machine.logins }),
       [PREVIEW]: () => machine.preview ?? new Error('unreachable'),
       'GET /v1/runtimes/machine': () => machineView(),
       [PROPOSE]: (call: Call) => machine.stage ?? stagedFrom(call),

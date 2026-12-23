@@ -8,6 +8,12 @@ import {
   insertAt,
   itemFor,
   itemName,
+  type ItemKind,
+  orderSummary,
+  PROFILE_SECTIONS,
+  quietWords,
+  sectionViews,
+  winLines,
   libraryItems,
   moveBefore,
   moveBy,
@@ -232,5 +238,111 @@ describe('saving and where a profile is used', () => {
     expect(profileUseLine(base, 3)).toBe('4 items · 4 parts · used by 3 runtimes');
     expect(profileUseLine(review, 1)).toBe('2 items · 1 part · used by 1 runtime');
     expect(profileUseLine({ ...base, harnesses: [] }, 0)).toBe('4 items · 0 parts · not used yet');
+  });
+});
+
+describe('the sections of the first view', () => {
+  it('lists the five sections in one order, each with its words and the kinds it adds', () => {
+    expect(PROFILE_SECTIONS.map(each => each.title)).toEqual([
+      'Model',
+      'Instructions',
+      'Tools',
+      'Settings and hooks',
+      'Taken from another profile',
+    ]);
+    expect(PROFILE_SECTIONS.map(each => each.empty)).toEqual([
+      'The tool picks the model.',
+      'None. Ferrets work without extra instructions.',
+      'None.',
+      'None.',
+      'None.',
+    ]);
+    expect(PROFILE_SECTIONS.map(each => each.kinds)).toEqual([
+      ['modelSets'],
+      ['instructions'],
+      ['mcp', 'skills'],
+      ['settings', 'hooks'],
+      ['profile'],
+    ]);
+  });
+
+  it('files every item under its section with its place in the contents, and shows the profiles section only when useful', () => {
+    const contents = [
+      item('hooks/Format on save'),
+      item('mcp/github'),
+      item('modelSets/Claude models'),
+      item('widgets/x'),
+      item('skills/My skills'),
+    ];
+    const views = sectionViews(contents, []);
+    expect(views.map(view => view.section.key)).toEqual(['model', 'instructions', 'tools', 'settings']);
+    expect(views.map(view => view.rows.map(row => [row.item.reference, row.index]))).toEqual([
+      [['modelSets/Claude models', 2]],
+      [],
+      [
+        ['mcp/github', 1],
+        ['skills/My skills', 4],
+      ],
+      [
+        ['hooks/Format on save', 0],
+        ['widgets/x', 3],
+      ],
+    ]);
+    // Another profile in the library, or one already in: the last section is drawn.
+    expect(sectionViews([], [item('profile/Review')]).map(view => view.section.key)).toContain('profiles');
+    expect(sectionViews([item('profile/Review')], []).at(-1)?.rows).toHaveLength(1);
+  });
+
+  it('says the kind quietly, and the tool only when an item is bound to one', () => {
+    expect(quietWords(item('mcp/github'))).toBe('MCP server');
+    expect(quietWords(item('skills/My skills'))).toBe('Skill');
+    expect(quietWords(item('settings/Claude settings', 'claude-code'))).toBe('Settings · Claude only');
+    expect(quietWords(item('hooks/Format on save', 'codex'))).toBe('Hook · Codex only');
+    expect(quietWords(item('widgets/x'))).toBe('Not in the library');
+    expect(quietWords(item('instructions/Main instructions'))).toBe('');
+    expect(quietWords(item('modelSets/Claude models', 'claude-code'))).toBe('Claude only');
+    expect(quietWords(item('profile/Review', 'mixed'))).toBe('Mixed');
+  });
+
+  it('narrows the library to one section’s kinds and keeps the full filter working', () => {
+    const library = libraryItems(studioCatalog(), 'Default');
+    const names = (kinds?: readonly ItemKind[]) => filterLibrary(library, '', 'all', kinds).map(each => each.reference);
+    expect(names(['mcp', 'skills'])).toEqual(['mcp/github', 'mcp/notes', 'skills/My skills']);
+    expect(names(['settings', 'hooks'])).toEqual(['settings/Claude settings', 'hooks/Format on save']);
+    expect(filterLibrary(library, 'git', 'all', ['mcp', 'skills']).map(each => each.name)).toEqual(['github']);
+    expect(filterLibrary(library, '', 'skills', ['mcp', 'skills']).map(each => each.name)).toEqual(['My skills']);
+    expect(names([])).toHaveLength(library.length);
+    expect(names()).toHaveLength(library.length);
+  });
+});
+
+describe('who wins, in plain words', () => {
+  const contents = [item('instructions/Main instructions'), item('mcp/github'), item('settings/Claude settings')];
+
+  it('says who wins over whom for which keys, one line per pair', () => {
+    const chips = new Map([
+      [
+        'settings/Claude settings',
+        [
+          { over: 'instructions/Main instructions', key: 'permissions.defaultMode' },
+          { over: 'instructions/Main instructions', key: 'model' },
+          { over: 'mcp/github', key: 'env.X' },
+        ],
+      ],
+    ]);
+    expect(winLines(contents, chips)).toEqual([
+      'Claude settings wins over Main instructions for permissions.defaultMode and model',
+      'Claude settings wins over github for env.X',
+    ]);
+    expect(winLines(contents, new Map())).toEqual([]);
+  });
+
+  it('summarises the order for the closed fold', () => {
+    const chips = new Map([['settings/Claude settings', [{ over: 'mcp/github', key: 'k' }]]]);
+    expect(orderSummary(contents, new Map())).toBe('3 items');
+    expect(orderSummary(contents, chips)).toBe('3 items, 1 overrides another');
+    const two = new Map([...chips, ['mcp/github', [{ over: 'instructions/Main instructions', key: 'k' }]]]);
+    expect(orderSummary(contents, two)).toBe('3 items, 2 override another');
+    expect(orderSummary([], new Map())).toBe('No items');
   });
 });

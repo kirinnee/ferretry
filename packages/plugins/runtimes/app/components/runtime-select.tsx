@@ -154,7 +154,7 @@ const optionOf = (account: AccountPickerOption, now: number): SelectOption => {
   ];
   return {
     value: account.wrapper,
-    label: account.displayName,
+    label: `${account.displayName} (${account.toolName})`,
     hint: parts.join(' · '),
     disabled: !account.available,
   };
@@ -215,6 +215,16 @@ function ChosenReadout({ account, now }: { readonly account: AccountPickerOption
  * rows handed in and the stored health the store hydrates beside it. It reads nothing else and writes
  * only the draft — choosing a button probes no runtime and starts nothing.
  */
+/** The first tile that can be chosen, in the order the tiles are drawn. */
+const firstDrawn = (
+  offered: readonly AccountPickerOption[],
+  held: readonly string[],
+  now: number,
+): AccountPickerOption | null => {
+  const drawn = tileOrder(offered, option => option.available, held, now);
+  return firstUsableAccountOption(drawn.flatMap(wrapper => offered.filter(candidate => candidate.wrapper === wrapper)));
+};
+
 /** The words the page's own label shows (New ferret: "Runtime"; Move: "Agent wrapper"), so the box says what the person reads. */
 function useVisibleLabel(labelId: string | undefined): string {
   const [text, setText] = useState('Runtime');
@@ -293,7 +303,11 @@ export function RuntimeSelect({
           .map(option => option.wrapper)
       : [],
   );
-  const suggested = hintedAccountOption(offered, preferred) ?? firstUsableAccountOption(offered);
+  // Before anybody chooses: the one a link names, the machine's default, else the first one drawn (on tiles, the most left).
+  const suggested =
+    hintedAccountOption(offered, preferred) ??
+    offered?.find(option => option.available && option.isDefault === true) ??
+    (tiles && offered !== null ? firstDrawn(offered, order.current, now) : firstUsableAccountOption(offered));
   const selected = useMemo(
     () => offered?.find(option => option.available && option.wrapper === value) ?? null,
     [offered, value],

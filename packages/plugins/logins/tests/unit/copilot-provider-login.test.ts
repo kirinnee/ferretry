@@ -369,18 +369,18 @@ describe('the add-login change', () => {
   const patchOf = (edit: ReturnType<typeof deriveLoginChange>): Record<string, unknown> =>
     (edit.writes[0] as { patch: Record<string, unknown> }).patch;
 
-  test('a z.ai login says it is for Claude Code and GitHub Copilot, not "a Codex login"', () => {
+  test('a z.ai login writes every half it can use and is named by its id, not by a tool', () => {
     const edit = deriveLoginChange(
       new Map(),
       { kind: 'login.add', id: 'zai', harness: 'claude-code', store: 'environment', preset: 'zai-glm', env: ZAI_ENV },
       facts,
     );
-    expect(edit.summary).toBe('Add a Claude Code + GitHub Copilot + OpenCode login zai from GLM / Z.ai');
+    expect(edit.summary).toBe('Add the login zai from GLM / Z.ai');
     expect((patchOf(edit).copilot as { env: Record<string, string> }).env).toEqual(COPILOT_HALF);
     expect(edit.consequences.join(' ')).toContain('Claude Code or GitHub Copilot');
   });
 
-  test('halves ["copilot"] makes a login for Copilot alone, named for Copilot', () => {
+  test('halves ["copilot"] makes a login for Copilot alone', () => {
     const edit = deriveLoginChange(
       new Map(),
       {
@@ -394,12 +394,12 @@ describe('the add-login change', () => {
       },
       facts,
     );
-    expect(edit.summary).toBe('Add a GitHub Copilot login zai-copilot from GLM / Z.ai');
+    expect(edit.summary).toBe('Add the login zai-copilot from GLM / Z.ai');
     expect(patchOf(edit).claude).toBeUndefined();
     expect(patchOf(edit).copilot).toEqual({ env: COPILOT_HALF });
   });
 
-  test('a GitHub token login is named for Copilot although its file is written under Codex’s word', () => {
+  test('a GitHub token login never says Codex although its file is written under Codex’s word', () => {
     const edit = deriveLoginChange(
       new Map(),
       {
@@ -412,11 +412,11 @@ describe('the add-login change', () => {
       },
       facts,
     );
-    expect(edit.summary).toBe('Add a GitHub Copilot login token from GitHub Copilot token');
+    expect(edit.summary).toBe('Add the login token from GitHub Copilot token');
     expect(edit.summary).not.toContain('Codex');
   });
 
-  test('a login made from pasted variables for one tool is named for that tool too', () => {
+  test('a login made from pasted variables is named by its id too', () => {
     const edit = deriveLoginChange(
       new Map(),
       {
@@ -428,10 +428,10 @@ describe('the add-login change', () => {
       },
       facts,
     );
-    expect(edit.summary).toBe('Add a GitHub Copilot login pasted from its environment');
+    expect(edit.summary).toBe('Add the login pasted from its environment');
   });
 
-  test('a Codex login still says Codex, and halves naming Copilot for a preset without that half are refused in a sentence', () => {
+  test('a Codex login is named by its id, and halves naming Copilot for a preset without that half are refused in a sentence', () => {
     const edit = deriveLoginChange(
       new Map(),
       {
@@ -444,7 +444,7 @@ describe('the add-login change', () => {
       },
       facts,
     );
-    expect(edit.summary).toBe('Add a Codex login oa from OpenAI API key');
+    expect(edit.summary).toBe('Add the login oa from OpenAI API key');
     expect(
       refusal(() =>
         deriveLoginChange(

@@ -75,7 +75,12 @@ describe('the Sign-ins tab', () => {
     await click(c.querySelector('[data-page-back]'), 'back');
     expect(c.querySelector('[data-logins-tab]')).not.toBeNull();
     // The list reads what this caller may change once for its cards; a login's own page reads it again for itself.
-    expect(calls.map(call => call.route).toSorted()).toEqual(['GET /v1/grants', 'GET /v1/grants', LIST]);
+    expect(calls.map(call => call.route).toSorted()).toEqual([
+      'GET /v1/grants',
+      'GET /v1/grants',
+      LIST,
+      'GET /v1/runtimes/machine',
+    ]);
     await view.unmount();
   });
 

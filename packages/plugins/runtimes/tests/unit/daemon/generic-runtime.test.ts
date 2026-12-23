@@ -13,7 +13,7 @@ import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import { HarnessKeySchema } from '@ferretry/core-ferrets/contract';
 import { ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
-import type { KernelPorts } from '@ferretry/kernel/contract';
+import type { HookDecision, KernelPorts } from '@ferretry/kernel/contract';
 import { testHost, type TestHost } from '@ferretry/kernel/testing';
 import {
   fakeLogins,
@@ -189,6 +189,7 @@ async function fixture(
   let kernel: KernelPorts | undefined;
   let base: RuntimesAssembly | undefined;
   let source: RuntimeStartSource | undefined;
+  let decide: ((input: StartDecideInput) => Promise<HookDecision | undefined>) | undefined;
   const daemon = runtimesDaemon(ctx => {
     base = hostAssembly({ ...ctx, kernel: { ...ctx.kernel, roots: world.roots } } as never);
     return base;
@@ -211,6 +212,7 @@ async function fixture(
           };
           const half = daemon.build!({ ...ctx, kernel } as Parameters<NonNullable<typeof daemon.build>>[0]);
           source = half.hooks?.['runtime.start:runtimes'] as RuntimeStartSource;
+          decide = half.hooks?.['start.decide'] as typeof decide;
           return half;
         },
       },
@@ -284,6 +286,7 @@ async function fixture(
     apply,
     base,
     source,
+    decide: (input: StartDecideInput) => (decide as NonNullable<typeof decide>)(input),
     models: (value: HarnessRuntimeModels) => {
       models = value;
     },
@@ -1189,7 +1192,10 @@ test('a profile edit after review conflicts atomically, and removing a native de
   ).toBe(409);
   const remove = await ready.proposal({ kind: 'runtime.remove', name: 'custom' });
   expect((await ready.apply(remove.json<{ id: string }>().id)).status).toBe(200);
-  expect(ready.kernel.config.file(RUNTIMES_CONFIG as never)).toEqual({ browserPorts: 'random' });
+  expect(ready.kernel.config.file(RUNTIMES_CONFIG as never)).toEqual({
+    browserPorts: 'random',
+    withoutRuntime: ['key'],
+  });
 });
 
 test('install failure and missing install capability are typed, with no package output returned', async () => {
@@ -1612,4 +1618,394 @@ test('a tool’s plugin being off does not take the Claude runtime of the same l
   expect(await f.api.resolve(RuntimeIdSchema.parse('key'))).toMatchObject({ ok: true });
   f.enabled(false);
   expect(await f.api.resolve(RuntimeIdSchema.parse('key'))).toMatchObject({ ok: true });
+});
+
+describe('machine.settings while the default is a tool of its own', () => {
+  const SETTINGS = (moved: Record<string, unknown> = {}) => ({
+    kind: 'machine.settings',
+    defaultRuntime: null,
+    browserPorts: 'random',
+    browserFirewallFailure: 'warn',
+    autoResume: true,
+    ...moved,
+  });
+  const saved = (f: Awaited<ReturnType<typeof fixture>>) => f.kernel.config.file(RUNTIMES_CONFIG as never);
+  const save = async (f: Awaited<ReturnType<typeof fixture>>, change: unknown) => {
+    const staged = await f.proposal(change);
+    expect([staged.status, staged.status === 200 ? '' : JSON.stringify(staged.json())]).toEqual([200, '']);
+    return staged;
+  };
+
+  test('setting the default to a tool of its own saves it, with the other keys, and the machine reports it', async () => {
+    const f = await fixture();
+    const staged = await save(f, SETTINGS({ defaultRuntime: 'custom', autoResume: false }));
+    expect(staged.json()).toMatchObject({
+      summary: 'Set the default runtime for new agents to custom; auto-resume after restart off',
+    });
+    expect((await f.apply(staged.json<{ id: string }>().id)).json()).toMatchObject({ outcome: 'executed' });
+    expect(saved(f)).toEqual({ defaultRuntime: 'custom', autoResume: false });
+    expect(await f.api.default()).toBe(RuntimeIdSchema.parse('custom'));
+  });
+
+  test('auto-resume saves while the default is a tool of its own, and the default stays', async () => {
+    const f = await fixture();
+    f.host.setConfig('runtimes.yaml', { defaultRuntime: 'custom' });
+    const staged = await save(f, SETTINGS({ defaultRuntime: 'custom', autoResume: false }));
+    expect(staged.json()).toMatchObject({ summary: 'Set auto-resume after restart off' });
+    await f.apply(staged.json<{ id: string }>().id);
+    expect(saved(f)).toEqual({ defaultRuntime: 'custom', autoResume: false });
+  });
+
+  test('the other two keys save the same way, and a port setting back to its default drops its key', async () => {
+    const f = await fixture();
+    f.host.setConfig('runtimes.yaml', { defaultRuntime: 'custom' });
+    const first = await save(
+      f,
+      SETTINGS({ defaultRuntime: 'custom', browserPorts: 'per-user', browserFirewallFailure: 'refuse' }),
+    );
+    await f.apply(first.json<{ id: string }>().id);
+    expect(saved(f)).toEqual({ defaultRuntime: 'custom', browserPorts: 'per-user', browserFirewallFailure: 'refuse' });
+    const back = await save(f, SETTINGS({ defaultRuntime: 'custom' }));
+    await f.apply(back.json<{ id: string }>().id);
+    expect(saved(f)).toEqual({ defaultRuntime: 'custom' });
+  });
+
+  test('a save that changes nothing keeps the default and writes nothing', async () => {
+    const f = await fixture();
+    f.host.setConfig('runtimes.yaml', { defaultRuntime: 'custom' });
+    const staged = await save(f, SETTINGS({ defaultRuntime: 'custom' }));
+    expect(staged.json()).toMatchObject({ summary: 'Keep machine settings the same' });
+    expect(staged.json<{ preview: { documents: unknown[] } }>().preview.documents).toEqual([]);
+    await f.apply(staged.json<{ id: string }>().id);
+    expect(saved(f)).toEqual({ defaultRuntime: 'custom' });
+  });
+
+  test('the default the machine reports without a saved one (claude-default in a tool of its own) is not written back', async () => {
+    const f = await fixture();
+    f.host.setConfig('runtimes', {
+      'claude-default': { harness: 'fourth', login: 'key', profile: 'plain' },
+      custom: { harness: 'fourth', login: 'key', profile: 'plain' },
+    });
+    const staged = await save(f, SETTINGS({ defaultRuntime: 'claude-default', autoResume: false }));
+    await f.apply(staged.json<{ id: string }>().id);
+    expect(saved(f)).toEqual({ autoResume: false });
+  });
+
+  test('going back to a Claude runtime replaces the tool of its own', async () => {
+    const f = await fixture();
+    f.host.setConfig('runtimes.yaml', { defaultRuntime: 'custom' });
+    const staged = await save(f, SETTINGS({ defaultRuntime: 'key' }));
+    await f.apply(staged.json<{ id: string }>().id);
+    expect(saved(f)).toMatchObject({ defaultRuntime: 'key' });
+  });
+
+  test('automatic (null) clears a default that is a tool of its own', async () => {
+    const f = await fixture();
+    f.host.setConfig('runtimes.yaml', { defaultRuntime: 'custom', autoResume: false });
+    const staged = await save(f, SETTINGS({ autoResume: false }));
+    expect(staged.json()).toMatchObject({ summary: 'Set the default runtime for new agents back to automatic' });
+    await f.apply(staged.json<{ id: string }>().id);
+    expect(saved(f)).toEqual({ autoResume: false });
+  });
+
+  test('a name that is no runtime anywhere is still refused', async () => {
+    const f = await fixture();
+    expect((await f.proposal(SETTINGS({ defaultRuntime: 'nowhere' }))).status).toBe(409);
+  });
+
+  test('a staged save applies once', async () => {
+    const f = await fixture();
+    const staged = await save(f, SETTINGS({ defaultRuntime: 'custom' }));
+    const id = staged.json<{ id: string }>().id;
+    expect((await f.apply(id)).status).toBe(200);
+    expect((await f.apply(id)).status).toBe(409);
+  });
+});
+
+describe('a tool of its own and the logins nothing is derived for', () => {
+  const saved = (f: Awaited<ReturnType<typeof fixture>>) =>
+    f.kernel.config.file(RUNTIMES_CONFIG as never) as
+      | { withoutRuntime?: string[]; defaultRuntime?: string }
+      | undefined;
+
+  test('removing the last runtime on a login adds it, says so, and keeps the one Ferretry derived from coming back', async () => {
+    const f = await fixture();
+    expect((await f.api.list()).map(row => row.id as string)).toContain('key');
+    const staged = await f.proposal({ kind: 'runtime.remove', name: 'custom' });
+    expect(staged.json<{ consequences: string[] }>().consequences).toEqual([
+      'Ferrets already running on it keep going. Its past sessions stay in history.',
+      'Ferretry will not make one for this login again; add one any time.',
+    ]);
+    expect((await f.apply(staged.json<{ id: string }>().id)).status).toBe(200);
+    expect(saved(f)?.withoutRuntime).toEqual(['key']);
+    expect((await f.api.list()).map(row => row.id as string)).not.toContain('key');
+  });
+
+  test('removing one of two keeps the login off the list, and removing the default clears it in the same write', async () => {
+    const f = await fixture({ files: { second: { harness: 'fourth', login: 'key', profile: 'plain' } } });
+    f.host.setConfig('runtimes.yaml', { defaultRuntime: 'second' });
+    const staged = await f.proposal({ kind: 'runtime.remove', name: 'second' });
+    expect(staged.json<{ consequences: string[] }>().consequences).toHaveLength(1);
+    await f.apply(staged.json<{ id: string }>().id);
+    expect(saved(f)).toEqual({});
+    const last = await f.proposal({ kind: 'runtime.remove', name: 'custom' });
+    await f.apply(last.json<{ id: string }>().id);
+    expect(saved(f)).toEqual({ withoutRuntime: ['key'] });
+  });
+
+  test('adding a runtime on the login takes it out again', async () => {
+    const f = await fixture({ configured: false });
+    f.host.setConfig('runtimes.yaml', { withoutRuntime: ['key', 'other'] });
+    const staged = await f.proposal({
+      kind: 'runtime.put',
+      name: 'fresh',
+      credential: 'key',
+      profile: 'plain',
+      harness: 'fourth',
+      create: true,
+    });
+    expect((await f.apply(staged.json<{ id: string }>().id)).status).toBe(200);
+    expect(saved(f)?.withoutRuntime).toEqual(['other']);
+    const next = await f.proposal({
+      kind: 'runtime.put',
+      name: 'another',
+      credential: 'key',
+      profile: 'plain',
+      harness: 'fourth',
+      create: true,
+    });
+    expect((await f.apply(next.json<{ id: string }>().id)).status).toBe(200);
+    expect(saved(f)?.withoutRuntime).toEqual(['other']);
+  });
+
+  test('adding the only one left on the list drops the key', async () => {
+    const f = await fixture({ configured: false });
+    f.host.setConfig('runtimes.yaml', { withoutRuntime: ['key'] });
+    const staged = await f.proposal({
+      kind: 'runtime.put',
+      name: 'fresh',
+      credential: 'key',
+      profile: 'plain',
+      harness: 'fourth',
+      create: true,
+    });
+    await f.apply(staged.json<{ id: string }>().id);
+    expect(saved(f)).toEqual({});
+  });
+});
+
+describe('a name the owner gave a tool of its own', () => {
+  const file = (f: Awaited<ReturnType<typeof fixture>>, name = 'custom') =>
+    f.kernel.config.collection(RUNTIME_ITEMS as never).get(name) as Record<string, unknown> | undefined;
+
+  test('runtime.label writes the label key alone, and the runtime shows it', async () => {
+    const f = await fixture();
+    const staged = await f.proposal({ kind: 'runtime.label', name: 'custom', label: ' Fourth at work ' });
+    expect(staged.status).toBe(200);
+    expect(staged.json()).toMatchObject({
+      summary: 'Name runtime custom Fourth at work',
+      preview: {
+        documents: [{ path: 'runtimes/custom.yaml', bytes: JSON.stringify({ label: 'Fourth at work' }).length }],
+      },
+    });
+    expect((await f.apply(staged.json<{ id: string }>().id)).status).toBe(200);
+    expect(file(f)).toEqual({ harness: 'fourth', login: 'key', profile: 'plain', label: 'Fourth at work' });
+    expect((await f.api.get(RuntimeIdSchema.parse('custom')))?.label).toBe('Fourth at work');
+    expect((await f.api.list()).find(row => row.id === 'custom')?.label).toBe('Fourth at work');
+  });
+
+  test('two runtimes of different tools never show one name, ignoring case', async () => {
+    const f = await fixture();
+    f.host.setConfig('runtimes', {
+      custom: { harness: 'fourth', login: 'key', profile: 'plain' },
+      other: { login: 'key', profile: 'plain', label: 'Shared' },
+    });
+    const clash = await f.proposal({ kind: 'runtime.label', name: 'custom', label: 'SHARED' });
+    expect(clash.status).toBe(409);
+    expect(JSON.stringify(clash.json())).toContain('SHARED is already the name of another runtime.');
+    // The Claude side is refused by the same rule when the other runtime is the tool of its own.
+    f.host.setConfig('runtimes', {
+      custom: { harness: 'fourth', login: 'key', profile: 'plain', label: 'Shared' },
+      other: { login: 'key', profile: 'plain' },
+    });
+    expect((await f.proposal({ kind: 'runtime.label', name: 'other', label: 'shared' })).status).toBe(409);
+  });
+
+  test('runtime.put takes a label on create and on update, checked the same way', async () => {
+    const f = await fixture();
+    const created = await f.proposal({
+      kind: 'runtime.put',
+      name: 'fresh',
+      credential: 'key',
+      profile: 'plain',
+      harness: 'fourth',
+      create: true,
+      label: 'Fresh one',
+    });
+    expect((await f.apply(created.json<{ id: string }>().id)).status).toBe(200);
+    expect(file(f, 'fresh')).toMatchObject({ label: 'Fresh one' });
+    const update = await f.proposal({
+      kind: 'runtime.put',
+      name: 'fresh',
+      credential: 'key',
+      profile: 'plain',
+      create: false,
+      label: 'Fresher',
+    });
+    await f.apply(update.json<{ id: string }>().id);
+    expect(file(f, 'fresh')).toMatchObject({ label: 'Fresher' });
+    const clash = await f.proposal({
+      kind: 'runtime.put',
+      name: 'custom',
+      credential: 'key',
+      profile: 'plain',
+      create: false,
+      label: 'fresher',
+    });
+    expect(clash.status).toBe(409);
+  });
+
+  test('a start by the label reaches the tool of its own, model and all', async () => {
+    const f = await fixture({
+      files: { custom: { harness: 'fourth', login: 'key', profile: 'plain', label: 'Fourth Work' } },
+    });
+    expect(await f.source?.resolve('fourth WORK', undefined, undefined)).toMatchObject({
+      ok: true,
+      harness: 'fourth',
+      model: 'provider/model',
+    });
+    expect(await f.source?.catalog?.('Fourth Work')).toMatchObject({ harness: 'fourth' });
+    expect(await f.source?.resolve('nobody called this', undefined, undefined)).toMatchObject({ ok: false });
+  });
+});
+
+describe('a model asked for when a tool of its own is added', () => {
+  const TWO: HarnessRuntimeModels = {
+    choices: [
+      { id: 'provider/model', label: 'Real fixture model' },
+      { id: 'other/model', label: 'Other model' },
+    ],
+    default: 'provider/model',
+  };
+  const read = (f: Awaited<ReturnType<typeof fixture>>, def: unknown, name: string) =>
+    f.kernel.config.collection(def as never).get(name) as Record<string, unknown> | undefined;
+  const put = (over: object = {}) => ({
+    kind: 'runtime.put',
+    name: 'fresh',
+    credential: 'key',
+    harness: 'fourth',
+    profile: 'plain',
+    create: true,
+    ...over,
+  });
+
+  test('a made profile ends with a model set of its own, written with the runtime in one apply', async () => {
+    const f = await fixture({ configured: false });
+    f.models(TWO);
+    const staged = await f.proposal(put({ createPlainProfile: true, profile: 'fresh', model: 'other/model' }));
+    expect([staged.status, staged.status === 200 ? '' : JSON.stringify(staged.json())]).toEqual([200, '']);
+    expect(
+      staged
+        .json<{ preview: { documents: { path: string }[] } }>()
+        .preview.documents.map(d => d.path)
+        .sort(),
+    ).toEqual(['model-sets/fresh.yaml', 'profiles/fresh.yaml', 'runtimes/fresh.yaml']);
+    expect((await f.apply(staged.json<{ id: string }>().id)).status).toBe(200);
+    expect(read(f, RUNTIME_ITEMS, 'fresh')).toMatchObject({ profile: 'fresh' });
+    expect(read(f, PROFILE_ITEMS, 'fresh')).toEqual({ contents: ['modelSets/fresh'] });
+    expect(read(f, MODEL_SET_ITEMS, 'fresh')).toEqual({ models: ['other/model'], default: 'other/model' });
+    expect((await f.api.resolve(RuntimeIdSchema.parse('fresh'))).ok).toBe(true);
+  });
+
+  test('over a profile the person chose, a new profile named after the runtime ends with the new model set', async () => {
+    const f = await fixture({ profile: ['modelSets/pinned'] });
+    f.models(TWO);
+    const staged = await f.proposal(put({ name: 'second', model: 'other/model' }));
+    expect(staged.status).toBe(200);
+    await f.apply(staged.json<{ id: string }>().id);
+    expect(read(f, RUNTIME_ITEMS, 'second')).toMatchObject({ profile: 'second' });
+    expect(read(f, PROFILE_ITEMS, 'second')).toEqual({ contents: ['modelSets/pinned', 'modelSets/second'] });
+    expect(read(f, MODEL_SET_ITEMS, 'second')).toEqual({ models: ['other/model'], default: 'other/model' });
+  });
+
+  test('the model the profile already starts on makes nothing, and a made profile on the tool’s default stays empty', async () => {
+    const f = await fixture({ profile: ['modelSets/pinned'] });
+    f.models(TWO);
+    const same = await f.proposal(put({ name: 'same', model: 'provider/model' }));
+    await f.apply(same.json<{ id: string }>().id);
+    expect(read(f, RUNTIME_ITEMS, 'same')).toMatchObject({ profile: 'plain' });
+    const plainDefault = await f.proposal(
+      put({ name: 'empty', createPlainProfile: true, profile: 'empty', model: 'provider/model' }),
+    );
+    await f.apply(plainDefault.json<{ id: string }>().id);
+    expect(read(f, PROFILE_ITEMS, 'empty')).toEqual({ contents: [] });
+  });
+
+  test('a free name is taken when a profile or a model set already has the runtime’s name', async () => {
+    const f = await fixture();
+    f.models(TWO);
+    const staged = await f.proposal(put({ name: 'pinned', model: 'other/model' }));
+    await f.apply(staged.json<{ id: string }>().id);
+    expect(read(f, RUNTIME_ITEMS, 'pinned')).toMatchObject({ profile: 'pinned-2' });
+    expect(read(f, MODEL_SET_ITEMS, 'pinned-2')).toEqual({ models: ['other/model'], default: 'other/model' });
+  });
+
+  test('a made profile whose model set name is taken gets a free model set name', async () => {
+    const f = await fixture({ configured: false });
+    f.models(TWO);
+    const staged = await f.proposal(
+      put({ name: 'pinned', createPlainProfile: true, profile: 'pinned', model: 'other/model' }),
+    );
+    await f.apply(staged.json<{ id: string }>().id);
+    expect(read(f, PROFILE_ITEMS, 'pinned')).toEqual({ contents: ['modelSets/pinned-2'] });
+  });
+
+  test('a model the tool does not offer is refused by a sentence, and nothing is staged', async () => {
+    const f = await fixture();
+    f.models(TWO);
+    const refused = await f.proposal(put({ model: 'nowhere/model' }));
+    expect(refused.status).toBe(409);
+    expect(JSON.stringify(refused.json())).toContain(
+      'nowhere/model is not a model Fourth offers here. It offers: provider/model, other/model.',
+    );
+  });
+
+  test('a long list is cut, and a model on an edit is ignored', async () => {
+    const f = await fixture();
+    f.models({
+      choices: Array.from({ length: 10 }, (_, index) => ({ id: `m/${String(index)}`, label: `M ${String(index)}` })),
+      default: 'm/0',
+    });
+    const refused = await f.proposal(put({ model: 'x' }));
+    expect(JSON.stringify(refused.json())).toContain('m/7, and more.');
+    const edit = await f.proposal(put({ name: 'custom', create: false, model: 'x' }));
+    expect(edit.status).toBe(200);
+  });
+});
+
+test('a label the same as the stored name of a runtime Ferretry derived never takes that name from it', async () => {
+  const f = await fixture({ files: { custom: { harness: 'fourth', login: 'key', profile: 'plain', label: 'Key' } } });
+  // `key` is the Claude runtime derived from the login; the first read of the roster is what makes the daemon know it.
+  await f.api.list();
+  const started = await f.source?.resolve('KEY', undefined, undefined);
+  expect(started).toMatchObject({ ok: true, harness: 'fourth' });
+  const stored = await f.source?.resolve('key', undefined, undefined);
+  expect(stored).toMatchObject({ ok: true, harness: 'claude-code' });
+});
+
+test('the start check reads a name the owner gave a runtime as that runtime, and a start naming none is checked as before', async () => {
+  const f = await fixture({
+    files: { custom: { harness: 'fourth', login: 'key', profile: 'plain', label: 'Fourth Work' } },
+  });
+  const named = {
+    runtime: 'fourth work',
+    harness: 'fourth',
+    model: 'provider/model',
+    ferret: 'test',
+  } as StartDecideInput;
+  expect(await f.decide(named)).toEqual({ allow: true });
+  expect(await f.decide({ ...named, runtime: 'custom' })).toEqual({ allow: true });
+  expect(await f.decide({ ...named, runtime: undefined })).not.toMatchObject({
+    reason: expect.stringContaining('fourth'),
+  });
 });

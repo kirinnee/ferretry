@@ -4,6 +4,7 @@
  * located issues. NO REAL CREDENTIAL APPEARS HERE.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
+import { openOrder } from './order-fold.ts';
 import type { ReactNode } from 'react';
 import {
   CONFLICT_SENTENCE,
@@ -297,6 +298,7 @@ describe('Settings › Profiles offers Edit as YAML', () => {
     await settle();
     const root = document as ParentNode;
     await click(root, '[data-profile-row="Default"]');
+    await openOrder(root);
     expect(text(root, '[data-profile-file]')).toContain(`config/${PATH}`);
     await click(root, '[data-profile-yaml]');
     expect(root.querySelector(`[data-config-editor="${PATH}"]`)).not.toBeNull();
@@ -314,6 +316,7 @@ describe('Settings › Profiles offers Edit as YAML', () => {
     await settle();
     const root = document as ParentNode;
     await click(root, '[data-profile-row="Default"]');
+    await openOrder(root);
     await click(root, '[data-profile-yaml]');
     const reads = () => machine.calls.filter(call => call.route === 'GET /v1/runtimes/profiles').length;
     const before = reads();

@@ -8,13 +8,13 @@ import { MACHINES_SECTION } from './features/fleet/shell/machine-route.ts';
 
 type SettingsView = 'runtimes-settings' | 'profiles-settings' | 'model-sets-settings' | 'agents-settings';
 type StepView = 'setup-transfer';
+type PanelView = 'runtime-picker' | 'account-picker-panels' | 'add-runtime-panel';
 
 /**
  * A view module (React), loaded on first use. The specifier is a Vite dynamic-import variable (`./views/*.tsx`).
  */
-const loadView = (
-  name: SettingsView | StepView | 'runtime-picker' | 'account-picker-panels',
-): Promise<Record<string, unknown>> => import(`./views/${name}.tsx`);
+const loadView = (name: SettingsView | StepView | PanelView): Promise<Record<string, unknown>> =>
+  import(`./views/${name}.tsx`);
 
 /** A Settings tab: its module exports `create…(client)`, called once the tab is first drawn. */
 const settingsView = (name: SettingsView, factory: string, client: LiveRuntimesClient): AppComponent<SettingsProps> =>
@@ -40,6 +40,16 @@ const pickerView = (client: LiveRuntimesClient): AppComponent<PanelProps> =>
   lazyComponent<PanelProps>(async () =>
     (
       (await loadView('runtime-picker')).createRuntimePicker as (client: LiveRuntimesClient) => AppComponent<PanelProps>
+    )(client),
+  );
+
+/** The Add runtime form alone, for another page to place: `onMade` is told the new runtime's stored name. */
+const addRuntimePanel = (client: LiveRuntimesClient): AppComponent<PanelProps> =>
+  lazyComponent<PanelProps>(async () =>
+    (
+      (await loadView('add-runtime-panel')).createAddRuntimePanel as (
+        client: LiveRuntimesClient,
+      ) => AppComponent<PanelProps>
     )(client),
   );
 
@@ -84,6 +94,7 @@ export default provideToShell(
         'runtime-picker': pickerView(client),
         'new-ferret-account': accountPanel(client, 'createNewFerretAccountPanel'),
         'move-account': accountPanel(client, 'createMoveAccountPanel'),
+        'add-runtime': addRuntimePanel(client),
         // The first-run "Bring your setup over?" page, only for its own step.
         'onboarding-your-setup': forSubject('runtimes.your-setup', yourSetupPanel(client)),
       },

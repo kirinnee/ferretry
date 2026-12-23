@@ -74,6 +74,9 @@ const LOGINS: Record<string, string> = {
   'claude-twin': 'login-main',
 };
 
+/** The name `claude-two`'s owner gave it: a move takes it, the record keeps the stored one. */
+const NAMED = 'The second one';
+
 interface Source extends RuntimeStartSource {
   resolved: string[];
 }
@@ -82,7 +85,8 @@ const runtimeSource = (options: { readonly catalog?: boolean } = {}): Source => 
   const source: Source = {
     resolved: [],
     login: async () => ({ ok: true }),
-    resolve: async (runtime): Promise<RuntimeStartResolution> => {
+    resolve: async (asked): Promise<RuntimeStartResolution> => {
+      const runtime = asked === NAMED ? TWO : asked;
       source.resolved.push(runtime);
       const found = CATALOGS[runtime];
       if (found === undefined) return { ok: false, sentence: `there is no runtime named ${runtime}` };
@@ -90,6 +94,7 @@ const runtimeSource = (options: { readonly catalog?: boolean } = {}): Source => 
         ok: true,
         harness: found.harness === 'codex' ? 'codex' : 'claude-code',
         login: LOGINS[runtime] ?? 'login-other',
+        ...(asked === runtime ? {} : { runtime }),
       };
     },
     ...(options.catalog === false ? {} : { catalog: async (runtime: string) => CATALOGS[runtime] }),
@@ -231,6 +236,16 @@ describe('moving a ferret onto another login of its harness', () => {
     expect(recordOf(h, id)).toMatchObject({ runtime: TWO, login: 'login-two', harnessConversation: conversation });
     expect(configOf(h, id)).toMatchObject({ agent: TWO, harness: 'claude', runtimeGeneration: 2 });
     expect(configOf(h, id).moves).toMatchObject([{ from: MAIN, to: TWO }]);
+  });
+
+  test('a move onto a runtime by the name its owner gave it is planned and recorded under its stored name', async () => {
+    const { h, id } = await boot({}, lane);
+
+    const answer = await move(h, id, { agent: NAMED });
+
+    expect(answer.status).toBe(200);
+    expect(recordOf(h, id)).toMatchObject({ runtime: TWO, login: 'login-two' });
+    expect(configOf(h, id)).toMatchObject({ agent: TWO });
   });
 
   test('the model it is on goes with it when the target serves it, and the window it runs in is the target’s', async () => {

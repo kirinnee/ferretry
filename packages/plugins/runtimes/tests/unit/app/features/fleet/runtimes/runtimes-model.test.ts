@@ -3,6 +3,7 @@ import type { RuntimeView } from '../../../../../../contract/index.ts';
 import {
   firstRuntimeFor,
   harnessInstalled,
+  howItWorks,
   KIND_NAMES,
   launchLabel,
   layerRows,
@@ -13,9 +14,12 @@ import {
   profilesFitFirst,
   runsHarness,
   runtimeDefaultModel,
+  runtimeRowModel,
+  runtimeModelWords,
   runtimeNameProblem,
   runtimeProfileLine,
   sameLoginAndProfile,
+  sharedWith,
   slug,
   suggestedRuntimeName,
   uniqueName,
@@ -463,5 +467,182 @@ describe('firstRuntimeFor', () => {
     expect(firstRuntimeFor(['claude-code', 'codex'], [], [codexScoped])?.harness).toBe('codex');
     expect(firstRuntimeFor(['claude-code'], [], [codexScoped])).toBeNull();
     expect(firstRuntimeFor([], RUNTIMES.runtimes, PROFILES.profiles)).toBeNull();
+  });
+});
+
+const catalogOf = (choices: readonly Record<string, unknown>[], defaultModel?: string) => ({
+  catalog: { id: 'c', label: 'Catalog', origin: 'built-in' as const, customIds: false, docs: 'https://example.test' },
+  choices: choices.map(choice => ({ efforts: [], available: true, ...choice })),
+  ...(defaultModel === undefined ? {} : { default: defaultModel }),
+});
+
+describe('runtimeRowModel: the model a tool starts with, in words only', () => {
+  it('says the tool picks it when nothing names one', () => {
+    expect(runtimeRowModel(runtimeNamed('claude-review'))).toBe('The tool picks the model');
+  });
+
+  it('names the model set’s default by its words', () => {
+    expect(runtimeRowModel(runtimeNamed('claude-default'))).toBe('Sonnet 5.5');
+    expect(
+      runtimeRowModel(modelSetOf({ models: [{ id: 'claude-opus-5-5', available: true }], default: 'claude-opus-5-5' })),
+    ).toBe('Opus 5.5');
+  });
+
+  it('says a model set none of whose models can be used', () => {
+    expect(runtimeRowModel(modelSetOf({ default: undefined }))).toBe('No model available');
+  });
+
+  it('names the login’s own default by its list’s label, before the model set', () => {
+    const view = {
+      ...runtime({ name: 'r' }),
+      models: catalogOf([{ id: 'opus[1m]', label: 'Opus 5.6 (catalog)' }], 'opus[1m]'),
+    } as unknown as RuntimeView;
+    expect(runtimeRowModel(view)).toBe('Opus 5.6 (catalog)');
+    // With no list that knows the id, the words its own shape is made of.
+    expect(runtimeRowModel({ ...view, models: catalogOf([], 'opus[1m]') } as unknown as RuntimeView)).toBe(
+      'Opus (1M context)',
+    );
+  });
+
+  it('names a catalog tool’s default, or says a model has to be chosen', () => {
+    const catalog = (defaultModel?: string) =>
+      ({
+        ...runtime({ name: 'r', harness: 'opencode' }),
+        discovery: {
+          ...(defaultModel === undefined ? {} : { default: defaultModel }),
+          choices: [{ id: 'deepseek/flash', label: 'DeepSeek Flash', efforts: [], available: true }],
+        },
+      }) as unknown as RuntimeView;
+    expect(runtimeRowModel(catalog('deepseek/flash'))).toBe('DeepSeek Flash');
+    expect(runtimeRowModel(catalog())).toBe('Choose a model');
+  });
+});
+
+describe('howItWorks: what a ferret on a runtime starts with', () => {
+  const lines = (view: RuntimeView) => Object.fromEntries(howItWorks(view).map(line => [line.name, line.words]));
+  const applied = (...refs: string[]): RuntimeView => ({
+    ...runtime({ name: 'r' }),
+    stack: { ...runtime({ name: 'r' }).stack, applied: refs },
+  });
+
+  it('says four lines, and a fifth only when settings or hooks are applied', () => {
+    expect(howItWorks(runtime({ name: 'r' })).map(line => line.name)).toEqual([
+      'Model',
+      'Thinking',
+      'Instructions',
+      'Tools',
+    ]);
+    expect(howItWorks(applied('settings/Claude settings')).map(line => line.name)).toEqual([
+      'Model',
+      'Thinking',
+      'Instructions',
+      'Tools',
+      'Settings',
+    ]);
+  });
+
+  it('says what is not there in words, never an empty line', () => {
+    const none = lines(applied());
+    expect(none['Instructions']).toBe('None added');
+    expect(none['Tools']).toBe('Only the ones it comes with');
+    expect(none['Model']).toBe('Sonnet 5.5');
+  });
+
+  it('names what the profile really applies, by kind', () => {
+    const view = lines(
+      applied(
+        'instructions/Main instructions',
+        'instructions/House rules',
+        'mcp/github',
+        'skills/My skills',
+        'settings/Claude settings',
+        'hooks/Format on save',
+        'modelSets/Claude models',
+      ),
+    );
+    expect(view['Instructions']).toBe('Main instructions, House rules');
+    expect(view['Tools']).toBe('Its own, and github, My skills');
+    expect(view['Settings']).toBe('Claude settings, Format on save');
+  });
+
+  it('counts a long list instead of printing it', () => {
+    const five = lines(applied(...['a', 'b', 'c', 'd', 'e'].map(name => `mcp/${name}`)));
+    expect(five['Tools']).toBe('Its own, and a, b, c, d, e');
+    const nine = lines(applied(...['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'].map(name => `mcp/${name}`)));
+    expect(nine['Tools']).toBe('Its own, and a, b, c, d and 5 more');
+  });
+
+  describe('thinking', () => {
+    const thinking = (choices: readonly Record<string, unknown>[], start: string | undefined) =>
+      lines({ ...runtime({ name: 'r' }), models: catalogOf(choices, start) } as unknown as RuntimeView)['Thinking'];
+
+    it('is left to the person when the starting model is not in the list', () => {
+      expect(thinking([{ id: 'a' }], 'zzz')).toBe('Picked when you start a ferret');
+      expect(thinking([], undefined)).toBe('Picked when you start a ferret');
+    });
+
+    it('says a model with no thinking levels has none', () => {
+      expect(thinking([{ id: 'a', efforts: [] }], 'a')).toBe('This model has no thinking levels');
+    });
+
+    it('names the level the model starts at, and says it can be changed', () => {
+      expect(thinking([{ id: 'a', efforts: ['low', 'high'], defaultEffort: 'high' }], 'a')).toBe(
+        'High, unless you pick another when you start a ferret',
+      );
+    });
+
+    it('leaves the level to the person when the model names none', () => {
+      expect(thinking([{ id: 'a', efforts: ['low', 'high'] }], 'a')).toBe('Picked when you start a ferret');
+    });
+  });
+});
+
+describe('sharedWith: what else a change here changes', () => {
+  const profileUsedBy = (...names: string[]) => ({ ...profileNamed('Default'), usedBy: names });
+
+  it('says nothing for a profile that is not on the machine, or that only this runtime uses', () => {
+    expect(sharedWith(runtime({ name: 'a' }), undefined)).toBeNull();
+    expect(sharedWith(runtime({ name: 'a' }), profileUsedBy('a'))).toBeNull();
+    expect(sharedWith(runtime({ name: 'a' }), profileUsedBy())).toBeNull();
+  });
+
+  it('says one other runtime in the singular, and several in the plural', () => {
+    expect(sharedWith(runtime({ name: 'a' }), profileUsedBy('a', 'b'))).toBe(
+      '1 other runtime works the same way: a change here changes it too.',
+    );
+    expect(sharedWith(runtime({ name: 'a' }), profileUsedBy('a', 'b', 'c', 'd'))).toBe(
+      '3 other runtimes work the same way: a change here changes them too.',
+    );
+  });
+});
+
+describe('runtimeModelWords: the model a ferret starts on, in words', () => {
+  it('is nothing when the model is left to the harness or picked at the start', () => {
+    expect(runtimeModelWords(runtime({ name: 'a', modelSet: { source: 'harness-default' } }))).toBeUndefined();
+  });
+
+  it('reads a model set’s default, and a model list’s default by its label', () => {
+    expect(runtimeModelWords(runtime({ name: 'a' }))).toBe('Sonnet 5.5');
+    const listed = runtime({
+      name: 'b',
+      modelSet: { source: 'harness-default' },
+      models: {
+        catalog: { id: 'c', label: 'C', origin: 'built-in', customIds: false, docs: 'https://example.test' },
+        default: 'glm-5.3',
+        choices: [{ id: 'glm-5.3', label: 'GLM-5.3', efforts: [], available: true }],
+      },
+    } as never);
+    expect(runtimeModelWords(listed)).toBe('GLM-5.3');
+  });
+
+  it('puts what the tool itself reports above both', () => {
+    const native = runtime({
+      name: 'c',
+      discovery: {
+        default: 'deepseek/flash',
+        choices: [{ id: 'deepseek/flash', label: 'DeepSeek Flash', available: true, efforts: [] }],
+      },
+    } as never);
+    expect(runtimeModelWords(native)).toBe('DeepSeek Flash');
   });
 });

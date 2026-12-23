@@ -194,6 +194,8 @@ export interface AccountDocumentReading {
    * never written ({@link standInsNamedBy}); a change that stops using it is.
    */
   readonly stoodInLogins: readonly StoodInLogin[];
+  /** The runtimes that exist only because Ferretry derives them (no file holds them); absent: none known. */
+  readonly derivedRuntimes?: ReadonlySet<string>;
   /**
    * The writes that move the configuration files from this model to `next` (docs/config-files.md):
    * each changed file rewritten key by key with its comments kept, each file `next` drops removed —
@@ -967,6 +969,8 @@ export class FleetCatalogService {
         runningSessions: await this.#runningSessions(),
         settingsBodies: (await this.#bodies(reading.model)).settings ?? {},
         ...(this.deps.kits === undefined ? {} : { kits: this.deps.kits() }),
+        ...(reading.derivedRuntimes === undefined ? {} : { derivedRuntimes: reading.derivedRuntimes }),
+        ...(await this.#modelCatalogs()),
         ...runtimeFacts,
       });
     } catch (error) {

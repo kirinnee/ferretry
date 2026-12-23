@@ -239,6 +239,15 @@ export const runtimeDefaultModel = (runtime: RuntimeView): string =>
         : modelDisplayName(runtime.modelSet.default, runtime.models?.choices)
       : 'Harness default';
 
+/** The model a ferret on this runtime starts with, in words; `undefined` when it is left to the harness or picked at the start. */
+export const runtimeModelWords = (runtime: RuntimeView): string | undefined => {
+  const id =
+    runtime.discovery?.default ??
+    runtime.models?.default ??
+    (runtime.modelSet.source === 'model-set' ? runtime.modelSet.default : undefined);
+  return id === undefined ? undefined : modelWords(id, runtime.discovery?.choices ?? runtime.models?.choices);
+};
+
 /** The model line of a tool, in words only: what a ferret on this runtime starts with. */
 export const runtimeRowModel = (runtime: RuntimeView): string => {
   if (

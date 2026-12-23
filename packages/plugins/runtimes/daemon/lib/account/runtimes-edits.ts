@@ -35,6 +35,10 @@ export function ownedFileBodies(model: AccountModel): ReadonlyMap<string, Body> 
   files.set('runtimes.yaml', {
     ...(model.machine.defaultRuntime === undefined ? {} : { defaultRuntime: model.machine.defaultRuntime }),
     autoResume: model.machine.autoResume,
+    // Written only when not empty, so a machine that never removed a runtime keeps a file that never names it.
+    ...(model.machine.withoutRuntime === undefined || model.machine.withoutRuntime.length === 0
+      ? {}
+      : { withoutRuntime: [...model.machine.withoutRuntime] }),
     // Written only off its default, so a machine that never set them keeps a file that never names them.
     ...(model.machine.browserPorts === 'random' ? {} : { browserPorts: model.machine.browserPorts }),
     ...(model.machine.browserFirewallFailure === 'warn'
@@ -50,6 +54,7 @@ export function ownedFileBodies(model: AccountModel): ReadonlyMap<string, Body> 
       ...(runtime.disabled === undefined ? {} : { disabled: runtime.disabled }),
       ...(runtime.compactAt === undefined ? {} : { compactAt: runtime.compactAt }),
       ...(runtime.channel === undefined ? {} : { channel: runtime.channel }),
+      ...(runtime.label === undefined ? {} : { label: runtime.label }),
       ...(runtime.namedByOwner === undefined ? {} : { namedByOwner: true }),
       ...(runtime.clonedFromKey === undefined ? {} : { clonedFromKey: runtime.clonedFromKey }),
     });
@@ -88,6 +93,7 @@ export function ownedFileBodies(model: AccountModel): ReadonlyMap<string, Body> 
 const OWNED_MACHINE_KEYS: ReadonlySet<string> = new Set([
   'defaultRuntime',
   'autoResume',
+  'withoutRuntime',
   'browserPorts',
   'browserFirewallFailure',
 ]);
@@ -205,7 +211,13 @@ export function realisedEdits(
   next: AccountModel,
   derived: DerivedAtSave,
 ): { readonly edits: readonly OwnedFileEdit[]; readonly refused: readonly string[] } {
-  const edits = new Map(ownedFileEdits(before, next).map(edit => [edit.path, edit]));
+  // A derived runtime has no file: removing one removes nothing on disk (it stays removed through `withoutRuntime`).
+  const absent = new Set([...derived.runtimes].map(name => `runtimes/${name}.yaml`));
+  const edits = new Map(
+    ownedFileEdits(before, next)
+      .filter(edit => !(edit.remove === true && absent.has(edit.path)))
+      .map(edit => [edit.path, edit]),
+  );
   const bodies = ownedFileBodies(next);
   const refused: string[] = [];
   for (const [name, runtime] of Object.entries(next.runtimes)) {

@@ -643,7 +643,7 @@ const refusedBy = (decision: { readonly reason: string; readonly code?: string }
 };
 
 /** The harness and login a runtime launches with, as Runtimes resolved them. */
-type RuntimeAccount = Pick<Extract<RuntimeStartResolution, { ok: true }>, 'harness' | 'login' | 'model'>;
+type RuntimeAccount = Pick<Extract<RuntimeStartResolution, { ok: true }>, 'harness' | 'login' | 'model' | 'runtime'>;
 
 /** The record signed in on `login` (none: a harness signed in on the machine itself): the one login a launch reads. */
 function withLogin(record: FerretRecord, login: string | undefined): FerretRecord {
@@ -1191,14 +1191,15 @@ export class FerretsService
     // the machine's DEFAULT runtime (v4 parity) and its login gate; with none, `defaultHarnessKey` picks the harness.
     const fallback = await this.defaultRuntimeFor(request);
     if (!fallback.ok) return fallback;
-    const runtimeName = request.runtime ?? fallback.value;
+    const asked = request.runtime ?? fallback.value;
     const resolved = await this.resolveRuntime(
-      runtimeName,
+      asked,
       { harness: request.harness, login: request.login },
       undefined,
       launchMode(request.options?.mode),
     );
     if (!resolved.ok) return resolved;
+    const runtimeName = resolved.value?.runtime ?? asked;
     const unserved = await this.ports.modelRefusal?.(runtimeName, request.options?.model);
     if (unserved !== undefined) return failed('unservable_model', unserved);
     request = withRuntimeModel(request, resolved.value?.model);

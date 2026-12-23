@@ -2,7 +2,7 @@
 
 An owner who used Claude Code or Codex before Ferretry already has conversations on the machine. They
 can keep any of them "on" as a ferret from the import picker (onboarding's Claude Code / Codex steps, and
-Settings › What ferrets run on › Import conversations…). The CLI equivalent is `fy import conversations`.
+Settings › Runtimes › Import conversations…). The CLI equivalent is `fy import conversations`.
 
 New ferret › Continue a past conversation picks up earlier work (`fy new --continue` searches the second source). It is a
 disclosure on the New ferret page itself, not a page or nav entry of its own: a conversation no ferret keeps is picked into

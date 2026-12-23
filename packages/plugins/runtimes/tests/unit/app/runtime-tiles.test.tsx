@@ -146,6 +146,18 @@ const tile = (view: Mounted, wrapper: string): HTMLButtonElement =>
     tiles(view).find(candidate => candidate.dataset.runtimeTile === wrapper),
     `the ${wrapper} tile`,
   );
+/** The fold of the runtimes that cannot be chosen: its title, and (once opened) its lines by wrapper. */
+const blockedFold = (view: Mounted): HTMLElement | null =>
+  view.container.querySelector<HTMLElement>('[data-fold="runtimes-blocked"]');
+const openBlocked = async (view: Mounted): Promise<Record<string, string>> => {
+  const toggle = must(blockedFold(view)?.querySelector<HTMLElement>('[data-fold-toggle]'), 'the fold’s button');
+  if (toggle.getAttribute('aria-expanded') !== 'true') await interact(() => toggle.click());
+  return Object.fromEntries(
+    [...view.container.querySelectorAll<HTMLElement>('[data-fold="runtimes-blocked"] [data-runtime-blocked]')].map(
+      line => [line.dataset.runtimeBlocked ?? '', line.textContent ?? ''],
+    ),
+  );
+};
 const key = async (target: HTMLElement, name: string): Promise<void> =>
   interact(() => target.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true })));
 
@@ -156,61 +168,77 @@ const ROSTER = [
   { wrapper: 'claude-d', displayName: 'Claude D', credentialId: 'login-claude-d' },
 ] as const;
 
+const USED: UsageAccountView[] = [
+  { agent: 'login-claude-a', fiveHourPercent: 90 },
+  { agent: 'login-codex-c', fiveHourPercent: 10, weeklyPercent: 20 },
+];
+
 describe('the runtime tiles', () => {
-  it('draw every runtime of the machine in one labelled radio group, the one that can start prefilled', async () => {
+  it('draw every runtime that can start in one labelled radio group, the first prefilled, and fold the one that cannot', async () => {
     const { view, seen } = await draw(storeOf(...ROSTER));
     const group = must(view.container.querySelector('[role="radiogroup"]'), 'the group');
     expect(group.getAttribute('aria-labelledby')).toBe('the-label');
-    expect(tiles(view).map(candidate => candidate.dataset.runtimeTile)).toEqual([
-      'claude-a',
-      'codex-c',
-      'claude-d',
-      'claude-b',
-    ]);
+    expect(tiles(view).map(candidate => candidate.dataset.runtimeTile)).toEqual(['claude-a', 'codex-c', 'claude-d']);
     expect(tiles(view).every(candidate => candidate.getAttribute('role') === 'radio')).toBe(true);
+    // The one that cannot start is not a tile: it is the one line under them, and says why when opened.
+    expect(blockedFold(view)?.querySelector('[data-fold-toggle]')?.textContent).toContain('1 needs setup');
+    expect(await openBlocked(view)).toEqual({ 'claude-b': 'Claude is not installed' });
     expect(view.container.querySelector('select, [role="combobox"]'), 'no closed box').toBeNull();
     expect(seen.value, 'the first usable runtime in the daemon’s order').toBe('claude-a');
     expect(tile(view, 'claude-a').getAttribute('aria-checked')).toBe('true');
     expect(seen.chosen?.account.wrapper).toBe('claude-a');
   });
 
-  it('grey a runtime that cannot be chosen: disabled, only its reason, never "ready" or a quota', async () => {
+  it('fold a runtime that cannot be chosen with only its reason, and count what needs setup apart from what is out of quota', async () => {
     const usage: UsageAccountView[] = [
       { agent: 'login-claude-b', fiveHourPercent: 10 },
       { agent: 'login-codex-c', authOk: false },
       { agent: 'login-claude-d', atLimit: true, retryAt: NOW + 3 * HOUR },
     ];
     const { view } = await draw(storeOf(...ROSTER), usage);
-    const reasons = Object.fromEntries(
-      tiles(view)
-        .filter(candidate => candidate.disabled)
-        .map(candidate => [
-          candidate.dataset.runtimeTile,
-          candidate.querySelector('[data-runtime-blocked]')?.textContent,
-        ]),
+    expect(tiles(view).map(candidate => candidate.dataset.runtimeTile)).toEqual(['claude-a']);
+    expect(blockedFold(view)?.querySelector('[data-fold-toggle]')?.textContent).toContain(
+      '2 need setup, 1 out of quota',
     );
+    const reasons = await openBlocked(view);
     expect(reasons['claude-b']).toBe('Claude is not installed');
     expect(reasons['codex-c']).toBe('Not signed in.');
     expect(reasons['claude-d']).toStartWith('Out of quota until ');
-    const text = (wrapper: string): string => tile(view, wrapper).textContent ?? '';
-    for (const wrapper of ['claude-b', 'codex-c', 'claude-d']) {
-      expect(text(wrapper), wrapper).not.toContain('ready');
-      expect(text(wrapper), wrapper).not.toContain('%');
-    }
-    // Greyed does not mean hidden: it is where a person learns why it cannot be chosen.
+    const text = blockedFold(view)?.textContent ?? '';
+    expect(text).not.toContain('ready');
+    expect(text).not.toContain('%');
     expect(tile(view, 'claude-a').disabled).toBe(false);
   });
 
-  it('say "used" once on a runtime with usage windows, and never "at limit" on one that can be chosen', async () => {
+  it('say what is left on a runtime’s login, and never "at limit" on one that can be chosen', async () => {
     const { view } = await draw(storeOf(...ROSTER), [
       { agent: 'login-claude-a', fiveHourPercent: 0, weeklyPercent: 0 },
       { agent: 'login-codex-c', atLimit: true, retryAt: NOW - HOUR, fiveHourPercent: 100 },
     ]);
-    expect(tile(view, 'claude-a').textContent).toContain('5h 0%');
-    expect(tile(view, 'claude-a').textContent?.match(/used/g)).toHaveLength(1);
-    expect(tile(view, 'claude-a').textContent).toContain('wk 0% used');
+    // ONE number: the tighter window (the week when the two are level).
+    expect(tile(view, 'claude-a').textContent).toContain('Week 100% left');
+    expect(tile(view, 'claude-a').textContent).not.toContain('5 h');
+    expect(tile(view, 'claude-a').textContent).not.toContain('used');
+    expect(tile(view, 'codex-c').textContent).toContain('5 h 0% left');
     expect(tile(view, 'codex-c').disabled, 'a limit that already lifted holds nobody back').toBe(false);
     expect(tile(view, 'codex-c').textContent).not.toContain('at limit');
+  });
+
+  it('say what is left as the tighter window only, with when it is full again only once a quarter or less is left', async () => {
+    const { view } = await draw(storeOf(...ROSTER), [
+      { agent: 'login-claude-a', fiveHourPercent: 40, fiveHourResetAt: NOW + HOUR, weeklyPercent: 10 },
+      { agent: 'login-codex-c', fiveHourPercent: 10, weeklyPercent: 90, weeklyResetAt: NOW + 3 * 24 * HOUR },
+      { agent: 'login-claude-d', fiveHourPercent: 80, fiveHourResetAt: NOW + HOUR },
+    ]);
+    // The five hours leave 60 and the week 90: one number, 60, and no reset time while it is above a quarter.
+    expect(tile(view, 'claude-a').textContent).toContain('5 h 60% left');
+    expect(tile(view, 'claude-a').textContent).not.toContain('Week');
+    expect(tile(view, 'claude-a').textContent).not.toContain('full in');
+    // The week is the tighter one here, and a quarter or less is left, so it says when it is full again.
+    expect(tile(view, 'codex-c').textContent).toContain('Week 10% left');
+    expect(tile(view, 'codex-c').textContent).toMatch(/full /u);
+    expect(tile(view, 'claude-d').textContent).toContain('5 h 20% left');
+    expect(tile(view, 'claude-d').textContent).toContain('full in 1 h');
   });
 
   it('keep one Tab stop, and step over the greyed ones with the arrows, Home and End, wrapping at both ends', async () => {
@@ -245,7 +273,7 @@ describe('the runtime tiles', () => {
     expect(seen.value).toBe('codex-c');
   });
 
-  it('show every reason when none can be chosen, choose nothing, and tell the page nothing can run', async () => {
+  it('fold every runtime and say each reason when none can be chosen, choose nothing, and tell the page nothing can run', async () => {
     const { view, seen } = await draw(
       storeOf(
         {
@@ -258,8 +286,8 @@ describe('the runtime tiles', () => {
       ),
       [{ agent: 'login-codex-c', authOk: false }],
     );
-    expect(tiles(view).every(candidate => candidate.disabled)).toBe(true);
-    expect(view.container.querySelectorAll('[data-runtime-blocked]')).toHaveLength(2);
+    expect(tiles(view), 'nothing is a tile').toHaveLength(0);
+    expect(Object.keys(await openBlocked(view))).toEqual(['claude-a', 'codex-c']);
     expect(view.container.textContent).toContain('Claude is not installed');
     expect(view.container.textContent).toContain('Not signed in.');
     expect(seen.value, 'nothing is chosen').toBe('');
@@ -305,6 +333,112 @@ describe('the runtime tiles', () => {
     expect(seen.offered).toEqual([]);
   });
 
+  it('say each folded line as "<name> (<harness>)" and link to Settings, where what is missing is fixed', async () => {
+    window.history.pushState({}, '', '/d/box/new');
+    try {
+      const { view } = await draw(
+        storeOf(
+          { wrapper: 'claude-a', displayName: 'Claude A' },
+          {
+            wrapper: 'opencode-g',
+            displayName: 'OpenCode G',
+            loginName: 'GLM / Z.ai',
+            toolName: 'OpenCode',
+            available: false,
+            unavailableReason: 'Install OpenCode',
+          },
+        ),
+      );
+      await openBlocked(view);
+      const line = must(view.container.querySelector('[data-runtime-blocked="opencode-g"]'), 'the line');
+      expect(line.parentElement?.textContent).toContain('OpenCode G (OpenCode)');
+      expect(line.parentElement?.textContent).toContain('Install OpenCode');
+      const link = must(blockedFold(view)?.querySelector('a'), 'the link');
+      expect(link.textContent).toBe('Set them up in Settings');
+      expect(link.getAttribute('href')).toBe('/d/box/settings/runtimes/runtimes');
+    } finally {
+      window.history.pushState({}, '', '/');
+    }
+  });
+
+  it('say a greyed tile as "<name> (<harness>)" with its reason', async () => {
+    const { view, again } = await draw(storeOf(...ROSTER), [], { start: 'codex-c' });
+    await again([{ agent: 'login-codex-c', atLimit: true, retryAt: NOW + 2 * HOUR }]);
+    expect(tile(view, 'codex-c').textContent).toStartWith('Codex C (Codex)');
+    expect(tile(view, 'codex-c').textContent).toContain('Out of quota until');
+  });
+
+  it('put the runtime with the most left first, and keep the daemon’s order among equals and unmeasured ones', async () => {
+    const { view } = await draw(storeOf(...ROSTER), USED);
+    // Codex C: the tighter window leaves 80; Claude D has no reading (49); Claude A has 10 left.
+    expect(tiles(view).map(candidate => candidate.dataset.runtimeTile)).toEqual(['codex-c', 'claude-d', 'claude-a']);
+  });
+
+  it('fill in the tile drawn first, the one with the most left, when nothing else says which', async () => {
+    const { view, seen } = await draw(storeOf(...ROSTER), USED);
+    expect(seen.value).toBe('codex-c');
+    expect(tile(view, 'codex-c').getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('fill in the machine’s default before the tile drawn first, and a runtime a link names before both', async () => {
+    const withDefault = [
+      { wrapper: 'claude-a', displayName: 'Claude A' },
+      { wrapper: 'codex-c', displayName: 'Codex C' },
+      { wrapper: 'claude-d', displayName: 'Claude D', credentialId: 'login-claude-d', isDefault: true as const },
+    ] as const;
+    const standing = await draw(storeOf(...withDefault), USED);
+    expect(standing.seen.value).toBe('claude-d');
+    const named = await draw(storeOf(...withDefault), USED, { preferred: 'claude-a' });
+    expect(named.seen.value).toBe('claude-a');
+    // A default that cannot start is not filled in: the first drawn one is.
+    const spent = await draw(storeOf(...withDefault), [
+      ...USED,
+      { agent: 'login-claude-d', atLimit: true, retryAt: NOW + 2 * HOUR },
+    ]);
+    expect(spent.seen.value).toBe('codex-c');
+  });
+
+  it('leave a runtime Ferretry made by itself off the page, unless the draft or a link names it', async () => {
+    const roster = [
+      { wrapper: 'claude-a', displayName: 'Claude A' },
+      { wrapper: 'claude-made', displayName: 'Claude made', unasked: true as const },
+      { wrapper: 'codex-c', displayName: 'Codex C' },
+    ] as const;
+    const plain = await draw(storeOf(...roster));
+    expect(tiles(plain.view).map(candidate => candidate.dataset.runtimeTile)).toEqual(['claude-a', 'codex-c']);
+    expect(blockedFold(plain.view), 'not blocked either: it is simply not offered').toBeNull();
+    const named = await draw(storeOf(...roster), [], { preferred: 'claude-made' });
+    expect(tiles(named.view).map(candidate => candidate.dataset.runtimeTile)).toContain('claude-made');
+    expect(named.seen.value).toBe('claude-made');
+    const drafted = await draw(storeOf(...roster), [], { start: 'claude-made' });
+    expect(tiles(drafted.view).map(candidate => candidate.dataset.runtimeTile)).toContain('claude-made');
+  });
+
+  it('say the name and its harness badge first, then the login when it is not the name, and the model', async () => {
+    const { view } = await draw(
+      storeOf(
+        {
+          wrapper: 'claude-a',
+          displayName: 'Claude A',
+          loginName: 'Claude',
+          toolName: 'Claude Code',
+          defaultModel: 'opus[1m]',
+        },
+        { wrapper: 'codex-c', displayName: 'ChatGPT', loginName: 'ChatGPT', toolName: 'Codex' },
+      ),
+    );
+    const claude = tile(view, 'claude-a');
+    expect(claude.querySelector('[data-runtime-harness]')?.textContent).toBe('Claude Code');
+    expect(claude.textContent).toStartWith('Claude A');
+    expect(claude.textContent).toContain('Claude, Opus (1M context)');
+    const codex = tile(view, 'codex-c');
+    expect(codex.querySelector('[data-runtime-harness]')?.textContent).toBe('Codex');
+    // Named for its login, it does not say it twice.
+    expect(codex.textContent).toContain('The tool picks the model');
+    expect(codex.textContent).not.toContain('ChatGPT, ');
+    expect(codex.textContent).not.toContain('@');
+  });
+
   it('say above the tiles, once, that none can start and when the first is back, and prefill nothing', async () => {
     const { view, seen } = await draw(
       storeOf(
@@ -325,7 +459,7 @@ describe('the runtime tiles', () => {
     const lines = view.container.querySelectorAll('[data-runtime-none-can-start][role="status"]');
     expect(lines).toHaveLength(1);
     expect(lines[0]?.textContent).toStartWith('No runtime can start now. The first one is back at ');
-    expect(tiles(view).every(candidate => candidate.disabled)).toBe(true);
+    expect(tiles(view)).toHaveLength(0);
     expect(seen.value).toBe('');
   });
 
@@ -354,7 +488,8 @@ describe('the runtime tiles', () => {
     expect(tile(view, 'claude-a').textContent).toContain('Quota reading is old');
     expect(tile(view, 'claude-a').textContent).not.toContain('at limit');
     expect(tile(view, 'claude-a').textContent).not.toContain('%');
-    expect(seen.value, 'and it is the one prefilled').toBe('claude-a');
+    // It is pickable but has the least left, so it is drawn last and is not the one filled in.
+    expect(seen.value).toBe('codex-c');
   });
 
   it('leave a runtime pickable when the usage read failed or has no row for it, and say nothing about quota', async () => {
@@ -369,7 +504,8 @@ describe('the runtime tiles', () => {
   it('let the clock alone unblock a tile: the reading ages, with no new read', async () => {
     const usage: UsageAccountView[] = [{ agent: 'login-claude-a', atLimit: true, retryAt: NOW + 5 * HOUR }];
     const { view, seen, again } = await draw(storeOf(...ROSTER), usage);
-    expect(tile(view, 'claude-a').disabled).toBe(true);
+    expect(tiles(view).map(candidate => candidate.dataset.runtimeTile)).not.toContain('claude-a');
+    expect(await openBlocked(view)).toHaveProperty('claude-a');
     expect(seen.value, 'the next usable one is chosen').toBe('codex-c');
     await again(usage, { now: NOW + 16 * 60_000 });
     expect(tile(view, 'claude-a').disabled).toBe(false);
@@ -389,25 +525,19 @@ describe('the runtime tiles', () => {
     expect(told, 'the page is not told the field is read').toBe(0);
 
     await again(usage, { usageSettled: true });
-    // Claude A is the daemon's first runtime and is out of quota: it is last, not first-then-greyed-in-place at the top.
-    expect(tiles(view).map(candidate => candidate.dataset.runtimeTile)).toEqual([
-      'codex-c',
-      'claude-d',
-      'claude-a',
-      'claude-b',
-    ]);
+    // Claude A is the daemon's first runtime and is out of quota: it never was a tile, so it is not first-then-greyed at the top.
+    expect(tiles(view).map(candidate => candidate.dataset.runtimeTile)).toEqual(['codex-c', 'claude-d']);
+    expect(Object.keys(await openBlocked(view))).toEqual(['claude-a', 'claude-b']);
+    expect(blockedFold(view)?.querySelector('[data-fold-toggle]')?.textContent).toContain(
+      '1 needs setup, 1 out of quota',
+    );
     expect(seen.value).toBe('codex-c');
     expect(told).toBeGreaterThan(0);
   });
 
   it('count a failed or absent usage read as read: the tiles are drawn by the daemon’s own facts', async () => {
     const { view, seen } = await draw(storeOf(...ROSTER), [], { usageSettled: true, usageAt: null });
-    expect(tiles(view).map(candidate => candidate.dataset.runtimeTile)).toEqual([
-      'claude-a',
-      'codex-c',
-      'claude-d',
-      'claude-b',
-    ]);
+    expect(tiles(view).map(candidate => candidate.dataset.runtimeTile)).toEqual(['claude-a', 'codex-c', 'claude-d']);
     expect(seen.value).toBe('claude-a');
   });
 

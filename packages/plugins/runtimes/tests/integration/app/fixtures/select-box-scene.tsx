@@ -139,7 +139,6 @@ function Default() {
         onRefresh={() => undefined}
         onRetry={() => undefined}
         online
-        pollMs={0}
       />
     </main>
   );

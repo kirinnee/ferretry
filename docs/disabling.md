@@ -43,7 +43,7 @@ changes. `--dry-run` and `--json` work as for every account change ([account-mod
 
 ## Browser
 
-Settings › Logins and Settings › What ferrets run on carry a switch on each row and on its own page, with the
+Settings › Logins and Settings › Runtimes carry a switch on each row and on its own page, with the
 reason and the "until" beside it. A runtime that is off because its login is off says so and points at
 the login.
 

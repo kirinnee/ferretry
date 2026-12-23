@@ -7,6 +7,7 @@ import {
   readAccountPickerHealth,
 } from '../../../app/lib/account-picker-catalog.ts';
 import type { RuntimesClient } from '../../../app/lib/client.ts';
+import { runtimeWords } from '../../../app/lib/runtime-words.ts';
 import { localModelsFixture } from './support/local-models.ts';
 import { loginList, loginStatus, loginView, runtimeCatalog, runtimeView } from './support/picker.ts';
 
@@ -50,15 +51,67 @@ const clientFixture = (overrides: Partial<Record<string, unknown>> = {}): Client
   };
 };
 
+describe('a picker row says its name, its login and its harness apart', () => {
+  const glm = (wrapper: string, overrides: Record<string, unknown> = {}) =>
+    runtimeView({
+      wrapper,
+      credential: { id: 'glm', store: 'environment', status: 'ready' },
+      ...overrides,
+    } as never);
+
+  it('takes its name, login and harness from the words of its runtime, and from the runtime alone without them', () => {
+    const work = glm('claude-work', { profile: 'Work' });
+    const review = glm('claude-review', { profile: 'Review' });
+    const words = runtimeWords([work, review], []);
+    const said = pickerAccount(work, words.get('claude-work'));
+    expect([said.displayName, said.loginName, said.toolName]).toEqual(['API key, Work', 'API key', 'Claude Code']);
+    expect(pickerAccount(review, words.get('claude-review')).displayName).toBe('API key, Review');
+    // Handed no words (a runtime nobody read the roster for) it is told apart from nothing: its own login and harness.
+    const alone = pickerAccount(work);
+    expect([alone.displayName, alone.loginName, alone.toolName]).toEqual(['API key', 'API key', 'Claude Code']);
+  });
+
+  it('OWNER CASE: marks the runtime Ferretry made beside the one the person set up, so no picker offers it', async () => {
+    // One GLM key, set up on Codex's tool by the person; Ferretry made Claude Code for it by itself.
+    const fixture = clientFixture({
+      'GET /v1/runtimes': runtimeCatalog(glm('claude-glm'), glm('codex-glm', { harness: 'codex' })),
+      'GET /v1/logins': loginList(
+        loginView('glm', 'ready', {
+          store: 'environment',
+          label: 'GLM / Z.ai',
+          harnesses: ['claude-code', 'codex'],
+          usedByDerived: ['claude-glm'],
+        }),
+      ),
+    });
+    const { accounts } = await readAccountPickerCatalog(fixture.client);
+    expect(accounts.map(account => [account.wrapper, account.unasked === true])).toEqual([
+      ['claude-glm', true],
+      ['codex-glm', false],
+    ]);
+    // The one that is offered is named for its login, and the harness it runs in is its own.
+    const offered = accounts.find(account => account.unasked !== true);
+    expect([offered?.displayName, offered?.loginName]).toEqual(['GLM / Z.ai', 'GLM / Z.ai']);
+    expect(accounts.map(account => account.toolName)).toEqual(['Claude Code', 'Codex']);
+  });
+
+  it('marks nothing when the logins did not answer, and names the login by its tool', async () => {
+    const fixture = clientFixture({ 'GET /v1/logins': new Error('down') });
+    const { accounts } = await readAccountPickerCatalog(fixture.client);
+    expect(accounts.every(account => account.unasked === undefined)).toBe(true);
+    expect(accounts.map(account => account.loginName)).toEqual(['Claude Code login', 'Codex login']);
+  });
+});
+
 describe('a picker row’s name', () => {
-  it('is the words a person understands, not the stored name', async () => {
+  it('is the name of its login when it has no name of its own, never the stored name', async () => {
     const fixture = clientFixture({
       'GET /v1/runtimes': runtimeCatalog(runtimeView({ wrapper: 'claude-you' }), runtimeView({ wrapper: 'codex-you' })),
     });
     const catalog = await readAccountPickerCatalog(fixture.client);
     expect(catalog.accounts.map(row => [row.wrapper, row.displayName])).toEqual([
-      ['claude-you', 'Claude · signed in on this machine'],
-      ['codex-you', 'Codex · signed in on this machine'],
+      ['claude-you', 'Claude Code login'],
+      ['codex-you', 'Codex login'],
     ]);
   });
 });
@@ -76,20 +129,14 @@ describe('two accounts of one kind in the picker (O9-5)', () => {
       ),
     });
 
-  it('says which account each is, by the email its login shows', async () => {
-    const catalog = await readAccountPickerCatalog(twoAccounts(['kirin@one.example', 'kirin@two.example']).client);
-    expect(catalog.accounts.map(row => [row.wrapper, row.displayName])).toEqual([
-      ['claude-you', 'Claude · signed in on this machine — kirin@one.example'],
-      ['claude-you-2', 'Claude · signed in on this machine — kirin@two.example'],
+  it('names two runtimes of one kind apart, whichever account each is', async () => {
+    const different = await readAccountPickerCatalog(twoAccounts(['kirin@one.example', 'kirin@two.example']).client);
+    expect(different.accounts.map(row => [row.wrapper, row.displayName])).toEqual([
+      ['claude-you', 'Claude'],
+      ['claude-you-2', 'Claude 2'],
     ]);
-  });
-
-  it('falls back to the runtime’s own name when both logins are the same account', async () => {
-    const catalog = await readAccountPickerCatalog(twoAccounts(['kirin@one.example', 'kirin@one.example']).client);
-    expect(catalog.accounts.map(row => row.displayName)).toEqual([
-      'Claude · signed in on this machine — claude-you',
-      'Claude · signed in on this machine — claude-you-2',
-    ]);
+    const same = await readAccountPickerCatalog(twoAccounts(['kirin@one.example', 'kirin@one.example']).client);
+    expect(same.accounts.map(row => row.displayName)).toEqual(['Claude', 'Claude 2']);
   });
 
   it('never puts anything but what the login view shows into a name', async () => {
@@ -103,7 +150,7 @@ describe('readAccountPickerCatalog', () => {
     const fixture = clientFixture();
     const catalog = await readAccountPickerCatalog(fixture.client);
 
-    expect(fixture.routes).toEqual(['GET /v1/runtimes', 'GET /v1/logins']);
+    expect(fixture.routes).toEqual(['GET /v1/runtimes', 'GET /v1/logins', 'GET /v1/runtimes/machine']);
     expect(catalog.accounts.map(row => row.wrapper)).toEqual(['claude-auto-a', 'codex-auto-b']);
   });
 
@@ -113,13 +160,59 @@ describe('readAccountPickerCatalog', () => {
 
     const broken = clientFixture({ 'GET /v1/runtimes': new Error('catalogue damaged') });
     await expect(readAccountPickerCatalog(broken.client)).rejects.toThrow('catalogue damaged');
-    expect(broken.routes).toEqual(['GET /v1/runtimes']);
+    expect(broken.routes).toEqual(['GET /v1/runtimes', 'GET /v1/logins', 'GET /v1/runtimes/machine']);
 
     // Who each login is only tells runtimes apart: a login list that cannot be read leaves the roster as it was.
     const noLogins = clientFixture({ 'GET /v1/logins': new Error('logins damaged') });
     expect((await readAccountPickerCatalog(noLogins.client)).accounts.map(row => row.wrapper)).toEqual([
       'claude-auto-a',
       'codex-auto-b',
+    ]);
+  });
+});
+
+describe('the machine’s default in the picker', () => {
+  it('marks the runtime the machine starts on by default, and only that one', async () => {
+    const fixture = clientFixture({ 'GET /v1/runtimes/machine': { defaultRuntime: 'Codex Forge', tools: [] } });
+    const { accounts } = await readAccountPickerCatalog(fixture.client);
+    expect(accounts.map(account => [account.wrapper, account.isDefault === true])).toEqual([
+      ['claude-auto-a', false],
+      ['codex-auto-b', true],
+    ]);
+  });
+
+  it('marks none when the machine has no default or did not answer, and keeps the roster whole', async () => {
+    const none = await readAccountPickerCatalog(
+      clientFixture({ 'GET /v1/runtimes/machine': { defaultRuntime: null } }).client,
+    );
+    expect(none.accounts.some(account => account.isDefault === true)).toBe(false);
+    const silent = await readAccountPickerCatalog(
+      clientFixture({ 'GET /v1/runtimes/machine': new Error('down') }).client,
+    );
+    expect(silent.accounts.map(account => account.wrapper)).toEqual(['claude-auto-a', 'codex-auto-b']);
+    const odd = await readAccountPickerCatalog(clientFixture({ 'GET /v1/runtimes/machine': { tools: [] } }).client);
+    expect(odd.accounts.some(account => account.isDefault === true)).toBe(false);
+  });
+
+  it('keeps the made runtime that is the machine’s default in the picker', async () => {
+    const fixture = clientFixture({
+      'GET /v1/runtimes': runtimeCatalog(
+        runtimeView({ wrapper: 'claude-glm', credential: { id: 'glm', store: 'environment', status: 'ready' } }),
+        runtimeView({
+          wrapper: 'codex-glm',
+          harness: 'codex',
+          credential: { id: 'glm', store: 'environment', status: 'ready' },
+        }),
+      ),
+      'GET /v1/logins': loginList(
+        loginView('glm', 'ready', { store: 'environment', label: 'GLM', usedByDerived: ['claude-glm'] }),
+      ),
+      'GET /v1/runtimes/machine': { defaultRuntime: 'claude-glm' },
+    });
+    const { accounts } = await readAccountPickerCatalog(fixture.client);
+    expect(accounts.map(account => [account.wrapper, account.unasked === true])).toEqual([
+      ['claude-glm', false],
+      ['codex-glm', false],
     ]);
   });
 });
@@ -160,6 +253,8 @@ describe('pickerAccount', () => {
       name: 'Claude Atelier',
       wrapper: 'claude-auto-a',
       displayName: 'Claude Atelier',
+      loginName: 'Claude Code login',
+      toolName: 'Claude Code',
       kind: 'claude-code',
       credentialId: 'login-claude-auto-a',
       credentialStore: 'host',

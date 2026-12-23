@@ -372,6 +372,19 @@ describe('availableModels', () => {
   const list = (known: PackFleetFacts, prompt: string, catalogs = [ANTHROPIC]): readonly PackModelOption[] =>
     availableModels(known, fleetModels(catalogs, known.runtimes), prompt, 'fy');
 
+  it('should carry the name its owner gave the runtime, and start it by the stored one', () => {
+    const known = facts({
+      now: NOW,
+      runtimes: [runtime('claude-fresh', { catalogId: 'anthropic', choices: [haikuChoice], label: 'For chores' })],
+      credentials: [usedWeek('claude-fresh', 5)],
+    });
+
+    const [row] = list(known, 'Nothing named here.');
+
+    should(row?.runtimeLabel).equal('For chores');
+    should(row?.command).containEql('--runtime claude-fresh');
+  });
+
   it('should list every model a runtime here offers once, ready with its command, sorted by headroom', () => {
     // Arrange
     const known = facts({

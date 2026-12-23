@@ -1464,12 +1464,15 @@ export function planCloneUpdate(analysis: CloneAnalysis, choices: CloneUpdateCho
       // Switched off, and who typed the name, are this machine's own say: a take keeps both, an add never copies disabled.
       const disabled = choice === 'take' ? target.runtimes[name]?.disabled : undefined;
       const namedByOwner = choice === 'take' ? target.runtimes[name]?.namedByOwner : theirRuntime.namedByOwner;
+      // The name shown is this machine's own say, and two runtimes never show one name: a take keeps it, an add has none.
+      const label = choice === 'take' ? target.runtimes[name]?.label : undefined;
       runtimes[name] = {
         credential,
         profile: profile.slice('profile/'.length),
         ...(theirRuntime.harness === undefined ? {} : { harness: theirRuntime.harness }),
         ...(theirRuntime.compactAt === undefined ? {} : { compactAt: theirRuntime.compactAt }),
         ...(namedByOwner === undefined ? {} : { namedByOwner: true }),
+        ...(label === undefined ? {} : { label }),
         ...(disabled === undefined ? {} : { disabled }),
         ...keyed(entry.ref),
       };

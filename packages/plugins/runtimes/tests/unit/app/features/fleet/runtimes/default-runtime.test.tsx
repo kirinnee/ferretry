@@ -1,6 +1,9 @@
 import { chooseStarting, closeBox, labelOf, openBox, optionsOpen, shownBy } from '../../../../support/select-box.ts';
 import { afterEach, describe, expect, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { UnsavedChangesGuard, useAskBeforeLeaving } from '@ferretry/app';
+import { LoginListSchema } from '@ferretry/plugin-logins/contract';
 import { InstantSchema } from '@ferretry/std';
 import type { MachineView, RuntimeCatalog } from '../../../../../../contract/index.ts';
 import { RuntimesTab } from '../../../../../../app/features/fleet/runtimes/runtimes-tab.tsx';
@@ -8,6 +11,8 @@ import { interact, type Mounted, mount as mountView, must } from '../../../../su
 import {
   type Call,
   CHANGE_ID,
+  CREDENTIALS,
+  credential,
   LANDED_FILE,
   machine,
   READS,
@@ -66,6 +71,7 @@ const AGENTS: RuntimeCatalog = {
     }),
     runtime({
       name: 'claude-atomi',
+      credential: { id: 'claude-atomi', store: 'ferretry', label: 'atomi', status: 'ready' },
       disabled: { source: 'runtime', until: InstantSchema.parse('2026-11-04T00:00:00.000Z') },
     }),
     runtime({
@@ -73,17 +79,30 @@ const AGENTS: RuntimeCatalog = {
       harness: 'codex',
       credential: { id: 'codex', store: 'host', status: 'ready' },
     }),
-    runtime({ name: 'claude-plain' }),
+    runtime({
+      name: 'claude-plain',
+      credential: { id: 'claude-plain', store: 'ferretry', label: 'plain', status: 'ready' },
+    }),
   ],
 };
 
-/** The words the select shows for each runtime above: the three on one terminal sign-in tell themselves apart by their stored name. */
+/** The machine's logins, with one of its own for the two runtimes that would otherwise share the first one's words. */
+const LOGINS = LoginListSchema.parse({
+  ...CREDENTIALS,
+  logins: [
+    ...CREDENTIALS.logins,
+    credential({ id: 'claude-atomi', label: 'atomi' }),
+    credential({ id: 'claude-plain', label: 'plain' }),
+  ],
+});
+
+/** The words the select shows for each runtime above: its name, then its harness in brackets. */
 const SHOWN = {
-  default: 'Claude · signed in on this machine (personal) — claude-default',
-  work: 'Claude · Claude.ai sign-in (work)',
-  atomi: 'Claude · signed in on this machine (personal) — claude-atomi',
-  kirin: 'Codex · signed in on this machine',
-  plain: 'Claude · signed in on this machine (personal) — claude-plain',
+  default: 'Claude · personal (Claude Code)',
+  work: 'Claude · work (Claude Code)',
+  atomi: 'Claude · atomi (Claude Code)',
+  kirin: 'ChatGPT (Codex)',
+  plain: 'Claude · plain (Claude Code)',
 } as const;
 
 interface Options {
@@ -123,6 +142,7 @@ const open = async (options: Options = {}) => {
   const client = scripted(
     {
       ...READS(),
+      'GET /v1/logins': LOGINS,
       'GET /v1/runtimes': options.runtimes ?? AGENTS,
       ...(shown === null ? {} : { 'GET /v1/runtimes/machine': shown }),
       [PROPOSE]: stagedFrom,
@@ -168,6 +188,11 @@ const UNCHANGED_SETTINGS = {
   autoResume: true,
 };
 
+/** The box is drawn only while a pick waits: this is how a person gets one, through a row's ⋯ menu (Make default on Claude plain). */
+const reach = async (view: { readonly container: ParentNode }): Promise<void> => {
+  await chooseRuntimeAction(view.container, 'claude-plain', 'make-default');
+};
+
 const select = (container: ParentNode): HTMLElement =>
   must(container.querySelector<HTMLElement>('[data-default-runtime-select]'), 'default runtime select');
 
@@ -186,30 +211,58 @@ const machineChanges = (calls: readonly Call[]): unknown[] =>
   calls.filter(call => call.route === PROPOSE).map(call => (call.body as { change: unknown }).change);
 
 describe('Default for new agents on the Runtimes tab', () => {
-  it('is one labelled row: a select of the runtimes, each by name, the picked one’s state as a badge, and the hint', async () => {
+  it('is drawn only while a pick waits, when no default is set, or when the machine has notices', async () => {
+    const quiet = await open();
+    expect(quiet.container.querySelector('[data-default-runtime]'), 'a default is set and nothing waits').toBeNull();
+    expect(quiet.container.querySelector('[data-default-runtime-select]')).toBeNull();
+    await reach(quiet);
+    expect(quiet.container.querySelector('[data-default-runtime]'), 'a pick waits').not.toBeNull();
+    await click(quiet.container, '[data-default-runtime-undo]');
+    expect(quiet.container.querySelector('[data-default-runtime]'), 'Keep puts it away again').toBeNull();
+
+    const none = await open({ machine: machine({ defaultRuntime: null }) });
+    expect(none.container.querySelector('[data-default-runtime]'), 'no default is set').not.toBeNull();
+
+    const noticed = await open({ machine: machine({ notices: ['The default runtime codex-gone does not exist.'] }) });
+    expect(noticed.container.querySelector('[data-default-runtime]')).not.toBeNull();
+    expect(noticed.container.querySelector('[data-default-runtime-notice]')?.textContent).toBe(
+      'The default runtime codex-gone does not exist.',
+    );
+    expect(noticed.container.querySelector('[data-default-runtime-select] [role="combobox"]')).not.toBeNull();
+  });
+
+  it('names two runtimes of one login and one tool apart in its select, as the list does', async () => {
+    const twin = runtime({ name: 'claude-review', profile: 'Review' });
+    const twins: RuntimeCatalog = { format: 'present', runtimes: [runtime({ name: 'claude-default' }), twin] };
+    const view = await open({ runtimes: twins, machine: machine({ defaultRuntime: null }) });
+    const rows = await optionTexts(view.container);
+    expect(new Set(rows).size, `two options that read alike: ${rows.join(' | ')}`).toBe(rows.length);
+  });
+
+  it('is one labelled row: a select of the runtimes, each by name and harness, the picked one’s state as a badge, and the hint', async () => {
     const view = await open();
+    await reach(view);
 
     const control = must(view.container.querySelector('[data-default-runtime]'), 'control');
-    expect(control.querySelector('h3')?.textContent).toBe('Default for new agents');
+    expect(control.querySelector('h3')?.textContent).toBe('Default for new ferrets');
     expect(must(select(view.container).querySelector('[role="combobox"]'), 'the box').getAttribute('aria-label')).toBe(
-      'Default for new agents',
+      'Default for new ferrets',
     );
-    expect(control.querySelector('[data-default-runtime-hint]')?.textContent).toBe(
-      'Used when a start names no runtime.',
-    );
+    expect(control.querySelector('[data-default-runtime-hint]')?.textContent).toBe('Used when nothing else is picked.');
+    // The list's own order: the default, those that can start, those that need something, those switched off.
     expect(await optionTexts(view.container)).toEqual([
       SHOWN.default,
-      SHOWN.work,
-      SHOWN.atomi,
       SHOWN.kirin,
       SHOWN.plain,
+      SHOWN.work,
+      SHOWN.atomi,
     ]);
-    expect(shown(view.container)).toBe(SHOWN.default);
-    expect(view.container.querySelector('[data-change-apply]')).toBeNull();
+    expect(shown(view.container), 'the pick waits in the box').toBe(SHOWN.plain);
   });
 
   it('marks a switched-off runtime in words and does not let it be picked, unless it is already the default', async () => {
     const view = await open();
+    await reach(view);
     const off = async (container: ParentNode): Promise<string[]> => {
       await openBox(select(container));
       const rows = optionsOpen()
@@ -220,7 +273,8 @@ describe('Default for new agents on the Runtimes tab', () => {
     };
     expect(await off(view.container)).toEqual([SHOWN.atomi]);
 
-    const held = await open({ machine: machine({ defaultRuntime: 'claude-atomi' }) });
+    // Its box is drawn by a notice here, so it shows the default itself and not a pick that waits.
+    const held = await open({ machine: machine({ defaultRuntime: 'claude-atomi', notices: ['A note.'] }) });
     expect(await off(held.container)).toEqual([]);
     expect(shown(held.container)).toBe(SHOWN.atomi);
   });
@@ -229,6 +283,7 @@ describe('Default for new agents on the Runtimes tab', () => {
     const view = await open({
       machine: machine({
         defaultRuntime: 'codex-kirin',
+        notices: ['A note.'],
         tools: [
           { harness: 'claude-code', label: 'Claude Code', installed: true, command: '/usr/local/bin/claude' },
           { harness: 'codex', label: 'Codex', installed: false },
@@ -251,6 +306,7 @@ describe('Default for new agents on the Runtimes tab', () => {
     const calls: Call[] = [];
     const refreshes: string[] = [];
     const view = await open({ calls, refreshes });
+    await reach(view);
 
     await choose(select(view.container), SHOWN.kirin);
 
@@ -266,6 +322,7 @@ describe('Default for new agents on the Runtimes tab', () => {
     expect(machineChanges(calls)[0]).not.toHaveProperty('agentControl');
     expect(refreshes).toEqual(['refresh']);
     expect(view.container.querySelector('[data-default-runtime-undo]')).toBeNull();
+    expect(view.container.querySelector('[data-default-runtime]'), 'nothing waits any more').toBeNull();
   });
 
   it('an unsaved pick says "Unsaved changes", asks before leaving or reloading, and is quiet after Keep', async () => {
@@ -273,6 +330,7 @@ describe('Default for new agents on the Runtimes tab', () => {
     const view = await open({ left });
     expect(view.container.querySelector('[data-unsaved-hint]')).toBeNull();
     expect(reloadAsks()).toBe(false);
+    await reach(view);
     await choose(select(view.container), SHOWN.kirin);
     expect(must(view.container.querySelector('[data-unsaved-hint]'), 'hint').textContent).toBe('Unsaved changes');
     expect(reloadAsks()).toBe(true);
@@ -290,21 +348,26 @@ describe('Default for new agents on the Runtimes tab', () => {
   it('after Save the hint and the prompts are gone', async () => {
     const left: string[] = [];
     const view = await open({ left });
+    await reach(view);
     await choose(select(view.container), SHOWN.kirin);
     await click(view.container, '[data-change-submit]');
     expect(view.container.querySelector('[data-unsaved-hint]')).toBeNull();
     expect(reloadAsks()).toBe(false);
   });
 
-  it('Keep puts the select back and sends nothing', async () => {
+  it('Keep puts the saved default back and sends nothing', async () => {
     const calls: Call[] = [];
     const view = await open({ calls });
+    await reach(view);
     await choose(select(view.container), SHOWN.work);
 
     await click(view.container, '[data-default-runtime-undo]');
 
-    expect(shown(view.container)).toBe(SHOWN.default);
+    expect(view.container.querySelector('[data-default-runtime]'), 'the box goes, the saved default stays').toBeNull();
     expect(view.container.querySelector('[data-change-apply]')).toBeNull();
+    expect(
+      view.container.querySelector('[data-runtime-card="claude-default"] [data-runtime-default-badge]'),
+    ).not.toBeNull();
     expect(machineChanges(calls)).toEqual([]);
   });
 
@@ -324,6 +387,7 @@ describe('Default for new agents on the Runtimes tab', () => {
   it('R3-M1: a rolled-back save names the file that stayed, keeps the pick and does not refresh', async () => {
     const refreshes: string[] = [];
     const view = await open({ refreshes, routes: { [APPLY]: ROLLED_BACK } });
+    await reach(view);
     await choose(select(view.container), SHOWN.work);
 
     await click(view.container, '[data-change-submit]');
@@ -339,6 +403,7 @@ describe('Default for new agents on the Runtimes tab', () => {
   it('R3-M1: a rollback-incomplete save names the paths left partly changed and does not refresh', async () => {
     const refreshes: string[] = [];
     const view = await open({ refreshes, routes: { [APPLY]: ROLLBACK_INCOMPLETE } });
+    await reach(view);
     await choose(select(view.container), SHOWN.work);
 
     await click(view.container, '[data-change-submit]');
@@ -353,6 +418,7 @@ describe('Default for new agents on the Runtimes tab', () => {
 
   it('a refused save says why and keeps the pick', async () => {
     const view = await open({ routes: { [PROPOSE]: new Error('unreachable') } });
+    await reach(view);
     await choose(select(view.container), SHOWN.work);
 
     await click(view.container, '[data-change-submit]');
@@ -376,41 +442,27 @@ describe('The Default badge and Make default on the runtimes list', () => {
     ).not.toBeNull();
   });
 
-  it('puts the Default badge after the name, wrapping under it instead of cutting it, and badges no switched-off runtime', async () => {
+  it('puts the Default badge after the harness badge on the name’s line, and badges no switched-off runtime', async () => {
     const view = await open();
     const card = (name: string) =>
       must(view.container.querySelector<HTMLElement>(`[data-runtime-card="${name}"]`), name);
-    const badgesOn = (name: string, badge: string): HTMLElement => {
-      const element = must(card(name).querySelector<HTMLElement>(`[${badge}]`), badge);
-      const nameRow = must(card(name).querySelector<HTMLElement>('[data-runtime-name]'), 'name').parentElement;
-      // The badge shares the name's own row, and follows it.
-      expect(element.parentElement).toBe(nameRow);
-      expect(nameRow?.firstElementChild?.hasAttribute('data-runtime-name')).toBe(true);
-      expect(nameRow?.hasAttribute('data-runtime-name-row')).toBe(true);
-      expect(nameRow?.className).toContain('flex-wrap');
-      return element;
-    };
-    expect(badgesOn('claude-default', 'data-runtime-default-badge').textContent).toBe('Default');
+    const badge = must(card('claude-default').querySelector<HTMLElement>('[data-runtime-default-badge]'), 'badge');
+    expect(badge.textContent).toBe('Default');
+    expect(badge.previousElementSibling?.getAttribute('data-runtime-harness')).toBe('');
+    expect(badge.previousElementSibling?.textContent).toBe('Claude Code');
     // A runtime has no autonomous/interactive property, so nothing is badged for it.
     expect(view.container.querySelector('[data-runtime-kind-badge]')).toBeNull();
-    // A switched-off runtime carries no badge: the off switch and the off note already say it.
+    // A switched-off runtime carries no Default badge: its switch and its note already say it.
+    expect(card('claude-atomi').querySelector('[data-runtime-default-badge]')).toBeNull();
     expect(card('claude-atomi').querySelector('[data-runtime-disabled-badge]')).toBeNull();
     expect(card('claude-atomi').textContent).not.toMatch(/disabled/i);
-    // The badge wraps under the name before the name is ever cut: the name never shrinks or truncates.
-    for (const runtime of ['claude-default', 'claude-atomi', 'claude-plain']) {
-      const name = must(card(runtime).querySelector('[data-runtime-name]'), 'name');
-      expect(name.className).toContain('shrink-0');
-      expect(name.className).toContain('max-w-full');
-      expect(name.className).toContain('break-words');
-      expect(name.className).not.toContain('truncate');
-      expect(name.className).not.toContain('ellipsis');
-    }
-    expect(card('claude-default').querySelector('[data-runtime-default-badge]')?.className).toContain('shrink-0');
-    // The details wrap inside the panel (never cut, never wider than it), and stay whole in their tooltip.
-    const details = must(card('claude-default').querySelector<HTMLElement>('[data-runtime-details]'), 'details');
-    expect(details.className).toContain('[overflow-wrap:anywhere]');
-    expect(details.className).not.toContain('truncate');
-    expect(details.getAttribute('title')).toBe(details.textContent ?? '');
+    // The wrapping is the stylesheet's (the unit tier lays nothing out): the badges wrap under the name and the name is never cut.
+    const css = readFileSync(
+      join(import.meta.dir, '../../../../../../app/features/fleet/runtimes/runtime-list.css'),
+      'utf8',
+    );
+    expect(css).toMatch(/\.fy-runtime-row__badges \{[^}]*flex-wrap: wrap/u);
+    expect(css).not.toContain('text-overflow: ellipsis');
     // The off note appears only for a switched-off runtime.
     expect(card('claude-work').querySelector('[data-disable-note]')).toBeNull();
     expect(card('claude-atomi').querySelector('[data-disable-note]')).not.toBeNull();
@@ -425,19 +477,22 @@ describe('The Default badge and Make default on the runtimes list', () => {
       expect((await openRuntimeMenu(view.container, name)).get('make-default')?.textContent).toContain('Make default');
   });
 
-  it('keeps every action behind one ⋯ button named by aria-label, so a card stays two lines', async () => {
+  it('keeps every action behind one ⋯ button named by aria-label, so a row stays two lines', async () => {
     const view = await open();
 
     const card = must(view.container.querySelector('[data-runtime-card="claude-work"]'), 'card');
     const buttons = card.querySelectorAll('[data-runtime-actions]');
     expect(buttons).toHaveLength(1);
-    expect(buttons[0]?.getAttribute('aria-label')).toBe('Actions for claude-work');
-    expect(card.querySelector('[data-runtime-rename], [data-runtime-remove], [data-runtime-make-default]')).toBeNull();
+    expect(buttons[0]?.getAttribute('aria-label')).toBe('Actions for Claude · work');
+    // Rename is the pencil beside the name; Remove and Make default are only in the menu.
+    expect(card.querySelector('[data-runtime-remove], [data-runtime-make-default]')).toBeNull();
+    expect(card.querySelector('[data-runtime-rename]')).not.toBeNull();
   });
 
   it('Make default fills the select and shows the same apply panel; saving writes that runtime', async () => {
     const calls: Call[] = [];
     const view = await open({ calls });
+    expect(view.container.querySelector('[data-default-runtime]')).toBeNull();
 
     await chooseRuntimeAction(view.container, 'claude-work', 'make-default');
 

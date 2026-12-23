@@ -1,7 +1,7 @@
 /**
  * EVERY RUNTIME A FERRET CAN START ON, ON THE PAGE AT ONCE (owner, 2026-12-21: "for runtime, i rather it shows all configured
  * runtimes"), the one with the most left first: one tile each, in three columns that share their edges with the fields above,
- * one column on a phone. Each says its login, then the tool and the model, and what is left on the login (the same part as Settings).
+ * one column on a phone. Each says what its row in Settings says: name, harness, login and model, and what is left as one number.
  *
  * WHAT CANNOT BE CHOSEN IS ONE LINE under them ("5 need setup"), which opens to each one's reason and the way to fix it: half
  * the page was once runtimes nobody could press. One that runs out WHILE somebody looks greys in its place instead of jumping.
@@ -17,9 +17,10 @@ import { Fold, LoginUsage } from '@ferretry/app/ui';
 import { modelWords } from '../../contract/index.ts';
 import { accountHealthView } from '../lib/account-health-view.ts';
 import type { AccountPickerOption } from '../lib/daemon-picker-model.ts';
-import { loginLeft } from '../lib/login-left.ts';
+import { tightestLeft } from '../lib/login-left.ts';
 import { OLD_READING, foldedWords } from '../lib/runtime-tile-model.ts';
-import { cn } from '../ui.ts';
+import { Badge, cn } from '../ui.ts';
+import './runtime-words.css';
 
 export interface RuntimeTile {
   readonly option: AccountPickerOption;
@@ -29,15 +30,14 @@ export interface RuntimeTile {
   readonly old: boolean;
 }
 
-/** What a tile says under its name: the model a ferret starts with, and the login's state only when it is not simply fine. */
+/** What a tile says under its name: its login (when the name is not the login's), its model, and the login's state only when it is not simply fine. */
 function TileDetail({ option, now }: { readonly option: AccountPickerOption; readonly now: number }): ReactNode {
   const health = option.health === null ? null : accountHealthView(option.health, now, option.credentialStore);
   const model =
     option.defaultModel === null ? 'The tool picks the model' : modelWords(option.defaultModel, option.models);
   return (
     <>
-      {option.loginWho === undefined ? null : <span className="block">{option.loginWho}</span>}
-      in {option.toolName} · {model}
+      {option.loginName === option.displayName ? model : `${option.loginName}, ${model}`}
       {health === null || health.tone === 'ok' ? null : (
         <span className={health.tone === 'bad' ? 'text-err' : 'text-warn'} title={health.detail}>
           {` · ${health.label.toLowerCase()}`}
@@ -60,7 +60,7 @@ function FoldedTiles({
         {tiles.map(({ option, blocked }) => (
           <li className="min-w-0 text-ui leading-base text-muted [overflow-wrap:anywhere]" key={option.wrapper}>
             <span className="block font-medium text-fg">
-              {option.loginName} in {option.toolName}
+              {option.displayName} ({option.toolName})
             </span>{' '}
             <span data-runtime-blocked={option.wrapper}>{blocked}</span>
           </li>
@@ -187,17 +187,22 @@ export function RuntimeTiles({
                 <Ban aria-hidden="true" className="mt-[0.2em] shrink-0 text-muted" size={16} />
               )}
               {blocked === null ? (
-                <span className="block min-w-0 flex-1">
+                <span className="fy-runtime-facts block min-w-0 flex-1">
                   <LoginUsage
-                    name={option.loginName}
+                    name={option.displayName}
+                    state={
+                      <Badge className="fy-runtime-badge" data-runtime-harness="">
+                        {option.toolName}
+                      </Badge>
+                    }
                     detail={<TileDetail option={option} now={now} />}
-                    {...(old ? { note: OLD_READING } : loginLeft(option.quota, now))}
+                    {...(old ? { note: OLD_READING } : tightestLeft(option.quota, now))}
                   />
                 </span>
               ) : (
                 <span className="block min-w-0 flex-1 text-muted [overflow-wrap:anywhere]">
                   <span className="block text-ui">
-                    {option.loginName} in {option.toolName}
+                    {option.displayName} ({option.toolName})
                   </span>
                   <span className="block text-meta leading-base" data-runtime-blocked={option.wrapper}>
                     {blocked}

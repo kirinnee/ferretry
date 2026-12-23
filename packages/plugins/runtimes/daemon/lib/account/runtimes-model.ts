@@ -275,6 +275,7 @@ function runtimeOf(file: RuntimeFile): Runtime {
     ...(file.disabled === undefined ? {} : { disabled: file.disabled }),
     ...(file.compactAt === undefined ? {} : { compactAt: file.compactAt }),
     ...(file.channel === undefined ? {} : { channel: file.channel }),
+    ...(file.label === undefined ? {} : { label: file.label }),
     ...(file.namedByOwner === undefined ? {} : { namedByOwner: true }),
     ...(file.clonedFromKey === undefined ? {} : { clonedFromKey: file.clonedFromKey }),
   } as Runtime;
@@ -319,7 +320,11 @@ export function assembleRuntimesModel(explicit: RuntimesFiles): RuntimesModel {
   // A ready login with no runtime of its own has one derived beside the files (`derived-runtimes.ts`); the files win.
   const loginOf = new Map(explicit.logins.map(login => [login.id as string, login]));
   const launch = launchOf(explicit);
-  const derived = deriveRuntimes({ ...explicit, ...(launch === undefined ? {} : { launch }) });
+  const derived = deriveRuntimes({
+    ...explicit,
+    ...(launch === undefined ? {} : { launch }),
+    withoutRuntime: explicit.settings?.withoutRuntime,
+  });
   const files: RuntimesFiles = {
     ...explicit,
     runtimes: withDerived(explicit.runtimes, derived.runtimes),
@@ -430,6 +435,7 @@ export function assembleRuntimesModel(explicit: RuntimesFiles): RuntimesModel {
     machine: {
       ...(defaultRuntime === undefined ? {} : { defaultRuntime }),
       ...(files.settings?.autoResume === undefined ? {} : { autoResume: files.settings.autoResume }),
+      ...(files.settings?.withoutRuntime === undefined ? {} : { withoutRuntime: [...files.settings.withoutRuntime] }),
       ...(files.settings?.browserPorts === undefined ? {} : { browserPorts: files.settings.browserPorts }),
       ...(files.settings?.browserFirewallFailure === undefined
         ? {}

@@ -1,86 +1,64 @@
 /**
- * Set up a tool on a login by hand. Most people never need this: every ready login already has a runtime, so it shows up in
- * New ferret by itself. This is for choosing a different profile, and it is ONE SHORT FORM: **Login** and one Create
- * button. Everything else (a new login, its sign-in, **Profile** with the model it starts on, which CLI a login that
- * drives both runs) is collapsed under ONE "More" disclosure. A login, a runtime and a profile are named in plain words
- * (`runtimeDisplayName`, `profileDisplayName`). The runtime's stored id is made for the person and never typed or shown.
+ * Add runtime: ONE SHORT FORM. The login that pays (or a new one), the harness it runs in (only those that can use that login, one
+ * picked), the model, and the name, which is filled in and can be changed. How its ferrets work beyond the model (a profile) is under
+ * "More", already picked. The stored id is made for the person and never typed or shown.
  *
- * A missing login is added IN PLACE ("+ Add a new login" opens Logins' add-login panel right under the field, through the slot
- * this page offers) and comes back picked; a login that needs sign-in is signed in under it the same way. Profiles are built
- * in Settings › Profiles, linked from here. The edge cases keep their places: no logins (E12), a login that needs sign-in
- * (E13), profiles that do not apply to the login's CLI (E14, only the ones that fit are offered), the same login and profile
- * already being a runtime (E15), and a clashing or invalid name (E16).
+ * A missing login is added IN PLACE ("Add a new login" opens Logins' add-login panel right under the field, through the slot this page
+ * offers) and comes back picked; a login that needs sign-in is signed in under it the same way.
  */
 
-import { madeByFerretry, notChosen } from '../../../lib/chosen-runtimes.ts';
-import { loginWords } from '../../../lib/login-words.ts';
+import { ChevronLeft } from 'lucide-react';
+import { type ReactNode, useId, useState } from 'react';
+import { harnessName } from '../../../../contract/harness-words.ts';
 import {
   type LayeredProfileView,
-  RUNTIMES_PAGE,
-  type AccountChangeView,
   type MachineView,
-  modelDisplayName,
+  type RuntimeView,
+  modelWords,
   profileDisplayName,
-  runtimeAccounts,
-  runtimeDisplayName,
   terminalSignInWords,
 } from '../../../../contract/index.ts';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
-import { cn } from '../../../ui.ts';
-import { Button, SelectBox } from '../../../ui.ts';
-
+import { madeByFerretry, notChosen } from '../../../lib/chosen-runtimes.ts';
+import { loginWords } from '../../../lib/login-words.ts';
 import { credentialHarnesses, HARNESSES, type HarnessKind } from '../../../lib/logins-view.ts';
+import { freshName, nameTaken, runtimeWords } from '../../../lib/runtime-words.ts';
+import { Button, cn, SelectBox } from '../../../ui.ts';
 import { AccountStatus } from '../shell/account-status.tsx';
 import { type AccountChanges, ChangeApplyPanel } from '../shell/apply-change-panel.tsx';
-import { currentDaemon, followInApp, tabHref } from '../shell/machine-route.ts';
 import { AddLoginSlot, MachineSignInSlot, SignInSlot } from './add-runtime-login-slots.tsx';
 import type { MachineData } from './machine-data.ts';
+import { LONGEST_NAME } from './rename-in-place.tsx';
 import {
   harnessInstalled,
   machineSignInLogins,
   type PickableLogin,
   profileFit,
-  runsHarness,
   sameLoginAndProfile,
   suggestedRuntimeName,
 } from './runtimes-model.ts';
-import { harnessName } from '../../../../contract/harness-words.ts';
 
-/** What the person has changed from the defaults; every field not touched follows the machine's own choice. */
-interface AddRuntimeDraft {
-  readonly credentialId: string | null;
+/** What the person has changed; every field not touched follows the ones above it. */
+interface Draft {
+  readonly login: string | null;
+  readonly harness: HarnessKind | null;
+  readonly model: string | null;
   readonly profile: string | null;
-  /** E15: "Add another anyway". */
-  readonly addAnother: boolean;
-  /** **Runs**: the CLI the person chose for a login that drives both. `null`: not chosen. */
-  readonly runs: HarnessKind | null;
-  readonly plainProfile: boolean;
-  readonly plainName: string | null;
+  readonly name: string | null;
 }
 
-const EMPTY: AddRuntimeDraft = {
-  credentialId: null,
-  profile: null,
-  addAnother: false,
-  runs: null,
-  plainProfile: false,
-  plainName: null,
-};
+const EMPTY: Draft = { login: null, harness: null, model: null, profile: null, name: null };
 
-export interface AddRuntimeProps {
+export interface AddRuntimeFormProps {
   readonly data: MachineData;
   readonly reload: () => Promise<MachineData | null>;
   readonly changes: AccountChanges;
   readonly machine: MachineView | null;
   readonly machineName: string;
   readonly online: boolean;
-  /** A tool to open the form on (a link from Add a login): its login is picked and a plain profile is ticked. */
-  readonly tool?: string;
-  /** Leave: back to the list (`null`), or to the runtime that was made. */
-  readonly onFinish: (open: string | null) => void;
-  /** Supplied in tests. */
-  readonly pollMs?: number;
+  /** The login (or the tool that holds its own sign-in) the form opens on. */
+  readonly on?: string;
+  /** The runtime was made: its stored name. */
+  readonly onMade: (name: string) => void;
 }
 
 /** One labelled field. */
@@ -114,459 +92,357 @@ const profileModel = (profile: LayeredProfileView, data: MachineData): string | 
   return found?.detail.kind === 'modelSets' ? found.detail.default : undefined;
 };
 
-export function AddRuntime({ data, reload, changes, machine, machineName, online, onFinish, tool }: AddRuntimeProps) {
-  const [draft, setDraft] = useState<AddRuntimeDraft>(() =>
-    tool === undefined ? EMPTY : { ...EMPTY, credentialId: tool, plainProfile: true },
-  );
+interface ModelChoice {
+  readonly id: string;
+  readonly label?: string | undefined;
+  readonly available?: boolean | undefined;
+}
+
+/** The form alone, for any page that places it: it asks, adds, and says which one it made. */
+export function AddRuntimeForm({
+  data,
+  reload,
+  changes,
+  machine,
+  machineName,
+  online,
+  onMade,
+  on,
+}: AddRuntimeFormProps) {
+  const [draft, setDraft] = useState<Draft>(EMPTY);
   const [made, setMade] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  const [review, setReview] = useState<{ readonly staged: AccountChangeView; readonly name: string } | null>(null);
+  const id = useId();
   const runtimes = data.runtimes.runtimes;
-  // Claude first, then Codex: the order the picker in New ferret groups them in.
-  const ordered = HARNESSES.flatMap(candidate => data.credentials.logins.filter(item => item.harness === candidate));
+  const { logins } = data.credentials;
+  const unasked = notChosen(runtimes, logins, machine?.defaultRuntime);
+  const listed = runtimes.filter(runtime => !unasked.has(runtime.name));
+  const words = runtimeWords(listed, logins, runtimes);
+
   const registered = new Set(machine?.tools.map(tool => tool.harness) ?? HARNESSES);
+  // Claude first, then Codex, then the keys only another harness can use.
+  const ordered = HARNESSES.flatMap(harness => logins.filter(item => item.harness === harness));
   const credentials: readonly PickableLogin[] = [
     ...ordered,
-    ...data.credentials.logins.filter(
-      login => !ordered.includes(login) && login.harnesses.some(key => registered.has(key)),
-    ),
+    ...logins.filter(login => !ordered.includes(login) && login.harnesses.some(key => registered.has(key))),
     // A tool whose own CLI holds the machine's sign-in has no login record: it is picked here by what the machine says of it.
     ...machineSignInLogins(machine, runtimes),
   ];
-  const credential = credentials.find(candidate => candidate.id === draft.credentialId) ?? credentials[0];
-  // What the person set up; a runtime Ferretry made by itself is no choice of theirs, so it never counts as "already there".
-  const byItself = madeByFerretry(data.credentials.logins);
-  const setUp = runtimes.filter(item => !byItself.has(item.name));
-  const unasked = notChosen(runtimes, data.credentials.logins);
-  // A login that drives both CLIs runs the one chosen under Runs, else the one its profile is scoped to.
-  const harnesses = credential === undefined ? [] : credentialHarnesses(credential).filter(key => registered.has(key));
-  const dual = harnesses.length > 1;
-  // The first tool the login does not run in yet is the one a person comes here to add.
-  const next = harnesses.find(
-    key =>
-      !runtimes.some(item => item.credential.id === credential?.id && item.harness === key && !unasked.has(item.name)),
-  );
+  const credential =
+    credentials.find(item => item.id === draft.login) ?? credentials.find(item => item.id === on) ?? credentials[0];
+  const names = loginWords(runtimes, logins, true);
+  const loginName = (item: PickableLogin): string => item.machine?.label ?? names.get(item.id)?.name ?? item.id;
+
+  // Only the harnesses that can use this login: the installed first, and the first of those this login has no runtime in is picked.
+  const installed = (key: HarnessKind): boolean => harnessInstalled(machine, key);
+  const usable = credential === undefined ? [] : credentialHarnesses(credential).filter(key => registered.has(key));
+  const harnesses = usable.toSorted((left, right) => Number(installed(right)) - Number(installed(left)));
+  const onLogin = (key: HarnessKind, all: readonly RuntimeView[] = listed) =>
+    all.find(item => item.credential.id === credential?.id && item.harness === key);
   const harness =
-    credential === undefined ? undefined : runsHarness(harnesses, draft.runs ?? (dual ? (next ?? null) : null));
-  const native = harness !== undefined && !HARNESSES.includes(harness);
+    harnesses.find(key => key === draft.harness) ??
+    harnesses.find(key => installed(key) && onLogin(key) === undefined) ??
+    harnesses[0];
   const harnessLabel = (key: HarnessKind): string =>
     machine?.tools.find(tool => tool.harness === key)?.label ?? harnessName(key);
-  // What the daemon will check a pin against: the models the tool's own descriptor reports for this login, which it
-  // reads for a login with no runtime yet too; a runtime already on it says the same.
-  const nativeChoices: readonly { readonly id: string; readonly available?: boolean }[] =
+  const native = harness !== undefined && !HARNESSES.includes(harness);
+
+  // What the daemon checks a model against: a runtime already on this login and harness says it with its names, else the harness does.
+  const known = harness === undefined ? undefined : onLogin(harness, runtimes);
+  const choices: readonly ModelChoice[] =
+    known?.discovery?.choices ??
+    known?.models?.choices ??
     machine?.nativeModels
       ?.find(item => item.login === credential?.id && item.harness === harness)
-      ?.models.map(id => ({ id })) ??
-    runtimes.find(item => item.credential.id === credential?.id && item.harness === harness)?.discovery?.choices ??
+      ?.models.map(model => ({ id: model })) ??
     [];
   const fitting = data.profiles.profiles.filter(
     profile =>
       harness !== undefined &&
-      profileFit(profile, harness, registered.has(harness), {
-        model: profileModel(profile, data),
-        choices: nativeChoices,
-      }).fits,
+      profileFit(profile, harness, registered.has(harness), { model: profileModel(profile, data), choices }).fits,
   );
-  // The preset a person most likely wants: the first that is not already a runtime on this login.
-  const unused = fitting.find(
-    candidate => credential === undefined || sameLoginAndProfile(setUp, credential.id, candidate.name) === undefined,
+  const like = (name: string | undefined) => fitting.find(profile => profile.name === name);
+  const standing = runtimes.find(runtime => runtime.name === machine?.defaultRuntime);
+  const profile = like(draft.profile ?? undefined) ?? like(known?.profile) ?? like(standing?.profile) ?? fitting[0];
+  // Another harness takes no Claude or Codex profile: with none of its own yet, a plain one is made with the runtime.
+  const plain = native && profile === undefined;
+  const freePlain = (): string => {
+    const taken = new Set(data.profiles.profiles.map(item => item.name));
+    let name = 'plain';
+    for (let number = 2; taken.has(name); number += 1) name = `plain-${String(number)}`;
+    return name;
+  };
+  const profileName = profile?.name ?? (plain ? freePlain() : undefined);
+  // What it starts on with nothing picked: a runtime like it says so, else its profile.
+  const standingModel = known?.discovery?.default ?? known?.models?.default;
+  const startsOn =
+    known !== undefined && known.profile === profile?.name && standingModel !== undefined
+      ? standingModel
+      : profile === undefined
+        ? undefined
+        : (profileModel(profile, data) ?? standingModel);
+  const offered = choices.filter(choice => choice.available !== false);
+  const model = draft.model ?? (offered.some(choice => choice.id === startsOn) ? startsOn : undefined);
+
+  // The one Ferretry made for this login leaves once the login has one of the person's own, so its name is free again.
+  const automatic = madeByFerretry(logins);
+  const leaving = listed.find(
+    item => automatic.has(item.name) && item.credential.id === credential?.id && item.name !== machine?.defaultRuntime,
   );
-  const chosenProfile = fitting.find(candidate => candidate.name === draft.profile) ?? unused ?? fitting[0];
-  const needsPlainProfile = native && fitting.length === 0;
-  const createPlainProfile = needsPlainProfile && draft.plainProfile;
-  const profileName = chosenProfile?.name ?? (createPlainProfile ? (draft.plainName ?? 'plain') : undefined);
-  const accounts = runtimeAccounts(data.credentials.logins);
-  const names = loginWords(runtimes, data.credentials.logins, true);
-  const loginName = (item: PickableLogin): string =>
-    item.machine === undefined
-      ? (names.get(item.id)?.name ?? item.id)
-      : `${item.machine.label} · signs in on this machine`;
-  const set = (patch: Partial<AddRuntimeDraft>): void => setDraft(current => ({ ...current, ...patch }));
-  const pickLogin = (id: string): void =>
-    setDraft(current => ({
-      ...current,
-      credentialId: id,
-      profile: null,
-      addAnother: false,
-      runs: null,
-      plainProfile: false,
-      plainName: null,
-    }));
+  const kept = new Map([...words].filter(([stored]) => stored !== leaving?.name));
+  const name = draft.name ?? (credential === undefined ? '' : freshName(kept, loginName(credential)));
+  const typed = name.trim();
+  const taken = nameTaken(kept, typed);
+
+  const set = (patch: Partial<Draft>): void => {
+    changes.clear();
+    setDraft(current => ({ ...current, ...patch }));
+  };
+  const pickLogin = (login: string): void => set({ login, harness: null, model: null, profile: null });
   // A login added in place: re-read the machine so it is listed, close the panel, and come back with it picked.
-  const added = (id: string): void => {
+  const added = (login: string): void => {
     void reload().then(() => {
       setAdding(false);
-      pickLogin(id);
+      pickLogin(login);
     });
   };
 
-  const back = (
-    <div>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="kt-btn--flush-start"
-        data-page-back=""
-        onClick={() => onFinish(null)}
-      >
-        <ChevronLeft size={16} aria-hidden="true" />
-        {RUNTIMES_PAGE}
-      </Button>
-      <h3 className="m-0 mt-2 text-title font-semibold text-fg">Set up a tool on a login</h3>
-      <p className="m-0 mt-1 text-cell leading-base text-muted" data-add-runtime-intro="">
-        {credential?.machine !== undefined
-          ? `${credential.machine.label} signs in once for the whole machine, through its own CLI. There is no login to add: choose a profile or create a plain one.`
-          : 'Pick the login that pays and the tool its ferrets run in.'}
-      </p>
-    </div>
-  );
-
+  // Added, but one thing is left to do before a ferret can start on it: that thing is here, never a surprise at the start.
   if (made !== null) {
     const runtime = runtimes.find(item => item.name === made);
-    const signInFirst = runtime?.credential.status === 'needs_sign_in';
-    // A tool whose own program holds the machine's one sign-in: the hand-off is to that program, not to a login.
-    const machineTool = machine?.tools.find(item => item.harness === runtime?.harness && item.signIn === 'machine');
+    const tool = machine?.tools.find(item => item.harness === runtime?.harness && item.signIn === 'machine');
     return (
       <section className="flex min-w-0 flex-col gap-4" data-add-runtime="" data-add-runtime-made={made}>
-        {back}
-        <div role="status" className="kt-panel flex flex-col gap-1 p-panel" data-add-runtime-done="">
-          <p className="m-0 text-row font-semibold text-ok">
-            {runtime === undefined
-              ? made
-              : runtimeDisplayName(runtime, runtimes, runtimeAccounts(data.credentials.logins))}{' '}
-            {signInFirst ? 'is added' : 'is ready to launch'}
-          </p>
-          <p className="m-0 text-cell leading-base text-muted">
-            {runtime === undefined
-              ? ''
-              : `${runtime.harnessDisplayName ?? harnessName(runtime.harness)} · ${profileDisplayName(runtime.profile)} profile`}
-            {signInFirst ? '. Sign in to its login before you launch it.' : ''}
-          </p>
-          {machineTool === undefined ? null : (
+        <div role="status" className="kt-panel flex flex-col gap-2 p-panel" data-add-runtime-done="">
+          <p className="m-0 text-row font-semibold text-ok">{words.get(made)?.name ?? made} is added</p>
+          {tool === undefined || runtime === undefined ? (
+            <p className="m-0 text-ui text-muted">Sign in to its login before you start a ferret on it.</p>
+          ) : (
             <>
-              <p className="m-0 text-cell leading-base text-muted" data-add-runtime-machine-sign-in="">
-                {machineTool.label} signs in once for the whole machine, through its own program
-                {machineTool.command === undefined ? '' : ` (${machineTool.command.split('/').at(-1) ?? ''})`}: sign in
-                below, or run it on {machineName}, then launch.
+              <p className="m-0 text-ui text-muted" data-add-runtime-machine-sign-in="">
+                {tool.label} signs in once for the whole computer. Sign in below, then start a ferret on it.
               </p>
-              <MachineSignInSlot tool={machineTool.harness} />
+              <MachineSignInSlot tool={tool.harness} />
             </>
           )}
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" data-add-runtime-finish="list" onClick={() => onFinish(null)}>
-            Back to the list
-          </Button>
-          <Button type="button" variant="primary" data-add-runtime-finish="open" onClick={() => onFinish(made)}>
-            Open it
+        <div>
+          <Button type="button" variant="primary" data-add-runtime-finish="" onClick={() => onMade(made)}>
+            Done
           </Button>
         </div>
       </section>
     );
   }
 
-  if (review !== null) {
-    const documents = review.staged.preview?.kind === 'apply' ? review.staged.preview.documents : [];
-    const confirm = async () => {
-      const result = await changes.applyStaged(review.staged);
-      if (result.kind !== 'applied') return;
-      await reload();
-      setMade(review.name);
-      setReview(null);
-    };
-    return (
-      <section className="flex min-w-0 flex-col gap-4" data-native-runtime-review="">
-        {back}
-        <h3 className="m-0 text-row font-semibold text-fg">Create runtime and plain profile</h3>
-        <p className="m-0 text-cell text-muted">Review both files. They are saved together, or neither is changed.</p>
-        <ul className="kt-panel m-0 flex list-none flex-col gap-2 p-panel" data-native-runtime-writes="">
-          {documents.map(document => {
-            const slash = document.path.lastIndexOf('/') + 1;
-            return (
-              <li key={document.path} className="font-mono text-cell">
-                <span className="text-muted">{document.path.slice(0, slash)}</span>
-                <wbr />
-                <span className="inline-block max-w-full break-words">{document.path.slice(slash)}</span>
-              </li>
-            );
-          })}
-        </ul>
-        <ChangeApplyPanel
-          machineName={machineName}
-          authority={changes.authority}
-          busy={changes.busy}
-          refusal={changes.refusal}
-          submitLabel="Create runtime and profile"
-          onSubmit={() => void confirm()}
-        >
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={changes.busy}
-            onClick={() => {
-              changes.clear();
-              setReview(null);
-            }}
-          >
-            Back
-          </Button>
-        </ChangeApplyPanel>
-      </section>
-    );
-  }
-
-  const duplicate =
-    credential === undefined || chosenProfile === undefined
-      ? undefined
-      : sameLoginAndProfile(setUp, credential.id, chosenProfile.name);
-  // The stored id is made for the person (harness plus profile, made unique) and never typed or shown: every screen names
-  // the runtime in words (`runtimeDisplayName`).
-  const suggested =
-    harness === undefined || profileName === undefined ? '' : suggestedRuntimeName(harness, profileName, runtimes);
-  const ready =
-    credential !== undefined &&
-    profileName !== undefined &&
-    profileName.trim() !== '' &&
-    (duplicate === undefined || draft.addAnother);
-  const model = chosenProfile === undefined ? undefined : profileModel(chosenProfile, data);
-  // The model in its catalog's words: read from a runtime already on this login and CLI, else the id as the profile names it.
-  const modelName =
-    model === undefined
-      ? undefined
-      : modelDisplayName(
-          model,
-          runtimes.find(item => item.credential.id === credential?.id && item.harness === harness)?.models?.choices,
-        );
-
+  const needsSignIn = credential?.status.word === 'needs_sign_in';
+  const ready = credential !== undefined && profileName !== undefined && typed !== '' && !taken;
   const create = async (): Promise<void> => {
-    if (credential === undefined || profileName === undefined) return;
-    const change = {
-      kind: 'runtime.put' as const,
-      name: suggested,
+    if (credential === undefined || harness === undefined || profileName === undefined) return;
+    const stored = suggestedRuntimeName(harness, profileName, runtimes);
+    const result = await changes.apply({
+      kind: 'runtime.put',
+      name: stored,
+      label: typed,
       credential: credential.id,
       profile: profileName,
-      ...(createPlainProfile ? { createPlainProfile: true as const } : {}),
-      ...(harness !== undefined && (dual || !HARNESSES.includes(harness)) ? { harness } : {}),
+      ...(plain ? { createPlainProfile: true as const } : {}),
+      ...(harnesses.length > 1 || native ? { harness } : {}),
+      ...(model === undefined || model === startsOn ? {} : { model }),
       create: true,
-      ...(draft.addAnother ? { addAnother: true } : {}),
-    };
-    if (createPlainProfile) {
-      const result = await changes.stage(change);
-      if (result.kind === 'staged') setReview({ staged: result.staged, name: suggested });
-      return;
-    }
-    const result = await changes.apply(change);
+      // Two runtimes on one login are two rows: nothing to ask.
+      ...(sameLoginAndProfile(runtimes, credential.id, profileName) === undefined ? {} : { addAnother: true }),
+    });
     if (result.kind !== 'applied') return;
     await reload();
-    setMade(suggested);
+    if (needsSignIn || credential.machine !== undefined) setMade(stored);
+    else onMade(stored);
   };
 
-  const missing = credential === undefined ? [] : harnesses.filter(candidate => !harnessInstalled(machine, candidate));
-  const needsSignIn = credential?.status.word === 'needs_sign_in';
-  const signInWords =
+  const statusWords =
     credential === undefined ? undefined : terminalSignInWords(credential.store, credential.status.word);
-  const noLogins = credentials.length === 0;
-  // A login is added and signed in right here: Logins contributes both panels to the two slots this
-  // page offers (add-runtime-login-slots.tsx), and without them each falls back to the Sign-ins link.
-  const addLogin = <AddLoginSlot machineName={machineName} open={adding} onOpenChange={setAdding} onAdded={added} />;
-
   return (
     <section className="flex min-w-0 flex-col gap-5" data-add-runtime="">
-      {back}
-
-      <Field title="Login" name="login" htmlFor="add-runtime-login">
-        {noLogins ? (
-          <p className="m-0 text-cell leading-base text-muted" data-add-runtime-no-logins="">
-            There are no logins on {machineName} yet. Add one below: sign in to Claude Code or Codex, or use a provider
-            key.
+      <Field title="Login" name="login" htmlFor={`${id}-login`}>
+        {credentials.length === 0 ? (
+          <p className="m-0 text-ui text-muted" data-add-runtime-no-logins="">
+            There is no login on {machineName} yet.
           </p>
         ) : (
-          <>
-            <span className="contents" data-add-runtime-credential-select="">
-              <SelectBox
-                id="add-runtime-login"
-                label="Login"
-                value={credential?.id ?? ''}
-                onChange={pickLogin}
-                options={credentials.map(item => ({
-                  value: item.id,
-                  label: loginName(item),
-                }))}
-              />
-            </span>
-            {credential === undefined ? null : (
-              <span
-                className="inline-flex flex-wrap items-center gap-1 text-cell text-muted"
-                data-add-runtime-login-sub=""
-              >
-                <AccountStatus
-                  word={credential.status.word}
-                  showLabel
-                  {...(credential.machine !== undefined
-                    ? { label: credential.machine.signedIn }
-                    : signInWords === undefined
-                      ? {}
-                      : { label: signInWords })}
-                />
-                {missing.length === 0 ? '' : ` · ${missing.map(harnessLabel).join(' and ')} is not installed`}
-              </span>
-            )}
-          </>
+          <span className="contents" data-add-runtime-credential-select="">
+            <SelectBox
+              id={`${id}-login`}
+              label="Login"
+              value={credential?.id ?? ''}
+              onChange={pickLogin}
+              options={credentials.map(item => {
+                const who = names.get(item.id)?.who;
+                return { value: item.id, label: loginName(item), ...(who === undefined ? {} : { hint: who }) };
+              })}
+            />
+          </span>
         )}
-        {noLogins ? addLogin : null}
+        {credential === undefined || credential.status.word === 'ready' ? null : (
+          <span className="inline-flex items-center gap-1 text-ui text-muted" data-add-runtime-login-sub="">
+            <AccountStatus
+              word={credential.status.word}
+              showLabel
+              {...(credential.machine !== undefined
+                ? { label: credential.machine.signedIn }
+                : statusWords === undefined
+                  ? {}
+                  : { label: statusWords })}
+            />
+          </span>
+        )}
+        {needsSignIn && credential !== undefined ? (
+          <div data-add-runtime-needs-sign-in="">
+            <SignInSlot
+              machineName={machineName}
+              login={credential.id}
+              harness={credential.harness}
+              onSignedIn={() => void reload()}
+            />
+          </div>
+        ) : null}
         {credential?.machine === undefined ? null : <MachineSignInSlot tool={credential.harness} />}
+        <AddLoginSlot machineName={machineName} open={adding} onOpenChange={setAdding} onAdded={added} />
       </Field>
 
-      {dual ? (
-        <div className="flex flex-col gap-2" data-add-runtime-part="runs">
-          <p className="m-0 text-ui font-semibold text-fg" data-add-runtime-runs={harness}>
-            Tool
-          </p>
+      {harness === undefined ? null : (
+        <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0" data-add-runtime-part="harness">
+          <legend className="mb-2 p-0 text-ui font-semibold text-fg">Harness</legend>
           <div className="flex flex-wrap gap-2">
-            {harnesses.map(candidate => (
+            {harnesses.map(key => (
               <label
-                key={candidate}
+                key={key}
                 className={cn(
-                  'kt-panel flex min-h-control min-w-0 cursor-pointer items-center gap-2 px-3 py-2',
-                  candidate === harness && 'border-accent',
+                  'kt-panel flex min-h-[44px] min-w-0 cursor-pointer items-center gap-2 px-3 py-2',
+                  key === harness && 'border-accent',
                 )}
-                data-add-runtime-runs-option={candidate}
+                data-add-runtime-harness={key}
               >
                 <input
                   type="radio"
-                  name="add-runtime-runs"
-                  checked={candidate === harness}
-                  onChange={() =>
-                    set({
-                      runs: candidate,
-                      profile: null,
-                      addAnother: false,
-                      plainProfile: false,
-                      plainName: null,
-                    })
-                  }
+                  name={`${id}-harness`}
+                  checked={key === harness}
+                  onChange={() => set({ harness: key, model: null, profile: null })}
                 />
-                <span className="text-row font-semibold text-fg">{harnessLabel(candidate)}</span>
+                <span className="text-ui font-medium text-fg">{harnessLabel(key)}</span>
+                {installed(key) ? null : <span className="text-ui text-warn">not installed</span>}
               </label>
             ))}
           </div>
-        </div>
-      ) : null}
+        </fieldset>
+      )}
 
-      {needsPlainProfile ? (
-        <div className="kt-panel flex flex-col gap-2 p-panel" data-native-plain-profile="">
-          <label className="flex min-h-control items-center gap-2 text-cell text-fg">
-            <input
-              type="checkbox"
-              checked={draft.plainProfile}
-              data-create-plain-profile=""
-              onChange={event => set({ plainProfile: event.target.checked })}
+      {harness === undefined || offered.length === 0 ? null : (
+        <Field title="Model" name="model" htmlFor={`${id}-model`}>
+          <span className="contents" data-add-runtime-model-select="">
+            <SelectBox
+              id={`${id}-model`}
+              label="Model"
+              value={model ?? ''}
+              onChange={next => set({ model: next === '' ? null : next })}
+              options={[
+                ...(startsOn === undefined || !offered.some(choice => choice.id === startsOn)
+                  ? [
+                      {
+                        value: '',
+                        label: native ? 'Pick it when I start a ferret' : `Leave it to ${harnessLabel(harness)}`,
+                      },
+                    ]
+                  : []),
+                ...offered.map(choice => ({ value: choice.id, label: modelWords(choice.id, choices) })),
+              ]}
             />
-            Start it plain, with nothing of yours added
-          </label>
-          <p className="m-0 text-meta text-muted">
-            Its ferrets work the way the tool comes. You pick the model when you start one.
-          </p>
-          {createPlainProfile ? (
-            <Field title="Its name in Profiles" name="plain-profile" htmlFor="plain-profile-name">
-              <input
-                id="plain-profile-name"
-                className="kt-input w-full"
-                value={profileName ?? ''}
-                onChange={event => set({ plainName: event.target.value })}
-              />
-            </Field>
-          ) : null}
-        </div>
-      ) : null}
-
-      {duplicate === undefined ? null : (
-        <div role="status" className="kt-panel flex flex-col gap-2 p-panel" data-add-runtime-duplicate="">
-          <p className="m-0 text-row font-semibold text-fg">
-            <span data-add-runtime-duplicate-name="">{runtimeDisplayName(duplicate, runtimes, accounts)}</span> already
-            uses this login and profile.
-          </p>
-          <label className="flex min-h-control items-center gap-2 text-cell text-fg">
-            <input
-              type="checkbox"
-              data-duplicate-ok=""
-              checked={draft.addAnother}
-              onChange={event => set({ addAnother: event.target.checked })}
-            />
-            Add another anyway
-          </label>
-        </div>
+          </span>
+        </Field>
       )}
 
       {credential === undefined ? null : (
-        <details className="min-w-0" data-add-runtime-more="" open={adding || needsSignIn}>
-          <summary className="min-h-control cursor-pointer text-cell font-semibold text-fg">More</summary>
-          <div className="mt-2 flex flex-col gap-5">
-            <div className="flex flex-col gap-2" data-add-runtime-part="login-more">
-              {addLogin}
-              {needsSignIn ? (
-                <div className="m-0 text-cell leading-base text-muted" data-add-runtime-needs-sign-in="">
-                  This login needs sign-in before you launch.{' '}
-                  <SignInSlot
-                    machineName={machineName}
-                    login={credential.id}
-                    harness={credential.harness}
-                    onSignedIn={() => void reload()}
-                  />
-                </div>
-              ) : null}
-            </div>
+        <Field title="Name" name="name" htmlFor={`${id}-name`}>
+          <input
+            id={`${id}-name`}
+            className="kt-input min-h-[44px] w-full"
+            autoComplete="off"
+            maxLength={LONGEST_NAME}
+            aria-invalid={taken}
+            aria-describedby={taken ? `${id}-taken` : undefined}
+            data-add-runtime-name=""
+            value={name}
+            onChange={event => set({ name: event.target.value })}
+          />
+          {taken ? (
+            <p className="m-0 text-ui text-err" id={`${id}-taken`} role="alert" data-add-runtime-name-taken="">
+              {typed} is already the name of another runtime.
+            </p>
+          ) : null}
+        </Field>
+      )}
 
-            <Field title="Profile" name="profile" htmlFor="add-runtime-profile">
-              {fitting.length === 0 ? (
-                <p className="m-0 text-cell text-muted" data-add-runtime-no-profiles="">
-                  No profile on {machineName} applies to {harness === undefined ? 'this login' : harnessLabel(harness)}{' '}
-                  yet.
-                </p>
-              ) : (
-                <span className="contents" data-add-runtime-profile-select="">
-                  <SelectBox
-                    id="add-runtime-profile"
-                    label="Profile"
-                    value={chosenProfile?.name ?? ''}
-                    onChange={next => set({ profile: next, addAnother: false })}
-                    options={fitting.map(profile => ({
-                      value: profile.name,
-                      label: profileDisplayName(profile.name),
-                    }))}
-                  />
-                </span>
-              )}
-              {model === undefined ? null : (
-                <span className="text-meta text-muted" data-add-runtime-model="">
-                  Starts on <span>{modelName}</span>
-                </span>
-              )}
-              <a
-                href={tabHref(currentDaemon(), machineName, 'profiles')}
-                onClick={followInApp}
-                className="inline-flex min-h-control items-center gap-1 self-start text-cell font-semibold text-accent underline"
-                data-add-runtime-profiles-link=""
-              >
-                Build or change profiles in Profiles
-                <ChevronRight size={14} aria-hidden="true" />
-              </a>
-            </Field>
-          </div>
+      {fitting.length < 2 ? null : (
+        <details className="min-w-0" data-add-runtime-more="">
+          <summary className="min-h-[44px] cursor-pointer content-center text-ui font-semibold text-fg">More</summary>
+          <Field title="How its ferrets work" name="profile" htmlFor={`${id}-profile`}>
+            <span className="contents" data-add-runtime-profile-select="">
+              <SelectBox
+                id={`${id}-profile`}
+                label="How its ferrets work"
+                value={profile?.name ?? ''}
+                onChange={next => set({ profile: next, model: null })}
+                options={fitting.map(item => ({ value: item.name, label: profileDisplayName(item.name) }))}
+              />
+            </span>
+          </Field>
         </details>
+      )}
+
+      {leaving === undefined ? null : (
+        <p className="m-0 text-ui text-muted" data-add-runtime-leaving="">
+          This takes the place of {words.get(leaving.name)?.name} ({words.get(leaving.name)?.harness}), which Ferretry
+          made for this login. Rename that one first if you want to keep both.
+        </p>
       )}
 
       <ChangeApplyPanel
         machineName={machineName}
         authority={changes.authority}
         busy={changes.busy}
-        busyLabel="Setting it up…"
+        busyLabel="Adding…"
         refusal={changes.refusal}
-        submitLabel="Set it up"
+        submitLabel="Add runtime"
         disabled={!ready || !online}
         onSubmit={() => void create()}
       />
     </section>
+  );
+}
+
+export interface AddRuntimeProps extends Omit<AddRuntimeFormProps, 'onMade'> {
+  /** Back to the list. */
+  readonly onFinish: () => void;
+}
+
+/** The form as a page of Settings › Runtimes. */
+export function AddRuntime({ onFinish, ...form }: AddRuntimeProps) {
+  return (
+    <div className="flex min-w-0 flex-col gap-5">
+      <div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="kt-btn--flush-start"
+          data-page-back=""
+          onClick={onFinish}
+        >
+          <ChevronLeft size={16} aria-hidden="true" />
+          Runtimes
+        </Button>
+        <h3 className="m-0 mt-2 text-title font-semibold text-fg">Add runtime</h3>
+      </div>
+      <AddRuntimeForm {...form} onMade={onFinish} />
+    </div>
   );
 }

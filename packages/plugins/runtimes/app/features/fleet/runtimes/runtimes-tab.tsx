@@ -10,24 +10,22 @@
  * picked, so the person still chooses the folder and says what they want; it is a click, never a load.
  */
 
-import { loginWords } from '../../../lib/login-words.ts';
-import { toolTitle } from '../../../lib/tool-title.ts';
-import { Fold, Loading } from '@ferretry/app/ui';
+import { type RuntimeWords, nameIn, runtimeWords } from '../../../lib/runtime-words.ts';
+import type { UsageAccountView } from '@ferretry/plugin-usage/contract';
+import { Fold, Loading, LoginUsage } from '@ferretry/app/ui';
 import { daemonHomeHref } from '@ferretry/app';
 import {
   type MachineView,
   type RuntimeView,
   profileDisplayName,
-  RUNTIMES_PAGE,
-  runtimeAccounts,
   terminalSignInWords,
 } from '../../../../contract/index.ts';
 import { ChevronLeft, ChevronRight, Lock, Plus } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useUsageRows } from '../../../hooks/use-usage-rows.ts';
 import { Badge, Button, cn, useNow } from '../../../ui.ts';
-import { credentialEmail } from '../../../lib/logins-view.ts';
-import { notChosen } from '../../../lib/chosen-runtimes.ts';
+import { madeByFerretry } from '../../../lib/chosen-runtimes.ts';
+import { loginLeft } from '../../../lib/login-left.ts';
 import { conversationsHref } from '../../../lib/conversations-link.ts';
 import { type MoveFerret, moveFerretWith } from '../../../lib/move-ferret.ts';
 import { AccountStatus } from '../shell/account-status.tsx';
@@ -36,15 +34,16 @@ import { DisableSwitch } from '../shell/disable-switch.tsx';
 import { currentDaemon, followInApp, tabHref } from '../shell/machine-route.ts';
 import type { MachineTabProps } from '../shell/machine-tab.ts';
 import { skippedItems } from '../shell/skipped-model.ts';
-import { AddLogin } from './add-login.tsx';
 import { AddRuntime } from './add-runtime.tsx';
 import { DefaultRuntimeControl } from './default-runtime.tsx';
 import { HowItWorks } from './how-it-works.tsx';
 import { InstallHarness } from './install-harness.tsx';
-import { addRuntimeDetail, addRuntimeOf, type MachineData, useMachineData, useMachineDetail } from './machine-data.ts';
-import { RemoveRuntimeDialog, RenameRuntimeDialog, RuntimeActionButtons } from './runtime-actions.tsx';
+import { addRuntimeOf, type MachineData, useMachineData, useMachineDetail } from './machine-data.ts';
+import { RenameInPlace } from './rename-in-place.tsx';
+import { RemoveRuntimeDialog, RuntimeActionButtons } from './runtime-actions.tsx';
 import { runtimeActionRefusal } from './runtime-actions-model.ts';
 import { type InstallHere, type RuntimeAct, RuntimeList } from './runtime-list.tsx';
+import { runtimeRows } from './runtime-rows.ts';
 import {
   harnessInstalled,
   launchLabel,
@@ -53,6 +52,7 @@ import {
   modelSetNote,
   runtimeProfileLine,
 } from './runtimes-model.ts';
+import '../../../components/runtime-words.css';
 import { RepliesSection } from './replies-section.tsx';
 import { SkippedLine } from './skipped-line.tsx';
 import { harnessName } from '../../../../contract/harness-words.ts';
@@ -60,10 +60,11 @@ import { harnessName } from '../../../../contract/harness-words.ts';
 /** The status shape a runtime shows: its login's. */
 const runtimeWord = (runtime: RuntimeView) => runtime.credential.status ?? 'checking';
 
-const loginLine = (runtime: RuntimeView, data: MachineData): string => {
-  const credential = data.credentials.logins.find(item => item.id === runtime.credential.id);
-  const email = credential === undefined ? 'Unknown login' : credentialEmail(credential);
-  return runtime.credential.label === undefined ? email : `${email} (${runtime.credential.label})`;
+/** Whose account the login is, as far as the machine knows. */
+const loginLine = (runtime: RuntimeView, data: MachineData): string | undefined => {
+  const { email } = data.credentials.logins.find(item => item.id === runtime.credential.id) ?? {};
+  const { label } = runtime.credential;
+  return email === undefined || label === undefined ? (email ?? label) : `${email} (${label})`;
 };
 
 /**
@@ -92,7 +93,11 @@ interface RuntimePageProps {
   readonly onBack: () => void;
   /** Why this browser may not rename or remove it, or `null`. */
   readonly refusal: string | null;
-  readonly onAct: (act: RuntimeAct) => void;
+  readonly onAct: (act: RuntimeAct | null) => void;
+  readonly renaming: boolean;
+  readonly words: ReadonlyMap<string, RuntimeWords>;
+  readonly usage: readonly UsageAccountView[];
+  readonly now: number;
   readonly changes: AccountChanges;
   readonly reload: () => Promise<unknown>;
   readonly install: InstallHere;
@@ -101,12 +106,14 @@ interface RuntimePageProps {
 /** The switch on a runtime: its own, or its login's when that is what holds it off. */
 function RuntimeSwitch({
   runtime,
+  shown,
   machineName,
   online,
   changes,
   reload,
 }: {
   readonly runtime: RuntimeView;
+  readonly shown: string;
   readonly machineName: string;
   readonly online: boolean;
   readonly changes: AccountChanges;
@@ -114,6 +121,7 @@ function RuntimeSwitch({
 }) {
   return (
     <DisableSwitch
+      shown={shown}
       target={{ kind: 'runtime', name: runtime.name }}
       disabled={runtime.disabled}
       login={{
@@ -137,6 +145,10 @@ function RuntimePage({
   onBack,
   refusal,
   onAct,
+  renaming,
+  words,
+  usage,
+  now,
   changes,
   reload,
   install,
@@ -148,9 +160,11 @@ function RuntimePage({
   const models = modelRows(runtime);
   const canLaunch = online && runtime.launch.available;
   const signInWords = terminalSignInWords(runtime.credential.store, word);
-  const login = loginWords(data.runtimes.runtimes, data.credentials.logins).get(runtime.credential.id);
-  const title = toolTitle(runtime, data.runtimes.runtimes);
-  const spoken = `${login?.name ?? runtime.credential.id} in ${title}`;
+  const said = words.get(runtime.name);
+  const shown = nameIn(words, runtime.name);
+  const account = loginLine(runtime, data);
+  const made = madeByFerretry(data.credentials.logins).has(runtime.name);
+  const left = loginLeft(usage.find(each => each.agent === runtime.credential.id) ?? null, now);
   return (
     <section className="flex min-w-0 flex-col gap-4" data-runtime-page={runtime.name}>
       <div>
@@ -163,18 +177,36 @@ function RuntimePage({
           onClick={onBack}
         >
           <ChevronLeft size={16} aria-hidden="true" />
-          {RUNTIMES_PAGE}
+          Runtimes
         </Button>
-        <h3 className="m-0 mt-2 break-words text-title font-semibold text-fg" data-runtime-title="">
-          {login?.name}
-          <span className="block text-ui font-normal text-muted">in {title}</span>
-        </h3>
-        <p className="m-0 mt-1 flex items-center gap-2 text-cell text-muted">
-          <AccountStatus word={word} showLabel {...(signInWords === undefined ? {} : { label: signInWords })} />
-        </p>
+        {renaming ? (
+          <div className="mt-2">
+            <RenameInPlace
+              stored={runtime.name}
+              words={words}
+              changes={changes}
+              onClose={() => onAct(null)}
+              onRenamed={() => {
+                onAct(null);
+                void reload();
+              }}
+            />
+          </div>
+        ) : (
+          <h3
+            className="m-0 mt-2 flex flex-wrap items-center gap-2 break-words text-title font-semibold text-fg"
+            data-runtime-title=""
+          >
+            {shown}
+            <Badge className="fy-runtime-badge" data-runtime-harness="">
+              {said?.harness}
+            </Badge>
+          </h3>
+        )}
         <div className="mt-3 flex flex-col gap-1">
           <RuntimeActionButtons
-            runtime={runtime}
+            name={runtime.name}
+            shown={shown}
             refusal={refusal}
             onRename={() => onAct({ kind: 'rename', name: runtime.name })}
             onRemove={() => onAct({ kind: 'remove', name: runtime.name })}
@@ -184,10 +216,23 @@ function RuntimePage({
               {refusal}
             </p>
           )}
+          {made ? (
+            <p className="m-0 text-ui text-muted" data-runtime-made="">
+              Ferretry made this one, because the login had no runtime. It leaves when you add your own on this login.
+              Rename it to keep it.
+            </p>
+          ) : null}
         </div>
       </div>
 
-      <RuntimeSwitch runtime={runtime} machineName={machineName} online={online} changes={changes} reload={reload} />
+      <RuntimeSwitch
+        runtime={runtime}
+        shown={shown}
+        machineName={machineName}
+        online={online}
+        changes={changes}
+        reload={reload}
+      />
 
       <SkippedLine name={runtime.name} items={skippedItems(runtime)} />
 
@@ -238,9 +283,12 @@ function RuntimePage({
           data-runtime-credential={runtime.credential.id}
         >
           <AccountStatus word={word} {...(signInWords === undefined ? {} : { label: signInWords })} />
-          <span className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate text-row text-fg">{login?.name}</span>
-            <span className="truncate text-cell text-muted">{loginLine(runtime, data)}</span>
+          <span className="block min-w-0 flex-1">
+            <LoginUsage
+              name={said?.login ?? runtime.credential.id}
+              {...(account === undefined ? {} : { detail: account })}
+              {...left}
+            />
           </span>
           <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-muted" />
         </a>
@@ -372,11 +420,11 @@ function RuntimePage({
             data-variant="primary"
             data-runtime-launch=""
           >
-            {launchLabel(runtime, machineName, online, spoken)}
+            {launchLabel(runtime, machineName, online, shown)}
           </a>
         ) : (
           <Button type="button" variant="primary" className="w-full" disabled data-runtime-launch="">
-            {launchLabel(runtime, machineName, online, spoken)}
+            {launchLabel(runtime, machineName, online, shown)}
           </Button>
         )}
       </div>
@@ -388,9 +436,10 @@ function RuntimePage({
 const asksDefault = (machine: MachineView, picked: string | null): boolean =>
   picked !== null || machine.defaultRuntime === null || (machine.notices ?? []).length > 0;
 
+/** The default's box is mounted by the pick itself, and the row that was pressed may be far below it. */
+const bringIntoView = (node: HTMLElement | null): void => node?.scrollIntoView?.({ block: 'nearest' });
+
 export interface RuntimesTabOptions {
-  /** Supplied in tests. */
-  readonly pollMs?: number;
   /**
    * Moves one ferret onto another runtime, restarting it there with its conversation. Absent, it is Ferrets' declared
    * move route over `client` (R-0355); a test supplies its own.
@@ -403,7 +452,6 @@ export function RuntimesTab({
   machineName,
   machine,
   online,
-  pollMs,
   moveFerret: suppliedMove,
   onRetry,
   onRefresh,
@@ -423,11 +471,10 @@ export function RuntimesTab({
   };
   const [detail, openDetail] = useMachineDetail(machineName, 'runtimes');
   const [adding, setAdding] = useState(false);
-  // A link to `add:<login or tool>` opens the form that sets a tool up on it (a card's Add another way, and Add a login for a tool with no login).
+  // A link to `add:<login or tool>` opens the add form on it (Add a login leads here for a tool with no login of its own).
   const addFor = addRuntimeOf(detail);
   const [act, setAct] = useState<RuntimeAct | null>(null);
   const [pickedDefault, setPickedDefault] = useState<string | null>(null);
-  const defaultRef = useRef<HTMLDivElement | null>(null);
   const refusal = runtimeActionRefusal(changes.authority);
 
   const start = (): void => {
@@ -446,7 +493,7 @@ export function RuntimesTab({
           itself.
         </p>
         <Button type="button" variant="primary" data-add-runtime="" onClick={start}>
-          Add a login
+          Add runtime
         </Button>
       </div>
     );
@@ -460,64 +507,46 @@ export function RuntimesTab({
       <Loading kind="page" label={`Reading the runtimes on ${machineName}…`} />
     );
 
-  if (adding)
-    return (
-      <AddLogin
-        machineName={machineName}
-        onBack={() => setAdding(false)}
-        onAdded={login => {
-          void reload().then(next => {
-            setAdding(false);
-            // Most logins run at once in a tool Ferretry picks; one that does not is asked for its tool here.
-            const runs = next?.runtimes.runtimes.some(runtime => runtime.credential.id === login) ?? true;
-            openDetail(runs ? null : addRuntimeDetail(login));
-          });
-        }}
-      />
-    );
-
-  if (addFor !== undefined)
+  if (adding || addFor !== undefined)
     return (
       <AddRuntime
+        // A link to another login while the form is open starts the form over on that one.
+        key={addFor ?? ''}
         data={data}
         reload={reload}
         changes={changes}
         machine={machine}
         machineName={machineName}
         online={online}
-        tool={addFor}
-        {...(pollMs === undefined ? {} : { pollMs })}
-        onFinish={openDetail}
+        {...(addFor === undefined ? {} : { on: addFor })}
+        onFinish={() => {
+          setAdding(false);
+          openDetail(null);
+        }}
       />
     );
 
-  const open = (next: RuntimeAct): void => {
+  const runtimes = data.runtimes.runtimes;
+  const rows = runtimeRows(runtimes, data.credentials.logins, machine);
+  const offered = rows.map(row => row.runtime);
+  // A page opened on one nobody chose (a link, a profile) still has its words.
+  const words = new Map([
+    ...runtimeWords(runtimes, data.credentials.logins),
+    ...rows.map(row => [row.runtime.name, row.words] as const),
+  ]);
+  const open = (next: RuntimeAct | null): void => {
     changes.clear();
     setAct(next);
   };
+  const renaming = act?.kind === 'rename' ? act.name : null;
 
-  const acting = act === null ? undefined : data.runtimes.runtimes.find(item => item.name === act.name);
+  const acting = act?.kind === 'remove' ? runtimes.find(item => item.name === act.name) : undefined;
   const dialog =
-    act === null || acting === undefined ? null : act.kind === 'rename' ? (
-      <RenameRuntimeDialog
-        runtime={acting}
-        runtimes={data.runtimes.runtimes}
-        accounts={runtimeAccounts(data.credentials.logins)}
-        machineName={machineName}
-        changes={changes}
-        onClose={() => setAct(null)}
-        onRenamed={name => {
-          setAct(null);
-          // The page follows the runtime to its new name; the list simply reads again.
-          if (detail === acting.name) openDetail(name);
-          void reload();
-        }}
-      />
-    ) : (
+    acting === undefined ? null : (
       <RemoveRuntimeDialog
         runtime={acting}
-        runtimes={data.runtimes.runtimes}
-        accounts={runtimeAccounts(data.credentials.logins)}
+        runtimes={offered}
+        words={words}
         machine={machine}
         machineName={machineName}
         changes={changes}
@@ -532,7 +561,7 @@ export function RuntimesTab({
       />
     );
 
-  const runtime = detail === null ? undefined : data.runtimes.runtimes.find(item => item.name === detail);
+  const runtime = detail === null ? undefined : runtimes.find(item => item.name === detail);
   if (runtime !== undefined)
     return (
       <>
@@ -545,6 +574,10 @@ export function RuntimesTab({
           onBack={() => openDetail(null)}
           refusal={refusal}
           onAct={open}
+          renaming={renaming === runtime.name}
+          words={words}
+          usage={usage.rows}
+          now={now}
           changes={changes}
           reload={reload}
           install={install}
@@ -553,14 +586,10 @@ export function RuntimesTab({
       </>
     );
 
-  const runtimes = data.runtimes.runtimes;
-  const unasked = notChosen(runtimes, data.credentials.logins, machine?.defaultRuntime);
-  const offered = runtimes.filter(runtime => !unasked.has(runtime.name));
   // A row's Make default fills the control's pick, so the one apply panel is the only way to save it.
   const makeDefault = (name: string): void => {
     changes.clear();
     setPickedDefault(name);
-    defaultRef.current?.scrollIntoView?.({ block: 'nearest' });
   };
   return (
     <section className="flex min-w-0 flex-col gap-4" data-runtimes-tab="">
@@ -577,20 +606,20 @@ export function RuntimesTab({
       {runtimes.length === 0 ? (
         <div className="kt-panel flex flex-col items-start gap-2 p-panel" data-runtimes-empty="">
           <h3 className="m-0 text-row font-semibold text-fg">No runtimes on {machineName} yet</h3>
-          <p className="m-0 text-cell leading-base text-muted">Add a login and its runtime appears here by itself.</p>
+          <p className="m-0 text-cell leading-base text-muted">A runtime is a login and the harness it runs in.</p>
           <Button type="button" variant="primary" data-add-runtime="" onClick={start}>
-            Add a login
+            Add runtime
           </Button>
         </div>
       ) : (
         <>
           {machine === null || !asksDefault(machine, pickedDefault) ? null : (
-            <div ref={defaultRef} className="scroll-mt-4">
+            <div ref={bringIntoView} className="scroll-mt-4">
               <DefaultRuntimeControl
                 machine={machine}
                 machineName={machineName}
                 runtimes={offered}
-                logins={data.credentials.logins}
+                words={words}
                 changes={changes}
                 picked={pickedDefault}
                 onPick={setPickedDefault}
@@ -601,28 +630,26 @@ export function RuntimesTab({
               />
             </div>
           )}
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-            <p className="m-0 text-cell text-muted">Your logins, and the tools ferrets use on each.</p>
-            <Button type="button" variant="ghost" className="min-h-[44px]" data-add-runtime="" onClick={start}>
+          <div className="flex min-w-0 justify-end">
+            <Button type="button" variant="primary" className="min-h-[44px]" data-add-runtime="" onClick={start}>
               <Plus size={16} aria-hidden="true" />
-              Add a login
+              Add runtime
             </Button>
           </div>
           <RuntimeList
-            data={data}
-            machine={machine}
+            rows={rows}
+            words={words}
             machineName={machineName}
             online={online}
             usage={usage.rows}
-            usageSettled={usage.settled}
             now={now}
             refusal={refusal}
+            renaming={renaming}
             onAct={open}
             {...(machine === null ? {} : { onMakeDefault: makeDefault })}
             changes={changes}
             reload={reload}
             install={install}
-            onAddWay={login => openDetail(addRuntimeDetail(login))}
           />
           <div>
             <a

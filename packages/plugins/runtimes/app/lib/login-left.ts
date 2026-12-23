@@ -54,6 +54,21 @@ export const loginLeft = (row: UsageAccountView | null, now: number): LoginLeft 
   };
 };
 
+/** At a quarter left or less a person asks when it is full again; above it they do not. */
+const SOON_GONE = 25;
+
+/**
+ * The same as ONE number, for a row: the tighter window, with when it is full again only once that matters, or the money. Nothing
+ * when nothing was measured: a person can decide nothing with "no usage data".
+ */
+export const tightestLeft = (row: UsageAccountView | null, now: number): Omit<LoginLeft, 'note'> => {
+  const { fiveHour, week, money } = loginLeft(row, now);
+  const brief = (window: NonNullable<LoginLeft['week']>) => (window.left <= SOON_GONE ? window : { left: window.left });
+  if (fiveHour !== undefined && (week === undefined || fiveHour.left < week.left)) return { fiveHour: brief(fiveHour) };
+  if (week !== undefined) return { week: brief(week) };
+  return money === undefined ? {} : { money };
+};
+
 /**
  * How much a login has left, 0 to 100, for "the one with the most left first". The tighter of its two windows decides. Money and
  * a login nobody measured have no percentage: money that is there goes above a half-used window, not measured just below it,

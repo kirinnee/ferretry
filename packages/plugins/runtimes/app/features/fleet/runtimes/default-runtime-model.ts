@@ -7,8 +7,7 @@
  * so BEFORE it is picked, so a broken default is visible at a glance.
  */
 
-import type { LoginWords } from '../../../lib/login-words.ts';
-import { toolTitle } from '../../../lib/tool-title.ts';
+import type { RuntimeWords } from '../../../lib/runtime-words.ts';
 import { type MachineView, type RuntimeView, terminalSignInWords } from '../../../../contract/index.ts';
 import { untilWords } from '../shell/disable-model.ts';
 import { harnessInstalled } from './runtimes-model.ts';
@@ -38,12 +37,8 @@ export const runtimeStateWords = (runtime: RuntimeView, machine: MachineView | n
   return terminalSignInWords(runtime.credential.store, word)?.toLowerCase() ?? LOGIN_WORDS[word];
 };
 
-/** An option of the select: the login, then the tool ("GLM / Z.ai, in Claude Code"); its state is the badge beside the select. */
-export const defaultOptionLabel = (
-  runtime: RuntimeView,
-  names: ReadonlyMap<string, LoginWords>,
-  runtimes: readonly RuntimeView[],
-): string => `${names.get(runtime.credential.id)?.name ?? runtime.credential.id}, in ${toolTitle(runtime, runtimes)}`;
+/** An option of the select: its name, then its harness ("GLM work (OpenCode)"); its state is the badge beside the select. */
+export const defaultOptionLabel = (words: RuntimeWords): string => `${words.name} (${words.harness})`;
 
 /** Whether this runtime is the machine's default for new agents. */
 export const isDefaultRuntime = (machine: MachineView | null, runtime: RuntimeView): boolean =>

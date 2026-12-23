@@ -195,6 +195,17 @@ describe('a start by runtime launches with the runtime’s login', () => {
     expect(f.loginsAsked).toEqual(['oauth']);
   });
 
+  test('a start that calls a runtime by the name its owner gave it is recorded and judged under its stored name', async () => {
+    const f = fixture(async () => ({ ok: true, harness: 'claude-code', login: 'oauth', runtime: 'rt' }));
+
+    const id = startedId(
+      await f.service.start({ folder: '/work', by: 'owner', runtime: 'My best one' }, PERSON_ORIGIN),
+    );
+
+    expect(f.registry.get(id)?.runtime).toBe('rt');
+    expect(f.decided).toMatchObject([{ runtime: 'rt' }]);
+  });
+
   test('a default runtime whose login needs signing in refuses the start: nothing is recorded or launched', async () => {
     const f = fixture(
       async runtime => ({ ok: false, sentence: `runtime ${runtime} was not started: its login needs sign in` }),

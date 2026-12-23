@@ -6,6 +6,7 @@
  * word one runtime two ways. It is display only: the stored id, name and wrapper are never changed, and nothing is
  * migrated.
  *
+ * - **A label the owner typed wins over everything** (the runtime file's `label`; the file name stays the id).
  * - **A name the owner chose wins** and is shown as typed. The record says so (`namedByOwner`, set when a person types a
  *   name: `fy runtime add`, a rename, a name given in setup), and that is the whole proof. A record without it is read the
  *   way it always was: machine-made when its name is its login's id (a runtime derived from a ready login) or starts with
@@ -47,6 +48,8 @@ export interface RuntimeNameSource {
   readonly harnessDisplayName?: string;
   /** Set when the owner typed the name: it is shown as typed. Absent: the name's own shape decides. */
   readonly namedByOwner?: true;
+  /** The name the owner gave the runtime (its file's `label`): shown first. The LOGIN's label is `credential.label`, a different thing. */
+  readonly label?: string | undefined;
   readonly credential: {
     readonly id: string;
     readonly store: CredentialStore;
@@ -61,8 +64,9 @@ export interface RuntimeNameSource {
 
 /** Whether a stored name is one the machine made: not typed by the owner, and its login's id or its own CLI word with plain suffixes. */
 export const isMachineMadeRuntimeName = (
-  source: Pick<RuntimeNameSource, 'name' | 'harness' | 'credential' | 'namedByOwner'>,
+  source: Pick<RuntimeNameSource, 'name' | 'harness' | 'credential' | 'namedByOwner' | 'label'>,
 ): boolean =>
+  source.label === undefined &&
   source.namedByOwner !== true &&
   (source.name === source.credential.id ||
     new RegExp(`^${cliWordOf(source.harness)}(-[a-z0-9]+)*$`, 'u').test(source.name));
@@ -141,6 +145,7 @@ export const runtimeDisplayName = (
   others: readonly RuntimeNameSource[] = [],
   accounts: RuntimeAccounts = NO_ACCOUNTS,
 ): string => {
+  if (source.label !== undefined) return source.label;
   if (!isMachineMadeRuntimeName(source)) return source.name;
   const base = baseName(source);
   const twins = others.filter(
@@ -258,5 +263,5 @@ export const modelWords = (
       ].join(' ');
 };
 
-/** The name of Settings' page of runtimes: what a person looks for, in their words. The files and commands keep saying runtime. */
-export const RUNTIMES_PAGE = 'What ferrets run on';
+/** The name of Settings' page of runtimes. The files and commands keep saying runtime. */
+export const RUNTIMES_PAGE = 'Runtimes';

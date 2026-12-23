@@ -106,7 +106,7 @@ describe('how a login is worded', () => {
     expect(loginGroups(list).map(group => [group.title, group.logins.map(entry => String(entry.id))])).toEqual([
       ['Claude Code', ['a']],
       ['Codex', ['b']],
-      ['Claude Code + Codex', ['c']],
+      ['Works with both', ['c']],
     ]);
     expect(hasSharedEmails(list)).toBe(false);
     expect(hasSharedEmails(loginList(login({ id: 'a' }), login({ id: 'b' })))).toBe(true);

@@ -51,10 +51,13 @@ describe('runtimeStateWords', () => {
 });
 
 describe('the control’s words', () => {
-  it('names the runtime only and says what is kept', () => {
+  it('names the runtime and its harness, and says what is kept', () => {
     const agent = runtime({ name: 'agent' });
-    expect(defaultOptionLabel(agent, [agent], new Map())).toBe('agent');
+    expect(defaultOptionLabel({ name: 'GLM work', harness: 'OpenCode', login: 'GLM / Z.ai' })).toBe(
+      'GLM work (OpenCode)',
+    );
     expect(isDefaultRuntime(machine({ defaultRuntime: 'agent' }), agent)).toBe(true);
+    expect(isDefaultRuntime(machine({ defaultRuntime: 'other' }), agent)).toBe(false);
     expect(isDefaultRuntime(null, agent)).toBe(false);
     expect(keepDefaultLabel('agent')).toBe('Keep agent');
     expect(keepDefaultLabel(null)).toBe('Keep automatic');

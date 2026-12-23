@@ -136,7 +136,8 @@ interface HostOptions {
   readonly calls?: Call[];
   readonly machine?: MachineView | null;
   readonly online?: boolean;
-  readonly finishes?: (string | null)[];
+  readonly finishes?: string[];
+  readonly made?: string[];
   readonly reloads?: string[];
   /** The panels the layout places in the slots the page offers; none: the page as drawn outside a shell. */
   readonly slots?: Readonly<Record<string, readonly PlacedPanel[]>>;
@@ -165,7 +166,7 @@ const mountHost = async (options: HostOptions = {}) => {
           machine={options.machine === undefined ? machine() : options.machine}
           machineName="studio-mac"
           online={options.online ?? true}
-          onFinish={open => options.finishes?.push(open)}
+          onFinish={() => options.finishes?.push('finish')}
         />
       </Shell>
     );
@@ -189,30 +190,67 @@ const proposed = (calls: readonly Call[]): unknown[] =>
 const submit = (container: ParentNode): HTMLButtonElement =>
   must([...container.querySelectorAll<HTMLButtonElement>('[data-change-submit]')].at(-1), 'submit');
 
+const DUAL = credential({
+  id: 'deepseek',
+  store: 'environment',
+  email: undefined,
+  harnesses: ['claude-code', 'codex'],
+  usedBy: [],
+});
+const DUAL_DATA: MachineData = {
+  ...DATA,
+  credentials: credentialsOf(CREDENTIALS.logins[0] as unknown as Record<string, unknown>, DUAL),
+  profiles: LayeredProfileCatalogSchema.parse({
+    ...PROFILES,
+    profiles: [
+      profile({ name: 'Default' }),
+      profile({ name: 'Codex work', scope: { kind: 'scoped', scope: 'codex' } }),
+    ],
+  }),
+};
+
+const nameInput = (container: ParentNode): HTMLInputElement =>
+  must(container.querySelector<HTMLInputElement>('[data-add-runtime-name]'), 'name field');
+
+const typeName = async (container: ParentNode, value: string): Promise<void> => {
+  const input = nameInput(container);
+  await interact(() => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    setter?.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+};
+
+const harnessRadio = (container: ParentNode, key: string): HTMLInputElement =>
+  must(container.querySelector<HTMLInputElement>(`[data-add-runtime-harness="${key}"] input`), `the ${key} radio`);
+
+const harnessesOf = (container: ParentNode): string[] =>
+  [...container.querySelectorAll('[data-add-runtime-harness]')].map(
+    label => label.getAttribute('data-add-runtime-harness') ?? '',
+  );
+
+const modelBox = (container: ParentNode): HTMLElement =>
+  must(container.querySelector<HTMLElement>('[data-add-runtime-model-select]'), 'model select');
+
 describe('Add runtime: the page', () => {
-  it('is one short form: a way back, Login and Profile already filled in, and Create', async () => {
-    const finishes: (string | null)[] = [];
+  it('is one short form: a way back, Login, Harness and Name already filled in, and Add runtime', async () => {
+    const finishes: string[] = [];
     const view = await mountHost({ finishes });
-    expect(text(view.container, 'h3')).toBe('Advanced: add a runtime');
+    expect(text(view.container, 'h3')).toBe('Add runtime');
     expect(text(view.container, '[data-page-back]')).toBe('Runtimes');
-    expect(view.container.textContent).toContain('Every ready login already has a runtime on studio-mac');
     expect(
       [...view.container.querySelectorAll('[data-add-runtime-part]')].map(part =>
         part.getAttribute('data-add-runtime-part'),
       ),
-    ).toEqual(['login', 'login-more', 'profile']);
-    // Only Login shows first: the rest (new login, sign-in, Profile) sits under one "More".
-    const more = must(view.container.querySelector<HTMLDetailsElement>('[data-add-runtime-more]'), 'More');
-    expect(more.open).toBe(false);
-    expect(more.querySelector('summary')?.textContent).toBe('More');
-    expect(more.querySelector('[data-add-runtime-profile-select]')).not.toBeNull();
-    expect(view.container.querySelectorAll('[data-add-runtime-more]')).toHaveLength(1);
-    expect(loginShown(view.container)).toBe('Claude · signed in on this machine (personal)');
-    expect(profileShown(view.container)).toBe('Claude hooks');
-    expect(submit(view.container).textContent).toBe('Create runtime');
+    ).toEqual(['login', 'harness', 'name', 'profile']);
+    expect(loginShown(view.container)).toBe('Claude · personal');
+    expect(harnessesOf(view.container)).toEqual(['claude-code']);
+    expect(harnessRadio(view.container, 'claude-code').checked).toBe(true);
+    expect(nameInput(view.container).value).not.toBe('');
+    expect(submit(view.container).textContent).toBe('Add runtime');
     expect(submit(view.container).disabled).toBe(false);
     await click(view.container, '[data-page-back]');
-    expect(finishes).toEqual([null]);
+    expect(finishes).toEqual(['finish']);
   });
 
   it('waits while the machine is offline, even with everything chosen', async () => {
@@ -224,82 +262,57 @@ describe('Add runtime: the page', () => {
 describe('Add runtime: plain names (Q8a)', () => {
   it('no stored login or runtime id reads as a name, and no id is drawn at all', async () => {
     const view = await mountHost();
-    const root = view.container;
-    const ids = ['claude-personal', 'claude-work', 'codex', 'claude-review'];
-    const visible = [loginShown(root), profileShown(root), ...(await loginsOf(root)), ...(await profilesOf(root))];
-    for (const id of ids) for (const shown of visible) expect(shown).not.toContain(id);
-    // There is no name box to ask for an id: the id the runtime gets is never drawn.
-    expect(root.textContent).not.toContain('claude-claude-hooks');
-    expect(root.querySelector('[data-add-runtime-id]')).toBeNull();
-    await pickProfile(root, 'Review');
-    await click(root, '[data-duplicate-ok]');
-    expect(text(root, '[data-add-runtime-duplicate]')).not.toContain('claude-review');
-    // The built-in profile is "Ferretry standard", not ferretry-claude.
-    expect(visible.join('|')).not.toContain('ferretry-');
+    const words = view.container.textContent ?? '';
+    for (const id of ['claude-personal', 'claude-default', 'claude-work', 'rt-claude-default'])
+      expect(words, id).not.toContain(id);
+    expect(view.container.querySelector('[data-add-runtime-id]')).toBeNull();
   });
 });
 
 describe('Add runtime: Login', () => {
-  it('lists the logins, claude first, with their status', async () => {
+  it('lists the logins, claude first, in plain words', async () => {
     const view = await mountHost();
-    expect(await loginsOf(view.container)).toEqual([
-      'Claude · signed in on this machine (personal)',
-      'Claude · Claude.ai sign-in (work)',
-      'Codex · signed in on this machine',
-    ]);
-    await openBox(loginBox(view.container));
-    const personal =
-      optionsOpen().find(option => labelOf(option).startsWith('Claude · signed in on this machine'))?.textContent ?? '';
-    await closeBox(loginBox(view.container));
-    expect(personal).toContain('personal');
-    expect(personal).not.toContain('id claude-personal');
-    expect(text(view.container, '[data-add-runtime-login-sub]')).toContain('Uses the sign-in on this machine');
-    await pickLogin(view.container, 'claude-work');
-    expect(text(view.container, '[data-add-runtime-login-sub]')).toContain('Refresh due');
-    expect(view.container.querySelector('[data-add-runtime-no-logins]')).toBeNull();
+    expect(await loginsOf(view.container)).toEqual(['Claude · personal', 'Claude · work', 'ChatGPT']);
+    expect(view.container.querySelector('[data-add-runtime-login-sub]')).toBeNull();
   });
 
-  it('says under the login when its tool is not installed here', async () => {
-    const view = await mountHost({ machine: NOT_INSTALLED_CODEX });
-    expect(text(view.container, '[data-add-runtime-login-sub]')).not.toContain('installed here');
-    await pickLogin(view.container, 'codex');
-    expect(text(view.container, '[data-add-runtime-login-sub]')).toContain('Codex isn’t installed here');
-  });
-
-  it('E12: with no logins it says so and offers to add one', async () => {
-    const view = await mountHost({ data: NO_LOGINS });
-    expect(text(view.container, '[data-add-runtime-no-logins]')).toBe(
-      'There are no logins on studio-mac yet. Add one below: sign in to Claude Code or Codex, or use a provider key.',
-    );
-    expect(view.container.querySelector('[data-add-runtime-credential-select]')).toBeNull();
-    // No panel is placed in this suite's shell-less page, so the row is the link to Logins' tab.
-    expect(text(view.container, '[data-add-row="login"]')).toBe('Add a new login in Sign-ins');
-    expect(view.container.querySelector('[data-add-row="login"]')?.getAttribute('href')).toBe(SIGN_INS);
-  });
-
-  it('picking another login starts the rest over', async () => {
-    const view = await mountHost();
-    await pickProfile(view.container, 'Review');
-    await click(view.container, '[data-duplicate-ok]');
-    await pickLogin(view.container, 'codex');
-    expect(
-      must(
-        view.container.querySelector<HTMLInputElement>('[data-duplicate-ok]') ?? document.createElement('input'),
-        'ok',
-      ).checked,
-    ).toBe(false);
-  });
-
-  it('E13: a login that needs sign-in says so and links to the sign-in', async () => {
+  it('says what state a login that is not ready is in, under the login', async () => {
     const view = await mountHost({ data: SIGN_IN_NEEDED });
-    expect(text(view.container, '[data-add-runtime-needs-sign-in]')).toContain(
-      'This login needs sign-in before you launch.',
-    );
-    expect(view.container.querySelector('[data-add-runtime-sign-in]')?.getAttribute('href')).toBe(
-      `${SIGN_INS}/claude-work`,
-    );
-    await pickLogin(view.container, 'claude-personal', SIGN_IN_NEEDED);
-    expect(view.container.querySelector('[data-add-runtime-needs-sign-in]')).toBeNull();
+    await pickLogin(view.container, 'claude-work', SIGN_IN_NEEDED);
+    expect(text(view.container, '[data-add-runtime-login-sub]')).toContain('Needs sign-in');
+  });
+
+  it('says on its tool’s radio when that tool is not installed here', async () => {
+    const view = await mountHost({ data: DUAL_DATA, machine: NOT_INSTALLED_CODEX });
+    await pickLogin(view.container, 'deepseek', DUAL_DATA);
+    expect(text(view.container, '[data-add-runtime-harness="codex"]')).toContain('not installed');
+    expect(text(view.container, '[data-add-runtime-harness="claude-code"]')).not.toContain('not installed');
+  });
+
+  it('E12: with no logins it says so, offers to add one, and cannot be sent', async () => {
+    const view = await mountHost({ data: NO_LOGINS });
+    expect(text(view.container, '[data-add-runtime-no-logins]')).toBe('There is no login on studio-mac yet.');
+    expect(view.container.querySelector('[data-add-row="login"]')).not.toBeNull();
+    expect(view.container.querySelector('[data-add-runtime-name]')).toBeNull();
+    expect(submit(view.container).disabled).toBe(true);
+  });
+
+  it('picking another login starts the harness and the name over, unless the name was typed', async () => {
+    const view = await mountHost();
+    await pickLogin(view.container, 'codex');
+    expect(harnessesOf(view.container)).toEqual(['codex']);
+    expect(nameInput(view.container).value).toBe('ChatGPT, Codex');
+    await typeName(view.container, 'Mine');
+    await pickLogin(view.container, 'claude-work');
+    expect(harnessesOf(view.container)).toEqual(['claude-code']);
+    expect(nameInput(view.container).value, 'a name somebody typed is theirs').toBe('Mine');
+  });
+
+  it('E13: a login that needs sign-in links to its sign-in under the login', async () => {
+    const view = await mountHost({ data: SIGN_IN_NEEDED });
+    await pickLogin(view.container, 'claude-work', SIGN_IN_NEEDED);
+    const link = must(view.container.querySelector('[data-add-runtime-needs-sign-in] a'), 'sign-in link');
+    expect(link.textContent).toBe('Sign in');
   });
 });
 
@@ -309,7 +322,7 @@ describe('Add runtime: Add a new login', () => {
     expect(view.container.querySelector('[data-add-runtime-new-login]')).toBeNull();
     const row = must(view.container.querySelector<HTMLAnchorElement>('[data-add-row="login"]'), 'login row');
     expect(row.getAttribute('href')).toBe(SIGN_INS);
-    expect(row.textContent).toBe('Add a new login in Sign-ins');
+    expect(row.textContent).toBe('Add a login on the Logins page');
   });
 
   it('follows the link inside the app: the path moves to Logins’ tab without a reload', async () => {
@@ -394,17 +407,14 @@ describe('Add runtime: a login added and signed in right here', () => {
     await settle();
     expect(reloads).toEqual(['reload']);
     expect(view.container.querySelector('[data-slot]')?.getAttribute('data-slot')).toBe(ADD_RUNTIME_SIGN_IN_SLOT);
-    expect(loginShown(view.container)).toBe('Claude · Claude.ai sign-in (new)');
-    expect(view.container.querySelector('[data-add-runtime-part="profile"]')).not.toBeNull();
+    expect(loginShown(view.container)).toBe('Claude · new');
+    expect(view.container.querySelector('[data-add-runtime-part="name"]')).not.toBeNull();
   });
 
   it('E13: a picked login that needs sign-in draws Logins’ sign-in panel for it, and a finished one re-reads', async () => {
     const reloads: string[] = [];
     const view = await mountHost({ data: SIGN_IN_NEEDED, slots: PLACED, reloads });
     await pickLogin(view.container, 'claude-work', SIGN_IN_NEEDED);
-    expect(text(view.container, '[data-add-runtime-needs-sign-in]')).toContain(
-      'This login needs sign-in before you launch.',
-    );
     expect(view.container.querySelector('a[data-add-runtime-sign-in]')).toBeNull();
     expect(
       view.container
@@ -436,30 +446,125 @@ describe('Add runtime: a login added and signed in right here', () => {
   });
 });
 
-describe('Add runtime: Profile', () => {
-  const pick = async (container: ParentNode, login: string): Promise<void> => await pickLogin(container, login);
+describe('Add runtime: Name', () => {
+  it('is filled in with the login’s name, and typing one sends it as the runtime’s label', async () => {
+    const calls: Call[] = [];
+    const view = await mountHost({ calls, routes: STAGED_ROUTES() });
+    await typeName(view.container, '  Work Claude ');
+    await click(view.container, '[data-change-submit]');
+    await waitFor(view.container, '[data-change-refusal], [data-add-runtime]');
+    expect(proposed(calls)).toMatchObject([{ change: { kind: 'runtime.put', label: 'Work Claude', create: true } }]);
+  });
 
-  it('offers the profiles that fit, already on one that is not yet a runtime, with a suggested name', async () => {
+  it('is refused while it is the name of another runtime, and the sentence says which name', async () => {
     const view = await mountHost();
-    await pick(view.container, 'claude-personal');
-    expect(await profilesOf(view.container)).toEqual(['Default', 'Claude hooks', 'Agent work', 'Review']);
-    expect(profileShown(view.container)).toBe('Claude hooks');
+    await typeName(view.container, ' claude · WORK');
+    expect(text(view.container, '[data-add-runtime-name-taken]')).toBe(
+      'claude · WORK is already the name of another runtime.',
+    );
+    expect(nameInput(view.container).getAttribute('aria-invalid')).toBe('true');
+    expect(submit(view.container).disabled).toBe(true);
+    await typeName(view.container, 'Something new');
+    expect(view.container.querySelector('[data-add-runtime-name-taken]')).toBeNull();
     expect(submit(view.container).disabled).toBe(false);
-    await pickProfile(view.container, 'Agent work');
+    await typeName(view.container, '   ');
+    expect(submit(view.container).disabled).toBe(true);
   });
 
-  it('links to Profiles for building or changing one', async () => {
+  it('is offered with the harness when the login’s own name is taken, then with a number', async () => {
     const view = await mountHost();
-    await pick(view.container, 'claude-personal');
-    const link = must(view.container.querySelector('[data-add-runtime-profiles-link]'), 'link');
-    expect(link.getAttribute('href')).toBe(PROFILES_TAB);
-    expect(link.textContent).toBe('Build or change profiles in Profiles');
-    expect(view.container.querySelector('[data-add-row="profile"]')).toBeNull();
+    await pickLogin(view.container, 'claude-work');
+    expect(nameInput(view.container).value).toBe('Claude · work, Claude Code');
+    // A third one on the same login and harness is numbered from 2.
+    const twins = withRuntime(
+      DATA,
+      runtime({
+        name: 'claude-work-2',
+        credential: { id: 'claude-work', store: 'ferretry', label: 'work', status: 'refresh_due' },
+        label: 'Claude · work, Claude Code',
+      }),
+    );
+    const again = await mountHost({ data: twins });
+    await pickLogin(again.container, 'claude-work', twins);
+    expect(nameInput(again.container).value).toBe('Claude · work, Claude Code 2');
+  });
+});
+
+describe('Add runtime: Model and More', () => {
+  const WITH_MODELS: MachineData = (() => {
+    const runtimes = DATA.runtimes.runtimes.map(item =>
+      item.credential.id === 'claude-personal' && item.harness === 'claude-code'
+        ? {
+            ...item,
+            models: {
+              catalog: {
+                id: 'anthropic',
+                label: 'Anthropic',
+                origin: 'built-in' as const,
+                customIds: false,
+                docs: 'https://example.test',
+              },
+              default: 'Sonnet 5.5',
+              choices: [
+                { id: 'Sonnet 5.5', label: 'Sonnet 5.5 (catalog)', efforts: [], available: true },
+                { id: 'Opus 5.5', label: 'Opus 5.5 (catalog)', efforts: [], available: true },
+                { id: 'Haiku 5.5', label: 'Haiku 5.5', efforts: [], available: false },
+              ],
+            },
+          }
+        : item,
+    );
+    return { ...DATA, runtimes: { ...DATA.runtimes, runtimes } as MachineData['runtimes'] };
+  })();
+
+  it('offers the models the daemon names for it, by their catalog labels, on the one it starts on, and never an unavailable one', async () => {
+    const view = await mountHost({ data: WITH_MODELS });
+    expect(shownBy(modelBox(view.container))).toBe('Sonnet 5.5 (catalog)');
+    expect(await labelsOf(modelBox(view.container))).toEqual(['Sonnet 5.5 (catalog)', 'Opus 5.5 (catalog)']);
+    expect(view.container.textContent).not.toContain('id claude-personal');
   });
 
-  it('E14, P7: only profiles that apply to the login’s tool are offered', async () => {
+  it('sends a model only when it is not the one the runtime starts on anyway', async () => {
+    const calls: Call[] = [];
+    const view = await mountHost({ data: WITH_MODELS, calls, routes: STAGED_ROUTES(WITH_MODELS) });
+    await chooseBox(modelBox(view.container), 'Opus 5.5 (catalog)');
+    await click(view.container, '[data-change-submit]');
+    await waitFor(view.container, '[data-add-runtime]');
+    expect(proposed(calls)).toMatchObject([{ change: { kind: 'runtime.put', model: 'Opus 5.5' } }]);
+    const quiet: Call[] = [];
+    const same = await mountHost({ data: WITH_MODELS, calls: quiet, routes: STAGED_ROUTES(WITH_MODELS) });
+    await click(same.container, '[data-change-submit]');
+    await waitFor(same.container, '[data-add-runtime]');
+    expect(proposed(quiet)[0]).not.toHaveProperty('change.model');
+  });
+
+  it('draws no model box when the daemon names no models for it', async () => {
     const view = await mountHost();
-    await pick(view.container, 'codex');
+    expect(view.container.querySelector('[data-add-runtime-model-select]')).toBeNull();
+  });
+
+  it('hides "More" while only one profile fits, and shows the ones that fit under it otherwise', async () => {
+    const one: MachineData = {
+      ...DATA,
+      profiles: LayeredProfileCatalogSchema.parse({ ...PROFILES, profiles: [profile({ name: 'Default' })] }),
+    };
+    expect(
+      (await mountHost({ data: one })).container.querySelector('[data-add-runtime-more]'),
+      'one profile fits: nothing to choose',
+    ).toBeNull();
+    const view = await mountHost();
+    const more = must(view.container.querySelector<HTMLDetailsElement>('[data-add-runtime-more]'), 'More');
+    expect(more.open).toBe(false);
+    expect(more.querySelector('summary')?.textContent).toBe('More');
+    expect(await profilesOf(view.container)).toEqual(['Default', 'Claude hooks', 'Agent work', 'Review']);
+    // It opens on the profile a runtime like it has.
+    expect(profileShown(view.container)).toBe('Default');
+  });
+
+  it('E14, P7: only profiles that apply to the login’s tool are offered, and a pick is what is sent', async () => {
+    const calls: Call[] = [];
+    const view = await mountHost({ calls, routes: STAGED_ROUTES() });
+    await pickLogin(view.container, 'codex');
     expect(await profilesOf(view.container)).not.toContain('Claude hooks');
     expect(await profilesOf(view.container)).toContain('Default');
     const scoped: MachineData = {
@@ -467,162 +572,84 @@ describe('Add runtime: Profile', () => {
       profiles: LayeredProfileCatalogSchema.parse({
         ...PROFILES,
         profiles: [
+          profile({ name: 'Claude work', scope: { kind: 'scoped', scope: 'claude-code' } }),
+          profile({ name: 'Claude play', scope: { kind: 'scoped', scope: 'claude-code' } }),
           profile({ name: 'Codex work', scope: { kind: 'scoped', scope: 'codex' } }),
           profile({ name: 'Old mix', scope: { kind: 'mixed', sentence: "Profile Old mix can't be both." } }),
-          profile({ name: 'Claude work', scope: { kind: 'scoped', scope: 'claude-code' } }),
         ],
       }),
     };
-    const other = await mountHost({ data: scoped });
-    expect(await profilesOf(other.container)).toEqual(['Claude work']);
+    const other = await mountHost({ data: scoped, calls, routes: STAGED_ROUTES(scoped) });
+    expect(await profilesOf(other.container)).toEqual(['Claude work', 'Claude play']);
+    await pickProfile(other.container, 'Claude play');
+    await click(other.container, '[data-change-submit]');
+    await waitFor(other.container, '[data-add-runtime]');
+    expect(proposed(calls).at(-1)).toMatchObject({ change: { profile: 'Claude play' } });
   });
 
-  it('says so when the machine has no profiles', async () => {
+  it('cannot be sent while no profile applies to the login’s tool', async () => {
     const view = await mountHost({ data: NO_PROFILES });
-    await pick(view.container, 'claude-personal');
-    expect(text(view.container, '[data-add-runtime-no-profiles]')).toBe(
-      'No profile on studio-mac applies to Claude Code yet.',
-    );
-    expect(view.container.querySelector('#add-runtime-profile')).toBeNull();
-    expect(view.container.querySelector('[data-add-runtime-profiles-link]')).not.toBeNull();
-    expect(view.container.querySelector('#add-runtime-name')).toBeNull();
-  });
-
-  it('E15: the same login and profile needs "Add another anyway"; picking another profile starts over', async () => {
-    const view = await mountHost();
-    await pick(view.container, 'claude-personal');
-    await pickProfile(view.container, 'Review');
-    const duplicate = must(view.container.querySelector('[data-add-runtime-duplicate]'), 'duplicate');
-    expect(duplicate.textContent).toContain(
-      'Claude · signed in on this machine (personal) — Review profile already uses this login and profile.',
-    );
-    expect(duplicate.textContent).toContain('Add another anyway');
+    expect(view.container.querySelector('[data-add-runtime-more]')).toBeNull();
     expect(submit(view.container).disabled).toBe(true);
-
-    await click(view.container, '[data-duplicate-ok]');
-    expect(must(view.container.querySelector<HTMLInputElement>('[data-duplicate-ok]'), 'checkbox').checked).toBe(true);
-    expect(submit(view.container).disabled).toBe(false);
-
-    await pickProfile(view.container, 'Default');
-    expect(view.container.querySelector('[data-add-runtime-duplicate]')).not.toBeNull();
-    await pickProfile(view.container, 'Claude hooks');
-    expect(view.container.querySelector('[data-add-runtime-duplicate]')).toBeNull();
-    await pickProfile(view.container, 'Review');
-    expect(must(view.container.querySelector<HTMLInputElement>('[data-duplicate-ok]'), 'checkbox').checked).toBe(false);
   });
 });
 
-describe('Add runtime: Name and Create', () => {
-  const ready = async (options: HostOptions = {}) => {
-    const view = await mountHost(options);
-    await pickLogin(view.container, 'claude-personal');
-    await pickProfile(view.container, 'Claude hooks');
-    return view;
-  };
+describe('Add runtime: Create', () => {
+  const made = (data: MachineData, name: string, over: Partial<Parameters<typeof runtime>[0]>) =>
+    withRuntime(data, runtime({ ...over, name }));
 
-  it('O9-5 has no Name field: the id the runtime is stored under is made for it and never typed or shown', async () => {
-    const view = await ready();
-    expect(view.container.querySelector('#add-runtime-name')).toBeNull();
-    expect(view.container.querySelector('[data-add-runtime-part="name"]')).toBeNull();
-    expect(view.container.querySelector('[data-add-runtime-id]')).toBeNull();
-    expect(view.container.querySelector('[data-runtime-name-problem]')).toBeNull();
-    expect(view.container.textContent).not.toContain('claude-claude-hooks');
-    expect(submit(view.container).disabled).toBe(false);
-  });
-
-  it('creates the runtime with exactly what was chosen, re-reads, and shows the made panel', async () => {
+  it('adds the runtime with exactly what was chosen, re-reads, and tells the page which one it made', async () => {
     const calls: Call[] = [];
     const reloads: string[] = [];
-    const finishes: (string | null)[] = [];
-    const after = withRuntime(
-      DATA,
-      runtime({
-        name: 'claude-claude-hooks',
-        profile: 'Claude hooks',
-        credential: { id: 'claude-personal', store: 'host', status: 'ready' },
-      }),
-    );
-    const view = await ready({ calls, reloads, finishes, after, routes: STAGED_ROUTES(after) });
+    const finishes: string[] = [];
+    const after = made(DATA, 'claude-default-2', { profile: 'Default' });
+    const view = await mountHost({ calls, reloads, finishes, after, routes: STAGED_ROUTES(after) });
     await click(view.container, '[data-change-submit]');
-    await waitFor(view.container, '[data-add-runtime-done]');
+    await waitFor(view.container, '[data-add-runtime]');
+    await settle();
+    // Two runtimes on one login are two rows: nothing to ask, and the form says so by sending it.
     expect(proposed(calls)).toEqual([
       {
         change: {
           kind: 'runtime.put',
-          name: 'claude-claude-hooks',
+          name: 'claude-default-2',
+          label: nameInput(view.container).value,
           credential: 'claude-personal',
-          profile: 'Claude hooks',
-          create: true,
-        },
-      },
-    ]);
-    expect(reloads).toEqual(['reload']);
-    expect(view.container.querySelector('[data-add-runtime-made="claude-claude-hooks"]')).not.toBeNull();
-    expect(text(view.container, '[data-add-runtime-done]')).toContain(
-      'Claude · signed in on this machine is ready to launch',
-    );
-    expect(text(view.container, '[data-add-runtime-done]')).not.toContain('claude-claude-hooks');
-    expect(text(view.container, '[data-add-runtime-done]')).toContain('Claude Code · Claude hooks profile');
-    expect(text(view.container, '[data-add-runtime-done]')).not.toContain('Sign in before you launch');
-    expect(view.container.querySelector('#add-runtime-name')).toBeNull();
-    expect(text(view.container, '[data-add-runtime-finish="list"]')).toBe('Back to Runtimes');
-    expect(text(view.container, '[data-add-runtime-finish="open"]')).toBe('Open this runtime');
-    await click(view.container, '[data-add-runtime-finish="list"]');
-    await click(view.container, '[data-add-runtime-finish="open"]');
-    await click(view.container, '[data-page-back]');
-    expect(finishes).toEqual([null, 'claude-claude-hooks', null]);
-  });
-
-  it('sends add-another when asked for', async () => {
-    const calls: Call[] = [];
-    const view = await mountHost({ calls, routes: STAGED_ROUTES() });
-    await pickLogin(view.container, 'claude-personal');
-    await pickProfile(view.container, 'Review');
-    await click(view.container, '[data-duplicate-ok]');
-    await click(view.container, '[data-change-submit]');
-    await waitFor(view.container, '[data-add-runtime-done]');
-    expect(proposed(calls)).toEqual([
-      {
-        change: {
-          kind: 'runtime.put',
-          name: 'claude-review-2',
-          credential: 'claude-personal',
-          profile: 'Review',
+          profile: 'Default',
           create: true,
           addAnother: true,
         },
       },
     ]);
-    // The re-read did not list it, so the panel still reads without its details.
-    expect(text(view.container, '[data-add-runtime-done]')).toContain('claude-review-2 is ready to launch');
-    expect(text(view.container, '[data-add-runtime-done]')).not.toContain('profile');
+    expect(reloads).toEqual(['reload']);
+    // A ready login: nothing more to do, so there is no "made" panel, and the page leaves the form.
+    expect(view.container.querySelector('[data-add-runtime-done]')).toBeNull();
+    expect(finishes).toEqual(['finish']);
   });
 
-  it('says to sign in before launching when the made runtime’s login needs it', async () => {
-    const after = withRuntime(
-      SIGN_IN_NEEDED,
-      runtime({
-        name: 'claude-claude-hooks',
-        profile: 'Claude hooks',
-        credential: { id: 'claude-work', store: 'ferretry', status: 'needs_sign_in' },
-      }),
-    );
-    const view = await mountHost({ data: SIGN_IN_NEEDED, after, routes: STAGED_ROUTES(after) });
+  it('says to sign in first, and what it added, when the login needs it, and leaves on Done', async () => {
+    const finishes: string[] = [];
+    const after = made(SIGN_IN_NEEDED, 'claude-default-2', {
+      label: 'Work Claude',
+      credential: { id: 'claude-work', store: 'ferretry', status: 'needs_sign_in' },
+    });
+    const view = await mountHost({ data: SIGN_IN_NEEDED, finishes, after, routes: STAGED_ROUTES(after) });
     await pickLogin(view.container, 'claude-work', SIGN_IN_NEEDED);
-    await pickProfile(view.container, 'Claude hooks');
-    await interact(() => submit(view.container).click());
+    await click(view.container, '[data-change-submit]');
     await waitFor(view.container, '[data-add-runtime-done]');
-    expect(text(view.container, '[data-add-runtime-done]')).toContain(
-      'Claude hooks profile. Sign in to its login before you launch it.',
-    );
-    // One true thing: added, and not yet launchable. Never "ready" and "sign in first" in one line.
-    expect(text(view.container, '[data-add-runtime-done]')).toContain('is added');
-    expect(text(view.container, '[data-add-runtime-done]')).not.toContain('ready');
+    const done = text(view.container, '[data-add-runtime-done]');
+    expect(done).toContain('is added');
+    expect(done).toContain('Sign in to its login before you start a ferret on it.');
+    expect(done).toContain('Work Claude is added');
+    expect(done).not.toContain('claude-default');
+    expect(finishes).toEqual([]);
+    await click(view.container, '[data-add-runtime-finish]');
+    expect(finishes).toEqual(['finish']);
   });
 
   it('R3-M1: a rolled-back apply names the file that stayed, and the form does not say the runtime is made', async () => {
     const reloads: string[] = [];
-    const view = await ready({
+    const view = await mountHost({
       reloads,
       routes: { ...READS(), [PROPOSE]: (call: Call) => stagedFrom(call), [APPLY]: ROLLED_BACK },
     });
@@ -640,7 +667,7 @@ describe('Add runtime: Name and Create', () => {
 
   it('R3-M1: a rollback-incomplete apply names the paths left partly changed and says the machine needs a look', async () => {
     const reloads: string[] = [];
-    const view = await ready({
+    const view = await mountHost({
       reloads,
       routes: { ...READS(), [PROPOSE]: (call: Call) => stagedFrom(call), [APPLY]: ROLLBACK_INCOMPLETE },
     });
@@ -652,24 +679,16 @@ describe('Add runtime: Name and Create', () => {
     expect(said).toContain(UNRESTORED_PATH);
     expect(said).toContain(BACKUP_PATH);
     expect(said).toContain(LANDED_FILE);
-    expect(view.container.querySelector('[data-add-runtime-done]')).toBeNull();
     expect(reloads).toEqual([]);
-  });
-
-  it('R3-M1: a finished apply still makes the runtime', async () => {
-    const view = await ready({
-      routes: { ...READS(), [PROPOSE]: (call: Call) => stagedFrom(call), [APPLY]: COMMITTED },
-    });
-    await click(view.container, '[data-change-submit]');
-    await waitFor(view.container, '[data-add-runtime-done]');
-    expect(view.container.querySelector('[data-change-refusal]')).toBeNull();
   });
 
   it('a refusal is one sentence on the form, and nothing moves on until it works', async () => {
     let refuse = true;
     const reloads: string[] = [];
-    const view = await ready({
+    const finishes: string[] = [];
+    const view = await mountHost({
       reloads,
+      finishes,
       routes: {
         ...READS(),
         [PROPOSE]: (call: Call) =>
@@ -682,127 +701,91 @@ describe('Add runtime: Name and Create', () => {
     await click(view.container, '[data-change-submit]');
     await waitFor(view.container, '[data-change-refusal]');
     expect(text(view.container, '[data-change-refusal]')).toBe('This change conflicts with the setup on this machine.');
-    expect(view.container.querySelector('[data-add-runtime-done]')).toBeNull();
     expect(reloads).toEqual([]);
+    expect(finishes).toEqual([]);
     refuse = false;
     await click(view.container, '[data-change-submit]');
-    await waitFor(view.container, '[data-add-runtime-done]');
+    await settle();
+    expect(reloads).toEqual(['reload']);
+    expect(finishes).toEqual(['finish']);
   });
 });
 
 describe('Add runtime: a login that drives both CLIs', () => {
-  const DUAL = credential({
-    id: 'deepseek',
-    store: 'environment',
-    email: undefined,
-    harnesses: ['claude-code', 'codex'],
-    usedBy: [],
-  });
-  const DUAL_DATA: MachineData = {
-    ...DATA,
-    credentials: credentialsOf(CREDENTIALS.logins[0] as unknown as Record<string, unknown>, DUAL),
-    profiles: LayeredProfileCatalogSchema.parse({
-      ...PROFILES,
-      profiles: [
-        profile({ name: 'Default' }),
-        profile({ name: 'Codex work', scope: { kind: 'scoped', scope: 'codex' } }),
-      ],
-    }),
-  };
-  const runsAt = (container: ParentNode) =>
-    container.querySelector('[data-add-runtime-runs]')?.getAttribute('data-add-runtime-runs');
+  const runsAt = (container: ParentNode): string | undefined =>
+    harnessesOf(container).find(key => harnessRadio(container, key).checked);
 
-  it('is offered once, and says under the login which of its CLIs is not installed', async () => {
+  it('is offered once, with a radio for each tool it drives, the one installed first', async () => {
     const view = await mountHost({ data: DUAL_DATA, machine: NOT_INSTALLED_CODEX });
-    expect(await loginsOf(view.container)).toEqual([
-      'Claude · signed in on this machine (personal)',
-      'Claude · API key',
-    ]);
-    await openBox(loginBox(view.container));
-    expect(optionsOpen().find(option => labelOf(option) === 'Claude · API key')?.textContent).toBe('Claude · API key');
-    await closeBox(loginBox(view.container));
+    expect(await loginsOf(view.container)).toEqual(['Claude · personal', 'API key']);
     await pickLogin(view.container, 'deepseek', DUAL_DATA);
-    expect(text(view.container, '[data-add-runtime-login-sub]')).toContain('Codex isn’t installed here');
-  });
-
-  it('Runs sits under More options and follows the CLI chosen: only profiles that fit it are offered', async () => {
-    const view = await mountHost({ data: DUAL_DATA });
-    await pickLogin(view.container, 'deepseek', DUAL_DATA);
-    expect(view.container.querySelector('[data-add-runtime-more]')).not.toBeNull();
+    expect(harnessesOf(view.container)).toEqual(['claude-code', 'codex']);
     expect(runsAt(view.container)).toBe('claude-code');
-    expect(text(view.container, '[data-add-runtime-runs]')).toContain('Claude Code until you choose');
-    expect(await profilesOf(view.container)).toEqual(['Default']);
-    await click(view.container, '[data-add-runtime-runs-option="codex"] input');
-    expect(runsAt(view.container)).toBe('codex');
-    expect(text(view.container, '[data-add-runtime-runs]')).not.toContain('until you choose');
-    expect(await profilesOf(view.container)).toEqual(['Default', 'Codex work']);
-    await pickProfile(view.container, 'Codex work');
-    await click(view.container, '[data-add-runtime-runs-option="claude-code"] input');
-    expect(await profilesOf(view.container)).toEqual(['Default']);
   });
 
-  it('sends the CLI it runs with the runtime, and names it on the made panel', async () => {
+  it('follows the harness chosen: the profiles that fit it, the name it is offered, and the harness it sends', async () => {
     const calls: Call[] = [];
-    const after = withRuntime(
-      DUAL_DATA,
-      runtime({
-        name: 'codex-codex-work',
-        harness: 'codex',
-        profile: 'Codex work',
-        credential: { id: 'deepseek', store: 'environment', status: 'ready' },
-      }),
-    );
-    const view = await mountHost({ data: DUAL_DATA, after, calls, routes: STAGED_ROUTES(after) });
+    const view = await mountHost({ data: DUAL_DATA, calls, routes: STAGED_ROUTES(DUAL_DATA) });
     await pickLogin(view.container, 'deepseek', DUAL_DATA);
-    await click(view.container, '[data-add-runtime-runs-option="codex"] input');
+    expect(view.container.querySelector('[data-add-runtime-more]'), 'one profile fits Claude Code').toBeNull();
+    expect(nameInput(view.container).value).toBe('API key');
+    await click(view.container, '[data-add-runtime-harness="codex"] input');
+    expect(runsAt(view.container)).toBe('codex');
+    expect(await profilesOf(view.container)).toEqual(['Default', 'Codex work']);
+    expect(nameInput(view.container).value).toBe('API key');
     await pickProfile(view.container, 'Codex work');
     await click(view.container, '[data-change-submit]');
-    await waitFor(view.container, '[data-add-runtime-done]');
-    expect(proposed(calls)).toEqual([
-      {
-        change: {
-          kind: 'runtime.put',
-          name: 'codex-codex-work',
-          credential: 'deepseek',
-          profile: 'Codex work',
-          harness: 'codex',
-          create: true,
-        },
-      },
+    await settle();
+    expect(proposed(calls)).toMatchObject([
+      { change: { kind: 'runtime.put', credential: 'deepseek', profile: 'Codex work', harness: 'codex' } },
     ]);
-    expect(text(view.container, '[data-add-runtime-done]')).toContain('Codex · Codex work profile');
   });
 
-  it('offers no Runs choice for a login that drives one CLI', async () => {
+  it('opens a login whose only runtime Ferretry made on another tool, and picking Claude Code there is not called a duplicate', async () => {
+    const made = runtime({
+      name: 'claude-deepseek',
+      harness: 'claude-code',
+      profile: 'Default',
+      credential: { id: 'deepseek', store: 'environment', status: 'ready' },
+    });
+    const derived = (own: boolean): MachineData =>
+      withRuntime(
+        {
+          ...DUAL_DATA,
+          credentials: credentialsOf(CREDENTIALS.logins[0] as unknown as Record<string, unknown>, {
+            ...DUAL,
+            ...(own ? {} : { usedByDerived: ['claude-deepseek'] }),
+          }),
+        },
+        made,
+      );
+    // Ferretry made the Claude Code runtime itself, and it runs Claude Code: the form opens on the tool still missing.
+    const view = await mountHost({ data: derived(false) });
+    await pickLogin(view.container, 'deepseek', derived(false));
+    expect(runsAt(view.container)).toBe('codex');
+    await click(view.container, '[data-add-runtime-harness="claude-code"] input');
+    expect(runsAt(view.container)).toBe('claude-code');
+    expect(nameInput(view.container).value).not.toBe('');
+    expect(view.container.querySelector('[data-add-runtime-duplicate]')).toBeNull();
+    expect(submit(view.container).disabled).toBe(false);
+
+    // The same runtime made by the person is a runtime they have: the form opens on the tool it does not run yet.
+    const own = await mountHost({ data: derived(true) });
+    await pickLogin(own.container, 'deepseek', derived(true));
+    expect(runsAt(own.container)).toBe('codex');
+  });
+
+  it('draws one harness, and no choice, for a login that drives one CLI', async () => {
     const view = await mountHost();
-    expect(view.container.querySelector('[data-add-runtime-runs]')).toBeNull();
+    expect(harnessesOf(view.container)).toEqual(['claude-code']);
   });
 });
 
-describe('Add runtime: model words (O12 S2)', () => {
-  it('says which model the profile starts on by its catalog label, and never prints a login id', async () => {
-    const runtimes = DATA.runtimes.runtimes.map(item =>
-      item.credential.id === 'claude-personal' && item.harness === 'claude-code'
-        ? {
-            ...item,
-            models: {
-              catalog: {
-                id: 'anthropic',
-                label: 'Anthropic',
-                origin: 'built-in' as const,
-                customIds: false,
-                docs: 'https://example.test',
-              },
-              choices: [{ id: 'Sonnet 5.5', label: 'Sonnet 5.5 (catalog)', efforts: [], available: true }],
-            },
-          }
-        : item,
-    );
-    const view = await mountHost({
-      data: { ...DATA, runtimes: { ...DATA.runtimes, runtimes } as MachineData['runtimes'] },
-    });
-    await pickProfile(view.container, 'Default');
-    expect(text(view.container, '[data-add-runtime-model]')).toBe('Starts on Sonnet 5.5 (catalog)');
-    expect(view.container.textContent).not.toContain('id claude-personal');
+describe('Add runtime: the page that holds the form', () => {
+  it('leaves for the list on the way back, and on Done once it is made', async () => {
+    const finishes: string[] = [];
+    const view = await mountHost({ finishes });
+    await click(view.container, '[data-page-back]');
+    expect(finishes).toEqual(['finish']);
   });
 });

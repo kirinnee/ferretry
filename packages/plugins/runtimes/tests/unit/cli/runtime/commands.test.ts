@@ -396,3 +396,55 @@ describe('how a runtime page says its replies are talked to', () => {
     should(renderRuntime(runtime())).not.match(/Replies:/);
   });
 });
+
+describe('the name the owner gave a runtime', () => {
+  const named = runtime({ name: 'glm-work', label: 'GLM work' });
+
+  it('should show the name with the stored name beside it, in the list and on the page', () => {
+    should(renderRuntimeList({ format: 'present', runtimes: [named, runtime()] }, 'fz')).match(
+      /^GLM work \(glm-work\) {2}Claude Code {2}— ready to launch\n[^\n]*\nclaude-default {2}Claude Code/,
+    );
+    should(renderRuntime(named)).match(/^GLM work \(glm-work\) {2}Claude Code\n/);
+  });
+
+  it('should find a runtime by its name, ignoring case, for show and set', async () => {
+    const world = fakeWorld({
+      answers: ['y'],
+      gateway: { runtimes: () => ({ format: 'present', runtimes: [named] }) },
+    });
+    await runVerb(world, 'runtime show', ['glm WORK'], { json: true });
+    should(JSON.parse(world.out.lines[0]?.text as string).name).equal('glm-work');
+  });
+
+  it('should change the runtime under its stored name when it was called by the one its owner gave it', async () => {
+    const world = fakeWorld({ gateway: { runtimes: () => ({ format: 'present', runtimes: [named] }) } });
+    await runVerb(world, 'runtime set', ['GLM work'], { channel: 'typed' });
+    await runVerb(world, 'runtime disable', ['GLM work'], {});
+    await runVerb(world, 'runtime enable', ['GLM work'], {});
+    should(world.gateway.called('stage').map(call => (call.args[0] as { name: string }).name)).eql([
+      'glm-work',
+      'glm-work',
+      'glm-work',
+    ]);
+  });
+
+  it('should add with a name, and name one later, asking nothing', async () => {
+    const world = fakeWorld({ gateway: { runtimes: () => ({ format: 'present', runtimes: [runtime()] }) } });
+    await runVerb(world, 'runtime add', ['x'], { login: 'c', profile: 'p', label: 'My name', model: 'glm-5.3' });
+    await runVerb(world, 'runtime set', ['claude-default'], { label: 'Renamed' });
+    should(world.gateway.called('stage').map(call => call.args[0])).eql([
+      {
+        kind: 'runtime.put',
+        name: 'x',
+        credential: 'c',
+        profile: 'p',
+        create: true,
+        namedByOwner: true,
+        label: 'My name',
+        model: 'glm-5.3',
+      },
+      { kind: 'runtime.label', name: 'claude-default', label: 'Renamed' },
+    ]);
+    should(world.prompt.questions).be.empty();
+  });
+});

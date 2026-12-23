@@ -4,6 +4,10 @@ import { harnessName } from '../../../contract/harness-words.ts';
 
 const kind = (runtime: RuntimeView): string => runtime.harnessDisplayName ?? harnessName(runtime.harness);
 
+/** The name the owner gave a runtime with its stored name beside it; the stored name alone when it has none. */
+const named = (runtime: RuntimeView): string =>
+  runtime.label === undefined ? runtime.name : `${runtime.label} (${runtime.name})`;
+
 const login = (runtime: RuntimeView): string => {
   const status = runtime.credential.status === undefined ? '' : ` (${runtime.credential.status.replace(/_/gu, ' ')})`;
   return `${runtime.credential.label ?? runtime.credential.id}${status}`;
@@ -17,7 +21,7 @@ export function renderRuntimeList(catalog: RuntimeCatalog, binaryName: string): 
   const lines: string[] = [];
   for (const runtime of catalog.runtimes) {
     lines.push(
-      `${runtime.name}  ${kind(runtime)}  — ${disabledWords(runtime.disabled) ?? unavailable(runtime.launch) ?? 'ready to launch'}`,
+      `${named(runtime)}  ${kind(runtime)}  — ${disabledWords(runtime.disabled) ?? unavailable(runtime.launch) ?? 'ready to launch'}`,
       ...indent([`Login: ${login(runtime)} · Profile: ${runtime.profile}`]),
     );
   }
@@ -50,7 +54,7 @@ const repliesLine = (channel: ChannelView): string => {
 /** One runtime: its login, its profile's stack, its models and, for an agent, the fixed layer. */
 export function renderRuntime(runtime: RuntimeView): string {
   const lines = [
-    `${runtime.name}  ${kind(runtime)}`,
+    `${named(runtime)}  ${kind(runtime)}`,
     ...indent([
       `Launch: ${unavailable(runtime.launch) ?? 'ready'}`,
       ...(runtime.disabled === undefined

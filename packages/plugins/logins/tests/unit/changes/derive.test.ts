@@ -266,7 +266,7 @@ describe('deriveLoginChange', () => {
       preset: 'openai-api-key',
       env: { OPENAI_API_KEY: '${secret:OPENAI_API_KEY}' },
     });
-    should(edit.summary).startWith('Add a Codex login openai from ');
+    should(edit.summary).startWith('Add the login openai from ');
   });
 
   it('should refuse a preset that does not exist, and a preset secret given as a value', () => {

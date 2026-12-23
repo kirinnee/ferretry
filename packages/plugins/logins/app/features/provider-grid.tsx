@@ -9,7 +9,6 @@
 
 import { useId, useState } from 'react';
 import type { ProviderPresetView } from '../../contract/index.ts';
-import { LoginScopeChip } from '../components/login-scope-chip.tsx';
 import type { HarnessKind } from '../lib/logins-view.ts';
 import { gridSections, PROVIDER_SEARCH_THRESHOLD } from '../lib/provider-grid-model.ts';
 
@@ -108,10 +107,7 @@ function ProviderTile({ preset, noted, onNote, onPick }: ProviderTileProps) {
         <span className={`line-clamp-2 break-words text-row font-semibold ${offered ? 'text-fg' : 'text-muted'}`}>
           {preset.label}
         </span>
-        <span className="flex min-w-0 flex-wrap items-center gap-1">
-          <LoginScopeChip harnesses={usableHarnesses(preset)} />
-          {offered ? null : <span className="text-meta text-warn">Not offered here</span>}
-        </span>
+        {offered ? null : <span className="text-meta text-warn">Not offered here</span>}
       </button>
       <span
         id={noteId}

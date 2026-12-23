@@ -1,7 +1,6 @@
 /**
  * WHICH RUNTIMES NOBODY CHOSE (owner, 2026-12-22: "i didn't configure claude for GLM at all, why would it come up??"). Ferretry makes a
- * runtime by itself for a login that can run ferrets. That is a help while the login has no other; beside a tool the person set up
- * on the same login it is noise, so a surface leaves it out and offers it behind "Add another way".
+ * runtime by itself for a login that has none. Beside one the person added on the same login it is noise, so no surface lists it.
  */
 
 import type { LoginView } from '@ferretry/plugin-logins/contract';
@@ -13,7 +12,7 @@ type LoginRuntimes = Pick<LoginView, 'usedByDerived'>;
 export const madeByFerretry = (logins: readonly LoginRuntimes[]): ReadonlySet<string> =>
   new Set(logins.flatMap(login => login.usedByDerived ?? []));
 
-/** The made runtimes whose login also has one the person set up. `keep` is a default that was saved: somebody chose that one. */
+/** The made runtimes whose login also has one the person set up. `keep` is the machine's default: that one is in use. */
 export const notChosen = (
   runtimes: readonly RuntimeView[],
   logins: readonly LoginRuntimes[],

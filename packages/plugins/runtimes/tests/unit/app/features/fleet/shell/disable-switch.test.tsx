@@ -330,7 +330,8 @@ describe('the inline switch in a card header', () => {
     // Assert
     const card = must(view.container.querySelector('[data-runtime-card="claude-agent"]'), 'card');
     const toggle = switchOf(view.container, 'claude-agent');
-    expect(toggle.getAttribute('aria-label')).toBe('claude-agent: on for new starts');
+    // The switch says the name the row shows, never the stored one.
+    expect(toggle.getAttribute('aria-label')).toBe('Claude · personal, Agent work: on for new starts');
     // The state is a word you can see beside the track (g3-set-b): a bare shape was the complaint.
     expect(toggle.textContent).toBe('On');
     expect(card.querySelector('[data-disable-note]')).toBeNull();
@@ -341,7 +342,7 @@ describe('the inline switch in a card header', () => {
     expect(header.contains(runtimeLink)).toBe(true);
   });
 
-  it('should word an off runtime as a small muted note, and name the state in the label', async () => {
+  it('should say an off runtime in a row as one muted note, and name the state in the label', async () => {
     // Act
     const view = await openRuntimes('#machines/studio-mac/runtimes', {
       'GET /v1/runtimes': runtimesWith({ 'claude-review': 'runtime' }),
@@ -349,11 +350,16 @@ describe('the inline switch in a card header', () => {
 
     // Assert
     expect(switchOf(view.container, 'claude-review').getAttribute('aria-label')).toBe(
-      'claude-review: off for new starts',
+      'Claude · personal, Review: off for new starts',
     );
-    expect(
-      view.container.querySelector('[data-runtime-card="claude-review"] [data-disable-headline]')?.textContent,
-    ).toBe('Off: new starts won’t use it; running ferrets keep going');
+    // A row says at most one line (here nothing was said, so only a hidden word for a screen reader); the long form is on the page.
+    const note = must(
+      view.container.querySelector('[data-runtime-card="claude-review"] [data-disable-note]'),
+      'the note',
+    );
+    expect(note.textContent).toBe('Switched off');
+    expect(note.querySelector('.sr-only')).not.toBeNull();
+    expect(view.container.querySelector('[data-runtime-card="claude-review"] [data-disable-headline]')).toBeNull();
   });
 });
 

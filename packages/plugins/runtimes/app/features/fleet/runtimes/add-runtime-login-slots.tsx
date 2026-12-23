@@ -42,16 +42,13 @@ function SignInsLink({
 /** "+ Add a new login": opens Logins' add-login panel right under the list, or links to Sign-ins without one. */
 export function AddLoginSlot({
   machineName,
-  open = false,
-  always = false,
+  open,
   onOpenChange,
   onAdded,
 }: {
   readonly machineName: string;
-  readonly open?: boolean;
-  /** The panel is the page's whole content: drawn at once, with no row that opens and closes it. */
-  readonly always?: boolean;
-  readonly onOpenChange?: (open: boolean) => void;
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
   /** The new login's id: the page re-reads the machine and picks it. */
   readonly onAdded: (id: string) => void;
 }) {
@@ -69,14 +66,13 @@ export function AddLoginSlot({
         <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-muted" />
       </SignInsLink>
     );
-  if (always) return <PanelSlot daemon={daemon} slot={ADD_RUNTIME_LOGIN_SLOT} props={{ onAdded }} />;
   return (
     <div className="flex min-w-0 flex-col gap-2" data-add-runtime-new-login={open ? 'open' : 'closed'}>
       <button
         type="button"
         data-add-row="login"
         aria-expanded={open}
-        onClick={() => onOpenChange?.(!open)}
+        onClick={() => onOpenChange(!open)}
         className="kt-panel flex min-h-control w-full min-w-0 cursor-pointer items-center gap-3 p-panel text-left text-row font-semibold text-fg hover:border-accent"
       >
         <Plus size={16} aria-hidden="true" className="shrink-0 text-accent" />
