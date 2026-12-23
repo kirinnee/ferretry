@@ -42,7 +42,8 @@ const flag = (name: string): string | undefined => {
 export interface Record1 {
   readonly step: string;
   readonly name: string;
-  readonly status: 'green' | 'red' | 'not run';
+  /** `rig` = the test rig failed (not the product): it is counted apart from red so a red always means the product answered wrongly. */
+  readonly status: 'green' | 'red' | 'not run' | 'rig';
   readonly because: string;
   readonly seen: string;
   readonly seconds: number;
@@ -111,7 +112,7 @@ const runStep = async (def: StepDef): Promise<Record1> => {
   let facts: Facts = {};
   try {
     const up = await world.startDaemon(`s${def.id}`);
-    if (!up.ready) return done('not run', `the daemon did not start (log ${up.log})`, '', {});
+    if (!up.ready) return done('rig', `the daemon did not start (log ${up.log})`, '', {});
     const runtime = await program.prepare(world, model);
     const ctx: Ctx = {
       program,
@@ -127,10 +128,11 @@ const runStep = async (def: StepDef): Promise<Record1> => {
     facts = await def.run(ctx);
     const verdict = judge(def.id, facts);
     writeFileSync(join(dir, 'facts.json'), JSON.stringify(facts, null, 2));
+    if (verdict.rig !== undefined) return done('rig', verdict.rig, verdict.seen, facts);
     if (verdict.notRun !== undefined) return done('not run', verdict.notRun, verdict.seen, facts);
     return done(verdict.pass ? 'green' : 'red', verdict.problems.join('; '), verdict.seen, facts);
   } catch (error) {
-    return done('not run', `the step broke: ${String(error).slice(0, 300)}`, '', facts);
+    return done('rig', `the step broke: ${String(error).slice(0, 300)}`, '', facts);
   } finally {
     await world.stopDaemon().catch(() => false);
     model.stop();
@@ -160,9 +162,17 @@ const table = [
   '|---|---|---|---|---|---|',
   ...records.map(
     r =>
-      `| ${r.step}. ${r.name} | ${r.status} | ${r.seen} | ${r.because} | ${String(r.seconds)} | ${String(r.load.start)} / ${String(r.load.end)} |`,
+      `| ${r.step}. ${r.name} | ${r.status === 'rig' ? 'RIG' : r.status} | ${r.seen} | ${r.because} | ${String(r.seconds)} | ${String(r.load.start)} / ${String(r.load.end)} |`,
   ),
 ].join('\n');
 writeFileSync(join(outProgram, 'table.md'), `${table}\n`);
 console.log(`\n${table}`);
-process.exit(records.some(r => r.status === 'red') ? 1 : records.every(r => r.status === 'not run') ? 3 : 0);
+process.exit(
+  records.some(r => r.status === 'red')
+    ? 1
+    : records.some(r => r.status === 'rig')
+      ? 4
+      : records.every(r => r.status === 'not run')
+        ? 3
+        : 0,
+);

@@ -9,6 +9,8 @@ export interface Verdict {
   readonly seen: string;
   /** Set when the step could not be judged (a machine too busy, a rig that did not hold): the field says "not run, because …". */
   readonly notRun?: string;
+  /** Set when the RIG failed, not the product (a world that did not come up, a page that did not load before the press): the table says RIG and why, never RED. */
+  readonly rig?: string;
 }
 
 type Row = { started: boolean; typedOnce: number; answered: boolean };
@@ -188,6 +190,8 @@ judges['9'] = facts => {
 };
 
 export const judge = (id: string, facts: Facts): Verdict => {
+  // a step that names a rig failure is never judged: it could not have caught the product either way
+  if (typeof facts.rig === 'string' && facts.rig !== '') return { pass: false, problems: [], seen: '', rig: facts.rig };
   const one = judges[id];
   if (one === undefined) return { pass: false, problems: [`no judge for step ${id}`], seen: '' };
   return one(facts);
