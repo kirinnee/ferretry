@@ -790,6 +790,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     },
     launchParts: () => hooks.contributions(LaunchParts).map(contribution => contribution.item),
     daemonPath: () => kernel.hostFacts.launchGuard().searchPath,
+    launchFailed: (step, errorClass) => log.warn('a launch failed', { step, error: errorClass }),
     // The kind that HOLDS the login answers (`LoginKind.holds`): no kind trial, no caught throw. Each failure is a
     // fixed sentence; a Logins error is never quoted, because it can sit beside a credential.
     loginEnv: async (login, harness) => {

@@ -52,7 +52,7 @@ import type { FerretLaunchLeases } from './launch-leases.ts';
 import { type FollowedRecordChange, withFollowedConversation } from './followed-record.ts';
 import { withLaunch } from './launch-evidence.ts';
 import { beforePane, type LaunchGuard, type LaunchSteps, paneOpened, paneVariables, released } from './launch-steps.ts';
-import { paneEnvironment } from './pane-env.ts';
+import { paneEnvironment, pathBehindShell } from './pane-env.ts';
 import type { SessionCutOffMark } from '../tokens/cut-off-mark.ts';
 import { type BoundRemote, type MachineSeat, resumeOnMachine, startOnMachine, stopOnMachine } from '../remote/index.ts';
 import { ambiguousAgentAddressMessage, resolveAgentAddress } from '../../../contract/agent-address.ts';
@@ -277,6 +277,11 @@ export interface FerretsPorts {
   launchParts(): readonly LaunchPartSource[];
   /** The daemon's own `PATH` (asked only when a part prepends and the pane has none of its own), the base a `pane-env` `pathPrepend` is put in front of (r9 B10). Unbound: the system folders. */
   daemonPath?(): string | undefined;
+  /**
+   * Said once when a launch fails on a thrown error: the STEP it was in and the error's CLASS (`Error`, `TypeError`…), nothing
+   * else. A port's error can hold launch values, so its message is never passed here. Unbound in a unit fixture.
+   */
+  launchFailed?(step: LaunchStep, errorClass: string): void;
   /** The ONE provider that plans the files a start was given (`start -f`); unbound or none: a start that carries attachments is refused. */
   openingAttachments?(): OpeningAttachmentsSource | undefined;
   /**
@@ -691,6 +696,9 @@ const refusedBy = (decision: { readonly reason: string; readonly code?: string }
   const code = StartRefusalCodeSchema.safeParse(decision.code);
   return failed(code.success && code.data !== 'fast_unverified' ? code.data : 'refused', decision.reason);
 };
+
+/** The closed list of places a launch can throw from: what the one log line of a failed launch names. */
+type LaunchStep = 'session' | 'runner' | 'prepare' | 'runner-start' | 'pane-open' | 'history' | 'first-turn' | 'revive';
 
 /** The harness and login a runtime launches with, as Runtimes resolved them. */
 type RuntimeAccount = Pick<Extract<RuntimeStartResolution, { ok: true }>, 'harness' | 'login' | 'model' | 'runtime'>;
@@ -2422,6 +2430,7 @@ export class FerretsService
     let runner: Runner | undefined;
     let failure: StartFailure;
     let turn: PendingTurn | undefined;
+    let step: LaunchStep = 'session';
     // A START that names a conversation is an explicit continue: it never falls back to a fresh conversation.
     const said: LaunchSaid = kind === 'start' ? { requireConversation: true } : {};
     if (relocated !== undefined) said.relocated = relocated;
@@ -2431,13 +2440,17 @@ export class FerretsService
         : await this.sessionStep(record, kind, prompt, revive, attached, notInWardenTree);
       if (!session.ok) return await this.abandon(record, session.error.code, session.error.reason);
       turn = session.value;
+      step = 'runner';
       runner = this.ports.runner(record.id);
       if (runner === undefined) return await this.abandon(record, 'runner_unavailable', 'no runner plugin is on');
       const tracked = new Proxy(runner, {
         get(target, property) {
           if (property === 'start' || property === 'resume')
             return async (...args: Parameters<Runner['resume']>) => {
+              step = 'runner-start';
               const result = property === 'start' ? await target.start(args[0]) : await target.resume(...args);
+              // The runner has answered: a throw from here on is after the pane is open, not in starting it.
+              step = 'pane-open';
               if (result.ok) created.add(result.value.handle);
               return result;
             };
@@ -2445,7 +2458,9 @@ export class FerretsService
           return typeof value === 'function' ? value.bind(target) : value;
         },
       });
+      step = 'prepare';
       const result = await this.launchAttempt(record, prompt, conversation, tracked, bound, said, fast, prepared);
+      step = 'history';
       // A RESUME with no conversation to resume starts a new one just as a missing one does, and is said the same way: a
       // ferret that silently forgot everything (proof run 8, a converted Codex ferret) is the defect this names.
       if (kind === 'resume' && conversation === undefined) said.conversationUnknown = true;
@@ -2460,7 +2475,8 @@ export class FerretsService
           .catch(() => undefined);
       if (!result.ok) failure = result.error;
       else if (turn === undefined) return result;
-      else if (turn.kind === 'revive')
+      else if (turn.kind === 'revive') {
+        step = 'revive';
         return await this.deliverTurn(
           record.id,
           runner,
@@ -2471,15 +2487,22 @@ export class FerretsService
               : turn.turn,
           carried,
         );
-      else {
+      } else {
         // Today's `deliverFirstTurn`: a start whose task never arrives is an agent sitting at an idle prompt, so a
         // first turn that does not land fails the start (the pane is stopped and the credential revoked below).
+        step = 'first-turn';
         const first = await this.deliverFirstTurn(record.id, runner, turn, said);
         if (first.ok) return first;
         failure = first.error;
       }
-    } catch {
-      // Port errors can contain launch environment values: never return their text to a caller.
+    } catch (cause) {
+      // Port errors can contain launch environment values: never return their text to a caller, and never log it. The
+      // log line is the step and the error's class, nothing else (a failed launch used to leave no trace at all).
+      try {
+        this.ports.launchFailed?.(step, cause instanceof Error ? cause.constructor.name : typeof cause);
+      } catch {
+        // A logger that fails must not change what the launch answers.
+      }
       failure = { code: 'failed', reason: 'a launch dependency failed before the ferret could start' };
     }
     if (this.tokens.revoke(record.id, this.ports.now())) {
@@ -3314,7 +3337,16 @@ export class FerretsService
     >
   > {
     const env: Record<string, string> = { ...login, ...modeSwitchDefaults(mode) };
-    for (const part of parts) if (part.kind === 'env' || part.kind === 'shell') Object.assign(env, part.env);
+    for (const part of parts) {
+      if (part.kind !== 'env' && part.kind !== 'shell') continue;
+      // A shell's `PATH` goes in FRONT of the pane's, never in its place: its tools win, and `fy` (the daemon's own
+      // folders) stays found behind them. A shell that sets none leaves the pane's as it was.
+      const own = part.kind === 'shell' ? part.env['PATH'] : undefined;
+      const had = env['PATH'];
+      Object.assign(env, part.env);
+      if (own !== undefined && own !== '')
+        env['PATH'] = pathBehindShell(own, had === undefined || had === '' ? this.ports.daemonPath?.() : had);
+    }
     // What a plugin gives THIS pane (the Git account's ssh-agent and git settings): judged by name, refused naming the plugin.
     // A `pathPrepend` goes in front of the PATH this pane ALREADY has (a login's, or a shell part's: the devshell's tools), and only
     // when it has none, in front of the daemon's own.
