@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { type ApiActor, ferretOf, isHumanAdminActor, parseActor } from '@ferretry/core-gate/contract';
 import { clipText } from '../../../contract/v2/text.ts';
+import { describedOptions } from '../agenda/option-words.ts';
 import {
   answerWhenChanged,
   type ApiResponse,
@@ -653,7 +654,7 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       ...(kind === 'notice' && request.ping === true ? { urgency: NOTICE_BUZZ_URGENCY } : {}),
       ...(kind === 'choice' && request.ask?.kind === 'multiple-choice'
         ? {
-            options: request.ask.options.map(option => ({
+            options: describedOptions(request.ask.options, request.optionDetails).map(option => ({
               label: option.label,
               ...(option.description === undefined ? {} : { description: option.description }),
             })),

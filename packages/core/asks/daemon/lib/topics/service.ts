@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ChangeMark, Statement } from '@ferretry/kernel/worker-db';
+import { HELD_ANSWER_REFUSED, isHeldChangeRow } from './held-change.ts';
 import {
   type AgendaCreate,
   AgendaCreateSchema,
@@ -692,6 +693,9 @@ export class TopicsService {
     // from the stamp), so every reply that does is to the CURRENT round of an agenda that is still open, at the version it was read at.
     const check = async (row: AskDb): Promise<void> => {
       if (row.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
+      // A held change is opened, never answered: only a Later (it stays open) is taken.
+      if (parsed.reply.type !== 'later' && isHeldChangeRow(row))
+        throw new AskRefusedError(HELD_ANSWER_REFUSED, 'invalid');
       if (parsed.etag !== etagOf(idText(row.id), row.version))
         throw new AskRefusedError('the agenda changed since you read it: read it again, then reply', 'ask_changed');
       const object = await this.#object(row.id);
@@ -701,7 +705,11 @@ export class TopicsService {
       // reply's shape. (An expiry moves the etag, so a yes read before it is refused above as changed, never recorded after the default.)
       if (request !== undefined && ownerOnly(request, object.expired_at) && !isOwner(by))
         throw new AskForbiddenError(LEAD_CANNOT_ANSWER);
-      const problem = replyProblem((stored.rounds.at(-1) as AgendaRound).action, parsed.reply);
+      // Only the OWNER's Later fits every open round (2026-12-23). A lead keeps today's rule: its later must fit a round that asks for it.
+      const asked = (stored.rounds.at(-1) as AgendaRound).action;
+      if (parsed.reply.type === 'later' && asked.type !== 'later' && !isOwner(by))
+        throw new AskRefusedError(`this round asks for ${asked.type}; the reply is later`, 'invalid');
+      const problem = replyProblem(asked, parsed.reply);
       if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
       // A risky yes carries its match, checked on the round the answer applies to, before the raiser's `apply`.
       const unmatched = matchProblem(

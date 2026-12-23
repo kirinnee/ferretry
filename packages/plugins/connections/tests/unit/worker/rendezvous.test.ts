@@ -33,6 +33,7 @@ import {
   sessionIdFromBytes,
 } from '../../../worker/src/lib/index.ts';
 import should from 'should';
+import { BUSY_RETRIES_MAX, busyRetryDelayMs } from '../../../app/lib/keepalive-timing.ts';
 import { guarantee } from '../../support/guarantee.ts';
 
 const daemonId = `fy_daemon_${'a'.repeat(43)}`;
@@ -352,6 +353,135 @@ describe('rendezvous: claiming the slot', () => {
     });
     should(closures(laterDaemon.effects)).deepEqual([]);
     should(messagesTo(laterDaemon.effects, 'late')[0]).match({ t: 'challenge' });
+  });
+
+  it('should let devices that keep asking back in once the window has passed, whatever they were refused meanwhile', () => {
+    // Two apps ask twice a second each and never stop. The stored window is over-full, as an earlier version left it.
+    const full = Array.from({ length: 3 * CONNECTION_RATE_LIMIT }, (_, index) => 1_000 + index);
+    let state: RendezvousState = { ...withDaemon(), arrivals: full };
+    let admittedAt: number | undefined;
+    for (let at = 1_250; at < 120_000 && admittedAt === undefined; at += 250) {
+      const step = reduceRendezvous(state, {
+        kind: 'client-arrived',
+        socketId: `asking-${at}`,
+        sessionId: sessionId(1),
+        at,
+      });
+      const [refusal] = closures(step.effects);
+      if (refusal === undefined) admittedAt = at;
+      else {
+        should(refusal).match({ code: SESSION_CLOSE_CODES.rendezvousBusy, reason: 'too many connections' });
+        // Nothing to store for it: the very same state comes back.
+        should(step.state).equal(state);
+      }
+      state = step.state;
+    }
+    should(admittedAt).equal(1_250 + CONNECTION_RATE_WINDOW_SECONDS * 1_000);
+  });
+
+  it('should give a stranger who knocks 200 times a minute no more than the limit, and the owner a share of it', () => {
+    // Deterministic jitter: strangers do not knock on the exact millisecond a place frees.
+    let seed = 7;
+    const jitter = (): number => {
+      seed = (seed * 48_271) % 2_147_483_647;
+      return seed / 2_147_483_647;
+    };
+    const minute = CONNECTION_RATE_WINDOW_SECONDS * 1_000;
+    const dials = (perMinute: number, from: number, who: 'stranger' | 'owner') => {
+      const every = minute / perMinute;
+      return Array.from({ length: Math.floor((6 * minute - from) / every) }, (_, index) => ({
+        at: Math.round(from + (index + jitter()) * every),
+        who,
+      }));
+    };
+    // The owner opens the app in the second minute, when the stranger has long filled the window.
+    const knocks = [...dials(200, 0, 'stranger'), ...dials(40, minute, 'owner')].sort((a, b) => a.at - b.at);
+    let state = withDaemon(0);
+    const admitted: { at: number; who: 'stranger' | 'owner' }[] = [];
+    for (const [index, { at, who }] of knocks.entries()) {
+      const socketId = `${who}-${index}`;
+      const step = reduceRendezvous(state, { kind: 'client-arrived', socketId, sessionId: sessionId(1), at });
+      if (closures(step.effects).length === 0) admitted.push({ at, who });
+      // Every session ends at once, so the window is the only thing that refuses here.
+      state = { ...step.state, sessions: [] };
+    }
+    for (const { at } of admitted)
+      should(admitted.filter(other => other.at > at - minute && other.at <= at).length).be.belowOrEqual(
+        CONNECTION_RATE_LIMIT,
+      );
+    // Before, both got nothing after the first thirty: refused knocks kept the window full.
+    const perMinute = [2, 3, 4, 5].map(
+      start =>
+        admitted.filter(({ at, who }) => who === 'owner' && at >= start * minute && at < (start + 1) * minute).length,
+    );
+    should(perMinute.every(count => count >= 1)).be.true();
+  });
+
+  it('should fill every place again within a minute of the machine coming back from a minute away, with two open apps asking', () => {
+    // Each app wants the five connections of one chat, so two do not both fit; what must not happen is that nobody gets
+    // in. They dial as the app does: a refusal for the count is dialled again four times (its own busy wait), then the
+    // connection waits 1 to 15 seconds, doubling, before it asks anew.
+    let seed = 11;
+    const random = (): number => {
+      seed = (seed * 48_271) % 2_147_483_647;
+      return seed / 2_147_483_647;
+    };
+    const askAgain = (asks: number): number => {
+      const ceiling = Math.min(15_000, 1_000 * 2 ** asks);
+      return Math.round(ceiling / 2 + (ceiling / 2) * random());
+    };
+    const minute = CONNECTION_RATE_WINDOW_SECONDS * 1_000;
+    const gone = 10_000;
+    const back = gone + minute;
+    const lanes = ['computer', 'phone'].flatMap(app =>
+      Array.from({ length: 5 }, (_, lane) => ({
+        app,
+        lane,
+        next: gone + Math.round(random() * 1_000),
+        asks: 0,
+        busy: 0,
+      })),
+    );
+    let state = reduceRendezvous(withDaemon(), { kind: 'socket-closed', socketId: 'daemon', at: gone }).state;
+    let returned = false;
+    const letIn: number[] = [];
+    for (let at = gone; at <= back + 3 * minute && letIn.length < MAX_SESSIONS_PER_RENDEZVOUS; at += 10) {
+      if (!returned && at >= back) {
+        returned = true;
+        const daemon = { socketId: 'daemon-again', at } as const;
+        const arrived = reduceRendezvous(state, {
+          kind: 'daemon-arrived',
+          challenge: new Uint8Array(32).fill(8),
+          host,
+          ...daemon,
+        });
+        state = reduceRendezvous(arrived.state, { kind: 'claim-verdict', verdict: goodVerdict, ...daemon }).state;
+      }
+      for (const lane of lanes) {
+        if (at < lane.next) continue;
+        const step = reduceRendezvous(state, {
+          kind: 'client-arrived',
+          socketId: `${lane.app}-${lane.lane}-${at}`,
+          sessionId: sessionId(lanes.indexOf(lane) + 1),
+          at,
+        });
+        state = step.state;
+        const [refusal] = closures(step.effects);
+        if (refusal === undefined) {
+          lane.next = Number.POSITIVE_INFINITY;
+          letIn.push(at - back);
+        } else if (refusal.code === SESSION_CLOSE_CODES.rendezvousBusy && lane.busy < BUSY_RETRIES_MAX) {
+          lane.next = at + busyRetryDelayMs(lane.busy, random());
+          lane.busy += 1;
+        } else {
+          lane.next = at + askAgain(lane.asks);
+          lane.asks += 1;
+          lane.busy = 0;
+        }
+      }
+    }
+    should(letIn).have.length(MAX_SESSIONS_PER_RENDEZVOUS);
+    should(Math.max(...letIn)).be.belowOrEqual(minute);
   });
 
   guarantee(

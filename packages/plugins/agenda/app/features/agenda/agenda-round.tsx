@@ -14,6 +14,7 @@ import type { FormReply } from '../../lib/form-values.ts';
 import { AskForm } from './ask-form.tsx';
 import type { AskChoice } from './ask-need.tsx';
 import { AskSection } from './ask-section.tsx';
+import { squash } from '../../lib/ask-view.ts';
 
 export type RoundRead =
   | { readonly kind: 'reading' }
@@ -52,10 +53,8 @@ export const roundChoices = (round: AgendaRound, reply: (reply: AgendaRoundReply
       recommended: option.id === action.recommended,
       onPress: () => reply({ type: 'choice', choice: option.id }),
     }));
-  if (action.type === 'got-it')
-    return [{ key: 'got-it', label: 'Got it', primary: true, onPress: () => reply({ type: 'got-it' }) }];
-  if (action.type === 'later')
-    return [{ key: 'later', label: 'Later', primary: true, onPress: () => reply({ type: 'later' }) }];
+  if (action.type === 'got-it') return [{ key: 'got-it', label: 'Got it', onPress: () => reply({ type: 'got-it' }) }];
+  if (action.type === 'later') return [{ key: 'later', label: 'Later', onPress: () => reply({ type: 'later' }) }];
   return [];
 };
 
@@ -136,13 +135,16 @@ export function AgendaRoundWords({
           />
         </div>
       )}
-      <AskSection
-        docKey={`agenda:${id}:where`}
-        label="Where we are"
-        onAsk={onAsk}
-        part="where"
-        text={agenda.whereWeAre}
-      />
+      {/* The daemon copies the premise here for every machine request: said once, not twice. */}
+      {squash(agenda.whereWeAre) === squash(agenda.premise) ? null : (
+        <AskSection
+          docKey={`agenda:${id}:where`}
+          label="Where we are"
+          onAsk={onAsk}
+          part="where"
+          text={agenda.whereWeAre}
+        />
+      )}
       {agenda.links.tasks.length === 0 ? null : (
         <div data-agenda-tasks="">
           <span className="fy-ask-part__label">Tasks</span>

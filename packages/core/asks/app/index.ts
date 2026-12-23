@@ -11,6 +11,7 @@ import { lazyComponent } from './lazy.ts';
 type Surfaces = {
   readonly asks: AppComponent<ScreenProps>;
   readonly 'ferret-asks': AppComponent<PanelProps>;
+  readonly 'home-needs': AppComponent<PanelProps>;
 };
 
 /**
@@ -44,7 +45,10 @@ export default provideToShell(
       };
       return {
         screens: { asks: lazyComponent<ScreenProps>(async () => (await surfacesOf()).asks) },
-        panels: { 'ferret-asks': lazyComponent<PanelProps>(async () => (await surfacesOf())['ferret-asks']) },
+        panels: {
+          'ferret-asks': lazyComponent<PanelProps>(async () => (await surfacesOf())['ferret-asks']),
+          'home-needs': lazyComponent<PanelProps>(async () => (await surfacesOf())['home-needs']),
+        },
       };
     },
   }),

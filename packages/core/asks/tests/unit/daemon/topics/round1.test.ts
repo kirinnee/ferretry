@@ -161,10 +161,11 @@ describe('a rewrite and a reply to one agenda are never both half way through (G
       .registerSource({ apply: async () => 'applied' });
   });
 
-  test('a later reply is checked inside the same queue: it must fit the round', async () => {
+  // Replaces "it must fit the round": the owner said Later works on every open round (2026-12-23), so a choice round parks.
+  test('a later reply is checked inside the same queue and parks any open round', async () => {
     const topic = await makeTopic();
     const made = await makeAgenda(topic.id, [{ action: CHOICE, after: 'It goes out.' }]);
-    expect((await answer(made.id, made.etag, { type: 'later', until: FAR })).status).toBe(400);
+    expect((await answer(made.id, made.etag, { type: 'later', until: FAR })).status).toBe(200);
   });
 });
 

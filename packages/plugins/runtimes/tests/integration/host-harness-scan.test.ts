@@ -100,6 +100,68 @@ describe('HostHarnessScanner — bounded reads', () => {
   });
 });
 
+describe('HostHarnessScanner — files an import leaves in the home', () => {
+  const left = async (user: string, files: HostFiles = nodeHostFiles) =>
+    (await scanner(user, { files }).scan())[0]?.leftBehind?.map(({ what }) => what);
+
+  it('should count real files at any depth, and no folder or other file, opening none', async () => {
+    // Arrange
+    const user = await home();
+    const commands = path.join(user, '.claude/commands');
+    await put(path.join(commands, 'ship.md'), 'private words');
+    await put(path.join(commands, 'git/deep/sync.md'), 'private words');
+    await put(path.join(commands, 'notes.txt'), 'private words');
+    await mkdir(path.join(commands, 'folder.md'));
+    const { files, opened } = spiedFiles();
+
+    // Act
+    const actual = await left(user, files);
+
+    // Assert
+    should(actual).deepEqual(['Your own commands (2)']);
+    should(opened.filter(call => call.startsWith('read') && call.includes('/commands'))).be.empty();
+  });
+
+  it('should say that a setup made of links stays, without a number, following none', async () => {
+    // Arrange: how home-manager, stow or a dotfiles folder keeps it
+    const user = await home();
+    await put(path.join(user, 'dotfiles/ship.md'), 'private words');
+    await put(path.join(user, 'dotfiles/helpers/review.md'), 'private words');
+    await mkdir(path.join(user, '.claude/commands'), { recursive: true });
+    await mkdir(path.join(user, '.claude/agents'), { recursive: true });
+    await symlink(path.join(user, 'dotfiles/ship.md'), path.join(user, '.claude/commands/ship.md'));
+    await symlink(path.join(user, 'dotfiles/helpers'), path.join(user, '.claude/agents/helpers'));
+    const { files, opened } = spiedFiles();
+
+    // Act
+    const [claude] = await scanner(user, { files }).scan();
+
+    // Assert
+    should(claude?.leftBehind?.map(({ what }) => what)).deepEqual(['Your own commands', 'Helper agents']);
+    should(claude?.leftBehind?.every(({ why }) => why.startsWith('Ferretry could not count them.'))).be.true();
+    should(opened.filter(call => call.includes('dotfiles') || call.includes('helpers'))).be.empty();
+  });
+
+  it('should give no number for a folder that is a link, and for one that holds too much', async () => {
+    // Arrange
+    const user = await home();
+    await put(path.join(user, 'elsewhere/one.md'), 'private words');
+    await mkdir(path.join(user, '.claude/commands'), { recursive: true });
+    await symlink(path.join(user, 'elsewhere'), path.join(user, '.claude/agents'));
+    await Promise.all(
+      Array.from({ length: 2_001 }, (_, index) =>
+        writeFile(path.join(user, '.claude/commands', `c${String(index)}.md`), ''),
+      ),
+    );
+
+    // Act
+    const actual = await left(user);
+
+    // Assert
+    should(actual).deepEqual(['Your own commands', 'Helper agents']);
+  });
+});
+
 describe('HostHarnessScanner — a set-up machine', () => {
   // The checked-read seam exists (`HostFiles` over the harness-home roots): a setup document is checked component by
   // component (no link, no sign-in file), then read. A real disk shows the contents, and still no sign-in fact beyond Logins.
