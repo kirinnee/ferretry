@@ -2218,6 +2218,79 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
       },
     );
 
+  // ── S12B: a lead's own 'fy new' after the daemon was swapped and restarted (control: the same without a restart) ──────────────
+  if (wanted('S12B'))
+    await rig.step('S12B', `LEAD'S OWN fy new AFTER A RESTART (and once without a restart) (${STANDIN})`, async api => {
+      const dir = '/tmp/mw-s12b';
+      mkdirSync(dir, { recursive: true });
+      const lead1 = await rig.startFerret(m, {
+        name: 'Lead After Swap',
+        brief: 'You are the lead. Wait for instructions.',
+      });
+      const lead2 = await rig.startFerret(m, {
+        name: 'Lead No Swap',
+        brief: 'You are the lead. Wait for instructions.',
+      });
+      api.check(await waitReady(rig, m, lead1), `lead ${lead1} is up`);
+      api.check(await waitReady(rig, m, lead2), `lead ${lead2} is up`);
+      await sleep(12_000); // first turns over
+      rig.log(
+        `leads before: ${JSON.stringify((await rig.ferrets(m)).filter(f => [lead1, lead2].includes(f.id)).map(f => [f.id, f.state]))}`,
+      );
+      const tryNew = async (lead: string, label: string, helperName: string): Promise<void> => {
+        const out = join(dir, `${label}.txt`);
+        await rig.sayAs(
+          m,
+          lead,
+          `RUN: sh -c 'fy new --runtime claude-default --cwd ${m.project} --name "${helperName}" "say hi" > ${out} 2>&1; echo "EXIT=$?" >> ${out}'`,
+        );
+        await rig.waitFor(
+          `${label} command to finish`,
+          () => existsSync(out) && /EXIT=/u.test(readFileSync(out, 'utf8')),
+          120_000,
+          2000,
+        );
+        let text = '';
+        try {
+          text = flat(readFileSync(out, 'utf8'));
+        } catch {
+          text = '(no output file)';
+        }
+        rig.log(`${label}: ${text.slice(0, 400)}`);
+        const exit = /EXIT=(\d+)/u.exec(text)?.[1];
+        const helper = (await rig.ferrets(m)).find(
+          f => f.name === helperName || (f.parent === lead && f.role === 'helper'),
+        );
+        await sleep(8000);
+        const after = (await rig.ferrets(m)).find(f => f.parent === lead);
+        api.seen(
+          `${label}: exit code ${exit ?? '?'}; words: ${text
+            .replace(/EXIT=\d+/u, '')
+            .trim()
+            .slice(
+              0,
+              200,
+            )}; helper: ${after === undefined ? 'NONE' : `${after.id} parent=${after.parent} state=${after.state}`}`,
+        );
+        api.check(
+          exit === '0' && after?.parent === lead && /unauthori[sz]ed/iu.test(text) === false,
+          `${label}: fy new worked (exit ${exit}, helper with parent=lead: ${after !== undefined})`,
+        );
+        void helper;
+      };
+      // control: the same message, no restart
+      await tryNew(lead2, 'no-restart', 'After NoSwap');
+      // the swap, then ready, then the same message to the lead that was started before it
+      await rig.restartMachine(m, { swapBinary: true });
+      await sleep(5000);
+      rig.log(
+        `after the restart: ${JSON.stringify((await rig.ferrets(m)).filter(f => [lead1, lead2].includes(f.id)).map(f => [f.id, f.state]))}`,
+      );
+      api.check(await waitReady(rig, m, lead1), 'the lead started before the restart is ready again');
+      await sleep(5000);
+      await tryNew(lead1, 'after-restart', 'After Swap');
+    });
+
   // ── END: the first page at 1280 at the end of the run (what does "Spend today" say) ───────────────────────────────────────────
   if (only === undefined || wanted('END'))
     await rig.step('END', `FIRST PAGE AT THE END of the run, 1280: what "Spend today" says (${STANDIN})`, async api => {
