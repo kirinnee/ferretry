@@ -5738,6 +5738,141 @@ async function s44(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S45 TRAIN D D7 rest: the settings of the swipes, a notice opened from Updates, the question with options and the More menu at 1280 (before any sorting) ────
+async function s45(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S45',
+    'TRAIN D D7 rest: Settings > Agenda (the swipes), a notice opened from Updates, the question with options and its More menu: 390 and 1280, light',
+    async api => {
+      api.seen(STAND_IN);
+      const sha = (process.env.MW_SHA10 ?? 'unknownsha').slice(0, 10);
+      const dir = join(process.env.MW_OUT ?? '.', 'pictures');
+      mkdirSync(dir, { recursive: true });
+      const { m } = w;
+      if (!(await pack(rig, w)) || w.helperA === undefined) {
+        api.notSeen('NOT TESTED: no ferret to ask from');
+        return;
+      }
+      const helperA = w.helperA;
+      const snap = async (p: Phone, scene: string, full = false): Promise<void> => {
+        const width = p.tag.includes('1280') ? '1280' : '390';
+        const file = join(dir, `${sha}-D7-${scene}-${width}.jpg`);
+        await p.page.screenshot({ path: file, type: 'jpeg', quality: 90, fullPage: full }).catch(() => undefined);
+        rig.log(`picture ${file}`);
+        api.picture(file);
+      };
+      const bodyOf = async (p: Phone, n = 360): Promise<string> =>
+        flat(
+          await p.page
+            .locator('body')
+            .innerText()
+            .catch(() => ''),
+        ).slice(0, n);
+      const add = async (title: string, extra: string[]): Promise<void> => {
+        const r = await rig.fy(m, [
+          'agenda',
+          'add',
+          '--title',
+          title,
+          '--session',
+          helperA,
+          '--premise',
+          'made up for the walk',
+          '--context',
+          'nothing real, a made-up fact',
+          ...extra,
+        ]);
+        rig.log(`agenda add "${title}": exit ${String(r.code)} ${flat(r.out + r.err).slice(0, 160)}`);
+      };
+      await add('Walk choice', [
+        '--kind',
+        'choice',
+        '--ask',
+        'Which of the three made-up colours?',
+        '-o',
+        'Blue: calm and easy on the eye, the one most people pick',
+        '-o',
+        'Green: fresh, but harder to read in sunlight',
+        '-o',
+        'Red: loud, for warnings only',
+        '--option-detail',
+        'Blue=Reads best on every screen and in the dark.',
+        '--recommend',
+        'Blue',
+        '--recommend-why',
+        'it reads best',
+      ]);
+      await add('Walk notice', [
+        '--kind',
+        'info',
+        '--ask',
+        'Nothing to do: a made-up notice that only says things went well.',
+      ]);
+      await sleep(6000);
+      for (const p of [w.phone, w.desk]) {
+        const tag = p.tag;
+        // the settings of the swipes: Settings, then the Agenda part of this device's settings
+        await go(p, m, 'settings', 4500);
+        api.seen(`[${tag}] Settings: ${await bodyOf(p, 520)}`);
+        let line = p.page.getByText(/show Skip and Later as/u).first();
+        if ((await line.count().catch(() => 0)) === 0) {
+          for (const name of [/^Agenda$/u, /^Sort/u, /Notifications/u]) {
+            await p.page
+              .getByText(name)
+              .first()
+              .click({ timeout: 2000 })
+              .catch(() => undefined);
+            await sleep(900);
+            line = p.page.getByText(/show Skip and Later as/u).first();
+            if ((await line.count().catch(() => 0)) > 0) break;
+          }
+        }
+        if ((await line.count().catch(() => 0)) > 0) {
+          await line.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => undefined);
+          await sleep(800);
+          await snap(p, 'settings-swipes');
+          api.seen(`[${tag}] the settings of the swipes: ${await bodyOf(p, 420)}`);
+        } else {
+          await snap(p, 'settings-page');
+          api.notSeen(`[${tag}] the line "In Sort quickly, show Skip and Later as" was not found on Settings`);
+        }
+        // the notice: Updates filter, then the row
+        await go(p, m, 'agenda', 4500);
+        await p.page
+          .getByText(/^Updates/u)
+          .first()
+          .click({ timeout: 2500 })
+          .catch(() => undefined);
+        await sleep(1200);
+        await snap(p, 'updates-list');
+        const note = p.page.getByText(/made-up notice that only says|Walk notice/u).first();
+        if ((await note.count().catch(() => 0)) > 0) {
+          await note.click({ timeout: 3000 }).catch(() => undefined);
+          await sleep(2500);
+          api.seen(`[${tag}] the notice opened: ${await bodyOf(p, 380)}`);
+          await snap(p, 'item-notice');
+        } else api.notSeen(`[${tag}] the notice was not on the Updates list`);
+        // the question with options and its More menu
+        await go(p, m, 'agenda', 4000);
+        const row = p.page.getByText(/Which of the three made-up colours|Walk choice/u).first();
+        if ((await row.count().catch(() => 0)) > 0) {
+          await row.click({ timeout: 3000 }).catch(() => undefined);
+          await sleep(2500);
+          await snap(p, 'item-options');
+          await p.page
+            .getByRole('button', { name: 'More' })
+            .first()
+            .click({ timeout: 2500 })
+            .catch(() => undefined);
+          await sleep(900);
+          await snap(p, 'item-more-menu');
+          await p.page.keyboard.press('Escape').catch(() => undefined);
+        } else api.notSeen(`[${tag}] the choice item was not on the list`);
+      }
+    },
+  );
+}
+
 async function s27(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S27',
@@ -6162,6 +6297,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S42')) await s42(rig, w);
     if (only?.includes('S43')) await s43(rig, w);
     if (only?.includes('S44')) await s44(rig, w);
+    if (only?.includes('S45')) await s45(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
     if (only?.includes('S33')) await s33(rig, w);
@@ -6201,6 +6337,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S42')) await s42(rig, w);
     if (only?.includes('S43')) await s43(rig, w);
     if (only?.includes('S44')) await s44(rig, w);
+    if (only?.includes('S45')) await s45(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
     if (only?.includes('S33')) await s33(rig, w);
