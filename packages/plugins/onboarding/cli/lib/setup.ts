@@ -64,9 +64,6 @@ const REFUSALS = {
 /** A refusal said in words, with exit 1 (a daemon error is said the same way). */
 class Refusal extends Error {}
 
-const signedIn = (scan: HarnessScan): boolean =>
-  scan.account.state === 'signed-in' || scan.account.state === 'refresh-due';
-
 const list = (items: readonly string[]): string => (items.length === 0 ? 'none' : items.join(', '));
 
 /** What the first run found for one tool, before anybody chooses. Names only, never a value. */
@@ -239,7 +236,7 @@ async function interview(deps: SetupDeps, prompt: OnboardPrompt, flags: SetupFla
     if (!harness.installed) continue;
     out.report(renderHarnessScan(harness));
     const name = harnessName(harness.harness);
-    if (!signedIn(harness))
+    if (harness.account.state === 'not-signed-in')
       out.report(`Your ${name} login is not signed in. You can still import it, and sign in afterwards.`);
     if (await askYes(prompt, `We found ${name} on ${scan.machine}. Use your login and setup?`))
       include.push(harness.harness);
@@ -299,15 +296,23 @@ async function interview(deps: SetupDeps, prompt: OnboardPrompt, flags: SetupFla
   else if (rendered.ok) out.report(rendered.text);
   else out.warn(rendered.text);
   if (!rendered.ok) return 1;
-  if (!flags.json) reportNext(deps, scan, include);
+  if (!flags.json) await reportNext(deps, include);
   return 0;
 }
 
-/** After an import: what to run next, including the sign-in a login that is not signed in still needs. */
-function reportNext(deps: SetupDeps, scan: SetupScan, include: readonly Harness[]): void {
+/**
+ * After an import: what to run next, including the sign-in a login that is not signed in still needs. It looks AGAIN: the
+ * scan before the import had no login to ask, so it knows nothing of one. The import is done, so a look that fails is no error.
+ */
+async function reportNext(deps: SetupDeps, include: readonly Harness[]): Promise<void> {
+  const scan = await deps.client.call(ROUTES.scan).then(SetupScanSchema.parse, () => undefined);
   for (const harness of include) {
-    const found = scan.harnesses.find(candidate => candidate.harness === harness);
-    if (found !== undefined && !signedIn(found))
+    const state = scan?.harnesses.find(candidate => candidate.harness === harness)?.account.state ?? 'unknown';
+    if (state === 'unknown')
+      deps.out.report(
+        `Ferretry cannot tell yet whether ${harnessName(harness)} is signed in: \`${deps.bin} login ls\` says it.`,
+      );
+    if (state === 'not-signed-in')
       deps.out.report(
         `${harnessName(harness)} is not signed in yet: find its login with \`${deps.bin} login ls\`, then run \`${deps.bin} login signin <login>\` before you launch.`,
       );
