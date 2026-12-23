@@ -179,6 +179,8 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
       ? undefined
       : (askFromOf(shown, names) ?? (shown.raiser === 'mcp' ? { ferret: '', ferretName: '' } : undefined));
   const forms = shown === undefined || from === undefined ? {} : askFormFor(daemon, shown, from);
+  // MCP's own plan (the repository-files approval) takes the place of the answer buttons, but the owner can still leave it: Skip and the snoozes stay.
+  const keepsSkip = forms.planForm !== undefined && shown?.raiser === 'mcp';
   const sendable = phase.kind !== 'sending' && phase.kind !== 'sent';
   const spinning = (key: string): boolean => phase.kind === 'sending' && pressed === key;
   return (
@@ -200,11 +202,11 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
       </header>
       {open &&
       shown !== undefined &&
-      forms.planForm === undefined &&
+      (forms.planForm === undefined || keepsSkip) &&
       (forms.inputForm === undefined || shown.type === 'input') ? (
         <section aria-label="Answer" className="fy-ask-page__section" data-ask-answer="">
           {shown.type === 'input' ? <p data-ask-input-note="">Answer it in its input form.</p> : null}
-          {answers.length > 0 ? (
+          {answers.length > 0 && !keepsSkip ? (
             <textarea
               aria-label="Your words"
               className="fy-ask-page__note"
@@ -214,7 +216,7 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
             />
           ) : null}
           <div className="fy-ask-page__answers">
-            {answers.map(answer => (
+            {(keepsSkip ? [] : answers).map(answer => (
               <Button
                 busy={spinning(answer.key)}
                 data-primary={answer.primary ? '' : undefined}
