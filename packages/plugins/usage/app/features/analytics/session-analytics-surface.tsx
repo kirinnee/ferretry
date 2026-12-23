@@ -12,15 +12,17 @@
 // A daemon or session switch remounts the body (it is keyed), so a late answer for the previous session
 // lands in an unmounted instance and is never shown.
 
-import type { AnalyticsRawSession, AnalyticsResponse } from '../../../contract/index.ts';
+import { type AnalyticsRawSession, type AnalyticsResponse, InsightsChanged } from '../../../contract/index.ts';
 import { ChevronRight } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { requestSidePanel, useOptionalRouter } from '@ferretry/app';
-import { DataViewSwitch, Loading, RouteLink, useDataView } from '@ferretry/app/ui';
-import { FerretStateSchema } from '@ferretry/core-ferrets/contract';
+import { requestSidePanel, useOptionalRouter, useSlotPanels } from '@ferretry/app';
+import { DataViewSwitch, Loading, RouteLink, useDataView, useDocumentVisible } from '@ferretry/app/ui';
+import { FerretsChanged, FerretStateSchema } from '@ferretry/core-ferrets/contract';
+import type { LiveUsageClient } from '../../hooks/use-config-file-changes.ts';
 
 import {
+  browserClock,
   type DaemonConnection,
   type DaemonSessionScope,
   daemonInsightsQueryPath,
@@ -62,7 +64,14 @@ export interface SessionAnalyticsSurfaceProps {
   readonly requestFleetAnalytics?: AnalyticsRequest;
   /** Injectable: opens this ferret's Time panel. Defaults to the workspace's own side-panel request. */
   readonly openTime?: OpenTime;
+  /** Injectable: whether the layout places Time beside this ferret. Defaults to the layout's own answer. */
+  readonly timePlaced?: boolean;
+  /** Injectable: the least wait between two reads made on events (many events at once are one read). */
+  readonly rereadMs?: number;
 }
+
+/** At most one read per this long on events: a burst of them is one read. */
+const REREAD_MS = 2_500;
 
 /** The scrolling content only; the side pane owns the titlebar and close chrome. */
 export function SessionAnalyticsSurface({
@@ -72,7 +81,11 @@ export function SessionAnalyticsSurface({
   requestAnalytics: injected,
   requestFleetAnalytics: injectedFleet,
   openTime = openTimePanel,
+  timePlaced,
+  rereadMs = REREAD_MS,
 }: SessionAnalyticsSurfaceProps) {
+  // Time is offered only where the layout places it: a link to a panel that is not there would do nothing.
+  const placed = useSlotPanels('ferret.side').some(panel => panel.plugin === 'usage' && panel.id === 'time');
   // Through the shell's per-daemon client by default.
   const requestAnalytics = useMemo<SessionAnalyticsRequest>(
     () => injected ?? ((daemon, target, query) => fetchSessionAnalytics(daemon, client, target, query)),
@@ -93,6 +106,8 @@ export function SessionAnalyticsSurface({
         requestAnalytics={requestAnalytics}
         requestFleet={requestFleet}
         openTime={openTime}
+        timePlaced={timePlaced ?? placed}
+        rereadMs={rereadMs}
       />
     </div>
   );
@@ -131,10 +146,14 @@ function SessionCostBody({
   requestAnalytics,
   requestFleet,
   openTime,
+  timePlaced,
+  rereadMs,
 }: {
   readonly connection: DaemonConnection;
   readonly client: UsageClient;
   readonly openTime: OpenTime;
+  readonly timePlaced: boolean;
+  readonly rereadMs: number;
   readonly daemonId: DaemonSessionScope['daemonId'];
   readonly sessionId: string;
   readonly requestAnalytics: SessionAnalyticsRequest;
@@ -142,6 +161,45 @@ function SessionCostBody({
 }) {
   const [state, setState] = useState<CostState>({ status: 'loading' });
   const router = useOptionalRouter();
+
+  // READ AGAIN when this ferret changes (it ended, it was resumed) or the index took a row: the old text stays while reading,
+  // a burst of events is one read, and nothing is read while the page is hidden (one read when it is shown again).
+  const [round, setRound] = useState(0);
+  const visible = useDocumentVisible();
+  const visibleNow = useRef(visible);
+  visibleNow.current = visible;
+  const missed = useRef(false);
+  const waiting = useRef<(() => void) | undefined>(undefined);
+  const wake = useCallback(() => {
+    if (!visibleNow.current) {
+      missed.current = true;
+      return;
+    }
+    if (waiting.current !== undefined) return;
+    waiting.current = browserClock.after(() => {
+      waiting.current = undefined;
+      if (visibleNow.current) setRound(previous => previous + 1);
+      else missed.current = true;
+    }, rereadMs);
+  }, [rereadMs]);
+  useEffect(() => {
+    if (!visible || !missed.current) return;
+    missed.current = false;
+    setRound(previous => previous + 1);
+  }, [visible]);
+  useEffect(() => {
+    const live = client as LiveUsageClient;
+    const stopFerret = live.subscribe?.(FerretsChanged, change => {
+      if (change.ferret === sessionId) wake();
+    });
+    const stopIndex = live.subscribe?.(InsightsChanged, () => wake());
+    return () => {
+      stopFerret?.();
+      stopIndex?.();
+      waiting.current?.();
+      waiting.current = undefined;
+    };
+  }, [client, sessionId, wake]);
 
   useEffect(() => {
     let current = true;
@@ -160,13 +218,19 @@ function SessionCostBody({
         if (current) setState(next);
       },
       (reason: unknown) => {
-        if (current) setState({ status: 'error', error: analyticsErrorMessage(reason) });
+        // A read made again that fails leaves what is on screen; only a first read that fails says so.
+        if (current)
+          setState(shown =>
+            shown.status === 'ready' || shown.status === 'not-counted'
+              ? shown
+              : { status: 'error', error: analyticsErrorMessage(reason) },
+          );
       },
     );
     return () => {
       current = false;
     };
-  }, [client, connection, daemonId, requestAnalytics, requestFleet, sessionId]);
+  }, [client, connection, daemonId, requestAnalytics, requestFleet, round, sessionId]);
 
   const linkSession = state.status === 'ready' ? state.cost.session : { id: sessionId, tree: null };
   const link = daemonInsightsQueryPath(daemonId, sessionAnalyticsLinkQuery(linkSession));
@@ -192,7 +256,7 @@ function SessionCostBody({
                   ? 'Not counted yet. It comes with the next read.'
                   : 'Not counted yet. Whether this ferret is still running could not be read.'}
             </p>
-            {state.ferret === 'running' && (
+            {state.ferret === 'running' && timePlaced && (
               <button
                 type="button"
                 onClick={() => openTime({ daemon: daemonId, ferret: sessionId })}

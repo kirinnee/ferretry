@@ -9,6 +9,8 @@ import {
   SessionAnalyticsSurface,
   sessionAnalyticsLinkQuery,
 } from '../../../../app/features/analytics/session-analytics-surface.tsx';
+import { FerretsChanged } from '@ferretry/core-ferrets/contract';
+import { InsightsChanged } from '../../../../contract/index.ts';
 import { fakeClient } from '../support/client.ts';
 import { ownDomAtAppOrigin } from '../support/dom.ts';
 import { daemonConnection } from '../support/shell.ts';
@@ -200,6 +202,7 @@ describe('SessionAnalyticsSurface', () => {
           requestAnalytics={scoped([])}
           requestFleetAnalytics={fleet([])}
           openTime={target => opened.push(target)}
+          timePlaced
         />,
       );
 
@@ -262,6 +265,198 @@ describe('SessionAnalyticsSurface', () => {
       );
       await settle();
       expect(client.calls).toEqual([]);
+    });
+  });
+
+  describe('reading again', () => {
+    const FERRET = 'GET /v1/ferrets/:ferretId';
+    const pause = async (ms = 40): Promise<void> => {
+      await runAsync(async () => await new Promise<void>(resolve => setTimeout(resolve, ms)));
+    };
+    /** A client that hears events: `emit` plays one, `listening` counts the listeners left. */
+    const hearing = (registry: { state: string }) => {
+      const base = fakeClient({ [FERRET]: () => ({ id: 'root', name: 'Marin', state: registry.state }) });
+      const listeners = new Map<string, Set<(payload: unknown) => void>>();
+      const client = Object.assign(base, {
+        subscribe: (event: { readonly name: string }, listener: (payload: unknown) => void) => {
+          const set = listeners.get(event.name) ?? new Set();
+          set.add(listener);
+          listeners.set(event.name, set);
+          return () => set.delete(listener);
+        },
+      });
+      return {
+        client,
+        emit: (event: { readonly name: string }, payload: unknown) =>
+          run(() => {
+            for (const listener of [...(listeners.get(event.name) ?? [])]) listener(payload);
+          }),
+        listening: () => [...listeners.values()].reduce((sum, set) => sum + set.size, 0),
+      };
+    };
+    const changed = (ferret: string) => ({ ferret, generation: 1 });
+    const world = () => {
+      const registry = { state: 'working' };
+      let rows: (typeof ROOT)[] = [];
+      const asked: string[] = [];
+      const heard = hearing(registry);
+      const element = (
+        <SessionAnalyticsSurface
+          connection={daemonA}
+          client={heard.client}
+          scope={scope}
+          requestAnalytics={(daemon, target, query) => {
+            asked.push(target.sessionId);
+            return scoped(rows)(daemon, target, query);
+          }}
+          requestFleetAnalytics={fleet([ROOT])}
+          timePlaced
+          rereadMs={5}
+        />
+      );
+      return {
+        registry,
+        asked,
+        heard,
+        element,
+        index: (next: (typeof ROOT)[]) => {
+          rows = next;
+        },
+      };
+    };
+
+    it('a running ferret that ends while the page is open gets its cost without a reload', async () => {
+      const w = world();
+      const renderer = mount(w.element);
+      await settle();
+      expect(text(renderer)).toContain('still running');
+      w.registry.state = 'stopped';
+      w.index([ROOT]);
+      w.heard.emit(FerretsChanged, { ...changed('root'), state: 'stopped' });
+      await pause();
+      expect(text(renderer)).toContain('This session');
+      expect(text(renderer)).not.toContain('still running');
+    });
+
+    it('an ended ferret that is resumed says it is running again', async () => {
+      const w = world();
+      w.registry.state = 'stopped';
+      const renderer = mount(w.element);
+      await settle();
+      expect(text(renderer)).toContain('comes with the next read');
+      w.registry.state = 'working';
+      w.heard.emit(FerretsChanged, { ...changed('root'), state: 'working' });
+      await pause();
+      expect(text(renderer)).toContain('This ferret is still running.');
+    });
+
+    it('an index pass reads again too', async () => {
+      const w = world();
+      const renderer = mount(w.element);
+      await settle();
+      w.registry.state = 'stopped';
+      w.index([ROOT]);
+      w.heard.emit(InsightsChanged, {});
+      await pause();
+      expect(text(renderer)).toContain('This session');
+    });
+
+    it('an event for ANOTHER ferret reads nothing', async () => {
+      const w = world();
+      mount(w.element);
+      await settle();
+      const before = w.asked.length;
+      w.heard.emit(FerretsChanged, changed('someone-else'));
+      await pause();
+      expect(w.asked.length).toBe(before);
+    });
+
+    it('a burst of events is one read', async () => {
+      const w = world();
+      mount(w.element);
+      await settle();
+      const before = w.asked.length;
+      for (let n = 0; n < 6; n += 1) w.heard.emit(FerretsChanged, changed('root'));
+      await pause();
+      expect(w.asked.length).toBe(before + 1);
+    });
+
+    it('reads nothing while hidden, and once when shown again', async () => {
+      const w = world();
+      mount(w.element);
+      await settle();
+      const before = w.asked.length;
+      const show = (state: 'hidden' | 'visible') =>
+        run(() => {
+          Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+      try {
+        show('hidden');
+        for (let n = 0; n < 3; n += 1) w.heard.emit(FerretsChanged, changed('root'));
+        await pause();
+        expect(w.asked.length).toBe(before);
+        show('visible');
+        await pause();
+        expect(w.asked.length).toBe(before + 1);
+      } finally {
+        Reflect.deleteProperty(document, 'visibilityState');
+      }
+    });
+
+    it('keeps the old text on screen while it reads again, and when that read fails', async () => {
+      const w = world();
+      let fail = false;
+      const heard = hearing(w.registry);
+      const renderer = mount(
+        <SessionAnalyticsSurface
+          connection={daemonA}
+          client={heard.client}
+          scope={scope}
+          requestAnalytics={async () => {
+            if (fail) throw new DaemonResponseError(503, 'busy');
+            return rawResponse([], undefined);
+          }}
+          requestFleetAnalytics={fleet([])}
+          timePlaced
+          rereadMs={5}
+        />,
+      );
+      await settle();
+      expect(text(renderer)).toContain('still running');
+      fail = true;
+      heard.emit(FerretsChanged, changed('root'));
+      await pause();
+      expect(text(renderer)).toContain('still running');
+      expect(text(renderer)).not.toContain('could not load');
+    });
+
+    it('stops listening when the page goes away', async () => {
+      const w = world();
+      const renderer = mount(w.element);
+      await settle();
+      expect(w.heard.listening()).toBe(2);
+      act(() => renderer.unmount());
+      expect(w.heard.listening()).toBe(0);
+    });
+
+    it('offers no Time link where the layout places no Time', async () => {
+      for (const placed of [false, undefined]) {
+        const client = fakeClient({ [FERRET]: { id: 'root', name: 'Marin', state: 'working' } });
+        const renderer = mount(
+          <SessionAnalyticsSurface
+            connection={daemonA}
+            client={client}
+            scope={scope}
+            requestAnalytics={scoped([])}
+            requestFleetAnalytics={fleet([])}
+            {...(placed === undefined ? {} : { timePlaced: placed })}
+          />,
+        );
+        await settle();
+        expect(text(renderer)).toContain('This ferret is still running.');
+        expect(renderer.root.findAll(node => node.props['data-open-time'] === '')).toHaveLength(0);
+      }
     });
   });
 
